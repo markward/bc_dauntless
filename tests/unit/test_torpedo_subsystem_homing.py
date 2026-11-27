@@ -12,6 +12,7 @@ homing on `target.GetWorldLocation()` and never reading the offset they
 carry, so the locked subsystem took damage only when it happened to fall
 inside the splash radius of a hit at the hull centre.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -20,6 +21,7 @@ from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc import projectiles
 from tests.helpers.one_set import InSet, share_one_set
 from tests.helpers import oracle_k3
+from tests.helpers import obj_members  # noqa: E402
 
 
 class _FakeTarget(InSet):
@@ -42,13 +44,13 @@ def _torpedo_flying_at(target, offset=None, speed=20.0):
     with plenty of guidance left."""
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(0.0, 0.0, 0.0)
-    t._velocity = TGPoint3(0.0, speed, 0.0)
-    t._target_ship = target
+    obj_members.put(t, _velocity=TGPoint3(0.0, speed, 0.0))
+    _sm.put(t, _target_ship=target)
     share_one_set(t, target)            # homing is same-set only
-    t._guidance_lifetime = 10.0
-    t._guidance_initial = 10.0
-    t._age = 0.0
-    t._max_angular_accel = 5.0          # generous turn budget
+    _sm.put(t, _guidance_lifetime=10.0)
+    _sm.put(t, _guidance_initial=10.0)
+    _sm.put(t, _age=0.0)
+    _sm.put(t, _max_angular_accel=5.0)          # generous turn budget
     if offset is not None:
         t.SetTargetOffset(offset)
     return t
@@ -64,7 +66,7 @@ def _settle(torpedo, ticks=30):
 
 def _aim_elevation_deg(torpedo):
     """Angle of the torpedo's velocity above the XY plane."""
-    v = torpedo._velocity
+    v = _sm.get(torpedo, '_velocity')
     return math.degrees(math.atan2(v.z, math.hypot(v.x, v.y)))
 
 
@@ -98,7 +100,7 @@ def test_the_aim_offset_is_expressed_in_the_targets_own_frame():
     t = _torpedo_flying_at(target, offset=TGPoint3(0.0, 0.0, 10.0))
     _settle(t)
     assert _aim_elevation_deg(t) == pytest.approx(0.0, abs=0.5)
-    assert t._velocity.x > 0.5              # pulled toward world +X
+    assert _sm.get(t, '_velocity').x > 0.5              # pulled toward world +X
 
 
 def test_the_offset_is_scaled_by_the_targets_scale():
@@ -111,11 +113,15 @@ def test_the_offset_is_scaled_by_the_targets_scale():
 
 
 def _count_mount_scans(monkeypatch):
+    # One attribution = one authored_mount_subsystem call (each scans every
+    # subsystem); its scan is C since Task 12 slice 3d, so the count is
+    # taken at the name the steering imports at each call.
     from engine.appc import part_severance
     calls = []
-    real = part_severance._mounted_subsystems
-    monkeypatch.setattr(part_severance, "_mounted_subsystems",
-                        lambda ship: calls.append(ship) or real(ship))
+    real = part_severance.authored_mount_subsystem
+    monkeypatch.setattr(part_severance, "authored_mount_subsystem",
+                        lambda ship, point, eps=1e-5:
+                        calls.append(ship) or real(ship, point, eps))
     return calls
 
 
@@ -143,6 +149,6 @@ def test_a_new_offset_or_target_is_attributed_afresh(monkeypatch):
     assert _aim_elevation_deg(t) == pytest.approx(-5.71, abs=0.5)
     other = _FakeTarget(z=20.0)
     share_one_set(t, other)
-    t._target_ship = other
+    _sm.put(t, _target_ship=other)
     _settle(t, ticks=3)
     assert len(calls) == 3

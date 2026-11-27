@@ -15,12 +15,14 @@ Our design: a test scene, not SDK behaviour.
   (moved here from the SDK differential for the Stage 5c exit pin,
   ``tests/unit/test_ai_walk_nothing_due_no_python.py``).
 """
+from tests.helpers import sub_members as _sm
+from tests.helpers import obj_ids  # noqa: E402
 import gc
-import itertools
 import math
 import sys
 
 import App
+from tests.helpers import ship_members
 
 
 def retire_previous_side():
@@ -38,15 +40,14 @@ def retire_previous_side():
       the old verdict). Clearing them BEFORE the collection would make the old
       conditions' finalisers raise KeyError on removing their own entry."""
     from engine.appc import projectiles
-    from engine.appc.objects import ObjectGroup
     from engine.core import ids
+    import _dauntless_host as _hg
     App.g_kSetManager._sets.clear()
     App.g_kEventManager.RemoveAllBroadcastHandlers()
-    ObjectGroup._live.clear()
-    ObjectGroup._by_name.clear()
+    _hg.object_groups_unlist()          # THE GROUP REGISTRY (objects_native.h)
+    _hg.object_groups_clear_index()
     projectiles._active.clear()
-    projectiles._groups.clear()
-    projectiles._scan_mark_dirty()
+    projectiles._scan_mark_dirty()       # its groups go with the mark
     import _dauntless_host
     # The native walk state holds the last walk's nodes, and the
     # out-of-action slot the last ship (the oracle's globals went with its
@@ -55,15 +56,15 @@ def retire_previous_side():
     # The id registry holds every TGObject strongly (the condition scripts'
     # event wrappers among them, and through them the conditions); the
     # per-test reset clears it too.
-    ids._registry.clear()
+    obj_ids.strong_clear()
     ids.clear_weak()        # the conditions' native id entries too (B6)
-    side_counter = ids._counter
-    ids._counter = itertools.count(10 ** 9)
+    side_counter = obj_ids.COUNTER.next
+    obj_ids.COUNTER.next = 10 ** 9
     try:
         for _ in range(3):
             gc.collect()
     finally:
-        ids._counter = side_counter
+        obj_ids.COUNTER.next = side_counter
     # Conditions that outlive the collection (the harness's instance-level
     # wrappers keep a few reachable) give their reference back NOW, while the
     # shared entry exists, and are told their finaliser has nothing to do.
@@ -90,11 +91,19 @@ def launch_torpedo(pSet, announce=False):
     from engine.appc.math import TGPoint3
     torp = projectiles.Torpedo()
     torp.SetTranslateXYZ(0, 100, 0)
-    torp._velocity = TGPoint3(0, -50, 0)
+    _sm.put(torp, _velocity=TGPoint3(0, -50, 0))
     projectiles.register(torp)
     pSet.AddObjectToSet(torp, "Torp")
     if announce:
-        projectiles._post_set_transition(torp, entered=True)
+        # ET_TORPEDO_ENTERED_SET as the launch's set join posts it (the C
+        # registration, torpedoes_native.cc post_set_transition: source and
+        # destination the torpedo).
+        import App
+        evt = App.TGEvent_Create()
+        evt.SetEventType(App.ET_TORPEDO_ENTERED_SET)
+        evt.SetSource(torp)
+        evt.SetDestination(torp)
+        App.g_kEventManager.AddEvent(evt)
 
 
 def _equipped_ship(x, y):
@@ -108,15 +117,15 @@ def _equipped_ship(x, y):
         WarpEngineSubsystem)
     ship = ShipClass()
     ship.SetTranslateXYZ(x, y, 0)
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
-    ship._hull.SetCritical(1)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
+    ship.GetHull().SetCritical(1)
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(120.0)
     ies.SetMaxAccel(50.0)
     ies.SetMaxAngularVelocity(0.5)
     ies.SetMaxAngularAccel(0.3)
-    ship._impulse_engine_subsystem = ies
+    ship_members.put(ship, _impulse_engine_subsystem=ies)
     sensors = SensorSubsystem("Sensors")
     sensors.SetMaxCondition(100.0)
     sensors.SetCondition(100.0)
@@ -125,15 +134,15 @@ def _equipped_ship(x, y):
     for face in range(ShieldSubsystem.NUM_SHIELDS):
         shields.SetMaxShields(face, 100.0)
     # A whole write: the row owns the faces (Stage 3a), a read is a tuple.
-    shields._current_shields = [80.0] * ShieldSubsystem.NUM_SHIELDS
+    _sm.put(shields, _current_shields=[80.0] * ShieldSubsystem.NUM_SHIELDS)
     ship.SetShieldSubsystem(shields)
     ship._phaser = PhaserSystem("P")
-    ship._phaser._parent_ship = ship
-    ship._torpedo_system = TorpedoSystem("T")
-    ship._torpedo_system._parent_ship = ship
-    ship._torpedo_system._ammo_by_slot = {
-        0: TorpedoAmmoType("Photon", launch_speed=19.0)}
-    ship._warp_engine_subsystem = WarpEngineSubsystem("WES")
+    _sm.put(ship._phaser, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=TorpedoSystem("T"))
+    _sm.put(ship.GetTorpedoSystem(), _parent_ship=ship)
+    _sm.put(ship.GetTorpedoSystem(), _ammo_by_slot={
+        0: TorpedoAmmoType("Photon", launch_speed=19.0)})
+    ship_members.put(ship, _warp_engine_subsystem=WarpEngineSubsystem("WES"))
     return ship
 
 
@@ -161,16 +170,15 @@ def world(target_y=400.0, torpedo=False, n_ships=1):
         ships.append(ship)
     target = ShipClass()
     target.SetTranslateXYZ(0, target_y, 0)
-    target._hull = HullSubsystem("H")
-    target._hull.SetMaxCondition(1000.0)
+    ship_members.put(target, _hull=HullSubsystem("H"))
+    target.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(target, "Target")
     wp = App.Waypoint_Create("WP1", "S", None)
     wp.SetTranslateXYZ(1500.0, 300.0, 0.0)
     if torpedo:
         from engine.appc import projectiles
         projectiles._active.clear()
-        projectiles._groups.clear()
-        projectiles._scan_mark_dirty()
+        projectiles._scan_mark_dirty()   # its groups go with the mark
         launch_torpedo(pSet)
     return ships, target
 

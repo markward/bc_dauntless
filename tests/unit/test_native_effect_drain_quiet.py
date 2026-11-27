@@ -23,6 +23,7 @@ cannot see:
   carry: a row made after the mark).
 * ``_PyQueue`` is gone (configure-first: the queue binding always exists).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import sys
 
 import pytest
@@ -36,7 +37,8 @@ pytestmark = pytest.mark.skipif(_h is None, reason="native module not built")
 
 from engine.appc import effect_queue as eq  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from tests.helpers.row_read import get_i  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers.row_read import get as get_row  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -63,6 +65,18 @@ def _stub_table(monkeypatch, log):
         table[k] = stub
     monkeypatch.setattr(eq, "_DELIVER", tuple(table))
     return table
+
+
+def _stub_all(monkeypatch, log):
+    """Every delivery, native bodies included (C runtime phase 2 Task 10:
+    the subsystem family's are C), records (kind name, native context,
+    first operand) instead of running: the drain's TEST-ONLY stub."""
+    from tests.helpers.hit_present_spy import stub_every_delivery
+
+    def stub(k, ops):
+        log.append((eq.KIND_NAMES[k], _h.native_context(),
+                    ops[0] if ops else None))
+    stub_every_delivery(monkeypatch, stub)
 
 
 # ── The API is C ─────────────────────────────────────────────────────────────
@@ -102,7 +116,7 @@ def test_the_state_reads_back():
 
 def test_each_delivery_runs_under_the_delivery_context(monkeypatch):
     log = []
-    _stub_table(monkeypatch, log)
+    _stub_all(monkeypatch, log)
     ship = _ship()
     eq.post(eq.FIRE_SOUND, ship)
     eq.post(eq.SPLASH, ship)
@@ -115,16 +129,21 @@ def test_each_delivery_runs_under_the_delivery_context(monkeypatch):
     assert _h.native_context() is None
 
 
+# The kinds `_DELIVER` still delivers are the nebula tracker's (NEB_*) and
+# the radiation driver's RAD_ENV (every other kind has a native body since C
+# runtime phase 2 Tasks 10-12), delivered on any flush: the table tests use
+# them.
+
 def test_a_raising_delivery_leaves_the_context(monkeypatch):
     def boom(*ops):
         raise KeyError("x")
     table = list(eq._DELIVER)
-    table[eq.FIRE_SOUND] = boom
+    table[eq.NEB_RESTORE] = boom
     monkeypatch.setattr(eq, "_DELIVER", tuple(table))
     monkeypatch.setattr(eq, "_strict", lambda: True)
-    eq.post(eq.FIRE_SOUND, _ship())
+    eq.post(eq.NEB_RESTORE, _ship())
     with pytest.raises(KeyError):
-        eq.flush()
+        eq.boundary()
     assert _h.native_context() is None
     assert eq.counts()["failed"] == 1
 
@@ -134,19 +153,19 @@ def test_the_table_is_read_at_delivery_time(monkeypatch):
     and one replaced BY a delivery serves the rest of the batch."""
     log = []
     ship = _ship()
-    eq.post(eq.FIRE_SOUND, ship)
-    eq.post(eq.LOOP_STOP, ship)
+    eq.post(eq.NEB_RESTORE, ship)
+    eq.post(eq.RAD_ENV, ship, 0.0, 0.0)
     table = list(eq._DELIVER)
 
     def first(*ops):
         log.append("first")
         swapped = list(table)
-        swapped[eq.LOOP_STOP] = lambda *o: log.append("swapped")
+        swapped[eq.RAD_ENV] = lambda *o: log.append("swapped")
         monkeypatch.setattr(eq, "_DELIVER", tuple(swapped))
-    table[eq.FIRE_SOUND] = first
-    table[eq.LOOP_STOP] = lambda *o: log.append("original")
+    table[eq.NEB_RESTORE] = first
+    table[eq.RAD_ENV] = lambda *o: log.append("original")
     monkeypatch.setattr(eq, "_DELIVER", tuple(table))
-    eq.flush()
+    eq.boundary()
     assert log == ["first", "swapped"]
 
 
@@ -178,7 +197,7 @@ def test_a_flush_enters_only_the_deliveries(monkeypatch):
     subsystem's gone rule among them: the only Python frames a flush enters
     are the deliveries'."""
     log = []
-    _stub_table(monkeypatch, log)
+    _stub_all(monkeypatch, log)
     ship = _ship()
     shields = ship.GetShieldSubsystem()
     eq.post(eq.FIRE_SOUND, ship)
@@ -186,7 +205,7 @@ def test_a_flush_enters_only_the_deliveries(monkeypatch):
     eq.post(eq.COND_WATCH, ship.GetSensorSubsystem(), 0, 1.0, 0.5)
     eq.post(eq.CLOAK_BEGIN, shields)
     eq.post(eq.RAD_ENV, ship, 0.5, 2.0)
-    _h.combat_effect_post_typed(eq.SPLASH, "R", ship.__dict__["_nslot"])
+    _h.combat_effect_post_typed(eq.SPLASH, "R", handle_of(ship))
     calls = _python_calls(eq.boundary)
     assert calls == ["stub"] * 6
     assert [n for n, _, _ in log] == [
@@ -199,10 +218,10 @@ def test_a_flush_enters_only_the_deliveries(monkeypatch):
 
 def test_the_row_flag_alone_skips_a_damage_entry(monkeypatch):
     log = []
-    _stub_table(monkeypatch, log)
+    _stub_all(monkeypatch, log)     # FIRE_SOUND's body is native (Task 11)
     ship = _ship()
-    h = ship.__dict__["_nslot"]
-    _h.combat_set_i(h, nc._fid("obj_deleted"), 1)
+    h = handle_of(ship)
+    obj_members.put(ship, obj_deleted=1)
     assert "_deleted" not in ship.__dict__
     eq.post(eq.SPLASH, ship)
     eq.post(eq.SUBSYS_EVENT, ship.GetSensorSubsystem(), 1)
@@ -212,16 +231,21 @@ def test_the_row_flag_alone_skips_a_damage_entry(monkeypatch):
     assert eq.counts()["skipped_gone"] == 2
 
 
-def test_the_dict_mark_skips_when_the_row_says_live(monkeypatch):
-    """A row made after the mark (A+B review carry): `obj_deleted` 0, the
-    `__dict__` mark True -- gone."""
+def test_a_parked_mark_carries_into_the_next_row(monkeypatch):
+    """An ObjectClass marked while row-less keeps the mark in its parked
+    record (C runtime phase 2 Task 8, objects_native.h), and the row it is
+    given next holds it: gone (the old dict-key fallback's case)."""
+    from tests.helpers.rowless import forget_row
     log = []
     _stub_table(monkeypatch, log)
     ship = _ship()
-    ship.__dict__["_deleted"] = True
-    assert get_i(ship.__dict__["_nslot"], nc._fid("obj_deleted")) == 0
+    forget_row(ship)
+    _h.object_mark_deleted(ship)
+    nc.register(ship, "Object")
+    assert get_row(handle_of(ship), "obj_deleted") == 1
+    assert "_deleted" not in ship.__dict__
     eq.post(eq.SPLASH, ship)
-    eq.post(eq.REPAIR_ADD, ship.GetSensorSubsystem())
+    eq.post(eq.REPAIR_ADD, ship.GetSensorSubsystem())   # subsystem subject
     eq.post(eq.NEB_ENV, ship, ship)     # the nebula kinds are never skipped
     eq.boundary()
     assert [n for n, _, _ in log] == ["NEB_ENV"]
@@ -233,7 +257,7 @@ def test_a_subject_with_no_owning_ship_reader_is_never_gone(monkeypatch):
     `_owning_ship` (the old duck-typed rule): its ship is None, never
     gone."""
     log = []
-    _stub_table(monkeypatch, log)
+    _stub_all(monkeypatch, log)
 
     class Bare:
         pass
@@ -249,33 +273,61 @@ def test_a_subject_with_no_owning_ship_reader_is_never_gone(monkeypatch):
 def test_a_native_body_replaces_the_table_for_its_kind(monkeypatch):
     """A kind with a native body attached (effect_drain.h set_native_body;
     D5 attaches HIT_PRESENT's) is delivered by it, under "delivery", never
-    through `_DELIVER`, with the same place, hold, gone rule and counts; the
-    other kinds are untouched, and detaching restores the table. Here the
-    TEST-ONLY body (effect_drain_set_test_body) records its calls."""
+    through `_DELIVER`; the other kinds are untouched, and detaching
+    restores the table. Here the TEST-ONLY body (effect_drain_set_test_body)
+    records its calls, on a kind the table still delivers (NEB_RESTORE)."""
     log = []
     _stub_table(monkeypatch, log)
+    ship = _ship("S")
+    _h.effect_drain_set_test_body(eq.NEB_RESTORE)
+    try:
+        eq.post(eq.RAD_ENV, ship, 0.0, 0.0)
+        eq.post(eq.NEB_RESTORE, ship)
+        eq.post(eq.RAD_ENV, ship, 1.0, 0.0)
+        eq.boundary()
+        assert [n for n, _, _ in log] == ["RAD_ENV", "RAD_ENV"]
+        assert _h.effect_drain_test_body_calls() == [
+            (eq.NEB_RESTORE, ship, "delivery")]
+    finally:
+        _h.effect_drain_set_test_body()
+    assert _h.effect_drain_test_body_calls() is None
+    eq.post(eq.NEB_RESTORE, ship)
+    eq.boundary()
+    assert [n for n, _, _ in log] == ["RAD_ENV", "RAD_ENV", "NEB_RESTORE"]
+
+
+def test_a_native_body_keeps_its_kinds_hold_and_gone_rule(monkeypatch):
+    """A held kind's native body (SPLASH: C since C runtime phase 2 Task 12;
+    here the TEST-ONLY body standing in for it) is held across a
+    non-boundary flush, delivered at the boundary, and an entry whose ship
+    is gone is skipped, counted, as through `_DELIVER`; detaching puts the
+    production body back (never the table)."""
     ship, gone = _ship("S"), _ship("G")
-    gone.__dict__["_deleted"] = True
+    _h.object_mark_deleted(gone)
     _h.effect_drain_set_test_body(eq.SPLASH)
     try:
-        eq.post(eq.FIRE_SOUND, ship)
         eq.post(eq.SPLASH, ship)
         eq.post(eq.SPLASH, gone)
-        eq.post(eq.LOOP_STOP, ship)
         eq.session_ended()                  # a non-boundary flush: held
-        assert [n for n, _, _ in log] == ["FIRE_SOUND", "LOOP_STOP"]
         assert _h.effect_drain_test_body_calls() == []
         eq.boundary()
         assert _h.effect_drain_test_body_calls() == [
             (eq.SPLASH, ship, "delivery")]
-        assert eq.counts() == {"delivered": 3, "skipped_gone": 1,
+        assert eq.counts() == {"delivered": 1, "skipped_gone": 1,
                                "failed": 0, "damage": 1}
     finally:
         _h.effect_drain_set_test_body()
-    assert _h.effect_drain_test_body_calls() is None
-    eq.post(eq.SPLASH, ship)
-    eq.boundary()
-    assert [n for n, _, _ in log] == ["FIRE_SOUND", "LOOP_STOP", "SPLASH"]
+    # The production body calls the death splash as C: seen through the
+    # death bodies' seam (Task 12 fix round 1).
+    seen = []
+    _h._test_death_spy(lambda kind, *a: seen.append(a)
+                       if kind == "splash" else NotImplemented)
+    try:
+        eq.post(eq.SPLASH, ship)
+        eq.boundary()
+    finally:
+        _h._test_death_spy(None)
+    assert seen == [(ship,)]                # the production body is back
 
 
 def _subsystem_chains():

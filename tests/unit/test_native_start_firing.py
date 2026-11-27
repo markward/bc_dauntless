@@ -17,6 +17,7 @@ name and so sees such a patch. StartFiring's own surface (IsOn, _add_target,
 SetForceUpdate) is the engine's state since Stage 4b (spec 2026-11-15
 §2.5): a patch of one of those App methods is never called. A class or
 instance patch of StartFiring itself is seen by every attribute caller."""
+from tests.helpers import sub_members as _sm
 import ast
 import pathlib
 import sys
@@ -46,8 +47,7 @@ _SCENARIOS = dict(fire_diff.SCENARIOS)
 
 #: The scenarios in which the base body passes every gate (it writes and
 #: runs the session).
-_FIRING = ("nothing", "decloaking", "radiation_truthy_not_true",
-           "can_detect_raises")
+_FIRING = ("nothing", "decloaking", "radiation_truthy_not_true")
 
 
 @pytest.fixture(autouse=True)
@@ -141,10 +141,7 @@ def test_start_firing_gates_match_the_python_order(scenario):
     before, after, sessions = engine["outcome"][1]
     if scenario in _FIRING:
         assert before != after
-        # A row-less target (can_detect_raises): the walk refuses it (K1's
-        # no_fire stale_row) before it starts.
-        assert sessions == ("int", 0 if scenario == "can_detect_raises"
-                            else 1)
+        assert sessions == ("int", 1)
     else:
         assert before == after, "a failing gate wrote"
         assert sessions == ("int", 0)
@@ -186,34 +183,32 @@ def test_native_body_runs_its_own_surface(monkeypatch):
         w.close()
 
 
-class _InterruptingCounts(dict):
-    """native_combat._counts whose "native_calls" read raises
-    KeyboardInterrupt once armed: a Ctrl-C landing in the detect gate's
-    counter bump (the one Python-reachable step of the native gate)."""
-    armed = False
-
-    def __getitem__(self, key):
-        if self.armed and key == "native_calls":
-            raise KeyboardInterrupt("in the detect gate's counter bump")
-        return dict.__getitem__(self, key)
-
-
 def test_detect_gate_lets_a_base_exception_through(monkeypatch):
     """The detect gate is `not _target_undetectable(self, target)`, whose
     `except Exception: return False` reads only an Exception as
     "detectable": a KeyboardInterrupt (a BaseException) raised in the native
     gate leaves StartFiring, as it leaves the Python body (spec B2), and
-    nothing is written."""
+    nothing is written. The gate's one Python step is its clock read
+    (App.g_kUtopiaModule.GetGameTime: sensor_queries occ_now, which reads
+    only an Exception as 0.0); an Exception there still fires."""
     w = _World(monkeypatch)
     try:
         ph = w.galaxy.GetPhaserSystem()
-        counts = _InterruptingCounts(nc._counts)
-        monkeypatch.setattr(nc, "_counts", counts)
-        counts.armed = True
+        real = App.g_kUtopiaModule.GetGameTime
+        raising = []
+
+        def clock():
+            if raising:
+                raise raising[0]("in the detect gate's clock read")
+            return real()
+        monkeypatch.setattr(App.g_kUtopiaModule, "GetGameTime", clock)
+        raising.append(KeyboardInterrupt)
         with pytest.raises(KeyboardInterrupt):
             ph.StartFiring(w.vorcha)
-        counts.armed = False
         assert AttrView(ph)["_held_target"] is None
+        raising[0] = RuntimeError                   # the twin: an Exception
+        ph.StartFiring(w.vorcha)
+        assert AttrView(ph)["_held_target"] is w.vorcha
     finally:
         w.close()
 
@@ -246,15 +241,20 @@ class _LoggedReads(ws.PhaserSystem):
 
 @pytest.mark.parametrize("cls, fallback", [
     (_AnswersRadiation, ()), (_OnProperty, ()),
-    (_LoggedReads, ("prescan_kind", "session_target_list"))])
+    (_LoggedReads, ("prescan_kind",))])
 def test_unusual_attribute_reads_match(cls, fallback):
     """A system of an unusual class: the effects equal the Python body's.
     One whose reads go through its own __getattribute__ is not one the
-    rows stand for: the prescan falls back (counted prescan_kind) and the
-    K1 session reads its target list in Python (session_target_list)."""
+    rows stand for: the prescan falls back (counted prescan_kind). The K1
+    session reads its target list from the record whatever the class (C
+    runtime phase 2 Task 11: a weapon's `_target_list` is a C member, no
+    attribute for a __getattribute__ to see), so session_target_list is
+    never counted: since 297c8fe1d a non-subsystem's target-list read is
+    require_subsystem's TypeError, and the key stays an always-0 counter
+    (CC-6)."""
     def swap(w, mp):
         ph = w.galaxy.GetPhaserSystem()
-        on = ph._is_on      # owned by the row (Stage 7b): the descriptor
+        on = _sm.get(ph, '_is_on')      # owned by the row (Stage 7b): the descriptor
         ph.__class__ = cls
         if cls is _OnProperty:
             ph.__dict__["_is_on_raw"] = on
@@ -272,27 +272,21 @@ def test_unusual_attribute_reads_match(cls, fallback):
 
 def test_start_firing_writes_and_pushes_match():
     """The writes land as the Python descriptors' (the same rows and
-    `__dict__` side entries; an owned offset reads back a fresh point) and
-    nothing is left for the audit: the rows are not behind."""
+    `__dict__` side entries; an owned offset reads back a fresh point)."""
     def act(w, mp):
         ph = w.galaxy.GetPhaserSystem()
         ph.StartFiring(w.vorcha, TGPoint3(1.0, 2.0, 3.0))
         d = AttrView(ph)
         held = d["_held_offset"]
         first = (held.x, held.y, held.z, d["_held_target"] is w.vorcha)
-        nc.audit_mirror()
-        fails = list(nc.audit_failures())
         # A second call with the target already listed: no duplicate.
         ph.StartFiring(w.vorcha, None)
-        nc.audit_mirror()
-        return (first, _label(w, _writes(ph)), fails,
-                list(nc.audit_failures()))
+        return (first, _label(w, _writes(ph)))
     _, engine = _pair(_scene("nothing"), act)
-    first, writes, fails, fails2 = engine["outcome"][1]
+    first, writes = engine["outcome"][1]
     assert first == (("float", (1.0).hex()), ("float", (2.0).hex()),
                      ("float", (3.0).hex()), ("bool", True))
     assert writes[3] == [("str", "Vorcha")]
-    assert fails == [] and fails2 == []
 
 
 def test_start_firing_runs_the_real_session():
@@ -328,8 +322,8 @@ def test_overrides_and_patches_still_win(monkeypatch):
 
         # Torpedo kind: a finite empty ammo type posts can't-fire first.
         ammo = torps.GetCurrentAmmoType()
-        ammo._unlimited = False
-        ammo._available = 0
+        _sm.put(ammo, _unlimited=False)
+        _sm.put(ammo, _available=0)
         with fire_diff.EventLog(w) as log:
             before = _writes(torps)
             torps.StartFiring(v)
@@ -373,7 +367,7 @@ def _patch(patch, seen):
             mp.setattr(ws.WeaponSystem, "IsDisabled",
                        lambda s: rec("IsDisabled") or 1)
         elif patch == "child_is_disabled_instance":
-            for c in ph._children:
+            for c in _sm.get(ph, '_children'):
                 _instance_patch(w, c, "IsDisabled", lambda: rec("child") or 1)
         elif patch == "get_parent_ship_class":
             real = ws.ShipSubsystem.GetParentShip
@@ -393,14 +387,6 @@ def _patch(patch, seen):
         elif patch == "range_fn":
             mp.setattr(ws, "_target_within_range_gu",
                        lambda s, t, r: rec(("range", r)) or False)
-        elif patch == "descriptor_set":
-            # The fields StartFiring writes are owned (Stage 3b): their own
-            # __set__ is what a patch would have to reach.
-            for cls in (nc.OwnedField, nc._OwnedAggregate):
-                real = cls.__set__
-                mp.setattr(cls, "__set__",
-                           lambda d, o, v, _r=real: rec(d._name)
-                           or _r(d, o, v))
     return setup
 
 
@@ -412,15 +398,29 @@ def _rowless(what):
 
 
 #: The row-less object each patch's fallback scene uses: the target for a
-#: gate's patch; the system for the descriptor's (a holder with a row has
-#: its writes made natively, fallback or not: B5).
-_FALLBACK_OF = {"descriptor_set": "system"}
+#: gate's patch. (The one "system" entry, the descriptor __set__ patch's,
+#: left with the descriptors: T20 slice 20-G1.)
+_FALLBACK_OF = {}
 
 
+# (child_is_disabled_instance left with C runtime phase 2 Task 9: the
+# WeaponSystem aggregate is C, so a child's instance patch of IsDisabled is
+# reached by no native caller and no frozen body -- programme spec §3.2.
+# can_engage_instance and descriptor_set left with Task 11: StartFiring
+# calls the C `_can_engage` (method_table resolve_fixed; the patch is
+# pinned unseen, on the fallback too, by
+# test_an_instance_patch_of_can_engage_is_not_seen), and the fields it
+# writes are the weapon record's C members, with no descriptor __set__ for
+# a patch to reach. range_fn left with Task 11 fix round 1: the C
+# `_can_engage` computes the range through weapon_geometry.h, not through
+# the weapon_subsystems name, so a patch of `_target_within_range_gu` is
+# reached by no native caller and no frozen body -- pinned unseen, with its
+# Python callers still seeing it, by test_native_weapon_geometry.py's
+# test_a_patched_range_helper_reaches_python_callers_only.)
 @pytest.mark.parametrize("patch", [
     "gate_fn", "is_disabled_class",
-    "child_is_disabled_instance", "get_parent_ship_class", "implements",
-    "out_of_action", "can_engage_instance", "range_fn", "descriptor_set",
+    "get_parent_ship_class", "implements",
+    "out_of_action",
 ])
 def test_a_patch_is_called(patch):
     """On the fallback (a row-less target, or system) the old body calls the
@@ -480,6 +480,40 @@ def test_a_patch_of_its_own_surface_is_not_seen(patch):
     assert seen_py, "the patch was never reached"
     want = fire_diff.run("oracle", _scene("nothing"), act)
     got = fire_diff.run("engine", _scene("nothing", patched(seen_c)), act)
+    assert seen_c == []
+    assert got == want, fire_diff.first_difference(got, want)
+
+
+@pytest.mark.parametrize("rows", [True, False])
+def test_an_instance_patch_of_can_engage_is_not_seen(rows):
+    """C runtime phase 2 Task 11 (programme spec §3.2): StartFiring's
+    engageability gate calls the C `_can_engage` (method_table
+    resolve_fixed), with rows and on the fallback (a row-less system: the
+    old body, every gate by name; a row-less target no longer reaches this
+    gate, its detect gate refuses first): an instance patch of it is not called
+    and the effects are the unpatched Python body's under the same scene."""
+    def patched(seen):
+        def setup(w, mp):
+            ph = w.galaxy.GetPhaserSystem()
+            _instance_patch(w, ph, "_can_engage",
+                            lambda s, t: _outside_delivery(seen, "engage")
+                            or False)
+        return setup
+    setup = [] if rows else [_rowless("system")]
+    act = _fire_and_report(_PHASERS, _VORCHA)
+    seen_py, seen_c = [], []
+    fire_diff.run("oracle", _scene("nothing", *setup, patched(seen_py)), act)
+    assert seen_py, "the patch was never reached"
+    want = fire_diff.run("oracle", _scene("nothing", *setup), act)
+    got = fire_diff.run("engine", _scene("nothing", *setup, patched(seen_c)),
+                        act)
+    # The engine arm took the path its parameter names: natively with the
+    # rows, the fallback (the row-less system's) without them.
+    fallbacks = dict(nc.counts()["fire_fallbacks"])
+    if rows:
+        assert fallbacks == dict.fromkeys(fallbacks, 0), fallbacks
+    else:
+        assert fallbacks["prescan_system_row"] >= 1, fallbacks
     assert seen_c == []
     assert got == want, fire_diff.first_difference(got, want)
 

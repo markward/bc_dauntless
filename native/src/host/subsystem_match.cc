@@ -1,5 +1,8 @@
 // native/src/host/subsystem_match.cc -- see subsystem_match.h.
 #include "subsystem_match.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
+#include "ships_native.h"
+#include "subsystems_native.h"
 
 #include <cstddef>
 #include <vector>
@@ -18,23 +21,13 @@ std::vector<Row> g_table;
 PyObject* g_class_for_ct = nullptr;  // owned
 bool g_registered = false;
 
-// StartGetSubsystemMatch's candidate slots, in the deleted body's order.
-constexpr const char* kSlotNames[] = {
-    "_sensor_subsystem", "_impulse_engine_subsystem", "_warp_engine_subsystem",
-    "_torpedo_system",   "_phaser_system",            "_pulse_weapon_system",
-    "_tractor_beam_system", "_shield_subsystem",      "_power_subsystem",
-    "_repair_subsystem", "_cloaking_subsystem",       "_hull",
-};
-constexpr std::size_t kSlots = sizeof(kSlotNames) / sizeof(kSlotNames[0]);
-PyObject* g_slot_names[kSlots] = {};
+// StartGetSubsystemMatch's candidate slots: ships_native.h slot_of, in
+// GetSubsystems' order (C runtime phase 2 Task 13 fix round 1).
+constexpr std::size_t kSlots = dauntless::host::ships::kNumSlots;
 PyObject* g_condition_percentage = nullptr;
 
 bool init_names() {
     if (g_condition_percentage != nullptr) return true;
-    for (std::size_t i = 0; i < kSlots; ++i) {
-        g_slot_names[i] = PyUnicode_InternFromString(kSlotNames[i]);
-        if (g_slot_names[i] == nullptr) return false;
-    }
     g_condition_percentage = PyUnicode_InternFromString("GetConditionPercentage");
     return g_condition_percentage != nullptr;
 }
@@ -69,7 +62,7 @@ PyTypeObject* g_iter_type = nullptr;
 // GC support (the list_iterator it replaces was GC-tracked): the items are
 // strong references, so a cycle through an iterator kept on its ship must be
 // visible to the collector.
-int iter_traverse(PyObject* o, visitproc visit, void* arg) {
+int iter_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     auto* it = reinterpret_cast<MatchIter*>(o);
     Py_VISIT(Py_TYPE(o));
     for (Py_ssize_t k = it->i; k < it->n; ++k) Py_VISIT(it->items[k]);
@@ -185,8 +178,10 @@ PyObject* class_for(PyObject* ct) {
 // ── GetCombinedConditionPercentage ──────────────────────────────────────────
 
 PyObject* get_combined_condition_percentage(PyObject* self, PyObject*) {
-    if (!init_names()) return nullptr;
-    return PyObject_CallMethodNoArgs(self, g_condition_percentage);
+    // GetConditionPercentage's C function (C runtime phase 2 Task 9: native
+    // code never calls a patch or a subclass override; the descriptor's
+    // receiver is always a ShipSubsystem).
+    return subsystems::get_condition_percentage(self, nullptr);
 }
 
 // ── The match ───────────────────────────────────────────────────────────────
@@ -203,7 +198,9 @@ PyObject* start(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObjec
         for (PyObject* s : slots) Py_DECREF(s);
     };
     for (std::size_t i = 0; i < kSlots; ++i) {
-        PyObject* s = PyObject_GetAttr(self, g_slot_names[i]);
+        // The slot's C getter (ships_native.h; C runtime phase 2 Task 13
+        // fix round 1), never the bridge's owned descriptor.
+        PyObject* s = dauntless::host::ships::slot_of(self, static_cast<int>(i));
         if (s == nullptr) {
             drop();
             return nullptr;
@@ -313,17 +310,17 @@ PyObject* register_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 PyMethodDef register_def = {
     "subsystem_match_register",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&register_fn)), METH_FASTCALL,
+    cxx_errors::meth<&register_fn>(), METH_FASTCALL,
     "subsystem_match_register(table, class_for_ct): hold subsystem_types' CT -> class table "
     "and its subsystem_class_for_ct for StartGetSubsystemMatch (registered at that module's "
     "import)."};
 
 PyType_Slot iter_slots[] = {
-    {Py_tp_dealloc, reinterpret_cast<void*>(&iter_dealloc)},
-    {Py_tp_traverse, reinterpret_cast<void*>(&iter_traverse)},
-    {Py_tp_clear, reinterpret_cast<void*>(&iter_clear)},
-    {Py_tp_iter, reinterpret_cast<void*>(&iter_self)},
-    {Py_tp_iternext, reinterpret_cast<void*>(&iter_next)},
+    {Py_tp_dealloc, reinterpret_cast<void*>(cxx_errors::guarded<&iter_dealloc>)},
+    {Py_tp_traverse, reinterpret_cast<void*>(cxx_errors::nothrow<&iter_traverse>)},
+    {Py_tp_clear, reinterpret_cast<void*>(cxx_errors::guarded<&iter_clear>)},
+    {Py_tp_iter, reinterpret_cast<void*>(cxx_errors::guarded<&iter_self>)},
+    {Py_tp_iternext, reinterpret_cast<void*>(cxx_errors::guarded<&iter_next>)},
     {0, nullptr},
 };
 PyType_Spec iter_spec = {"_dauntless_host.subsystem_match_iterator",

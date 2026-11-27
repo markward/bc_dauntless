@@ -5,78 +5,9 @@
 // docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §5.2
 // B-construction and B-builder; our design unless labelled).
 //
-// THE MUTATORS. Each is the owned-field write of one engine/appc/ai.py
-// method, which keeps every SDK-visible statement around it in Python and
-// in order (SetScriptModule's import and class call, SetPreprocessingMethod's
-// optimized_version_of / pCodeAI / CodeAISet, AddCondition's AddHandler /
-// RegisterExternalFunctions / late SetActive, RandomAI's `_untried`):
-//
-//   ai_add_child(node, child[, priority])   PriorityListAI.AddAI (with a
-//        priority: `int(priority)`, appended, stable-sorted by priority) /
-//        SequenceAI.AddAI / RandomAI.AddAI (without): an EDIT of the owned
-//        `_ais` (the version kept), as `type(self)._ais.edit(self, ...)`.
-//        A third argument, None included, is a priority (`int(None)`
-//        raises TypeError, as before).
-//   ai_set_contained(node, child)           `self._contained_ai = child`
-//   ai_add_condition(node, cond)            `self._conditions =
-//                                            tuple(self._conditions) + (cond,)`
-//   ai_set_script_instance(node, inst)      `self._script_instance = inst`
-//   ai_set_preprocessing(node, method)      the one-argument form:
-//        `self._preprocessing_method = method`, then
-//        `self._preprocessing_instance = _AIScriptInstance(self)`
-//   ai_set_preprocessing(node, method, inst)  the two-argument form:
-//        `self._preprocessing_instance = inst`, then the method
-//
-// Each write is made in C, by its descriptor's main-thread rule (the row
-// writes, then the `__dict__` name popped, the side list and the keep), ONLY
-// when every condition that rule tests holds and is proven with no Python
-// code run: the node's metatype is `type`, the attribute resolves (MRO) to
-// the STOCK descriptor taken at install (an identity check: a subclass's own
-// descriptor is its own), the node sets (and for `_ais`, gets) attributes
-// generically, its instance dict is built with an exact int `_nslot` naming
-// a live AiNode row, this is native_combat's `_MAIN_IDENT` thread, and every
-// member's handle is answered by `_handle_of`'s rule (a member whose
-// `__dict__` is not a dict is not). Anything else -- no row, off the main
-// thread (the descriptors queue the write: the B1 review M-3 pattern), a
-// stale row, a class with its own `__setattr__` or descriptor, a node
-// declaring both focus fields, a priority past int64 (the descriptor's
-// refusal), a mirror refusal -- is the old statement through the
-// attributes, so the descriptor runs as it always did. No switch: one body,
-// whose stores the descriptors make when C cannot prove its own.
-//
-// The method flags a kept instance write records (`_method_flag`,
-// `_damage_event_flag`: native_combat's R14 rule) are computed in C by the
-// same MRO reads (`_PyType_Lookup`), for classes whose metatype is `type`;
-// any other class asks native_combat's Python function (exact). The
-// method-name table (`_method_ids` / `_method_names`) is native_combat's
-// own, appended in C as `_method_id` appends it.
-//
-// ASSUMED STOCK (our design; B5 review L3, L5). The identity proof above
-// is of the descriptor INSTANCE only. On the C path these are taken to be
-// the engine's own and are not consulted, so a spy or patch of one is not
-// seen there (engine-internal surface, not SDK or mod surface):
-//   * the stock descriptor CLASSES' methods (OwnedChildList.__get__ / edit /
-//     _set, OwnedRefList._write, OwnedKept._write,
-//     OwnedKeptInstance._row_write, OwnedKeptMethod.__set__ /
-//     _row_write, OwnedRef._write, OwnedScalar.__set__): C does what each
-//     does on the main thread with a row; only the paths C hands back (no
-//     row, off main, a stale `_nslot`) call them;
-//   * native_combat's helpers `_handle_of`, `_method_flag`, `_method_id`,
-//     `_write_focus_flags` and `_get_ident`: C applies their rules itself,
-//     and compares the thread with `_MAIN_IDENT` (a `_get_ident` patch,
-//     which some owned-field tests use, is invisible here);
-//   * ai.py's `_AIScriptInstance`, captured BY VALUE at install
-//     (`ai_mutators_install`): the one-argument SetPreprocessingMethod
-//     builds the instance from the captured class, so rebinding the module
-//     global later is not seen, where SetScriptModule's fallback (ai.py,
-//     Python) still reads the global at its call.
-// A future test that spies one of these for the AI fields must go through
-// a path C hands back, or patch the descriptor instance.
-// SetPreprocessingMethod on a node whose `_nslot` C cannot prove (stale, of
-// another kind, not an exact int) on the main thread is the descriptor's
-// `__set__` past its truth test: `_row_write(h, value, truth)` with the
-// truth C already took, so the method's truth test runs ONCE (B5 review
-// L2); with no `_nslot` or off the main thread, the descriptor's `_store`.
+// THE MUTATORS moved into the node methods (C runtime phase 2 Task 17:
+// ai_native_objects.h); this file keeps the method flags (the R14 rule, in
+// C, below), the method-name table and the BuilderAI activation.
 //
 // THE BUILDER. `aitree_activate_builder(ai)` (the walk's `activate_builder`
 // op calls `activate_builder` directly; ai_driver._activate_builder is a
@@ -97,13 +28,15 @@
 // as the body's IMPORT_NAME: the builtins' `__import__`), each builder looked
 // up per block at its call (`getattr(mod, func_name, None)`), the SDK call
 // `fn(ai._ship, *dep_args, **kwargs)` with a fresh kwargs dict (the body's
-// DICT_MERGE), the root write (`_contained_ai`, `_activated` as the
-// mutators: C where proven, else the attribute), then
-// `gc_freeze.note_growth()` by name. The error capture is the old `except
-// Exception as e`: `_activation_failed`, `(type(e).__name__, str(e))`,
-// `_status = US_DONE` (by name), each through the attribute, run as an
-// except block (the captured error is the handled exception, so an error
-// raised in it chains to it and `sys.exc_info()` names it); a BaseException
+// DICT_MERGE), the root write (`_contained_ai`, `_activated`: member_write,
+// the node's C member (ai_native_objects.h member_set) where its class
+// holds one, else the attribute), then `gc_freeze.note_growth()` by name.
+// The error capture is the old `except Exception as e`:
+// `_activation_failed` and `_status = US_DONE` (US_DONE read by name) by
+// member_write as the root write, `_activation_error = (type(e).__name__,
+// str(e))` through the attribute, run as an except block (the captured
+// error is the handled exception, so an error raised in it chains to it
+// and `sys.exc_info()` names it); a BaseException
 // that is not an Exception propagates with nothing set. The error messages
 // are the old f-strings'. The other builtins the old body called (list,
 // dict, len, getattr, type, str) are the interpreter's own: a patch of one
@@ -112,6 +45,8 @@
 
 #include <Python.h>
 
+#include <cstdint>
+
 namespace dauntless::host::ai_mutators {
 
 // The walk's op body (aitree.cc HostBridge::activate_builder): `ai`'s
@@ -119,11 +54,51 @@ namespace dauntless::host::ai_mutators {
 // a Python error set (a BaseException, or an error in the capture itself).
 int activate_builder(PyObject* ai, PyObject* driver_globals);
 
-// Add the bindings to `module`: the mutators above, aitree_activate_builder,
-// ai_mutators_install(stock, native_combat_globals) (engine.appc.ai at
-// import: the stock descriptors and _AIScriptInstance by name) and
-// aitree_builder_install(driver_globals) (engine.appc.ai_driver at import).
+// The method flags and the method-name table for the node methods (C
+// runtime phase 2 Task 20 slice 20-B1, Ruling T20-1 D9; our design). The
+// Python they were ported from is frozen in tests/helpers/
+// method_flag_oracle.py (`_method_flag(value, name)`,
+// `_damage_event_flag(value)`, `_method_id(value)`): TWINS, see the .cc.
+// The flags read no engine Python: a class whose metatype is not `type`
+// takes the oracle's statements in C (its metaclass hooks run, as there).
 // 0, or -1 with a Python error.
+int method_flag_of(PyObject* value, const char* name, std::int64_t* out);
+int damage_event_flag_of(PyObject* value, std::int64_t* out);
+// `value`'s id (an exact str; -1 for anything else), the name appended to
+// the process-global, append-only table first if it is new: id = the
+// table's size then. Main thread only (every caller refuses off it first).
+int method_id_of(PyObject* value, std::int64_t* out);
+// The table's name at `id` (`_method_names[id]`: a negative id counts from
+// the end, out of range is IndexError), a new reference; nullptr with the
+// error.
+PyObject* method_name_of(std::int64_t id);
+
+// THREADS (AB-2; checkpoint A sweep A10, tracks56 M-5): the binding
+// aitree_activate_builder refuses off the main thread FIRST, before any
+// block is read or builder called: RuntimeError "aitree_activate_builder:
+// off the main thread (the main thread); nothing was run". The
+// walk's op calls activate_builder only on the main thread. The install
+// (aitree_builder_install) refuses off it first too, before the held
+// globals are replaced (A10 fix round 1 m2).
+//
+// THE INSTALL'S PYTHON, CLASSIFIED (Ruling OVR-12; checkpoint A sweep):
+//   aitree_builder_install(ai_driver's module dict). The activation looks
+//       up, as the old body's globals: `__import__` (the builtins') and
+//       the block builders it then calls. KEEP, SDK-forced: a BuilderAI's
+//       blocks are functions of the SDK script module named at its
+//       creation. Also read by name there: `US_DONE` (a constant) and
+//       `gc_freeze`, whose `note_growth()` is called (our own Python, not
+//       SDK-forced: it could become a C constant and a C call; optional,
+//       not done).
+//   (ai_mutators_install, which handed C native_combat's module dict for
+//   the table and the Python flag rules, is gone with them: Task 20 slice
+//   20-B1.)
+//
+// Add the bindings to `module`: aitree_activate_builder,
+// aitree_builder_install(driver_globals) (engine.appc.ai_driver at import)
+// and the TEST-ONLY _test_method_flags / _test_method_id /
+// _test_method_name; make the module state (object's `__getattribute__`,
+// the unpack helpers). 0, or -1 with a Python error.
 int install(PyObject* module);
 
 }  // namespace dauntless::host::ai_mutators

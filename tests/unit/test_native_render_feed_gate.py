@@ -132,3 +132,16 @@ def test_profiler_line():
     nrf.note_path(ship, "cloak", False)     # 3 native, 1 Python, 1 change
     assert frame_profiler._render_feed_native_lines() == [
         "  render feed native: cloak 3/1 (1 changes)"]
+
+
+def test_a_player_whose_row_is_of_another_kind_is_refused_as_row_less():
+    """player_interp_mode reads the player's OBJECT row only (the deleted
+    native_combat.slot's rule, kept inline since T20 slice 20-Z; review Y
+    Z6b): a player whose row is of another kind (a subsystem's) answers
+    True with nothing pushed, as a row-less one -- never the cache's path
+    (an iid that is no InstanceId would answer False there)."""
+    from engine.appc.subsystems import ShipSubsystem
+    native_combat.configure({})
+    sub = ShipSubsystem("Not an object")
+    assert native_combat._h.handle_of(sub) is not None
+    assert nrf.player_interp_mode(sub, object(), True, None) is True

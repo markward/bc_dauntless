@@ -5,8 +5,8 @@ Builds a genus-asteroid ship the way tests/unit/test_rock_class.py::_make
 does -- a ShipProperty carrying App.GENUS_ASTEROID plus a HullProperty
 carrying the radius, run through SetupProperties, which (via
 engine.appc.ships.ShipClass.SetupProperties ->
-engine.rocks.rock.maybe_become_rock) switches the ship's __class__ to
-RockClass. Sized so its SCALED radius (engine.rocks.rock.effective_radius,
+the C MAYBE BECOME, native/src/host/rocks_native.h) sets the rock flag.
+Sized so its SCALED radius (engine.rocks.rock.effective_radius,
 never the raw GetRadius() a caller might reach for instead -- that ignores
 SetScale) comes out to exactly radius_gu: effective_radius reads
 rock.GetRadius() first, which SetupProperties never touches at ship
@@ -24,7 +24,7 @@ from engine.rocks.rock import effective_radius
 
 
 def make_major_rock(pSet, name, *, at=(0.0, 0.0, 0.0), radius_gu=3.0):
-    """Build a RockClass in *pSet*, positioned at *at*, whose
+    """Build a rock in *pSet*, positioned at *at*, whose
     effective_radius is exactly *radius_gu*. Returns the rock."""
     ship = ShipClass_Create(name)
     ps = ship.GetPropertySet()

@@ -31,7 +31,6 @@ def test_native_power_rule_reads_the_classes_that_implement_the_getter():
     the row's power_kind (0-2: the PoweredSubsystem classes). The two must
     name the same engine classes (Mark's ruling 2026-11-13)."""
     import engine.appc.weapon_subsystems  # noqa: F401 - registers classes
-    from engine.appc import native_combat
     from engine.appc.subsystems import ShipSubsystem
 
     seen, todo = set(), [ShipSubsystem]
@@ -45,7 +44,7 @@ def test_native_power_rule_reads_the_classes_that_implement_the_getter():
                       if c.__module__.startswith("engine.")]
     assert len(engine_classes) > 10
     for cls in engine_classes:
-        native = native_combat._power_kind(cls) in (0, 1, 2)
+        native = _h.test_class_facts_of_class(cls)["power_kind"] in (0, 1, 2)
         # implements()'s rule, on the class: defined somewhere in its MRO.
         has = any("GetPowerPercentageWanted" in k.__dict__
                   for k in cls.__mro__)

@@ -10,6 +10,8 @@ float.hex() against `subsystems._subsystem_world_position` and
 `subsystems.target_offset_world`, seeded random.Random(20261101), 2,000
 cases each: no tolerance anywhere.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import random
@@ -32,6 +34,7 @@ from engine.appc import articulation, part_pose  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_severance, physical_parents  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
+from tests.helpers import oracle_subsystem_mount as osm
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 
@@ -70,7 +73,7 @@ def scene():
     """A Bird of Prey (rigged: both wings) and a Galaxy (no rig), one set,
     native combat on, the BoP's leaf known."""
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_part_pose_geometry")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")
@@ -88,7 +91,7 @@ def scene():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _row(obj):
@@ -110,7 +113,7 @@ def _walk(ship):
             return
         seen.add(id(sub))
         out.append(sub)
-        for c in getattr(sub, "_children", None) or ():
+        for c in _sm.get(sub, '_children', None) or ():
             visit(c)
     for s in ship.GetSubsystems():
         visit(s)
@@ -164,11 +167,11 @@ def _pose_wings(rng, bop):
                  other: (_near_identity(rng) if rng.random() < 0.5
                          else part_pose.IDENTITY)}
     articulation.force_state_poses(bop, poses)
-    assert nc._posed_flag(bop) == 1
+    assert _h.part_posed_flag(bop) == 1
 
 
 def _python_mount(sub, ship):
-    return ss._subsystem_world_position(sub, ship)
+    return osm._subsystem_world_position(sub, ship)
 
 
 def _unposed_mount(sub, ship):
@@ -214,7 +217,7 @@ def test_mount_matches_subsystem_world_position(scene):
     for _ in range(120):
         step_articulation(bop, DT)
         nc.resolve_stale_part_slots([bop])
-        if nc._posed_flag(bop):
+        if _h.part_posed_flag(bop):
             moved += _compare_mounts(bop, subs)
             mid += bool(articulation.transitions_of(bop))
     assert mid > 0
@@ -247,7 +250,7 @@ def test_identity_mount_keeps_negative_zero(scene):
                is not None and s is not bop.GetHull())
     physical_parents.set_preview(
         LEAF, {physical_parents.property_of(sub).GetName(): WINGS[0]})
-    sub._position = TGPoint3(-0.0, -0.0, -0.0)
+    _sm.put(sub, _position=TGPoint3(-0.0, -0.0, -0.0))
     bop.SetTranslateXYZ(-0.0, -0.0, -0.0)
     bop.SetMatrixRotation(TGMatrix3())
     for ident in (part_pose.IDENTITY,
@@ -269,7 +272,7 @@ def test_identity_mount_keeps_negative_zero(scene):
 
 def _mounted(ship):
     return [(s, p) for s, p in part_severance._mounted_subsystems(ship)
-            if s.__dict__.get("_nslot") is not None]
+            if handle_of(s) is not None]
 
 
 def test_target_offset_matches_python(scene):
@@ -311,7 +314,7 @@ def test_target_offset_matches_python(scene):
             target = rng.choice((galaxy, bop))
             if target is bop:
                 articulation.force_pose(bop, None)
-                assert nc._posed_flag(bop) == 0
+                assert _h.part_posed_flag(bop) == 0
             _place(rng, target)
             target.SetScale(scale)
             if rng.random() < 0.5:
@@ -481,7 +484,14 @@ def test_slot_past_the_table_raises_part_stale(scene):
     nc.resolve_stale_part_slots([bop])
     sub, _point = next((s, p) for s, p in _mounted(bop)
                        if _row(s)["part_slot"] >= 0)
-    _h.combat_set_part_slot(_slot(sub), 7, _h.combat_part_gen())
+    # The table emptied under the slots (the TEST-ONLY pose-table push with
+    # no names; T20 slice 20-G5b deleted the generic combat_set_part_slot
+    # that moved the slot past the table instead): the slot, current, now
+    # indexes past it.
+    gen = _h.combat_part_gen()
+    _h.test_push_pose_table(bop, _slot(bop), 1, ())
+    assert _row(bop)["part_poses"] == []
+    assert _row(sub)["part_slot"] >= 0 and _row(sub)["part_gen"] == gen
     with pytest.raises(ValueError, match="part_stale"):
         _h.combat_test_mount_position(_slot(sub), -1)
 
@@ -491,15 +501,18 @@ def test_slot_past_the_table_raises_part_stale(scene):
 def test_unposed_path_unchanged(scene):
     bop, galaxy = scene
     rng = random.Random(SEED + 2)
+    # The slots resolved, CURRENT, while the table is empty (unposed): read,
+    # they would be stale (past the empty table) and raise. (T20 slice
+    # 20-G5b: written so by the engine's own resolve, the generic
+    # combat_set_part_slot gone.)
     articulation.force_pose(bop, None)
-    assert nc._posed_flag(bop) == 0 and nc._posed_flag(galaxy) == 0
+    _h.part_resolve(bop)
+    assert _h.part_posed_flag(bop) == 0 and _h.part_posed_flag(galaxy) == 0
     assert _row(bop)["part_poses"] == []
     gen = _h.combat_part_gen()
-    # Garbage, CURRENT slots everywhere: read, they would be stale (past the
-    # empty table) and raise.
     subs = _walk(bop) + _walk(galaxy)
-    for sub in subs:
-        _h.combat_set_part_slot(_slot(sub), 5, gen)
+    assert [s for s in _walk(bop)
+            if _row(s)["part_slot"] >= 0 and _row(s)["part_gen"] == gen]
     mounts = _mounted(bop) + _mounted(galaxy)
     for case in range(CASES):
         ship = rng.choice((bop, galaxy))
@@ -521,3 +534,139 @@ def test_unposed_path_unchanged(scene):
         assert _hx(got) == _hx(want), case
     bop.SetScale(1.0)
     galaxy.SetScale(1.0)
+
+
+# ── THE MOUNT's production bindings (T20 slice 20-Xb X-1b) ──────────────────
+# _dauntless_host.subsystem_world_position(sub, ship=None) and
+# subsystem_world_position_at(sub, ship, loc, rot) against the deleted Python
+# (the frozen oracle), bit for bit, distinct values per case, with the slot
+# current (the twin) and stale (THE PORT), and with an explicit pose.
+
+def _paths():
+    return dict(_h.test_mount_fallbacks())
+
+
+def test_the_production_mount_is_the_deleted_pythons(scene):
+    bop, galaxy = scene
+    rng = random.Random(SEED + 500)
+    subs = _walk(bop)
+    before = _paths()
+    moved = 0
+    for case in range(300):
+        _place(rng, bop)
+        _pose_wings(rng, bop)
+        nc.resolve_stale_part_slots([bop])
+        if case % 2:
+            nc.bump_part_gen()                    # every slot stale: the port
+        sub = rng.choice(subs)
+        for ship_arg in (None, bop):
+            want = osm.subsystem_world_position(sub, ship_arg)
+            assert _hx(_h.subsystem_world_position(sub, ship_arg)) == _hx(want), (
+                case, sub.GetName())
+            moved += _hx(want) != _hx(_unposed_mount(sub, ship_arg))
+        loc = TGPoint3(*(rng.uniform(-900.0, 900.0) for _ in range(3)))
+        rot = TGMatrix3()
+        rot.set_from_tuple(tuple(c for row in _rand_rot(rng) for c in row))
+        assert _hx(_h.subsystem_world_position_at(sub, bop, loc, rot)) == _hx(
+            osm.subsystem_position_at_pose(sub, bop, loc, rot)), case
+    grew = {k: v - before.get(k, 0) for k, v in _paths().items()
+            if v != before.get(k, 0)}
+    assert grew.get("native", 0) > 100 and grew.get("stale_slot", 0) > 100, grew
+    assert moved > 30, moved                      # the pose is not vacuous
+
+
+def test_the_at_pose_mount_of_a_mountless_object_is_the_given_location(scene):
+    """The deleted _mount_at_pose: no TGPoint3 mount -> the pose's location
+    (a property-like double with no GetPosition), the rotation unread."""
+    bop, _galaxy = scene
+
+    class _NoMount:
+        pass
+    loc = TGPoint3(3.5, -2.25, 9.0)
+    got = _h.subsystem_world_position_at(_NoMount(), bop, loc, object())
+    assert _hx(got) == _hx(osm.subsystem_position_at_pose(
+        _NoMount(), bop, loc, object())) == _hx(loc)
+
+
+def test_an_unencodable_pose_table_is_counted_and_the_port_answers(
+        scene, monkeypatch):
+    """THE MOUNT's case (2): a posed ship whose pose table cannot be
+    encoded keeps its slots stale for good; the twin's PartStale is
+    counted "stale_unencodable" and THE PORT answers the deleted Python's
+    mount bit for bit (20-M M4; the 20-Xb review Y probe P1's scene)."""
+    from tests.helpers import art_members
+    bop, _galaxy = scene
+    rng = random.Random(SEED + 900)
+    _place(rng, bop)
+    # ONE wing posed, the other absent from the poses: every table push
+    # reads part_pose.IDENTITY for it, so with IDENTITY broken every push
+    # fails (a real case (2), not a one-off test push).
+    art_members.put(bop, poses={WINGS[0]: _rand_pose(rng)})
+    nc.resolve_stale_part_slots([bop])
+    h = _h.handle_of(bop)
+    names = tuple(_h.part_pose_names(bop))
+    with monkeypatch.context() as mp:
+        mp.setattr(part_pose, "IDENTITY", None)
+        assert _h.test_push_pose_table(bop, h, 1, names) is False
+        subs = _walk(bop)
+        before = _paths()
+        got = [_h.subsystem_world_position(sub, a) for sub in subs
+               for a in (None, bop)]
+        after = _paths()
+    grew = {k: v - before.get(k, 0) for k, v in after.items()
+            if v != before.get(k, 0)}
+    want = [osm.subsystem_world_position(sub, a) for sub in subs
+            for a in (None, bop)]
+    assert [_hx(g) for g in got] == [_hx(w) for w in want]
+    assert grew.get("stale_unencodable", 0) > 0, grew
+    assert "stale_slot" not in grew, grew
+
+
+@pytest.mark.parametrize("which", ["world", "at"])
+def test_a_mount_read_holds_nothing_a_collection_can_change(scene, which):
+    """CPA-66: the read called bare with a collection due at its first
+    tracked allocation, whose callback runs THE MOUNT for another
+    subsystem (re-entrant) and re-poses nothing: the outer answer is the
+    one asked alone. Neither binding holds a C record or scratch across an
+    allocation (the twin copies its answer; the port reads getters)."""
+    import gc
+    bop, galaxy = scene
+    rng = random.Random(SEED + 600)
+    _place(rng, bop)
+    _pose_wings(rng, bop)
+    nc.resolve_stale_part_slots([bop])
+    nc.bump_part_gen()                            # the port: getters, allocations
+    subs = _walk(bop)
+    sub, other = subs[1], subs[-1]
+    loc = TGPoint3(12.0, -7.0, 4.5)
+    rot = TGMatrix3()
+
+    def read(s):
+        if which == "world":
+            return _hx(_h.subsystem_world_position(s, bop))
+        return _hx(_h.subsystem_world_position_at(s, bop, loc, rot))
+    want, other_want = read(sub), read(other)
+    ran = []
+
+    def meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(read(other))
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        gc.callbacks.append(meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = read(sub)
+    finally:
+        gc.disable()
+        if meanwhile in gc.callbacks:
+            gc.callbacks.remove(meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+        del hold
+    assert ran == [other_want]
+    assert got == want

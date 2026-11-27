@@ -15,6 +15,8 @@ controller's emitting state.
 """
 import pytest
 
+import _dauntless_host as _h
+
 import App
 from engine import host_io, host_loop
 from engine.appc import light_emitters, particles
@@ -22,6 +24,8 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.properties import SubsystemProperty, TGModelPropertySet
 from engine.host_loop import _build_emitter_light_render_data
 from tests.helpers.viewed_set import release_viewed_set, viewed_set
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 NACELLE_PART = 2
 NACELLE_PT = (2.0, 0.0, 0.0)     # ship units, labelled NACELLE_PART
@@ -78,10 +82,11 @@ class _FakeRenderer:
         pass
 
 
-class _LitShip:
+class _LitShip(ArtShip):
     """An unrigged hull with BlinkingLightProperty lights at `points`."""
 
     def __init__(self, points, scale=1.0):
+        super().__init__()
         self._pset = TGModelPropertySet()
         for i, xyz in enumerate(points):
             p = App.BlinkingLightProperty_Create("L%d" % i)
@@ -90,6 +95,7 @@ class _LitShip:
             p.SetPosition(pt)
             self._pset.AddToSet("Scene Root", p)
         self._scale = scale
+        self.SetScale(scale)                # the record's too: C reads it
 
     def GetPropertySet(self): return self._pset
     def GetName(self): return "USS Unrigged"
@@ -209,7 +215,7 @@ class _HealthySub:
     def IsDisabled(self): return False
 
 
-class _EmitterShip:
+class _EmitterShip(ArtShip):
     def GetWorldLocation(self): return TGPoint3(0.0, 0.0, 0.0)
     def GetContainingSet(self): return viewed_set()
     def GetScale(self): return 1.0
@@ -262,12 +268,14 @@ class _Sub:
     def IsDestroyed(self): return self.condition <= 0.0
 
 
-class _BreakShip:
+class _BreakShip(ArtShip):
     def __init__(self, subs):
+        super().__init__()
         self._subs = list(subs)
         self._loc = TGPoint3(0, 0, 0)
         self._rot = TGMatrix3()
-        self._articulation_poses = {}
+        self.SetRadius(3.5); self.SetMass(120.0)   # the record's: C reads it
+        art_members.put(self, poses={})
 
     def GetRadius(self): return 3.5
     def GetWorldLocation(self): return self._loc
@@ -285,7 +293,8 @@ def _breakup(monkeypatch):
     from engine.appc import hull_breakup
 
     dc.clear(True); dg.reset(); hull_breakup.reset(); particles.reset()
-    monkeypatch.setattr(dc, "spawn", lambda *a, **k: ("chunk", a[0]))
+    from tests.helpers import chunk_spawn
+    chunk_spawn.intercept(monkeypatch, lambda *a, **k: ("chunk", a[0]))
     yield hull_breakup
     dc.clear(True); dg.reset(); hull_breakup.reset(); particles.reset()
 
@@ -325,6 +334,115 @@ def test_particle_emitters_inside_a_lost_part_stop(native, _breakup,
     assert not smoke_on_nacelle.is_emitting()
     assert from_bridge.is_emitting()
     assert smoke_on_body.is_emitting()
+
+
+def test_the_silencer_calls_the_c_stop_emitting_not_the_class_patch(
+        native, _breakup, monkeypatch):
+    """Checkpoint A sweep A8c-4 (Ruling OVR-1 option A): the silencer's
+    stop_emitting is the controller's C function (call_native), so a
+    class-level patch is not called (a Python caller still reaches it), and
+    the emitter on the lost part stops."""
+    native(51)
+    nacelle = _Sub(NACELLE_PT, "Port Warp")
+    ship = _BreakShip([nacelle, _Sub(BODY_PT, "Bridge")])
+    from_nacelle = _controller(nacelle)
+    patched = []
+    monkeypatch.setattr(particles.AnimTSParticleController, "stop_emitting",
+                        lambda self: patched.append(self))
+    monkeypatch.setattr(host_io, "hull_split_parts", lambda iid: [{
+        "parts": [NACELLE_PART], "instance_id": 61, "voxels": 600,
+        "total_voxels": 4000, "centroid": (2.0, 0.0, 0.0),
+        "bounds_min": (1.5, -0.5, -0.5), "bounds_max": (2.5, 0.5, 0.5),
+        "radius_gu": 0.75}])
+    _breakup.after_wear(ship, 51, now=10.0)
+    assert nacelle.IsDestroyed()
+    assert patched == []
+    assert not from_nacelle.is_emitting()
+    from_nacelle.stop_emitting()                  # a Python caller: the patch
+    assert patched == [from_nacelle]
+
+
+class _ArmingSub:
+    """Visited last by the severance's subsystem walk, and never inside
+    (no position). Its GetPosition is the last Python before the silencer
+    reads the registry: it empties the list free list (each list kept, so
+    the silencer's list is a real allocation), leaves gen-0 over its
+    threshold and arms `armed` for the one collection that allocation
+    runs."""
+
+    def __init__(self, armed):
+        self._armed = armed
+        self.kept = []
+
+    def GetPosition(self):
+        import gc
+        gc.disable()
+        for _ in range(200):
+            self.kept.append([])
+        self._armed.append(True)
+        gc.set_threshold(1)
+        gc.enable()
+        return None
+
+
+def test_a_registry_shrinking_while_the_silencers_list_is_built(
+        native, _breakup, monkeypatch):
+    """Checkpoint A sweep A7-X7 (memory safety): the silencer's C read of
+    the registry (particle_records.cc active_list) allocates its list, and
+    that allocation can run a collection whose Python (a finaliser; here a
+    gc callback) deregisters a controller. The list is filled from a
+    snapshot taken first, never to the registry's changed length: no
+    unfilled (NULL) slot is handed on, and the walk silences as before.
+
+    The drop must land INSIDE active_list, after its snapshot and before
+    its list exists (checkpoint A sweep A4, A7ac-m1): `spare` emits from
+    the lost nacelle, so the silencer stops it only if the list it walked
+    holds it (the snapshot was taken before the drop). At the collection
+    no Python list holds `spare` yet (the silencer's list is not built),
+    `spare` is still emitting (not yet walked), and the frame under the
+    callback is this test's (no Python ran between the walk's C and the
+    collection)."""
+    import gc
+    import sys
+    native(51)
+    nacelle = _Sub(NACELLE_PT, "Port Warp")
+    bridge = _Sub(BODY_PT, "Bridge")
+    armed = []
+    ship = _BreakShip([nacelle, bridge, _ArmingSub(armed)])
+    from_nacelle = _controller(nacelle)
+    from_bridge = _controller(bridge)
+    spare = _controller(nacelle)
+    dropped = []
+    seen = {}
+    test_code = sys._getframe(0).f_code
+    monkeypatch.setattr(host_io, "hull_split_parts", lambda iid: [{
+        "parts": [NACELLE_PART], "instance_id": 61, "voxels": 600,
+        "total_voxels": 4000, "centroid": (2.0, 0.0, 0.0),
+        "bounds_min": (1.5, -0.5, -0.5), "bounds_max": (2.5, 0.5, 0.5),
+        "radius_gu": 0.75}])
+
+    def drop_spare(phase, info):
+        if phase == "start" and armed and not dropped:
+            dropped.append(True)
+            seen["caller"] = sys._getframe(1).f_code
+            seen["lists"] = sum(1 for r in gc.get_referrers(spare)
+                                if type(r) is list)
+            seen["emitting"] = spare.is_emitting()
+            particles.deregister(spare)
+    threshold = gc.get_threshold()
+    gc.callbacks.append(drop_spare)
+    try:
+        _breakup.after_wear(ship, 51, now=10.0)
+    finally:
+        gc.set_threshold(*threshold)
+        gc.enable()
+        gc.callbacks.remove(drop_spare)
+    assert armed and dropped
+    assert seen == {"caller": test_code, "lists": 0, "emitting": True}
+    assert spare not in particles.active()
+    assert not spare.is_emitting()
+    assert nacelle.IsDestroyed() and not from_nacelle.is_emitting()
+    assert from_bridge.is_emitting()
 
 
 # ── label cache (per-frame cost after a severance) ───────────────────────────
@@ -372,14 +490,14 @@ def test_mission_session_teardown_forgets_part_labels(native, _viewed):
     ship = _EmitterShip()
     n.mask = 1 << NACELLE_PART
     _emitter_lights(ship, 45, NACELLE_PT)
-    assert 45 in hull_breakup._part_labels
+    assert 45 in _h.breakup_state()["part_labels"]
 
     class _R:
         def destroy_instance(self, iid): pass
     sess = host_loop.MissionSession(mission_name="t")
     sess.ship_instances[ship] = 45
     sess.teardown(_R())
-    assert 45 not in hull_breakup._part_labels
+    assert 45 not in _h.breakup_state()["part_labels"]
 
 
 def test_a_failed_label_lookup_is_not_cached(native, monkeypatch):

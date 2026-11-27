@@ -11,6 +11,8 @@
 
 #include <Python.h>
 
+#include "cxx_errors.h"  // THE GUARD: native_context_def registers through it
+
 #include <vector>
 
 namespace nativectx {
@@ -46,7 +48,7 @@ inline PyObject* native_context_fn(PyObject*, PyObject*) {
 }
 
 inline PyMethodDef native_context_def = {
-    "native_context", &native_context_fn, METH_NOARGS,
+    "native_context", ::dauntless::host::cxx_errors::meth<&native_context_fn>(), METH_NOARGS,
     "native_context(): the innermost native body this thread is in, "
     "\"engine\", \"stand-in\" or \"delivery\" (spec B11), or None outside every one."};
 

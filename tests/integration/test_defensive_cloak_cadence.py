@@ -13,13 +13,14 @@ from engine.appc.ships import ShipClass
 from engine.appc.ai import ArtificialIntelligence
 from engine.appc.subsystems import CloakingSubsystem, HullSubsystem, PowerSubsystem
 from engine.appc.properties import PowerProperty
+from tests.helpers import ai_fields
 
 
 class _InertAI(ArtificialIntelligence):
     """Minimal AI whose SDK tick is a harmless no-op: tick_ai's type-dispatch
     matches none of the leaf AI classes (BuilderAI/PreprocessingAI/
     ConditionalAI/PriorityListAI/SequenceAI/RandomAI/PlainAI) and falls
-    through to `return ai._status`. Used so a ship that EXITS defensive mode
+    through to `return ai_fields.attr(ai, "_status")`. Used so a ship that EXITS defensive mode
     and resumes its SDK AI doesn't crash the loop.
 
     Subclasses ArtificialIntelligence (rather than duck-typing _status/

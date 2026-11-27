@@ -13,7 +13,10 @@ M5, R2, R4, R5).
 * R5: the zero crossings (hull cascade, breach arm) follow the same rule.
 * R4: clearing invincibility does not kill retroactively.
 """
+from tests.helpers import sub_members as _sm
 import pytest
+
+import App
 
 from engine.appc import effect_queue, ship_death, subsystem_cascade, warp_core_breach
 from engine.appc.combat import apply_hit
@@ -22,6 +25,8 @@ from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import (HullSubsystem, PowerSubsystem,
                                     SensorSubsystem, ShieldSubsystem)
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +52,7 @@ def _ship(name="Keldon", hull_max=1000.0, face_max=1000.0):
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, face_max)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 
@@ -103,34 +108,60 @@ def test_invincible_ship_at_hull_zero_keeps_its_systems():
     assert subsystem_cascade.entries() == []
 
 
-def test_invincible_ship_reactor_at_zero_does_not_arm_a_breach(monkeypatch):
-    armed = []
-    monkeypatch.setattr(warp_core_breach, "arm", lambda s: armed.append(s))
+# The breach is armed in C (death_native.cc route_zero_crossing, the
+# plant's native _trigger_breach -> damage_queues::breach_arm), never through
+# the module name: the live signal is the breach queue's readback, with a
+# mortal twin that must arm (checkpoint A sweep A4, CPA-11).
+
+def _reactor_ship(invincible):
     ship = _ship()
     core = PowerSubsystem("Warp Core")
     core.SetMaxCondition(500.0)
     ship.SetPowerSubsystem(core)
-    ship.SetInvincible(1)
+    ship.SetInvincible(invincible)
+    return ship, core
+
+
+def _reactor_to_zero_by_damage(invincible):
+    ship, core = _reactor_ship(invincible)
     ship.DamageSystem(core, 900.0)
     effect_queue.boundary()
-    assert armed == []
+    return ship
 
 
-def test_invincible_ship_destroyed_reactor_does_not_breach_on_update(monkeypatch):
-    """The plant's own destroyed-reactor trigger (the plant's native tick, THE POWER PIECE ->
-    _trigger_breach) honours invincibility too: no breach, no death."""
-    armed = []
-    monkeypatch.setattr(warp_core_breach, "arm", lambda s: armed.append(s))
-    ship = _ship()
-    core = PowerSubsystem("Warp Core")
-    core.SetMaxCondition(500.0)
-    ship.SetPowerSubsystem(core)
-    ship.SetInvincible(1)
-    core._condition = 0.0                 # destroyed, by whatever path
+def _reactor_destroyed_then_ticked(invincible):
+    ship, core = _reactor_ship(invincible)
+    _sm.put(core, _condition=0.0)                 # destroyed, by whatever path
     tick_subsystem(core, 1.0 / 60.0)
     effect_queue.boundary()
-    assert armed == []
+    return ship
+
+
+def test_invincible_ship_reactor_at_zero_does_not_arm_a_breach():
+    _reactor_to_zero_by_damage(1)
+    assert warp_core_breach.armed() == []
+    assert warp_core_breach.breached() == []
+
+
+def test_mortal_ship_reactor_at_zero_arms_a_breach():
+    """The twin: the same zero crossing on a mortal ship arms it."""
+    ship = _reactor_to_zero_by_damage(0)
+    assert warp_core_breach.armed() == [ship]
+
+
+def test_invincible_ship_destroyed_reactor_does_not_breach_on_update():
+    """The plant's own destroyed-reactor trigger (the plant's native tick, THE POWER PIECE ->
+    _trigger_breach) honours invincibility too: no breach, no death."""
+    ship = _reactor_destroyed_then_ticked(1)
+    assert warp_core_breach.armed() == []
+    assert warp_core_breach.breached() == []
     assert ship.IsDying() == 0
+
+
+def test_mortal_ship_destroyed_reactor_breaches_on_update():
+    """The twin: the same tick on a mortal ship arms the breach."""
+    ship = _reactor_destroyed_then_ticked(0)
+    assert warp_core_breach.armed() == [ship]
 
 
 def test_invincible_subsystem_takes_nothing():
@@ -138,7 +169,7 @@ def test_invincible_subsystem_takes_nothing():
     sensor = SensorSubsystem("Sensor Array")
     sensor.SetMaxCondition(400.0)
     sensor.SetRadius(5.0)
-    sensor._position = TGPoint3(0.0, 10.0, 0.0)
+    _sm.put(sensor, _position=TGPoint3(0.0, 10.0, 0.0))
     ship.SetSensorSubsystem(sensor)
     sensor.SetInvincible(1)
     apply_hit(ship, 300.0, TGPoint3(0, 10, 0), source=None,
@@ -246,46 +277,67 @@ def test_clearing_invincibility_does_not_kill_retroactively():
     assert ship.IsDying() == 1
 
 
+def _exploding(monkeypatch):
+    """(source, firing player id) per ET_OBJECT_EXPLODING: the death check
+    begins the death in C (Task 12 slice 3), so the death is read off its
+    event and the death table, not a ship_death.begin spy."""
+    seen = []
+
+    def spy(evt, _orig):
+        if evt.GetEventType() == App.ET_OBJECT_EXPLODING:
+            seen.append((evt.GetSource(), evt.GetFiringPlayerID()))
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
+    return seen
+
+
 def test_the_death_carries_the_killer(monkeypatch):
-    begun = []
-    monkeypatch.setattr(ship_death, "begin",
-                        lambda s, killer=None: begun.append((s, killer)))
+    seen = _exploding(monkeypatch)
     ship = _ship()
     shooter = _ship("Shooter")
     ship.DamageSystem(ship.GetHull(), 5000.0, shooter)
     effect_queue.boundary()
-    assert begun == [(ship, shooter)]
+    assert seen == [(ship, shooter.GetObjID())]
+    assert [e["ship"] for e in ship_death.entries()] == [ship]
+    ship_death.reset()
 
 
 def test_two_fatal_writes_begin_one_death(monkeypatch):
-    begun = []
-    real = ship_death.begin
-
-    def spy(s, killer=None):
-        begun.append(s)
-        real(s, killer=killer)
-    monkeypatch.setattr(ship_death, "begin", spy)
+    seen = _exploding(monkeypatch)
     ship = _ship()
     ship.DamageSystem(ship.GetHull(), 5000.0)
     ship.DamageSystem(ship.GetHull(), 5000.0)
     effect_queue.boundary()
-    assert begun == [ship]
+    assert [s for s, _id in seen] == [ship]
+    assert [e["ship"] for e in ship_death.entries()] == [ship]
     ship_death.reset()
 
 
 def test_severed_critical_subsystem_kills(monkeypatch):
     """R2: a part carrying a critical subsystem severs -> the ship dies at
     the boundary (the old severance bypass is closed)."""
-    from engine.appc import articulation, part_severance, physical_parents
+    # The severance is C (Task 12 slice 3d): the part comes from the
+    # subsystem's physical parent (physical_parents.property_of, still
+    # Python and called by name), on a real mounted critical subsystem.
+    from engine.appc import part_severance, physical_parents
     ship = _ship()
-    hull = ship.GetHull()
-    monkeypatch.setattr(articulation, "leaf_for", lambda s: None)
-    monkeypatch.setattr(part_severance, "_mounted_subsystems",
-                        lambda s: [(hull, (0.0, 0.0, 0.0))])
-    monkeypatch.setattr(physical_parents, "property_of", lambda s: None)
-    monkeypatch.setattr(physical_parents, "part_for_property",
-                        lambda leaf, prop, point, iid: "saucer")
-    assert part_severance._destroy_subsystems_on_part(ship, "saucer") == [hull]
+    sensor = SensorSubsystem("Sensor Array")
+    sensor.SetMaxCondition(100.0)
+    sensor.SetCritical(1)
+    _sm.put(sensor, _position=TGPoint3(0.0, 1.0, 0.0))
+    ship.SetSensorSubsystem(sensor)
+
+    class _OnSaucer:
+        def GetPhysicalParent(self):
+            return "saucer"
+
+        def GetName(self):
+            return "Sensor Array"
+    monkeypatch.setattr(physical_parents, "property_of",
+                        lambda s: _OnSaucer() if s is sensor else None)
+    assert part_severance._destroy_subsystems_on_part(ship, "saucer") == [
+        sensor]
+    assert sensor.GetCondition() == 0.0
     effect_queue.boundary()
     assert ship.IsDying() == 1
 
@@ -346,7 +398,7 @@ def test_a_kill_waits_for_the_boundary(monkeypatch):
             order.append(evt.GetEventType())
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     ship = _ship()
     _drop_shields(ship)
     apply_hit(ship, 5000.0, TGPoint3(0, 10, 0), source=None)

@@ -1,7 +1,15 @@
 """Identity-hiding media (spec: 'Unknown by medium')."""
+from tests.helpers import sub_members as _sm
 from engine.appc import sensor_media, sensor_dials
 from engine.appc import sensor_detection as sd
 import engine.rocks.far_tier as far_tier
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 class _Obj:
@@ -79,8 +87,8 @@ def test_perception_hides_subsystems_for_known_contact_in_a_field(monkeypatch):
     player.SetName("player")
     player.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     player.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(player, "player")
@@ -93,8 +101,9 @@ def test_perception_hides_subsystems_for_known_contact_in_a_field(monkeypatch):
     # A known contact in a field reads Unknown (shows_identity) unless it was
     # scanned within the continuity window -- so give it a fresh scan glimpse:
     # its NAME is shown, and its subsystems must STILL be hidden by the medium.
-    from engine.appc import sensor_contacts
-    sensor_contacts._scanned_at[enemy] = sensor_contacts._now()
+    import App
+    import _dauntless_host as _h
+    _h.sensor_contacts_test_set_scanned(enemy, App.g_kUtopiaModule.GetGameTime())
 
     got = perceived_by(player)
 
@@ -107,9 +116,13 @@ def test_perceived_by_samples_concealment_once_per_contact(monkeypatch):
     """Review round 1: `concealment_at` is a density-field sample, not a
     cheap read, and before this fix `perceived_by` took it twice per
     identified contact every frame -- once inside can_detect's nebula gate,
-    once again via subsystems_hidden -> medium_unknown. Count real calls
-    with a wrapper (not a replacement, so can_detect's own answer is
-    unaffected) and assert exactly one per contact."""
+    once again via subsystems_hidden -> medium_unknown. perceived_by is C and
+    asks the C query directly (a wrapper on ``sd.concealment_at`` would see
+    nothing), so count the kernel's own answers
+    (``_h.sensor_query_counts``): exactly one sample for the one contact.
+    The twin: asked WITHOUT the hand-off, the medium rule samples for
+    itself, so the count can tell one from two."""
+    import _dauntless_host as _h
     from engine.appc import contact_index
     from engine.appc.perception import perceived_by
     from engine.appc.sets import SetClass
@@ -122,8 +135,8 @@ def test_perceived_by_samples_concealment_once_per_contact(monkeypatch):
     player.SetName("player")
     player.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     player.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(player, "player")
@@ -134,19 +147,21 @@ def test_perceived_by_samples_concealment_once_per_contact(monkeypatch):
     pSet.AddObjectToSet(enemy, "Enemy")
     sensors.AddKnownObject(enemy)   # identified -> subsystems_hidden IS reached
 
-    calls = []
-    real_concealment_at = sd.concealment_at
+    def _samples(fn):
+        before = _h.sensor_query_counts()["concealment_at"]
+        out = fn()
+        return out, _h.sensor_query_counts()["concealment_at"] - before
 
-    def _counting(obj):
-        calls.append(obj)
-        return real_concealment_at(obj)
-
-    monkeypatch.setattr(sd, "concealment_at", _counting)
-
-    got = perceived_by(player)
+    got, samples = _samples(lambda: perceived_by(player))
 
     assert len(got) == 1
-    assert calls == [enemy]   # exactly one sample for the one contact
+    assert got[0].identified is True   # known: the medium rule IS reached
+    assert samples == 1   # exactly one sample for the one contact
+
+    # The twin: the medium rule with no sample handed in takes its own.
+    assert _samples(lambda: sensor_media.subsystems_hidden(enemy))[1] == 1
+    assert _samples(lambda: sensor_media.subsystems_hidden(
+        enemy, concealment=0.0))[1] == 0
 
 
 # ── AI driver: subsystem aim falls back to hull-centre in a field ───────────

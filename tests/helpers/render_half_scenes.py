@@ -53,12 +53,15 @@ is pinned by the unit test ``tests/unit/test_render_reconcile.py``, not by
 a vector.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
 import contextlib
 
 import App
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import art_members
+from tests.helpers import driver_hooks
 
 FORMAT = 1
 DT = 1.0 / 60.0
@@ -333,7 +336,7 @@ def add_ship(w, pSet, name, pos, *, cloak=False, power=True, lights=(),
     s = ShipClass_Create(name)
     if cloak:
         c = CloakingSubsystem("Cloak")
-        c._transition_duration = 0.5
+        _sm.put(c, _transition_duration=0.5)
         s.SetCloakingSubsystem(c)
     if power:
         p = PowerSubsystem("Power Plant")
@@ -350,7 +353,7 @@ def add_ship(w, pSet, name, pos, *, cloak=False, power=True, lights=(),
         prop.SetDuration(0.75)
         s.GetPropertySet().AddToSet("Scene Root", prop)
     if rig:
-        s._articulation_leaf = "birdofprey"
+        art_members.set_leaf(s, "birdofprey")
     s.SetTranslateXYZ(*pos)
     pSet.AddObjectToSet(s, name)
     w.ship_label(s)
@@ -388,11 +391,11 @@ def advance_cloak(ship):
     at the end of a transition."""
     c = ship.GetCloakingSubsystem()
     if c.IsCloaking() or c.IsDecloaking():
-        c._transition_elapsed = c._transition_elapsed + DT
-        if c._transition_elapsed >= c._transition_duration:
-            c._cloak_state = (c.CLOAK_CLOAKED if c.IsCloaking()
+        _sm.put(c, _transition_elapsed=_sm.get(c, '_transition_elapsed') + DT)
+        if _sm.get(c, '_transition_elapsed') >= _sm.get(c, '_transition_duration'):
+            _sm.put(c, _cloak_state=c.CLOAK_CLOAKED if c.IsCloaking()
                               else c.CLOAK_DECLOAKED)
-            c._transition_elapsed = 0.0
+            _sm.put(c, _transition_elapsed=0.0)
 
 
 def make_set(name):
@@ -459,18 +462,20 @@ def observe_feeds(w, mp):
                       w.enc(out)])
     mp.setattr(nrf, "_feed_record", record)
 
-    def spy(name, shape):
-        real = getattr(h, name)
-
+    def spy(point, name, shape):
+        # The torpedo feed is native (render_feeds.h): it calls the
+        # binding's C body, so the spy is interposed at the feed's hook
+        # point and calls the binding itself.
         def wrapper(*args):
-            out = real(*args)
+            out = getattr(h, name)(*args)
             w.log.append(["feed", name, shape(args), w.enc(out)])
             return out
-        mp.setattr(h, name, wrapper)
+        driver_hooks.hook(mp, point, wrapper)
 
     # What the frame's lights push (the emitter lights item E built, in
     # torpedo_feed), and the caps.
-    spy("set_dynamic_lights_budgeted", lambda a: [w.enc(a[0]), w.enc(a[1])])
+    spy("torpedo.lights", "set_dynamic_lights_budgeted",
+        lambda a: [w.enc(a[0]), w.enc(a[1])])
 
 
 def _note_handles(w):
@@ -479,7 +484,7 @@ def _note_handles(w):
     from engine.appc import native_combat
     w.handles = {}
     for obj in list(w.labels._held):
-        h = native_combat._slot_of(obj)
+        h = native_combat._h.handle_of(obj)
         if type(h) is int:
             w.handles[h] = w.labels.get(obj)
         xf = obj.__dict__.get("_xform")
@@ -488,7 +493,7 @@ def _note_handles(w):
     from engine.systems import frames
     view = frames.viewing_set()
     if view is not None:
-        h = native_combat._slot_of(view)
+        h = native_combat._h.handle_of(view)
         if type(h) is int:
             w.handles[h] = "view"
     w.handles[-1] = None
@@ -684,13 +689,16 @@ def drive_frame(w, frame, beat):
 def run(mp, case):
     """Today's rows for `case` (a :data:`CASES` value): a header, then
     one row per frame."""
-    from engine import dev_mode, host_loop as hl, warp_vfx
+    from engine import host_loop as hl, warp_vfx
     from engine.appc import native_render_feed as nrf
+    from tests.helpers import swallow_observer
     build, frames = case
     w = World(mp)
-    mp.setattr(dev_mode, "log_swallowed",
-               lambda what, e=None: w.log.append(
-                   ["swallowed", what, type(e).__name__]))
+    # Every swallow, Python's and native code's, in place of the log (the C
+    # log's TEST-ONLY observer, dev_log.h; OVR-1 slice 4f).
+    swallow_observer.intercept(
+        mp, lambda what, e: w.log.append(
+            ["swallowed", what, type(e).__name__]))
     mp.setattr(warp_vfx, "get", lambda: w.warp)
     mp.setattr(hl, "_warp_hidden", False)
     mp.setattr(hl, "_ship_nif_path", lambda ship, **k: "fake.nif")
@@ -815,9 +823,9 @@ def _lights(w):
             add_emitters(w, bop, [emitter("cone", STAR_TIP),
                                   emitter("point", (0.0, -0.33, 0.0))])
         if 1 <= f <= 6:
-            bop._articulation_poses = {WING: _wing_pose(3.0 * f)}
+            art_members.put(bop, poses={WING: _wing_pose(3.0 * f)})
         if f == 10:
-            bop._articulation_poses = {}
+            art_members.put(bop, poses={})
         if f == 4:
             a.GetPowerSubsystem().SetCondition(400.0)
         if f == 8:

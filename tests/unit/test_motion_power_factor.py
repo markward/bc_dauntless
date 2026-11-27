@@ -4,18 +4,21 @@ BC's ImpulseEngineSubsystem::GetMaxSpeed (FUN_00561230, clean-room 2026-07-13)
 ends in `return cur * powerSetting`, where powerSetting is +0x90 — the requested
 fraction (GetPowerPercentageWanted), NOT received/normal power (+0x94/+0x98).
 So a reactor that cannot feed the engines does not lower the ship's cap; only
-turning the slider down does. See subsystems.impulse_output_fraction.
+turning the slider down does. See tests/helpers/impulse_oracle.py impulse_output_fraction.
 """
+from tests.helpers import sub_members as _sm
 
-from engine.appc.ship_motion import _effective_motion
+from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
+from tests.helpers.motion_limits import effective_motion as _effective_motion
 
 
-class _Ship:
-    def __init__(self, ies):
-        self._ies = ies
-    def GetImpulseEngineSubsystem(self):
-        return self._ies
+def _Ship(ies):
+    """A ship flying `ies` (the motion law reads the engine's native
+    record)."""
+    ship = ShipClass()
+    ship.SetImpulseEngineSubsystem(ies)
+    return ship
 
 
 def _engines(max_speed=6.3, ang=0.4):
@@ -53,8 +56,8 @@ def test_starved_reactor_does_not_lower_the_caps():
     """The received-power fraction is deliberately NOT a term: BC reports the
     cap for the REQUESTED setting even when the battery is dry."""
     ies = _engines()
-    ies._power_factor = 0.25      # received/normal
-    ies._efficiency = 0.25
+    _sm.put(ies, _power_factor=0.25)      # received/normal
+    _sm.put(ies, _efficiency=0.25)
     m = _effective_motion(_Ship(ies))
     assert abs(m.max_speed - 6.3) < 1e-9
 

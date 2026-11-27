@@ -1,4 +1,5 @@
 """TDD tests for EngPowerCtrl and EngPowerDisplay shims (Task 11)."""
+from tests.helpers import obj_ids  # noqa: E402
 import App
 from engine.appc.subsystems import PoweredSubsystem
 
@@ -95,7 +96,7 @@ def test_player_change_drops_the_old_ships_bars():
     old, old_systems = _ship("Old")
     App.Game_SetCurrentPlayer(old)
     old_bars = [ctrl.GetBarForSubsystem(s) for s in old_systems]
-    assert all(b.GetObjID() in ids._registry for b in old_bars)
+    assert all(obj_ids.is_strong(b.GetObjID()) for b in old_bars)
 
     new, new_systems = _ship("New")
     App.Game_SetCurrentPlayer(new)
@@ -103,9 +104,9 @@ def test_player_change_drops_the_old_ships_bars():
 
     assert _bar_ids(ctrl) == {b.GetObjID() for b in new_bars}
     for b in old_bars:
-        assert b.GetObjID() not in ids._registry
+        assert not obj_ids.is_strong(b.GetObjID())
     for b in new_bars:
-        assert ids._registry.get(b.GetObjID()) is b
+        assert obj_ids.strong(b.GetObjID()) is b
 
 
 def test_player_change_frees_the_old_subsystem():
@@ -155,7 +156,7 @@ def test_current_ships_bars_are_stable_across_calls_and_refresh():
     ctrl.Refresh()
     assert [ctrl.GetBarForSubsystem(s) for s in systems] == bars
     for b in bars:
-        assert ids._registry.get(b.GetObjID()) is b
+        assert obj_ids.strong(b.GetObjID()) is b
 
 
 def test_replacing_the_control_unregisters_the_old_controls_bars():
@@ -171,9 +172,9 @@ def test_replacing_the_control_unregisters_the_old_controls_bars():
     assert App.EngPowerCtrl_GetPowerCtrl() is second
     assert first._bars == {}
     for b in old_bars:
-        assert b.GetObjID() not in ids._registry
+        assert not obj_ids.is_strong(b.GetObjID())
     new_bars = [second.GetBarForSubsystem(s) for s in systems]
-    assert all(ids._registry.get(b.GetObjID()) is b for b in new_bars)
+    assert all(obj_ids.strong(b.GetObjID()) is b for b in new_bars)
 
 
 def test_mission_reset_unregisters_the_controls_bars():
@@ -185,7 +186,7 @@ def test_mission_reset_unregisters_the_controls_bars():
     _reset_eng_power_singletons()
     assert App.EngPowerCtrl_GetPowerCtrl() is None
     for b in bars:
-        assert b.GetObjID() not in ids._registry
+        assert not obj_ids.is_strong(b.GetObjID())
 
 
 def test_bars_made_before_a_ship_becomes_the_player_are_kept():
@@ -198,4 +199,4 @@ def test_bars_made_before_a_ship_becomes_the_player_are_kept():
     ctrl.Refresh()
     assert [ctrl.GetBarForSubsystem(s) for s in systems] == bars
     for b in bars:
-        assert ids._registry.get(b.GetObjID()) is b
+        assert obj_ids.strong(b.GetObjID()) is b

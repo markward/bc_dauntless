@@ -2,7 +2,7 @@
 //
 // THE RATING'S APP CALLBACKS AS C METHODS (native App layer Stage 11+12
 // Task E3; spec docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md
-// §8.1 E3, §12; our design). method_getters.cc's kFixed names them;
+// §8.1 E3, §12; our design). methods/subsystem.def and ship.def name them;
 // engine/appc/c_getters.py installs them (METH_FASTCALL | METH_KEYWORDS,
 // the deleted bodies' signatures):
 //

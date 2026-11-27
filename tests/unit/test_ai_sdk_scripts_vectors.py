@@ -34,6 +34,7 @@ from tests.helpers import sdk_ai_world
 # The 33 cases live in the helper since Stage 5c Task 9 (the exit pin,
 # tests/unit/test_ai_walk_nothing_due_no_python.py, walks them too).
 from tests.helpers.sdk_ai_world import CASES, compound as _compound
+from tests.helpers import ai_fields
 
 try:
     import _dauntless_host as _h
@@ -121,19 +122,19 @@ def test_sdk_script_walks_identically(name):
 # -- awake scenes: the trees actually working ---------------------------------
 
 def _blind(ours):
-    ours._sensor_subsystem.SetCondition(10.0)
+    ours.GetSensorSubsystem().SetCondition(10.0)
 
 
 def _repair_sensors(ours):
-    ours._sensor_subsystem.SetCondition(100.0)
+    ours.GetSensorSubsystem().SetCondition(100.0)
 
 
 def _cripple(ours):
-    ours._hull.SetCondition(50.0)
+    ours.GetHull().SetCondition(50.0)
 
 
 def _repair_hull(ours):
-    ours._hull.SetCondition(1000.0)
+    ours.GetHull().SetCondition(1000.0)
 
 
 def _move_target(y):
@@ -162,12 +163,12 @@ def _set_flag(node_name, value):
         while todo:
             n = todo.pop()
             if n.GetName() == node_name:
-                n._conditions[0].SetStatus(value)
+                ai_fields.attr(n, "_conditions")[0].SetStatus(value)
                 return
-            todo.extend(getattr(n, "_ais", []) and [
-                c[1] if isinstance(c, tuple) else c for c in n._ais])
-            if getattr(n, "_contained_ai", None) is not None:
-                todo.append(n._contained_ai)
+            todo.extend(ai_fields.attr(n, "_ais", []) and [
+                c[1] if isinstance(c, tuple) else c for c in ai_fields.attr(n, "_ais")])
+            if ai_fields.attr(n, "_contained_ai", None) is not None:
+                todo.append(ai_fields.attr(n, "_contained_ai"))
         raise AssertionError("no node " + node_name)
     return act
 

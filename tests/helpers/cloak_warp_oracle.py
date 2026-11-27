@@ -15,8 +15,11 @@ snapshot ``list(iter_ships())``, every ship's ``_update_ship``, then the
 state pruned against the ids of that list), ``_update_ship`` and
 ``_reserve_recovered``; and of ``CloakingSubsystem.StartCloaking`` /
 ``StopCloaking`` (``_start_cloaking`` / ``_stop_cloaking``: the state change
-the native step makes and the side effects it queues, calling the cloak's
-own ``_cloak_dev_log`` / ``_fire`` / ``_play_cloak_sfx`` / ``_stop_weapons``).
+the native step makes and the side effects it queues: ``_cloak_dev_log`` /
+``_fire`` / ``_play_cloak_sfx`` / ``_stop_weapons``, the CloakingSubsystem
+bodies as they stood before C runtime phase 2 Task 10 moved them to C
+(native/src/host/subsystem_deliveries.cc), frozen here as functions of the
+cloak).
 Nothing here imports an engine body it replaces (R6).
 
 The warp-state walk is frozen WHOLE too (Stage 4d Task 5 moves its bodies
@@ -30,8 +33,10 @@ the subsystem. The slide's state is the oracle's OWN mutable copy
 (``_Drive``), seeded from the subsystem's ``_dewarp_drive`` (the row) at each
 visit and written back whole after the step, so ``drive.elapsed += dt``
 reads as it did on the old mutable ``_DewarpDrive``; every other write is
-the body's own attribute write. Nothing here imports an engine body it
-replaces (R6).
+the body's own write, through the record's test-only raw write
+(``sub_members.put``: T20 slice 20-WE moved the four members into the warp
+engine's kind record; representation only, the logic is untouched).
+Nothing here imports an engine body it replaces (R6).
 
 FROZEN: nothing here is maintained alongside the engine. It is the reference
 tests/unit/test_stage4d_defensive_cloak.py and tests/unit/
@@ -39,11 +44,14 @@ test_stage4c_cloak_warp_walks.py compare against. ⚠️ A change to the
 controller's or the walk's behaviour changes this oracle IN THE SAME COMMIT,
 or the differentials no longer prove anything.
 """
+from tests.helpers import sub_members as _sm
 import engine.dev_mode as dev_mode
 from engine.appc import native_combat
 from engine.appc.math import TGPoint3
 from engine.appc.ship_iter import iter_ships
 from engine.appc.subsystems import WarpEngineSubsystem
+from tests.helpers import state_probe
+from tests.helpers import ship_members
 
 # ── The defensive-cloak controller (engine/appc/defensive_cloak.py, frozen) ──
 
@@ -113,25 +121,87 @@ def _dev_log(ship, verb: str) -> None:
 _CLOAK_DECLOAKED, _CLOAK_CLOAKING, _CLOAK_CLOAKED, _CLOAK_DECLOAKING = 0, 1, 2, 3
 
 
-def _start_cloaking(cloak) -> None:
-    if cloak._cloak_state in (_CLOAK_CLOAKED, _CLOAK_CLOAKING):
+# The deleted CloakingSubsystem effect bodies (engine/appc/subsystems.py
+# before Task 10), frozen as functions of `cloak`.
+def _cloak_dev_log(cloak, verb: str) -> None:
+    if not dev_mode.is_enabled():
         return
-    cloak._cloak_state = _CLOAK_CLOAKING
-    cloak._transition_elapsed = 0.0
-    cloak._cloak_dev_log("cloaking")
-    cloak._fire("ET_CLOAK_BEGINNING")
-    cloak._play_cloak_sfx("Cloak")
-    cloak._stop_weapons()
+    ship = cloak.GetParentShip() if hasattr(cloak, "GetParentShip") else None
+    name = ship.GetName() if (ship is not None and hasattr(ship, "GetName")) else "<ship>"
+    print(f"[cloak] {name} -> {verb}")
+
+
+def _fire(cloak, event_attr: str) -> None:
+    from engine.appc import contact_refresh
+    contact_refresh.mark_dirty("cloak")
+    try:
+        import App
+        ship = cloak.GetParentShip() if hasattr(cloak, "GetParentShip") else None
+        owner = ship if ship is not None else cloak
+        evt = App.TGEvent_Create()
+        evt.SetEventType(getattr(App, event_attr))
+        evt.SetSource(owner)
+        evt.SetDestination(owner)
+        App.g_kEventManager.AddEvent(evt)
+    except Exception as _e:
+        dev_mode.log_swallowed("subsystem event broadcast", _e)
+
+
+def _stop_weapons(cloak) -> None:
+    try:
+        ship = cloak._climb_to_ship() if hasattr(cloak, "_climb_to_ship") else None
+        if ship is None:
+            return
+        for getter in ("GetPhaserSystem", "GetPulseWeaponSystem",
+                       "GetTorpedoSystem"):
+            fn = getattr(ship, getter, None)
+            system = fn() if callable(fn) else None
+            if system is not None and hasattr(system, "StopFiring"):
+                system.StopFiring()
+    except Exception as _e:
+        dev_mode.log_swallowed("cloak weapons stop", _e)
+
+
+def _play_cloak_sfx(cloak, name: str) -> None:
+    try:
+        import App
+        mgr = getattr(App, "g_kSoundManager", None)
+        if mgr is None:
+            return
+        snd = mgr.GetSound(name)
+        if snd is None:
+            return
+        ship = cloak._climb_to_ship() if hasattr(cloak, "_climb_to_ship") else None
+        if ship is not None and hasattr(ship, "GetWorldLocation"):
+            loc = ship.GetWorldLocation()
+            snd.Play(position=(loc.x, loc.y, loc.z))
+        else:
+            snd.Play()
+    except Exception as _e:
+        dev_mode.log_swallowed("cloak sfx", _e)
+
+
+def _start_cloaking(cloak) -> None:
+    if state_probe.read(cloak, "_cloak_state") in (_CLOAK_CLOAKED,
+                                                  _CLOAK_CLOAKING):
+        return
+    _sm.put(cloak, _cloak_state=_CLOAK_CLOAKING)
+    _sm.put(cloak, _transition_elapsed=0.0)
+    _cloak_dev_log(cloak, "cloaking")
+    _fire(cloak, "ET_CLOAK_BEGINNING")
+    _play_cloak_sfx(cloak, "Cloak")
+    _stop_weapons(cloak)
 
 
 def _stop_cloaking(cloak) -> None:
-    if cloak._cloak_state in (_CLOAK_DECLOAKED, _CLOAK_DECLOAKING):
+    if state_probe.read(cloak, "_cloak_state") in (_CLOAK_DECLOAKED,
+                                                  _CLOAK_DECLOAKING):
         return
-    cloak._cloak_state = _CLOAK_DECLOAKING
-    cloak._transition_elapsed = 0.0
-    cloak._cloak_dev_log("decloaking")
-    cloak._fire("ET_DECLOAK_BEGINNING")
-    cloak._play_cloak_sfx("Uncloak")
+    _sm.put(cloak, _cloak_state=_CLOAK_DECLOAKING)
+    _sm.put(cloak, _transition_elapsed=0.0)
+    _cloak_dev_log(cloak, "decloaking")
+    _fire(cloak, "ET_DECLOAK_BEGINNING")
+    _play_cloak_sfx(cloak, "Uncloak")
 
 
 def tick_defensive_cloak(dt: float) -> None:
@@ -142,7 +212,6 @@ def tick_defensive_cloak(dt: float) -> None:
         _update_ship(ship, dt)
 
     # Drop state for ships that left play so the dicts can't grow unbounded
-    # (mirrors collision_avoidance.tick_collision_avoidance).
     live = {id(s) for s in ships}
     _defensive.intersection_update(live)
     for d in (_elapsed, _cooldown):
@@ -238,7 +307,7 @@ class _Drive:
 
 def _drive_of(sub):
     """`sub`'s slide seeded from its row, or None."""
-    v = sub._dewarp_drive
+    v = state_probe.read(sub, "_dewarp_drive")
     if v is None:
         return None
     return _Drive(v.start, v.end, v.rotation, v.elapsed)
@@ -267,14 +336,22 @@ def _hold_ship(drive, ship, pos) -> None:
     zero = TGPoint3(0.0, 0.0, 0.0)
     ship._publish_velocity(zero)
     ship.SetAngularVelocity(zero)
-    ship._current_speed = 0.0
-    ship._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)
+    ship_members.put(ship, _current_speed=0.0)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.0, 0.0, 0.0))
 
 
 def _end_dewarp_drive(sub) -> None:
-    sub._dewarp_drive = None
-    sub._placement = None
+    _sm.put(sub, _dewarp_drive=None, _placement=None)
     native_combat.push_arriving(sub.GetParentShip())
+
+
+def _encode(drive) -> tuple:
+    """The slide's 16 numbers, the record's layout (start, end, the
+    rotation's nine entries row-major, elapsed; the deleted
+    ``_DewarpDrive.encode``)."""
+    a, b = drive.start, drive.end
+    return ((a.x, a.y, a.z, b.x, b.y, b.z)
+            + tuple(drive.rotation.as_tuple()) + (drive.elapsed,))
 
 
 def step_dewarp_drive(sub, dt: float) -> None:
@@ -300,18 +377,19 @@ def step_dewarp_drive(sub, dt: float) -> None:
     _hold_ship(drive, ship, TGPoint3(a.x + (b.x - a.x) * k,
                                      a.y + (b.y - a.y) * k,
                                      a.z + (b.z - a.z) * k))
-    sub._dewarp_drive = drive      # the oracle's copy, written back whole
+    # The oracle's copy, written back whole.
+    _sm.put(sub, _dewarp_drive=_encode(drive))
 
 
 def tick_transition(sub, dt: float) -> None:
     """Advance a pending dewarp transition; land on WES_NOT_WARPING when it
     expires."""
-    remaining = sub._transition_remaining
+    remaining = state_probe.read(sub, "_transition_remaining")
     if remaining is None:
         return
     remaining -= float(dt)
     if remaining <= _LAND_EPSILON:
-        sub._warp_state = WES_NOT_WARPING
-        sub._transition_remaining = None
+        _sm.put(sub, _warp_state=WES_NOT_WARPING,
+                        _transition_remaining=None)
     else:
-        sub._transition_remaining = remaining
+        _sm.put(sub, _transition_remaining=remaining)

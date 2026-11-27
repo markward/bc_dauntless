@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -11,7 +12,8 @@
 // overlay (engine/appc/collisions.py's decaying _collision_velocity), the
 // SDK's per-object SetCollisionsOn flag, and the EnableCollisionsWith
 // disabled-id set. Read and written from Python through
-// engine/appc/collision_state.py.
+// engine/appc/collision_state.py; the SDK doors SetCollisionsOn /
+// EnableCollisionsWith are C (native/src/host/collision_doors.h).
 //
 // KEYS. kCollObject: the mirror Object handle (the state is forgotten when
 // that row is unregistered, so a freed handle never carries state).
@@ -26,6 +28,12 @@ struct CollisionState {
     std::array<double, 3> overlay{0.0, 0.0, 0.0};
     bool on = true;
     std::vector<int64_t> disabled;  // sorted, unique
+    // THE SUPERSEDE COUNTS (native/src/host/collision_doors.h; T20 slice
+    // 20-J, Ruling CPA-83): the main thread's SetCollisionsOn writes, and its
+    // EnableCollisionsWith writes per peer ObjID. A queued off-main write
+    // lands only if its key's count is unchanged. The step never reads them.
+    uint64_t on_writes = 0;
+    std::map<int64_t, uint64_t> with_writes;
 };
 
 // One hull piece sphere, as hull_bounds caches it (design section 2.2).

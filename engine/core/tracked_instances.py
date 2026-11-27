@@ -20,7 +20,8 @@ docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §4.2 A1,
 §15 item 3; our design). A map built with ``owns_rows=True`` is the OWNER:
 every mutating door (``__setitem__``, ``__delitem__``, ``pop``, ``popitem``,
 ``clear``, ``update``, ``setdefault``, ``|=``) writes ``obj_iid`` on the
-Object row of each key it touches that has one (``native_combat.slot``; a
+Object row of each key it touches that has one (``_h.object_set_iid``, the
+object family's setter: T20 slice 20-G5a; ``_object_handle``; a
 row-less key is kept in the map and written nowhere). At most one owner is
 live: constructing a new one clears every iid the previous owner wrote
 (whether or not that map is still alive), then writes its own items. So the
@@ -57,7 +58,6 @@ desynced (P-3); no production path reaches it. An owner that dies
 without a clear leaves the roster as it leaves the rows' iids: the next
 owner's takeover (or a reset) empties it.
 """
-import threading
 import weakref
 
 _MISSING = object()
@@ -92,15 +92,24 @@ def _code(value) -> int:
     return -2
 
 
+def _object_handle(nc, key):
+    """`key`'s Object row handle, or None (no row, or a row of another
+    kind): the deleted native_combat.slot's rule (T20 slice 20-Z)."""
+    h = nc._h.handle_of(key)
+    if h is None or (h >> nc._KIND_SHIFT) != nc._kind("Object"):
+        return None
+    return h
+
+
 def _write(key, value=_MISSING) -> None:
     """`key`'s door: its row iid := the code of `value` (-1 when `key`
     left the map: `value` missing), when `key` has an Object row; and the
     render roster's set (or drop) of `key`."""
     nc = _nc()
-    h = nc.slot(key)
+    h = _object_handle(nc, key)
     code = -1 if value is _MISSING else _code(value)
     if h is not None:
-        nc._h.combat_set_i(h, nc._fid("obj_iid"), code)
+        nc._h.object_set_iid(h, code)
         if code == -1:
             _written.discard(h)
         else:
@@ -149,10 +158,10 @@ def _require_main(door: str) -> None:
     """THREADS (module docstring): the owner's doors on the main thread
     only, checked before the map changes."""
     nc = _nc()
-    if threading.get_ident() != nc._MAIN_IDENT:
+    if not nc._h.is_main_thread():
         raise RuntimeError(
             "TrackedInstances.%s: off the main thread "
-            "(native_combat._MAIN_IDENT): the render roster is the native "
+            "(the main thread): the render roster is the native "
             "render feeds' input" % door)
 
 
@@ -163,10 +172,9 @@ def _take_over(new) -> None:
     _require_main("__init__")
     if _written:
         nc = _nc()
-        fid = nc._fid("obj_iid")
         for h in list(_written):
             try:
-                nc._h.combat_set_i(h, fid, -1)
+                nc._h.object_set_iid(h, -1)
             except ValueError:
                 pass            # the row was freed since (a test's clear)
         _written.clear()
@@ -258,9 +266,9 @@ class TrackedInstances(dict):
         items = list(dict.items(self))
         nc = _nc()
         for key, _value in items:
-            h = nc.slot(key)
+            h = _object_handle(nc, key)
             if h is not None:
-                nc._h.combat_set_i(h, nc._fid("obj_iid"), -1)
+                nc._h.object_set_iid(h, -1)
                 _written.discard(h)
         super().clear()
         nc._h.render_roster_clear()

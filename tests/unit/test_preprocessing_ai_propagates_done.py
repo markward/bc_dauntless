@@ -8,10 +8,10 @@ its contained AI's US_DONE, no player order can ever finish.
 
 It did. `_tick_preprocessing` ended:
 
-    ai._status = US_ACTIVE
-    if ai._contained_ai is not None:
-        tick_ai(ai._contained_ai, game_time)
-    return ai._status
+    ai_fields.set(ai, "_status", US_ACTIVE)
+    if ai_fields.attr(ai, "_contained_ai") is not None:
+        tick_ai(ai_fields.attr(ai, "_contained_ai"), game_time)
+    return ai_fields.attr(ai, "_status")
 
 -- dispatching the contained AI and then discarding its status.
 
@@ -32,6 +32,8 @@ import pytest
 from engine.appc.ai import PreprocessingAI_Create, PlainAI_Create
 from engine.appc.ai_driver import tick_ai, US_ACTIVE, US_DONE
 from engine.appc.ships import ShipClass
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 class _Preprocessor:
@@ -70,7 +72,7 @@ def _order(ship, leaf, preprocessor=None):
     """The wrapper-around-leaf tree every AI/Player/* order builds."""
     inner = PlainAI_Create(ship, "Intercept")
     inner.GetScriptInstance()   # realize the instance before we swap it in
-    inner._script_instance = leaf
+    ai_fields.set(inner, "_script_instance", leaf)
     outer = PreprocessingAI_Create(ship, "AvoidObstacles")
     outer.SetPreprocessingMethod(preprocessor or _Preprocessor(), "Update")
     outer.SetContainedAI(inner)
@@ -94,9 +96,9 @@ def test_wrapper_reports_done_once_the_contained_ai_finishes():
 
     statuses = _run(outer, 3)
 
-    assert inner._status == US_DONE
+    assert ai_fields.attr(inner, "_status") == US_DONE
     assert statuses[-1] == US_DONE
-    assert outer._status == US_DONE
+    assert ai_fields.attr(outer, "_status") == US_DONE
 
 
 def test_wrapper_stays_active_while_the_contained_ai_is_working():
@@ -107,9 +109,9 @@ def test_wrapper_stays_active_while_the_contained_ai_is_working():
 
     statuses = _run(outer, 3)
 
-    assert inner._status == US_ACTIVE
+    assert ai_fields.attr(inner, "_status") == US_ACTIVE
     assert all(s == US_ACTIVE for s in statuses)
-    assert outer._status == US_ACTIVE
+    assert ai_fields.attr(outer, "_status") == US_ACTIVE
 
 
 def test_wrapper_with_no_contained_ai_is_unaffected():
@@ -297,7 +299,7 @@ def test_a_self_completing_order_hands_the_conn_back_and_the_ship_slows():
     # The order is under way at speed, as an intercept run-in would be.
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0),
                   PhysicsObjectClass.DIRECTION_MODEL_SPACE)
-    ship._current_speed = 5.0
+    ship_members.put(ship, _current_speed=5.0)
     step_motion(ship, dt)
     assert ship.GetVelocity().y == pytest.approx(5.0)
 

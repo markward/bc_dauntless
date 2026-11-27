@@ -127,11 +127,11 @@
 // THE BLOCKER (beam blocking, spec 2026-11-11-beam-blocking-design.md §5; the
 // frozen oracle's _phaser_step_bank, after `bubble_entry`). With an aim unit,
 // once the target's contact (impact point, bubble entry) is known, the walk
-// asks beam_block.h's first_blocker -- the C++ port of beam_blockers.
+// asks beam_block.h's first_blocker -- the C++ port of beam_blockers_oracle.
 // first_blocker -- over the session's ships (Python's `ships_list`, which
-// beam_blockers.step_ships() holds, in list order) and the context's
+// beam_blockers_oracle.step_ships() holds, in list order) and the context's
 // planets, with the contact distance |bubble - emitter| when the bubble is
-// set, else |impact - emitter| (beam_blockers.contact_distance). Its
+// set, else |impact - emitter| (beam_blockers_oracle.contact_distance). Its
 // NeedPython is the refusal `blocker`: the beam is unblocked (today's drawn
 // feed rule). Then:
 //   - nothing in the way: the target's contact, as before;
@@ -251,8 +251,8 @@
 //     role (an instance attribute is not looked for either). No ENGINE
 //     class may override a stood-in name unless the kernel ports it: the
 //     static guard tests/unit/test_native_k2_override_guard.py lists the
-//     ported ones. Code that swaps a class under a row must call reclassify
-//     (the rocks do: engine/rocks/rock.py): a row keeps its class flags.
+//     ported ones. No class change exists in the engine (T20 slice 20-Xb
+//     X-6 deleted reclassify): a row keeps the class flags it registered.
 
 namespace dauntless::combat {
 

@@ -2,6 +2,10 @@
 // effect_drain_core.h). No float arithmetic: a kernel's numbers become
 // Python floats as they were queued.
 #include "effect_drain.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
+#include "objects_native.h"
+#include "store_offmain.h"
+#include "subsystems_native.h"
 
 #include <cstdint>
 #include <utility>
@@ -20,6 +24,22 @@ namespace {
 
 namespace ed = dauntless::host::effectdrain;
 namespace cb = dauntless::combat;
+
+// THREADS (AB-2; checkpoint A sweep A10; Ruling CPA-17 OD-T3; fix round 1
+// m1, m2): the flush and the direct delivery are HIT_PRESENT's doors, and
+// every delivery's; the scopes, sessions, reset and install write the
+// drain's state. 0 on the main thread; off it -1 with
+// RuntimeError naming `entry`, before any state is read, an argument parsed
+// or a batch taken.
+int main_first(const char* entry = "effect_drain", const char* what = "delivered") {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_Format(PyExc_RuntimeError,
+                 "%s: off the main thread (the main thread); nothing was %s", entry,
+                 what);
+    return -1;
+}
 
 // An owned reference (moved, never copied).
 class Owned {
@@ -72,10 +92,7 @@ struct Names {
     PyObject* add_note;
     PyObject* name;
     PyObject* owning_ship;
-    PyObject* parent_ship;
-    PyObject* parent_subsystem;
     PyObject* deleted;
-    PyObject* nslot;
     PyObject* log_format;
 };
 Names g_n{};
@@ -93,10 +110,7 @@ int intern_all() {
                  {&g_n.add_note, "add_note"},
                  {&g_n.name, "__name__"},
                  {&g_n.owning_ship, "_owning_ship"},
-                 {&g_n.parent_ship, "_parent_ship"},
-                 {&g_n.parent_subsystem, "_parent_subsystem"},
                  {&g_n.deleted, "_deleted"},
-                 {&g_n.nslot, "_nslot"},
                  {&g_n.log_format, "combat effect queue: %s delivery raised %r"}};
     for (auto& n : names) {
         if (*n.slot != nullptr) continue;
@@ -116,42 +130,12 @@ int need_module() {
 // ── TAKE ────────────────────────────────────────────────────────────────────
 
 // Row `h`'s object if it is still the object `h` names (the deleted
-// _resolve's `row_object(v)` and `o.__dict__.get("_nslot") != v`): a new
-// reference; nullptr with no error for a gone one, with an error on a
-// failure.
+// _resolve's `row_object(v)` and `handle_of(o) != v`): a new reference;
+// nullptr with no error for a gone one.
 PyObject* resolve(std::int64_t h) {
     PyObject* o = rowobj::get(h);
     if (o == nullptr) return nullptr;
-    PyObject* d = k2_dict_of(o);
-    if (d == nullptr) {
-        PyErr_Clear();
-        Py_DECREF(o);
-        return nullptr;
-    }
-    PyObject* s = PyDict_GetItemWithError(d, g_n.nslot);   // borrowed
-    if (s == nullptr) {
-        Py_DECREF(o);
-        return nullptr;   // an error stays set (PyErr_Occurred tells)
-    }
-    int same;
-    if (PyLong_CheckExact(s)) {
-        int overflow = 0;
-        const long long v = PyLong_AsLongLongAndOverflow(s, &overflow);
-        same = overflow == 0 && v == h;
-    } else {
-        PyObject* want = PyLong_FromLongLong(h);
-        if (want == nullptr) {
-            Py_DECREF(o);
-            return nullptr;
-        }
-        same = PyObject_RichCompareBool(s, want, Py_EQ);
-        Py_DECREF(want);
-        if (same < 0) {
-            Py_DECREF(o);
-            return nullptr;
-        }
-    }
-    if (!same) {
+    if (native_base::handle_of(o) != h) {
         Py_DECREF(o);
         return nullptr;
     }
@@ -208,6 +192,40 @@ int build(const EffectEntry& e, const std::vector<Owned>& objs, std::size_t* nex
     return 0;
 }
 
+// ── The TEST-ONLY delivery log (C runtime phase 2 Task 10) ─────────────────
+// effect_drain_set_delivery_log(list) appends (kind name, operands) to
+// `list` -- or, given a callable, calls it with them -- for every entry
+// about to be delivered, a native body's included
+// (the subsystem family's are C: a test can no longer see them by wrapping
+// `_DELIVER`); with no argument (or None) it is off and the list released
+// (tests/helpers/in_flight.py calls it so, between tests). An untracked C
+// root while on.
+PyObject* g_delivery_log = nullptr;
+
+// effect_drain_stub_deliveries(fn): while set, EVERY delivery -- a native
+// body's included -- is fn(kind, operands) instead (a test that stubs every
+// delivery: the deleted `_DELIVER` wrap no longer reaches a native body);
+// a fn returning NotImplemented lets that entry be delivered as without
+// it; no argument (or None): off. An untracked C root while set.
+PyObject* g_stub_all = nullptr;
+// Inside the stub's own call: a DIRECT delivery it makes (deliver_now) is
+// the real one, never the stub again; a queued entry a nested drain
+// delivers is the stub's.
+bool g_in_stub = false;
+
+int log_delivery(EffectKind k, PyObject* ops) {
+    if (g_delivery_log == nullptr) return 0;
+    if (!PyList_Check(g_delivery_log)) {
+        // A callable: called (kind name, operands), before the delivery.
+        Owned fn(Py_NewRef(g_delivery_log));   // the call may turn it off
+        Owned r(PyObject_CallFunction(fn.get(), "sO", effect_kind_name(k), ops));
+        return r.get() == nullptr ? -1 : 0;
+    }
+    Owned row(Py_BuildValue("(sO)", effect_kind_name(k), ops));
+    if (row.get() == nullptr) return -1;
+    return PyList_Append(g_delivery_log, row.get());
+}
+
 // ── THE GONE RULE ───────────────────────────────────────────────────────────
 
 // `getattr(o, name, None)`: a new reference (None on AttributeError), or
@@ -229,11 +247,13 @@ PyObject* getattr_or_none(PyObject* o, PyObject* name) {
 PyObject* owning_ship(PyObject* sub) {
     Owned obj(Py_NewRef(sub));
     for (int hops = 0; obj.get() != Py_None && hops < 16; ++hops) {
-        PyObject* ship = getattr_or_none(obj.get(), g_n.parent_ship);
+        // A ShipSubsystem's references are its record's (C runtime phase 2
+        // Task 9, subsystems_native.h); anything else's, its attribute.
+        PyObject* ship = subsystems::parent_ship_of(obj.get());
         if (ship == nullptr) return nullptr;
         if (ship != Py_None) return ship;
         Py_DECREF(ship);
-        PyObject* up = getattr_or_none(obj.get(), g_n.parent_subsystem);
+        PyObject* up = subsystems::parent_subsystem_of(obj.get());
         if (up == nullptr) return nullptr;
         obj = Owned(up);
     }
@@ -243,11 +263,10 @@ PyObject* owning_ship(PyObject* sub) {
 // The object's deletion mark: 1 / 0 / -1 with the error.
 int is_deleted(PyObject* subject) {
     if (subject == Py_None) return 0;
-    std::int64_t h = -1;
-    if (dmg_fast_handle(subject, cb::Kind::Object, &h) == 1 && h >= 0) {
-        const cb::ObjectRow* row = cb::mirror().object(h);
-        if (row != nullptr && row->obj_deleted != 0) return 1;
-    }
+    // An ObjectClass's mark is its record's (C runtime phase 2 Task 8:
+    // objects_native.h, a row or the parked record); any other subject's,
+    // its `__dict__["_deleted"]`.
+    if (const cb::ObjectRow* row = objects::record_of(subject)) return row->obj_deleted != 0;
     PyObject* d = k2_dict_of(subject);
     if (d == nullptr) {
         PyErr_Clear();
@@ -256,6 +275,22 @@ int is_deleted(PyObject* subject) {
     PyObject* v = PyDict_GetItemWithError(d, g_n.deleted);   // borrowed
     if (v == nullptr) return PyErr_Occurred() ? -1 : 0;
     return v == Py_True ? 1 : 0;
+}
+
+// The kind's delivery body on `ops` (a tuple): its native body, else
+// effect_queue._DELIVER[k](*ops). The tail a queued delivery (Hooks::deliver)
+// and a direct one (deliver_now) share, after the stub.
+int deliver_body(EffectKind k, PyObject* ops) {
+    if (NativeBody body = g_bodies[static_cast<int>(k)]) return body(ops);
+    if (need_module() < 0) return -1;
+    Owned table(PyObject_GetAttr(g_module, g_n.deliver));
+    if (table.get() == nullptr) return -1;
+    Owned index(PyLong_FromLong(static_cast<long>(k)));
+    if (index.get() == nullptr) return -1;
+    Owned fn(PyObject_GetItem(table.get(), index.get()));
+    if (fn.get() == nullptr) return -1;
+    Owned r(PyObject_Call(fn.get(), ops, nullptr));
+    return r.get() == nullptr ? -1 : 0;
 }
 
 // ── The hooks (effect_drain_core.h) ─────────────────────────────────────────
@@ -302,16 +337,23 @@ struct Hooks {
     }
 
     int deliver(EffectKind k, const Owned& ops) {
+        if (log_delivery(k, ops.get()) < 0) return -1;
         const nativectx::Scope scope(nativectx::kDelivery);
-        if (NativeBody body = g_bodies[static_cast<int>(k)]) return body(ops.get());
-        Owned table(PyObject_GetAttr(g_module, g_n.deliver));
-        if (table.get() == nullptr) return -1;
-        Owned index(PyLong_FromLong(static_cast<long>(k)));
-        if (index.get() == nullptr) return -1;
-        Owned fn(PyObject_GetItem(table.get(), index.get()));
-        if (fn.get() == nullptr) return -1;
-        Owned r(PyObject_Call(fn.get(), ops.get(), nullptr));
-        return r.get() == nullptr ? -1 : 0;
+        // A queued entry is always the stub's, a nested drain's (a session
+        // a stubbed delivery's handler ends) included: only a DIRECT
+        // delivery from inside the stub's own call (deliver_now: the stub
+        // playing the real body) skips it.
+        if (g_stub_all != nullptr) {
+            Owned fn(Py_NewRef(g_stub_all));   // the call may unset it
+            const bool saved = g_in_stub;
+            g_in_stub = true;
+            Owned r(PyObject_CallFunction(fn.get(), "iO", static_cast<int>(k), ops.get()));
+            g_in_stub = saved;
+            if (r.get() == nullptr) return -1;
+            // NotImplemented: this kind is delivered as without the stub.
+            if (r.get() != Py_NotImplemented) return 0;
+        }
+        return deliver_body(k, ops.get());
     }
 
     // `except Exception as x`: the pending error taken (its traceback on
@@ -385,6 +427,7 @@ struct Hooks {
 PyObject* py_deferring(PyObject*, PyObject*) { return PyBool_FromLong(deferring() ? 1 : 0); }
 
 PyObject* py_flush(PyObject*, PyObject* args, PyObject* kwargs) {
+    if (main_first() < 0) return nullptr;  // before the argument's parse
     static const char* kw[] = {"boundary", nullptr};
     int boundary = 1;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|p:flush", const_cast<char**>(kw),
@@ -395,6 +438,7 @@ PyObject* py_flush(PyObject*, PyObject* args, PyObject* kwargs) {
 }
 
 PyObject* py_boundary(PyObject*, PyObject*) {
+    if (main_first("effect_boundary") < 0) return nullptr;  // before deferring()
     if (deferring()) Py_RETURN_NONE;
     if (flush(true) < 0) return nullptr;
     if (tickq::drain_condition_events() < 0) return nullptr;
@@ -414,26 +458,31 @@ int epoch_arg(PyObject* arg, std::uint64_t* out) {
 }
 
 PyObject* py_scope_enter(PyObject*, PyObject*) {
+    if (main_first("effect_scope_enter", "written") < 0) return nullptr;
     return PyLong_FromUnsignedLongLong(ed::scope_enter(state()));
 }
 
 PyObject* py_scope_exit(PyObject*, PyObject* arg) {
+    if (main_first("effect_scope_exit", "written") < 0) return nullptr;
     std::uint64_t epoch = 0;
     if (epoch_arg(arg, &epoch) < 0) return nullptr;
     return PyBool_FromLong(ed::scope_exit(state(), epoch) ? 1 : 0);
 }
 
 PyObject* py_session_enter(PyObject*, PyObject*) {
+    if (main_first("effect_session_enter", "written") < 0) return nullptr;
     return PyLong_FromUnsignedLongLong(session_enter());
 }
 
 PyObject* py_session_exit(PyObject*, PyObject* arg) {
+    if (main_first("effect_session_exit", "written") < 0) return nullptr;
     std::uint64_t epoch = 0;
     if (epoch_arg(arg, &epoch) < 0) return nullptr;
     return PyBool_FromLong(session_exit(epoch) ? 1 : 0);
 }
 
 PyObject* py_reset(PyObject*, PyObject*) {
+    if (main_first("effect_reset", "written") < 0) return nullptr;
     Hooks h;
     ed::reset(state(), h);
     Py_RETURN_NONE;
@@ -518,6 +567,27 @@ PyObject* py_set_test_body(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
+PyObject* py_set_delivery_log(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs > 1 || (nargs == 1 && args[0] != Py_None && !PyList_Check(args[0]) &&
+                      !PyCallable_Check(args[0]))) {
+        PyErr_SetString(PyExc_TypeError, "effect_drain_set_delivery_log([list or fn])");
+        return nullptr;
+    }
+    Py_CLEAR(g_delivery_log);
+    if (nargs == 1 && args[0] != Py_None) g_delivery_log = Py_NewRef(args[0]);
+    Py_RETURN_NONE;
+}
+
+PyObject* py_stub_deliveries(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs > 1 || (nargs == 1 && args[0] != Py_None && !PyCallable_Check(args[0]))) {
+        PyErr_SetString(PyExc_TypeError, "effect_drain_stub_deliveries([fn])");
+        return nullptr;
+    }
+    Py_CLEAR(g_stub_all);
+    if (nargs == 1 && args[0] != Py_None) g_stub_all = Py_NewRef(args[0]);
+    Py_RETURN_NONE;
+}
+
 PyObject* py_test_body_calls(PyObject*, PyObject*) {
     if (g_test_calls == nullptr) Py_RETURN_NONE;
     return PySequence_List(g_test_calls);
@@ -554,6 +624,7 @@ PyObject* py_families(PyObject*, PyObject*) {
 }
 
 PyObject* py_install(PyObject*, PyObject* module) {
+    if (main_first("effect_drain_install", "written") < 0) return nullptr;
     if (intern_all() < 0) return nullptr;
     Py_XSETREF(g_module, Py_NewRef(module));
     Py_RETURN_NONE;
@@ -566,50 +637,83 @@ PyObject* py_test_owning_ship(PyObject*, PyObject* sub) {
     return owning_ship(sub);
 }
 
+// effect_deliver_now(kind, *operands): the kind's delivery body acting NOW
+// on the operands as a delivery receives them (objects; deliver_now).
+PyObject* py_deliver_now(PyObject*, PyObject* args) {
+    if (main_first("effect_deliver_now") < 0) return nullptr;  // before the parse
+    if (PyTuple_GET_SIZE(args) < 1) {
+        PyErr_SetString(PyExc_TypeError, "effect_deliver_now(kind, *operands)");
+        return nullptr;
+    }
+    const long k = PyLong_AsLong(PyTuple_GET_ITEM(args, 0));
+    if (k == -1 && PyErr_Occurred()) return nullptr;
+    if (k < 0 || k >= static_cast<long>(EffectKind::kCount)) {
+        PyErr_SetString(PyExc_ValueError, "effect_deliver_now: no such kind");
+        return nullptr;
+    }
+    Owned ops(PyTuple_GetSlice(args, 1, PyTuple_GET_SIZE(args)));
+    if (ops.get() == nullptr) return nullptr;
+    if (deliver_now(static_cast<EffectKind>(k), ops.get()) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyMethodDef kDefs[] = {
-    {"effect_deferring", &py_deferring, METH_NOARGS,
+    {"effect_deliver_now", cxx_errors::meth<&py_deliver_now>(), METH_VARARGS,
+     "effect_deliver_now(kind, *operands): the kind's delivery acting now, "
+     "outside any flush (a producer that does not defer; effect_drain.h)."},
+    {"effect_deferring", cxx_errors::meth<&py_deferring>(), METH_NOARGS,
      "effect_queue.deferring(): a producer must append (post) rather than act."},
-    {"effect_drain", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_flush)),
+    {"effect_drain", cxx_errors::meth<&py_flush>(),
      METH_VARARGS | METH_KEYWORDS,
      "effect_queue.flush(boundary=True): deliver every queued entry (effect_drain.h)."},
-    {"effect_boundary", &py_boundary, METH_NOARGS,
+    {"effect_boundary", cxx_errors::meth<&py_boundary>(), METH_NOARGS,
      "effect_queue.boundary(): THE TICK BOUNDARY, unless something defers: the flush, "
      "then the condition events (tickq_drain_conditions)."},
-    {"effect_session_ended", &py_session_ended, METH_NOARGS,
+    {"effect_session_ended", cxx_errors::meth<&py_session_ended>(), METH_NOARGS,
      "effect_queue.session_ended(): a native session's end delivers what it appended "
      "(a non-boundary flush) unless something still defers."},
-    {"effect_scope_enter", &py_scope_enter, METH_NOARGS,
+    {"effect_scope_enter", cxx_errors::meth<&py_scope_enter>(), METH_NOARGS,
      "effect_queue.scope()'s entry: the epoch it opened at."},
-    {"effect_scope_exit", &py_scope_exit, METH_O,
+    {"effect_scope_exit", cxx_errors::meth<&py_scope_exit>(), METH_O,
      "effect_queue.scope()'s exit: True when it was the outermost (it flushes)."},
-    {"effect_session_enter", &py_session_enter, METH_NOARGS,
+    {"effect_session_enter", cxx_errors::meth<&py_session_enter>(), METH_NOARGS,
      "effect_queue.session()'s entry (nothing defers): the epoch it opened at."},
-    {"effect_session_exit", &py_session_exit, METH_O,
+    {"effect_session_exit", cxx_errors::meth<&py_session_exit>(), METH_O,
      "effect_queue.session()'s exit: False when a reset closed it already."},
-    {"effect_reset", &py_reset, METH_NOARGS,
+    {"effect_reset", cxx_errors::meth<&py_reset>(), METH_NOARGS,
      "effect_queue.reset(): drop every queued and held entry, close every scope and "
      "session, zero the counts."},
-    {"effect_counts", &py_counts, METH_NOARGS,
+    {"effect_counts", cxx_errors::meth<&py_counts>(), METH_NOARGS,
      "effect_queue.counts(): delivered, skipped_gone, failed, damage since the last reset."},
-    {"effect_drain_state", &py_state, METH_NOARGS,
+    {"effect_drain_state", cxx_errors::meth<&py_state>(), METH_NOARGS,
      "TEST READBACK: the drain's state (depth, sessions, draining, boundary, epoch, held "
      "and errors counts)."},
-    {"effect_kind_families", &py_families, METH_NOARGS,
+    {"effect_kind_families", cxx_errors::meth<&py_families>(), METH_NOARGS,
      "{family: frozenset of kind numbers}: damage, stage, nebula, radiation, cloak and "
      "subsystem_subject, as the drain applies them (effect_drain_core.h)."},
     {"effect_drain_set_test_body",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_test_body)),
+     cxx_errors::meth<&py_set_test_body>(),
      METH_FASTCALL,
      "TEST-ONLY: effect_drain_set_test_body(kind[, fn]) attaches a recording native "
      "body to `kind` (D5's seam; with fn, it then calls fn(*operands)); with no "
      "argument, detaches it (the production body it displaced comes back)."},
-    {"effect_drain_test_body_calls", &py_test_body_calls, METH_NOARGS,
+    {"effect_drain_set_delivery_log",
+     cxx_errors::meth<&py_set_delivery_log>(),
+     METH_FASTCALL,
+     "TEST-ONLY: effect_drain_set_delivery_log([list or fn]) appends (kind name, operands) for "
+     "every entry about to be delivered, native bodies included; no argument: off."},
+    {"effect_drain_stub_deliveries",
+     cxx_errors::meth<&py_stub_deliveries>(),
+     METH_FASTCALL,
+     "TEST-ONLY: effect_drain_stub_deliveries([fn]): every delivery, native bodies "
+     "included, is fn(kind, operands) instead; no argument: off."},
+    {"effect_drain_test_body_calls", cxx_errors::meth<&py_test_body_calls>(), METH_NOARGS,
      "TEST-ONLY: [(kind, operand 0, native context)] the test body recorded, or None "
      "when none is attached."},
-    {"effect_drain_test_owning_ship", &py_test_owning_ship, METH_O,
+    {"effect_drain_test_owning_ship", cxx_errors::meth<&py_test_owning_ship>(), METH_O,
      "TEST-ONLY: the gone rule's ship for a subsystem subject, the C port of "
      "ShipSubsystem._owning_ship (None: none found)."},
-    {"effect_drain_install", &py_install, METH_O,
+    {"effect_drain_install", cxx_errors::meth<&py_install>(), METH_O,
      "effect_drain_install(effect_queue): the module whose _DELIVER, _strict and _logger "
      "the drain reads at use."},
 };
@@ -625,16 +729,40 @@ bool session_exit(std::uint64_t epoch) { return ed::session_exit(state(), epoch)
 // session_ended(): `if not deferring(): flush(boundary=False)`
 // (effectdrain::session_ended, with flush's early out).
 int session_ended() {
+    if (main_first("effect_session_ended") < 0) return -1;  // before deferring()
     if (ed::deferring(state())) return 0;
     return flush(false);
 }
 
 int flush(bool boundary) {
+    if (main_first() < 0) return -1;  // THREADS: before any state is read
     State& s = state();
     if (!s.draining && effect_queue().empty() && s.errors.empty()) return 0;
     if (need_module() < 0) return -1;
     Hooks h;
     return ed::flush(s, h, boundary);
+}
+
+int deliver_now(EffectKind k, PyObject* ops) {
+    // Any kind, HIT_PRESENT included: a door like the flush (fix round 1 m1).
+    if (main_first("effect_deliver_now") < 0) return -1;
+    if (k == EffectKind::kCount || static_cast<int>(k) < 0) {
+        PyErr_SetString(PyExc_ValueError, "effect_deliver_now: no such kind");
+        return -1;
+    }
+    // The TEST-ONLY stub (effect_drain_stub_deliveries) sees a direct
+    // delivery too, as a spy on the deleted direct call did; not again from
+    // inside the stub's own call (it may deliver through here).
+    if (g_stub_all != nullptr && !g_in_stub) {
+        Owned fn(Py_NewRef(g_stub_all));
+        const bool saved = g_in_stub;
+        g_in_stub = true;
+        Owned r(PyObject_CallFunction(fn.get(), "iO", static_cast<int>(k), ops));
+        g_in_stub = saved;
+        if (r.get() == nullptr) return -1;
+        if (r.get() != Py_NotImplemented) return 0;
+    }
+    return deliver_body(k, ops);
 }
 
 void set_native_body(EffectKind kind, NativeBody body) {

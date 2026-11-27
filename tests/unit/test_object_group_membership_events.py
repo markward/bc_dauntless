@@ -10,6 +10,7 @@ import _dauntless_host as _h
 from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -42,7 +43,7 @@ def _subscribe(group):
 
 
 def _ship():
-    s = ShipClass(); s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
+    s = ShipClass(); ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
     return s
 
 
@@ -145,51 +146,44 @@ def test_set_event_flag_single_arg_applies_to_names_added_later():
 
 
 def test_set_event_flag_re_registers_a_group_dropped_from_live():
-    """host_loop.reset_sdk_globals clears ObjectGroup._live on every mission
-    swap (Important 3, 2026-09-19 NPC AI contract review fix wave) -- there
-    is no Game-level player group surviving a swap to justify keeping a
-    prior mission's groups registered. A group that re-arms its flags after
-    that reset (the SDK's own AddFleetCommandHandlers pattern: set flags when
-    you register handlers) must be live again, or every group built before a
-    swap goes permanently deaf even though it is still holding handlers."""
-    grp = ObjectGroup(); grp.AddName("Bart")
-    rec = _subscribe(grp)          # arms ENTERED_SET/EXITED_SET via SetEventFlag
-    assert grp in ObjectGroup._live
-
-    ObjectGroup._live.clear()      # simulate reset_sdk_globals on a mission swap
-    assert grp not in ObjectGroup._live
-
-    grp.SetEventFlag(App.ObjectGroup.ENTERED_SET)   # re-arm, as a re-registering caller would
-    assert grp in ObjectGroup._live
-
+    """host_loop.reset_sdk_globals unlists every group on every mission swap
+    (THE GROUP REGISTRY, native/src/host/objects_native.h); SetEventFlag
+    lists the group again (the deleted `_live.add`), and the relisted group
+    hears the next AddObjectToSet (checkpoint A sweep A4, m18)."""
+    grp = ObjectGroup(); grp.AddName("Lisa")
+    assert _h.object_group_is_listed(grp)
+    _h.object_groups_unlist()     # simulate reset_sdk_globals on a mission swap
+    assert not _h.object_group_is_listed(grp)
+    grp.SetEventFlag(App.ObjectGroup.ENTERED_SET)
+    assert _h.object_group_is_listed(grp)
+    rec = _Recorder()
+    w = App.TGPythonInstanceWrapper(); w.SetPyWrapper(rec)
+    App.g_kEventManager.AddBroadcastPythonMethodHandler(
+        App.ET_OBJECT_GROUP_OBJECT_ENTERED_SET, w, "Entered", grp)
     pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
-    ship = _ship(); pSet.AddObjectToSet(ship, "Bart")
-    assert ("in", ship, grp) in rec.events
+    ship = _ship(); pSet.AddObjectToSet(ship, "Lisa")
+    assert rec.events == [("in", ship, grp)]
 
 
-# ── The name index (phase 6 A3): broadcast_membership finds the groups
-# watching a name through ObjectGroup._by_name, kept on AddName / RemoveName /
-# RemoveAllNames and weak, so it never scans every live group for a name no
-# group holds (every expiring torpedo's). When some group may match it runs
-# the full scan over `_live`, so the delivery order is today's.
+# ── The name index (phase 6 A3; native since C runtime phase 2 Task 8):
+# broadcast_membership finds the groups watching a name through the name
+# index, kept on AddName / RemoveName / RemoveAllNames and weak, so it never
+# walks every listed group for a name no group holds (every expiring
+# torpedo's). When some group may match it walks the listed groups in
+# creation order.
 
-class _CountingLive(type(ObjectGroup._live)):
-    """ObjectGroup._live that counts full iterations (the scan)."""
-    iterations = 0
+class _Walks:
+    def __init__(self):
+        self.start = _h.object_groups_walks()
 
-    def __iter__(self):
-        type(self).iterations += 1
-        return super().__iter__()
+    @property
+    def iterations(self):
+        return _h.object_groups_walks() - self.start
 
 
 @pytest.fixture
-def counting_live(monkeypatch):
-    live = _CountingLive()
-    for g in list(ObjectGroup._live):
-        live.add(g)
-    _CountingLive.iterations = 0
-    monkeypatch.setattr(ObjectGroup, "_live", live)
-    return _CountingLive
+def counting_live():
+    return _Walks()
 
 
 def _set(name="S"):
@@ -234,17 +228,17 @@ def test_a_dead_group_leaves_the_index():
     import gc
     from engine.core import ids
     grp = ObjectGroup(); grp.AddName("Unique Name 7")
-    assert grp in ObjectGroup._by_name["Unique Name 7"]
+    assert grp in _h.object_groups_holding("Unique Name 7")
     ids.unregister(grp.GetObjID())     # the id registry holds it strongly
     del grp
     gc.collect()
-    assert not ObjectGroup._by_name.get("Unique Name 7")
+    assert not _h.object_groups_holding("Unique Name 7")
 
 
 def test_a_group_dropped_from_live_is_not_delivered_until_re_armed():
     grp = ObjectGroup(); grp.AddName("Bart")
     rec = _subscribe(grp)
-    ObjectGroup._live.clear()
+    _h.object_groups_unlist()
     pSet = _set()
     pSet.AddObjectToSet(_ship(), "Bart")
     assert rec.events == []
@@ -254,13 +248,16 @@ def test_a_group_dropped_from_live_is_not_delivered_until_re_armed():
     assert rec.events == [("in", ship, grp)]
 
 
-def test_several_watching_groups_hear_it_in_live_order():
+def test_several_watching_groups_hear_it_in_creation_order():
+    """THE GROUP REGISTRY delivers in creation order (spec §10; the
+    multi-group contract: p2_group_membership_multi)."""
     grps = [ObjectGroup() for _ in range(6)]
     seen = []
     for g in grps:
         g.AddName("Bart")
         g.SetEventFlag(App.ObjectGroup.ENTERED_SET)
-    order = [g for g in list(ObjectGroup._live) if g in grps]
+    order = list(grps)
+    assert [g for g in _h.object_groups_listed() if g in grps] == order
     for g in grps:
         rec = _Recorder()
         rec.Entered = lambda evt, _g=g: seen.append(_g)

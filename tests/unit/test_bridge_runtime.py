@@ -1,4 +1,5 @@
 import pytest
+from tests.helpers import swallow_observer
 
 from engine import bridge_lighting
 from engine.bridge_editor import behaviour, lighting_doc as ld, lighting_writer as lw, runtime
@@ -203,8 +204,8 @@ def test_broken_file_error_is_logged(proj, monkeypatch):
     (proj / "bridge_lighting").mkdir()
     (proj / "bridge_lighting" / f"{HASH}.json").write_text("{broken")
     logged = []
-    monkeypatch.setattr(runtime.dev_mode, "log_swallowed",
-                        lambda ctx, exc: logged.append((ctx, str(exc))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc: logged.append((ctx, str(exc))))
     io = FakeIO()
     runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0).attach("iid")
     assert any(ctx == "bridge lighting doc load" for ctx, _ in logged)
@@ -215,8 +216,8 @@ def test_match_shapes_mismatch_warnings_are_logged(proj, monkeypatch):
     _link(d, 5, "bar", {"roughness": 0.1})  # block 5
     lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
     logged = []
-    monkeypatch.setattr(runtime.dev_mode, "log_swallowed",
-                        lambda ctx, exc: logged.append((ctx, str(exc))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc: logged.append((ctx, str(exc))))
     io = FakeIO()  # INFO's only mesh is block 3 "floor" -- "5:bar" never matches
     runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0).attach("iid")
     matches = [(ctx, msg) for ctx, msg in logged if ctx == "bridge lighting doc match_shapes"]
@@ -234,8 +235,8 @@ def test_more_than_32_spots_warning_is_logged(proj, monkeypatch):
                                "maps": {"roughness": False, "metalness": False, "normal": False}})
     lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
     logged = []
-    monkeypatch.setattr(runtime.dev_mode, "log_swallowed",
-                        lambda ctx, exc: logged.append((ctx, str(exc))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc: logged.append((ctx, str(exc))))
     io = FakeIO(info={"source": "/x.nif", "content_hash": HASH, "meshes": matched_meshes})
     runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0).attach("iid")
     too_many = [(ctx, msg) for ctx, msg in logged if ctx == "bridge lighting emitters"]
@@ -793,8 +794,8 @@ def test_quality_change_replans_layers(proj, monkeypatch):
     rt.tick(0.1)
     assert len(last(io, "set_bridge_layer_values")[1]) == 3
     logged = []
-    monkeypatch.setattr(runtime.dev_mode, "log_swallowed",
-                        lambda where, e: logged.append(str(e)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda where, e: logged.append(str(e)))
     io.quality = 0
     io.calls.clear()
     rt.tick(0.1)
@@ -850,8 +851,8 @@ def test_a_failing_replan_push_is_not_retried_every_tick(proj, monkeypatch):
     rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
     rt.attach("iid")
     logged = []
-    monkeypatch.setattr(runtime.dev_mode, "log_swallowed",
-                        lambda where, e: logged.append(where))
+    swallow_observer.intercept(monkeypatch,
+                               lambda where, e: logged.append(where))
     io.fail = True
     io.quality = 2
     for _ in range(5):

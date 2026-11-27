@@ -26,6 +26,7 @@
 #include "render_scope_math.h"
 #include "instance_dict.h"
 #include "native_roster.h"
+#include "objects_native.h"
 #include "render_roster.h"
 #include "store_offmain.h"
 #include "sys_module.h"
@@ -46,13 +47,12 @@ double g_distance = 0.0;
 double g_hysteresis = 0.0;
 
 // The §12 rule's counts (render_reconcile_counts; zeroed by
-// reset_mission_state, render_reconcile_reset_counts): offsets
-// frames.offset_between answered (a set with no live Set row, or an
-// unresolved frame); locations a class's own GetWorldLocation answered;
-// the player's containing set frames.containing_set answered (a class whose
-// GetContainingSet is not a C getter).
-std::int64_t g_python_offsets = 0;
-std::int64_t g_python_locations = 0;
+// reset_mission_state, render_reconcile_reset_counts): offsets refused (a
+// set with no live Set row, or an unresolved frame: T20 slice 20-Xb X-2);
+// the containing set of a player that is no ObjectClass,
+// asked by attribute (containing_set below). There is no location count:
+// a location is the shared C read (world_location below).
+std::int64_t g_rowless_offsets = 0;
 std::int64_t g_python_containing = 0;
 
 // RAII for the accessors' new references.
@@ -88,19 +88,20 @@ Vec3 triple(PyObject* seq) {
 
 // frames.offset_between(a, b): THE HOST FRAME RULE (frames_rows.h
 // offset_between_sets, shared with the attached-source pump; final review
-// W-6), counted in python_offsets.
+// W-6), counted in rowless_offsets (refused: no Python offset).
 std::optional<Vec3> offset_between(PyObject* a, PyObject* b) {
-    return frames_rows::offset_between_sets(a, b, g_python_offsets);
+    return frames_rows::offset_between_sets(a, b, g_rowless_offsets);
 }
 
 // `ship.GetWorldLocation()` as three doubles, the SIM pose: the shared read
-// (frames_rows.h sim_world_location; W-6), a class's own counted in
-// python_locations. A raised read propagates; a returned point is read as
-// a stock TGPoint3's float slots, else by its x / y / z (an error raises).
+// (frames_rows.h sim_world_location; W-6), a ship routed by TYPE to its C
+// getter's store read (checkpoint A sweep A6-4d). A raised read
+// propagates; a returned point is read as a stock TGPoint3's float slots,
+// else by its x / y / z (an error raises).
 Vec3 world_location(PyObject* ship) {
     Vec3 out{};
     py::object loc;
-    switch (frames_rows::sim_world_location(ship, g_python_locations, out,
+    switch (frames_rows::sim_world_location(ship, "render_reconcile", out,
                                             loc)) {
         case frames_rows::SimLocation::kDoubles: return out;
         case frames_rows::SimLocation::kRaised: throw py::error_already_set();
@@ -120,23 +121,24 @@ Vec3 world_location(PyObject* ship) {
     return out;
 }
 
-// frames.containing_set(player): None unless ids.implements(player,
-// "GetContainingSet") (getters_rosters.cc planet_contained's reading: the
-// name on the MRO), then player.GetContainingSet(). A C method descriptor
-// (Stage 4a's slot getter, every ObjectClass) is never an app_surface stub
-// and runs no Python frame: called here. Anything else (a Python function:
-// an override, or a marked stub implements() rejects) goes to
-// frames.containing_set itself, counted (python_containing).
+// frames.containing_set(player) as native code reads it (checkpoint A
+// sweep A8c-4, M8): an ObjectClass player's C getter (objects_native.h
+// containing_set_of; a patch or an override is seen by Python callers
+// only). A player that is no ObjectClass: None unless its type has a
+// GetContainingSet (getters_rosters.cc planet_contained's reading: the name
+// on the MRO), then that, asked by attribute, counted (python_containing).
 py::object containing_set(py::handle player) {
     if (player.is_none()) return py::none();
+    if (objects::is_object_class(player.ptr())) {
+        PyObject* s = objects::containing_set_of(player.ptr());
+        if (s == nullptr) throw py::error_already_set();
+        return py::reinterpret_steal<py::object>(s);
+    }
     static PyObject* name = nullptr;
     name_of(name, "GetContainingSet");
     PyObject* found = _PyType_Lookup(Py_TYPE(player.ptr()), name);  // borrowed
     if (found == nullptr) return py::none();
-    if (!Py_IS_TYPE(found, &PyMethodDescr_Type)) {
-        ++g_python_containing;
-        return sys_module("engine.systems.frames").attr("containing_set")(player);
-    }
+    ++g_python_containing;
     PyObject* r = PyObject_CallMethodNoArgs(player.ptr(), name);
     if (r == nullptr) throw py::error_already_set();
     return py::reinterpret_steal<py::object>(r);
@@ -289,15 +291,13 @@ void install(py::module_& m) {
           "order.");
     m.def("render_reconcile_counts", [] {
         py::dict d;
-        d["python_offsets"] = g_python_offsets;
-        d["python_locations"] = g_python_locations;
+        d["rowless_offsets"] = g_rowless_offsets;
         d["python_containing"] = g_python_containing;
         return d;
-    }, "The §12 counts: offsets frames.offset_between answered, locations "
-       "a class's own GetWorldLocation answered, player sets "
-       "frames.containing_set answered.");
+    }, "The §12 counts: offsets frames.offset_between answered, player "
+       "sets asked by attribute (a player that is no ObjectClass).");
     m.def("render_reconcile_reset_counts", [] {
-        g_python_offsets = g_python_locations = g_python_containing = 0;
+        g_rowless_offsets = g_python_containing = 0;
     }, "Zero the counts (reset_mission_state).");
     m.def("render_reconcile_ships", [](py::handle set) {
         py::list out;

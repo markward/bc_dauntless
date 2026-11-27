@@ -45,11 +45,10 @@ struct World {
     }
 
     // A stock MetaNebula: one sphere at the origin of radius `r`.
-    int64_t nebula(double r, double hull, double shield, bool stock = true) {
+    int64_t nebula(double r, double hull, double shield) {
         auto [xi, xg] = store.alloc();
         const int64_t h = m.register_row(Kind::Object, xi, xg);
         m.set_i(h, Field::is_meta_nebula, 1);
-        m.set_i(h, Field::nebula_stock, stock ? 1 : 0);
         m.set_spheres(h, {{0.0, 0.0, 0.0, r}});
         m.set_floats(h, Field::_damage, {hull, shield});
         members.push_back({h, false});
@@ -203,13 +202,14 @@ TEST(NebulaTrack, TheAccumulatorSurvivesASetWithNoNebula) {
 }
 
 TEST(NebulaTrack, RefusalsAreCountedAndNothingIsEmittedForThem) {
+    // (Its NOT_STOCK nebula, nebula_stock 0, is no state since T20 slice
+    // 20-G5b: the field and the refusal are deleted, unreachable -- the
+    // nebulae are the is_meta_nebula rows.)
     World w;
-    w.nebula(100.0, 0.0, 0.0, /*stock=*/false);
     w.ship(0.0, 0.0, 0.0);
     w.members.push_back({-1, true});  // a ship with no row
     NebulaSession s = w.run();
     EXPECT_TRUE(s.entries.empty());
-    EXPECT_EQ(s.refusals[static_cast<size_t>(NebulaRefusal::NOT_STOCK)], 1u);
     EXPECT_EQ(s.refusals[static_cast<size_t>(NebulaRefusal::ROWLESS_SHIP)],
               1u);
 }

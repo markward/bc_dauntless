@@ -20,6 +20,7 @@ owner is not the owner; the audit -- the owner equals the rows -- after a
 scripted realise (``realize_set_objects``), a set teardown
 (``teardown_set_objects``), a removal sweep (``_reconcile_runtime_instances``)
 and a clear (``MissionSession.teardown``). Boots nothing."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import copy
 
 import pytest
@@ -28,7 +29,7 @@ import _dauntless_host as _h
 
 import App
 from engine.appc import native_combat as nc
-from tests.helpers.row_read import get_i as _get_i
+from tests.helpers.row_read import get as _get_row
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
 from engine.core import tracked_instances as ti
@@ -68,12 +69,12 @@ def _code(iid) -> int:
 def _ship(name="Ship"):
     s = ShipClass()
     s.SetName(name)
-    assert "_nslot" in s.__dict__
+    assert handle_of(s) is not None
     return s
 
 
 def _get(obj, name):
-    return _get_i(obj.__dict__["_nslot"], nc._fid(name))
+    return _get_row(handle_of(obj), name)
 
 
 def _row_iid(obj) -> int:
@@ -83,30 +84,23 @@ def _row_iid(obj) -> int:
 # ── the fields ──────────────────────────────────────────────────────────────
 
 def test_the_three_fields_are_object_int_fields_with_their_defaults():
-    names = _h.combat_field_names()
-    for name in ("obj_iid", "obj_deleted", "obj_eligible"):
-        assert name in names
     s = _ship()
+    row = _h.combat_dump(handle_of(s))
+    for name in ("obj_iid", "obj_deleted", "obj_eligible"):
+        assert type(row[name]) is int, name
     assert _get(s, "obj_iid") == -1
     assert _get(s, "obj_deleted") == 0
     assert _get(s, "obj_eligible") == 0
-    assert _h.combat_dump(s.__dict__["_nslot"])["obj_iid"] == -1
 
 
-def test_the_int_read_rejects_a_stale_handle_a_float_field_and_a_bad_id():
+def test_the_row_read_rejects_a_stale_handle():
     s = _ship()
-    h = s.__dict__["_nslot"]
-    assert _get_i(h, nc._fid("obj_iid")) == -1
-    # A field of the other storage type.
-    with pytest.raises(ValueError):
-        _get_i(h, nc._fid("_life_time"))
-    # A field id out of range is a caller bug.
-    with pytest.raises(SystemError):
-        _get_i(h, len(_h.combat_field_names()))
+    h = handle_of(s)
+    assert _get_row(h, "obj_iid") == -1
     # A stale handle: the row is gone after the wipe.
     forget_row(s)
     with pytest.raises(ValueError):
-        _get_i(h, nc._fid("obj_iid"))
+        _get_row(h, "obj_iid")
 
 
 # ── the doors ───────────────────────────────────────────────────────────────
@@ -234,7 +228,7 @@ def test_a_new_owner_clears_the_previous_owners_iids_then_takes_over():
 def test_a_takeover_skips_a_row_freed_since_the_old_owner_wrote_it():
     s, t = _ship("S"), _ship("T")
     old = _owner({s: _iid(), t: _iid()})
-    h = s.__dict__["_nslot"]
+    h = handle_of(s)
     forget_row(s)                       # row-less via forget_rows
     assert h in ti._written
     new = _owner()                      # its stale handle: no raise
@@ -321,9 +315,9 @@ def _audit() -> int:
     object_kind = _h.combat_kinds()["Object"]
     held = 0
     for h, obj in _h.combat_row_objects():
-        if (h >> 60) & 7 != object_kind:
+        if h >> nc._KIND_SHIFT != object_kind:
             continue
-        got = _get_i(h, nc._fid("obj_iid"))
+        got = _get_row(h, "obj_iid")
         want = (ti._code(dict.get(owner, obj)) if obj in owner else -1)
         assert got == want, (obj, got, want)
         held += got >= 0
@@ -422,7 +416,7 @@ def test_game_set_current_player_with_no_game_pushes(no_game):
     s = _ship()
     assert _player_global() == -1
     App.Game_SetCurrentPlayer(s)            # builds the Game lazily
-    assert _player_global() == s.__dict__["_nslot"]
+    assert _player_global() == handle_of(s)
     no_game.Game_GetCurrentGame().SetCurrentPlayer(None)
     assert _player_global() == -1
 
@@ -433,7 +427,7 @@ def test_release_previous_game_pushes_no_player(no_game):
     g = no_game.Game()
     no_game._set_current_game(g)
     g.SetPlayer(s)
-    assert _player_global() == s.__dict__["_nslot"]
+    assert _player_global() == handle_of(s)
     hl.release_previous_game()
     assert g.GetPlayer() is None and _player_global() == -1
 
@@ -446,7 +440,7 @@ def test_a_player_whose_row_registers_later_is_pushed(no_game):
     g.SetPlayer(s)
     assert _player_global() == -1
     nc.register(s, "Object")
-    assert _player_global() == s.__dict__["_nslot"]
+    assert _player_global() == handle_of(s)
 
 
 def _writes_in(tree, rel):
@@ -535,3 +529,20 @@ def test_the_player_is_written_only_at_the_pushing_doors():
         # The field, then _set_current_game(None), which pushes -1.
         ("engine/host_loop.py", "release_previous_game"),
     }
+
+
+def test_a_key_with_a_row_of_another_kind_writes_no_iid():
+    """The door writes the Object row of a key only: a key whose row is of
+    another kind (a subsystem's) is no Object (the deleted
+    native_combat.slot's rule, kept inline as _object_handle since T20 slice
+    20-Z; review Y Z6a): nothing is written or remembered for it, and the
+    render roster gets it as a key with no Object row."""
+    from engine.appc.subsystems import ShipSubsystem
+    sub = ShipSubsystem("Not an object")
+    h = handle_of(sub)
+    assert h is not None
+    m = _owner()
+    m[sub] = _iid()
+    assert h not in ti._written
+    assert ti._object_handle(nc, sub) is None
+    del m[sub]

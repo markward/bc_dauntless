@@ -15,21 +15,30 @@
 
 #include "aitree.h"
 #include "combat_write_apply.h"  // THE ROW OBJECT TABLE (rowobj)
+#include "cxx_errors.h"         // set_from_current, the fault seam
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
-#include "getters_internal.h"  // the owned-read type verdicts (owned_fast)
-#include "host_bindings.h"  // owned::try_ref_store (the `_current_child` store)
+#include "getters_internal.h"  // (no symbol used since T20 slice 20-G5b deleted owned_fast)
+#include "host_bindings.h"  // fire_sync::sync_target_subsystem
 #include "native_roster.h"
 
 #include "instance_dict.h"
+#include "native_base.h"
 #include "condition_edges.h"  // the edges' row-proven reads (Stage 9+10 B1)
 #include "focus_edges.h"      // the focus edges' captures (Stage 9+10 B2)
 #include "evalfunc_verdict.h"  // the EvalFunc memo verdict (Stage 9+10 B3)
 #include "ai_mutators.h"       // the BuilderAI activation (Stage 9+10 B5)
+#include "ai_native_objects.h"  // the node members (C runtime phase 2 Task 17)
+#include "game_rng.h"          // RandomAI's pick (C runtime phase 2 Task 4)
+#include "method_table.h"      // THE RULE: phase_key's GetShip (Ruling OVR-2)
+#include "object_ids.h"        // phase_key's GetObjID, the ONE C read (Ruling OVR-2)
+#include "store_offmain.h"  // THE main-thread test
 #include "walk_support.h"  // while_handling
+#include "dev_log.h"       // log_swallowed (Ruling OVR-1 slice 4f)
 
 #include "dauntless/combat/ai_walk.h"
 #include "dauntless/combat/defensive_cloak.h"
 #include "dauntless/combat/mirror.h"
+#include "row_register.h"
 
 #include <algorithm>
 #include <cmath>
@@ -114,13 +123,11 @@ struct Names {
     PyObject* clear_ai;             // "ClearAI"
     PyObject* max_sleep;            // "AI_MAX_SLEEP_TICKS"
     PyObject* tick_seconds;         // "_TICK_SECONDS"
-    PyObject* fire_ai_done;         // "fire_ai_done"
     PyObject* ai_breakdown;         // "_AI_BREAKDOWN"
     PyObject* ai_ticks;             // "_AI_TICKS"
     PyObject* builtins;             // "__builtins__"
     // S2, the condition evaluation.
     PyObject* evaluation_function;  // "_evaluation_function"
-    PyObject* evaluation_function_keep;  // "_evaluation_function_keep"
     PyObject* conditions;           // "_conditions"
     PyObject* status;               // "_status"
     PyObject* contained_ai;         // "_contained_ai"
@@ -146,8 +153,6 @@ struct Names {
     PyObject* got_focus_called;      // "_got_focus_called"
     PyObject* script_instance;       // "_script_instance"
     PyObject* preprocessing_instance; // "_preprocessing_instance"
-    PyObject* preprocessing_instance_keep; // "_preprocessing_instance_keep"
-    PyObject* script_instance_keep;  // "_script_instance_keep"
     PyObject* ais;                   // "_ais"
     PyObject* ais_unnamed;           // "_ais_unnamed"
     PyObject* conditional_cls;       // "ConditionalAI"
@@ -156,13 +161,9 @@ struct Names {
     PyObject* loops_remaining;       // "_loops_remaining"
     PyObject* current_child;         // "_current_child"
     PyObject* untried;               // "_untried"
-    PyObject* random;                // "random"
-    PyObject* choice;                // "choice"
     PyObject* preprocessing_method;  // "_preprocessing_method"
-    PyObject* preprocessing_method_keep; // "_preprocessing_method_keep"
     PyObject* damage_event;          // "DamageEvent"
     PyObject* pcodeai;               // "pCodeAI"
-    PyObject* ensure_select;         // "_ensure_select_target_initialized"
     PyObject* arity_cache;           // "_preprocess_arity_cache"
     PyObject* arity_cache_keep;      // "_preprocess_arity_cache_keep"
     PyObject* inspect;               // "inspect"
@@ -174,20 +175,12 @@ struct Names {
     PyObject* positional_only;       // "POSITIONAL_ONLY"
     PyObject* positional_or_keyword; // "POSITIONAL_OR_KEYWORD"
     PyObject* last_preprocess_status; // "_last_preprocess_status"
-    PyObject* sync_fire;             // "_sync_fire_script_target_subsystem"
     PyObject* codeaiset_done;        // "_dauntless_codeaiset_done"
     PyObject* lweapons;              // "lWeapons"
     PyObject* id_targeted_sub;       // "idTargetedSubsystem"
     PyObject* ps_normal;             // "PS_NORMAL"
     PyObject* ps_skip_active;        // "PS_SKIP_ACTIVE"
     PyObject* ps_skip_dormant;       // "PS_SKIP_DORMANT"
-    PyObject* tick_preprocessing;    // "_tick_preprocessing"
-    PyObject* tick_plain;            // "_tick_plain"
-    PyObject* tick_priority_list;    // "_tick_priority_list"
-    PyObject* tick_sequence;         // "_tick_sequence"
-    PyObject* tick_random;           // "_tick_random"
-    PyObject* tick_conditional;      // "_tick_conditional"
-    PyObject* tick_builder;          // "_tick_builder"
     // S3, the root-end reconciliation.
     PyObject* focused_keep;          // "_focused_preprocessors_keep"
     PyObject* active_keep;           // "_active_nodes_keep"
@@ -196,8 +189,6 @@ struct Names {
     PyObject* set_active;            // "SetActive"
     PyObject* set_inactive;          // "SetInactive"
     PyObject* is_active_in_tree;     // "_is_active_in_tree"
-    PyObject* on_activated;          // "_on_activated"
-    PyObject* on_deactivated;        // "_on_deactivated"
     // Stage 5a Task 5, the preprocessor kinds.
     PyObject* walk_kind;             // "_dauntless_walk_kind"
     PyObject* manage_power;          // "manage_power"
@@ -213,7 +204,6 @@ struct Names {
     PyObject* exit;                  // "__exit__"
     PyObject* app;                   // "App"
     PyObject* ps_done;               // "PS_DONE"
-    PyObject* nslot;                 // "_nslot"
     PyObject* whole_slice;          // slice(None, None) (`x[:]`)
     PyObject* inf;                  // float("inf")
     PyObject* zero;                 // 0
@@ -240,12 +230,10 @@ const Names* names() {
         {&n->clear_ai, "ClearAI"},
         {&n->max_sleep, "AI_MAX_SLEEP_TICKS"},
         {&n->tick_seconds, "_TICK_SECONDS"},
-        {&n->fire_ai_done, "fire_ai_done"},
         {&n->ai_breakdown, "_AI_BREAKDOWN"},
         {&n->ai_ticks, "_AI_TICKS"},
         {&n->builtins, "__builtins__"},
         {&n->evaluation_function, "_evaluation_function"},
-        {&n->evaluation_function_keep, "_evaluation_function_keep"},
         {&n->conditions, "_conditions"},
         {&n->status, "_status"},
         {&n->contained_ai, "_contained_ai"},
@@ -270,8 +258,6 @@ const Names* names() {
         {&n->got_focus_called, "_got_focus_called"},
         {&n->script_instance, "_script_instance"},
         {&n->preprocessing_instance, "_preprocessing_instance"},
-        {&n->preprocessing_instance_keep, "_preprocessing_instance_keep"},
-        {&n->script_instance_keep, "_script_instance_keep"},
         {&n->ais, "_ais"},
         {&n->ais_unnamed, "_ais_unnamed"},
         {&n->conditional_cls, "ConditionalAI"},
@@ -280,13 +266,9 @@ const Names* names() {
         {&n->loops_remaining, "_loops_remaining"},
         {&n->current_child, "_current_child"},
         {&n->untried, "_untried"},
-        {&n->random, "random"},
-        {&n->choice, "choice"},
         {&n->preprocessing_method, "_preprocessing_method"},
-        {&n->preprocessing_method_keep, "_preprocessing_method_keep"},
         {&n->damage_event, "DamageEvent"},
         {&n->pcodeai, "pCodeAI"},
-        {&n->ensure_select, "_ensure_select_target_initialized"},
         {&n->arity_cache, "_preprocess_arity_cache"},
         {&n->arity_cache_keep, "_preprocess_arity_cache_keep"},
         {&n->inspect, "inspect"},
@@ -298,20 +280,12 @@ const Names* names() {
         {&n->positional_only, "POSITIONAL_ONLY"},
         {&n->positional_or_keyword, "POSITIONAL_OR_KEYWORD"},
         {&n->last_preprocess_status, "_last_preprocess_status"},
-        {&n->sync_fire, "_sync_fire_script_target_subsystem"},
         {&n->codeaiset_done, "_dauntless_codeaiset_done"},
         {&n->lweapons, "lWeapons"},
         {&n->id_targeted_sub, "idTargetedSubsystem"},
         {&n->ps_normal, "PS_NORMAL"},
         {&n->ps_skip_active, "PS_SKIP_ACTIVE"},
         {&n->ps_skip_dormant, "PS_SKIP_DORMANT"},
-        {&n->tick_preprocessing, "_tick_preprocessing"},
-        {&n->tick_plain, "_tick_plain"},
-        {&n->tick_priority_list, "_tick_priority_list"},
-        {&n->tick_sequence, "_tick_sequence"},
-        {&n->tick_random, "_tick_random"},
-        {&n->tick_conditional, "_tick_conditional"},
-        {&n->tick_builder, "_tick_builder"},
         {&n->focused_keep, "_focused_preprocessors_keep"},
         {&n->active_keep, "_active_nodes_keep"},
         {&n->lost_focus, "LostFocus"},
@@ -319,8 +293,6 @@ const Names* names() {
         {&n->set_active, "SetActive"},
         {&n->set_inactive, "SetInactive"},
         {&n->is_active_in_tree, "_is_active_in_tree"},
-        {&n->on_activated, "_on_activated"},
-        {&n->on_deactivated, "_on_deactivated"},
         {&n->walk_kind, "_dauntless_walk_kind"},
         {&n->manage_power, "manage_power"},
         {&n->avoid_base, "_dauntless_avoid_base"},
@@ -335,7 +307,6 @@ const Names* names() {
         {&n->exit, "__exit__"},
         {&n->app, "App"},
         {&n->ps_done, "PS_DONE"},
-        {&n->nslot, "_nslot"},
     };
     for (const S& s : strs) {
         *s.slot = PyUnicode_InternFromString(s.text);
@@ -441,15 +412,14 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
 // SequenceAI's `_current_index` / `_loops_remaining` are OWNED by the node's
 // AiNode row (native_combat.OwnedScalar / PreprocessStatusField declared on
 // the engine.appc.ai classes; spec §1 row 1, R2; our design). Every walk
-// read and write of them goes by the node's handle: `__dict__["_nslot"]`,
-// then the mirror's get_i / get_f / set_i / set_f (spec risk 6: one dict
-// read per access until the walk core holds handles, Task 5).
+// read and write of them goes by the node's handle (the one its native base
+// carries, native_base.h), then the mirror's get_i / get_f / set_i / set_f.
 //
 // The row access is taken only where it is provably what the descriptor
 // would do, with no Python run (the getters_owned owned-read precedent):
 // the node's instance dict is built and holds only exact-str keys; its
 // type resolves __getattribute__ to object's and the name to EXACTLY the descriptor its owner class
-// declares (per type version); `_nslot` is an exact int within int64; and,
+// declares (per type version); the node carries a row handle; and,
 // for a write, this is the thread the descriptor calls main and the value
 // is one the row holds as given (an exact float for the due time, True /
 // False for a bool, an exact int within int64 for an int, an exact int 0-4
@@ -464,53 +434,16 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
 // rule does not see (a __getattribute__ override). Counted
 // (`aitree_owned_counts`).
 
-// native_combat, imported once and held for good (borrowed by callers), or
-// nullptr with the import's error (tried again next time). Test-only
-// staleness (our design): a test that deletes engine.appc.native_combat from
-// sys.modules and imports it again leaves this the OLD module, whose
-// `_MAIN_IDENT` and `_enabled` the walk then reads; the engine never
-// re-imports it.
-PyObject* combat_module() {
-    static PyObject* mod = nullptr;
-    if (mod == nullptr) mod = PyImport_ImportModule("engine.appc.native_combat");
-    return mod;
-}
-
-// The descriptor's own main-thread test (native_combat.OwnedField's write:
-// `_get_ident() != _MAIN_IDENT` queues): `threading.get_ident` is
-// `PyThread_get_thread_ident()`, compared with the module's `_MAIN_IDENT`
-// read at each call, as the descriptor reads it (Stage 5c Task 2 review h4;
-// our design: the same test, not an equivalent one). 1 on it, 0 off it, -1
-// with an error. No Python runs once the module is imported.
-int on_descriptor_main_thread() {
-    static PyObject* name = nullptr;
-    if (name == nullptr) {
-        name = PyUnicode_InternFromString("_MAIN_IDENT");
-        if (name == nullptr) return -1;
-    }
-    PyObject* mod = combat_module();
-    if (mod == nullptr) return -1;
-    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);
-    if (v == nullptr) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_SystemError,
-                            "aitree: engine.appc.native_combat has no _MAIN_IDENT");
-        return -1;
-    }
-    if (!PyLong_CheckExact(v)) return 0;    // the descriptor's != then queues
-    const unsigned long ident = PyLong_AsUnsignedLong(v);
-    if (ident == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
-        PyErr_Clear();                      // out of range: never this thread
-        return 0;
-    }
-    return PyThread_get_thread_ident() == ident ? 1 : 0;
-}
+// THE main-thread test (store_offmain.h on_main_thread: the C ident captured
+// at the module's init; T20 slice 20-F1). 1 on it, 0 off it, -1 with an
+// error. No Python runs.
+int on_descriptor_main_thread() { return store_offmain::on_main_thread(); }
 
 // THE MAIN-THREAD WALK (Stage 9+10 A+B review M-1; our design): every
 // walk entry (run_core: aitree_tick, aitree_run's kinds, the condition
 // refresh and the main-thread halves of the forwarders; and the roster,
-// aitree_tick_all) refuses a thread other than native_combat's
-// `_MAIN_IDENT` (on_descriptor_main_thread, the descriptors' own test)
+// aitree_tick_all) refuses a thread other than
+// the main thread (on_descriptor_main_thread)
 // with RuntimeError, before anything is walked, read or written. Since
 // Track B the walk writes owned fields straight into the rows
 // (`cond_active`, the focus latches, `ain_done_fired`, the verdicts), so
@@ -527,345 +460,104 @@ int require_main_walk() {
     if (main == 0) {
         PyErr_SetString(PyExc_RuntimeError,
                         "aitree: the AI tree walk runs on the main thread only "
-                        "(native_combat._MAIN_IDENT)");
+                        "(the main thread)");
         return -1;
     }
     return 0;
 }
 
 // The walk's entries before configure() (Stage 7a spec §2.4; Task 5,
-// review L3; our design): `native_combat._enabled` exactly True, else the
-// native entries' shared RuntimeError naming configure() (the text of
-// native_combat._require_live and host_bindings.cc require_configured),
-// raised before anything is walked or written. It makes nothing live (P13
-// retired): configure() runs in setup_sdk, before the first load. Read
-// with no Python run once the module is imported. 0, or -1 with an error.
-int require_configured() {
-    static PyObject* name = nullptr;
-    if (name == nullptr) {
-        name = PyUnicode_InternFromString("_enabled");
-        if (name == nullptr) return -1;
-    }
-    PyObject* mod = combat_module();
-    if (mod == nullptr) return -1;
-    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);
-    if (v == Py_True) return 0;
-    if (v == nullptr && PyErr_Occurred()) return -1;
-    PyErr_SetString(PyExc_RuntimeError,
-                    "native combat: configure() has not run (it runs in setup_sdk, "
-                    "before the first load); every native entry needs the mirror live");
-    return -1;
-}
+// review L3; our design): THE LIVE FLAG (row_register.h; T20 slice 20-Z),
+// else the native entries' shared RuntimeError naming configure(), raised
+// before anything is walked or written. It makes nothing live (P13
+// retired): configure() runs in setup_sdk, before the first load. No
+// Python runs. 0, or -1 with the error.
+int require_configured() { return dauntless::host::row_register::require_live(); }
 
-enum OwnedType { kOwnedInt, kOwnedFloat, kOwnedBool, kOwnedStatus };
-
-struct OwnedSlot {
-    const char* owner;           // the engine.appc.ai class declaring it
-    PyObject* Names::*name;
-    dauntless::combat::Field fid;
-    OwnedType type;
-    PyObject* descr = nullptr;   // the owner's descriptor (strong), resolved once
-    method_getters::detail::TypeVerdicts verdicts{};
-};
-
-OwnedSlot g_owned[] = {
-    {"ArtificialIntelligence", &Names::status, dauntless::combat::Field::ain_status,
-     kOwnedInt},
-    {"ArtificialIntelligence", &Names::has_focus, dauntless::combat::Field::ain_has_focus,
-     kOwnedBool},
-    {"ArtificialIntelligence", &Names::got_focus_called,
-     dauntless::combat::Field::ain_got_focus_called, kOwnedBool},
-    {"ArtificialIntelligence", &Names::next_update_time,
-     dauntless::combat::Field::ain_next_update_time, kOwnedFloat},
-    {"ArtificialIntelligence", &Names::is_active_in_tree,
-     dauntless::combat::Field::ain_is_active_in_tree, kOwnedBool},
-    {"PreprocessingAI", &Names::last_preprocess_status,
-     dauntless::combat::Field::ain_last_preprocess_status, kOwnedStatus},
-    {"SequenceAI", &Names::current_index, dauntless::combat::Field::ain_current_index,
-     kOwnedInt},
-    {"SequenceAI", &Names::loops_remaining, dauntless::combat::Field::ain_loops_remaining,
-     kOwnedInt},
-};
-
-// Row reads and writes, and the reads and writes left to the descriptor.
+// THE NODE MEMBERS (C runtime phase 2 Task 17): a node's `_status`,
+// `_has_focus`, ... are its native record's members (ai_native_objects.h),
+// read and written here by the record, with the deleted descriptors' rules
+// (a member's write coerces or refuses as its descriptor did). A name that
+// is no member of the node's class (a foreign node type's own attribute)
+// is the attribute, as before. Counted: member reads and writes, and the
+// reads and writes left to the attribute (aitree_owned_counts).
 unsigned long long g_owned_counts[4] = {0, 0, 0, 0};
 
-// The owned slot named `name` (an interned Names entry), or nullptr.
-OwnedSlot* owned_slot(const Names* n, PyObject* name) {
-    for (OwnedSlot& s : g_owned)
-        if (n->*s.name == name) return &s;
-    return nullptr;
-}
-
-// The owner class's descriptor for `s`, held for good. 0, or -1 with an
-// error (tried again next time).
-int resolve_owned(OwnedSlot& s, const Names* n) {
-    if (s.descr != nullptr) return 0;
-    Ref mod(PyImport_ImportModule("engine.appc.ai"));
-    if (!mod) return -1;
-    Ref cls(PyObject_GetAttrString(mod.get(), s.owner));
-    if (!cls) return -1;
-    if (!PyType_Check(cls.get())) {
-        PyErr_Format(PyExc_SystemError, "aitree: engine.appc.ai.%s is not a type", s.owner);
-        return -1;
-    }
-    PyObject* d = _PyType_Lookup(reinterpret_cast<PyTypeObject*>(cls.get()), n->*s.name);
-    if (d == nullptr) {
-        PyErr_Format(PyExc_SystemError, "aitree: engine.appc.ai.%s has no %U", s.owner,
-                     n->*s.name);
-        return -1;
-    }
-    if (s.descr == nullptr) s.descr = Py_NewRef(d);  // the imports may have run Python
-    return 0;
-}
-
-// Does the row access apply to `node` (the conditions above, the main
-// thread aside)? 1 with *h, 0 the descriptor decides, -1 with an error.
-// Everything that can run Python (the imports) is done before the instance
-// dict is borrowed.
-int owned_fast(OwnedSlot& s, const Names* n, PyObject* node, long long* h) {
-#if defined(Py_GIL_DISABLED)
-    // Platform: the verdict cache is unlocked (as getters_owned's).
-    (void)s;
-    (void)n;
-    (void)node;
-    (void)h;
-    return 0;
-#else
-    namespace mg = method_getters::detail;
-    if (resolve_owned(s, n) < 0) return -1;
-    // No off-main read-your-writes branch here (Stage 11+12 Task A2, spec
-    // ruling 8): owned_get runs only inside the walk, which refuses any
-    // thread but native_combat._MAIN_IDENT first (require_main_walk); the
-    // off-main bodies that reach owned_set (dispatch_lost_focus_impl) and
-    // memo_row (aitree_eval_conditional) take the descriptor there by their
-    // own main-thread test, which follows this.
-    PyObject* d = k1_built_dict(node);
-    if (d == nullptr || !mg::str_keys_only(d)) return 0;
-    PyObject* const name = n->*s.name;
-    PyObject* const descr = s.descr;
-    const bool ok = s.verdicts.get(Py_TYPE(node), [name, descr](PyTypeObject* t) {
-        return _PyType_Lookup(t, mg::getattribute_name()) == mg::object_getattribute() &&
-               _PyType_Lookup(t, name) == descr;
-    });
-    if (!ok) return 0;
-    PyObject* v = PyDict_GetItemWithError(d, n->nslot);  // str keys: no Python runs
-    if (v == nullptr) return PyErr_Occurred() ? -1 : 0;
-    if (!PyLong_CheckExact(v)) return 0;
-    int overflow = 0;
-    *h = PyLong_AsLongLongAndOverflow(v, &overflow);
-    if (overflow != 0) return 0;
-    if (*h == -1 && PyErr_Occurred()) return -1;
-    return 1;
-#endif
-}
-
-// `node.<name>` for an owned node scalar: the row's value as the
-// descriptor returns it (an int, a float, a bool), or PyObject_GetAttr.
-// Any other name is PyObject_GetAttr. Owned.
+// `node.<name>` (owned).
 PyObject* owned_get(PyObject* node, PyObject* name) {
-    namespace cb = dauntless::combat;
-    const Names* n = names();
-    if (n == nullptr) return nullptr;
-    OwnedSlot* s = owned_slot(n, name);
-    if (s == nullptr) return PyObject_GetAttr(node, name);
-    long long h = 0;
-    const int fast = owned_fast(*s, n, node, &h);
-    if (fast < 0) return nullptr;
-    if (fast) {
-        try {
-            PyObject* r;
-            if (s->type == kOwnedFloat) {
-                r = PyFloat_FromDouble(cb::mirror().get_f(h, s->fid));
-            } else {
-                const std::int64_t v = cb::mirror().get_i(h, s->fid);
-                r = s->type == kOwnedBool ? PyBool_FromLong(v != 0) : PyLong_FromLongLong(v);
-            }
-            ++g_owned_counts[0];
-            return r;
-        } catch (const std::exception&) {
-            // A stale handle: the descriptor's own read decides.
-        }
+    PyObject* v = nullptr;
+    const int m = ai_objects::member_get(node, name, &v);
+    if (m < 0) return nullptr;
+    if (m > 0) {
+        ++g_owned_counts[0];
+        return v;
     }
     ++g_owned_counts[2];
     return PyObject_GetAttr(node, name);
 }
 
-// `node.<name> = value` for an owned node scalar: into the row when it
-// holds `value` as given, else PyObject_SetAttr (the descriptor validates,
-// coerces or raises). Any other name is PyObject_SetAttr. 0 / -1.
+// `node.<name> = value`. 0 / -1.
 int owned_set(PyObject* node, PyObject* name, PyObject* value) {
-    namespace cb = dauntless::combat;
-    const Names* n = names();
-    if (n == nullptr) return -1;
-    OwnedSlot* s = owned_slot(n, name);
-    if (s == nullptr) return PyObject_SetAttr(node, name, value);
-    long long h = 0;
-    const int fast = owned_fast(*s, n, node, &h);
-    if (fast < 0) return -1;
-    const int main = fast ? on_descriptor_main_thread() : 0;
-    if (main < 0) return -1;
-    if (main) {
-        bool held = false;
-        double f = 0.0;
-        std::int64_t i = 0;
-        if (s->type == kOwnedFloat) {
-            held = PyFloat_CheckExact(value);
-            if (held) f = PyFloat_AS_DOUBLE(value);
-        } else if (s->type == kOwnedBool) {
-            held = value == Py_True || value == Py_False;
-            i = value == Py_True ? 1 : 0;
-        } else if (PyLong_CheckExact(value)) {
-            int overflow = 0;
-            i = PyLong_AsLongLongAndOverflow(value, &overflow);
-            if (i == -1 && PyErr_Occurred()) return -1;
-            held = overflow == 0 && (s->type == kOwnedInt || (i >= 0 && i <= 4));
-        }
-        if (held) {
-            try {
-                if (s->type == kOwnedFloat) cb::mirror().set_f(h, s->fid, f);
-                else cb::mirror().set_i(h, s->fid, i);
-                ++g_owned_counts[1];
-                return 0;
-            } catch (const std::exception&) {
-                // A stale handle: the descriptor raises its own error.
-            }
-        }
+    const int m = ai_objects::member_set(node, name, value);
+    if (m < 0) return -1;
+    if (m > 0) {
+        ++g_owned_counts[1];
+        return 0;
     }
     ++g_owned_counts[3];
     return PyObject_SetAttr(node, name, value);
 }
 
-// The RandomAI draw's `ai._current_child = child` (Stage 5c final review
-// M1; Stage 7c Task 3, spec §7; our design). `_current_child` is an
-// OwnedRef("AiNode", key="ain_current_child"): its main-thread store is
-// OwnedRef._write's, made in C by the shared
-// dauntless::host::owned::ref_store (the row, the name popped, the keep)
-// when RandomAI's descriptor is the STOCK one. ref_store leaves part of
-// that check to its caller (Task 2 review m3), so the WHOLE exact-type
-// check is here: `type(d) is native_combat.OwnedRef` exactly, `_name`
-// "_current_child", `_key` "ain_current_child", `_target` "AiNode", `_keep`
-// "_current_child_keep", `_lazy` and `_part_key` False (as firesync's
-// stock_descr), decided per RandomAI version tag. Anything else -- another
-// descriptor, a -2 referent, an off-main write, a stale handle, a row-less
-// node -- is PyObject_SetAttr, so the descriptor runs.
-struct StockChild {
-    PyObject* cls = nullptr;        // engine.appc.ai.RandomAI (strong)
-    PyObject* owned_ref = nullptr;  // engine.appc.native_combat.OwnedRef (strong)
-    unsigned int tag = 0;           // RandomAI's version tag at the verdict
-    PyObject* descr = nullptr;      // the stock descriptor, or nullptr (strong)
-};
-StockChild g_stock_child;
-// Draw stores made in C (ref_store) and left to the descriptor (setattr):
-// test-only (aitree_list_counts).
-unsigned long long g_child_stores[2] = {0, 0};
-
-// `d.<attr>` from the descriptor's own instance dict (no descriptor or
-// __getattr__ runs: the caller checked its exact type), borrowed; nullptr
-// when absent (no error) or with an error.
-PyObject* descr_attr(PyObject* d, const char* attr) {
-    PyObject** dp = _PyObject_GetDictPtr(d);
-    if (dp == nullptr || *dp == nullptr || !PyDict_CheckExact(*dp)) return nullptr;
-    return PyDict_GetItemString(*dp, attr);  // str keys: no Python runs
-}
-
-bool descr_str_is(PyObject* d, const char* attr, const char* want) {
-    PyObject* v = descr_attr(d, attr);
-    return v != nullptr && PyUnicode_CheckExact(v) &&
-           PyUnicode_CompareWithASCIIString(v, want) == 0;
-}
-
-// *out: RandomAI's stock `_current_child` descriptor (borrowed), or
-// nullptr. 0, or -1 with an error (the imports; tried again next time).
-int stock_child_descr(const Names* n, PyObject** out) {
-    namespace mg = method_getters::detail;
-    StockChild& s = g_stock_child;
-    *out = nullptr;
-    if (s.cls == nullptr || s.owned_ref == nullptr) {
-        Ref ai_mod(PyImport_ImportModule("engine.appc.ai"));
-        if (!ai_mod) return -1;
-        Ref cls(PyObject_GetAttrString(ai_mod.get(), "RandomAI"));
-        if (!cls) return -1;
-        Ref nc(PyImport_ImportModule("engine.appc.native_combat"));
-        if (!nc) return -1;
-        Ref owned_ref(PyObject_GetAttrString(nc.get(), "OwnedRef"));
-        if (!owned_ref) return -1;
-        if (!PyType_Check(cls.get()) || !PyType_Check(owned_ref.get())) {
-            PyErr_SetString(PyExc_SystemError,
-                            "aitree: RandomAI / OwnedRef is not a type");
-            return -1;
-        }
-        Py_XSETREF(s.cls, cls.steal());
-        Py_XSETREF(s.owned_ref, owned_ref.steal());
-        s.tag = 0;
+// `getattr(node, name, dflt)` for a member (an unset one, AttributeError,
+// is dflt), else the attribute's. Owned.
+PyObject* owned_get_or(PyObject* node, PyObject* name, PyObject* dflt) {
+    PyObject* v = nullptr;
+    const int m = ai_objects::member_get(node, name, &v);
+    if (m > 0) return v;
+    if (m < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return nullptr;
+        PyErr_Clear();
+        return Py_NewRef(dflt);
     }
-    PyTypeObject* t = reinterpret_cast<PyTypeObject*>(s.cls);
-    const unsigned int tag = mg::valid_tag(t);
-    if (tag == 0 || tag != s.tag) {
-        Py_CLEAR(s.descr);
-        s.tag = tag;
-        PyObject* d = PyDict_GetItemWithError(t->tp_dict, n->current_child);
-        if (d == nullptr && PyErr_Occurred()) return -1;
-        if (d != nullptr && reinterpret_cast<PyObject*>(Py_TYPE(d)) == s.owned_ref &&
-            descr_str_is(d, "_name", "_current_child") &&
-            descr_str_is(d, "_key", "ain_current_child") &&
-            descr_str_is(d, "_target", "AiNode") &&
-            descr_str_is(d, "_keep", "_current_child_keep") &&
-            descr_attr(d, "_lazy") == Py_False && descr_attr(d, "_part_key") == Py_False)
-            s.descr = Py_NewRef(d);
-        if (PyErr_Occurred()) return -1;
-    }
-    *out = s.descr;
-    return 0;
+    return getattr_or(node, name, dflt);
 }
 
-int current_child_set(PyObject* ai, PyObject* value) {
-    const Names* n = names();
-    if (n == nullptr) return -1;
-    PyObject* descr = nullptr;
-    if (stock_child_descr(n, &descr) < 0) return -1;
-    if (descr != nullptr) {
-        Ref held(Py_NewRef(descr));  // the store may run a finaliser
-        const int stored = dauntless::host::owned::try_ref_store(
-            ai, descr, dauntless::combat::Field::ain_current_child,
-            dauntless::combat::Kind::AiNode, value);
-        if (stored < 0) return -1;
-        if (stored > 0) {
-            ++g_child_stores[0];
-            return 0;
-        }
+// lookup_attr's twin for a member: 1 with *r, 0 absent (an unset member,
+// or no such attribute), -1 an error.
+int owned_lookup(PyObject* node, PyObject* name, PyObject** r) {
+    *r = nullptr;
+    const int m = ai_objects::member_get(node, name, r);
+    if (m > 0) return 1;
+    if (m < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+        PyErr_Clear();
+        return 0;
     }
-    ++g_child_stores[1];
-    return PyObject_SetAttr(ai, n->current_child, value);
+    return lookup_attr(node, name, r);
 }
+
+// Draw stores of `_current_child`, made on the node's record (test-only:
+// aitree_list_counts). (Its by-attribute twin, which nothing incremented
+// since Task 17, went in T20 slice 20-Z2 B4.)
+unsigned long long g_child_store_c = 0;
 
 // The native memos (Stage 5c Task 4, spec R8, R14; our design). The
-// EvalFunc memo and the arity cache are OWNED by the node's row: the
-// attributes `_evalfn_cache` / `_preprocess_arity_cache` are views
-// (native_combat.EvalMemoField / ArityCacheField). The walk TESTS them in
-// C from the row (a hit runs no Python and builds no tuple) and WRITES
-// them into the row in C (write_memo, the arity miss) by the descriptors'
-// rule, which is therefore kept TWICE: native_combat._OwnedMemo's
-// subclasses and here. test_ai_node_memos.py's
-// test_both_walkers_keep_the_same_entries (the oracle writes through the
-// descriptors) keeps them in step; anything the row arm does not admit
-// goes through the attribute. The same row
-// check gates the SelectTarget latch. `memo_row` answers whether the row
-// arm applies to `node`: owned_fast's conditions for the attribute (a live
-// mirror, a plain instance dict, object's __getattribute__, the type's
-// attribute IS the descriptor), the descriptor's main thread, and a live
-// AiNode row. 1 with *h, 0 the attribute decides, -1 with an error.
-OwnedSlot g_memo_slots[] = {
-    {"ConditionalAI", &Names::evalfn_cache, dauntless::combat::Field::ain_memo_set,
-     kOwnedInt},
-    {"PreprocessingAI", &Names::arity_cache, dauntless::combat::Field::ain_arity_set,
-     kOwnedInt},
-};
+// EvalFunc memo and the arity cache are members of the node's row (their
+// descriptors, native_combat.EvalMemoField / ArityCacheField, are deleted:
+// T20 slice 20-G1; tests read them through tests/helpers/ai_fields.py). The
+// walk TESTS them in C from the row (a hit runs no Python and builds no
+// tuple) and WRITES them into the row in C (write_memo, the arity miss).
+// The recorded value vector pins the entries the sequence leaves
+// (test_ai_node_memos.py's test_both_walkers_keep_the_same_entries,
+// tests/fixtures/ai_walk_vectors/test_ai_node_memos/). The same row check
+// gates the SelectTarget latch. `memo_row` answers whether the row arm
+// applies to `node`: a node with a live AiNode row, on the main thread. 1
+// with *h, 0 the attribute decides, -1 with an error.
 enum MemoSlot { kEvalMemo = 0, kArityCache = 1 };
 
-int memo_row(MemoSlot which, const Names* n, PyObject* node, long long* h) {
-    const int fast = owned_fast(g_memo_slots[which], n, node, h);
-    if (fast <= 0) return fast;
+int memo_row(MemoSlot, const Names*, PyObject* node, long long* h) {
+    *h = ai_objects::node_handle(node);
+    if (*h < 0) return 0;
     const int main = on_descriptor_main_thread();
     if (main <= 0) return main;
     return dauntless::combat::mirror().ai_node(*h) != nullptr ? 1 : 0;
@@ -919,7 +611,7 @@ int method_is_current(const Names* n, PyObject* ai, long long h, PyObject* metho
     if (r == nullptr || r->ain_pre_method_set == 0) return 0;
     PyObject* d = k1_built_dict(ai);
     if (d == nullptr) return 0;
-    PyObject* m = PyDict_GetItemWithError(d, n->preprocessing_method_keep);
+    PyObject* m = PyDict_GetItemWithError(d, n->preprocessing_method);
     if (m == nullptr) return PyErr_Occurred() ? -1 : 0;
     return m == method ? 1 : 0;
 }
@@ -978,7 +670,7 @@ int write_memo(const Names* n, PyObject* ai, PyObject* eval_fn,
     }
     Ref entry(PyTuple_Pack(3, eval_fn, key, status));
     if (!entry) return -1;
-    return PyObject_SetAttr(ai, n->evalfn_cache, entry.get());
+    return owned_set(ai, n->evalfn_cache, entry.get());
 }
 
 // `game_time + max_sleep * _TICK_SECONDS`, `_TICK_SECONDS` read from the
@@ -1007,7 +699,7 @@ PyObject* cap_of(PyObject* game_time, PyObject* max_sleep, PyObject* globals) {
 // is not walked (native App layer Stage 3e Task 6, spec §4; our design --
 // before, they were walked every tick with no stamp kept). Only a test's
 // forget_rows or a test fake makes one. `g_no_row_logged`: the one log
-// line since the count was last reset (native_combat._log_once's).
+// line since the count was last reset (THE ONCE TABLE's, dev_log.h).
 unsigned long long g_no_row = 0;
 bool g_no_row_logged = false;
 
@@ -1018,10 +710,6 @@ int count_no_row(unsigned long long n, const char* what) {
     g_no_row += n;
     if (g_no_row_logged) return 0;
     g_no_row_logged = true;
-    Ref mod(PyImport_ImportModule("engine.appc.native_combat"));
-    if (!mod) return -1;
-    Ref fn(PyObject_GetAttrString(mod.get(), "_log_once"));
-    if (!fn) return -1;
     Ref key(Py_BuildValue("(s)", "ai-roster-no-row"));
     if (!key) return -1;
     Ref msg(PyUnicode_FromFormat(
@@ -1029,8 +717,7 @@ int count_no_row(unsigned long long n, const char* what) {
         "refusals no_row): its AI tree is not walked",
         what));
     if (!msg) return -1;
-    Ref r(py_call(PyObject_CallFunctionObjArgs(fn.get(), key.get(), msg.get(), nullptr)));
-    return r ? 0 : -1;
+    return dauntless::host::dev_log::log_once(key.get(), msg.get());
 }
 
 // Stage 4d Task 3 (spec 2026-11-16-native-app-stage4d-main §2.3; our
@@ -1322,7 +1009,7 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
         }
     } else {
         // cache = getattr(ai, "_evalfn_cache", None)
-        f.cache = Ref(getattr_or(ai, n->evalfn_cache, Py_None));
+        f.cache = Ref(owned_get_or(ai, n->evalfn_cache, Py_None));
         if (!f.cache) return nullptr;
         // if cache is not None and cache[0] is eval_fn and cache[1] == key:
         //     return cache[2]
@@ -1465,10 +1152,14 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
 //    handlers, the helpers above, the reconcilers, the S2 names) run their
 //    native bodies directly, with no lookup of their module globals (Stage
 //    5a Task 6a, spec R1 / R8 class i), and a node's handler is its row's
-//    kind (Stage 5c P5); glue with a Python body of its own
-//    (`fire_ai_done`, ...) is still called by its module-global name at
-//    the call (R8 class ii; `_activate_builder`'s body is C since Stage
-//    9+10 Task B5, ai_mutators.h, run directly);
+//    kind (Stage 5c P5); glue whose body is C runs that C function
+//    directly (`_activate_builder` since Stage 9+10 Task B5, ai_mutators.h;
+//    `_ensure_select_target_initialized` and `fire_ai_done` since Ruling
+//    OVR-1, ai_native_objects.h; `_sync_fire_script_target_subsystem`
+//    since OVR-1 slice 3e, host_bindings.h fire_sync), and glue with a
+//    Python body of its own (`_report_script_error`, the breakdown's
+//    `_timed_dispatch`, `_resolve_dispatch`) is still called by its
+//    module-global name at the call (R8 class ii);
 //  - each Python local is an owned slot at function scope, rebound by
 //    move-assignment where Python rebinds it, released in co_varnames order
 //    at return (cells after plain locals).
@@ -1745,7 +1436,7 @@ std::vector<std::unique_ptr<VisitRecord>>* g_visits = nullptr;
 // leave: the attribute). A row-less or stale `h`, or a dict the C read
 // cannot use: `getattr(o, name, None)`. Owned; nullptr with an error.
 PyObject* kept_value(PyObject* o, std::int64_t h, dauntless::combat::Field presence,
-                     PyObject* name, PyObject* keep) {
+                     PyObject* name) {
     namespace cb = dauntless::combat;
     PyObject* d = k1_built_dict(o);
     if (d != nullptr && cb::mirror().ai_node(h) != nullptr) {
@@ -1757,7 +1448,7 @@ PyObject* kept_value(PyObject* o, std::int64_t h, dauntless::combat::Field prese
         }
         if (set == 0) return Py_NewRef(Py_None);
         if (set > 0) {
-            PyObject* v = PyDict_GetItemWithError(d, keep);
+            PyObject* v = PyDict_GetItemWithError(d, name);
             if (v != nullptr) return Py_NewRef(v);
             if (PyErr_Occurred()) return nullptr;
         }
@@ -1774,25 +1465,8 @@ constexpr std::int64_t kIsaPreprocessingNode = std::int64_t{1} << 5;
 // ... and for PlainAI (kind 1).
 constexpr std::int64_t kIsaPlainNode = std::int64_t{1} << 0;
 
-// `o`'s AiNode handle from its `_nslot` (no Python runs), or -1.
-std::int64_t nslot_of(PyObject* o) {
-    const Names* n = names();
-    if (n == nullptr) return -1;
-    PyObject* d = k1_built_dict(o);
-    if (d == nullptr) return -1;
-    PyObject* v = PyDict_GetItemWithError(d, n->nslot);
-    if (v == nullptr || !PyLong_CheckExact(v)) {
-        PyErr_Clear();
-        return -1;
-    }
-    int overflow = 0;
-    const long long x = PyLong_AsLongLongAndOverflow(v, &overflow);
-    if (overflow != 0 || (x == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return -1;
-    }
-    return x;
-}
+// The row handle `o` carries (native_base.h; no Python runs), or -1.
+std::int64_t carried_handle(PyObject* o) { return native_base::handle_of(o); }
 
 // The pin step's second half: a record for every live visit not captured
 // yet. 0 / -1 (this step's records undone: each object had a reference of
@@ -1818,10 +1492,10 @@ int capture_visits() {
         // inst = ai._preprocessing_instance; method = ai._preprocessing_method
         // (the kept fields: the row's presence, then the keep)
         rec->f.inst = Ref(kept_value(o.get(), h, dauntless::combat::Field::ain_pre_inst_set,
-                                     n->preprocessing_instance, n->preprocessing_instance_keep));
+                                     n->preprocessing_instance));
         if (!rec->f.inst) return undo();
         rec->f.method = Ref(kept_value(o.get(), h, dauntless::combat::Field::ain_pre_method_set,
-                                       n->preprocessing_method, n->preprocessing_method_keep));
+                                       n->preprocessing_method));
         if (!rec->f.method) return undo();
         g_visits->push_back(std::move(rec));
     }
@@ -1885,25 +1559,19 @@ void trim_visits() {
     }
 }
 
-// The AiNode handle of `o` (spec R3, R4, plan P7): its `__dict__["_nslot"]`
-// naming a live AiNode row whose table entry is `o`. Anything else -- an
+// The AiNode handle of `o` (spec R3, R4, plan P7): the handle it carries
+// (native_base.h) naming a live AiNode row whose table entry is `o`. Anything else -- an
 // object that is no ArtificialIntelligence (a duck-typed double), a node
 // after forget_rows -- raises TypeError naming its type. 0 / -1. With
 // `condition`, a TGCondition's Condition row (Task 7).
 int handle_of(PyObject* o, std::int64_t* h, bool condition = false) {
     const Names* n = names();
     if (n == nullptr) return -1;
-    PyObject* d = k1_built_dict(o);
-    if (d == nullptr) d = k2_dict_of(o);
-    PyObject* v = d != nullptr ? PyDict_GetItemWithError(d, n->nslot) : nullptr;
-    if (v == nullptr && PyErr_Occurred()) return -1;
-    if (v != nullptr && PyLong_CheckExact(v)) {
-        int overflow = 0;
-        const long long x = PyLong_AsLongLongAndOverflow(v, &overflow);
-        if (x == -1 && PyErr_Occurred()) return -1;
+    const std::int64_t x = native_base::handle_of(o);
+    if (x >= 0) {
         const bool live = condition ? dauntless::combat::mirror().condition(x) != nullptr
                                     : dauntless::combat::mirror().ai_node(x) != nullptr;
-        if (overflow == 0 && live) {
+        if (live) {
             PyObject* got = live_object(x);
             if (got == nullptr) {
                 PyErr_Clear();
@@ -1948,7 +1616,6 @@ public:
     int init(int known = -1);
     int foreign(std::int64_t node, double gt, std::int64_t* status) override;
     int timed(std::int64_t node, aw::NodeKind kind, double gt, std::int64_t* status) override;
-    int activation_hook(std::int64_t node, bool activated) override;
     int store_root_keep(std::int64_t root, aw::RootList which) override;
     int observe_root(std::int64_t node) override;
     int unpin(std::span<const aw::PinRef> items, std::int64_t visit) override;
@@ -1970,15 +1637,12 @@ public:
     int get_ai(std::int64_t ship, std::int64_t* root) override;
     int root_done(std::int64_t ship, std::int64_t root) override;
     int tree_nodes(std::int64_t root, std::vector<std::int64_t>* nodes) override;
-    int condition_activate(std::int64_t cond, bool on) override;
     int condition_hook(std::int64_t cond, bool on) override;
     aw::VerdictState verdict_state(std::int64_t h, aw::Verdict v, bool on) override {
         AllowPythonScope allow;
         return static_cast<aw::VerdictState>(
             condition_edges::verdict_state(h, static_cast<int>(v), on));
     }
-    int refresh_verdict(std::int64_t h) override;
-    int condition_super(std::int64_t cond, bool on) override;
     int focus_hook(std::int64_t node, aw::FocusHook which, std::int64_t keep,
                    std::int64_t* captured) override;
     std::int64_t focus_capture(std::int64_t node) override;
@@ -2022,11 +1686,6 @@ struct OpScope {
 private:
     AllowPythonScope allow_;
 };
-
-template <auto F>
-PyCFunction fast() {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(F));
-}
 
 // `_note_due(when)`'s body: `float(when)` into the core's slot (P12:
 // `if when < slot: slot = when`, as doubles). 0, or -1.
@@ -2200,16 +1859,21 @@ PyObject* focus_instance_of_impl(const Ctx& c, PyObject* node) {
         const cb::AiNodeRow* r = h >= 0 ? cb::mirror().ai_node(h) : nullptr;
         return r != nullptr ? r->ain_isa : 0;
     };
-    std::int64_t h = nslot_of(node);
+    std::int64_t h = carried_handle(node);
     // script_inst = node._script_instance   (Stage 9+10 Task A2: on a
     // PlainAI the field is an OwnedKeptInstance, read as its descriptor
-    // reads it -- the row's ain_script_inst_set, then the keep. Any other
-    // node's class declares no such field: its instance dict answers, as
+    // reads it -- the row's ain_script_inst_set, then the keep. A node with
+    // a record whose class declares no such field has none (Ruling OVR-1: a
+    // plain instance attribute of that name is never consulted). Only an
+    // object with no record answers through its instance dict, as
     // `getattr(node, "__dict__", {}).get("_script_instance")` did.)
+    const bool rowed = h >= 0 && cb::mirror().ai_node(h) != nullptr;
     Ref script_inst;
     if ((isa_of(h) & kIsaPlainNode) != 0) {
         script_inst = Ref(kept_value(node, h, cb::Field::ain_script_inst_set,
-                                     n->script_instance, n->script_instance_keep));
+                                     n->script_instance));
+    } else if (rowed) {
+        script_inst = Ref(Py_NewRef(Py_None));
     } else {
         PyObject* got = nullptr;
         const int has = lookup_attr(node, n->dict, &got);
@@ -2225,14 +1889,15 @@ PyObject* focus_instance_of_impl(const Ctx& c, PyObject* node) {
     // return getattr(node, "_preprocessing_instance", None)   (Stage 7c
     // Task 3: on a PreprocessingAI the field is an OwnedKeptInstance, read
     // as its descriptor reads it -- the row's ain_pre_inst_set, then the
-    // keep. Any other node's class declares no such field, so the row has
-    // nothing to say: the attribute lookup answers, as Python's getattr
-    // does (a plain instance attribute of that name included; review M1).)
-    h = nslot_of(node);
+    // keep. A node with a record whose class declares no such field has
+    // none (Ruling OVR-1: a class or instance attribute, a `__getattr__`,
+    // are never consulted). Only an object with no record answers through
+    // the attribute lookup, as Python's getattr does.)
+    h = carried_handle(node);
     if ((isa_of(h) & kIsaPreprocessingNode) != 0) {
-        return kept_value(node, h, cb::Field::ain_pre_inst_set, n->preprocessing_instance,
-                          n->preprocessing_instance_keep);
+        return kept_value(node, h, cb::Field::ain_pre_inst_set, n->preprocessing_instance);
     }
+    if (h >= 0 && cb::mirror().ai_node(h) != nullptr) return Py_NewRef(Py_None);
     PyObject* v = nullptr;
     const int has = lookup_attr(node, n->preprocessing_instance, &v);
     if (has < 0) return nullptr;
@@ -2262,7 +1927,7 @@ PyObject* retain_subtree_focus_impl(const Ctx& c, PyObject* ai, std::vector<std:
     } f;
     // node = ai._contained_ai
     {
-        Ref v(PyObject_GetAttr(ai, n->contained_ai));
+        Ref v(owned_get(ai, n->contained_ai));
         if (!v) return nullptr;
         f.node = std::move(v);
     }
@@ -2300,7 +1965,7 @@ PyObject* retain_subtree_focus_impl(const Ctx& c, PyObject* ai, std::vector<std:
         // other node reads None)
         {
             PyObject* r = nullptr;
-            const int has = lookup_attr(f.nn.get(), n->contained_ai, &r);
+            const int has = owned_lookup(f.nn.get(), n->contained_ai, &r);
             if (has < 0) return nullptr;
             f.child = Ref(has ? r : Py_NewRef(Py_None));
         }
@@ -2312,7 +1977,7 @@ PyObject* retain_subtree_focus_impl(const Ctx& c, PyObject* ai, std::vector<std:
         Ref it;
         {
             PyObject* r = nullptr;
-            const int has = lookup_attr(f.nn.get(), n->ais, &r);
+            const int has = owned_lookup(f.nn.get(), n->ais, &r);
             if (has < 0) return nullptr;
             Ref v(has ? r : Py_NewRef(Py_None));
             const int t = PyObject_IsTrue(v.get());
@@ -2365,18 +2030,16 @@ int lost_focus_call(const Ctx& c, PyObject* node) {
     return 0;
 }
 
-// `_dispatch_lost_focus(node)`'s body off the main thread (the forwarder's;
-// the B1 review M-3 precedent): the walk core is the main thread's, so the
-// latches are written through their owned descriptors, which queue the
-// pushes. Owned None.
-PyObject* dispatch_lost_focus_impl(const Ctx& c, PyObject* node) {
-    const Names* n = c.n;
-    if (lost_focus_call(c, node) < 0) return nullptr;
-    // node._has_focus = False
-    if (owned_set(node, n->has_focus, Py_False) < 0) return nullptr;
-    // node._got_focus_called = False
-    if (owned_set(node, n->got_focus_called, Py_False) < 0) return nullptr;
-    Py_RETURN_NONE;
+// The refusal of an AI write off the main thread (AB-2;
+// C runtime phase 2 Task 17: a node is a native object whose record is
+// written on the main thread only -- the descriptors used to queue it):
+// RuntimeError naming `what`, made FIRST, so nothing runs or is written.
+PyObject* refuse_off_main(PyObject* o, const char* what) {
+    PyErr_Format(PyExc_RuntimeError,
+                 "%.200s.%s: an AI node or condition is written on the main thread only "
+                 "(the main thread); nothing was written",
+                 o != nullptr ? Py_TYPE(o)->tp_name : "AI", what);
+    return nullptr;
 }
 
 // ── the stock handlers ──────────────────────────────────────────────────────
@@ -2409,16 +2072,20 @@ PyObject* plain_step_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     // descriptor reads it (kept_value: the row's ain_script_inst_set, then
     // the keep), no Python; any other node, the attribute lookup.
     {
-        const std::int64_t h = nslot_of(ai);
+        const std::int64_t h = carried_handle(ai);
         const dauntless::combat::AiNodeRow* r =
             h >= 0 ? dauntless::combat::mirror().ai_node(h) : nullptr;
         Ref v((r != nullptr && (r->ain_isa & kIsaPlainNode) != 0)
                   ? kept_value(ai, h, dauntless::combat::Field::ain_script_inst_set,
-                               n->script_instance, n->script_instance_keep)
+                               n->script_instance)
                   : PyObject_GetAttr(ai, n->script_instance));
         if (!v) return nullptr;
         if (v.get() == Py_None) {
-            v = Ref(py_call(PyObject_CallMethodNoArgs(ai, n->get_script_instance)));
+            // The node's C GetScriptInstance (call_native; checkpoint A sweep
+            // A8c-4, M13): a patch or an override is seen by Python callers
+            // only.
+            v = Ref(py_call(dauntless::host::method_table::call_native(
+                ai, "GetScriptInstance", n->get_script_instance, nullptr, 0)));
             if (!v) return nullptr;
         }
         f.inst = std::move(v);
@@ -2661,12 +2328,26 @@ PyObject* phase_key(const Names* n, PyObject* node) {
         Ref ai(obj_dict_get(node, n->pcodeai, nullptr, n));
         if (!ai) return nullptr;
         // get_ship = getattr(ai, "GetShip", None) if ai is not None else None
-        Ref get_ship(ai.get() != Py_None ? getattr_or(ai.get(), n->get_ship, Py_None)
-                                         : Py_NewRef(Py_None));
+        // Ruling OVR-2: an App object's GetShip is its C function (a patch,
+        // an override or an instance attribute is not seen); only an object
+        // no App class of whose declares it (a test double) is asked by
+        // attribute.
+        const dauntless::host::method_table::Entry* fixed =
+            ai.get() != Py_None ? dauntless::host::method_table::resolve_fixed(ai.get(), "GetShip")
+                                : nullptr;
+        Ref get_ship(fixed != nullptr       ? Py_NewRef(Py_True)
+                     : ai.get() != Py_None ? getattr_or(ai.get(), n->get_ship, Py_None)
+                                           : Py_NewRef(Py_None));
         if (!get_ship) return nullptr;
-        if (PyCallable_Check(get_ship.get())) {
+        if (fixed != nullptr || PyCallable_Check(get_ship.get())) {
             // try: ship = get_ship() / except Exception: ship = None
-            Ref ship(py_call(PyObject_CallNoArgs(get_ship.get())));
+            Ref ship;
+            if (fixed != nullptr) {
+                ++g_python_calls;  // THE PYTHON CALL COUNT, as the call was
+                ship = Ref(dauntless::host::method_table::call_fixed0(*fixed, ai.get()));
+            } else {
+                ship = Ref(py_call(PyObject_CallNoArgs(get_ship.get())));
+            }
             if (!ship) {
                 if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
                 PyErr_Clear();
@@ -2674,7 +2355,10 @@ PyObject* phase_key(const Names* n, PyObject* node) {
             }
             if (ship.get() != Py_None) {
                 // try: obj_id = ship.GetObjID() / except Exception: obj_id = None
-                Ref obj_id(py_call(PyObject_CallMethodNoArgs(ship.get(), n->get_obj_id)));
+                // (Ruling OVR-2: the ONE C read, object_ids.h obj_id; only a
+                // non-App object is asked by attribute)
+                ++g_python_calls;  // THE PYTHON CALL COUNT, as the call was
+                Ref obj_id(dauntless::host::object_ids::obj_id(ship.get()));
                 if (!obj_id) {
                     if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
                     PyErr_Clear();
@@ -2895,7 +2579,8 @@ bool is_update_method(const Names* n, PyObject* method) {
 // instance whose sentinel reads true is latched here, and while latched the
 // core reads nothing. Stage 5a Task 3: the callee's first statement, `if
 // getattr(inst, "_dauntless_codeaiset_done", False): return`, is decided
-// here; the body stays Python and is called by name when the gate passes.
+// here; the body (ai_native_objects.h ensure_select_target_initialized) is
+// called directly when the gate passes (Ruling OVR-1).
 // Owned None.
 PyObject* select_target_impl(const Ctx& c, PyObject* ai, PyObject* inst) {
     const Names* n = c.n;
@@ -2945,10 +2630,10 @@ PyObject* select_target_impl(const Ctx& c, PyObject* ai, PyObject* inst) {
         }
     }
     if (go) {
-        Ref fn(load_global(c.g, n->ensure_select));
-        if (!fn) return nullptr;
-        Ref r(py_call(PyObject_CallOneArg(fn.get(), inst)));
-        if (!r) return nullptr;
+        // its C body, called directly (Ruling OVR-1: a patched
+        // `ai_driver._ensure_select_target_initialized` is not consulted)
+        ++g_python_calls;  // its body calls Python (THE PYTHON CALL COUNT)
+        if (ai_objects::ensure_select_target_initialized(inst) < 0) return nullptr;
     }
     Py_RETURN_NONE;
 }
@@ -2994,7 +2679,7 @@ int arity_impl(const Ctx& c, PyObject* ai, PreFrame& f, std::int64_t* arity) {
         }
     }
     if (miss < 0) {
-        f.cache = Ref(getattr_or(ai, n->arity_cache, Py_None));
+        f.cache = Ref(owned_get_or(ai, n->arity_cache, Py_None));
         if (!f.cache) return -1;
         miss = f.cache.get() == Py_None;
         if (!miss) {
@@ -3060,10 +2745,10 @@ int arity_impl(const Ctx& c, PyObject* ai, PreFrame& f, std::int64_t* arity) {
             {
                 Ref t(PyTuple_Pack(3, f.inst.get(), f.method.get(), f.arity.get()));
                 if (!t) return -1;
-                if (PyObject_SetAttr(ai, n->arity_cache, t.get()) < 0) return -1;
+                if (owned_set(ai, n->arity_cache, t.get()) < 0) return -1;
             }
             {
-                Ref v(PyObject_GetAttr(ai, n->arity_cache));
+                Ref v(owned_get(ai, n->arity_cache));
                 if (!v) return -1;
                 f.cache = std::move(v);
             }
@@ -3157,7 +2842,7 @@ int preprocess_step_impl(const Ctx& c, PyObject* ai, PyObject* gt, PreFrame& f,
     // _sync_fire_script_target_subsystem(inst)
     // Stage 5a Task 3: the callee's first two statements decided here
     // (`hasattr(inst, "lWeapons")`, then `"idTargetedSubsystem" in
-    // getattr(inst, "__dict__", {})`); the body stays Python.
+    // getattr(inst, "__dict__", {})`); the body is C (Stage 5b Task 7).
     {
         int go;
         {
@@ -3175,10 +2860,11 @@ int preprocess_step_impl(const Ctx& c, PyObject* ai, PyObject* gt, PreFrame& f,
             if (go < 0) return -1;
         }
         if (go) {
-            Ref fn(load_global(c.g, n->sync_fire));
-            if (!fn) return -1;
-            Ref r(py_call(PyObject_CallOneArg(fn.get(), f.inst.get())));
-            if (!r) return -1;
+            // Its C function, called directly (Ruling OVR-1 slice 3e: a
+            // patched module global is not consulted; its TEST-ONLY
+            // observer, host_bindings.h fire_sync, sees the call).
+            ++g_python_calls;  // its body may call Python (THE PYTHON CALL COUNT)
+            if (dauntless::host::fire_sync::sync_target_subsystem(f.inst.get()) < 0) return -1;
         }
     }
     // Stage 5a Task 5: ManagePower's GetNextUpdateTime is 3.0; phased
@@ -3310,7 +2996,8 @@ void kind_cache_clear() {
 // From an AiNode or Condition row's handle back to its Python object, for
 // the bridge code. Since Stage 7e Task 3 it is THE ROW OBJECT TABLE
 // (combat_write_apply.h), the one native handle -> object weak table every
-// row kind shares, filled at registration (native_combat._register_row): an
+// row kind shares, filled at registration (row_register.cc; an AI record's
+// own C __init__, ai_native_objects.cc): an
 // AI row costs one weakref, not two. Weak, not the row's py_id: a row whose
 // object died waits for the drain (spec R3), and the mirror cannot tell. A
 // live row whose referent is gone is a bug (RuntimeError); a stale handle,
@@ -3331,10 +3018,8 @@ PyObject* live_object(std::int64_t h) {
                      static_cast<long long>(h));
         return nullptr;
     }
-    // Platform: CPython 3.11 has no PyWeakref_GetRef (3.13+).
-    PyObject* o = PyWeakref_GetObject(e->ref);  // borrowed
-    if (o == nullptr) return nullptr;
-    if (o == Py_None) {
+    PyObject* o = rowobj::referent(e);  // borrowed
+    if (o == nullptr) {
         PyErr_Format(PyExc_RuntimeError, "aitree: row %lld is live but its object is gone",
                      static_cast<long long>(h));
         return nullptr;
@@ -3342,18 +3027,57 @@ PyObject* live_object(std::int64_t h) {
     return Py_NewRef(o);
 }
 
-// The ai_driver global naming kind `kind`'s forwarder (`_tick_plain`, ...).
-PyObject* tick_name_of(const Names* n, int kind) {
-    switch (kind) {
-        case kPlain: return n->tick_plain;
-        case kPriorityList: return n->tick_priority_list;
-        case kSequence: return n->tick_sequence;
-        case kRandom: return n->tick_random;
-        case kConditional: return n->tick_conditional;
-        case kPreprocessing: return n->tick_preprocessing;
-        case kBuilder: return n->tick_builder;
-        default: return nullptr;
+// THE BREAKDOWN'S C HANDLERS (OVR-1 fix round 2 F4g; Mark: "remove the
+// python callbacks"): with DAUNTLESS_AI_BREAKDOWN on, `_timed_dispatch`
+// (the Python profiler whose table the breakdown report reads) is handed a
+// stock kind's C handler -- a C function running the kind's native body on
+// the node, as the `_tick_<kind>` forwarder's aitree_run did -- never the
+// ai_driver global `_tick_<kind>` (a patch of it is seen by Python callers
+// only). One per kind, made on first use, held for good. Borrowed, or
+// nullptr with an error.
+PyObject* driver_globals();
+PyObject* run_node_impl(const Ctx& c, int kind, PyObject* ai, PyObject* gt);
+
+PyObject* kind_handler_py(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "a stock AI handler takes (ai, game_time)");
+        return nullptr;
     }
+    const long kind = PyLong_AsLong(self);
+    if (kind == -1 && PyErr_Occurred()) return nullptr;
+    if (require_configured() < 0) return nullptr;
+    try {
+        cxx_errors::fault_point("aitree.kind_handler");
+        const Names* n = names();
+        if (n == nullptr) return nullptr;
+        PyObject* g = driver_globals();
+        if (g == nullptr) return nullptr;
+        return run_node_impl(Ctx{g, n}, static_cast<int>(kind), args[0], args[1]);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+}
+
+PyMethodDef g_kind_handler_def = {
+    "stock_ai_handler",
+    cxx_errors::meth<&kind_handler_py>(),
+    METH_FASTCALL,
+    "A stock AI kind's native body on (ai, game_time): the breakdown's handler "
+    "(aitree.cc THE BREAKDOWN'S C HANDLERS)."};
+
+PyObject* kind_handler(int kind) {
+    static PyObject* handlers[kKinds] = {};
+    if (kind <= kNotStock || kind >= kKinds) {
+        PyErr_Format(PyExc_SystemError, "aitree: no stock AI kind %d", kind);
+        return nullptr;
+    }
+    if (handlers[kind] == nullptr) {
+        Ref k(PyLong_FromLong(kind));
+        if (!k) return nullptr;
+        handlers[kind] = PyCFunction_New(&g_kind_handler_def, k.get());
+    }
+    return handlers[kind];
 }
 
 // ── HostBridge's ops (THE BRIDGE above; Stage 5c Task 5) ──────────────────
@@ -3469,10 +3193,12 @@ int HostBridge::timed(std::int64_t node, aw::NodeKind kind, double, std::int64_t
     Ref ai(live_object(node));
     if (!ai) return -1;
     // return _timed_dispatch(handler, ai, game_time): a stock kind's handler
-    // is the ai_driver global `_tick_<kind>` (its forwarder), read by name
-    // here (a diagnostic path, aitree.h).
-    Ref h(load_global(c_.g, tick_name_of(c_.n, static_cast<int>(kind))));
-    if (!h) return -1;
+    // is its C handler (THE BREAKDOWN'S C HANDLERS above; a diagnostic
+    // path, aitree.h). `_timed_dispatch` is the Python profiler itself,
+    // looked up by name: its table is the breakdown report's.
+    PyObject* const hb = kind_handler(static_cast<int>(kind));
+    if (hb == nullptr) return -1;
+    Ref h(Py_NewRef(hb));
     Ref fn(load_global(c_.g, c_.n->timed_dispatch));
     if (!fn) return -1;
     Ref r(call3(fn.get(), h.get(), ai.get(), gt_));
@@ -3480,34 +3206,7 @@ int HostBridge::timed(std::int64_t node, aw::NodeKind kind, double, std::int64_t
     return status_of(r.get(), h.get(), status);
 }
 
-int HostBridge::activation_hook(std::int64_t node, bool activated) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref ai(live_object(node));
-    if (!ai) return -1;
-    // self._on_activated() / self._on_deactivated()   (Python's own method
-    // lookup: a subclass's hook is called; ConditionalAI's is the
-    // conditions' SetActive / Activate)
-    Ref r(py_call(PyObject_CallMethodNoArgs(ai.get(), activated ? c_.n->on_activated
-                                                               : c_.n->on_deactivated)));
-    return r ? 0 : -1;
-}
-
 // ── Stage 9+10 Task B1: the activation edges' ops (spec §5.2 B-E1/E3) ──
-
-// `cond.SetActive()` / `cond.SetInactive()`: Python's own method lookup (a
-// condition class with its own; cond_hook 2).
-int HostBridge::condition_activate(std::int64_t cond, bool on) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref o(live_object(cond));
-    if (!o) return -1;
-    static PyObject* const set_active = PyUnicode_InternFromString("SetActive");
-    static PyObject* const set_inactive = PyUnicode_InternFromString("SetInactive");
-    if (set_active == nullptr || set_inactive == nullptr) return -1;
-    Ref r(py_call(PyObject_CallMethodNoArgs(o.get(), on ? set_active : set_inactive)));
-    return r ? 0 : -1;
-}
 
 // ConditionScript.SetActive / SetInactive's tail, after the core wrote
 // `_active` (the deleted Python body, statement for statement):
@@ -3516,8 +3215,9 @@ int HostBridge::condition_activate(std::int64_t cond, bool on) {
 //   if callable(activate):
 //       try: activate()
 //       except Exception as _e: dev_mode.log_swallowed("condition Activate", _e)
-// A BaseException that is not an Exception propagates; `log_swallowed` is
-// looked up on engine.dev_mode at the call (a test may replace it).
+// A BaseException that is not an Exception propagates; the log is the C
+// log_swallowed (dev_log.h; Ruling OVR-1 slice 4f: no lookup, so a patch
+// of dev_mode.log_swallowed is not called).
 // The tail after `inst` is read: `if inst`, the getattr, callable, the
 // call under the swallow (also the binding's off-main path). 0 / -1.
 // Accepted (B1 review N-2): the swallowed exception's traceback starts at
@@ -3543,14 +3243,12 @@ int instance_hook_call(PyObject* inst_obj, bool on) {
     Ref type(t), exc(v), trace(tb);
     if (tb != nullptr && PyException_SetTraceback(exc.get(), tb) < 0) return -1;
     Ref logged(while_handling(exc.get(), [&]() -> PyObject* {
-        static PyObject* dev_mode = nullptr;
-        if (dev_mode == nullptr) dev_mode = PyImport_ImportModule("engine.dev_mode");
-        if (dev_mode == nullptr) return nullptr;
-        Ref log(PyObject_GetAttrString(dev_mode, "log_swallowed"));
-        if (!log) return nullptr;
         Ref what(PyUnicode_FromString(on ? "condition Activate" : "condition Deactivate"));
         if (!what) return nullptr;
-        return py_call(PyObject_CallFunctionObjArgs(log.get(), what.get(), exc.get(), nullptr));
+        // Still counted (THE PYTHON CALL COUNT): the C log calls the
+        // logging module and the observer, as the binding call it replaces.
+        const int rc = dauntless::host::dev_log::log_swallowed(what.get(), exc.get());
+        return py_call(rc < 0 ? nullptr : Py_NewRef(Py_None));
     }));
     return logged ? 0 : -1;
 }
@@ -3563,35 +3261,6 @@ int HostBridge::condition_hook(std::int64_t cond, bool on) {
     Ref inst(condition_edges::condition_instance(o.get(), cond));
     if (!inst) return -1;
     return instance_hook_call(inst.get(), on);
-}
-
-// `super(ConditionScript, cond).SetActive()` / `SetInactive()` (B1 review
-// I-1): ConditionScript's super() target is not TGCondition's own (a patch
-// on TGCondition, a mixin between them), so the old body's super() call is
-// made in Python. Its result is discarded, as the old body discarded it.
-int super_set_active(PyObject* cond, bool on) {
-    PyObject* cs = condition_edges::condition_script_type();
-    if (cs == nullptr) {
-        PyErr_SetString(PyExc_SystemError,
-                        "aitree: ConditionScript was not frozen (freeze_stock_hooks)");
-        return -1;
-    }
-    static PyObject* const set_active = PyUnicode_InternFromString("SetActive");
-    static PyObject* const set_inactive = PyUnicode_InternFromString("SetInactive");
-    if (set_active == nullptr || set_inactive == nullptr) return -1;
-    Ref sup(py_call(PyObject_CallFunctionObjArgs(reinterpret_cast<PyObject*>(&PySuper_Type),
-                                                 cs, cond, nullptr)));
-    if (!sup) return -1;
-    Ref r(py_call(PyObject_CallMethodNoArgs(sup.get(), on ? set_active : set_inactive)));
-    return r ? 0 : -1;
-}
-
-int HostBridge::condition_super(std::int64_t cond, bool on) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref o(live_object(cond));
-    if (!o) return -1;
-    return super_set_active(o.get(), on);
 }
 
 // ── Stage 9+10 Task B2: the focus edges' op (ai_walk.h THE FOCUS EDGES) ──
@@ -3652,22 +3321,6 @@ std::int64_t HostBridge::focus_capture(std::int64_t node) {
         return -1;
     }
     return focus_edges::capture_put(inst.get());
-}
-
-// A3 review M5: row `h`'s verdicts decided again from its classes as they
-// are now (native_combat.refresh_verdicts(obj), which rewrites the row's
-// verdicts and their tags).
-int HostBridge::refresh_verdict(std::int64_t h) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref o(live_object(h));
-    if (!o) return -1;
-    PyObject* mod = combat_module();
-    if (mod == nullptr) return -1;
-    Ref fn(PyObject_GetAttrString(mod, "refresh_verdicts"));
-    if (!fn) return -1;
-    Ref r(py_call(PyObject_CallOneArg(fn.get(), o.get())));
-    return r ? 0 : -1;
 }
 
 // R10, P20 (Task 8): the root's `<name>_keep` replaced by a tuple of its
@@ -3810,7 +3463,7 @@ int HostBridge::bad_ref(std::int64_t node, dauntless::combat::Field field) {
     if (field == cb::Field::ain_conditions) {
         // `c.GetStatus()` for the first member with no Condition row: None's
         // AttributeError, else R3's TypeError naming its type (P7).
-        Ref conds(PyObject_GetAttr(ai.get(), n->conditions));
+        Ref conds(owned_get(ai.get(), n->conditions));
         if (!conds) return -1;
         Ref it(PyObject_GetIter(conds.get()));
         if (!it) return -1;
@@ -3839,7 +3492,7 @@ int HostBridge::bad_ref(std::int64_t node, dauntless::combat::Field field) {
                          cb::field_name(field));
             return -1;
         }
-        Ref v(PyObject_GetAttr(ai.get(), name));
+        Ref v(owned_get(ai.get(), name));
         if (!v) return -1;
         if (v.get() == Py_None) {
             Ref st(PyObject_GetAttr(v.get(), n->status));
@@ -3879,7 +3532,7 @@ int HostBridge::eval_conditional(std::int64_t node, std::span<const std::int64_t
     // Task 3, read as its descriptor reads it: the row's presence, then the
     // keep)
     Ref eval_fn(kept_value(ai.get(), node, dauntless::combat::Field::ain_eval_fn_set,
-                           n->evaluation_function, n->evaluation_function_keep));
+                           n->evaluation_function));
     if (!eval_fn) return -1;
     // ai._status = _eval_conditional(ai, eval_fn, args)
     Ref v(eval_impl(ai.get(), eval_fn.get(), args.get(), c_.g, n, /*row_tested=*/true));
@@ -3900,99 +3553,18 @@ int HostBridge::eval_conditional(std::int64_t node, std::span<const std::int64_t
     return -1;
 }
 
-// `list(ai._ais)` for a Sequence / Random node with row `h`, made from the
-// row as native_combat.OwnedChildList's read makes the tuple (Stage 7c Task
-// 3): each handle's live object, each -2 the next member of the instance
-// dict's `_ais_unnamed` side list, in order. No Python runs. A dict the C
-// read cannot use, or a side list that is not a list: the attribute's own
-// read (`list(ai._ais)`). Owned; nullptr with an error.
-PyObject* ais_list(const Names* n, PyObject* ai, std::int64_t h) {
-    namespace cb = dauntless::combat;
-    const cb::AiNodeRow* r = cb::mirror().ai_node(h);
-    PyObject* d = k1_built_dict(ai);
-    PyObject* side = nullptr;
-    if (r != nullptr && d != nullptr) {
-        side = PyDict_GetItemWithError(d, n->ais_unnamed);   // borrowed
-        if (side == nullptr && PyErr_Occurred()) return nullptr;
-    }
-    if (r == nullptr || d == nullptr || (side != nullptr && !PyList_Check(side))) {
-        Ref ais(PyObject_GetAttr(ai, n->ais));
-        if (!ais) return nullptr;
-        return PySequence_List(ais.get());
-    }
-    const std::vector<std::int64_t> ids = r->ain_ais;   // a copy: lookups below
-    Ref side_ref(side != nullptr ? Py_NewRef(side) : nullptr);
-    Ref out(PyList_New(0));
-    if (!out) return nullptr;
-    Py_ssize_t k = 0;
-    for (const std::int64_t t : ids) {
-        Ref m;
-        if (t == cb::kRefUnrepresentable) {
-            if (side_ref && k < PyList_GET_SIZE(side_ref.get()))
-                m = Ref(Py_NewRef(PyList_GET_ITEM(side_ref.get(), k)));
-            else
-                m = Ref(Py_NewRef(Py_None));
-            ++k;
-        } else {
-            m = Ref(live_object(t));
-            if (!m) return nullptr;
-        }
-        if (PyList_Append(out.get(), m.get()) < 0) return nullptr;
-    }
-    return out.steal();
-}
-
 int HostBridge::random_draw(std::int64_t node, std::int64_t* child) {
     OpScope op;
     if (pin_held() < 0) return -1;
-    const Names* n = c_.n;
     Ref ai(live_object(node));
     if (!ai) return -1;
-    // if not ai._untried: ai._untried = list(ai._ais)
-    {
-        Ref u(PyObject_GetAttr(ai.get(), n->untried));
-        if (!u) return -1;
-        const int t = PyObject_IsTrue(u.get());
-        if (t < 0) return -1;
-        u = Ref();
-        if (!t) {
-            // list(ai._ais): `_ais` is owned (Stage 7c Task 3), built from
-            // the row as its descriptor's read builds it (ais_list).
-            Ref l(ais_list(n, ai.get(), node));
-            if (!l) return -1;
-            if (PyObject_SetAttr(ai.get(), n->untried, l.get()) < 0) return -1;
-        }
-    }
-    // child = random.choice(ai._untried)   (the shared stream, looked up as
-    // the oracle does: ai_driver's `random`, then its `choice`)
-    Ref c;
-    {
-        Ref rnd(load_global(c_.g, n->random));
-        if (!rnd) return -1;
-        Ref choice(PyObject_GetAttr(rnd.get(), n->choice));
-        if (!choice) return -1;
-        Ref u(PyObject_GetAttr(ai.get(), n->untried));
-        if (!u) return -1;
-        c = Ref(py_call(PyObject_CallOneArg(choice.get(), u.get())));
-        if (!c) return -1;
-    }
-    // ai._untried.remove(child)
-    {
-        Ref u(PyObject_GetAttr(ai.get(), n->untried));
-        if (!u) return -1;
-        Ref r(py_call(PyObject_CallMethodOneArg(u.get(), n->remove, c.get())));
-        if (!r) return -1;
-    }
-    // child._status = US_ACTIVE
-    {
-        Ref active(load_global(c_.g, n->us_active));
-        if (!active) return -1;
-        if (owned_set(c.get(), n->status, active.get()) < 0) return -1;
-    }
-    // ai._current_child = child   (the descriptor's store in C, M1)
-    if (current_child_set(ai.get(), c.get()) < 0) return -1;
-    // The local `child` the walk goes on with (R3: a row-less one raises).
-    return handle_of(c.get(), child);
+    // The draw on the node's record (ai_native_objects.h random_draw): the
+    // untried pool refilled from `_ais`, CPython's `choice` index from the
+    // ONE game stream (game_rng.h; Task 4), the first equal entry removed,
+    // the child US_ACTIVE, `_current_child` the child.
+    if (ai_objects::random_draw(ai.get(), child) < 0) return -1;
+    ++g_child_store_c;
+    return 0;
 }
 
 int HostBridge::child_entry(std::int64_t node, std::int64_t version, std::int64_t index,
@@ -4054,7 +3626,7 @@ int HostBridge::child_entry(std::int64_t node, std::int64_t version, std::int64_
         // reads it (a fresh tuple; Stage 7c Task 3): a loop step at a -2
         // entry (its version still the row's), or the Sequence's
         // `ai._ais[idx]` (an index the row could not serve).
-        Ref l(PyObject_GetAttr(ai.get(), n->ais));
+        Ref l(owned_get(ai.get(), n->ais));
         if (!l) return -1;
         Ref item;
         if (end != nullptr) {
@@ -4108,17 +3680,27 @@ int HostBridge::get_ai(std::int64_t, std::int64_t* root) {
     if (s == nullptr) return -1;
     Frame& f = *s->f;
     // ai = ship.GetAI() if hasattr(ship, "GetAI") else None
+    // Ruling OVR-1 (slice 3e): an App ship's GetAI is its C function
+    // (call_native: a patch, an override or an instance attribute is not
+    // seen; the TEST-ONLY App-call observer sees the call); only a ship no
+    // App class of whose declares it (a test double) is asked by attribute.
     {
-        PyObject* probe = nullptr;
-        const int has = lookup_attr(f.ship.get(), c_.n->get_ai, &probe);
-        if (has < 0) return -1;
-        Py_XDECREF(probe);
         Ref value;
-        if (has) {
-            value = Ref(py_call(PyObject_CallMethodNoArgs(f.ship.get(), c_.n->get_ai)));
+        if (dauntless::host::method_table::resolve_fixed(f.ship.get(), "GetAI") != nullptr) {
+            value = Ref(dauntless::host::method_table::call_native(f.ship.get(), "GetAI",
+                                                                   c_.n->get_ai, nullptr, 0));
             if (!value) return -1;
         } else {
-            value = Ref(Py_NewRef(Py_None));
+            PyObject* probe = nullptr;
+            const int has = lookup_attr(f.ship.get(), c_.n->get_ai, &probe);
+            if (has < 0) return -1;
+            Py_XDECREF(probe);
+            if (has) {
+                value = Ref(py_call(PyObject_CallMethodNoArgs(f.ship.get(), c_.n->get_ai)));
+                if (!value) return -1;
+            } else {
+                value = Ref(Py_NewRef(Py_None));
+            }
         }
         f.ai = std::move(value);
     }
@@ -4142,6 +3724,16 @@ int HostBridge::root_done(std::int64_t, std::int64_t) {
     // B4)
     // clear = getattr(ship, "ClearAI", None)
     // if callable(clear): clear()  else: fire_ai_done(ship, ai)
+    // An App ship's ClearAI is ShipClass's C function (method_table.h
+    // call_native; Ruling OVR-1 slice 4g, Mark's consent #8: a class patch,
+    // a subclass override -- `ClearAI = None` included -- or an instance
+    // attribute is never called); only a ship no App class declares it on
+    // keeps the attribute, its callable test and the fire_ai_done fallback.
+    if (dauntless::host::method_table::resolve_fixed(f.ship.get(), "ClearAI") != nullptr) {
+        Ref r(py_call(dauntless::host::method_table::call_native(f.ship.get(), "ClearAI",
+                                                                 n->clear_ai, nullptr, 0)));
+        return r ? 0 : -1;
+    }
     {
         Ref value(getattr_or(f.ship.get(), n->clear_ai, Py_None));
         if (!value) return -1;
@@ -4151,19 +3743,23 @@ int HostBridge::root_done(std::int64_t, std::int64_t) {
         Ref r(py_call(PyObject_CallNoArgs(f.clear.get())));
         return r ? 0 : -1;
     }
-    Ref fn(load_global(c_.g, n->fire_ai_done));
-    if (!fn) return -1;
-    PyObject* a[2] = {f.ship.get(), f.ai.get()};
-    Ref r(py_call(PyObject_Vectorcall(fn.get(), a, 2, nullptr)));
-    return r ? 0 : -1;
+    // fire_ai_done's C function, called directly (Ruling OVR-1: a patched
+    // `ai_driver.fire_ai_done` is not consulted; its TEST-ONLY observer,
+    // ai_native_objects.h, sees the call)
+    ++g_python_calls;  // its body calls Python (THE PYTHON CALL COUNT)
+    return ai_objects::fire_ai_done(f.ship.get(), f.ai.get()) < 0 ? -1 : 0;
 }
 
 // THE TREE DETACH's op (Stage 9+10 Task B4): `get_tree = getattr(root,
 // "GetAllAIsInTree", None)`, `if not callable(get_tree): return` (1),
 // `for node in get_tree()`: each node's handle (R3's TypeError for a
 // row-less one). The returned list is released here: a member only it
-// held (an override building nodes) is not kept to the loop (accepted:
-// only a tree the rows cannot follow comes here).
+// held is not kept to the loop (accepted: only a tree the rows cannot
+// follow comes here). An App node's GetAllAIsInTree is its class's C
+// function (method_table.h call_native; Ruling OVR-1 slice 4g: a patch, a
+// subclass override or an instance attribute is never called); only a
+// root no App class declares it on keeps the attribute and its callable
+// test.
 int HostBridge::tree_nodes(std::int64_t root, std::vector<std::int64_t>* nodes) {
     OpScope op;
     if (pin_held() < 0) return -1;
@@ -4171,12 +3767,19 @@ int HostBridge::tree_nodes(std::int64_t root, std::vector<std::int64_t>* nodes) 
     if (!ai) return -1;
     static PyObject* const get_all = PyUnicode_InternFromString("GetAllAIsInTree");
     if (get_all == nullptr) return -1;
-    Ref get_tree(getattr_or(ai.get(), get_all, Py_None));
-    if (!get_tree) return -1;
-    if (!PyCallable_Check(get_tree.get())) return 1;
+    const bool app = dauntless::host::method_table::resolve_fixed(ai.get(), "GetAllAIsInTree") !=
+                     nullptr;
+    Ref get_tree;
+    if (!app) {
+        get_tree = Ref(getattr_or(ai.get(), get_all, Py_None));
+        if (!get_tree) return -1;
+        if (!PyCallable_Check(get_tree.get())) return 1;
+    }
     Ref it;
     {
-        Ref list(py_call(PyObject_CallNoArgs(get_tree.get())));
+        Ref list(app ? py_call(dauntless::host::method_table::call_native(
+                           ai.get(), "GetAllAIsInTree", get_all, nullptr, 0))
+                     : py_call(PyObject_CallNoArgs(get_tree.get())));
         if (!list) return -1;
         it = Ref(PyObject_GetIter(list.get()));
         if (!it) return -1;
@@ -4401,7 +4004,7 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
                     return aw::tick(cb::mirror(), hb, root, t, st);
                 }) < 0)
                 return nullptr;
-            // if max_sleep and "_nslot" in ship.__dict__:
+            // if max_sleep and handle_of(ship) is not None:
             //     ship._ai_next_walk_due = min(_walk_min_due[0], <cap>)
             // (P12: doubles; min(a, b) is b only when b < a). The row as it
             // is now: re-read through the set index when the walk ran Python
@@ -4584,12 +4187,16 @@ PyObject* walk_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
                          k.kind_runs[kPreprocessing], k.kind_runs[kBuilder]);
 }
 
+// A raw entry's body: EVERY C++ exception is the Python error pybind's
+// dispatcher made of it (cxx_errors.h THE PATTERN; checkpoint A sweep
+// A7-X4: std::bad_alloc only, before), never one out of the entry.
 template <typename F>
 PyObject* guarded(F&& body) {
     try {
         return body();
-    } catch (const std::bad_alloc&) {
-        return PyErr_NoMemory();
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
     }
 }
 
@@ -4620,47 +4227,26 @@ PyObject* eval_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     });
 }
 
-// condition_set_active off the main thread (B1 review M-3): `body` -1
-// `cond.SetActive()` (its class's method: a stock one forwards with its
-// body, landing here again); 0 `cond._active = on` (the descriptor queues
-// the push); 1 that, unless its super() target is not TGCondition's own
-// (then that call), then `inst = cond._instance` and the instance hook.
-// The checks run no Python code. 0 / -1.
-int off_main_set_active(PyObject* cond, bool on, int body) {
-    static PyObject* const set_active = PyUnicode_InternFromString("SetActive");
-    static PyObject* const set_inactive = PyUnicode_InternFromString("SetInactive");
-    static PyObject* const active = PyUnicode_InternFromString("_active");
-    static PyObject* const instance = PyUnicode_InternFromString("_instance");
-    if (!set_active || !set_inactive || !active || !instance) return -1;
-    if (body < 0) {
-        Ref r(py_call(PyObject_CallMethodNoArgs(cond, on ? set_active : set_inactive)));
-        return r ? 0 : -1;
-    }
-    bool own = true;
-    if (body == 1) {
-        std::int64_t h = -1;
-        if (handle_of(cond, &h, /*condition=*/true) < 0) return -1;
-        own = condition_edges::verdict_state(h, condition_edges::kCondSuper, on) ==
-              condition_edges::kCurrent;
-    }
-    if (own) {
-        if (PyObject_SetAttr(cond, active, on ? Py_True : Py_False) < 0) return -1;
-    } else if (super_set_active(cond, on) < 0) {
-        return -1;
-    }
-    if (body != 1) return 0;
-    Ref inst(PyObject_GetAttr(cond, instance));
-    if (!inst) return -1;
-    return instance_hook_call(inst.get(), on);
+// condition_set_active off the main thread: refused, nothing written (AB-2;
+// a condition's `_active` is its native record's member since C runtime
+// phase 2 Task 17, written on the main thread only). Always -1.
+int off_main_set_active(PyObject* cond, bool on, int) {
+    // A condition is a native object since C runtime phase 2 Task 17: its
+    // `_active` is a record member, written on the main thread only (AB-2:
+    // refused, nothing written).
+    PyErr_Format(PyExc_RuntimeError,
+                 "%.200s.%s: an AI node or condition is written on the main thread only "
+                 "(the main thread); nothing was written",
+                 Py_TYPE(cond)->tp_name, on ? "SetActive" : "SetInactive");
+    return -1;
 }
 
 // `_h.condition_set_active(cond, on, body=-1)` (Stage 9+10 Task B1, spec
-// §5.2 B-E1/E3): with `body` -1, `cond.SetActive()` / `SetInactive()` as
-// the core dispatches it (the class's own method when its row's cond_hook is
-// 2, else its stock body); with `body` 0 / 1, that stock body itself
-// (TGCondition's / ConditionScript's): what the forwarders pass, so a
-// subclass's own SetActive calling super() never re-enters itself. A
-// condition with no Condition row is R3's TypeError.
+// §5.2 B-E1/E3; Ruling OVR-1): with `body` -1, `cond.SetActive()` /
+// `SetInactive()` as the core runs it (the C body of the row's kind,
+// cond_hook; a subclass's own SetActive is never called); with `body` 0 / 1,
+// that C body itself (TGCondition's / ConditionScript's): what the C
+// methods pass. A condition with no Condition row is R3's TypeError.
 PyObject* condition_set_active_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs < 2 || nargs > 3) {
         PyErr_SetString(PyExc_TypeError, "condition_set_active(cond, on, body=-1)");
@@ -4678,12 +4264,8 @@ PyObject* condition_set_active_py(PyObject*, PyObject* const* args, Py_ssize_t n
         }
     }
     if (require_configured() < 0) return nullptr;
-    // Off the main thread (B1 review M-3; the owned descriptors' own test):
-    // the walk core is the main thread's, and `_active` is an owned field
-    // whose write the descriptor queues there. So the stock bodies run as
-    // their Python did, through the attributes: the dispatch is the
-    // method, `self._active = on` takes the descriptor's queue, and
-    // ConditionScript's instance hook follows.
+    // Off the main thread: refused before anything runs (AB-2; Task 17
+    // review Minor 6: the descriptor's queue this used to take is gone).
     const int main = on_descriptor_main_thread();
     if (main < 0) return nullptr;
     if (main == 0) return guarded([&]() -> PyObject* {
@@ -4708,9 +4290,68 @@ PyObject* condition_set_active_py(PyObject*, PyObject* const* args, Py_ssize_t n
     });
 }
 
+// `_dispatch_lost_focus(node)`'s C body (Stage 9+10 Task B2): the core's
+// body on the main thread (a row-less node is R3's TypeError); off it,
+// refused (AB-2). The forwarder (aitree_run) and the row-less detach
+// (detach_by_attributes; OVR-1 fix round 2 F4f) both call it directly.
+PyObject* lost_focus_raw(const Ctx& c, PyObject* node) {
+    if (require_configured() < 0) return nullptr;
+    const int main = on_descriptor_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) return refuse_off_main(node, "_dispatch_lost_focus");
+    std::int64_t h = -1;
+    if (handle_of(node, &h) < 0) return nullptr;
+    Ref r(run_core(c, nullptr, 0, [&](HostBridge& b, double, std::int64_t* status) {
+        *status = 0;
+        return aw::lost_focus(dauntless::combat::mirror(), b, h);
+    }));
+    if (!r) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// THE LOST-FOCUS OBSERVER (TEST ONLY; OVR-1 fix round 2 F4f, the OVR-6
+// shape): `aitree_set_lost_focus_observer(fn)` (None or no argument
+// clears; tests/conftest.py clears it): every `_dispatch_lost_focus` body
+// call (the forwarder's and the row-less detach's) is `fn(node, body)` in
+// place of it; `body(node)` runs the real one. One null check unset.
+PyObject* g_lost_focus_observer = nullptr;
+
+PyObject* driver_globals();
+
+PyObject* lost_focus_body_py(PyObject*, PyObject* node) {
+    return guarded([&]() -> PyObject* {
+        cxx_errors::fault_point("aitree.lost_focus_body");
+        const Names* n = names();
+        if (n == nullptr) return nullptr;
+        PyObject* g = driver_globals();
+        if (g == nullptr) return nullptr;
+        return lost_focus_raw(Ctx{g, n}, node);
+    });
+}
+
+PyMethodDef g_lost_focus_body_def = {
+    "dispatch_lost_focus_body", cxx_errors::meth<&lost_focus_body_py>(), METH_O,
+    "_dispatch_lost_focus's C body (the lost-focus observer's second argument)."};
+
+// The departure: the observer when one is set, else the C body. Owned
+// None, or nullptr with an error.
+PyObject* lost_focus_dispatch(const Ctx& c, PyObject* node) {
+    if (g_lost_focus_observer == nullptr) return lost_focus_raw(c, node);
+    // Retry-safe (A7-X11): a failed creation leaves the slot empty for the
+    // next call, never a null with no error set.
+    static PyObject* body_fn = nullptr;
+    if (body_fn == nullptr) body_fn = PyCFunction_New(&g_lost_focus_body_def, nullptr);
+    if (body_fn == nullptr) return nullptr;
+    Ref fn(Py_NewRef(g_lost_focus_observer));  // the call may clear the hook
+    PyObject* const a[2] = {node, body_fn};
+    return py_call(PyObject_Vectorcall(fn.get(), a, 2, nullptr));
+}
+
 // THE TREE DETACH (Stage 9+10 Task B4, spec §5.2 B-E5): ai_driver's
-// module dict (the script step's `_report_script_error`, `_dispatch_lost_
-// focus` for the attribute body). Borrowed, or nullptr with an error.
+// module dict, for the names a step loads from it at call time (the script
+// step's `_report_script_error`). `_dispatch_lost_focus` is NOT one of
+// them: the attribute body below calls its C body (lost_focus_dispatch)
+// directly. Borrowed, or nullptr with an error.
 PyObject* g_ai_driver = nullptr;  // engine.appc.ai_driver, held for good
 PyObject* driver_globals() {
     PyObject* mod = held_module(&g_ai_driver, "engine.appc.ai_driver");
@@ -4720,28 +4361,22 @@ PyObject* driver_globals() {
 // `_deactivate_ai_tree(ai)` through the attributes, statement for
 // statement as its Python was: a root with no AiNode row (an AI slot
 // holding a non-engine object; `object()` has no GetAllAIsInTree: nothing
-// to do), or the detach off the main thread (the B1 review M-3 pattern:
-// the walk core is the main thread's; every latch and list is written
-// through its owned descriptor, which queues the push; the departure is
-// `ai_driver._dispatch_lost_focus`, whose forwarder takes its own
-// off-main body). 0 / -1.
-int detach_by_attributes(PyObject* g, PyObject* ai) {
+// to do). Each focused node departs through `_dispatch_lost_focus`'s C
+// body (lost_focus_dispatch), called directly (Ruling OVR-1 option A;
+// fix round 2 F4f: a patch of ai_driver._dispatch_lost_focus is seen by
+// Python callers only). 0 / -1.
+int detach_by_attributes(const Ctx& c, PyObject* ai) {
     static PyObject* const get_all = PyUnicode_InternFromString("GetAllAIsInTree");
     static PyObject* const has_focus = PyUnicode_InternFromString("HasFocus");
     static PyObject* const set_inactive_name = PyUnicode_InternFromString("SetInactive");
-    static PyObject* const dispatch = PyUnicode_InternFromString("_dispatch_lost_focus");
     static PyObject* const focused = PyUnicode_InternFromString("_focused_preprocessors");
     static PyObject* const active = PyUnicode_InternFromString("_active_nodes");
-    if (!get_all || !has_focus || !set_inactive_name || !dispatch || !focused || !active)
-        return -1;
+    if (!get_all || !has_focus || !set_inactive_name || !focused || !active) return -1;
     // get_tree = getattr(ai, "GetAllAIsInTree", None)
     // if not callable(get_tree): return
     Ref get_tree(getattr_or(ai, get_all, Py_None));
     if (!get_tree) return -1;
     if (!PyCallable_Check(get_tree.get())) return 0;
-    // from engine.appc.ai_driver import _dispatch_lost_focus
-    Ref lost(load_global(g, dispatch));
-    if (!lost) return -1;
     // The locals, released in co_varnames order at the return (`node`,
     // then `set_inactive`), the loop's iterator (and its list) before them
     // (declared last: destroyed first).
@@ -4755,13 +4390,16 @@ int detach_by_attributes(PyObject* g, PyObject* ai) {
     // for node in get_tree():
     while (PyObject* item = PyIter_Next(it.get())) {
         node = Ref(item);
-        //     if node.HasFocus(): _dispatch_lost_focus(node)
-        Ref focus(py_call(PyObject_CallMethodNoArgs(node.get(), has_focus)));
+        //     if node.HasFocus(): _dispatch_lost_focus(node)  (its C body)
+        // HasFocus is the node's C function (call_native; checkpoint A sweep
+        // A8c-4, M12): a patch or an override is seen by Python callers only.
+        Ref focus(py_call(dauntless::host::method_table::call_native(node.get(), "HasFocus",
+                                                                     has_focus, nullptr, 0)));
         if (!focus) return -1;
         const int t = PyObject_IsTrue(focus.get());
         if (t < 0) return -1;
         if (t) {
-            Ref r(py_call(PyObject_CallOneArg(lost.get(), node.get())));
+            Ref r(lost_focus_dispatch(c, node.get()));
             if (!r) return -1;
         }
         //     set_inactive = getattr(node, "SetInactive", None)
@@ -4778,7 +4416,7 @@ int detach_by_attributes(PyObject* g, PyObject* ai) {
     // ai._focused_preprocessors = []; ai._active_nodes = []
     for (PyObject* name : {focused, active}) {
         Ref empty(PyList_New(0));
-        if (!empty || PyObject_SetAttr(ai, name, empty.get()) < 0) return -1;
+        if (!empty || owned_set(ai, name, empty.get()) < 0) return -1;
     }
     node = Ref();
     set_inactive = Ref();
@@ -4794,17 +4432,20 @@ PyObject* deactivate_tree_impl(PyObject* root) {
         if (g == nullptr) return nullptr;
         const int main = on_descriptor_main_thread();
         if (main < 0) return nullptr;
+        if (main == 0) return refuse_off_main(root, "_deactivate_ai_tree");
         std::int64_t h = -1;
-        if (main == 1 && handle_of(root, &h) < 0) {
+        if (handle_of(root, &h) < 0) {
             if (!PyErr_ExceptionMatches(PyExc_TypeError)) return nullptr;
             PyErr_Clear();  // no AiNode row: not an engine AI
             h = -1;
         }
         if (h < 0) {
-            if (detach_by_attributes(g, root) < 0) return nullptr;
+            if (detach_by_attributes(Ctx{g, n}, root) < 0) return nullptr;
             Py_RETURN_NONE;
         }
-        if (require_configured() < 0) return nullptr;
+        // No configure() test: the detach reads and writes the AI records
+        // only, which exist from each node's construction (C runtime phase 2
+        // Task 17), configured or not.
         Ref r(run_core(Ctx{g, n}, nullptr, 0, [&](HostBridge& b, double, std::int64_t* status) {
             *status = 0;
             return aw::deactivate_tree(dauntless::combat::mirror(), b, h);
@@ -4815,7 +4456,7 @@ PyObject* deactivate_tree_impl(PyObject* root) {
 }
 
 // `_h.aitree_deactivate_tree(root)` (Stage 9+10 Task B4, spec §5.2 B-E5):
-// ShipClass._deactivate_ai_tree's body.
+// the body of the deleted Python ShipClass._deactivate_ai_tree.
 PyObject* deactivate_tree_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 1) {
         PyErr_SetString(PyExc_TypeError, "aitree_deactivate_tree(root)");
@@ -4986,10 +4627,10 @@ PyObject* roster_count(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 
 // aitree_run(name, globals, *args): the native body of one of ai_driver's
 // forwarders with a Python caller outside the walk (Stage 5a Task 6a): the
-// seven `_tick_*` handlers (`_resolve_dispatch`'s answers, which
-// `_timed_dispatch` and a foreign type's handler call) and
-// `_dispatch_lost_focus` (ships._deactivate_ai_tree). The walk itself runs
-// these bodies directly. `name` is the Python function's name; globals is
+// seven `_tick_*` handlers (`_resolve_dispatch`'s answers, which a foreign
+// type's handler may call) and `_dispatch_lost_focus`. The walk, the
+// breakdown (its C handlers) and the row-less detach run these bodies
+// directly (OVR-1 fix round 2 F4f / F4g). `name` is the Python function's name; globals is
 // ai_driver's module dict.
 PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs < 2 || !PyUnicode_Check(args[0]) || !PyDict_Check(args[1])) {
@@ -5034,25 +4675,13 @@ PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         const Ctx c{args[1], n};
         PyObject* const* a = args + 2;
         if (e->kind != 0) return run_node_impl(c, e->kind, a[0], a[1]);
-        // `_dispatch_lost_focus` (Stage 9+10 Task B2): the core's body on
-        // the main thread (a row-less node is R3's TypeError); off it, the
-        // whole body here, its latches through the descriptors' queue.
-        const int main = on_descriptor_main_thread();
-        if (main < 0) return nullptr;
-        if (main == 0) return dispatch_lost_focus_impl(c, a[0]);
-        std::int64_t h = -1;
-        if (handle_of(a[0], &h) < 0) return nullptr;
-        Ref r(run_core(c, nullptr, 0, [&](HostBridge& b, double, std::int64_t* status) {
-            *status = 0;
-            return aw::lost_focus(dauntless::combat::mirror(), b, h);
-        }));
-        if (!r) return nullptr;
-        Py_RETURN_NONE;
+        return lost_focus_dispatch(c, a[0]);
     });
 }
 
 // aitree_kind_of(type) -> int: kind_of (the walk's handler kind of a node
-// type, kNotStock 0 for none), for native_combat._flags (Stage 5c P5).
+// type, kNotStock 0 for none), for the AI rows' class facts (Stage 5c P5;
+// ai_native_objects.cc).
 PyObject* kind_of_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 1 || !PyType_Check(args[0])) {
         PyErr_SetString(PyExc_TypeError, "aitree_kind_of(type)");
@@ -5105,8 +4734,49 @@ PyObject* owned_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 // (one hash lookup). `rebind` false (an in-place edit): the version is
 // kept. ValueError for a stale handle or an entry that is not an AiNode
 // handle (nothing written, nothing stashed).
-PyObject* set_children(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+// The stash-aware children write, for the binding and C callers
+// (ai_native_objects.cc). 0 / -1.
+int set_children_impl(std::int64_t h, std::vector<std::int64_t> ids,
+                      std::vector<std::int64_t> prios, bool rebind, PyObject* old_keep,
+                      PyObject* old_unnamed) {
     namespace cb = dauntless::combat;
+    const cb::AiNodeRow* r = cb::mirror().ai_node(h);
+    if (r == nullptr) {
+        PyErr_Format(PyExc_ValueError, "aitree_set_children: stale AiNode handle %lld",
+                     static_cast<long long>(h));
+        return -1;
+    }
+    // The pin of the version a rebind replaces, if a loop holds it.
+    Pin* pin = nullptr;
+    std::vector<std::int64_t> old_ids, old_prios;
+    if (rebind && g_list_pins != nullptr) {
+        auto it = g_list_pins->find(r->ain_ais_version);
+        if (it != g_list_pins->end() && !it->second.stash.set) {
+            pin = &it->second;
+            old_ids = r->ain_ais;
+            old_prios = r->ain_ais_priority;
+        }
+    }
+    try {
+        cb::mirror().set_ai_children(h, std::move(ids), std::move(prios), rebind);
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_ValueError, "aitree_set_children: %s", e.what());
+        return -1;
+    }
+    if (pin != nullptr) {
+        Stash& st = pin->stash;
+        st.set = true;
+        st.ids = std::move(old_ids);
+        st.prios = std::move(old_prios);
+        st.keep = old_keep == nullptr || old_keep == Py_None ? nullptr : Py_NewRef(old_keep);
+        st.unnamed =
+            old_unnamed == nullptr || old_unnamed == Py_None ? nullptr : Py_NewRef(old_unnamed);
+        ++g_stashed;
+    }
+    return 0;
+}
+
+PyObject* set_children(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 6) {
         PyErr_SetString(PyExc_TypeError,
                         "aitree_set_children(h, ids, prios, rebind, old_keep, old_unnamed)");
@@ -5131,52 +4801,25 @@ PyObject* set_children(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     const int rebind = PyObject_IsTrue(args[3]);
     if (rebind < 0) return nullptr;
     return guarded([&]() -> PyObject* {
-        const cb::AiNodeRow* r = cb::mirror().ai_node(h);
-        if (r == nullptr) {
-            PyErr_Format(PyExc_ValueError, "aitree_set_children: stale AiNode handle %lld", h);
+        if (set_children_impl(h, std::move(ids), std::move(prios), rebind != 0, args[4],
+                              args[5]) < 0)
             return nullptr;
-        }
-        // The pin of the version a rebind replaces, if a loop holds it.
-        Pin* pin = nullptr;
-        std::vector<std::int64_t> old_ids, old_prios;
-        if (rebind && g_list_pins != nullptr) {
-            auto it = g_list_pins->find(r->ain_ais_version);
-            if (it != g_list_pins->end() && !it->second.stash.set) {
-                pin = &it->second;
-                old_ids = r->ain_ais;
-                old_prios = r->ain_ais_priority;
-            }
-        }
-        try {
-            cb::mirror().set_ai_children(h, std::move(ids), std::move(prios), rebind != 0);
-        } catch (const std::exception& e) {
-            PyErr_Format(PyExc_ValueError, "aitree_set_children: %s", e.what());
-            return nullptr;
-        }
-        if (pin != nullptr) {
-            Stash& st = pin->stash;
-            st.set = true;
-            st.ids = std::move(old_ids);
-            st.prios = std::move(old_prios);
-            st.keep = args[4] == Py_None ? nullptr : Py_NewRef(args[4]);
-            st.unnamed = args[5] == Py_None ? nullptr : Py_NewRef(args[5]);
-            ++g_stashed;
-        }
         Py_RETURN_NONE;
     });
 }
 
-// aitree_list_counts() -> {"stashed", "child_store_c", "child_store_attr"}:
-// rebinds that stashed a pinned version's content (Stage 7c §5.4), and the
-// RandomAI draw's `_current_child` stores made in C (ref_store) and left
-// to the descriptor. Process lifetime; test-only reads.
+// aitree_list_counts() -> {"stashed", "child_store_c"}: rebinds that
+// stashed a pinned version's content (Stage 7c §5.4), and the RandomAI
+// draws whose `_current_child` store was made in C (the node record's,
+// ai_native_objects.h random_draw; the only store since Task 17).
+// Process lifetime; test-only reads.
 PyObject* list_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
         PyErr_SetString(PyExc_TypeError, "aitree_list_counts()");
         return nullptr;
     }
-    return Py_BuildValue("{s:K,s:K,s:K}", "stashed", g_stashed, "child_store_c",
-                         g_child_stores[0], "child_store_attr", g_child_stores[1]);
+    return Py_BuildValue("{s:K,s:K}", "stashed", g_stashed, "child_store_c",
+                         g_child_store_c);
 }
 
 // aitree_bridge_counts() -> dict: the core's walks, the walks during
@@ -5224,6 +4867,18 @@ PyObject* set_walk_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
     Py_RETURN_NONE;
 }
 
+// aitree_set_lost_focus_observer(fn_or_None=None): THE LOST-FOCUS OBSERVER
+// above (TEST ONLY).
+PyObject* set_lost_focus_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    PyObject* fn = nargs == 1 ? args[0] : Py_None;
+    if (nargs > 1 || (fn != Py_None && !PyCallable_Check(fn))) {
+        PyErr_SetString(PyExc_TypeError, "aitree_set_lost_focus_observer(fn_or_None=None)");
+        return nullptr;
+    }
+    Py_XSETREF(g_lost_focus_observer, fn == Py_None ? nullptr : Py_NewRef(fn));
+    Py_RETURN_NONE;
+}
+
 // aitree_constants() -> dict: the core's US_* / PS_* (R15) and
 // DYING_THRESHOLD (R12) twins, for the test that pins them to ai.py's and
 // objects.py's.
@@ -5245,104 +4900,109 @@ PyObject* constants(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"aitree_set_children", fast<set_children>(), METH_FASTCALL,
+    {"aitree_set_children", cxx_errors::meth<&set_children>(), METH_FASTCALL,
      "aitree_set_children(h, ids, prios, rebind, old_keep, old_unnamed): a container "
      "node's `_ais` into its row in one step; a rebind takes a fresh version and "
      "stashes the old content into an open loop's pin (Stage 7c §5)."},
-    {"condition_set_active", fast<condition_set_active_py>(), METH_FASTCALL,
+    {"condition_set_active", cxx_errors::meth<&condition_set_active_py>(), METH_FASTCALL,
      "condition_set_active(cond, on, body=-1): cond.SetActive() (on) / "
-     "SetInactive() on the condition's row (Stage 9+10 Task B1); body 0 / 1 runs "
-     "TGCondition's / ConditionScript's stock body itself (the forwarders')."},
-    {"aitree_deactivate_tree", fast<deactivate_tree_py>(), METH_FASTCALL,
-     "aitree_deactivate_tree(root): ShipClass._deactivate_ai_tree (Stage 9+10 "
+     "SetInactive() on the condition's row, the C body of its kind (Stage 9+10 "
+     "Task B1; Ruling OVR-1); body 0 / 1 runs TGCondition's / ConditionScript's "
+     "C body itself."},
+    {"aitree_deactivate_tree", cxx_errors::meth<&deactivate_tree_py>(), METH_FASTCALL,
+     "aitree_deactivate_tree(root): the deleted ShipClass._deactivate_ai_tree (Stage 9+10 "
      "Task B4): per node of GetAllAIsInTree on the rows, LostFocus where it has "
      "focus, then the SetInactive edge; then the root's two lists emptied."},
-    {"aitree_list_counts", fast<list_counts>(), METH_FASTCALL,
-     "aitree_list_counts() -> {stashed, child_store_c, child_store_attr} (test-only)."},
-    {"aitree_bridge_counts", fast<bridge_counts>(), METH_FASTCALL,
+    {"aitree_list_counts", cxx_errors::meth<&list_counts>(), METH_FASTCALL,
+     "aitree_list_counts() -> {stashed, child_store_c} (test-only)."},
+    {"aitree_bridge_counts", cxx_errors::meth<&bridge_counts>(), METH_FASTCALL,
      "aitree_bridge_counts() -> {walks, bridge_free_walks, <op>: count, "
      "held_ships, python_calls, ops_last_tick, ops_max_tick}: the AI walk "
      "core's bridge ops, the calls into Python the walk's host made (Stage 5c), "
      "and the ops of the last aitree_tick_all and the most in one (Stage 11+12)."},
-    {"aitree_set_walk_observer", fast<set_walk_observer>(), METH_FASTCALL,
+    {"aitree_set_walk_observer", cxx_errors::meth<&set_walk_observer>(), METH_FASTCALL,
      "aitree_set_walk_observer(fn_or_None): TEST-ONLY. With a callable, the "
      "walk calls fn(node) at each node dispatch, where _dispatch_ai calls "
      "ai.GetShip(); None (the default) calls nothing."},
-    {"aitree_constants", fast<constants>(), METH_FASTCALL,
+    {"aitree_set_lost_focus_observer", cxx_errors::meth<&set_lost_focus_observer>(), METH_FASTCALL,
+     "aitree_set_lost_focus_observer(fn_or_None=None): TEST-ONLY. With a callable, "
+     "every _dispatch_lost_focus body call (the forwarder's and the row-less "
+     "detach's) is fn(node, body) in place of it; body(node) runs it."},
+    {"aitree_constants", cxx_errors::meth<&constants>(), METH_FASTCALL,
      "aitree_constants() -> the walk core's US_*, PS_* and DYING_THRESHOLD."},
-    {"aitree_run", fast<run>(), METH_FASTCALL,
+    {"aitree_run", cxx_errors::meth<&run>(), METH_FASTCALL,
      "aitree_run(name, globals, *args): the native body of the ai_driver "
      "forwarder `name` (a _tick_* handler, or _dispatch_lost_focus)."},
-    {"aitree_tick_all", fast<tick_all>(), METH_FASTCALL,
+    {"aitree_tick_all", cxx_errors::meth<&tick_all>(), METH_FASTCALL,
      "aitree_tick_all(game_time, globals): ai_driver's per-tick roster and "
      "sleep scheduling; each root walk is the native walk (ai_driver's "
      "tick_ai is not looked up); `globals` is ai_driver's module dict."},
-    {"aitree_note_due", fast<note_due>(), METH_FASTCALL,
+    {"aitree_note_due", cxx_errors::meth<&note_due>(), METH_FASTCALL,
      "aitree_note_due(when): record a node's next-update time in the walk in "
      "progress (ai_driver._note_due)."},
-    {"aitree_walk_min_due", fast<walk_min_due>(), METH_FASTCALL,
+    {"aitree_walk_min_due", cxx_errors::meth<&walk_min_due>(), METH_FASTCALL,
      "aitree_walk_min_due() -> the earliest due time noted since the reset."},
-    {"aitree_walk_min_due_reset", fast<walk_min_due_reset>(), METH_FASTCALL,
+    {"aitree_walk_min_due_reset", cxx_errors::meth<&walk_min_due_reset>(), METH_FASTCALL,
      "aitree_walk_min_due_reset(): the slot back to float('inf')."},
-    {"aitree_roster_no_row", fast<roster_no_row>(), METH_FASTCALL,
+    {"aitree_roster_no_row", cxx_errors::meth<&roster_no_row>(), METH_FASTCALL,
      "aitree_roster_no_row(reset=False) -> (zeroed after, when reset) ships the roster refused (not walked) "
      "because they had no mirror row (ai_roster_refusals no_row)."},
-    {"aitree_is_defensive", fast<is_defensive_py>(), METH_FASTCALL,
+    {"aitree_is_defensive", cxx_errors::meth<&is_defensive_py>(), METH_FASTCALL,
      "aitree_is_defensive(handle) -> whether the AI roster skips the ship "
      "as hiding (its row's def_hiding)."},
-    {"aitree_roster_count", fast<roster_count>(), METH_FASTCALL,
+    {"aitree_roster_count", cxx_errors::meth<&roster_count>(), METH_FASTCALL,
      "aitree_roster_count() -> how many native rosters have started."},
-    {"aitree_refresh_conditional", fast<refresh_conditional>(), METH_FASTCALL,
+    {"aitree_refresh_conditional", cxx_errors::meth<&refresh_conditional>(), METH_FASTCALL,
      "aitree_refresh_conditional(ai, globals): ai_driver's "
      "_refresh_conditional_status (the memoised EvalFunc, or the "
      "any-non-zero rule, then the contained-DONE fold)."},
-    {"aitree_eval_conditional", fast<eval_conditional>(), METH_FASTCALL,
+    {"aitree_eval_conditional", cxx_errors::meth<&eval_conditional>(), METH_FASTCALL,
      "aitree_eval_conditional(ai, eval_fn, args, globals) -> ai_driver's "
      "_eval_conditional: the pre-fold status, through the memo."},
-    {"aitree_tick", fast<tick>(), METH_FASTCALL,
+    {"aitree_tick", cxx_errors::meth<&tick>(), METH_FASTCALL,
      "aitree_tick(ai, game_time, globals): ai_driver's tick_ai (the native "
      "walk: _dispatch_ai and every stock _tick_* handler); `globals` is "
      "ai_driver's module dict."},
-    {"aitree_walk_counts", fast<walk_counts>(), METH_FASTCALL,
+    {"aitree_walk_counts", cxx_errors::meth<&walk_counts>(), METH_FASTCALL,
      "aitree_walk_counts() -> (native walks started, then native runs of each "
      "stock handler kind: plain, priority list, sequence, random, "
      "conditional, preprocessing, builder)."},
-    {"aitree_kind_cache_clear", fast<kind_cache_clear_py>(), METH_FASTCALL,
+    {"aitree_kind_cache_clear", cxx_errors::meth<&kind_cache_clear_py>(), METH_FASTCALL,
      "aitree_kind_cache_clear(): drop the walk's per-type handler-kind cache "
      "(it holds a strong reference to each node type it has seen; the test "
      "suite's per-test reset calls this)."},
-    {"aitree_kind_of", fast<kind_of_py>(), METH_FASTCALL,
+    {"aitree_kind_of", cxx_errors::meth<&kind_of_py>(), METH_FASTCALL,
      "aitree_kind_of(type) -> the walk's handler kind of a node type (0 "
      "NotStock, 1 Plain ... 7 Builder)"},
-    {"aitree_object_of", fast<object_of>(), METH_FASTCALL,
+    {"aitree_object_of", cxx_errors::meth<&object_of>(), METH_FASTCALL,
      "aitree_object_of(handle) -> the live object of an AiNode / Condition "
      "row; ValueError stale or unknown, RuntimeError object gone"},
-    {"aitree_owned_counts", fast<owned_counts>(), METH_FASTCALL,
+    {"aitree_owned_counts", cxx_errors::meth<&owned_counts>(), METH_FASTCALL,
      "aitree_owned_counts() -> (row reads, row writes, descriptor reads, "
      "descriptor writes) of the walk's owned node scalars (Stage 5c)."},
-    {"aitree_set_phase_key_fn", fast<set_phase_key_fn>(), METH_FASTCALL,
+    {"aitree_set_phase_key_fn", cxx_errors::meth<&set_phase_key_fn>(), METH_FASTCALL,
      "aitree_set_phase_key_fn(fn_or_None): TEST-ONLY. With a callable, the "
      "walk's avoidance phase factor keys on fn(node), where "
      "ai_optimized._phase_factor calls _phase_key(node); None (the default) "
      "keys natively. A patch of _phase_key itself is not seen by the walk."},
-    {"aitree_phase_key_fn", fast<phase_key_fn>(), METH_FASTCALL,
+    {"aitree_phase_key_fn", cxx_errors::meth<&phase_key_fn>(), METH_FASTCALL,
      "aitree_phase_key_fn() -> the phase-key test hook, or None."},
-    {"aitree_death_checks", fast<death_checks>(), METH_FASTCALL,
+    {"aitree_death_checks", cxx_errors::meth<&death_checks>(), METH_FASTCALL,
      "aitree_death_checks() -> how many times the walk has computed a "
      "ship's out-of-action fact in C: every miss of the one-slot cache, "
      "non-DamageableObject decisions included; process lifetime."},
-    {"aitree_focus_depth", fast<focus_depth_py>(), METH_FASTCALL,
+    {"aitree_focus_depth", cxx_errors::meth<&focus_depth_py>(), METH_FASTCALL,
      "aitree_focus_depth() -> the walk's nesting depth (0 between walks)."},
-    {"aitree_release_walk_state", fast<release_walk_state_py>(), METH_FASTCALL,
+    {"aitree_release_walk_state", cxx_errors::meth<&release_walk_state_py>(), METH_FASTCALL,
      "aitree_release_walk_state() -> bool: drop the last root walk's state "
      "(the out-of-action slot's ship, the reached and pending lists) as "
      "aitree_tick_all does when it returns. False, dropping nothing, inside "
      "a walk; else whether it dropped something (the test reset)."},
-    {"aitree_reconcile_counts", fast<reconcile_counts>(), METH_FASTCALL,
+    {"aitree_reconcile_counts", cxx_errors::meth<&reconcile_counts>(), METH_FASTCALL,
      "aitree_reconcile_counts() -> (native runs of _reconcile_focus, "
      "_flush_pending_got_focus and _reconcile_active, then native SetActive / "
      "SetInactive edge tests on an ArtificialIntelligence that found no edge)."},
-    {"aitree_conditional_counts", fast<conditional_counts>(), METH_FASTCALL,
+    {"aitree_conditional_counts", cxx_errors::meth<&conditional_counts>(), METH_FASTCALL,
      "aitree_conditional_counts() -> (native condition-evaluation entries, "
      "TGCondition statuses read from _status)."},
 };
@@ -5359,5 +5019,21 @@ int deactivate_tree(PyObject* root) {
 }
 
 int sets_manager_sync() { return manager_sync(); }
+
+int node_kind_of(PyObject* type) { return kind_of(type); }
+
+int set_children(std::int64_t h, std::vector<std::int64_t> ids, std::vector<std::int64_t> prios,
+                 bool rebind, PyObject* old_keep, PyObject* old_unnamed) {
+    return set_children_impl(h, std::move(ids), std::move(prios), rebind, old_keep, old_unnamed);
+}
+
+int condition_set_active(PyObject* cond, bool on, int body) {
+    PyObject* const args[3] = {cond, on ? Py_True : Py_False, nullptr};
+    Ref b(PyLong_FromLong(body));
+    if (!b) return -1;
+    PyObject* const call[3] = {args[0], args[1], b.get()};
+    Ref r(condition_set_active_py(nullptr, call, 3));
+    return r ? 0 : -1;
+}
 
 }  // namespace dauntless::host::aitree

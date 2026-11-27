@@ -1,5 +1,7 @@
 # The AIEditor AI surface — what it reveals, and Dauntless's gaps against it
 
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 13):** ShipClass's non-motion surface is C (`native/src/host/ships_native.{h,cc}`, `methods/ship.def`): SetupProperties (its passes and `_resolve_torpedo_ammo`), SetTarget and the target offsets, SetAI / ClearAI (the deleted `_retire_ai_tree` / `_deactivate_ai_tree`), the subsystem slots and `_attach_subsystem`, SetAlertLevel / ProcessEvent's alert step, GetWeaponSystemGroup, StopFiringWeapons, the identity and flags and the death script. The `engine/appc/ships.py` line numbers below for those bodies name code that no longer exists there; the behaviour is unchanged.
+
 *Reverse-engineering reference. Source of truth: `sdk/Tools/AIEditor/` (the original BC
 designer tool) and `sdk/Build/scripts/AI/` + `sdk/Build/scripts/Conditions/` (the runtime it
 authors for). Cross-referenced against Dauntless's own AI runtime in `engine/appc/`.*
@@ -13,9 +15,10 @@ authors for). Cross-referenced against Dauntless's own AI runtime in `engine/app
 as Python**: a single `CreateAI(pShip)` function that wires up `App.<Type>AI_Create(...)`
 primitives and returns the root node. It never executes any AI logic.
 
-**Dauntless already runs that runtime.** [`engine/appc/ai.py`](../../../engine/appc/ai.py)
+**Dauntless already runs that runtime.** [`engine/appc/ai.py`](../../../engine/appc/ai.py) (its classes are shadows of native objects since C runtime phase 2 Task 17: every App method is C, `native/src/host/methods/ai.def`)
 (1182 lines) reimplements every AI container type, and
-[`engine/appc/ai_driver.py`](../../../engine/appc/ai_driver.py) (477 lines) ticks the tree at
+[`engine/appc/ai_driver.py`](../../../engine/appc/ai_driver.py) holds the forwarders to the
+C walk (`native/src/host/aitree.h`) that ticks the tree at
 60 Hz inside [`engine/core/loop.py`](../../../engine/core/loop.py). `PlainAI.SetScriptModule()`
 imports the **real SDK** `AI.PlainAI.*` / `AI.Compound.*` modules and instantiates them —
 confirmed by `tests/unit/test_plain_ai_script_loading.py` (it loads `Stay.py` and runs its
@@ -116,7 +119,9 @@ no-op both survived.
 ### Observation — a one-shot subsystem kill skips the DISABLED event
 
 Not a gap with a confirmed BC answer, recorded while testing the above.
-`ShipSubsystem._condition_changed` fires `ET_SUBSYSTEM_DISABLED` only on the
+The condition chain (`native/src/combat/src/damage.cc` `condition_changed`;
+before C runtime phase 2 Task 9, `ShipSubsystem._condition_changed`) fires
+`ET_SUBSYSTEM_DISABLED` only on the
 `OPERATIONAL → DISABLED` transition; a condition slammed straight to 0 goes
 `OPERATIONAL → DESTROYED` and fires `ET_SUBSYSTEM_DESTROYED` alone.
 `Conditions/ConditionSystemDisabled` registers for `ET_SUBSYSTEM_DISABLED` /
@@ -152,10 +157,10 @@ highest-signal checklist because each is a discrete engine capability a doctrine
 
 | Preprocessor | Purpose | Dauntless status |
 |---|---|---|
-| **Fire Preprocess** | weapon firing (`FireScript`) | ✅ wired — `CodeAISet` is dispatched at bind, `engine/appc/ai.py:~921` (the `_ensure_fire_script_initialized` this row used to cite was deleted; see `docs/reference/engine/npc-ai-contract-review-2026-09-19.md` §5) |
-| **Select Target** | target selection + damage tracking (`SelectTarget`) | ✅ wired — `ai_driver.py:_ensure_select_target_initialized` (line 312) |
+| **Fire Preprocess** | weapon firing (`FireScript`) | ✅ wired — `CodeAISet` is dispatched at bind, `PreprocessingAI.SetPreprocessingMethod` (C since phase 2 Task 17: `native/src/host/ai_native_objects.cc`) (the `_ensure_fire_script_initialized` this row used to cite was deleted; see `docs/reference/engine/npc-ai-contract-review-2026-09-19.md` §5) |
+| **Select Target** | target selection + damage tracking (`SelectTarget`) | ✅ wired — `ai_driver._ensure_select_target_initialized`, a C function since C runtime phase 2 Task 17 (`native/src/host/ai_native_objects.cc` `ensure_select_target_initialized`) |
 | **Alert Level** | alert-state escalation | ✅ works — handled via the generic `GotFocus` path (`ai_driver.py:242`); `ShipClass.SetAlertLevel` implemented (`ships.py:474`, collapses the XO-menu layer) |
-| **Avoid Obstacles** | collision avoidance | ⚠️ partial — [`collision_avoidance.py`](../../../engine/appc/collision_avoidance.py) (188 ln) referenced from `core/loop.py`; minimal vs. SDK |
+| **Avoid Obstacles** | collision avoidance | ✅ the SDK `AvoidObstacles` preprocessor runs (native scan for a stock node, `engine/appc/ai_optimized.py`); the old standalone Python port `collision_avoidance.py` was deleted 2026-11-21 |
 | **Tractor Beam Docking** | docking-stage tractor | ⚠️ tractor weapon + VFX shipped (`TractorBeamSystem`, modes); the *docking-sequence* AI (`AI/Compound/DockWithStarbase.py`) is unverified end-to-end |
 | **Cloaking** | stealth attack behaviour | ✅ **implemented** — `ShipClass.GetCloakingSubsystem` returns the real subsystem (`ships.py:992`); returns `None` only for hulls with no `CloakingSubsystemProperty`, which is the faithful behaviour. Corrected 2026-08-09 — see note below |
 | **Starbase Attack** | stationary-target doctrine | depends on Compound + the conditions below |
@@ -407,9 +412,8 @@ Ordered by leverage.
    See the residual note in §4.
 2. ~~**`RandomAI` dispatch (Gap A1).**~~ ✅ **DONE 2026-06-29 (`f631cf31`)**, end-to-end test
    added 2026-08-06. See Gap A1 above.
-3. **`Avoid Obstacles` / collision-avoidance.** Currently partial; the Compound doctrines assume
-   ships don't fly through each other / terrain. Compare `collision_avoidance.py` against the
-   SDK preprocessor.
+3. **`Avoid Obstacles` / collision-avoidance.** The SDK preprocessor runs (see the table row above); the
+   standalone `collision_avoidance.py` port is deleted. Re-check any remaining gap against `ai_optimized.py`.
 
    **Queried 2026-08-11 — the reference cannot close this one yet, and it says why.**
    "obstacle avoidance preprocessor" returns `below-relevance-floor` (best 0.26), and the
@@ -504,9 +508,9 @@ actually *hit at runtime*, which is what separates a live bug (Gaps C1/C2) from 
   `AIActiveLogView.py` + `socket.py` (live monitor).
 - **Dauntless runtime:** [`engine/appc/ai.py`](../../../engine/appc/ai.py),
   [`engine/appc/ai_driver.py`](../../../engine/appc/ai_driver.py),
-  [`engine/appc/ship_motion.py`](../../../engine/appc/ship_motion.py),
+  [`engine/appc/native_motion.py`](../../../engine/appc/native_motion.py) (the motion stage; the
+  law is kernel M's, `native/src/combat` `motion_step.h`),
   [`engine/appc/ships.py`](../../../engine/appc/ships.py),
-  [`engine/appc/collision_avoidance.py`](../../../engine/appc/collision_avoidance.py),
   [`engine/appc/sensor_detection.py`](../../../engine/appc/sensor_detection.py),
   [`engine/core/loop.py`](../../../engine/core/loop.py).
 - **SDK runtime authored by the editor:** `sdk/Build/scripts/AI/` (`PlainAI/`, `Compound/`,

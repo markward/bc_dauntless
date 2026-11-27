@@ -17,6 +17,7 @@ import os
 import pytest
 
 from tests.helpers import bc_assets
+from tests.helpers import ship_members
 
 pytest.importorskip("_dauntless_host")
 
@@ -91,7 +92,7 @@ def test_host_loop_m3gameflow_30_second_combat(monkeypatch):
     assert galaxy1 is not None, "Galaxy 1 missing from Biranu1 after run"
     # At minimum: Galaxy 1's AI subtree ran and wrote a speed setpoint
     # (the friendly responded to the enemy by maneuvering).
-    assert galaxy1._speed_setpoint is not None, (
+    assert ship_members.get(galaxy1, "_speed_setpoint") is not None, (
         "after 30 game-seconds, Galaxy 1 should have written a speed "
         "setpoint (FriendlyAI ran)"
     )

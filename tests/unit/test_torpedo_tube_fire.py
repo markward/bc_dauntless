@@ -1,8 +1,10 @@
 """TorpedoTube.Fire — discrete shot. Decrements _num_ready, stamps
 _last_fire_time, auto-stops _firing.  Gated on (parent on AND _num_ready > 0).
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import TorpedoTube, TorpedoSystem
+from tests.helpers import ship_members
 
 
 def _loaded_tube(num_ready=1, max_ready=1):
@@ -12,10 +14,10 @@ def _loaded_tube(num_ready=1, max_ready=1):
     arm(parent)     # a ship and a slot-0 script: the tube launches
     parent.TurnOn()
     parent.AddChildSubsystem(tube)
-    tube._max_ready = max_ready
+    _sm.put(tube, _max_ready=max_ready)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = num_ready
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=num_ready)
+    _sm.put(tube, _reload_delay=40.0)
     return tube
 
 
@@ -60,8 +62,8 @@ def test_fire_records_target():
     tube = _loaded_tube()
     target = _AheadTarget()
     tube.Fire(target=target, offset="hit_point")
-    assert tube._target is target
-    assert tube._target_offset is None
+    assert _sm.get(tube, '_target') is target
+    assert _sm.get(tube, '_target_offset') is None
 
 
 def test_fire_records_tgpoint3_offset():
@@ -71,7 +73,7 @@ def test_fire_records_tgpoint3_offset():
     off = TGPoint3()
     off.x, off.y, off.z = 1.0, 2.0, 3.0
     tube.Fire(target=_AheadTarget(), offset=off)
-    got = tube._target_offset
+    got = _sm.get(tube, '_target_offset')
     assert (got.x, got.y, got.z) == (1.0, 2.0, 3.0)
 
 
@@ -126,15 +128,15 @@ def _galaxy_tube_with_photon_script():
     parent_prop = WeaponSystemProperty("Torpedoes")
     parent_prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(parent_prop)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     # Wire parent_ship back-reference so _climb_to_ship works.
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = _TT("Forward Torpedo 1")
-    tube._max_ready = 1
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     parent.AddChildSubsystem(tube)
     return tube, parent, ship
 
@@ -160,14 +162,14 @@ def _sovereign_tube_photon_and_quantum():
     parent.AddAmmoType(TorpedoAmmoType(
         "Quantum", launch_speed=22.0, power_cost=30.0, max_torpedoes=60,
         script="Tactical.Projectiles.QuantumTorpedo"))
-    ship._torpedo_system = parent
-    parent._parent_ship = ship
+    ship_members.put(ship, _torpedo_system=parent)
+    _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = _TT("Forward Torpedo 1")
-    tube._max_ready = 1
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     parent.AddChildSubsystem(tube)
     return tube, parent, ship
 
@@ -184,7 +186,7 @@ def test_fire_spawns_the_selected_ammo_types_projectile_not_slot_zero():
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
     assert len(_active) == 1
-    assert _active[-1]._damage == 900.0          # Quantum, not Photon's 550
+    assert _sm.get(_active[-1], '_damage') == 900.0          # Quantum, not Photon's 550
     _active.clear()
 
 
@@ -194,7 +196,7 @@ def test_fire_default_selection_still_spawns_slot_zero_photon():
     tube, _, _ = _sovereign_tube_photon_and_quantum()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
-    assert _active[-1]._damage == 550.0          # Photon
+    assert _sm.get(_active[-1], '_damage') == 550.0          # Photon
     _active.clear()
 
 
@@ -219,20 +221,20 @@ def test_fire_spawns_torpedo_with_script_visuals():
     torp = _active[-1]
     assert torp._core_texture.endswith("TorpedoCore.tga")
     assert torp._core_size_a == 0.2
-    assert torp._damage == 500.0
-    assert torp._guidance_lifetime == 6.0
+    assert _sm.get(torp, '_damage') == 500.0
+    assert _sm.get(torp, '_guidance_lifetime') == 6.0
     _active.clear()
 
 
 def test_fire_dumbfires_when_no_target_lock():
     _active.clear()
     tube, _, ship = _galaxy_tube_with_photon_script()
-    ship._target = None
+    _sm.put(ship, _target=None)
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
     torp = _active[-1]
-    assert torp._target_ship is None
-    assert torp._velocity.Length() > 0.0
+    assert _sm.get(torp, '_target_ship') is None
+    assert _sm.get(torp, '_velocity').Length() > 0.0
     _active.clear()
 
 
@@ -254,14 +256,14 @@ def test_fire_stamps_target_lock_but_launch_ignores_its_position():
     from engine.appc.ships import ShipClass_Create
     tgt = ShipClass_Create("Tgt")       # a real ship: the mirror names it
     tgt.SetTranslateXYZ(50.0, 200.0, 0.0)
-    ship._target = tgt
-    ship._target_subsystem = None
+    _sm.put(ship, _target=tgt)
+    ship_members.put(ship, _target_subsystem=None)
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
-        assert tube.Fire(target=ship._target, offset=None) is True
+        assert tube.Fire(target=_sm.get(ship, '_target'), offset=None) is True
     torp = _active[-1]
-    assert torp._target_ship is ship._target
-    assert torp._velocity.x == 0.0
-    assert torp._velocity.y > 0.0
+    assert _sm.get(torp, '_target_ship') is _sm.get(ship, '_target')
+    assert _sm.get(torp, '_velocity').x == 0.0
+    assert _sm.get(torp, '_velocity').y > 0.0
     _active.clear()
 
 
@@ -274,7 +276,7 @@ def test_fire_no_script_bound_silent_no_op():
     _active.clear()
     tube, parent, _ = _galaxy_tube_with_photon_script()
     parent.GetProperty().SetTorpedoScript(0, "")
-    parent._ammo_by_slot = {}       # owned (Stage 7b): a whole write
+    _sm.put(parent, _ammo_by_slot={})       # owned (Stage 7b): a whole write
     initial_ready = tube.GetNumReady()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         assert tube.Fire(target=None, offset=None) is False

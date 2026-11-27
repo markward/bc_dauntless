@@ -17,13 +17,17 @@ The C body reads, as the Python did: the FireScript markers; ``pCodeAI``'s
 and the 12 ``GetSubsystems`` slots for a ``ShipClass`` (any other ship has
 its methods called); the ``_parent_ship`` / ``_parent_subsystem`` climb;
 ``subsystems_hidden`` natively (Task 6); and writes ``_target_subsystem``
-only on change, as the OwnedRef's main-thread store (Stage 7c Task 2:
-owned::ref_store -- the row, the name popped, the keep; B5 before it).
+only on change, as the ship record's main-thread C write (ships_native.cc:
+the row, the name popped, the keep; Stage 7c Task 2's owned::ref_store until
+T20 slice 20-B2, B5 before it).
 
 A TEST of our design throughout; the frozen Python body is the reference.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
+from tests.helpers import obj_ids  # noqa: E402
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 import weakref
@@ -38,6 +42,8 @@ from engine.core import ids
 from engine.rocks import density, far_tier
 from tests.helpers import fire_diff, fire_glue_oracle, rowless
 from tests.helpers.attr_view import AttrView
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 _h = importlib.import_module("_dauntless_host")
 
@@ -114,9 +120,10 @@ def _dead_id(mp):
     a weakref without the registry's cleanup callback)."""
     dead_id = ids.allocate_id()
     obj = _Gone()
-    mp.setitem(ids._weak_registry, dead_id, weakref.ref(obj))
+    obj_ids.weak_put(dead_id, weakref.ref(obj))
+    mp.setattr(obj_ids.WEAK_UNDO, "pending", (dead_id,))  # popped at undo
     del obj
-    assert ids._weak_registry[dead_id]() is None
+    assert obj_ids.weak_ref(dead_id)() is None
     return dead_id
 
 
@@ -139,15 +146,15 @@ def _cloak(ship):
     cloak = ship.GetCloakingSubsystem()
     if cloak is None:
         cloak = CloakingSubsystem("Cloak")
-        ship._cloaking_subsystem = cloak
-    cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
+        ship_members.put(ship, _cloaking_subsystem=cloak)
+    _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
 
 
 def _row_target_subsystem(ship):
     """The ship row's `_target_subsystem`: REF_NONE / REF_UNREPRESENTABLE as
     the int, a handle as the object it names (labels compare by what it
     is)."""
-    h = _h.combat_dump(ship.__dict__["_nslot"])["_target_subsystem"]
+    h = _h.combat_dump(handle_of(ship))["_target_subsystem"]
     return h if h < 0 else nc.row_object(h)
 
 
@@ -174,12 +181,12 @@ def _scene_setup(scene, w, mp):
         inst.idTargetedSubsystem = _shield(w.galaxy).GetObjID()
     elif scene == "no_back_link":
         # In the target's GetSubsystems, with no parent link to climb.
-        shield._parent_ship = None
+        _sm.put(shield, _parent_ship=None)
         inst.idTargetedSubsystem = shield.GetObjID()
     elif scene == "child_subsystem":
         # A phaser bank: its ship is found by the parent-subsystem climb.
         bank = w.vorcha.GetPhaserSystem().GetChildSubsystem(0)
-        assert bank._parent_ship is None
+        assert _sm.get(bank, '_parent_ship') is None
         inst.idTargetedSubsystem = bank.GetObjID()
     elif scene == "no_target":
         _lock(w.galaxy, shield)
@@ -239,7 +246,7 @@ def _sync_act(w, mp):
     d = AttrView(w.galaxy)
     sub_id = getattr(w.sync_inst, "idTargetedSubsystem", None)
     return (d.get("_target_subsystem"), _row_target_subsystem(w.galaxy),
-            sub_id in ids._weak_registry,
+            obj_ids.is_weak(sub_id),
             w.galaxy.__dict__.get("_target_subsystem_keep") is _NO_WRITE)
 
 
@@ -300,7 +307,7 @@ def _missing_link(case):
         elif case == "ship_gone":
             # The AI's ship deleted between ticks: the node no longer has
             # one.
-            w.node._ship = None
+            ai_fields.set(w.node, "_ship", None)
         elif case == "ship_left_its_set":
             w.set.RemoveObjectFromSet("Galaxy")
         elif case == "target_left_its_set":
@@ -380,7 +387,7 @@ def test_foreign_code_ai_and_ship_have_their_methods_called(target_kind):
         w = fire_diff.World(mp)
         w.log = []
         shield = _shield(w.vorcha)
-        shield._parent_ship = None             # found through GetSubsystems
+        _sm.put(shield, _parent_ship=None)             # found through GetSubsystems
         target = (_ForeignTarget(w.log, [shield]) if target_kind == "foreign"
                   else w.vorcha)
         ship = _ForeignShip(w.log, target, None)
@@ -458,7 +465,7 @@ def test_sync_enters_no_python_frame_on_a_stock_ship():
         nc.counts()["fire_fallbacks"], 0)
 
 
-# ── The store: owned::ref_store (Stage 7c Task 2, spec §7) ─────────────────
+# ── The store: the ship record's C write (Stage 7c Task 2, spec §7) ────────
 
 def _scene(mp):
     """The "chosen" scene, on the engine side only: (world, shield)."""
@@ -468,7 +475,7 @@ def _scene(mp):
 
 
 def _ship_row_ref(ship):
-    return _h.combat_dump(ship.__dict__["_nslot"])["_target_subsystem"]
+    return _h.combat_dump(handle_of(ship))["_target_subsystem"]
 
 
 def test_the_c_store_writes_the_row_pops_the_name_and_keeps(monkeypatch):
@@ -489,7 +496,7 @@ def test_the_c_store_writes_the_row_pops_the_name_and_keeps(monkeypatch):
         finally:
             sys.setprofile(None)
         assert seen == []
-        assert _ship_row_ref(g) == shield.__dict__["_nslot"]
+        assert _ship_row_ref(g) == handle_of(shield)
         assert "_target_subsystem" not in g.__dict__  # owned-guard: the C store pops it
         assert g.__dict__["_target_subsystem_keep"] is shield
         assert g.GetTargetSubsystem() is shield
@@ -502,38 +509,21 @@ def test_the_c_store_writes_the_row_pops_the_name_and_keeps(monkeypatch):
         w.close()
 
 
-class _SpyRef(nc.OwnedRef):
-    """An OwnedRef subclass: not the stock descriptor (exact type)."""
-
-    calls = []
-
-    def __set__(self, obj, value):
-        type(self).calls.append(value)
-        super().__set__(obj, value)
-
-
-def test_a_descriptor_that_is_not_exactly_the_stock_owned_ref_runs(
-        monkeypatch):
-    """The C store runs only under the stock OwnedRef (exact type): a
-    subclass on ShipClass is called (setattr), and the store is the C one
-    again once it is put back."""
+def test_the_sync_calls_set_target_subsystems_c_function(monkeypatch):
+    """C runtime phase 2 Task 13 fix round 1: the sync writes the lock
+    through ShipClass.SetTargetSubsystem's C function (ships_native.h), never
+    a patch of it or of the class attribute (before it, a replica of the
+    bridge descriptor's store, honoured when that descriptor was replaced)."""
     from engine.appc.ships import ShipClass
     w, shield = _scene(monkeypatch)
     try:
-        stock = vars(ShipClass)["_target_subsystem"]
-        spy = _SpyRef("Subsystem")
-        spy.__set_name__(ShipClass, "_target_subsystem")
-        del _SpyRef.calls[:]
+        calls = []
         with monkeypatch.context() as mp:
-            mp.setattr(ShipClass, "_target_subsystem", spy)
+            mp.setattr(ShipClass, "SetTargetSubsystem",
+                       lambda self, s: calls.append(s))
             ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
-            assert _SpyRef.calls == [shield]
-            assert w.galaxy.GetTargetSubsystem() is shield
-        assert vars(ShipClass)["_target_subsystem"] is stock
-        _cloak(w.vorcha)
-        ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
-        assert _SpyRef.calls == [shield]            # C again: not called
-        assert w.galaxy.GetTargetSubsystem() is None
+        assert calls == []
+        assert w.galaxy.GetTargetSubsystem() is shield
     finally:
         w.close()
 
@@ -543,7 +533,6 @@ def test_an_unnameable_lock_is_the_descriptors_keep(monkeypatch):
     which writes -2 and keeps the lock (it reads back as itself)."""
     w, shield = _scene(monkeypatch)
     try:
-        monkeypatch.setattr(nc, "_is_property", lambda v: False)
         rowless.forget_row(shield)
         ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
         g = w.galaxy
@@ -555,9 +544,13 @@ def test_an_unnameable_lock_is_the_descriptors_keep(monkeypatch):
         w.close()
 
 
-def test_an_off_main_sync_is_queued_by_the_descriptor(monkeypatch):
-    """Off the main thread the C store stands aside: the descriptor queues
-    the write, which the row holds after the drain."""
+def test_an_off_main_sync_is_refused_and_writes_nothing(monkeypatch):
+    """Off the main thread the sync is refused and nothing is queued or
+    written. The first door it reaches is its subsystems_hidden step,
+    which checks the thread first, before its target is looked at or
+    anything is counted (Ruling CPA-53), and before the lock's own C writer
+    would refuse (C runtime phase 2 Task 13). The door's name is pinned,
+    never the message's prose."""
     import threading
     w, shield = _scene(monkeypatch)
     try:
@@ -571,11 +564,11 @@ def test_an_off_main_sync_is_queued_by_the_descriptor(monkeypatch):
         th = threading.Thread(target=run)
         th.start()
         th.join()
-        assert not err, err
-        assert _ship_row_ref(w.galaxy) == nc.REF_NONE      # queued
+        assert len(err) == 1 and type(err[0]) is RuntimeError, err
+        assert str(err[0]).startswith("combat_subsystems_hidden:"), err
         nc.drain()
-        assert _ship_row_ref(w.galaxy) == shield.__dict__["_nslot"]
-        assert w.galaxy.GetTargetSubsystem() is shield
+        assert _ship_row_ref(w.galaxy) == nc.REF_NONE
+        assert w.galaxy.GetTargetSubsystem() is None
     finally:
         w.close()
 
@@ -616,3 +609,77 @@ def test_the_fire_scene_takes_no_hidden_fallback():
         fallbacks = nc.counts()["fire_fallbacks"]
         hidden = {k: n for k, n in fallbacks.items() if k.startswith("hidden_")}
         assert hidden == dict.fromkeys(hidden, 0), (seed, hidden)
+
+
+# ── The id's object by its REAL type (checkpoint A sweep A7-X6) ─────────────
+
+class _SyncInst:
+    """Only the FireScript markers the sync reads."""
+    lWeapons = []
+
+    def __init__(self, code_ai, sub_id):
+        self.pCodeAI = code_ai
+        self.idTargetedSubsystem = sub_id
+
+
+def _sync_naming(obj, mp):
+    """The sync for a foreign ship with no target whose FireScript's id names
+    `obj`: the ship's log. Its first GetTarget is the gated block's, asked
+    only for an object the gate took as a subsystem; with no target the
+    block reads nothing more, so a lookalike that passes is never read."""
+    log = []
+    ship = _ForeignShip(log, None, None)
+    sub_id = ids.allocate_id()
+    obj_ids.weak_put(sub_id, weakref.ref(obj))
+    mp.setattr(obj_ids.WEAK_UNDO, "pending", (sub_id,))
+    ai_driver._sync_fire_script_target_subsystem(
+        _SyncInst(_ForeignCodeAI(log, ship), sub_id))
+    return log
+
+
+def test_a_subsystem_lookalike_is_not_taken_as_the_chosen_subsystem(monkeypatch):
+    """The gate takes a ShipSubsystem by its REAL type (F3's is_object
+    shape): a Mock(spec=ShipSubsystem) claims the class through
+    `__class__` but has no record, and the gated block's ownership climb
+    reads one (a reinterpret_cast of its memory). It is skipped before the
+    target is asked."""
+    from unittest import mock
+    from engine.appc.subsystems import ShipSubsystem
+    fake = mock.Mock(spec=ShipSubsystem)
+    assert isinstance(fake, ShipSubsystem)
+    assert _sync_naming(fake, monkeypatch) == [
+        "GetShip", "GetTarget", "GetTargetSubsystem"]
+
+
+def test_a_real_subsystem_enters_the_chosen_subsystems_block(monkeypatch):
+    """The control: a real ShipSubsystem's id has the gated block ask the
+    target (its first GetTarget)."""
+    from engine.appc.subsystems import ShipSubsystem
+    real = ShipSubsystem("Real")
+    assert _sync_naming(real, monkeypatch) == [
+        "GetShip", "GetTarget", "GetTarget", "GetTargetSubsystem"]
+
+
+def test_the_sync_needs_no_descriptor_class(tmp_path):
+    """R-t13rr-2: the C sync's host reads no descriptor-era class. In a
+    fresh process -- native_combat.OwnedRef is gone since T20 slice 20-G1 --
+    the host initialises at the first sync and the sync runs."""
+    import os
+    import subprocess
+    import textwrap
+    from pathlib import Path
+    env = dict(os.environ)
+    env["DAUNTLESS_DATA_DIR"] = str(tmp_path / "data")
+    code = textwrap.dedent("""
+        import App
+        import _dauntless_host as h
+        from engine.appc import native_combat as nc
+        assert not hasattr(nc, "OwnedRef")
+        h.fire_sync_target_subsystem(object())
+        print("SYNCED")
+    """)
+    out = subprocess.run([sys.executable, "-c", code],
+                         cwd=Path(__file__).resolve().parents[2], env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().splitlines()[-1] == "SYNCED"

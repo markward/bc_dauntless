@@ -20,6 +20,7 @@ and sounds (spec 2026-11-02-combat-fire-events §4.2) are delivered at the
 scope's end in both, so their handlers run at the same point and the one
 event log compares (ruling F4; host_loop opens it with native combat on).
 """
+import contextlib
 import importlib
 import math
 import sys
@@ -31,8 +32,10 @@ from engine.appc import effect_queue
 from engine.appc import native_combat as nc
 from engine.appc.math import TGMatrix3
 from engine.core import step_memo
+from tests.helpers import event_posts
 from tests.helpers.attr_view import AttrView
 from tests.helpers import game_clock
+from tests.helpers import ship_members
 
 DT = 1.0 / 60.0
 GALAXY_VORCHA = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
@@ -75,7 +78,7 @@ class World:
         nc.reset()
         if native:
             nc.configure({})
-            assert nc._enabled
+            assert nc._h.combat_live()
         self.native = native
         self.mp = mp
         # The game clock itself (plan P2): the K1 session reads it in C.
@@ -124,7 +127,7 @@ class World:
                 hook(evt)
             return result
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def label(self, obj):
         if obj is None:
@@ -133,10 +136,10 @@ class World:
 
     def weapons(self, ship_name, group_index):
         """The weapons of one group (0 phaser, 1 pulse, 2 tractor, 3
-        torpedo), read from the ship's own attributes."""
-        # Read through the descriptors: the slots are owned by the ship's
-        # row since Stage 7b Task 3, never in its __dict__.
-        g = getattr(self.ships[ship_name],
+        torpedo), read from the ship's record slots."""
+        # The slots are the ship's native record's (Stage 7b Task 3, C
+        # runtime phase 2 Task 13): the test-only raw read by name.
+        g = ship_members.get(self.ships[ship_name],
                     ("_phaser_system", "_pulse_weapon_system",
                      "_tractor_beam_system", "_torpedo_system")[group_index])
         return [g.GetWeapon(i) for i in range(g.GetNumWeapons())]
@@ -156,7 +159,7 @@ class World:
             hx(d.get("_cooldown_remaining")), hx(d.get("_num_ready")),
             tuple(hx(v) for v in d.get("_reload_timers", ())),
             tuple(hx(v) for v in d.get("_reload_advanced_at", ())),
-            None if watcher is None else hx(watcher._value),
+            None if watcher is None else hx(watcher.GetWatchedVariable()),
         )
 
     def record(self):
@@ -175,7 +178,8 @@ class World:
         self.record()
 
 
-def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None):
+def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None,
+             build=None):
     """`script(world, tick)` before each of `ticks` ticks, the oracle arm
     then the native arm; every tick's state and the event log must be
     equal. Returns (reference world, native world, native counts).
@@ -188,7 +192,11 @@ def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None):
     counts = None
     for native in (False, True):
         with mp_factory() as mp:
-            w = World(mp, True, "k0_%d" % native, ships)
+            # `build()`: a context each arm's world is built inside (T20
+            # slice 20-Xb X-6: an object of a subclass constructed as it,
+            # tests/helpers/built_as.py).
+            with (build() if build is not None else contextlib.nullcontext()):
+                w = World(mp, True, "k0_%d" % native, ships)
             w.native = native       # the arm: False is the oracle's
             if not native:
                 oracle_k0.install(mp)
@@ -199,8 +207,6 @@ def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None):
                     w.tick(before=lambda w, t=t: script(w, t))
                 if native:
                     counts = nc.counts()
-                    nc.audit_mirror()
-                    assert nc.audit_failures() == [], nc.audit_failures()
                     assert not nc._h.combat_k0_open()
             finally:
                 w.close()

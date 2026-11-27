@@ -14,43 +14,46 @@ else (counted) and `del` reads None; `SetHidden(1)` reads True; an int
 radius reads a float; a numeric string is refused; the Torpedo stays
 row-less by design; and native_subsystems' resync finds the ship's
 subsystems through the descriptors, not the dict. Boots nothing."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import threading
 
 import pytest
+from tests.helpers import sub_members as _sm
 
 import _dauntless_host as _h
 
 import App  # noqa: F401  (the engine's App surface, as the engine imports it)
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
-from engine.appc.math import TGMatrix3, TGPoint3
+from engine.appc.math import TGPoint3
 from engine.appc.objects import (DamageableObject, ObjectClass,
                                  PhysicsObjectClass)
 from engine.appc.projectiles import Torpedo
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
-                                    WarpEngineSubsystem, _DewarpDrive)
+                                    WarpEngineSubsystem)
 from tests.helpers.rowless import forget_row
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 SLOTS = (
     "_sensor_subsystem", "_cloaking_subsystem", "_hull", "_phaser_system",
     "_pulse_weapon_system", "_tractor_beam_system", "_torpedo_system",
     "_impulse_engine_subsystem", "_warp_engine_subsystem",
     "_power_subsystem", "_repair_subsystem", "_shield_subsystem")
-#: B4: name -> (declaring class, scalar type).
-SCALARS = {
-    "_radius": (ObjectClass, float), "_scale": (ObjectClass, float),
-    "_hidden": (ObjectClass, bool), "_mass": (PhysicsObjectClass, float),
-    "_static": (PhysicsObjectClass, bool),
-    "_splash_damage": (DamageableObject, float),
-    "_splash_damage_radius": (DamageableObject, float)}
-#: name -> (declaring class, owned kind), all 21.
+#: B4's ObjectClass-family scalars: members of the NATIVE RECORD since C
+#: runtime phase 2 Task 8 (objects_native.h), no descriptor.
+RECORD_SCALARS = ("_radius", "_scale", "_hidden", "_mass", "_static",
+                  "_splash_damage", "_splash_damage_radius")
+#: name -> (declaring class, kind). The slots and the consumer list are
+#: the ship's native record since C runtime phase 2 Task 13 (ships_native.h;
+#: tests read them by name through tests/helpers/ship_members.py), and the
+#: hull box since T20 slice 20-M2 (its owned descriptor deleted).
 KINDS = dict(
-    {n: (ShipClass, nc.OwnedMountRef) for n in SLOTS},
-    _powered_consumers=(ShipClass, nc.OwnedRefList),
-    _shield_hull_box=(ShipClass, nc.OwnedHullBox),
-    **{n: (owner, nc.OwnedScalar) for n, (owner, _t) in SCALARS.items()})
+    {n: (ShipClass, "C") for n in SLOTS},
+    _powered_consumers=(ShipClass, "C"),
+    _shield_hull_box=(ShipClass, "C"))
 
 
 @pytest.fixture(autouse=True)
@@ -77,123 +80,157 @@ def _off_main(fn):
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _arriving(ship):
-    return _h.combat_get_scalar(_row(ship), nc._fid("arriving"),
-                                nc._push_code("PUSH_INT"))
+    return _h.combat_dump(_row(ship))["arriving"]
+
+
+class _MountPushes:
+    """The mount-order pushes a slot write makes, read from THE PART
+    STATE's TEST-ONLY record (part_slots.h: ships_native.cc's slot write
+    calls the C push directly since T20 slice 20-I3a, so a patch of
+    `native_combat.push_mount_order` sees nothing; the warp slot's arriving
+    flag is C since Ruling CPA-76, read through `_arriving`). Compared as
+    the old spy's list of ("mount", ship): the number of pushes since the
+    last `del side_effects[:]` (the counter is process-wide, so the test
+    makes no other push meanwhile), and, when there is one, the row the
+    LAST push wrote is that ship's."""
+
+    def __init__(self):
+        self.base = _h.test_part_state()["mount_pushes"]
+
+    def __delitem__(self, _key):
+        self.base = _h.test_part_state()["mount_pushes"]
+
+    def _now(self):
+        st = _h.test_part_state()
+        return st["mount_pushes"] - self.base, st["last_mount_push"]
+
+    def __eq__(self, other):
+        other = list(other)
+        n, last = self._now()
+        if n != len(other) or any(k != "mount" for k, _s in other):
+            return False
+        return n == 0 or last == _row(other[-1][1])
+
+    def __repr__(self):
+        return "<%d mount pushes, the last row %r>" % self._now()
 
 
 @pytest.fixture
-def side_effects(monkeypatch):
-    """The mount-order and arriving pushes OwnedMountRef makes, recorded."""
-    seen = []
-    mount, arriving = nc.push_mount_order, nc.push_arriving
-
-    def push_mount(ship):
-        seen.append(("mount", ship))
-        mount(ship)
-
-    def push_arr(ship):
-        seen.append(("arriving", ship))
-        arriving(ship)
-    monkeypatch.setattr(nc, "push_mount_order", push_mount)
-    monkeypatch.setattr(nc, "push_arriving", push_arr)
-    return seen
+def side_effects():
+    return _MountPushes()
 
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_21_fields_are_owned_kinds():
-    assert len(KINDS) == 21
+def test_the_14_ship_fields_are_owned_kinds_and_the_family_scalars_native():
+    assert len(KINDS) == 14
     for name, (owner, kind) in KINDS.items():
+        if kind == "C":
+            # The native record's: no class attribute (T20 slice 20-S
+            # deleted the test-only bridge).
+            assert name in ship_members.NAMES, name
+            assert all(name not in vars(c) for c in owner.__mro__), name
+            continue
         d = vars(owner)[name]
         assert type(d) is kind, (name, type(d))
-    for name in SLOTS:
-        assert vars(ShipClass)[name]._target == "Subsystem"
-        assert vars(ShipClass)[name]._arriving is (
-            name == "_warp_engine_subsystem"), name
-    for name, (owner, t) in SCALARS.items():
-        assert vars(owner)[name]._type is t, name
-    assert vars(ObjectClass)["_radius"]._key == "_radius"
+    for name in RECORD_SCALARS:
+        for cls in (ObjectClass, PhysicsObjectClass, DamageableObject):
+            assert name not in vars(cls), name
 
 
 def test_no_owned_name_in_the_dict_while_the_row_lives():
     ship = App.ShipClass_Create()
     ship.SetHull(HullSubsystem("Hull"))
-    ship._shield_hull_box = ((0.0, 0.0, 0.0), (1.0, 2.0, 3.0))
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (1.0, 2.0, 3.0)))
     ship.SetRadius(2.0)
     ship.SetMass(5.0)
     ship.SetStatic(1)
     ship.SetHidden(1)
     ship.SetSplashDamage(3.0, 4.0)
-    assert "_nslot" in ship.__dict__
+    assert handle_of(ship) is not None
     hit = set(KINDS) & set(ship.__dict__)
     assert not hit, sorted(hit)
-    assert ship.GetHull() is ship._hull
-    assert ship._shield_hull_box == ((0.0, 0.0, 0.0), (1.0, 2.0, 3.0))
+    assert ship.GetHull() is ship_members.get(ship, "_hull")
+    assert ship_members.get(ship, '_shield_hull_box') == ((0.0, 0.0, 0.0), (1.0, 2.0, 3.0))
 
 
 # ── B3: the mount slots ───────────────────────────────────────────────────
 
-def test_a_mount_slot_reads_exactly_as_an_owned_ref():
-    """The C getters' kRef replica (getters_owned.cc resolve_field) takes
-    an OwnedMountRef as an OwnedRef (g_cloaking_subsystem): that holds only
-    while the subclass changes nothing a read runs."""
-    m, r = nc.OwnedMountRef, nc.OwnedRef
-    for name in ("_get_slow", "_id", "_c_shape", "_row_referent",
-                 "_off_row", "__get__"):
-        assert getattr(m, name) is getattr(r, name), name
-    assert _h._descr_get_is_c(m)
+def test_a_mount_slot_reads_the_record():
+    """A ship's mount slot is its native record's: the C getter and the
+    record's test read agree. (The descriptor pair this compared, an
+    OwnedMountRef read as an OwnedRef, is deleted: T20 slice 20-G1.)"""
     ship = App.ShipClass_Create()
-    assert ship.GetCloakingSubsystem() is ship._cloaking_subsystem is None
+    assert (ship.GetCloakingSubsystem()
+            is ship_members.get(ship, "_cloaking_subsystem") is None)
     assert ship.IsCloaked() == 0
 
 def test_a_slot_identity_change_pushes_the_mount_order_once(side_effects):
     ship = App.ShipClass_Create()
     hull = HullSubsystem("Hull")
     del side_effects[:]
+    gen = nc.part_gen()
     ship.SetHull(hull)
     assert side_effects == [("mount", ship)]
+    assert nc.part_gen() == gen + 1          # the push's bump
     ship.SetHull(hull)                      # the same object: none
     assert side_effects == [("mount", ship)]
     ship.SetHull(None)
     assert side_effects == [("mount", ship)] * 2
+    assert nc.part_gen() == gen + 2
     assert ship.GetHull() is None
 
 
-def test_a_slot_written_off_main_pushes_at_the_drain(side_effects):
+def test_a_slot_written_off_main_is_refused(side_effects):
+    """The slot is the ship's native record (Task 13): off the main thread
+    its write refuses, nothing queued, no side effect."""
     ship = App.ShipClass_Create()
     hull = HullSubsystem("Hull")
     del side_effects[:]
+    err = []
 
     def write():
-        ship._hull = hull
-        assert ship._hull is hull           # read-your-writes (§5.4)
+        try:
+            ship_members.put(ship, _hull=hull)
+        except RuntimeError as e:
+            err.append(e)
     _off_main(write)
-    assert side_effects == [] and ship._hull is None
     nc.drain()
-    assert ship._hull is hull
-    assert side_effects == [("mount", ship)]
+    assert len(err) == 1 and "main thread only" in str(err[0])
+    assert side_effects == [] and ship.GetHull() is None
 
 
 def test_the_warp_slot_pushes_arriving(side_effects):
+    """Every warp-slot write re-reads the ship row's arriving flag: the C
+    push (Ruling CPA-76: ships_native.cc calls travel's push_arriving
+    directly, never `native_combat.push_arriving`, so a patch of that name
+    sees nothing). Seen in the row: a slide on the engine reads 1 after the
+    write, and after the slide is gone (a raw write, no push) the next
+    write of the SAME engine (no mount push) reads 0."""
     ship = App.ShipClass_Create()
     warp = WarpEngineSubsystem("Warp")
+    _sm.put(warp, _dewarp_drive=(0.0,) * 6 + (
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) + (0.0,))
     del side_effects[:]
+    assert _arriving(ship) == 0
     ship.SetWarpEngineSubsystem(warp)
-    assert side_effects == [("mount", ship), ("arriving", ship)]
+    assert _arriving(ship) == 1
+    assert side_effects == [("mount", ship)]
+    _sm.put(warp, _dewarp_drive=None)
+    assert _arriving(ship) == 1             # a raw write pushes nothing
     ship.SetWarpEngineSubsystem(warp)       # every write pushes arriving
-    assert side_effects == [("mount", ship), ("arriving", ship),
-                            ("arriving", ship)]
+    assert _arriving(ship) == 0
+    assert side_effects == [("mount", ship)]
 
 
 def _dewarping(ship):
     warp = ship.GetWarpEngineSubsystem()
-    warp._dewarp_drive = _DewarpDrive(TGPoint3(0.0, 0.0, 0.0),
-                                      TGPoint3(1.0, 0.0, 0.0),
-                                      TGMatrix3().MakeIdentity())
+    _sm.put(warp, _dewarp_drive=(0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+            + (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) + (0.0,))
     nc.push_arriving(ship)
     return warp
 
@@ -210,42 +247,68 @@ def test_a_reregistered_ship_reads_its_slots_for_arriving_and_mount_order():
     assert _arriving(ship) == 1
     forget_row(ObjectClass())               # every other row pushed again
     assert _arriving(ship) == 1
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_powered_consumers_is_a_whole_write():
     ship = App.ShipClass_Create()
-    before = ship._powered_consumers
+    before = ship_members.get(ship, "_powered_consumers")
     assert type(before) is tuple
     extra = SensorSubsystem("Extra")
     ship.AddPoweredConsumer(extra)
-    assert ship._powered_consumers == before + (extra,)
-    ids = _h.combat_get_ids(_row(ship), nc._fid("_powered_consumers"))
+    assert ship_members.get(ship, "_powered_consumers") == before + (extra,)
+    ids = _h.combat_dump(_row(ship))["_powered_consumers"]
     assert ids[-1] == _row(extra)
     ship.AddPoweredConsumer(extra)          # already listed: unchanged
-    assert ship._powered_consumers == before + (extra,)
+    assert ship_members.get(ship, "_powered_consumers") == before + (extra,)
 
 
-def test_two_off_main_consumer_attaches_keep_both():
+def test_an_off_main_consumer_write_is_refused():
+    """The consumer list is the ship's native record (Task 13): an off-main
+    write refuses, nothing queued."""
     ship = App.ShipClass_Create()
-    before = tuple(ship._powered_consumers)
-    a, b = SensorSubsystem("A"), SensorSubsystem("B")
+    before = tuple(ship_members.get(ship, "_powered_consumers"))
+    a = SensorSubsystem("A")
+    err = []
 
     def write():
-        ship.AddPoweredConsumer(a)
-        ship.AddPoweredConsumer(b)
+        try:
+            ship_members.put(ship, _powered_consumers=list(ship_members.get(ship, "_powered_consumers")) + [a])
+        except RuntimeError as e:
+            err.append(e)
     _off_main(write)
     nc.drain()
-    assert tuple(ship._powered_consumers) == before + (a, b)
+    assert len(err) == 1 and tuple(ship_members.get(ship, "_powered_consumers")) == before
+
+
+def test_an_off_main_consumer_attach_is_refused_and_writes_nothing():
+    """AddPoweredConsumer writes the subsystem's parent ship first: a
+    subsystem's record is written on the main thread only (C runtime phase 2
+    Task 9), so off it the attach raises before the list is touched."""
+    ship = App.ShipClass_Create()
+    before = tuple(ship_members.get(ship, "_powered_consumers"))
+    a = SensorSubsystem("A")
+    err = []
+
+    def write():
+        try:
+            ship.AddPoweredConsumer(a)
+        except RuntimeError as e:
+            err.append(e)
+    _off_main(write)
+    nc.drain()
+    assert err and "main thread only" in str(err[0])
+    assert tuple(ship_members.get(ship, "_powered_consumers")) == before
+    assert a.GetParentShip() is None
 
 
 # ── B3: the hull box ──────────────────────────────────────────────────────
 
 def test_the_hull_box_reads_none_when_unset():
     ship = App.ShipClass_Create()
-    assert hasattr(ship, "_shield_hull_box")
-    assert ship._shield_hull_box is None
+    # No attribute of the name (T20 slice 20-M2): the record's member.
+    assert not hasattr(ship, "_shield_hull_box")
+    assert ship_members.get(ship, '_shield_hull_box') is None
+    assert _h.combat_dump(handle_of(ship))["hull_box_set"] == 0
 
 
 @pytest.mark.parametrize("value, want", [
@@ -255,8 +318,15 @@ def test_the_hull_box_reads_none_when_unset():
 ])
 def test_the_hull_box_takes_none_or_the_exact_shape(value, want):
     ship = App.ShipClass_Create()
-    ship._shield_hull_box = value
-    assert ship._shield_hull_box == want
+    ship_members.put(ship, _shield_hull_box=((9.0, 9.0, 9.0), (9.0, 9.0, 9.0)))
+    ship_members.put(ship, _shield_hull_box=value)
+    assert ship_members.get(ship, '_shield_hull_box') == want
+    # The value written, in the record's own fields.
+    d = _h.combat_dump(handle_of(ship))
+    assert (d["hull_box_set"], tuple(d["_shield_hull_box_center"]),
+            tuple(d["_shield_hull_box_half"])) == (
+        (0, (0.0,) * 3, (0.0,) * 3) if want is None
+        else (1, want[0], want[1]))
 
 
 @pytest.mark.parametrize("bad", [
@@ -264,21 +334,21 @@ def test_the_hull_box_takes_none_or_the_exact_shape(value, want):
     ((1.0, 2.0, 3.0), (4.0, 5.0, "6")), 7.0])
 def test_the_hull_box_refuses_anything_else_counted(bad):
     ship = App.ShipClass_Create()
-    ship._shield_hull_box = ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+    ship_members.put(ship, _shield_hull_box=((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
     before = nc.setter_refusals().get("_shield_hull_box", 0)
     with pytest.raises(TypeError):
-        ship._shield_hull_box = bad
+        ship_members.put(ship, _shield_hull_box=bad)
     assert nc.setter_refusals().get("_shield_hull_box", 0) == before + 1
-    assert ship._shield_hull_box == ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+    assert ship_members.get(ship, '_shield_hull_box') == ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
 
 
-def test_deleting_the_hull_box_reads_none():
+def test_none_over_a_hull_box_reads_none_again_without_raising():
     ship = App.ShipClass_Create()
-    ship._shield_hull_box = ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
-    del ship._shield_hull_box
-    assert ship._shield_hull_box is None
-    del ship._shield_hull_box               # again: still None, no raise
-    assert ship._shield_hull_box is None
+    ship_members.put(ship, _shield_hull_box=((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
+    ship_members.put(ship, _shield_hull_box=None)
+    assert ship_members.get(ship, '_shield_hull_box') is None
+    ship_members.put(ship, _shield_hull_box=None)               # again: still None, no raise
+    assert ship_members.get(ship, '_shield_hull_box') is None
 
 
 # ── B4: the object core ───────────────────────────────────────────────────
@@ -286,41 +356,45 @@ def test_deleting_the_hull_box_reads_none():
 def test_set_hidden_one_reads_true():
     o = ObjectClass()
     o.SetHidden(1)
-    assert o._hidden is True and o.IsHidden() is True
-    o._hidden = 0
-    assert o._hidden is False
+    assert obj_members.get(o, "_hidden") is True and o.IsHidden() is True
+    obj_members.put(o, _hidden=0)
+    assert obj_members.get(o, "_hidden") is False
 
 
 def test_an_int_radius_reads_a_float():
     o = ObjectClass()
     o.SetRadius(3)
-    assert type(o._radius) is float and o._radius == 3.0
-    o._radius = 4                           # through the descriptor
-    assert type(o._radius) is float and o.GetRadius() == 4.0
-    o._scale = 2
-    assert type(o._scale) is float and o.GetRadius() == 8.0
+    assert type(obj_members.get(o, "_radius")) is float and obj_members.get(o, "_radius") == 3.0
+    obj_members.put(o, _radius=4)  # through the descriptor
+    assert type(obj_members.get(o, "_radius")) is float and o.GetRadius() == 4.0
+    obj_members.put(o, _scale=2)
+    assert type(obj_members.get(o, "_scale")) is float and o.GetRadius() == 8.0
 
 
 def test_the_physics_and_splash_scalars_normalise():
     ship = App.ShipClass_Create()
-    ship._mass = 2
-    ship._static = 1
-    ship._splash_damage, ship._splash_damage_radius = 3, 4
+    obj_members.put(ship, _mass=2)
+    obj_members.put(ship, _static=1)
+    _v = 3, 4
+    obj_members.put(ship, _splash_damage=_v[0])
+    obj_members.put(ship, _splash_damage_radius=_v[1])
     assert (ship.GetMass(), ship.IsStatic()) == (2.0, True)
-    assert type(ship._mass) is float and ship._static is True
+    assert type(obj_members.get(ship, "_mass")) is float and obj_members.get(ship, "_static") is True
     assert (ship.GetSplashDamage(), ship.GetSplashDamageRadius()) == (3.0, 4.0)
 
 
-@pytest.mark.parametrize("name", ["_radius", "_scale", "_mass",
-                                  "_splash_damage", "_splash_damage_radius"])
-def test_a_numeric_string_is_refused_counted(name):
+@pytest.mark.parametrize("setter,getter", [
+    ("SetRadius", "GetBaseRadius"), ("SetScale", "GetScale"),
+    ("SetMass", "GetMass")])
+def test_a_numeric_string_converts_as_float_does(setter, getter):
+    """The setters convert with float() (C runtime phase 2 Task 8: the
+    native record holds a double, no descriptor refuses or counts)."""
     ship = App.ShipClass_Create()
-    before = getattr(ship, name)
-    n = nc.setter_refusals().get(name, 0)
-    with pytest.raises(TypeError):
-        setattr(ship, name, "3.5")
-    assert nc.setter_refusals().get(name, 0) == n + 1
-    assert getattr(ship, name) == before
+    getattr(ship, setter)("3.5")
+    assert getattr(ship, getter)() == 3.5
+    with pytest.raises(ValueError):
+        getattr(ship, setter)("x")
+    assert getattr(ship, getter)() == 3.5
 
 
 def test_a_rowless_object_keeps_its_values():
@@ -329,10 +403,10 @@ def test_a_rowless_object_keeps_its_values():
     o.SetScale(2.0)
     o.SetHidden(1)
     forget_row(o)
-    assert "_nslot" not in o.__dict__
-    assert o._radius == 3.0 and o._scale == 2.0 and o._hidden is True
+    assert handle_of(o) is None
+    assert obj_members.get(o, "_radius") == 3.0 and obj_members.get(o, "_scale") == 2.0 and obj_members.get(o, "_hidden") is True
     assert o.GetRadius() == 6.0
-    o._radius = 5.0
+    obj_members.put(o, _radius=5.0)
     assert o.GetRadius() == 10.0
 
 
@@ -349,25 +423,23 @@ def test_get_radius_is_the_guarded_product(scale):
 # ── the Torpedo (trap §6.9) ───────────────────────────────────────────────
 
 def test_the_torpedo_stays_rowless_by_design():
-    refs, scalars = nc._hidden_fields(Torpedo)
-    assert "_radius" in scalars
-    assert type(vars(Torpedo)["_radius"]) is property
-    assert nc._is_torpedo_class(Torpedo)
+    # (Its `_radius` property left with C runtime phase 2 Task 11c: the
+    # radius is its ObjectClass record's, SetRadius a C method.)
+    assert "_radius" not in vars(Torpedo)
+    t = Torpedo()
+    assert handle_of(t) is None
+    # Registration refuses it by class, asked again by hand too: no row,
+    # and nothing waits for one.
+    rows = _h.combat_row_objects()
+    nc.register(t, "Object")
+    assert handle_of(t) is None
+    assert _h.combat_row_objects() == rows
+    assert [o for o, _k in _h.test_pending_rows() if o is t] == []
 
 
 # ── readers that went through the dict ────────────────────────────────────
 
-def test_the_subsystem_resync_finds_the_ships_subsystems(monkeypatch):
-    """native_subsystems._resync read the ship's slots and consumers from
-    its __dict__: owned, they are not there, so it pushed nothing."""
-    ship = App.ShipClass_Create()
-    pushed = []
-    monkeypatch.setattr(nc, "_push_all",
-                        lambda o, h, owned=True: pushed.append(o))
-    native_subsystems._resync([_row(ship)])
-    want = [ship._shield_subsystem, ship._power_subsystem,
-            ship._repair_subsystem] + list(ship._powered_consumers)
-    want = [s for s in want if s is not None]
-    assert want
-    for sub in want:
-        assert sub in pushed, type(sub).__name__
+# (T20 slice 20-Xb X-5: the test of native_subsystems._resync's reads is
+# retired with it; its cover is test_subsystem_stage_events.py::
+# test_a_raise_out_of_the_walk_leaves_every_row_its_record.)
+

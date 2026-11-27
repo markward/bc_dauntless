@@ -936,6 +936,14 @@ uint32_t K3Kernel::apply_hits(const K2PulseCtx& p,
         a.source = h.source;
         // combat.apply_hit: step_memo.forget() on the way in and out.
         memo_clear(m_);
+        // A target that is no ShipClass is not applied, as when damage.h
+        // refused such a hit (C runtime phase 2 Task 12 gave apply_hit THE
+        // SHIP RULES instead; the kernel keeps its refusal).
+        if (!m_.object(h.ship)->is_ship_class) {
+            memo_clear(m_);
+            count(counts_, seen, K3Refusal::hit_fallback);
+            continue;
+        }
         try {
             apply_hit(m_, in, p.dc, a.out);
         } catch (const std::invalid_argument&) {

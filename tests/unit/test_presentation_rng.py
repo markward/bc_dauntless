@@ -19,7 +19,8 @@ from engine.appc import presentation_rng as prng
 
 
 def _s1_state():
-    return App.g_kSystemWrapper._rng.getstate()
+    import _dauntless_host as _h
+    return _h.rng_state()
 
 
 # ── The generator ───────────────────────────────────────────────────────────
@@ -169,13 +170,17 @@ def test_random_point_on_model_draws_p_inside_the_scope():
     assert (a.x, a.y, a.z) == (b.x, b.y, b.z)
 
 
-def test_random_point_on_model_draws_the_module_random_outside():
+def test_random_point_on_model_draws_the_game_stream_outside():
+    """Outside a scope the point is gameplay: the C game stream (C runtime
+    phase 2 Task 4), never P nor the module random."""
     obj = _object()
     p = prng.state()
-    random.seed(5)
+    s2 = random.getstate()
+    App.g_kSystemWrapper.SetRandomSeed(5)
     a = obj.GetRandomPointOnModel()
     assert prng.state() == p
-    random.seed(5)
+    assert random.getstate() == s2
+    App.g_kSystemWrapper.SetRandomSeed(5)
     b = obj.GetRandomPointOnModel()
     assert (a.x, a.y, a.z) == (b.x, b.y, b.z)
 
@@ -191,16 +196,16 @@ def test_random_point_on_model_surface_pick_follows_the_scope(monkeypatch):
         monkeypatch.setattr(renderer, "instance_surface_points",
                             lambda iid: [(float(i), 0.0, 0.0)
                                          for i in range(100)])
-        s2 = random.getstate()
+        s1 = _s1_state()
         p = prng.state()
         with prng.scope():
             obj.GetRandomPointOnModel()
-        assert random.getstate() == s2
+        assert _s1_state() == s1
         assert prng.state() != p
         p = prng.state()
         obj.GetRandomPointOnModel()
         assert prng.state() == p
-        assert random.getstate() != s2
+        assert _s1_state() != s1
     finally:
         render_instances.reset()
 

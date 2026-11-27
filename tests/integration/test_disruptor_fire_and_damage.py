@@ -20,7 +20,10 @@ tests/integration/test_phaser_damage_applied_through_apply_hit.py for the
 apply_hit damage assertion, and test_torpedo_run_smoke.py for the
 step-until-impact loop.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
+
+import pytest
 
 from engine.appc import projectiles
 from engine.appc.math import TGPoint3
@@ -29,6 +32,9 @@ from tests.helpers.one_set import share_one_set
 from engine.appc.subsystems import HullSubsystem, PulseWeapon, PulseWeaponSystem
 from engine.appc.properties import PulseWeaponProperty, WeaponSystemProperty
 from engine.host_loop import _advance_combat, _advance_weapons
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import register_spy  # noqa: E402
+from tests.helpers import ship_members
 
 _MODULE = "Tactical.Projectiles.PulseDisruptor"
 
@@ -51,12 +57,12 @@ def _make_cannon(name):
     prop.SetArcWidthAngles(-_ARC, _ARC)
     prop.SetArcHeightAngles(-_ARC, _ARC)
     cannon.SetProperty(prop)
-    cannon._max_charge = 10.0
-    cannon._min_firing_charge = 2.0
-    cannon._recharge_rate = 5.0
-    cannon._normal_discharge_rate = 1.0
-    cannon._cooldown_time = 0.2
-    cannon._charge_level = 10.0
+    _sm.put(cannon, _max_charge=10.0)
+    _sm.put(cannon, _min_firing_charge=2.0)
+    _sm.put(cannon, _recharge_rate=5.0)
+    _sm.put(cannon, _normal_discharge_rate=1.0)
+    _sm.put(cannon, _cooldown_time=0.2)
+    _sm.put(cannon, _charge_level=10.0)
     return cannon
 
 
@@ -70,8 +76,8 @@ def _build_ship(num_cannons=1):
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Disruptor Cannons"))
     parent.SetSingleFire(0)
-    parent._parent_ship = ship
-    ship._pulse_weapon_system = parent
+    _sm.put(parent, _parent_ship=ship)
+    ship_members.put(ship, _pulse_weapon_system=parent)
 
     for i in range(num_cannons):
         parent.AddChildSubsystem(_make_cannon("Cannon %d" % i))
@@ -83,9 +89,9 @@ def _build_target(at_y=40.0, hull_max=100000.0, radius=20.0):
     tgt = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(hull_max)
-    tgt._hull = hull
+    ship_members.put(tgt, _hull=hull)
     tgt.SetWorldLocation(TGPoint3(0.0, at_y, 0.0))
-    tgt._radius = radius
+    obj_members.put(tgt, _radius=radius)
     return tgt
 
 
@@ -100,7 +106,7 @@ def test_held_disruptor_fire_damages_target_through_apply_hit(rostered):
     rostered(ship, target)
     ship.SetTarget(target)
 
-    hull_before = target._hull.GetCondition()
+    hull_before = target.GetHull().GetCondition()
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         parent.StartFiring(target, "hit")
@@ -109,7 +115,7 @@ def test_held_disruptor_fire_damages_target_through_apply_hit(rostered):
             _advance_weapons([ship, target], 0.05)
             _advance_combat([ship, target], dt=0.05, ship_instances=None)
 
-    hull_after = target._hull.GetCondition()
+    hull_after = target.GetHull().GetCondition()
     assert hull_after < hull_before, (
         "disruptor bolt should damage target hull; "
         "before=%s after=%s" % (hull_before, hull_after)
@@ -129,16 +135,16 @@ def test_held_trigger_refires_via_advance_combat_hook():
     ship.SetTarget(target)
 
     spawn_count = {"n": 0}
-    real_register = projectiles.register
 
-    # register's signature is (torpedo, kset=LIVE_SET): the shared spawn
-    # body passes the fire-time set (weapon_subsystems._launch_projectile).
-    def counting_register(torp, *args, **kwargs):
+    # register's signature is (torpedo, kset=LIVE_SET): the launch (SPAWN)
+    # passes the fire-time set, through its registration observer
+    # (tests/helpers/register_spy.py).
+    def counting_register(torp, *args):
         spawn_count["n"] += 1
-        return real_register(torp, *args, **kwargs)
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"), \
-         patch.object(projectiles, "register", counting_register):
+         pytest.MonkeyPatch.context() as mp:
+        register_spy.before(mp, counting_register)
         parent.StartFiring(target, "hit")
         bolts_after_start = spawn_count["n"]
         # One trigger fires exactly one bolt.

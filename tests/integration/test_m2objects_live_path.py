@@ -10,6 +10,8 @@ gap by going through the same Initialize() path the live host uses.
 """
 import App
 import pytest
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -45,7 +47,7 @@ def test_m2objects_live_path_fires_phasers():
     found = {}
     for pSet in App.g_kSetManager._sets.values():
         for obj in pSet._objects.values():
-            name = getattr(obj, "_name", None) or (
+            name = ai_fields.attr(obj, "_name", None) or (
                 obj.GetName() if hasattr(obj, "GetName") else None
             )
             if name in ("Galaxy 1", "Galaxy 2", "player"):
@@ -99,7 +101,7 @@ def test_m2objects_live_path_fires_phasers():
             for bank in _walk_banks(ship):
                 if bank.IsFiring():
                     any_fired = True
-                    fire_log.append((sec, nm, bank._name))
+                    fire_log.append((sec, nm, ai_fields.attr(bank, "_name")))
         g1 = found.get("Galaxy 1"); g2 = found.get("Galaxy 2")
         pl = found.get("player")
         if g1 is not None and g2 is not None and pl is not None:
@@ -107,13 +109,13 @@ def test_m2objects_live_path_fires_phasers():
             d12 = ((la.x - lb.x) ** 2 + (la.y - lb.y) ** 2 + (la.z - lb.z) ** 2) ** 0.5
             d2p = ((lp.x - lb.x) ** 2 + (lp.y - lb.y) ** 2 + (lp.z - lb.z) ** 2) ** 0.5
             print(f"  t={sec:2d}s  d12={d12:6.1f}  d2p={d2p:6.1f}  "
-                  f"G2 cs={g2._current_speed:.2f}")
+                  f"G2 cs={ship_members.get(g2, '_current_speed'):.2f}")
 
     print("\n--- positions after ticking ---")
     for nm, ship in found.items():
         loc = ship.GetWorldLocation()
         sp = ship.GetSpeedSetpoint()
-        cs = getattr(ship, "_current_speed", "?")
+        cs = ship_members.get(ship, "_current_speed")
         print(f"  {nm}  pos=({loc.x:.1f}, {loc.y:.1f}, {loc.z:.1f})  "
               f"sp_setpoint={sp[0] if sp else None}  cur_speed={cs}")
 
@@ -153,7 +155,7 @@ def test_m2objects_live_path_fires_phasers():
                       f"sTarget={getattr(inst, 'sTarget', '?')!r}  "
                       f"bTargetVisible={getattr(inst, 'bTargetVisible', '?')}  "
                       f"iLastUpdate={getattr(inst, 'iLastUpdate', '?')}  "
-                      f"last_preprocess_status={node._last_preprocess_status}  "
+                      f"last_preprocess_status={ai_fields.attr(node, '_last_preprocess_status')}  "
                       f"_fire_held={getattr(ship.GetPhaserSystem(), '_fire_held', '?')}")
     print(f"\nFire events in 15s: {len(fire_log)}")
     for t, nm, b in fire_log[:10]:

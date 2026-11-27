@@ -6,6 +6,7 @@ and dots it against the wanted direction. A stub dots to 0, `0 >= 0.66` is
 False, every weapon is excluded, lpCachedWeapons stays empty and the
 condition reads FALSE forever — so every NonFedAttack ship
 (NonFedAttack.py:272,545) never took its pulse-ready branch."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -14,6 +15,7 @@ from engine.appc.properties import PulseWeaponProperty, ShieldProperty
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from engine.appc.weapon_subsystems import PulseWeaponSystem, PulseWeapon
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -40,7 +42,7 @@ def test_condition_pulse_ready_sees_a_charged_forward_cannon():
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
 
     system = PulseWeaponSystem("Pulse")
     prop = PulseWeaponProperty("Cannon")
@@ -56,12 +58,12 @@ def test_condition_pulse_ready_sees_a_charged_forward_cannon():
     prop.SetMinFiringCharge(3.6)
     cannon = PulseWeapon("Cannon")
     cannon.SetProperty(prop)
-    cannon._max_charge = 3.8
-    cannon._min_firing_charge = 3.6
+    _sm.put(cannon, _max_charge=3.8)
+    _sm.put(cannon, _min_firing_charge=3.6)
     # AddChildSubsystem only wires _parent_subsystem, not _parent_ship
     # (subsystems.py:984) — set it explicitly, same as
     # tests/unit/test_phaser_bank_cast.py::_ship_with_forward_bank.
-    cannon._parent_ship = ship
+    _sm.put(cannon, _parent_ship=ship)
     system.AddChildSubsystem(cannon)
     # Real registration path: ShipClass.SetPulseWeaponSystem (ships.py:989),
     # which also attaches the parent ship — not a raw

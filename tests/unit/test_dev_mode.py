@@ -307,3 +307,111 @@ def test_log_swallowed_never_raises_when_disabled(reset_dev_mode):
     _dauntless_host.developer_mode = False
     # No assertion needed beyond "does not raise".
     dev_mode.log_swallowed("ctx", ValueError("x"))
+
+
+# ── log_swallowed is C (Ruling OVR-1 slice 4c) ─────────────────────────────
+# The body is native/src/host/dev_log.h: the death walk and the C death
+# bodies call it directly; Python callers reach it through the binding.
+
+def test_log_swallowed_and_its_readers_are_the_c_functions():
+    import _dauntless_host
+    import engine.dev_mode as dev_mode
+    assert dev_mode.log_swallowed is _dauntless_host.dev_log_swallowed
+    assert dev_mode.reset_swallowed is _dauntless_host.dev_reset_swallowed
+    assert dev_mode.swallowed_counts is _dauntless_host.dev_swallowed_counts
+    assert dev_mode.swallowed_summary_lines is \
+        _dauntless_host.dev_swallowed_summary_lines
+
+
+def test_swallowed_summary_lines_format_and_tie_order(reset_dev_mode,
+                                                      monkeypatch):
+    """`"  %7d  [%s] %s" % (count, context, type)`, ranked by count, ties by
+    (context, type)."""
+    import _dauntless_host
+    import engine.dev_mode as dev_mode
+    _dauntless_host.developer_mode = True
+    monkeypatch.setattr(dev_mode._logger, "warning", lambda *a, **k: None)
+    dev_mode.log_swallowed("b", _raise_at("x"))
+    dev_mode.log_swallowed("a", KeyError("k"))
+    dev_mode.log_swallowed("a", _raise_at("x"))
+    dev_mode.log_swallowed("c", _raise_at("x"))
+    dev_mode.log_swallowed("c", _raise_at("x"))
+    assert dev_mode.swallowed_summary_lines() == [
+        "=== swallowed exceptions (dev mode) ===",
+        "        2  [c] ValueError",
+        "        1  [a] KeyError",
+        "        1  [a] ValueError",
+        "        1  [b] ValueError",
+    ]
+    counts = dev_mode.swallowed_counts()
+    assert list(counts) == [("b", "ValueError"), ("a", "KeyError"),
+                            ("a", "ValueError"), ("c", "ValueError")]
+    counts.clear()                       # a fresh dict, not the table
+    assert dev_mode.swallowed_counts()[("c", "ValueError")] == 2
+
+
+def test_the_key_is_the_exception_types_dunder_name(reset_dev_mode,
+                                                    monkeypatch):
+    """type(exc).__name__, never the C type's tp_name: a static C type's
+    carries its module (`datetime.date`'s tp_name is "datetime.date")."""
+    import datetime
+    import struct
+    import _dauntless_host
+    import engine.dev_mode as dev_mode
+    _dauntless_host.developer_mode = True
+    monkeypatch.setattr(dev_mode._logger, "warning", lambda *a, **k: None)
+    try:
+        struct.pack("B", 999)
+    except struct.error as e:
+        dev_mode.log_swallowed("pack", e)
+    dev_mode.log_swallowed("static", datetime.date(2026, 11, 23))
+    assert dev_mode.swallowed_counts() == {("pack", "error"): 1,
+                                           ("static", "date"): 1}
+
+
+def test_the_developer_flag_is_read_at_each_call(reset_dev_mode, monkeypatch):
+    import _dauntless_host
+    import engine.dev_mode as dev_mode
+    called = []
+    monkeypatch.setattr(dev_mode._logger, "warning",
+                        lambda *a, **k: called.append(a))
+    _dauntless_host.developer_mode = True
+    dev_mode.log_swallowed("on", _raise_at("x"))
+    _dauntless_host.developer_mode = False
+    dev_mode.log_swallowed("off", _raise_at("x"))
+    del _dauntless_host.developer_mode           # missing: production
+    try:
+        dev_mode.log_swallowed("gone", _raise_at("x"))
+    finally:
+        _dauntless_host.developer_mode = False
+    assert dev_mode.swallowed_counts() == {("on", "ValueError"): 1}
+    assert [a[1] for a in called] == ["on"]
+    assert called[0][0] == "swallowed exception [%s]: %r"
+
+
+def test_the_swallow_observer_sees_every_call_around_the_body(
+        reset_dev_mode, monkeypatch):
+    """The TEST-ONLY observer `dev_set_swallow_observer(fn)`: every call,
+    Python's or native code's, is `fn(context, exc, body)`; the observer
+    calls `body(context, exc)` to log (or does not: suppressed). None (or no
+    argument) clears it."""
+    import _dauntless_host
+    import engine.dev_mode as dev_mode
+    _dauntless_host.developer_mode = True
+    monkeypatch.setattr(dev_mode._logger, "warning", lambda *a, **k: None)
+    seen = []
+
+    def observe(context, exc, body):
+        seen.append((context, type(exc).__name__))
+        if context != "suppressed":
+            body(context, exc)
+    _dauntless_host.dev_set_swallow_observer(observe)
+    try:
+        dev_mode.log_swallowed("logged", _raise_at("x"))
+        dev_mode.log_swallowed("suppressed", _raise_at("x"))
+    finally:
+        _dauntless_host.dev_set_swallow_observer()
+    dev_mode.log_swallowed("after", _raise_at("x"))
+    assert seen == [("logged", "ValueError"), ("suppressed", "ValueError")]
+    assert dev_mode.swallowed_counts() == {("logged", "ValueError"): 1,
+                                           ("after", "ValueError"): 1}

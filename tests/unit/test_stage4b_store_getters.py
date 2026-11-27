@@ -3,7 +3,7 @@
 Spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 and §3. ``ObjectClass.GetWorldLocation``,
 ``GetTranslate``, the six ``GetWorld*TG``, ``GetWorldRotation`` and
-``GetRotation`` are fixed-function C getters (``c_getters._fixed()``,
+``GetRotation`` are fixed-function C getters (native/src/host/methods/object.def,
 ``_dauntless_host.install_fixed_getter``) reading the native transform store
 by ``_xform``. Their Python bodies are deleted; the frozen copies live in
 tests/helpers/oracle_app_getters.py.
@@ -92,12 +92,14 @@ def _place(xform, rng):
 # ── the table ───────────────────────────────────────────────────────────────
 
 def test_the_fixed_table_lists_the_ten_store_getters():
-    # ObjectClass's rows other than Task 3's row getters (GetRadius).
-    rows = [r for r in c_getters._fixed()
-            if r[:2] == ("engine.appc.objects", "ObjectClass")
-            and r not in c_getters._row_getters()]
-    assert [(m, gid) for _mod, _q, m, gid, _doc in rows] == \
-        [(m, "ObjectClass." + m) for m in _GETTERS]
+    # ObjectClass's store getters among its C functions (C runtime phase 2
+    # Task 8 made every ObjectClass method a C function: the store getters
+    # are the ones that read the transform store).
+    rows = [r for r in c_getters.table()
+            if r[0] == "ObjectClass" and r[2].startswith("fixed:")
+            and r[1] in _GETTERS]
+    assert [(m, reads) for _q, m, reads, _doc in rows] == \
+        [(m, "fixed:ObjectClass." + m) for m in _GETTERS]
     assert all(doc for *_rest, doc in rows)
 
 
@@ -158,8 +160,9 @@ def _kinds():
     from engine.appc.planet import Planet, Sun
     from engine.appc.projectiles import Torpedo
     from engine.appc.ships import ShipClass
-    from engine.rocks.rock import RockClass
-    return [ShipClass(), Planet(90.0), Sun(400.0), RockClass(),
+    rock = ShipClass()
+    _h._test_set_rock(rock, True)
+    return [ShipClass(), Planet(90.0), Sun(400.0), rock,
             ProximityCheck(), Waypoint(), PlacementObject(), Torpedo(),
             App.Placement(), ObjectClass()]
 

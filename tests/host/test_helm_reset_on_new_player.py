@@ -18,6 +18,7 @@ tests/helpers/host_frame_fight.py) with the helm applied every frame and no
 keys held.
 """
 import pytest
+from tests.helpers import ship_members
 
 pytest.importorskip("_dauntless_host")
 
@@ -152,14 +153,14 @@ def test_reset_for_a_ship_its_ai_flies_takes_no_hand_off():
     from engine.appc.ships import ShipClass
     ship = ShipClass()
     ship.SetAI(object())
-    ship._current_speed = 3.0
+    ship_members.put(ship, _current_speed=3.0)
     pc = host_loop._PlayerControl()
     pc._current_speed = 5.0
     pc.reset(ship)
     assert pc._ai_owned is True
     assert pc._current_speed == 0.0
     pc.apply(ship, 1.0 / 60.0, host_loop._NO_INPUT)
-    assert ship._current_speed == 3.0
+    assert ship_members.get(ship, "_current_speed") == 3.0
 
 
 def test_reset_for_a_ship_without_an_ai_resumes_its_motion():

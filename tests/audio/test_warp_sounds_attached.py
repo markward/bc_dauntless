@@ -79,9 +79,9 @@ def test_the_tunnels_warp_sounds_are_attached_to_the_warping_ship(
         audio, monkeypatch):
     """Both of the tunnel's _WarpSoundActions carry the warping ship, and
     "Enter Warp" is still scheduled _SFX_ENTER_FLASH_AT before the burst."""
-    from engine.appc import articulation
-    monkeypatch.setattr(articulation, "time_to_reach", lambda s, st: 0.0)
-    # An NPC's tunnel (BC plays both sounds for any warping ship).
+    # An NPC's tunnel (BC plays both sounds for any warping ship). The burst
+    # time reads warp._parts_warp_time (the knob: the C articulation's own
+    # answer is never asked).
     monkeypatch.setattr(warp, "_parts_warp_time", lambda s: 5.0)
     warp.configure_warp_vfx(
         enabled=lambda: True,
@@ -99,6 +99,7 @@ def test_the_tunnels_warp_sounds_are_attached_to_the_warping_ship(
     burst = [s.delay for s in seq._steps
              if isinstance(s.action, warp._WarpDepartAction)]
     assert len(burst) == 1 and burst[0] > warp._SFX_ENTER_FLASH_AT
+    assert burst[0] >= 5.0      # the knob is the burst time's (a live knob)
     assert sounds[0][1] == pytest.approx(burst[0] - warp._SFX_ENTER_FLASH_AT)
     for action, _ in sounds:
         assert action._ship is ship

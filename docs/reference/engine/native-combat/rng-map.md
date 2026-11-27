@@ -1,5 +1,7 @@
 # Random-number map for roadmap decision 12 (presentation RNG)
 
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 13):** ShipClass's non-motion surface is C (`native/src/host/ships_native.{h,cc}`, `methods/ship.def`): SetupProperties (its passes and `_resolve_torpedo_ammo`), SetTarget and the target offsets, SetAI / ClearAI (the deleted `_retire_ai_tree` / `_deactivate_ai_tree`), the subsystem slots and `_attach_subsystem`, SetAlertLevel / ProcessEvent's alert step, GetWeaponSystemGroup, StopFiringWeapons, the identity and flags and the death script. The `engine/appc/ships.py` line numbers below for those bodies name code that no longer exists there; the behaviour is unchanged.
+
 Read-only research, worktree `.claude/worktrees/native-combat-k3` (branch `ws/combat-launch-cache`).
 Paths are repo-relative unless prefixed `SDK/` (= `/Users/mward/Documents/Star Trek Bridge Commander/sdk/Build/scripts/`).
 Anything not read off code is marked **inferred**.
@@ -10,6 +12,8 @@ Streams:
 - **P** (proposed) the presentation generator.
 
 **Superseded where built (2026-11-02):** the design in §7 is implemented on `ws/combat-presentation-rng`; spec `docs/superpowers/specs/2026-11-02-presentation-rng-design.md` §10 is the record of what was built and where it departs from this map (blast size of a damaging blast is gameplay, §7.4; NanoFX spin stays on S1, X7; resets in `_reset_session_scratch`, §7.1). Line numbers below are the pre-change code.
+
+**One C game stream (2026-11-21, C runtime phase 2 Task 4; spec `docs/superpowers/specs/2026-11-21-c-runtime-phase2-native-objects-design.md` §6, §10).** S1 is now ONE C generator, `native/src/host/game_rng.{h,cc}`: CPython 3.11's MT19937 with `random.seed`'s seeding, `_randbelow` via `getrandbits`, and `randrange` / `uniform` / `gauss` / `choice` as CPython, so `GetRandomNumber`'s own sequence for a seed is bit-identical to `random.Random(seed)` (`tests/unit/test_game_rng.py` holds the whole state to CPython's, draw for draw). `App._SystemWrapper.GetRandomNumber` IS the builtin `_h.rng_get_random_number`; `SetRandomSeed` reseeds it (entropy per process otherwise). Every engine gameplay draw in code that moves joined it in that one commit (the only re-sequence): D1/D2/D5/D4 (already S1, now `_h.rng_get_random_number`), D3's damaging-blast point (`ObjectClass.GetRandomPointOnModel` outside a P scope: `_h.rng_randrange` / `_h.rng_gauss`), D12 the debris spin (`_h.rng_uniform`; the `rng=` seam is gone), A1 RandomAI's pick (`aitree.cc random_draw`: CPython's `choice` index from `game_stream()`, no Python call), X8 `RandomOrientation`, and the native FireScript subsystem pick (`host_bindings.cc`, the C `get_random_number`, never the attribute). No moved draw uses S2 (the module `random`) any more. The P scope depth is per thread in C (`presrng_scope_enter/exit/depth`), where the C `GetRandomNumber` reads it. Tests read the state with `_h.rng_state()` / `_h.rng_setstate()`; `tests/helpers/game_rng_ref.state_of` packs a `random.Random` into the same bytes. The Tau Ceti shuttle service's dock pick moved later (C runtime phase 2 T19b S7a) onto its OWN private C stream, never this one (X9). Draws in code that does not move (radiation, late arrivals, nebula thunder, hull discharge, crew prompts, wings, Quick Battle, the host loop's idle gestures, `math._unit_vector_rng`, rocks' crc32 seeds) are unchanged.
 
 ---
 
@@ -65,7 +69,6 @@ Legend: **PRES** = no effect on game state. **GAME** = affects damage, AI choice
 | A3 | SDK `AI/Preprocessors.py:2291` FelixReportStatus line pick | S1 | PRES inside gameplay code (MIXED by location) |
 | A4 | SDK PlainAI: `Defensive.py:59`, `FollowThroughWarp.py:52,192,218`, `IntelligentCircleObject.py:296`, `Intercept.py:84`, `PhaserSweep.py:127`, `Ram.py:55`, `StationaryAttack.py:46`, `Warp.py:239`; Compound `FedAttack.py:13`, `NonFedAttack.py:13` | S1 | GAME |
 | A5 | `TGPoint3_GetRandomUnitVector` `engine/appc/math.py:462-474` (Flee, EvadeTorps, Warp, Preprocessors AvoidObstacles) | private `_unit_vector_rng` | GAME |
-| A6 | `collision_avoidance._rng` `engine/appc/collision_avoidance.py:114, 219-221` | private | GAME |
 | M1 | Missions in combat: `SDK/Maelstrom/Episode7/Episode7.py:111` (TorpedoFired), E8M2 `:759,854,887,949,983,5164`, E3M2 `DamageShip :3111-3184`, E7M1 waves `:1479-1656`, `CollisionAftermath :1894`; `SDK/MissionLib.py:5286` `GetRandomDamage`; `SDK/QuickBattle/QuickBattle.py:2850-2862`; `SDK/WarpSequence.py:173-692` | S1 | GAME |
 | M2 | Gameplay handlers with a line-pick draw: `SDK/MissionLib.py:3970,3975,4014,4097,4100` (friendly fire), `SDK/Bridge/HelmMenuHandlers.py:869,1314,1379,1395,2250,2285,2542`, `TacticalMenuHandlers.py:1248,1258,1315,1379`, `ScienceCharacterHandlers.py:454,477`, `EngineerMenuHandlers.py:333,341`, others in `Bridge/*` | S1 | PRES draws inside GAME handlers (MIXED) |
 | R1 | Radiation `engine/appc/radiation.py:67,92,102,105` | private, **unseeded** `random.Random()` | GAME (outages) |
@@ -78,7 +81,7 @@ Legend: **PRES** = no effect on game state. **GAME** = affects damage, AI choice
 | X6 | SDK `DynamicMusic.py:163` music pick (driven by SDK events, `engine/appc/music_manager.py`) | S1 | PRES |
 | X7 | NanoFX compat `engine/compat/fx_api/NanoFX_Lib.py:45,57`, `NanoFX_ScriptActions.py:51,83` | S1 | PRES (mods only) |
 | X8 | `objects.RandomOrientation` `objects.py:427` (mission setup, Multi*) | S1 | GAME (setup, not per tick) |
-| X9 | `late_arrivals.py:33,124,262`; `shuttle_service.py:264,1179` | private, unseeded | GAME |
+| X9 | `late_arrivals.py:33,124,262`; the shuttle service's dock pick: a private C `rng::Stream` in `native/src/host/shuttle_native.cc` (was `shuttle_service.py` `_rng` `:284`, drawn `:1216`), the `choice` index drawn in C by `_start_to_dock` (`choice_index`; T19b S7c), `_h.shuttle_rng_choice_index` its TEST-ONLY binding | private, unseeded (shuttles: seeded by copying `set_rng(r)`'s `r.getstate()`) | GAME |
 | X10 | `native_combat._self_check` `native_combat.py:380` | private, fixed | test harness only |
 
 **Counts (call sites on the shared streams in or near a combat tick):**
@@ -111,13 +114,13 @@ Not reached by the engine: `Effects.ObjectExploding/CreateObjectExplosion/Torped
 
 | Generator | Seed | Use | Keep or join P |
 |---|---|---|---|
-| `collision_avoidance._rng` (`:114`) | fixed `0xC0111DE`, reseeded in `reset_avoidance_state` (`:140`) | AI flee candidates | **Keep** (gameplay) |
 | `math._unit_vector_rng` (`:450`) | fixed `0xF1EEC0DE`, reset per test (`tests/conftest.py:1646-1655`) | AI | **Keep**. If `Effects.CollisionEffect` is ever run, put it in the scope so its `GetRandomUnitVector` uses P. |
 | `hull_discharge` (`:40`) | fixed 2027, reset per mission (`host_loop.py:5042`) | nebula sparks VFX | Could join P. Already isolated: **leave** (no benefit). |
 | `nebula_thunder` (`:42`) | fixed 1337, reset per mission (`host_loop.py:5040`) | flash and sound | **Leave** |
 | `crew_hazard_prompts` (`:93`) | **unseeded** | crew lines | Leave, or seed from P for reproducibility |
 | `radiation` (`:67`) | **unseeded** | GAMEPLAY outages | **Keep separate**. Unseeded gameplay is a determinism gap (out of scope). |
-| `late_arrivals` (`:33,124`), `shuttle_service` (`:264`) | unseeded, injectable | gameplay | Keep |
+| `late_arrivals` (`:33,124`) | unseeded, injectable | gameplay | Keep |
+| the shuttle service's private C stream (`shuttle_native.cc`; T19b S7a) | entropy on first use, as `random.Random()`; `set_rng(r)` COPIES `r.getstate()`; `reset()` never touches it | gameplay (the dock pick) | Keep (bit-identical with `random.Random.choice`: `tests/unit/test_shuttle_rng.py`) |
 | rocks `breakup` / `death` gravel | crc32 of name | gameplay / visual | Keep (stateless) |
 | `lip_sync_runtime` (`:93-94`), idle gestures (`host_loop.py:11098`) | fixed | presentation | Keep. The idle gestures' **SDK builder** draws still need the scope. |
 
@@ -141,7 +144,7 @@ Not reached by the engine: `Effects.ObjectExploding/CreateObjectExplosion/Torped
 - **Tests pinning exact sequences:**
   - `tests/unit/test_ai_driver.py:308-322` (`random.choice` on S2: breaks if A1 moves off S2).
   - `test_system_wrapper.py:26-28`, `test_random_orientation.py:21-37` (S1 reproducibility, unaffected).
-  - `test_shuttle_service.py:50,1712`, `test_ai_intercept_smoke.py:44`, `test_dormant_priority_child_recovers.py:58` (S1-seeded AI scenes; may shift if presentation draws are removed from their path, **inferred**).
+  - `test_shuttle_service.py:59,2037`, `test_ai_intercept_smoke.py:44`, `test_dormant_priority_child_recovers.py:58` (S1-seeded AI scenes; may shift if presentation draws are removed from their path, **inferred**).
   - `test_death_cascade.py` injects `rand=` (`:102-103, 257`), so it is unaffected unless the signatures change.
   - `test_damage_preview_impulse_steps.py:82,121` (fake wrapper).
 - **Differentials:** each compares a native arm with a Python arm on the same seed. **There are no stored golden traces** (find over `tests/` for json/txt/pkl differential files returned nothing). The "re-record" in the roadmap amounts to:
@@ -197,7 +200,7 @@ Pitfalls:
 - Wrap:
   - `_play_audio`'s picker calls (`hit_feedback.py:470-492`);
   - `hull_hit_smoke._emit_smoke` (`:121-127`);
-  - `death_cascade._fire_final` (`:263-288`), `_debris_explosion` (`:293-305`), `_death_sound` (`:322-332`);
+  - `death_cascade._fire_final` (`:263-288`; C since Ruling OVR-1 slice 4d, `death_native.h` THE FINAL BARRAGE, the same scope: `presrng::Scope`), `_debris_explosion` (`:293-305`), `_death_sound` (`:322-332`);
   - `build_sequence_clips` (`bridge_idle_gestures.py:28-31`), which covers both hit reactions and idle gestures;
   - `crew_speech._rand5` → `presentation_rng.rand`;
   - NanoFX compat draws;

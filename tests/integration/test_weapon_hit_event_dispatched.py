@@ -4,6 +4,7 @@ the ET_WEAPON_HIT event with correct source/target/damage/subsystem.
 apply_hit sets the event's destination = target ship so the target's
 ProcessEvent → per-instance handler dispatch fires.
 """
+from tests.helpers import sub_members as _sm
 import sys
 import types
 from unittest.mock import patch
@@ -18,7 +19,7 @@ def test_per_ship_instance_handler_receives_hit(galaxy_red, target_ship_at,
     ship = galaxy_red
     target = target_ship_at(0, 200, 0, hull_max=10000.0)
     rostered(ship, target)   # in the Ships roster the scan reads
-    ship._target = target
+    _sm.put(ship, _target=target)
 
     received = []
     spy_mod_name = "_test_weapon_hit_dispatch_spy"

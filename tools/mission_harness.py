@@ -988,7 +988,8 @@ def run_mission(module_name: str) -> tuple[str, Exception | None]:
     # As the game's swap: every set and its objects (releases their ids).
     App.g_kSetManager.DeleteAllSets()
     _waypoint_registry.clear()
-    App._next_event_type_id = 200  # reset dynamic event IDs
+    # App._next_event_type_id is never reset, as the game's swap never
+    # resets it: an imported SDK module keeps the numbers it took.
 
     with timeout_guard.raise_after(
             _MISSION_TIMEOUT, f"timed out after {_MISSION_TIMEOUT}s"):

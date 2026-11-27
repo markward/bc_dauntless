@@ -5,7 +5,7 @@ import sys
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 
 
-def test_reset_sdk_globals_clears_state():
+def test_reset_sdk_globals_clears_state(monkeypatch):
     """After reset, SDK-mutable globals are cleared/reset to engine defaults.
 
     reset_sdk_globals() clears all broadcast handlers and then immediately
@@ -33,7 +33,9 @@ def test_reset_sdk_globals_clears_state():
     # A real set: DeleteAllSets releases each deleted set's objects.
     App.g_kSetManager._sets["s"] = App.SetClass_Create()
     _waypoint_registry["w"] = object()
-    App._next_event_type_id = 999
+    # monkeypatch: put back after, or a later test is handed a number an
+    # imported module holds (the counter is never reset between tests).
+    monkeypatch.setattr(App, "_next_event_type_id", 999)
 
     reset_sdk_globals()
 

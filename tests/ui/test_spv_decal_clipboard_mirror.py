@@ -14,6 +14,9 @@ from engine.ui.decal_editor import centre, chirality_ok, mask_of
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from engine.ui.spv_decals_pane import BODY_FORWARD as FWD, BODY_UP as UP
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 UNRIGGED_LEAF = "spvdecalclipboardtest"
 _ASPECT = {"pylon": 2.0, "wide": 4.0}
@@ -66,17 +69,15 @@ class _FakeSubsystem:
         return 0
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self):
-        self._hull = _FakeSubsystem()
-        self._articulation_leaf = UNRIGGED_LEAF
-        self._articulation_poses = {}
-
-    def GetHull(self):
-        return self._hull
+        super().__init__()
+        ship_members.put(self, _hull=_FakeSubsystem())
+        art_members.set_leaf(self, UNRIGGED_LEAF)
+        art_members.put(self, poses={})
 
     def GetSensorSubsystem(self):
-        return self._hull
+        return ship_members.get(self, "_hull")
 
     def GetWorldLocation(self):
         return TGPoint3(0.0, 0.0, 0.0)

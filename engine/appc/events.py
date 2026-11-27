@@ -604,8 +604,8 @@ class TGEventHandlerObject(TGObject):
     # RemoveAllInstanceHandlers, AddOldestPythonFuncHandlerForInstance,
     # GetInstanceHandlers, GetAllInstanceHandlers, GetDispatchDepth),
     # ProcessEvent and CallNextHandler: all C method descriptors (their
-    # docstrings are in engine/appc/c_getters.py's _event_bus() /
-    # _event_tables()). The frozen Python bodies are
+    # entries and docstrings are in native/src/host/methods/event.def).
+    # The frozen Python bodies are
     # tests/helpers/event_bus_oracle.py's.
     _event_tables = None
 
@@ -771,13 +771,13 @@ class TGEventManager(TGObject):
     # C++'s (native/src/host/event_bus.h, Stage 4d Task 5): an opaque table
     # object set here by the first registration, the class default None.
     # Reach them through the public calls: AddBroadcastPythonFuncHandler,
-    # AddBroadcastPythonMethodHandler, RemoveBroadcastHandler (also
-    # RemoveBroadcastHandlerForInstance), RemoveAllBroadcastHandlers,
-    # RemoveBroadcastHandlersIf, GetBroadcastHandlers,
-    # GetBroadcastMethodHandlers, GetBroadcastMethodIndex, and AddEvent (the
+    # AddBroadcastPythonMethodHandler, RemoveBroadcastHandler,
+    # RemoveAllBroadcastHandlers, RemoveBroadcastHandlersIf,
+    # GetBroadcastHandlers, GetBroadcastMethodHandlers,
+    # GetBroadcastMethodIndex, and AddEvent (the
     # dispatch, the freed-owner sweep and the dead-handler drop): all C
-    # method descriptors (their docstrings are in engine/appc/c_getters.py's
-    # _event_bus() / _event_tables()). The frozen Python bodies are
+    # method descriptors (their entries and docstrings are in
+    # native/src/host/methods/event.def). The frozen Python bodies are
     # tests/helpers/event_bus_oracle.py's.
     _event_tables = None
 

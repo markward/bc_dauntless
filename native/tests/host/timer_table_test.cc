@@ -115,6 +115,55 @@ TEST(TimerTableOrder, ManyEraseInsertCyclesKeepOrderAndBoundTheSlots) {
     EXPECT_LE(t.slot_count(), 64u);
 }
 
+// The dealloc's clear (checkpoint A sweep A9a item 11): the values handed to
+// `release` in order, the table empty after, nothing allocated (noexcept),
+// and a release that re-enters the table sees each value already gone.
+TEST(TimerTableOrder, ReleaseAllInPlaceHandsEveryValueBackInOrder) {
+    Table t;
+    put(t, 10, 1);
+    put(t, 20, 2);
+    put(t, 30, 3);
+    t.erase(20);
+    static_assert(noexcept(t.release_all_in_place([](int) {})),
+                  "the dealloc's clear must not throw");
+    std::vector<int> seen;
+    std::vector<std::size_t> live_at;
+    std::vector<bool> present;
+    seen.reserve(4);
+    live_at.reserve(4);
+    present.reserve(4);
+    t.release_all_in_place([&](int v) {
+        seen.push_back(v);
+        live_at.push_back(t.size());
+        present.push_back(t.contains(v == 1 ? 10 : 30));
+    });
+    EXPECT_EQ(seen, (std::vector<int>{1, 3}));
+    EXPECT_EQ(live_at, (std::vector<std::size_t>{1, 0}));   // gone before its release
+    EXPECT_EQ(present, (std::vector<bool>{false, false}));
+    EXPECT_EQ(t.size(), 0u);
+    EXPECT_EQ(t.slot_count(), 0u);
+    EXPECT_TRUE(t.snapshot().empty());
+    put(t, 40, 4);                                           // usable after
+    EXPECT_EQ(ids_of(t), (std::vector<std::int64_t>{40}));
+}
+
+TEST(TimerTableOrder, ReleaseAllInPlaceReachesAValueAReleaseAdds) {
+    Table t;
+    put(t, 10, 1);
+    put(t, 20, 2);
+    std::vector<int> seen;
+    seen.reserve(4);
+    t.release_all_in_place([&](int v) {
+        seen.push_back(v);
+        if (v == 1) {
+            put(t, 30, 3);       // a re-entrant add: released too
+            t.erase(20);         // a re-entrant delete: never released here
+        }
+    });
+    EXPECT_EQ(seen, (std::vector<int>{1, 3}));
+    EXPECT_EQ(t.size(), 0u);
+}
+
 TEST(TimerTableOrder, TakeAllEmptiesTheTableInOrder) {  // _timers.clear()
     Table t;
     put(t, 10, 1);

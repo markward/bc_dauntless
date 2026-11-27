@@ -116,7 +116,7 @@ enum class St : int32_t {
                         //       combat.shields_block(target)) else None)
     BUBBLE,             //   combat.shield_bubble_entry(target, emitter_pos,
                         //       aim_unit, dist * 1.5)
-    BLOCK,              //   if aim_unit is not None: b = beam_blockers.
+    BLOCK,              //   if aim_unit is not None: b = beam_blockers_oracle.
                         //       first_blocker(ship, target, emitter_pos,
                         //       aim_unit, contact_distance(...), ...)
                         //     if b is not None: if b.kind == "planet":
@@ -269,7 +269,7 @@ private:
     void write_dwell(int64_t bank, double v, bool idle) {
         const SubsystemRow* b = subrow(bank);
         if (!b) throw std::invalid_argument("combat K2: bank row is gone");
-        const double old = b->_dwell;
+        const double old = b->energy()._dwell;
         if (idle && positive_zero(old) && positive_zero(v)) return;
         write_f(bank, Field::_dwell, "_dwell", v);
     }
@@ -316,7 +316,7 @@ private:
         if (!r) return false;
         const std::optional<StopFiring> stop = stop_firing_of(r->weapon_kind);
         if (!stop) return false;
-        const bool firing = r->_firing != 0;  // `was_firing = self._firing`
+        const bool firing = r->weapon()._firing != 0;  // `was_firing = self._firing`
         for (size_t i = 0; i < stop->n; ++i) {
             switch (stop->writes[i]) {
                 case StopWrite::FiringFalse:
@@ -343,8 +343,8 @@ private:
                     u.type = K2Undo::Type::Offset;
                     u.h = h;
                     u.f = Field::_target_offset;
-                    u.set = b->target_offset_set;
-                    u.v = b->_target_offset;
+                    u.set = b->weapon().target_offset_set;
+                    u.v = b->weapon()._target_offset;
                     m_.set_fv(h, Field::_target_offset, {});
                     s_.undo.push_back(std::move(u));
                     log(
@@ -379,7 +379,7 @@ private:
             const SubsystemRow* b = subrow(k);
             if (!b || b->weapon_kind != kPhaserBank)
                 return false;
-            any_firing = any_firing || b->_firing != 0;
+            any_firing = any_firing || b->weapon()._firing != 0;
         }
         // WeaponSystem.StopFiring (WS:1540-1549)
         write_i(sys, Field::_fire_held, "_fire_held", 0, false);
@@ -399,8 +399,8 @@ private:
             u.type = K2Undo::Type::Offset;
             u.h = sys;
             u.f = Field::_held_offset;
-            u.set = r->held_offset_set;
-            u.v = r->_held_offset;
+            u.set = r->wsys().held_offset_set;
+            u.v = r->wsys()._held_offset;
             m_.set_fv(sys, Field::_held_offset, {});
             s_.undo.push_back(std::move(u));
             log(K2Write{sys, "_held_offset", std::monostate{}});
@@ -410,7 +410,7 @@ private:
             u.type = K2Undo::Type::Ids;
             u.h = sys;
             u.f = Field::_target_list;
-            u.ids = subrow(sys)->_target_list;  // raw: stale entries kept
+            u.ids = subrow(sys)->wsys()._target_list;  // raw: stale entries kept
             m_.set_ids(sys, Field::_target_list, {});
             s_.undo.push_back(std::move(u));
             log(
@@ -567,7 +567,7 @@ std::optional<K2Refusal> Walker::child_why(int64_t bank) const {
     if (so && so->has_posed_parts &&
         posed_local(m_, *so, *b, &local) == SlotState::stale)
         return K2Refusal::part_stale;
-    const int64_t t = b->_target;
+    const int64_t t = b->weapon()._target;
     if (t != -1) {
         const ObjectRow* to = objrow(t);
         if (!to) return K2Refusal::stale_row;
@@ -639,7 +639,7 @@ bool Walker::queue_contact() {
     // _phaser_level(sys_): sys_.GetPowerLevel(), a PhaserSystem (pre-scan).
     const SubsystemRow* y = subrow(s_.sys);
     if (!y) throw std::invalid_argument("combat K2: system row is gone");
-    e.level = y->_power_level;
+    e.level = y->phaser_system()._power_level;
     const auto it = ctx_.iids.find(s_.target);
     if (it != ctx_.iids.end() && !it->second.bad) e.iid = it->second.id;
     s_.rests.push_back(std::move(e));
@@ -663,7 +663,7 @@ void Walker::pulse() {
     if (!b || !y) return count(K2Refusal::pulse_fallback);
     // PHASER_INTENSITY_SCALE[level]: a 3-tuple, indexed as Python indexes
     // (-3..2; anything else raises IndexError in Python).
-    const int64_t level = y->_power_level;
+    const int64_t level = y->phaser_system()._power_level;
     const int64_t index = level < 0 ? level + 3 : level;
     if (index < 0 || index >= 3) return count(K2Refusal::pulse_level);
     // _phaser_damage_for_tick(max_damage=bank.GetMaxDamage(),
@@ -714,6 +714,12 @@ void Walker::pulse() {
         h.tier = s_.hit.tier;
         // combat.apply_hit: step_memo.forget() on the way in and out.
         memo_clear(m_);
+        // A target that is no ShipClass (a planet blocker) is not applied:
+        // the pulse is lost, as when damage.h refused such a hit (C runtime
+        // phase 2 Task 12 gave apply_hit THE SHIP RULES instead; the
+        // kernel keeps its refusal).
+        if (!objrow(s_.target)->is_ship_class)
+            return count(K2Refusal::pulse_fallback);
         try {
             apply_hit(m_, in, p.dc, h.out);
         } catch (const std::invalid_argument&) {
@@ -794,7 +800,7 @@ K2Record Walker::run() {
                 //     sys_.StopFiring(); continue      (EVERY tick)
                 bool stop;
                 try {
-                    stop = weapon_system_offline(m_, sys) || !sr->_is_on;
+                    stop = weapon_system_offline(m_, sys) || !sr->powered()._is_on;
                 } catch (const std::invalid_argument&) {
                     refuse_ship(K2Refusal::gate);
                     break;
@@ -845,10 +851,10 @@ K2Record Walker::run() {
                 }
                 s_.bank = bank;
                 // target = bank._target          (read BEFORE IsFiring)
-                s_.target = subrow(bank)->_target;
+                s_.target = subrow(bank)->weapon()._target;
                 s_.flush_dwell.reset();
                 // if not bank.IsFiring():         (_firing, not IsBeamOn)
-                if (!subrow(bank)->_firing) {
+                if (!subrow(bank)->weapon()._firing) {
                     // dwell = bank.take_dwell(): `_dwell = 0.0` on every
                     // idle bank, every tick
                     const DwellResult d = take_dwell(m_, bank);
@@ -976,7 +982,7 @@ K2Record Walker::run() {
                     // beam_on = bank.IsBeamOn()  (before the arc test)
                     const SubsystemRow* b = subrow(s_.bank);
                     s_.beam_on =
-                        b->_firing != 0 && b->_beam_on_countdown <= 0.0;
+                        b->weapon()._firing != 0 && b->energy()._beam_on_countdown <= 0.0;
                     // if not _emitter_in_arc(bank, ship, arc_aim):
                     if (!_emitter_in_arc(m_, s_.bank, s_.ship, arc_aim)) {
                         // flush_dwell = bank.take_dwell(); bank.StopFiring()
@@ -1093,10 +1099,10 @@ K2Record Walker::run() {
             }
 
             // if aim_unit is not None:
-            //     b = beam_blockers.first_blocker(ship, target, emitter_pos,
-            //         aim_unit, beam_blockers.contact_distance(emitter_pos,
-            //         impact_point, bubble_entry), beam_blockers.step_ships(),
-            //         beam_blockers.step_planets(), ship_instances)
+            //     b = beam_blockers_oracle.first_blocker(ship, target, emitter_pos,
+            //         aim_unit, beam_blockers_oracle.contact_distance(emitter_pos,
+            //         impact_point, bubble_entry), beam_blockers_oracle.step_ships(),
+            //         beam_blockers_oracle.step_planets(), ship_instances)
             //     if b is not None:
             //         if b.kind == "planet": return
             //         target, dist, impact_point, impact_normal,

@@ -35,12 +35,13 @@ namespace {
 // falloff is 0, so density returns first), but a non-finite drift_t, freq or
 // seed at a point inside a sphere does, and so does a finite coordinate that
 // the octave doubling overflows. Python raises there; so does this
-// (std::invalid_argument, Python ValueError -- ruling R5), and the caller
-// falls back to the Python, which raises as it always did. Never a silent NaN.
+// (NonFiniteNoise, a std::invalid_argument -- ruling R5), and the public
+// sensor entry raises as the Python did. Never a silent NaN.
 inline double py_floor(double x) {
     if (!std::isfinite(x))
-        throw std::invalid_argument(
-            "combat nebula_density: math.floor of a non-finite value");
+        throw NonFiniteNoise(
+            "combat nebula_density: math.floor of a non-finite value",
+            std::isnan(x));
     return std::floor(x) + 0.0;
 }
 

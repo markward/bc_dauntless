@@ -24,6 +24,7 @@ load, and frames run in the host's order -- ops, N subsystem ticks, ops, N
 weapon steps -- with a few ops between weapon steps where the host's combat
 step would fire. That puts writes both before and after the weapons walk.
 """
+from tests.helpers import sub_members as _sm
 import random
 import sys
 
@@ -39,6 +40,7 @@ from engine.appc.weapon_subsystems import (
 from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
 from tests.helpers import headless_mission, oracle_k0
+from tests.helpers import event_posts
 
 SHIPS = "6"
 TICKS = 360
@@ -72,7 +74,6 @@ def _walk(ships):
 
 class _Scene:
     def __init__(self, monkeypatch, oracle):
-        monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", SHIPS)
         App.g_kTimerManager._time = 0.0
         random.seed(0)
@@ -95,7 +96,7 @@ class _Scene:
         self.events = []
         self._toggle = self._charge_toggle_type()
         for tube in self.tubes:
-            tube._reload_delay = RELOAD_DELAY_S
+            _sm.put(tube, _reload_delay=RELOAD_DELAY_S)
         for w in self.weapons:
             if isinstance(w, PulseWeapon):
                 # A TGFloatEvent, as ConditionPulseReady registers it: the
@@ -119,7 +120,7 @@ class _Scene:
                                     self.tick))
             return _orig(evt)
 
-        monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(monkeypatch, add_event)
 
     @staticmethod
     def _charge_toggle_type():
@@ -183,12 +184,12 @@ class _Scene:
         for w in self.weapons:
             if isinstance(w, TorpedoTube):
                 row.append((_t(w.GetNumReady()),
-                            tuple(_t(v) for v in w._reload_timers),
-                            tuple(_t(v) for v in w._reload_advanced_at)))
+                            tuple(_t(v) for v in _sm.get(w, '_reload_timers')),
+                            tuple(_t(v) for v in _sm.get(w, '_reload_advanced_at'))))
             else:
                 row.append((_t(w.GetChargeLevel()), _t(w.IsFiring()),
-                            _t(w._depleted),
-                            _t(getattr(w, "_cooldown_remaining", None))))
+                            _t(_sm.get(w, '_depleted')),
+                            _t(_sm.get(w, '_cooldown_remaining', None))))
         self.log.append(row)
 
     def run(self, seed, ticks_per_frame, kinds):

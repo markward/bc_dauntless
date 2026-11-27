@@ -74,34 +74,31 @@ void note_main_write(std::uint32_t index, int field) {
 
 bool g_logged_stale = false;
 
+// THE MAIN THREAD'S IDENT (store_offmain.h): the one captured at the
+// module's init, and the TEST-ONLY override.
+enum class Override { None, Ident, Never };
+bool g_have_ident = false;
+unsigned long g_ident = 0;
+Override g_override = Override::None;
+unsigned long g_override_ident = 0;
+
 }  // namespace
 
 int on_main_thread() {
     DAUNTLESS_REQUIRE_GIL("store_offmain::on_main_thread");
-    static PyObject* mod = nullptr;  // engine.appc.native_combat, held for good
-    static PyObject* name = nullptr;
-    if (name == nullptr) {
-        name = PyUnicode_InternFromString("_MAIN_IDENT");
-        if (name == nullptr) return -1;
+    switch (g_override) {
+        case Override::Never: return 0;
+        case Override::Ident:
+            return PyThread_get_thread_ident() == g_override_ident ? 1 : 0;
+        case Override::None: break;
     }
-    if (mod == nullptr) {
-        mod = PyImport_ImportModule("engine.appc.native_combat");
-        if (mod == nullptr) return -1;
-    }
-    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);  // borrowed
-    if (v == nullptr) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_SystemError,
-                            "store_offmain: engine.appc.native_combat has no _MAIN_IDENT");
+    if (!g_have_ident) {
+        PyErr_SetString(PyExc_SystemError,
+                        "store_offmain: the main thread's ident was never captured "
+                        "(_dauntless_host's init)");
         return -1;
     }
-    if (!PyLong_CheckExact(v)) return 0;  // the module's != then queues
-    const unsigned long ident = PyLong_AsUnsignedLong(v);
-    if (ident == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
-        PyErr_Clear();  // out of range: never this thread
-        return 0;
-    }
-    return PyThread_get_thread_ident() == ident ? 1 : 0;
+    return PyThread_get_thread_ident() == g_ident ? 1 : 0;
 }
 
 void require_main(const char* door) {
@@ -109,7 +106,7 @@ void require_main(const char* door) {
     if (main < 0) throw py::error_already_set();
     if (main == 0)
         throw std::runtime_error(std::string(door) +
-                                 ": off the main thread (native_combat._MAIN_IDENT)");
+                                 ": off the main thread (the main thread)");
 }
 
 void queue_position(std::uint32_t index, std::uint32_t generation, double x, double y,
@@ -195,9 +192,59 @@ std::size_t apply(const char* door, bool writes) {
 
 std::size_t drain() { return apply("transform_offmain_drain", true); }
 
-void clear() { apply("transform_offmain_clear", false); }
+// THE MAIN-THREAD RULE first (CPA-53; final review I1): the clear applies
+// the queued frees, which are transform store writes.
+void clear() {
+    require_main("transform_offmain_clear");
+    apply("transform_offmain_clear", false);
+}
 
 void install(py::module_& m) {
+    // THE MAIN THREAD'S IDENT: threading.main_thread().ident, read ONCE here
+    // (Ruling T20-3 F-7: not PyThread_get_thread_ident(), which is the main
+    // thread's only when the main thread is the importer).
+    {
+        const py::object ident =
+            py::module_::import("threading").attr("main_thread")().attr("ident");
+        g_ident = PyLong_AsUnsignedLong(ident.ptr());
+        if (g_ident == static_cast<unsigned long>(-1) && PyErr_Occurred())
+            throw py::error_already_set();
+        g_have_ident = true;
+    }
+    m.def("is_main_thread",
+          []() {
+              const int main = on_main_thread();
+              if (main < 0) throw py::error_already_set();
+              return main == 1;
+          },
+          "Whether the caller is on the main thread: THE main-thread test, the "
+          "one every C writer makes first (store_offmain.h).");
+    m.def("main_thread_ident",
+          []() -> py::object {
+              if (g_override == Override::Never) return py::int_(-1);
+              return py::reinterpret_steal<py::object>(PyLong_FromUnsignedLong(
+                  g_override == Override::Ident ? g_override_ident : g_ident));
+          },
+          "The ident the main-thread test compares with (-1: no thread).");
+    m.def("test_set_main_ident",
+          [](py::handle ident) {
+              if (ident.is_none()) {
+                  g_override = Override::None;
+                  return;
+              }
+              if (!PyLong_CheckExact(ident.ptr()))
+                  throw py::type_error("test_set_main_ident(ident: int | None)");
+              const unsigned long v = PyLong_AsUnsignedLong(ident.ptr());
+              if (v == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
+                  PyErr_Clear();  // out of range (negative): never this thread
+                  g_override = Override::Never;
+                  return;
+              }
+              g_override_ident = v;
+              g_override = Override::Ident;
+          },
+          "TEST ONLY: name the thread with this ident the main thread (a "
+          "negative int: no thread is); None restores the captured one.");
     m.def("transform_offmain_pending", []() { return pending(); },
           "The transform store's off-main records awaiting the drain "
           "(store_offmain.h; tests).");
@@ -208,7 +255,7 @@ void install(py::module_& m) {
               if (main == 0)
                   throw std::runtime_error(
                       "transform_offmain_drain: off the main thread "
-                      "(native_combat._MAIN_IDENT)");
+                      "(the main thread)");
               return drain();
           },
           "Apply the transform store's off-main records in order (main thread; "

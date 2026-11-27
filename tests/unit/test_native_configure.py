@@ -52,11 +52,11 @@ class _Without:
 def test_missing_binding_raises_at_configure(monkeypatch):
     nc._unconfigure()
     monkeypatch.setattr(nc, "_h", _Without(_h, "combat_k1_begin_tractor"))
-    assert not nc.available()
+    assert not (not nc.missing_bindings())
     with pytest.raises(RuntimeError,
                        match="stale build.*combat_k1_begin_tractor"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
         nc.k0_weapons([], DT)           # no entry makes it live (7a)
     monkeypatch.setattr(nc, "_h", None)
@@ -69,8 +69,6 @@ def test_missing_binding_raises_at_configure(monkeypatch):
                                   "combat_art_state",
                                   "combat_art_poses",
                                   "combat_art_transitions",
-                                  "combat_set_art_poses",
-                                  "combat_set_art_transitions",
                                   "combat_subsys_kinds",
                                   "combat_subsys_skips",
                                   "combat_subsys_skip_counts",
@@ -86,7 +84,7 @@ def test_each_subsystem_stage_binding_is_required(monkeypatch, name):
     assert name in nc.missing_bindings()
     with pytest.raises(RuntimeError, match="stale build.*" + name):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
 
 
 _K1_BINDINGS = ("combat_k1_begin_dumb", "combat_k1_begin_fire",
@@ -104,7 +102,7 @@ def test_each_k1_binding_is_required(monkeypatch, name):
     assert name in nc.missing_bindings()
     with pytest.raises(RuntimeError, match="stale build.*" + name):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
 
 
 class _Kinds:
@@ -128,11 +126,11 @@ def test_k1_record_shape_is_checked(monkeypatch):
     monkeypatch.setattr(nc, "_h", _Kinds(_h, {"DONE": 0, "RUN_PYTHON": 1}))
     with pytest.raises(RuntimeError, match="self-check.*RUN_PYTHON"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     nc._unconfigure()
     monkeypatch.setattr(nc, "_h", _Kinds(_h, {"DONE": 0}))
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
 
 
 def test_failed_self_check_raises(monkeypatch):
@@ -142,39 +140,33 @@ def test_failed_self_check_raises(monkeypatch):
                         lambda a, b: math.nextafter(real(a, b), math.inf))
     with pytest.raises(RuntimeError, match="self-check.*dist3"):
         nc.configure({})
-    assert not nc._enabled
-    assert not nc.audit_enabled()
+    assert not nc._h.combat_live()
     with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
         nc.k0_weapons([], DT)           # no entry makes it live (7a)
-    with pytest.raises(RuntimeError, match="self-check.*dist3"):
-        nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert not nc.audit_enabled()
 
 
 def test_conftest_reset_keeps_the_mirror_live(monkeypatch):
     """At a test's start (the autouse reset just ran) the mirror is live and
     fire control native."""
     from tests.conftest import _reset_leakable_engine_globals
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     _reset_leakable_engine_globals()
-    assert nc._enabled
+    assert nc._h.combat_live()
     nc._require_live()
-    assert not nc.audit_enabled()
 
 
 def test_lock_latch_has_one_owner():
-    """A registered pair's broken-lock latch is the native one (ruling R7's
-    one owner), so a lock Python's _set_latched breaks is the one K1 reads,
-    and the other way round; the Python dict holds nothing for it."""
+    """A pair's broken-lock latch is the native one (one latch exists since
+    T20 slice 20k-c: sensor_detection._latched / _set_latched ARE its C
+    entries), so a lock _set_latched breaks is the one K1 reads, and the
+    other way round."""
     from tests.unit import test_native_can_detect as ncd
     from engine.appc import sensor_detection as sd
     ncd._fresh(ncd.ON)
     s = ncd._set()
     a, b = ncd._ship(s, "A", 0.0), ncd._bare(s, "B", 10.0)
     sd._set_latched(a, b, True)
-    assert _h.combat_latched(nc.slot(a), nc.slot(b)) is True
-    assert not sd._broken
-    _h.combat_set_latched(nc.slot(a), nc.slot(b), False)
+    assert _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b)) is True
+    _h.sensor_kernel_set_latched(nc._h.handle_of(a), nc._h.handle_of(b), False)
     assert sd._latched(a, b) is False
 
 

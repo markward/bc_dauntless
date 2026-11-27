@@ -1,7 +1,8 @@
 """The machinery the Stage 5b frozen oracles share (tests/helpers/
 start_firing_oracle.py, tests/helpers/fire_glue_oracle.py): build a frozen
 body from its text, bind it onto its live owner for a ``with`` block, put
-back exactly what was there, and compare a body's AST with the live one.
+back exactly what was there, and compare a body's AST with the live one
+(its statements: docstrings are left out of the comparison, Ruling CPA-60).
 
 Shared HARNESS machinery: it holds no frozen body, so it is outside the
 oracles' EVOLUTION RULE and may change like any test helper (as long as
@@ -175,8 +176,26 @@ def installed(entries, mutations=None, extra=None):
         binder.restore()
 
 
+_DOCUMENTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def without_docstrings(node):
+    """`node` with every docstring removed, in place, and returned: the
+    leading string statement of the function or class itself and of every
+    def and class nested in it. Nothing else goes: a string statement that
+    is not first in its body is a statement and stays (Ruling CPA-60: the
+    comparison is of what a body DOES; a docstring's wording is prose, and
+    a test must not pin it)."""
+    for n in ast.walk(node):
+        if isinstance(n, _DOCUMENTED) and ast.get_docstring(n, clean=False) is not None:
+            del n.body[0]
+    return node
+
+
 def ast_of_function(obj) -> str:
-    return ast.dump(ast.parse(source_text(obj)).body[0])
+    """The ast.dump of `obj`'s def, docstrings left out (without_docstrings):
+    every statement, the signature and the decorators are in it."""
+    return ast.dump(without_docstrings(ast.parse(source_text(obj)).body[0]))
 
 
 def nested_def(obj, name: str) -> str:
@@ -186,7 +205,7 @@ def nested_def(obj, name: str) -> str:
     found = [node for node in ast.walk(ast.parse(source_text(obj)))
              if isinstance(node, ast.FunctionDef) and node.name == name]
     assert len(found) == 1, "%d nested defs named %r" % (len(found), name)
-    return ast.dump(found[0])
+    return ast.dump(without_docstrings(found[0]))
 
 
 def live_function(entry: Entry):

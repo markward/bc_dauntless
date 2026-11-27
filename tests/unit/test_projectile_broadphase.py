@@ -6,6 +6,7 @@ that would have hit. A bound that is too small makes torpedoes silently pass
 through ships, which is a gameplay bug that no test of the narrow phase would
 catch — the narrow phase would simply never be asked.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import combat
@@ -13,12 +14,11 @@ from engine.appc.combat import SHIELD_ELLIPSOID_AXIS_SCALE
 
 
 class _Ship:
-    def __init__(self, radius, box=None):
-        self._radius = radius
-        self._shield_hull_box = box
+    def __init__(self, radius):
+        _sm.put(self, _radius=radius)
 
     def GetRadius(self):
-        return self._radius
+        return _sm.get(self, '_radius')
 
     def GetScale(self):
         return 1.0

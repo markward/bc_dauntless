@@ -3,14 +3,15 @@ OR IsDestroyed. Used by every Project 5 gate as the single source of
 truth for "this capability is offline." Repair lifting condition flips
 the gate back automatically because the predicate is read at use-time.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import _is_offline, ShipSubsystem
 
 
 def _sub(condition, max_condition=100.0, disabled_percentage=0.5):
     s = ShipSubsystem("test")
-    s._max_condition = float(max_condition)
-    s._condition = float(condition)
-    s._disabled_percentage = float(disabled_percentage)
+    _sm.put(s, _max_condition=float(max_condition))
+    _sm.put(s, _condition=float(condition))
+    _sm.put(s, _disabled_percentage=float(disabled_percentage))
     return s
 
 

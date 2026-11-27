@@ -15,6 +15,7 @@ the tube, and launched nothing — with no ET_TORPEDO_FIRED and no log line.
 
 Stock content never hits this: every SDK projectile is a `.py`.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App  # noqa: F401  (SDK shim import order)
@@ -22,6 +23,7 @@ from engine.appc import projectiles
 from engine.appc.math import TGPoint3
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
+from tests.helpers import ship_members
 
 
 MISSING = "Tactical.Projectiles.ZZ_NotShippedAsSource"
@@ -50,23 +52,23 @@ def _armed_tube(script) -> TorpedoTube:
 
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
-    ship._target = None
-    ship._target_subsystem = None
+    _sm.put(ship, _target=None)
+    ship_members.put(ship, _target_subsystem=None)
 
     system = TorpedoSystem("Torpedoes")
     system.TurnOn()
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, script)
     system.SetProperty(prop)
-    system._parent_ship = ship
-    ship._torpedo_system = system
+    _sm.put(system, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=system)
 
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.25
-    tube._max_ready = 1
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.25)
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube
@@ -125,7 +127,7 @@ def test_importable_script_is_untouched():
 # phasers. Live 2026-10-15 ("[ai] Intrepid-1 node 'FireAll' raised ...").
 
 def _two_slot_system(script0, script1) -> TorpedoSystem:
-    from engine.appc.ships import _resolve_torpedo_ammo
+    from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
 
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, script0)
@@ -140,7 +142,7 @@ def _two_slot_system(script0, script1) -> TorpedoSystem:
 
 
 def test_unimportable_ammo_type_carries_the_fallback_photon_script():
-    from engine.appc.ships import _resolve_torpedo_ammo
+    from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
     from engine.appc.weapon_subsystems import _FALLBACK_PROJECTILE
 
     prop = WeaponSystemProperty("Torpedoes")
@@ -177,7 +179,7 @@ PHOTON = "Tactical.Projectiles.PhotonTorpedo"
 
 
 def test_script_less_ammo_slot_seeds_the_slot_0_script():
-    from engine.appc.ships import _resolve_torpedo_ammo
+    from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
 
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, PHOTON)
@@ -190,7 +192,7 @@ def test_script_less_ammo_slot_seeds_the_slot_0_script():
 
 
 def test_script_less_ammo_type_launches():
-    from engine.appc.ships import _resolve_torpedo_ammo
+    from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
     from engine.appc import native_combat as nc
 
     tube = _armed_tube(PHOTON)

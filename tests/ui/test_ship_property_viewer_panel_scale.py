@@ -1,4 +1,5 @@
 """SPV scale tool: scale_values() + scale_* dispatch (shape-aware)."""
+from tests.helpers.art_ship import ArtShip, real_ship_getter
 import json
 
 import pytest
@@ -11,7 +12,7 @@ def _payload_data(payload):
 
 
 def _panel_subsystem(radius=0.3):
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     p._descriptors = [{
         "name": "Center Impulse", "kind": "subsystem",
@@ -117,7 +118,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui.ship_property_viewer import OrbitCamera
 
 
-class _Ship:
+class _Ship(ArtShip):
     def GetWorldLocation(self): return TGPoint3(0.0, 0.0, 0.0)
     def GetWorldRotation(self): return TGMatrix3()
 

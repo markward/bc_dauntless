@@ -3,13 +3,16 @@ Homing: when target_ship is set and age < guidance_lifetime, velocity
 turns toward the target up to max_angular_accel × dt.
 Collision: sphere_hit against any ship except source; first hit wins.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.one_set import InSet, one_set_for, share_one_set
+from tests.helpers.art_ship import art_ship
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.projectiles import Torpedo, register, _active
 from tests.helpers.oracle_k3 import _guide, update_all
 from engine.appc.subsystems import ShipSubsystem
+from tests.helpers import obj_members  # noqa: E402
 
 
 class _RotShip(InSet):
@@ -27,21 +30,21 @@ def test_guide_homes_on_center_mass_ignoring_subsystem_lock():
     R = TGMatrix3(); R.MakeIdentity()
     ship = _RotShip(TGPoint3(0.0, 0.0, 0.0), R)
     sub = ShipSubsystem("Port Nacelle")
-    sub._position = TGPoint3(0.0, 50.0, 0.0)   # +50 in ship local Y
+    _sm.put(sub, _position=TGPoint3(0.0, 50.0, 0.0))   # +50 in ship local Y
     sub.SetParentShip(ship)
 
     t = Torpedo()
     # Position chosen so the bearing to the hull centre (0,0,0) and the
     # bearing to the subsystem (0,50,0) diverge.
     t.SetTranslateXYZ(100.0, -50.0, 0.0)
-    t._velocity = TGPoint3(-10.0, 0.0, 0.0)
-    t._max_angular_accel = 1000.0              # ample turn authority
-    t._target_ship = ship
+    obj_members.put(t, _velocity=TGPoint3(-10.0, 0.0, 0.0))
+    _sm.put(t, _max_angular_accel=1000.0)              # ample turn authority
+    _sm.put(t, _target_ship=ship)
     share_one_set(t, ship)                     # homing is same-set only
 
     _guide(t, dt=0.05)
-    speed = t._velocity.Length()
-    dir_y = t._velocity.y / speed
+    speed = _sm.get(t, '_velocity').Length()
+    dir_y = _sm.get(t, '_velocity').y / speed
     # Bearing to hull centre from (100,-50,0): (-100,50,0) normalized -> y ~= 0.4472
     # Bearing to subsystem from (100,-50,0): (-100,100,0) normalized -> y ~= 0.7071
     assert dir_y == pytest.approx(0.4472, abs=1e-3)
@@ -57,11 +60,11 @@ def clear_registry():
 def _torp_at(x, y, z, vx, vy, vz, ttl=30.0, age=0.0, src=None):
     t = Torpedo()
     t.SetTranslateXYZ(x, y, z)
-    t._velocity = TGPoint3(vx, vy, vz)
-    t._ttl = ttl
-    t._age = age
-    t._source_ship = src
-    t._damage = 100.0
+    obj_members.put(t, _velocity=TGPoint3(vx, vy, vz))
+    _sm.put(t, _ttl=ttl)
+    _sm.put(t, _age=age)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=100.0)
     register(t)
     return t
 
@@ -72,7 +75,7 @@ class _FakeShip(InSet):
         self._r = radius
         self._dead = dead
         self._hull = None
-        self._children = []
+        _sm.put(self, _children=[])
         self._shields = None
 
     def GetWorldLocation(self): return self._loc
@@ -80,11 +83,11 @@ class _FakeShip(InSet):
     def IsDead(self): return 1 if self._dead else 0
     def GetHull(self): return self._hull
     def GetShields(self): return self._shields
-    def GetNumChildSubsystems(self): return len(self._children)
-    def GetChildSubsystem(self, i): return self._children[i]
+    def GetNumChildSubsystems(self): return len(_sm.get(self, '_children'))
+    def GetChildSubsystem(self, i): return _sm.get(self, '_children')[i]
     # combat damage attribution (reached via _advance_combat ->
     # pump) walks ship.GetSubsystems()/GetObjID(); mirror ShipClass.
-    def GetSubsystems(self): return list(self._children)
+    def GetSubsystems(self): return list(_sm.get(self, '_children'))
     def GetObjID(self): return id(self)
 
 
@@ -92,7 +95,7 @@ def test_torpedo_position_advances_by_velocity_dt():
     t = _torp_at(0, 0, 0, 10, 0, 0)
     update_all(dt=0.1, all_ships=[])
     assert t.GetTranslate().x == pytest.approx(1.0)
-    assert t._age == pytest.approx(0.1)
+    assert _sm.get(t, '_age') == pytest.approx(0.1)
 
 
 def test_torpedo_ttl_expires_removes_from_registry():
@@ -138,38 +141,46 @@ def test_torpedo_skips_dead_ship():
 
 
 def test_homing_torpedo_steers_toward_target():
-    src = _FakeShip(-100, 0, 0)
-    target = _FakeShip(0, 100, 0, radius=1.0)
+    # Real ships: the guidance asks the C sensor query whether the FIRING
+    # ship detects the target, and C answers for real objects only (a double
+    # is never detected, so the torpedo would fly its last-seen cache: none).
+    src = art_ship(loc=(-100.0, 0.0, 0.0), name="HomingSrc")
+    target = art_ship(loc=(0.0, 100.0, 0.0), name="HomingTarget")
+    share_one_set(src, target)                 # the torpedo joins at register
     t = _torp_at(0, 0, 0, 10, 0, 0, src=src)
-    t._target_ship = target
-    t._guidance_lifetime = 10.0
-    t._max_angular_accel = 1.0
+    _sm.put(t, _target_ship=target)
+    _sm.put(t, _guidance_lifetime=10.0)
+    _sm.put(t, _max_angular_accel=1.0)
     update_all(dt=0.1, all_ships=[src, target])
-    assert t._velocity.y > 0.5
-    assert t._velocity.x < 10.0
-    speed = (t._velocity.x**2 + t._velocity.y**2 + t._velocity.z**2) ** 0.5
+    assert _sm.get(t, '_velocity').y > 0.5
+    assert _sm.get(t, '_velocity').x < 10.0
+    speed = (_sm.get(t, '_velocity').x**2 + _sm.get(t, '_velocity').y**2 + _sm.get(t, '_velocity').z**2) ** 0.5
     assert speed == pytest.approx(10.0, abs=0.01)
 
 
 def test_dumbfire_velocity_unchanged():
     src = _FakeShip(-100, 0, 0)
     t = _torp_at(0, 0, 0, 10, 0, 0, src=src)
-    t._target_ship = None
+    _sm.put(t, _target_ship=None)
     update_all(dt=0.1, all_ships=[src])
-    assert t._velocity.x == 10.0
-    assert t._velocity.y == 0.0
+    assert _sm.get(t, '_velocity').x == 10.0
+    assert _sm.get(t, '_velocity').y == 0.0
 
 
 def test_homing_past_guidance_lifetime_stops_steering():
-    src = _FakeShip(-100, 0, 0)
-    target = _FakeShip(0, 100, 0)
+    # Real ships, so the firing ship DOES detect the target and only the
+    # spent guidance lifetime keeps the torpedo straight (a double is never
+    # detected: the test would pass for the wrong reason).
+    src = art_ship(loc=(-100.0, 0.0, 0.0), name="SpentSrc")
+    target = art_ship(loc=(0.0, 100.0, 0.0), name="SpentTarget")
+    share_one_set(src, target)                 # the torpedo joins at register
     t = _torp_at(0, 0, 0, 10, 0, 0, age=5.0, src=src)
-    t._target_ship = target
-    t._guidance_lifetime = 3.0
-    t._max_angular_accel = 1.0
-    initial_vx = t._velocity.x
+    _sm.put(t, _target_ship=target)
+    _sm.put(t, _guidance_lifetime=3.0)
+    _sm.put(t, _max_angular_accel=1.0)
+    initial_vx = _sm.get(t, '_velocity').x
     update_all(dt=0.1, all_ships=[src, target])
-    assert t._velocity.x == initial_vx
+    assert _sm.get(t, '_velocity').x == initial_vx
 
 
 def test_torpedo_uses_host_ray_trace_mesh_when_supplied(monkeypatch):

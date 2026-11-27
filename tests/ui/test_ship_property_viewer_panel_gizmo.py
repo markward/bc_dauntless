@@ -4,13 +4,14 @@ import pytest
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from engine.ui.ship_property_viewer import OrbitCamera, project
+from tests.helpers.art_ship import ArtShip
 
 
 def _payload_data(payload):
     return json.loads(payload[payload.index("(") + 1: payload.rindex(")")])
 
 
-class _Ship:
+class _Ship(ArtShip):
     def GetWorldLocation(self): return TGPoint3(0.0, 0.0, 0.0)
     def GetWorldRotation(self): return TGMatrix3()  # identity
 

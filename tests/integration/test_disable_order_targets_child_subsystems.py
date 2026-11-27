@@ -6,6 +6,7 @@ Phasers/Torpedoes/Tractors/Engineering SetTargetable(0)
 (ships/Hardpoints/galaxy.py:774-995). GetChildTargets is defined nowhere
 in the SDK: it was a method of BC's NATIVE FireScript. Reproduced 2026-09-19
 as an AttributeError out of tick_ai after ~0.8 s."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -15,6 +16,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import (HullSubsystem, ImpulseEngineSubsystem,
                                     SensorSubsystem, TorpedoAmmoType)
 from engine.appc.weapon_subsystems import PhaserSystem, PhaserBank, TorpedoSystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -36,7 +38,7 @@ def _scene():
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ours = ShipClass(); ours.SetTranslateXYZ(0, 0, 0)
-    ours._hull = HullSubsystem("H"); ours._hull.SetMaxCondition(1000.0)
+    ship_members.put(ours, _hull=HullSubsystem("H")); ours.GetHull().SetMaxCondition(1000.0)
     # Real setters, not private-attribute pokes: GetPhaserSystem/
     # GetTorpedoSystem/etc. read the _attach_subsystem-populated slots, not
     # a bare `_phaser`/`_torpedo_system` assignment (engine/appc/ships.py:979-987).
@@ -45,15 +47,15 @@ def _scene():
     ours.SetSensorSubsystem(SensorSubsystem("Sensors"))
     ours.SetPhaserSystem(PhaserSystem("P"))
     ours.SetTorpedoSystem(TorpedoSystem("T"))
-    ours._torpedo_system._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(ours.GetTorpedoSystem(), _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     pSet.AddObjectToSet(ours, "Attacker")
 
     target = ShipClass(); target.SetTranslateXYZ(0, 500, 0)
-    target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)
+    ship_members.put(target, _hull=HullSubsystem("H")); target.GetHull().SetMaxCondition(1000.0)
     # The galaxy.py shape: a non-targetable aggregator with targetable children.
     phasers = PhaserSystem("Phasers")
     phasers.SetTargetable(0)
-    bank = PhaserBank("Fwd Bank"); bank._parent_ship = target
+    bank = PhaserBank("Fwd Bank"); _sm.put(bank, _parent_ship=target)
     bank.SetMaxCondition(100.0); bank.SetCondition(100.0); bank.SetTargetable(1)
     phasers.AddChildSubsystem(bank)  # wires bank._parent_subsystem = phasers
     target.SetPhaserSystem(phasers)
@@ -75,7 +77,7 @@ def _disable_fire_script(ours):
     fs = AI.Preprocessors.FireScript("Target", TargetSubsystems=[(App.CT_WEAPON_SYSTEM, 1)])
     pFire.SetPreprocessingMethod(fs, "Update")
     inst = pFire.GetPreprocessingInstance()
-    inst.AddWeaponSystem(ours._torpedo_system); inst.AddWeaponSystem(ours._phaser_system)
+    inst.AddWeaponSystem(ours.GetTorpedoSystem()); inst.AddWeaponSystem(ours.GetPhaserSystem())
     pStay = PlainAI_Create(ours, "Stay"); pStay.SetScriptModule("Stay")
     pFire.SetContainedAI(pStay)
     ours.SetAI(pFire)
@@ -86,9 +88,9 @@ def test_get_child_targets_returns_targetable_live_descendants():
     ours, target, bank = _scene()
     pFire = _disable_fire_script(ours)
     inst = pFire.GetPreprocessingInstance()
-    assert inst.GetChildTargets(target._phaser_system) == [bank]
+    assert inst.GetChildTargets(target.GetPhaserSystem()) == [bank]
     bank.SetCondition(0.0)
-    assert inst.GetChildTargets(target._phaser_system) == []
+    assert inst.GetChildTargets(target.GetPhaserSystem()) == []
 
 
 def test_disable_order_runs_ten_seconds_and_picks_a_subsystem():

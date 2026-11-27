@@ -173,12 +173,9 @@ def test_ship_instances_none_skips(captured, monkeypatch, ship):
 
 
 def test_a_rock_never_smokes(captured, monkeypatch, iids):
-    from engine.appc import native_combat
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import become_rock
     rock = make_ship("Rock")
-    rock.__class__ = RockClass
-    native_combat.reclassify(rock)
-    rock._become_rock()
+    become_rock(rock)
     log = _use(monkeypatch, [0, 0])
     _hit(rock, "torpedo", iids())
     assert "started" not in captured and log == []

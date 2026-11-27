@@ -7,7 +7,10 @@ player) and use tests/helpers/rocks.make_major_rock for line-of-sight blockers.
 A ship is put "in a field" by monkeypatching
 engine.rocks.far_tier.field_strength_at (sensor_media looks it up at call
 time); a ship is put in the dense nebula core (hidden: `not can_detect`) by
-monkeypatching sensor_detection.concealment_at. Rulings 1A/2A (Mark,
+pinning its local nebula density through the sensor kernel's test seam
+(tests/helpers/sensor_scene.py set_local_density), and inside a jamming
+nebula by a real MetaNebula (jam_nebula). Every sensor query here is answered
+by the native kernel (no_sensor_refusals). Rulings 1A/2A (Mark,
 2026-10-05): only HIDDEN contacts run the lost-track clock -- cloak and a
 medium alone never lose the track (a medium only changes the display).
 Bridge.HelmMenuHandlers.ExitedSet is reached through the
@@ -15,6 +18,7 @@ Bridge.HelmMenuHandlers.ExitedSet is reached through the
 recorder; the real SDK call is proven in
 tests/integration/test_sensor_continuity_science.py.
 """
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
@@ -24,14 +28,12 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.core.game import Game, _set_current_game
 from engine.rocks import far_tier
+import _dauntless_host as _h
+from tests.helpers import game_clock
 from tests.helpers.rocks import make_major_rock, occlusion_enabled
 from tests.helpers.native_push import setattr_pushed, setitem_pushed
-# A test marked python_sensor_rules pins a `_py_*` sensor rule with a double
-# only Python sees (a fake nebula, a patched concealment or field
-# strength): its ships reach the dispatchers row-less, as a script-made
-# object does (tests/helpers/py_sensor_rules.py). Every other test here
-# runs natively.
-from tests.helpers.py_sensor_rules import python_sensor_rules  # noqa: E402,F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
+from tests.helpers.sensor_scene import jam_nebula, set_local_density
 
 
 # Several tests here put a bird "behind a rock" and assert the continuity
@@ -39,9 +41,15 @@ from tests.helpers.py_sensor_rules import python_sensor_rules  # noqa: E402,F401
 # but it is enabled explicitly so those tests exercise real blocking without
 # riding on the default. Harmless for the
 # tests in this module with no rocks.
-pytestmark = pytest.mark.usefixtures("occlusion_enabled")
+pytestmark = pytest.mark.usefixtures("occlusion_enabled",
+                                     "no_sensor_refusals")
 
 _exited_events: list = []
+
+
+def _state():
+    """The manager's C state, live objects only (the test readback)."""
+    return _h.sensor_contacts_state()
 
 
 def _on_exited(dest, event):
@@ -66,8 +74,8 @@ def _world(base_range=2000.0):
     s = SetClass()
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
@@ -93,12 +101,12 @@ def _field(monkeypatch, target, strength):
     return box
 
 
-def _dense_core(monkeypatch, target):
+def _dense_core(target):
     """Put *target* (only) in the dense nebula core: concealment 1.0 is above
     LOCK_BREAK_T, so can_detect fails (HIDDEN) and the medium reads Unknown."""
     from engine.appc import sensor_detection as sd
-    monkeypatch.setattr(sd, "concealment_at",
-                        lambda obj: 1.0 if obj is target else 0.0)
+    set_local_density(target, 1.0)
+    assert sd.concealment_at(target) == 1.0
 
 
 def _known_bird_behind_rock():
@@ -171,22 +179,18 @@ def test_known_ship_hidden_beyond_range_keeps_running_the_clock(helm):
     assert sensor_detection.can_detect(player, bird) is False
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
 def test_hidden_known_ship_that_goes_jammed_beyond_range_stops_the_clock(monkeypatch, helm):
     """Beyond range AND jammed is out of reach: not concealment, identity kept
     (roadmap decision 3)."""
-    from engine.appc import contact_index
+    from engine.appc import sensor_detection as sd
     s, player, sensors, bird, rock = _known_bird_behind_rock()
     sensor_contacts.tick(player, 0.0)
     sensor_contacts.tick(player, 1.0)
     assert sensor_contacts.concealed_since(bird) == 0.0
     bird.SetTranslateXYZ(9000.0, 0.0, 0.0)
-
-    class _Neb:
-        def IsObjectInNebula(self, obj):
-            return 1 if obj is bird else 0
-
-    monkeypatch.setattr(contact_index, "nebulae_in", lambda pSet: (_Neb(),))
+    assert sd.in_reach(player, bird) is True      # by memory, until the jam
+    jam_nebula(s, bird)
+    assert sd.jammed(player, bird) is True
     for t in (2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0):
         sensor_contacts.tick(player, t)
         assert sensors.IsObjectKnown(bird) == 1, t
@@ -206,7 +210,7 @@ def test_boosted_player_concealment_counts_beyond_range(helm):
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 9000.0)
     make_major_rock(s, "Rock", at=(250.0, 0.0, 0.0), radius_gu=3.0)
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     assert sensor_contacts.is_concealed(player, bird) is True
 
 
@@ -256,13 +260,12 @@ def test_in_field_for_20s_stays_known_and_displays_unknown(monkeypatch, helm):
     assert c.subsystems_targetable is False
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
 def test_in_dense_nebula_core_for_the_window_loses_track(monkeypatch, helm):
     """The dense core HIDES (not can_detect), so it still runs the clock."""
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
     sensors.AddKnownObject(bird)
-    _dense_core(monkeypatch, bird)
+    _dense_core(bird)
     for t in (0.0, 1.0, 2.0, 3.0, 4.0):
         sensor_contacts.tick(player, t)
         assert sensors.IsObjectKnown(bird) == 1, t
@@ -340,7 +343,7 @@ def test_scan_in_field_gives_exactly_one_window_then_display_reverts(monkeypatch
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
     _field(monkeypatch, bird, 1.0)
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 0.0)
+    game_clock.pin(monkeypatch, 0.0)
     sensors.IdentifyObject(bird)                     # dwell 4.0 from t=0
     assert sensor_contacts.is_pending(bird) is True
     for t in (0.0, 1.0, 2.0, 3.0):
@@ -379,13 +382,12 @@ def test_scan_glimpse_is_exactly_one_window_from_the_scan(monkeypatch, helm):
     assert helm == []
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
 def test_scan_in_dense_core_gives_one_window_then_loses_track(monkeypatch, helm):
     """A HIDDEN contact's clock restarts from the scan: one window, then
     the track is lost (scans see through nebulae, only rocks block them)."""
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
-    _dense_core(monkeypatch, bird)
+    _dense_core(bird)
     sensor_contacts.tick(player, 0.0)
     sensor_contacts.schedule_scan(bird, 0.0, now_gt=0.5)
     sensor_contacts.tick(player, 0.5)
@@ -403,7 +405,7 @@ def test_scan_of_a_rock_blocked_target_does_nothing(monkeypatch, helm):
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
     make_major_rock(s, "Rock", at=(250.0, 0.0, 0.0), radius_gu=3.0)
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 0.0)
+    game_clock.pin(monkeypatch, 0.0)
     sensors.IdentifyObject(bird)
     assert sensor_contacts.is_pending(bird) is True
     for t in range(0, 8):
@@ -476,45 +478,43 @@ def test_list_reticle_and_science_agree_in_field(monkeypatch, helm):
 
 # ── state hygiene ───────────────────────────────────────────────────────────
 
-@pytest.mark.usefixtures("python_sensor_rules")
 def test_reset_and_exit_clear_continuity_state(monkeypatch, helm):
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
-    _dense_core(monkeypatch, bird)
+    _dense_core(bird)
     sensor_contacts.schedule_scan(bird, 0.0, now_gt=0.0)
     sensor_contacts.tick(player, 0.0)
     assert sensor_contacts.concealed_since(bird) == 0.0
-    assert bird in sensor_contacts._scanned_at
-    assert bird in sensor_contacts._shown_real
+    assert bird in _state()["scanned_at"]
+    assert bird in _state()["shown_real"]
     s.RemoveObjectFromSet("Bird")
     assert sensor_contacts.concealed_since(bird) is None
-    assert bird not in sensor_contacts._scanned_at
-    assert bird not in sensor_contacts._shown_real
+    assert bird not in _state()["scanned_at"]
+    assert bird not in _state()["shown_real"]
 
     bird2 = _ship(s, "Bird2", 500.0)
-    _dense_core(monkeypatch, bird2)
+    _dense_core(bird2)
     sensor_contacts.schedule_scan(bird2, 0.0, now_gt=1.0)
     sensor_contacts.tick(player, 1.0)
     assert sensor_contacts.concealed_since(bird2) == 1.0
     sensor_contacts.reset()
     assert sensor_contacts.concealed_since(bird2) is None
-    assert len(sensor_contacts._scanned_at) == 0
-    assert len(sensor_contacts._shown_real) == 0
+    assert len(_state()["scanned_at"]) == 0
+    assert len(_state()["shown_real"]) == 0
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
 def test_player_swap_clears_continuity_state(monkeypatch, helm):
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
-    _dense_core(monkeypatch, bird)
+    _dense_core(bird)
     sensor_contacts.schedule_scan(bird, 0.0, now_gt=0.0)
     sensor_contacts.tick(player, 0.0)
     assert sensor_contacts.concealed_since(bird) == 0.0
     other = ShipClass_Create("Galaxy")
     sensor_contacts.tick(other, 1.0)
     assert sensor_contacts.concealed_since(bird) is None
-    assert len(sensor_contacts._scanned_at) == 0
-    assert len(sensor_contacts._shown_real) == 0
+    assert len(_state()["scanned_at"]) == 0
+    assert len(_state()["shown_real"]) == 0
 
 
 # ── fix round 1, ruling 1: planets never lose track, never read Unknown ─────
@@ -548,15 +548,15 @@ def test_known_planet_in_a_medium_shows_identity_and_its_label_never_flips(monke
     haven = _planet(s, "Haven", 500.0)
     sensors.AddKnownObject(haven)
     _field(monkeypatch, haven, 1.0)
-    monkeypatch.setattr(sd, "concealment_at",
-                        lambda obj: 0.2 if obj is haven else 0.0)   # moderate nebula
+    set_local_density(haven, 0.2)                    # moderate nebula
+    assert sd.concealment_at(haven) == 0.2
     renames = []
     monkeypatch.setattr(sensor_contacts, "_scan_menu", lambda: _RecordingMenu(renames))
     for t in range(0, 11):
         sensor_contacts.tick(player, float(t))
         assert sensor_contacts.shows_identity(haven, float(t)) is True, t
         assert sensors.IsObjectKnown(haven) == 1, t
-    assert sensor_contacts._shown_real.get(haven) is True
+    assert _state()["shown_real"].get(haven) is True
     assert renames == []
     assert helm == []
 
@@ -581,7 +581,6 @@ def _on_identified(dest, event):
     _identified.append(event.GetDestination())
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
 def test_rescan_armed_while_known_still_commits_after_the_track_is_lost(monkeypatch, helm):
     """Ruling 2A moved this from a field (which no longer loses the track) to
     the dense nebula core, which HIDES and so still runs the clock."""
@@ -591,11 +590,11 @@ def test_rescan_armed_while_known_still_commits_after_the_track_is_lost(monkeypa
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
     sensors.AddKnownObject(bird)
-    _dense_core(monkeypatch, bird)
+    _dense_core(bird)
     sensor_contacts.tick(player, 0.0)
     assert sensor_contacts.shows_identity(bird, 0.0) is False
     sensor_contacts.tick(player, 1.0)
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 2.0)
+    game_clock.pin(monkeypatch, 2.0)
     sensors.IdentifyObject(bird)                     # dwell 4.0 -> due t=6
     assert sensor_contacts.is_pending(bird) is True
     sensor_contacts.tick(player, 2.0)
@@ -630,7 +629,7 @@ def test_rescan_of_a_known_ship_restarts_the_glimpse_without_a_second_identified
     sensor_contacts.tick(player, 0.0)
     assert sensor_contacts.shows_identity(bird, 0.0) is False
     assert sensor_contacts.concealed_since(bird) is None
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 2.0)
+    game_clock.pin(monkeypatch, 2.0)
     sensors.IdentifyObject(bird)
     assert sensor_contacts.is_pending(bird) is True
     for t in (2.0, 3.0, 4.0, 5.0):
@@ -638,7 +637,7 @@ def test_rescan_of_a_known_ship_restarts_the_glimpse_without_a_second_identified
         assert sensor_contacts.shows_identity(bird, t) is False, t
         assert sensors.IsObjectKnown(bird) == 1, t
     sensor_contacts.tick(player, 6.0)
-    assert sensor_contacts._scanned_at.get(bird) == 6.0      # glimpse restarted
+    assert _state()["scanned_at"].get(bird) == 6.0      # glimpse restarted
     for t in (6.0, 7.0, 8.0, 9.0, 10.0, 10.9):
         if t != 6.0:
             sensor_contacts.tick(player, t)
@@ -668,7 +667,7 @@ def test_rescan_of_a_known_ship_behind_a_rock_is_dropped(monkeypatch, helm):
     sensor_contacts.schedule_scan(bird, 1.0, now_gt=0.0)
     assert sensor_contacts.is_pending(bird) is True
     sensor_contacts.tick(player, 1.0)
-    assert bird not in sensor_contacts._scanned_at
+    assert bird not in _state()["scanned_at"]
     assert sensor_contacts.shows_identity(bird, 1.0) is False
 
 

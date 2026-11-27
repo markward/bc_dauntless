@@ -26,34 +26,185 @@
 
 namespace dauntless::combat {
 
+// ── THE MOTION LAW (motion_step.h motion_law) ───────────────────────────────
+// Kernel M's own law, which the SDK's motion API and the helm call too.
+
+namespace motion_law {
+
 namespace {
 
-using Mat3 = std::array<double, 9>;  // row-major, TGMatrix3's m00..m22
+[[noreturn]] void raise(Raise r) { throw PyError{r}; }
 
-// PhysicsObjectClass.DIRECTION_MODEL_SPACE
-constexpr double kModelSpace = 0.0;
-constexpr int64_t kModelSpaceI = 0;
-
-// A row the kernel does not answer: every reason is a refusal (the row is
-// passed over, nothing of it written). NoRow and DroppedRef (a row-less
-// ship, or one whose impulse engine or pod has no row) were the Python
-// reference row's until native App layer Stage 3e Task 6 (our design).
-struct Refuse {
-    MotionReason reason;
-};
-
-[[noreturn]] void refuse(MotionReason r) { throw Refuse{r}; }
-
-// `x or y or z` on floats: a component is truthy when != 0.0 (NaN is).
-bool truthy(const Vec3& v) {
-    return v[0] != 0.0 || v[1] != 0.0 || v[2] != 0.0;
+// Python `a / b` on floats: ZeroDivisionError when b == 0.0 (-0.0 too,
+// whatever a is).
+double py_div(double a, double b) {
+    if (b == 0.0) raise(Raise::ZeroDivision);
+    return a / b;
 }
 
+// Python `x ** 2` on a float (CPython 3.11 float_pow): a NaN is returned
+// as it is, an infinity as its magnitude, a zero as 0.0, a magnitude of 1
+// as 1.0; otherwise libm pow(|x|, 2.0) (the even exponent drops the sign),
+// and a finite x whose square overflows raises OverflowError there.
+double py_square(double x) {
+    if (std::isnan(x)) return x;
+    if (std::isinf(x)) return std::fabs(x);
+    if (x == 0.0) return 0.0;
+    const double a = std::fabs(x);
+    if (a == 1.0) return 1.0;
+    const double r = py_pow(a, 2.0);
+    if (std::isinf(r)) raise(Raise::Overflow);
+    return r;
+}
+
+// TGMatrix3.GetCol(i) (math.py:269), R row-major m00..m22.
+Vec3 col(const Mat3& R, int i) { return {R[i], R[3 + i], R[6 + i]}; }
+
+// `if c > 1.0: c = 1.0 elif c < -1.0: c = -1.0; math.acos(c)` (a NaN passes
+// both compares and acos returns it).
+double clamped_acos(double c) {
+    if (c > 1.0)
+        c = 1.0;
+    else if (c < -1.0)
+        c = -1.0;
+    return std::acos(c);
+}
+
+// ships._frame_rotation: the world rotation vector taking the frame
+// (f0, u0) onto (f1, u1). Each m[i][j] is `sum(...)` from the int 0:
+// 0.0 + p0 + p1 + p2, k ascending (a -0.0 first product becomes 0.0).
+Vec3 frame_rotation(const Vec3& f0, const Vec3& u0, const Vec3& f1,
+                    const Vec3& u1) {
+    const Vec3 r0 = cross(f0, u0), r1 = cross(f1, u1);
+    const Vec3* const a0[3] = {&r0, &f0, &u0};
+    const Vec3* const a1[3] = {&r1, &f1, &u1};
+    double m[3][3];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            m[i][j] = 0.0 + (*a1[0])[i] * (*a0[0])[j] +
+                      (*a1[1])[i] * (*a0[1])[j] + (*a1[2])[i] * (*a0[2])[j];
+    const double angle =
+        clamped_acos((m[0][0] + m[1][1] + m[2][2] - 1.0) * 0.5);
+    if (angle < 1e-9) return {0.0, 0.0, 0.0};
+    double x = m[2][1] - m[1][2], y = m[0][2] - m[2][0],
+           z = m[1][0] - m[0][1];
+    double n = std::sqrt(x * x + y * y + z * z);
+    if (n < 1e-6) {
+        // angle ~ pi: the axis from the symmetric part, signs from the
+        // largest diagonal. `d.index(max(d))`: the first strict maximum.
+        double d[3];
+        for (int i = 0; i < 3; ++i) d[i] = py_max(0.0, (m[i][i] + 1.0) * 0.5);
+        int i = 0;
+        for (int j = 1; j < 3; ++j)
+            if (d[j] > d[i]) i = j;
+        double ax[3] = {0.0, 0.0, 0.0};
+        ax[i] = std::sqrt(d[i]);
+        for (int j = 0; j < 3; ++j)
+            if (j != i) ax[j] = py_div((m[i][j] + m[j][i]) * 0.25, ax[i]);
+        x = ax[0];
+        y = ax[1];
+        z = ax[2];
+        n = std::sqrt(x * x + y * y + z * z);
+    }
+    const double k = py_div(angle, n);
+    return {x * k, y * k, z * k};
+}
+
+// ShipClass._turn_rotation: the world axis-angle vector (av_x, av_y, av_z)
+// and the primary and roll angles. `R` is the rotation before this tick's
+// spin (GetWorldRotation, for an about-face).
+struct Rotation {
+    Vec3 av;
+    double primary_angle;
+    double roll_angle;
+};
+
+Rotation turn_rotation(const Vec3& primary_from, const Vec3& primary_to,
+                       bool has_secondary, const Vec3& secondary_from,
+                       const Vec3& secondary_to, const Mat3& R) {
+    Vec3 pf = primary_from;
+    unitize(pf);
+    Vec3 pt = primary_to;
+    unitize(pt);
+    // 1. Primary alignment.
+    const double primary_angle = clamped_acos(detail::dot(pf, pt));
+    Vec3 axis = cross(pf, pt);
+    const double axis_len = detail::length(axis);
+    if (axis_len < 1e-9) {
+        if (primary_angle < 1e-6) {
+            axis = {0.0, 0.0, 0.0};
+        } else {
+            // About the ship's own up projected off pf, else the world
+            // axes.
+            const Vec3 cu = col(R, 2);
+            const double k = detail::dot(cu, pf);
+            Vec3 candidate{cu[0] - pf[0] * k, cu[1] - pf[1] * k,
+                           cu[2] - pf[2] * k};
+            if (detail::length(candidate) < 1e-6)
+                candidate = cross(pf, {0.0, 0.0, 1.0});
+            if (detail::length(candidate) < 1e-6)
+                candidate = cross(pf, {1.0, 0.0, 0.0});
+            unitize(candidate);
+            axis = candidate;
+        }
+    } else {
+        // axis.Scale(1.0 / axis_len)
+        const double factor = 1.0 / axis_len;
+        axis[0] *= factor;
+        axis[1] *= factor;
+        axis[2] *= factor;
+    }
+    Rotation out{{axis[0] * primary_angle, axis[1] * primary_angle,
+                  axis[2] * primary_angle},
+                 primary_angle,
+                 0.0};
+    Vec3& av = out.av;
+    // 2. Secondary constraint.
+    double sf_len = 0.0, st_len = 0.0;
+    if (has_secondary) {
+        const Vec3& a = secondary_from;
+        const Vec3& b = secondary_to;
+        sf_len = py_pow(py_square(a[0]) + py_square(a[1]) + py_square(a[2]),
+                        0.5);
+        st_len = py_pow(py_square(b[0]) + py_square(b[1]) + py_square(b[2]),
+                        0.5);
+    }
+    if (sf_len > 1e-9 && st_len > 1e-9) {
+        const Vec3& sf = secondary_from;
+        const Vec3& st = secondary_to;
+        const double sk = detail::dot(sf, pt), tk = detail::dot(st, pt);
+        Vec3 sf_proj{sf[0] - pt[0] * sk, sf[1] - pt[1] * sk,
+                     sf[2] - pt[2] * sk};
+        Vec3 st_proj{st[0] - pt[0] * tk, st[1] - pt[1] * tk,
+                     st[2] - pt[2] * tk};
+        const double sf_proj_len = unitize(sf_proj);
+        const double st_proj_len = unitize(st_proj);
+        if (sf_proj_len > 1e-9 && st_proj_len > 1e-9) {
+            double roll_angle = clamped_acos(detail::dot(sf_proj, st_proj));
+            if (detail::dot(cross(sf_proj, st_proj), pt) < 0.0)
+                roll_angle = -roll_angle;
+            out.roll_angle = roll_angle;
+            const double k0 = detail::dot(sf, pf);
+            Vec3 u0{sf[0] - pf[0] * k0, sf[1] - pf[1] * k0,
+                    sf[2] - pf[2] * k0};
+            if (unitize(u0) > 1e-9) {
+                av = frame_rotation(pf, u0, pt, st_proj);
+            } else {
+                av[0] += pt[0] * roll_angle;
+                av[1] += pt[1] * roll_angle;
+                av[2] += pt[2] * roll_angle;
+            }
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
 // TGMatrix3.MakeRotation (math.py): the full Rodrigues form. math.cos /
-// math.sin raise ValueError on an infinity, so Python's row raises there:
-// the kernel refuses the row (FallBack).
+// math.sin raise ValueError ("math domain error") on an infinity.
 Mat3 make_rotation(double angle, const Vec3& axis) {
-    if (std::isinf(angle)) refuse(MotionReason::FallBack);
+    if (std::isinf(angle)) raise(Raise::Domain);
     const double c = py_cos(angle);
     const double s = py_sin(angle);
     const double t = 1.0 - c;
@@ -107,16 +258,6 @@ Vec3 law_step_vector(const Vec3& cur, const Vec3& target, double accel,
     return {cur[0] + ex * k, cur[1] + ey * k, cur[2] + ez * k};
 }
 
-// ── The stored turn goal: ShipClass._steer_turn_goal and its helpers ────
-// (engine/appc/ships.py: _frame_rotation, _to_body, _turn_goal_vectors,
-// _turn_rotation, _steer_turn_goal), operation for operation.
-
-// TGPoint3.Cross (math.py:50).
-Vec3 cross(const Vec3& a, const Vec3& b) {
-    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0]};
-}
-
 // TGPoint3.Unitize (math.py:98): in place, the length before; a length of
 // 1e-12 or less leaves the vector as it is.
 double unitize(Vec3& v) {
@@ -129,8 +270,11 @@ double unitize(Vec3& v) {
     return n;
 }
 
-// TGMatrix3.GetCol(i) (math.py:269), R row-major m00..m22.
-Vec3 col(const Mat3& R, int i) { return {R[i], R[3 + i], R[6 + i]}; }
+// TGPoint3.Cross (math.py:50).
+Vec3 cross(const Vec3& a, const Vec3& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0]};
+}
 
 // ships._to_body: R^T . v, each component c.x * v.x + c.y * v.y + c.z * v.z
 // for the column c.
@@ -141,173 +285,92 @@ Vec3 to_body(const Mat3& R, const Vec3& v) {
             c2[0] * v[0] + c2[1] * v[1] + c2[2] * v[2]};
 }
 
-// `if c > 1.0: c = 1.0 elif c < -1.0: c = -1.0; math.acos(c)` (a NaN passes
-// both compares and acos returns it).
-double clamped_acos(double c) {
-    if (c > 1.0)
-        c = 1.0;
-    else if (c < -1.0)
-        c = -1.0;
-    return std::acos(c);
-}
-
-// Python `a / b` on floats: ZeroDivisionError when b == 0.0 (-0.0 too,
-// whatever a is), where Python's row raises: a refusal (FallBack).
-double py_div(double a, double b) {
-    if (b == 0.0) refuse(MotionReason::FallBack);
-    return a / b;
-}
-
-// Python `x ** 2` on a float (CPython 3.11 float_pow): a NaN is returned
-// as it is, an infinity as its magnitude, a zero as 0.0, a magnitude of 1
-// as 1.0; otherwise libm pow(|x|, 2.0) (the even exponent drops the sign),
-// and a finite x whose square overflows raises OverflowError there: a
-// refusal (FallBack).
-double py_square(double x) {
-    if (std::isnan(x)) return x;
-    if (std::isinf(x)) return std::fabs(x);
-    if (x == 0.0) return 0.0;
-    const double a = std::fabs(x);
-    if (a == 1.0) return 1.0;
-    const double r = py_pow(a, 2.0);
-    if (std::isinf(r)) refuse(MotionReason::FallBack);
-    return r;
-}
-
-// ships._frame_rotation: the world rotation vector taking the frame
-// (f0, u0) onto (f1, u1). Each m[i][j] is `sum(...)` from the int 0:
-// 0.0 + p0 + p1 + p2, k ascending (a -0.0 first product becomes 0.0).
-Vec3 frame_rotation(const Vec3& f0, const Vec3& u0, const Vec3& f1,
-                    const Vec3& u1) {
-    const Vec3 r0 = cross(f0, u0), r1 = cross(f1, u1);
-    const Vec3* const a0[3] = {&r0, &f0, &u0};
-    const Vec3* const a1[3] = {&r1, &f1, &u1};
-    double m[3][3];
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j)
-            m[i][j] = 0.0 + (*a1[0])[i] * (*a0[0])[j] +
-                      (*a1[1])[i] * (*a0[1])[j] + (*a1[2])[i] * (*a0[2])[j];
-    const double angle =
-        clamped_acos((m[0][0] + m[1][1] + m[2][2] - 1.0) * 0.5);
-    if (angle < 1e-9) return {0.0, 0.0, 0.0};
-    double x = m[2][1] - m[1][2], y = m[0][2] - m[2][0],
-           z = m[1][0] - m[0][1];
-    double n = std::sqrt(x * x + y * y + z * z);
-    if (n < 1e-6) {
-        // angle ~ pi: the axis from the symmetric part, signs from the
-        // largest diagonal. `d.index(max(d))`: the first strict maximum.
-        double d[3];
-        for (int i = 0; i < 3; ++i) d[i] = py_max(0.0, (m[i][i] + 1.0) * 0.5);
-        int i = 0;
-        for (int j = 1; j < 3; ++j)
-            if (d[j] > d[i]) i = j;
-        double ax[3] = {0.0, 0.0, 0.0};
-        ax[i] = std::sqrt(d[i]);
-        for (int j = 0; j < 3; ++j)
-            if (j != i) ax[j] = py_div((m[i][j] + m[j][i]) * 0.25, ax[i]);
-        x = ax[0];
-        y = ax[1];
-        z = ax[2];
-        n = std::sqrt(x * x + y * y + z * z);
-    }
-    const double k = py_div(angle, n);
-    return {x * k, y * k, z * k};
-}
-
-// ShipClass._turn_rotation's world axis-angle vector (av_x, av_y, av_z);
-// its primary and roll angles are not read by the motion step. `R` is the
-// rotation before this tick's spin (GetWorldRotation, for an about-face).
-Vec3 turn_rotation(const Vec3& primary_from, const Vec3& primary_to,
-                   bool has_secondary, const Vec3& secondary_from,
-                   const Vec3& secondary_to, const Mat3& R) {
-    Vec3 pf = primary_from;
-    unitize(pf);
-    Vec3 pt = primary_to;
-    unitize(pt);
-    // 1. Primary alignment.
-    const double primary_angle = clamped_acos(detail::dot(pf, pt));
-    Vec3 axis = cross(pf, pt);
-    const double axis_len = detail::length(axis);
-    if (axis_len < 1e-9) {
-        if (primary_angle < 1e-6) {
-            axis = {0.0, 0.0, 0.0};
-        } else {
-            // About the ship's own up projected off pf, else the world
-            // axes.
-            const Vec3 cu = col(R, 2);
-            const double k = detail::dot(cu, pf);
-            Vec3 candidate{cu[0] - pf[0] * k, cu[1] - pf[1] * k,
-                           cu[2] - pf[2] * k};
-            if (detail::length(candidate) < 1e-6)
-                candidate = cross(pf, {0.0, 0.0, 1.0});
-            if (detail::length(candidate) < 1e-6)
-                candidate = cross(pf, {1.0, 0.0, 0.0});
-            unitize(candidate);
-            axis = candidate;
-        }
+// ship_motion.step_vector_velocity. The re-seed contract: the vector is
+// trusted only while `current_speed` is bit-identical to mv[3], the speed
+// this step last returned; else it is re-seeded along the nose.
+VectorStep step_vector_velocity(const std::vector<double>& mv,
+                                const Vec3& forward, double current_speed,
+                                double target_speed, double accel, double dt,
+                                bool snap) {
+    if (!(mv.empty() || mv.size() == 4))
+        throw std::invalid_argument("_motion_vel is neither None nor 4 floats");
+    Vec3 vel;
+    if (mv.empty() || current_speed != mv[3])
+        vel = {forward[0] * current_speed, forward[1] * current_speed,
+               forward[2] * current_speed};
+    else
+        vel = {mv[0], mv[1], mv[2]};
+    const Vec3 start = vel;  // `sx, sy, sz = vel`
+    const Vec3 tv{forward[0] * target_speed, forward[1] * target_speed,
+                  forward[2] * target_speed};
+    const double ex = tv[0] - vel[0], ey = tv[1] - vel[1], ez = tv[2] - vel[2];
+    const double e = std::sqrt(ex * ex + ey * ey + ez * ez);
+    const double step =
+        snap ? accel * dt : py_min(accel, e / kBcImpulseTau) * dt;
+    double speed;
+    if (e <= step || e == 0.0) {
+        vel = tv;
+        speed = target_speed;
     } else {
-        // axis.Scale(1.0 / axis_len)
-        const double factor = 1.0 / axis_len;
-        axis[0] *= factor;
-        axis[1] *= factor;
-        axis[2] *= factor;
+        const double k = step / e;
+        vel = {vel[0] + ex * k, vel[1] + ey * k, vel[2] + ez * k};
+        speed =
+            std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+        if (vel[0] * forward[0] + vel[1] * forward[1] + vel[2] * forward[2] <
+            0.0)
+            speed = -speed;
     }
-    Vec3 av{axis[0] * primary_angle, axis[1] * primary_angle,
-            axis[2] * primary_angle};
-    // 2. Secondary constraint.
-    double sf_len = 0.0, st_len = 0.0;
-    if (has_secondary) {
-        const Vec3& a = secondary_from;
-        const Vec3& b = secondary_to;
-        sf_len = py_pow(py_square(a[0]) + py_square(a[1]) + py_square(a[2]),
-                        0.5);
-        st_len = py_pow(py_square(b[0]) + py_square(b[1]) + py_square(b[2]),
-                        0.5);
-    }
-    if (sf_len > 1e-9 && st_len > 1e-9) {
-        const Vec3& sf = secondary_from;
-        const Vec3& st = secondary_to;
-        const double sk = detail::dot(sf, pt), tk = detail::dot(st, pt);
-        Vec3 sf_proj{sf[0] - pt[0] * sk, sf[1] - pt[1] * sk,
-                     sf[2] - pt[2] * sk};
-        Vec3 st_proj{st[0] - pt[0] * tk, st[1] - pt[1] * tk,
-                     st[2] - pt[2] * tk};
-        const double sf_proj_len = unitize(sf_proj);
-        const double st_proj_len = unitize(st_proj);
-        if (sf_proj_len > 1e-9 && st_proj_len > 1e-9) {
-            double roll_angle = clamped_acos(detail::dot(sf_proj, st_proj));
-            if (detail::dot(cross(sf_proj, st_proj), pt) < 0.0)
-                roll_angle = -roll_angle;
-            const double k0 = detail::dot(sf, pf);
-            Vec3 u0{sf[0] - pf[0] * k0, sf[1] - pf[1] * k0,
-                    sf[2] - pf[2] * k0};
-            if (unitize(u0) > 1e-9) {
-                av = frame_rotation(pf, u0, pt, st_proj);
-            } else {
-                av[0] += pt[0] * roll_angle;
-                av[1] += pt[1] * roll_angle;
-                av[2] += pt[2] * roll_angle;
-            }
-        }
-    }
-    return av;
+    VectorStep out{vel, speed, {0.0, 0.0, 0.0}};
+    if (!(dt <= 0.0))
+        out.accel = {(vel[0] - start[0]) / dt, (vel[1] - start[1]) / dt,
+                     (vel[2] - start[2]) / dt};
+    return out;
 }
 
-// ShipClass._steer_turn_goal(dt, max_aa) for the goal spec `g`: the new
-// angular setpoint (body frame) in `out`, or false when the goal has no
-// vectors left (a "loc" point the ship sits on: Python writes nothing).
-// `here` is GetWorldLocation as Python's step reads it there: after this
-// tick's translate. `R` is the rotation before this tick's spin, `cav` the
-// body rate before this tick's angular law.
-bool steer_turn_goal(const std::vector<double>& g, const Vec3& here,
-                     const Mat3& R, const Vec3& cav, double dt, double max_aa,
-                     Vec3& out) {
+// ship_motion._effective_motion(ship, ies=ies, imp_f=output_fraction).
+Limits effective_motion(const SubsystemRow* ies, double output_fraction) {
+    Limits l;
+    if (!ies) return l;
+    // The four limits are the impulse engine's kind record (SubsystemImpulse,
+    // Task 9's per-kind split; another kind reads its defaults, zeros).
+    const auto& imp = ies->impulse();
+    l.has_linear = imp._max_speed > 0.0;
+    l.has_angular = imp._max_angular_velocity > 0.0;
+    if (l.has_linear) {
+        l.max_speed = imp._max_speed * output_fraction;
+        l.max_accel = imp._max_accel * output_fraction;
+    }
+    if (l.has_angular) {
+        l.max_ang_vel = imp._max_angular_velocity * output_fraction;
+        l.max_ang_accel = imp._max_angular_accel * output_fraction;
+    }
+    return l;
+}
+
+// _integrate_rotation (oracle_motion.py): R . (R_pitch . R_yaw .
+// R_roll), the body-frame delta post-multiplied, pitch (X) -> yaw (Z) ->
+// roll (Y). `cav.x or cav.y or cav.z` gates it.
+bool integrate_rotation(const Vec3& cav, double dt, const Mat3& R, Mat3& out) {
+    if (!(cav[0] != 0.0 || cav[1] != 0.0 || cav[2] != 0.0)) return false;
+    const Mat3 r_pitch = make_rotation(cav[0] * dt, {1.0, 0.0, 0.0});
+    const Mat3 r_yaw = make_rotation(cav[2] * dt, {0.0, 0.0, 1.0});
+    const Mat3 r_roll = make_rotation(cav[1] * dt, {0.0, 1.0, 0.0});
+    const Mat3 delta = mult(mult(r_pitch, r_yaw), r_roll);
+    out = mult(R, delta);
+    return true;
+}
+
+// ShipClass._steer_turn_goal(dt, max_aa), with _turn_goal_vectors.
+TurnSteer steer_turn_goal(const std::vector<double>& g, const Vec3& here,
+                          const Mat3& R, const Vec3& cav, double dt,
+                          double max_aa) {
+    TurnSteer out;
     // _turn_goal_vectors(spec)
     Vec3 pf, pt, sf{0.0, 0.0, 0.0}, st{0.0, 0.0, 0.0};
     bool has_secondary = false;
     if (g[0] == 1.0) {
         Vec3 d{g[1] - here[0], g[2] - here[1], g[3] - here[2]};
-        if (detail::length(d) < 1e-9) return false;
+        if (detail::length(d) < 1e-9) return out;
         unitize(d);
         pf = col(R, 1);
         pt = d;
@@ -320,7 +383,8 @@ bool steer_turn_goal(const std::vector<double>& g, const Vec3& here,
             st = {g[11], g[12], g[13]};
         }
     }
-    const Vec3 av = turn_rotation(pf, pt, has_secondary, sf, st, R);
+    const Rotation rot = turn_rotation(pf, pt, has_secondary, sf, st, R);
+    const Vec3& av = rot.av;
     // w = R . cav, world
     const Vec3 w = detail::mult_matrix_left(R.data(), cav);
     const double theta =
@@ -361,9 +425,59 @@ bool steer_turn_goal(const std::vector<double>& g, const Vec3& here,
             az = az * max_aa / a;
         }
     }
-    out = to_body(R, {w[0] + ax * kBcImpulseTau, w[1] + ay * kBcImpulseTau,
-                      w[2] + az * kBcImpulseTau});
-    return true;
+    out.setpoint = to_body(R, {w[0] + ax * kBcImpulseTau,
+                               w[1] + ay * kBcImpulseTau,
+                               w[2] + az * kBcImpulseTau});
+    out.wrote = true;
+    out.primary_angle = rot.primary_angle;
+    out.roll_angle = rot.roll_angle;
+    return out;
+}
+
+// ShipClass.TurnTowardDifference's frame (ships.py): angle = (dx ** 2 +
+// dy ** 2 + dz ** 2) ** 0.5, the unit axis, MakeRotation, then the
+// rotation applied to forward and up (MultMatrixLeft).
+TurnDifference turn_difference(const Vec3& d, const Mat3& R) {
+    TurnDifference out;
+    const double angle =
+        py_pow(py_square(d[0]) + py_square(d[1]) + py_square(d[2]), 0.5);
+    if (angle < 1e-9) {
+        out.zero = true;
+        return out;
+    }
+    const Vec3 axis{d[0] / angle, d[1] / angle, d[2] / angle};
+    const Mat3 delta = make_rotation(angle, axis);
+    out.target_forward = detail::mult_matrix_left(delta.data(), col(R, 1));
+    out.target_up = detail::mult_matrix_left(delta.data(), col(R, 2));
+    return out;
+}
+
+}  // namespace motion_law
+
+namespace {
+
+namespace ml = motion_law;
+using ml::Mat3;
+
+// PhysicsObjectClass.DIRECTION_MODEL_SPACE
+constexpr double kModelSpace = 0.0;
+constexpr int64_t kModelSpaceI = 0;
+
+// A row the kernel does not answer: every reason is a refusal (the row is
+// passed over, nothing of it written). NoRow and DroppedRef (a row-less
+// ship, or one whose impulse engine or pod has no row) were the Python
+// reference row's until native App layer Stage 3e Task 6 (our design).
+// The law's PyError (where Python would raise) is a FallBack refusal too
+// (walk_rows).
+struct Refuse {
+    MotionReason reason;
+};
+
+[[noreturn]] void refuse(MotionReason r) { throw Refuse{r}; }
+
+// `x or y or z` on floats: a component is truthy when != 0.0 (NaN is).
+bool truthy(const Vec3& v) {
+    return v[0] != 0.0 || v[1] != 0.0 || v[2] != 0.0;
 }
 
 // One row, computed into locals (commit() writes them).
@@ -394,17 +508,10 @@ void record_accel(const ObjectRow& o, const Vec3& a, MotionWrite& w) {
     w.what |= kAccel;
 }
 
-// _integrate_rotation (oracle_motion.py): R . (R_pitch . R_yaw .
-// R_roll), the body-frame delta post-multiplied, pitch (X) -> yaw (Z) ->
-// roll (Y).
-void integrate_rotation(const Vec3& cav, double dt, const Mat3& R, Plan& p) {
-    if (!truthy(cav)) return;
-    const Mat3 r_pitch = make_rotation(cav[0] * dt, {1.0, 0.0, 0.0});
-    const Mat3 r_yaw = make_rotation(cav[2] * dt, {0.0, 0.0, 1.0});
-    const Mat3 r_roll = make_rotation(cav[1] * dt, {0.0, 1.0, 0.0});
-    const Mat3 delta = mult(mult(r_pitch, r_yaw), r_roll);
-    p.rot = mult(R, delta);
-    p.rot_set = true;
+// _integrate_rotation (oracle_motion.py): the law's body-frame rotation
+// step into the plan.
+void spin(const Vec3& cav, double dt, const Mat3& R, Plan& p) {
+    if (ml::integrate_rotation(cav, dt, R, p.rot)) p.rot_set = true;
 }
 
 // drift.step (oracle_motion.py drift_step), past its isinstance and
@@ -430,13 +537,13 @@ void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
     // underflow to a zero rate: refused (FallBack).
     if (rate == 0.0) refuse(MotionReason::FallBack);
     const Vec3 axis{w[0] / rate, w[1] / rate, w[2] / rate};
-    const Mat3 D = make_rotation(rate * dt, axis);
+    const Mat3 D = ml::make_rotation(rate * dt, axis);
     // `getattr(obj, "_angular_space", WORLD) == MODEL_SPACE`: the row owns
     // the exact int Python wrote (Stage 4d Task 4; its setter takes ints
     // only, native_combat.AngularSpaceField), and holds 1 (WORLD, the
     // getattr default) while it is absent, so the test is the row's `== 0`
     // for every value.
-    p.rot = o._angular_space == kModelSpaceI ? mult(R, D) : mult(D, R);
+    p.rot = o._angular_space == kModelSpaceI ? ml::mult(R, D) : ml::mult(D, R);
     p.rot_set = true;
 }
 
@@ -564,7 +671,7 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
         p.pos_set = true;
         w.velocity = dv;
         w.what |= kVelocity;
-        integrate_rotation(o._current_angular_velocity, dt, R, p);
+        spin(o._current_angular_velocity, dt, R, p);
         record_accel(o, kNoThrust, w);  // _no_thrust(ship)
         p.commit = true;
         return p;
@@ -577,76 +684,40 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     }
 
     // _effective_motion(ship, ies=ies, imp_f=_imp_out_f)
-    bool has_lin = false, has_ang = false;
-    double max_speed = 0.0, max_accel = 0.0, max_ang_vel = 0.0,
-           max_ang_accel = 0.0;
-    if (ies) {
-        const double out_f = fr.output;
-        has_lin = ies->_max_speed > 0.0;
-        has_ang = ies->_max_angular_velocity > 0.0;
-        if (has_lin) {
-            max_speed = ies->_max_speed * out_f;
-            max_accel = ies->_max_accel * out_f;
-        }
-        if (has_ang) {
-            max_ang_vel = ies->_max_angular_velocity * out_f;
-            max_ang_accel = ies->_max_angular_accel * out_f;
-        }
-    }
+    const ml::Limits em = ml::effective_motion(ies, fr.output);
+    const bool has_lin = em.has_linear, has_ang = em.has_angular;
+    const double max_speed = em.max_speed, max_accel = em.max_accel,
+                 max_ang_vel = em.max_ang_vel,
+                 max_ang_accel = em.max_ang_accel;
 
     // -- Linear: BC's law on the velocity vector (course lags the nose) --
     double target, accel;
     if (has_lin) {
-        target = cap_keep(commanded, speed, max_speed);
+        target = ml::cap_keep(commanded, speed, max_speed);
         accel = max_accel > 0.0 ? max_accel : kFallbackMaxAccel;
     } else {
         target = commanded;
         accel = kFallbackMaxAccel;
     }
-    // step_vector_velocity(ship, world_dir, speed, target, accel, dt).
-    // The re-seed contract: the vector is trusted only while `speed`
-    // (_current_speed) is bit-identical to _motion_vel[3], the speed this
-    // step last returned; any writer that sets _current_speed directly
-    // (warp exit, drift re-seed, tests) makes them differ and the vector is
-    // re-seeded along the nose; a writer that must keep the vector (none
-    // today) must write both.
+    // step_vector_velocity(ship, world_dir, speed, target, accel, dt,
+    // snap=not em.has_linear). The re-seed contract: the vector is trusted
+    // only while `speed` (_current_speed) is bit-identical to
+    // _motion_vel[3], the speed this step last returned; any writer that
+    // sets _current_speed directly (warp exit, drift re-seed, tests) makes
+    // them differ and the vector is re-seeded along the nose; a writer that
+    // must keep the vector (none today) must write both.
     const std::vector<double>& mv = o._motion_vel;
     if (!(mv.empty() || mv.size() == 4))
         refuse(MotionReason::Unrepresentable);
-    Vec3 vel;
-    if (mv.empty() || speed != mv[3])
-        vel = {wd[0] * speed, wd[1] * speed, wd[2] * speed};
-    else
-        vel = {mv[0], mv[1], mv[2]};
-    const Vec3 start = vel;  // `sx, sy, sz = vel`
-    const Vec3 tv{wd[0] * target, wd[1] * target, wd[2] * target};
-    const double ex = tv[0] - vel[0], ey = tv[1] - vel[1], ez = tv[2] - vel[2];
-    const double e = std::sqrt(ex * ex + ey * ey + ez * ez);
-    // snap=not em.has_linear: the whole gap in one step.
-    const double step =
-        !has_lin ? accel * dt : py_min(accel, e / kBcImpulseTau) * dt;
-    if (e <= step || e == 0.0) {
-        vel = tv;
-        speed = target;
-    } else {
-        const double k = step / e;
-        vel = {vel[0] + ex * k, vel[1] + ey * k, vel[2] + ez * k};
-        speed =
-            std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
-        if (vel[0] * wd[0] + vel[1] * wd[1] + vel[2] * wd[2] < 0.0)
-            speed = -speed;
-    }
+    const ml::VectorStep vs =
+        ml::step_vector_velocity(mv, wd, speed, target, accel, dt, !has_lin);
+    const Vec3 vel = vs.vel;
+    speed = vs.speed;
     w.motion_vel = {vel[0], vel[1], vel[2], speed};
     w.what |= kMotionVel;
     // `_acceleration = ((vx - sx) / dt, ...)`, zeros when dt <= 0: the
     // law's own step, never dv/dt.
-    if (dt <= 0.0)
-        record_accel(o, kNoThrust, w);
-    else
-        record_accel(o,
-                     {(vel[0] - start[0]) / dt, (vel[1] - start[1]) / dt,
-                      (vel[2] - start[2]) / dt},
-                     w);
+    record_accel(o, vs.accel, w);
     w.speed = speed;
     w.what |= kSpeed;
 
@@ -675,15 +746,15 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
         // The goal spec is [1, p(3)], [2, pf(3), pt(3), 0] or [2, pf(3),
         // pt(3), 1, sf(3), st(3)]: the row holds no other (Stage 7c,
         // native_combat.OwnedTurnGoal refuses it at the setter).
-        Vec3 sp;
-        if (steer_turn_goal(goal, p.pos_set ? p.pos : pos, R,
-                            o._current_angular_velocity, dt, max_ang_accel,
-                            sp)) {
+        const ml::TurnSteer st =
+            ml::steer_turn_goal(goal, p.pos_set ? p.pos : pos, R,
+                                o._current_angular_velocity, dt, max_ang_accel);
+        if (st.wrote) {
             // `_target_angular_velocity_setpoint = target`, the fraction
             // None, the goal still owning it.
-            av = sp;
+            av = st.setpoint;
             frac_state = 0;
-            w.setpoint = sp;
+            w.setpoint = st.setpoint;
             w.what |= kSteer;
         }
     }
@@ -698,23 +769,23 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     Vec3 cav = o._current_angular_velocity;
     if (has_ang) {
         if (!steering) {
-            tg[0] = cap_keep(tg[0], cav[0], max_ang_vel);
-            tg[1] = cap_keep(tg[1], cav[1], max_ang_vel);
-            tg[2] = cap_keep(tg[2], cav[2], max_ang_vel);
+            tg[0] = ml::cap_keep(tg[0], cav[0], max_ang_vel);
+            tg[1] = ml::cap_keep(tg[1], cav[1], max_ang_vel);
+            tg[2] = ml::cap_keep(tg[2], cav[2], max_ang_vel);
         }
         const double aa =
             max_ang_accel > 0.0 ? max_ang_accel : kFallbackMaxAccel;
-        cav = law_step_vector(cav, tg, aa, dt);
+        cav = ml::law_step_vector(cav, tg, aa, dt);
     } else {
         const double ang_step = kFallbackMaxAccel * dt;
-        cav[0] = ramp_toward(cav[0], tg[0], ang_step);
-        cav[1] = ramp_toward(cav[1], tg[1], ang_step);
-        cav[2] = ramp_toward(cav[2], tg[2], ang_step);
+        cav[0] = ml::ramp_toward(cav[0], tg[0], ang_step);
+        cav[1] = ml::ramp_toward(cav[1], tg[1], ang_step);
+        cav[2] = ml::ramp_toward(cav[2], tg[2], ang_step);
     }
     w.cav = cav;
     w.what |= kAngVel;
 
-    integrate_rotation(cav, dt, R, p);
+    spin(cav, dt, R, p);
     p.commit = true;
     return p;
 }
@@ -813,6 +884,11 @@ MotionResult walk_rows(Mirror& m, dauntless::TransformStore& store,
             p = plan_row(i);
         } catch (const Refuse& e) {
             r.refused.push_back({i, e.reason});
+            continue;
+        } catch (const ml::PyError&) {
+            // Where Python's row would raise (the law's ZeroDivisionError,
+            // OverflowError or math domain error): FallBack.
+            r.refused.push_back({i, MotionReason::FallBack});
             continue;
         } catch (const UnnamedRef&) {
             // A ref a helper meets past ies_of's engine and pod checks

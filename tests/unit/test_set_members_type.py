@@ -6,6 +6,7 @@ the dict(s) and the native SetIndex in one call.
 Spec docs/superpowers/specs/2026-11-18-native-app-stage7d-set-membership-design.md
 §2.1 (the type), §2.2 (the doors, re-entrancy), §6.4 (these tests).
 """
+from tests.helpers import obj_ids  # noqa: E402
 import copy
 import gc
 import pickle
@@ -270,7 +271,7 @@ def _clear_other_holders():
     from engine.core import ids
     hl.reset_mission_state(None)
     contact_index.reset()
-    ids._registry.clear()
+    obj_ids.strong_clear()
     gc.collect()
 
 
@@ -301,14 +302,14 @@ def test_a_door_inside_a_values_loop_raises():
 
 # ── Re-entrancy (spec §2.2, §4.1) ───────────────────────────────────────────
 
-class _Obj:
+class _Obj(_h.NativeBase):
     """A member with a unique mirror handle, so the index's handle list
     names each entry's object in slot order."""
     n = 0
 
     def __init__(self):
         _Obj.n += 1
-        self._nslot = 10_000 + _Obj.n
+        _h.native_set_handle(self, 10_000 + _Obj.n)
 
 
 def _make(torpedo=False):
@@ -385,13 +386,13 @@ def test_a_collection_inside_each_door_sees_dicts_and_index_agree():
     assert _agree(s)
 
 
-class _Reenters:
+class _Reenters(_h.NativeBase):
     """A member whose finaliser runs a door on the same set, and checks the
     dicts and the index agree when it starts."""
     ran = []
 
     def __init__(self, s, door):
-        self._nslot = 30_000 + len(_Reenters.ran) * 100 + id(self) % 97
+        _h.native_set_handle(self, 30_000 + len(_Reenters.ran) * 100 + id(self) % 97)
         self.s = s
         self.door = door
 
@@ -443,7 +444,7 @@ def test_a_door_run_by_a_finaliser_inside_a_door_leaves_them_agreeing():
     #    agree.
     t = _ReentersTorpedo(s, lambda st: st.RemoveObjectFromSet("k2"))
     s.AddObjectToSet(t, "torp")
-    ids._registry.pop(t.GetObjID(), None)  # the id registry holds TGObjects
+    obj_ids.strong_pop(t.GetObjID())  # the id registry holds TGObjects
     del t
     s.AddObjectToSet(_make(), "torp")
     assert _Reenters.ran == [True] * 4 and _agree(s)

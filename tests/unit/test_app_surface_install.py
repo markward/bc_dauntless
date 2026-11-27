@@ -25,7 +25,6 @@ from engine.appc.weapon_subsystems import TractorBeam, _HeldFireWeaponSystem
 from engine.core import app_surface, stub_telemetry
 from engine.core.game import Game
 from engine.core.ids import TGObject, _Stub, implements
-from engine.rocks.rock import RockClass
 
 
 @pytest.fixture
@@ -135,7 +134,7 @@ def test_explicit_map_entries():
 
 
 def test_engine_only_classes_inherit_their_base_surface():
-    for cls in (RockClass, _NullSet, _HeldFireWeaponSystem, App.Debris,
+    for cls in (_NullSet, _HeldFireWeaponSystem, App.Debris,
                 App.AsteroidTile, App.Placement):
         assert app_surface.bc_classes_of(cls) == ()
         assert not any(app_surface.is_stub(v) for v in vars(cls).values())
@@ -172,6 +171,11 @@ def test_every_tgobject_subclass_is_mapped_or_engine_only():
 
 def test_every_bc_name_resolves_on_its_class():
     for cls in [TGObject] + _subclasses():
+        if getattr(cls, "_app_surface_bag", False):
+            # The property classes (TGObjects since C runtime phase 2 Task
+            # 5): no stubs are installed; an instance's data-bag catch-all
+            # answers their surface, as before they were TGObjects.
+            continue
         for bc in app_surface.bc_classes_of(cls):
             missing = [n for n in surface_of(bc) if not hasattr(cls, n)]
             assert not missing, (_key(cls), bc, missing[:5])

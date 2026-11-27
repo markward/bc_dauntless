@@ -705,6 +705,7 @@ def report_lines() -> list[str]:
     lines.extend(_torpedo_feed_lines())
     lines.extend(_ai_native_lines())
     lines.extend(_collisions_native_lines())
+    lines.extend(_sensor_queries_lines())
     lines.extend(_render_feed_native_lines())
     lines.extend(_gc_refreeze_lines())
     return lines
@@ -764,10 +765,12 @@ def _ai_native_lines() -> list[str]:
 
 
 def _collisions_native_lines() -> list[str]:
-    """`  collisions native: frames native N, python M; asks K (reason k)`: the
-    frames the native collision step ran, the whole frames that fell back to
-    the Python loop (a collidable with no mirror row, an unsnapshottable
-    body) and the pairs handed back (engine.appc.native_collisions.counts)."""
+    """`  collisions native: frames native N, python M; asks K (reason k)`:
+    the frames the native collision step ran whole, the frames that left a
+    body the snapshot could not take out (counted python_frames), and the
+    pairs the step refused, by reason (counted asks): the recorded key
+    names of engine.appc.native_collisions.counts, which since T20 slice
+    20-J count refusals -- there is no Python collision loop."""
     try:
         from engine.appc import native_collisions
         c = native_collisions.counts()
@@ -777,6 +780,24 @@ def _collisions_native_lines() -> list[str]:
         if counted:
             line += " (%s)" % ", ".join(counted)
         return [line]
+    except Exception:
+        return []
+
+
+def _sensor_queries_lines() -> list[str]:
+    """`  sensor queries: native N, python rowless N, refused N`: how each
+    sensor query (can_detect, in_reach, jammed, concealment, cloak, range,
+    occlusion) since the last reset was answered
+    (engine.appc.sensor_detection.counts): by the native kernel, refused
+    because an object had no mirror row, or refused by the kernel. No stock
+    query is refused (measured 2026-11-24: fights, torpedoes in flight and a
+    launched probe all ask with two Object rows), so the last two read 0 in
+    play."""
+    try:
+        from engine.appc import sensor_detection
+        c = sensor_detection.counts()
+        return ["  sensor queries: native %d, python rowless %d, refused %d"
+                % (c["native"], c["python_rowless"], c["refused"])]
     except Exception:
         return []
 

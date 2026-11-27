@@ -10,10 +10,15 @@
 // (tests/helpers/event_bus_diff.py) proves these against them.
 //
 // Each function below is a method body installed on its class as a C method
-// descriptor through method_getters.cc's fixed table (kFixed; the install
-// table is engine/appc/c_getters.py's _event_bus()). An ordinary class
+// descriptor through the generated method table (its entry in
+// methods/event.def; method_table.h). An ordinary class
 // attribute (the Appc contract, our design): a subclass's own ProcessEvent
-// wins and is called, as any Python override is.
+// wins and is called, as any Python override is -- the destination step
+// calls ProcessEvent by attribute, the one App method the bus still asks
+// that way (engine TGAction / TGSequence / ... implement it in Python;
+// method_table.h's list, Ruling T20-25 L-3 (a)). The event getters and the
+// wrapper's GetPyWrapper / _owner_gone are never asked by attribute of an
+// App object (T20 slice 20-L): see AddEvent below.
 //
 // The handler tables are C++'s (Task 5, spec R1; Mark 2026-11-15: the
 // engine reaching into Python dicts was a migration hangover): an object's
@@ -52,7 +57,8 @@ int init_names();
 // runs only when a handler calls pObject.CallNextHandler(pEvent); a handler
 // that returns without it stops the chain (SDK-forced: E1M2's HailHandler
 // returns before HelmMenuHandlers.Hail's "no response"). Exactly the body:
-// `names = self._handlers.get(event.GetEventType(), [])`; nothing to run
+// `names = self._handlers.get(event.GetEventType(), [])` (the type through
+// TGEvent's C getter, as AddEvent's step 2 reads the destination); nothing to run
 // returns (no `_chain_passed` write); else a frame over a REVERSED SNAPSHOT
 // of `names` is pushed on `self._dispatch_stack`, the first hop runs, and
 // in every case the frame is popped (`self._dispatch_stack.pop()`) and
@@ -61,6 +67,23 @@ int init_names();
 // test_loop_fail_bad_timer; button clicks swallow and log at
 // SendActivationEvent).
 PyObject* process_event(PyObject* self, PyObject* event);
+
+// `event.GetEventType()` as the bus reads it (T20 slice 20-Xa; Ruling
+// T20-25 L-3 (a)): the SLOT getter's C function the App class declaring it
+// installed (method_table.h resolve_slot, remembered per type version); a
+// patch, a subclass's override or an instance attribute is never asked; a
+// duck (no App class declares it) by attribute. A new reference, or
+// nullptr. ShipClass.ProcessEvent's alert test reads it here, so the ship
+// and the bus never take two branches for one event.
+PyObject* event_type_of(PyObject* event);
+
+// A TGPythonInstanceWrapper's owner as the bus reads it (T20 slice 20-Xa;
+// L-3 (a)): for one (its REAL type's MRO) the stock GetPyWrapper body
+// inline, `ref = self._py_ref`, `ref()` when not None, else
+// `self._py_wrapper` -- a subclass's override never asked -- *out NEW, 1;
+// 0 for anything else (*out nullptr: the caller asks its own way); -1 with
+// a Python error.
+int stock_py_wrapper(PyObject* w, PyObject** out);
 
 // TGEventHandlerObject.CallNextHandler(event=None), METH_FASTCALL |
 // METH_KEYWORDS: run the next hop of the chain dispatching on THIS object
@@ -87,7 +110,8 @@ PyObject* call_next_handler(PyObject* self, PyObject* const* args,
 
 // TGPythonInstanceWrapper.ProcessEvent(event), METH_O: `names =
 // self._method_handlers.get(event.GetEventType(), [])`; `py =
-// self.GetPyWrapper()` (called: a subclass may override it); None returns;
+// self.GetPyWrapper()` (the stock body inline, whatever a subclass
+// defines: T20 slice 20-L); None returns;
 // else for each name of the LIVE list (a handler that appends extends the
 // walk), `getattr(py, name, None)` (only AttributeError suppressed) and, if
 // not None, called with the event. No frame is pushed.
@@ -111,14 +135,19 @@ PyObject* wrapper_process_event(PyObject* self, PyObject* event);
 //     `self._log_broadcast_failure` (today's stderr text) and the walk goes
 //     on, anything else propagates.
 //  4. Method broadcasts over a snapshot of `_method_handlers[type]`, taken
-//     after step 3: the same filter rule; `wrapper.GetPyWrapper()` (the
-//     stock body inline, an override called; decided per type version);
+//     after step 3: the same filter rule; `wrapper.GetPyWrapper()` (for a
+//     TGPythonInstanceWrapper the stock body inline, a subclass's override
+//     never called: T20 slice 20-L; a duck wrapper by attribute);
 //     None prunes once if the owner is gone and skips; `getattr(py, method,
 //     None)` (only AttributeError suppressed) called with the event.
 //  5. `finally`: `_release_id(event._obj_id)`.
-// The destination is re-read for every filtered entry (spec R3): through
-// the 4a slot getter's own C function when the event's type resolves
-// GetDestination to it (per type version), else by calling GetDestination.
+// The destination is re-read for every filtered entry (spec R3). The
+// event's GetDestination and GetEventType are the 4a slot getters' C
+// functions the App class declaring them installed (TGEvent, App's
+// _TGTypedEvent: method_table.h resolve_slot, per type version), a patch or
+// a subclass's Python getter never consulted (T20 slice 20-L, Ruling T20-25
+// L-3 (a)); only an event no App class declares them on (a duck) is asked
+// by attribute.
 // The walk holds what the Python locals held, for as long (dest, the
 // deref'd filter target, the resolved function, the owner and its bound
 // method, each until the next assignment to its name); when an error
@@ -127,7 +156,26 @@ PyObject* wrapper_process_event(PyObject* self, PyObject* event);
 // events.py, holds them; our design). Globals
 // (_freed_types, _SWEEP_SMALL, _release_id ...) are read from events'
 // namespace at each use (spec R5).
+// Native posts call this directly (Ruling OVR-1, slice 2b): a patch or an
+// instance attribute of AddEvent is seen by Python callers only. With the
+// TEST-ONLY post observer set (`event_set_post_observer`, Ruling OVR-5),
+// every post, native or Python, is handed to observer(manager, event, body)
+// before anything above runs, and the observer calls body(manager, event);
+// unset, one null check.
 PyObject* add_event(PyObject* self, PyObject* event);
+
+// `em.AddEvent(evt)` AS NATIVE CODE POSTS (Ruling OVR-1, slice 2b): on a
+// TGEventManager the C AddEvent above, through method_table::call_native (a
+// patch of the class or an instance attribute is not consulted); a manager
+// no App class declares AddEvent on is a TypeError and nothing is posted
+// (CPA-80, T20 slice 20-Z2: the stand-in arm, which asked such a manager by
+// attribute, is gone). NEW, or nullptr.
+PyObject* post(PyObject* em, PyObject* evt);
+
+// event_set_post_observer(fn_or_None), METH_FASTCALL: TEST-ONLY (Ruling
+// OVR-5; tests/helpers/event_posts.py). The conftest per-test reset clears
+// it.
+PyObject* set_post_observer(PyObject* module, PyObject* const* args, Py_ssize_t nargs);
 
 // Registration (Task 4), each METH_FASTCALL | METH_KEYWORDS with the
 // Python signature, statement for statement the bodies they replaced:
@@ -158,11 +206,12 @@ PyObject* add_method_handler(PyObject* self, PyObject* const* args, Py_ssize_t n
                              PyObject* kwnames);
 
 // TGEventManager.RemoveBroadcastHandler(event_type, dest_or_wrapper,
-// qualified_name_or_method, target=None), also installed as
-// RemoveBroadcastHandlerForInstance: the FIRST func entry whose object IS
-// `dest_or_wrapper` and whose name `==` the given one, else the first
-// method entry with that wrapper, an `==` method name and a live filter
-// that IS `target`; the scan walks the live list (an `==` may run Python).
+// qualified_name_or_method, target=None) (T20 slice 20-L deleted its
+// RemoveBroadcastHandlerForInstance alias, decision L-5): the FIRST func
+// entry whose object IS `dest_or_wrapper` and whose name `==` the given
+// one, else the first method entry with that wrapper, an `==` method name
+// and a live filter that IS `target`; the scan walks the live list (an
+// `==` may run Python).
 // Identity, not ==, for the object (SDK-forced: `_Stub.__eq__` is
 // type-based). A removed method entry leaves the dedupe index in step when
 // it was in step.
@@ -262,10 +311,19 @@ PyObject* remove_all_broadcast_handlers(PyObject* self, PyObject* const* args,
 PyObject* remove_broadcast_handlers_if(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                                        PyObject* kwnames);
 
+// RemoveBroadcastHandlersIf(methods=...) with a C test (Ruling OVR-1 slice
+// 4e-i: ai_teardown_native.h silence's predicate, no Python callable): the
+// same filter step over `manager`'s method handlers, `test(ctx, wrapper,
+// method_name)` answering 1 (drop) / 0 (keep) / -1 with an error. 0, or -1
+// with an error.
+int remove_broadcast_methods_if(PyObject* manager, int (*test)(void*, PyObject*, PyObject*),
+                                void* ctx);
+
 // event_bus_register(events_globals, wrapper_cls), METH_FASTCALL: hold
 // engine/appc/events.py's namespace (the globals the bodies read) and
-// `wrapper_cls`'s own GetPyWrapper and _owner_gone (the stock bodies that
-// run inline). Called by events.py at import (c_getters.register_event_bus).
+// `wrapper_cls`, TGPythonInstanceWrapper: for any instance of it the stock
+// GetPyWrapper and _owner_gone bodies run inline (it must have both).
+// Called by events.py at import (c_getters.register_event_bus).
 PyObject* register_bus(PyObject* module, PyObject* const* args, Py_ssize_t nargs);
 
 }  // namespace dauntless::host::event_bus

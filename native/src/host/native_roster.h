@@ -15,7 +15,7 @@
 //    ship's AI tick adds to a set not yet reached is ticked this tick, one
 //    it removes is not;
 //  - a member is yielded when its class flags in the index (pushed at add
-//    and by native_combat.reclassify, never an isinstance here) say it is a
+//    and the rock flag by its writer, never an isinstance here) say it is a
 //    ship and not a rock, read when the member is reached, one at a time, as
 //    the generator's isinstance tests were (the motion cursor reads a set's
 //    rows when it reaches the set; the AI walk runs Python between every two
@@ -115,7 +115,7 @@ std::int64_t current_handle(PyObject* obj, std::int64_t fallback);
 //   every entry in dict slot order, WITH multiplicity and LEAVING entries
 //   included (as `_objects` still holds them), whose record says ship
 //   (roster::Kind::Ships, iter_ships' rule: the add door's isinstance
-//   ShipClass, re-pushed by native_combat.reclassify; rocks included).
+//   ShipClass; rocks included).
 //   NEW references in `out`; an unknown set (never held a member) has none.
 int set_order(std::vector<PyObject*>& out);
 void set_ships(PyObject* set, std::vector<PyObject*>& out);

@@ -39,8 +39,10 @@
 //
 // Bindings (install):
 //   frame_system_id(name) -> int          the interned id of a system name
-//   combat_set_system_frame(h, sys, anchor)
-//                                         the row write (push_set_frame)
+//   test_set_row_put(set, set_in_manager=, frame=, profile_frame=)
+//                                         TEST ONLY: the Set rows' family put
+//                                         (the row frame's write itself is
+//                                         push_set_frame's, set_frames.h)
 //   frame_of_set(h) -> (sys, ax, ay, az)  ValueError: no live Set row
 //   frame_offset(a, b) -> (x, y, z)|None  frames.offset_between's rule;
 //                                         ValueError: an unnamed handle, a
@@ -88,7 +90,7 @@ std::optional<dauntless::combat::Vec3> offset_between(std::int64_t a,
 // throws pybind11::error_already_set on a Python error.
 void sync_manager();
 
-// `set`'s row handle (`__dict__["_nslot"]`), or -1 (none, not an int).
+// The row handle `set` carries (native_base.h), or -1 (none).
 std::int64_t handle_of(pybind11::handle set);
 
 // set_in_manager = `v` on the live Set row of each object in `sets`.
@@ -99,7 +101,7 @@ void refresh_member(pybind11::handle set,
                     const std::vector<pybind11::object>& order);
 
 // THE MEMBERSHIP'S OFF-MAIN RULE (Track A+B fix round 1, ruling AB-2; our
-// design). A set order pushed OFF native_combat._MAIN_IDENT's thread (a mod
+// design). A set order pushed OFF the main thread (a mod
 // thread's AddSet / RemoveSet: a real off-main caller) swaps the order at
 // once -- no compute reads it, as before Task A3 -- but writes no Set row:
 // a released compute (kernel M) writes the mirror and bumps its epoch, and
@@ -128,35 +130,38 @@ std::int64_t view_handle();
 // (audio_attach.cc) share; each keeps its own counts (passed in) and its
 // own handling of a raised read and of a returned point.
 //
-// offset_between_sets(a, b, python_offsets): frames.offset_between(a, b)
+// offset_between_sets(a, b, rowless_offsets): frames.offset_between(a, b)
 // over the Set rows (kept by push_set_frame's doors: ruling 9), Python's
 // rule -- the combat library's frames_internal.h detail::offset_between
 // without its set-manager membership refusal (Python's offset_between asks
 // none, and a viewed set outside the manager must still answer) -- one
 // set: zeros; two sets: the same system frame (an interned id >= 0, equal)
 // gives anchor_b - anchor_a, any other pair None (nullopt). A set with no
-// live Set row (no `_nslot`, another kind, a row freed since), or whose
-// frame is unresolved (frame_of raised at its door: Python would resolve
-// again), asks frames.offset_between itself, by attribute, counted in
-// `python_offsets` (the §12 rule). GIL held; a Python error throws
-// pybind11::error_already_set.
+// live Set row (no row, another kind, a row freed since), or whose frame is
+// unresolved (frame_of raised at its door), is a counted REFUSAL (T20 slice
+// 20-Xb X-2, Ruling T20-26): nullopt, `rowless_offsets` counted, one log
+// line per reason through THE ONCE TABLE (dev_log.h); no Python
+// offset is asked (every App Set has a row). GIL held; a Python error
+// throws pybind11::error_already_set.
 std::optional<dauntless::combat::Vec3> offset_between_sets(
-    PyObject* a, PyObject* b, std::int64_t& python_offsets);
+    PyObject* a, PyObject* b, std::int64_t& rowless_offsets);
 
-// sim_world_location(obj, python_locations, out, point): `obj.
-// GetWorldLocation()`, the SIM pose. Where the call would reach the stock
-// fixed getter (method_getters' verdict, g_loc_verdicts: the type resolves
-// it so, the instance dict lacks the name) its body runs here: `self.
-// _xform` read, the transform store's position, as getters_rosters.cc
-// planet_location reads it -- kDoubles, `out` filled (no point built).
-// Where the getter builds its point its own way, or a class has its own
-// GetWorldLocation (called by attribute, counted in `python_locations`:
-// §12, the 9+10 patch rule), kPoint with the returned object in `point`,
-// for the caller to read. kRaised: the read raised, the Python error set
-// (the reconcile propagates it; the pump drops the record on an
-// Exception). A failed verdict lookup throws pybind11::error_already_set.
+// sim_world_location(obj, entry, out, point): `obj.GetWorldLocation()`, the
+// SIM pose, for an ObjectClass (routed by TYPE, objects::is_object_class:
+// Ruling CPA-17 OD-A1; a patched or overridden GetWorldLocation is never
+// called). Its C getter's body runs here: `self._xform` read, the transform
+// store's position, as getters_rosters.cc planet_location reads it --
+// kDoubles, `out` filled (no point built). Where the getter builds its
+// point its own way, kPoint with the returned object in `point`, for the
+// caller to read. kRaised: the read raised, the Python error set (the
+// reconcile propagates it; the pump drops the record on an Exception).
+// An `obj` that is no ObjectClass has no native record and no Python path:
+// RuntimeError "<entry>: no native record (<type>)", thrown as
+// pybind11::error_already_set (both callers check the thread at their door,
+// before this; neither can hand one today: the set index's ship records
+// and the pump's row owners are ObjectClass by construction).
 enum class SimLocation { kDoubles, kPoint, kRaised };
-SimLocation sim_world_location(PyObject* obj, std::int64_t& python_locations,
+SimLocation sim_world_location(PyObject* obj, const char* entry,
                                dauntless::combat::Vec3& out,
                                pybind11::object& point);
 

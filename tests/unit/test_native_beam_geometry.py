@@ -7,6 +7,8 @@ compares the `combat_test_*` binding with the Python function of the same name
 BY float.hex(): no tolerance anywhere. docs/reference/engine/native-combat/
 k2-beams-map.md sections 1.2-1.5 and F3-F18 are the specification.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import random
@@ -15,6 +17,7 @@ import sys
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -31,6 +34,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import oracle_k2  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 SEED = 20261031
 CASES = 2000
@@ -71,7 +75,7 @@ class World:
 @pytest.fixture
 def world():
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     w = World()
     w.set = App.SetClass_Create()
     App.g_kSetManager.AddSet(w.set, "native_beam_geometry")
@@ -80,9 +84,9 @@ def world():
     w.warbird = _ship("Warbird1", "warbird", at=(0.0, 600.0, 0.0))
     for ship in (w.galaxy, w.vorcha, w.warbird):
         w.set.AddObjectToSet(ship, ship.GetName())
-    w.phasers = list(w.galaxy._phaser_system._children)
-    w.vorcha_banks = list(w.vorcha._phaser_system._children)
-    w.warbird_banks = list(w.warbird._phaser_system._children)
+    w.phasers = list(_sm.get(w.galaxy.GetPhaserSystem(), '_children'))
+    w.vorcha_banks = list(_sm.get(w.vorcha.GetPhaserSystem(), '_children'))
+    w.warbird_banks = list(_sm.get(w.warbird.GetPhaserSystem(), '_children'))
     assert w.phasers and w.vorcha_banks and w.warbird_banks
     try:
         yield w
@@ -91,7 +95,7 @@ def world():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _hx(p):
@@ -127,9 +131,9 @@ def _rand_vec(rng, scale=1.0):
 
 
 def _mount_random(rng, sub):
-    sub._position = _rand_vec(rng, 3.0)
-    sub._direction = _rand_vec(rng, 1.0)
-    sub._up = _rand_vec(rng, 1.0)
+    _sm.put(sub, _position=_rand_vec(rng, 3.0))
+    _sm.put(sub, _direction=_rand_vec(rng, 1.0))
+    _sm.put(sub, _up=_rand_vec(rng, 1.0))
 
 
 def _xyz(p):
@@ -147,15 +151,15 @@ def test_strip_emit_matches(world):
         bank = rng.choice(banks)
         _mount_random(rng, bank)
         mode = i % 12
-        bank._length = {
+        _sm.put(bank, _length={
             1: 0.0, 2: -1.5, 3: NAN, 4: -0.0,
-        }.get(mode, rng.uniform(0.0, 6.0))
+        }.get(mode, rng.uniform(0.0, 6.0)))
         lo, hi = sorted((rng.uniform(-3.5, 3.5), rng.uniform(-3.5, 3.5)))
         if mode == 5:                    # reversed authored width: always lo
             lo, hi = hi, lo
         if mode == 6:
             lo, hi = -math.pi, math.pi
-        bank._arc_width_lo, bank._arc_width_hi = lo, hi
+        _tv = lo, hi; _sm.put(bank, _arc_width_lo=_tv[0]); _sm.put(bank, _arc_width_hi=_tv[1])
         centre = bank._emitter_world_position()
         tw = TGPoint3(*(rng.uniform(-2000.0, 2000.0) for _ in range(3)))
         if mode == 7:                    # exactly the centre: zero projections
@@ -163,8 +167,8 @@ def test_strip_emit_matches(world):
         elif mode == 8:                  # NaN target: atan2 of NaN, then clamp
             tw = TGPoint3(NAN, 1.0, 2.0)
         elif mode == 9:                  # no ship: the centre comes back
-            bank._parent_ship = None
-            bank._parent_subsystem = None
+            _sm.put(bank, _parent_ship=None)
+            _sm.put(bank, _parent_subsystem=None)
             tw = TGPoint3(*(rng.uniform(-9.0, 9.0) for _ in range(3)))
         want = bank._strip_emit_position(tw)
         try:
@@ -172,8 +176,8 @@ def test_strip_emit_matches(world):
                 _slot(bank), _xyz(tw), False)
         finally:
             if mode == 9:
-                bank._parent_ship = w.galaxy if bank in w.phasers else (
-                    w.vorcha if bank in w.vorcha_banks else w.warbird)
+                _sm.put(bank, _parent_ship=w.galaxy if bank in w.phasers else (
+                    w.vorcha if bank in w.vorcha_banks else w.warbird))
         assert _hx(got) == _hx(want), mode
 
 
@@ -182,13 +186,13 @@ def test_strip_zero_projection_is_positive_zero_yaw(world):
     never atan2(+-0, +-0) = pi or -0.0."""
     w = world
     bank = w.phasers[0]
-    bank._length = 2.0
-    bank._arc_width_lo, bank._arc_width_hi = -math.pi, math.pi
+    _sm.put(bank, _length=2.0)
+    _tv = -math.pi, math.pi; _sm.put(bank, _arc_width_lo=_tv[0]); _sm.put(bank, _arc_width_hi=_tv[1])
     # Every forward component negative: fwd_proj is -0.0 and right_proj +0.0,
     # so an un-guarded atan2(+0.0, -0.0) would give pi.
     w.galaxy.SetMatrixRotation(TGMatrix3())
-    bank._direction = TGPoint3(-1.0, -1.0, -1.0)
-    bank._up = TGPoint3(1.0, 2.0, 4.0)
+    _sm.put(bank, _direction=TGPoint3(-1.0, -1.0, -1.0))
+    _sm.put(bank, _up=TGPoint3(1.0, 2.0, 4.0))
     centre = bank._emitter_world_position()
     for tw in (TGPoint3(centre.x, centre.y, centre.z),
                TGPoint3(centre.x, centre.y, centre.z + 1.0)):
@@ -200,8 +204,8 @@ def test_strip_zero_projection_is_positive_zero_yaw(world):
 def test_strip_reversed_width_clamps_to_lo(world):
     w, rng = world, random.Random(SEED + 1)
     bank = w.phasers[0]
-    bank._length = 3.0
-    bank._arc_width_lo, bank._arc_width_hi = 1.0, -1.0
+    _sm.put(bank, _length=3.0)
+    _tv = 1.0, -1.0; _sm.put(bank, _arc_width_lo=_tv[0]); _sm.put(bank, _arc_width_hi=_tv[1])
     for _ in range(300):
         tw = TGPoint3(*(rng.uniform(-500.0, 500.0) for _ in range(3)))
         want = bank._strip_emit_position(tw)
@@ -219,27 +223,27 @@ def test_dwell_matches(world):
     for i in range(CASES):
         bank = rng.choice(banks)
         mode = i % 10
-        bank._firing = rng.random() < 0.8
-        bank._beam_on_countdown = {
+        _sm.put(bank, _firing=rng.random() < 0.8)
+        _sm.put(bank, _beam_on_countdown={
             1: 0.0, 2: NAN, 3: -0.0, 4: 1e-300,
-        }.get(mode, rng.choice((0.0, -0.1, 0.3, 0.66)))
-        bank._dwell = {
+        }.get(mode, rng.choice((0.0, -0.1, 0.3, 0.66))))
+        _sm.put(bank, _dwell={
             5: 0.5, 6: NAN, 7: math.nextafter(0.5, 1.0),
             8: math.nextafter(0.5, 0.0),
-        }.get(mode, rng.uniform(0.0, 1.0))
+        }.get(mode, rng.uniform(0.0, 1.0)))
         dt = rng.choice((1.0 / 60.0, 0.1, 0.0, 0.5, rng.uniform(0.0, 0.3)))
         got = _h.combat_test_accumulate_dwell(_slot(bank), dt)
         want = bank.accumulate_dwell(dt)
         assert (got[0].hex(), got[1].hex()) == (
-            float(want).hex(), float(bank._dwell).hex()), mode
+            float(want).hex(), float(_sm.get(bank, '_dwell')).hex()), mode
         # The binding reports and writes nothing: the row still holds the
         # value the Python wrote LAST iteration's pushes, so re-prime it.
-        bank._dwell = rng.choice((0.0, 0.25, 0.5, 0.75, NAN, -0.0))
+        _sm.put(bank, _dwell=rng.choice((0.0, 0.25, 0.5, 0.75, NAN, -0.0)))
         got = _h.combat_test_take_dwell(_slot(bank))
-        before = bank._dwell
+        before = _sm.get(bank, '_dwell')
         want = bank.take_dwell()
         assert (got[0].hex(), got[1].hex()) == (
-            float(want).hex(), float(bank._dwell).hex())
+            float(want).hex(), float(_sm.get(bank, '_dwell')).hex())
         assert float(got[0]).hex() == float(before).hex()
         assert got[1].hex() == (0.0).hex()
 
@@ -247,22 +251,22 @@ def test_dwell_matches(world):
 def test_dwell_exact_boundary(world):
     w = world
     bank = w.phasers[0]
-    bank._firing = True
-    bank._beam_on_countdown = 0.0
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _beam_on_countdown=0.0)
     for dwell in (0.5, math.nextafter(0.5, 1.0), math.nextafter(0.5, 0.0)):
-        bank._dwell = dwell
+        _sm.put(bank, _dwell=dwell)
         got = _h.combat_test_accumulate_dwell(_slot(bank), 0.0166)
         want = bank.accumulate_dwell(0.0166)
         assert got[0].hex() == float(want).hex()
-        assert got[1].hex() == float(bank._dwell).hex()
+        assert got[1].hex() == float(_sm.get(bank, '_dwell')).hex()
 
 
 def test_dwell_does_not_write(world):
     w = world
     bank = w.phasers[0]
-    bank._firing = True
-    bank._beam_on_countdown = 0.0
-    bank._dwell = 0.7
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _beam_on_countdown=0.0)
+    _sm.put(bank, _dwell=0.7)
     _h.combat_test_accumulate_dwell(_slot(bank), 0.1)
     _h.combat_test_take_dwell(_slot(bank))
     assert _h.combat_dump(_slot(bank))["_dwell"] == 0.7
@@ -287,7 +291,7 @@ def _aim_case(rng, w, ship, target, sub_pool):
     else:
         ship.SetTargetSubsystem(rng.choice(sub_pool))
         ship.set_manual_target_offset(_rand_vec(rng, 8.0))
-        ship._use_target_offset = False      # stored but not in use
+        ship_members.put(ship, _use_target_offset=False)      # stored but not in use
     target.SetScale(rng.choice((1.0, 3.0, rng.uniform(0.0, 6.0))))
     return mode
 
@@ -297,7 +301,7 @@ def test_aim_point_matches(world):
     w, rng = world, random.Random(SEED + 3)
     for _ in range(CASES):
         target = rng.choice((w.vorcha, w.warbird))
-        pool = list(target._phaser_system._children)
+        pool = list(_sm.get(target.GetPhaserSystem(), '_children'))
         _aim_case(rng, w, w.galaxy, target, pool)
         want_p, want_sub = oracle_k2._phaser_aim_point(w.galaxy, target)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
@@ -313,17 +317,17 @@ def test_lock_on_other_ship_aim_matches(world):
     for _ in range(CASES):
         target = rng.choice((w.vorcha, w.warbird))
         other = w.warbird if target is w.vorcha else w.vorcha
-        pool = list(other._phaser_system._children) + list(
-            w.galaxy._phaser_system._children)
+        pool = list(_sm.get(other.GetPhaserSystem(), '_children')) + list(
+            _sm.get(w.galaxy.GetPhaserSystem(), '_children'))
         _place(rng, w.galaxy)
         _place(rng, target)
         _place(rng, other)
         w.galaxy.SetTarget(target)
         sub = rng.choice(pool)
         if rng.random() < 0.15:              # a lock with no ship at all
-            saved = (sub._parent_ship, sub._parent_subsystem)
-            sub._parent_ship = None
-            sub._parent_subsystem = None
+            saved = (_sm.get(sub, '_parent_ship'), _sm.get(sub, '_parent_subsystem'))
+            _sm.put(sub, _parent_ship=None)
+            _sm.put(sub, _parent_subsystem=None)
         else:
             saved = None
         w.galaxy.SetTargetSubsystem(sub)
@@ -336,7 +340,7 @@ def test_lock_on_other_ship_aim_matches(world):
             assert got_sub == _slot(sub)
         finally:
             if saved is not None:
-                sub._parent_ship, sub._parent_subsystem = saved
+                _tv = saved; _sm.put(sub, _parent_ship=_tv[0]); _sm.put(sub, _parent_subsystem=_tv[1])
 
 
 def test_manual_aim_point_matches(world):
@@ -348,7 +352,7 @@ def test_manual_aim_point_matches(world):
         target.SetScale(rng.choice((1.0, 3.0, 0.0, -2.0, rng.uniform(0.0, 6.0))))
         w.galaxy.set_manual_target_offset(_rand_vec(rng, 12.0))
         w.galaxy.SetTargetSubsystem(rng.choice(
-            [None] + list(target._phaser_system._children)))
+            [None] + list(_sm.get(target.GetPhaserSystem(), '_children'))))
         want_p, want_sub = oracle_k2._phaser_aim_point(w.galaxy, target)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(target), False)
@@ -385,7 +389,7 @@ class _At:
 
 def test_resolve_bank_aim_world_at_matches(world):
     """The arc gate's aim with a world POINT target (the lock's mount)."""
-    from engine.appc import weapon_subsystems as ws
+    from tests.helpers import oracle_weapon_geometry as _owg
     w, rng = world, random.Random(SEED + 7)
     for i in range(CASES):
         _place(rng, w.galaxy)
@@ -402,7 +406,7 @@ def test_resolve_bank_aim_world_at_matches(world):
             point = (NAN, 1.0, 2.0)
         else:
             point = _xyz(rng.choice(w.vorcha_banks).GetWorldLocation())
-        want = ws._resolve_bank_aim_world(bank, _At(point))
+        want = _owg._resolve_bank_aim_world(bank, _At(point))
         got = _h.combat_test_resolve_bank_aim_world_at(
             _slot(bank), point, False)
         assert _hx(got) == _hx(want), mode
@@ -452,8 +456,10 @@ def test_posed_lock_ship_throws(world):
 
 def test_aim_point_falls_back_for_a_non_ship_firer(world):
     w = world
-    obj = App.ObjectClass_Create("plain") if hasattr(App, "ObjectClass_Create") \
-        else None
+    # A real non-ship App object (App.ObjectClass_Create is a stub whose
+    # object carries no native base, so it cannot own a row: Task 5).
+    from engine.appc.objects import ObjectClass
+    obj = ObjectClass()
     if obj is None:
         pytest.skip("no ObjectClass_Create")
     nc.register(obj, "Object")
@@ -521,9 +527,9 @@ def test_world_radius_matches(world):
     w, rng = world, random.Random(SEED + 9)
     for i in range(CASES):
         ship = rng.choice((w.galaxy, w.vorcha, w.warbird))
-        ship._radius = rng.choice((rng.uniform(0.0, 40.0), 0.0, -3.0, NAN))
-        ship._scale = rng.choice((1.0, 0.0, -2.0, NAN, INF, -INF,
-                                  rng.uniform(0.0, 9.0)))
+        obj_members.put(ship, _radius=rng.choice((rng.uniform(0.0, 40.0), 0.0, -3.0, NAN)))
+        obj_members.put(ship, _scale=rng.choice((1.0, 0.0, -2.0, NAN, INF, -INF,
+                                  rng.uniform(0.0, 9.0))))
         want = collisions.world_radius(ship)
         got = _h.combat_test_world_radius(_slot(ship))
         assert got.hex() == float(want).hex()
@@ -556,11 +562,11 @@ def test_shields_block_matches(world, monkeypatch):
             shields.TurnOn()
         else:
             shields.TurnOff()
-        shields._condition = rng.choice((shields._max_condition, 0.0,
-                                         shields._max_condition * 0.1))
-        shields._destroyed = rng.random() < 0.1
+        _sm.put(shields, _condition=rng.choice((_sm.get(shields, '_max_condition'), 0.0,
+                                         _sm.get(shields, '_max_condition') * 0.1)))
+        _sm.put(shields, _destroyed=rng.random() < 0.1)
         if target is w.warbird:
-            cloak._cloak_state = rng.choice((0, 1, 2, 3))
+            _sm.put(cloak, _cloak_state=rng.choice((0, 1, 2, 3)))
         npc_off = rng.random() < 0.5
         player = rng.choice((None, w.galaxy, target, w.warbird))
         monkeypatch.setattr(cheats, "disable_npc_shields_active",
@@ -575,7 +581,7 @@ def test_shields_block_matches(world, monkeypatch):
 
 def test_shields_block_no_shield_subsystem(world):
     w = world
-    w.galaxy._shield_subsystem = None
+    ship_members.put(w.galaxy, _shield_subsystem=None)
     assert combat.shields_block(w.galaxy) is False
     assert _h.combat_test_shields_block(_slot(w.galaxy), False, -1) is False
 
@@ -598,13 +604,16 @@ def test_shields_block_dev_cheat_player_exemption(world, monkeypatch):
 
 def test_shields_block_throws_for_unrepresentable_targets(world):
     w = world
-    obj = App.ObjectClass_Create("plain") if hasattr(App, "ObjectClass_Create") \
-        else None
+    # A real non-ship App object (App.ObjectClass_Create is a stub whose
+    # object carries no native base, so it cannot own a row: Task 5).
+    from engine.appc.objects import ObjectClass
+    obj = ObjectClass()
     if obj is not None:
         nc.register(obj, "Object")
         with pytest.raises(ValueError):
             _h.combat_test_shields_block(_slot(obj), False, -1)
-    _h.combat_set_i(_slot(w.vorcha), nc._fid("is_ship_class"), 0)
+    from tests.helpers import class_fact_patch
+    class_fact_patch.write_without(w.vorcha, "is_ship_class")
     with pytest.raises(ValueError):
         _h.combat_test_shields_block(_slot(w.vorcha), False, -1)
     with pytest.raises(ValueError):
@@ -623,9 +632,9 @@ def _bubble_case(rng, w, i):
         half[rng.randrange(3)] = rng.choice((0.0, -1.0))
     if mode == 2:
         half[0] = NAN
-    ship._shield_hull_box = (tuple(centre), tuple(half))
-    ship._scale = rng.choice((1.0, 3.0, 0.0, -1.0, NAN, rng.uniform(0.1, 5.0))
-                             ) if mode in (3, 4, 5) else 1.0
+    ship_members.put(ship, _shield_hull_box=(tuple(centre), tuple(half)))
+    obj_members.put(ship, _scale=rng.choice((1.0, 3.0, 0.0, -1.0, NAN, rng.uniform(0.1, 5.0))
+                             ) if mode in (3, 4, 5) else 1.0)
     pos = ship.GetWorldLocation()
     d = _rand_vec(rng, 1.0)
     n = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z) or 1.0
@@ -674,7 +683,7 @@ def test_bubble_nan_point_is_a_point_not_none(world):
     comes back, not None (map F16)."""
     w = world
     ship = w.galaxy
-    ship._shield_hull_box = ((0.0, 0.0, 0.0), (10.0, 10.0, 10.0))
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (10.0, 10.0, 10.0)))
     origin = TGPoint3(NAN, 100.0, 0.0)
     d = TGPoint3(0.0, -1.0, 0.0)
     want = combat.shield_bubble_entry(ship, origin, d, 1000.0)
@@ -686,7 +695,7 @@ def test_bubble_nan_point_is_a_point_not_none(world):
 
 def test_bubble_without_a_box_is_none(world):
     w = world
-    w.galaxy._shield_hull_box = None
+    ship_members.put(w.galaxy, _shield_hull_box=None)
     o, d = TGPoint3(0.0, 500.0, 0.0), TGPoint3(0.0, -1.0, 0.0)
     assert combat.shield_bubble_entry(w.galaxy, o, d, 1000.0) is None
     assert _h.combat_test_shield_bubble_entry(
@@ -694,31 +703,31 @@ def test_bubble_without_a_box_is_none(world):
     # Owned since Stage 7b Task 3: a malformed box is refused (counted) and
     # the row keeps its unset box (spec 2026-11-18 §5.2).
     with pytest.raises(TypeError):
-        w.galaxy._shield_hull_box = "malformed"
-    assert w.galaxy._shield_hull_box is None
+        ship_members.put(w.galaxy, _shield_hull_box="malformed")
+    assert ship_members.get(w.galaxy, '_shield_hull_box') is None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 1000.0) is None
 
 
 def test_deleting_the_hull_box_unsets_the_row(world):
-    """`del ship._shield_hull_box` (test_shield_bubble_entry does it) writes
-    None (owned since Stage 7b Task 3, spec 2026-11-18 §8.4: the attribute
-    always exists and reads None when unset), so the kernel reads no box."""
+    """Writing None to the hull box (the TEST-ONLY member write, as
+    test_shield_bubble_entry does) unsets the record's box: the member reads
+    None when unset (Stage 7b Task 3, spec 2026-11-18 §8.4; a record member
+    since T20 slice 20-M2), so the kernel reads no box; a second None write
+    is still None, no raise."""
     w = world
     o, d = TGPoint3(0.0, 5000.0, 0.0), TGPoint3(0.0, -1.0, 0.0)
-    w.galaxy._shield_hull_box = ((0.0, 0.0, 0.0), (10.0, 10.0, 10.0))
+    ship_members.put(w.galaxy, _shield_hull_box=((0.0, 0.0, 0.0), (10.0, 10.0, 10.0)))
     assert combat.shield_bubble_entry(w.galaxy, o, d, 10000.0) is not None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 10000.0) is not None
-    del w.galaxy._shield_hull_box
-    assert w.galaxy._shield_hull_box is None
+    ship_members.put(w.galaxy, _shield_hull_box=None)
+    assert ship_members.get(w.galaxy, '_shield_hull_box') is None
     assert combat.shield_bubble_entry(w.galaxy, o, d, 10000.0) is None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 10000.0) is None
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
-    del w.galaxy._shield_hull_box           # again: still None, no raise
-    assert w.galaxy._shield_hull_box is None
+    ship_members.put(w.galaxy, _shield_hull_box=None)           # again: still None, no raise
+    assert ship_members.get(w.galaxy, '_shield_hull_box') is None
 
 
 def test_stale_handle_throws(world):

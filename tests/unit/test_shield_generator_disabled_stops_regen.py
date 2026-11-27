@@ -3,7 +3,7 @@ regenerates nothing, without mutating _charge_per_second. Repair restores
 regen at the original rates, refilling from zero. Measured on the original
 exe (stbc-oracle bible §5.3 S6, `regen_gen{50,20}_face50`): below the
 generator's DisabledPercentage all six faces read 0 immediately."""
-import pytest
+from tests.helpers import sub_members as _sm
 
 from engine.appc.subsystems import ShieldSubsystem
 from tests.helpers.subsystem_stage import tick_subsystem
@@ -18,9 +18,9 @@ def _generator(condition=100.0, max_condition=100.0, disabled_percentage=0.75):
     """
     s = ShieldSubsystem("ShieldGen")
     s.TurnOn()
-    s._max_condition = max_condition
-    s._condition = condition
-    s._disabled_percentage = disabled_percentage
+    _sm.put(s, _max_condition=max_condition)
+    _sm.put(s, _condition=condition)
+    _sm.put(s, _disabled_percentage=disabled_percentage)
     for f in range(s.NUM_SHIELDS):
         s.SetMaxShields(f, 1000.0)
         s.SetShieldChargePerSecond(f, 50.0)
@@ -68,11 +68,7 @@ def test_disabled_generator_preserves_charge_per_second():
     assert s.GetCurrentShields(s.FRONT_SHIELDS) == 50.0
 
 
-def test_disabled_generator_still_takes_damage():
-    """ApplyDamage is independent of Update — drain still works on whatever
-    charge is stored (Update has not run here, so the face still holds)."""
-    s = _generator()
-    s.SetCondition(10.0)
-    overflow = s.ApplyDamage(s.FRONT_SHIELDS, 200.0)   # face at 0.5: leaks 12 %
-    assert overflow == pytest.approx(24.0)
-    assert s.GetCurrentShields(s.FRONT_SHIELDS) == pytest.approx(324.0)
+# Retired (C runtime phase 2 Task 12): test_disabled_generator_still_takes_
+# damage drove ShieldSubsystem.ApplyDamage, deleted with combat._apply_hit. A
+# hit on a ship whose generator is disabled leaves the faces alone
+# (shields_block): tests/unit/test_combat_skips_disabled_shields.py.

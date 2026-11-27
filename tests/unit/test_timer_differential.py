@@ -15,6 +15,7 @@ first ``DAUNTLESS_TIMER_SEED0`` (default 0).
 """
 from __future__ import annotations
 
+from tests.helpers import obj_ids  # noqa: E402
 import gc
 import gzip
 import os
@@ -39,7 +40,7 @@ def test_a_run_restores_the_managers_gc_and_registry(mode):
     from engine.core import ids
     game, real = App.g_kTimerManager, App.g_kRealtimeTimerManager
     was, threshold, err = gc.isenabled(), gc.get_threshold(), sys.stderr
-    strong = len(ids._registry)
+    strong = obj_ids.strong_count()
     diff.run(_SEED0, "live", n_ops=80, mode=mode)
     assert App.g_kTimerManager is game
     assert App.g_kRealtimeTimerManager is real
@@ -48,7 +49,7 @@ def test_a_run_restores_the_managers_gc_and_registry(mode):
     assert gc.get_freeze_count() == 0
     assert sys.stderr is err
     assert diff._HANDLER_MODULE not in sys.modules
-    assert len(ids._registry) == strong     # real_bus's managers released
+    assert obj_ids.strong_count() == strong     # the run's managers released
 
 
 # -- the fuzz -------------------------------------------------------------
@@ -208,17 +209,20 @@ def _release_order(impl, n, raise_at=None):
     finaliser; one tick (whose ``raise_at``-th delivery raises). The order
     their finalisers run in, once the tick (and any traceback) is gone."""
     import weakref
+    from engine.appc.events import TGEventManager
+    from engine.core import ids
+    from tests.helpers import event_posts
     create, manager_cls, _reset = diff._impl(impl)
-    mgr = manager_cls(diff._EventManager("G"))
+    em = TGEventManager()
+    mgr = manager_cls(em)
     order = []
     fired = []
 
-    def add_event(ev):
+    def add_event(ev, _orig):
         fired.append(ev)
         if len(fired) - 1 == raise_at:
             raise diff.HandlerError("delivery %d" % raise_at)
 
-    mgr._event_manager.AddEvent = add_event
     for i in range(n):
         t = create()
         t.SetTimerStart(0.0)
@@ -230,15 +234,17 @@ def _release_order(impl, n, raise_at=None):
     was = gc.isenabled()
     gc.disable()
     try:
-        try:
-            mgr.tick(1.0)
-        except diff.HandlerError:
-            pass
+        with event_posts.observing(add_event, em):
+            try:
+                mgr.tick(1.0)
+            except diff.HandlerError:
+                pass
         after = list(order)
     finally:
         if was:
             gc.enable()
     mgr._timers.clear()
+    ids.unregister(em.GetObjID())
     return after, order
 
 
@@ -262,3 +268,37 @@ def test_an_aborted_walk_releases_its_timers_in_the_oracles_order(raise_at):
     live, live_all = _release_order("live", 6, raise_at)
     assert live == list(range(raise_at - 1, -1, -1)), live
     assert live_all == live + list(range(raise_at, 6)), live_all
+
+
+def test_a_dying_table_releases_its_timers_in_insertion_order():
+    """The timer table's dealloc releases its values in place, in the order
+    `_timers.clear()` releases them (no container built: checkpoint A sweep
+    A9a item 11)."""
+    import weakref
+    from engine.appc.events import TGEventManager
+    from engine.core import ids
+    create, manager_cls, _reset = diff._impl("live")
+    em = TGEventManager()
+    ids.unregister(em.GetObjID())
+    mgr = manager_cls(em)
+    order = []
+    for i in range(6):
+        t = create()
+        t.SetTimerStart(100.0)
+        t.SetDelay(0.0)
+        t.SetEvent(i)
+        mgr.AddTimer(t)
+        weakref.finalize(t, order.append, i)
+        del t
+    table = mgr._timers
+    del mgr
+    gc.collect()
+    assert order == [] and len(table) == 6      # the table alone holds them
+    was = gc.isenabled()
+    gc.disable()
+    try:
+        del table                               # its dealloc, not tp_clear
+        assert order == [0, 1, 2, 3, 4, 5]
+    finally:
+        if was:
+            gc.enable()

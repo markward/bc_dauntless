@@ -7,9 +7,8 @@ a shape-aware collision test descends, and the reason it matters is CONCAVITY.
 A starbase's docking bay is a void BETWEEN hull pieces. Measured against the
 real geometry: FinishedUndocking leaves the ship ~125 GU from the starbase
 centre while its model-wide bound is ~150 GU, so with a single sphere the ship
-reads as *inside the station* the whole way out. collision_avoidance then flags
-it every tick — `_need_to_avoid` returns True unconditionally for anything
-already within personal_space + radius — and since you cannot steer out of
+reads as *inside the station* the whole way out. the AvoidObstacles scan then flags
+it every tick (anything already within personal_space + radius is flagged) and since you cannot steer out of
 something you are inside, the evasive scorer picks an arbitrary heading and
 commands AVOID_SAFE_SPEED (full impulse). Live symptom: undock from Starbase 12
 and the ship is yanked around by an invisible obstacle, lurching to 3969 kph
@@ -141,7 +140,7 @@ def test_a_ship_with_no_cached_pieces_is_never_inside():
 # ── Culling: a hull is up to kMaxHullBoundLeaves pieces ──────────────────────
 #
 # A FedStarbase decomposes into 128 of them, so the narrow phase is 128x128 and
-# collision_avoidance walks 128 per obstacle per tick. hull_spheres_world builds
+# the collisions fallback walks 128 per obstacle per tick. hull_spheres_world builds
 # a TGPoint3 and runs a matrix multiply for every one, which is the real cost —
 # not the arithmetic that follows. hull_spheres_near does the rejection first,
 # in the ship's own body frame where no per-piece transform is needed, and

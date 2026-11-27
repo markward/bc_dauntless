@@ -20,11 +20,12 @@ from engine.appc.tg_ui import st_widgets
 from engine.appc.windows import TacticalControlWindow
 from engine.core.game import Episode, Game, Mission, _set_current_game
 from engine.sdk_ui.widgets.ship_display import _reset_create_count as _reset_ship_display
+from tests.helpers import ship_members
 
 
 def test_bound_fire_script_is_an_optimized_fire_script():
     import AI.Preprocessors
-    ship = ShipClass(); ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    ship = ShipClass(); ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
     node = PreprocessingAI_Create(ship, "Fire")
     node.SetPreprocessingMethod(AI.Preprocessors.FireScript("X"), "Update")
     inst = node.GetPreprocessingInstance()
@@ -39,7 +40,7 @@ def test_bound_fire_script_is_an_optimized_fire_script():
 
 def test_other_preprocessors_are_not_optimized_fire_scripts():
     import AI.Preprocessors
-    ship = ShipClass(); ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    ship = ShipClass(); ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
     node = PreprocessingAI_Create(ship, "Alert")
     node.SetPreprocessingMethod(AI.Preprocessors.AlertLevel(App.ShipClass.RED_ALERT), "Update")
     assert not isinstance(node.GetPreprocessingInstance(), App.OptimizedFireScript)
@@ -50,7 +51,7 @@ def test_fire_script_non_lethal_mro_is_trivial():
     OptimizedFireScript) with no diamond and no surprise resolution order --
     guards against a future refactor of `_non_lethal_class`'s `bases` tuple."""
     import AI.Preprocessors
-    ship = ShipClass(); ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    ship = ShipClass(); ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
     node = PreprocessingAI_Create(ship, "Fire")
     node.SetPreprocessingMethod(AI.Preprocessors.FireScript("X"), "Update")
     inst = node.GetPreprocessingInstance()
@@ -69,7 +70,7 @@ def _mk_ship(name):
     exception (see the task brief)."""
     s = ShipClass()
     s.SetName(name)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
     impulse = ImpulseEngineSubsystem("IES")
     impulse.SetMaxSpeed(120.0)
     s.SetImpulseEngineSubsystem(impulse)

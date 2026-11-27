@@ -1,5 +1,6 @@
 // native/src/host/instance_id_type.cc -- see instance_id_type.h.
 #include "instance_id_type.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <Python.h>
 
@@ -70,8 +71,8 @@ bool code_of(PyObject* o, std::int64_t& code) {
 void install(py::module_& m) {
     py::class_<scenegraph::InstanceId>(
         m, "InstanceId", py::custom_type_setup([](PyHeapTypeObject* heap) {
-            heap->ht_type.tp_hash = hash_slot;
-            heap->ht_type.tp_richcompare = richcompare_slot;
+            heap->ht_type.tp_hash = cxx_errors::guarded<&hash_slot>;
+            heap->ht_type.tp_richcompare = cxx_errors::guarded<&richcompare_slot>;
             g_type = &heap->ht_type;
         }))
         .def(py::init<>())

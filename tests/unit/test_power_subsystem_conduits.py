@@ -7,6 +7,7 @@ Pins the new interface added in Task 2 of the power-management plan:
 - StealPower drains main battery only, returns float amount taken
 - StealPowerFromReserve drains backup battery only, returns float amount taken
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import PowerSubsystem
 from engine.appc.properties import PowerProperty
 
@@ -57,11 +58,11 @@ def test_steal_power_is_reservoir_specific():
 def test_conduit_fields_exist_on_fresh_instance():
     """Task 2 internal fields must be present after __init__."""
     ps = PowerSubsystem("Warp Core")
-    assert ps._main_conduit_current == 0.0
-    assert ps._backup_conduit_current == 0.0
-    assert ps._interval_elapsed == 0.0
-    assert ps._power_dispensed == 0.0
-    assert ps._power_wanted_total == 0.0
+    assert _sm.get(ps, '_main_conduit_current') == 0.0
+    assert _sm.get(ps, '_backup_conduit_current') == 0.0
+    assert _sm.get(ps, '_interval_elapsed') == 0.0
+    assert _sm.get(ps, '_power_dispensed') == 0.0
+    assert _sm.get(ps, '_power_wanted_total') == 0.0
 
 
 def test_get_power_dispensed_and_wanted_accessors():

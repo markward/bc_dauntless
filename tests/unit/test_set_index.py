@@ -5,6 +5,8 @@ did: same objects, same order, a new list each call.
 Spec: docs/superpowers/specs/2026-11-05-phase6-engine-stages-native-design.md
 §4.1; plan docs/superpowers/plans/2026-11-07-phase6-ai-p1-set-index.md.
 """
+from tests.helpers import obj_ids  # noqa: E402
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import ast
 import gc
 import os
@@ -133,18 +135,19 @@ def test_exit_handlers_still_see_the_leaving_object(monkeypatch):
     assert set_index.ships_in(s) == (other,)
 
 
-def test_rock_conversion_moves_buckets():
-    from engine.rocks.rock import RockClass, maybe_become_rock
+def test_rock_conversion_keeps_the_ship_bucket():
+    """A rock is a flag (C runtime phase 2 Task 12): the conversion moves no
+    class bucket; the rock stays a CT_SHIP member."""
+    from engine.rocks.rock import is_rock, maybe_become_rock
     s = SetClass()
     ship = _ship("Asteroid 1")
     s.AddObjectToSet(ship, "Asteroid 1")
     assert s.GetClassObjectList(App.CT_SHIP) == [ship]
-    assert s.GetClassObjectList(RockClass) == []
 
     ship.SetGenus(App.GENUS_ASTEROID)
     assert maybe_become_rock(ship) is True
 
-    assert s.GetClassObjectList(RockClass) == [ship]
+    assert is_rock(ship) and type(ship) is ShipClass
     assert s.GetClassObjectList(App.CT_SHIP) == [ship]
 
 
@@ -158,7 +161,7 @@ def _clear_other_holders():
     from engine.core import ids
     hl.reset_mission_state(None)
     contact_index.reset()
-    ids._registry.clear()
+    obj_ids.strong_clear()
     gc.collect()
 
 
@@ -251,9 +254,11 @@ def test_reset_forgets_every_set():
         import _dauntless_host as _h
         from engine.appc import set_index
         from engine.appc.sets import SetClass
-        from engine.appc.ships import ShipClass_Create
+        from engine.appc.ships import ShipClass
         s = SetClass()
-        s.AddObjectToSet(ShipClass_Create("A"), "A")
+        # A bare ship: before configure() a ship has no native record and
+        # ShipClass_Create's slot setters refuse (C runtime phase 2 Task 13).
+        s.AddObjectToSet(ShipClass(), "A")
         assert _h.set_index_tracked()["sets"] >= 1
         set_index.reset()
         t = _h.set_index_tracked()
@@ -286,7 +291,7 @@ def test_set_lists_survive_a_collection_inside_the_binding():
                 s = SetClass()
                 s.AddObjectToSet(x, "x")
                 s._cycle = s  # garbage only to the cycle collector
-                ids._registry.pop(s.GetObjID(), None)
+                _h.ids_strong_pop(s.GetObjID())
             del s
             drain = [[] for _ in range(200)]  # the list freelist, emptied
             gc.set_threshold(1, 10, 10)
@@ -315,11 +320,12 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         faulthandler.enable()
         import App
         import _dauntless_host as _h
+        from _dauntless_host import native_set_handle
         from App import Nebula
         from engine.appc import set_index  # configures the binding
         from engine.appc.ships import ShipClass
 
-        class FakeSet:
+        class FakeSet(_h.NativeBase):
             # The doors write a set's own read-only member dicts.
             def __init__(self):
                 self._objects = _h.SetMembers()
@@ -331,11 +337,12 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
                     False, False)
 
         SHIP, NEB = rec(True, True, 7), rec(True)
-        ship = object.__new__(ShipClass)
+        ship = ShipClass.__new__(ShipClass)
         ship._xform = _h.transform_alloc()  # ship_positions reads its position
-        ship.__dict__["_radius"] = 2.0  # combat_collidables reads GetRadius
-        ship.__dict__["_scale"] = 1.0
-        neb = object.__new__(Nebula)
+        # combat_collidables reads GetRadius: the native record's (C
+        # runtime phase 2 Task 8), parked on a bare instance.
+        _h.object_set_members(ship, _radius=2.0, _scale=1.0)
+        neb = Nebula.__new__(Nebula)
         keep = FakeSet()  # a live set the member-returning bindings read
         _h.set_door_add(keep, "ship", ship, SHIP)
         _h.set_door_add(keep, "neb", neb, NEB)
@@ -343,21 +350,24 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         # (a set apart, so the rosters above never see the planet).
         from engine.appc.planet import Planet
         pkeep = FakeSet()
-        pkeep.__dict__["_nslot"] = 3 << 60  # a Set handle
-        planet = object.__new__(Planet)
-        planet._xform = _h.transform_alloc()
-        planet.__dict__.update(_radius=3.0, _scale=1.0, _hidden=False,
-                               _containing_set=pkeep)
-        _h.set_door_add(pkeep, "planet", planet, rec(planet=True))
         # The step's ship: its containing set is read from its Object row,
         # which owns it (Stage 7d Task 5). A -2 there reads the keep, as
-        # ObjectClass's OwnedRef does (pkeep's handle names no live row).
+        # ObjectClass's OwnedRef does: written through the set doors' own
+        # write (object_set_containing_set) while pkeep has no handle yet,
+        # so the row holds -2 and the keep is pkeep (T20 slice 20-G5b: the
+        # generic combat_set_ref is gone).
         from engine.appc import native_combat as nc
-        carrier = FakeSet()
+        carrier = ShipClass.__new__(ShipClass)
         ch = _h.combat_register(nc._kind("Object"), py_id=id(carrier))
-        _h.combat_set_ref(ch, nc._fid("_containing_set"),
-                          nc.REF_UNREPRESENTABLE)
-        carrier.__dict__.update(_nslot=ch, _containing_set_keep=pkeep)
+        native_set_handle(carrier, ch)
+        _h.object_set_containing_set(carrier, pkeep)
+        assert _h.combat_dump(ch)["_containing_set"] == nc.REF_UNREPRESENTABLE
+        native_set_handle(pkeep, 3 << _h.COMBAT_KIND_SHIFT)  # a Set handle
+        planet = Planet.__new__(Planet)
+        planet._xform = _h.transform_alloc()
+        _h.object_set_members(planet, _radius=3.0, _scale=1.0, _hidden=False)
+        _h.object_set_containing_set(planet, pkeep)
+        _h.set_door_add(pkeep, "planet", planet, rec(planet=True))
 
         def k2_planets():
             sets, rows = _h.combat_k2_planets([carrier], None)
@@ -481,46 +491,10 @@ def test_a_raising_class_test_leaves_no_half_built_bucket():
         _Boom.bad = None
 
 
-class _Thing:
-    pass
-
-
-class _NotThing:
-    pass
-
-
-class _BoomThing(type):
-    armed = False
-
-    def __instancecheck__(cls, obj):
-        if _BoomThing.armed:
-            raise RuntimeError("class test raised")
-        return type(obj) is _Thing
-
-
-class _PickyThing(metaclass=_BoomThing):
-    pass
-
-
-def test_a_raising_reclassification_leaves_no_stale_bucket_in_any_set():
-    """A class test raising while one set re-tests a reclassified object
-    still re-tests (and so erases) the other sets' buckets: none keeps the
-    object under its old class."""
-    a = _Thing()
-    s1, s2 = SetClass(), SetClass()
-    s1.AddObjectToSet(a, "A")
-    s2.AddObjectToSet(a, "A")
-    assert set_index.class_objects(s1, _PickyThing) == [a]
-    assert set_index.class_objects(s2, _PickyThing) == [a]
-    a.__class__ = _NotThing
-    _BoomThing.armed = True
-    try:
-        with pytest.raises(RuntimeError):
-            _h.set_index_reclassified(a, False)
-    finally:
-        _BoomThing.armed = False
-    assert set_index.class_objects(s1, _PickyThing) == []
-    assert set_index.class_objects(s2, _PickyThing) == []
+# (T20 slice 20-Xb X-6: test_a_raising_reclassification_leaves_no_stale_bucket_
+# in_any_set is retired with the set_index_reclassified binding, deleted with
+# set_index.on_reclassified, its only caller: no class change exists in the
+# engine, so nothing re-tests an object's class once a set holds it.)
 
 
 def test_a_removed_object_is_released():
@@ -867,15 +841,15 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
     real = set_index._push
 
     def ids(objs):
-        return [o.__dict__.get("_nslot", -2) for o in objs]
+        return [-2 if handle_of(o) is None else handle_of(o) for o in objs]
 
     def spy(pSet):
         ships = contact_index.ships_in(pSet)
         nebulae = contact_index.nebulae_in(pSet)
         seen.append((pSet.GetName(), [o.GetName() for o in ships],
                      [o.GetName() for o in nebulae]))
-        if "_nslot" in pSet.__dict__:
-            row = _h.combat_dump(pSet.__dict__["_nslot"])
+        if handle_of(pSet) is not None:
+            row = _h.combat_dump(handle_of(pSet))
             assert (row["ships"], row["nebulae"]) == (ids(ships), ids(nebulae))
         return real(pSet)
 
@@ -887,7 +861,10 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
     neb = App.MetaNebula_Create(0.6, 0.35, 0.72, 145.0, 10.5, "i.tga", "e.tga")
     neb.SetName("Neb")
     monkeypatch.setattr(set_index, "_push", spy)
-    monkeypatch.setattr(native_combat, "push_set_members",
+    # No main-thread round trip: the doors write the row in C, never
+    # through the binding a Set's registration calls (T20 slice 20-I3b:
+    # the deleted native_combat.push_set_members' one call).
+    monkeypatch.setattr(_h, "set_index_write_contacts",
                         lambda pSet: pytest.fail("a main-thread round trip"))
 
     pSet.AddObjectToSet(a, "A")
@@ -1038,10 +1015,8 @@ def test_set_order_follows_every_write_of_the_managers_dict(monkeypatch):
 
 def test_rock_flag_at_add_and_reclassify():
     """The index's rock flag (the native rosters' rock test) is
-    isinstance(obj, RockClass) at add, and after native_combat.reclassify;
-    the ship flag likewise."""
-    from engine.appc import native_combat
-    from engine.rocks.rock import RockClass, RockClass_Create
+    the object record's rock flag at add, and after the flag's writer."""
+    from engine.rocks.rock import RockClass_Create
     sets = App.g_kSetManager._sets
     saved = dict(sets)
     try:
@@ -1054,11 +1029,9 @@ def test_rock_flag_at_add_and_reclassify():
         s.AddObjectToSet(ship, "Turned")
         assert [o for o, _h_ in _h.combat_roster("ships")] == [rock, ship]
         assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == [ship]
-        ship.__class__ = RockClass
-        native_combat.reclassify(ship)
+        _h._test_set_rock(ship, True)
         assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == []
-        ship.__class__ = ShipClass
-        native_combat.reclassify(ship)
+        _h._test_set_rock(ship, False)
         assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == [ship]
     finally:
         sets.clear()
@@ -1125,7 +1098,7 @@ def test_replacing_the_current_manager_pushes_its_order(monkeypatch):
 # multiplicity; R2: a lazy roster skips a collected ship). Each kind is
 # compared with the Python scan it stands for:
 #   ships / non_rock_ships / rocks  ship_iter.iter_ships / _non_rock / _rocks
-#   collidables     collisions.iter_collidables' class filter, BEFORE its
+#   collidables     tests/helpers/collision_diff.iter_collidables' class filter, BEFORE its
 #                   GetRadius() > 0 filter (the radius is read per row by
 #                   the consumer, Task 3) and without the debris-chunk tail
 #   planets         the K2 planet walk's class filter (isinstance Planet,
@@ -1147,13 +1120,13 @@ _SHIP_KINDS = ("ships", "non_rock_ships", "rocks")
 def _admits(kind, obj):
     """The class filter of the Python scan `kind` stands for, read now."""
     from engine.appc.planet import Planet, Sun
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import is_rock
     if kind == "ships":
         return isinstance(obj, ShipClass)
     if kind == "non_rock_ships":
-        return isinstance(obj, ShipClass) and not isinstance(obj, RockClass)
+        return isinstance(obj, ShipClass) and not is_rock(obj)
     if kind == "rocks":
-        return isinstance(obj, ShipClass) and isinstance(obj, RockClass)
+        return isinstance(obj, ShipClass) and is_rock(obj)
     if kind == "planets":
         return isinstance(obj, Planet)
     if kind == "planets_no_sun":
@@ -1161,7 +1134,7 @@ def _admits(kind, obj):
     if kind == "collidables":
         return isinstance(obj, (ShipClass, Planet))
     if kind == "delete_me":
-        return bool(obj.__dict__.get("_delete_me", False))
+        return bool(_h.object_delete_me(obj))
     raise AssertionError(kind)
 
 
@@ -1182,7 +1155,7 @@ def _python_scan(kind):
             if not objs:
                 continue
             out.extend(obj for _name, obj in list(objs.items())
-                       if obj.__dict__.get("_delete_me", False))
+                       if _h.object_delete_me(obj))
         return out
     # iter_collidables / the K2 planet walk: every set in _sets order, each
     # set's _objects in slot order, the class filter.
@@ -1300,8 +1273,7 @@ class _World:
 
     def op(self, exclude_reclassify=()):
         """One random door op; returns its name (for failure messages)."""
-        from engine.appc import native_combat
-        from engine.rocks.rock import RockClass
+        from engine.rocks.rock import is_rock
         rng = self.rng
         held = self.held()
         name = rng.choice(("add", "add", "add", "overwrite", "readd", "remove",
@@ -1332,15 +1304,15 @@ class _World:
                 rng.choice(self.sets).AddObjectToSet(rng.choice(members),
                                                      self.fresh("alias"))
         elif name == "reclassify":
-            # The rock conversion (engine/rocks/rock.py) is the only
-            # __class__ swap; both directions, as the existing flag test.
+            # The rock flag (rocks_native.h THE FLAG; the deleted
+            # RockClass swap's stand-in), both directions, as the existing
+            # flag test.
             cands = [o for o in self.pool
-                     if type(o) in (ShipClass, RockClass) and self.holders(o)
+                     if type(o) is ShipClass and self.holders(o)
                      and id(o) not in exclude_reclassify]
             if cands:
                 o = rng.choice(cands)
-                o.__class__ = RockClass if type(o) is ShipClass else ShipClass
-                native_combat.reclassify(o)
+                _h._test_set_rock(o, not is_rock(o))
         elif name == "order":
             sets = App.g_kSetManager._sets
             how = rng.choice(("move_last", "alias", "drop", "new", "back"))
@@ -1386,7 +1358,7 @@ def test_planet_sun_and_delete_me_flags_at_the_doors(_own_sets):
             == [ship, planet, sun])
     assert _h.combat_roster_objects("delete_me") == []
     sun.SetDeleteMe(1)
-    assert sun.__dict__["_delete_me"] is True
+    assert _h.object_delete_me(sun) is True
     ship.SetDeleteMe(1)
     assert [o for o, _ in _h.combat_roster_objects("delete_me")] == [ship, sun]
     ship.SetDeleteMe(0)
@@ -1437,7 +1409,8 @@ def test_collidables_then_the_radius_filter_is_iter_collidables(_own_sets):
     zeroed = _h.combat_roster_objects("collidables")[0][0]
     zeroed.SetRadius(0.0)               # the radius filter has work to do
     chunks = list(debris_chunk.live())
-    members = list(collisions.iter_collidables())
+    from tests.helpers import collision_diff
+    members = list(collision_diff.iter_collidables())
     members = members[:len(members) - len(chunks)]
     got = [o for o, _hd in _h.combat_roster_objects("collidables")
            if o.GetRadius() > 0.0]
@@ -1469,11 +1442,9 @@ def test_review_focus_1_two_identifiers_list_twice_in_every_roster(_own_sets):
 
 
 def test_review_focus_2_a_reclassified_rock_moves_between_rosters(_own_sets):
-    """A rock reclassified (``__class__`` swap + native_combat.reclassify)
-    mid-session moves between the ships / non-rock / rock rosters and stays
-    a collidable, in its slot."""
-    from engine.appc import native_combat
-    from engine.rocks.rock import RockClass
+    """A ship made a rock (the rock flag's writer) mid-session moves
+    between the ships / non-rock / rock rosters and stays a collidable, in
+    its slot."""
     s = SetClass()
     _own_sets["S"] = s
     first, turned, last = _ship("First"), _ship("Turned"), _ship("Last")
@@ -1484,15 +1455,13 @@ def test_review_focus_2_a_reclassified_rock_moves_between_rosters(_own_sets):
         return [o.GetName() for o, _ in _h.combat_roster_objects(kind)]
 
     assert names("non_rock_ships") == ["First", "Turned", "Last"]
-    turned.__class__ = RockClass
-    native_combat.reclassify(turned)
+    _h._test_set_rock(turned, True)
     _assert_all_rosters()
     assert names("non_rock_ships") == ["First", "Last"]
     assert names("rocks") == ["Turned"]
     assert names("ships") == ["First", "Turned", "Last"]
     assert names("collidables") == ["First", "Turned", "Last"]
-    turned.__class__ = ShipClass
-    native_combat.reclassify(turned)
+    _h._test_set_rock(turned, False)
     _assert_all_rosters()
     assert names("rocks") == []
     assert names("non_rock_ships") == ["First", "Turned", "Last"]
@@ -1556,8 +1525,6 @@ def test_review_focus_3_named_mid_walk_cases(_own_sets):
     reached yet is not, a later one removed from the set being walked still
     is (the snapshot); a later member reclassified to a rock is tested when
     reached."""
-    from engine.appc import native_combat
-    from engine.rocks.rock import RockClass
     s1, s2 = SetClass(), SetClass()
     _own_sets["S1"] = s1
     _own_sets["S2"] = s2
@@ -1583,8 +1550,7 @@ def test_review_focus_3_named_mid_walk_cases(_own_sets):
                 s2.AddObjectToSet(ahead, "Ahead")
                 s2.RemoveObjectFromSet("D")       # not reached: gone
                 s1.RemoveObjectFromSet("C")       # snapshot: still seen
-                b.__class__ = RockClass           # reached later: tested then
-                native_combat.reclassify(b)
+                _h._test_set_rock(b, True)        # reached later: tested then
         return out
 
     def restore():
@@ -1592,8 +1558,7 @@ def test_review_focus_3_named_mid_walk_cases(_own_sets):
         s2.RemoveObjectFromSet("Ahead")
         s2.AddObjectToSet(d, "D")
         s1.AddObjectToSet(c, "C")
-        b.__class__ = ShipClass
-        native_combat.reclassify(b)
+        _h._test_set_rock(b, False)
         s2.RemoveObjectFromSet("E")   # D was re-added last: E after it again
         s2.AddObjectToSet(e, "E")
 
@@ -1692,7 +1657,6 @@ def _assert_tick_list_is_iter_ships(monkeypatch, where=""):
     from engine.appc import native_combat
     with monkeypatch.context() as mp:
         mp.setattr(ship_iter, "iter_ships", _no_python_walk)
-        mp.setattr(host_loop, "_iter_ships", _no_python_walk, raising=False)
         got = host_loop._all_ships_for_tick()
         # The tick's list in the host since Stage 11+12 Task B2: the same
         # read, its handles held for the step scan (combat_step_roster).

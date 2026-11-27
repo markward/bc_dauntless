@@ -25,6 +25,8 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from engine.appc import effect_queue
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 SQRT3 = math.sqrt(3.0)
 HALF = (232.0, 322.0, 70.0)
@@ -32,8 +34,8 @@ HALF = (232.0, 322.0, 70.0)
 
 def _target(at=(0.0, 0.0, 0.0), shields_up=True):
     s = ShipClass_Create("Target")
-    s._hull = HullSubsystem("Hull")
-    s._hull.SetMaxCondition(100000.0)
+    ship_members.put(s, _hull=HullSubsystem("Hull"))
+    s.GetHull().SetMaxCondition(100000.0)
     ss = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, 100000.0)
@@ -41,8 +43,8 @@ def _target(at=(0.0, 0.0, 0.0), shields_up=True):
         ss.TurnOff()
     s.SetShieldSubsystem(ss)
     s.SetTranslateXYZ(*at)
-    s._shield_hull_box = ((0.0, 0.0, 0.0), HALF)
-    s._radius = 400.0
+    ship_members.put(s, _shield_hull_box=((0.0, 0.0, 0.0), HALF))
+    obj_members.put(s, _radius=400.0)
     return s
 
 

@@ -30,6 +30,7 @@
 #include "dauntless/combat/mirror.h"
 #include "frames_rows.h"
 #include "getters_internal.h"
+#include "objects_native.h"
 #include "gil_guard.h"
 #include "store_offmain.h"
 #include "sys_module.h"
@@ -67,9 +68,8 @@ std::vector<RecordPtr>& table() {
 
 // The §12 counts (audio_attach_counts; zeroed by audio_attach_clear).
 std::int64_t g_python_nodes = 0;
-std::int64_t g_python_locations = 0;
 std::int64_t g_python_containing = 0;
-std::int64_t g_python_offsets = 0;
+std::int64_t g_rowless_offsets = 0;
 
 PyObject* name_of(PyObject*& slot, const char* text) {
     if (slot == nullptr && (slot = PyUnicode_InternFromString(text)) == nullptr)
@@ -176,9 +176,9 @@ bool point_of(PyObject* loc, Vec3& out) {
 
 // frames.offset_between(view, set): THE HOST FRAME RULE (frames_rows.h
 // offset_between_sets, shared with the scene reconcile; final review W-6),
-// counted in python_offsets.
+// counted in rowless_offsets (refused: no Python offset).
 std::optional<Vec3> offset_between(PyObject* a, PyObject* b) {
-    return frames_rows::offset_between_sets(a, b, g_python_offsets);
+    return frames_rows::offset_between_sets(a, b, g_rowless_offsets);
 }
 
 // node_world_position's frame step on an already-vetted position.
@@ -191,13 +191,13 @@ bool in_view(PyObject* view, PyObject* node_set, Vec3& pos) {
 }
 
 // The ROW owner's GetWorldLocation: the shared SIM pose read (frames_rows.h
-// sim_world_location, the scene reconcile's; final review W-6), a class's
-// own counted in python_locations. A raised read is location_failed's; a
-// returned point is vetted by point_of.
+// sim_world_location, the scene reconcile's; final review W-6), the owner
+// routed by TYPE to its C getter's store read (checkpoint A sweep A6-4d).
+// A raised read is location_failed's; a returned point is vetted by
+// point_of.
 bool owner_location(PyObject* owner, Vec3& out) {
     py::object loc;
-    switch (frames_rows::sim_world_location(owner, g_python_locations, out,
-                                            loc)) {
+    switch (frames_rows::sim_world_location(owner, "audio_pump", out, loc)) {
         case frames_rows::SimLocation::kDoubles: return true;
         case frames_rows::SimLocation::kRaised: return location_failed();
         case frames_rows::SimLocation::kPoint: break;
@@ -205,14 +205,20 @@ bool owner_location(PyObject* owner, Vec3& out) {
     return point_of(loc.ptr(), out);
 }
 
-// _ObjectNodeRef.GetContainingSet: owner.GetContainingSet(), the C slot
-// getter (counted when the type resolves anything else).
+// _ObjectNodeRef.GetContainingSet: owner.GetContainingSet() as native code
+// calls it -- an ObjectClass owner's C getter (objects_native.h
+// containing_set_of; checkpoint A sweep A8c-4, M7: a patch or an override
+// is seen by Python callers only). Only an owner that is no ObjectClass is
+// asked by attribute, counted (python_containing).
 py::object owner_set(PyObject* owner) {
+    if (objects::is_object_class(owner)) {
+        PyObject* s = objects::containing_set_of(owner);
+        if (s == nullptr) throw py::error_already_set();
+        return py::reinterpret_steal<py::object>(s);
+    }
+    ++g_python_containing;
     static PyObject* name = nullptr;
     name_of(name, "GetContainingSet");
-    PyObject* found = _PyType_Lookup(Py_TYPE(owner), name);  // borrowed
-    if (found == nullptr || !Py_IS_TYPE(found, &PyMethodDescr_Type))
-        ++g_python_containing;
     PyObject* r = PyObject_CallMethodNoArgs(owner, name);
     if (r == nullptr) throw py::error_already_set();
     return py::reinterpret_steal<py::object>(r);
@@ -302,7 +308,7 @@ void clear() {
     std::vector<RecordPtr> gone;
     gone.swap(table());
     for (const RecordPtr& r : gone) r->live = false;
-    g_python_nodes = g_python_locations = g_python_containing = g_python_offsets = 0;
+    g_python_nodes = g_python_containing = g_rowless_offsets = 0;
     // `gone` released here, the table already empty.
 }
 
@@ -389,13 +395,13 @@ void install(py::module_& m) {
         [] {
             py::dict d;
             d["python_nodes"] = g_python_nodes;
-            d["python_locations"] = g_python_locations;
             d["python_containing"] = g_python_containing;
-            d["python_offsets"] = g_python_offsets;
+            d["rowless_offsets"] = g_rowless_offsets;
             return d;
         },
-        "The §12 counts: NODE-record reads, owner locations / containing "
-        "sets a class's own method answered, offsets Python answered.");
+        "The §12 counts: NODE-record reads, containing sets of owners "
+        "that are no ObjectClass (asked by attribute), offsets Python "
+        "answered.");
     m.def(
         "audio_attach_clear",
         [] {

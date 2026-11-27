@@ -2,6 +2,7 @@
 MinFiringCharge).  Records target/offset, flips _firing, calls SFX.
 Accepts target=None per spec (PR 2b's projectile fires forward).
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 from engine.appc.subsystems import PhaserBank, PulseWeapon, TractorBeam, PhaserSystem
@@ -14,9 +15,9 @@ def _charged_bank():
     parent = PhaserSystem("Phasers")
     parent.TurnOn()
     parent.AddChildSubsystem(bank)
-    bank._max_charge = 5.0
-    bank._min_firing_charge = 3.0
-    bank._charge_level = 5.0
+    _sm.put(bank, _max_charge=5.0)
+    _sm.put(bank, _min_firing_charge=3.0)
+    _sm.put(bank, _charge_level=5.0)
     return bank
 
 
@@ -30,14 +31,14 @@ def test_an_idle_bank_needs_min_firing_charge_and_a_lit_one_fires_to_empty():
     0 (stbc-oracle results_win_charge: Galaxy and Sovereign banks preset to
     0.1-2.9 never fire, and light on reaching 3.0)."""
     bank = _charged_bank()
-    bank._charge_level = 2.0  # below min_firing_charge, idle: cannot start
+    _sm.put(bank, _charge_level=2.0)  # below min_firing_charge, idle: cannot start
     assert bank.CanFire() == 0
-    bank._charge_level = 3.0
+    _sm.put(bank, _charge_level=3.0)
     assert bank.CanFire() == 1
-    bank._firing = 1          # lit: sustains below MinFiringCharge
-    bank._charge_level = 2.0
+    _sm.put(bank, _firing=1)          # lit: sustains below MinFiringCharge
+    _sm.put(bank, _charge_level=2.0)
     assert bank.CanFire() == 1
-    bank._charge_level = 0.0
+    _sm.put(bank, _charge_level=0.0)
     assert bank.CanFire() == 0
 
 
@@ -69,8 +70,8 @@ def test_fire_records_target_and_offset():
         enemy.SetTranslateXYZ(p.x + d.x * 100.0, p.y + d.y * 100.0,
                               p.z + d.z * 100.0)
     bank.Fire(target=enemy, offset="hit_point")
-    assert bank._target is enemy
-    assert bank._target_offset is None
+    assert _sm.get(bank, '_target') is enemy
+    assert _sm.get(bank, '_target_offset') is None
 
 
 def test_fire_records_tgpoint3_offset():
@@ -88,7 +89,7 @@ def test_fire_records_tgpoint3_offset():
     off = TGPoint3()
     off.x, off.y, off.z = 1.0, 2.0, 3.0
     bank.Fire(target=enemy, offset=off)
-    got = bank._target_offset
+    got = _sm.get(bank, '_target_offset')
     assert (got.x, got.y, got.z) == (1.0, 2.0, 3.0)
 
 
@@ -97,12 +98,12 @@ def test_fire_with_none_target_succeeds():
     bank = _charged_bank()
     bank.Fire(target=None, offset=None)
     assert bank.IsFiring() == 1
-    assert bank._target is None
+    assert _sm.get(bank, '_target') is None
 
 
 def test_fire_no_ops_when_empty():
     bank = _charged_bank()
-    bank._charge_level = 0.0
+    _sm.put(bank, _charge_level=0.0)
     bank.Fire(target=None, offset=None)
     assert bank.IsFiring() == 0
 
@@ -147,9 +148,9 @@ def test_fire_falls_back_to_bare_name_when_no_start_variant():
     parent = PhaserSystem("TractorParent")  # any WeaponSystem will do for IsOn()
     parent.TurnOn()
     parent.AddChildSubsystem(beam)
-    beam._max_charge = 1.0
-    beam._min_firing_charge = 0.5
-    beam._charge_level = 1.0
+    _sm.put(beam, _max_charge=1.0)
+    _sm.put(beam, _min_firing_charge=0.5)
+    _sm.put(beam, _charge_level=1.0)
     prop = PhaserProperty("Tractor Hardpoint")
     prop.SetFireSound("Tractor Beam")
     beam.SetProperty(prop)
@@ -197,13 +198,13 @@ def test_pulse_weapon_shares_canfire_gating():
     parent = PhaserSystem("PulseSystem")
     parent.TurnOn()
     parent.AddChildSubsystem(pulse)
-    pulse._max_charge = 2.0
-    pulse._min_firing_charge = 1.0
-    pulse._normal_discharge_rate = 1.0        # cost 1.0 at MED
-    pulse._charge_level = 2.0
+    _sm.put(pulse, _max_charge=2.0)
+    _sm.put(pulse, _min_firing_charge=1.0)
+    _sm.put(pulse, _normal_discharge_rate=1.0)        # cost 1.0 at MED
+    _sm.put(pulse, _charge_level=2.0)
     assert pulse.CanFire() == 1
     # Below the per-shot cost gates CanFire off.
-    pulse._charge_level = 0.5
+    _sm.put(pulse, _charge_level=0.5)
     assert pulse.CanFire() == 0
 
 
@@ -214,9 +215,9 @@ def test_pulse_weapon_fire_no_module_is_no_op():
     parent = PhaserSystem("PulseSystem")
     parent.TurnOn()
     parent.AddChildSubsystem(pulse)
-    pulse._max_charge = 2.0
-    pulse._min_firing_charge = 1.0
-    pulse._charge_level = 2.0
+    _sm.put(pulse, _max_charge=2.0)
+    _sm.put(pulse, _min_firing_charge=1.0)
+    _sm.put(pulse, _charge_level=2.0)
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         pulse.Fire(None, None)  # must not raise
     assert pulse.IsFiring() == 0

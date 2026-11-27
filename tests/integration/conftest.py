@@ -8,6 +8,8 @@ import pytest
 import App
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.math import TGPoint3
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _setup_input_chain(ship):
@@ -48,7 +50,7 @@ def combat_set():
     torpedo, collision or splash only reaches objects in its own FRAME
     (engine.systems.frames), and objects in one set are always one frame.
     Unregistered, so no set walk sees it; a torpedo joins it through its
-    shooter (projectiles._join_source_set)."""
+    shooter (projectiles.register's set join)."""
     return App.SetClass_Create()
 
 
@@ -83,7 +85,7 @@ def galaxy_red(combat_set):
     _setup_input_chain(ship)
     ship.SetAlertLevel(ShipClass.RED_ALERT)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
-    ship._containing_set = combat_set
+    obj_members.set_containing_set(ship, combat_set)
 
     yield ship
 
@@ -109,21 +111,21 @@ def target_ship_at(combat_set, monkeypatch):
         tgt = ShipClass_Create("Target")
         hull = HullSubsystem("Hull")
         hull.SetMaxCondition(hull_max)
-        tgt._hull = hull
+        ship_members.put(tgt, _hull=hull)
         tgt.SetWorldLocation(TGPoint3(x, y, z))
-        tgt._containing_set = combat_set
-        tgt._radius = radius
+        obj_members.set_containing_set(tgt, combat_set)
+        obj_members.put(tgt, _radius=radius)
         # Provide GetRadius accessor (some code paths read it). Through
         # monkeypatch: a bare class assignment outlived the test and made
         # every later native-combat step see ShipClass as patched.
         monkeypatch.setattr(type(tgt), "GetRadius",
-                            lambda self: self._radius)
+                            lambda self: self.GetBaseRadius())
         if shields_strength > 0.0:
             from engine.appc.subsystems import ShieldSubsystem
             from engine.appc.properties import ShieldProperty
             shields = ShieldSubsystem("Shields")
             for f in range(ShieldProperty.NUM_SHIELDS):
                 shields.SetMaxShields(f, shields_strength)
-            tgt._shield_subsystem = shields
+            ship_members.put(tgt, _shield_subsystem=shields)
         return tgt
     return make

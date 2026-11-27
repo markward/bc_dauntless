@@ -4,8 +4,8 @@ and §9 R2).
 
 ``tests/fixtures/collision_vectors.json.gz``: per case of
 ``tests/helpers/collision_diff.VECTOR_CASES`` (the native differential's
-scenes and the directed ones: a planet impact, chunk-ship, chunk-chunk, an
-ASK, disabled masks, a handler lowering a later pair's shields mid-walk, a
+scenes and the directed ones: a planet impact, chunk-ship, chunk-chunk,
+disabled masks, a handler lowering a later pair's shields mid-walk, a
 handler removing a member mid-walk), today's collision stage frame by
 frame: the ``_emit_*`` calls and event posts in order, each ``apply_hit``
 call's normalised arguments, the hits, every collidable's pose and overlay
@@ -17,6 +17,12 @@ BLOCKED after Task 0 (diagnose, then Mark rules), never re-recorded.
 The recorders' Python (the deleted engine bodies they recorded) is gone
 (Stage 11+12 Task P): the vectors can no longer be re-recorded, so the
 whole-file drift test is retired and every replay below is the contract.
+
+The ``ask`` case is RETIRED (T20 slice 20-J, spec §10 ruling 23; Ruling
+T20-23, consented: a representation retirement, its behaviour vector is
+``p2_collision_behaviour``): the pair it handed to Python is now a counted
+refusal (tests/unit/test_collision_refusals.py). It was removed from the
+file BY KEY; every other case's bytes are unchanged.
 """
 import pytest
 
@@ -96,8 +102,8 @@ def test_the_file_covers_every_collision_path(monkeypatch):
     cc = cases["chunk_chunk"]
     assert [h for r in _frames(cc) for h in r["hits"]
             if h[0].startswith("C") and h[1].startswith("C")]
-    # ASK: pairs handed to Python.
-    assert cases["ask"][-1]["counts"]["asks"] > 0
+    # The far rock meets the duck's shields' pair only past the cull: no
+    # refusal (``asks`` counts refused pairs since T20 slice 20-J).
     assert cases["far_rock"][-1]["counts"]["asks"] == 0
     # Masks: the exempted pair touches only once the mask is lifted.
     masks = cases["masks"]

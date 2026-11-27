@@ -4,7 +4,7 @@ tests/unit/test_ai_due_time_walking.py proves the scheduling CONTRACT, but it
 proves it against a test double (`_handler`) installed into _DISPATCH_BY_TYPE
 that makes its own _note_due calls. So the load-bearing invariant --
 
-    every site that gates on `game_time >= ai._next_update_time` must call
+    every site that gates on `game_time >= ai_fields.attr(ai, "_next_update_time")` must call
     _note_due with that time, or its node oversleeps
 
 -- was asserted only of the double, never of _tick_plain / _tick_preprocessing /
@@ -32,6 +32,8 @@ from engine.appc.ai import (ArtificialIntelligence, PlainAI, PreprocessingAI,
                             PriorityListAI)
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE, US_DORMANT
 from engine.core import ids as core_ids
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 TICK = 1.0 / 60.0
@@ -43,7 +45,7 @@ def _Ship(ai):
     from engine.appc.ships import ShipClass
     ship = ShipClass()
     ship.SetName("S")
-    ship._ai = ai
+    ship_members.put(ship, _ai=ai)
     return ship
 
 
@@ -87,7 +89,7 @@ def drive(monkeypatch):
         """`on_walk(game_time)`: called at each roster walk of the tree
         (tests/helpers/ai_walk_spy.py)."""
         ship = _Ship(ai)
-        ai._ship = ship
+        ai_fields.set(ai, "_ship", ship)
         monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", max_sleep)
         # The roster is the real sets (read through the set index).
         roster_sets(monkeypatch, [("S", [ship])])
@@ -118,7 +120,7 @@ def test_a_real_PlainAI_runs_as_often_asleep_as_awake(drive, interval):
     asleep = _Script(interval)
     for script, max_sleep in ((awake, 0), (asleep, 4)):
         ai = PlainAI()
-        ai._script_instance = script
+        ai_fields.set(ai, "_script_instance", script)
         drive(ai, ticks=60, max_sleep=max_sleep)
 
     assert asleep.runs == awake.runs, (
@@ -160,7 +162,7 @@ def test_a_dormant_preprocessing_child_is_re_probed_as_promptly_asleep(drive):
         root = PriorityListAI()
         root.AddAI(child, 1)
         drive(root, ticks=60, max_sleep=max_sleep)
-        assert child._status == US_DORMANT
+        assert ai_fields.attr(child, "_status") == US_DORMANT
         counts.append(pre.runs)
 
     assert counts[1] == counts[0], (
@@ -295,7 +297,7 @@ def _unrecorded_core_gates(text):
 def test_every_due_time_gate_in_the_walk_core_records_its_due_time():
     """Stage 5c Tasks 6-7: `_tick_plain`'s and `_tick_preprocessing`'s
     gates, and `_tick_priority_list`'s dormant-child probe gate
-    (`_note_due_ret(child._next_update_time) and game_time >= ...`), run in
+    (`_note_due_ret(ai_fields.attr(child, "_next_update_time")) and game_time >= ...`), run in
     native/src/combat/src/ai_walk.cc. Each function there that compares the
     game time with a row's `ain_next_update_time` must call `note_due(`, or
     carry `// due-gate-exempt: <reason>`."""
@@ -355,7 +357,7 @@ def test_a_node_that_just_ran_does_not_force_a_walk_on_the_very_next_tick(
     """
     walks = []
     ai = PlainAI()
-    ai._script_instance = _Script(0.5)      # 30 ticks: far past the 4-tick cap
+    ai_fields.set(ai, "_script_instance", _Script(0.5))  # 30 ticks: far past the 4-tick cap
     drive(ai, ticks=12, max_sleep=4,
           on_walk=lambda t: walks.append((t, ai._script_instance.runs)))
 
@@ -395,7 +397,7 @@ def test_a_node_type_matching_no_handler_is_resolved_only_once(monkeypatch):
 
         def __init__(self):
             super().__init__()
-            self._contained_ai = None
+            ai_fields.set(self, "_contained_ai", None)
 
     node = _Foreign()
     for _ in range(10):

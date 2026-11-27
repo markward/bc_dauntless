@@ -1,4 +1,5 @@
 """CrewMenuPanel snapshot/diff/dispatch. Pattern: engine/appc/sdk_mirror_panel.py."""
+from tests.helpers import sub_members as _sm
 import json
 
 import App
@@ -321,7 +322,7 @@ def test_expand_stale_and_malformed_dropped():
     assert panel.dispatch_event("expand:nope") is True      # malformed
     # expand: on a leaf-button id is a clean no-op (guarded by isinstance
     # STMenu) — must not pollute _expanded_ids.
-    leaf = setcourse._children[0]            # the "Sol System" STButton
+    leaf = _sm.get(setcourse, '_children')[0]            # the "Sol System" STButton
     assert panel.dispatch_event(f"expand:{ensure_widget_id(leaf)}") is True
     assert ensure_widget_id(leaf) not in panel._expanded_ids
 

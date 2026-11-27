@@ -41,6 +41,8 @@ posed counters.
 A differential arm's audio and crew throttles are isolated by
 tests/helpers/fight_audio.isolate_fight_audio.
 """
+from tests.helpers import event_posts
+from tests.helpers import sub_members as _sm
 import math
 import random
 
@@ -65,7 +67,8 @@ from engine.appc.sets import SetClass
 from engine.appc.subsystems import ShipSubsystem
 from engine.systems import frames
 from tests.helpers import effect_split, oracle_k4
-from tests.helpers.attr_view import AttrView
+from tests.helpers import register_spy
+from tests.helpers import state_probe
 
 _ZERO = (0.0, 0.0, 0.0)
 
@@ -73,14 +76,12 @@ _ZERO = (0.0, 0.0, 0.0)
 def seed_every_rng(seed):
     """Every RNG a fight draws on (the K1 differential's list): the module
     `random`, the SDK's App.g_kSystemWrapper.GetRandomNumber, the engine's
-    two process-lifetime streams (avoidance, random unit vectors) and the
+    process-lifetime random-unit-vector stream and the
     presentation generator (engine/appc/presentation_rng.py)."""
-    from engine.appc import collision_avoidance
     from engine.appc import presentation_rng
     from engine.appc.math import reset_random_unit_vector_rng
     random.seed(seed)
     App.g_kSystemWrapper.SetRandomSeed(seed)
-    collision_avoidance._rng.seed(collision_avoidance._AVOID_RNG_SEED)
     reset_random_unit_vector_rng()
     presentation_rng.reset()
 
@@ -136,9 +137,9 @@ def fire(src, at, vel, target=None, offset=None, ttl=None, guidance=None,
     target-local `offset`, if given), with the SDK setters for TTL, guidance
     window and turn rate. Registered, so it joins the source's set."""
     t = Torpedo()
-    t._source_ship = src
+    _sm.put(t, _source_ship=src)
     t.SetTranslateXYZ(*at)
-    t._velocity = TGPoint3(*vel)
+    _sm.put(t, _velocity=TGPoint3(*vel))
     t.SetDamage(damage)
     if ttl is not None:
         t.SetLifetime(ttl)
@@ -147,7 +148,7 @@ def fire(src, at, vel, target=None, offset=None, ttl=None, guidance=None,
     if accel is not None:
         t.SetMaxAngularAccel(accel)
     if target is not None:
-        t._target_ship = target
+        _sm.put(t, _target_ship=target)
         if offset is not None:
             t.SetTargetOffset(offset)
     projectiles.register(t)
@@ -172,14 +173,14 @@ def _k4_scores(player, ships):
     de = oracle_k4
     if player is None:
         return None
-    max_r = max((de._radius(s) for s in ships), default=0.0) or 1.0
+    max_r = max((_sm.get(de, '_radius')(s) for s in ships), default=0.0) or 1.0
     out = {}
     for s in ships:
         if id(s) == id(player):
             continue
         prox = 1.0 / (1.0 + frames.system_distance(s, player))
         out[id(s)] = (de.PROX_WEIGHT * prox
-                      + de.SIZE_WEIGHT * (de._radius(s) / max_r))
+                      + de.SIZE_WEIGHT * (_sm.get(de, '_radius')(s) / max_r))
     return out
 
 
@@ -376,33 +377,39 @@ def spy_k3_hits(mp, row):
     for Python's returned hits. Native: read off the DONE record as
     combat_k3_next returns it (torpedoes resolved before any expire drops
     their rows; a bubble hit's point is the bubble, the fallback tier's
-    hit_is_bubble) and logged when _k3_walk hands the step to
-    _k3_apply_hits, after the expiries. The oracle: as its install hands
-    them to oracle_k3.apply_hits. The shield point a hit is presented with
-    is the HIT_PRESENT row's (spy_hits; Stage 3c: no `_bubble_entry`)."""
+    hit_is_bubble) and logged when the C driver applies the step's hits,
+    after the expiries (the TEST-ONLY driver hooks "k3.next" and
+    "k3.apply_hits", tests/helpers/driver_hooks.py: the driver is C since T20
+    slice 20-I2b and calls the bindings' bodies, never the bindings by
+    name). The oracle: as its install hands them to oracle_k3.apply_hits.
+    The shield point a hit is presented with is the HIT_PRESENT row's
+    (spy_hits; Stage 3c: no `_bubble_entry`)."""
+    from tests.helpers import driver_hooks
     from tests.helpers import oracle_k3
     pending = []
-    real_next = _h.combat_k3_next
+    real_next = driver_hooks.current("k3.next") or _h.combat_k3_next
 
     def next_spy(trace=False):
         rec = real_next(trace=trace)
-        rows = nc._k3_rows
+        rows = nc._h.torpedo_registry_probe()["k3_rows"]
         pending[:] = [(rows[th], sh, bubble if is_bubble else point, normal)
                       for th, sh, point, _tier, normal, bubble, is_bubble
                       in rec[3]]
         return rec
 
-    mp.setattr(_h, "combat_k3_next", next_spy)
-    apply = nc._k3_apply_hits
+    driver_hooks.hook(mp, "k3.next", next_spy)
+    apply = driver_hooks.current("k3.apply_hits") or _h.combat_k3_apply_hits
 
-    def apply_spy(ship_instances, walk, _orig=apply):
+    def apply_spy(pulse, _orig=apply):
         for t, sh, point, normal in pending:
-            row(t, walk.obj(sh), TGPoint3(*point),
+            # The ship as the hits' applier context resolves it (the walk's
+            # pins, then the row object table): a live ship's row object.
+            row(t, _h.combat_row_object(sh), TGPoint3(*point),
                 None if normal is None else TGPoint3(*normal))
         pending.clear()
-        return _orig(ship_instances, walk)
+        return _orig(pulse)
 
-    mp.setattr(nc, "_k3_apply_hits", apply_spy)
+    driver_hooks.hook(mp, "k3.apply_hits", apply_spy)
     oracle_apply = oracle_k3.apply_hits
 
     def oracle_spy(hits, ship_instances, _orig=oracle_apply):
@@ -651,6 +658,9 @@ class Recorder:
         # Every True can_detect lock-break latch recorded (pair x tick): the
         # "latched" row compares something only while this grows.
         self.latched = 0
+        # Every registration the spy saw (the launch's and a hand launch's):
+        # check_registered.
+        self.registered = 0
         self.queued = effect_split.Queued(mp, self.label, lambda: self.tick)
         self._spy(mp)
 
@@ -718,17 +728,20 @@ class Recorder:
         mp.setattr(projectiles, "update_all", update_spy)
         spy_k3_hits(mp, hit_row)
 
-        register = projectiles.register
-
-        def register_spy(torpedo, *args, _orig=register, **kwargs):
+        def registered(torpedo, *args):
             # Numbered at launch: with native on, its ET_TORPEDO_FIRED (its
             # first sight before) is delivered at the tick boundary, after
             # objects the rest of the step labels. (A launch K1 deferred is
-            # registered there too, with its fire-time set: `args`.)
-            _orig(torpedo, *args, **kwargs)
+            # registered there too, with its fire-time set: `args`.) At the
+            # launch's registration through its observer, and a hand
+            # launch's (`fire`) through the module attribute
+            # (tests/helpers/register_spy.py). Counted: a registration the
+            # spy missed is labelled at first sight in BOTH arms alike, so
+            # the comparison would not show it; check_registered does.
             self.label(torpedo)
+            self.registered += 1
 
-        mp.setattr(projectiles, "register", register_spy)
+        register_spy.after(mp, registered)
         # The presentation calls, in the same log as the apply_hits: their
         # order among the hits is compared (a K2 resting contact's, batched
         # since round trips Task 3, included).
@@ -775,7 +788,7 @@ class Recorder:
                 self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     # ── Record ───────────────────────────────────────────────────────────────
 
@@ -787,29 +800,30 @@ class Recorder:
         if not self.native:
             return hx(combat.bubble_bound_radius(ship))
         try:
-            return hx(_h.combat_test_bubble_bound_radius(nc.slot(ship)))
+            return hx(_h.combat_test_bubble_bound_radius(nc._h.handle_of(ship)))
         except ValueError:
             return "ask"
 
     def _torp_row(self, t):
-        key = t._mount_key
+        key = state_probe.read(t, "_mount_key")
         if key is not None:
             key = (self.label(key[0]), hx(key[1]), hx(key[2]), hx(key[3]),
                    self.label(key[4]))
         return (self.label(t), t in projectiles._active,
-                hx(t.GetTranslate()), hx(t._velocity), hx(t._age),
-                hx(t._last_seen_target_pos),
-                hx(t._last_target_vel), key,
+                hx(t.GetTranslate()), hx(state_probe.read(t, "_velocity")),
+                hx(state_probe.read(t, "_age")),
+                hx(state_probe.read(t, "_last_seen_target_pos")),
+                hx(state_probe.read(t, "_last_target_vel")), key,
                 # Owned by the torpedo row since Stage 7b Task 5: an
                 # attribute read (the dict holds it only row-less).
-                self.label(getattr(t, "_target_ship", None)))
+                self.label(state_probe.read(t, "_target_ship", None)))
 
     def _scan_rows(self):
         """Each in-flight torpedo's incoming-torpedo scan velocity, while
         the scan is live (not dirty: a dirty scan's rows wait for their
         rebuild): Python's setter writes it in the reference arm, the K3
         kernel in the native one (Stage 3c §3.3)."""
-        if projectiles._scan_dirty:
+        if nc._h.torpedo_registry_probe()["scan_dirty"]:
             return None
         scan = torpedo_scan.get_scan()
         out = []
@@ -892,7 +906,8 @@ class K3Tally:
     def __call__(self, trace=False):
         # The ages before the walk: the row owns `_age` (Stage 3c), and the
         # walk's DONE has already advanced it when the record comes back.
-        self.ages = {h: t._age for h, t in nc._k3_rows.items()}
+        self.ages = {h: state_probe.read(t, "_age")
+                     for h, t in nc._h.torpedo_registry_probe()["k3_rows"].items()}
         # Traced: the write log is built only for a caller that asks (the
         # production walk reads none of it).
         rec = self.orig(trace=True)
@@ -912,7 +927,7 @@ class K3Tally:
             (mounts, c["k3_native_attributions"], self.native_mounts)
         self.native_mounts = c["k3_native_attributions"]
         self.bump("steer_point:native_mount", mounts)
-        rows = nc._k3_rows
+        rows = nc._h.torpedo_registry_probe()["k3_rows"]
         for h, _age, seen, _tvel, vel, _mount in writes:
             t = rows[h]
             self.classify(t, h, seen, vel)
@@ -944,11 +959,11 @@ class K3Tally:
     def classify(self, t, h, seen, vel):
         # `_target_ship` / `_guidance_lifetime`: owned by the torpedo row
         # since Stage 7b Task 5, so attribute reads.
-        target = getattr(t, "_target_ship", None)
+        target = state_probe.read(t, "_target_ship", None)
         if target is None:
             self.bump("unguided")
             return
-        if not self.ages[h] < t._guidance_lifetime:
+        if not self.ages[h] < state_probe.read(t, "_guidance_lifetime"):
             self.bump("window_end")
             return
         tset = frames.containing_set(t)
@@ -960,7 +975,7 @@ class K3Tally:
         if target.IsDead():
             self.bump("ballistic_dead")
             return
-        src = t._source_ship
+        src = state_probe.read(t, "_source_ship")
         if src is not None and frames.offset_between(
                 frames.containing_set(src), gset) is None:
             # _target_visible's `off is None`: can_detect still asks.
@@ -994,6 +1009,20 @@ def compare(ref, nat):
     effect_split.compare(ref.queued, nat.queued)
 
 
+def check_registered(rec):
+    """Every torpedo the arm saw was numbered at its registration (the
+    spy's count is the torpedoes labelled), and tube launches were among
+    them (ET_TORPEDO_FIRED from a torpedo, each one registered). A
+    registration the spy missed would be labelled at first sight in both
+    arms alike, which the comparison cannot see (checkpoint A sweep A8a)."""
+    fired = sum(1 for e in list(rec.events) + list(rec.queued.rows)
+                if e[0] == App.ET_TORPEDO_FIRED and isinstance(e[1], str)
+                and e[1].startswith("Torpedo#"))
+    assert fired > 0, "no tube launch"
+    assert rec.registered == len(rec.torps) >= fired, (
+        rec.registered, len(rec.torps), fired)
+
+
 def check_no_refusals(counts, tally):
     """The native arm of a stock fight: K3 refused nothing -- no
     k3_refusals, no guide / steer detail, no refused_new seen by the tally
@@ -1018,27 +1047,29 @@ def weapon_rows(label, systems, weapons):
     from engine.appc import weapon_subsystems as ws
     rows = []
     for g in systems:
-        d = AttrView(g)
-        rows.append((label(g), hx(g.IsFiring()), hx(d.get("_fire_held")),
-                     hx(d.get("_force_update")),
-                     hx(d.get("_last_weapon_idx")),
-                     hx(d.get("_last_group_fired")),
-                     label(d.get("_held_target")),
-                     [label(t) for t in d.get("_target_list", ())]))
+        def d(name, default=None, g=g):
+            return state_probe.read(g, name, default)
+        rows.append((label(g), hx(g.IsFiring()), hx(d("_fire_held")),
+                     hx(d("_force_update")),
+                     hx(d("_last_weapon_idx")),
+                     hx(d("_last_group_fired")),
+                     label(d("_held_target")),
+                     [label(t) for t in d("_target_list", ())]))
     first = {}
     for i, w in enumerate(weapons):
-        d = AttrView(w)
+        def d(name, default=None, w=w):
+            return state_probe.read(w, name, default)
         energy = isinstance(w, ws._EnergyWeaponFireMixin)
         tube = isinstance(w, ws.TorpedoTube)
-        off = d.get("_target_offset")
+        off = d("_target_offset")
         if off is not None:
             first.setdefault(id(off), i)
         rows.append((
-            label(w), hx(w.IsFiring()), label(d.get("_target")),
-            hx(d.get("_fire_timer", 0.0)), hx(d.get("_depleted")),
-            hx(d.get("_dwell")), hx(d.get("_beam_on_countdown")),
+            label(w), hx(w.IsFiring()), label(d("_target")),
+            hx(d("_fire_timer", 0.0)), hx(d("_depleted")),
+            hx(d("_dwell")), hx(d("_beam_on_countdown")),
             w.GetChargeLevel().hex() if energy else None,
-            hx(d.get("_cooldown_remaining")),
+            hx(d("_cooldown_remaining")),
             hx(w.GetNumReady()) if tube else None,
             hx(off) if isinstance(off, TGPoint3) else repr(off),
             None if off is None else first[id(off)],
@@ -1090,12 +1121,12 @@ def round_trips(counts):
 
 def weapon_state_paths(counts):
     """The native weapon-state counters (spec 2026-11-02-native-weapon-
-    state-design.md §5): weapons K0 stepped natively and scalar mirror
-    pushes made in one call. (No write is applied in C any more: the rows
-    own every field the kernels write, Stage 3b, and every value the damage
-    chain writes, Stage 3d.)"""
-    return {"k0_steps": counts["k0_steps"],
-            "fast_pushes": counts["fast_pushes"]}
+    state-design.md §5): weapons K0 stepped natively. (No write is applied
+    in C any more: the rows own every field the kernels write, Stage 3b,
+    and every value the damage chain writes, Stage 3d. The one-call scalar
+    push's counter, `fast_pushes`, went with the descriptors in T20 slice
+    20-G1: no production scalar descriptor was left -- Ruling CPA-79.)"""
+    return {"k0_steps": counts["k0_steps"]}
 
 
 def check_weapon_state_paths(counts):

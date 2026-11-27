@@ -53,7 +53,17 @@ and puts back exactly what was there. Zero-arg ``super()`` in the two
 preambles that use it gets a fresh ``__class__`` cell holding the REAL class.
 ``mutations`` ({key: [(old, new)]}) installs a textually edited body: used
 only to prove the differential catches a wrong implementation.
+
+C runtime phase 2 Task 11 (I/O only, arithmetic untouched): the weapon
+members the bodies read and write (`_fire_held`, `_held_target`,
+`_held_offset`, `_target_list`) are the weapon record's, with no attribute,
+so the bodies read and write them through tests/helpers/sub_members (``_sm``),
+as Tasks 9 and 10 did for the subsystem members. The bodies that run on
+native_combat's globals import ``_sm`` themselves. Task 11c: the ammo type's
+`_unlimited` is its native record's too; the TorpedoSystem preamble (run on
+weapon_subsystems' globals) reads it through ``_sm``, imported in its body.
 """
+from tests.helpers import sub_members as _sm
 # ruff: noqa
 # flake8: noqa
 import contextlib
@@ -86,9 +96,9 @@ def start_firing_py(self, target=None, offset=None) -> None:
             and not self._can_engage(self.GetParentShip(), target)):
         return
     self._add_target(target)
-    self._held_target = target
-    self._held_offset = offset
-    self._fire_held = True
+    _sm.put(self, _held_target=target)
+    _sm.put(self, _held_offset=offset)
+    _sm.put(self, _fire_held=True)
     self.SetForceUpdate(1)
     # One immediate update (dt 0), walked by the native K1 kernel.
     native_combat.k1_system(self, 0.0)
@@ -106,8 +116,9 @@ class TorpedoSystem:
         torpedo actually launched).  Launches chain across tubes via firing_chain walk-out with
         stagger delay, each firing straight out the tube's authored direction
         (BC-faithful per §2.4.1), never aimed at a target."""
+        from tests.helpers import sub_members as _sm  # the record's I/O (Task 11c)
         ammo = self.GetCurrentAmmoType()
-        finite = ammo is not None and not getattr(ammo, "_unlimited", True)
+        finite = ammo is not None and not _sm.get(ammo, '_unlimited', True)
         if finite and ammo.GetAvailable() <= 0:
             self._post_cant_fire()
             return
@@ -183,7 +194,7 @@ def _run_k1(system) -> int:
         walk.pin(system)
     prev = _UNSET
     try:
-        prev = _h.combat_set_applier(_applier_context(walk))
+        prev = _h.combat_applier_install(_applier_context(walk))
         rec = _h.combat_k1_next()
         walk.result = _h.combat_k1_result()
         _h.combat_k1_end()
@@ -192,7 +203,7 @@ def _run_k1(system) -> int:
         raise
     finally:
         if prev is not _UNSET:
-            _h.combat_set_applier(prev)
+            _h.combat_applier_install(prev)
     if rec[1]:
         _k1_log_kernel_no_fires(rec[1])
     return walk.result
@@ -217,7 +228,7 @@ def k1_system(system, dt) -> None:
     session. A system with no Subsystem row does not fire (k1_no_fire
     no_row, logged once)."""
     _require_live()             # configured (Stage 7a), or a loud failure
-    h = system.__dict__.get("_nslot")
+    h = _h.handle_of(system)
     if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
         _k1_no_fire("no_row", "a weapon system with no mirror row")
         return
@@ -239,12 +250,13 @@ def k1_tractor_start(system, target, offset) -> None:
     kernel writes lands in the rows (a projector's `_firing`). A system
     with no
     mirror row engages nothing (k1_no_fire tractor_row, logged once)."""
+    from tests.helpers import sub_members as _sm  # the record's I/O (Task 11)
     system._add_target(target)
-    system._fire_held = True
-    system._held_target = target
-    system._held_offset = offset
+    _sm.put(system, _fire_held=True)
+    _sm.put(system, _held_target=target)
+    _sm.put(system, _held_offset=offset)
     _require_live()             # configured (Stage 7a), or a loud failure
-    h = system.__dict__.get("_nslot")
+    h = _h.handle_of(system)
     if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
         _k1_no_fire("tractor_row", "a tractor system with no mirror row "
                     "engages nothing")
@@ -260,9 +272,10 @@ def k1_tractor_start(system, target, offset) -> None:
 def _k1_system_ships(system) -> list:
     """The ships a system session's walk may read part slots of: the
     parent ship and every entry of the system's target list."""
+    from tests.helpers import sub_members as _sm  # the record's I/O (Task 11)
     ship = system.GetParentShip()
     ships = [] if ship is None else [ship]
-    for t in system._target_list:
+    for t in _sm.get(system, '_target_list'):
         if t is not None and hasattr(t, "__dict__"):
             ships.append(t)
     return ships
@@ -325,6 +338,57 @@ def _own_globals():
     return globals()
 
 
+class _K1Overlay(dict):
+    """native_combat's globals for the frozen K1 session bodies that read a
+    name the port DELETED (CC-2; tests/helpers/fire_glue_oracle.py's
+    _FrozenOverlay): the stored names here, every other name the live
+    module's, read at call time (``__missing__``; a KeyError then falls
+    through to the builtins)."""
+
+    def __init__(self, live: dict, frozen: dict):
+        super().__init__(frozen)
+        self._live = live
+
+    def __missing__(self, key):
+        return self._live[key]
+
+
+_K1_OVERLAY = []
+
+
+def _k1_entry_globals():
+    """The native_combat K1 bodies' globals: `_refresh_stale_launches` is the launch cache's C
+    refresh (native/src/host/launch_cache.h; T20 slice 20-I2a deleted the
+    native_combat name, the K1 entry calls the C directly),
+    `resolve_stale_part_slots` the part state's C sweep (part_slots.h; T20
+    slice 20-I3a: the K1 entry calls it directly) and `drain` THE DRAIN's
+    C (combat_drain.h; T20 slice 20-F2: the K1 entry calls it directly),
+    the rest native_combat's live globals."""
+    if not _K1_OVERLAY:
+        import _dauntless_host as _host
+        live = native_combat.__dict__
+        frozen = {"_refresh_stale_launches": _host.launch_refresh_stale_launches,
+                  # The part sweep (part_slots.h; T20 slice 20-I3a): the K1
+                  # entry calls it directly, and the name is the alias of
+                  # this very C entry.
+                  "resolve_stale_part_slots": _host.part_resolve_stale,
+                  # THE DRAIN (combat_drain.h; T20 slice 20-F2): the K1
+                  # entry calls its C directly, and native_combat.drain is
+                  # the alias of this very binding.
+                  "drain": _host.combat_drain,
+                  "__builtins__": live["__builtins__"],
+                  "__name__": live["__name__"]}
+        # T20 slice 20-Z deleted the K1 glue these bodies read by name (the
+        # compute stack, the no-fire lines, the walk and its applier
+        # context, the handle helpers): frozen copies (CC-2), the live
+        # driver-side no-fire C's (its counts are combat_k1_counts').
+        from tests.helpers import oracle_k1_glue as _glue
+        frozen.update({n: getattr(_glue, n) for n in _glue.FROZEN})
+        frozen["_k1_no_fire"] = _host.combat_k1_no_fire
+        _K1_OVERLAY.append(_K1Overlay(live, frozen))
+    return _K1_OVERLAY[0]
+
+
 ENTRIES = (
     _ob.Entry("WeaponSystem.StartFiring", _WS, "WeaponSystem", "StartFiring",
               lambda: start_firing_py, globals=_own_globals),
@@ -336,16 +400,19 @@ ENTRIES = (
     _ob.Entry("TractorBeamSystem.StartFiring", _WS, "TractorBeamSystem",
               "StartFiring", lambda: TractorBeamSystem.StartFiring),
     _ob.Entry("native_combat.k1_system", _NC, None, "k1_system",
-              lambda: k1_system),
+              lambda: k1_system, globals=_k1_entry_globals),
     _ob.Entry("native_combat.k1_tractor_start", _NC, None,
-              "k1_tractor_start", lambda: k1_tractor_start),
+              "k1_tractor_start", lambda: k1_tractor_start,
+              globals=_k1_entry_globals),
     _ob.Entry("native_combat._k1_entry", _NC, None, "_k1_entry",
-              lambda: _k1_entry),
+              lambda: _k1_entry, globals=_k1_entry_globals),
     _ob.Entry("native_combat._k1_system_ships", _NC, None,
-              "_k1_system_ships", lambda: _k1_system_ships),
-    _ob.Entry("native_combat.run_k1", _NC, None, "run_k1", lambda: run_k1),
+              "_k1_system_ships", lambda: _k1_system_ships,
+              globals=_k1_entry_globals),
+    _ob.Entry("native_combat.run_k1", _NC, None, "run_k1", lambda: run_k1,
+              globals=_k1_entry_globals),
     _ob.Entry("native_combat._run_k1", _NC, None, "_run_k1",
-              lambda: _run_k1),
+              lambda: _run_k1, globals=_k1_entry_globals),
     _ob.Entry("effect_queue.session", _EQ, None, "session",
               lambda: session),
     _ob.Entry("effect_queue.session_ended", _EQ, None, "session_ended",

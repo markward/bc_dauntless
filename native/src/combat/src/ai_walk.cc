@@ -438,26 +438,17 @@ constexpr int64_t kIsaConditional = int64_t{1} << 4;
 constexpr int64_t kIsaPreprocessing = int64_t{1} << 5;
 constexpr const char* kStaleCondition =
     "aitree: the AI walk reached a stale Condition handle";
-constexpr int64_t kMethodNone = 0;  // native_combat.METHOD_NONE
-constexpr int64_t kMethodAsk = 2;   // native_combat.METHOD_ASK
+constexpr int64_t kMethodNone = 0;  // the method flag's NONE (ai_mutators.cc)
+constexpr int64_t kMethodAsk = 2;   // the method flag's ASK
 int bad_ref(Bridge& b, int64_t node, Field field);
 
-// Stage 9+10 Task B1: may row `h`'s verdict `v` be trusted to SKIP a Python
-// call? 1 yes (Current); 2 its class changed and the `refresh_verdict` op
-// decided it again (A3 review M5): the caller re-reads the row; 0 the
-// object's own instance dict overrides the hook: the caller takes the
-// Python path (B1 review M-1). -1 an op failed. After the refresh the state
-// is asked once more, so an override present then still wins on this very
-// edge (B1 re-review R-1).
+// Stage 9+10 Task B1: may row `h`'s verdict `v` on an SDK object be trusted
+// to SKIP a Python call? 1 yes (Current); 0 no (its class changed since it
+// was cached, or the object has an attribute of the hook's name of its
+// own): the caller takes the Python path, whose op makes Python's own
+// lookup (Ruling OVR-1 retired the refresh op: nothing is decided again).
 int trust(Bridge& b, int64_t h, Verdict v, bool on) {
-    switch (b.verdict_state(h, v, on)) {
-        case VerdictState::Current: return 1;
-        case VerdictState::Override: return 0;
-        case VerdictState::Stale: break;
-    }
-    note_op(Op::RefreshVerdict);
-    if (b.refresh_verdict(h) < 0) return -1;
-    return b.verdict_state(h, v, on) == VerdictState::Override ? 0 : 2;
+    return b.verdict_state(h, v, on) == VerdictState::Current ? 1 : 0;
 }
 
 // Stage 9+10 Task B2 (THE FOCUS EDGES): the row's say on the node's focus
@@ -475,23 +466,16 @@ int focus_present(const AiNodeRow& r) {
 
 }  // namespace
 
-// `cond.SetActive()` / `cond.SetInactive()`'s stock body `body` (0
+// `cond.SetActive()` / `cond.SetInactive()`'s C body `body` (0
 // TGCondition's, 1 ConditionScript's) on the row (Stage 9+10 Task B1).
 int condition_body(Mirror& m, Bridge& b, int64_t cond, bool on, int body) {
     if (m.condition(cond) == nullptr) return fail(kStaleCondition);
-    if (body == 1 && b.verdict_state(cond, Verdict::CondSuper, on) != VerdictState::Current) {
-        // ConditionScript's `super().SetActive()`, its target not
-        // TGCondition's own: made in Python (B1 review I-1)
-        note_op(Op::ConditionSuper);
-        if (b.condition_super(cond, on) < 0) return -1;
-        if (m.condition(cond) == nullptr) return fail(kStaleCondition);
-    } else {
-        // self._active = True / False   (TGCondition's whole body)
-        try {
-            m.set_i(cond, Field::cond_active, on ? 1 : 0);
-        } catch (const std::exception&) {
-            return fail("aitree: the AI walk could not store a condition's _active");
-        }
+    // self._active = True / False   (TGCondition's whole body; ConditionScript's
+    // super() call: TGCondition's C body, never a patch, Ruling OVR-1)
+    try {
+        m.set_i(cond, Field::cond_active, on ? 1 : 0);
+    } catch (const std::exception&) {
+        return fail("aitree: the AI walk could not store a condition's _active");
     }
     if (body != 1) return 0;
     // ConditionScript's: inst = self._instance; hook = getattr(inst,
@@ -501,42 +485,20 @@ int condition_body(Mirror& m, Bridge& b, int64_t cond, bool on, int body) {
     // is unchanged since that was decided; anything else is the op.
     const ConditionRow* r = m.condition(cond);
     if (r->cond_inst_set == 0) return 0;
-    if ((on ? r->cond_inst_activate : r->cond_inst_deactivate) == kMethodNone) {
-        const int t = trust(b, cond, Verdict::CondInstance, on);
-        if (t < 0) return -1;
-        if (t != 0) {
-            r = m.condition(cond);  // an op may have run Python
-            if (r == nullptr) return fail(kStaleCondition);
-            if (r->cond_inst_set == 0 ||
-                (on ? r->cond_inst_activate : r->cond_inst_deactivate) == kMethodNone)
-                return 0;
-        }
-    }
+    if ((on ? r->cond_inst_activate : r->cond_inst_deactivate) == kMethodNone &&
+        trust(b, cond, Verdict::CondInstance, on) != 0)
+        return 0;
     note_op(Op::ConditionHook);
     return b.condition_hook(cond, on);
 }
 
-// `cond.SetActive()` / `cond.SetInactive()` (Stage 9+10 Task B1): the
-// class's own method through Python (cond_hook 2), else its stock body.
+// `cond.SetActive()` / `cond.SetInactive()` (Stage 9+10 Task B1; Ruling
+// OVR-1): the C body of the row's kind, `cond_hook` (1 ConditionScript's,
+// else TGCondition's).
 int condition_set_active(Mirror& m, Bridge& b, int64_t cond, bool on) {
     const ConditionRow* r = m.condition(cond);
     if (r == nullptr) return fail(kStaleCondition);
-    int64_t hook = r->cond_hook;
-    if (hook == 0 || hook == 1) {
-        const int t = trust(b, cond, Verdict::CondHook, on);
-        if (t < 0) return -1;
-        if (t == 0) {
-            hook = 2;  // its own instance-dict SetActive: Python
-        } else {
-            r = m.condition(cond);
-            if (r == nullptr) return fail(kStaleCondition);
-            hook = r->cond_hook;
-        }
-    }
-    if (hook == 0 || hook == 1)
-        return condition_body(m, b, cond, on, static_cast<int>(hook));
-    note_op(Op::ConditionActivate);
-    return b.condition_activate(cond, on);
+    return condition_body(m, b, cond, on, r->cond_hook == 1 ? 1 : 0);
 }
 
 namespace {
@@ -578,12 +540,10 @@ int conditions_edge(Mirror& m, Bridge& b, int64_t node, bool on) {
 }
 
 // `node.SetActive()` / `node.SetInactive()`: the stock body on the row
-// (5a Task 6c); on an edge only, the hook (Stage 9+10 Task B1, spec §5.2
-// B-E1/E3): `ain_hook` 0 (ArtificialIntelligence's empty hooks) nothing; 1
-// (ConditionalAI's, trusted only on a row with the ConditionalAI isa bit,
-// A2 review M4) the condition loop here; 2, or a verdict its class no
-// longer matches once decided again, `activation_hook` (Python's own
-// method lookup).
+// (5a Task 6c); on an edge only, the C hook of the node's kind (Stage 9+10
+// Task B1, spec §5.2 B-E1/E3; Ruling OVR-1): a row with the ConditionalAI
+// isa bit (A2 review M4) the condition loop here, any other nothing. A
+// subclass's own `_on_activated` / `_on_deactivated` is never called.
 int activation(Mirror& m, Bridge& b, int64_t h, bool activate) {
     State& s = st();
     const AiNodeRow* row = m.ai_node(h);
@@ -599,28 +559,9 @@ int activation(Mirror& m, Bridge& b, int64_t h, bool activate) {
     } catch (const std::exception&) {
         return fail("aitree: the AI walk could not store _is_active_in_tree");
     }
-    // self._on_activated() / self._on_deactivated()
-    auto hook_of = [](const AiNodeRow& r) -> int64_t {
-        if (r.ain_hook == 1 && (r.ain_isa & kIsaConditional) == 0) return 2;
-        return r.ain_hook == 0 || r.ain_hook == 1 ? r.ain_hook : 2;
-    };
-    int64_t hook = hook_of(*row);
-    if (hook != 2) {
-        const int t = trust(b, h, Verdict::NodeHook, activate);
-        if (t < 0) return -1;
-        if (t == 0) {
-            hook = 2;  // its own instance-dict hook: Python
-        } else {
-            row = m.ai_node(h);  // an op may have run Python
-            if (row == nullptr)
-                return fail("aitree: the AI walk's activation reached a stale AiNode handle");
-            hook = hook_of(*row);
-        }
-    }
-    if (hook == 0) return 0;
-    if (hook == 1) return conditions_edge(m, b, h, activate);
-    note_op(Op::ActivationHook);
-    return b.activation_hook(h, activate);
+    // self._on_activated() / self._on_deactivated()   (the C hook)
+    if ((row->ain_isa & kIsaConditional) == 0) return 0;
+    return conditions_edge(m, b, h, activate);
 }
 
 // `_reconcile_active(root_ai, _reached_this_tick_all)`'s body.
@@ -1769,14 +1710,13 @@ int kind_body(Mirror& m, Bridge& b, int64_t node, NodeKind kind, double gt, int6
 
 const char* const kOpNames[] = {
     "foreign", "timed",
-    "activation_hook", "observe_root", "unpin",
+    "observe_root", "unpin",
     "plain_step", "preprocess_step",
     "select_target_init", "arity_probe", "activate_builder",
     "eval_conditional", "random_draw", "child_entry",
     "store_root_keep", "get_ai", "root_done",
     "retain_subtree_focus", "bad_ref",
-    "condition_activate", "condition_hook", "refresh_verdict",
-    "condition_super", "focus_hook", "tree_nodes",
+    "condition_hook", "focus_hook", "tree_nodes",
 };
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<size_t>(Op::kCount));
 

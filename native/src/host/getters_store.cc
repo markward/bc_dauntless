@@ -33,7 +33,8 @@ namespace dauntless::host::method_getters::detail {
 //   StaleHandleError(what) from RuntimeError(what), the body's chain.
 // * Anything else (a malformed or out-of-range handle) takes the body's own
 //   route, so its error is the body's, message included: GetWorldLocation /
-//   GetTranslate call `_dauntless_host.transform_point(*tuple(_xform))` and
+//   GetTranslate call transform_point(*tuple(_xform)) -- the binding's C
+//   body, called directly (checkpoint A sweep A8c-3, H13) -- and
 //   turn a RuntimeError / TypeError into StaleHandleError; the rotation
 //   getters call NativeTransformStore's get_rotation / get_rotation_col
 //   (the class's own functions, taken on the first such call and held:
@@ -103,14 +104,12 @@ namespace {
 // a RuntimeError where transform_point raised SystemError, which cannot
 // happen once engine.appc.math (imported by objects.py) has registered.
 struct StoreCallees {
-    PyObject* transform_point = nullptr;    // _dauntless_host.transform_point
     PyObject* store = nullptr;              // a NativeTransformStore(_dauntless_host)
     PyObject* get_rotation = nullptr;       // NativeTransformStore.get_rotation
     PyObject* get_rotation_col = nullptr;   // NativeTransformStore.get_rotation_col
 
     bool ready() const { return get_rotation_col != nullptr; }
     void drop() {
-        Py_CLEAR(transform_point);
         Py_CLEAR(store);
         Py_CLEAR(get_rotation);
         Py_CLEAR(get_rotation_col);
@@ -122,8 +121,7 @@ struct StoreCallees {
         // The class's own functions, not a bound method or an instance lookup.
         PyObject* own = cls ? PyObject_GetAttrString(cls, "__dict__") : nullptr;
         if (own != nullptr) {
-            transform_point = PyObject_GetAttrString(host, "transform_point");
-            store = transform_point ? PyObject_CallOneArg(cls, host) : nullptr;
+            store = PyObject_CallOneArg(cls, host);
             get_rotation = store ? PyMapping_GetItemString(own, "get_rotation") : nullptr;
             get_rotation_col =
                 get_rotation ? PyMapping_GetItemString(own, "get_rotation_col") : nullptr;
@@ -234,17 +232,47 @@ PyObject* store_position_x(PyObject* x) {
     PyObject* t = PySequence_Tuple(x);
     Py_DECREF(x);
     if (t == nullptr) return nullptr;
-    const StoreCallees* c = store_callees();
-    if (c == nullptr) {
-        Py_DECREF(t);
-        return nullptr;
-    }
-    PyObject* r = PyObject_Call(c->transform_point, t, nullptr);
+    PyObject* r = transform_point(PySequence_Fast_ITEMS(t), PyTuple_GET_SIZE(t));
     Py_DECREF(t);
     if (r == nullptr && (PyErr_ExceptionMatches(PyExc_RuntimeError) ||
                          PyErr_ExceptionMatches(PyExc_TypeError)))
         set_stale_from_pending();
     return r;
+}
+
+// The no-point twin of `c = GetWorldLocation(); c.x, c.y, c.z` for the
+// roster reads (planet_location; checkpoint A sweep A5b, R-t8-5). Taken
+// only where that pair could not differ from it: an exact handle (the
+// store read store_position_x would make) AND the point it would build
+// read back by point_doubles (make_point_nothrow's registered type is
+// g_vec.point, still stock: its slots the floats just written). The same
+// reads in the same order (`self._xform`, the store) and the same sites
+// counted (store_read, point_doubles); the point's allocation is what is
+// saved. Anything else builds the point exactly as before (*point).
+int world_location_doubles(PyObject* self, double v[3], PyObject** point) {
+    *point = nullptr;
+    PyObject* x = read_xform(self);
+    if (x == nullptr) return -1;
+    std::uint32_t i, g;
+    const PyTypeObject* built = registered_point_type();
+    if (exact_handle(x, &i, &g) && built != nullptr && built == g_vec.point && point_stock()) {
+        Py_DECREF(x);
+        fast_hit(kFastStoreRead);
+        std::array<double, 3> p;
+        try {
+            p = dauntless::transform_store().position(i, g);
+        } catch (const std::exception& e) {
+            store_failed(e);
+            return -1;
+        }
+        fast_hit(kFastPointDoubles);
+        v[0] = p[0];
+        v[1] = p[1];
+        v[2] = p[2];
+        return 1;
+    }
+    *point = store_position_x(x);
+    return *point != nullptr ? 0 : -1;
 }
 
 namespace {
@@ -344,7 +372,7 @@ PyObject* store_column(PyObject* self, PyObject*) {
     return make_point_nothrow(v[0], v[1], v[2]);
 }
 
-// kFixed's six GetWorld*TG rows (method_getters.cc).
+// methods/object.def's six GetWorld*TG entries (method_table.cc).
 template PyObject* store_column<1, false>(PyObject*, PyObject*);
 template PyObject* store_column<1, true>(PyObject*, PyObject*);
 template PyObject* store_column<2, false>(PyObject*, PyObject*);

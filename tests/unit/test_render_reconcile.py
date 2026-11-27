@@ -18,6 +18,7 @@ the rules one at a time.
 import pytest
 
 import _dauntless_host as _h
+from tests.helpers import once_log
 
 import App  # noqa: F401  (loads the engine shim)
 from engine.appc.sets import SetClass_Create
@@ -428,10 +429,13 @@ def test_a_second_set_reads_the_first_sets_scope_decision(hl, session):
     assert not _hidden(sess, p)
 
 
-def test_a_rowless_set_reads_its_frame_from_python(hl, session):
-    """A set with no Set row (a test's forget_row): its offsets are
-    frames.offset_between's, called by attribute and counted (the §12
-    rule); the reconcile's answer is the rowed one's."""
+def test_a_rowless_set_is_a_counted_refusal(hl, session):
+    """A set with no Set row (a test's forget_row; every App Set has a row,
+    Task 8): its offsets are a counted REFUSAL, no Python call (T20 slice
+    20-Xb X-2, Ruling T20-26: frames_rows.h offset_between_sets), so it
+    shares no frame with anything -- its objects are not in the view -- and
+    the refusal is said once (native_combat._log_once)."""
+    from engine.appc import native_combat as nc
     from tests.helpers.rowless import forget_row
     sess, r = session
     s = _make_set("S")
@@ -442,14 +446,43 @@ def test_a_rowless_set_reads_its_frame_from_python(hl, session):
     away = _add_ship(other, "Away", (5.0, 0.0, 0.0))
     _set_player(p)
     forget_row(s)
-    before = _h.render_reconcile_counts()["python_offsets"]
-
+    before = _h.render_reconcile_counts()["rowless_offsets"]
     hl._reconcile_runtime_instances(sess, r)
-
-    assert p in sess.ship_instances and near in sess.ship_instances
+    assert _h.render_reconcile_counts()["rowless_offsets"] > before
+    assert ("frame_offset_refused", "rowless") in once_log.keys()
+    # No frame: nothing of the row-less set is in the view (the deleted
+    # Python fallback answered its zero offset and drew both).
+    assert p not in sess.ship_instances and near not in sess.ship_instances
     assert away not in sess.ship_instances
-    assert not _hidden(sess, p) and not _hidden(sess, near)
-    assert _h.render_reconcile_counts()["python_offsets"] > before
+
+
+def test_an_unresolved_frame_is_its_own_counted_refusal(hl, session,
+                                                         monkeypatch):
+    """X-2's second refusal reason (T20 slice 20-Xb fix round 1, Ruling
+    T20-36 item 5; review Y I-2): a set whose row frame is UNRESOLVED (its
+    frame_of raised at the door) has no frame offset -- counted
+    rowless_offsets, logged once under its OWN reason "unresolved" (not
+    "rowless") -- and its objects are not in the view (never at a zero
+    offset, in the viewed set's coordinates)."""
+    from engine.appc import native_combat as nc
+    from tests.helpers.unresolved_frame import unresolve_frame
+    sess, r = session
+    s = _make_set("S")
+    broken = _make_set("Broken")
+    App.g_kSetManager.MakeRenderedSet("S")
+    p = _add_ship(s, "Player")
+    stray = _add_ship(broken, "Stray", (5.0, 0.0, 0.0))
+    _set_player(p)
+    unresolve_frame(monkeypatch, broken)
+    assert _h.frame_of_set(_h.handle_of(broken))[0] == nc.FRAME_UNRESOLVED
+    once_log.forget()
+    before = _h.render_reconcile_counts()["rowless_offsets"]
+    hl._reconcile_runtime_instances(sess, r)
+    assert _h.render_reconcile_counts()["rowless_offsets"] > before
+    assert ("frame_offset_refused", "unresolved") in once_log.keys()
+    assert ("frame_offset_refused", "rowless") not in once_log.keys()
+    assert p in sess.ship_instances
+    assert stray not in sess.ship_instances
 
 
 # ── Fix round 1 (review D3-2): the walk reads the native tables ─────────────
@@ -458,12 +491,12 @@ def test_the_walk_reads_iter_ships_in_set(hl):
     """The walk's per-set ships come from the set index
     (``render_reconcile_ships``), equal to ``_iter_ships_in_set``'s list:
     ``_objects`` slot order, a ship under two names twice, rocks (a ship
-    reclassified to RockClass after it joined) in, planets and plain
+    made a rock by SetupProperties after it joined) in, planets and plain
     objects out; a ship removed is gone."""
     from engine.appc.objects import ObjectClass
     from engine.appc.planet import Planet_Create
     from engine.appc.properties import HullProperty, ShipProperty
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import is_rock
     s = _make_set("S")
     a = _add_ship(s, "Alpha")
     s.AddObjectToSet(Planet_Create(10.0, ""), "Haven")
@@ -481,7 +514,7 @@ def test_the_walk_reads_iter_ships_in_set(hl):
     hp.SetPrimary(1)
     ps.AddToSet("Scene Root", hp)
     rock.SetupProperties()
-    assert type(rock) is RockClass
+    assert is_rock(rock)
 
     def same():
         want = list(hl._iter_ships_in_set(s))
@@ -496,10 +529,12 @@ def test_the_walk_reads_iter_ships_in_set(hl):
     assert _h.render_reconcile_ships(_make_set("Empty")) == []
 
 
-def test_a_get_world_location_override_is_called_and_counted(hl, session):
-    """A class with its own GetWorldLocation is asked (by attribute,
-    counted python_locations): its answer decides, not the transform
-    store's. Stock ships are read from the store (not counted)."""
+def test_a_get_world_location_override_is_never_called(hl, session):
+    """A class with its own GetWorldLocation, or an instance-assigned one,
+    changes Python callers only: the reconcile reads every ObjectClass from
+    the transform store (C runtime phase 2 Task 8: frames_rows.cc reads the
+    C function, programme spec §3.2). No attribute path is left to count
+    (checkpoint A sweep A6-4d: routed by type)."""
     from engine.appc.math import TGPoint3
     from engine.appc.ships import ShipClass
     sess, r = session
@@ -520,13 +555,81 @@ def test_a_get_world_location_override_is_called_and_counted(hl, session):
     hl._reconcile_runtime_instances(sess, r)
 
     assert near in sess.ship_instances
-    assert liar not in sess.ship_instances           # the override: far
-    assert _h.render_reconcile_counts()["python_locations"] == 1
-    # And an instance-assigned method is the instance's.
+    assert liar in sess.ship_instances               # the store: near
     near.GetWorldLocation = lambda: TGPoint3(0.0, 2.0 * L, 0.0)
     hl._reconcile_runtime_instances(sess, r)
-    assert _hidden(sess, near)
-    assert _h.render_reconcile_counts()["python_locations"] == 3
+    assert not _hidden(sess, near)
+    assert "python_locations" not in _h.render_reconcile_counts()
+
+
+def test_a_class_level_get_world_location_patch_is_never_called(
+        hl, session, monkeypatch):
+    """ShipClass.GetWorldLocation patched on the class itself (checkpoint A
+    sweep A6-4d): the reconcile routes a ship by TYPE to the transform
+    store, so the patch is neither called nor believed."""
+    from engine.appc.math import TGPoint3
+    from engine.appc.ships import ShipClass
+    asked = []
+
+    def elsewhere(self):
+        asked.append(self)
+        return TGPoint3(2.0 * L, 0.0, 0.0)
+
+    s = _make_set("S")
+    App.g_kSetManager.MakeRenderedSet("S")
+    p = _add_ship(s, "Player")
+    _add_ship(s, "Near", (100.0, 0.0, 0.0))
+    _add_ship(s, "Far", (2.0 * L, 0.0, 0.0))
+    _set_player(p)
+    monkeypatch.setattr(ShipClass, "GetWorldLocation", elsewhere)
+    realized = []
+
+    # The native walk itself, its centre given (host_loop's own centre is a
+    # Python caller's read, which the patch does reach).
+    _h.render_reconcile(s, p, (0.0, 0.0, 0.0),
+                        lambda pset, ships: realized.extend(ships))
+
+    assert [x.GetName() for x in realized] == ["Player", "Near"]
+    assert asked == []
+
+
+class _NotAnObject(App.TGEventHandlerObject):
+    """A native-base class that is no ObjectClass (the layout a ship's
+    `__class__` can be set to)."""
+
+
+def test_a_ship_that_is_no_object_class_is_refused(hl, session):
+    """What A6-4d changed: the reconcile routes by TYPE, not by "has a
+    record". An object that is no ObjectClass has no Python path, so it is
+    refused by name (RuntimeError, the entry leading the message) and the
+    frame's walk stops, even though this one still HAS its record (before,
+    a record sent it to the store read). Nothing in the engine puts one in
+    a set's ship records: here a ship's class is swapped under the index.
+
+    (The other half, an ObjectClass with no record at all taking the store
+    read, has no engine entry: every initialised ObjectClass has a record,
+    parked while the mirror is not live. It is pinned through the read's
+    TEST-ONLY door, below.)"""
+    s = _make_set("S")
+    App.g_kSetManager.MakeRenderedSet("S")
+    p = _add_ship(s, "Player")
+    far = _add_ship(s, "Far", (100.0, 0.0, 0.0))
+    _set_player(p)
+    real = type(far)
+    realized = []
+    far.__class__ = _NotAnObject
+    try:
+        with pytest.raises(RuntimeError) as e:
+            _h.render_reconcile(s, p, (0.0, 0.0, 0.0),
+                                lambda pset, ships: realized.extend(ships))
+    finally:
+        far.__class__ = real
+    assert str(e.value).startswith("render_reconcile:"), e.value
+    assert realized == []
+    # The control: the same ship, an ObjectClass again, is reconciled.
+    _h.render_reconcile(s, p, (0.0, 0.0, 0.0),
+                        lambda pset, ships: realized.extend(ships))
+    assert [x.GetName() for x in realized] == ["Player", "Far"]
 
 
 def test_the_draw_distance_boundary_is_inclusive(hl, session):
@@ -557,7 +660,33 @@ def test_the_counts_are_zeroed_by_reset_mission_state(hl, session):
     _set_player(p)
     forget_row(s)
     hl._reconcile_runtime_instances(sess, r)
-    assert _h.render_reconcile_counts()["python_offsets"] > 0
+    assert _h.render_reconcile_counts()["rowless_offsets"] > 0
     hl.reset_mission_state(None)
     assert _h.render_reconcile_counts() == {
-        "python_offsets": 0, "python_locations": 0, "python_containing": 0}
+        "rowless_offsets": 0, "python_containing": 0}
+
+
+def test_an_object_class_with_no_record_takes_the_store_read():
+    """The other half of what A6-4d changed (item 8), through the read's
+    TEST-ONLY door (`frame_sim_world_location`: the function the reconcile
+    and the audio pump call): an ObjectClass with NO record -- neither a
+    mirror row nor a parked record, which only an object whose `__init__`
+    never ran is -- is routed by its TYPE to the transform store's read.
+    (Before, "has a record" was the gate: no record meant no store read.)"""
+    from engine.appc.objects import ObjectClass
+    from engine.appc.ships import ShipClass
+    donor = ShipClass()
+    donor.SetTranslateXYZ(11.0, 22.0, 33.0)
+    bare = ObjectClass.__new__(ObjectClass)
+    assert _h.handle_of(bare) is None and vars(bare) == {}
+    # No transform slot yet: the store read fails as the C getter does,
+    # which is still the store's path, not the no-record refusal.
+    with pytest.raises(AttributeError):
+        _h.frame_sim_world_location(bare)
+    # With a slot (the donor's), the store answers for it.
+    vars(bare)["_xform"] = vars(donor)["_xform"]
+    assert _h.frame_sim_world_location(bare) == ("doubles", (11.0, 22.0, 33.0))
+    # The control: an object that is no ObjectClass is refused by name.
+    with pytest.raises(RuntimeError) as e:
+        _h.frame_sim_world_location(_NotAnObject())
+    assert str(e.value).startswith("frame_sim_world_location:"), e.value

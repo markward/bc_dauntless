@@ -15,6 +15,7 @@ Empty-children parents report all zeros (no hardpoints == no row).
 Run for all four WeaponSystem subclasses to confirm the override on the
 base class flows through every concrete weapon system.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.subsystems import (
@@ -35,10 +36,10 @@ WEAPON_FAMILIES = [
 def _make_child(cls, name, max_condition=100.0, condition=None,
                 disabled_percentage=0.25):
     child = cls(name)
-    child._max_condition = float(max_condition)
-    child._condition = float(condition if condition is not None
-                             else max_condition)
-    child._disabled_percentage = float(disabled_percentage)
+    _sm.put(child, _max_condition=float(max_condition))
+    _sm.put(child, _condition=float(condition if condition is not None
+                             else max_condition))
+    _sm.put(child, _disabled_percentage=float(disabled_percentage))
     return child
 
 

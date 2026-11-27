@@ -1,7 +1,26 @@
-"""impulse_online_fraction: online-pod ratio that drives flight degradation."""
-from engine.appc.subsystems import (
-    impulse_online_fraction, ImpulseEngineSubsystem, ShipSubsystem,
-)
+"""The impulse online fraction: the online-pod ratio that drives flight
+degradation.
+
+The engine's walk is impulse.cc's (the motion stage, the ShipClass motion
+API and ``_dauntless_host.combat_impulse_fractions`` all call it). Each
+case here reads the C value and checks it against the expected ratio; the
+Python body (tests/helpers/impulse_oracle.py, the frozen oracle; checkpoint
+A sweep, AUD-1) must agree with it bit for bit, so neither is checked
+against itself (OD-R9)."""
+import _dauntless_host as _h
+
+from engine.appc.subsystems import ImpulseEngineSubsystem, ShipSubsystem
+from tests.helpers import impulse_oracle
+
+
+def impulse_online_fraction(ies):
+    """The C walk's online fraction for `ies` (None: a ship with no impulse
+    engines, handle -1), the frozen oracle agreeing."""
+    handle = -1 if ies is None else _h.handle_of(ies)
+    assert handle is not None
+    online = _h.combat_impulse_fractions(handle)[0]
+    assert online.hex() == impulse_oracle.impulse_online_fraction(ies).hex()
+    return online
 
 
 def _pod(name, max_condition=100.0, disabled_pct=0.5):

@@ -12,6 +12,7 @@ Each case now prints ONE `[weapons]` line naming the missing thing, the first
 time it bites. Behaviour is otherwise unchanged: the cannon still does not
 fire, the torpedo still launches the stock photon, the phaser still fires.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App  # noqa: F401  (installs the SDK import finder via conftest)
@@ -21,8 +22,8 @@ from engine.appc.properties import PulseWeaponProperty, WeaponSystemProperty
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import (
     PulseWeapon, PulseWeaponSystem, TorpedoSystem, TorpedoTube,
-    _EnergyWeaponFireMixin,
 )
+from tests.helpers import ship_members
 
 MISSING_PULSE = "Tactical.Projectiles._DauntlessNoSuchPulse"
 MISSING_TORPEDO = "Tactical.Projectiles._DauntlessNoSuchTorpedo"
@@ -52,8 +53,8 @@ def _pulse_cannon(module_name):
     parent = PulseWeaponSystem("Pulse")
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Pulse"))
-    parent._parent_ship = ship
-    ship._pulse_weapon_system = parent
+    _sm.put(parent, _parent_ship=ship)
+    ship_members.put(ship, _pulse_weapon_system=parent)
 
     cannon = PulseWeapon("Port Cannon")
     prop = PulseWeaponProperty("Port Cannon")
@@ -63,11 +64,11 @@ def _pulse_cannon(module_name):
     prop.SetCooldownTime(0.2)
     prop.SetModuleName(module_name)
     cannon.SetProperty(prop)
-    cannon._max_charge = 3.8
-    cannon._min_firing_charge = 3.6
-    cannon._normal_discharge_rate = 1.0
-    cannon._cooldown_time = 0.2
-    cannon._charge_level = 3.8
+    _sm.put(cannon, _max_charge=3.8)
+    _sm.put(cannon, _min_firing_charge=3.6)
+    _sm.put(cannon, _normal_discharge_rate=1.0)
+    _sm.put(cannon, _cooldown_time=0.2)
+    _sm.put(cannon, _charge_level=3.8)
     parent.AddChildSubsystem(cannon)
     return cannon
 
@@ -94,23 +95,23 @@ def test_a_pulse_cannon_with_its_module_says_nothing(capsys):
 def _armed_tube(script):
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
-    ship._target = None
-    ship._target_subsystem = None
+    _sm.put(ship, _target=None)
+    ship_members.put(ship, _target_subsystem=None)
 
     system = TorpedoSystem("Torpedoes")
     system.TurnOn()
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, script)
     system.SetProperty(prop)
-    system._parent_ship = ship
-    ship._torpedo_system = system
+    _sm.put(system, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=system)
 
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.25
-    tube._max_ready = 2
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.25)
+    _sm.put(tube, _max_ready=2)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 2
+    _sm.put(tube, _num_ready=2)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube
@@ -120,7 +121,7 @@ def test_a_torpedo_with_no_module_says_it_fires_photons_once(capsys):
     tube = _armed_tube(MISSING_TORPEDO)
     assert tube.Fire(target=None, offset=None) is True
     weapon_subsystems._reset_projectile_module_cache()   # a later mission
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     tube.Fire(target=None, offset=None)
 
     lines = _weapon_lines(capsys)
@@ -150,31 +151,26 @@ class _Mgr:
         return self._sounds.get(name)
 
 
-class _Prop:
-    def __init__(self, sound):
-        self._sound = sound
+def _Bank(sound):
+    """A real phaser bank (the FIRE_SOUND delivery, the deleted
+    _play_fire_sfx, is C since C runtime phase 2 Task 11 and reads the
+    native record) on no ship, whose property's fire sound is `sound`."""
+    from engine.appc.properties import PhaserProperty
+    from engine.appc.weapon_subsystems import PhaserBank, PhaserSystem
+    system = PhaserSystem("Phasers")
+    bank = PhaserBank("Bank")
+    system.AddChildSubsystem(bank)
+    prop = PhaserProperty("Bank")
+    prop.SetFireSound(sound)
+    bank.SetProperty(prop)
+    return bank
 
-    def GetFireSound(self):
-        return self._sound
 
-
-class _SystemWithoutShip:
-    def GetParentShip(self):
-        return None
-
-
-class _Bank(_EnergyWeaponFireMixin):
-    """Just enough of a phaser bank for _play_fire_sfx (same shape as
-    tests/unit/test_phaser_fire_sfx_attach.py's no-ship fake)."""
-    def __init__(self, sound):
-        self._prop = _Prop(sound)
-        self._loop_handle = None
-
-    def GetParentSubsystem(self):
-        return _SystemWithoutShip()
-
-    def GetProperty(self):
-        return self._prop
+def _play_fire_sfx(bank):
+    """The FIRE_SOUND delivery for `bank`, now."""
+    import _dauntless_host as _h
+    from engine.appc import effect_queue as eq
+    _h.effect_deliver_now(eq.FIRE_SOUND, bank)
 
 
 @pytest.fixture
@@ -190,8 +186,8 @@ def sound_manager(monkeypatch):
 def test_an_unregistered_fire_sound_says_so_once(sound_manager, capsys):
     sound_manager()
     bank = _Bank("_Dauntless No Such Phaser")
-    bank._play_fire_sfx()
-    bank._play_fire_sfx()
+    _play_fire_sfx(bank)
+    _play_fire_sfx(bank)
 
     lines = _weapon_lines(capsys)
     assert len(lines) == 1
@@ -205,7 +201,7 @@ def test_an_unregistered_fire_sound_says_so_once(sound_manager, capsys):
 ])
 def test_a_registered_fire_sound_says_nothing(sound_manager, capsys, registered):
     sound_manager(*registered)
-    _Bank("Galaxy Phaser")._play_fire_sfx()
+    _play_fire_sfx(_Bank("Galaxy Phaser"))
     assert _weapon_lines(capsys) == []
 
 
@@ -215,5 +211,5 @@ def test_an_authored_no_sound_says_nothing(sound_manager, capsys,
     """'' and '(null)' are what hardpoint editors write for "no sound";
     DCMPv2 ships both. They are silent on purpose, not missing."""
     sound_manager()
-    _Bank(authored_silence)._play_fire_sfx()
+    _play_fire_sfx(_Bank(authored_silence))
     assert _weapon_lines(capsys) == []

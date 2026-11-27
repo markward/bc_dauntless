@@ -393,7 +393,7 @@ private:
         K1Undo u = undo_of(K1Undo::Type::Ids, h, Field::_target_list);
         const SubsystemRow* r = subrow(h);
         if (!r) lost("the walked system's row is gone");
-        u.ids = r->_target_list;  // raw: stale entries kept as they were
+        u.ids = r->wsys()._target_list;  // raw: stale entries kept as they were
         m_.set_ids(h, Field::_target_list, v);
         s_.undo.push_back(std::move(u));
         log(h, "_target_list", std::move(v));
@@ -405,8 +405,8 @@ private:
         K1Undo u = undo_of(K1Undo::Type::Offset, h, Field::_target_offset);
         const SubsystemRow* r = subrow(h);
         if (!r) lost("bank row is gone");
-        u.set = r->target_offset_set;
-        u.v = r->_target_offset;
+        u.set = r->weapon().target_offset_set;
+        u.v = r->weapon()._target_offset;
         s_.undo.push_back(std::move(u));
         if (walk_offset) {
             if (s_.offset) {
@@ -421,7 +421,7 @@ private:
             if (s_.walk_from_held) {
                 if (const SubsystemRow* sr = subrow(s_.sys)) {
                     if (!s_.walk_stamp) {
-                        s_.walk_stamp = sr->held_offset_stamp;
+                        s_.walk_stamp = sr->wsys().held_offset_stamp;
                         s_.walk_stamp_pos = s_.undo.size() - 1;
                     }
                     m_.set_target_offset_source(h, s_.sys, *s_.walk_stamp);
@@ -444,10 +444,10 @@ private:
         if (!s_.walk_from_held) return false;
         const SubsystemRow* b = subrow(h);
         const SubsystemRow* sr = subrow(s_.sys);
-        if (!b || !sr || b->target_offset_src != s_.sys) return false;
+        if (!b || !sr || b->weapon().target_offset_src != s_.sys) return false;
         const uint64_t stamp =
-            s_.walk_stamp ? *s_.walk_stamp : sr->held_offset_stamp;
-        return b->target_offset_src_stamp == stamp;
+            s_.walk_stamp ? *s_.walk_stamp : sr->wsys().held_offset_stamp;
+        return b->weapon().target_offset_src_stamp == stamp;
     }
 
     // `sys_.StopFiring()`'s `_held_target = None` and `_held_offset = None`
@@ -462,8 +462,8 @@ private:
     void write_held_offset_none(int64_t h) {
         K1Undo u = undo_of(K1Undo::Type::Offset, h, Field::_held_offset);
         const SubsystemRow& r = *subrow(h);
-        u.set = r.held_offset_set;
-        u.v = r._held_offset;
+        u.set = r.wsys().held_offset_set;
+        u.v = r.wsys()._held_offset;
         m_.set_fv(h, Field::_held_offset, {});
         s_.undo.push_back(std::move(u));
         log(h, "_held_offset", std::monostate{});
@@ -548,7 +548,7 @@ private:
         if (!r) return false;
         const std::optional<StopFiring> stop = stop_firing_of(r->weapon_kind);
         if (!stop) return false;
-        const bool firing = r->_firing != 0;
+        const bool firing = r->weapon()._firing != 0;
         for (size_t i = 0; i < stop->n; ++i) {
             switch (stop->writes[i]) {
                 case StopWrite::FiringFalse:
@@ -697,7 +697,7 @@ private:
     void count_posed_aim(int64_t bank, int64_t target) {
         const ObjectRow* t = target == -1 ? nullptr : objrow(target);
         const SubsystemRow* b = subrow(bank);
-        if (t && b && t->has_posed_parts && !t->_dead && b->target_offset_set)
+        if (t && b && t->has_posed_parts && !t->_dead && b->weapon().target_offset_set)
             ++c_.posed_target_aims;
     }
     Outcome decide_beam(int64_t bank, int64_t target);
@@ -743,7 +743,7 @@ std::optional<K1NoFire> Walker::gate_prescan(int64_t sys,
         const ObjectRow* po = objrow(pump_ship);
         if (!po) return K1NoFire::StaleRow;
         if (!xform_ok(m_, *po)) return K1NoFire::StubOrUnplaced;
-        const int64_t held = s->_held_target;
+        const int64_t held = s->wsys()._held_target;
         const ObjectRow* ho = held == -1 ? nullptr : objrow(held);
         if (held != -1 && !ho) return K1NoFire::StaleRow;
         // No real IsDead: the IsDead gate reads it as dead (object_dead) and
@@ -785,7 +785,7 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
     // _target_list: every entry is a placed Object with a real IsDead. (A
     // pulse or torpedo aim at a posed target's offset is the walk's.)
     bool any_alive = false;
-    for (const int64_t t : s->_target_list) {
+    for (const int64_t t : s->wsys()._target_list) {
         const ObjectRow* to = objrow(t);
         if (!to) return K1NoFire::StaleRow;
         if (!to->is_damageable) continue;   // pruned: dead (object_dead)
@@ -801,7 +801,7 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
     // Checked here only: no Python runs inside a session, so neither flag
     // can change before active_chain_groups / the group mask read them.
     if (s->_property != -1) {
-        const PropertyRow* p = m_.property(s->_property);
+        const PropertyRecord* p = m_.property(s->_property);
         if (!p) return K1NoFire::StaleRow;
         if (p->chains_ok != 1) return K1NoFire::PropertyValue;
         for (const auto& chain : p->_firing_chains)
@@ -821,7 +821,7 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
             return K1NoFire::StaleRow;
         }
         if (w->_property != -1) {
-            const PropertyRow* wp = m_.property(w->_property);
+            const PropertyRecord* wp = m_.property(w->_property);
             if (!wp) return K1NoFire::StaleRow;
             // A Groups mask the row could not hold (groups_ok 0, stored 0;
             // Stage 3e): no fire.
@@ -834,14 +834,14 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
             posed_local(m_, *so, *w, &local) == SlotState::stale)
             return K1NoFire::PartStale;
         if (leaf == kPulseWeapon &&
-            (!w->module_ok || w->_power_setting < 0 || w->_power_setting > 2))
+            (!w->pulse().module_ok || w->energy()._power_setting < 0 || w->energy()._power_setting > 2))
             return K1NoFire::PulseModule;
     }
 
     // TorpedoSystem._ammo_by_slot: [slot, Ammo handle, ...]; -1 is a slot
     // holding None, which the tube gate answers (never exhausted).
     if (kind == kTorpedoSystem) {
-        const auto& slots = s->_ammo_by_slot;
+        const auto& slots = s->torpedo_system()._ammo_by_slot;
         for (size_t i = 1; i < slots.size(); i += 2)
             if (slots[i] != -1 && !m_.ammo(slots[i])) return K1NoFire::AmmoRow;
     }
@@ -853,8 +853,8 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
 bool Walker::pump_stops(int64_t sys, int64_t pump_ship) {
     const SubsystemRow& s = *subrow(sys);
     // if _is_offline(sys_) or not sys_.IsOn(): sys_.StopFiring()
-    if (weapon_system_offline(m_, sys) || !s._is_on) return true;
-    const int64_t held = s._held_target;
+    if (weapon_system_offline(m_, sys) || !s.powered()._is_on) return true;
+    const int64_t held = s.wsys()._held_target;
     // if held is not None and (hasattr(held, "IsDead") and held.IsDead())
     if (held != -1 && object_dead(m_, held)) return true;
     // if held is not None and _target_undetectable(sys_, held): the firing
@@ -881,11 +881,11 @@ bool Walker::pump_stops(int64_t sys, int64_t pump_ship) {
 // WeaponSystem._active_chain_groups (WS:1386) via GetFiringChains (WS:1368).
 std::vector<int64_t> Walker::active_chain_groups() const {
     const SubsystemRow& s = sysrow();
-    const PropertyRow* p = s._property == -1 ? nullptr : m_.property(s._property);
+    const PropertyRecord* p = s._property == -1 ? nullptr : m_.property(s._property);
     if (!p || p->_firing_chains.empty()) return {0};
     const auto& chains = p->_firing_chains;
     const auto& groups = chains[static_cast<size_t>(
-        py_mod(s._firing_chain_mode, static_cast<int64_t>(chains.size())))];
+        py_mod(s.wsys()._firing_chain_mode, static_cast<int64_t>(chains.size())))];
     if (groups.empty()) return {0};
     return groups;
 }
@@ -897,7 +897,7 @@ void Walker::fired_bookkeeping() {
     s_.did_fire = s_.fired_this_group = true;
     write_int(s_.sys, Field::_last_weapon_idx, "_last_weapon_idx", s_.idx);
     write_int(s_.sys, Field::_last_group_fired, "_last_group_fired", s_.working);
-    if (!sysrow()._single_fire) {
+    if (!sysrow().wsys()._single_fire) {
         next_delta();
         return;
     }
@@ -965,7 +965,7 @@ std::vector<int64_t> Walker::tractor_beams(int64_t sys) const {
 // _any_child_firing (WS:2690)
 bool Walker::tractor_any_firing(int64_t sys) const {
     for (const int64_t k : subrow(sys)->_children)
-        if (subrow(k)->_firing) return true;
+        if (subrow(k)->weapon()._firing) return true;
     return false;
 }
 
@@ -1007,8 +1007,8 @@ void Walker::tractor_engage(int64_t sys, int64_t ship, int64_t target) {
             write_flag(beam, Field::_depleted, "_depleted", false);
         return cf.ok;
     };
-    if (subrow(sys)->_single_fire) {
-        const int64_t start = py_mod(subrow(sys)->_next_emitter_index, n);
+    if (subrow(sys)->wsys()._single_fire) {
+        const int64_t start = py_mod(subrow(sys)->tractor_system()._next_emitter_index, n);
         for (int64_t delta = 0; delta < n; ++delta) {
             const int64_t idx = (start + delta) % n;
             const int64_t beam = kids[static_cast<size_t>(idx)];
@@ -1048,7 +1048,7 @@ void Walker::tractor_stop(int64_t sys) {
 // and the event's entry (source the system, destination the ship).
 void Walker::tractor_sync(int64_t sys) {
     const bool now = tractor_any_firing(sys);
-    if (now == (subrow(sys)->_was_firing != 0)) return;
+    if (now == (subrow(sys)->tractor_system()._was_firing != 0)) return;
     const int64_t ship = climb_to_ship_of(m_, sys);
     if (ship == -1) return;  // nowhere to send it: the edge stays unseen
     write_flag(sys, Field::_was_firing, "_was_firing", now);
@@ -1062,13 +1062,13 @@ void Walker::tractor_update(int64_t sys) {
     const std::vector<int64_t> kids = tractor_beams(sys);
     const SubsystemRow& r = *subrow(sys);
     // if not self._fire_held or self._held_target is None: return False
-    const int64_t target = r._held_target;
-    if (!r._fire_held || target == -1) return;
+    const int64_t target = r.wsys()._held_target;
+    if (!r.wsys()._fire_held || target == -1) return;
     if (target < 0 || !objrow(target))
         detail::fall_back("the held target cannot be named");
     ++c_.logged_tractor_walk;
     // if not self.IsOn(): self._sync_firing_event(); return False
-    if (!r._is_on) {
+    if (!r.powered()._is_on) {
         tractor_sync(sys);
         return;
     }
@@ -1088,7 +1088,7 @@ void Walker::tractor_update(int64_t sys) {
     // `(not engageable) or (not _emitter_in_arc(...))`: out of range the
     // aim is never resolved (Python short-circuits).
     for (const int64_t k : kids) {
-        if (!subrow(k)->_firing) continue;
+        if (!subrow(k)->weapon()._firing) continue;
         if (!engageable || !tractor_bears(k, ship, target))
             if (!bank_stop(k)) lost("a tractor projector has no stop");
     }
@@ -1146,7 +1146,7 @@ Walker::Outcome Walker::decide_beam(int64_t bank, int64_t target) {
     if (!_emitter_in_arc(m_, bank, ship, aim)) return o;
     o.what = Outcome::What::Fire;
     o.d.shape = K1Decision::Shape::Beam;
-    o.d.was_firing = subrow(bank)->_firing != 0;
+    o.d.was_firing = subrow(bank)->weapon()._firing != 0;
     return o;
 }
 
@@ -1161,13 +1161,13 @@ Walker::Outcome Walker::decide_pulse(int64_t bank, int64_t target) {
     if (!cf.ok) return o;
     // script / importlib.import_module(script): resolved by Python (P6); a
     // missing one prints an announcement only Python can make.
-    if (!subrow(bank)->module_ok)
+    if (!subrow(bank)->pulse().module_ok)
         throw std::invalid_argument("combat K1: pulse module unresolved");
     const int64_t ship = climb_to_ship_of(m_, bank);
     int64_t t = target;
     // if target is None: target = self._target
     if (t == -1) {
-        t = subrow(bank)->_target;
+        t = subrow(bank)->weapon()._target;
         if (t == kRefUnrepresentable || (t >= 0 && !objrow(t)))
             throw std::invalid_argument("combat K1: cannon _target unnamed");
     }
@@ -1270,7 +1270,7 @@ std::optional<Walker::LaunchPlan> Walker::plan_launch(int64_t tube,
             // parent_prop is None: _spawn_torpedo returns (state 2: no
             // module), as does a property with no slot-0 script.
             module_row = sys._property;
-            const PropertyRow* prop =
+            const PropertyRecord* prop =
                 module_row < 0 ? nullptr : m_.property(module_row);
             if (module_row == kRefUnrepresentable ||
                 (module_row >= 0 && prop == nullptr))
@@ -1285,14 +1285,14 @@ std::optional<Walker::LaunchPlan> Walker::plan_launch(int64_t tube,
         }
         // _start_slot_cooldown(now): _ensure_slots() rebuilds lists whose
         // length is not MaxReady (not here), then the first loaded slot.
-        const auto n = static_cast<int64_t>(tr._reload_timers.size());
-        if (n != tr._max_ready ||
-            static_cast<int64_t>(tr._reload_advanced_at.size()) != n) {
+        const auto n = static_cast<int64_t>(tr.tube()._reload_timers.size());
+        if (n != tr.tube()._max_ready ||
+            static_cast<int64_t>(tr.tube()._reload_advanced_at.size()) != n) {
             *why = K1LaunchWhy::Other;
             return std::nullopt;
         }
         for (int64_t i = 0; i < n; ++i)
-            if (tr._reload_timers[static_cast<size_t>(i)] == kSlotLoaded) {
+            if (tr.tube()._reload_timers[static_cast<size_t>(i)] == kSlotLoaded) {
                 p.slot = i;
                 break;
             }
@@ -1336,7 +1336,7 @@ void Walker::launch_reads(K1Spawn& s, int64_t launcher, int64_t target,
         dir = *world_dir;
     } else {
         Vec3 local = lr._direction;
-        if (lr._skew_fire)
+        if (lr.tube()._skew_fire)
             local = {local[0] + 0.033 * lr._right[0],
                      local[1] + 0.033 * lr._right[1],
                      local[2] + 0.033 * lr._right[2]};
@@ -1379,13 +1379,13 @@ std::optional<Walker::PulsePlan> Walker::plan_pulse_launch(
         K1Spawn& s = p.spawn;
         s.kind = K1Spawn::Kind::Pulse;
         s.ammo = cannon;
-        launch_reads(s, cannon, d.target_used, d.world_dir, cr.launch_speed);
+        launch_reads(s, cannon, d.target_used, d.world_dir, cr.pulse().launch_speed);
         s.damage_scale = pulse_damage_scale(m_, cr);
         s.fired_at = d.target_used;
         // `max(0.0, x)` is 0.0 unless x > 0.0 (a NaN, -0.0: 0.0).
-        const double x = cr._charge_level - pulse_shot_cost(m_, cr);
+        const double x = cr.energy()._charge_level - pulse_shot_cost(m_, cr);
         p.charge = x > 0.0 ? x : 0.0;
-        p.cooldown = cr._cooldown_time;
+        p.cooldown = cr.pulse()._cooldown_time;
         return p;
     } catch (const std::invalid_argument&) {
         *why = K1LaunchWhy::Other;
@@ -1415,7 +1415,7 @@ void Walker::log_launch(int64_t tube, int64_t target, const LaunchPlan& p) {
     // now = _game_time(); _num_ready -= 1; _last_fire_time = now;
     // parent._last_system_fire_time = now; _start_slot_cooldown(now)
     write_int(tube, Field::_num_ready, "_num_ready",
-              subrow(tube)->_num_ready - 1);
+              subrow(tube)->tube()._num_ready - 1);
     write_float(tube, Field::_last_fire_time, "_last_fire_time", s_.now);
     write_float(p.parent, Field::_last_system_fire_time,
                 "_last_system_fire_time", s_.now);
@@ -1494,7 +1494,7 @@ Walker::FireEnd Walker::fire_effect_of(int64_t w, int64_t target,
                 // `_target` not this live handle (one object per row), the
                 // offset not the very object the bank holds.
                 const SubsystemRow* br = subrow(w);
-                if (br && br->_firing == 1)
+                if (br && br->weapon()._firing == 1)
                     ++c_.logged_beam_sustain_skips;
                 else
                     write_flag(w, Field::_firing, "_firing", true);
@@ -1598,7 +1598,7 @@ K1Record Walker::run() {
             }
             const SubsystemRow* sr = subrow(sys);
             // if sys_ is None or not getattr(sys_, "_fire_held", False): continue
-            if (!sr || !sr->_fire_held) {
+            if (!sr || !sr->wsys()._fire_held) {
                 s_.st = St::PUMP_CONTINUE;
                 break;
             }
@@ -1723,7 +1723,7 @@ K1Record Walker::run() {
             s_.walk_entry_mark = s_.entries.size();
             // self._prune_targets(): a NEW list of the live entries.
             std::vector<int64_t> kept;
-            for (const int64_t t : sysrow()._target_list)
+            for (const int64_t t : sysrow().wsys()._target_list)
                 if (!object_dead(m_, t)) kept.push_back(t);
             // target = self._target_list[0] if self._target_list else None
             s_.target = kept.empty() ? -1 : kept.front();
@@ -1741,7 +1741,7 @@ K1Record Walker::run() {
             // groups = self._active_chain_groups()
             s_.groups = active_chain_groups();
             // working = self._resolve_working_group() (WS:1395)
-            const int64_t last = sysrow()._last_group_fired;
+            const int64_t last = sysrow().wsys()._last_group_fired;
             const bool resume =
                 last != -1 &&
                 std::find(s_.groups.begin(), s_.groups.end(), last) !=
@@ -1749,15 +1749,15 @@ K1Record Walker::run() {
             s_.working = resume ? last : s_.groups.front();
             s_.start_group = s_.working;
             // base_idx = self._last_weapon_idx   (captured once)
-            s_.base_idx = sysrow()._last_weapon_idx;
+            s_.base_idx = sysrow().wsys()._last_weapon_idx;
             // if self._single_fire: lit = self._firing_weapon()
-            if (sysrow()._single_fire) {
+            if (sysrow().wsys()._single_fire) {
                 int64_t lit = -1;
                 for (const int64_t c : sysrow()._children) {
                     // The pre-scan named every child, in this same call.
                     if (!named_leaf(c))
                         lost("a child became unnamed before the first effect");
-                    if (subrow(c)->_firing) {
+                    if (subrow(c)->weapon()._firing) {
                         lit = c;
                         break;
                     }
@@ -1810,7 +1810,7 @@ K1Record Walker::run() {
                 const int64_t p = subrow(s_.weapon)->_property;
                 int64_t mask = 0;  // a None property: mask 0
                 if (p != -1) {
-                    const PropertyRow* pr = m_.property(p);
+                    const PropertyRecord* pr = m_.property(p);
                     if (!pr) {
                         walk_no_fire(K1NoFire::Walk);
                         break;
@@ -1835,7 +1835,7 @@ K1Record Walker::run() {
             write_target(s_.weapon, -1);
             // if self.GetNumTargets() == 0 and weapon.IsDumbFire():
             //     weapon.FireDumb(0, 1)      (only TorpedoTube is dumb-capable)
-            if (sysrow()._target_list.empty()) {
+            if (sysrow().wsys()._target_list.empty()) {
                 const SubsystemRow* wr = subrow(s_.weapon);
                 if (!wr) {
                     walk_no_fire(K1NoFire::Walk);
@@ -1894,13 +1894,13 @@ K1Record Walker::run() {
             const double threshold = m_.globals().FIRE_TIMER_THRESHOLD;
             // if self._force_update: weapon._fire_timer = FIRE_TIMER_THRESHOLD
             // else: weapon._fire_timer = getattr(weapon, "_fire_timer", 0.0) + dt
-            const double timer = sysrow()._force_update
+            const double timer = sysrow().wsys()._force_update
                                      ? threshold
-                                     : subrow(w)->_fire_timer + s_.dt;
+                                     : subrow(w)->weapon()._fire_timer + s_.dt;
             write_timer(w, timer);
             // if not weapon.IsFiring() and weapon._fire_timer < THRESHOLD:
             //     return False
-            if (!subrow(w)->_firing && timer < threshold) {
+            if (!subrow(w)->weapon()._firing && timer < threshold) {
                 try_returns(false);
                 break;
             }
@@ -1973,7 +1973,7 @@ K1Record Walker::run() {
             // after a shot).
             std::vector<int64_t> snap;
             bool unread = false;
-            for (const int64_t e : sysrow()._target_list) {
+            for (const int64_t e : sysrow().wsys()._target_list) {
                 const ObjectRow* eo = objrow(e);
                 if (!eo)
                     unread = true;
@@ -2176,7 +2176,7 @@ std::optional<Vec3> k1_live_held_offset(const Mirror& m, int64_t system,
     if (std::optional<Vec3> manual = k1_manual_offset(m, ship)) return manual;
     const SubsystemRow* r = system < 0 ? nullptr : m.subsystem(system);
     if (!r) throw std::logic_error("combat K1: no row for the walked system");
-    if (r->held_offset_set) return r->_held_offset;
+    if (r->wsys().held_offset_set) return r->wsys()._held_offset;
     return std::nullopt;
 }
 

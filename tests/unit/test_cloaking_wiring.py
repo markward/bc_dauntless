@@ -6,6 +6,7 @@ GetCloakingSubsystem(), exposes it through GetSubsystems(), drives its per-tick
 Update from the game loop, and lets the SDK CloakShip preprocessor
 (sdk/Build/scripts/AI/Preprocessors.py:2068) engage the cloak.
 """
+from tests.helpers import sub_members as _sm
 import App
 
 from engine.appc.properties import CloakingSubsystemProperty
@@ -113,7 +114,7 @@ def test_setup_properties_derives_transition_duration_from_strength():
     ship.GetPropertySet().AddToSet("Scene Root", cp)
     ship.SetupProperties()
     cloak = ship.GetCloakingSubsystem()
-    assert cloak._transition_duration == CLOAK_TRANSITION_DURATION
+    assert _sm.get(cloak, '_transition_duration') == CLOAK_TRANSITION_DURATION
 
     # Half-strength device takes twice as long to complete the transition.
     ship2 = ShipClass_Create("Warbird")
@@ -122,7 +123,7 @@ def test_setup_properties_derives_transition_duration_from_strength():
     ship2.GetPropertySet().AddToSet("Scene Root", cp2)
     ship2.SetupProperties()
     cloak2 = ship2.GetCloakingSubsystem()
-    assert cloak2._transition_duration == CLOAK_TRANSITION_DURATION * 2.0
+    assert _sm.get(cloak2, '_transition_duration') == CLOAK_TRANSITION_DURATION * 2.0
 
 
 def test_setup_properties_no_cloak_property_leaves_none():
@@ -158,7 +159,7 @@ def test_game_loop_advances_cloak_transition():
 
     loop = GameLoop()
     # Advance enough ticks to exceed the transition duration.
-    ticks = int(cloak._transition_duration / TICK_DELTA) + 2
+    ticks = int(_sm.get(cloak, '_transition_duration') / TICK_DELTA) + 2
     loop.advance(ticks)
 
     assert cloak.IsCloaked()

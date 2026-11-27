@@ -20,6 +20,7 @@ import pytest
 import App
 from engine.core import gc_freeze
 from tests.helpers import sdk_ai_world
+from tests.helpers import ai_fields
 
 # What a replaced FedAttack tree may leave for the cyclic GC (spec §1): the
 # ConditionSystemBelow child a ConditionCriticalSystemBelow builds (spec §2,
@@ -98,7 +99,7 @@ def test_a_builder_activation_notes_growth(armed, no_auto_gc):
         gc.collect()                          # a pass with no build: none
         assert gc_freeze.service() is False
         tick_ai(builder, game_time=0.01)
-        assert builder._activated is True
+        assert ai_fields.attr(builder, "_activated") is True
         gc.collect()                          # the automatic full pass
         assert gc_freeze.service() is True
     finally:
@@ -113,7 +114,7 @@ def test_a_failed_builder_activation_notes_nothing(armed, no_auto_gc):
     try:
         _freeze_now()
         tick_ai(builder, game_time=0.01)
-        assert builder._activation_failed is True
+        assert ai_fields.attr(builder, "_activation_failed") is True
         gc.collect()
         assert gc_freeze.service() is False
     finally:

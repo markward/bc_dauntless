@@ -9,12 +9,14 @@ queries, `blocker` included, and the pulse's); K3 `k3_refusals` and K4
 `k4_refusals` (Task 4), and the step scan's `scan_excluded` (a ship left
 out of a step).
 """
+from tests.helpers import sub_members as _sm
 import gc
 import random
 
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -22,7 +24,7 @@ except ImportError:
     _h = None
 
 from engine import host_loop
-from engine.appc import beam_blockers
+from tests.helpers import beam_blockers_oracle as beam_blockers
 from engine.appc import native_combat as nc
 from engine.appc import object_lifetime, ship_death
 from engine.appc.ships import ShipClass_Create
@@ -89,14 +91,14 @@ def test_stock_scene_reaches_no_handback(name):
 
 def _bank(name):
     b = PhaserBank(name)
-    b._max_charge = 5.0
-    b._charge_level = 5.0
-    b._min_firing_charge = 3.0
-    b._max_damage = 100.0
-    b._max_damage_distance = 1000.0
-    b._max_condition = 100.0
-    b._condition = 100.0
-    b._disabled_percentage = 0.25
+    _sm.put(b, _max_charge=5.0)
+    _sm.put(b, _charge_level=5.0)
+    _sm.put(b, _min_firing_charge=3.0)
+    _sm.put(b, _max_damage=100.0)
+    _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0)
+    _sm.put(b, _condition=100.0)
+    _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
@@ -104,15 +106,15 @@ def _ship(aset, name, at, shielded=False):
     ship = ShipClass_Create(name)
     ship.SetTranslateXYZ(*at)
     ship.SetRadius(5.0)
-    ship._hull = HullSubsystem("Hull")
-    ship._hull.SetMaxCondition(1000.0)
-    ship._hull.SetCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("Hull"))
+    ship.GetHull().SetMaxCondition(1000.0)
+    ship.GetHull().SetCondition(1000.0)
     ss = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, 1000.0)
     ship.SetShieldSubsystem(ss)
     if shielded:
-        ship._shield_hull_box = ((0.0, 0.0, 0.0), (4.0, 4.0, 4.0))
+        ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (4.0, 4.0, 4.0)))
     aset.AddObjectToSet(ship, name)
     return ship
 
@@ -130,7 +132,7 @@ def test_stock_blocker_scene_reaches_no_handback():
     ship_death.reset()
     object_lifetime.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     others = dict(App.g_kSetManager._sets)
     App.g_kSetManager._sets.clear()
     aset = App.SetClass_Create()
@@ -143,9 +145,9 @@ def test_stock_blocker_scene_reaches_no_handback():
         assert [id(s) for s in host_loop._all_ships_for_tick()] \
             == [id(s) for s in ships]
         sys_ = PhaserSystem("Phasers")
-        sys_._max_condition = 100.0
-        sys_._condition = 100.0
-        sys_._disabled_percentage = 0.75
+        _sm.put(sys_, _max_condition=100.0)
+        _sm.put(sys_, _condition=100.0)
+        _sm.put(sys_, _disabled_percentage=0.75)
         sys_.TurnOn()
         sys_.AddChildSubsystem(_bank("Bank0"))
         shooter.SetPhaserSystem(sys_)

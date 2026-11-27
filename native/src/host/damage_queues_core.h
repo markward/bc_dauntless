@@ -113,7 +113,9 @@ void breach_reset(BreachTable<S>& t) {
 // advance(dt): _grow(dt), then the drain. Hooks (each throws, or returns -1,
 // to abort; ABORTS above):
 //   emit_due(wound)  _emit_due under _grow's swallow: 1 keep, 0 drop
-//   detonate(ship)   the module's `detonate` (looked up by the binding); 0
+//   detonate(ship)   the C detonate, called directly by the binding
+//                    (damage_queues.cc; a test-only observer may stand in):
+//                    0, or -1 to abort
 template <class S, class Same, class Hooks>
 int breach_advance(BreachTable<S>& t, double dt, Same&& same, Hooks& h) {
     if (!t.growing.empty()) {

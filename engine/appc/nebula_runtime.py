@@ -19,6 +19,9 @@ nebula kinds (effect_queue.py, THE NEBULA KINDS). Python delivers them, in
 emission order, at the end of the update's own effect_queue.session():
 deliver_enter / deliver_env / deliver_exit / deliver_restore below. The
 Python body it replaced is frozen in tests/helpers/nebula_radiation_oracle.py.
+A delivery's sensor scale and restore are C (native/src/host/nebula_sensor.h;
+C runtime phase 2 Task 16): the saved range is the ship's record member, the
+events and the creation hit stay here (SDK handlers).
 
 One tracker: the native state is the process's (the mirror's), so a
 NebulaTracker starts it afresh and the newest one's listeners are served
@@ -115,22 +118,10 @@ def _apply_creation_hit(ship, hull_arg, shield_arg):
         hull.SetCondition(new if new > 0.0 else 0.0)
 
 
-def _clamp01(v):
-    """Clamp value to [0, 1]."""
-    if v < 0.0:
-        return 0.0
-    if v > 1.0:
-        return 1.0
-    return v
-
-
 #: What each refusal means (nebula_track.h THE REFUSALS), for its one line.
 _REFUSAL_TEXT = {
     "rowless_ship": "a ship with no mirror row is not tracked (R4)",
     "no_transform": "a ship whose transform slot is gone is not tracked",
-    "not_stock": "MetaNebula class %s overrides a stock MetaNebula "
-                 "predicate (IsObjectInNebula or GetDamage), or MetaNebula's "
-                 "own was patched: its nebulae are refused (R5)",
     "damage": "a MetaNebula row holds no (hull, shields) damage: that "
               "nebula is refused",
 }
@@ -161,51 +152,15 @@ def _native():
     return _h
 
 
-def _scale_sensor(ship, density):
-    """Scale ship's sensor range by clamp(density, 0, 1). Save base on first scale.
-
-    NOT BC behaviour: the clamp is our guess, and BC's campaign densities
-    (10.5, 6.5) clamp to 1.0, so this is a no-op there. BC's "sensor
-    scale" is unmeasured — see
-    docs/superpowers/deferred/2026-09-28-nebula-sensor-scale-unmeasured.md.
-
-    The saved base lives on the ship's row (ShipClass._nebula_sensor_saved /
-    _nebula_sensor_base), where the native step reads the flag.
-    """
-    sensor = ship.GetSensorSubsystem() if hasattr(ship, "GetSensorSubsystem") else None
-    if sensor is None:
-        return
-    if ship._nebula_sensor_saved:
-        return  # already scaled
-    base = sensor.GetBaseSensorRange()
-    ship._nebula_sensor_base = base
-    ship._nebula_sensor_saved = True
-    sensor.SetBaseSensorRange(base * _clamp01(density))
-
-
-def _restore_sensor(ship):
-    """Restore ship's sensor range to saved base.
-
-    NOTE: single-nebula assumption — a ship simultaneously inside two
-    distinct-density nebulae will have its sensor restored on the first
-    exit. No target set (Vesuvi4/Multi5/Multi6) overlaps distinct nebulae,
-    so this is deferred.
-    """
-    if not ship._nebula_sensor_saved:
-        return
-    sensor = ship.GetSensorSubsystem() if hasattr(ship, "GetSensorSubsystem") else None
-    if sensor is not None:
-        sensor.SetBaseSensorRange(ship._nebula_sensor_base)
-    ship._nebula_sensor_saved = False
-
-
 # ── Delivery: the nebula kinds (effect_queue.py THE NEBULA KINDS) ────────────
 
 def deliver_enter(nebula, ship, first, hull, shield):
     """NEB_ENTER: the ship entered; `first`: present at the nebula's first
     sighting, which lands the creation hit with the damage the step read."""
     _fire(App.ET_ENTERED_NEBULA, nebula, ship)
-    _scale_sensor(ship, nebula.GetSensorDensity())
+    # The sensor scale is C (native/src/host/nebula_sensor.h, C runtime
+    # phase 2 Task 16): the saved range is the ship's record member.
+    _h.nebula_sensor_scale(ship, nebula.GetSensorDensity())
     if first:
         _apply_creation_hit(ship, hull, shield)
 
@@ -223,12 +178,12 @@ def deliver_env(nebula, ship):
 def deliver_exit(nebula, ship):
     """NEB_EXIT: the ship left a nebula it was inside last tick."""
     _fire(App.ET_EXITED_NEBULA, nebula, ship)
-    _restore_sensor(ship)
+    _h.nebula_sensor_restore(ship)
 
 
 def deliver_restore(ship):
     """NEB_RESTORE: a set with no nebula restores a scaled sensor range."""
-    _restore_sensor(ship)
+    _h.nebula_sensor_restore(ship)
 
 
 class NebulaTracker:
@@ -255,13 +210,13 @@ class NebulaTracker:
         out = set()
         for h in _native().combat_nebula_ships_in_armed():
             obj = native_combat.row_object(h)
-            if obj is not None and obj.__dict__.get("_nslot") == h:
+            if obj is not None and _h.handle_of(obj) == h:
                 out.add(id(obj))
         return out
 
     def inside_any(self, ship) -> bool:
         """Whether `ship` is inside any nebula the tracker tracks."""
-        h = ship.__dict__.get("_nslot") if ship is not None else None
+        h = _h.handle_of(ship) if ship is not None else None
         return h is not None and _native().combat_nebula_inside_any(h)
 
     def update(self, pSet, dt):
@@ -273,16 +228,13 @@ class NebulaTracker:
         from engine.appc import effect_queue, native_combat
         with effect_queue.session():
             try:
-                refused, not_stock = h.combat_nebula_step(pSet, dt)
+                refused = h.combat_nebula_step(pSet, dt)
             finally:
                 native_combat.site_compute_taken(native_combat.TIMER_NEBULA)
             for why, n in refused.items():
                 if n:
                     _counts[why] += n
-                    if why != "not_stock":
-                        _log_once(why)
-            for nh in not_stock:
-                _log_not_stock(nh)
+                    _log_once(why)
 
 
 def _log_once(why) -> None:
@@ -290,12 +242,3 @@ def _log_once(why) -> None:
     native_combat._log_once(("nebula", why),
                             "nebula tracker: " + _REFUSAL_TEXT[why])
 
-
-def _log_not_stock(handle) -> None:
-    """The NOT_STOCK line, once per class, naming it."""
-    from engine.appc import native_combat
-    obj = native_combat.row_object(handle)
-    name = type(obj).__name__ if obj is not None else "?"
-    native_combat._log_once(
-        ("nebula", "not_stock", name),
-        "nebula tracker: " + _REFUSAL_TEXT["not_stock"] % name)

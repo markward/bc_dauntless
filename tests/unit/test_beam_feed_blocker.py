@@ -16,11 +16,14 @@ The feed's readback (`phaser_beams_debug`) holds float32, so the damage
 contact is rounded through float32 (native_render_feeds.f32) before the
 1e-6 compare.
 """
+from tests.helpers import sub_members as _sm
 import pytest
+
+from tests.helpers import built_as
 
 import App  # noqa: F401
 from engine import host_loop
-from engine.appc import beam_blockers
+from tests.helpers import beam_blockers_oracle as beam_blockers
 from engine.appc import native_combat as nc
 from engine.appc.planet import Planet
 from engine.appc.ships import ShipClass, ShipClass_Create
@@ -35,6 +38,7 @@ from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers.native_render_feeds import beam_dict, f32
 from tests.helpers.viewed_set import viewed  # noqa: F401  (fixture)
 from tests.helpers.rowless import forget_row
+from tests.helpers import ship_members
 
 pytestmark = pytest.mark.usefixtures("native_combat_on")
 
@@ -47,14 +51,14 @@ TOL = 1e-6
 
 def _bank(name):
     b = PhaserBank(name)
-    b._max_charge = 5.0
-    b._charge_level = 5.0
-    b._min_firing_charge = 3.0
-    b._max_damage = DAMAGE
-    b._max_damage_distance = 1000.0
-    b._max_condition = 100.0
-    b._condition = 100.0
-    b._disabled_percentage = 0.25
+    _sm.put(b, _max_charge=5.0)
+    _sm.put(b, _charge_level=5.0)
+    _sm.put(b, _min_firing_charge=3.0)
+    _sm.put(b, _max_damage=DAMAGE)
+    _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0)
+    _sm.put(b, _condition=100.0)
+    _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
@@ -90,31 +94,33 @@ def scene(viewed, monkeypatch):
 
     monkeypatch.setattr(oracle_k2, "_phaser_contact", spy)
 
-    def add(name, at, shielded=False, box=4.0):
-        ship = ShipClass_Create(name)
+    def add(name, at, shielded=False, box=4.0, cls=None):
+        ship = (ShipClass_Create(name) if cls is None
+                else built_as.ship_class_create(cls, name))
         ship.SetTranslateXYZ(*at)
         ship.SetRadius(5.0)
-        ship._hull = HullSubsystem("Hull")
-        ship._hull.SetMaxCondition(HULL)
-        ship._hull.SetCondition(HULL)
+        ship_members.put(ship, _hull=HullSubsystem("Hull"))
+        ship.GetHull().SetMaxCondition(HULL)
+        ship.GetHull().SetCondition(HULL)
         ss = ShieldSubsystem("Shield Generator")
         for f in range(ShieldSubsystem.NUM_SHIELDS):
             ss.SetMaxShields(f, SHIELD)
         ship.SetShieldSubsystem(ss)
         if shielded:
-            ship._shield_hull_box = ((0.0, 0.0, 0.0), (box, box, box))
+            ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (box, box, box)))
         s.set.AddObjectToSet(ship, name)
         return ship
 
+    s.add = add
     s.shooter = add("Shooter", (0.0, 0.0, 0.0))
     s.blocker = add("Blocker", (0.0, 50.0, 0.0), shielded=True)
     s.target = add("Target", (0.0, 100.0, 0.0))
     s.ships = [s.shooter, s.blocker, s.target]
     s.planet_instances = {}
     sys_ = PhaserSystem("Phasers")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     s.bank = _bank("Bank0")
     sys_.AddChildSubsystem(s.bank)
@@ -224,8 +230,13 @@ def test_an_overridden_is_hidden_is_not_obeyed(scene):
     """The blocker's class overrides IsHidden: not obeyed (the Appc
     contract, Stage 3b spec §4.2), the mirror's `_hidden` stands, so the
     drawn beam still stops short of the target, with no "blocker" skip."""
-    scene.blocker.__class__ = _HiddenByScript
-    nc.reclassify(scene.blocker)
+    # Built as the mod's class directly (T20 slice 20-Xb X-6: no class
+    # change exists in the engine; reclassify is deleted).
+    scene.set.DeleteObjectFromSet("Blocker")
+    scene.blocker = scene.add("Blocker", (0.0, 50.0, 0.0), shielded=True,
+                              cls=_HiddenByScript)
+    scene.ships[1] = scene.blocker
+    assert type(scene.blocker) is _HiddenByScript and scene.blocker.IsHidden()
     scene.fire()
     beams = scene.feed()
     target_end = tuple(f32(c) for c in

@@ -11,6 +11,7 @@ this event, exactly this often", and the negative cases (no post on spawn, no
 post on a no-op abort, one post per cycle rather than per tick) are the whole
 risk. AddEvent dispatches synchronously, so there is no drain step.
 """
+from _dauntless_host import warp_flight_of
 import App
 import pytest
 
@@ -18,6 +19,8 @@ from engine.appc.objects import ObjectClass
 from engine.appc.ships import ShipClass
 from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import ImpulseEngineSubsystem, WarpEngineSubsystem
+from tests.helpers import event_posts
+from tests.helpers import ship_members
 
 _DT = 1.0 / 60.0
 
@@ -26,7 +29,7 @@ _DT = 1.0 / 60.0
 def posted(monkeypatch):
     """Every event the engine posts during the test, in order."""
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 
@@ -40,7 +43,7 @@ def _make_ship(x=0.0, y=0.0, z=0.0) -> ShipClass:
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
-    s._impulse_engine_subsystem = ies
+    ship_members.put(s, _impulse_engine_subsystem=ies)
     return s
 
 
@@ -154,7 +157,7 @@ def test_natural_completion_posts_false_exactly_once(posted):
     posted.clear()
 
     for _ in range(2000):
-        if ship._insystem_warp_transit is None:
+        if warp_flight_of(ship) is None:
             break
         step_motion(ship, _DT)
     else:

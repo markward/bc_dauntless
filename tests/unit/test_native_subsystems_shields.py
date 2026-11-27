@@ -4,6 +4,7 @@ PIECE): the shield generator's per-tick regen, native only since Task 8
 queued, delivered after the stage's walks (Stage 3a, spec §2). The goldens
 pin it bit for bit; these pin the pieces of the contract one at a time.
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import App
@@ -14,6 +15,7 @@ from engine.appc import native_subsystems, subsystems
 from engine.appc.ship_iter import iter_non_rock_ships
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers import event_posts
 
 CHARGE_TICK = 31        # `a = a + 1/60` first reaches 0.5 on tick 31
 
@@ -45,7 +47,7 @@ def _tick(n=1):
 
 
 def _faces(ship):
-    return [float(x).hex() for x in ship.GetShields()._current_shields]
+    return [float(x).hex() for x in _sm.get(ship.GetShields(), '_current_shields')]
 
 
 def _no_skips():
@@ -102,12 +104,12 @@ def test_crossings_are_delivered_after_the_walk_with_values_committed():
             def add_event(evt, _orig=orig):
                 if evt.GetEventType() == et:
                     fired.append((evt.GetFloat().hex(),
-                                  [w._value.hex()
+                                  [w.GetWatchedVariable().hex()
                                    for w in shields._shield_watchers]))
                 return _orig(evt)
 
             et = App.Game_GetNextEventType()
-            mp.setattr(mgr, "AddEvent", add_event)
+            event_posts.observe(mp, add_event, mgr)
             for face in (1, 6):
                 evt = App.TGFloatEvent_Create()
                 evt.SetEventType(et)
@@ -115,7 +117,8 @@ def test_crossings_are_delivered_after_the_walk_with_values_committed():
                 shields.GetShieldWatcher(face).AddRangeCheck(
                     0.5, App.FloatRangeWatcher.FRW_ABOVE, evt)
             _tick(CHARGE_TICK)
-            values = [w._value.hex() for w in shields._shield_watchers]
+            values = [w.GetWatchedVariable().hex()
+                      for w in shields._shield_watchers]
             return fired, values, native_subsystems.counts()
 
     fired, values, counts = run()
@@ -145,10 +148,10 @@ def test_a_patched_method_is_not_honoured():
     _no_skips()
 
 
-def test_the_mirror_agrees_after_native_charges():
-    """The mirror audit (native_combat.audit_mirror) after native charges,
-    a crossing and SDK writes: every shield field and the watcher state
-    match their Python objects."""
+def test_the_records_hold_native_charges_and_sdk_writes():
+    """Native charges, a crossing and SDK writes land in the shield records
+    (their oracle was the deleted mirror audit, T20 slice 20-A; ruling
+    T20-1 D6: the record read instead)."""
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
         shields = ships[0].GetShields()
@@ -161,8 +164,10 @@ def test_the_mirror_agrees_after_native_charges():
         _tick(CHARGE_TICK + 5)
         ships[1].GetShields().SetShieldChargePerSecond(3, 1.5)
         _tick(40)
-        nc._failures.clear()
-        nc.audit_mirror()
-        bad = [f for f in nc.audit_failures()
-               if f[0] == "ShieldSubsystem"]
-    assert bad == []
+        charged = shields.GetCurShields(0)
+        rate = ships[1].GetShields().GetShieldChargePerSecond(3)
+        watched = shields.GetShieldWatcher(0).GetWatchedVariable()
+        want = charged / shields.GetMaxShields(0)
+    assert charged > shields.GetMaxShields(0) * 0.49
+    assert rate == 1.5
+    assert watched == want

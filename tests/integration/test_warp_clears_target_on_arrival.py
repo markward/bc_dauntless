@@ -47,6 +47,7 @@ Both tests drive the REAL SDK menu state (`g_iOrderState` and friends), not
 patched accessors, so `GetHighLevelOrder`/`StartAI` run exactly as they do in
 game.
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import App
@@ -64,22 +65,23 @@ from engine.appc.tg_ui import st_widgets
 from engine.appc.windows import TacticalControlWindow
 from engine.core.game import Episode, Game, Mission, _set_current_game
 from engine.sdk_ui.widgets.ship_display import _reset_create_count as _reset_ship_display
+from tests.helpers import ship_members
 
 
 def _mk_ship(name):
     s = ShipClass()
     s.SetName(name)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
-    s._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    s._impulse_engine_subsystem.SetMaxSpeed(120.0)
-    s._sensor_subsystem = SensorSubsystem("Sensors")
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(s, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    s.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
+    ship_members.put(s, _sensor_subsystem=SensorSubsystem("Sensors"))
     # Every real ship has one: the Science officer's TargetChanged (attached
     # with the officers on SetPlayer) watches the new target's shields.
     s.SetShieldSubsystem(ShieldSubsystem("Shields"))
-    phasers = PhaserSystem("P"); phasers._parent_ship = s
+    phasers = PhaserSystem("P"); _sm.put(phasers, _parent_ship=s)
     s.SetPhaserSystem(phasers)
-    torps = TorpedoSystem("T"); torps._parent_ship = s
-    torps._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    torps = TorpedoSystem("T"); _sm.put(torps, _parent_ship=s)
+    _sm.put(torps, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     s.SetTorpedoSystem(torps)
     return s
 

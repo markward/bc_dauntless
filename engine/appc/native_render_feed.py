@@ -33,6 +33,7 @@ recorded path is left as it was.
 from __future__ import annotations
 
 from engine.appc import native_combat
+import _dauntless_host as _h
 
 ITEMS = ("cloak", "running_lights", "ships", "glow", "emitters")
 
@@ -183,7 +184,7 @@ def _view_handle():
     view = frames.viewing_set()
     if view is None:
         return True, -1
-    h = native_combat._slot_of(view)
+    h = native_combat._h.handle_of(view)
     if type(h) is not int or (h >> native_combat._KIND_SHIFT) != \
             native_combat._kind("Set"):
         return False, -1
@@ -218,8 +219,9 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
     SHIPS ARE REFUSED, counted there)."""
     if iid in force_python:
         return False
-    h = native_combat.slot(player)
-    if h is None:
+    h = native_combat._h.handle_of(player)
+    if h is None or (h >> native_combat._KIND_SHIFT) != \
+            native_combat._kind("Object"):
         return True
     if not isinstance(iid, native_combat._h.InstanceId):
         return False
@@ -272,38 +274,29 @@ def forget_ships_iid(iid) -> None:
 
 
 def _glow_predicates_native(sub, depth=0) -> bool:
-    """Our design: the region subsystem's IsDisabled / IsDestroyed /
-    GetConditionPercentage / GetMaxCondition are exactly the ones
-    render_feed.cc ports (fire_gates.h subsystem_class_is_disabled: the
-    WeaponSystem aggregate for weapon_kind 1-7, ShipSubsystem's rule
-    otherwise), recursing into an aggregate's children; and the region
-    subsystem's parent system has a Subsystem row (subsystem_glow.unpowered
-    reads it). Port coverage of our own stock classes, checked once per
-    registration."""
-    from engine.appc.subsystems import ShipSubsystem
-    from engine.appc.weapon_subsystems import WeaponSystem
-    cls = type(sub)
+    """Our design: render_feed.cc's port of the region subsystem's
+    IsDisabled / IsDestroyed / GetConditionPercentage / GetMaxCondition
+    (fire_gates.h subsystem_class_is_disabled: the WeaponSystem aggregate
+    for weapon_kind 1-7, ShipSubsystem's rule otherwise) can step it: the
+    region subsystem's parent system has a Subsystem row
+    (subsystem_glow.unpowered reads it) and an aggregate's tree of children
+    is at most 32 deep. Checked once per registration. A class's own
+    override or a patch of those methods is not looked for: the port reads
+    the records (Ruling OVR-1 retired the stock-identity check, AUD-3);
+    Python callers still see the override."""
     if depth == 0:
-        parent = getattr(sub, "_parent_subsystem", None)
+        parent = _h.subsystem_parent_subsystem(sub)
         if parent is not None:
-            ph = native_combat._slot_of(parent)
+            ph = native_combat._h.handle_of(parent)
             if type(ph) is not int or (ph >> native_combat._KIND_SHIFT) \
                     != native_combat._kind("Subsystem"):
                 return False
-    if (getattr(cls, "GetConditionPercentage", None)
-            is not ShipSubsystem.GetConditionPercentage
-            or getattr(cls, "GetMaxCondition", None)
-            is not ShipSubsystem.GetMaxCondition):
-        return False
-    dis = getattr(cls, "IsDisabled", None)
-    des = getattr(cls, "IsDestroyed", None)
-    if 1 <= native_combat._weapon_kind_of_class(cls) <= 7:
-        if dis is not WeaponSystem.IsDisabled or \
-                des is not WeaponSystem.IsDestroyed or depth > 32:
+    if 1 <= _h.weapon_kind_of_class(type(sub)) <= 7:
+        if depth > 32:
             return False
         return all(_glow_predicates_native(c, depth + 1)
-                   for c in list(getattr(sub, "_children", ()) or ()))
-    return dis is ShipSubsystem.IsDisabled and des is ShipSubsystem.IsDestroyed
+                   for c in _h.subsystem_children(sub))
+    return True
 
 
 #: _glow_regions' / _emit_specs' answer for a subsystem (or its parent
@@ -315,10 +308,10 @@ def _sub_rowless(sub) -> bool:
     """`sub`, or its parent system, has no Subsystem row (ROW-LESS SHIPS
     ARE REFUSED: the region's or light's ship is refused)."""
     sub_kind = native_combat._kind("Subsystem")
-    for obj in (sub, getattr(sub, "_parent_subsystem", None)):
+    for obj in (sub, _h.subsystem_parent_subsystem(sub)):
         if obj is None:
             continue
-        h = native_combat._slot_of(obj)
+        h = native_combat._h.handle_of(obj)
         if type(h) is not int or (h >> native_combat._KIND_SHIFT) != sub_kind:
             return True
     return False
@@ -335,7 +328,7 @@ def _glow_regions(ctrl):
         sub = reg["sub"]
         if _sub_rowless(sub):
             return ROWLESS
-        h = native_combat._slot_of(sub)
+        h = native_combat._h.handle_of(sub)
         if not _glow_predicates_native(sub):
             return None
         regs.append((int(reg["idx"]), h, bool(reg["boost"]),
@@ -344,9 +337,10 @@ def _glow_regions(ctrl):
 
 
 def _glow_check(ctrl, cgen) -> int:
-    """`ctrl`'s regions checked (registration, or native_combat.
-    _children_gen moved since its last check): 0 the mirror can step them
-    (`_native_regs`, `_native_cgen` set), 1 it cannot (`_native_reg`
+    """`ctrl`'s regions checked (registration, or the children generation,
+    `_dauntless_host.children_gen()`, moved since its last check): 0 the
+    mirror can step them (`_native_regs`, `_native_cgen` set), 1 it cannot
+    (`_native_reg`
     False: the Python path until a new controller), 2 a region's subsystem
     (or its parent system) has no row (`_native_reg` None: checked again
     next frame; the ship is refused, dropped_ref)."""
@@ -381,7 +375,7 @@ def glow(controllers, player, now, player_throttle, player_warp):
     forced = dev_light_preview.forced_glow_state() is not None
     return native_combat._h.render_feed_glow_update(
         controllers, player, now, player_throttle, player_warp, forced,
-        native_combat._children_gen, _glow_check, _op_log, _feed_record)
+        native_combat._h.children_gen(), _glow_check, _op_log, _feed_record)
 
 
 # ── Item E: the subsystem emitter lights (Task 7) ───────────────────────────
@@ -493,7 +487,7 @@ def _emit_specs(ship, iid, entries):
     for (sub, is_impulse, is_warp, phase, spec, struct) in entries:
         if _sub_rowless(sub):
             return ROWLESS
-        sh = native_combat._slot_of(sub)
+        sh = native_combat._h.handle_of(sub)
         if not _glow_predicates_native(sub):
             return None
         row = _struct_row(struct)
@@ -527,7 +521,7 @@ def _emit_register(ship, iid, h, entries):
     through the iid): it is then resolved again, so the stamp names the
     generation the slots were resolved at."""
     for _ in range(3):
-        gen = native_combat._part_gen
+        gen = native_combat.part_gen()
         rec = _EmitReg(entries, h, gen)
         try:
             got = _emit_specs(ship, iid, entries)
@@ -537,7 +531,7 @@ def _emit_register(ship, iid, h, entries):
             return rec
         if got is None or got is ROWLESS:
             return rec if got is None else ROWLESS
-        if native_combat._part_gen == gen:
+        if native_combat.part_gen() == gen:
             break
     else:
         return rec
@@ -565,7 +559,7 @@ def _detached_unseen(ship, rec) -> bool:
     if not rec.unlisted.isdisjoint(det):
         return True
     return (not rec.listed.isdisjoint(det)
-            and not native_combat._posed_flag(ship))
+            and not native_combat._h.part_posed_flag(ship))
 
 
 def _emit_refresh(ship, iid, h, entries):
@@ -611,6 +605,6 @@ def emitter_lights(ship_emitters, player):
     return native_combat._h.render_feed_emitter_lights(
         ship_emitters, player, ok, view, App.g_kUtopiaModule.GetGameTime(),
         None if eye is None else tuple(eye), hl.DYN_LIGHT_FADE_START_GU,
-        hl.DYN_LIGHT_CULL_GU, native_combat._part_gen, _emit_reg,
-        native_combat._slot_names, _emit_refresh, _detached_unseen, python,
+        hl.DYN_LIGHT_CULL_GU, _emit_reg, _emit_refresh, _detached_unseen,
+        python,
         hl._warp_glow_envelope, _feed_record)

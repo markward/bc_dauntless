@@ -42,7 +42,8 @@ def test_a_fresh_world_releases_the_previous_worlds_ships(fresh):
 
     assert App.g_kSetManager.GetSet("FreshWorldOld") is None
     assert ids.get_object_by_id(sid) is None   # released, as a swap does
-    assert ship._deleted
+    import _dauntless_host
+    assert _dauntless_host.object_is_deleted(ship)
     ref = weakref.ref(ship)
     del ship, pSet
     gc.collect()

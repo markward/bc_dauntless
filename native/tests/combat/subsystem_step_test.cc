@@ -178,7 +178,8 @@ struct World {
         return h;
     }
 
-    // A consumer of `kind` (native_combat._power_kind) appended to `ship`'s
+    // A consumer of `kind` (the row's power_kind: class_facts.h, which
+    // replaced the deleted native_combat._power_kind) appended to `ship`'s
     // consumers: on, `normal` per second, slider 1.0, draw mode `mode`.
     int64_t consumer(int64_t ship, int64_t kind, double normal,
                      int64_t mode = 0) {

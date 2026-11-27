@@ -42,6 +42,7 @@ from engine.appc.ai import (
     PreprocessingAI_Create,
 )
 from engine.appc.ships import ShipClass
+from tests.helpers import ai_fields
 
 
 def _install_condition(name: str, body: type):
@@ -224,7 +225,7 @@ def test_preprocessing_ai_function_name_mapping_still_dispatches():
         def SetTarget(self, s):
             seen.append(s)
 
-    node._preprocessing_instance = Inst()
+    ai_fields.set(node, "_preprocessing_instance", Inst())
     node.RegisterExternalFunction("SetTarget", {"FunctionName": "SetTarget"})
 
     node.CallExternalFunction("SetTarget", "Enemy-1")

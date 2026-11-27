@@ -120,6 +120,24 @@ def test_h2_the_damage_queue_observer_did_not_leak():
     assert _h.dq_observer() is None
 
 
+def test_g9_a_shuttle_step_observer_and_spy_are_left_set():
+    """T19b S7c: the shuttle service's TEST-ONLY step observer and the
+    helper's spies are process state; left set, a finished test's spy would
+    stand in for every later shuttle's phase change."""
+    import _dauntless_host as _h
+    from tests.helpers import shuttle_steps
+    _h.shuttle_set_step_observer(lambda step, args, body: body(*args))
+    shuttle_steps._SPIES = (("enter", lambda args, _orig: None),)
+    assert _h.shuttle_step_observer() is not None
+
+
+def test_h9_the_shuttle_step_observer_and_spy_did_not_leak():
+    import _dauntless_host as _h
+    from tests.helpers import shuttle_steps
+    assert _h.shuttle_step_observer() is None
+    assert shuttle_steps._SPIES == ()
+
+
 def test_g4_a_presentation_observer_is_left_set():
     """Stage 9+10 Task E1: the TEST-ONLY presentation observer is process
     state too; left set, it would call a dead test's callback on every
@@ -150,14 +168,21 @@ def test_h3_the_particle_registry_did_not_leak():
     assert particles.active_count() == 0
 
 
-def test_i_cached_structure_part_labels_leak():
+def test_i_cached_structure_part_labels_leak(monkeypatch):
+    # The labels are C-held (Task 12 slice 3d): one is cached through the
+    # real lookup, read back through the TEST-ONLY state readback.
+    import _dauntless_host as _h
+    from engine import host_io
     from engine.appc import hull_breakup
-    hull_breakup._part_labels[77] = (1, {(0.0, 0.0, 0.0, 1.0): 0})
+    monkeypatch.setattr(host_io, "structure_part_at", lambda iid, p: 0)
+    assert hull_breakup.on_severed_part(object(), 77, (0.0, 0.0, 0.0),
+                                        mask=1) is True
+    assert 77 in _h.breakup_state()["part_labels"]
 
 
 def test_j_the_structure_part_labels_did_not_leak():
-    from engine.appc import hull_breakup
-    assert hull_breakup._part_labels == {}
+    import _dauntless_host as _h
+    assert _h.breakup_state()["part_labels"] == {}
 
 
 def test_k_quickbattle_late_arrivals_leak():
@@ -239,3 +264,23 @@ def test_h7_hit_present_constants_did_not_leak():
     from engine.appc import hit_feedback
     assert hit_feedback.shield_impact_intensity("phaser") == \
         hit_feedback.SHIELD_IMPACT_INTENSITY == 0.325
+
+
+def test_g8_a_world_leaves_its_waypoint_registered():
+    """Task 17 fix round 1: placement._waypoint_registry is cleared by
+    host_loop.reset_sdk_globals (the mission swap), which the per-test
+    reset never ran, so tests/helpers/sdk_ai_world's WP1 outlived its test
+    and, through its containing set (the object record's keep, Task 8),
+    pinned the set's ships and their AI trees -- conditions included --
+    into the next test (test_native_combat_mirror's forget_rows case saw
+    them after test_ai_native_objects' Defend walk)."""
+    from engine.appc import placement
+    from tests.helpers import sdk_ai_world
+    sdk_ai_world.retire_previous_side()
+    sdk_ai_world.world()
+    assert "WP1" in placement._waypoint_registry
+
+
+def test_h8_the_waypoint_registry_did_not_leak():
+    from engine.appc import placement
+    assert placement._waypoint_registry == {}

@@ -4,6 +4,7 @@ The panel gains a settings-view toggle and dispatches each config control to the
 shared engine.appc.weapon_config helpers.  The status-view payload keys stay
 unchanged; a new "config" block carries the weapon-config snapshot + open state.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -19,6 +20,7 @@ from engine.appc.subsystems import (
 )
 from engine.appc.weapon_subsystems import TorpedoAmmoType
 from engine.ui.weapons_display_panel import WeaponsDisplayPanel
+from tests.helpers import ship_members
 
 
 def _player_ship():
@@ -28,21 +30,21 @@ def _player_ship():
     torps = TorpedoSystem("Torpedoes")
     torps.TurnOn()
     torps.SetProperty(WeaponSystemProperty("Torpedoes"))
-    torps._parent_ship = ship
+    _sm.put(torps, _parent_ship=ship)
     torps.AddAmmoType(TorpedoAmmoType("Photon", power_cost=20.0))
     torps.AddAmmoType(TorpedoAmmoType("Quantum", power_cost=30.0))
     for i in range(2):
         tube = TorpedoTube(f"Tube {i}")
-        tube._max_ready = 100
-        tube._num_ready = 100
+        _sm.put(tube, _max_ready=100)
+        _sm.put(tube, _num_ready=100)
         torps.AddChildSubsystem(tube)
-    ship._torpedo_system = torps
+    ship_members.put(ship, _torpedo_system=torps)
     # Phasers.
     phasers = PhaserSystem("Phasers")
     phasers.TurnOn()
-    phasers._parent_ship = ship
+    _sm.put(phasers, _parent_ship=ship)
     phasers.AddChildSubsystem(PhaserBank("Bank 0"))
-    ship._phaser_system = phasers
+    ship_members.put(ship, _phaser_system=phasers)
     return ship
 
 

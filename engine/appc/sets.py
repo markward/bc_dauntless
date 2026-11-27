@@ -13,6 +13,35 @@ from engine.appc.events import TGEventHandlerObject
 from engine.core.ids import TGObject, implements
 
 
+def _store_containing_set(obj, pset) -> None:
+    """THE SET DOORS' write of `obj`'s containing set. An ObjectClass's is a
+    member of its native record (objects_native.h; C runtime phase 2 Task
+    8: the Set row's handle, -2 for a set with no row, and the kept
+    referent; a torpedo's table row and scan group follow it in the same C
+    write, C runtime phase 2 Task 11c). A class with a `_containing_set` of
+    its own is assigned it too; a debris chunk's is its native record's
+    (the same C write, C runtime phase 2 Task 12); any other object only if
+    it has the attribute (a test double)."""
+    from engine.appc.objects import ObjectClass
+    is_object = isinstance(obj, ObjectClass)
+    if is_object or isinstance(obj, _h.DebrisChunkBase):
+        _h.object_set_containing_set(obj, pset)
+    elif hasattr(obj, "_containing_set"):
+        obj._containing_set = pset
+    if is_object and hasattr(type(obj), "_containing_set"):
+        obj._containing_set = pset
+
+
+def _containing_set_of(obj):
+    """`obj`'s containing set as the doors read it (an ObjectClass's
+    GetContainingSet; any other object's `_containing_set`), None without
+    one."""
+    try:
+        return _h.object_containing_set(obj)
+    except AttributeError:
+        return None
+
+
 @lru_cache(maxsize=1)
 def _systems_tgl():
     """The Systems.TGL localization database (system + region display names),
@@ -252,20 +281,21 @@ class SetClass(TGEventHandlerObject):
             raise TypeError(
                 f"AddObjectToSet: identifier must be a str, not "
                 f"{type(identifier).__name__}")
+        # The door writes the object's record (the containing set): THE
+        # MAIN-THREAD RULE refuses it off the main thread before any effect
+        # (objects_native.h; C runtime phase 2 Task 8 fix round 1).
+        _h.object_main_only(obj, "AddObjectToSet")
         # A TGObject with no SetName of its own is not renamed (TGObject's
         # catch-all used to answer a no-op stub: Stage 4d R1).
         if (implements(obj, "SetName") if isinstance(obj, TGObject)
                 else hasattr(obj, "SetName")):
             obj.SetName(identifier)
-        if hasattr(obj, "_containing_set"):
-            # C++-owned (an OwnedRef: the Object row; off the main thread
-            # the write queues for the drain. Stage 7d spec section 2.5).
-            obj._containing_set = self
+        _store_containing_set(obj, self)
         # One native call writes `_objects`, `_non_torpedo`, the set index
         # and (when the contact view changed) the Set row (Stage 7d spec
         # sections 2.2-2.3); then its follow-ups, in the order the Python
-        # doors ran them (tests/unit/test_set_doors_differential.py's
-        # recorded vectors pin it): the contact view's (an off-main door's
+        # doors ran them (the phase 2 door contract,
+        # p2_set_doors_behaviour, pins it): the contact view's (an off-main door's
         # queued row push, the mark), then the proximity bump.
         set_index = _set_index or _load_set_index()
         # Held to the end, as before the door moved native: an overwritten
@@ -333,6 +363,7 @@ class SetClass(TGEventHandlerObject):
         set_index = _set_index or _load_set_index()
         obj = self._objects.get(name)
         if obj is not None:
+            _h.object_main_only(obj, "RemoveObjectFromSet")  # before any effect
             # The entry leaves the contact view before the handlers; it stays
             # in `_objects` (and the class lists) until the pop below.
             set_index._follow(self, _h.set_door_leaving(self, name))
@@ -368,6 +399,7 @@ class SetClass(TGEventHandlerObject):
         set_index = _set_index or _load_set_index()
         obj = self._objects.get(name)
         if obj is not None:
+            _h.object_main_only(obj, "DeleteObjectFromSet")  # before any effect
             set_index._follow(self, _h.set_door_leaving(self, name))
             self._fire("removed", obj, name)
             self._broadcast_set_transition(obj, entered=False)
@@ -406,8 +438,8 @@ class SetClass(TGEventHandlerObject):
         broadcast above (subscribe callback, ET_EXITED_SET handler, ...) may
         already have re-added `obj` to a DIFFERENT set before we get here --
         that new containing set must win, not be stomped back to None."""
-        if hasattr(obj, "_containing_set") and obj._containing_set is self:
-            obj._containing_set = None
+        if _containing_set_of(obj) is self:
+            _store_containing_set(obj, None)
 
     def _broadcast_set_transition(self, obj, *, entered: bool) -> None:
         """Post ET_ENTERED_SET / ET_EXITED_SET for a ship joining/leaving this

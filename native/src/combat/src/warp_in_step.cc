@@ -86,7 +86,7 @@ void end_with_parent(const Mirror& m, const ObjectRow& o, Plan& p) {
 void plan_drive(const Mirror& m, const TransformStore& store, int64_t sub,
                 const SubsystemRow& s, double dt, Plan& p) {
     // `drive = self._dewarp_drive; if drive is None: return`
-    const std::vector<double>& d = s._dewarp_drive;
+    const std::vector<double>& d = s.warp()._dewarp_drive;
     if (d.empty()) return;
     if (d.size() != kDriveLen) refuse(WarpRefusal::Unrepresentable);
     // `ship = self.GetParentShip()`
@@ -96,7 +96,10 @@ void plan_drive(const Mirror& m, const TransformStore& store, int64_t sub,
         return;
     }
     const ObjectRow& o = *m.object(ship);   // climb_to_ship_of checked it
-    if (o.warp_hold_stock != 1) refuse(WarpRefusal::NotStock, ship);
+    // The parent's class flag isinstance(ship, ShipClass): the row's
+    // is_ship_class (the deleted warp_hold_stock held the same fact: T20
+    // slice 20-G5b). A parent of another class is not stock.
+    if (o.is_ship_class != 1) refuse(WarpRefusal::NotStock, ship);
     p.ship = ship;
     // `if (ship is None or ship.IsDead() or ship.IsDying()
     //         or ship.GetContainingSet() is None)`, in that order: a dead or
@@ -152,7 +155,7 @@ void plan_drive(const Mirror& m, const TransformStore& store, int64_t sub,
 // design: nothing to do).
 void plan_transition(const SubsystemRow& s, double dt, Plan& p) {
     // `remaining = self._transition_remaining; if remaining is None: return`
-    const std::vector<double>& r = s._transition_remaining;
+    const std::vector<double>& r = s.warp()._transition_remaining;
     if (r.empty()) return;
     if (r.size() != 1) refuse(WarpRefusal::Unrepresentable);
     // `remaining -= float(dt)`
@@ -169,7 +172,7 @@ int64_t arriving_flag(const Mirror& m, const ObjectRow& o) {
     const int64_t own = o._warp_engine_subsystem;
     if (own < 0) return 0;
     const SubsystemRow* w = m.subsystem(own);
-    return (w && w->warp_in_kind != kNotWarpEngine && !w->_dewarp_drive.empty())
+    return (w && w->warp_in_kind != kNotWarpEngine && !w->warp()._dewarp_drive.empty())
                ? 1
                : 0;
 }
@@ -246,7 +249,6 @@ WarpStepResult warp_in_step(Mirror& m, TransformStore& store, int64_t ship,
         const ObjectRow* o = ship < 0 ? nullptr : m.object(ship);
         if (!o) refuse(WarpRefusal::NoRow);
         // `sub = ship.GetWarpEngineSubsystem()`, stock (R5).
-        if (o->warp_lookup_stock != 1) refuse(WarpRefusal::NotStock, ship);
         const int64_t sub = o->_warp_engine_subsystem;
         if (sub == -1) return;                     // `sub is None`
         if (sub == kRefUnrepresentable) refuse(WarpRefusal::DroppedRef);
@@ -254,8 +256,6 @@ WarpStepResult warp_in_step(Mirror& m, TransformStore& store, int64_t ship,
         if (!s) refuse(WarpRefusal::DroppedRef);
         // `isinstance(sub, WarpEngineSubsystem)`
         if (s->warp_in_kind == kNotWarpEngine) return;
-        if (s->warp_in_kind != kStockWarpEngine)
-            refuse(WarpRefusal::NotStock, sub);
         Plan p;
         plan_drive(m, store, sub, *s, dt, p);
         plan_transition(*s, dt, p);

@@ -1,9 +1,12 @@
 import App
+from tests.helpers import swallow_observer
 from engine.appc import collision_state
 import pytest
 from engine.appc import effect_queue
 from engine.appc.math import TGPoint3
 from tests.unit.test_rock_class import _make
+from tests.helpers import event_posts
+from tests.helpers import rock_members
 
 
 @pytest.fixture(autouse=True)
@@ -42,51 +45,65 @@ def _debris_count(name, radius, generation=0):
     return min(n, md.get("max_debris_per_death"))
 
 
+# A rock's death script by the SDK's route (SetDeathScript: the C
+# RunDeathScript resolves and calls it). The rock death is C (T20 slice
+# 20-R2) and calls the rock's C RunDeathScript, never an instance override.
+_script = {"fn": None}
+
+
+def _death_script(obj):
+    if _script["fn"] is not None:
+        _script["fn"](obj)
+
+
+def _set_script(monkeypatch, rock, fn):
+    monkeypatch.setitem(_script, "fn", fn)
+    rock.SetDeathScript(__name__ + "._death_script")
+
+
 def _events(monkeypatch):
     seen = []
-    real = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         seen.append(evt.GetEventType())
-        return real(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return seen
 
 
 def test_hull_zero_routes_to_rock_death_not_ship_death(monkeypatch):
     from engine.appc import ship_death
     from engine.rocks import death
-    called = []
-    monkeypatch.setattr(ship_death, "begin", lambda *a, **k: called.append(a))
+    # The death check begins the death in C (Task 12 slice 3): read off the
+    # ship death table, not a ship_death.begin spy.
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 5b")
     rock.DamageSystem(rock.GetHull(), 1e9)
     effect_queue.boundary()                 # the tick boundary (ruling M5)
-    assert called == []
+    assert ship_death.entries() == []
     assert death.is_dying_rock(rock)
 
 
 def test_destroy_system_routes_to_rock_death(monkeypatch):
     from engine.appc import ship_death
     from engine.rocks import death
-    called = []
-    monkeypatch.setattr(ship_death, "begin", lambda *a, **k: called.append(a))
+    # The death check begins the death in C (Task 12 slice 3): read off the
+    # ship death table, not a ship_death.begin spy.
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 5b")
     rock.DestroySystem(rock.GetHull())
     effect_queue.boundary()                 # the tick boundary (ruling M5)
-    assert called == []
+    assert ship_death.entries() == []
     assert death.is_dying_rock(rock)
 
 
 def test_ship_hull_zero_still_uses_ship_death(monkeypatch):
     from engine.appc import ship_death
-    called = []
-    monkeypatch.setattr(ship_death, "begin", lambda *a, **k: called.append(a))
     ship = _make(App.GENUS_SHIP)
     _in_set(ship, "Ship")
     ship.DamageSystem(ship.GetHull(), 1e9)
     effect_queue.boundary()                 # the tick boundary (ruling M5)
-    assert len(called) == 1
+    assert [e["ship"] for e in ship_death.entries()] == [ship]
+    ship_death.reset()
 
 
 def test_event_order_and_lifetime(monkeypatch):
@@ -111,11 +128,10 @@ def test_destroyed_fires_while_still_in_set_then_deleted(monkeypatch):
     rock = _make(App.GENUS_ASTEROID)
     pSet = _in_set(rock, "Asteroid 5b")
     log = []
-    real = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         log.append((evt.GetEventType(), pSet.GetObject("Asteroid 5b") is not None))
-        return real(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     death.begin(rock)
     death.advance(1.0)
     types = [t for t, _ in log]
@@ -132,7 +148,7 @@ def test_death_script_lifetime_is_honoured(monkeypatch):
     _in_set(rock, "Asteroid 5b")
     # Set INSIDE the death script (E1M2's pattern): pins that the lifetime is
     # read after the script has run.
-    rock.RunDeathScript = lambda: rock.SetLifeTime(2.0)
+    _set_script(monkeypatch, rock, lambda obj: obj.SetLifeTime(2.0))
     death.begin(rock)
     death.advance(1.0)
     assert App.ET_OBJECT_DESTROYED not in seen
@@ -140,18 +156,18 @@ def test_death_script_lifetime_is_honoured(monkeypatch):
     assert App.ET_OBJECT_DESTROYED in seen
 
 
-def test_death_script_runs_once():
+def test_death_script_runs_once(monkeypatch):
     from engine.rocks import death
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 5b")
     runs = []
-    rock.RunDeathScript = lambda: runs.append(1)
+    _set_script(monkeypatch, rock, lambda obj: runs.append(1))
     death.begin(rock)
     death.begin(rock)        # idempotent
     assert runs == [1]
 
 
-def test_death_script_runs_in_the_presentation_scope():
+def test_death_script_runs_in_the_presentation_scope(monkeypatch):
     """Ruling R1: a rock's death script (E1M2's AsteroidExploding: a point,
     sparks, a sound) runs in the presentation scope, as a ship's does."""
     from engine.appc import presentation_rng
@@ -159,7 +175,8 @@ def test_death_script_runs_in_the_presentation_scope():
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 5b")
     seen = []
-    rock.RunDeathScript = lambda: seen.append(presentation_rng.in_scope())
+    _set_script(monkeypatch, rock,
+                lambda obj: seen.append(presentation_rng.in_scope()))
     death.begin(rock)
     assert seen == [True]
     assert not presentation_rng.in_scope()
@@ -187,7 +204,7 @@ def test_big_rock_spawns_named_major_pieces_without_death_script():
         piece = pSet.GetObject(piece_name)
         assert piece is not None and is_rock(piece)
         assert piece.GetDeathScript() is None
-        assert piece._rock_generation == 1
+        assert rock_members.generation(piece) == 1
         # Parent velocity carried: what remains is the separation kick alone
         # (identity rotation, so the kick is exactly offset * speed).
         v = piece.GetVelocityTG()
@@ -234,7 +251,7 @@ def test_free_cloud_and_vfx_are_queued(monkeypatch):
     rock.SetRadius(1.6)                  # 1 major + 2 chunks (see _big_rock)
     rock.SetTranslateXYZ(3.0, 4.0, 5.0)
     rock.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
-    rock._rock_family = "icy"
+    rock_members.set_family(rock, "icy")
     pSet = _in_set(rock, "Asteroid 5b")
     death.begin(rock)
     [spec] = _free_clouds()
@@ -274,13 +291,17 @@ def test_small_rock_queues_debris_not_objects():
 def test_rock_death_clears_target_locks(monkeypatch):
     from engine.appc import ship_death
     from engine.rocks import death
-    cleared = []
-    monkeypatch.setattr(ship_death, "_clear_target_locks", lambda s: cleared.append(s))
+    # The removal's lock scan is C (ship_death._remove, Task 12 slice 3):
+    # a real lock on the rock is released.
     rock = _make(App.GENUS_ASTEROID)
-    _in_set(rock, "Asteroid 5b")
+    pset = _in_set(rock, "Asteroid 5b")
+    shooter = _make(App.GENUS_SHIP)
+    pset.AddObjectToSet(shooter, "Shooter")
+    shooter.SetTarget(rock)
+    assert shooter.GetTarget() is rock
     death.begin(rock)
     death.advance(1.0)
-    assert rock in cleared
+    assert shooter.GetTarget() is None
 
 
 def test_reset_drops_pending_and_removed_rock_is_skipped(monkeypatch):
@@ -326,12 +347,11 @@ def test_game_loop_tick_advances_rock_death(monkeypatch):
 def _typed_events(monkeypatch, obj):
     """Event types whose source is `obj`, in dispatch order."""
     seen = []
-    real = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetSource() is obj:
             seen.append(evt.GetEventType())
-        return real(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return seen
 
 
@@ -344,15 +364,14 @@ def test_rock_killed_during_advance_is_still_retired(monkeypatch):
     pSet = _in_set(a, "Asteroid 5b")
     _in_set(b, "Asteroid 6b")
     b_events = []
-    real = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetSource() is b:
             b_events.append(evt.GetEventType())
-        rv = real(evt)
+        rv = _orig(evt)
         if evt.GetEventType() == App.ET_OBJECT_DESTROYED and evt.GetSource() is a:
             death.begin(b)                   # a handler kills another rock
         return rv
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     death.begin(a)
     death.advance(1.0)                       # a retires; b begins mid-advance
     assert death.is_dying_rock(b)
@@ -363,9 +382,12 @@ def test_rock_killed_during_advance_is_still_retired(monkeypatch):
 
 
 def _pair_masked(x, y):
-    from engine.appc.collisions import _collision_disabled_ids
-    return (y.GetObjID() in _collision_disabled_ids(x)
-            or x.GetObjID() in _collision_disabled_ids(y))
+    # collision_state owns the EnableCollisionsWith mask (the deleted
+    # collisions._collision_disabled_ids was its one-line reader: T20 slice
+    # 20-J).
+    from engine.appc.collision_state import disabled_ids
+    return (y.GetObjID() in disabled_ids(x)
+            or x.GetObjID() in disabled_ids(y))
 
 
 def _majors_of(pSet, name, radius):
@@ -493,7 +515,7 @@ def test_script_lifetime_with_object_lifetime_ticking_fires_once(
     from engine.rocks import death
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 5b")
-    rock.RunDeathScript = lambda: rock.SetLifeTime(0.5)
+    _set_script(monkeypatch, rock, lambda obj: obj.SetLifeTime(0.5))
     seen = _typed_events(monkeypatch, rock)
     death.begin(rock)
     for _ in range(90):
@@ -531,10 +553,11 @@ def test_scaled_hardpoint_rock_breaks_up_at_effective_radius(monkeypatch):
     """E1M2's SetScale 3.7-8.5 rocks: GetRadius 0, hull 0.8, SetScale(5)
     plans at 4.0 GU, so at least one targetable major piece spawns."""
     from engine.rocks import breakup, death
+    from tests.helpers import rock_breakup_seam
     planned = []
     real_plan = breakup.plan
-    monkeypatch.setattr(breakup, "plan",
-                        lambda n, r, **k: planned.append(r) or real_plan(n, r, **k))
+    rock_breakup_seam.plan(
+        monkeypatch, lambda n, r, **k: planned.append(r) or real_plan(n, r, **k))
     rock = _make(App.GENUS_ASTEROID)
     rock.SetScale(5.0)
     pSet = _in_set(rock, "Asteroid 5b")
@@ -695,7 +718,7 @@ def test_a_set_less_dying_rock_is_logged_once(monkeypatch):
     import engine.dev_mode as dm
     from engine.rocks import death
     logged = []
-    monkeypatch.setattr(dm, "log_swallowed", lambda ctx, e: logged.append(ctx))
+    swallow_observer.intercept(monkeypatch, lambda ctx, e: logged.append(ctx))
     for _ in range(3):
         death.begin(_make(App.GENUS_ASTEROID))
     assert logged.count("set-less dying rock: no breakup") == 1
@@ -708,7 +731,7 @@ def test_piece_name_collision_is_logged_and_skipped_not_crashed(monkeypatch):
     import engine.dev_mode as dm
     from engine.rocks import death
     logged = []
-    monkeypatch.setattr(dm, "log_swallowed", lambda ctx, e: logged.append((ctx, e)))
+    swallow_observer.intercept(monkeypatch, lambda ctx, e: logged.append((ctx, e)))
     rock = _make(App.GENUS_ASTEROID)
     rock.SetRadius(4.0)
     pSet = _in_set(rock, "Asteroid 5b")
@@ -724,7 +747,7 @@ def test_generation_one_rock_breaks_into_chunks_and_dust_only():
     from engine.rocks import breakup, death
     rock = _make(App.GENUS_ASTEROID)
     rock.SetRadius(4.0)
-    rock._rock_generation = 1
+    rock_members.set_generation(rock, 1)
     pSet = _in_set(rock, "Asteroid 5b-1")
     death.begin(rock)
     assert pSet.GetObject("Asteroid 5b-1-1") is None
@@ -739,7 +762,7 @@ def test_generation_one_rock_breaks_into_chunks_and_dust_only():
 
 def test_generation_zero_rock_spawns_remnant_then_small_majors():
     """Remnant + capped small rocks: the remnant is "<name> - Remnant"; every
-    small rock >= kMajorMinRadiusGU is a RockClass "<name>-N" numbered in
+    small rock >= kMajorMinRadiusGU is a rock "<name>-N" numbered in
     plan order counting only the smalls; the smaller ones are debris minors
     in the rock's free cloud."""
     from engine.rocks import breakup, death
@@ -778,7 +801,8 @@ def _one_piece_death(monkeypatch, piece_radius, parent_targetable,
     from engine.rocks import breakup, death
     spec = breakup.PieceSpec(radius_gu=piece_radius, offset=(1.0, 0.0, 0.0),
                              v_ratio=0.3, tier="major", rank=rank)
-    monkeypatch.setattr(breakup, "plan", lambda *a, **k: [spec])
+    from tests.helpers import rock_breakup_seam
+    rock_breakup_seam.plan(monkeypatch, lambda *a, **k: [spec])
     rock = _make(App.GENUS_ASTEROID)
     rock.SetRadius(6.0)
     rock.SetTargetable(1 if parent_targetable else 0)
@@ -880,7 +904,7 @@ def test_destroying_a_generation_one_remnant_creates_no_target():
     pSet = _in_set(rock, "Asteroid 5b")
     death.begin(rock)
     large = pSet.GetObject("Asteroid 5b - Remnant")
-    assert large.IsTargetable() and large._rock_generation == 1
+    assert large.IsTargetable() and rock_members.generation(large) == 1
     before = {id(x) for x in iter_rocks()}
     death.begin(large)
     new = [x for x in iter_rocks() if id(x) not in before]

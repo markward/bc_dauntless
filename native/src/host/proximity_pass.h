@@ -56,7 +56,7 @@
 // reference to the table for its length, so a touch made by a handler (or
 // another thread) cannot free the arrays under it. The one write to the
 // table's arrays, `proximity_retrigger`'s want-byte patch, is made only on
-// native_combat._MAIN_IDENT's thread: off it (a mod thread's
+// the main thread: off it (a mod thread's
 // SetTriggerType) nothing is patched and the table is dropped at the main
 // thread's next native_combat.drain() (`proximity_offmain_drain`; Track
 // A+B fix round 1, ruling AB-2), so a released report never reads a want
@@ -67,6 +67,28 @@
 // at import), and an optional OBSERVE(start, rows) after each report: a
 // test seam (tests/helpers/proximity_pass_diff.py logs the mechanics
 // through it), None in the engine.
+//
+// THE PYTHON CALLOUTS, CLASSIFIED (Ruling OVR-12; checkpoint A sweep). What
+// the pass calls that is Python, and why it stays for now:
+//   RUN      proximity_table._run -> ProximityCheck.Evaluate(anchor) or
+//            ._evaluate_one(obj) (engine/appc/ai.py). OUR OWN engine Python,
+//            NOT SDK-forced: an evaluation is a distance test, then a
+//            ProximityEvent handed to App.g_kEventManager.AddEvent. KEPT
+//            because ProximityCheck is a Python App class whose evaluation
+//            synchronously fires the mission's handlers (the SDK script
+//            code runs inside AddEvent, not in these callees). Retirable
+//            only by porting ProximityCheck to C (a Task 20-era candidate).
+//            `_run` itself is our own small glue around those two calls and
+//            goes with them.
+//   FINISH   proximity_table._finish_old_way -> the same two calls over the
+//            rest of the pass, and each later set's GetProximityManager
+//            (a handler may edit the check list mid-pass, which is why the
+//            rest is finished the old way). KEPT, and retirable, on the
+//            same terms as RUN.
+//   OBSERVE  a test seam: nothing in the engine installs one.
+// The build's reads (GetProximityManager, `_proximity_checks`,
+// `_check_objects`, `_anchor`) are attribute reads of SDK-visible objects,
+// not callbacks (THE BUILD above).
 #pragma once
 
 #include <Python.h>
@@ -82,6 +104,11 @@ std::uint64_t epoch();
 
 // Move the epoch, and drop the table C holds: it is stale.
 void touch();
+
+// proximity_offmain_drain()'s body (the drain's step 2, combat_drain.h; T20
+// slice 20-F2): an off-main retrigger settled (the table dropped). Main
+// thread only (RuntimeError off it). 0, or -1 with a Python error.
+int offmain_drain();
 
 // The store's report over a table's arrays from `start`, appended to `out`,
 // with the GIL released (ComputeSite::ProxReport). Defined in

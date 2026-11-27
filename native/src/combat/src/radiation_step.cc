@@ -22,7 +22,6 @@ namespace dauntless::combat::radiation {
 const char* radiation_refusal_name(RadiationRefusal r) {
     switch (r) {
         case RadiationRefusal::ROWLESS_SHIP: return "rowless_ship";
-        case RadiationRefusal::NOT_STOCK: return "not_stock";
         case RadiationRefusal::WARP_REF: return "warp_ref";
         case RadiationRefusal::FRAME: return "frame";
         case RadiationRefusal::NO_TRANSFORM: return "no_transform";
@@ -69,11 +68,6 @@ void end_outage(Mirror& m, const RadiationOutage& e) {
 std::optional<bool> is_ship_warping(const Mirror& m, int64_t h,
                                     const ObjectRow& o,
                                     RadiationSession& out) {
-    if (!o.warp_lookup_stock) {
-        refuse(out, RadiationRefusal::NOT_STOCK);
-        out.not_stock.push_back(h);
-        return std::nullopt;
-    }
     const int64_t ref = o._warp_engine_subsystem;
     if (ref == -1) return false;
     const SubsystemRow* sub =
@@ -82,12 +76,7 @@ std::optional<bool> is_ship_warping(const Mirror& m, int64_t h,
         refuse(out, RadiationRefusal::WARP_REF);
         return std::nullopt;
     }
-    if (!sub->is_warping_stock) {
-        refuse(out, RadiationRefusal::NOT_STOCK);
-        out.not_stock.push_back(ref);
-        return std::nullopt;
-    }
-    return sub->_warp_state != 0;
+    return sub->warp()._warp_state != 0;
 }
 
 // profile.sample_for_object(ship).radiation: profile.locate over the

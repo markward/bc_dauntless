@@ -267,11 +267,7 @@ def run(mp, env, spec, frame_ticks, frames, ops):
         assert ran["ops"] > 0, "no op ran"
     assert scene.starts > 0
     if scene.native:
-        gf.nc.audit_mirror()
-        scene.audit = list(gf.nc.audit_failures())
         assert gf.nc._h.combat_k1_depth() == 0
-    else:
-        scene.audit = []
     scene.counts = gf.nc.counts()
     gf._check_native(scene)
     return gf._k1_take(scene, notes)

@@ -6,8 +6,8 @@ Stage 3c found ships kept alive until `nc.reset()` and worked around it in
 the motion differential. The holders, found by a refcount-gap bisect
 (task report):
 
-- the iids pins: `_k2_iids_cache` and the kernels' sent keys
-  (`_k2_iids_sent`, `_k3_iids_sent`, `_beam_iids_sent`) held the ship ->
+- the iids pins: THE IIDS CACHE and the kernels' sent keys (C since T20
+  slice 20-I1a, native/src/host/kernel_drivers.h) held the ship ->
   instance map (a TrackedInstances keyed by ships) strongly, so a scene's
   ships lived until a reset, forget_rows or a later step with another map.
   They now hold it by weakref.ref (our design): the kernels keep their own
@@ -26,6 +26,7 @@ SetManager.DeleteAllSets, which releases every object of every set; then
 release_previous_game), then a collection and the drain the tick boundary
 runs (pending row frees). Never nc.reset().
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import random
 import weakref
@@ -47,7 +48,7 @@ from engine import host_loop  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.unit import test_native_k2_dispatch as k2  # noqa: E402
 from tests.unit import test_native_motion_differential as md  # noqa: E402
@@ -91,7 +92,7 @@ def _motion_scene(seed=20261104, ticks=30):
     for _ in range(ticks):
         for _ in range(rng.randrange(4)):
             md._beat(rng, ships, nan_left)
-        ship_motion.tick_all_ship_motion(rng.choice(md.DTS))
+        native_motion.tick_all_ship_motion(rng.choice(md.DTS))
     return [weakref.ref(s) for s in ships]
 
 
@@ -108,7 +109,8 @@ def _k2_scene(monkeypatch, keep=None, ticks=40):
         w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
         for _ in range(ticks):
             w.tick()
-        assert nc._k2_iids_cache[1] != -1, "K2 never pinned an iids table"
+        assert _h.test_iids_state()["cache_version"] != -1, \
+            "K2 never pinned an iids table"
         refs = [weakref.ref(s) for s in w.ships.values()]
         if keep is not None:
             held = w.ships[keep]
@@ -158,19 +160,17 @@ def test_a_ship_the_test_still_holds_stays_alive_and_readable(monkeypatch):
     ship the test keeps survives the drop with its row: still registered
     under its handle, and its values read the same through the row."""
     refs, vorcha = _k2_scene(monkeypatch, keep="Vorcha")
-    h = vorcha.__dict__["_nslot"]
+    h = handle_of(vorcha)
     before = (vorcha.GetWorldLocation(), vorcha.GetHull().GetCondition(),
               vorcha.GetVelocityTG(), vorcha.GetName())
     before = (_xyz(before[0]), before[1], _xyz(before[2]), before[3])
     _drop_scene()
     assert "Vorcha" in _alive(refs)
     assert nc.row_object(h) is vorcha
-    assert vorcha.__dict__["_nslot"] == h
+    assert handle_of(vorcha) == h
     after = (_xyz(vorcha.GetWorldLocation()), vorcha.GetHull().GetCondition(),
              _xyz(vorcha.GetVelocityTG()), vorcha.GetName())
     assert after == before
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
     del vorcha
     _collect()
     assert _alive(refs) == []

@@ -17,6 +17,8 @@ Named cases: R1 (a handler's change reaches a later ship next call), the
 gone rule (Review Focus 2), multiplicity (3), an overriding nebula type
 (R5, 4) and row-less ships (R4, 5).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
+import _dauntless_host as _h
 import math
 import random
 import sys
@@ -33,6 +35,7 @@ from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     ShieldSubsystem)
 from engine.core import game
 from tests.helpers import nebula_radiation_oracle as oracle
+from tests.helpers import ship_members
 
 DT = 1.0 / 60.0
 
@@ -176,7 +179,7 @@ class _World:
             ship = ShipClass_Create("S%d" % i)
             hull = HullSubsystem("Hull")
             hull.SetMaxCondition(10000.0)
-            ship._hull = hull
+            ship_members.put(ship, _hull=hull)
             sh = ShieldSubsystem("Shield Generator")
             for f in range(ShieldSubsystem.NUM_SHIELDS):
                 sh.SetMaxShields(f, 5000.0)
@@ -449,44 +452,65 @@ class _OddDamageNebula(MetaNebula):
         return (0.0, 0.0)
 
 
-@pytest.mark.parametrize("cls", [_OddNebula, _OddDamageNebula])
-def test_a_nebula_type_overriding_a_stock_predicate_is_refused(cls, capsys):
-    """Review Focus 4 (R5): a MetaNebula class overriding IsObjectInNebula
-    or GetDamage is refused, decided per type: never visited (no event, no
-    state), counted, logged once."""
+
+def _refused(module):
+    """Every refusal `module`'s step counted since its reset: the sum of its
+    counts (its NOT_STOCK refusal is deleted, T20 slice 20-G5b -- the
+    fields it read were 1 for every stock row -- so "nothing refused" is
+    every count unchanged, and no not_stock key exists)."""
+    counts = module.counts()
+    assert "not_stock" not in counts
+    return sum(counts.values())
+
+def _odd_world(nebula_cls):
+    """_two_ship_world plus nebula ODD of `nebula_cls` (radius 100 at the
+    origin): its log over two calls and every refusal count it added."""
     pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
-    odd = cls(0.5, 0.5, 0.5, 100.0, 1.0, "i.tga", "e.tga")
+    odd = nebula_cls(0.5, 0.5, 0.5, 100.0, 1.0, "i.tga", "e.tga")
     odd.AddNebulaSphere(0.0, 0.0, 0.0, 100.0)
+    odd.SetupDamage(0.0, 1600.0)
     _LABEL[id(odd)] = "ODD"
     _KEEP.append(odd)
     pset.AddObjectToSet(odd, "ODD")
-    before = nebula_runtime.counts()["not_stock"]
+    before = _refused(nebula_runtime)
     del _LOG[:]
     _run_one(tracker, pset)
     _run_one(tracker, pset)
-    assert all(e[1] != "ODD" for e in _LOG)
-    assert _LOG == [("ENTER", "N0", "A")]
-    assert nebula_runtime.counts()["not_stock"] == before + 2
-    err = capsys.readouterr().err
-    assert err.count("overrides a stock MetaNebula predicate") == 1
-    assert cls.__name__ in err          # the line names the class
+    return list(_LOG), _refused(nebula_runtime) - before, odd, a
+
+
+@pytest.mark.parametrize("cls", [_OddNebula, _OddDamageNebula])
+def test_a_nebula_type_overriding_a_stock_predicate_is_tracked_as_stock(
+        cls):
+    """Ruling OVR-1 (Mark's option A; AUD-3 retired R5's `_nebula_stock`):
+    a MetaNebula class overriding IsObjectInNebula or GetDamage is tracked
+    exactly as a MetaNebula of the same spheres and damage (the native
+    tracker's own body), nothing refused. A Python caller still sees the
+    override. (Before: refused, counted, logged once.)"""
+    stock_log, stock_refused, _n, _a = _odd_world(MetaNebula)
+    log, refused, odd, a = _odd_world(cls)
+    assert log == stock_log
+    assert any(e[1] == "ODD" for e in log)
+    assert refused == stock_refused == 0
+    if cls is _OddNebula:
+        assert odd.IsObjectInNebula(a) == 1
+    else:
+        assert odd.GetDamage() == (0.0, 0.0)
 
 
 @pytest.mark.parametrize("name", ["IsObjectInNebula", "GetDamage"])
-def test_a_patch_of_metanebula_itself_is_refused(name, monkeypatch):
-    """R5: the stock identities are MetaNebula's functions as captured at
-    import, not the live class attribute: a
-    patch of MetaNebula's OWN method makes every MetaNebula not stock."""
-    from engine.appc import native_combat
-    monkeypatch.setattr(MetaNebula, name,
-                        lambda self, *a: getattr(type(self), "_x", 1))
-    native_combat._nebula_stock_by_type.clear()
-    pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
-    before = nebula_runtime.counts()["not_stock"]
-    del _LOG[:]
-    _run_one(tracker, pset)
-    assert _LOG == []
-    assert nebula_runtime.counts()["not_stock"] == before + 1
+def test_a_patch_of_metanebula_itself_is_not_consulted(name, monkeypatch):
+    """Ruling OVR-1 (AUD-3): a patch of MetaNebula's own method changes
+    Python callers only; every MetaNebula is tracked as without it.
+    (Before: every MetaNebula refused.)"""
+    stock_log, _r, _n, _a = _odd_world(MetaNebula)
+    monkeypatch.setattr(MetaNebula, name, lambda self, *a: "patched")
+    # A class first registered under the patch (no verdict held for it).
+    log, refused, odd, a = _odd_world(type("Fresh", (MetaNebula,), {}))
+    assert log == stock_log != []
+    assert refused == 0
+    assert getattr(odd, name)(*((a,) if name == "IsObjectInNebula"
+                                else ())) == "patched"
 
 
 def test_a_row_less_ship_is_refused_and_counted():
@@ -518,11 +542,11 @@ def test_a_set_with_no_nebula_restores_the_scaled_range_once():
     pset.AddObjectToSet(n2, "N2")
     _run_one(tracker, pset)
     assert sensor.GetBaseSensorRange() == 1000.0
-    assert a._nebula_sensor_saved
+    assert _h.nebula_sensor_state(a)[0]
     pset.RemoveObjectFromSet("N2")
     _run_one(tracker, pset)
     assert sensor.GetBaseSensorRange() == 2000.0
-    assert not a._nebula_sensor_saved
+    assert not _h.nebula_sensor_state(a)[0]
     assert not tracker.inside_any(a)
 
 
@@ -568,7 +592,7 @@ def test_the_native_entries_have_their_frozen_layouts():
     _h.combat_nebula_step(pset, 1.0 / 16.0)
     a.SetTranslateXYZ(0.0, 500.0, 0.0)
     _h.combat_nebula_step(pset, DT)
-    b._nebula_sensor_saved = True
+    _h.nebula_sensor_scale(b, 1.0)   # scaled (the saved flag set)
     pset.RemoveObjectFromSet("N0")
     _h.combat_nebula_step(pset, DT)
     taken = _h.combat_effect_take()
@@ -581,8 +605,8 @@ def test_the_native_entries_have_their_frozen_layouts():
         layout = effect_queue.OPERANDS[kind]
         assert [types_of[c] for c in layout] == [type(v) for v in ops]
     enter = taken[0][2]
-    assert enter[0] == n.__dict__["_nslot"]
-    assert enter[1] == a.__dict__["_nslot"]
+    assert enter[0] == handle_of(n)
+    assert enter[1] == handle_of(a)
     assert enter[2] is True and enter[3:] == (0.0, 1600.0)
 
 

@@ -11,6 +11,9 @@
 // clock's `time += delta` is Python's float add (no multiply to contract,
 // listed all the same, our design).
 #include "timer_bindings.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
+#include "event_bus.h"
+#include "object_ids.h"
 
 #include "native_context.h"
 #include "timer_table.h"
@@ -30,8 +33,6 @@ PyObject* n_trec = nullptr;           // TGTimer.__dict__'s record
 PyObject* n_event = nullptr;          // TGTimer._event
 PyObject* n_timer_table = nullptr;    // TGTimerManager.__dict__'s table
 PyObject* n_event_manager = nullptr;  // TGTimerManager._event_manager
-PyObject* n_add_event = nullptr;      // TGEventManager.AddEvent
-PyObject* n_get_obj_id = nullptr;     // TGObject.GetObjID
 
 int intern_names() {
     struct {
@@ -42,8 +43,6 @@ int intern_names() {
         {&n_event, "_event"},
         {&n_timer_table, "_timer_table"},
         {&n_event_manager, "_event_manager"},
-        {&n_add_event, "AddEvent"},
-        {&n_get_obj_id, "GetObjID"},
     };
     for (auto& n : names) {
         if (*n.slot != nullptr) continue;
@@ -98,12 +97,12 @@ PyObject* record_get_done(PyObject* o, void*) {
 }
 
 PyGetSetDef record_getset[] = {
-    {"start", record_get_start, nullptr, "SetTimerStart's value.", nullptr},
-    {"delay", record_get_delay, nullptr, "SetDelay's value (<= 0: a one-shot).", nullptr},
-    {"duration", record_get_duration, nullptr,
+    {"start", cxx_errors::guarded<&record_get_start>, nullptr, "SetTimerStart's value.", nullptr},
+    {"delay", cxx_errors::guarded<&record_get_delay>, nullptr, "SetDelay's value (<= 0: a one-shot).", nullptr},
+    {"duration", cxx_errors::guarded<&record_get_duration>, nullptr,
      "SetDuration's value: the ABSOLUTE time it stops at (<= 0: never).", nullptr},
-    {"next_fire", record_get_next_fire, nullptr, "When it next fires.", nullptr},
-    {"done", record_get_done, nullptr, "Finished (sticky: nothing resets it).", nullptr},
+    {"next_fire", cxx_errors::guarded<&record_get_next_fire>, nullptr, "When it next fires.", nullptr},
+    {"done", cxx_errors::guarded<&record_get_done>, nullptr, "Finished (sticky: nothing resets it).", nullptr},
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
 
@@ -126,7 +125,7 @@ PyTypeObject* record_type() {
         t.tp_flags = Py_TPFLAGS_DEFAULT;  // NOT HAVE_GC: it holds no Python object
         t.tp_doc = "A TGTimer's numbers (start, delay, duration, next fire, done), "
                    "in its __dict__ as _trec (timer_bindings.h). Not picklable.";
-        t.tp_repr = record_repr;
+        t.tp_repr = cxx_errors::guarded<&record_repr>;
         t.tp_getset = record_getset;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
@@ -212,7 +211,7 @@ void clear_table(Table* t) {
     for (PyObject* v : values) Py_DECREF(v);
 }
 
-int table_traverse(PyObject* o, visitproc visit, void* arg) {
+int table_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     // No allocation (timer_table.h for_each_live): a GC pass may visit it.
     return as_table(o)->ids.for_each_live([&](PyObject* const& v) -> int {
         Py_VISIT(v);
@@ -229,10 +228,15 @@ void table_dealloc(PyObject* o) {
     PyObject_GC_UnTrack(o);
     // The container convention: a long chain of deallocs (a table whose
     // timers' last references free other tables...) is deferred, not
-    // recursed into.
-    Py_TRASHCAN_BEGIN(o, table_dealloc)
+    // recursed into. It names the guarded trampoline the tp_dealloc slot
+    // holds: CPython's _PyTrash_cond compares the two by identity
+    // (tests/unit/test_raw_entry_guard.py checks every trashcan).
+    Py_TRASHCAN_BEGIN(o, cxx_errors::guarded<&table_dealloc>)
     Table* t = as_table(o);
-    clear_table(t);
+    // No allocation and no throw between BEGIN and END (a throw would skip
+    // _PyTrash_end): the values released in place, in clear_table's order
+    // (timer_table.h release_all_in_place; checkpoint A sweep A9a item 11).
+    t->ids.release_all_in_place([](PyObject* v) noexcept { Py_DECREF(v); });
     t->ids.~Ids();
     Py_TYPE(o)->tp_free(o);
     Py_TRASHCAN_END
@@ -455,50 +459,50 @@ int table_set_time(PyObject* o, PyObject* v, void*) {
 }
 
 PyGetSetDef table_getset[] = {
-    {"time", table_get_time, table_set_time,
+    {"time", cxx_errors::guarded<&table_get_time>, cxx_errors::guarded<&table_set_time>,
      "The manager's clock, in seconds (TGTimerManager._time; get_time() reads it).", nullptr},
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
 
 PyMethodDef table_methods[] = {
-    {"get", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&view_get)), METH_FASTCALL,
+    {"get", cxx_errors::meth<&view_get>(), METH_FASTCALL,
      "get(id[, default]): the timer for `id`, or `default` (None)."},
-    {"keys", view_keys, METH_NOARGS, "A new list of the timer ids, in walk order."},
-    {"values", view_values, METH_NOARGS, "A new list of the timers, in walk order."},
-    {"items", view_items, METH_NOARGS, "A new list of (id, timer), in walk order."},
-    {"clear", view_clear, METH_NOARGS, "Drop every timer from the table."},
-    {"pop", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&view_refuse)),
+    {"keys", cxx_errors::meth<&view_keys>(), METH_NOARGS, "A new list of the timer ids, in walk order."},
+    {"values", cxx_errors::meth<&view_values>(), METH_NOARGS, "A new list of the timers, in walk order."},
+    {"items", cxx_errors::meth<&view_items>(), METH_NOARGS, "A new list of (id, timer), in walk order."},
+    {"clear", cxx_errors::meth<&view_clear>(), METH_NOARGS, "Drop every timer from the table."},
+    {"pop", cxx_errors::meth<&view_refuse>(),
      METH_FASTCALL, "Refused: DeleteTimer(id) removes a timer."},
-    {"popitem", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&view_refuse)),
+    {"popitem", cxx_errors::meth<&view_refuse>(),
      METH_FASTCALL, "Refused (a read view)."},
-    {"setdefault", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&view_refuse)),
+    {"setdefault", cxx_errors::meth<&view_refuse>(),
      METH_FASTCALL, "Refused: AddTimer(timer) adds one."},
-    {"update", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&view_refuse)),
+    {"update", cxx_errors::meth<&view_refuse>(),
      METH_FASTCALL, "Refused: AddTimer(timer) adds one."},
     {nullptr, nullptr, 0, nullptr},
 };
 
-PyMappingMethods table_mapping = {view_len, view_subscript, view_ass_subscript};
+PyMappingMethods table_mapping = {cxx_errors::guarded<&view_len>, cxx_errors::guarded<&view_subscript>, cxx_errors::guarded<&view_ass_subscript>};
 PySequenceMethods table_sequence = {};
 
 PyTypeObject* table_type() {
     static PyTypeObject t{PyVarObject_HEAD_INIT(nullptr, 0)};
     static bool ready = false;
     if (!ready) {
-        table_sequence.sq_contains = view_contains;
+        table_sequence.sq_contains = cxx_errors::guarded<&view_contains>;
         t.tp_name = "_dauntless_host.TimerTable";
         t.tp_basicsize = sizeof(Table);
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
         t.tp_doc = "A timer manager's timers {obj_id: TGTimer} in insertion order, and its "
                    "clock (timer_bindings.h). The manager's _timers: a live read view.";
-        t.tp_traverse = table_traverse;
-        t.tp_clear = table_clear;
-        t.tp_dealloc = table_dealloc;
-        t.tp_repr = view_repr;
+        t.tp_traverse = cxx_errors::nothrow<&table_traverse>;
+        t.tp_clear = cxx_errors::guarded<&table_clear>;
+        t.tp_dealloc = cxx_errors::guarded<&table_dealloc>;
+        t.tp_repr = cxx_errors::guarded<&view_repr>;
         t.tp_as_mapping = &table_mapping;
         t.tp_as_sequence = &table_sequence;
-        t.tp_iter = view_iter;
-        t.tp_richcompare = view_richcompare;
+        t.tp_iter = cxx_errors::guarded<&view_iter>;
+        t.tp_richcompare = cxx_errors::guarded<&view_richcompare>;
         t.tp_hash = PyObject_HashNotImplemented;  // unhashable, as a dict
         t.tp_methods = table_methods;
         t.tp_getset = table_getset;
@@ -566,10 +570,10 @@ PyObject* get_field(PyObject* self) {
 }
 
 PyMethodDef module_defs[] = {
-    {"timer_record", make_record, METH_NOARGS,
+    {"timer_record", cxx_errors::meth<&make_record>(), METH_NOARGS,
      "timer_record(): a new TimerRecord (TGTimer.__init__'s numbers) for a TGTimer's "
      "__dict__ (timer_bindings.h)."},
-    {"timer_table", make_table, METH_NOARGS,
+    {"timer_table", cxx_errors::meth<&make_table>(), METH_NOARGS,
      "timer_table(): a new, empty TimerTable (clock 0.0) for a TGTimerManager's "
      "__dict__ (timer_bindings.h)."},
     {nullptr, nullptr, 0, nullptr},
@@ -634,7 +638,7 @@ PyObject* add_timer(PyObject* self, PyObject* timer) {
         return nullptr;
     }
     Py_DECREF(rec);
-    PyObject* oid = PyObject_CallMethodNoArgs(timer, n_get_obj_id);
+    PyObject* oid = dauntless::host::object_ids::obj_id(timer);  // the C function (Ruling OVR-1)
     if (oid == nullptr) {
         Py_DECREF(t);
         return nullptr;
@@ -671,7 +675,7 @@ PyObject* remove_timer(PyObject* self, PyObject* timer) {
     if (t == nullptr) return nullptr;
     // `timer if isinstance(timer, int) else timer.GetObjID()`.
     PyObject* key = PyLong_Check(timer) ? Py_NewRef(timer)
-                                        : PyObject_CallMethodNoArgs(timer, n_get_obj_id);
+                                        : dauntless::host::object_ids::obj_id(timer);
     const int rc = key != nullptr ? pop_key(t, key) : -1;
     Py_XDECREF(key);
     Py_DECREF(t);
@@ -737,7 +741,7 @@ PyObject* tick(PyObject* self, PyObject* delta) {
                 nativectx::Scope scope(nativectx::kDelivery);
                 PyObject* em = PyObject_GetAttr(self, n_event_manager);
                 if (em != nullptr) {
-                    res = PyObject_CallMethodOneArg(em, n_add_event, ev);
+                    res = event_bus::post(em, ev);
                     Py_DECREF(em);
                 }
             }

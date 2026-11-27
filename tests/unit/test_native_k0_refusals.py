@@ -28,10 +28,10 @@ from tests.helpers.k0_fight import DT, World  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 PHASER = 0
-#: The nine K0Reason names left once `override` and `audit` went.
+#: The eight K0Reason names left once `override`, `audit` and `watcher`
+#: (checkpoint A sweep A3, M9: no producer wrote `_watch_checks` -1) went.
 REASONS = {"no_row", "not_weapon_system", "stale_row", "slot_heal",
-           "power_level", "parent", "unrepresentable", "unknown_kind",
-           "watcher"}
+           "power_level", "parent", "unrepresentable", "unknown_kind"}
 
 
 @pytest.fixture(autouse=True)
@@ -48,7 +48,10 @@ def spy(monkeypatch):
     per-tick Python step methods left on the classes: UpdateReload left the
     engine in Stage 3b, the K0 oracle's update_reload)."""
     calls = []
-    for cls, name in ((ws._EnergyWeaponFireMixin, "UpdateCharge"),
+    # C runtime phase 2 Task 11: UpdateCharge is each energy class's C
+    # method (no mixin body); a class patch is what a Python hand-back
+    # would call.
+    for cls, name in ((ws.PhaserBank, "UpdateCharge"),
                       (ws.PulseWeapon, "UpdateCharge"),
                       (ws.TractorBeam, "UpdateCharge")):
         real = getattr(cls, name)
@@ -147,24 +150,6 @@ def test_refusal_is_logged_once_per_reason(monkeypatch, capsys):
     assert _refusals() == {"unrepresentable": 4}, nc.counts()
 
 
-def test_audit_does_not_stand_k0_down(monkeypatch):
-    """An audit no longer stands K0 down (spec §4.5): K0 runs."""
-    with monkeypatch.context() as mp:
-        w = World(mp, False, "k0_audit_runs")
-        try:
-            nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-            assert nc._enabled and nc.audit_enabled()
-            bank = w.weapons("Galaxy", PHASER)[0]
-            was = _half(bank)
-            done = nc.counts()["k0_records"]["DONE"]
-            nc.k0_weapons(list(w.order), DT)
-            assert nc.counts()["k0_records"]["DONE"] == done + 1
-            assert bank.GetChargeLevel() > was
-            assert nc.counts()["k0_steps"] > 0
-        finally:
-            w.close()
-
-
 def test_k0_session_returns_only_done():
     kinds = _h.combat_k0_kinds()
     assert "RUN_PYTHON" not in kinds, kinds
@@ -202,8 +187,8 @@ def test_a_k0_build_with_run_python_fails_the_self_check(monkeypatch):
     monkeypatch.setattr(nc, "_h", _K0Kinds(_h, stale))
     with pytest.raises(RuntimeError, match="self-check.*RUN_PYTHON"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     nc.reset()
     monkeypatch.setattr(nc, "_h", _h)
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()

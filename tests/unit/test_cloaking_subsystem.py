@@ -17,6 +17,7 @@ These tests pin the four-state machine (DECLOAKED / CLOAKING / CLOAKED /
 DECLOAKING), the transition timer advanced from the per-tick Update(dt), and
 the ET_CLOAK_COMPLETED / ET_DECLOAK_COMPLETED completion events.
 """
+from tests.helpers import sub_members as _sm
 import App
 
 from engine.appc.subsystems import CloakingSubsystem
@@ -93,7 +94,7 @@ def test_cloaking_completes_after_duration_and_fires_event_once():
     cloak = CloakingSubsystem("Cloak")
     cloak.StartCloaking()
     # Advance just short of the duration: still in transition.
-    tick_subsystem(cloak, cloak._transition_duration - 0.01)
+    tick_subsystem(cloak, _sm.get(cloak, '_transition_duration') - 0.01)
     assert cloak.IsCloaking() == 1
     assert cloak.IsCloaked() == 0
     assert cap.cloak == []
@@ -121,7 +122,7 @@ def test_stop_cloaking_from_cloaked_decloaks_after_duration():
     assert cloak.IsDecloaking() == 1
     assert cloak.IsCloaked() == 0
     assert cloak.IsTryingToCloak() == 0
-    tick_subsystem(cloak, cloak._transition_duration + 0.01)
+    tick_subsystem(cloak, _sm.get(cloak, '_transition_duration') + 0.01)
     assert cloak.IsCloaked() == 0
     assert cloak.IsDecloaking() == 0
     assert len(cap.decloak) == 1
@@ -162,10 +163,10 @@ def test_start_cloaking_is_noop_when_already_cloaked():
 def test_start_cloaking_is_noop_when_already_cloaking():
     cloak = CloakingSubsystem("Cloak")
     cloak.StartCloaking()
-    tick_subsystem(cloak, cloak._transition_duration * 0.5)
+    tick_subsystem(cloak, _sm.get(cloak, '_transition_duration') * 0.5)
     cloak.StartCloaking()   # second call must not reset the transition
     # Finishing the remaining half should complete the (un-reset) cloak.
-    tick_subsystem(cloak, cloak._transition_duration * 0.5 + 0.01)
+    tick_subsystem(cloak, _sm.get(cloak, '_transition_duration') * 0.5 + 0.01)
     assert cloak.IsCloaked() == 1
 
 
@@ -189,7 +190,7 @@ def test_disabled_subsystem_does_not_complete_cloak_and_forces_decloak():
     cloak.SetCondition(0.0)
     assert cloak.IsDisabled() == 1
     # The pending cloak must not complete; instead it is forced toward decloak.
-    tick_subsystem(cloak, cloak._transition_duration + 0.01)
+    tick_subsystem(cloak, _sm.get(cloak, '_transition_duration') + 0.01)
     assert cloak.IsCloaked() == 0
     assert cap.cloak == []
 
@@ -203,7 +204,7 @@ def test_start_cloaking_fires_beginning_once():
     assert len(cap.cloak_begin) == 1
     assert cap.cloak_begin[0] is cloak
     # Still mid-transition: no COMPLETED yet, and BEGINNING does not re-fire.
-    tick_subsystem(cloak, cloak._transition_duration * 0.5)
+    tick_subsystem(cloak, _sm.get(cloak, '_transition_duration') * 0.5)
     assert len(cap.cloak_begin) == 1
     assert cap.cloak == []
 
@@ -254,8 +255,11 @@ def test_cloak_wants_power_only_while_trying_to_cloak():
     cloak = CloakingSubsystem("Cloak")
     cloak.SetNormalPowerPerSecond(1000.0)   # warbird authors 1000 power/sec
 
-    # Locked off the main grid — draws from backup only.
+    # Locked off the main grid — draws from backup only: the class's
+    # constant and the record's member, written at init (T20 slice 20-NC).
     assert cloak.POWER_MODE == PSM_BACKUP_ONLY
+    from tests.helpers import sub_members
+    assert sub_members.get(cloak, "POWER_MODE") == PSM_BACKUP_ONLY
 
     # Decloaked: cloak wants no power.
     assert cloak._wants_power() is False

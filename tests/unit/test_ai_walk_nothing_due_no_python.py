@@ -63,6 +63,7 @@ nothing about: plain/RunAction, plain/RunScript and plain/TriggerEvent
 finish (a finished tree is not a walk); parts/EvadeTorps and
 parts/WarpBeforeDeath have a step or an edge on every tick.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import collections
 import re
 import sys
@@ -74,6 +75,7 @@ import App
 import _dauntless_host as _h
 
 from tests.helpers import sdk_ai_world
+from tests.helpers import ai_fields
 
 WARM = 120
 MEASURED = 120
@@ -127,7 +129,7 @@ def _game_and_sets():
 
 def _root_of(ship):
     """The ship's row's ai_root: -1 none, else the root's AiNode handle."""
-    return _h.combat_dump(ship.__dict__["_nslot"])["ai_root"]
+    return _h.combat_dump(handle_of(ship))["ai_root"]
 
 
 def _tree_rows(root):
@@ -429,7 +431,7 @@ def _edge_scene(case, n):
     for ship in ships:
         gate = ConditionalAI_Create(ship, "EdgeGate")
         cond = TGCondition()
-        cond._status = 1
+        ai_fields.set(cond, "_status", 1)
         gate.AddCondition(cond)
         gate.SetContainedAI(sdk_ai_world.CASES[case](ship, target))
         ship.SetAI(gate)
@@ -449,7 +451,7 @@ def _edge_scene(case, n):
     for i in range(WARM, WARM + MEASURED):
         game_time = (i + 1) / 60.0
         for cond in conds:
-            cond._status = 1 - cond._status
+            ai_fields.set(cond, "_status", 1 - ai_fields.attr(cond, "_status"))
         before = _snapshot([_root_of(s) for s in ships])
         due = not _not_due_anywhere(before, game_time)
         del frames[:]
@@ -551,7 +553,23 @@ def test_every_call_into_python_in_the_host_walk_is_counted():
     pin's ``python_calls == 0`` covers every one (plan PF10): each
     PyObject_Call* / PyObject_Vectorcall* site is wrapped in py_call()."""
     bare, total = _uncounted_calls(_AITREE_CC.read_text(encoding="utf-8"))
-    assert total >= 39, total               # the scan found the call sites
+    # the scan found the call sites (43 until Ruling OVR-1 slice 3 deleted
+    # five: the activation_hook, condition_activate and condition_super ops'
+    # calls and the by-name call of _ensure_select_target_initialized; and
+    # one more, phase_key's GetObjID: the ONE C read, Ruling OVR-2; and the
+    # root end's by-name call of fire_ai_done; and, slice 3e, the
+    # preprocess step's by-name call of _sync_fire_script_target_subsystem,
+    # now its C function, still counted by hand; and, slice 4f, the
+    # condition hook's by-name call of dev_mode.log_swallowed, now the C log,
+    # still counted by hand; and, checkpoint A sweep A8c-4b (95b334ed5),
+    # two more retired to C: plain_step's by-attribute GetScriptInstance and
+    # detach_by_attributes' by-attribute HasFocus are now the node's C
+    # functions through method_table::call_native, which this scan does not
+    # match -- both still sit inside py_call(), so a double's attribute call
+    # there is counted; and, 20-Z Z-C1a (bc67fbd63), count_no_row's by-name
+    # call of native_combat._log_once, now THE ONCE TABLE's C
+    # dev_log::log_once, which makes no Python call)
+    assert total >= 31, total
     assert bare == [], bare
     # The roster's lookup of a ship that left every set (host_bindings.cc
     # `registered`) makes NO call since Stage 7e Task 3: it reads the row

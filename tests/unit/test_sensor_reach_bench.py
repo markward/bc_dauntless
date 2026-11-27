@@ -8,14 +8,29 @@ machine. Budget: the new branch costs at most 3x the in-range call. The
 probe walk (sub-project 4) is budgeted per probe: 1.5x (1 + n_probes)."""
 import time
 
-from engine.appc import contact_index
+import App
 from engine.appc import sensor_detection as sd
 from tests.unit.test_sensor_reach import _observer_in_set, _ship_at
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
-class _FarNeb:
-    def IsObjectInNebula(self, obj):
-        return 0
+def _far_nebulae(pSet, n=3):
+    """`n` real MetaNebulae in `pSet`, each one sphere far from every ship:
+    the jam scan the beyond-range branch pays for walks them all and finds
+    nobody inside. (Real objects: a fake fed through contact_index is
+    invisible to the native kernel, which reads the set's own nebula list.)"""
+    for i in range(n):
+        neb = App.MetaNebula_Create(0.5, 0.5, 0.7, 145.0, 1.0, "i.tga",
+                                    "e.tga")
+        neb.SetupDamage(0.0, 0.0)
+        neb.AddNebulaSphere(1.0e6 * (i + 1), 1.0e6, 0.0, 50.0)
+        pSet.AddObjectToSet(neb, "far neb %d" % i)
 
 
 def _per_call(obs, ships, reps):
@@ -26,24 +41,32 @@ def _per_call(obs, ships, reps):
     return (time.process_time() - t0) / (reps * len(ships))
 
 
-def test_beyond_range_branch_stays_within_budget(monkeypatch):
-    monkeypatch.setattr(contact_index, "nebulae_in",
-                        lambda pSet: (_FarNeb(), _FarNeb(), _FarNeb()))
+def test_beyond_range_branch_stays_within_budget():
     s, obs, sensors = _observer_in_set(2000.0)
+    _far_nebulae(s)
     near = [_ship_at(s, "n%d" % i, 100.0 + i) for i in range(40)]
     far = [_ship_at(s, "f%d" % i, 5000.0 + i) for i in range(40)]
     for ship in far:
         sensors.AddKnownObject(ship)
     assert all(sd.can_detect(obs, x) for x in far)
+    # The scan is really made over the three: one of them moved onto a far
+    # contact jams it (memory cancelled), and it is detected again without.
+    jammer = App.MetaNebula_Create(0.5, 0.5, 0.7, 145.0, 1.0, "i.tga", "e.tga")
+    jammer.SetupDamage(0.0, 0.0)
+    p = far[0].GetWorldLocation()
+    jammer.AddNebulaSphere(p.x, p.y, p.z, 0.25)
+    s.AddObjectToSet(jammer, "jammer")
+    assert sd.can_detect(obs, far[0]) is False
+    s.RemoveObjectFromSet("jammer")
+    assert sd.can_detect(obs, far[0]) is True
     _per_call(obs, near + far, 20)                    # warm caches
     in_range = min(_per_call(obs, near, 200) for _ in range(3))
     beyond = min(_per_call(obs, far, 200) for _ in range(3))
     assert beyond <= 3.0 * in_range, (beyond, in_range)
 
 
-def test_probe_branch_stays_within_budget(monkeypatch):
+def test_probe_branch_stays_within_budget():
     from tests.unit.test_sensor_probes import _probe_at
-    monkeypatch.setattr(contact_index, "nebulae_in", lambda pSet: ())
     s, obs, sensors = _observer_in_set(2000.0)
     for x in (3000.0, 6000.0, 9000.0):
         _probe_at(s, sensors, x)

@@ -33,6 +33,7 @@ from engine.host_loop import (
     _camera_distance_fade,
     _note_camera_eye,
 )
+from tests.helpers.art_ship import ArtShip
 
 # Midpoint of the fade band. Kept as an expression, not a literal, so a
 # re-tune of either threshold moves the sample point with it.
@@ -169,8 +170,9 @@ class _Sub:
         return False
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, loc):
+        super().__init__()
         self._loc = TGPoint3(*loc)
         self._rot = TGMatrix3()
 

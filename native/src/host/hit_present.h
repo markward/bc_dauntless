@@ -33,8 +33,9 @@
 //      inside its own swallow ("hull wear");
 //   7. severance: structural, hull damage, a normal, persist_decal, an
 //      instance map, the ship row's obj_eligible (K4's verdict) and an
-//      instance: the body point -> callout part_severance.record_hit(ship,
-//      iid, body point, absorbed_hull).
+//      instance: the body point -> part_severance.record_hit(ship, iid,
+//      body point, absorbed_hull), the C body (breakup_native.h), called
+//      directly.
 //
 // THE SWALLOW (hit_feedback.present's): an Exception out of the body ends it
 // and goes to dev_mode.log_swallowed("hit_feedback.dispatch", e); anything
@@ -43,11 +44,23 @@
 // (A1's -2) raises TypeError where the deleted Python's first host_io call
 // with it raised.
 //
-// THE CALLOUTS: only _play_audio, _emit_smoke, hull_breakup.after_wear and
-// part_severance.record_hit run Python (and dev_mode.log_swallowed for a
-// swallowed error); each is looked up on its module (sys.modules, imported if
-// absent) at the call, so a patched one is called. A HIT_PRESENT that opens
+// THE CALLOUTS: only _play_audio and _emit_smoke run Python; each is looked
+// up on its module (sys.modules, imported if absent) at the call, so a
+// patched one is called. The part check (hull_breakup.after_wear) and the
+// severance (part_severance.record_hit) are C bodies (breakup_native.h),
+// called directly (Ruling OVR-1 option A; checkpoint A sweep A2): a patch of
+// either module attribute is seen by Python callers only; TEST-ONLY
+// observers stand in for them (breakup_native.h THE PART-CHECK OBSERVERS).
+// A swallowed error goes to the C log_swallowed (dev_log.h), called directly
+// (Ruling OVR-1 slice 4f: no callout, so a patch of dev_mode.log_swallowed
+// is not called). A HIT_PRESENT that opens
 // none of their gates enters no Python frame.
+// CLASSIFIED (Ruling OVR-12; checkpoint A sweep): both remaining callouts
+// are KEPT. hit_feedback._play_audio is the Python audio layer's entry and
+// hull_hit_smoke._emit_smoke the Python particle layer's: presentation, our
+// own code rather than SDK script, staying Python until those layers move.
+// Neither is a callback to retire here; the two that were (after_wear,
+// record_hit) are the direct C calls above.
 //
 // STATE READS ARE ROWS (the patch rule): the hull handle, obj_iid,
 // obj_eligible, is_rock and _containing_set of the ship's Object row, the
@@ -78,7 +91,11 @@
 // (Developer Options -> Hull damage) are read from hull_wear's module dict
 // at use, as the module read them. Built -ffp-contract=off
 // (DAUNTLESS_HOST_EXACT_FP_SOURCES): the arithmetic is the deleted Python's.
-// Main thread only, the GIL held.
+// Main thread only, the GIL held. Off it the writer bindings (the install,
+// hull_wear_drain / _reset, the three throttle resets) refuse FIRST, and the
+// body is reached through the effect drain's flush or its direct delivery,
+// both of which refuse off it first (AB-2; checkpoint A sweep A10; Ruling
+// CPA-17 OD-T3; fix round 1 m1).
 #pragma once
 
 #include <array>

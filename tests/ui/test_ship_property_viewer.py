@@ -1,15 +1,16 @@
+from tests.helpers.art_ship import ArtShip, place
+from tests.helpers import sub_members as _sm
 import math
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.ui.ship_property_viewer import subsystem_world_position
 
 
-class _FakeShip:
+class _FakeShip(ArtShip):
+    """A real ship posed through its record: the SPV's pin is THE MOUNT,
+    which reads the record (T20 slice 20-Xb X-1b; Option A)."""
     def __init__(self, loc, rot):
-        self._loc, self._rot = loc, rot
-    def GetWorldLocation(self):
-        return self._loc
-    def GetWorldRotation(self):
-        return self._rot
+        super().__init__()
+        place(self, (loc.x, loc.y, loc.z), rot)
 
 
 class _FakeSub:
@@ -116,18 +117,19 @@ from engine.ui.ship_property_viewer import build_descriptors
 class _StubSubsystem:
     def __init__(self, name, pos, cls_icon, disabled=False, condition=1.0):
         self._name, self._pos, self._icon = name, pos, cls_icon
-        self._disabled, self._condition = disabled, condition
+        _tv = disabled, condition; self._disabled = _tv[0]; _sm.put(self, _condition=_tv[1])
         self.parent_ship = None
     def GetName(self): return self._name
     def GetPosition(self):
         return None if self._pos is None else TGPoint3(*self._pos)
     def _climb_to_ship(self): return self.parent_ship
     def IsDisabled(self): return self._disabled
-    def GetCondition(self): return self._condition
+    def GetCondition(self): return _sm.get(self, '_condition')
 
 
-class _StubShip:
+class _StubShip(ArtShip):
     def __init__(self, subs):
+        super().__init__()
         self._subs = subs
         for s in subs:
             s.parent_ship = self
@@ -158,10 +160,10 @@ from engine.ui.ship_property_viewer import _state_for
 class _StateStub:
     """Minimal subsystem stub for testing _state_for predicate ladder."""
     def __init__(self, destroyed=False, disabled=False, damaged=False):
-        self._destroyed, self._disabled, self._damaged = destroyed, disabled, damaged
-    def IsDestroyed(self): return self._destroyed
+        _tv = destroyed, disabled, damaged; _sm.put(self, _destroyed=_tv[0]); self._disabled = _tv[1]; _sm.put(self, _damaged=_tv[2])
+    def IsDestroyed(self): return _sm.get(self, '_destroyed')
     def IsDisabled(self): return self._disabled
-    def IsDamaged(self): return self._damaged
+    def IsDamaged(self): return _sm.get(self, '_damaged')
 
 
 def test_state_for_destroyed():

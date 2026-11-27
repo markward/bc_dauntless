@@ -1,5 +1,6 @@
 """Hold-fire on a target ahead routes phaser damage through apply_hit
 each tick (so shield/hull condition decreases)."""
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -7,6 +8,8 @@ import pytest
 from engine.appc.math import TGPoint3
 from engine.host_loop import _advance_combat
 from tests.helpers.beams import prime_lit_banks
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _target_with_shields(at_y=50.0, hull_max=10000.0, shields_strength=5000.0):
@@ -20,12 +23,12 @@ def _target_with_shields(at_y=50.0, hull_max=10000.0, shields_strength=5000.0):
     tgt = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(hull_max)
-    tgt._hull = hull
+    ship_members.put(tgt, _hull=hull)
     shields = ShieldSubsystem("Shields")
     for f in range(ShieldProperty.NUM_SHIELDS):
         shields.SetMaxShields(f, shields_strength)
-    tgt._shield_subsystem = shields
-    tgt._radius = 20.0
+    ship_members.put(tgt, _shield_subsystem=shields)
+    obj_members.put(tgt, _radius=20.0)
     tgt.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return tgt
 
@@ -35,10 +38,10 @@ def test_held_fire_decreases_target_shield(galaxy_red):
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     target = _target_with_shields()
-    target._containing_set = ship.GetContainingSet()  # same set: Ruling 5 weapon guard
+    obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
     p = ship.GetWorldLocation()
     target.SetWorldLocation(TGPoint3(p.x, p.y + 50.0, p.z))
     ship.SetTarget(target)
@@ -59,10 +62,10 @@ def test_target_drifts_out_of_arc_bank_auto_stops(galaxy_red):
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     target = _target_with_shields()
-    target._containing_set = ship.GetContainingSet()  # same set: Ruling 5 weapon guard
+    obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
     p = ship.GetWorldLocation()
     target.SetWorldLocation(TGPoint3(p.x, p.y + 50.0, p.z))
     ship.SetTarget(target)
@@ -101,10 +104,10 @@ def test_phaser_hit_point_comes_from_host_ray_trace_mesh(galaxy_red, monkeypatch
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     target = _target_with_shields()
-    target._containing_set = ship.GetContainingSet()  # same set: Ruling 5 weapon guard
+    obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
     p = ship.GetWorldLocation()
     target.SetWorldLocation(TGPoint3(p.x, p.y + 50.0, p.z))
     ship.SetTarget(target)
@@ -185,9 +188,9 @@ def test_a_beam_resting_on_a_bare_hull_flashes_every_frame(galaxy_red):
     ship = galaxy_red
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
-        sys_.GetWeapon(i)._charge_level = sys_.GetWeapon(i)._max_charge
+        _sm.put(sys_.GetWeapon(i), _charge_level=_sm.get(sys_.GetWeapon(i), '_max_charge'))
     target = _target_with_shields(shields_strength=0.0)   # bare hull
-    target._containing_set = ship.GetContainingSet()  # same set: Ruling 5 weapon guard
+    obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
     p = ship.GetWorldLocation()
     target.SetWorldLocation(TGPoint3(p.x, p.y + 50.0, p.z))
     ship.SetTarget(target)
@@ -204,9 +207,9 @@ def test_a_beam_resting_on_a_raised_shield_splashes_every_frame(galaxy_red):
     ship = galaxy_red
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
-        sys_.GetWeapon(i)._charge_level = sys_.GetWeapon(i)._max_charge
+        _sm.put(sys_.GetWeapon(i), _charge_level=_sm.get(sys_.GetWeapon(i), '_max_charge'))
     target = _target_with_shields()                       # shields up
-    target._containing_set = ship.GetContainingSet()  # same set: Ruling 5 weapon guard
+    obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
     p = ship.GetWorldLocation()
     target.SetWorldLocation(TGPoint3(p.x, p.y + 50.0, p.z))
     ship.SetTarget(target)

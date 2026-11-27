@@ -8,18 +8,24 @@
 //
 //   alerts      (ship, level): ET_SET_ALERT_LEVEL levels whose ship chain
 //               passed (ShipClass.ProcessEvent). Drained by taking the
-//               batch, then ship.SetAlertLevel(level) for each; no try: an
-//               exception drops the rest of the batch and propagates (Q1).
+//               batch, then ship.SetAlertLevel(level) for each through
+//               call_native: the C function (Ruling OVR-1: an override or
+//               patch is not called), the attribute only for an object no
+//               App class declares it on; no try: an exception drops the
+//               rest of the batch and propagates (Q1).
 //   groups      ObjectGroups changed since the last drain, deduplicated by
 //               identity, in first-mark order (ObjectGroup._mark_changed).
-//               Drained by taking the batch, then the Python body
-//               ObjectGroup._post_changed(group) for each (it builds the
-//               event, posts it and logs an Exception itself); anything
-//               escaping it drops the rest and propagates (Q2).
+//               Drained by taking the batch, then the C body
+//               objects::group_post_changed(group) for each, called
+//               directly (it builds the event, posts it and logs an
+//               Exception itself; checkpoint A sweep A8c-3, H15: no
+//               installed or patched Python object); anything escaping it
+//               drops the rest and propagates (Q2).
 //   conditions  ConditionEventCreator events, no dedupe. Drained by popping
 //               the head until empty (an event queued meanwhile goes out in
-//               the same drain), App.g_kEventManager.AddEvent(evt) looked
-//               up per event; an Exception goes to the Python
+//               the same drain), App.g_kEventManager read per event and
+//               posted through the C AddEvent (event_bus.h post; Ruling
+//               OVR-1); an Exception goes to the Python
 //               ai._log_condition_event_failure(e), anything else
 //               propagates and the rest stay queued (Q3).
 //
@@ -31,6 +37,21 @@
 // they replace were never Stage 4 exit DRIVERS, so the frames they enter
 // stay attributed as before ("plain" unless a driver is above), and
 // "delivery" stays the timers' and processes' (8a, 8b).
+//
+// THE PYTHON CALLOUTS, CLASSIFIED (Ruling OVR-12; checkpoint A sweep).
+// tickq_install registers ONE Python callable:
+//   ai._log_condition_event_failure(e)   the condition drain's `except
+//            Exception` arm. Our own glue (a one-line wrapper of
+//            dev_mode.log_swallowed), NOT SDK-forced: a callback to RETIRE
+//            (the C log, dev_log.h, can take its place; not done yet).
+// Nothing else is installed: the alert drain calls SetAlertLevel through
+// method_table::call_native (ShipClass's C function; the attribute only for
+// an object no App class declares it on, a test double), the group drain
+// the C objects::group_post_changed, the condition drain the C AddEvent.
+// `App.g_kEventManager` is read by
+// attribute per event (an SDK-visible global, a read, not a callback). The
+// handlers a posted event reaches are SDK script code and run as Python by
+// their nature.
 //
 // GC (our design): the lists hold strong references, as the module-level
 // Python lists they replace did; those were GC roots and so are these (a
@@ -50,5 +71,19 @@ int install(PyObject* module);
 // tickq_drain_conditions()'s body, for a C caller (effect_drain.cc's
 // boundary, Stage 9+10 D4): 0, or -1 with a Python error.
 int drain_condition_events();
+
+// `tickq_post_group(group)` for C callers (ObjectGroup._mark_changed,
+// objects_native.cc; checkpoint A sweep A8c-3, H2): the group queued once
+// (identity), in first-mark order. 0.
+int post_group(PyObject* group);
+
+// `tickq_post_condition(evt)` for C callers (ConditionEventCreator's
+// ConditionChanged, ai_native_objects.cc): the event queued. 0.
+int post_condition_event(PyObject* evt);
+
+// `tickq_post_alert(ship, level)` for a C caller (ShipClass.ProcessEvent's
+// alert step, ships_native.cc): `ship.SetAlertLevel(level)` queued for the
+// next drain. 0.
+int post_alert_level(PyObject* ship, PyObject* level);
 
 }  // namespace dauntless::host::tickq

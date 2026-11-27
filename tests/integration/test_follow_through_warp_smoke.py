@@ -12,6 +12,7 @@ from engine.appc.ai import SequenceAI, ConditionalAI, PlainAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ai_fields
 
 
 def _reset_app_state():
@@ -41,17 +42,17 @@ def test_follow_through_warp_create_ai_returns_expected_tree():
     assert isinstance(ai, SequenceAI)
     assert ai.GetName() == "FollowThroughWarpSequence"
     # Outermost ConditionalAI inside the sequence.
-    outer = ai._ais[0]
+    outer = ai_fields.attr(ai, "_ais")[0]
     assert isinstance(outer, ConditionalAI)
     assert outer.GetName() == "TargetExistsInWrongSet"
     # Walk to the innermost PlainAI.
-    middle = outer._contained_ai
+    middle = ai_fields.attr(outer, "_contained_ai")
     assert isinstance(middle, ConditionalAI)
     assert middle.GetName() == "CheckStarbase12"
-    inner = middle._contained_ai
+    inner = ai_fields.attr(middle, "_contained_ai")
     assert isinstance(inner, ConditionalAI)
     assert inner.GetName() == "CheckMissionWarping"
-    leaf = inner._contained_ai
+    leaf = ai_fields.attr(inner, "_contained_ai")
     assert isinstance(leaf, PlainAI)
     assert leaf.GetName() == "WarpFollow"
 

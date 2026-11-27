@@ -4,6 +4,7 @@ SetTargetSubsystem, so the aim sites that read ship.GetTargetSubsystem()
 (host_loop phaser tick, weapon_subsystems torpedo launch) actually honor
 the AI's choice. See docs/superpowers/specs/2026-07-07-npc-subsystem-targeting-design.md.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -164,24 +165,25 @@ def test_driver_calls_sync_after_update():
 
 def test_sync_only_writes_on_change():
     """Seen on the firing ship's `_target_subsystem_keep` (the sync is C,
-    Stage 5b Task 7: it writes `_target_subsystem` as its descriptor
-    stores it, never through a patchable SetTargetSubsystem; since Stage 7c
-    Task 2 the row OWNS the field and the store is owned::ref_store, whose
-    every write sets the keep). Between the calls the keep is told
+    Stage 5b Task 7: it writes `_target_subsystem` as the ship record's C
+    write stores it, never through a patchable SetTargetSubsystem; since
+    Stage 7c Task 2 the row OWNS the field, and its store -- owned::ref_store
+    until T20 slice 20-B2, the ship record's C write now (ships_native.cc)
+    -- sets the keep at every write). Between the calls the keep is told
     something else (it is read only at a -2 entry, so the field still reads
     the shield): only a write would put the shield back into it."""
     ours, target, shield = _ship_with_target_and_subsystem()
     inst = _FireScriptLike(shield.GetObjID())
     _wire(inst, ours)
     inst.idTargetedSubsystem = shield.GetObjID()
-    h = ours.__dict__["_nslot"]
+    h = handle_of(ours)
 
     def row():
         return _h.combat_dump(h)["_target_subsystem"]
 
     assert row() == nc.REF_NONE
     _sync_fire_script_target_subsystem(inst)   # first: writes
-    assert row() == shield.__dict__["_nslot"]
+    assert row() == handle_of(shield)
     marker = object()
     ours.__dict__["_target_subsystem_keep"] = marker
     _sync_fire_script_target_subsystem(inst)   # second: no change

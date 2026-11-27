@@ -58,7 +58,9 @@ def test_the_goal_event_type_is_forgotten_with_the_mission(monkeypatch):
     stale = mission_goals._goal_clicked_type()
 
     host_loop.reset_mission_state()
-    App._next_event_type_id = stale
+    # monkeypatch: put back after (the counter is never reset between
+    # tests, so a later test must not be handed these numbers again).
+    monkeypatch.setattr(App, "_next_event_type_id", stale)
     the_next_missions_own = App.Mission_GetNextEventType()
     assert the_next_missions_own == stale
 

@@ -14,6 +14,8 @@ from engine.appc.math import TGPoint3
 from engine.appc.combat import apply_hit
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _ship_with_powered_shields(hull_max=2000.0, face_max=1000.0,
@@ -23,14 +25,14 @@ def _ship_with_powered_shields(hull_max=2000.0, face_max=1000.0,
     ship = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(hull_max)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxCondition(gen_max_condition)
     ss.SetDisabledPercentage(gen_disabled_pct)
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, face_max)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 

@@ -16,7 +16,8 @@ step drives the native one here instead:
 * ``step_articulation(ship, dt)`` runs the native subsystem stage over that
   one ship (tests/helpers/subsystem_stage.py ``tick_subsystems``): its
   articulation piece last, then what the stage does after the walk for a
-  ship whose parts moved (``nc.art_after_step``, ``pose_sink.notify``).
+  ship whose parts moved (part_slots.h's after-step, ``pose_sink.notify``;
+  the deleted ``nc.art_after_step``).
 
 The state a part heads for is the native ``state_for``: the dev override
 when one is set, else warp, the player's alert level, an NPC's has-target
@@ -28,13 +29,14 @@ one), and releases it after (the ``rig`` fixture's teardown does).
 import pytest
 
 from engine.core.loop import TICK_DELTA
+from tests.helpers import art_members
 
 
 def install_rig(leaf, parts) -> dict:
     """Register `parts` (ArticulatedPartProperty, rig order) for `leaf`;
     returns the store's previous contents for ``restore_rigs``."""
     from engine.appc import articulated_part
-    snap = dict(articulated_part._BY_LEAF)
+    snap = articulated_part.snapshot()
     articulated_part.restore({**snap, str(leaf).lower(): tuple(parts)})
     return snap
 
@@ -65,7 +67,7 @@ def rigged_ship(leaf, name="Rigged"):
     """A registered ShipClass whose hardpoint leaf is `leaf`."""
     from engine.appc.ships import ShipClass_Create
     ship = ShipClass_Create(name)
-    ship._articulation_leaf = str(leaf).lower()
+    art_members.set_leaf(ship, str(leaf).lower())
     return ship
 
 

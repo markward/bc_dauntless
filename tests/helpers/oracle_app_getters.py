@@ -3,12 +3,17 @@ spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 and §3).
 
 Copies, as they stood when Stage 4b deleted them, of the Python bodies that
-are now C method descriptors (engine/appc/c_getters.py's ``_fixed()``
-table), with the module-level imports and helpers they read. For the 4b
+are now C method descriptors (the generated method tables,
+native/src/host/methods/<family>.def), with the module-level imports and helpers they read. For the 4b
 differentials only: nothing in the engine reads this file. Each Stage 4b
-task appends its own section below; a section is never edited afterwards.
+task appends its own section below; a section is never edited afterwards,
+except C runtime phase 2 Task 1: every field read goes through
+tests/helpers/state_probe (today the same read), so the task that moves a
+field repoints the probe and no body here changes.
 """
 from __future__ import annotations
+
+from tests.helpers import state_probe
 
 
 # ── Task 2: the store getters (engine/appc/objects.py, ObjectClass) ─────────
@@ -37,12 +42,12 @@ def ObjectClass_GetTranslate(self) -> TGPoint3:
     if type(store) is NativeTransformStore:
         if _transform_point is None:
             _no_transform_point()
-        xform = tuple(self._xform)
+        xform = tuple(state_probe.read(self, "_xform"))
         try:
             return _transform_point(*xform)
         except (RuntimeError, TypeError) as exc:
             raise StaleHandleError(str(exc)) from exc
-    x, y, z = store.get_position(*self._xform)
+    x, y, z = store.get_position(*state_probe.read(self, "_xform"))
     return TGPoint3(x, y, z)
 
 
@@ -51,24 +56,26 @@ def ObjectClass_GetWorldLocation(self) -> TGPoint3:
     if type(store) is NativeTransformStore:
         if _transform_point is None:
             _no_transform_point()
-        xform = tuple(self._xform)
+        xform = tuple(state_probe.read(self, "_xform"))
         try:
             return _transform_point(*xform)
         except (RuntimeError, TypeError) as exc:
             raise StaleHandleError(str(exc)) from exc
-    x, y, z = store.get_position(*self._xform)
+    x, y, z = store.get_position(*state_probe.read(self, "_xform"))
     return TGPoint3(x, y, z)
 
 
 def ObjectClass_GetRotation(self) -> TGMatrix3:
     result = TGMatrix3()
-    result.set_from_tuple(get_store().get_rotation(*self._xform))
+    result.set_from_tuple(get_store().get_rotation(
+        *state_probe.read(self, "_xform")))
     return result
 
 
 def ObjectClass_GetWorldRotation(self) -> TGMatrix3:
     result = TGMatrix3()
-    result.set_from_tuple(get_store().get_rotation(*self._xform))
+    result.set_from_tuple(get_store().get_rotation(
+        *state_probe.read(self, "_xform")))
     return result
 
 
@@ -79,7 +86,8 @@ def ObjectClass_GetWorldForwardTG(self) -> TGPoint3:
     the project-wide convention. Prefer this helper over reading
     `GetWorldRotation().GetCol(1)` at the call site.
     """
-    x, y, z = get_store().get_rotation_col(*self._xform, 1)
+    x, y, z = get_store().get_rotation_col(
+        *state_probe.read(self, "_xform"), 1)
     return TGPoint3(x, y, z)
 
 
@@ -90,27 +98,32 @@ def ObjectClass_GetWorldForwardTG(self) -> TGPoint3:
 # player.GetWorldUpTG()), and stub "vectors" build a degenerate (zero-column)
 # rotation that later crashes render interpolation.
 def ObjectClass_GetWorldBackwardTG(self) -> TGPoint3:
-    x, y, z = get_store().get_rotation_col(*self._xform, 1)
+    x, y, z = get_store().get_rotation_col(
+        *state_probe.read(self, "_xform"), 1)
     return TGPoint3(-x, -y, -z)
 
 
 def ObjectClass_GetWorldUpTG(self) -> TGPoint3:
-    x, y, z = get_store().get_rotation_col(*self._xform, 2)
+    x, y, z = get_store().get_rotation_col(
+        *state_probe.read(self, "_xform"), 2)
     return TGPoint3(x, y, z)
 
 
 def ObjectClass_GetWorldDownTG(self) -> TGPoint3:
-    x, y, z = get_store().get_rotation_col(*self._xform, 2)
+    x, y, z = get_store().get_rotation_col(
+        *state_probe.read(self, "_xform"), 2)
     return TGPoint3(-x, -y, -z)
 
 
 def ObjectClass_GetWorldRightTG(self) -> TGPoint3:
-    x, y, z = get_store().get_rotation_col(*self._xform, 0)
+    x, y, z = get_store().get_rotation_col(
+        *state_probe.read(self, "_xform"), 0)
     return TGPoint3(x, y, z)
 
 
 def ObjectClass_GetWorldLeftTG(self) -> TGPoint3:
-    x, y, z = get_store().get_rotation_col(*self._xform, 0)
+    x, y, z = get_store().get_rotation_col(
+        *state_probe.read(self, "_xform"), 0)
     return TGPoint3(-x, -y, -z)
 
 
@@ -157,26 +170,26 @@ def ObjectClass_GetRadius(self) -> float:
     s3.1; the scaled-GetRadius audit). A non-positive or non-finite scale
     counts as 1, the same guard as collisions.world_radius. Readers that
     apply the scale themselves read GetBaseRadius()."""
-    r = self._radius
-    s = self._scale
+    r = state_probe.read(self, "_radius")
+    s = state_probe.read(self, "_scale")
     if s > 0.0 and math.isfinite(s):
         return r * s
     return r
 
 
 def PhysicsObjectClass_GetVelocity(self, space: int = DIRECTION_WORLD_SPACE) -> TGPoint3:
-    return _point_copy(self._velocity)
+    return _point_copy(state_probe.read(self, "_velocity"))
 
 
 def PhysicsObjectClass_GetVelocityTG(self) -> TGPoint3:
-    return _point_copy(self._velocity)
+    return _point_copy(state_probe.read(self, "_velocity"))
 
 
 def PhysicsObjectClass_GetAccelerationTG(self) -> TGPoint3:
     """World-space acceleration the ship's controller commanded on its last
     motion tick: the motion law's own step / dt (Mark 2026-11-06), recorded
-    by ship_motion.step_vector_velocity -- the AI integrator and the
-    player's helm both run it -- and zero (ship_motion._no_thrust) for a
+    by the motion law's step_vector_velocity -- the AI integrator and the
+    player's helm both run it -- and zero (the law's _no_thrust) for a
     tick the law did not fly (immobile, warp flight, arriving, drifting).
     Not dv/dt: a direct velocity write (a warp drop-out, a dash stop, a
     scripted SetVelocity) gives no one-tick spike. Zero for an object
@@ -190,7 +203,7 @@ def PhysicsObjectClass_GetAccelerationTG(self) -> TGPoint3:
     its current one and the AI's 10-degree torpedo window opens less often;
     a constant zero made the AI fire 21-32% more torpedoes than BC's.
     Returns a fresh vec so callers can mutate without leaking state."""
-    a = self._acceleration
+    a = state_probe.read(self, "_acceleration")
     if a is None:
         return TGPoint3(0.0, 0.0, 0.0)
     return TGPoint3(a[0], a[1], a[2])
@@ -205,9 +218,10 @@ def ShipClass_IsDoingInSystemWarp(self) -> int:
     True while a transit recorded by InSystemWarp is still being
     advanced by the integrator. The explicit ``_doing_in_system_warp``
     flag remains honoured for tests / future warp-VFX passes."""
-    if self._insystem_warp_transit is not None:
+    if state_probe.read(self, "_insystem_warp_transit") is not None:
         return 1
-    return 1 if self.__dict__.get("_doing_in_system_warp", False) else 0
+    return 1 if state_probe.read(self, "_doing_in_system_warp", False) \
+        else 0
 
 
 def ShipClass_IsCloaked(self) -> int:
@@ -218,12 +232,20 @@ def ShipClass_IsCloaked(self) -> int:
     ShipIdentified gates hail-button creation on `not pShip.IsCloaked()`, so
     a stub suppressed the Hail button for every non-cloaking ship/station —
     e.g. E1M2's "Haven Facility" never appeared."""
-    cloak = self._cloaking_subsystem
+    cloak = state_probe.read(self, "_cloaking_subsystem")
+    # C runtime phase 2 Task 9 (re-anchored): a CloakingSubsystem is asked
+    # through its C function, never an override; anything else by method.
+    from engine.appc.subsystems import CloakingSubsystem
+    if isinstance(cloak, CloakingSubsystem):
+        import _dauntless_host as _h
+        return 1 if _h.method_table_call(dict(_h.method_table(
+            "CloakingSubsystem"))["IsCloaked"], cloak) else 0
     return 1 if (cloak is not None and cloak.IsCloaked()) else 0
 
 
 def CloakingSubsystem_IsCloaked(self) -> int:
-    return 1 if self._cloak_state == self.CLOAK_CLOAKED else 0
+    return 1 if (state_probe.read(self, "_cloak_state")
+                 == self.CLOAK_CLOAKED) else 0
 
 
 #: The Task 3 getters: (class name, method name) -> its frozen body.
@@ -251,15 +273,17 @@ def DamageableObject_IsDying(self) -> int:
     # Faithful: BC derives IsDying from m_lifeTime < g_dyingThreshold. The
     # combat death path (ship_death) also sets _dying directly; OR them so
     # one IsDying signal serves both drivers.
-    return 1 if (self._dying or self._life_time < DYING_THRESHOLD) else 0
+    return 1 if (state_probe.read(self, "_dying")
+                 or state_probe.read(self, "_life_time") < DYING_THRESHOLD) \
+        else 0
 
 
 def DamageableObject_GetLifeTime(self) -> float:
-    return self._life_time
+    return state_probe.read(self, "_life_time")
 
 
 def DamageableObject_IsDead(self) -> int:
-    return 1 if self._dead else 0
+    return 1 if state_probe.read(self, "_dead") else 0
 
 
 #: The Task 4 getters: method name -> its frozen DamageableObject body.
@@ -283,24 +307,52 @@ def ShipSubsystem_GetMaxCondition(self) -> float:
     # SetCondition(300) to peg an asteroid at full health. Properties are
     # SHARED templates (one per ship class), so per-ship current condition
     # stays in self._condition while the (per-class) max comes from here.
-    prop = self._property
+    prop = state_probe.read(self, "_property")
     if prop is not None:
         try:
-            pm = prop.GetMaxCondition()
+            pm = _property_max(prop)
         except Exception:
             pm = None
         if pm is not None and float(pm) > 0.0:
             return float(pm)
-    return self._max_condition
+    return state_probe.read(self, "_max_condition")
+
+
+def _property_max(prop):
+    """`prop.GetMaxCondition()` as native code asks it (C runtime phase 2
+    Task 7; re-anchored here, the rest of the body stays the frozen Python):
+    a property template's value is its own C function's -- the data bag's
+    exact value, never a patch or override (programme spec §3.2) -- read
+    through the bag's C getter held at import; any other object (a test
+    double) by attribute."""
+    from engine.appc.properties import TGModelProperty
+    if isinstance(prop, TGModelProperty):
+        return _BAG_GETATTR(prop, "GetMaxCondition")()
+    return prop.GetMaxCondition()
+
+
+def _bag_getattr():
+    from engine.appc.properties import TGModelProperty
+    return vars(TGModelProperty)["__getattr__"]
+
+
+#: The property data bag's C __getattr__, as installed (held before any
+#: test patches the class).
+_BAG_GETATTR = _bag_getattr()
 
 
 def ShipSubsystem_GetConditionPercentage(self) -> float:
-    mx = self.GetMaxCondition()
+    # C runtime phase 2 Task 9: native code calls GetMaxCondition's C
+    # function, never a patch or a subclass override (re-anchored here: the
+    # call is C against C, the rest of the body the frozen Python).
+    import _dauntless_host as _h
+    mx = _h.method_table_call(
+        dict(_h.method_table("ShipSubsystem"))["GetMaxCondition"], self)
     if mx <= 0:
         return 0.0
     # Clamp: a mission may set condition above the (possibly lowered) max;
     # 100% is the ship's intended full health, never an overflowing bar.
-    return max(0.0, min(1.0, self._condition / mx))
+    return max(0.0, min(1.0, state_probe.read(self, "_condition") / mx))
 
 
 def ShipSubsystem_IsDisabled(self) -> int:
@@ -308,10 +360,11 @@ def ShipSubsystem_IsDisabled(self) -> int:
     DisabledPercentage × MaxCondition. Mirrors the same heuristic the
     rating loop applies via GetDisabledPercentage() / GetMaxCondition()
     / GetCondition(); kept consistent so callers and raters agree."""
-    if self._max_condition <= 0.0:
+    if state_probe.read(self, "_max_condition") <= 0.0:
         return 0
-    threshold = self._disabled_percentage * self._max_condition
-    return 1 if self._condition <= threshold else 0
+    threshold = (state_probe.read(self, "_disabled_percentage")
+                 * state_probe.read(self, "_max_condition"))
+    return 1 if state_probe.read(self, "_condition") <= threshold else 0
 
 
 #: The Task 5 getters: method name -> its frozen ShipSubsystem body.
@@ -366,9 +419,12 @@ def ShipClass_GetRelativePositionInfo(self, target_vec):
 # app-stage5a-walk-glue-design.md R4). IsActive (`self._status ==
 # self.US_ACTIVE`) is not a truth-of-attribute body and stays Python.
 
-def ArtificialIntelligence_HasFocus(self) -> int:            return 1 if self._has_focus else 0
-def ArtificialIntelligence_IsPaused(self) -> int:            return 1 if self._paused else 0
-def ArtificialIntelligence_IsInterruptable(self) -> int:     return 1 if self._interruptable else 0
+def ArtificialIntelligence_HasFocus(self) -> int:
+    return 1 if state_probe.read(self, "_has_focus") else 0
+def ArtificialIntelligence_IsPaused(self) -> int:
+    return 1 if state_probe.read(self, "_paused") else 0
+def ArtificialIntelligence_IsInterruptable(self) -> int:
+    return 1 if state_probe.read(self, "_interruptable") else 0
 
 
 #: The Stage 5a node getters: method name -> its frozen ArtificialIntelligence body.
@@ -384,11 +440,11 @@ NODE_GETTERS = {
 # descriptors (GetDamage a slot getter, GetTargetID a fixed getter).
 
 def Torpedo_GetDamage(self) -> float:
-    return self._damage
+    return state_probe.read(self, "_damage")
 
 
 def Torpedo_GetTargetID(self) -> int:
-    target = self._target_ship
+    target = state_probe.read(self, "_target_ship")
     if target is None:
         import App
         return App.NULL_ID

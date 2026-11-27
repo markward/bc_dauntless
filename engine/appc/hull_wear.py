@@ -22,12 +22,13 @@ Visible damage only: nothing here touches hull, subsystem or shield health.
 The table and its walk are HIT_PRESENT's native body's since Stage 9+10
 Task D5 (native/src/host/hit_present.h, THE PENDING TABLE: per ship row,
 insertion order, the ship held strongly until the entry is sent); each send
-calls back hull_breakup.after_wear (isolated: a failure there never costs
-the hit its wear). The constants are plain module values pushed at
-hit_feedback's import, except PHASER_RATE and COLLISION_MIN_HULL_DAMAGE,
-which the body reads from this module at use: Developer Options -> "Hull
-damage" (engine/dev_hull_damage_tuning) cycles them, and its reset restores
-the DEFAULT_* constants, never a re-read of the live value.
+runs the part check, hull_breakup.after_wear's C body, called directly
+(isolated: a failure there never costs the hit its wear). The constants
+are plain module values pushed at hit_feedback's import, except
+PHASER_RATE and COLLISION_MIN_HULL_DAMAGE, which the body reads from this
+module at use: Developer Options -> "Hull damage"
+(engine/dev_hull_damage_tuning) cycles them, and its reset restores the
+DEFAULT_* constants, never a re-read of the live value.
 """
 import _dauntless_host as _h
 

@@ -38,7 +38,7 @@ def _push_object(obj, dark: bool) -> None:
     render feed runs its Python body, which reads is_dark."""
     if _h is None or not hasattr(_h, "render_feed_set_dark"):
         return
-    h = obj.__dict__.get("_nslot")
+    h = _h.handle_of(obj)
     if h is not None:
         _h.render_feed_set_dark(h, dark)
 

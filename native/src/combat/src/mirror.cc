@@ -5,6 +5,9 @@
 #include "dauntless/combat/mirror.h"
 
 #include <algorithm>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include <string>
 
 namespace dauntless::combat {
@@ -263,25 +266,19 @@ constexpr FieldInfo kInfo[] = {
     {"groups_ok", Kind::Property, FieldType::I},
     {"chains_ok", Kind::Property, FieldType::I},
     {"_damage", Kind::Object, FieldType::FloatList},
-    {"nebula_stock", Kind::Object, FieldType::I},
     {"nebula_sensor_saved", Kind::Object, FieldType::I},
     {"nebula_sensor_base", Kind::Object, FieldType::F},
     {"rad_accum", Kind::Object, FieldType::F},
     {"rad_accum_set", Kind::Object, FieldType::I},
-    {"warp_lookup_stock", Kind::Object, FieldType::I},
-    {"is_warping_stock", Kind::Subsystem, FieldType::I},
     {"def_hiding", Kind::Object, FieldType::I},
     {"def_elapsed", Kind::Object, FieldType::F},
     {"def_cooldown", Kind::Object, FieldType::F},
     {"def_cooldown_set", Kind::Object, FieldType::I},
-    {"def_ship_stock", Kind::Object, FieldType::I},
-    {"def_sub_roles", Kind::Subsystem, FieldType::I},
     {"_transition_remaining", Kind::Subsystem, FieldType::FloatList},
     {"_transition_remaining_set", Kind::Subsystem, FieldType::I},
     {"_dewarp_drive", Kind::Subsystem, FieldType::FloatList},
     {"_placement", Kind::Subsystem, FieldType::Ref},
     {"warp_in_kind", Kind::Subsystem, FieldType::I},
-    {"warp_hold_stock", Kind::Object, FieldType::I},
     {"ain_kind", Kind::AiNode, FieldType::I},
     {"ain_isa", Kind::AiNode, FieldType::I},
     {"ain_status", Kind::AiNode, FieldType::I},
@@ -330,7 +327,6 @@ constexpr FieldInfo kInfo[] = {
     {"obj_iid", Kind::Object, FieldType::I},
     {"obj_deleted", Kind::Object, FieldType::I},
     {"obj_eligible", Kind::Object, FieldType::I},
-    {"ain_hook", Kind::AiNode, FieldType::I},
     {"ain_script_inst_set", Kind::AiNode, FieldType::I},
     {"ain_script_inst_addr", Kind::AiNode, FieldType::I},
     {"ain_focus_got", Kind::AiNode, FieldType::I},
@@ -527,11 +523,12 @@ template <class R> void derive_after_floats(R&, Field) {}
 void derive_after_floats(SubsystemRow& r, Field f) {
     // A write of the owned _transition_remaining, Python's or native, makes
     // it present (Stage 4d Task 5; Field::_transition_remaining_set).
-    if (f == Field::_transition_remaining) r._transition_remaining_set = 1;
+    if (f == Field::_transition_remaining) r.warp_mut()._transition_remaining_set = 1;
     if (f != Field::_max_shields) return;
+    SubsystemShields& sh = r.shields_mut();
     double sum = 0.0;
-    for (const double v : r._max_shields) sum += v;
-    r.has_shields = sum > 0.0 ? 1 : 0;
+    for (const double v : sh._max_shields) sum += v;
+    sh.has_shields = sum > 0.0 ? 1 : 0;
 }
 
 // Per-row-type field lookups; the generic overloads find nothing.
@@ -541,6 +538,22 @@ template <class R> int64_t* rptr(R&, Field) { return nullptr; }
 template <class R> std::vector<int64_t>* idptr(R&, Field) { return nullptr; }
 template <class R> Vec3* vptr(R&, Field) { return nullptr; }
 template <class R> std::vector<double>* flptr(R&, Field) { return nullptr; }
+
+// A row for a read: a subsystem row as const (its kind records read their
+// defaults, never made), any other row as is.
+template <class R>
+decltype(auto) rd(R& r) {
+    if constexpr (std::is_same_v<std::remove_const_t<R>, SubsystemRow>) return std::as_const(r);
+    else return (r);
+}
+
+// A kind record of a subsystem row: the writer's (made when the row holds
+// none) or the reader's (its defaults when the row does not hold it).
+template <bool W, class R, class C, class M>
+decltype(auto) kp(R& r, C get, M mut) {
+    if constexpr (W) return (r.*mut)();
+    else return (r.*get)();
+}
 
 double* fptr(ObjectRow& r, Field f) {
     switch (f) {
@@ -597,14 +610,10 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::has_ai: return &r.has_ai;
         case Field::has_target: return &r.has_target;
         case Field::alert_level: return &r.alert_level;
-        case Field::nebula_stock: return &r.nebula_stock;
         case Field::nebula_sensor_saved: return &r.nebula_sensor_saved;
         case Field::rad_accum_set: return &r.rad_accum_set;
-        case Field::warp_lookup_stock: return &r.warp_lookup_stock;
         case Field::def_hiding: return &r.def_hiding;
         case Field::def_cooldown_set: return &r.def_cooldown_set;
-        case Field::def_ship_stock: return &r.def_ship_stock;
-        case Field::warp_hold_stock: return &r.warp_hold_stock;
         case Field::obj_iid: return &r.obj_iid;
         case Field::obj_deleted: return &r.obj_deleted;
         case Field::obj_eligible: return &r.obj_eligible;
@@ -664,190 +673,218 @@ std::vector<int64_t>* idptr(ObjectRow& r, Field f) {
     return f == Field::_powered_consumers ? &r._powered_consumers : nullptr;
 }
 
-double* fptr(SubsystemRow& r, Field f) {
+template <class R, bool W = !std::is_const_v<R>>
+auto* fptr_sub(R& r, Field f) {
+    using Out = std::conditional_t<W, double, const double>;
+    Out* none = nullptr;
     switch (f) {
-        case Field::_condition: return &r._condition;
-        case Field::_length_texture_tile_per_unit: return &r._length_texture_tile_per_unit;
-        case Field::_phaser_width: return &r._phaser_width;
-        case Field::_main_radius: return &r._main_radius;
-        case Field::_core_scale: return &r._core_scale;
-        case Field::_taper_radius: return &r._taper_radius;
-        case Field::_taper_ratio: return &r._taper_ratio;
-        case Field::_taper_min_length: return &r._taper_min_length;
-        case Field::_taper_max_length: return &r._taper_max_length;
-        case Field::_perimeter_tile: return &r._perimeter_tile;
-        case Field::_texture_speed: return &r._texture_speed;
-        case Field::_max_condition: return &r._max_condition;
-        case Field::_disabled_percentage: return &r._disabled_percentage;
-        case Field::s_radius: return &r._radius;
-        case Field::_power_factor: return &r._power_factor;
-        case Field::_base_sensor_range: return &r._base_sensor_range;
-        case Field::_last_system_fire_time: return &r._last_system_fire_time;
-        case Field::_fire_timer: return &r._fire_timer;
-        case Field::_charge_level: return &r._charge_level;
-        case Field::_max_charge: return &r._max_charge;
-        case Field::_min_firing_charge: return &r._min_firing_charge;
-        case Field::_normal_discharge_rate: return &r._normal_discharge_rate;
-        case Field::_cooldown_remaining: return &r._cooldown_remaining;
-        case Field::_cooldown_time: return &r._cooldown_time;
-        case Field::_last_fire_time: return &r._last_fire_time;
-        case Field::_immediate_delay: return &r._immediate_delay;
-        case Field::_arc_width_lo: return &r._arc_width_lo;
-        case Field::_arc_width_hi: return &r._arc_width_hi;
-        case Field::_arc_height_lo: return &r._arc_height_lo;
-        case Field::_arc_height_hi: return &r._arc_height_hi;
-        case Field::launch_speed: return &r.launch_speed;
-        case Field::lifetime: return &r.lifetime;
-        case Field::_length: return &r._length;
-        case Field::_beam_on_countdown: return &r._beam_on_countdown;
-        case Field::_dwell: return &r._dwell;
-        case Field::_recharge_rate: return &r._recharge_rate;
-        case Field::_reload_delay: return &r._reload_delay;
-        case Field::_watch_value: return &r._watch_value;
-        case Field::_damage_radius_factor: return &r._damage_radius_factor;
-        case Field::cond_watch_value: return &r.cond_watch_value;
-        case Field::comb_watch_value: return &r.comb_watch_value;
-        case Field::_max_damage: return &r._max_damage;
-        case Field::_max_damage_distance: return &r._max_damage_distance;
-        case Field::_efficiency: return &r._efficiency;
-        case Field::_normal_power: return &r._normal_power;
+        case Field::_condition: return static_cast<Out*>(&r._condition);
+        case Field::_length_texture_tile_per_unit: return static_cast<Out*>(&r._length_texture_tile_per_unit);
+        case Field::_phaser_width: return static_cast<Out*>(&r._phaser_width);
+        case Field::_main_radius: return static_cast<Out*>(&r._main_radius);
+        case Field::_core_scale: return static_cast<Out*>(&r._core_scale);
+        case Field::_taper_radius: return static_cast<Out*>(&r._taper_radius);
+        case Field::_taper_ratio: return static_cast<Out*>(&r._taper_ratio);
+        case Field::_taper_min_length: return static_cast<Out*>(&r._taper_min_length);
+        case Field::_taper_max_length: return static_cast<Out*>(&r._taper_max_length);
+        case Field::_perimeter_tile: return static_cast<Out*>(&r._perimeter_tile);
+        case Field::_texture_speed: return static_cast<Out*>(&r._texture_speed);
+        case Field::_max_condition: return static_cast<Out*>(&r._max_condition);
+        case Field::_disabled_percentage: return static_cast<Out*>(&r._disabled_percentage);
+        case Field::s_radius: return static_cast<Out*>(&r._radius);
+        case Field::_power_factor: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut)._power_factor);
+        case Field::_base_sensor_range: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::sensors, &SubsystemRow::sensors_mut)._base_sensor_range);
+        case Field::_last_system_fire_time: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::torpedo_system, &SubsystemRow::torpedo_system_mut)._last_system_fire_time);
+        case Field::_fire_timer: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::weapon, &SubsystemRow::weapon_mut)._fire_timer);
+        case Field::_charge_level: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._charge_level);
+        case Field::_max_charge: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._max_charge);
+        case Field::_min_firing_charge: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._min_firing_charge);
+        case Field::_normal_discharge_rate: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._normal_discharge_rate);
+        case Field::_cooldown_remaining: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut)._cooldown_remaining);
+        case Field::_cooldown_time: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut)._cooldown_time);
+        case Field::_last_fire_time: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._last_fire_time);
+        case Field::_immediate_delay: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._immediate_delay);
+        case Field::_arc_width_lo: return static_cast<Out*>(&r._arc_width_lo);
+        case Field::_arc_width_hi: return static_cast<Out*>(&r._arc_width_hi);
+        case Field::_arc_height_lo: return static_cast<Out*>(&r._arc_height_lo);
+        case Field::_arc_height_hi: return static_cast<Out*>(&r._arc_height_hi);
+        case Field::launch_speed: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut).launch_speed);
+        case Field::lifetime: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut).lifetime);
+        case Field::_length: return static_cast<Out*>(&r._length);
+        case Field::_beam_on_countdown: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._beam_on_countdown);
+        case Field::_dwell: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._dwell);
+        case Field::_recharge_rate: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._recharge_rate);
+        case Field::_reload_delay: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._reload_delay);
+        case Field::_watch_value: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut)._watch_value);
+        case Field::_damage_radius_factor: return static_cast<Out*>(&r._damage_radius_factor);
+        case Field::cond_watch_value: return static_cast<Out*>(&r.cond_watch_value);
+        case Field::comb_watch_value: return static_cast<Out*>(&r.comb_watch_value);
+        case Field::_max_damage: return static_cast<Out*>(&r._max_damage);
+        case Field::_max_damage_distance: return static_cast<Out*>(&r._max_damage_distance);
+        case Field::_efficiency: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut)._efficiency);
+        case Field::_normal_power: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut)._normal_power);
         case Field::_power_percentage_wanted:
-            return &r._power_percentage_wanted;
-        case Field::_max_speed: return &r._max_speed;
-        case Field::_max_accel: return &r._max_accel;
-        case Field::_max_angular_velocity: return &r._max_angular_velocity;
-        case Field::_max_angular_accel: return &r._max_angular_accel;
-        case Field::_charge_accum: return &r._charge_accum;
-        case Field::_available_power: return &r._available_power;
-        case Field::_main_battery_power: return &r._main_battery_power;
-        case Field::_backup_battery_power: return &r._backup_battery_power;
-        case Field::_main_conduit_current: return &r._main_conduit_current;
+            return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut)._power_percentage_wanted);
+        case Field::_max_speed: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::impulse, &SubsystemRow::impulse_mut)._max_speed);
+        case Field::_max_accel: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::impulse, &SubsystemRow::impulse_mut)._max_accel);
+        case Field::_max_angular_velocity: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::impulse, &SubsystemRow::impulse_mut)._max_angular_velocity);
+        case Field::_max_angular_accel: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::impulse, &SubsystemRow::impulse_mut)._max_angular_accel);
+        case Field::_charge_accum: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut)._charge_accum);
+        case Field::_available_power: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut)._available_power);
+        case Field::_main_battery_power: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut)._main_battery_power);
+        case Field::_backup_battery_power: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut)._backup_battery_power);
+        case Field::_main_conduit_current: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut)._main_conduit_current);
         case Field::_backup_conduit_current:
-            return &r._backup_conduit_current;
-        case Field::_interval_elapsed: return &r._interval_elapsed;
-        case Field::_power_dispensed: return &r._power_dispensed;
-        case Field::_power_wanted_total: return &r._power_wanted_total;
-        case Field::_power_wanted: return &r._power_wanted;
-        case Field::_power_received: return &r._power_received;
-        case Field::_backup_reserve: return &r._backup_reserve;
+            return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut)._backup_conduit_current);
+        case Field::_interval_elapsed: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut)._interval_elapsed);
+        case Field::_power_dispensed: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut)._power_dispensed);
+        case Field::_power_wanted_total: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut)._power_wanted_total);
+        case Field::_power_wanted: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut)._power_wanted);
+        case Field::_power_received: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut)._power_received);
+        case Field::_backup_reserve: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::cloak, &SubsystemRow::cloak_mut)._backup_reserve);
         case Field::CLOAK_RESERVE_DRAIN_PER_SECOND:
-            return &r.CLOAK_RESERVE_DRAIN_PER_SECOND;
-        case Field::_transition_elapsed: return &r._transition_elapsed;
-        case Field::_transition_duration: return &r._transition_duration;
-        case Field::_repair_complexity: return &r._repair_complexity;
-        default: return nullptr;
+            return static_cast<Out*>(&kp<W>(r, &SubsystemRow::cloak, &SubsystemRow::cloak_mut).CLOAK_RESERVE_DRAIN_PER_SECOND);
+        case Field::_transition_elapsed: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::cloak, &SubsystemRow::cloak_mut)._transition_elapsed);
+        case Field::_transition_duration: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::cloak, &SubsystemRow::cloak_mut)._transition_duration);
+        case Field::_repair_complexity: return static_cast<Out*>(&r._repair_complexity);
+        default: return none;
     }
 }
-int64_t* iptr(SubsystemRow& r, Field f) {
+double* fptr(SubsystemRow& r, Field f) { return fptr_sub(r, f); }
+const double* fptr(const SubsystemRow& r, Field f) { return fptr_sub(r, f); }
+template <class R, bool W = !std::is_const_v<R>>
+auto* iptr_sub(R& r, Field f) {
+    using Out = std::conditional_t<W, int64_t, const int64_t>;
+    Out* none = nullptr;
     switch (f) {
-        case Field::weapon_kind: return &r.weapon_kind;
-        case Field::_num_sides: return &r._num_sides;
-        case Field::_is_on: return &r._is_on;
-        case Field::_fire_held: return &r._fire_held;
-        case Field::_force_update: return &r._force_update;
-        case Field::_last_weapon_idx: return &r._last_weapon_idx;
-        case Field::_last_group_fired: return &r._last_group_fired;
-        case Field::_firing_chain_mode: return &r._firing_chain_mode;
-        case Field::_group_fire_mode: return &r._group_fire_mode;
-        case Field::_single_fire: return &r._single_fire;
-        case Field::_selected_slot: return &r._selected_slot;
-        case Field::_firing: return &r._firing;
-        case Field::_depleted: return &r._depleted;
-        case Field::_power_setting: return &r._power_setting;
-        case Field::_num_ready: return &r._num_ready;
-        case Field::_max_ready: return &r._max_ready;
-        case Field::_skew_fire: return &r._skew_fire;
-        case Field::_arc_set: return &r._arc_set;
-        case Field::module_ok: return &r.module_ok;
-        case Field::has_shields: return &r.has_shields;
-        case Field::_destroyed: return &r._destroyed;
-        case Field::_radiation_out: return &r._radiation_out;
-        case Field::_cloak_state: return &r._cloak_state;
-        case Field::_watch_checks: return &r._watch_checks;
-        case Field::_power_level: return &r._power_level;
-        case Field::_threshold_state: return &r._threshold_state;
-        case Field::_invincible: return &r._invincible;
-        case Field::_critical: return &r._critical;
-        case Field::_in_repair_queue: return &r._in_repair_queue;
-        case Field::dmg_class: return &r.dmg_class;
-        case Field::cond_watch_checks: return &r.cond_watch_checks;
-        case Field::comb_watch_checks: return &r.comb_watch_checks;
-        case Field::_mode: return &r._mode;
-        case Field::_was_firing: return &r._was_firing;
-        case Field::_next_emitter_index: return &r._next_emitter_index;
-        case Field::engage_kind: return &r.engage_kind;
-        case Field::shield_watch_ok: return &r.shield_watch_ok;
-        case Field::_breach_fired: return &r._breach_fired;
-        case Field::power_watch_ok: return &r.power_watch_ok;
-        case Field::POWER_MODE: return &r.POWER_MODE;
-        case Field::DRAWS_DIRECT_FROM_MAIN: return &r.DRAWS_DIRECT_FROM_MAIN;
-        case Field::power_kind: return &r.power_kind;
-        case Field::is_repair_bay: return &r.is_repair_bay;
-        case Field::is_warping_stock: return &r.is_warping_stock;
-        case Field::def_sub_roles: return &r.def_sub_roles;
-        case Field::_warp_state: return &r._warp_state;
+        case Field::weapon_kind: return static_cast<Out*>(&r.weapon_kind);
+        case Field::_num_sides: return static_cast<Out*>(&r._num_sides);
+        case Field::_is_on: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut)._is_on);
+        case Field::_fire_held: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._fire_held);
+        case Field::_force_update: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._force_update);
+        case Field::_last_weapon_idx: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._last_weapon_idx);
+        case Field::_last_group_fired: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._last_group_fired);
+        case Field::_firing_chain_mode: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._firing_chain_mode);
+        case Field::_group_fire_mode: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._group_fire_mode);
+        case Field::_single_fire: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._single_fire);
+        case Field::_selected_slot: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::torpedo_system, &SubsystemRow::torpedo_system_mut)._selected_slot);
+        case Field::_firing: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::weapon, &SubsystemRow::weapon_mut)._firing);
+        case Field::_depleted: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._depleted);
+        case Field::_power_setting: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._power_setting);
+        case Field::_num_ready: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._num_ready);
+        case Field::_max_ready: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._max_ready);
+        case Field::_skew_fire: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._skew_fire);
+        case Field::_arc_set: return static_cast<Out*>(&r._arc_set);
+        case Field::module_ok: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut).module_ok);
+        case Field::has_shields: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut).has_shields);
+        case Field::_destroyed: return static_cast<Out*>(&r._destroyed);
+        case Field::_radiation_out: return static_cast<Out*>(&r._radiation_out);
+        case Field::_cloak_state: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::cloak, &SubsystemRow::cloak_mut)._cloak_state);
+        case Field::_watch_checks: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut)._watch_checks);
+        case Field::_power_level: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::phaser_system, &SubsystemRow::phaser_system_mut)._power_level);
+        case Field::_threshold_state: return static_cast<Out*>(&r._threshold_state);
+        case Field::_invincible: return static_cast<Out*>(&r._invincible);
+        case Field::_critical: return static_cast<Out*>(&r._critical);
+        case Field::_in_repair_queue: return static_cast<Out*>(&r._in_repair_queue);
+        case Field::dmg_class: return static_cast<Out*>(&r.dmg_class);
+        case Field::cond_watch_checks: return static_cast<Out*>(&r.cond_watch_checks);
+        case Field::comb_watch_checks: return static_cast<Out*>(&r.comb_watch_checks);
+        case Field::_mode: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tractor_system, &SubsystemRow::tractor_system_mut)._mode);
+        case Field::_was_firing: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tractor_system, &SubsystemRow::tractor_system_mut)._was_firing);
+        case Field::_next_emitter_index: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tractor_system, &SubsystemRow::tractor_system_mut)._next_emitter_index);
+        case Field::engage_kind: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tractor_system, &SubsystemRow::tractor_system_mut).engage_kind);
+        case Field::shield_watch_ok: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut).shield_watch_ok);
+        case Field::_breach_fired: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut)._breach_fired);
+        case Field::power_watch_ok: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut).power_watch_ok);
+        case Field::POWER_MODE: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut).POWER_MODE);
+        case Field::DRAWS_DIRECT_FROM_MAIN: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut).DRAWS_DIRECT_FROM_MAIN);
+        case Field::power_kind: return static_cast<Out*>(&r.power_kind);
+        case Field::is_repair_bay: return static_cast<Out*>(&r.is_repair_bay);
+        case Field::_warp_state: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::warp, &SubsystemRow::warp_mut)._warp_state);
         case Field::_transition_remaining_set:
-            return &r._transition_remaining_set;
-        case Field::warp_in_kind: return &r.warp_in_kind;
-        default: return nullptr;
+            return static_cast<Out*>(&kp<W>(r, &SubsystemRow::warp, &SubsystemRow::warp_mut)._transition_remaining_set);
+        case Field::warp_in_kind: return static_cast<Out*>(&r.warp_in_kind);
+        default: return none;
     }
 }
-int64_t* rptr(SubsystemRow& r, Field f) {
+int64_t* iptr(SubsystemRow& r, Field f) { return iptr_sub(r, f); }
+const int64_t* iptr(const SubsystemRow& r, Field f) { return iptr_sub(r, f); }
+template <class R, bool W = !std::is_const_v<R>>
+auto* rptr_sub(R& r, Field f) {
+    using Out = std::conditional_t<W, int64_t, const int64_t>;
+    Out* none = nullptr;
     switch (f) {
-        case Field::_parent_subsystem: return &r._parent_subsystem;
-        case Field::_parent_ship: return &r._parent_ship;
-        case Field::_property: return &r._property;
-        case Field::_held_target: return &r._held_target;
-        case Field::_target: return &r._target;
-        case Field::_placement: return &r._placement;
-        default: return nullptr;
+        case Field::_parent_subsystem: return static_cast<Out*>(&r._parent_subsystem);
+        case Field::_parent_ship: return static_cast<Out*>(&r._parent_ship);
+        case Field::_property: return static_cast<Out*>(&r._property);
+        case Field::_held_target: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._held_target);
+        case Field::_target: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::weapon, &SubsystemRow::weapon_mut)._target);
+        case Field::_placement: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::warp, &SubsystemRow::warp_mut)._placement);
+        default: return none;
     }
 }
-std::vector<int64_t>* idptr(SubsystemRow& r, Field f) {
+int64_t* rptr(SubsystemRow& r, Field f) { return rptr_sub(r, f); }
+const int64_t* rptr(const SubsystemRow& r, Field f) { return rptr_sub(r, f); }
+template <class R, bool W = !std::is_const_v<R>>
+auto* idptr_sub(R& r, Field f) {
+    using Out = std::conditional_t<W, std::vector<int64_t>, const std::vector<int64_t>>;
+    Out* none = nullptr;
     switch (f) {
-        case Field::_known_objects: return &r._known_objects;
-        case Field::_probe_ids: return &r._probe_ids;
-        case Field::_queue: return &r._queue;
+        case Field::_known_objects: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::sensors, &SubsystemRow::sensors_mut)._known_objects);
+        case Field::_probe_ids: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::sensors, &SubsystemRow::sensors_mut)._probe_ids);
+        case Field::_queue: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::repair, &SubsystemRow::repair_mut)._queue);
         case Field::_cannot_complete_notified:
-            return &r._cannot_complete_notified;
-        case Field::_target_list: return &r._target_list;
-        case Field::_children: return &r._children;
-        case Field::_ammo_by_slot: return &r._ammo_by_slot;
-        default: return nullptr;
+            return static_cast<Out*>(&kp<W>(r, &SubsystemRow::repair, &SubsystemRow::repair_mut)._cannot_complete_notified);
+        case Field::_target_list: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._target_list);
+        case Field::_children: return static_cast<Out*>(&r._children);
+        case Field::_ammo_by_slot: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::torpedo_system, &SubsystemRow::torpedo_system_mut)._ammo_by_slot);
+        default: return none;
     }
 }
-std::vector<double>* flptr(SubsystemRow& r, Field f) {
+std::vector<int64_t>* idptr(SubsystemRow& r, Field f) { return idptr_sub(r, f); }
+const std::vector<int64_t>* idptr(const SubsystemRow& r, Field f) { return idptr_sub(r, f); }
+template <class R, bool W = !std::is_const_v<R>>
+auto* flptr_sub(R& r, Field f) {
+    using Out = std::conditional_t<W, std::vector<double>, const std::vector<double>>;
+    Out* none = nullptr;
     switch (f) {
-        case Field::_reload_timers: return &r._reload_timers;
-        case Field::_reload_advanced_at: return &r._reload_advanced_at;
-        case Field::_current_shields: return &r._current_shields;
-        case Field::_max_shields: return &r._max_shields;
-        case Field::_ramp_fraction: return &r._ramp_fraction;
-        case Field::_ramp_set: return &r._ramp_set;
-        case Field::_charge_per_second: return &r._charge_per_second;
-        case Field::shield_watch_values: return &r.shield_watch_values;
-        case Field::shield_watch_checks: return &r.shield_watch_checks;
-        case Field::power_watch_values: return &r.power_watch_values;
-        case Field::power_watch_checks: return &r.power_watch_checks;
-        case Field::_transition_remaining: return &r._transition_remaining;
-        case Field::_dewarp_drive: return &r._dewarp_drive;
-        default: return nullptr;
+        case Field::_reload_timers: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._reload_timers);
+        case Field::_reload_advanced_at: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._reload_advanced_at);
+        case Field::_current_shields: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut)._current_shields);
+        case Field::_max_shields: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut)._max_shields);
+        case Field::_ramp_fraction: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut)._ramp_fraction);
+        case Field::_ramp_set: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut)._ramp_set);
+        case Field::_charge_per_second: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut)._charge_per_second);
+        case Field::shield_watch_values: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut).shield_watch_values);
+        case Field::shield_watch_checks: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut).shield_watch_checks);
+        case Field::power_watch_values: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut).power_watch_values);
+        case Field::power_watch_checks: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut).power_watch_checks);
+        case Field::_transition_remaining: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::warp, &SubsystemRow::warp_mut)._transition_remaining);
+        case Field::_dewarp_drive: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::warp, &SubsystemRow::warp_mut)._dewarp_drive);
+        default: return none;
     }
 }
-Vec3* vptr(SubsystemRow& r, Field f) {
+std::vector<double>* flptr(SubsystemRow& r, Field f) { return flptr_sub(r, f); }
+const std::vector<double>* flptr(const SubsystemRow& r, Field f) { return flptr_sub(r, f); }
+template <class R, bool W = !std::is_const_v<R>>
+auto* vptr_sub(R& r, Field f) {
+    using Out = std::conditional_t<W, Vec3, const Vec3>;
+    Out* none = nullptr;
     switch (f) {
-        case Field::_held_offset: return &r._held_offset;
-        case Field::_target_offset: return &r._target_offset;
-        case Field::_position: return &r._position;
-        case Field::_direction: return &r._direction;
-        case Field::_up: return &r._up;
-        case Field::_right: return &r._right;
-        case Field::engage_point: return &r.engage_point;
-        default: return nullptr;
+        case Field::_held_offset: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._held_offset);
+        case Field::_target_offset: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::weapon, &SubsystemRow::weapon_mut)._target_offset);
+        case Field::_position: return static_cast<Out*>(&r._position);
+        case Field::_direction: return static_cast<Out*>(&r._direction);
+        case Field::_up: return static_cast<Out*>(&r._up);
+        case Field::_right: return static_cast<Out*>(&r._right);
+        case Field::engage_point: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tractor_system, &SubsystemRow::tractor_system_mut).engage_point);
+        default: return none;
     }
 }
+Vec3* vptr(SubsystemRow& r, Field f) { return vptr_sub(r, f); }
+const Vec3* vptr(const SubsystemRow& r, Field f) { return vptr_sub(r, f); }
 
-double* fptr(PropertyRow& r, Field f) {
+double* fptr(PropertyRecord& r, Field f) {
     switch (f) {
         case Field::MaxCondition: return &r.MaxCondition;
         case Field::slot0_launch_speed: return &r.slot0_launch_speed;
@@ -860,7 +897,7 @@ double* fptr(PropertyRow& r, Field f) {
         default: return nullptr;
     }
 }
-int64_t* iptr(PropertyRow& r, Field f) {
+int64_t* iptr(PropertyRecord& r, Field f) {
     switch (f) {
         case Field::MaxCondition_set: return &r.MaxCondition_set;
         case Field::_groups: return &r._groups;
@@ -922,7 +959,6 @@ int64_t* iptr(AiNodeRow& r, Field f) {
         case Field::ain_select_latched: return &r.ain_select_latched;
         case Field::ain_focused_set: return &r.ain_focused_set;
         case Field::ain_active_set: return &r.ain_active_set;
-        case Field::ain_hook: return &r.ain_hook;
         case Field::ain_script_inst_set: return &r.ain_script_inst_set;
         case Field::ain_script_inst_addr: return &r.ain_script_inst_addr;
         case Field::ain_focus_got: return &r.ain_focus_got;
@@ -1009,13 +1045,14 @@ double* fptr(ProfileRowSet& r, Field f) {
                                 " (field " + info(f).name + ")");
 }
 
-constexpr int64_t kIndexMask = 0xFFFFFFFFLL;
-constexpr uint32_t kGenMask = 0x0FFFFFFFu;
+// THE HANDLE LAYOUT (mirror.h).
+constexpr int64_t kIndexMask = kHandleIndexMask;
+constexpr uint32_t kGenMask = kHandleGenMask;
 
 int64_t make_handle(uint32_t index, uint32_t gen, Kind kind) {
     return static_cast<int64_t>(index) |
            (static_cast<int64_t>(gen & kGenMask) << 32) |
-           (static_cast<int64_t>(kind) << 60);
+           (static_cast<int64_t>(kind) << kHandleKindShift);
 }
 
 }  // namespace
@@ -1033,15 +1070,16 @@ FieldType field_type(Field f) { return info(f).type; }
 
 Kind Mirror::kind_of(int64_t h) {
     if (h < 0) throw std::invalid_argument("combat mirror: bad handle");
-    auto k = static_cast<int32_t>((h >> 60) & 7);
-    if (k >= static_cast<int32_t>(Kind::kCount))
+    auto k = static_cast<int32_t>(handle_kind(h));
+    if (!kind_has_table(static_cast<Kind>(k)) ||
+        k >= static_cast<int32_t>(Kind::kCount))
         throw std::invalid_argument("combat mirror: bad handle kind");
     return static_cast<Kind>(k);
 }
 
 template <class T>
 const T* Mirror::find(const Table<T>& t, int64_t h, Kind want) const {
-    if (h < 0 || static_cast<Kind>((h >> 60) & 7) != want) return nullptr;
+    if (!handle_is_kind(h, static_cast<int64_t>(want))) return nullptr;
     auto index = static_cast<size_t>(h & kIndexMask);
     if (index >= t.rows.size() || !t.live[index]) return nullptr;
     if ((t.gen[index] & kGenMask) != static_cast<uint32_t>((h >> 32) & kGenMask))
@@ -1109,7 +1147,10 @@ decltype(auto) Mirror::visit(int64_t h, Kind want, Fn&& fn) {
         case Kind::Ammo: return fn(checked(ammo_, h, want));
         case Kind::AiNode: return fn(checked(ai_nodes_, h, want));
         case Kind::Condition: return fn(checked(conditions_, h, want));
-        default: return fn(checked(profiles_, h, want));
+        case Kind::Profile: return fn(checked(profiles_, h, want));
+        default:
+            // A kind with no table yet (Torpedo, Chunk: mirror.h).
+            throw std::invalid_argument("combat mirror: bad handle kind");
     }
 }
 template <class Fn>
@@ -1126,14 +1167,16 @@ bool Mirror::ref_live(int64_t h, Kind want) const {
         case Kind::Ammo: return find(ammo_, h, want) != nullptr;
         case Kind::AiNode: return find(ai_nodes_, h, want) != nullptr;
         case Kind::Condition: return find(conditions_, h, want) != nullptr;
-        default: return find(profiles_, h, want) != nullptr;
+        case Kind::Profile: return find(profiles_, h, want) != nullptr;
+        default: return false;  // a kind with no table yet (mirror.h)
     }
 }
 
 bool Mirror::valid(int64_t h) const {
     if (h < 0) return false;
-    auto k = static_cast<int32_t>((h >> 60) & 7);
-    if (k >= static_cast<int32_t>(Kind::kCount)) return false;
+    auto k = static_cast<int32_t>(handle_kind(h));
+    if (k >= static_cast<int32_t>(Kind::kCount) || !kind_has_table(static_cast<Kind>(k)))
+        return false;
     return ref_live(h, static_cast<Kind>(k));
 }
 
@@ -1196,7 +1239,7 @@ int64_t Mirror::set_ai_children(int64_t h, std::vector<int64_t> ids,
     refuse_during_compute("set_ai_children");
     for (int64_t x : ids)
         if (x != kRefUnrepresentable &&
-            (x < 0 || static_cast<Kind>((x >> 60) & 7) != Kind::AiNode))
+            !handle_is_kind(x, static_cast<int64_t>(Kind::AiNode)))
             throw std::invalid_argument(
                 "combat mirror: ain_ais: list entry is not an AiNode handle");
     if (!prios.empty() && prios.size() != ids.size())
@@ -1250,14 +1293,17 @@ void Mirror::unregister_row(int64_t h) {
 }
 
 void Mirror::clear() {
+    // The property, AI node and condition tables are NOT cleared: a
+    // property template's record and an AI node's or condition's are native
+    // objects their shadows own, not mirror rows (mirror.h THE NATIVE
+    // PROPERTY OBJECT, THE NATIVE AI NODE OBJECT). They outlive this (a
+    // test's combat_clear); each record goes with its shadow (unregister_row
+    // at the drain).
     clear_table(objects_);
     clear_table(subsystems_);
-    clear_table(properties_);
     clear_table(sets_);
     clear_table(profiles_);
     clear_table(ammo_);
-    clear_table(ai_nodes_);
-    clear_table(conditions_);
     by_obj_id_.clear();
     torpedoes_.clear();
     globals_ = Globals{};
@@ -1360,6 +1406,28 @@ void Mirror::set_f(int64_t h, Field f, double v) {
     ++epoch_;
 }
 
+// The records a weapon class tag implies (mirror.h weapon_kind; kinds
+// 1-4 the phaser, pulse, tractor and torpedo systems, 5-8 the phaser bank,
+// pulse cannon, tractor beam and tube; k0_charging.cc's constants).
+static void make_weapon_kind(SubsystemRow& r) {
+    const int64_t k = r.weapon_kind;
+    if (k < 1 || k > 8) return;
+    r.weapon_mut();
+    if (k <= 7) r.wsys_mut();
+    // A row that already holds a kind keeps it (a re-tag makes nothing; the
+    // kernels refuse a tag whose record the row does not hold).
+    if (r.kind() != SubsystemKind::None) return;
+    switch (k) {
+        case 1: r.phaser_system_mut(); break;
+        case 3: r.tractor_system_mut(); break;
+        case 4: r.torpedo_system_mut(); break;
+        case 5: case 7: r.energy_mut(); break;
+        case 6: r.pulse_mut(); break;
+        case 8: r.tube_mut(); break;
+        default: break;
+    }
+}
+
 void Mirror::set_i(int64_t h, Field f, int64_t v) {
     if (info(f).type != FieldType::I) bad("not an int field", f);
     if (read_only(f)) bad("read-only (constructor data or derived)", f);
@@ -1371,6 +1439,11 @@ void Mirror::set_i(int64_t h, Field f, int64_t v) {
         // present (Stage 4d Task 4; Field::_angular_space_set).
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, ObjectRow>)
             if (f == Field::_angular_space) row._angular_space_set = 1;
+        // The weapon class tag says what the row is (C runtime phase 2 Task
+        // 11): its kind record and weapon parts are made with it (a row
+        // that already holds a kind keeps it).
+        if constexpr (std::is_same_v<std::decay_t<decltype(row)>, SubsystemRow>)
+            if (f == Field::weapon_kind) make_weapon_kind(row);
         // The EvalFunc memo verdict is the kept EvalFunc's (Stage 9+10 Task
         // B3): rebound to another address, the old function may die and its
         // address be reused, so the verdict is dropped with it.
@@ -1403,7 +1476,7 @@ void Mirror::set_ids(int64_t h, Field f, const std::vector<int64_t>& ids) {
     auto entries_are = [&](Kind want) {
         for (int64_t x : v)
             if (x != kRefUnrepresentable &&
-                (x < 0 || static_cast<Kind>((x >> 60) & 7) != want))
+                !handle_is_kind(x, static_cast<int64_t>(want)))
                 bad("list entry is not a handle of the field's kind", f);
     };
     if (f == Field::ships || f == Field::nebulae || f == Field::_target_list) {
@@ -1417,7 +1490,7 @@ void Mirror::set_ids(int64_t h, Field f, const std::vector<int64_t>& ids) {
         if (v.size() % 2 != 0) bad("expected [slot, handle] pairs", f);
         for (size_t i = 1; i < v.size(); i += 2)
             if (v[i] != kRefUnrepresentable && v[i] != -1 &&
-                (v[i] < 0 || static_cast<Kind>((v[i] >> 60) & 7) != Kind::Ammo))
+                !handle_is_kind(v[i], static_cast<int64_t>(Kind::Ammo)))
                 bad("list entry is not an Ammo handle", f);
     } else if (f == Field::ain_ais || f == Field::ain_focused ||
                f == Field::ain_active) {
@@ -1501,12 +1574,12 @@ void Mirror::set_fv(int64_t h, Field f, const std::vector<double>& v) {
         }
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, SubsystemRow>) {
             if (f == Field::_held_offset) {
-                row.held_offset_set = !v.empty();
-                row.held_offset_stamp = ++offset_stamp_;  // a new object
+                row.wsys_mut().held_offset_set = !v.empty();
+                row.wsys_mut().held_offset_stamp = ++offset_stamp_;  // a new object
             }
             if (f == Field::_target_offset) {
-                row.target_offset_set = !v.empty();
-                row.target_offset_src = -1;  // its object no longer known
+                row.weapon_mut().target_offset_set = !v.empty();
+                row.weapon_mut().target_offset_src = -1;  // its object no longer known
             }
         }
     });
@@ -1516,18 +1589,19 @@ void Mirror::set_fv(int64_t h, Field f, const std::vector<double>& v) {
 void Mirror::set_target_offset_source(int64_t bank, int64_t sys,
                                       uint64_t stamp) {
     SubsystemRow& row = checked(subsystems_, bank, Kind::Subsystem);
-    row.target_offset_src = sys;
-    row.target_offset_src_stamp = stamp;
+    row.weapon_mut().target_offset_src = sys;
+    row.weapon_mut().target_offset_src_stamp = stamp;
 }
 
 void Mirror::forget_offset_sources() {
-    for (SubsystemRow& row : subsystems_.rows) row.target_offset_src = -1;
+    for (SubsystemRow& row : subsystems_.rows)
+        if (row.is_weapon()) row.weapon_mut().target_offset_src = -1;
 }
 
 void Mirror::set_id_lists(int64_t h, Field f,
                           const std::vector<std::vector<int64_t>>& lists) {
     if (info(f).type != FieldType::IdLists) bad("not an id-lists field", f);
-    PropertyRow& row = checked(properties_, h, Kind::Property);
+    PropertyRecord& row = checked(properties_, h, Kind::Property);
     if (f != Field::_firing_chains) bad("field not on this row", f);
     row._firing_chains = lists;
     ++epoch_;
@@ -1536,7 +1610,7 @@ void Mirror::set_id_lists(int64_t h, Field f,
 std::vector<std::vector<int64_t>> Mirror::get_id_lists(int64_t h,
                                                        Field f) const {
     if (info(f).type != FieldType::IdLists) bad("not an id-lists field", f);
-    const PropertyRow* row = find(properties_, h, Kind::Property);
+    const PropertyRecord* row = find(properties_, h, Kind::Property);
     if (!row)
         throw std::invalid_argument(
             "combat mirror: stale, freed or wrong-kind handle " +
@@ -1559,9 +1633,15 @@ void Mirror::set_floats(int64_t h, Field f, const std::vector<double>& v) {
 void Mirror::set_float_at(int64_t h, Field f, size_t index, double v) {
     if (info(f).type != FieldType::FloatList) bad("not a float-list field", f);
     visit(h, info(f).kind, [&](auto& row) {
+        // The range on the read first: the writer's pointer makes a kind
+        // record, so a failed write would type a kind-less row.
+        const auto* cp = flptr(rd(row), f);
+        if (!cp) bad("field not on this row", f);
+        if (index >= cp->size())
+            throw std::out_of_range("combat mirror: float-list index " + std::to_string(index) +
+                                    " past the list's " + std::to_string(cp->size()));
         auto* p = flptr(row, f);
-        if (!p) bad("field not on this row", f);
-        p->at(index) = v;
+        (*p)[index] = v;
         derive_after_floats(row, f);
     });
     ++epoch_;
@@ -1570,7 +1650,7 @@ void Mirror::set_float_at(int64_t h, Field f, size_t index, double v) {
 std::vector<double> Mirror::get_floats(int64_t h, Field f) const {
     if (info(f).type != FieldType::FloatList) bad("not a float-list field", f);
     return visit(h, info(f).kind, [&](auto& row) {
-        auto* p = flptr(row, f);
+        auto* p = flptr(rd(row), f);
         if (!p) bad("field not on this row", f);
         return *p;
     });
@@ -1637,7 +1717,7 @@ void Mirror::set_part_slot(int64_t h, int32_t slot, uint64_t gen) {
 void Mirror::set_mount_order(int64_t h, const std::vector<int64_t>& order) {
     for (int64_t x : order)
         if (x != kRefUnrepresentable &&
-            (x < 0 || static_cast<Kind>((x >> 60) & 7) != Kind::Subsystem))
+            !handle_is_kind(x, static_cast<int64_t>(Kind::Subsystem)))
             throw std::invalid_argument(
                 "combat mirror: mount order entry is not a Subsystem handle");
     checked(objects_, h, Kind::Object).mount_order = order;
@@ -1822,7 +1902,7 @@ int64_t Mirror::get_global_i(Global g) const {
 double Mirror::get_f(int64_t h, Field f) const {
     if (info(f).type != FieldType::F) bad("not a double field", f);
     return visit(h, info(f).kind, [&](auto& row) {
-        double* p = fptr(row, f);
+        auto* p = fptr(rd(row), f);
         if (!p) bad("field not on this row", f);
         return *p;
     });
@@ -1831,7 +1911,7 @@ double Mirror::get_f(int64_t h, Field f) const {
 int64_t Mirror::get_i(int64_t h, Field f) const {
     if (info(f).type != FieldType::I) bad("not an int field", f);
     return visit(h, info(f).kind, [&](auto& row) {
-        int64_t* p = iptr(row, f);
+        auto* p = iptr(rd(row), f);
         if (!p) bad("field not on this row", f);
         return *p;
     });
@@ -1840,7 +1920,7 @@ int64_t Mirror::get_i(int64_t h, Field f) const {
 int64_t Mirror::get_ref(int64_t h, Field f) const {
     if (info(f).type != FieldType::Ref) bad("not a ref field", f);
     int64_t t = visit(h, info(f).kind, [&](auto& row) {
-        int64_t* p = rptr(row, f);
+        auto* p = rptr(rd(row), f);
         if (!p) bad("field not on this row", f);
         return *p;
     });
@@ -1851,7 +1931,7 @@ int64_t Mirror::get_ref(int64_t h, Field f) const {
 std::vector<int64_t> Mirror::get_ids(int64_t h, Field f) const {
     if (info(f).type != FieldType::Ids) bad("not an id-list field", f);
     std::vector<int64_t> v = visit(h, info(f).kind, [&](auto& row) {
-        auto* p = idptr(row, f);
+        auto* p = idptr(rd(row), f);
         if (!p) bad("field not on this row", f);
         return *p;
     });
@@ -1888,7 +1968,7 @@ std::vector<double> Mirror::get_fv(int64_t h, Field f) const {
     }
     if (info(f).type != FieldType::Vec3) bad("not a 3-vector field", f);
     return visit(h, info(f).kind, [&](auto& row) -> std::vector<double> {
-        Vec3* p = vptr(row, f);
+        auto* p = vptr(rd(row), f);
         if (!p) bad("field not on this row", f);
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, ObjectRow>) {
             if ((f == Field::_fbm && !row.fbm_set) ||
@@ -1902,8 +1982,8 @@ std::vector<double> Mirror::get_fv(int64_t h, Field f) const {
             }
         }
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, SubsystemRow>) {
-            if ((f == Field::_held_offset && !row.held_offset_set) ||
-                (f == Field::_target_offset && !row.target_offset_set))
+            if ((f == Field::_held_offset && !row.wsys().held_offset_set) ||
+                (f == Field::_target_offset && !row.weapon().target_offset_set))
                 return {};
         }
         return {(*p)[0], (*p)[1], (*p)[2]};
@@ -1911,13 +1991,76 @@ std::vector<double> Mirror::get_fv(int64_t h, Field f) const {
 }
 
 const ObjectRow* Mirror::object(int64_t h) const { return find(objects_, h, Kind::Object); }
+bool Mirror::row_table_stats(int64_t h, RowTableStats* out) const {
+    const auto fill = [out](const auto& t) {
+        *out = RowTableStats{t.rows.size(), t.rows.capacity(), t.free.size()};
+        return true;
+    };
+    if (h < 0) return false;
+    if (handle_is_kind(h, static_cast<int64_t>(Kind::Object))) return fill(objects_);
+    if (handle_is_kind(h, static_cast<int64_t>(Kind::Subsystem))) return fill(subsystems_);
+    if (handle_is_kind(h, static_cast<int64_t>(Kind::AiNode))) return fill(ai_nodes_);
+    if (handle_is_kind(h, static_cast<int64_t>(Kind::Condition))) return fill(conditions_);
+    return false;
+}
+bool Mirror::shrink_row_table(int64_t h) {
+    refuse_during_compute("shrink_row_table");  // it moves every row
+    if (h < 0) return false;
+    if (handle_is_kind(h, static_cast<int64_t>(Kind::Object))) objects_.rows.shrink_to_fit();
+    else if (handle_is_kind(h, static_cast<int64_t>(Kind::Subsystem))) subsystems_.rows.shrink_to_fit();
+    else if (handle_is_kind(h, static_cast<int64_t>(Kind::AiNode))) ai_nodes_.rows.shrink_to_fit();
+    else if (handle_is_kind(h, static_cast<int64_t>(Kind::Condition))) conditions_.rows.shrink_to_fit();
+    else return false;
+    return true;
+}
+const char* subsystem_kind_name(SubsystemKind k) {
+    switch (k) {
+        case SubsystemKind::None: return "no kind";
+        case SubsystemKind::PowerPlant: return "power plant";
+        case SubsystemKind::Shields: return "shields";
+        case SubsystemKind::Sensors: return "sensors";
+        case SubsystemKind::Impulse: return "impulse engine";
+        case SubsystemKind::Warp: return "warp engine";
+        case SubsystemKind::Repair: return "repair";
+        case SubsystemKind::Cloak: return "cloak";
+        case SubsystemKind::EnergyWeapon: return "energy weapon";
+        case SubsystemKind::PulseWeapon: return "pulse weapon";
+        case SubsystemKind::Tube: return "torpedo tube";
+        case SubsystemKind::TorpedoSystem: return "torpedo system";
+        case SubsystemKind::PhaserSystem: return "phaser system";
+        case SubsystemKind::TractorSystem: return "tractor system";
+    }
+    return "?";
+}
+
+void SubsystemRow::kind_mismatch(SubsystemKind want) const {
+    throw std::invalid_argument(std::string("combat mirror: a ") + subsystem_kind_name(want) +
+                           " field written on a " + subsystem_kind_name(kind()) +
+                           " subsystem (a row is one kind)");
+}
+
 const SubsystemRow* Mirror::subsystem(int64_t h) const { return find(subsystems_, h, Kind::Subsystem); }
-const PropertyRow* Mirror::property(int64_t h) const { return find(properties_, h, Kind::Property); }
+const PropertyRecord* Mirror::property(int64_t h) const { return find(properties_, h, Kind::Property); }
+PropertyRecord* Mirror::property_mut(int64_t h) {
+    return const_cast<PropertyRecord*>(find(properties_, h, Kind::Property));
+}
+ObjectRow* Mirror::object_mut(int64_t h) {
+    return const_cast<ObjectRow*>(find(objects_, h, Kind::Object));
+}
+SubsystemRow* Mirror::subsystem_mut(int64_t h) {
+    return const_cast<SubsystemRow*>(find(subsystems_, h, Kind::Subsystem));
+}
 const SetRow* Mirror::set(int64_t h) const { return find(sets_, h, Kind::Set); }
 const ProfileRowSet* Mirror::profile(int64_t h) const { return find(profiles_, h, Kind::Profile); }
 const AmmoRow* Mirror::ammo(int64_t h) const { return find(ammo_, h, Kind::Ammo); }
 const AiNodeRow* Mirror::ai_node(int64_t h) const { return find(ai_nodes_, h, Kind::AiNode); }
 const ConditionRow* Mirror::condition(int64_t h) const { return find(conditions_, h, Kind::Condition); }
+AiNodeRow* Mirror::ai_node_mut(int64_t h) {
+    return const_cast<AiNodeRow*>(find(ai_nodes_, h, Kind::AiNode));
+}
+ConditionRow* Mirror::condition_mut(int64_t h) {
+    return const_cast<ConditionRow*>(find(conditions_, h, Kind::Condition));
+}
 
 namespace {
 

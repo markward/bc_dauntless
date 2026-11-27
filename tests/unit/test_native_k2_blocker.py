@@ -17,11 +17,15 @@ Headless the native mesh trace never hits, so the blockers are shielded
 ships with a seeded hull box (they block at their bubble) and planets with
 no renderer instance (they block at their sphere).
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import pytest
 
+from tests.helpers import built_as
+
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -33,7 +37,7 @@ pytestmark = pytest.mark.skipif(
     reason="native K2 bindings not built")
 
 from engine import host_loop  # noqa: E402
-from engine.appc import beam_blockers  # noqa: E402
+from tests.helpers import beam_blockers_oracle as beam_blockers  # noqa: E402
 from engine.appc import hit_feedback  # noqa: E402,F401
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
@@ -94,14 +98,14 @@ def _switch(monkeypatch):
 
 def _bank(name):
     b = PhaserBank(name)
-    b._max_charge = 5.0
-    b._charge_level = 5.0
-    b._min_firing_charge = 3.0
-    b._max_damage = DAMAGE
-    b._max_damage_distance = 1000.0
-    b._max_condition = 100.0
-    b._condition = 100.0
-    b._disabled_percentage = 0.25
+    _sm.put(b, _max_charge=5.0)
+    _sm.put(b, _charge_level=5.0)
+    _sm.put(b, _min_firing_charge=3.0)
+    _sm.put(b, _max_damage=DAMAGE)
+    _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0)
+    _sm.put(b, _condition=100.0)
+    _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
@@ -132,7 +136,7 @@ class Scene:
     def __init__(self, native, tag):
         nc.reset()
         nc.configure({})
-        assert nc._enabled
+        assert nc._h.combat_live()
         self.native = native
         self.tag = tag
         self.set = App.SetClass_Create()
@@ -144,32 +148,33 @@ class Scene:
             App.ET_WEAPON_HIT, self.set, __name__ + "._on_hit")
 
     def add(self, name, at, shielded=False, box=4.0, hull=HULL,
-            shield=SHIELD):
+            shield=SHIELD, cls=None):
         """A ship with a hull and full shields (so no pulse reaches a
         subsystem: a death's timing is not what these tests compare, unless
         a test sets `shield` to 0). `shielded`: a hull box too, so a beam
         meets its shield bubble."""
-        ship = ShipClass_Create(name)
+        ship = (ShipClass_Create(name) if cls is None
+                else built_as.ship_class_create(cls, name))
         ship.SetTranslateXYZ(*at)
         ship.SetRadius(5.0)
-        ship._hull = HullSubsystem("Hull")
-        ship._hull.SetMaxCondition(hull)
-        ship._hull.SetCondition(hull)
+        ship_members.put(ship, _hull=HullSubsystem("Hull"))
+        ship.GetHull().SetMaxCondition(hull)
+        ship.GetHull().SetCondition(hull)
         ss = ShieldSubsystem("Shield Generator")
         for f in range(ShieldSubsystem.NUM_SHIELDS):
             ss.SetMaxShields(f, shield)
         ship.SetShieldSubsystem(ss)
         if shielded:
-            ship._shield_hull_box = ((0.0, 0.0, 0.0), (box, box, box))
+            ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (box, box, box)))
         self.set.AddObjectToSet(ship, name)
         self.ships.append(ship)
         return ship
 
     def arm(self, shooter, target, banks=1):
         sys_ = PhaserSystem("Phasers")
-        sys_._max_condition = 100.0
-        sys_._condition = 100.0
-        sys_._disabled_percentage = 0.75
+        _sm.put(sys_, _max_condition=100.0)
+        _sm.put(sys_, _condition=100.0)
+        _sm.put(sys_, _disabled_percentage=0.75)
         sys_.TurnOn()
         for i in range(banks):
             sys_.AddChildSubsystem(_bank("Bank%d" % i))
@@ -195,7 +200,7 @@ class Scene:
         events = list(_events)
         totals = []
         for s in self.ships:
-            hull = getattr(s, "_hull", None)
+            hull = ship_members.get(s, "_hull", None)
             row = [s.GetName(),
                    None if hull is None else float(hull.GetCondition()).hex()]
             shields = s.GetShields() if isinstance(s.GetShields(),
@@ -250,9 +255,9 @@ def _native_ran(counts):
     assert counts.get("k2_records", 0) > 0, counts
 
 
-def _shooter_blocker_target(s, blocker_at=(0.0, 50.0, 0.0)):
+def _shooter_blocker_target(s, blocker_at=(0.0, 50.0, 0.0), blocker_cls=None):
     shooter = s.add("Shooter", (0.0, 0.0, 0.0))
-    blocker = s.add("Blocker", blocker_at, shielded=True)
+    blocker = s.add("Blocker", blocker_at, shielded=True, cls=blocker_cls)
     target = s.add("Target", (0.0, 100.0, 0.0))
     s.arm(shooter, target)
     return shooter, blocker, target
@@ -353,10 +358,9 @@ def test_an_overridden_is_hidden_is_not_honoured():
     mirrored `_hidden` is False: the Python skips it; the kernel reads the
     mirror (the Appc contract) and the ship takes the hits. No refusal."""
     def build(s):
-        _shooter_blocker_target(s)
-        blocker = s.ships[1]
-        blocker.__class__ = _CloakedByScript
-        nc.reclassify(blocker)
+        # Built as the mod's class directly (T20 slice 20-Xb X-6).
+        _shooter_blocker_target(s, blocker_cls=_CloakedByScript)
+        assert type(s.ships[1]) is _CloakedByScript and s.ships[1].IsHidden()
 
     pe, _pt, ne, _nt, counts = _both(build)
     assert pe and {e[0] for e in pe} == {"Target"}, pe

@@ -9,10 +9,10 @@
   getter returns a fresh TGPoint3 (programme section 5.4), so the edit is a
   silent no-op. Write a whole value instead.
 
-Parses with `ast`, like test_owned_field_guard.py (the Stage 3a/3b guard,
-which Task 14 extends to these names). A line carrying `# owned-guard:
-<reason>` is exempt. Only engine/appc/native_combat.py (the descriptors) may
-touch the names freely.
+Parses with `ast`, like test_no_dict_read_of_a_record_member.py (the
+`__dict__` guard over every record member's name). A line carrying `# owned-guard:
+<reason>` is exempt. engine/appc/native_combat.py is not scanned (it held
+the descriptors; none is left since T20 slice 20-G1).
 
 A local bound in the same function to an owned point's read (`cav =
 ship._current_angular_velocity`, or `getattr(ship, "<name>", ...)`) and then
@@ -25,6 +25,7 @@ or stored elsewhere first, a local rebound between the read and the edit
 keys, an `in` test only on the first Compare operator; tests/ and tools/ are
 not scanned.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import ast
 from pathlib import Path
 
@@ -36,16 +37,19 @@ _ESCAPE = "# owned-guard:"
 #: PhysicsObjectClass's motion points, and a torpedo's `_velocity`.
 OWNED_POINT_NAMES = frozenset({
     "_current_angular_velocity", "_velocity", "_drift_velocity",
-    "_target_angular_velocity_setpoint", "_target_angular_velocity_fraction",
-    "_angular_velocity",
-    # Stage 7b Task 2: a subsystem's mount point and axes (subsystems.py).
-    "_position", "_direction", "_up", "_right",
+    "_target_angular_velocity_fraction", "_angular_velocity",
+    # (`_target_angular_velocity_setpoint` left with T20 slice 20-M1: the
+    # ship's native record's, no attribute; a read is a fresh point.)
+    # (Stage 7b Task 2's subsystem mount point and axes: native record
+    # members since C runtime phase 2 Task 9, subsystems_native.h; a read
+    # returns a fresh point, so no in-place edit reaches the record.)
 })
 #: Every owned motion field (the points, plus the scalar, the two optional
 #: tuples and the turn goal's ownership bit).
 OWNED_MOTION_NAMES = OWNED_POINT_NAMES | frozenset({
-    "_current_speed", "_motion_vel", "_acceleration",
-    "_turn_goal_owns_setpoint",
+    "_motion_vel", "_acceleration",
+    # (`_current_speed` and `_turn_goal_owns_setpoint` left with T20 slice
+    # 20-M1: the ship's native record's, no attribute.)
 })
 #: TGPoint3 methods that change the point they are called on.
 _MUTATORS = frozenset({"SetXYZ", "SetX", "SetY", "SetZ", "Scale", "Add",
@@ -145,20 +149,24 @@ def _alias_edits(fn):
     return out
 
 
-def test_owned_motion_names_match_the_code():
-    """The lists are the code's: every owned point of ShipClass and
-    ShipSubsystem (Stage 7b Task 2), and the torpedo's `_velocity`, and
-    every owned motion field of ShipClass."""
-    from engine.appc import native_combat
+def test_the_motion_names_are_no_owned_field_any_more():
+    """No descriptor holds a motion name (T20 slice 20-M2 deleted the last,
+    20-G1 the descriptor classes): every name scanned here is a retired
+    ship attribute (the ship's native record's member, tests/helpers/
+    ship_members.py NAMES) or the ObjectClass family's `_velocity` /
+    `_angular_velocity` (native record members since C runtime phase 2 Task
+    8; a torpedo's `_velocity` is its table's). The names stay scanned: an
+    engine `__dict__` read or in-place edit of one is a dead read or write
+    now, never a stale one."""
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import ShipSubsystem
-    owned = dict(native_combat._owned_fields_of(ShipClass))
-    points = {n for cls in (ShipClass, ShipSubsystem)
-              for n, f in native_combat._owned_fields_of(cls)
-              if isinstance(f, native_combat.OwnedPoint)}
-    assert points == OWNED_POINT_NAMES
-    assert OWNED_MOTION_NAMES - set(owned) == {
-        "_position", "_direction", "_up", "_right"}     # ShipSubsystem's
+    from tests.helpers import ship_members
+    for cls in (ShipClass, ShipSubsystem):
+        for klass in cls.__mro__:
+            held = OWNED_MOTION_NAMES & set(vars(klass))
+            assert not held, (klass.__name__, sorted(held))
+    assert OWNED_MOTION_NAMES - {"_velocity", "_angular_velocity"} \
+        <= set(ship_members.NAMES)
 
 
 def test_no_dict_access_or_inplace_edit_of_an_owned_motion_field():
@@ -186,14 +194,14 @@ def test_the_scan_catches_each_shape():
     for snippet in ('ship._current_angular_velocity.x = 1.0',
                     'a.b._velocity.z += 2.0',
                     'p._drift_velocity.y, q = 1.0, 2',
-                    'ship._target_angular_velocity_setpoint.Scale(2.0)',
+                    'ship._target_angular_velocity_fraction.Scale(2.0)',
                     'ship._velocity.SetXYZ(0.0, 0.0, 0.0)',
                     'rock._angular_velocity.Scale(0.5)',
                     'o.__dict__["_angular_velocity"]',
                     'o.__dict__["_motion_vel"]',
                     'o.__dict__.get("_acceleration")',
-                    'o.__dict__.pop("_current_speed", 0)',
-                    '"_turn_goal_owns_setpoint" in o.__dict__',
+                    'o.__dict__.pop("_drift_velocity", 0)',
+                    '"_acceleration" in o.__dict__',
                     'def f(s):\n    cav = s._current_angular_velocity\n'
                     '    cav.x, cav.y = 1.0, 2.0',
                     'def f(s):\n    v = getattr(s, "_velocity", None)\n'
@@ -205,6 +213,6 @@ def test_the_scan_catches_each_shape():
                     '    w = TGPoint3(cav.x, cav.y, cav.z)\n    w.x = 1.0',
                     'cav.x = 1.0',
                     'ship._velocity.Length()',
-                    'o.__dict__["_nslot"]',
+                    'handle_of(o)',
                     'o.__dict__["_motion_vel"]  # owned-guard: test'):
         assert not violations(snippet), snippet

@@ -7,12 +7,14 @@ speed, calls SetImpulse + TurnDirectionsToDirections.
 
 D2 smoke: after one Update call, ship's _speed_setpoint shows
 non-zero impulse and the ship is rotating (angular velocity set)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
 from engine.appc.ai import PlainAI_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, TorpedoAmmoType, TorpedoSystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -32,17 +34,17 @@ def _build_scene_with_distant_target(distance: float = 300.0):
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ours = ShipClass(); ours.SetTranslateXYZ(0, 0, 0)
-    ours._hull = HullSubsystem("H"); ours._hull.SetMaxCondition(1000.0)
+    ship_members.put(ours, _hull=HullSubsystem("H")); ours.GetHull().SetMaxCondition(1000.0)
     # TorpedoRun reads pShip.GetTorpedoSystem() for launch-speed prediction.
     # Install a real TorpedoAmmoType so GetCurrentAmmoType().GetLaunchSpeed()
     # returns non-zero (default photon launch speed ~19).
-    ours._torpedo_system = TorpedoSystem("T")
-    ours._torpedo_system._ammo_by_slot = {
+    ship_members.put(ours, _torpedo_system=TorpedoSystem("T"))
+    _sm.put(ours.GetTorpedoSystem(), _ammo_by_slot={
         0: TorpedoAmmoType("Photon", launch_speed=19.0),
-    }
+    })
     pSet.AddObjectToSet(ours, "Ours")
     target = ShipClass(); target.SetTranslateXYZ(0, distance, 0)
-    target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)
+    ship_members.put(target, _hull=HullSubsystem("H")); target.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(target, "Target")
     return ours, target
 
@@ -64,8 +66,8 @@ def test_torpedo_run_update_drives_impulse():
     result = inst.Update()
     assert result == App.ArtificialIntelligence.US_ACTIVE
     # _speed_setpoint is (speed, direction, frame) per ships.py:86-95.
-    assert ours._speed_setpoint is not None
-    assert ours._speed_setpoint[0] > 0.0, "expected non-zero forward impulse"
+    assert ship_members.get(ours, "_speed_setpoint") is not None
+    assert ship_members.get(ours, "_speed_setpoint")[0] > 0.0, "expected non-zero forward impulse"
 
 
 def test_torpedo_run_update_with_no_target_returns_done():

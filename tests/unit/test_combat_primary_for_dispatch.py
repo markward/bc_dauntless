@@ -4,7 +4,10 @@ Used to give hit_feedback.dispatch a single subsystem + transition even
 though splash allocation damages many subsystems per hit.
 """
 
-from engine.appc.combat import _pick_primary_subsystem_for_dispatch
+# The deleted combat helper, frozen with the hit it served (C runtime phase 2
+# Task 12): tests/helpers/oracle_apply_hit.py; native: damage_test.cc
+# OverlapsAreDamagedInMountOrderAndTheFirstOfATieIsPrimary.
+from tests.helpers.oracle_apply_hit import _pick_primary_subsystem_for_dispatch
 
 
 def test_returns_highest_weight_candidate():

@@ -63,6 +63,7 @@
 // the deleted Python's arithmetic. Main thread only, the GIL held.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -78,6 +79,11 @@ void install(pybind11::module_& m);
 
 // The session's dt (combat_k2_begin): the tick_damage slice's.
 void begin(double dt);
+
+// combat_k2_present_constants's body: the drain's presentation constants
+// (the K2 driver, kernel_drivers.cc, sends them when they change).
+void set_constants(double intensity, double default_radius, std::array<double, 3> scale,
+                   std::int64_t severity_hull);
 
 // Present `rests` in order (combat_k2_drain's body). Throws std::logic_error
 // when there is one to present and no applier context is installed or the

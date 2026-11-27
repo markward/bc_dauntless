@@ -29,7 +29,7 @@ ET_TORPEDO_RELOAD, ET_CHARGE_TOGGLE and ET_WEAPON_FIRED is logged, in
 order; the queued kinds also compare per tick as an ordered list of their
 own (tests/helpers/effect_split.py, the K1 scene's). A launch's
 ET_WEAPON_FIRED is also logged where it is POSTED (the producer's call
-that acts, `_post_weapon_fired` with nothing deferring), with the state of
+that acts, the C WEAPON_FIRED delivery with nothing deferring), with the state of
 every weapon of its ship when the op or the tick step that produced it
 ends: the moment both arms share. Since launch deferral a tube's, a dumb
 fire's and a cannon's launch is the kernel's (a SPAWN, posted when the
@@ -46,6 +46,7 @@ Review Focus 4: with three ticks a frame the host's three K0 sessions run
 back to back on one game clock; the tubes credit the whole frame in the
 first session and nothing in the next two, exactly as Python.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -115,7 +116,7 @@ class _K0Scene(k1d._Scene):
         self.phaser_systems = [g for g in self.systems
                                if isinstance(g, ws.PhaserSystem)]
         for tube in self.tubes:
-            tube._reload_delay = RELOAD_DELAY_S
+            _sm.put(tube, _reload_delay=RELOAD_DELAY_S)
         for w in self.weapons:
             if isinstance(w, ws.PulseWeapon):
                 evt = App.TGFloatEvent_Create()
@@ -132,8 +133,6 @@ class _K0Scene(k1d._Scene):
         self.k0_produced = []
         self._pending = []
         self.held_lists = {}    # id(weapon) -> (timers, advanced, watcher)
-        self.watch_checked = 0  # native arm: watchers compared with the row
-        self.watch_mismatch = []
         self.odd = {}           # odd charges written, by repr
         self._spy_producers(mp)
 
@@ -149,17 +148,23 @@ class _K0Scene(k1d._Scene):
         combat fire events Task 3), nor K0's reloads and watcher crossings
         (K0 queues them natively since Task 4): no Python call to spy, and a
         spy on TorpedoTube._broadcast_reload or FloatRangeWatcher._update
-        would be a class patch K0's override guard obeys by handing the
-        weapons back."""
-        fired = ws._post_weapon_fired
+        would see nothing: K0 calls neither, and a class patch is not
+        obeyed (option A; K0's override guard is gone since phase 6 A2)."""
+        # WEAPON_FIRED's producer is a native delivery since C runtime
+        # phase 2 Task 11 (weapons_native.h): the drain's TEST-ONLY stub
+        # sees it, queued or direct, and lets it be delivered.
+        from engine.appc import effect_queue as eq
+        from tests.helpers import hit_present_spy
 
-        def fired_spy(weapon, target, _orig=fired):
-            if (not isinstance(weapon, ws.PhaserBank)
-                    and not effect_queue.deferring()):
-                self._pending.append(("fired", weapon, self.tick))
-            return _orig(weapon, target)
+        def fired_spy(kind, ops):
+            if kind == eq.WEAPON_FIRED:
+                weapon = ops[0]
+                if (not isinstance(weapon, ws.PhaserBank)
+                        and not effect_queue.deferring()):
+                    self._pending.append(("fired", weapon, self.tick))
+            return NotImplemented
 
-        mp.setattr(ws, "_post_weapon_fired", fired_spy)
+        hit_present_spy.stub_every_delivery(mp, fired_spy)
 
     def _settle(self, where):
         """The op or step that just ended: log its productions with their
@@ -180,7 +185,7 @@ class _K0Scene(k1d._Scene):
                 _hx(d.get("_cooldown_remaining")), _hx(d.get("_num_ready")),
                 tuple(_hx(v) for v in d.get("_reload_timers", ())),
                 tuple(_hx(v) for v in d.get("_reload_advanced_at", ())),
-                None if watcher is None else _hx(watcher._value))
+                None if watcher is None else _hx(watcher.GetWatchedVariable()))
 
     def ship_of(self, obj):
         sub = getattr(obj, "GetParentSubsystem", None)
@@ -208,19 +213,11 @@ class _K0Scene(k1d._Scene):
     def record(self):
         self._settle("step")
         super().record()
-        if self.native:
-            # K0's WATCH carries old = the mirrored `_watch_value`: every
-            # tick it must be the owned watcher's committed `_value`.
-            for w in self.weapons:
-                watcher = w.__dict__.get("_charge_watcher")
-                h = w.__dict__.get("_nslot")
-                if h is None or not nc._owns_watcher(w, watcher):
-                    continue
-                self.watch_checked += 1
-                got = _h.combat_dump(h)["_watch_value"]
-                if float(got).hex() != watcher._value.hex():
-                    self.watch_mismatch.append(
-                        (self.tick, self.label(w), watcher._value, got))
+        # (No per-tick "watcher value == its row's `_watch_value`" check:
+        # an adopted watcher's GetWatchedVariable() reads that same
+        # `_watch_value`, so it compared one record with itself (T20 slice
+        # 20-Xa; 20-W review Y M-7). The watcher's value is compared ACROSS
+        # the arms in k0_state, every tick.)
         row = []
         for w in self.weapons:
             d = AttrView(w)
@@ -253,7 +250,7 @@ class _K0Scene(k1d._Scene):
             # it (its headroom is NaN). A -0.0 is kept by a bank whose
             # system is off (no recharge), so half the time one is picked.
             v = rng.choice((math.nan, -0.0, 0.0))
-            lit = [w for w in self.chargers if getattr(w, "_firing", None)]
+            lit = [w for w in self.chargers if _sm.get(w, '_firing', None)]
             off = [w for w in self.chargers
                    if not w.GetParentSubsystem().IsOn()]
             pool = (lit if math.isnan(v) else off) if rng.random() < 0.5 \
@@ -324,10 +321,7 @@ class _K0Scene(k1d._Scene):
                     self.op(rng, mid_ops)
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        self.audit = []
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert _h.combat_k1_depth() == 0
             assert not _h.combat_k0_open()
         self.counts = nc.counts()
@@ -393,11 +387,11 @@ def _check_native_ran(ref, nat, ticks=TICKS):
     # Banks were stopped (depleted, or by the op stream) with their loops
     # playing, and those stops compared.
     assert effect_split.stops(ref.queued) > 0, ref.queued.rows[:20]
+    # The owned watchers fired under the observer in both arms (it was not
+    # lost to a clear: effect_split.Queued owned_fires; T20 slice 20-Xb).
+    assert ref.queued.owned_fires > 0 and nat.queued.owned_fires > 0, (
+        ref.queued.owned_fires, nat.queued.owned_fires)
     assert c["k0_records"]["DONE"] == ticks, c["k0_records"]
-    # Every owned watcher's value equalled its row's `_watch_value`, every
-    # tick (the old value K0's WATCH carries).
-    assert nat.watch_checked >= ticks, nat.watch_checked
-    assert nat.watch_mismatch == [], nat.watch_mismatch[:5]
     # K0 returns only DONE (Stage 3b; combat fire events Task 4): the
     # stops, reloads and watcher lines are logged with their entries, and
     # nothing was refused.
@@ -440,13 +434,12 @@ def test_k0_matches_python_in_a_fight(monkeypatch, ticks_per_frame, seed):
     ref, nat = _both(monkeypatch, ticks_per_frame, seed)
     _check_native_ran(ref, nat)
     print("k0 differential (tpf=%d seed=%d): k0 %r logged %r entries %r "
-          "refusals %r, fast pushes %d, k0 events %d, "
+          "refusals %r, k0 events %d, "
           "launches posted %d"
           % (ticks_per_frame, seed,
              {k: v for k, v in nat.counts["k0_records"].items() if v},
              nat.counts["k0_logged"], nat.counts["k0_entries"],
              {k: v for k, v in nat.counts["k0_refusals"].items() if v},
-             nat.counts["fast_pushes"],
              len(ref.k0_events), len(ref.k0_produced)))
 
 

@@ -212,3 +212,95 @@ def test_randomized_differential_against_the_deleted_body_hex():
             assert _hexrow(g) == _hexrow(x)
     finally:
         _end()
+
+
+def test_a_field_entry_is_held_across_its_kind_read():
+    """The record builder reads each field's kind (`_field_type`), which
+    can run Python for a record type that is not a real dataclass; that
+    read may empty the fields dict. The entry being read is held across it
+    (checkpoint A sweep A9a item 4): its key is alive and is the field."""
+    import gc
+    import weakref
+
+    class Key(str):
+        pass
+
+    seen = {}
+
+    class Field:
+        @property
+        def _field_type(self):
+            Record.__dataclass_fields__.clear()
+            gc.collect()
+            seen["alive"] = seen["key"]() is not None
+            return dataclasses._FIELD
+
+    class Record:
+        __dataclass_fields__ = {}
+
+        def __init__(self, ship):
+            self.ship = ship
+            self.surface_gu = 0.0
+
+    key = Key("surface_gu")
+    seen["key"] = weakref.ref(key)
+    Record.__dataclass_fields__[key] = Field()
+    del key
+    try:
+        w, (alpha, big, haven, other) = _scene()
+        got = _h.contacts_refresh((Record(alpha),), w.observer)[0]
+        assert seen["alive"] is True
+        assert type(got) is Record and got.surface_gu == 10.0 - 1.0
+    finally:
+        _end()
+
+
+def test_a_split_distance_refresh_is_the_deleted_pythons():
+    """The clean-frame refresh's surface distance (contacts_refresh.cc
+    surface_gu) is `dist_sq ** 0.5` as the deleted Python's `_surface_gu`
+    (cb::py_pow), never a sqrt fold: at a point whose squared length splits
+    libm pow and sqrt (150.00051679996932, 3, 0) the refreshed distance is
+    the Python's bit for bit (T20 slice 20-Xa fix round 1; 20-Xa reviews
+    X I-2 / Y I-4, Y's probe)."""
+    import math
+    from engine import host_loop
+    from engine.appc import contact_index
+    from engine.appc.sets import SetClass
+    from engine.appc.ships import ShipClass_Create
+    from engine.appc.subsystems import SensorSubsystem
+    from engine.core.game import Game, _set_current_game
+    from tests.helpers import oracle_perception
+    from tests.helpers import sub_members as _sm
+    contact_index.reset()
+    App._reset_target_menu_singleton()
+    menu = App.STTargetMenu_CreateW("Targets")
+    pset = SetClass()
+    player = ShipClass_Create("Galaxy")
+    player.SetName("player")
+    player.SetTranslateXYZ(0.0, 0.0, 0.0)
+    sensors = SensorSubsystem("Sensors")
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
+    sensors.SetBaseSensorRange(2000.0)
+    player.SetSensorSubsystem(sensors)
+    pset.AddObjectToSet(player, "player")
+    alpha = ShipClass_Create("Galaxy")
+    alpha.SetName("Alpha")
+    alpha.SetTranslateXYZ(100.0, 0.0, 0.0)
+    pset.AddObjectToSet(alpha, "Alpha")
+    game = Game()
+    game.SetPlayer(player)
+    _set_current_game(game)
+    try:
+        host_loop._pump_contacts(menu, player)
+        host_loop._pump_contacts(menu, player)
+        pt = (150.00051679996932, 3.0, 0.0)
+        d2 = pt[0] * pt[0] + pt[1] * pt[1]
+        assert d2 ** 0.5 != math.sqrt(d2)           # the input splits
+        alpha.SetTranslateXYZ(*pt)
+        host_loop._pump_contacts(menu, player)
+        got = menu.surface_gu_to(alpha, player)
+        want = oracle_perception._surface_gu(d2, alpha)
+        assert float(got).hex() == want.hex()
+    finally:
+        _set_current_game(None)

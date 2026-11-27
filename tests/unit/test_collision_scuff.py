@@ -1,8 +1,11 @@
 """Collisions route to the Scuff decal: weapon_type "collision", a contact-chord
 decal radius, and the slip direction as the tangent (spec 2026-09-20 §3).
 
-apply_hit is captured at the collision module's own output boundary, the same
-seam test_collision_sustained_contact.py uses."""
+Each frame is the PRODUCTION stage (tests/helpers/collision_stage; T20 slice
+20-J deleted the Python pair loop these tests drove); its damage entries are
+captured at the stage's own output boundary, native_collisions.
+_damage_observer (each entry's (args, kwargs), in combat.apply_hit's shape),
+the same seam test_collision_sustained_contact.py uses."""
 import math
 
 import pytest
@@ -10,6 +13,7 @@ import pytest
 from engine.appc import collisions
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
+from tests.helpers import collision_stage as stage
 
 GALAXY_MASS = 120.0
 FRAME = 1.0 / 60.0
@@ -24,18 +28,39 @@ def _ship(x, mass=GALAXY_MASS, vx=0.0, vy=0.0, radius=1.0):
     return s
 
 
-@pytest.fixture
-def hits(monkeypatch):
-    import engine.appc.combat as combat
+@pytest.fixture(autouse=True)
+def _isolate():
+    stage.forget_sets()
+    yield
+    stage.forget_sets()
+
+
+def _observe(monkeypatch):
+    from engine.appc import native_collisions
     calls = []
-    monkeypatch.setattr(combat, "apply_hit",
-                        lambda ship, dmg, *a, **k: calls.append((ship, dmg, k)))
+    monkeypatch.setattr(native_collisions, "_damage_observer",
+                        lambda args, kw: calls.append((args[0], args[1], kw)))
     return calls
 
 
+def _points(monkeypatch):
+    """{id(ship): hit_point} per damage entry."""
+    from engine.appc import native_collisions
+    points = {}
+    monkeypatch.setattr(
+        native_collisions, "_damage_observer",
+        lambda args, kw: points.__setitem__(id(args[0]), args[2]))
+    return points
+
+
+@pytest.fixture
+def hits(monkeypatch):
+    return _observe(monkeypatch)
+
+
 def _respond(a, b, dt=FRAME):
-    from engine.appc.collisions import _resolve_body, _respond_pair
-    return _respond_pair(_resolve_body(a), _resolve_body(b), None, dt)
+    hits = stage.collide(a, b, dt=dt)
+    return hits[0] if hits else None
 
 
 # ── radius ──────────────────────────────────────────────────────────────────
@@ -98,8 +123,9 @@ def test_oblique_impact_passes_the_tangential_relative_velocity_with_opposite_si
 def test_grind_hits_are_collision_typed_with_the_slip_as_tangent(hits):
     a = _ship(0.0, vy=1.0)               # resting overlap, sliding sideways
     b = _ship(1.5)
+    stage.register(a, b)
     for _ in range(3):
-        _respond(a, b)
+        stage.frame(FRAME)
     grinds = [(s, kw) for s, _d, kw in hits]
     assert grinds, "fixture did not grind"
     for s, kw in grinds:
@@ -184,55 +210,34 @@ def test_hull_audio_picks_the_same_pool_for_collision_and_none(monkeypatch):
 # fragment. (At the earlier [0.5, 4.0] GU band the oversized stamps still
 # reached the hull from that off-hull anchor, which hid the mis-anchoring.)
 
-def test_collision_trace_starts_just_outside_the_contact_not_at_the_other_centre(monkeypatch, hits):
-    from engine import host_io
-    traces = []
-    monkeypatch.setattr(host_io, "ray_trace_mesh",
-                        lambda iid, o, d, m: traces.append((iid, o, d, m)) or None)
-    a = _ship(0.0, vx=2.0)
-    b = _ship(1.5)                        # sum_r 1.6 -> contact at x=0.8, pen 0.1
-    from engine.appc.collisions import _resolve_body, _respond_pair, SCUFF_TRACE_STANDOFF_GU
-    _respond_pair(_resolve_body(a), _resolve_body(b), {a: 1, b: 2}, FRAME)
-    by_iid = {iid: (o, d, m) for iid, o, d, m in traces}
-    # Ship a: its boundary point facing b is x=0.8; start STANDOFF outside it
-    # and trace back INTO a, far enough to cross a's whole piece.
-    o, d, m = by_iid[1]
-    assert o[0] == pytest.approx(0.8 + SCUFF_TRACE_STANDOFF_GU)
-    assert d == pytest.approx((-1.0, 0.0, 0.0))
-    assert m >= SCUFF_TRACE_STANDOFF_GU + 2 * 0.8
-    # Ship b: its boundary point facing a is x=0.7 (contact minus pen).
-    o, d, m = by_iid[2]
-    assert o[0] == pytest.approx(0.7 - SCUFF_TRACE_STANDOFF_GU)
-    assert d == pytest.approx((1.0, 0.0, 0.0))
+# RETIRED (T20 slice 20-J, decision J-3 (iii)):
+# test_collision_trace_starts_just_outside_the_contact_not_at_the_other_centre
+# read the deleted Python loop's trace calls through host_io.ray_trace_mesh,
+# which the C stop loop never calls (collision_stops.h THE HULL TRACE: the
+# same origin boundary + n * SCUFF_TRACE_STANDOFF_GU, direction -n, reach
+# s + reach, through mesh_queries). Its behaviour on a real mesh is covered
+# by the collision vectors' mesh scenes (tests/unit/test_collision_vectors.py
+# test_case_replays[mesh_ram] / [mesh_rock]); the two miss tests below pin
+# the anchor.
 
 
-def test_a_missed_trace_anchors_the_scuff_at_the_contact_not_the_bounding_sphere(monkeypatch, hits):
-    from engine import host_io
-    monkeypatch.setattr(host_io, "ray_trace_mesh", lambda *a, **k: None)
+def test_a_missed_trace_anchors_the_scuff_at_the_contact_not_the_bounding_sphere(monkeypatch):
+    # The instances are no InstanceId: the native trace MISSES (collision_
+    # stops.h THE HULL TRACE).
     a = _ship(0.0, vx=2.0)
     b = _ship(1.5)
-    import engine.appc.combat as combat
-    points = {}
-    monkeypatch.setattr(combat, "apply_hit",
-                        lambda ship, dmg, hit_point, *a_, **k: points.__setitem__(id(ship), hit_point))
-    from engine.appc.collisions import _resolve_body, _respond_pair
-    _respond_pair(_resolve_body(a), _resolve_body(b), {a: 1, b: 2}, FRAME)
+    points = _points(monkeypatch)
+    stage.collide(a, b, dt=FRAME, ship_instances={a: 1, b: 2})
     # NOT the sphere entries (x=1.0 for a, x=0.5 for b): the piece boundaries.
     assert points[id(a)].x == pytest.approx(0.8)
     assert points[id(b)].x == pytest.approx(0.7)
 
 
 def test_a_missed_grind_trace_also_anchors_at_the_contact(monkeypatch):
-    from engine import host_io
-    monkeypatch.setattr(host_io, "ray_trace_mesh", lambda *a, **k: None)
     a = _ship(0.0, vy=1.0)                # resting overlap, sliding -> grind
     b = _ship(1.5)
-    import engine.appc.combat as combat
-    points = {}
-    monkeypatch.setattr(combat, "apply_hit",
-                        lambda ship, dmg, hit_point, *a_, **k: points.__setitem__(id(ship), hit_point))
-    from engine.appc.collisions import _resolve_body, _respond_pair
-    _respond_pair(_resolve_body(a), _resolve_body(b), {a: 1, b: 2}, FRAME)
+    points = _points(monkeypatch)
+    stage.collide(a, b, dt=FRAME, ship_instances={a: 1, b: 2})
     assert points, "fixture did not grind"
     assert points[id(a)].x == pytest.approx(0.8)
     assert points[id(b)].x == pytest.approx(0.7)
@@ -246,6 +251,7 @@ def test_impacts_are_dents_and_grinds_are_scrapes(hits):
     _respond(a, b)                              # closing -> impact
     assert {kw["decal_dent"] for _s, _d, kw in hits} == {1.0}
     hits.clear()
+    stage.forget_sets()
     a = _ship(0.0, vy=1.0)
     b = _ship(1.5)
     _respond(a, b)                              # resting overlap, sliding -> grind

@@ -15,6 +15,13 @@ import App
 from engine.appc.perception import perceived_by
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass_Create
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _ship(name, x=0.0, y=0.0, z=0.0):

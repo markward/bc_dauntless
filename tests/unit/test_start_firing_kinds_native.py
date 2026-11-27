@@ -15,6 +15,9 @@ With rows the gates are answered from the mirror (no Python gate is
 called); when the rows cannot answer, the prescan falls back to the old
 gate-calling body, counted by name (B13): ``nc.counts()["fire_fallbacks"]``.
 """
+from tests.helpers import main_thread
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import sys
 import threading
@@ -42,9 +45,9 @@ _KINDS = {
 #: Every fallback counter, always present (zeros included).
 _FALLBACK_KEYS = frozenset({
     "prescan_pending", "prescan_system_row",
-    "prescan_ship_row", "prescan_target_row", "prescan_probe_walk",
-    "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
-    "target_visible_python", "hidden_target_row", "hidden_frame_row",
+    "prescan_ship_row", "prescan_target_row",
+    "prescan_sets", "prescan_kind", "prescan_gate_row",
+    "hidden_target_row", "hidden_frame_row",
     "hidden_view", "hidden_belt_miss", "hidden_source_stale",
     # Task 2's carry (B13): the K1 session's target-list read made in
     # Python for a list the native read cannot stand for.
@@ -52,8 +55,8 @@ _FALLBACK_KEYS = frozenset({
 })
 
 #: The scenario table's scenes that are stock (rows answer every gate);
-#: can_detect_raises is the row-less-target fallback scene.
-_STOCK_SCENARIOS = sorted(set(fire_diff.SCENARIOS) - {"can_detect_raises"})
+#: rowless_target is the row-less-target fallback scene.
+_STOCK_SCENARIOS = sorted(set(fire_diff.SCENARIOS) - {"rowless_target"})
 
 #: The gate functions the old body calls back by name.
 _GATES = frozenset({"_is_offline", "_cloak_blocks_fire",
@@ -172,7 +175,11 @@ def test_kind_of_is_isinstance_tractor_first():
         pass
     assert kind_of(Both) == "tractor"
 
-    class Plain:
+    # A plain NativeBase class (the App classes' layout: C runtime phase 2
+    # Task 5), so its __bases__ may be reassigned to an App class.
+    import _dauntless_host
+
+    class Plain(_dauntless_host.NativeBase):
         pass
 
     class Later(Plain):
@@ -203,22 +210,14 @@ def _pending_push(which):
         obj = {"ship": w.firer, "target": w.target}.get(which)
         if obj is None:
             obj = _system(w, which)
-        nc._queue_push(obj, lambda o, arg: None, None, "fire_diff_test")
+        _h.offmain_defer_call(obj, lambda o, arg: None, None, "fire_diff_test")
     return setup
-
-
-def _probe_walk(w, mp):
-    mp.setattr(sensor_detection, "_walking_probes", True)
-
-
-def _audit(w, mp):
-    mp.setattr(nc, "_audit", True)
 
 
 def _rowless_parent(kind):
     def setup(w, mp):
         holder = ws.ShipSubsystem("Holder")
-        _system(w, kind)._parent_subsystem = holder
+        _sm.put(_system(w, kind), _parent_subsystem=holder)
         w.holder = holder
         rowless.forget_row(holder)
     return setup
@@ -233,8 +232,11 @@ _FALLBACK_SCENES = {
                           "prescan_pending"),
     "pending_push_target": (lambda kind: _pending_push("target"),
                             "prescan_pending"),
-    "probe_walk": (lambda kind: _probe_walk, "prescan_probe_walk"),
-    "audit": (lambda kind: _audit, "prescan_audit"),
+    # (RETIRED, T20 slice 20k-c: the "probe_walk" scene set the deleted
+    # Python probe-walk flag to force prescan_probe_walk. The key is gone:
+    # the kernel's own guard covers a nested call. The native path's cover
+    # is tests/unit/test_native_start_firing.py; a probe walk itself,
+    # tests/unit/test_sensor_probes.py.)
     "rowless_parent": (_rowless_parent, "prescan_gate_row"),
 }
 
@@ -262,7 +264,7 @@ def test_a_pending_row_free_takes_no_fallback(kind):
 
     def collected(w, mp):
         loose = ws.ShipSubsystem("FireDiffLoose")
-        assert "_nslot" in loose.__dict__
+        assert handle_of(loose) is not None
         del loose
         gc.collect()
 
@@ -281,7 +283,7 @@ def test_a_pending_row_free_takes_no_fallback(kind):
 
 
 def test_the_prescan_never_reads_the_mirror_flag():
-    """Stage 7a (D1; Task 5): an object has `_nslot` only while its row is
+    """Stage 7a (D1; Task 5): an object has the handle only while its row is
     pushed, so the prescan asks the rows, never `_enabled` (its
     prescan_disabled key is gone; a row-less system is rowless_system's
     prescan_system_row). A flag that is not True with the rows live -- a
@@ -290,7 +292,8 @@ def test_the_prescan_never_reads_the_mirror_flag():
     seen = _Seen()
 
     def flag_off(w, mp):
-        mp.setattr(nc, "_enabled", None)
+        from tests.helpers.live_flag import LIVE
+        mp.setattr(LIVE, "live", False)
     fire_diff.run("engine", _build("phaser", flag_off),
                   _act("phaser", seen=seen))
     assert not any(seen.counts.values()), seen.counts
@@ -321,29 +324,9 @@ def test_the_seeded_fire_scene_counts_no_fallback(seed):
     assert not any(counts[0].values()), counts[0]
 
 
-# ── The tractor's IsOn: `_is_on`, before its None bail (T3 review f1) ──────
-
-class _IsOnRaises(ws.TractorBeamSystem):
-    """A tractor whose `_is_on` read raises."""
-
-    @property
-    def _is_on(self):
-        raise LookupError("fire_diff: the _is_on read")
-
-
-def test_the_tractor_reads_is_on_before_its_none_bail():
-    """TractorBeamSystem's `if not self.IsOn() or target is None: return`
-    reads IsOn first: StartFiring(None) on a tractor whose `_is_on` read
-    raises raises it, as the Python body does."""
-    def raising(w, mp):
-        _system(w, "tractor").__class__ = _IsOnRaises
-
-    run = _pair(_build("tractor", raising),
-                lambda s: _act("tractor", call=lambda sys_, t:
-                               sys_.StartFiring(None), seen=s))
-    assert run["outcome"] == ("raise", "LookupError",
-                              "fire_diff: the _is_on read"), run["outcome"]
-
+# ── The tractor's IsOn: the record's on flag, before its None bail ─────────
+# (T3 review f1; C runtime phase 2 Task 9: the flag is the subsystem's native
+# record's, read by native code, never an attribute or a patch.)
 
 def test_a_patched_is_on_is_not_seen_by_the_tractor_fallback():
     """The tractor's IsOn is read as `_is_on` (PoweredSubsystem.IsOn's
@@ -372,8 +355,8 @@ def test_a_patched_is_on_is_not_seen_by_the_tractor_fallback():
 
 def _empty_finite_ammo(w, mp):
     ammo = w.firer.GetTorpedoSystem().GetCurrentAmmoType()
-    ammo._unlimited = False
-    ammo._available = 0
+    _sm.put(ammo, _unlimited=False)
+    _sm.put(ammo, _available=0)
 
 
 def _cant_fire_events(run):
@@ -383,7 +366,7 @@ def _cant_fire_events(run):
 @pytest.mark.parametrize("rows", [True, False])
 def test_torpedo_empty_finite_ammo_posts_cant_fire_and_writes_nothing(rows):
     """A finite empty ammo type: ET_CANT_FIRE posted at the preamble's
-    place (the engine's _post_cant_fire, a Python call), nothing written,
+    place (the engine's _post_cant_fire, C), nothing written,
     no session -- with rows and on the fallback (a row-less target)."""
     setup = [_empty_finite_ammo] + ([] if rows else [_rowless_target])
     before = {}
@@ -404,7 +387,10 @@ def test_torpedo_empty_finite_ammo_posts_cant_fire_and_writes_nothing(rows):
     assert event[1:] == (("sub", "Galaxy", "TorpedoSystem", "Torpedoes"),
                          "Galaxy"), event
     assert run["effects"]["nc"]["k1_logged"].get("walk_start", 0) == 0
-    assert ("engine.appc.weapon_subsystems", "_post_cant_fire") in seen.frames
+    # The engine's _post_cant_fire is C (C runtime phase 2 Task 11): the
+    # event above is its post, and no Python body of it is entered.
+    assert ("engine.appc.weapon_subsystems", "_post_cant_fire") \
+        not in seen.frames
     assert sum(seen.counts.values()) == (0 if rows else 1), seen.counts
 
 
@@ -558,51 +544,12 @@ def test_non_ship_and_setless_targets_match(kind, target):
         assert _gates_called(seen) == [], seen.frames
 
 
-# ── B5: the owned writes as the descriptors make them ──────────────────────
-
-class _Forwarding:
-    """A data descriptor that is not the stock one, forwarding to it."""
-
-    def __init__(self, inner):
-        self.inner = inner
-
-    def __get__(self, obj, cls=None):
-        return self.inner.__get__(obj, cls)
-
-    def __set__(self, obj, value):
-        self.inner.__set__(obj, value)
-
-
-def test_the_stock_descriptor_check_follows_the_class(monkeypatch):
-    """The C write replica's "are these WeaponSystem's stock descriptors"
-    answer is re-read when the class's version tag moves (T3 review f2): a
-    non-stock descriptor patched in sends the writes through setattr (the
-    descriptor's own store, counted fast_pushes), and once it is put back
-    the replica writes again -- no answer sticks, whichever came first:
-    the module global is pointed at another class for one call, so the
-    real class is captured afresh while patched."""
-    w = fire_diff.World(monkeypatch)
-    try:
-        ph = w.firer.GetPhaserSystem()
-
-        def pushes_of_one_start_firing():
-            ph.StopFiring()
-            before = nc.counts()["fast_pushes"]
-            ph.StartFiring(w.target)
-            assert _writes(ph)[0] is True
-            return nc.counts()["fast_pushes"] - before
-
-        stock = ws.WeaponSystem.__dict__["_fire_held"]  # owned-guard: the class's descriptor, not an instance field
-        with monkeypatch.context() as mp:
-            mp.setattr(ws.WeaponSystem, "_fire_held", _Forwarding(stock))
-            with monkeypatch.context() as other:
-                other.setattr(ws, "WeaponSystem", type("Other", (), {}))
-                assert pushes_of_one_start_firing() > 0
-            assert pushes_of_one_start_firing() > 0     # setattr: pushed
-        assert ws.WeaponSystem.__dict__["_fire_held"] is stock  # owned-guard: the class's descriptor, not an instance field
-        assert pushes_of_one_start_firing() == 0        # the replica again
-    finally:
-        w.close()
+# ── B5: the owned writes ───────────────────────────────────────────────────
+# The C write replica's stock-descriptor check (test_the_stock_descriptor_
+# check_follows_the_class) is gone with the descriptors: since C runtime
+# phase 2 Task 11 the writes are the weapon family's C functions into the
+# record, with no descriptor to replace (test_weapons_native pins that a
+# patch reaches Python callers only).
 
 
 def _rowless_extra(w, mp):
@@ -646,16 +593,37 @@ def test_owned_writes_equal_python_descriptor_writes(kind, order):
     _pair(_build(kind, _rowless_extra), act_of)
 
 
-def test_owned_writes_off_the_main_thread_go_through_the_descriptor():
-    """`_MAIN_IDENT` not this thread: every write is the descriptor's (it
-    queues the push), as the Python body's writes."""
+def test_owned_writes_off_the_main_thread_are_refused_first():
+    """The main thread named another thread: a weapon record is written on the main
+    thread only (C runtime phase 2 Task 11; before it the descriptors
+    queued the push), so StartFiring's first write (`_add_target`) is
+    refused, the thread check first and nothing written, as the oracle's
+    record writes are."""
     def off_main(w, mp):
-        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        main_thread.name_main(mp, threading.get_ident() + 1)
+        # The world's teardown deletes its set, which writes the objects'
+        # records: refused off the main thread (C runtime phase 2 Task 8 fix
+        # round 1), so it runs back on the main thread (on_close runs first).
+        w.on_close.append(main_thread.restore)
+    before = {}
+
+    def act_of(seen):
+        inner = _act("phaser", seen=seen)
+
+        def act(w, mp):
+            before["w"] = fire_diff.label(w, _writes(_system(w, "phaser")))
+            try:
+                return inner(w, mp)     # raises: the refusal
+            finally:
+                before["after"] = fire_diff.label(
+                    w, _writes(_system(w, "phaser")))
+        return act
     seen = _Seen()
-    run = _pair(_build("phaser", off_main),
-                lambda s: _act("phaser", seen=s), seen)
-    assert ("engine.appc.native_combat", "_store") in seen.frames
-    assert run["outcome"] == ("ok", ("NoneType", None))
+    run = _pair(_build("phaser", off_main), act_of, seen)
+    assert before["after"] == before["w"]       # nothing written
+    kind, exc, msg = run["outcome"]
+    assert (kind, exc) == ("raise", "RuntimeError"), run["outcome"]
+    assert "main thread only" in msg and "nothing was written" in msg, msg
 
 
 # ── No Python frame on a stock ship ─────────────────────────────────────────
@@ -677,6 +645,13 @@ def test_start_firing_enters_no_python_frame_on_a_stock_ship(monkeypatch):
         ph = w.galaxy.GetPhaserSystem()
         ph.StartFiring(w.vorcha, None)
         ph.StopFiring()
+        # The ship's own handler: ShipClass.ProcessEvent is C since C
+        # runtime phase 2 Task 13, so the ship's processing of the event is
+        # seen as the instance handler it calls.
+        reached = []
+        globals()["_ship_saw_fired"] = lambda _o, evt: reached.append(evt)
+        w.galaxy.AddPythonFuncHandlerForInstance(
+            App.ET_WEAPON_FIRED, __name__ + "._ship_saw_fired")
         entered = []
         delivered = []
         inside = set()                 # the live frames of a delivery
@@ -699,9 +674,15 @@ def test_start_firing_enters_no_python_frame_on_a_stock_ship(monkeypatch):
         finally:
             sys.setprofile(None)
         assert entered == []
-        # Not vacuous: the session's end really delivered, from the C drain.
-        assert ("engine.appc.effect_queue", "_weapon_fired") in delivered, \
+        # Not vacuous: the session's end really delivered, from the C drain:
+        # the WEAPON_FIRED delivery (C since C runtime phase 2 Task 11, so
+        # no `effect_queue._weapon_fired` frame) built the event and the
+        # ship's event manager handed it to the ship (its C ProcessEvent ran
+        # the ship's instance handler, inside the delivery).
+        assert ("engine.appc.actions", "TGObjPtrEvent_Create") in delivered, \
             delivered
+        assert (__name__, "<lambda>") in delivered, delivered
+        assert len(reached) == 1, reached
         assert ph.IsFiring()
         assert AttrView(ph).get("_held_target") is w.vorcha
         assert not any(nc.counts()["fire_fallbacks"].values())

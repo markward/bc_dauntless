@@ -25,10 +25,12 @@ and the AI roster's skip set (aitree's own is_defensive).
 Named cases: R1 (decisions before delivery: a handler's change to a later
 ship reaches it next tick; def_hiding is set before the ET_CLOAK_BEGINNING
 handler runs), the gone rule (Review Focus 2: deleted, killed, moved),
-multiplicity (3), types overriding a stock predicate and patched stock
-methods (R5, 4), row-less ships and the stage before configure (R4, 5), and
+multiplicity (3), types overriding a getter and patched getters (decided
+from the records: Ruling OVR-1 retired R5's stock gate, 4), row-less ships and the stage before configure (R4, 5), and
 R7 (`has_target` truthiness is `is not None` for every App target type).
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import pytest
@@ -60,7 +62,51 @@ def _label(obj):
     return _LABEL.get(id(obj), "?") if obj is not None else None
 
 
+# The weapon stop, seen by its effect: StopFiring writes the system's
+# `_last_group_fired = -1` (both arms reach the C StopFiring: native code
+# ignores a patch, programme spec section 3.2, so a patched spy would see
+# only the oracle's call). Each watched system carries a sentinel; a stop is
+# logged, in order, before the next log entry or at the step's end.
+# Each stop is counted (checkpoint A sweep A4, m5): both arms look the
+# system's StopFiring up (`hasattr(system, "StopFiring")`) before calling
+# it, and the watched class's lookup flushes first, so two stops in one
+# window are two entries, never one.
+_STOP_SENTINEL = 7
+_WATCHED = []       # the phaser systems carrying the sentinel
+
+
+class _FlushOnLookup:
+    """StopFiring on a watched system: the lookup logs any earlier stop,
+    then answers the class's own StopFiring."""
+
+    def __get__(self, obj, cls=None):
+        if obj is None:
+            return self
+        _flush_stops()
+        return super(_WatchedPhasers, obj).StopFiring
+
+
+class _WatchedPhasers(PhaserSystem):
+    StopFiring = _FlushOnLookup()
+
+
+def _phasers(ship):
+    system = _WatchedPhasers("Phasers")
+    ship.SetPhaserSystem(system)
+    _sm.put(system, _last_group_fired=_STOP_SENTINEL)
+    _WATCHED.append(system)
+    return system
+
+
+def _flush_stops():
+    for system in _WATCHED:
+        if _sm.get(system, "_last_group_fired") != _STOP_SENTINEL:
+            _LOG.append(("STOP", _label(system.GetParentShip())))
+            _sm.put(system, _last_group_fired=_STOP_SENTINEL)
+
+
 def record(pObject, pEvent):
+    _flush_stops()
     name = ("CLOAK" if pEvent.GetEventType() == App.ET_CLOAK_BEGINNING
             else "DECLOAK")
     _LOG.append(("EVT", name, _label(pEvent.GetSource()),
@@ -74,6 +120,7 @@ class _Sound:
         self.name = name
 
     def Play(self, position=None):
+        _flush_stops()
         _LOG.append(("SFX", self.name,
                      None if position is None
                      else tuple(float(c).hex() for c in position)))
@@ -91,12 +138,6 @@ def _isolate(monkeypatch):
     oracle.reset_defensive_cloak_state()
     monkeypatch.setattr(App, "g_kSoundManager", _SoundManager(),
                         raising=False)
-    real_stop = PhaserSystem.StopFiring
-
-    def stop(self, *args):
-        _LOG.append(("STOP", _label(self.GetParentShip())))
-        return real_stop(self, *args)
-    monkeypatch.setattr(PhaserSystem, "StopFiring", stop)
     for et in (App.ET_CLOAK_BEGINNING, App.ET_DECLOAK_BEGINNING):
         App.g_kEventManager.AddBroadcastPythonFuncHandler(
             et, ShipClass(), _HANDLER)
@@ -112,6 +153,7 @@ def _isolate(monkeypatch):
     del _HOOK[:]
     _LABEL.clear()
     del _KEEP[:]
+    del _WATCHED[:]
 
 
 def _set(name):
@@ -123,7 +165,7 @@ def _set(name):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _set_state(ship, hiding=False, elapsed=0.0, cooldown=None):
@@ -237,8 +279,8 @@ def _build(plan, init_state):
             c.SetCondition({"ok": 100.0, "disabled": 40.0,
                             "destroyed": 0.0}[p["cloak"]])
             s.SetCloakingSubsystem(c)
-            c._cloak_state = p["cloak_state"]
-            c._transition_elapsed = 0.25
+            _sm.put(c, _cloak_state=p["cloak_state"])
+            _sm.put(c, _transition_elapsed=0.25)
         if p["power"] is not None:
             limit, reserve = p["power"]
             power = PowerSubsystem("Warp Core")
@@ -252,7 +294,7 @@ def _build(plan, init_state):
             s.SetPowerSubsystem(power)
             power.SetBackupBatteryPower(reserve)
         if p["phaser"]:
-            s.SetPhaserSystem(PhaserSystem("Phasers"))
+            _phasers(s)
         if p["ai"]:
             s.SetAI(object())
         if p["target"]:
@@ -286,7 +328,7 @@ def _apply(world, plan, op):
     elif kind == "state":
         c = s.GetCloakingSubsystem()
         if c is not None:
-            c._cloak_state = op[2]
+            _sm.put(c, _cloak_state=op[2])
     elif kind == "reserve":
         power = s.GetPowerSubsystem()
         if power is not None:
@@ -323,8 +365,8 @@ def _snapshot(world, state_of, skip_of):
         c = s.GetCloakingSubsystem()
         hiding, elapsed, cooldown = state_of(s)
         rows.append((name,
-                     None if c is None else (c._cloak_state,
-                                             _hex(c._transition_elapsed)),
+                     None if c is None else (_sm.get(c, '_cloak_state'),
+                                             _hex(_sm.get(c, '_transition_elapsed'))),
                      hiding, _hex(elapsed), _hex(cooldown), skip_of(s)))
     return rows
 
@@ -334,7 +376,9 @@ def _aitree_skips(ship):
 
 
 def _run(plan, walk, init_state, state_of, skip_of, monkeypatch, capsys):
-    monkeypatch.setattr(dev_mode, "is_enabled", lambda: plan["dev"])
+    # The --developer flag itself: the native trace reads it in C (dev_log.h;
+    # Ruling OVR-1 slice 4f), the oracle through dev_mode.is_enabled.
+    monkeypatch.setattr(_h, "developer_mode", plan["dev"], raising=False)
     world = _build(plan, init_state)
     capsys.readouterr()
     del _LOG[:]
@@ -345,6 +389,7 @@ def _run(plan, walk, init_state, state_of, skip_of, monkeypatch, capsys):
         effect_queue.boundary()
         walk(dt)
         effect_queue.boundary()
+        _flush_stops()
         out = capsys.readouterr().out
         trace.append((list(_LOG), out, _snapshot(world, state_of, skip_of)))
         del _LOG[:]
@@ -408,14 +453,14 @@ def test_the_seeded_scenes_reach_every_case(monkeypatch, capsys):
 
 # ── R1: decisions before delivery ────────────────────────────────────────────
 
-def _r1_scene():
+def _r1_scene(cls=ShipClass):
     t = ShipClass()
     _LABEL[id(t)] = "T"
     _KEEP.append(t)
     _set("A").AddObjectToSet(t, "T")
     ships = []
     for name in ("A", "B"):
-        s = ShipClass()
+        s = cls()
         _LABEL[id(s)] = name
         _KEEP.append(s)
         h = HullSubsystem("Hull")
@@ -568,31 +613,56 @@ def _odd_ship(kind):
     return s
 
 
-@pytest.mark.parametrize("kind", ["ship", "cloak", "hull", "power"])
-def test_a_type_overriding_a_stock_predicate_is_refused(kind, capsys):
-    """Review Focus 4 (R5): a ShipClass overriding a getter the step reads
-    (GetTarget here), a CloakingSubsystem overriding IsTryingToCloak, a
-    hull overriding GetConditionPercentage, or a plant overriding
-    GetBackupBatteryPower is refused, decided per type: never decided (no
-    event, no state), counted, logged once naming the class; the others are
-    served."""
+def test_a_ship_type_overriding_a_getter_is_decided():
+    """Ruling OVR-1 (Mark's option A; AUD-3 retired the ship half of R5's
+    `_defensive_roles`): a ShipClass overriding a getter the step reads
+    (GetTarget here, answering None) is decided from its record like any
+    other ship: nothing refused. A Python caller still sees the override.
+    (Before: refused, counted, logged once.)"""
+    a, b = _r1_scene()
+    odd = _odd_ship("ship")
+    before = defensive_cloak.counts()["not_stock"]
+    defensive_cloak.tick_defensive_cloak(DT)
+    assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B", "ODD"]
+    assert defensive_cloak.state_of(odd)[0] is True
+    assert defensive_cloak.counts()["not_stock"] == before
+    assert odd.GetTarget() is None
+
+
+@pytest.mark.parametrize("kind", ["cloak", "hull", "power"])
+def test_a_subsystem_type_overriding_a_method_is_decided(kind):
+    """C runtime phase 2 Task 10 (programme spec §3.2: native callers call
+    the C function): a CloakingSubsystem overriding IsTryingToCloak, a hull
+    overriding GetConditionPercentage or a plant overriding
+    GetBackupBatteryPower is decided from its record like any other, the
+    override never asked: no stock gate, nothing refused."""
     a, b = _r1_scene()
     odd = _odd_ship(kind)
     before = defensive_cloak.counts()["not_stock"]
     defensive_cloak.tick_defensive_cloak(DT)
+    assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B", "ODD"]
+    assert defensive_cloak.state_of(odd)[0] is True
+    assert defensive_cloak.counts()["not_stock"] == before
+
+
+@pytest.mark.parametrize("name", ["GetAI", "GetTarget", "GetHull",
+                                  "GetCloakingSubsystem", "GetPowerSubsystem"])
+def test_a_patch_of_a_ship_getter_is_not_consulted(name, monkeypatch):
+    """Ruling OVR-1 (AUD-3): a patch of ShipClass's own getter changes
+    Python callers only; the step reads the records, so both ships are
+    decided as without it, nothing refused. (Before: every ship refused.)"""
+    # Ships of a class first registered under the patch (no verdict held
+    # for it).
+    monkeypatch.setattr(ShipClass, name, lambda self, *a: None)
+    a, b = _r1_scene(type("Fresh", (ShipClass,), {}))
+    before = defensive_cloak.counts()["not_stock"]
     defensive_cloak.tick_defensive_cloak(DT)
     assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B"]
-    assert defensive_cloak.state_of(odd) == (False, None, None)
-    assert defensive_cloak.counts()["not_stock"] == before + 2
-    name = {"ship": "_OddShip", "cloak": "_OddCloak", "hull": "_OddHull",
-            "power": "_OddPower"}[kind]
-    assert capsys.readouterr().err.count(name) == 1
+    assert defensive_cloak.counts()["not_stock"] == before
+    assert getattr(a, name)() is None
 
 
 @pytest.mark.parametrize("owner,name", [
-    ("ShipClass", "GetAI"), ("ShipClass", "GetTarget"),
-    ("ShipClass", "GetHull"), ("ShipClass", "GetCloakingSubsystem"),
-    ("ShipClass", "GetPowerSubsystem"),
     ("CloakingSubsystem", "IsTryingToCloak"),
     ("CloakingSubsystem", "StartCloaking"),
     ("CloakingSubsystem", "StopCloaking"),
@@ -601,20 +671,19 @@ def test_a_type_overriding_a_stock_predicate_is_refused(kind, capsys):
     ("ShipSubsystem", "GetMaxCondition"),
     ("PowerSubsystem", "GetBackupBatteryLimit"),
     ("PowerSubsystem", "GetBackupBatteryPower"),
-    ("PowerSubsystem", "GetProperty"), ("PowerSubsystem", "_prop_f"),
+    ("PowerSubsystem", "GetProperty"),
 ])
-def test_a_patch_of_a_stock_method_itself_is_refused(owner, name,
-                                                     monkeypatch):
-    """R5: the stock identities are captured at import, so a patch of the
-    stock method itself refuses every ship that would ask it."""
+def test_a_patch_of_a_subsystem_method_is_not_consulted(owner, name,
+                                                        monkeypatch):
+    """C runtime phase 2 Task 10: a patch of a subsystem's App method
+    changes Python callers only; the step reads the records, so both ships
+    are decided as without it."""
     from engine.appc import subsystems
-    cls = ShipClass if owner == "ShipClass" else getattr(subsystems, owner)
-    real = getattr(cls, name)
-    monkeypatch.setattr(cls, name, lambda self, *a: real(self, *a))
-    native_combat._defensive_stock_by_type.clear()
+    cls = getattr(subsystems, owner)
+    monkeypatch.setattr(cls, name, lambda self, *a: 0)
     a, b = _r1_scene()
     if name in ("GetBackupBatteryLimit", "GetBackupBatteryPower",
-                "GetProperty", "_prop_f"):
+                "GetProperty"):
         for s in (a, b):
             p = PowerSubsystem("Warp Core")
             prop = PowerProperty("Warp Core")
@@ -624,8 +693,8 @@ def test_a_patch_of_a_stock_method_itself_is_refused(owner, name,
             s.SetPowerSubsystem(p)
     before = defensive_cloak.counts()["not_stock"]
     defensive_cloak.tick_defensive_cloak(DT)
-    assert [e for e in _LOG if e[0] == "EVT"] == []
-    assert defensive_cloak.counts()["not_stock"] >= before + 2
+    assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B"]
+    assert defensive_cloak.counts()["not_stock"] == before
 
 
 # ── Review Focus 5: R4, row-less ships and the stage before configure ───────
@@ -736,17 +805,20 @@ def test_start_and_stop_cloaking_are_unchanged():
     """The Python StartCloaking / StopCloaking (SDK, player, doctrines)
     still make the state change and then the side effects, in order."""
     a, _b = _r1_scene()
-    a.SetPhaserSystem(PhaserSystem("Phasers"))
+    _phasers(a)
     c = a.GetCloakingSubsystem()
     c.StartCloaking()
-    assert c._cloak_state == CloakingSubsystem.CLOAK_CLOAKING
+    _flush_stops()
+    assert _sm.get(c, '_cloak_state') == CloakingSubsystem.CLOAK_CLOAKING
     assert [e[:2] for e in _LOG] == [("EVT", "CLOAK"), ("SFX", "Cloak"),
                                      ("STOP", "A")]
     del _LOG[:]
     c.StartCloaking()
+    _flush_stops()
     assert _LOG == []
     c.StopCloaking()
-    assert c._cloak_state == CloakingSubsystem.CLOAK_DECLOAKING
+    _flush_stops()
+    assert _sm.get(c, '_cloak_state') == CloakingSubsystem.CLOAK_DECLOAKING
     assert [e[:2] for e in _LOG] == [("EVT", "DECLOAK"), ("SFX", "Uncloak")]
 
 

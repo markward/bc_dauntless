@@ -1,3 +1,5 @@
+from tests.helpers import sub_members as _sm
+import random
 import sys
 import types
 
@@ -9,6 +11,7 @@ from engine.appc.events import TGEventHandlerObject
 from engine.appc.radiation import RadiationDriver
 from engine.core import game
 from engine.systems.profile import Sample
+from tests.helpers import ship_members
 
 
 class _Faces:
@@ -122,11 +125,31 @@ def _driver(rng=None):
     return RadiationDriver(profile.sample_for_object, rng=rng)
 
 
+#: The drain and event tests' outage RNG. Seed 0 draws NO outage in their
+#: 1 s window: each 1/16 s event rolls one random() against p =
+#: radiation x mult / (16 x 30 s), at most 1/480 here, and seed 0's first
+#: 32 draws are all >= 0.10. Unseeded, a roll that took the shield
+#: generator out moved the shields-up drain onto the hull (~0.5% of runs).
+#: Each test asserts the window drew none, so a change in the roll's draws
+#: fails here instead of flaking.
+_NO_OUTAGE_SEED = 0
+
+
+def _drain_driver():
+    return _driver(rng=random.Random(_NO_OUTAGE_SEED))
+
+
+def _run_no_outage(pset, seconds):
+    d = _drain_driver()
+    _run(d, pset, seconds)
+    assert d.active_outages() == {}
+
+
 def test_shields_up_drain_twenty_per_face_per_second_at_full_hard(
         monkeypatch):
     s = _irradiated_set(monkeypatch, 1.0)
     ship = _real(s)
-    _run(_driver(), s, 1.0)
+    _run_no_outage(s, 1.0)
     assert ship.GetShieldSubsystem().GetCurrentShields(0) == pytest.approx(480.0, abs=1.5)
     assert ship.GetHull().GetCondition() == 1000.0
 
@@ -134,7 +157,7 @@ def test_shields_up_drain_twenty_per_face_per_second_at_full_hard(
 def test_shields_down_drain_the_hull(monkeypatch):
     s = _irradiated_set(monkeypatch, 0.5)
     ship = _real(s, shields_on=False)
-    _run(_driver(), s, 1.0)
+    _run_no_outage(s, 1.0)
     assert ship.GetHull().GetCondition() == pytest.approx(1000.0 - 75.0, abs=5.0)
 
 
@@ -143,7 +166,7 @@ def test_difficulty_scales_the_drain(level, expected, monkeypatch):
     game.Game_SetDifficulty(level)
     s = _irradiated_set(monkeypatch, 1.0)
     ship = _real(s, shields_on=False)
-    _run(_driver(), s, 1.0)
+    _run_no_outage(s, 1.0)
     assert ship.GetHull().GetCondition() == pytest.approx(expected, abs=10.0)
 
 
@@ -155,7 +178,7 @@ def test_events_fire_at_sixteen_hz_while_irradiated(monkeypatch):
     mod.h = lambda o, e: (seen.append(e), o.CallNextHandler(e))
     sys.modules["_rad_count"] = mod
     ship.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE, "_rad_count.h")
-    _run(_driver(), s, 1.0)
+    _run_no_outage(s, 1.0)
     assert len(seen) == 16
 
 
@@ -163,7 +186,7 @@ def test_events_fire_at_sixteen_hz_while_irradiated(monkeypatch):
 def test_no_events_or_damage_in_clear_space(radiation, monkeypatch):
     s = _irradiated_set(monkeypatch, radiation)
     ship = _real(s, shields_on=False)
-    _run(_driver(), s, 1.0)
+    _run_no_outage(s, 1.0)
     assert ship.GetHull().GetCondition() == 1000.0
 
 
@@ -171,7 +194,7 @@ def test_swallowed_event_applies_no_damage(monkeypatch):
     s = _irradiated_set(monkeypatch, 1.0)
     ship = _real(s, shields_on=False)
     ship.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE, "MissionLib.IgnoreEvent")
-    _run(_driver(), s, 1.0)
+    _run_no_outage(s, 1.0)
     assert ship.GetHull().GetCondition() == 1000.0
 
 
@@ -181,24 +204,35 @@ def test_no_drain_while_warping(monkeypatch):
     ship = _real(s, shields_on=False)
     warp = WarpEngineSubsystem("Warp")
     ship.SetWarpEngineSubsystem(warp)
-    warp._warp_state = WarpEngineSubsystem.WES_WARPING
-    _run(_driver(), s, 1.0)
+    _sm.put(warp, _warp_state=WarpEngineSubsystem.WES_WARPING)
+    _run_no_outage(s, 1.0)
     assert ship.GetHull().GetCondition() == 1000.0
 
 
 def test_hull_drain_goes_through_damage_system(monkeypatch):
-    from engine.appc.objects import DamageableObject
-    calls = []
-    real = DamageableObject.DamageSystem
-
-    def spy(self, sub, amount, source=None):
-        calls.append(amount)
-        return real(self, sub, amount, source)
-    monkeypatch.setattr(DamageableObject, "DamageSystem", spy)
+    """Sixteen DamageSystem calls of 150/16 a second, through the C method
+    (C runtime phase 2 Task 12 slice 3: a class patch is never called, so
+    the calls are counted by the native entry and read off the hull)."""
+    from engine.appc import native_combat as nc
     s = _irradiated_set(monkeypatch, 1.0)
     ship = _real(s, shields_on=False)
-    _run(_driver(), s, 1.0)
-    assert len(calls) == 16 and calls[0] == pytest.approx(150.0 / 16.0)
+    before = nc.damage_counts()["damage_systems"]
+    seen = []
+    d = _drain_driver()
+    _run_watching(d, s, 1.0, lambda: seen.append(
+        ship.GetHull().GetCondition()))
+    assert d.active_outages() == {}
+    assert nc.damage_counts()["damage_systems"] - before == 16
+    steps = [a - b for a, b in zip([1000.0] + seen, seen) if a != b]
+    assert len(steps) == 16
+    assert all(d == pytest.approx(150.0 / 16.0) for d in steps)
+
+
+def _run_watching(driver, pset, seconds, watch):
+    for _ in range(int(round(seconds * 60)) + 1):
+        driver.update(pset, 1.0 / 60.0)
+        effect_queue.boundary()
+        watch()
 
 
 import random as _random
@@ -239,7 +273,7 @@ def test_outage_never_picks_hull_or_power():
         d.apply_chunk(ship, 1.0, 1.0)
         d.update(s, 1.0 / 16.0)
     hull, power = ship.GetHull(), ship.GetPowerSubsystem()
-    assert hull._radiation_out is False and power._radiation_out is False
+    assert _sm.get(hull, "_radiation_out") is False and _sm.get(power, "_radiation_out") is False
 
 
 def test_outage_rate_is_about_one_per_thirty_seconds_at_full_hard():
@@ -271,11 +305,11 @@ def test_out_subsystem_is_offline_until_expiry():
     s, ship = _subship_in_clear_space()
     d = _driver(rng=_AlwaysRoll())
     d.apply_chunk(ship, 1.0, 1.0)
-    out = [x for x in ship.GetSubsystems() if x._radiation_out]
+    out = [x for x in ship.GetSubsystems() if _sm.get(x, "_radiation_out")]
     assert len(out) == 1 and _is_offline(out[0])
     for _ in range(21 * 60):
         d.update(s, 1.0 / 60.0)
-    assert not out[0]._radiation_out and not _is_offline(out[0])
+    assert not _sm.get(out[0], "_radiation_out") and not _is_offline(out[0])
 
 
 def test_outage_clears_when_ship_leaves_the_ship_list():
@@ -284,7 +318,7 @@ def test_outage_clears_when_ship_leaves_the_ship_list():
     d.apply_chunk(ship, 1.0, 1.0)
     s.RemoveObjectFromSet("P")
     d.update(s, 1.0 / 60.0)
-    assert not any(x._radiation_out for x in ship.GetSubsystems())
+    assert not any(_sm.get(x, "_radiation_out") for x in ship.GetSubsystems())
     assert d.active_outages() == {}
 
 
@@ -293,14 +327,14 @@ def test_reset_clears_all_outages():
     d = RadiationDriver(lambda s: Sample(radiation=0.0), rng=_AlwaysRoll())
     d.apply_chunk(ship, 1.0, 1.0)
     d.reset()
-    assert not any(s._radiation_out for s in ship.subs)
+    assert not any(_sm.get(s, "_radiation_out") for s in ship.subs)
 
 
 def test_child_of_an_out_subsystem_is_offline():
     parent = SensorSubsystem("Parent")
     child = SensorSubsystem("Child")
-    child._parent_subsystem = parent
-    parent._radiation_out = True
+    _sm.put(child, _parent_subsystem=parent)
+    _sm.put(parent, _radiation_out=True)
     assert _is_offline(child)
 
 
@@ -327,7 +361,7 @@ def _ship_at_origin(pset, shields_on=True):
     ship = App.ShipClass_Create("P")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(1000.0)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     sh = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         sh.SetMaxShields(f, 500.0)
@@ -395,7 +429,7 @@ def test_immune_ship_takes_no_shield_drain_and_no_outage():
     d.apply_chunk(ship, 1.0, 1.0)
     assert ship.GetShieldSubsystem().GetCurrentShields(0) == 500.0
     assert d.active_outages() == {}
-    assert not any(s._radiation_out for s in ship.subs)
+    assert not any(_sm.get(s, "_radiation_out") for s in ship.subs)
 
 
 def test_immune_ship_with_shields_down_takes_no_hull_drain(monkeypatch):
@@ -431,7 +465,7 @@ def _real_shields(face_value):
 def test_hull_drains_while_the_shield_generator_is_in_radiation_outage():
     ship = _Ship()
     ship._shield = _real_shields(500.0)
-    ship._shield._radiation_out = True
+    _sm.put(ship._shield, _radiation_out=True)
     assert ship._shield.IsOn()                       # on, but offline
     d = RadiationDriver(lambda s: Sample(radiation=1.0), rng=_random.Random(3))
     d.apply_chunk(ship, 1.0, 1.0)

@@ -136,8 +136,11 @@ _T_MIN, _T_MAX, _T_BASE, _K = 8.0, 40.0, 8.0, 0.08
 # the ship's impulse-engine max angular velocity (so the turn respects the
 # ship's real turn-rate limit — a big swing takes longer than a small one),
 # clamped so a near-zero turn still has a brief beat and a 180 isn't endless.
-_T_ALIGN_MIN, _T_ALIGN_MAX = 0.5, 8.0
-_OMEGA_FALLBACK = 0.5   # rad/s (~29 deg/s) when no impulse subsystem reports one
+import _dauntless_host as _h  # noqa: E402 (the align helpers are C)
+# The align clamp and the turn rate with no impulse subsystem (rad/s, ~29
+# deg/s): the C align's constants (travel_native.h).
+_T_ALIGN_MIN, _T_ALIGN_MAX = _h.WARP_T_ALIGN_MIN, _h.WARP_T_ALIGN_MAX
+_OMEGA_FALLBACK = _h.WARP_OMEGA_FALLBACK
 
 # When the flash/whoosh occurs inside "Enter Warp.wav" (s from the clip start).
 # The clip is 2.65s; the old fixed-1.5s align stayed in sync, so the flash sits
@@ -146,49 +149,19 @@ _OMEGA_FALLBACK = 0.5   # rad/s (~29 deg/s) when no impulse subsystem reports on
 _SFX_ENTER_FLASH_AT = 1.5
 
 
-def _align_duration(ship, heading):
-    """Seconds to swing onto `heading` at the ship's max angular velocity."""
-    try:
-        fwd = ship.GetWorldRotation().GetCol(1)
-        dot = fwd.x * heading[0] + fwd.y * heading[1] + fwd.z * heading[2]
-    except Exception:
-        return _T_ALIGN_MIN
-    dot = -1.0 if dot < -1.0 else (1.0 if dot > 1.0 else dot)
-    angle = math.acos(dot)            # radians, 0..pi
-    omega = 0.0
-    try:
-        ies = ship.GetImpulseEngineSubsystem()
-        if ies is not None:
-            omega = ies.GetMaxAngularVelocity()
-    except Exception:
-        omega = 0.0
-    if omega <= 1e-4:
-        omega = _OMEGA_FALLBACK
-    # The manager eases the turn with a smoothstep (peak rate ~1.5x the mean),
-    # so stretch the window by 1.5 to keep the PEAK turn rate <= omega.
-    t = 1.5 * angle / omega
-    return _T_ALIGN_MIN if t < _T_ALIGN_MIN else (_T_ALIGN_MAX if t > _T_ALIGN_MAX else t)
-
-
-def _parts_warp_time(ship):
-    """Earliest burst time that lets `ship`'s articulated parts finish first:
-    the time until they reach their warp pose, plus one sim tick (they start
-    moving on the tick AFTER _WarpVfxBeginAction flips the warp state), plus
-    the full pre-burst boost. The boost -- the last _T_ENTER_BOOST s, ramping
-    cruise -> in-system warp speed -- is what reads as the jump (the camera is
-    locked to the ship, so it never visibly vanishes), so it must not start
-    until the parts have settled. The ship turns at its own rate, then waits
-    aligned for this. Fail-open: 0.0 (no hold) if the rig cannot be read."""
-    try:
-        from engine.appc import articulation
-        t = articulation.time_to_reach(ship, "warp")
-    except Exception:  # noqa: BLE001 - never block a warp on a rig read
-        return 0.0
-    if t <= 0.0:
-        return 0.0
-    from engine.core.loop import TICK_DELTA
-    from engine.warp_vfx import _T_ENTER_BOOST
-    return t + TICK_DELTA + _T_ENTER_BOOST
+# The align length and the parts' hold are C (C runtime phase 2 Task 15 fix
+# round 1; native/src/host/travel_native.h): `_align_duration(ship,
+# heading)` -- seconds to swing onto `heading` at the ship's live max
+# angular velocity (its impulse engine's GetMaxAngularVelocity), stretched
+# 1.5x for the manager's smoothstep (peak rate ~1.5x the mean, so the PEAK
+# stays <= omega), clamped to [_T_ALIGN_MIN, _T_ALIGN_MAX]; and
+# `_parts_warp_time(ship)` -- the earliest burst time that lets the ship's
+# articulated parts finish first (their time to the warp pose, plus one sim
+# tick: they start moving on the tick AFTER _WarpVfxBeginAction flips the
+# warp state; plus the full pre-burst boost, engine.warp_vfx._T_ENTER_BOOST,
+# which is what reads as the jump), fail-open 0.0.
+_align_duration = _h.warp_align_duration
+_parts_warp_time = _h.warp_parts_warp_time
 
 
 # Host-registered VFX hooks (None => instant Stage-1 path, headless-safe).
@@ -853,60 +826,24 @@ class _PlacePlayerAction(TGAction):
         #
         # Before either version, NOTHING set velocity here at all: whatever
         # vector the ship carried in survived the teleport.
-        from engine.appc.math import TGPoint3
-        if hasattr(ship, "_publish_velocity"):
-            ship._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
+        #
         # The placement turned the ship and nothing wrote its speed, so the
-        # motion law's vector (ship_motion.step_vector_velocity's re-seed
-        # contract) still holds the pre-warp course: drop it, through the
-        # descriptor so kernel M's mirror drops it too, and the law re-seeds
-        # along the new nose.
-        if getattr(ship, "_motion_vel", None) is not None:
-            ship._motion_vel = None
+        # motion law's vector (step_vector_velocity's re-seed contract)
+        # still holds the pre-warp course: it is dropped too, and the law
+        # re-seeds along the new nose. Both are the ship's native state
+        # (C runtime phase 2 Task 15: travel_native.h warp_arrive_at_rest).
+        if hasattr(ship, "_publish_velocity"):
+            import _dauntless_host
+            _dauntless_host.warp_arrive_at_rest(ship)
 
 
-def _silence_ship_weapons(ship):
-    """Stop any looping weapon-fire SFX on a ship's weapon banks.
-
-    Energy banks (phaser/pulse) start a looped _PlayingSound on Fire() and stop
-    it in StopFiring(). Warping out doesn't go through the normal cease-fire, so
-    a mid-fire bank would loop forever in the new system. Walk each weapon
-    system's child banks and StopFiring() any that expose it.
-
-    Ship-only. Both callers hand us every member of the source set — waypoints,
-    light placements and planets included — and only a ShipClass carries weapon
-    systems. isinstance, NOT hasattr: before Stage 4d TGObject's catch-all
-    __getattr__ returned a truthy _Stub for any missing engine method, so the
-    four getters (and the
-    GetNumChildSubsystems probe on each result) were called on every inert set
-    member on every warp. That is the whole of heatmap ranks 25-28 / 40-43 /
-    53-56 / 78-81 / 99-102 / 115-118."""
-    from engine.appc.ships import ShipClass
-    if not isinstance(ship, ShipClass):
-        return
-    for getter in ("GetPhaserSystem", "GetPulseWeaponSystem",
-                   "GetTorpedoSystem", "GetTractorBeamSystem"):
-        get = getattr(ship, getter, None)
-        if not callable(get):
-            continue
-        try:
-            wsys = get()
-        except Exception:
-            continue
-        if wsys is None or not hasattr(wsys, "GetNumChildSubsystems"):
-            continue
-        try:
-            n = wsys.GetNumChildSubsystems()
-        except Exception:
-            continue
-        for i in range(n):
-            bank = wsys.GetChildSubsystem(i)
-            stop = getattr(bank, "StopFiring", None)
-            if callable(stop):
-                try:
-                    stop()
-                except Exception:
-                    pass
+# Stop any looping weapon-fire SFX on a ship's weapon banks (a mid-fire bank
+# would loop forever in the new system; warping out goes through no
+# cease-fire). Ship-only: both set walks hand it every member of the source
+# set. C since T20 slice 20-WE (native/src/host/travel_native.h
+# silence_ship_weapons); this module name is the alias Python callers call
+# (and tests patch), the dash's C engage calls the C body directly.
+_silence_ship_weapons = _h.warp_silence_ship_weapons
 
 
 class _WarpDepartAction(TGAction):
@@ -1165,13 +1102,15 @@ class WarpSequence(TGSequence):
         set: nothing will carry it out now, so it is released as it would
         have been at the delete (objects.forget_deleted_all; our design,
         Stage 4c fixes). A ship that already left (in the warp set or its
-        destination) or was never in a set is untouched."""
+        destination), was never in a set, or no ship at all is untouched."""
         import App
         ship = self._ship
-        d = getattr(ship, "__dict__", None)
-        if d is None or d.get("_deleted") is True:
+        if ship is None:
             return
-        pSet = getattr(ship, "_containing_set", None)
+        import _dauntless_host
+        if _dauntless_host.object_is_deleted(ship):
+            return
+        pSet = ship.GetContainingSet()
         if pSet is None or any(
                 s is pSet for s in App.g_kSetManager._sets.values()):
             return
@@ -1227,7 +1166,7 @@ def ships_in_transit() -> set:
     the fact."""
     from engine.core import ids
     out = set()
-    for o in ids._registry.copy().values():
+    for o in ids.registered_objects():
         if isinstance(o, WarpSequence) and o.__dict__.get("_playing") is True:
             out.add(id(o.__dict__.get("_ship")))  # owned-guard: WarpSequence's
     return out

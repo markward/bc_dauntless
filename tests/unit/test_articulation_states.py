@@ -18,6 +18,7 @@ from engine.appc import articulation, part_pose
 from engine.appc.subsystems import WarpEngineSubsystem
 from tests.helpers.articulation_stage import (  # noqa: F401
     native_state, rig_store, rigged_ship, state_rig, step_articulation)
+from tests.helpers import art_members
 
 LEAF = "staterig"
 
@@ -112,4 +113,4 @@ def test_mirrored_parts_stay_in_sync(rig_store):
     for part, x in ((port, (-1.0, 0.45, -0.7)), (starboard, (1.0, 0.45, -0.7))):
         assert _tip(ship, part, x) == pytest.approx(
             part_pose.apply(part.pose_for("cruise"), x), abs=1e-12)
-    assert not ship._articulation_transitions
+    assert not art_members.transitions(ship)

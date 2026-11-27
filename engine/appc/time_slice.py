@@ -27,7 +27,7 @@ docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-proximity-d
 next fire time, the manager's dedupe mark) live in its ProcessRecord
 (``_process_record``), the manager's registration list in its ProcessTable
 (``_process_table``), and the methods are C method descriptors
-(engine/appc/c_getters.py ``_time_slice()``, native/src/host/
+(native/src/host/methods/time_slice.def, native/src/host/
 time_slice_bindings.h). The frozen Python bodies it replaced (the oracle,
 retired at Stage 8.end) live on as recorded vectors
 (tests/fixtures/time_slice_vectors.json.gz), which

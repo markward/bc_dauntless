@@ -168,14 +168,6 @@ def test_a_node_with_no_ship_still_schedules():
     assert 0.0 < first <= 0.25
 
 
-def test_the_game_loop_no_longer_runs_a_second_controller():
-    """The duplicate pass is gone; avoidance is the preprocessor only."""
-    import inspect
-    from engine.core import loop
-    src = inspect.getsource(loop.GameLoop.tick)
-    assert "tick_collision_avoidance" not in src
-
-
 def test_the_shipped_evading_cadence_is_pinned():
     """Both cadence tests patch AVOID_EVADING_UPDATE_DELAY_S explicitly, so
     nothing exercised the value that actually ships. Setting the default to

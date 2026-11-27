@@ -13,6 +13,7 @@ as tests/integration/test_science_scan_menu_removal.py does, so this proves
 the wrap reaches live event dispatch rather than re-implementing the SDK's
 own logic.
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import pytest
@@ -75,7 +76,7 @@ def world():
 
 
 def _labels(menu):
-    return [c.GetLabel() for c in menu._children]
+    return [c.GetLabel() for c in _sm.get(menu, '_children')]
 
 
 def _unknown_ship(name):

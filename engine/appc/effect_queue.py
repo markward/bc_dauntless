@@ -18,22 +18,31 @@ outermost exit flushes, and it flushes even when the tick raised (what was
 produced was produced). Outside it a weapon-kind producer acts at once; the
 damage kinds always append (THE DAMAGE KINDS).
 
-THE PRODUCERS (each ``if effect_queue.deferring(): post(...)``, else today's
-code; weapon_subsystems / float_range_watcher):
-  FIRE_SOUND(bank)            a beam's fire edge (only K1 appends it now:
+THE PRODUCERS. The weapon kinds are produced in C: by the kernels (K1's
+fire control, K0's charging step) and by the weapons' C methods
+(native/src/host/weapons_native.h), which append while the queue defers and
+otherwise deliver at once, FloatRangeWatcher's ``_update`` (C since T20
+slice 20-W, native/src/host/watcher_native.h) among them: an owned watcher
+with checks appends WATCH while the queue defers, else it acts at once.
+  FIRE_SOUND(bank)            a beam's fire edge (only K1 appends it:
                               fire control native only)
-  LOOP_STOP(bank)             _EnergyWeaponFireMixin.StopFiring of a firing
-                              bank (its loop handle may not exist yet: a
-                              FIRE_SOUND queued this tick)
-  WEAPON_FIRED(weapon, target)  _post_weapon_fired
-  WEAPON_FIRE_FAILED(tube)    TorpedoTube._broadcast_weapon_fire_failed
-  TORPEDO_FIRED(tube, torp)   TorpedoTube._broadcast_torpedo_fired
-  AMMO_CONSUMED(tube)         TorpedoTube._broadcast_ammo_consumed_if_player
-  TORPEDO_RELOAD(tube)        TorpedoTube._broadcast_reload
-  WATCH(watcher, old, new)    FloatRangeWatcher._update of a weapon's charge
-                              watcher with checks: the value is committed at
-                              once; delivery fires the checks crossed
-                              between old and new, as registered THEN (E3)
+  LOOP_STOP(bank)             a firing bank's StopFiring, and K0's bank
+                              drained dry (its loop handle may not exist
+                              yet: a FIRE_SOUND queued this tick)
+  WEAPON_FIRED(weapon, target)  K1's entries and a SPAWN delivery; tests
+                              drive it through tests/helpers/
+                              weapon_fired.py's _post_weapon_fired
+  WEAPON_FIRE_FAILED(tube)    ET_WEAPON_FIRE_FAILED, destination the tube
+  TORPEDO_FIRED(tube, torp)   ET_TORPEDO_FIRED, source the torpedo,
+                              destination the tube
+  AMMO_CONSUMED(tube)         ET_TORPEDO_AMMO_CONSUMED, source the tube,
+                              destination its ship
+  TORPEDO_RELOAD(tube)        ET_TORPEDO_RELOAD, destination the tube
+  WATCH(watcher, old, new)    a weapon's charge watcher with checks
+                              (FloatRangeWatcher._update, or K0's pulse
+                              step): the value is committed at once;
+                              delivery fires the checks crossed between
+                              old and new, as registered THEN (E3)
 A kernel appends the same kinds natively, naming objects by mirror handle
 (-1 None); its WATCH names the WEAPON, whose charge watcher it means. And
 one kind only a kernel appends (spec 2026-11-02-combat-launch-deferral
@@ -46,7 +55,7 @@ one kind only a kernel appends (spec 2026-11-02-combat-launch-deferral
                               LAUNCHES AT THE BOUNDARY: a tube's, a dumb
                               fire, a cannon's; whatever its module's
                               Create does, rulings L5-L6). Delivery builds the torpedo from
-                              that record (weapon_subsystems.spawn_launch:
+                              that record (weapons_native.cc b_spawn:
                               Create, register -- ET_TORPEDO_ENTERED_SET, so
                               ruling L2 moves it to the boundary -- and the
                               launch sound), then a tube's ET_TORPEDO_FIRED,
@@ -68,9 +77,9 @@ And the tractor's two events (fire control native only, ruling R8; spec
   TRACTOR_STOPPED(system, ship)  ET_TRACTOR_BEAM_STOPPED_FIRING
                               a tractor system's firing edge, source the
                               system, destination its ship: K1's (its
-                              tractor walk, k1_fire_control.h) or Python's
-                              (TractorBeamSystem.StopFiring's
-                              _sync_firing_event). They are ALWAYS appended
+                              tractor walk, k1_fire_control.h) or the tractor
+                              system's C StopFiring (the same firing-edge
+                              sync). They are ALWAYS appended
                               (``emit``), never acted on at once: outside the
                               tick scope one waits for the next flush (a
                               session's end delivers it, as any weapon kind)
@@ -131,13 +140,11 @@ defensive_cloak.tick_defensive_cloak inside its own session()) decides a
 whole tick -- the controller state on the ship rows and, where StartCloaking
 / StopCloaking would act, the cloak's state and clock -- then its entries are
 delivered in emission order:
-  CLOAK_BEGIN(cloak)          StartCloaking's side effects
-                              (CloakingSubsystem._cloak_begin_effects: the
-                              dev log, ET_CLOAK_BEGINNING, the SFX, the
-                              weapon stop)
-  DECLOAK_BEGIN(cloak)        StopCloaking's (_decloak_begin_effects)
+  CLOAK_BEGIN(cloak)          StartCloaking's side effects (the dev log,
+                              ET_CLOAK_BEGINNING, the SFX, the weapon stop)
+  DECLOAK_BEGIN(cloak)        StopCloaking's
   DEF_LOG(ship, code, pct)    the controller's dev trace (queued only in
-                              dev mode; defensive_cloak.deliver_log)
+                              dev mode)
 ITS GONE RULE (R3; our design): skipped when the ship -- the cloak's, as for
 the stage kinds -- was DELETED by an earlier delivery: today's walk, deciding
 each ship after the earlier ships' handlers ran, read a deleted ship's
@@ -151,7 +158,7 @@ THE DAMAGE KINDS (spec 2026-11-02-native-damage-design.md M2, M5, §4.3;
 controller rulings R7-R9, I1-I4). What a condition write and a hit REPORT,
 in today's synchronous order minus nesting -- per write (subsystems.
 ShipSubsystem._set_condition): COND_WATCH (combined watcher, then condition
-watcher), SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS; per hit (combat._apply_hit):
+watcher), SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS; per hit (damage.h apply_hit):
 each write's, then HIT_PRESENT, then WEAPON_HIT:
   COND_WATCH(subsystem, which, old, new)
                               a subsystem's condition watcher WITH checks:
@@ -162,7 +169,7 @@ each write's, then HIT_PRESENT, then WEAPON_HIT:
   REPAIR_ADD(subsystem)       a write left it below max while it is not in
                               its bay's queue (I3): AddToRepairList
   ZERO_CROSS(ship, subsystem, crossed, killer)
-                              the death check (death_check._check): the
+                              the death check (C: death_native.h): the
                               invincibility and the condition read at
                               delivery (I1), then the breach / hull
                               cascade and the death. Also the
@@ -172,7 +179,10 @@ each write's, then HIT_PRESENT, then WEAPON_HIT:
   HIT_PRESENT(*HIT_PRESENT_FIELDS)  the hit's presentation, delivered
                               natively (native/src/host/hit_present.h;
                               severance included)
-  WEAPON_HIT(*WEAPON_HIT_FIELDS)    combat.post_weapon_hit
+  WEAPON_HIT(*WEAPON_HIT_FIELDS)    ET_WEAPON_HIT
+ZERO_CROSS, SPLASH and WEAPON_HIT are delivered by native bodies
+(native/src/host/subsystem_deliveries.h THE DAMAGE KINDS' BODIES, C runtime
+phase 2 Task 12), HIT_PRESENT by hit_present.h.
 THEIR ENTRIES ARE A FROZEN CONTRACT (I4) the native arm reproduces: one
 layout per kind (OPERANDS, the C++ effect_kind_operands), one letter per
 operand -- R an object reference (a kernel's mirror handle, -1 None; the
@@ -203,7 +213,13 @@ handler's write) are delivered in the same flush.
 
 DELIVERY (``flush``; the drain is C since native App layer Stage 9+10 Task
 D4: native/src/host/effect_drain.h, its rules effect_drain_core.h, its
-contract R8). The queue is taken whole and each entry performed in order
+contract R8). THE NATIVE BODIES: HIT_PRESENT (hit_present.h) and, since C
+runtime phase 2 Task 10, every subsystem-family kind -- TRACTOR_STARTED /
+_STOPPED, the seven stage kinds, the three defensive-cloak kinds,
+COND_WATCH, SUBSYS_EVENT and REPAIR_ADD (native/src/host/
+subsystem_deliveries.h, the deleted Python bodies' C ports) -- are
+delivered in C; their ``_DELIVER`` slots raise if called. The rest below
+applies to every kind. The queue is taken whole and each entry performed in order
 with the scope closed -- so a delivered event's handler, and anything it
 produces, acts at once -- by the producer's own method (deferring() is
 False while the queue drains), ``_DELIVER[kind](*ops)`` looked up at that
@@ -588,118 +604,29 @@ def _strict(modules=None) -> bool:
 
 
 # ── Delivery: each kind's producer, acting now ───────────────────────────────
+#
+# The weapon kinds (FIRE_SOUND .. SPAWN) are delivered by their native bodies
+# (native/src/host/weapons_native.h, C runtime phase 2 Task 11), the
+# subsystem family's by subsystem_deliveries.h (Task 10): their slots below
+# are `_native`, kept only so _DELIVER is indexed by kind.
 
-def _fire_sound(bank):
-    bank._play_fire_sfx()
-
-
-def _loop_stop(bank):
-    bank._stop_loop_sound()
-
-
-def _weapon_fired(weapon, target):
-    from engine.appc.weapon_subsystems import _post_weapon_fired
-    _post_weapon_fired(weapon, target)
-
-
-def _weapon_fire_failed(tube):
-    tube._broadcast_weapon_fire_failed()
+def _native(*ops):
+    """The subsystem family's kinds (the tractor's two events, the stage and
+    defensive-cloak kinds, COND_WATCH, SUBSYS_EVENT, REPAIR_ADD) are
+    delivered by their native bodies (native/src/host/subsystem_deliveries.h,
+    attached to the drain at the extension's load; C runtime phase 2 Task
+    10): these slots only keep _DELIVER indexed by kind."""
+    raise RuntimeError("this kind is delivered natively "
+                       "(weapons_native.h, subsystem_deliveries.h)")
 
 
-def _torpedo_fired(tube, torp):
-    tube._broadcast_torpedo_fired(torp)
+_fire_sound = _loop_stop = _weapon_fired = _weapon_fire_failed = _native
+_torpedo_fired = _ammo_consumed = _torpedo_reload = _watch = _spawn = _native
+_tractor_started = _tractor_stopped = _native
 
 
-def _ammo_consumed(tube):
-    tube._broadcast_ammo_consumed_if_player()
-
-
-def _torpedo_reload(tube):
-    tube._broadcast_reload()
-
-
-def _watch(watcher, old, new):
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-    if not isinstance(watcher, FloatRangeWatcher):
-        # A kernel's names the weapon: its watcher as of NOW (see DELIVERY).
-        watcher = watcher._charge_watcher
-    watcher._fire_crossed(old, new)
-
-
-def _spawn(launcher, kind, ship, kset, module, target, *record):
-    from engine.appc.weapon_subsystems import spawn_launch
-    spawn_launch(launcher, kind, ship, kset, module, target, record)
-
-
-def _tractor_event(event_type, system, ship):
-    """ET_TRACTOR_BEAM_*: no payload, source the system, destination the
-    ship (Bridge/PowerDisplay.py:1013 and Conditions/
-    ConditionFiringTractorBeam.py:26-27 filter on it; both re-read the live
-    state themselves)."""
-    import App
-    evt = App.TGEvent_Create()
-    evt.SetEventType(event_type)
-    evt.SetSource(system)
-    evt.SetDestination(ship)
-    App.g_kEventManager.AddEvent(evt)
-
-
-def _tractor_started(system, ship):
-    import App
-    _tractor_event(App.ET_TRACTOR_BEAM_STARTED_FIRING, system, ship)
-
-
-def _tractor_stopped(system, ship):
-    import App
-    _tractor_event(App.ET_TRACTOR_BEAM_STOPPED_FIRING, system, ship)
-
-
-def _cond_watch(subsystem, which, old, new):
-    # The watcher the subsystem holds NOW, against its checks as registered
-    # now (ruling E3, as a kernel's WATCH).
-    watcher = (subsystem._condition_watcher if which == WATCH_CONDITION
-               else subsystem._combined_watcher)
-    if watcher is not None:
-        watcher._fire_crossed(old, new)
-
-
-def _shield_cross(generator, index, old, new):
-    # The watcher's checks as registered now (ruling E3); the value is the
-    # owner's row, never re-committed here.
-    generator._shield_watchers[index]._fire_crossed(old, new)
-
-
-def _battery_cross(plant, which, old, new):
-    w = (plant._main_battery_watcher if which == 0
-         else plant._backup_battery_watcher)
-    w._fire_crossed(old, new)
-
-
-def _breach(plant):
-    plant._trigger_breach()
-
-
-def _decloak(cloak, was_cloaked):
-    """CloakingSubsystem._force_decloak's tail: the state write is native's
-    (Task 5), the dev log, the contact mark and the event are delivered."""
-    from engine.appc import contact_refresh
-    cloak._cloak_dev_log("forced decloak")
-    contact_refresh.mark_dirty("cloak")
-    if was_cloaked:
-        cloak._fire("ET_DECLOAK_COMPLETED")
-
-
-def _cloak_done(cloak, cloaked):
-    cloak._fire("ET_CLOAK_COMPLETED" if cloaked else "ET_DECLOAK_COMPLETED")
-
-
-def _repair_cannot(bay, member):
-    bay._fire_repair_event("ET_REPAIR_CANNOT_BE_COMPLETED", member)
-
-
-def _repair_done(bay, item):
-    bay._discard(item)
-    bay._fire_repair_event("ET_REPAIR_COMPLETED", item)
+_cond_watch = _shield_cross = _battery_cross = _breach = _decloak = _native
+_cloak_done = _repair_cannot = _repair_done = _native
 
 
 def _neb_enter(nebula, ship, first, hull, shield):
@@ -727,42 +654,12 @@ def _rad_env(ship, r, m):
     radiation.deliver_env(ship, r, m)
 
 
-def _cloak_begin(cloak):
-    cloak._cloak_begin_effects()
+_cloak_begin = _decloak_begin = _def_log = _subsys_event = _repair_add = _native
 
 
-def _decloak_begin(cloak):
-    cloak._decloak_begin_effects()
-
-
-def _def_log(ship, code, pct):
-    from engine.appc import defensive_cloak
-    defensive_cloak.deliver_log(ship, code, pct)
-
-
-def _subsys_event(subsystem, which):
-    subsystem._deliver_threshold_event(which)
-
-
-def _repair_add(subsystem):
-    subsystem._auto_enqueue_for_repair()
-
-
-def _zero_cross(ship, subsystem, crossed, killer):
-    from engine.appc import death_check
-    death_check._check(ship, subsystem, bool(crossed), killer)
-
-
-def _splash(ship):
-    from engine.appc import ship_death
-    ship_death.deliver_splash(ship)
-
-
-def _point(has, x, y, z):
-    if not has:
-        return None
-    from engine.appc.math import TGPoint3
-    return TGPoint3(x, y, z)
+#: ZERO_CROSS, SPLASH and WEAPON_HIT: native bodies (subsystem_deliveries.h,
+#: C runtime phase 2 Task 12).
+_zero_cross = _splash = _weapon_hit = _native
 
 
 def _hit_present(*ops):
@@ -770,17 +667,6 @@ def _hit_present(*ops):
     hit_present.h, attached to the drain at the extension's load; Stage 9+10
     Task D5): this slot only keeps _DELIVER indexed by kind."""
     raise RuntimeError("HIT_PRESENT is delivered natively (hit_present.h)")
-
-
-def _weapon_hit(ship, source, damage, hx, hy, hz, has_normal, nx, ny, nz,
-                radius, subsystem, weapon_type, is_hull_hit):
-    from engine.appc import combat
-    combat.post_weapon_hit(
-        ship=ship, source=source, damage=damage,
-        hit_point=_point(True, hx, hy, hz),
-        normal=_point(has_normal, nx, ny, nz), radius=radius,
-        subsystem=subsystem, weapon_type=weapon_type,
-        is_hull_hit=is_hull_hit)
 
 
 _DELIVER = (_fire_sound, _loop_stop, _weapon_fired, _weapon_fire_failed,

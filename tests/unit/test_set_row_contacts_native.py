@@ -6,13 +6,15 @@ docs/superpowers/specs/2026-11-18-native-app-stage7d-set-membership-design.md
 A door whose contact view changed writes the set's `ships` / `nebulae` ids
 itself (si::write_contacts): no `native_combat.push_set_members` round trip
 on the main thread, and `native_combat._members` is gone. Off the main
-thread the door writes no mirror row and returns DEFERRED; sets.py then
-calls `push_set_members`, which queues exactly one push for the drain.
+thread the door writes no mirror row and returns DEFERRED; set_index then
+records exactly one native write for the drain (offmain_queue.h
+SetContacts, label "push_set_members"; T20 slice 20-F1).
 
 The ids are the old `_members` output: each distinct live ship (nebula), in
 first-entry order, as its Object handle, or -2 (REF_UNREPRESENTABLE) for an
 object with no row or a handle of another kind.
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import threading
 
 import pytest
@@ -45,7 +47,7 @@ def _live():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _row(pSet):
@@ -56,8 +58,7 @@ def _row(pSet):
 def _entry(obj) -> int:
     """The deleted native_combat._list_entry, frozen: the Object handle,
     or -2 for an object the mirror cannot name."""
-    d = getattr(obj, "__dict__", None)
-    t = None if d is None else d.get("_nslot")
+    t = handle_of(obj)
     if t is None or (t >> nc._KIND_SHIFT) != nc._kind("Object"):
         return nc.REF_UNREPRESENTABLE
     return t
@@ -91,18 +92,36 @@ def _on_thread(fn):
 
 
 def _spy_pushes(monkeypatch):
+    """The Set rows written at a registration: THE PUSH's TEST-ONLY
+    observer (row_register.h; C since T20 slice 20-Z), which sees every
+    registration push -- a Set's writes its contact ids (si::write_contacts)
+    as its first extra. The doors write the row in C, never through a
+    registration."""
     calls = []
-    real = nc.push_set_members
-
-    def spy(pSet):
-        calls.append(pSet)
-        return real(pSet)
-    monkeypatch.setattr(nc, "push_set_members", spy)
+    monkeypatch.setattr(_PushSeam(), "observer",
+                        lambda obj, h: calls.append(obj))
     return calls
+
+
+class _PushSeam:
+    """Clears THE PUSH's observer at the test's end (monkeypatch's undo
+    writes the observer back to None)."""
+
+    @property
+    def observer(self):
+        return None
+
+    @observer.setter
+    def observer(self, fn):
+        _h.register_set_push_observer(fn)
 
 
 def test_members_is_deleted():
     assert not hasattr(nc, "_members")
+    # T20 slice 20-I3b: the registration's write is THE PUSH's (C since
+    # 20-Z); no Python round trip is left to take.
+    assert not hasattr(nc, "push_set_members")
+    assert not hasattr(nc, "_list_entry")
 
 
 def test_a_main_thread_door_writes_the_row_with_no_python_round_trip(
@@ -127,6 +146,7 @@ def test_a_main_thread_door_writes_the_row_with_no_python_round_trip(
         step()
         assert _row(pSet) == _expected(pSet), i
     assert calls == []
+    assert _h.offmain_pending() == []           # and nothing was deferred
 
 
 def test_the_written_ids_equal_the_old_members_output():
@@ -136,7 +156,10 @@ def test_the_written_ids_equal_the_old_members_output():
         pSet.AddObjectToSet(s, "W%d" % i)
     pSet.AddObjectToSet(ships[0], "again")     # a second identifier
     pSet.AddObjectToSet(_nebula("WN"), "WN")
-    _h.combat_set_ids(_slot(pSet), nc._fid("ships"), [])
+    # (The row is not emptied first any more: the generic id-list writer
+    # that did is gone, T20 slice 20-G5b, and the Set rows' test put names
+    # no id list. The doors above wrote the contacts; the explicit write
+    # below must leave them equal.)
     _h.set_index_write_contacts(pSet)
     assert _row(pSet) == _expected(pSet)
     assert _row(pSet)[0] == [_slot(s) for s in ships]
@@ -150,9 +173,9 @@ def test_row_less_and_non_object_handles_read_unrepresentable():
     forget_row(a)                       # row-less via forget_rows (3e Task 6)
     assert _row(pSet) == ([-2, _slot(b)], [])
     # A contact whose recorded handle is of another kind (a Subsystem's).
-    fake = object.__new__(ShipClass)
+    fake = ShipClass.__new__(ShipClass)
     sub_handle = nc._kind("Subsystem") << nc._KIND_SHIFT
-    fake.__dict__["_nslot"] = sub_handle
+    native_set_handle(fake, sub_handle)
     rec = (True, True, -1, -1, False, sub_handle, False, False, False, False)
     flags = _h.set_door_add(pSet, "UF", fake, rec)
     assert flags & set_index.CONTACT
@@ -173,21 +196,48 @@ def test_a_set_registered_later_writes_its_ids(monkeypatch):
     assert _row(pSet) == ([_slot(a), -2], []) == _expected(pSet)
 
 
-def test_an_off_main_door_writes_no_row_and_queues_one_push():
+def test_an_off_main_door_on_an_object_is_refused_before_any_effect():
+    """A set door moving an ObjectClass writes its record (the containing
+    set), which is refused off the main thread (THE MAIN-THREAD RULE,
+    objects_native.h; C runtime phase 2 Task 8 fix round 1). The doors check
+    FIRST, so nothing happens: no rename, no dict, index, row or record
+    write, no push queued -- every time. The same door on the main thread
+    lands (the control). The native doors' own off-main deferral is
+    test_an_off_main_door_returns_deferred's."""
     pSet = App.SetClass_Create()
     ship = App.ShipClass_Create("Off")
     nc.drain()
-    out = _on_thread(lambda: pSet.AddObjectToSet(ship, "Off"))
-    assert "error" not in out, out
-    # The dicts and the index were written on the thread ...
-    assert pSet._objects["Off"] is ship
-    assert contact_index.ships_in(pSet) == (ship,)
-    # ... the row was not: one push waits for the drain.
-    assert _row(pSet) == ([], [])
-    labels = [label for o, label in nc.pending_pushes() if o is pSet]
-    assert labels == ["push_set_members"]
+    for door in (lambda: pSet.AddObjectToSet(ship, "Renamed"),
+                 lambda: pSet.RemoveObjectFromSet("Absent"),
+                 lambda: pSet.DeleteObjectFromSet("Absent")):
+        for _ in range(3):
+            out = _on_thread(door)
+            if "error" not in out:
+                assert out.get("value") is None, out    # an absent name
+                continue
+            assert isinstance(out["error"], RuntimeError), out
+            assert "AddObjectToSet" in str(out["error"]), out
+            assert "main thread" in str(out["error"]), out
+            assert ship.GetName() == "Off"
+            assert "Renamed" not in pSet._objects
+            assert contact_index.ships_in(pSet) == ()
+            assert _row(pSet) == ([], [])
+            assert ship.GetContainingSet() is None
+            assert [label for o, label in nc.pending_pushes()
+                    if o is pSet] == []
+    pSet.AddObjectToSet(ship, "On")
+    for door in (lambda: pSet.RemoveObjectFromSet("On"),
+                 lambda: pSet.DeleteObjectFromSet("On")):
+        for _ in range(3):
+            out = _on_thread(door)
+            assert isinstance(out.get("error"), RuntimeError), out
+            assert "main thread" in str(out["error"]), out
+            assert pSet._objects["On"] is ship
+            assert ship.GetContainingSet() is pSet
+            assert not _h.object_is_deleted(ship)
     nc.drain()
     assert _row(pSet) == ([_slot(ship)], [])
+    assert pSet.RemoveObjectFromSet("On") is ship
 
 
 def test_an_off_main_door_returns_deferred():

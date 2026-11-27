@@ -40,6 +40,6 @@ def test_reset_is_seen():
 
 def test_a_stats_style_restore_is_seen():
     before = articulated_part.generation()
-    snapshot = dict(articulated_part._BY_LEAF)
+    snapshot = articulated_part.snapshot()
     articulated_part.restore(snapshot)
     assert articulated_part.generation() != before

@@ -36,7 +36,6 @@ const char* nebula_refusal_name(NebulaRefusal r) {
     switch (r) {
         case NebulaRefusal::ROWLESS_SHIP: return "rowless_ship";
         case NebulaRefusal::NO_TRANSFORM: return "no_transform";
-        case NebulaRefusal::NOT_STOCK: return "not_stock";
         case NebulaRefusal::DAMAGE: return "damage";
         case NebulaRefusal::kCount: break;
     }
@@ -60,7 +59,7 @@ bool contains(const std::vector<int64_t>& v, int64_t h) {
     return std::find(v.begin(), v.end(), h) != v.end();
 }
 
-// MetaNebula.IsObjectInNebula (nebula.py): the shared twin
+// MetaNebula.IsObjectInNebula (C: objects_native.cc): the shared twin
 // (nebula_density.h point_in_spheres).
 bool in_nebula(const ObjectRow& neb, const Ship& s) {
     return point_in_spheres(neb.spheres.data(), neb.spheres.size(), s.x, s.y,
@@ -136,11 +135,6 @@ NebulaSession step(Mirror& m, std::span<const NebulaMember> members,
     const double period = 1.0 / kEnvDamageEventHz;
     for (const int64_t nh : nebulae) {
         const ObjectRow& neb = *m.object(nh);
-        if (!neb.nebula_stock) {
-            refuse(out, NebulaRefusal::NOT_STOCK);
-            out.not_stock.push_back(nh);
-            continue;
-        }
         if (neb._damage.size() != 2) {
             refuse(out, NebulaRefusal::DAMAGE);
             continue;

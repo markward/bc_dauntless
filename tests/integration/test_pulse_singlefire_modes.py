@@ -8,6 +8,7 @@ by update_weapons (host_loop._pump_held_weapons). See
 sdk/Build/scripts/ships/Hardpoints/birdofprey.py (SetSingleFire(0)) and
 warbird.py (SetSingleFire(1)).
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App  # noqa: F401  (installs the SDK import finder via conftest)
@@ -17,6 +18,7 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import PulseWeapon, PulseWeaponSystem
 from engine.appc.properties import PulseWeaponProperty, WeaponSystemProperty
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 _MODULE = "Tactical.Projectiles.PulseDisruptor"
 
@@ -54,12 +56,12 @@ def _make_cannon(name):
     prop.SetArcHeightAngles(-_ARC, _ARC)
     cannon.SetProperty(prop)
     # Pass-4 copies property values onto runtime fields; do it explicitly.
-    cannon._max_charge = 10.0
-    cannon._min_firing_charge = 2.0
-    cannon._recharge_rate = 5.0
-    cannon._normal_discharge_rate = 1.0
-    cannon._cooldown_time = 0.2
-    cannon._charge_level = 10.0  # MaxCharge -> CanFire true
+    _sm.put(cannon, _max_charge=10.0)
+    _sm.put(cannon, _min_firing_charge=2.0)
+    _sm.put(cannon, _recharge_rate=5.0)
+    _sm.put(cannon, _normal_discharge_rate=1.0)
+    _sm.put(cannon, _cooldown_time=0.2)
+    _sm.put(cannon, _charge_level=10.0)  # MaxCharge -> CanFire true
     return cannon
 
 
@@ -75,8 +77,8 @@ def _build(single_fire):
     parent_prop = WeaponSystemProperty("Disruptor Cannons")
     parent.SetProperty(parent_prop)
     parent.SetSingleFire(single_fire)
-    parent._parent_ship = ship
-    ship._pulse_weapon_system = parent
+    _sm.put(parent, _parent_ship=ship)
+    ship_members.put(ship, _pulse_weapon_system=parent)
 
     parent.AddChildSubsystem(_make_cannon("Port Cannon"))
     parent.AddChildSubsystem(_make_cannon("Star Cannon"))
@@ -123,12 +125,12 @@ def test_single_fire_round_robins_one_cannon_per_trigger():
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         parent.StartFiring(target, "hit")
         assert len(_active) == 1, f"first trigger should fire 1 cannon, got {len(_active)}"
-        first_cursor = parent._next_emitter_index
+        first_cursor = _sm.get(parent, '_next_emitter_index')
         # Both cannons are charged, so the only gate on the SECOND trigger
         # is the round-robin cursor — it must advance to the OTHER cannon.
         parent.StartFiring(target, "hit")
     assert len(_active) == 2, f"second trigger should fire the other cannon, got {len(_active)}"
-    assert parent._next_emitter_index != first_cursor or first_cursor == 0
+    assert _sm.get(parent, '_next_emitter_index') != first_cursor or first_cursor == 0
     _active.clear()
 
 
@@ -167,7 +169,7 @@ def test_stop_firing_clears_held_state():
         parent.StartFiring(target, "hit")
         assert len(_active) == 2
         parent.StopFiring()
-        assert parent._fire_held is False
+        assert _sm.get(parent, '_fire_held') is False
         # Recharge then pump — nothing fires because the trigger is released
         # (the host pump skips systems whose _fire_held is clear).
         for _ in range(200):

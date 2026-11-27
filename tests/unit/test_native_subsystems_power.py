@@ -5,18 +5,24 @@ queued and delivered after the stage's walks (Stage 3a, spec §2). The
 goldens pin it bit for bit; these pin the pieces of the contract one at a
 time.
 """
+from tests.helpers import watcher_members
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import App
+import _dauntless_host as _h
 import pytest
 
-from engine.appc import death_check, properties
+from engine.appc import properties, warp_core_breach
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
 from engine.appc.ship_iter import iter_non_rock_ships
 from engine.appc.subsystems import PSM_BACKUP_ONLY
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers import event_posts  # noqa: E402
+from tests.helpers import ship_members
 
 SHIPS = 3               # the player and two combat ships
 _PLANT = ("_available_power", "_main_battery_power", "_backup_battery_power",
@@ -64,12 +70,12 @@ def _state(ships):
     for ship in ships:
         plant = ship.GetPowerSubsystem()
         rows.append([_hex(getattr(plant, n)) for n in _PLANT]
-                    + [_hex(plant._main_battery_watcher._value),
-                       _hex(plant._backup_battery_watcher._value)])
-        for c in ship._powered_consumers:
+                    + [_hex(plant._main_battery_watcher.GetWatchedVariable()),
+                       _hex(plant._backup_battery_watcher.GetWatchedVariable())])
+        for c in ship_members.get(ship, "_powered_consumers"):
             rows.append([type(c).__name__]
                         + [_hex(getattr(c, n)) for n in _CONSUMER]
-                        + [_hex(getattr(c, "_backup_reserve", None))])
+                        + [_hex(_sm.get(c, '_backup_reserve', None))])
     return rows
 
 
@@ -90,8 +96,8 @@ def test_sdk_set_main_battery_power_reaches_the_native_step():
         # The SDK's own call (DockWithStarbase.py: pPower.Set...).
         plant.SetMainBatteryPower(123.0)
         _tick(1)
-        after_one = plant._main_battery_power
-        row = nc._h.combat_dump(plant.__dict__["_nslot"])
+        after_one = _sm.get(plant, '_main_battery_power')
+        row = nc._h.combat_dump(handle_of(plant))
         _tick(79)           # past the next interval
         counts = native_subsystems.counts()
     # The pump drew from the 123 the SDK set (not from the old battery).
@@ -114,18 +120,18 @@ def test_template_set_power_output_pushes_to_every_ship_using_it():
         for plant in (a, b):
             plant.SetMainBatteryPower(0.0)
             plant.SetBackupBatteryPower(0.0)
-            plant._interval_elapsed = 0.0
+            _sm.put(plant, _interval_elapsed=0.0)
         native_subsystems.reset_counts()
         prop.SetPowerOutput(7.0)        # the template, once
         _tick(61)                       # one interval (61 x 1/60 >= 1.0)
-        row = nc._h.combat_dump(prop.__dict__["_nslot"])
+        row = nc._h.combat_dump(handle_of(prop))
         elapsed = 0.0
         for _ in range(61):
             elapsed = elapsed + game_loop.TICK_DELTA
             if elapsed >= 1.0:
                 break
         dispensed = [p.GetPowerDispensed() for p in (a, b)]
-        batteries = [p._main_battery_power + p._backup_battery_power
+        batteries = [_sm.get(p, '_main_battery_power') + _sm.get(p, '_backup_battery_power')
                      for p in (a, b)]
     assert row["PowerOutput"] == 7.0 and row["power_props_ok"] == 1
     # Each plant recharged 7/s x its condition x the interval (full health
@@ -160,9 +166,9 @@ def test_a_battery_crossing_is_delivered_after_the_walk():
                 fired.append(e.GetFloat())
                 # A handler's write to the NEXT ship's plant.
                 nxt.SetMainBatteryPower(1000.0)
-                seen.append(nxt._main_battery_power)
+                seen.append(_sm.get(nxt, '_main_battery_power'))
             return _orig(e)
-        mp.setattr(mgr, "AddEvent", add_event)
+        event_posts.observe(mp, add_event, mgr)
         native_subsystems.reset_counts()
         _tick(5)
         plant.SetMainBatteryPower(plant.GetMainBatteryLimit() * 0.5001)
@@ -178,30 +184,34 @@ def test_a_battery_crossing_is_delivered_after_the_walk():
 
 def test_a_breach_runs_trigger_breach_once():
     """A destroyed plant: the native piece latches ``_breach_fired`` and the
-    queued BREACH delivers ``_trigger_breach`` (death_check.note_breach),
-    once."""
+    queued BREACH delivers ``_trigger_breach`` (C since Task 12 slice 3:
+    death_native.h NOTE_BREACH), once, and the ship's breach is armed."""
     noted = []
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
-        orig = death_check.note_breach
-
-        def note_breach(ship, plant, _orig=orig):
-            noted.append((ship.GetName(), plant.GetName()))
-            return _orig(ship, plant)
-        mp.setattr(death_check, "note_breach", note_breach)
+        _h.effect_drain_set_delivery_log(
+            lambda kind, ops: noted.append(
+                (ops[0].GetParentShip().GetName(), ops[0].GetName()))
+            if kind == "BREACH" else None)
         plant = ships[2].GetPowerSubsystem()
         _tick(3)
         plant.SetCondition(0.0)
         _tick(5)
+        _h.effect_drain_set_delivery_log()
+        from engine.appc import effect_queue
+        effect_queue.boundary()          # the crossings' death check
+        armed = warp_core_breach.armed()
     assert noted == [(ships[2].GetName(), plant.GetName())]
-    assert plant._breach_fired is True
+    assert armed == [ships[2]]
+    assert _sm.get(plant, '_breach_fired') is True
     _no_skips()
 
 
 def test_an_instance_power_mode_reaches_the_native_step():
-    """POWER_MODE (and the other class constants the pump reads) may be
-    overridden per instance: the write pushes (OwnedClassDefault), so the
-    native draw takes the instance's mode -- a backup-only consumer never
+    """POWER_MODE (and the other class constants the pump reads) is the
+    subsystem record's member, written at init from the class's constant
+    (T20 slice 20-NC); a test writes an instance's through the record's
+    test-only raw write, and the native draw takes the instance's mode -- a backup-only consumer never
     touches the main battery or its conduit. Alone on its ship (the other
     consumers off or free), its draw shows as the backup's whole movement
     and none of the main's."""
@@ -227,37 +237,62 @@ def test_an_instance_power_mode_reaches_the_native_step():
     sensors.SetNormalPowerPerSecond(60.0)
     sensors.TurnOn()
     ship.SetSensorSubsystem(sensors)
-    sensors.POWER_MODE = PSM_BACKUP_ONLY
-    row = nc._h.combat_dump(sensors.__dict__["_nslot"])
+    _sm.put(sensors, POWER_MODE=PSM_BACKUP_ONLY)
+    row = nc._h.combat_dump(handle_of(sensors))
     assert row["POWER_MODE"] == PSM_BACKUP_ONLY
     tick_subsystems([ship], game_loop.TICK_DELTA, ticks=60)   # budgets seeded
-    main0, main_conduit0 = (plant._main_battery_power,
-                            plant._main_conduit_current)
-    backup0 = plant._backup_battery_power
+    main0, main_conduit0 = (_sm.get(plant, '_main_battery_power'),
+                            _sm.get(plant, '_main_conduit_current'))
+    backup0 = _sm.get(plant, '_backup_battery_power')
     for _ in range(70):
         tick_subsystems([ship], game_loop.TICK_DELTA)
-        assert plant._main_battery_power == main0
-        assert plant._main_conduit_current == main_conduit0
-    assert plant._backup_battery_power < backup0     # it drew from backup
+        assert _sm.get(plant, '_main_battery_power') == main0
+        assert _sm.get(plant, '_main_conduit_current') == main_conduit0
+    assert _sm.get(plant, '_backup_battery_power') < backup0     # it drew from backup
     assert sensors.GetPowerPercentage() > 0.0
     _no_skips()
 
 
-def test_the_mirror_agrees_after_native_pumps():
-    """The audit: every power field the native piece wrote back is what the
-    mirror holds (no row keeps a write Python never got, or misses one)."""
+def test_native_pumps_and_a_battery_check_land_in_the_record():
+    """What the native piece wrote back is the plant's record, and a check
+    added to its battery watcher is counted there (their oracle was the
+    deleted mirror audit, T20 slice 20-A; ruling T20-1 D6: the record read
+    instead)."""
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
+        plant = ships[1].GetPowerSubsystem()
+        sensors = ships[1].GetSensorSubsystem()
+        battery0, conduit0, dispensed0, received0 = (
+            _sm.get(plant, "_main_battery_power"),
+            _sm.get(plant, "_main_conduit_current"),
+            _sm.get(plant, "_power_dispensed"),
+            _sm.get(sensors, "_power_received"))
         _tick(70)
-        ships[1].GetPowerSubsystem().GetMainBatteryWatcher().AddRangeCheck(
+        # the pump drew on the main battery through its conduit and handed
+        # the draw to the consumers: each write is the record's, read
+        # against its value before the ticks
+        battery = _sm.get(plant, "_main_battery_power")
+        dispensed = _sm.get(plant, "_power_dispensed")
+        assert battery < battery0
+        assert dispensed > dispensed0
+        assert _sm.get(plant, "_main_conduit_current") > conduit0
+        assert _sm.get(sensors, "_power_received") > received0
+        watcher = plant.GetMainBatteryWatcher()
+        watcher.AddRangeCheck(
             0.25, App.FloatRangeWatcher.FRW_BELOW, App.TGFloatEvent_Create())
+        assert len(watcher_members.get(watcher)["checks"]) == 1
         _tick(5)
-        nc._failures.clear()
-        nc.audit_mirror()
-        assert nc._failures == []
+        assert watcher.GetWatchedVariable() == (
+            plant.GetMainBatteryPower() / plant.GetMainBatteryLimit())
 
 
-def test_the_mirrored_property_fields_are_twins():
-    """properties.py spells the pushing setters' fields so a setter needs no
-    import: the same set native_combat mirrors."""
-    assert properties._MIRRORED_FIELDS == nc.MIRRORED_PROPERTY_FIELDS
+def test_the_power_setters_write_the_record_themselves():
+    """C runtime phase 2 Task 7 retired the twin field lists (properties.
+    _MIRRORED_FIELDS, native_combat.MIRRORED_PROPERTY_FIELDS) with the push:
+    the template's C setter writes the record its plant reads."""
+    assert not hasattr(properties, "_MIRRORED_FIELDS")
+    assert not hasattr(nc, "MIRRORED_PROPERTY_FIELDS")
+    prop = properties.PowerProperty("Plant")
+    prop.SetPowerOutput(321.0)
+    row = nc._h.combat_dump(handle_of(prop))
+    assert (row["PowerOutput"], row["power_props_ok"]) == (321.0, 1)

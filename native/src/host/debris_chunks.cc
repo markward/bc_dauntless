@@ -9,6 +9,7 @@
 #endif
 
 #include "debris_chunks.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <array>
 #include <cmath>
@@ -27,14 +28,19 @@
 #include "dauntless/combat/step_scan.h"
 #include "frames_rows.h"
 #include "instance_ops.h"
+#include "method_table.h"
 #include "scenegraph/instance.h"
 #include "store_offmain.h"
 #include "sys_module.h"
 #include "walk_support.h"
+#include "game_rng.h"
+#include "objects_native.h"
+#include "object_ids.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
 namespace ws = dauntless::host::walk_support;
+namespace mt = dauntless::host::method_table;
 
 namespace dauntless::host::debris_chunks {
 
@@ -54,15 +60,12 @@ PyObject* g_observer = nullptr;  // TEST ONLY; owned
 std::int64_t g_frames = 0;       // chunks_counts()["frames"]
 
 struct Names {
-    PyObject* ckey;
-    PyObject* crow;
     PyObject* cset;
     PyObject* origin_ref;
     PyObject* iid;
 };
 Names g_n{};
 
-constexpr const char* kCapsule = "dauntless.debris_chunk_row";
 constexpr const char* kPush = "debris chunk transform push";
 
 PyObject* intern(const char* s) {
@@ -74,27 +77,37 @@ PyObject* intern(const char* s) {
 // `self`'s instance dict (a new reference), or nullptr with the error set.
 PyObject* dict_of(PyObject* self) { return PyObject_GenericGetDict(self, nullptr); }
 
-void free_capsule(PyObject* cap) {
-    delete static_cast<cb::ChunkRow*>(PyCapsule_GetPointer(cap, kCapsule));
+// ── THE NATIVE OBJECT (C runtime phase 2 Task 12) ───────────────────────────
+// _dauntless_host.DebrisChunkBase: the chunk's native part. Its struct holds
+// the record's key while the chunk is live and, once released, the
+// record's last values (owned: freed with the object). The shadow class
+// (debris_chunk.DebrisChunk) derives it and gets CPython's own __dict__
+// (the Python-object slots: `iid`, `_origin_ref`, `_cset`) and
+// __weakref__. GC-aware with nothing of its own to visit (the subclass's
+// dict is visited by subtype_traverse), as NativeBase is.
+struct Chunk {
+    PyObject_HEAD
+    std::int64_t key;       // the live record's key, -1: released / unspawned
+    cb::ChunkRow* parked;   // the released copy, owned; nullptr while live
+};
+
+PyTypeObject g_type{};
+
+Chunk* as_chunk(PyObject* o) {
+    return (o != nullptr && PyObject_TypeCheck(o, &g_type))
+               ? reinterpret_cast<Chunk*>(o)
+               : nullptr;
 }
 
-// `self`'s record: the live row named by its `_ckey`, else its released
-// copy (`_crow`). nullptr with TypeError set for neither (or another error).
+// `self`'s record: the live row its key names, else its released copy.
+// nullptr with TypeError set for neither.
 cb::ChunkRow* row_of(PyObject* self) {
-    PyObject* d = dict_of(self);
-    if (d == nullptr) return nullptr;
-    const py::object dict = py::reinterpret_steal<py::object>(d);
-    PyObject* k = PyDict_GetItemWithError(d, g_n.ckey);  // borrowed
-    if (k == nullptr && PyErr_Occurred()) return nullptr;
-    if (k != nullptr && PyLong_Check(k)) {
-        const long long key = PyLong_AsLongLong(k);
-        if (key == -1 && PyErr_Occurred()) return nullptr;
-        if (cb::ChunkRow* r = cb::collision_store().chunk_mut(key)) return r;
+    if (Chunk* c = as_chunk(self)) {
+        if (c->key >= 0) {
+            if (cb::ChunkRow* r = cb::collision_store().chunk_mut(c->key)) return r;
+        }
+        if (c->parked != nullptr) return c->parked;
     }
-    PyObject* cap = PyDict_GetItemWithError(d, g_n.crow);  // borrowed
-    if (cap == nullptr && PyErr_Occurred()) return nullptr;
-    if (cap != nullptr && PyCapsule_IsValid(cap, kCapsule))
-        return static_cast<cb::ChunkRow*>(PyCapsule_GetPointer(cap, kCapsule));
     PyErr_Format(PyExc_TypeError, "%.100s has no debris chunk record",
                  Py_TYPE(self)->tp_name);
     return nullptr;
@@ -124,16 +137,6 @@ void dict_set(PyObject* obj, PyObject* name, PyObject* v) {
     if (rc < 0) throw py::error_already_set();
 }
 
-// `obj.__dict__.pop(name, None)`.
-void dict_pop(PyObject* obj, PyObject* name) {
-    PyObject* d = dict_of(obj);
-    if (d == nullptr) throw py::error_already_set();
-    const int has = PyDict_Contains(d, name);
-    const int rc = has == 1 ? PyDict_DelItem(d, name) : has;
-    Py_DECREF(d);
-    if (rc < 0) throw py::error_already_set();
-}
-
 // The render instance of `r`, if it has one.
 bool instance_of(const cb::ChunkRow& r, scenegraph::InstanceId* id) {
     if (!r.has_iid) return false;
@@ -152,34 +155,35 @@ void observe(PyObject* obj, const char* name, const py::object& value) {
     fn(py::str(name), iid, value);
 }
 
+// THE ROW AND PYTHON (checkpoint A sweep A9c). A live chunk's row is a node
+// of the collision store's map: it does not move when other chunks come
+// and go, but RELEASING the chunk frees it (the chunk keeps a copy). The
+// observer is Python, and may release the chunk: both calls below read the
+// instance from `r` BEFORE the observer runs and do not touch `r` after.
 void render_visible(PyObject* obj, const cb::ChunkRow& r, bool v) {
-    observe(obj, "set_visible", py::bool_(v));
     scenegraph::InstanceId id;
-    if (instance_of(r, &id)) instance_ops::set_visible(id, v);
+    const bool drawn = instance_of(r, &id);
+    observe(obj, "set_visible", py::bool_(v));
+    if (drawn) instance_ops::set_visible(id, v);
 }
 
 void render_transform(PyObject* obj, const cb::ChunkRow& r, const double m[16]) {
+    scenegraph::InstanceId id;
+    const bool drawn = instance_of(r, &id);
     if (g_observer != nullptr) {
         py::list l(16);
         for (int i = 0; i < 16; ++i) l[i] = py::float_(m[i]);
         observe(obj, "set_world_transform", l);
     }
-    scenegraph::InstanceId id;
-    if (instance_of(r, &id)) instance_ops::set_world_transform(id, m);
+    if (drawn) instance_ops::set_world_transform(id, m);
 }
 
 // The pending error under `except Exception as _e:
-// dev_mode.log_swallowed(context, _e)` (walk_support.h THE SWALLOW), the
-// log looked up at the call (a test's patch of it is the one called).
+// dev_mode.log_swallowed(context, _e)` (walk_support.h THE SWALLOW), the C
+// log (dev_log.h; Ruling OVR-1 slice 4f: no lookup, so a patch of the
+// Python name is not called).
 void swallow(const char* context) {
-    const int rc = ws::swallow_pending(context, []() -> PyObject* {
-        PyObject* mod = PyImport_ImportModule("engine.dev_mode");
-        if (mod == nullptr) return nullptr;
-        PyObject* fn = PyObject_GetAttrString(mod, "log_swallowed");
-        Py_DECREF(mod);
-        return fn;
-    });
-    if (rc < 0) throw py::error_already_set();
+    if (ws::swallow_logged(context) < 0) throw py::error_already_set();
 }
 
 // ── The arithmetic (math.py's, bit for bit) ───────────────────────────────
@@ -233,8 +237,8 @@ void integrate_rotation(cb::ChunkRow& r, double dt) {
 // ── Release ────────────────────────────────────────────────────────────────
 
 // The deleted _destroy / release_chunk: the record, its state and its place
-// forgotten, `_ckey` popped, the last values kept as `_crow`; then, with
-// `destroy`, the render instance destroyed.
+// forgotten, the key dropped, the last values kept in the object's struct;
+// then, with `destroy`, the render instance destroyed.
 void release(std::int64_t key, bool destroy) {
     auto& objs = objects();
     auto it = objs.find(key);
@@ -248,15 +252,11 @@ void release(std::int64_t key, bool destroy) {
     objs.erase(it);
     const cb::ChunkRow copy = live ? *live : cb::ChunkRow{};
     st.forget(cb::kCollChunk, key);
-    auto* held = new cb::ChunkRow(copy);
-    PyObject* cap = PyCapsule_New(held, kCapsule, &free_capsule);
-    if (cap == nullptr) {
-        delete held;
-        throw py::error_already_set();
+    if (Chunk* c = as_chunk(obj.ptr())) {
+        if (c->parked == nullptr) c->parked = new cb::ChunkRow(copy);
+        else *c->parked = copy;
+        if (c->key == key) c->key = -1;
     }
-    const py::object capo = py::reinterpret_steal<py::object>(cap);
-    dict_set(obj.ptr(), g_n.crow, cap);
-    dict_pop(obj.ptr(), g_n.ckey);
     if (destroy) {
         observe(obj.ptr(), "destroy_instance", py::none());
         scenegraph::InstanceId id;
@@ -287,14 +287,22 @@ void release_parent_mask_if_clear(std::int64_t key, PyObject* obj) {
     const py::object coll = sys_module("engine.appc.collisions");
     const py::object scale_o = coll.attr("COLLISION_RADIUS_SCALE");
     const py::object contact_radius = coll.attr("contact_radius");
-    const py::object p = parent.attr("GetWorldLocation")();
+    // parent.GetWorldLocation() as native code calls it (call_native;
+    // checkpoint A sweep A8c-4, M16): an ObjectClass parent's C getter, the
+    // attribute only for a parent no App class declares it on.
+    static PyObject* const get_loc = PyUnicode_InternFromString("GetWorldLocation");
+    if (get_loc == nullptr) throw py::error_already_set();
+    PyObject* pl = dauntless::host::method_table::call_native(parent.ptr(), "GetWorldLocation",
+                                                              get_loc, nullptr, 0);
+    if (pl == nullptr) throw py::error_already_set();
+    const py::object p = py::reinterpret_steal<py::object>(pl);
     const double px = ws::as_float(p.attr("x"));
     const double py_ = ws::as_float(p.attr("y"));
     const double pz = ws::as_float(p.attr("z"));
     const cb::ChunkRow& r = row_or_throw(obj);
     const double dx = r.loc[0] - px, dy = r.loc[1] - py_, dz = r.loc[2] - pz;
     const double radius = r.radius;
-    // Clear of the parent's CONTACT boundary, exactly as _respond_pair
+    // Clear of the parent's CONTACT boundary, exactly as the collision step
     // tests it: the parent's radius follows its GetScale().
     const double reach = radius * ws::as_float(scale_o) +
                          ws::as_float(contact_radius(parent));
@@ -376,6 +384,7 @@ void push_transform(std::int64_t key, PyObject* obj, std::int64_t view) {
 }
 
 void tick(double dt) {
+    store_offmain::require_main("chunks_tick");  // AB-2: before the compute check
     cb::refuse_during_compute("chunks_tick");
     auto& st = cb::collision_store();
     // 1. while len(_live) > kMaxLiveChunks: evict the oldest.
@@ -433,17 +442,48 @@ V3 xyz(const py::handle& v) {
     return {ws::as_float(s[0]), ws::as_float(s[1]), ws::as_float(s[2])};
 }
 
+// The record registered and the chunk made live (chunk_spawn's body, past
+// its argument conversion). `r` holds the converted values but the parent
+// key, the iid and the cells.
+std::int64_t spawn_record(py::handle chunk, py::handle iid, py::handle origin_ship,
+                          std::int64_t cells, cb::ChunkRow r, py::handle set) {
+    Chunk* c = as_chunk(chunk.ptr());
+    if (c == nullptr) throw py::type_error("chunk_spawn: not a DebrisChunk");
+    if (c->key >= 0) throw py::value_error("chunk_spawn: the chunk is already live");
+    // weakref.ref(origin_ship): a chunk outlives its parent by design.
+    PyObject* ref = PyWeakref_NewRef(origin_ship.ptr(), nullptr);
+    if (ref == nullptr) throw py::error_already_set();
+    const py::object refo = py::reinterpret_steal<py::object>(ref);
+    r.set = frames_rows::handle_of(set);
+    if (py::isinstance<scenegraph::InstanceId>(iid)) {
+        const auto id = iid.cast<scenegraph::InstanceId>();
+        r.has_iid = true;
+        r.iid_index = id.index;
+        r.iid_gen = id.generation;
+    }
+    r.cells = cells;
+    auto& st = cb::collision_store();
+    const std::int64_t key = st.add_chunk();
+    dict_set(chunk.ptr(), g_n.origin_ref, ref);
+    dict_set(chunk.ptr(), g_n.cset, set.ptr());
+    c->key = key;
+    delete c->parked;
+    c->parked = nullptr;
+    st.set_chunk(key, r);
+    // register_chunk + set_disabled_ids(self, frozenset()): its state.
+    st.state(cb::kCollChunk, key).disabled.clear();
+    objects()[key] = py::reinterpret_borrow<py::object>(chunk).release().ptr();
+    return key;
+}
+
 std::int64_t spawn(py::handle chunk, py::handle iid, py::handle origin_ship,
                    std::int64_t cells, double mass, double radius, double scale,
                    py::handle centroid, py::handle loc,
                    const std::array<double, 9>& rot9, py::handle vel,
                    py::handle angular, std::int64_t obj_id, py::handle set,
                    double render_scale) {
+    store_offmain::require_main("chunk_spawn");  // AB-2: before the compute check
     cb::refuse_during_compute("chunk_spawn");
-    // weakref.ref(origin_ship): a chunk outlives its parent by design.
-    PyObject* ref = PyWeakref_NewRef(origin_ship.ptr(), nullptr);
-    if (ref == nullptr) throw py::error_already_set();
-    const py::object refo = py::reinterpret_steal<py::object>(ref);
     cb::ChunkRow r;
     r.loc = xyz(loc);
     for (int i = 0; i < 9; ++i) r.rot[i] = rot9[i];
@@ -454,58 +494,216 @@ std::int64_t spawn(py::handle chunk, py::handle iid, py::handle origin_ship,
     r.radius = radius;
     r.scale = scale;
     r.obj_id = obj_id;
-    r.set = frames_rows::handle_of(set);
     r.centroid_set = !centroid.is_none();
     if (r.centroid_set) r.centroid = xyz(centroid);
     r.render_scale = render_scale;
-    if (py::isinstance<scenegraph::InstanceId>(iid)) {
-        const auto id = iid.cast<scenegraph::InstanceId>();
-        r.has_iid = true;
-        r.iid_index = id.index;
-        r.iid_gen = id.generation;
-    }
-    r.cells = cells;
-    auto& st = cb::collision_store();
-    const std::int64_t key = st.add_chunk();
-    const py::int_ keyo(key);
-    dict_set(chunk.ptr(), g_n.origin_ref, ref);
-    dict_set(chunk.ptr(), g_n.cset, set.ptr());
-    dict_set(chunk.ptr(), g_n.ckey, keyo.ptr());
-    st.set_chunk(key, r);
-    // register_chunk + set_disabled_ids(self, frozenset()): its state.
-    st.state(cb::kCollChunk, key).disabled.clear();
-    objects()[key] = py::reinterpret_borrow<py::object>(chunk).release().ptr();
-    return key;
+    return spawn_record(chunk, iid, origin_ship, cells, r, set);
 }
 
 py::object v3(const V3& v) { return py::make_tuple(v[0], v[1], v[2]); }
+
+// ── THE SPAWN FROM A PARENT (debris_chunks.h; T20 slice 20-R1) ─────────────
+
+// The chunk ObjIDs, 0x7C000000 + n: far above any SDK ObjID band. A process
+// counter, never reset (the deleted module global never was).
+std::int64_t g_next_obj_id = 0x7C000000;
+
+// `parent.<name>()` as native code calls it: its C function (THE RULE,
+// method_table.h; the parent is an ObjectClass, so an App class declares
+// every name read here). NEW.
+py::object parent_call(PyObject* parent, const char* name) {
+    const mt::Entry* e = mt::resolve_fixed(parent, name);
+    if (e == nullptr)
+        throw py::type_error(std::string("debris_chunk.spawn: no C ") + name + " on the parent");
+    PyObject* r = mt::call_fixed0(*e, parent);
+    if (r == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<py::object>(r);
+}
+
+// float(o): NEW float's value.
+double py_float(py::handle o) {
+    PyObject* f = PyNumber_Float(o.ptr());
+    if (f == nullptr) throw py::error_already_set();
+    const double v = PyFloat_AS_DOUBLE(f);
+    Py_DECREF(f);
+    return v;
+}
+
+// A TGPoint3's x, y, z.
+V3 point_of(const py::object& p) {
+    return {ws::as_float(p.attr("x")), ws::as_float(p.attr("y")), ws::as_float(p.attr("z"))};
+}
+
+// A TGMatrix3's nine floats, row-major (as_tuple's order).
+Mat3 matrix_of(const py::object& m) {
+    static const char* const kNames[] = {"m00", "m01", "m02", "m10", "m11",
+                                         "m12", "m20", "m21", "m22"};
+    Mat3 out{};
+    for (int i = 0; i < 9; ++i) out[i] = ws::as_float(m.attr(kNames[i]));
+    return out;
+}
+
+// The deleted debris_chunk.spawn, statement for statement (debris_chunks.h
+// THE SPAWN FROM A PARENT). NEW chunk.
+py::object spawn_from_parent_body(PyObject* iid, PyObject* origin, PyObject* cells_in,
+                                  PyObject* centroid_gu, PyObject* radius_gu,
+                                  PyObject* parent_mass, PyObject* total) {
+    store_offmain::require_main("debris_chunk.spawn");  // AB-2: the thread first
+    cb::refuse_during_compute("debris_chunk.spawn");
+    if (dauntless::host::objects::is_object_class(origin) != 1)
+        throw py::type_error(std::string("debris_chunk.spawn: the parent must be an "
+                                         "ObjectClass, not ") +
+                             Py_TYPE(origin)->tp_name);
+    const V3 ploc = point_of(parent_call(origin, "GetWorldLocation"));
+    const Mat3 rot = matrix_of(parent_call(origin, "GetWorldRotation"));
+    const V3 pv = point_of(parent_call(origin, "GetVelocity"));
+    // centroid = TGPoint3(*centroid_gu).
+    const py::tuple ct = py::reinterpret_steal<py::tuple>(PySequence_Tuple(centroid_gu));
+    if (!ct) throw py::error_already_set();
+    if (ct.size() > 3)
+        throw py::type_error("debris_chunk.spawn: centroid_gu has more than 3 items");
+    V3 centroid{0.0, 0.0, 0.0};
+    for (std::size_t i = 0; i < ct.size(); ++i) centroid[i] = py_float(ct[i]);
+    // world_c = R . centroid (TGPoint3.MultMatrixLeft).
+    const V3 wc{rot[0] * centroid[0] + rot[1] * centroid[1] + rot[2] * centroid[2],
+                rot[3] * centroid[0] + rot[4] * centroid[1] + rot[5] * centroid[2],
+                rot[6] * centroid[0] + rot[7] * centroid[1] + rot[8] * centroid[2]};
+    const V3 loc{ploc[0] + wc[0], ploc[1] + wc[1], ploc[2] + wc[2]};
+    const double n = std::sqrt(wc[0] * wc[0] + wc[1] * wc[1] + wc[2] * wc[2]);
+    const V3 push = n > 1e-6 ? V3{wc[0] / n, wc[1] / n, wc[2] / n} : V3{0.0, 0.0, 0.0};
+    const py::object mod = sys_module("engine.appc.debris_chunk");
+    const double sep = ws::as_float(mod.attr("kChunkSeparationSpeed"));
+    const V3 vel{pv[0] + push[0] * sep, pv[1] + push[1] * sep, pv[2] + push[2] * sep};
+    // The tumble axis: three uniforms from the C game stream, x then y then z.
+    auto& stream = dauntless::rng::game_stream();
+    const double axx = stream.uniform(-1.0, 1.0);
+    const double axy = stream.uniform(-1.0, 1.0);
+    const double axz = stream.uniform(-1.0, 1.0);
+    double an = std::sqrt(axx * axx + axy * axy + axz * axz);
+    if (an == 0.0) an = 1.0;  // `math.sqrt(...) or 1.0`
+    const double rate = ws::as_float(mod.attr("kChunkTumbleRate"));
+    const V3 angular{axx / an * rate, axy / an * rate, axz / an * rate};
+    const int has_total = PyObject_IsTrue(total);
+    if (has_total < 0) throw py::error_already_set();
+    const double frac = has_total ? py_float(cells_in) / py_float(total) : 0.0;
+    const double raw_mass = py_float(parent_mass) * frac;
+    const double mass = raw_mass > 1.0 ? raw_mass : 1.0;  // max(1.0, raw_mass)
+    const std::int64_t obj_id = ++g_next_obj_id;
+    // DebrisChunk(...): the shadow class, read at the call (a Python
+    // class; its __init__ is the Python constructor's, bypassed here: the
+    // same dict and record are made directly).
+    const double scale = py_float(parent_call(origin, "GetScale"));
+    const py::object cls = mod.attr("DebrisChunk");
+    if (!PyType_Check(cls.ptr()) ||
+        !PyType_IsSubtype(reinterpret_cast<PyTypeObject*>(cls.ptr()), &g_type))
+        throw py::type_error("debris_chunk.DebrisChunk is not a DebrisChunkBase type");
+    PyTypeObject* t = reinterpret_cast<PyTypeObject*>(cls.ptr());
+    const py::tuple no_args;
+    PyObject* raw = t->tp_new(t, no_args.ptr(), nullptr);
+    if (raw == nullptr) throw py::error_already_set();
+    const py::object chunk = py::reinterpret_steal<py::object>(raw);
+    dict_set(chunk.ptr(), g_n.iid, iid);  // self.iid = iid
+    // int(component_cells), float(radius) (the constructor's conversions).
+    PyObject* cells_long = PyNumber_Long(cells_in);
+    if (cells_long == nullptr) throw py::error_already_set();
+    const long long cells = PyLong_AsLongLong(cells_long);
+    Py_DECREF(cells_long);
+    if (cells == -1 && PyErr_Occurred()) throw py::error_already_set();
+    const double radius = py_float(radius_gu);
+    const double bc_model_scale = ws::as_float(sys_module("engine.host_loop").attr("BC_MODEL_SCALE"));
+    cb::ChunkRow r;
+    r.loc = loc;
+    for (int i = 0; i < 9; ++i) r.rot[i] = rot[i];
+    r.vel = vel;
+    r.ang_set = true;
+    r.ang = angular;
+    r.mass = mass;
+    r.radius = radius;
+    r.scale = scale;
+    r.obj_id = obj_id;
+    r.centroid_set = true;
+    r.centroid = centroid;
+    r.render_scale = bc_model_scale * scale;
+    const std::int64_t key =
+        spawn_record(chunk, py::handle(iid), py::handle(origin), cells, r, py::none());
+    // collision_state.set_disabled_ids(chunk, frozenset((GetObjID(),))).
+    // GetObjID: the ONE C read (object_ids.h obj_id).
+    PyObject* id_obj = dauntless::host::object_ids::obj_id(origin);
+    if (id_obj == nullptr) throw py::error_already_set();
+    PyObject* id_raw = PyNumber_Long(id_obj);
+    Py_DECREF(id_obj);
+    if (id_raw == nullptr) throw py::error_already_set();
+    const long long parent_id = PyLong_AsLongLong(id_raw);
+    Py_DECREF(id_raw);
+    if (parent_id == -1 && PyErr_Occurred()) throw py::error_already_set();
+    // (No second compute refusal here: the entry's, after its thread check,
+    // covers the whole body -- on the main thread no released compute can
+    // begin while this runs, since only the main thread releases one and it
+    // runs no Python inside it -- and one placed after spawn_record would
+    // have left the chunk's record live on a refusal.)
+    cb::collision_store().state(cb::kCollChunk, key).disabled = {parent_id};
+    // _h.chunk_set(chunk, "set", GetContainingSet()).
+    const py::object pset = parent_call(origin, "GetContainingSet");
+    if (set_containing_set(chunk.ptr(), pset.ptr()) < 0) throw py::error_already_set();
+    return chunk;
+}
 
 }  // namespace
 
 // ── For the rock ghost pairs ───────────────────────────────────────────────
 
 bool is_live(PyObject* chunk) {
-    PyObject* d = dict_of(chunk);
-    if (d == nullptr) {
-        PyErr_Clear();
-        return false;
+    const Chunk* c = as_chunk(chunk);
+    if (c == nullptr || c->key < 0) return false;
+    const auto it = objects().find(c->key);
+    return it != objects().end() && it->second == chunk &&
+           cb::collision_store().chunk(c->key) != nullptr;
+}
+
+bool is_chunk(PyObject* o) { return as_chunk(o) != nullptr; }
+
+std::int64_t key_of(PyObject* o) {
+    const Chunk* c = as_chunk(o);
+    return (c == nullptr || c->key < 0) ? -1 : c->key;
+}
+
+int set_containing_set(PyObject* chunk, PyObject* s) {
+    try {
+        store_offmain::require_main("DebrisChunk containing set");  // AB-2
+        cb::refuse_during_compute("DebrisChunk containing set");
+        row_or_throw(chunk);  // no record: refused before anything is stored
+        const std::int64_t h = frames_rows::handle_of(py::handle(s));
+        // The store drops the old `_cset` value: its dealloc may run Python
+        // that releases the chunk (its live row is freed, the chunk keeps a
+        // copy). The record is fetched AFTER the store (checkpoint A sweep
+        // A9c).
+        dict_set(chunk, g_n.cset, s);
+        row_or_throw(chunk).set = h;
+        return 0;
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return -1;
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return -1;
     }
-    PyObject* k = PyDict_GetItemWithError(d, g_n.ckey);  // borrowed
-    bool live = false;
-    if (k != nullptr && PyLong_Check(k)) {
-        const long long key = PyLong_AsLongLong(k);
-        if (!(key == -1 && PyErr_Occurred())) {
-            const auto it = objects().find(key);
-            live = it != objects().end() && it->second == chunk &&
-                   cb::collision_store().chunk(key) != nullptr;
-        }
-    }
-    PyErr_Clear();
-    Py_DECREF(d);
-    return live;
 }
 
 const cb::ChunkRow* record_of(PyObject* chunk) { return row_of(chunk); }
+
+PyObject* spawn_from_parent(PyObject* iid, PyObject* origin_ship, PyObject* cells,
+                            PyObject* centroid_gu, PyObject* radius_gu, PyObject* parent_mass,
+                            PyObject* total) noexcept {
+    try {
+        return spawn_from_parent_body(iid, origin_ship, cells, centroid_gu, radius_gu,
+                                      parent_mass, total)
+            .release()
+            .ptr();
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+}
 
 // ── For the collision step's roster (Stage 11+12 Task C1) ──────────────────
 
@@ -533,6 +731,16 @@ PyObject* get_translate(PyObject* self, PyObject*) {
 // SetTranslateXYZ(x, y, z): `_loc = TGPoint3(float(x), float(y), float(z))`.
 PyObject* set_translate_xyz(PyObject* self, PyObject* const* args,
                             Py_ssize_t nargs, PyObject* kwnames) {
+    // AB-2 (checkpoint A sweep A10): the thread FIRST, before the
+    // arguments are bound or converted and before the compute check.
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "DebrisChunk.SetTranslateXYZ: off the main thread "
+                        "(the main thread); nothing was written");
+        return nullptr;
+    }
     static const char* const names[3] = {"x", "y", "z"};
     PyObject* v[3] = {nullptr, nullptr, nullptr};
     if (nargs > 3) {
@@ -622,9 +830,102 @@ PyObject* get_containing_set(PyObject* self, PyObject*) {
     return Py_NewRef(v);
 }
 
+// ── The native type ────────────────────────────────────────────────────────
+
+namespace {
+
+PyObject* is_immobile(PyObject*, PyObject*) { Py_RETURN_FALSE; }
+
+// No hull: a hit on a chunk damages nothing (the native damage entry).
+PyObject* get_hull(PyObject*, PyObject*) { Py_RETURN_NONE; }
+
+PyMethodDef g_methods[] = {
+    {"GetWorldLocation", cxx_errors::meth<&get_world_location>(), METH_NOARGS,
+     "The PIECE's centre (world, its set's coordinates), a fresh TGPoint3."},
+    {"GetTranslate", cxx_errors::meth<&get_translate>(), METH_NOARGS,
+     "The PIECE's centre, a fresh TGPoint3 (the same record read as "
+     "GetWorldLocation)."},
+    {"SetTranslateXYZ", cxx_errors::meth<&set_translate_xyz>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "SetTranslateXYZ(x, y, z): move the piece's centre (the record)."},
+    {"GetWorldRotation", cxx_errors::meth<&get_world_rotation>(), METH_NOARGS,
+     "The chunk's world rotation, a fresh TGMatrix3 (row-major, "
+     "column-vector convention)."},
+    {"GetVelocity", cxx_errors::meth<&get_velocity>(), METH_NOARGS,
+     "The chunk's velocity (GU/s), a fresh TGPoint3."},
+    {"GetRadius", cxx_errors::meth<&get_radius>(), METH_NOARGS,
+     "The chunk's collision radius, already its world size in GU "
+     "(collisions.world_radius does not scale it)."},
+    {"GetMass", cxx_errors::meth<&get_mass>(), METH_NOARGS,
+     "The chunk's mass: the parent's, by its share of the parent's cells."},
+    {"GetScale", cxx_errors::meth<&get_scale>(), METH_NOARGS,
+     "The RENDER scale of the parent's shared model (not a size factor)."},
+    {"GetObjID", cxx_errors::meth<&get_obj_id>(), METH_NOARGS,
+     "The chunk's own id (far above any SDK ObjID band)."},
+    {"GetContainingSet", cxx_errors::meth<&get_containing_set>(), METH_NOARGS,
+     "The set the piece's coordinates are expressed in: its parent's at "
+     "severance, or None."},
+    {"IsImmobile", cxx_errors::meth<&is_immobile>(), METH_NOARGS, "False: a chunk moves."},
+    {"GetHull", cxx_errors::meth<&get_hull>(), METH_NOARGS,
+     "None: a chunk has no hull, so a hit on it damages nothing."},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+PyObject* chunk_new(PyTypeObject* t, PyObject*, PyObject*) {
+    // object.__new__ with no arguments, as NativeBase's (native_base.cc
+    // nb_new): it initialises a managed-dict subclass's inline values.
+    static PyObject* no_args = PyTuple_New(0);
+    if (no_args == nullptr) return nullptr;
+    PyObject* o = PyBaseObject_Type.tp_new(t, no_args, nullptr);
+    if (o == nullptr) return nullptr;
+    Chunk* c = reinterpret_cast<Chunk*>(o);
+    c->key = -1;
+    c->parked = nullptr;
+    return o;
+}
+
+void chunk_dealloc(PyObject* o) {
+    // Only a released chunk dies: the live table holds every live one.
+    PyObject_GC_UnTrack(o);
+    Chunk* c = reinterpret_cast<Chunk*>(o);
+    delete c->parked;
+    c->parked = nullptr;
+    Py_TYPE(o)->tp_free(o);
+}
+
+int chunk_traverse(PyObject*, visitproc, void*) noexcept { return 0; }
+int chunk_clear_slots(PyObject*) { return 0; }
+
+bool ready_type() {
+    static bool ready = false;
+    if (ready) return true;
+    Py_SET_REFCNT(reinterpret_cast<PyObject*>(&g_type), 1);
+    g_type.tp_name = "_dauntless_host.DebrisChunkBase";
+    g_type.tp_basicsize = sizeof(Chunk);
+    g_type.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC;
+    g_type.tp_doc =
+        "A debris chunk's native part (debris_chunks.h): its record's key "
+        "while live, its released copy after; the record's getters.";
+    g_type.tp_new = cxx_errors::guarded<&chunk_new>;
+    g_type.tp_dealloc = cxx_errors::guarded<&chunk_dealloc>;
+    g_type.tp_traverse = cxx_errors::nothrow<&chunk_traverse>;
+    g_type.tp_clear = cxx_errors::guarded<&chunk_clear_slots>;
+    g_type.tp_methods = g_methods;
+    if (PyType_Ready(&g_type) < 0) return false;
+    ready = true;
+    return true;
+}
+
+}  // namespace
+
 void install(py::module_& m) {
-    g_n.ckey = intern("_ckey");
-    g_n.crow = intern("_crow");
+    if (!ready_type()) throw py::error_already_set();
+    Py_INCREF(&g_type);
+    if (PyModule_AddObject(m.ptr(), "DebrisChunkBase",
+                           reinterpret_cast<PyObject*>(&g_type)) < 0) {
+        Py_DECREF(&g_type);
+        throw py::error_already_set();
+    }
     g_n.cset = intern("_cset");
     g_n.origin_ref = intern("_origin_ref");
     g_n.iid = intern("iid");
@@ -637,6 +938,27 @@ void install(py::module_& m) {
           "Register a debris chunk's record (debris_chunks.h) and make it "
           "live, the newest: its key. `centroid` / `angular` may be None; "
           "an `iid` that is no InstanceId draws nothing.");
+    m.def("chunk_spawn_from_parent",
+          [](py::handle iid, py::handle origin_ship, py::handle cells, py::handle centroid_gu,
+             py::handle radius_gu, py::handle parent_mass, py::handle parent_occupied_cells) {
+              return spawn_from_parent_body(iid.ptr(), origin_ship.ptr(), cells.ptr(),
+                                            centroid_gu.ptr(), radius_gu.ptr(),
+                                            parent_mass.ptr(), parent_occupied_cells.ptr());
+          },
+          py::arg("iid"), py::arg("origin_ship"), py::arg("cells"), py::arg("centroid_gu"),
+          py::arg("radius_gu"), py::arg("parent_mass"), py::arg("parent_occupied_cells"),
+          "debris_chunk.spawn (debris_chunks.h THE SPAWN FROM A PARENT): the body of a "
+          "chunk the native side has already instanced, from its parent (an ObjectClass; "
+          "TypeError for any other); main thread only.");
+    m.def("chunk_key",
+          [](py::handle chunk) -> py::object {
+              const Chunk* c = as_chunk(chunk.ptr());
+              if (c == nullptr || c->key < 0) return py::none();
+              return py::int_(c->key);
+          },
+          py::arg("obj"),
+          "The live record's key of a DebrisChunk (its collision-store "
+          "key), None for a released chunk or any other object.");
     m.def("chunks_tick", &tick, py::arg("dt"),
           "The debris chunks' frame (debris_chunks.h THE TICK): the cap's "
           "eviction, the integration, the mask release, the transform push "
@@ -668,8 +990,8 @@ void install(py::module_& m) {
               const cb::ChunkRow& r = row_or_throw(chunk.ptr());
               py::tuple rot(9);
               for (int i = 0; i < 9; ++i) rot[i] = py::float_(r.rot[i]);
-              // Live: the record is a store row (not a released `_crow`).
-              const bool live = dict_item(chunk.ptr(), g_n.ckey) != nullptr;
+              // Live: the record is a store row (not the released copy).
+              const bool live = as_chunk(chunk.ptr())->key >= 0;
               return py::make_tuple(
                   v3(r.loc), rot, v3(r.vel),
                   r.ang_set ? v3(r.ang) : py::object(py::none()),
@@ -683,22 +1005,32 @@ void install(py::module_& m) {
           "set_handle, centroid|None, cells, live).");
     m.def("chunk_set",
           [](py::handle chunk, const std::string& what, py::handle value) {
+              store_offmain::require_main("chunk_set");  // AB-2: before the compute check
               cb::refuse_during_compute("chunk_set");
-              cb::ChunkRow& r = row_or_throw(chunk.ptr());
+              row_or_throw(chunk.ptr());  // no record: refused first
+              // Each value is converted BEFORE the record is taken: the
+              // conversion runs Python (a component's __float__, a
+              // __bool__) that may release the chunk and free its live row
+              // (checkpoint A sweep A9c).
               if (what == "loc") {
-                  r.loc = xyz(value);
+                  const V3 v = xyz(value);
+                  row_or_throw(chunk.ptr()).loc = v;
               } else if (what == "vel") {
-                  r.vel = xyz(value);
+                  const V3 v = xyz(value);
+                  row_or_throw(chunk.ptr()).vel = v;
               } else if (what == "ang") {
-                  r.ang_set = !value.is_none();
-                  if (r.ang_set) r.ang = xyz(value);
+                  const bool set = !value.is_none();
+                  const V3 v = set ? xyz(value) : V3{0.0, 0.0, 0.0};
+                  cb::ChunkRow& r = row_or_throw(chunk.ptr());
+                  r.ang_set = set;
+                  if (set) r.ang = v;
               } else if (what == "frame_hidden") {
                   const int t = PyObject_IsTrue(value.ptr());
                   if (t < 0) throw py::error_already_set();
-                  r.frame_hidden = t == 1;
+                  row_or_throw(chunk.ptr()).frame_hidden = t == 1;
               } else if (what == "set") {
-                  dict_set(chunk.ptr(), g_n.cset, value.ptr());
-                  row_or_throw(chunk.ptr()).set = frames_rows::handle_of(value);
+                  if (set_containing_set(chunk.ptr(), value.ptr()) < 0)
+                      throw py::error_already_set();
               } else {
                   throw py::value_error("chunk_set: unknown field " + what);
               }

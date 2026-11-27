@@ -3,6 +3,7 @@ damage (BC m_splashDamage) to a neighbour, and the warp-core breach that a
 hull-death cascade arms is VFX-only. Exercises objects.py routing +
 subsystem_cascade + ship_death + splash_damage + warp_core_breach together,
 with combat.apply_hit captured."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.objects import DamageableObject
@@ -22,15 +23,15 @@ class _Sub:
         self._max = max_condition if max_condition is not None else cond
         self._crit = critical
         self._pos = pos or TGPoint3(0.0, 0.0, 0.0)
-        self._destroyed = False
+        _sm.put(self, _destroyed=False)
 
     def GetCondition(self):    return self._c
     def SetCondition(self, v): self._c = v
     def GetMaxCondition(self): return self._max
     def IsCritical(self):      return 1 if self._crit else 0
     def GetPosition(self):     return self._pos
-    def SetDestroyed(self, v): self._destroyed = bool(v)
-    def IsDestroyed(self):     return self._destroyed
+    def SetDestroyed(self, v): _sm.put(self, _destroyed=bool(v))
+    def IsDestroyed(self):     return _sm.get(self, '_destroyed')
 
 
 class _Ship(DamageableObject):
@@ -38,7 +39,7 @@ class _Ship(DamageableObject):
         super().__init__()
         self._name = name
         self._loc = loc
-        self._radius = radius
+        _sm.put(self, _radius=radius)
         self._hull = hull
         self._power = power
         self._others = list(others)
@@ -46,7 +47,7 @@ class _Ship(DamageableObject):
     def GetName(self):           return self._name
     def GetWorldLocation(self):  return self._loc
     def GetWorldRotation(self):  return TGMatrix3()
-    def GetRadius(self):         return self._radius
+    def GetRadius(self):         return _sm.get(self, '_radius')
     def GetHull(self):           return self._hull
     def GetPowerSubsystem(self): return self._power
     def GetSubsystems(self):     return [self._hull, self._power, *self._others]
@@ -62,15 +63,21 @@ def _clean(monkeypatch):
     warp_core_breach.reset()
     subsystem_cascade.reset()
     ship_death.reset()
-    # The native drain calls the module's `detonate` by name (Stage 9+10
-    # Task C3); its native body reads the ships' rows, which these duck-typed
-    # ships' Python getters (GetPowerSubsystem, GetWorldLocation) are not.
-    # Each detonation is recorded instead: the breach's own VFX and its
-    # no-damage rule are tests/unit/test_warp_core_breach.py's, on real ships.
+    # The native drain's C detonate reads the ships' rows, which these
+    # duck-typed ships' Python getters (GetPowerSubsystem, GetWorldLocation)
+    # are not. Each detonation is recorded IN PLACE of it through the
+    # drain's TEST-ONLY seam (dq_set_detonate_observer; the drain calls the
+    # C detonate directly, OVR-1 fix round 2 F4c): the breach's own VFX and
+    # its no-damage rule are tests/unit/test_warp_core_breach.py's, on real
+    # ships.
+    import _dauntless_host as _h
     _detonated.clear()
-    monkeypatch.setattr(warp_core_breach, "detonate",
-                        lambda ship, ship_instances=None: _detonated.append(ship))
-    yield
+    _h.dq_set_detonate_observer(
+        lambda ship, ship_instances, body: _detonated.append(ship))
+    try:
+        yield
+    finally:
+        _h.dq_set_detonate_observer(None)
     warp_core_breach.reset()
     subsystem_cascade.reset()
     ship_death.reset()
@@ -189,7 +196,11 @@ def test_neighbour_breach_does_not_rearm_lingering_wreck(monkeypatch):
         assert [e["phase"] for e in _hulk_entries()] == ["hulk"], (
             "wreck should be a hulk after the throes"
         )
-        assert wreck._dead, "wreck._dead should be True after throes expire"
+        # The death walk calls DamageableObject's C SetDead (Ruling OVR-1
+        # slice 4g, option A: the subclass's SetDead override is a Python
+        # caller's only), so the dead flag is the engine's own.
+        assert DamageableObject.IsDead(wreck), \
+            "the wreck should be dead after throes expire"
 
         # --- Step 2: arm the wreck to represent its own prior warp-core breach
         # (the zero-crossing hook would have done this; we do it explicitly here

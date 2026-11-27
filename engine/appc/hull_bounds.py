@@ -24,11 +24,9 @@ Why it matters: **concavity**. A starbase's docking bay is a void BETWEEN hull
 pieces. Measured against the real geometry, `FinishedUndocking` leaves the ship
 ~125 GU from the starbase centre while the model-wide bound is ~150 GU — so with
 one sphere the ship reads as *inside the station* for the whole flight out, and
-`collision_avoidance` flags it every tick (its `_need_to_avoid` returns True
-unconditionally for anything already within personal_space + radius). You cannot
-steer out of something you are inside, so the evasive scorer picks an arbitrary
-heading and commands full impulse. Against the pieces the bay is simply empty
-space and none of that happens — no special case required.
+the collision test reads it as touching the station. Against the pieces the
+bay is simply empty space — no special case required. (Collision is the only
+consumer: avoidance uses the single model-wide radius, not these pieces.)
 
 Spheres are cached in world units at ``GetScale() == 1`` (raw NIF units times
 BC_MODEL_SCALE, the same flat factor `_ship_world_matrix` applies), matching how
@@ -126,7 +124,7 @@ def push_native_pieces(ship, table_names=None) -> None:
     """Mirror the cached pieces into the C++ collision store, exactly as
     cached (body frame, GU at scale 1). Pieces of a detached part are not
     pushed. `table_names` is the name tuple of the ship's mirror pose table
-    (default: derived from has_posed_parts and native_combat._pose_names);
+    (default: derived from has_posed_parts and the C pose names);
     () means the table is empty and every slot is -1. Otherwise a tagged
     piece's slot is its part's index in `table_names`, else -1. A ship with
     no mirror row pushes nothing; no cached pieces clears, while cached
@@ -134,21 +132,21 @@ def push_native_pieces(ship, table_names=None) -> None:
     still True)."""
     from engine.appc import native_combat as nc
     from engine.appc import part_severance
-    h = ship.__dict__.get("_nslot")
     h_mod = nc._h
-    if h is None or h_mod is None or not hasattr(h_mod, "combat_coll_set_pieces"):
+    h = h_mod.handle_of(ship)
+    if h is None or not hasattr(h_mod, "combat_coll_set_pieces"):
         return
     cached = ship.__dict__.get(_ATTR) or ()
     if table_names is None:
-        if cached and nc._posed_flag(ship):
+        if cached and h_mod.part_posed_flag(ship):
             # The names the mirror's table was last pushed with, once the
-            # leaf is known (native_combat._slot_names): a rig whose order
+            # leaf is known (THE SLOT NAMES, part_slots.h): a rig whose order
             # changed keeps its old table until the next resolution, and
             # the pieces must index THAT table. Before the leaf: what
             # _pose_names gives, which is what was pushed.
-            table_names = nc._slot_names.get(h)
+            table_names = h_mod.part_slot_names(h)
             if table_names is None:
-                table_names = nc._pose_names(ship)
+                table_names = h_mod.part_pose_names(ship)
         else:
             table_names = ()
     rows = []
@@ -386,7 +384,7 @@ def bound_radius(ship) -> float:
     being used to justify a rest-pose-only maximum. The asymmetry is still
     true — but a rest-only maximum UNDER-states a deflected wing, which is
     the unsafe direction: a Bird of Prey with its wings down pokes outside
-    its own gate, and `collision_avoidance` can drop a pair whose wings
+    its own gate, and a collision gate can drop a pair whose wings
     really do reach.
 
     STILL ONE MEMO, computed once. Deliberately NOT a function of the ship's

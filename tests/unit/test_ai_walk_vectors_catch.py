@@ -22,6 +22,8 @@ from engine.appc import ai
 from engine.appc.ships import ShipClass
 
 from tests.helpers import ai_walk_vectors as awv
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -58,7 +60,7 @@ def _ship(name):
 
 def _leaf(ship, name, **kw):
     node = ai.PlainAI_Create(ship, name)
-    node._script_instance = _Leaf(node, **kw)
+    ai_fields.set(node, "_script_instance", _Leaf(node, **kw))
     return node
 
 
@@ -114,10 +116,10 @@ def _node_state(row, node):
 def test_the_truth_fields_read_as_bool(monkeypatch):
     ship = _ship("T")
     seq = ai.SequenceAI_Create(ship, "Seq")
-    seq._interruptable = 1
-    seq._skip_dormant = 1
+    ai_fields.set(seq, "_interruptable", 1)
+    ai_fields.set(seq, "_skip_dormant", 1)
     ship.SetAI(seq)
-    ship._use_target_offset = 1
+    ship_members.put(ship, _use_target_offset=1)
     row = _snapshot_of(ship, monkeypatch)
     state = _node_state(row, seq)
     assert state["_interruptable"] is True
@@ -158,7 +160,7 @@ _CLASS_FIELDS = {
 
 _SHIP_FIELDS = ("_target", "_target_subsystem", "_use_target_offset",
                 "_manual_target_offset", "_speed_setpoint", "_turn_goal",
-                "_stationary", "_insystem_warp_transit", "_alert_level")
+                "_stationary", "_alert_level")
 
 
 @pytest.mark.parametrize("cls", list(_CLASS_FIELDS), ids=lambda c: c.__name__)
@@ -177,10 +179,11 @@ def test_every_class_reads_its_stage7c_fields_non_absent(cls, monkeypatch):
                 if row["fields"].get(f, awv._ABSENT) == awv._ABSENT]
 
 
-def test_the_snapshot_reads_the_stage7c_fields_through_the_attribute(
+def test_the_snapshot_reads_the_record_members_not_an_attribute(
         monkeypatch):
-    """A field the row owns has no ``__dict__`` entry: a class property
-    stands in for the owned descriptor, and the snapshot must read it."""
+    """A record member has no Python attribute (C runtime phase 2 Task 17):
+    the snapshot reads it through the native field read, so a class
+    property of the same name standing beside it is not what it reads."""
     probe = ("owned", "probe")
 
     class ProbeList(ai.PriorityListAI):
@@ -194,8 +197,8 @@ def test_the_snapshot_reads_the_stage7c_fields_through_the_attribute(
         monkeypatch.setattr(ProbeList, name,
                             property(lambda self, v=probe: v), raising=False)
     state = _node_state(_snapshot_of(ship, monkeypatch), node)
-    assert state["_ship"] == awv._norm(probe)
-    assert state["_ais"] == awv._norm(probe)
+    assert state["_ship"] == awv._norm(ship)
+    assert state["_ais"] == awv._norm(())
     assert state["_interruptable"] is True
 
 
@@ -409,12 +412,12 @@ def test_an_unnamed_object_carries_its_first_seen_identity():
 def test_a_kept_object_swapped_for_an_equal_one_is_seen(monkeypatch):
     ship = _ship("K")
     pre = ai.PreprocessingAI_Create(ship, "Pre")
-    pre._preprocessing_instance = _Unnamed()
+    ai_fields.set(pre, "_preprocessing_instance", _Unnamed())
     ship.SetAI(pre)
     rec = awv.recorder_for(awv.synthetic_scene(monkeypatch, [ship]))
     with awv.identities():
         first = rec.snapshot()
-        pre._preprocessing_instance = _Unnamed()      # same type, new object
+        ai_fields.set(pre, "_preprocessing_instance", _Unnamed())  # same type, new object
         second = rec.snapshot()
     key = awv.node_key(pre)
     assert (first["ships"] != second["ships"]), "identity swap unseen"
@@ -428,16 +431,20 @@ def test_the_int_fields_keep_their_raw_type(monkeypatch):
     # Owned since Stage 7c Task 2 (an OwnedScalar(int)): True is stored, and
     # read, as int(True), so the recorded engine writes (SetStationary's
     # int()) read as they always did.
-    ship._stationary = True
+    ship_members.put(ship, _stationary=True)
     fields = _snapshot_of(ship, monkeypatch)["fields"]
     assert fields["_stationary"] == ("int", 1) == awv._norm(1)
-    assert fields["_alert_level"] == awv._norm(ship._alert_level)
+    assert fields["_alert_level"] == awv._norm(ship_members.get(ship, "_alert_level"))
 
     # The recorder keeps a read's raw type: a bool read still shows as a
-    # bool (the descriptor swapped for a plain class attribute True, for
-    # this snapshot only).
+    # bool (the record's raw read answering True, for this snapshot only;
+    # the record itself stores an int).
+    raw = ship_members.get
     with monkeypatch.context() as mp:
-        mp.setattr(ShipClass, "_stationary", True)
+        mp.setattr(awv.ship_members, "get",
+                   lambda obj, name, *d: True if (
+                       obj is ship and name == "_stationary")
+                   else raw(obj, name, *d))
         fields = _snapshot_of(ship, mp)["fields"]
     assert fields["_stationary"] is True              # not 1: a bool shows
 

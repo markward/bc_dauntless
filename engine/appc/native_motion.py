@@ -1,20 +1,27 @@
-"""Kernel M, the native ship-motion step (native motion phase 2).
+"""Kernel M, the native ship-motion step (native motion phase 2), and the
+motion stage's driver (``tick_all_ship_motion``, ``tick_tractors``: C
+runtime phase 2 Task 14 moved them here from the deleted ship_motion.py).
 
 The kernel (native/src/combat/src/motion_step.cc) is a bit-exact port of
 the Python ``_step_ship_motion`` (the motion law's acceleration included:
 ``step_vector_velocity``, ``_no_thrust``; a stored turn goal's steering:
 ``ShipClass._steer_turn_goal``) and drift step, both deleted from the
 engine in native App layer Stage 3e Task 11 and frozen in
-tests/helpers/oracle_motion.py; it writes the
+tests/helpers/oracle_motion.py (the law it calls in
+tests/helpers/ship_motion_oracle.py since C runtime phase 2 Task 14, which
+made kernel M's law -- motion_step.h ``motion_law`` -- the one the SDK's
+ShipClass motion API and the player's helm call too); it writes the
 transform store and the mirror rows itself, and nothing more: the motion
 fields it writes (``_current_speed``, ``_current_angular_velocity``,
 ``_velocity``, ``_drift_velocity``, ``_motion_vel``, ``_acceleration``, the
 angular setpoint and turn fraction, ``_turn_goal_owns_setpoint``) are OWNED
 by the rows (native App layer Stage 3c, spec 2026-11-14 section 4.1; our
-design), so Python reads them there through their descriptors and no write
-reaches a Python object. Its binding: ``combat_motion_step``.
+design), so Python reads them there (through their descriptors, or, for the
+speed record, the setpoints, the turn goal and its flag, no attribute at
+all since T20 slice 20-M1: the ship's native record) and no write reaches
+a Python object. Its binding: ``combat_motion_step``.
 
-THE DRIVER. ``ship_motion.tick_all_ship_motion`` calls ``step_all`` every
+THE DRIVER. ``tick_all_ship_motion`` calls ``step_all`` every
 tick: there is no switch (native App layer Stage 3c deleted the motion
 environment switch; spec 2026-11-14 section 4.3). The Python copy of
 the step is a frozen oracle, tests/helpers/oracle_motion.py, that the
@@ -26,15 +33,17 @@ differentials install.
   order as the stage begins (pushed by every write of that dict), each
   set's ``_objects`` entries with multiplicity snapshotted when the walk
   reaches the set, each member's class (the index's ship and rock flags,
-  pushed at add and by ``native_combat.reclassify``) and handle read when
-  its row is scanned -- one kernel call per set segment, and returns only
-  to stop for a row Python must run:
-    - ``WARP_ROW``: ``warp_flight.step(ship, dt)`` in Python, counted
-      ``motion_warp_rows`` (section 4.4: the one Python stop left in the
-      walk, open for the warp stage). True: the flight owned the tick
-      (``ship_motion._no_thrust``); resume at the next row (``_NEXT``).
-      False (an "ai" flight holding for its parts): resume AT the row, past
-      its warp check (``_RESUME_AT``).
+  pushed at add; the rock flag also by its writer) and handle read when
+  its row is scanned -- one kernel call per set segment, in ONE binding
+  call for the whole stage: no Python row is left in the walk.
+    - ``WARP_ROW`` (an in-system warp flight) is flown natively inside the
+      binding (C runtime phase 2 Task 15: native/src/host/travel_native.h
+      flight_step; it was ``warp_flight.step`` in Python), counted
+      ``motion_warp_rows``. The flight may post ET_IN_SYSTEM_WARP, whose SDK
+      handlers run at once: THE STOP-AND-CALLOUT (spec 2026-11-21 section
+      10), the walk stopped at the row so the post keeps its place. Flown:
+      no thrust, the walk resumes after the row; an "ai" flight holding for
+      its parts: resumed AT the row, past its warp check.
     - Stage 3e Task 6 deleted the other stop, PYTHON_ROW: a ROW-LESS ship
       (NoRow: it never had one, or a test's forget_rows took it; Stage 3e
       deleted native_combat._drop) and one whose impulse engine or pod (or
@@ -45,18 +54,18 @@ differentials install.
       frozen oracle (tests/helpers/oracle_motion.py) is the reference.
   The walk holds no Python object (Stage 3e Task 7, spec 2026-11-14-
   native-app-stage3e-close section 5; our design): its members are the set
-  index's keys, handles and flags, and a stop or a refusal comes back as a
-  handle, resolved here through the weak row object table
-  (``native_combat.row_object``). A ship collected mid-walk (only a warp
-  row's Python can drop its last reference) is still stepped natively,
-  its row living until the drain; only its warp step is skipped that tick
-  (the ruling), counted ``collected_skips``.
-  The player's handle is read before every call. After a warp row's
-  Python ran, the native walk re-reads the rest of the set from that
-  set's snapshot (class, handle), so a handler inside a warp row's Python
-  that deletes, retargets or creates a ship, or changes the player, is seen
-  by the later rows exactly as the Python loop saw it. Later sets are read
-  when reached. ``native_calls`` counts kernel calls (set segments).
+  index's keys, handles and flags; a warp row's ship is resolved through
+  the weak row object table for its flight. A ship collected mid-walk
+  (only a warp row's handler can drop its last reference) is still stepped
+  natively, its row living until the drain; only its flight is skipped that
+  tick (the ruling), counted ``collected_skips``.
+  The player's handle is asked (``_player_handle``) at the start and after
+  each warp row. After a warp row the native walk re-reads the rest of the
+  set from that set's snapshot (class, handle), so a handler of the
+  flight's post that deletes, retargets or creates a ship, or changes the
+  player, is seen by the later rows exactly as the Python loop saw it.
+  Later sets are read when reached. ``native_calls`` counts kernel calls
+  (set segments).
 
 * REFUSALS (section 4.3, our design). A row the kernel cannot answer as
   Python would (Unrepresentable, FallBack -- where Python would raise --,
@@ -67,17 +76,16 @@ differentials install.
 
 * No override gate (the Appc contract, Mark 2026-11-13): a Python subclass,
   instance attribute or patch of the motion surface (the ship's, its impulse
-  engine's, the pods', the warp engine's, ship_motion's or drift's
-  functions) was never seen by BC's engine, and kernel M ignores it.
+  engine's, the pods', the warp engine's or the motion law's functions)
+  was never seen by BC's engine, and kernel M ignores it.
 
 * A RAISE out of ``combat_motion_step`` (a bad_alloc mid-walk, the GIL
-  probe's throw) or out of a warp row's ``warp_flight.step`` (the one
-  Python the walk stops for) propagates; the rows the kernel committed stay
-  committed (the rows own their fields), nothing more runs this tick, and
-  the walk's snapshot is dropped (``_END``).
+  probe's throw, or a handler of a flight's post) propagates; the rows the
+  kernel committed stay committed (the rows own their fields), nothing more
+  runs this tick, and the walk's snapshot is dropped (in the binding).
 """
 import App
-from engine.appc import native_combat, ship_motion, warp_flight
+from engine.appc import native_combat, tractor
 from engine.core import frame_profiler as _prof
 
 try:
@@ -103,9 +111,9 @@ _KERNEL_M = 5
 
 # ── The counts ───────────────────────────────────────────────────────────────
 
-#: "collected_skips": Python hand-offs passed over because the object under
-#: a roster handle was collected (or, in a test, lost its row) since its set
-#: was reached: a warp row's warp_flight.step here, and the subsystem
+#: "collected_skips": hand-offs passed over because the object under a
+#: roster handle was collected (or, in a test, lost its row) since its set
+#: was reached: a warp row's flight here, and the subsystem
 #: stage's after-walk articulation push (native_subsystems; the Stage 3e
 #: rulings: only the hand-off is lost, its row is stepped natively). Not a
 #: refusal (the row lives). 0 in stock.
@@ -180,7 +188,7 @@ def close_published() -> None:
 
 
 def publish_stage() -> None:
-    """The end of ``ship_motion.tick_all_ship_motion`` (the oracle's stage
+    """The end of ``tick_all_ship_motion`` (the oracle's stage
     too): publish the native roster's ships (no Python roster; native App
     layer Stage 3c, Task 7). Raises before configure(), as the other
     native stages do (native_combat._require_live; Stage 7a)."""
@@ -192,7 +200,7 @@ def publish_stage() -> None:
 
 def counts() -> dict:
     """Since the last reset(): ``native_calls`` (kernel M calls: set segments),
-    ``motion_warp_rows`` (warp_flight.step run for a warp row),
+    ``motion_warp_rows`` (in-system warp flights flown for a warp row),
     ``collected_skips`` (hand-offs lost to a collected object: a warp row's
     step, the articulation after-walk push; 0 in stock) and
     ``motion_refusals`` ({"no_row" (a row-less ship or rock) |
@@ -238,63 +246,72 @@ def _refused(refused) -> None:
 
 # ── The stage ────────────────────────────────────────────────────────────────
 
-# combat_motion_step's modes (host_bindings.cc kMotionWalk*): begin the
-# stage's walk; go on after the stopped row; go on AT it, past its warp
-# check; drop a walk a raise left behind.
-_START, _NEXT, _RESUME_AT, _END = 0, 1, 2, 3
+def tick_all_ship_motion(dt: float) -> None:
+    """Advance every live ship's motion by `dt` seconds (``gl.motion``).
+
+    Kernel M flies the stage (``step_all``); there is no switch (native App
+    layer Stage 3c). Rocks are excluded from the motion rows -- a rock's
+    motion is never AI-driven (rock-class spec §1) -- but the tractor step's
+    roster includes them. A row-less ship is a counted refusal (native App
+    layer Stage 3e Task 6): it holds still. The frozen Python step for the
+    differentials is tests/helpers/oracle_motion.py.
+
+    Then the tractor force (tick_tractors), then the publish.
+    """
+    step_all(dt)
+    # After every row, before the publish: the tractor force is the stage's
+    # other pose writer (Mark 2026-11-04), so the published poses hold it.
+    tick_tractors(dt)
+    # Last: the tick's poses, for later phases.
+    with _prof.scope("motion.publish"):
+        publish_stage()
+
+
+def tick_tractors(dt: float) -> None:
+    """The tractor force step for one tick (``tractor.advance_tractors``:
+    the native step, tractor_force.h), over the whole native ship roster,
+    rocks included, in ``iter_ships()`` order (read in C++: native App layer
+    Stage 3c, Task 7) -- the roster the host's combat step passed when the
+    force ran there (``cb.tractors``, after K2). It runs here, in the
+    motion stage, so motion is the only ship-pose writer (Mark 2026-11-04):
+    a beam the K1 tractor walk grips in a tick's combat step first pulls in
+    the next tick's motion stage, and a headless GameLoop moves tractored
+    ships too. In the host that is the NEXT FRAME: a frame runs all its
+    GameLoop ticks before its combat steps (perf-cadences-and-latency.md).
+    No-op for ships without a firing tractor."""
+    with _prof.scope("motion.tractors"):
+        tractor.advance_tractors(None, dt)
+
+
+# combat_rock_drift_step's modes (host_bindings.cc kMotionWalk*): begin the
+# stage's walk; drop a walk a raise left behind.
+_START, _END = 0, 3
 
 
 def _player_handle() -> int:
     p = App.Game_GetCurrentPlayer()
     if p is None:
         return -1
-    d = getattr(p, "__dict__", None)
-    h = -1 if d is None else d.get("_nslot", -1)
-    return h if type(h) is int else -1
+    h = _h.handle_of(p)
+    return -1 if h is None else h
 
 
 def step_all(dt: float) -> None:
-    """One motion stage by kernel M over the native roster (module
-    docstring). The registered set manager is checked in C++ at the walk's
-    start (the roster's begin: sets.current_manager_sync made natively)."""
-    step = _h.combat_motion_step
-    mode = _START
-    finished = False
+    """One motion stage by kernel M over the native roster, its in-system
+    warp rows flown natively (module docstring). The registered set manager
+    is checked in C++ at the walk's start (the roster's begin:
+    sets.current_manager_sync made natively)."""
     try:
-        while True:
-            # Includes the kernel's compute (motion.kernel).
-            with _prof.scope("motion.step"):
-                stop, handle, refused, calls = step(_player_handle(), dt,
-                                                    mode)
-            _counts["native_calls"] += calls
-            if refused:
-                _refused(refused)
-            if stop == DONE:
-                finished = True
-                return
-            # WARP_ROW, the one stop left. The stop is a handle (the native
-            # roster holds no Python object; Stage 3e Task 7): a ship
-            # collected mid-walk resolves to None, and its warp step, which
-            # needs the object, is skipped this tick; its row (live until
-            # the drain) is stepped natively, past its warp check (the
-            # ruling; our design).
-            ship = _ship_of(handle)
-            if ship is None:
-                count_collected_skip()
-                mode = _RESUME_AT
-                continue
-            _counts["motion_warp_rows"] += 1
-            if warp_flight.step(ship, dt):
-                ship_motion._no_thrust(ship)
-                mode = _NEXT
-            else:
-                mode = _RESUME_AT
-            del ship
+        # Includes the kernel's compute (motion.kernel) and the flights.
+        with _prof.scope("motion.step"):
+            refused, calls, warp_rows, collected = _h.combat_motion_step(
+                _player_handle, dt)
+        _counts["native_calls"] += calls
+        _counts["motion_warp_rows"] += warp_rows
+        _counts["collected_skips"] += collected
+        if refused:
+            _refused(refused)
     finally:
-        if not finished:
-            # A raise (the kernel's or a warp row's) left the walk's
-            # snapshot behind: drop it, so it keeps nothing alive.
-            step(-1, dt, _END)
         ms, n = _h.combat_compute_take(_KERNEL_M)
         if n and _prof._enabled:
             where = _prof.open_scope()
@@ -347,7 +364,7 @@ def warp_sub_step(sub, dt: float, part: int) -> None:
     """One warp engine's step_dewarp_drive (`part` 0) or tick_transition (1)
     natively (``combat_warp_sub_step``), as the Python methods are called;
     a row-less one is refused and counted ``no_row``."""
-    h = sub.__dict__.get("_nslot")
+    h = _h.handle_of(sub)
     if h is None:
         warp_refused(((-1, "no_row", -1),))
         return

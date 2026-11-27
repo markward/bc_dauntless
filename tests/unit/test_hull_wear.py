@@ -3,10 +3,12 @@ per-instance damage store. Projectile and collision wear is sent on every hit
 (the store merges co-located hits); only phaser ticks accumulate, in the ship's
 BODY frame."""
 import pytest
+from tests.helpers import swallow_observer
 
 from engine.appc import hit_feedback, hull_hit_smoke, hull_wear
 from engine.appc.math import TGPoint3
 from tests.helpers import game_clock
+from tests.helpers import part_check
 from tests.helpers.hit_present_spy import (
     mark_eligible, observe, present, ship as make_ship)
 
@@ -254,7 +256,6 @@ def test_a_failing_wear_path_keeps_the_decal_and_severance(fake, monkeypatch):
     it (here the after_wear callout's swallow itself failing) costs neither
     the scorch before it nor the part attribution after it."""
     from engine import dev_mode
-    from engine.appc import hull_breakup, part_severance
 
     def _boom(*a, **k):
         raise RuntimeError("wear path failed")
@@ -264,11 +265,10 @@ def test_a_failing_wear_path_keeps_the_decal_and_severance(fake, monkeypatch):
         logged.append(ctx)
         if ctx == "hull_breakup.after_wear":
             raise RuntimeError("the swallow failed too")
-    monkeypatch.setattr(hull_breakup, "after_wear", _boom)
-    monkeypatch.setattr(dev_mode, "log_swallowed", _log)
+    part_check.after_wear(monkeypatch, _boom)
+    swallow_observer.intercept(monkeypatch, _log)
     severance = []
-    monkeypatch.setattr(part_severance, "record_hit",
-                        lambda *a, **k: severance.append(a))
+    part_check.record_hit(monkeypatch, lambda *a, **k: severance.append(a))
     ship = _Ship()
     mark_eligible(ship)
     _hit(ship)
@@ -298,10 +298,8 @@ def test_light_phaser_fire_leaves_no_wear(fake):
 def severance(monkeypatch):
     """Every part-severance share the body records; `eligible(ship)` marks
     a ship's row eligible (K4's verdict, which the body reads)."""
-    from engine.appc import part_severance
     got = []
-    monkeypatch.setattr(part_severance, "record_hit",
-                        lambda *a, **k: got.append(a))
+    part_check.record_hit(monkeypatch, lambda *a, **k: got.append(a))
     return got
 
 
@@ -350,10 +348,9 @@ def test_wear_reaching_the_store_asks_for_severed_parts(fake, clock, monkeypatch
     """Projectile wear and a flushed phaser entry both hand the ship to
     hull_breakup.after_wear AFTER the wear is in the store (the native part
     check reads the store)."""
-    from engine.appc import hull_breakup
     asked = []
-    monkeypatch.setattr(
-        hull_breakup, "after_wear",
+    part_check.after_wear(
+        monkeypatch,
         lambda ship, iid, *a, **k: asked.append(
             (ship, (iid.index, iid.generation), len(fake.wear),
              len(fake.body_wear))))

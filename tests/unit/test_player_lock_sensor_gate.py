@@ -17,6 +17,7 @@ multiplies by GetNormalPowerPercentage() — so range collapses to 0.0 and
 can_detect fails on ``r <= 0.0``, whether or not the subsystem also reports
 _is_offline.
 """
+from tests.helpers import sub_members as _sm
 import App
 
 from engine.appc.placement import PlacementObject
@@ -26,6 +27,13 @@ from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem
 from tests.helpers.cloak_geometry import assert_outside
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.mapped_regions import load_region
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _scene(separation_gu=50.0):
@@ -63,7 +71,7 @@ def test_lock_drops_when_sensors_lose_all_power():
     # Mark's repro: drag sensor power to 0% and the target list empties, but
     # the lock used to survive.
     player, _, sensors = _scene()
-    sensors._power_factor = 0.0
+    _sm.put(sensors, _power_factor=0.0)
     clear_undetectable_player_lock(player)
     assert player.GetTarget() is None
 
@@ -71,7 +79,7 @@ def test_lock_drops_when_sensors_lose_all_power():
 def test_lock_survives_partial_sensor_power():
     # Degraded, not blind: range shrinks but the target is still well inside it.
     player, enemy, sensors = _scene()
-    sensors._power_factor = 0.5
+    _sm.put(sensors, _power_factor=0.5)
     clear_undetectable_player_lock(player)
     assert player.GetTarget() is enemy
 
@@ -159,7 +167,7 @@ def test_lock_survives_a_nav_point_beyond_sensor_range():
     # A waypoint/placement is a nav marker, not a ship -- it has no sensors
     # to lose and cannot "leave range" of anything. Mirrors the planet case.
     player, _, sensors = _scene()
-    sensors._power_factor = 1.0
+    _sm.put(sensors, _power_factor=1.0)
     nav = PlacementObject()
     nav.SetName("Nav Point")
     nav.SetTranslateXYZ(0, 50000.0, 0)   # far past the 1000 GU base range

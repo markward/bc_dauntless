@@ -9,11 +9,13 @@ Task 7 adds the fire-gate helpers (``make_ship_with_two_tubes``,
 ``LiveTarget``-position helpers, and the game-clock drivers) used by
 tests/unit/test_torpedo_fire_gates.py.
 """
+from tests.helpers import sub_members as _sm
 import math as _math
 
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
+from tests.helpers import ship_members
 
 
 def LiveTarget(x, y, z):
@@ -40,23 +42,23 @@ def system_with_tubes(num_tubes, *, target=None, rot=None):
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     if rot is not None:
         ship.SetMatrixRotation(rot)
-    ship._target = target
-    ship._target_subsystem = None
+    _sm.put(ship, _target=target)
+    ship_members.put(ship, _target_subsystem=None)
 
     parent = TorpedoSystem("Torpedoes")
     parent.TurnOn()
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(prop)
-    parent._parent_ship = ship
-    ship._torpedo_system = parent
+    _sm.put(parent, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=parent)
 
     for i in range(num_tubes):
         tube = TorpedoTube("Torpedo %d" % i)
-        tube._max_ready = 1
+        _sm.put(tube, _max_ready=1)
         tube._resize_slots()    # as ships.py sizes a hardpoint tube's
-        tube._num_ready = 1
-        tube._reload_delay = 40.0
+        _sm.put(tube, _num_ready=1)
+        _sm.put(tube, _reload_delay=40.0)
         parent.AddChildSubsystem(tube)
     return parent, ship
 
@@ -124,6 +126,6 @@ def arm(system, ship=None, script="Tactical.Projectiles.PhotonTorpedo"):
         prop = WeaponSystemProperty(system.GetName())
         prop.SetTorpedoScript(0, script)
         system.SetProperty(prop)
-    system._parent_ship = ship
-    ship._torpedo_system = system
+    _sm.put(system, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=system)
     return ship

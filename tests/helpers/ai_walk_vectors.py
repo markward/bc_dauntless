@@ -23,7 +23,9 @@ reaches:
 
 * PlainAI: ``GetScriptInstance``, logged only for a call made while the
   node's ``_script_instance`` is None (the native walk reads
-  ``_script_instance`` and calls the method only then); the script
+  ``_script_instance`` and calls the method only then: its C function, so
+  the walk's call is logged by the App-call observer, the wrapper's Python
+  callers'); the script
   instance's ``Update`` / ``GetNextUpdateTime`` / ``GotFocus`` /
   ``LostFocus`` / ``Reset``;
 * PreprocessingAI: the preprocessor method named by ``_preprocessing_method``
@@ -50,14 +52,30 @@ reaches:
 * BuilderAI: each ``BuilderCreateN`` in its module.
 
 Module-level glue is wrapped for the run with a ``MonkeyPatch``:
-``ai_driver._ensure_select_target_initialized``,
-``ai_driver._sync_fire_script_target_subsystem``, ``ai_driver.fire_ai_done``,
-``ai_driver._report_script_error`` and ``random.choice``. ``ClearAI`` /
-``SetAI`` are wrapped on each ship. The "this ship's tree was walked" marker
+``ai_driver._report_script_error``. ``fire_ai_done``,
+``_ensure_select_target_initialized`` and
+``_sync_fire_script_target_subsystem`` are logged through their TEST-ONLY C
+observers (``ai_set_fire_ai_done_observer``, Ruling OVR-5;
+``ai_set_ensure_select_observer``, Ruling OVR-1 slice 3;
+``fire_sync_set_observer``, slice 3e): the native
+callers call their C bodies directly, never the module attribute, and the
+observer sees every call, native or Python, at the point the retired
+module wrapper did (RandomAI's pick is no longer
+``random.choice``: C runtime phase 2 Task 4 draws it natively from the C
+game stream, so it has no Python call to log). ``ClearAI`` /
+``SetAI`` are wrapped on each ship (Python callers); the roster's root
+end calls ShipClass's C ClearAI (Ruling OVR-1 slice 4g), logged under the
+same name through the TEST-ONLY App-call observer
+(``method_table_set_call_observer``; a scene's stand-in:
+:func:`clear_ai_stand_in`). The "this ship's tree was walked" marker
 (:func:`walked_ticks`) is ``("mark", "root.walk", <ship>)``: ``GetShip`` on
 each ship's current root is wrapped to carry it, and the TEST-ONLY walk
 observer (``aitree_set_walk_observer``), which the walk calls where it
-dispatches a node, logs the mark for a node carrying that wrapper.
+dispatches a node, logs the mark for a node carrying that wrapper; so does
+the TEST-ONLY observer of the SDK's ``self.pCodeAI.GetShip()`` as native
+code makes it (``ai_set_get_ship_observer``, OVR-1 slice 3e: the target
+rating and TestCourseOverride call the node's C GetShip, never the
+wrapper).
 Entries are ``("call", name, who, args, kwargs)``, then ``("ret", name, who,
 value)`` or ``("raise", name, who, exception type)``: nesting is visible.
 
@@ -82,16 +100,19 @@ A test walks a scene through :func:`walk_case` (and holds a plain value
 through :func:`value_case`): checked against the case's vector, or, in a
 recording run (``tools/record_ai_walk_vectors.py``), recorded as it.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import functools
 import itertools
 import pickle
-import random
 import weakref
 import zlib
 from collections import Counter
 from collections.abc import Sequence
 
 import pytest
+
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 #: A field that does not exist (no attribute, no dict key). Not a str, so
 #: no real field value can collide with it; a one-item tuple, which no
@@ -172,6 +193,15 @@ class identities:
         return False
 
 
+def _kind_name(v) -> str:
+    """An object's kind as the vectors name it: its class name, except a
+    rock's, which is "RockClass" -- the recorded name of the deleted shadow
+    class (rock-ness is the record's flag since C runtime phase 2 Task 12;
+    rocks_native.h), so the vectors keep their text."""
+    import _dauntless_host as h
+    return "RockClass" if h.object_is_rock(v) else type(v).__name__
+
+
 def _norm(v, depth=0):
     """A value as a comparable, repr-stable tuple/scalar: floats by hex, AI
     nodes and conditions by id offset (:data:`_BASES`), ships by name, points
@@ -218,7 +248,7 @@ def _norm(v, depth=0):
     get_name = getattr(type(v), "GetName", None)
     if get_name is not None:
         try:
-            return ("obj", type(v).__name__, v.GetName())
+            return ("obj", _kind_name(v), v.GetName())
         except Exception:                                   # noqa: BLE001
             pass
     k = _IDENT[0].token(v)
@@ -253,6 +283,38 @@ class _EvalWrap:
 _NODE_METHODS = ("ForceUpdate", "Reset")
 #: Script-instance hooks.
 _HOOKS = ("Update", "GetNextUpdateTime", "GotFocus", "LostFocus", "Reset")
+
+
+#: A scene's stand-ins for C glue the walk calls directly (Ruling OVR-1
+#: slice 3): name -> fn(inst, body), run in place of the body by the
+#: recorder's observer (it holds the one C observer slot), logged as the
+#: retired module wrapper logged the scene's patch of the name.
+_STAND_INS = {}
+
+
+def select_stand_in(mp, fn):
+    """A scene's ``fn(inst, body)`` in place of
+    ``_ensure_select_target_initialized``'s C body during a recording run
+    (``body(inst)`` runs the body); removed with `mp`. Outside a run, use
+    ``tests.helpers.glue_observers.observe_select``."""
+    mp.setitem(_STAND_INS, "_ensure_select_target_initialized", fn)
+
+
+def clear_ai_stand_in(mp, ship, fn):
+    """A scene's ``fn(body, *args)`` in place of `ship`'s C ClearAI as the
+    roster's root end calls it (Ruling OVR-1 slice 4g: ShipClass's C
+    function, never an instance attribute) during a recording run
+    (``body(*args)`` runs the C body); logged as ``ship.ClearAI`` as the
+    instance wrapper logged the scene's patch; removed with `mp`."""
+    mp.setitem(_STAND_INS, ("ClearAI", id(ship)), (ship, fn))
+
+
+def sync_stand_in(mp, fn):
+    """A scene's ``fn(inst, body)`` in place of the FireScript target-
+    subsystem sync's C body (``_sync_fire_script_target_subsystem``)
+    during a recording run, as :func:`select_stand_in`; removed with `mp`.
+    Outside a run, use ``tests.helpers.glue_observers.observe_sync``."""
+    mp.setitem(_STAND_INS, "_sync_fire_script_target_subsystem", fn)
 
 
 def glue_gate(name, args):
@@ -454,7 +516,8 @@ class _Recorder:
         fn = _attr(node, "_evaluation_function")
         if fn is not None and fn is not _ABSENT and not getattr(
                 fn, "_diff_wrapped", False):
-            node._evaluation_function = _EvalWrap(fn, self._record, who)
+            ai_fields.put(node, "_evaluation_function",
+                          _EvalWrap(fn, self._record, who))
         conds = _attr(node, "_conditions")
         for cond in (() if conds is _ABSENT else conds or ()):
             cwho = ("cond", _cond_key(cond))
@@ -544,31 +607,88 @@ class _Recorder:
         from engine.appc import ai_driver
         mp = self.mp
 
-        def glue(mod, attr, name, who_of, gated=False):
-            orig = getattr(mod, attr)
-
-            def wrapped(*args, **kwargs):
-                if gated and not glue_gate(name, args):
-                    # Stage 5a Task 3: the native walk decides these two in
-                    # C and does not call; a call the C gate would have
-                    # refused (a scene's own) calls through unlogged, as
-                    # when the vectors were recorded.
-                    return orig(*args, **kwargs)
-                return self._record(name, who_of(args), orig, args, kwargs)
-            wrapped._diff_wrapped = True
-            mp.setattr(mod, attr, wrapped)
-
         # ship_death._out_of_action is not wrapped: since Stage 5a Task 1 the
         # native walk decides the fact in C and never calls it, so it is
         # held by its effect: which nodes ran (their calls and states), and
         # `root.walk`, the walk marker (_wrap_root).
-        glue(ai_driver, "_ensure_select_target_initialized",
-             "_ensure_select_target_initialized", lambda a: None, gated=True)
-        glue(ai_driver, "_sync_fire_script_target_subsystem",
-             "_sync_fire_script_target_subsystem", lambda a: None, gated=True)
-        glue(ai_driver, "fire_ai_done", "fire_ai_done",
-             lambda a: a[1] if len(a) > 1 else None)
-        glue(random, "choice", "random.choice", lambda a: None)
+        import _dauntless_host
+        record = self._record
+
+        # _sync_fire_script_target_subsystem: the C observer (OVR-1 slice
+        # 3e), called in place of the body by the walk and every Python
+        # caller; logged as the gated module wrapper did (a call the C gate
+        # would have refused calls through unlogged).
+        def observe_sync(inst, body):
+            stand = _STAND_INS.get("_sync_fire_script_target_subsystem")
+            run = body if stand is None else (lambda i: stand(i, body))
+            if not glue_gate("_sync_fire_script_target_subsystem", (inst,)):
+                return run(inst)
+            return record("_sync_fire_script_target_subsystem", None, run,
+                          (inst,), {})
+        _dauntless_host.fire_sync_set_observer(observe_sync)
+        # fire_ai_done: the C observer (Ruling OVR-5), called in place of
+        # the body by every caller; logged as the module wrapper did. Run
+        # clears it (run_scene's finally).
+
+        def observe_ai_done(ship, ai, body):
+            return record("fire_ai_done", ai, body, (ship, ai), {})
+        _dauntless_host.ai_set_fire_ai_done_observer(observe_ai_done)
+
+        # _ensure_select_target_initialized: the C observer (OVR-1 slice 3),
+        # called in place of the body by the walk's gate and every Python
+        # caller; logged as the gated module wrapper did (a call the C gate
+        # would have refused calls through unlogged).
+        def observe_select(inst, body):
+            stand = _STAND_INS.get("_ensure_select_target_initialized")
+            run = body if stand is None else (lambda i: stand(i, body))
+            if not glue_gate("_ensure_select_target_initialized", (inst,)):
+                return run(inst)
+            return record("_ensure_select_target_initialized", None, run,
+                          (inst,), {})
+        _dauntless_host.ai_set_ensure_select_observer(observe_select)
+
+        # The SDK's `self.pCodeAI.GetShip()` as native code makes it (OVR-1
+        # slice 3e): the C observer, called in place of the C GetShip; a
+        # root carrying the walk marker (_wrap_root) logs the mark, as the
+        # wrapper did when native code called it by attribute.
+        def observe_get_ship(node, body):
+            self._observe(node)
+            return body(node)
+        _dauntless_host.ai_set_get_ship_observer(observe_get_ship)
+
+        # A ship's ClearAI as native code calls it (the roster's root end
+        # calls ShipClass's C ClearAI, Ruling OVR-1 slice 4g): the TEST-ONLY
+        # App-call observer (method_table.h) logs it as the instance wrapper
+        # (instrument) logs a Python caller's, a scene's stand-in
+        # (clear_ai_stand_in) in place of the body. So is a PlainAI's
+        # GetScriptInstance as the walk calls it (its C function,
+        # checkpoint A sweep A8c-4 M13): on an instrumented node, while its
+        # `_script_instance` is None (the wrapper's gate), under the
+        # wrapper's name and key. Every other native App call runs its body
+        # unlogged. Run clears it (run_scene's finally).
+        def observe_call(obj, name, args, body):
+            if name == "GetScriptInstance":
+                own = getattr(obj, "__dict__", None)
+                wrapped = own is not None and getattr(
+                    own.get("GetScriptInstance"), "_diff_wrapped", False)
+                if wrapped and obj._script_instance is None:
+                    return record("GetScriptInstance", node_key(obj),
+                                  lambda *a: body(obj, *a), tuple(args), {})
+                return body(obj, *args)
+            if name != "ClearAI":
+                return body(obj, *args)
+
+            def run(*a):
+                return body(obj, *a)
+            got = _STAND_INS.get(("ClearAI", id(obj)))
+            if got is not None and got[0] is obj:
+                stand, inner = got[1], run
+
+                def run(*a):
+                    return stand(inner, *a)
+            return record("ship.ClearAI", ("ship", obj.GetName()), run,
+                          tuple(args), {})
+        _dauntless_host.method_table_set_call_observer(observe_call)
 
         # Stage 5a Task 4: the walk reports a script step's Exception
         # through this module global. Logged as (type name, message), never
@@ -617,6 +737,10 @@ class _Recorder:
     #: __dict__, which is its truth, so a missing key reads `_ABSENT` rather
     #: than a class attribute.
     _ATTR_NODE_FIELDS = _OWNED_NODE_FIELDS
+    #: Fields the vectors read from the instance dict that are record
+    #: members since C runtime phase 2 Task 17 (their recorded values are
+    #: the dict's; `_attr` reads the member).
+    _MEMBER_DICT_FIELDS = frozenset(("_paused", "_untried"))
     #: Stage 7c's ship control inputs (spec §2, rows 1-9), read through the
     #: attribute into each ship row's ``fields``.
     STAGE7C_SHIP_FIELDS = (
@@ -635,7 +759,7 @@ class _Recorder:
 
         def _walk_due_of(ship):
             # The owned attribute (Stage 3c Task 9); NaN is the row's unset.
-            due = getattr(ship, "_ai_next_walk_due", _ABSENT)
+            due = ship_members.get(ship, "_ai_next_walk_due", _ABSENT)
             return _ABSENT if due != due else due
         ships = {}
         for ship in self.scene.ships() + self.scene.extra_ships:
@@ -656,7 +780,12 @@ class _Recorder:
                     # tests/unit/test_ai_node_owned_fields.py pins it), and
                     # Stage 7c's fields join them (_ATTR_NODE_FIELDS).
                     attr = self._ATTR_NODE_FIELDS
+                    # `_paused` and `_untried` are record members since C
+                    # runtime phase 2 Task 17 (read as `_attr` reads them:
+                    # the same values the dict held).
                     state = {f: (self._field(node, f) if f in attr
+                                 else _norm(_attr(node, f)) if f in
+                                 self._MEMBER_DICT_FIELDS
                                  else _norm(d.get(f, _ABSENT)))
                              for f in self._NODE_FIELDS}
                     conds = _attr(node, "_conditions")
@@ -669,7 +798,9 @@ class _Recorder:
                     # The memo is a view of the node's row (Stage 5c Task
                     # 4, spec R8): read through the attribute, as the
                     # owned fields are (a dict read sees nothing).
-                    cache = getattr(node, "_evalfn_cache", None)
+                    cache = _attr(node, "_evalfn_cache")
+                    if cache is _ABSENT:
+                        cache = None
                     state["_evalfn_cache"] = _ABSENT if cache is None else (
                         cache[0] is _attr(node, "_evaluation_function"),
                         _norm(cache[1]), _norm(cache[2]))
@@ -684,8 +815,15 @@ class _Recorder:
 
     def _field(self, obj, name):
         """`obj.<name>` in the canonical form (spec §10.2): a truth field as
-        ``bool``, anything else :func:`_norm`'d."""
-        v = _attr(obj, name)
+        ``bool``, anything else :func:`_norm`'d. A ship's in-system warp
+        flight is native since C runtime phase 2 Task 15 (no attribute): the
+        state probe's read, the live flight or None, as the deleted
+        descriptor read."""
+        if name == "_insystem_warp_transit":
+            from tests.helpers import state_probe
+            v = state_probe.read(obj, name, _ABSENT)
+        else:
+            v = _attr(obj, name)
         if v is _ABSENT:
             return v
         if name in self.TRUTH_FIELDS:
@@ -694,11 +832,22 @@ class _Recorder:
 
 
 def _attr(obj, name):
-    """``obj.<name>`` through the attribute, or `_ABSENT` when it raises
-    AttributeError or reads the class's own descriptor object (a mirrored
-    descriptor defines no ``__get__``: with no ``__dict__`` entry the lookup
-    returns the descriptor itself)."""
-    v = getattr(obj, name, _ABSENT)
+    """``obj.<name>`` in the form the vectors recorded: an AI node's or
+    condition's MEMBER through the native field read (C runtime phase 2
+    Task 17: a native object's member has no Python attribute;
+    `_dauntless_host.ai_node_field`, TEST ONLY), an unset member (a root
+    list never written, `_done_event_fired` absent) `_ABSENT`; any other
+    name the attribute, or `_ABSENT` when it raises AttributeError or reads
+    the class's own descriptor object (a mirrored descriptor defines no
+    ``__get__``: with no ``__dict__`` entry the lookup returns the
+    descriptor itself)."""
+    try:
+        return ai_fields.get(obj, name)
+    except ai_fields.NotAMember:
+        pass
+    except AttributeError:
+        return _ABSENT
+    v = ship_members.get(obj, name, _ABSENT)
     if v is not _ABSENT and v is getattr(type(obj), name, _ABSENT) and (
             hasattr(type(v), "__set__")):
         return _ABSENT
@@ -841,7 +990,7 @@ def synthetic_scene(mp, ships, step=None, extra_ships=()):
 def _bases():
     from engine.appc.ai import ArtificialIntelligence
     from engine.core import ids
-    return ArtificialIntelligence._next_id, next(ids._counter)
+    return ArtificialIntelligence._next_id, obj_ids.take()
 
 
 def _fresh_state(mp, base_ai, base_obj):
@@ -849,7 +998,7 @@ def _fresh_state(mp, base_ai, base_obj):
     from engine.appc.ai import ArtificialIntelligence
     from engine.core import ids
     ArtificialIntelligence._next_id = base_ai
-    mp.setattr(ids, "_counter", itertools.count(base_obj))
+    mp.setattr(obj_ids.COUNTER, "next", base_obj)
     ai_driver.reset_script_error_log()
     mp.setattr(ai_driver, "_DISPATCH_BY_TYPE", {})
     ai_driver._walk_min_due_reset()
@@ -975,6 +1124,11 @@ def run_scene(scene, ticks, bases=None):
         _dauntless_host.aitree_set_walk_observer(rec._observe)
         try:
             built = scene(mp)
+            # A scene's build may clear every TEST-ONLY seam between arms
+            # (headless_mission.clear_in_flight: k1_fight's _Scene; Ruling
+            # CPA-3 D4), the walk observer among them: armed again for the
+            # ticks, which are all that is recorded.
+            _dauntless_host.aitree_set_walk_observer(rec._observe)
             rec.scene = built
             rec.install_glue()
             for i in range(ticks):
@@ -988,6 +1142,11 @@ def run_scene(scene, ticks, bases=None):
         finally:
             _ACTIVE.remove(rec)
             _dauntless_host.aitree_set_walk_observer(None)
+            _dauntless_host.ai_set_fire_ai_done_observer(None)
+            _dauntless_host.ai_set_ensure_select_observer(None)
+            _dauntless_host.ai_set_get_ship_observer(None)
+            _dauntless_host.fire_sync_set_observer(None)
+            _dauntless_host.method_table_set_call_observer(None)
             entries["native_roster"] = _native_roster_count() - roster_before
             s2_after = _native_conditional_counts()
             entries["native_s2"] = s2_after[0] - s2_before[0]
@@ -999,14 +1158,14 @@ def run_scene(scene, ticks, bases=None):
                                              s3_before))
             entries["native_reconcile"] = s3[:3]
             entries["activation_skips"] = s3[3]
-            top_obj = next(ids._counter)
+            top_obj = obj_ids.take()
             top_ai = ArtificialIntelligence._next_id
             mp.undo()
             # The walk state a scene's own direct root walk left does not
             # outlive its run.
             _dauntless_host.aitree_release_walk_state()
             ArtificialIntelligence._next_id = top_ai
-            ids._counter = itertools.count(top_obj + 1)
+            obj_ids.COUNTER.next = top_obj + 1
             _BASES[:] = outer_bases
             _IDENT[0] = outer_ident
         return Record(out, entries)

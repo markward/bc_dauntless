@@ -13,6 +13,7 @@ Without the swap, this ship's AI collapses to US_DONE within one 3 s
 ManagePower cadence and stops driving the combat subtree entirely. A unit test
 with fakes cannot reproduce that: the failure mode lives in the real tree.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -25,6 +26,8 @@ from engine.appc.subsystems import (
 from engine.appc.weapon_subsystems import PhaserSystem, TorpedoSystem, TorpedoAmmoType
 from engine.core.game import Game, Episode, Mission, _set_current_game
 from tests.helpers.motion_stage import step_motion
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 US_DONE = ArtificialIntelligence.US_DONE
 
@@ -57,18 +60,18 @@ def _isolate():
 def _build_ship(name, y):
     ship = ShipClass()
     ship.SetTranslateXYZ(0, y, 0)
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
-    ship._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ship._impulse_engine_subsystem.SetMaxSpeed(120.0)
-    ship._sensor_subsystem = SensorSubsystem("Sensors")
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ship, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ship.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
+    ship_members.put(ship, _sensor_subsystem=SensorSubsystem("Sensors"))
     ship._phaser = PhaserSystem("P")
-    ship._phaser._parent_ship = ship
-    ship._torpedo_system = TorpedoSystem("T")
-    ship._torpedo_system._parent_ship = ship
-    ship._torpedo_system._ammo_by_slot = {
+    _sm.put(ship._phaser, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=TorpedoSystem("T"))
+    _sm.put(ship.GetTorpedoSystem(), _parent_ship=ship)
+    _sm.put(ship.GetTorpedoSystem(), _ammo_by_slot={
         0: TorpedoAmmoType("Photon", launch_speed=19.0)
-    }
+    })
     return ship
 
 
@@ -84,10 +87,10 @@ def _find_power_management(ai, seen=None):
     kids = []
     # Attribute reads: owned since Stage 7c Task 3 (only the classes that
     # declare them answer, as the dict did).
-    contained = getattr(ai, "_contained_ai", None)
+    contained = ai_fields.attr(ai, "_contained_ai", None)
     if contained is not None:
         kids.append(contained)
-    for entry in getattr(ai, "_ais", None) or ():
+    for entry in ai_fields.attr(ai, "_ais", None) or ():
         kids.append(entry[1] if isinstance(entry, tuple) else entry)
     for kid in kids:
         found = _find_power_management(kid, seen)
@@ -120,7 +123,7 @@ def test_a_real_fed_ship_still_has_a_live_ai_after_ten_seconds(game_context):
         for _ in range(15):
             step_motion(ours, 1.0 / 60.0)
 
-    assert builder._activated is True, (
+    assert ai_fields.attr(builder, "_activated") is True, (
         f"BuilderAI activation failed: {builder._activation_error}"
     )
 
@@ -130,10 +133,10 @@ def test_a_real_fed_ship_still_has_a_live_ai_after_ten_seconds(game_context):
     assert power is not None, "FedAttack no longer contains a PowerManagement node"
 
     assert ours.GetAI() is not None
-    assert builder._status != US_DONE, "the root AI tore itself down"
-    assert power._status != US_DONE, (
+    assert ai_fields.attr(builder, "_status") != US_DONE, "the root AI tore itself down"
+    assert ai_fields.attr(power, "_status") != US_DONE, (
         "PowerManagement reported US_DONE — the ManagePower swap is not in effect"
     )
-    assert ours._speed_setpoint is not None, (
+    assert ship_members.get(ours, "_speed_setpoint") is not None, (
         "after 10 s the combat subtree should still be driving the ship"
     )

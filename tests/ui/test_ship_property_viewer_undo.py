@@ -13,6 +13,7 @@ import json
 import pytest
 
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers.art_ship import real_ship_getter
 
 _DEFAULT_LIGHT_REGION = {
     "shape": "Sphere", "position": (0.0, 0.0, 0.0),
@@ -34,7 +35,7 @@ _FAKE_DESCRIPTORS = [{
 def spv_panel(monkeypatch):
     import engine.ui.ship_property_viewer_panel as mod
     monkeypatch.setattr(mod, "build_descriptors", lambda ship: _FAKE_DESCRIPTORS)
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     return p
 

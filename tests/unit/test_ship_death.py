@@ -1,8 +1,11 @@
 # tests/unit/test_ship_death.py
 """Unit tests for the ship death sequence (engine/appc/ship_death.py)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import death_cascade, effect_queue, ship_death
+from tests.helpers import ai_fields
+from tests.helpers import event_posts
 
 
 class FakeSet:
@@ -18,12 +21,12 @@ class FakeShip:
     def __init__(self, name="Enemy1", containing_set=None, radius=1.0):
         self._name = name
         self._set = containing_set if containing_set is not None else FakeSet()
-        self._radius = radius
+        _sm.put(self, _radius=radius)
         self._dying = False
         self._dead = False
     def GetName(self):           return self._name
     def GetContainingSet(self):  return self._set
-    def GetRadius(self):         return self._radius
+    def GetRadius(self):         return _sm.get(self, '_radius')
     def IsDying(self):           return 1 if self._dying else 0
     def IsDead(self):            return 1 if self._dead else 0
     def SetDying(self, v):       self._dying = bool(v)
@@ -56,10 +59,11 @@ def test_begin_applies_death_splash(monkeypatch):
     objects (BC m_splashDamage). ship_death.begin is the single fire point;
     the splash is queued after its ET_OBJECT_EXPLODING and delivered at the
     tick boundary (native damage M2)."""
-    from engine.appc import splash_damage
+    import _dauntless_host as _hd
     hit = []
-    monkeypatch.setattr(splash_damage, "apply",
-                        lambda ship, ship_instances=None: hit.append(ship))
+    # The SPLASH body's splash (C), seen through the death bodies' seam.
+    _hd._test_death_spy(lambda kind, *a: hit.append(a[0]) if kind == "splash"
+                        else NotImplemented)
     ship = FakeShip()
     ship_death.begin(ship)
     effect_queue.boundary()             # the tick boundary
@@ -160,21 +164,17 @@ def test_locks_clear_when_the_throes_end():
 def test_destroyed_event_fires_at_throes_not_linger():
     import App
     seen = []
-    orig = App.g_kEventManager.AddEvent
 
-    def capture(evt):
+    def capture(evt, _orig):
         seen.append(evt.GetEventType())
-        return orig(evt)
-    App.g_kEventManager.AddEvent = capture
-    try:
+        return _orig(evt)
+    with event_posts.observing(capture):
         ship = FakeShip()
         ship_death.begin(ship)
         ship_death.advance(ship_death.MAX_THROES_DURATION)
         assert App.ET_OBJECT_DESTROYED in seen   # fired at the 5s mark
         assert ship.IsDead() == 1
         assert ship._set.removed == []           # still in set (lingering)
-    finally:
-        App.g_kEventManager.AddEvent = orig
 
 
 def test_reset_clears_registry():
@@ -217,33 +217,30 @@ class FakeSub:
     def __init__(self, max_condition=100.0, critical=0):
         self._cond = float(max_condition)
         self._max = float(max_condition)
-        self._critical = int(critical)
-        self._destroyed = False
+        _sm.put(self, _critical=int(critical))
+        _sm.put(self, _destroyed=False)
     def GetCondition(self):      return self._cond
     def SetCondition(self, v):   self._cond = max(0.0, float(v))
     def GetMaxCondition(self):   return self._max
-    def IsCritical(self):        return self._critical
-    def SetDestroyed(self, v):   self._destroyed = bool(v)
-    def IsDestroyed(self):       return 1 if self._destroyed else 0
+    def IsCritical(self):        return _sm.get(self, '_critical')
+    def SetDestroyed(self, v):   _sm.put(self, _destroyed=bool(v))
+    def IsDestroyed(self):       return 1 if _sm.get(self, '_destroyed') else 0
 
 
 class FakeDamageable(DamageableObject):
-    """DamageableObject with a hull + lifecycle flags, for trigger tests."""
+    """DamageableObject with a hull, for trigger tests. Its lifecycle flags
+    are the native record's (IsDying / SetDying / IsDead / SetDead are C
+    methods the death bodies call directly since C runtime phase 2 Task 12
+    slice 3: a Python override would be seen by Python callers only)."""
     def __init__(self):
         super().__init__()
         self._hull = FakeSub(critical=1)
-        self._dying = False
-        self._dead = False
         self._name = "Subject"
         self._set = FakeSet()
     def GetHull(self):           return self._hull
     def GetName(self):           return self._name
     def GetContainingSet(self):  return self._set
     def GetRadius(self):         return 1.0
-    def IsDying(self):           return 1 if self._dying else 0
-    def IsDead(self):            return 1 if self._dead else 0
-    def SetDying(self, v):       self._dying = bool(v)
-    def SetDead(self, v=True):   self._dead = bool(v) if v is not True else True
 
 
 def test_damaging_critical_subsystem_to_zero_triggers_death():
@@ -381,8 +378,7 @@ def test_dying_ship_ai_tick_returns_done_without_running():
 
     class SpyAI(PlainAI):
         def __init__(self, ship):
-            super().__init__()
-            self._ship = ship
+            super().__init__(ship)
 
     ship = _real_ship("AIShip")
     ship.SetDying(True)
@@ -397,7 +393,7 @@ def test_alive_ship_ai_tick_not_gated():
     from engine.appc.ai import PlainAI
     ship = _real_ship("LiveShip")  # not dying
     ai = PlainAI()
-    ai._ship = ship
+    ai_fields.set(ai, "_ship", ship)
     # Should not raise and should not be force-returned by the death gate.
     ai_driver.tick_ai(ai, 0.0)
 
@@ -554,20 +550,16 @@ def test_begin_broadcasts_object_exploding_immediately():
     It must fire at begin(), before any advance()."""
     import App
     seen = []
-    orig = App.g_kEventManager.AddEvent
 
-    def capture(evt):
+    def capture(evt, _orig):
         seen.append(evt.GetEventType())
-        return orig(evt)
-    App.g_kEventManager.AddEvent = capture
-    try:
+        return _orig(evt)
+    with event_posts.observing(capture):
         ship = FakeShip(name="Debris1")
         ship_death.begin(ship)
         # EXPLODING fires at throes-start, before ET_OBJECT_DESTROYED (removal).
         assert App.ET_OBJECT_EXPLODING in seen
         assert App.ET_OBJECT_DESTROYED not in seen
-    finally:
-        App.g_kEventManager.AddEvent = orig
 
 
 def test_exploding_reaches_broadcast_func_handler_with_destination():
@@ -660,14 +652,15 @@ def test_death_script_runs_in_the_presentation_scope():
     SDK draws come from the presentation generator, never from the gameplay
     stream (engine/appc/presentation_rng.py)."""
     import App
+    import _dauntless_host as _h_rng
     from engine.appc import presentation_rng
 
     class DeathScriptShip(FakeShip):
         def RunDeathScript(self):
             self.scoped = presentation_rng.in_scope()
-            self.state = App.g_kSystemWrapper._rng.getstate()
+            self.state = _h_rng.rng_state()
             App.g_kSystemWrapper.GetRandomNumber(8)
-            self.after = App.g_kSystemWrapper._rng.getstate()
+            self.after = _h_rng.rng_state()
 
     ship = DeathScriptShip(name="Freighter")
     ship_death.begin(ship)
@@ -699,17 +692,13 @@ def _capture_exploding_event(run):
     broadcasts. Returns the captured event (or None)."""
     import App
     captured = {"evt": None}
-    orig = App.g_kEventManager.AddEvent
 
-    def capture(evt):
+    def capture(evt, _orig):
         if evt.GetEventType() == App.ET_OBJECT_EXPLODING:
             captured["evt"] = evt
-        return orig(evt)
-    App.g_kEventManager.AddEvent = capture
-    try:
+        return _orig(evt)
+    with event_posts.observing(capture):
         run()
-    finally:
-        App.g_kEventManager.AddEvent = orig
     return captured["evt"]
 
 
@@ -786,7 +775,8 @@ def test_death_explosion_tuning_matches_bc(monkeypatch):
     and a missing multiply would pass unnoticed. The blast size tier (Ruling
     5, test_death_cascade.py) is pinned to 1 so this reads BC's base size.
     """
-    monkeypatch.setattr(death_cascade, "roll_blast_scale", lambda rand=None: 1.0)
+    # Every blast at size 1 (the dial's table, read at use by the C roll).
+    monkeypatch.setattr(death_cascade, "BLAST_SIZE_TIERS", ((1.0, 1.0, 1.0),))
     from engine.appc import particles
     particles.reset()
     radius = 8.0
@@ -933,7 +923,8 @@ def test_explosion_light_radius_follows_the_fireball_size(monkeypatch):
     """The light must be sized off the SAME formula the sprite uses, not a
     second copy of it — ship_death passes its computed size through. The
     blast size tier is pinned to 1 (BC's base size)."""
-    monkeypatch.setattr(death_cascade, "roll_blast_scale", lambda rand=None: 1.0)
+    # Every blast at size 1 (the dial's table, read at use by the C roll).
+    monkeypatch.setattr(death_cascade, "BLAST_SIZE_TIERS", ((1.0, 1.0, 1.0),))
     from engine.appc import explosion_lights
     ship = _lit_ship(20.0)
 
@@ -1052,7 +1043,11 @@ def _run_full_death(ship, seconds=None):
 # for pure-timing tests, cannot be reused here -- rand(10) -> 5 fails `< 3`,
 # so it would carve NOTHING, ever.
 def _pin_cascade_rand(monkeypatch):
-    monkeypatch.setattr(death_cascade, "_rand", lambda n: n // 4)
+    """BC's stream in the death bodies, scripted (the C seam that replaced
+    patching the deleted death_cascade._rand; cleared between tests by
+    tests/helpers/in_flight.py)."""
+    import _dauntless_host as _hd
+    _hd._test_death_stream(lambda n: n // 4)
 
 
 def test_throes_duration_varies_per_ship():

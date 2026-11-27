@@ -23,8 +23,8 @@
 //                clears the table; every other mutation raises TypeError.
 //
 // The methods below are installed on TGTimer / TGTimerManager as C method
-// descriptors through method_getters.cc's fixed table (kFixed; the install
-// table is engine/appc/c_getters.py's _timers()). Ordinary class
+// descriptors through the generated method table (methods/timer.def;
+// method_table.h). Ordinary class
 // attributes (the Appc contract, our design): no switch, no gate.
 //
 // Keys (RemoveTimer's int and DeleteTimer's argument) follow dict-key
@@ -73,7 +73,9 @@ PyObject* delete_timer(PyObject* self, PyObject* key);    // METH_O
 // tick(delta): time += delta (NUMBERS above), then the walk over a snapshot taken at its
 // start (timer_table.h step_timers; T3-T9, T11): each due timer whose
 // `_event` is not None is delivered as
-// `self._event_manager.AddEvent(event)`, both looked up per fire (T10),
+// `self._event_manager.AddEvent(event)`: the manager read per fire (T10),
+// the post the C AddEvent (event_bus.h post, Ruling OVR-1; a stand-in
+// manager's attribute),
 // under the "delivery" native context (native_context.h). An exception
 // from a delivery aborts the walk and propagates.
 PyObject* tick(PyObject* self, PyObject* delta);          // METH_O

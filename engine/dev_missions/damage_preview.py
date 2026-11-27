@@ -71,11 +71,13 @@ def _first_step_delay_s() -> float:
 def _apply_seed():
     """DAUNTLESS_DAMAGE_PREVIEW_SEED: when set to an integer, seed every
     stream a death draws at mission start, so captures repeat: the game RNG
-    (App.g_kSystemWrapper, the cascade's throes, plan and damage rolls),
-    Python's module random (a damaging blast's point) and the presentation
-    generator (every other blast's point, its size, its fireball and sparks;
-    engine/appc/presentation_rng.py). Returns the seed, or None when unset or
-    not an integer (the RNGs are left alone)."""
+    (App.g_kSystemWrapper's C stream, native/src/host/game_rng.h: the
+    cascade's throes, plan and damage rolls, a damaging blast's point and
+    size, the debris spin) and the presentation generator (every other
+    blast's point, its size, its fireball and sparks;
+    engine/appc/presentation_rng.py). Python's module random is seeded too,
+    for any other draw of it in a capture. Returns the seed, or None when
+    unset or not an integer (the RNGs are left alone)."""
     import os
     raw = os.environ.get("DAUNTLESS_DAMAGE_PREVIEW_SEED")
     if raw is None:

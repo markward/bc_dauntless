@@ -7,6 +7,7 @@ arrival range, else one radius above the surface), or 0 / All Stop drops it
 out at rest. Regions are real (tests/helpers/mapped_regions) and the Helm menu
 is the SDK's own (HelmMenuHandlers.CreateMenus).
 """
+from _dauntless_host import warp_flight_of
 import math
 import sys
 import types
@@ -24,9 +25,10 @@ from engine.appc.subsystems import WarpEngineSubsystem
 from engine.appc.windows import TacticalControlWindow
 from engine.core.loop import GameLoop, TICK_DELTA
 from engine.systems import frames, resolve
-from engine.systems.warp_path import HEADING_DASH_GUPS
+from tests.helpers.warp_planner_native import HEADING_DASH_GUPS
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.mapped_regions import load_region
+from tests.helpers import event_posts
 
 ONA2 = "Systems.Ona.Ona2"
 ENGAGED = 4.5          # GU/s, the impulse speed the dash is engaged at
@@ -84,9 +86,8 @@ def world(monkeypatch):
     w.entry = _heading_entry(w.helm)
 
     w.events = []
-    orig = App.g_kEventManager.AddEvent
 
-    def _add(evt):
+    def _add(evt, _orig):
         name = None
         if evt.GetEventType() == App.ET_EXITED_SET:
             name = evt.GetCString()
@@ -94,11 +95,8 @@ def world(monkeypatch):
             s = evt.GetDestination().GetContainingSet()
             name = s.GetName() if s is not None else None
         w.events.append((evt.GetEventType(), name, evt))
-        orig(evt)
-    # In the instance DICT: undo deletes the key. A setattr on the instance
-    # would be undone by setting the saved bound method back on it, which
-    # then shadows the class's AddEvent for every later test.
-    monkeypatch.setitem(vars(App.g_kEventManager), "AddEvent", _add)
+        _orig(evt)
+    event_posts.observe(monkeypatch, _add)
 
     w.flashes = []
     monkeypatch.setattr(dash, "_on_engage_fx", lambda p: w.flashes.append(
@@ -287,7 +285,7 @@ def test_a_heading_dash_at_ona2_drops_out_at_its_arrival_range(world):
     _press(w)
     assert dash.is_dashing(w.player)
     _until_engaged(w)
-    assert w.player._insystem_warp_transit.speed_policy == "heading"
+    assert warp_flight_of(w.player).speed_policy == "heading"
     w.events.clear()
     _run_until(w, lambda: not dash.is_dashing(w.player), bound_s=20.0)
 
@@ -467,7 +465,7 @@ def test_a_heading_dash_at_the_planet_it_starts_beside_stops_at_clearance(
     """Ruling R9: from Ona 1's own Player Start (inside its arrival range),
     a dash at Ona 1 ends at radius + clearance from its centre -- not on its
     first tick, and never through the planet."""
-    from engine.systems.warp_path import clearance_gu
+    from tests.helpers.warp_planner_native import clearance_gu
     w = world
     ona1 = _body("Ona 1")
     centre = tuple(ona1.position_gu)
@@ -578,7 +576,7 @@ def test_the_chain_sees_no_destination_and_the_course_is_restored(world):
     assert dash.is_dashing(w.player)
     assert w.played == []                    # "before" plays at the engage
     _until_engaged(w)
-    assert w.player._insystem_warp_transit.speed_policy == "heading"
+    assert warp_flight_of(w.player).speed_policy == "heading"
     assert App.g_kSetManager.GetSet("warp") is None
     assert w.played == [("before", True)]
     _run_until(w, lambda: not dash.is_dashing(w.player), bound_s=20.0)
@@ -620,10 +618,10 @@ def test_warp_on_heading_during_a_dash_does_nothing(world):
     _aim(w, tuple(_body("Ona 2").position_gu))
     _press(w)
     _until_engaged(w)
-    flight = w.player._insystem_warp_transit
+    flight = warp_flight_of(w.player)
     assert not w.entry.IsEnabled()           # greyed while dashing
     warp_button.press_heading(w.button)
-    assert w.player._insystem_warp_transit is flight
+    assert warp_flight_of(w.player) is flight
     assert [k for k, _ in w.flashes] == ["engage"]
     assert w.helm.IsEnabled()
 
@@ -660,9 +658,8 @@ def test_a_player_swap_ends_the_old_ships_heading_dash_at_rest(world):
 # ── 9. the hold for articulated parts: cruise at impulse, then engage ──────
 
 def _parts(monkeypatch, seconds):
-    from engine.appc import articulation
-    monkeypatch.setattr(articulation, "time_to_reach",
-                        lambda ship, state: seconds if state == "warp" else 0.0)
+    from tests.helpers import parts_time
+    parts_time.knob(monkeypatch, lambda ship, state: seconds if state == "warp" else 0.0)
 
 
 def _open_space(w):

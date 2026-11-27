@@ -388,7 +388,10 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         # be recorded ~0.9 ship units out at a wingtip. force_pose writes the
         # ONE dict every reader of a live pose consults, so the mesh, the
         # pins and the derived-box queries all resolve the same angle.
-        _articulation.force_pose(ship, None)
+        # No ship (the panel opened with no player): nothing to pose. The C
+        # query refuses anything that is not a ship, None included.
+        if ship is not None:
+            _articulation.force_pose(ship, None)
         # No part node survives a reopen: the pose just forced is the NIF
         # pose, which is what "no State Transformation selected" means.
         _spv.select_part_node(None, None)
@@ -507,7 +510,9 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         # the articulation step eases the rig from there toward the ship's state over
         # each part's transition, exactly as it would after an open/close with
         # nothing selected.
-        _articulation.force_pose(self._ship_getter(), None)
+        ship = self._ship_getter()
+        if ship is not None:
+            _articulation.force_pose(ship, None)
         _articulation.set_dev_override(None)
         _spv.select_model_part(None, self._model_part_nodes)
         self._applied_part_pose = None
@@ -755,7 +760,7 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         nothing -- draws the whole rig at the NIF pose
         (`articulation.force_pose(ship, None)`), the frame a hardpoint mount
         is stored in. The SPV freezes the sim, so nothing else would move
-        the rig: the forced pose goes into `ship._articulation_poses`, which
+        the rig: the forced pose goes into the ship's pose state (`articulation.pose_for_part`), which
         the mesh, the pins and the derived-box queries all read, and the
         CACHED pin positions are then re-resolved from it
         (`_refresh_world_positions`) -- without that the part swings out from
@@ -781,7 +786,12 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         if want == self._applied_part_pose:
             return
         ship = self._ship_getter()
-        if want is None:
+        # No ship (the player gone since the pose was applied): nothing to
+        # pose, as in open() and close(). The C query refuses anything that
+        # is not a ship, None included.
+        if ship is None:
+            pass
+        elif want is None:
             articulation.force_pose(ship, None)
         else:
             articulation.force_state_poses(
@@ -1206,7 +1216,7 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
 
         `part_transform_point` closes that: the SAME call
         `subsystem_world_position` makes, reading the same
-        `ship._articulation_poses`, so the two roads arrive at one place by
+        the ship's pose state (`articulation.pose_for_part`), so the two roads arrive at one place by
         construction rather than by two transforms being kept in step. It is
         applied to `_effective_pos`, not to the baked mount, because a
         staged/dragged position is authored in the model's UNROTATED frame

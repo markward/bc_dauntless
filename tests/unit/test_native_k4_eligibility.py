@@ -27,6 +27,7 @@ about the list the scan read (`_StepScan.ships`). A ship in no set, or in a
 set outside the manager, is never in the roster (as in the host), so a
 player "outside the list" is one in such a set.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
 
@@ -170,7 +171,7 @@ def _want(player, ships):
 
 def _scanned():
     """The list the step's scan read (the tick's roster read)."""
-    return list(nc._step.ships)
+    return list(_h.test_step_state()["step"].ships)
 
 
 def _native(player, ships):
@@ -435,13 +436,8 @@ def test_k4_nan_or_inf_is_refused_hull_only(pool, monkeypatch, bad):
     nc.k4_update(player, ships)
     assert de.current() == frozenset()
     assert _reasons() == {"nonfinite": 1}
-    # Through update: the same, never select_eligible.
-    called = []
-    monkeypatch.setattr(de, "select_eligible",
-                        lambda *a, **k: called.append(a) or set(),
-                        raising=False)
+    # Through update: the same refusal, counted again.
     assert _update_as(monkeypatch, player, ships) == frozenset()
-    assert called == []
     assert _reasons() == {"nonfinite": 2}
 
 
@@ -541,21 +537,6 @@ def test_k4_player_without_row_is_refused_hull_only(pool):
     assert _reasons() == {"player": 1}
 
 
-def test_k4_audit_does_not_stand_down(pool):
-    """DAUNTLESS_NATIVE_AUDIT=1 no longer stands K4 down (Stage 3b §4.5):
-    the kernel decides, equal to the oracle."""
-    sets, _every = pool
-    pSet = sets["K4SysA1"]
-    player = _ship(pSet, "APlayer")
-    other = _ship(pSet, "AOther", at=(1.0, 0.0, 0.0))
-    nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert nc.audit_enabled()
-    ships = [player, other]
-    got, want = _native(player, ships)
-    assert got == want
-    assert _reasons() == {}
-
-
 def test_frame_follows_the_reset_cache_door(pool, _anchors):
     """A region's anchor moved under the resolver reaches K4 through the
     door that re-pushes every set's frame (resolve.reset_cache; Stage 11+12
@@ -630,8 +611,8 @@ def test_step_scan_returns_the_sets_in_play(pool):
     st = nc.step_scan()
     assert st.ok
     assert [id(s) for s in st.ships] == [id(a), id(b)]
-    assert st.sets == [sets["K4SysA1"].__dict__["_nslot"],
-                       sets["K4SysB1"].__dict__["_nslot"]]
+    assert st.sets == [handle_of(sets["K4SysA1"]),
+                       handle_of(sets["K4SysB1"])]
 
 
 def test_update_dispatches_to_k4_and_host_step_scans(pool, monkeypatch):
@@ -649,6 +630,166 @@ def test_update_dispatches_to_k4_and_host_step_scans(pool, monkeypatch):
     monkeypatch.setattr(nc, "step_scan",
                         lambda: calls.append(1) or real())
     nc.clear_step()
+    scans = _h.test_part_resolve_sites()["step_scan"]
     host_loop._advance_combat(ships, 1.0 / 60.0, push_render_data=False)
     assert calls == [1]
+    # K4 used the host's scan: the C driver took none of its own (its
+    # scans are not the spy's: the driver calls the C scan directly).
+    assert _h.test_part_resolve_sites()["step_scan"] == scans + 1
     assert nc.counts()["k4_runs"] == before + 2
+
+
+# ── THE K4 STEP's order (CC-5; the driver is C since T20 slice 20-I2b) ─────
+#
+# Each pin is a by-name spy on the real Python callout
+# (damage_eligibility.set_current), gated on a C counter, or a C call-site
+# counter's delta (test_part_resolve_sites()["step_scan"]: the driver's
+# scans).
+
+class _Rowless:
+    """A player the mirror cannot name (no row)."""
+
+    def GetRadius(self):
+        return 1.0
+
+
+def _marked_four(pool):
+    sets, _every = pool
+    pSet = sets["K4SysA1"]
+    ships = [_ship(pSet, "M%d" % i, at=(float(i), 0.0, 0.0))
+             for i in range(4)]
+    _stage(ships)
+    nc.k4_update(ships[0], ships)
+    marked = _h.test_k4_marked()
+    assert len(marked) == 4, marked
+    return ships, marked
+
+
+def test_k4_stores_the_verdict_before_it_marks_the_rows(pool, monkeypatch):
+    """set_current (by name) comes BEFORE the rows are marked: inside it the
+    marks are still the last verdict's. The spy sees only K4's own call
+    (gated on the kernel's run counter)."""
+    ships, first = _marked_four(pool)
+    seen = []
+    real = de.set_current
+    runs = _h.combat_k4_counts()["k4_runs"]
+
+    def spy(ids):
+        if _h.combat_k4_counts()["k4_runs"] > runs:
+            seen.append((_h.test_k4_marked(), frozenset(ids)))
+        return real(ids)
+    monkeypatch.setattr(de, "set_current", spy)
+    _stage(ships[:2])
+    nc.k4_update(ships[0], ships[:2])
+    assert seen == [(first, frozenset(id(s) for s in ships[:2]))], seen
+    assert _h.test_k4_marked() == [nc._h.handle_of(s) for s in ships[:2]]
+
+
+def test_k4_refusal_stores_the_empty_set_before_it_clears_the_marks(
+        pool, monkeypatch):
+    """A driver refusal (`player`): the empty set is stored (by name) BEFORE
+    the marks are cleared. The spy is gated on the driver's own refusal
+    counter."""
+    ships, first = _marked_four(pool)
+    seen = []
+    real = de.set_current
+    refused = _h.combat_step_driver_counts()["k4_refusals"]["player"]
+
+    def spy(ids):
+        if _h.combat_step_driver_counts()["k4_refusals"]["player"] > refused:
+            seen.append((_h.test_k4_marked(), frozenset(ids)))
+        return real(ids)
+    monkeypatch.setattr(de, "set_current", spy)
+    nc.k4_update(_Rowless(), ships)
+    assert seen == [(first, frozenset())], seen
+    assert _h.test_k4_marked() == []
+
+
+def test_k4_reads_its_constants_only_past_the_player_checks(pool,
+                                                            monkeypatch):
+    """damage_eligibility's constants are read at each call, by name, and
+    only once the player is decided: a refusal never reads them (no
+    TypeError for a bad one), a decided step does."""
+    sets, _every = pool
+    a = _ship(sets["K4SysA1"], "CA", at=(1.0, 0.0, 0.0))
+    _stage([a])
+    monkeypatch.setattr(de, "PROX_WEIGHT", "not a number")
+    nc.k4_update(_Rowless(), [a])
+    assert _reasons() == {"player": 1}
+    with pytest.raises(TypeError, match="weights plain numbers"):
+        nc.k4_update(a, [a])
+
+
+def test_k4_reuses_a_fresh_scan_once_then_takes_its_own(pool):
+    """The scan reuse rule: the host's scan (fresh) is K4's, then marked
+    used; the next K4 call takes its own (a scan of the same held read)."""
+    sets, _every = pool
+    ships = [_ship(sets["K4SysA1"], "Q%d" % i, at=(float(i), 0.0, 0.0))
+             for i in range(3)]
+    _stage(ships)
+    st = nc.step_scan()
+    at = _h.test_part_resolve_sites()["step_scan"]
+    nc.k4_update(None, ships)
+    assert _h.test_part_resolve_sites()["step_scan"] == at
+    assert st.k4_fresh is False
+    assert _h.test_step_state()["step"] is st
+    nc.k4_update(None, ships)
+    assert _h.test_part_resolve_sites()["step_scan"] == at + 1
+    again = _h.test_step_state()["step"]
+    assert again is not st and again.ships is st.ships
+    assert again.k4_fresh is False
+
+
+def _log_then_set(monkeypatch, gate):
+    """Observe THE ONCE TABLE (C; its TEST-ONLY observer, at a `k4_refusal`
+    line) and spy damage_eligibility.set_current by name, each gated on
+    `gate()` having moved: the order they ran in."""
+    from tests.helpers import once_log
+    order = []
+    start = gate()
+    real_set = de.set_current
+
+    def log_once(key, message):
+        if key[0] == "k4_refusal" and gate() > start:
+            order.append(("log", key[1]))
+
+    def set_current(ids):
+        if gate() > start:
+            order.append(("set", frozenset(ids)))
+        return real_set(ids)
+    once_log.observe(monkeypatch, log_once)
+    monkeypatch.setattr(de, "set_current", set_current)
+    return order
+
+
+def test_k4_driver_refusal_logs_before_it_stores_the_empty_set(
+        pool, monkeypatch):
+    """CC-5 (THE K4 STEP, fix round 1): a driver refusal (`player`) logs its
+    line BEFORE the empty set is stored. Gated on the driver's own refusal
+    counter."""
+    sets, _every = pool
+    a = _ship(sets["K4SysA1"], "LA", at=(1.0, 0.0, 0.0))
+    _stage([a])
+    order = _log_then_set(
+        monkeypatch,
+        lambda: _h.combat_step_driver_counts()["k4_refusals"]["player"])
+    nc.k4_update(_Rowless(), [a])
+    assert order == [("log", "player"), ("set", frozenset())], order
+
+
+def test_k4_kernel_refusal_logs_before_it_stores_the_empty_set(
+        pool, monkeypatch):
+    """CC-5 (THE K4 STEP, fix round 1): the kernel's refusal counted for the
+    first time (`nonfinite`) logs its line BEFORE the empty set is stored.
+    Gated on the kernel's run counter."""
+    sets, _every = pool
+    pSet = sets["K4SysA1"]
+    player = _ship(pSet, "KPlayer")
+    ships = [player] + [_ship(pSet, "K%d" % i, at=(float(i), 0.0, 0.0))
+                        for i in range(3)]
+    ships[2].SetRadius(math.nan)
+    _stage(ships)
+    order = _log_then_set(monkeypatch,
+                          lambda: _h.combat_k4_counts()["k4_runs"])
+    nc.k4_update(player, ships)
+    assert order == [("log", "nonfinite"), ("set", frozenset())], order

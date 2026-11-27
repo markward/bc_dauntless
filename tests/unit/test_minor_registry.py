@@ -4,8 +4,10 @@ import zlib
 
 import pytest
 
+from engine.appc.ships import ShipClass
 from engine.rocks import minor_dials as md
 from engine.rocks import minors
+from tests.helpers import rock_members
 
 
 class _Loc:
@@ -13,12 +15,15 @@ class _Loc:
         self.x, self.y, self.z = x, y, z
 
 
-class _Rock:
+class _Rock(ShipClass):
+    """A real ship whose family is its record's (rocks_native.h THE ROCK
+    MEMBERS: the C reader refuses an object that is no ObjectClass); its
+    radius is `_r` (the fixture's _effective_radius)."""
     def __init__(self, name, r=4.0, family="icy"):
-        self._name, self._r = name, r
-        self.__dict__["_rock_family"] = family
-    def GetName(self): return self._name
-    def IsDead(self): return 0
+        super().__init__()
+        self.SetName(name)
+        self._r = r
+        rock_members.set_family(self, family)
 
 
 @pytest.fixture(autouse=True)

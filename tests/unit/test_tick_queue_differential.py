@@ -23,6 +23,7 @@ import textwrap
 import pytest
 
 from tests.helpers import tick_queue_diff as diff
+from tests.helpers import event_posts
 
 _SEEDS = int(os.environ.get("DAUNTLESS_TICK_QUEUE_SEEDS", "1000"))
 _SEED0 = int(os.environ.get("DAUNTLESS_TICK_QUEUE_SEED0", "0"))
@@ -84,17 +85,17 @@ def test_seeded_streams_cover_the_rules(live):
         assert not missing, missing
 
 
-#: What the seeds must reach between them (spec §4 8d's op list).
+#: What the seeds must reach between them (spec §4 8d's op list). No
+#: "alert handler ..." entry since Ruling OVR-1: the alert drain applies each
+#: level through ShipClass's C SetAlertLevel and runs no Python, so a
+#: reaction armed on a ship never runs (the named cases below pin that, and
+#: test_the_alert_drain_* pin its two rules on their own).
 _REQUIRED = {
-    "alert handler posts alert", "alert handler posts group",
-    "alert handler posts cond", "group handler posts alert",
+    "group handler posts alert",
     "group handler posts group", "group handler posts cond",
     "cond handler posts alert", "cond handler posts group",
     "cond handler posts cond",
-    "alert handler runs boundary", "group handler runs boundary",
-    "cond handler runs boundary",
-    "alert handler's QueueRaise propagated out of tick",
-    "alert handler's QueueAbort propagated out of tick",
+    "group handler runs boundary", "cond handler runs boundary",
     "group handler's QueueRaise logged",
     "group handler's QueueAbort propagated out of tick",
     "cond handler's QueueRaise logged",
@@ -113,14 +114,11 @@ _REQUIRED = {
     "fresh cond freed by swap_mission",
     "fresh alert freed by a raising tick",
     "fresh group freed by a raising tick",
-    "alert handler freshs alert", "group handler freshs group",
-    "cond handler freshs cond",
-    "alert handler runs swap_sdk", "alert handler runs swap_mission",
+    "group handler freshs group", "cond handler freshs cond",
     "group handler runs swap_sdk", "group handler runs swap_mission",
     "cond handler runs swap_sdk", "cond handler runs swap_mission",
     "scoped_boundary with conditions queued",
-    "alert handler runs scoped_boundary", "group handler runs scoped_boundary",
-    "cond handler runs scoped_boundary",
+    "group handler runs scoped_boundary", "cond handler runs scoped_boundary",
     "group handler runs swap_add_event", "cond handler runs swap_add_event",
     "group delivered through a swapped AddEvent",
     "cond delivered through a swapped AddEvent",
@@ -130,12 +128,18 @@ _REQUIRED = {
 # -- named cases: each rule on its own ------------------------------------
 
 _CASES = {
-    # Q1: a level queued by SetAlertLevel waits for the next tick.
-    "alert_posted_in_handler_waits": [
+    # Q1 (Ruling OVR-1): the drain applies the level through ShipClass's C
+    # SetAlertLevel; the ships' override, and a reaction armed on it, never
+    # run (before: S0's handler queued S1's level for the next tick).
+    "alert_drain_runs_no_python": [
         ("arm", "S0", (("post", "alert", "S1", 2),)),
         ("post", "alert", "S0", 1), ("tick",), ("tick",)],
-    # Q1: no try; the rest of the copied batch is lost.
-    "alert_raise_loses_the_batch": [
+    # Q1 (Ruling OVR-1): a raise armed on a ship never fires; the whole
+    # batch is applied and the groups drain in the same tick (before: the
+    # raise ended the tick and S1's level was lost; a raise from the C
+    # SetAlertLevel itself still does: test_the_alert_drain_raise_loses_
+    # the_rest_of_the_batch).
+    "alert_arm_never_runs": [
         ("arm", "S0", (("raise", "exc", 1),)),
         ("post", "alert", "S0", 1), ("post", "alert", "S1", 1),
         ("post", "group", "G0"), ("tick",), ("tick",)],
@@ -192,8 +196,9 @@ _CASES = {
         ("arm", "E0", (("raise", "base", 3),)),
         ("post", "cond", "C0"), ("fresh", "cond"), ("tick",), ("tick",)],
     # I2: a mission swap from inside each kind's handler, mid-drain: the
-    # alert and group batches are locals and run on; the condition drain
-    # pops the live list and stops.
+    # group batch is a local and runs on; the condition drain pops the live
+    # list and stops. A ship's armed swap never runs (Ruling OVR-1: the
+    # alert drain runs no Python).
     "swap_in_alert_handler": [
         ("arm", "S0", (("swap_sdk",), ("post", "alert", "S2", 0),
                        ("swap_mission",))),
@@ -247,19 +252,26 @@ def test_named_cases_pin_the_rules(live):
     def queues(t):
         return [r[1:] for r in t if r[0] == "queues"]
 
-    # Q1: S1's level, queued by S0's SetAlertLevel, applies a tick later.
-    t = diff.run(_CASES["alert_posted_in_handler_waits"], live)
-    assert rows(t, "alert") == [("alert", "S0", 1, "S0"),
-                                ("alert", "S1", 2, "S1")]
-    assert queues(t)[2:] == [((("S1", 2),), (), ()), ((), (), ())]
+    # Q1 (Ruling OVR-1): S0's level is applied by the C SetAlertLevel; the
+    # override is never called, so the reaction armed on S0 never runs and
+    # S1's level is never queued. A Python caller still reaches the
+    # override.
+    t = diff.run(_CASES["alert_drain_runs_no_python"], live)
+    assert rows(t, "alert_applied", "alert_override_called", "react") == [
+        ("alert_applied", "S0", 1, 1)]
+    assert queues(t)[2:] == [((), (), ()), ((), (), ())]
+    live.world = diff.World(live)
+    live.ships["S2"].SetAlertLevel(2)
+    assert live.world.trace == [("alert_override_called", "S2", 2)]
+    live.world = None
 
-    # Q1: the raise ends the tick; S1's level is lost, groups not drained.
-    t = diff.run(_CASES["alert_raise_loses_the_batch"], live)
-    assert rows(t, "alert", "group", "raised") == [
-        ("alert", "S0", 1, "S0"),
-        ("raised", "tick", "QueueRaise", "planted 1"),
-        ("group", "G0", et_g, "G0", None, None, "A")]
-    assert queues(t)[4] == ((), ("G0",), ())
+    # Q1 (Ruling OVR-1): the raise armed on S0 never fires; both levels and
+    # the group go out in the first tick.
+    t = diff.run(_CASES["alert_arm_never_runs"], live)
+    assert rows(t, "alert_applied", "group", "raised", "react") == [
+        ("group", "G0", et_g, "G0", None, None, "A"),
+        ("alert_applied", "S0", 1, 1), ("alert_applied", "S1", 1, 1)]
+    assert queues(t)[4] == ((), (), ())
 
     # Q2: one event per group in first-mark order; G1's own marks wait.
     t = diff.run(_CASES["group_dedupe_and_swap"], live)
@@ -293,12 +305,14 @@ def test_named_cases_pin_the_rules(live):
             "planted 1") in t
 
     # Q4: the boundary drains only the conditions; from inside a group
-    # handler it delivers E1 before the tick's own condition drain.
+    # handler it delivers E1 before the tick's own condition drain. (The
+    # alert level is traced when the tick returns: alerts-before-groups is
+    # test_the_alert_drain_runs_before_the_groups'.)
     t = diff.run(_CASES["boundary_drains_conditions_only"], live)
     assert queues(t)[3] == ((("S0", 2),), ("G0",), ())
-    assert [r[:2] for r in rows(t, "alert", "group", "cond")] == [
-        ("cond", "E0"), ("alert", "S0"), ("group", "G0"), ("cond", "E1"),
-        ("cond", "E2")]
+    assert [r[:2] for r in rows(t, "alert_applied", "group", "cond")] == [
+        ("cond", "E0"), ("group", "G0"), ("cond", "E1"), ("cond", "E2"),
+        ("alert_applied", "S0")]
 
     # Q5: reset_mission_state clears groups and conditions, reset_sdk_
     # globals the alerts, and neither the other's.
@@ -320,27 +334,31 @@ def test_named_cases_pin_the_rules(live):
                         ("F3.cond",), ()]
     t = diff.run(_CASES["lifetime_swaps"], live, collect=True)
     assert alive(t)[3:] == [("F0.alert",), ()]
-    # A raising alert drain drops its batch (F0 freed) but the groups wait
-    # (F1 alive); a raising group drain drops its batch (F2, and F1 with
-    # it) while the conditions wait (F3); a raising condition drain leaves
-    # the rest queued (F4 alive until the next tick).
+    # The ship's armed raise never fires (Ruling OVR-1), so that tick
+    # drains both batches (F0 and F1 freed); a raising group drain drops
+    # its batch (F2) while the conditions wait (F3); a raising condition
+    # drain leaves the rest queued (F4 alive until the next tick).
     t = diff.run(_CASES["lifetime_raised_drains"], live, collect=True)
     a = alive(t)
-    assert a[4] == ("F1.group",)
+    assert a[4] == ()
     assert a[9] == ("F3.cond",)
     assert a[13] == ("F4.cond",)
     assert a[14] == ()
     assert t[-1] == ("alive_end", ())
 
-    # I2: alerts and groups run their batch on past a mid-drain swap (what
-    # the handler posts after it waits for the next tick); the condition
-    # drain stops at the swap.
+    # I2: groups run their batch on past a mid-drain swap (what the
+    # handler posts after it waits for the next tick); the condition drain
+    # stops at the swap. S0's armed swap never runs (Ruling OVR-1), so the
+    # tick delivers G0 and E0 and applies both levels.
     t = diff.run(_CASES["swap_in_alert_handler"], live)
-    assert [r[:2] for r in rows(t, "alert", "group", "cond")] == [
-        ("alert", "S0"), ("alert", "S1"), ("alert", "S2")]
+    assert [r[:2] for r in rows(t, "alert_applied", "group", "cond",
+                                 "react")] == [
+        ("group", "G0"), ("cond", "E0"), ("alert_applied", "S0"),
+        ("alert_applied", "S1")]
     t = diff.run(_CASES["swap_in_group_handler"], live)
-    assert [r[:2] for r in rows(t, "alert", "group", "cond")] == [
-        ("alert", "S0"), ("group", "G0"), ("group", "G1"), ("group", "G2")]
+    assert [r[:2] for r in rows(t, "alert_applied", "group", "cond")] == [
+        ("group", "G0"), ("group", "G1"), ("alert_applied", "S0"),
+        ("group", "G2")]
     t = diff.run(_CASES["swap_in_cond_handler"], live)
     assert [r[1] for r in rows(t, "cond")] == ["E0", "E2"]
 
@@ -363,6 +381,75 @@ def test_named_cases_pin_the_rules(live):
         ("cond", "E0", ct[0], None, None, None, "B"),
         ("cond", "E1", ct[1], "S1", "G1", 7, "A"),
         ("cond", "E2", ct[2], None, "S2", "e2", "A")]
+
+
+# -- the alert drain's two rules under Ruling OVR-1 --------------------------
+
+def _post_alert_event(ship, level):
+    """ET_SET_ALERT_LEVEL to `ship` through the real AddEvent (its chain
+    passes: ShipClass.ProcessEvent queues the level)."""
+    import App
+    evt = App.TGIntEvent_Create()
+    evt.SetDestination(ship)
+    evt.SetEventType(App.ET_SET_ALERT_LEVEL)
+    evt.SetInt(level)
+    App.g_kEventManager.AddEvent(evt)
+
+
+def test_the_alert_drain_raise_loses_the_rest_of_the_batch():
+    """Q1 (no try): a raise from the C SetAlertLevel -- a level past int64,
+    its counted TypeError -- drops the rest of the taken batch and
+    propagates out of the tick before the groups drain."""
+    import App
+    import _dauntless_host as _h
+    from engine.appc.ships import ShipClass
+    s0, s1 = ShipClass(), ShipClass()
+    group = App.ObjectGroup()
+    group.SetEventFlag(App.ObjectGroup.GROUP_CHANGED)
+    s1.SetAlertLevel(0)
+    before = (s0.GetAlertLevel(), s1.GetAlertLevel())
+    try:
+        _post_alert_event(s0, 2 ** 64)
+        _post_alert_event(s1, 1)
+        group.RemoveName(diff._ABSENT_NAME)
+        assert [lv for _s, lv in _h.tickq_snapshot("alerts")] == [2 ** 64, 1]
+        with pytest.raises(TypeError, match="cannot hold 'int'"):
+            _h.tickq_drain()
+        assert (s0.GetAlertLevel(), s1.GetAlertLevel()) == before
+        assert before[1] == 0
+        assert _h.tickq_snapshot("alerts") == []
+        assert _h.tickq_snapshot("groups") == [group]
+    finally:
+        for kind in ("alerts", "groups", "conditions"):
+            _h.tickq_clear(kind)
+
+
+def test_the_alert_drain_runs_before_the_groups(monkeypatch):
+    """Q4: the tick applies the queued levels before it delivers the
+    groups: a group's ET_OBJECT_GROUP_CHANGED post (ObjectGroup's Python
+    body, a Python caller of AddEvent) already reads the new level."""
+    import App
+    import _dauntless_host as _h
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    group = App.ObjectGroup()
+    group.SetEventFlag(App.ObjectGroup.GROUP_CHANGED)
+    seen = []
+
+    def add_event(evt, _orig):
+        if evt.GetEventType() == App.ET_OBJECT_GROUP_CHANGED:
+            seen.append(ship.GetAlertLevel())
+            return None
+        return _orig(evt)
+    event_posts.observe(monkeypatch, add_event)
+    try:
+        _post_alert_event(ship, 2)
+        group.RemoveName(diff._ABSENT_NAME)
+        _h.tickq_drain()
+        assert seen == [2]
+    finally:
+        for kind in ("alerts", "groups", "conditions"):
+            _h.tickq_clear(kind)
 
 
 # -- where GameLoop drains, and the third clear site (review I3, L2) -------

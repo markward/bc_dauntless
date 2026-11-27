@@ -25,6 +25,9 @@ from engine.appc import articulation, part_pose
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 LEAF = "birdofprey"
 # The starboard wingtip disruptor cannon, as hardpoint_overrides authors it.
@@ -57,24 +60,25 @@ class _Sub:
         return None
 
 
-class _Ship:
+class _Ship(ArtShip):
     """Identity rotation at the origin, so a world position IS the body
     offset and the test can read the articulation straight off it."""
 
     def __init__(self, state="cruise"):
-        self._articulation_leaf = LEAF
-        self._articulation_poses = {
+        super().__init__()
+        art_members.set_leaf(self, LEAF)
+        art_members.put(self, poses={
             p.GetName(): p.pose_for(state)
             for p in articulation.rig_for(LEAF)
-        }
-        self._hull = _Sub("Hull", (0.0, 0.0, 0.0))
+        })
+        ship_members.put(self, _hull=_Sub("Hull", (0.0, 0.0, 0.0)))
         self._cannon = _Sub("Starboard Disruptor", CANNON_BODY)
         # A SECOND mount on the SAME wing, so the selected-vs-unselected
         # comparison has something to compare against.
         self._tube = _Sub("Starboard Torpedo", CANNON_NEIGHBOUR)
 
     def GetHull(self):
-        return self._hull
+        return ship_members.get(self, "_hull")
 
     def GetTorpedoSystem(self):
         return self._tube
@@ -356,7 +360,7 @@ def test_the_selected_pin_on_an_UNRIGGED_hull_is_unchanged(panel, monkeypatch):
     import engine.ui.ship_property_viewer_panel as mod
     monkeypatch.setattr(mod, "hardpoint_leaf_for_ship", lambda ship: "galaxy")
     p, holder = panel
-    holder["ship"]._articulation_leaf = "galaxy"
+    art_members.set_leaf(holder["ship"], "galaxy")
     p.open()
     p.selected_index = _cannon_index(p)
     assert tuple(p.subsystem_pins()[0][0]) == pytest.approx(CANNON_BODY)
@@ -368,7 +372,7 @@ def test_an_unrigged_ship_is_unaffected(panel, monkeypatch):
     import engine.ui.ship_property_viewer_panel as mod
     monkeypatch.setattr(mod, "hardpoint_leaf_for_ship", lambda ship: "galaxy")
     p, holder = panel
-    holder["ship"]._articulation_leaf = "galaxy"
+    art_members.set_leaf(holder["ship"], "galaxy")
     p.open()
     assert _cannon_world(p) == pytest.approx(CANNON_BODY)
     p.dispatch_event("part/add_anchor:left wing01")
@@ -384,12 +388,12 @@ def test_a_FRESH_part_posed_on_an_unrigged_ship_moves_its_pins(
     exactly as a rigged part's would."""
     import engine.ui.ship_property_viewer_panel as mod
     monkeypatch.setattr(mod, "hardpoint_leaf_for_ship", lambda ship: "galaxy")
-    monkeypatch.setitem(articulation._derived_boxes, "galaxy", {
+    art_members.patch_boxes(monkeypatch, "galaxy", {
         "left wing01": ((0.1236, -0.6777, -0.7125), (1.0258, 0.5344, 0.1862)),
         "body": ((-0.3112, -0.7044, -0.1331), (0.3137, 0.2922, 0.2125))})
     p, holder = panel
-    holder["ship"]._articulation_leaf = "galaxy"
-    holder["ship"]._articulation_poses = {}
+    art_members.set_leaf(holder["ship"], "galaxy")
+    art_members.put(holder["ship"], poses={})
     assert articulation.rig_for("galaxy") == (), "fixture: no rig"
     p.open()
     assert _cannon_world(p) == pytest.approx(CANNON_BODY)

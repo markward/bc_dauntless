@@ -20,7 +20,8 @@ import App
 from engine.appc import ai_optimized
 from engine.appc import native_combat as nc
 from engine.appc import weapon_subsystems as ws
-from tests.helpers import fire_diff, fire_glue_oracle, start_firing_oracle
+from tests.helpers import (fire_diff, fire_glue_oracle, oracle_bodies,
+                           start_firing_oracle)
 
 _ORACLES = (start_firing_oracle, fire_glue_oracle)
 
@@ -68,6 +69,122 @@ def test_oracle_bodies_match_the_live_python():
             (oracle.__name__, checked, mismatched)
 
 
+# What the comparison compares (Ruling CPA-60): every STATEMENT of a
+# mirrored body, and no docstring. A docstring is prose about the body; its
+# wording is not behaviour, so rewording one in the live module must not
+# turn the oracle red, and the oracle's copy need not follow it.
+
+def _doc_plain(x):
+    """One wording."""
+    def inner(y):
+        """Inner, one wording."""
+        return y + 1
+
+    class Holder:
+        """Class, one wording."""
+        limit = 3
+    return inner(x) if x < Holder.limit else x
+
+
+def _doc_reworded(x):
+    """Another wording altogether,
+    on two lines."""
+    def inner(y):
+        return y + 1
+
+    class Holder:
+        """Class, reworded."""
+        limit = 3
+    return inner(x) if x < Holder.limit else x
+
+
+def _doc_other_statement(x):
+    """One wording."""
+    def inner(y):
+        """Inner, one wording."""
+        return y + 2
+
+    class Holder:
+        """Class, one wording."""
+        limit = 3
+    return inner(x) if x < Holder.limit else x
+
+
+def _doc_late_string(x):
+    """One wording."""
+    def inner(y):
+        """Inner, one wording."""
+        return y + 1
+    "a string statement that is no docstring"
+
+    class Holder:
+        """Class, one wording."""
+        limit = 3
+    return inner(x) if x < Holder.limit else x
+
+
+def _doc_only_a(x):
+    """A body that is its docstring."""
+
+
+def _doc_only_b(x):
+    """The same body, reworded."""
+
+
+def test_the_comparison_ignores_docstrings_and_nothing_else():
+    dump = oracle_bodies.ast_of_function
+    assert dump(_doc_plain).replace("_doc_plain", "f") == \
+        dump(_doc_reworded).replace("_doc_reworded", "f")
+    assert dump(_doc_only_a).replace("_doc_only_a", "f") == \
+        dump(_doc_only_b).replace("_doc_only_b", "f")
+    for other in (_doc_other_statement, _doc_late_string):
+        assert dump(_doc_plain).replace("_doc_plain", "f") != \
+            dump(other).replace(other.__name__, "f"), other.__name__
+    # A closure compared on its own text: the same rule.
+    nested = oracle_bodies.nested_def
+    assert nested(_doc_plain, "inner") == nested(_doc_reworded, "inner")
+    assert nested(_doc_plain, "inner") != nested(_doc_other_statement, "inner")
+
+
+_MIRRORED = "sensor_media.medium_unknown"
+
+
+def _live_text_edited(mp, key, old, new):
+    """The live body of `key` reads as if its module's text had `old`
+    replaced by `new` (once), for compare_with_live."""
+    fn = oracle_bodies.live_function(fire_glue_oracle._BY_KEY[key])
+    assert fn is not None, key
+    real = oracle_bodies.source_text
+
+    def source_text(obj):
+        text = real(obj)
+        if inspect.unwrap(obj) is fn:
+            assert text.count(old) == 1, (key, old)
+            text = text.replace(old, new)
+        return text
+    mp.setattr(oracle_bodies, "source_text", source_text)
+
+
+def test_a_docstring_only_edit_of_a_mirrored_live_body_is_no_mismatch(monkeypatch):
+    assert _MIRRORED not in fire_glue_oracle.PORTED
+    doc = inspect.getdoc(oracle_bodies.live_function(
+        fire_glue_oracle._BY_KEY[_MIRRORED]))
+    first_words = doc.split()[0]
+    _live_text_edited(monkeypatch, _MIRRORED, '"""' + first_words,
+                      '"""Reworded, at length. ' + first_words)
+    assert fire_glue_oracle.compare_with_live()[1] == []
+
+
+@pytest.mark.parametrize("old, new", [
+    ('>= sensor_dials.get("field_unknown_threshold")',
+     '> sensor_dials.get("field_unknown_threshold")'),
+    ("    if obj is None:\n", '    "no docstring"\n    if obj is None:\n'),
+], ids=["an operator", "a string statement"])
+def test_a_statement_edit_of_a_mirrored_live_body_is_a_mismatch(monkeypatch, old, new):
+    _live_text_edited(monkeypatch, _MIRRORED, old, new)
+    assert fire_glue_oracle.compare_with_live()[1] == [_MIRRORED]
+
+
 def test_the_base_body_is_already_native():
     """WeaponSystem.StartFiring's body has been C since phase 6 AI part 3
     (`_start_firing` is `_dauntless_host.start_firing`): its key starts out
@@ -76,24 +193,26 @@ def test_the_base_body_is_already_native():
     assert "WeaponSystem.StartFiring" in start_firing_oracle.PORTED
     src = inspect.getsource(start_firing_oracle.start_firing_py)
     assert "_start_firing(" not in src and "_dauntless_host" not in src
-    assert "self._fire_held = True" in src
+    # The fire-held write, repointed to the native record (C runtime phase 2
+    # Task 11: the member is the weapon system part's, no attribute).
+    assert "_sm.put(self, _fire_held=True)" in src
 
 
 def test_fire_update_reads_its_own_frozen_module_data():
     """PF3: the oracle `_fire_update` reads a frozen `_BINDINGS` (the 3-tuple
-    with the fire entry), `_bindings` and `_FIRE_METHODS` of its own, equal
-    to the live ones while `_fire_update` is not ported; a later change to
-    the live table cannot change the oracle."""
+    with the fire entry), `_bindings` and `_FIRE_METHODS` of its own; no
+    live table can change the oracle."""
     fn = fire_glue_oracle.build(fire_glue_oracle.FIRE_UPDATE_KEY)
     g = fn.__globals__
     frozen = g["_bindings"]()
     assert len(frozen) == 3 and frozen[2] is _h.combat_ai_fire_update
     assert g["_BINDINGS"] is fire_glue_oracle._BINDINGS
-    assert g["_BINDINGS"] is not ai_optimized._BINDINGS
+    # The live table is gone (C runtime phase 2 Task 18: GetTargetRating and
+    # TestCourseOverride are C callables too); the oracle keeps its own.
+    assert not hasattr(ai_optimized, "_BINDINGS")
     assert g["_FIRE_METHODS"] is fire_glue_oracle._FIRE_METHODS
-    if fire_glue_oracle.FIRE_UPDATE_KEY not in fire_glue_oracle.PORTED:
-        assert g["_FIRE_METHODS"] == ai_optimized._FIRE_METHODS
-        assert frozen == ai_optimized._bindings()
+    # `_fire_update` is ported (PORTED): there is no live table to equal.
+    assert fire_glue_oracle.FIRE_UPDATE_KEY in fire_glue_oracle.PORTED
     # Every other name is the live module's, read at call time.
     assert g["ai_native"] is ai_optimized.ai_native
     assert "ai_native" not in dict.keys(g)
@@ -241,15 +360,15 @@ def test_the_harness_is_deterministic():
     assert a["outcome"] == ("ok", ("NoneType", None))
 
 
-def test_only_fast_pushes_is_left_out_of_the_counters():
-    """B5's C write replica (Task 3) skips combat_push_scalar, so that count
-    alone is not an effect; nor is fire_fallbacks (B13: which path a native
-    body took, never counted by the oracle's Python bodies). Every other
-    counter is compared."""
+def test_only_fire_fallbacks_is_left_out_of_the_counters():
+    """fire_fallbacks (B13: which path a native body took, never counted by
+    the oracle's Python bodies) is no effect. Every other counter is
+    compared. (The scalar push's counter, fast_pushes, went with the
+    descriptors: T20 slice 20-G1.)"""
     counts = _scenario_run("engine", "nothing", "phaser")["effects"]["nc"]
-    assert "fast_pushes" not in counts and "fire_fallbacks" not in counts
-    assert set(counts) == set(nc.counts()) - {"fast_pushes",
-                                              "fire_fallbacks"}
+    assert "fire_fallbacks" not in counts
+    assert "fast_pushes" not in nc.counts()
+    assert set(counts) == set(nc.counts()) - {"fire_fallbacks"}
 
 
 def test_the_scenes_fire():
@@ -301,7 +420,7 @@ def test_some_seeded_scene_steps_hold_a_latch():
 
 _MUTATIONS = [
     ("scenario", {"WeaponSystem.StartFiring": [
-        ("self._fire_held = True", "pass")]}),
+        ("_sm.put(self, _fire_held=True)", "pass")]}),
     # Seen only in the counters (k1_logged.beam_sustain_skips), never in a
     # step's rows, owned fields or events: abandon() after DONE pops the
     # same session end() pops (k1_fire_control.cc K1Kernel::end/abandon),

@@ -9,6 +9,8 @@ pushed once, so a later writer (the cloak push, formerly) can no longer
 re-show a hull an earlier one hid. The flush pushes natively: what it pushed
 is read back through `_h.hide_last_flush()` (the renderer's own flag through
 `_h.instance_visible`)."""
+from tests.helpers import main_thread
+from tests.helpers import sub_members as _sm
 import pytest
 
 import _dauntless_host as _h
@@ -17,6 +19,7 @@ import App  # noqa: F401  (loads the engine shim)
 from engine import hull_visibility, host_loop
 from engine.appc.subsystems import CloakingSubsystem
 from tests.helpers import fake_instances, host_frame_source
+from tests.helpers.art_ship import ArtShip
 
 
 class _R:
@@ -111,8 +114,9 @@ def test_a_hide_on_an_instance_outside_the_roster_holds_nothing():
     del m
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, cloak):
+        super().__init__()
         self._cloak = cloak
 
     def GetCloakingSubsystem(self):
@@ -177,7 +181,7 @@ def test_cloaking_ship_is_hidden_by_the_cloak_reason():
     from tests.helpers.subsystem_stage import ship_for, tick_subsystem
     ship = ship_for(c)
     s = _Session({ship: 4})
-    tick_subsystem(c, c._transition_duration * 0.5)
+    tick_subsystem(c, _sm.get(c, '_transition_duration') * 0.5)
     hull_visibility.begin_frame()
     host_loop._push_cloak_refraction(r, s, None)
     assert hull_visibility.hidden_iids() == frozenset({4})
@@ -363,7 +367,7 @@ def test_running_lights_of_a_cloaking_ship_follow_the_fraction():
     from tests.helpers.subsystem_stage import tick_subsystem
     c = CloakingSubsystem("Cloak")
     c.StartCloaking()
-    tick_subsystem(c, c._transition_duration * 0.5)
+    tick_subsystem(c, _sm.get(c, '_transition_duration') * 0.5)
     frac = c.GetTransitionFraction()
     r = _R()
     ship = _LitShip(2, cloak=c)
@@ -483,10 +487,10 @@ def test_the_mask_doors_refuse_off_the_main_thread(monkeypatch):
     """AB-2: the hide mask is the flush's, the cloak item's and the running
     lights' input; no real off-main writer exists (the host frame, the
     bridge and SPV hides, the scene reconcile), so every writer door
-    refuses off the main thread (native_combat._MAIN_IDENT)."""
+    refuses off the main thread."""
     from engine.appc import native_combat as nc
     m = _roster(5)
-    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    main_thread.name_main(monkeypatch, -1)
     doors = (lambda: hull_visibility.begin_frame(),
              lambda: hull_visibility.begin_frame(frozen=True),
              lambda: hull_visibility.hide(5, "bridge"),

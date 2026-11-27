@@ -8,12 +8,15 @@ advanced per tick by warp_flight.step (from ship_motion) — never a same-tick
 teleport. While the transit runs InSystemWarp returns 1 (SDK bWarping);
 on arrival `_warp_consumed` latches (one warp per StopInSystemWarp cycle).
 """
+from _dauntless_host import warp_flight_of
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from tests.helpers.motion_stage import step_motion
+from tests.helpers import ship_members
 
 _DT = 1.0 / 60.0
 
@@ -21,7 +24,7 @@ _DT = 1.0 / 60.0
 def _step_until_done(ship, max_ticks=200_000):
     """Advance the motion integrator until the transit ends."""
     for _ in range(max_ticks):
-        if ship._insystem_warp_transit is None:
+        if warp_flight_of(ship) is None:
             return
         step_motion(ship, _DT)
     raise AssertionError("warp transit never completed")
@@ -68,7 +71,7 @@ def test_in_system_warp_requires_facing_target():
     target = ShipClass()
     target.SetTranslateXYZ(300.0, 400.0, 0.0)
     assert ship.InSystemWarp(target, 100.0) == 0
-    assert ship._insystem_warp_transit is None
+    assert warp_flight_of(ship) is None
     assert ship.IsDoingInSystemWarp() == 0
     p = ship.GetTranslate()
     assert (p.x, p.y, p.z) == (0.0, 0.0, 0.0)
@@ -131,9 +134,9 @@ def test_in_system_warp_mid_transit_recall_reports_warping():
     target.SetTranslateXYZ(0.0, 1000.0, 0.0)
     assert ship.InSystemWarp(target, 295.0) == 1
     step_motion(ship, _DT)
-    transit = ship._insystem_warp_transit
+    transit = warp_flight_of(ship)
     assert ship.InSystemWarp(target, 295.0) == 1
-    assert ship._insystem_warp_transit is transit   # same transit object
+    assert warp_flight_of(ship) is transit   # same transit object
 
 
 def test_in_system_warp_preserves_current_speed():
@@ -142,12 +145,12 @@ def test_in_system_warp_preserves_current_speed():
     AI's normal setpoint ramp resumes seamlessly on arrival."""
     ship = ShipClass()
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
-    ship._current_speed = 80.0
+    ship_members.put(ship, _current_speed=80.0)
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 1000.0, 0.0)
     ship.InSystemWarp(target, 295.0)
     _step_until_done(ship)
-    assert ship._current_speed == 80.0
+    assert ship_members.get(ship, "_current_speed") == 80.0
     # Arrival velocity drops back to the pre-warp impulse speed along
     # the approach line — not the warp cruise speed.
     v = ship.GetVelocity()
@@ -160,11 +163,11 @@ def test_in_system_warp_does_not_change_speed_when_no_engage():
     impulse control and may have a non-zero speed to preserve."""
     ship = ShipClass()
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
-    ship._current_speed = 50.0
+    ship_members.put(ship, _current_speed=50.0)
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 50.0, 0.0)  # already inside radius
     ship.InSystemWarp(target, 100.0)
-    assert ship._current_speed == 50.0
+    assert ship_members.get(ship, "_current_speed") == 50.0
 
 
 def test_stop_in_system_warp_aborts_transit():
@@ -207,7 +210,7 @@ def test_aborted_in_system_warp_leaves_no_drift_velocity():
     v = ship.GetVelocityTG()
     assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
 
-    from engine.appc.ship_motion import tick_all_ship_motion
+    from engine.appc.native_motion import tick_all_ship_motion
     import App
     pSet = App.SetClass_Create(); pSet.SetName("S2")
     App.g_kSetManager._sets["S2"] = pSet
@@ -227,10 +230,10 @@ def test_set_ai_aborts_transit():
     target.SetTranslateXYZ(0.0, 1000.0, 0.0)
     ship.InSystemWarp(target, 295.0)
     ship.SetAI(object())
-    assert ship._insystem_warp_transit is None
+    assert warp_flight_of(ship) is None
     ship.InSystemWarp(target, 295.0)
     ship.ClearAI()
-    assert ship._insystem_warp_transit is None
+    assert warp_flight_of(ship) is None
 
 
 @pytest.mark.parametrize("authored_max", [None, 3.7, 6.3, 20.0])
@@ -243,7 +246,7 @@ def test_in_system_warp_cruises_at_one_fixed_speed_for_every_ship(authored_max):
     if authored_max is not None:
         from engine.appc.subsystems import ImpulseEngineSubsystem
         ies = ImpulseEngineSubsystem("Impulse Engines")
-        ies._max_speed = authored_max
+        _sm.put(ies, _max_speed=authored_max)
         ship.SetImpulseEngineSubsystem(ies)
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     target = ShipClass()

@@ -31,6 +31,7 @@ import _dauntless_host as _h
 from engine.appc import ai_driver, objects, ship_death
 from engine.appc.ai import ArtificialIntelligence
 from engine.appc.ai_driver import tick_ai, US_DONE, US_ACTIVE
+from tests.helpers import ai_fields
 
 
 def _ship(name="S"):
@@ -48,7 +49,7 @@ class _Node(ArtificialIntelligence):
     def __init__(self, ship):
         super().__init__(ship)
         self.ticks = 0
-        self._contained_ai = None
+        ai_fields.set(self, "_contained_ai", None)
 
 
 def _handler(ai, game_time):
@@ -56,8 +57,8 @@ def _handler(ai, game_time):
     (non-root tick_ai calls), so the test observes exactly whether the gate
     let each node run."""
     ai.ticks += 1
-    if ai._contained_ai is not None:
-        tick_ai(ai._contained_ai, game_time)
+    if ai_fields.attr(ai, "_contained_ai") is not None:
+        tick_ai(ai_fields.attr(ai, "_contained_ai"), game_time)
     for node in getattr(ai, "_then", ()):
         tick_ai(node, game_time)
     return US_ACTIVE
@@ -155,7 +156,7 @@ def test_one_death_check_per_ship_per_root_tick():
     ship = _ship()
     parent = _Node(ship)
     child = _Node(ship)
-    parent._contained_ai = child
+    ai_fields.set(parent, "_contained_ai", child)
 
     before = _h.aitree_death_checks()
     tick_ai(parent, 0.0)
@@ -172,7 +173,7 @@ def test_a_grafted_subtree_of_another_ship_uses_its_own_verdict():
     parent = _Node(live)
     grafted = _Node(dying)
     again = _Node(dying)
-    parent._contained_ai = grafted
+    ai_fields.set(parent, "_contained_ai", grafted)
     parent._then = [again]
 
     before = _h.aitree_death_checks()

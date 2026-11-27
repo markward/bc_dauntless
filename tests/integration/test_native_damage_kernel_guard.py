@@ -34,6 +34,7 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_k2_next"),
@@ -55,7 +56,6 @@ def _needs_assets_and_hermetic_mods(monkeypatch, tmp_path):
 
 
 def test_no_kernel_hands_damage_back(monkeypatch):
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", SHIPS)
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -65,7 +65,7 @@ def test_no_kernel_hands_damage_back(monkeypatch):
     host_loop._reset_sensor_state()
     step_memo.forget()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     player = App.Game_GetCurrentPlayer()
     ships = list(iter_ships())
     assert len(ships) == int(SHIPS) + 1
@@ -83,7 +83,7 @@ def test_no_kernel_hands_damage_back(monkeypatch):
         tally[kinds[rec[0]]] = tally.get(kinds[rec[0]], 0) + 1
         return rec
 
-    monkeypatch.setattr(_h, "combat_k2_next", next_spy)
+    _driver_hook(monkeypatch, "k2.next", next_spy)
     handed = {"k3_hits": 0}
     update_all = projectiles.update_all
 
@@ -95,7 +95,7 @@ def test_no_kernel_hands_damage_back(monkeypatch):
     monkeypatch.setattr(projectiles, "update_all", update_spy)
 
     loop = game_loop.GameLoop()
-    assert nc._enabled
+    assert nc._h.combat_live()
     random.seed(SEED)
     for tick in range(TICKS):
         loop.tick()

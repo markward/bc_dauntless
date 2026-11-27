@@ -9,6 +9,7 @@ torpedo decal ever rendered in the live game — scorch was invisible.
 The phaser path (the working reference) forwards its resolved `impact_normal`;
 the torpedo path must do the same. These tests pin that contract.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.one_set import InSet, one_set_for
@@ -18,6 +19,7 @@ from engine.appc import effect_queue
 from engine.appc.math import TGPoint3
 from engine.appc.projectiles import Torpedo, register, _active
 from tests.helpers.oracle_k3 import update_all
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -77,11 +79,11 @@ def make_host(monkeypatch):
 def _torp(src):
     t = Torpedo()
     t.SetTranslateXYZ(0, 0, 0)
-    t._velocity = TGPoint3(10, 0, 0)
-    t._ttl = 30.0
-    t._age = 0.0
-    t._source_ship = src
-    t._damage = 100.0
+    obj_members.put(t, _velocity=TGPoint3(10, 0, 0))
+    _sm.put(t, _ttl=30.0)
+    _sm.put(t, _age=0.0)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=100.0)
     register(t)
     return t
 
@@ -110,12 +112,13 @@ def test_torpedo_path_emits_decal_end_to_end(make_host, monkeypatch):
     presentation everything its decal needs: the normal, hull damage, an
     instance map, persist_decal, a scorch weapon. The target is a duck-typed
     fake with no mirror row, which combat.apply_hit refuses since native App
-    layer Stage 3e Task 6 (damage_refusals no_row): the Python body,
-    combat._apply_hit, is the reference pinned here. The decal itself is
+    layer Stage 3e Task 6 (damage_refusals no_row): the deleted Python body,
+    combat._apply_hit -- frozen as tests/helpers/oracle_apply_hit.py since C
+    runtime phase 2 Task 12 -- is the reference pinned here. The decal itself is
     HIT_PRESENT's native body's (Stage 9+10 Task D5), which reads the ship
     ROW's instance -- a row-less fake has none; the decal's own gates are
     pinned on real ships by test_decal_emission."""
-    from engine.appc.combat import _apply_hit as apply_hit
+    from tests.helpers.oracle_apply_hit import apply_hit
     from engine.appc import hit_feedback
     from tests.helpers.hit_present_spy import observe
 
@@ -131,8 +134,8 @@ def test_torpedo_path_emits_decal_end_to_end(make_host, monkeypatch):
 
     # Replicate host_loop._advance_combat's torpedo loop (the fixed form).
     for torpedo, ship, hit_point, hit_normal in hits:
-        apply_hit(ship, torpedo._damage, hit_point,
-                  source=torpedo._source_ship,
+        apply_hit(ship, _sm.get(torpedo, '_damage'), hit_point,
+                  source=_sm.get(torpedo, '_source_ship'),
                   normal=hit_normal, ship_instances=ship_instances,
                   weapon_type="torpedo", hardpoint_weapon=torpedo)
     effect_queue.boundary()             # the tick boundary

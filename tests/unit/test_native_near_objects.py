@@ -17,6 +17,7 @@ GetRadius raises likewise.
 Review Focus 3: a radius or scale changed between queries with no generation
 bump is seen.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
 import sys
@@ -35,7 +36,9 @@ from engine.appc.objects import ObjectClass
 from engine.appc.planet import Planet_Create, Sun_Create, _ProximityIteration
 from engine.appc.ships import ShipClass
 from engine.appc.transform_store import NativeTransformStore, get_store
-from engine.rocks.rock import RockClass
+import _dauntless_host as _rock_h
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers.unstored_body import UnstoredBody  # noqa: E402
 
 
 def _engine_size(obj):
@@ -43,7 +46,7 @@ def _engine_size(obj):
     body on the engine's state -- never a Python override -- and
     planet._size's answer only for state it does not read."""
     try:
-        r, s = obj._radius, obj._scale
+        r, s = obj_members.get(obj, "_radius"), obj_members.get(obj, "_scale")
         if type(r) is float and type(s) is float:
             return r * s if s > 0.0 and math.isfinite(s) else r
     except AttributeError:
@@ -98,15 +101,9 @@ def _today(pm, point, radius):
 
 # ── Doubles ──────────────────────────────────────────────────────────────────
 
-class _OwnLocation(ObjectClass):
-    """Answers GetWorldLocation itself: an unstored entry."""
-
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = TGPoint3(*xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(self._own.x, self._own.y, self._own.z)
+class _OwnLocation(UnstoredBody):
+    """Answers GetWorldLocation itself and is NO ObjectClass: an unstored
+    entry (Ruling CPA-28: stored-ness is the type's)."""
 
 
 class _RadiusRaises(ObjectClass):
@@ -176,7 +173,7 @@ class _Scene:
         elif kind == 4:
             o = ShipClass()
             o.SetRadius(rng.choice([0.0, 4.0]))
-            o.__class__ = RockClass
+            _rock_h._test_set_rock(o, True)
         elif kind == 5:
             o = App.Debris()
             o.SetRadius(rng.choice([0.0, 1.5]))
@@ -212,8 +209,8 @@ class _Scene:
         elif op == 4:                                    # manager-only entry
             o = rng.choice([self._new, lambda: _Bare(),
                             lambda: _debris(rng)])()
-            if not isinstance(o, ObjectClass):
-                self.objs.append(o)
+            if not isinstance(o, (ObjectClass, _OwnLocation)):
+                self.objs.append(o)         # _new appended its own
             pm.AddObject(o)
         elif op == 5 and self.objs:                      # member also AddObject'd
             pm.AddObject(rng.choice(self.objs))
@@ -234,7 +231,7 @@ class _Scene:
                 if rng.random() < 0.2:
                     # An int through the descriptor: the owned row reads a
                     # float (Stage 7b Task 3), a row-less dict the int.
-                    o._radius = rng.choice([3, -2])
+                    obj_members.put(o, _radius=rng.choice([3, -2]))
                 else:
                     o.SetRadius(rng.choice([0.0, 0.0, 2.5, -1.0]))
         elif op == 10 and self.objs:                     # move
@@ -544,7 +541,7 @@ def test_a_patched_getradius_is_not_called_for_a_stock_ship(monkeypatch):
                                    1.0, 3.0])
 def test_the_row_read_radius_equals_get_radius(scale):
     """`_radius` / `_scale` are owned by the Object row (Stage 7b Task 3):
-    fast_radius reads the row's two doubles through `_nslot` (counted by
+    fast_radius reads the row's two doubles through the handle (counted by
     the test hook), and the radius it sizes by is GetRadius's, for every
     scale its guard tells apart."""
     pSet = App.SetClass_Create()
@@ -553,7 +550,7 @@ def test_the_row_read_radius_equals_get_radius(scale):
     a.SetTranslateXYZ(0.0, 0.0, 0.0)
     a.SetRadius(2.0)
     a.SetScale(scale)
-    assert "_nslot" in a.__dict__ and "_radius" not in a.__dict__  # owned-guard: the row owns it
+    assert handle_of(a) is not None and "_radius" not in a.__dict__  # owned-guard: the row owns it
     want = a.GetRadius()
     assert want == (2.0 * scale if scale > 0.0 and math.isfinite(scale)
                     else 2.0)
@@ -568,55 +565,19 @@ def test_the_row_read_radius_equals_get_radius(scale):
     assert _h._test_radius_row_reads() > before
 
 
-def test_a_radius_descriptor_replaced_between_the_hosts_first_uses():
-    """Task 3 review L1: prox_near's "the type is fast" and the row read
-    must come from ONE captured descriptor check. Here the avoidance
-    reader's host is built first (it captures ObjectClass's OwnedScalar),
-    ObjectClass._radius is then replaced by another descriptor, and only
-    then is prox_near's host built. The near query must size the ship by
-    what its `_radius` reads now (7.0), never the row value the replaced
-    descriptor no longer reads (2.0). A fresh interpreter: each host is
-    built once per process."""
-    import os
-    import subprocess
-    import textwrap
-    from pathlib import Path
-    root = Path(__file__).resolve().parents[2]
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join(
-        [str(root), os.path.dirname(_h.__file__)]
-        + [x for x in env.get("PYTHONPATH", "").split(os.pathsep) if x])
-    code = textwrap.dedent("""
-        import App
-        import _dauntless_host as _h
-        from engine.appc import native_combat as nc
-        from engine.appc.math import TGPoint3
-        from engine.appc.objects import ObjectClass
-        nc.configure({})
-        pSet = App.SetClass_Create()
-        a = App.ShipClass_Create()
-        pSet.AddObjectToSet(a, "A")
-        a.SetTranslateXYZ(0.0, 0.0, 0.0)
-        a.SetRadius(2.0)
-        assert _h._test_read_radius(a) == 2.0       # avoid's host: built
-
-        class Seven:
-            def __get__(self, obj, owner=None):
-                return self if obj is None else 7.0
-
-            def __set__(self, obj, value):
-                pass
-        ObjectClass._radius = Seven()
-        assert a.GetRadius() == 7.0
-        pm = pSet.GetProximityManager()
-        point = TGPoint3(5.0, 0.0, 0.0)
-        first = list(pm.GetNearObjects(point, 1.0))   # prox_near's host
-        got = list(pm.GetNearObjects(point, 1.0))
-        assert first == got == [a], (first, got)
-        print("OK")
-    """)
-    r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env,
-                       capture_output=True, text=True, timeout=300)
-    assert r.returncode == 0 and r.stdout.strip().endswith("OK"), (
-        "rc=%d\nstdout:\n%s\nstderr:\n%s"
-        % (r.returncode, r.stdout, r.stderr[-4000:]))
+def test_a_class_attribute_named_radius_changes_nothing(monkeypatch):
+    """C runtime phase 2 Task 8 retired the Task 3 review L1 case (an
+    ObjectClass `_radius` descriptor replaced between the two hosts' first
+    uses): the radius is the native record's (objects_native.h), so a class
+    attribute of that name is read by neither GetRadius nor the near query."""
+    from engine.appc.objects import ObjectClass
+    pSet = App.SetClass_Create()
+    a = App.ShipClass_Create()
+    pSet.AddObjectToSet(a, "A")
+    a.SetTranslateXYZ(0.0, 0.0, 0.0)
+    a.SetRadius(2.0)
+    monkeypatch.setattr(ObjectClass, "_radius", 7.0, raising=False)
+    assert a.GetRadius() == 2.0
+    pm = pSet.GetProximityManager()
+    assert list(pm.GetNearObjects(TGPoint3(5.0, 0.0, 0.0), 1.0)) == []
+    assert list(pm.GetNearObjects(TGPoint3(2.5, 0.0, 0.0), 1.0)) == [a]

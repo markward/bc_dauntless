@@ -21,28 +21,31 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   out of the class lists. So a handler reading `GetClassObjectList` during an
   ET_EXITED_SET broadcast still sees the leaving object (SDK
   ConditionIncomingTorps reads CT_TORPEDO there).
-- **Class test.** `isinstance`, when a bucket is created, when a member is
-  added, and again for every bucket holding an object whose `__class__`
-  changed (`on_reclassified`, from `native_combat.reclassify`: the rock
-  conversion in engine/rocks/rock.py is the only `__class__` swap). The
-  same two points push each object's ship, ROCK and TORPEDO flags, which the
+- **Class test.** `isinstance`, when a bucket is created and when a member
+  is added (no class change exists in the engine since rock-ness became a
+  flag; T20 slice 20-Xb X-6 deleted `on_reclassified` and
+  `native_combat.reclassify`, the tests' class swap). The same
+  points push each object's ship, ROCK and TORPEDO flags, which the
   native rosters (and the add door's `_non_torpedo` rebuild, Stage 7d) read
-  (native App layer Stage 3c).
+  (native App layer Stage 3c). The rock flag is the object record's
+  (rocks_native.h THE FLAG); its writer pushes it too (rocks_native.h
+  index_set_rock, a C call).
 - **Set order.** `App.g_kSetManager._sets`' values, pushed whole by every
   write of that dict (`push_set_order`, from sets._SetDict): the native
   rosters walk the sets in it.
 - **Planet, sun and delete-me flags** (native App layer Stage 4c, spec
   2026-11-15-native-app-stage4c-rosters section 2.1; our design).
-  isinstance Planet / Sun, decided at the door and re-pushed by
-  `on_reclassified` (a class fact, never per call), and the object's
-  SetDeleteMe flag (``__dict__["_delete_me"]``), read at the door and
+  isinstance Planet / Sun, decided at the door (a class fact, never per
+  call), and the object's
+  SetDeleteMe flag (its native record's, objects_native.h), read at the door and
   pushed by `on_delete_me` (from ObjectClass.SetDeleteMe, its only writer):
   the Planets / PlanetsNoSun / Collidables / DeleteMe rosters read them, and
   the host's deletion pass reads the delete-me flag (`delete_me_pending`,
   `flagged_identifiers`; Stage 4c Task 6). A write of ``_delete_me`` that
   bypasses SetDeleteMe on an object a set holds is not seen.
-- **Handles.** Each object's mirror handle (`_nslot`, -1 for none), passed
-  at the door, pushed by `native_combat.register` and cleared by
+- **Handles.** Each object's mirror handle (`_h.handle_of`, -1 for none), passed
+  at the door, pushed by registration (`native_combat.register`, the C
+  `native_register`: native/src/host/row_register.h) and cleared by
   `native_combat.forget_rows` (native App layer Stage 3e Task 7): the native
   rosters carry it instead of the object.
 
@@ -58,11 +61,12 @@ There is no Python copy to fall back to, and no audit: one writer leaves
 nothing to compare (`DAUNTLESS_SET_INDEX_AUDIT` is deleted). When a door
 changes a set's contact view it also writes the Set row's ship and nebula
 ids itself (si::write_contacts), with no Python round trip; only a Set's
-registration and an off-main door's queued push still go through
-`native_combat.push_set_members`. The doors' observable behaviour (dicts,
-index, Set row, containing set, broadcast order) is pinned by the vectors
-the retired frozen door oracle recorded
-(tests/unit/test_set_doors_differential.py).
+registration writes them through the `set_index_write_contacts` binding
+(row_register.h THE PUSH), and an off-main door's write is a native record for the drain (`_defer`). The doors' observable behaviour (dicts,
+index, Set row, containing set, broadcast order) is pinned by the phase 2
+behaviour contract (tests/fixtures/p2_set_doors_behaviour_vectors.json.gz,
+tests/helpers/p2_object_scenes.py; it replaced the retired door oracle's
+set_doors_vectors at C runtime phase 2 Task 8).
 
 Lifetime: exactly each set's own, never a reset call. Members are BORROWED;
 the door that writes the index writes the dict that owns them, and each set
@@ -81,12 +85,25 @@ from __future__ import annotations
 import _dauntless_host as _h
 
 from engine.appc import contact_refresh
-from engine.core.ids import implements
+from engine.core.ids import TGObject as _TGObject, implements
 
 
 def target_id(target) -> int:
-    """The count key of a ship's target: its GetObjID(), -1 for none."""
-    if target is None or not implements(target, "GetObjID"):
+    """The count key of a ship's target: its GetObjID(), -1 for none.
+    ShipClass.SetTarget's C function (ships_native.cc index_target) keys an
+    ObjectClass target in C and asks this for any other referent.
+
+    ONE KEY PER INDEX: an App object (a TGObject by its real type) is keyed
+    by TGObject's own C GetObjID (`_GET_OBJ_ID`), the id the C writers use,
+    whatever a subclass defines or a patch assigns (Ruling OVR-1: native
+    code ignores Python overrides). A reader that asked the override would
+    look under a key nothing was written under. Anything else (a test
+    double) is asked by attribute."""
+    if target is None:
+        return -1
+    if _TGObject in type(target).__mro__:
+        return int(_GET_OBJ_ID(target))
+    if not implements(target, "GetObjID"):
         return -1
     return int(target.GetObjID())
 
@@ -108,9 +125,12 @@ def record_args(obj) -> tuple:
     """The ten values the add door records for `obj`, read before the door
     (spec section 2.2): ``(is_contact, is_ship, target id, own id, is_rock,
     handle, is_planet, is_sun, delete_me, is_torpedo)``. Every read is pure
-    for engine classes (isinstance, the C slot getters GetTarget and
-    GetObjID, ``__dict__`` reads), so reading them before the dict write
-    rather than just after it is unobservable."""
+    for engine classes (isinstance, the C getters GetTarget and GetObjID,
+    ``__dict__`` reads), so reading them before the dict write
+    rather than just after it is unobservable. The ship's target is its
+    native record's, read by ShipClass's own C GetTarget (`_GET_TARGET`): a
+    subclass override or a patch of GetTarget is not what the index counts
+    (Ruling OVR-1, Mark's option A: native code ignores Python overrides)."""
     is_contact = _is_contact(obj)
     own_id = target_id(obj)  # the id other ships' targets count it under
     handle = _handle(obj)
@@ -118,8 +138,8 @@ def record_args(obj) -> tuple:
     is_sun = is_planet and isinstance(obj, _Sun)
     delete_me = _delete_me(obj)
     if isinstance(obj, _ShipClass):
-        is_ship, target = True, target_id(obj.GetTarget())
-        is_rock = isinstance(obj, _rock_class())
+        is_ship, target = True, target_id(_GET_TARGET(obj))
+        is_rock = bool(_h.object_is_rock(obj))
     else:
         is_ship, target, is_rock = False, -1, False
     return (is_contact, is_ship, target, own_id, is_rock, handle, is_planet,
@@ -135,11 +155,10 @@ def _push(pSet) -> None:
 
 
 def _defer(pSet) -> None:
-    """An off-main door or hide wrote no Set row (DEFERRED):
-    native_combat.push_set_members queues it for the drain, which writes
-    the ids the set holds then."""
-    from engine.appc import native_combat
-    native_combat.push_set_members(pSet)
+    """An off-main door or hide wrote no Set row (DEFERRED): recorded in
+    the native off-main queue (offmain_queue.h SetContacts) for the main
+    thread's drain, which writes the ids the set holds then."""
+    _h.set_index_defer_contacts(pSet)
 
 
 def _follow(pSet, flags: int) -> None:
@@ -152,15 +171,14 @@ def _follow(pSet, flags: int) -> None:
 
 
 def _handle(obj) -> int:
-    """`obj`'s mirror handle for the native rosters: its
-    ``__dict__["_nslot"]`` when exactly an int, else -1 (native App layer
-    Stage 3e Task 7; our design). Read once, here at the door; one per
+    """`obj`'s mirror handle for the native rosters: the one its native
+    base carries (``_h.handle_of``), else -1 (native App layer Stage 3e
+    Task 7; our design). Read once, here at the door; one per
     object (an object under two identifiers is one handle). A row made later
-    is pushed by native_combat.register (set_index_set_handle);
+    is pushed by registration (row_register.h: the set index's handle);
     native_combat.forget_rows clears them all."""
-    d = getattr(obj, "__dict__", None)
-    h = -1 if d is None else d.get("_nslot", -1)
-    return h if type(h) is int else -1
+    h = _h.handle_of(obj)
+    return -1 if h is None else h
 
 
 def handles(pSet) -> list:
@@ -169,28 +187,14 @@ def handles(pSet) -> list:
     return _h.set_index_handles(pSet)
 
 
-def on_reclassified(obj) -> None:
-    """`obj.__class__` changed (native_combat.reclassify): its buckets, and
-    its ship, rock, planet, sun and torpedo flags (the native rosters and
-    the add door read them)."""
-    is_planet = isinstance(obj, _Planet)
-    _h.set_index_reclassified(obj, isinstance(obj, _ShipClass),
-                              isinstance(obj, _rock_class()), is_planet,
-                              is_planet and isinstance(obj, _Sun),
-                              isinstance(obj, _torpedo_class()))
-
-
 def _delete_me(obj) -> bool:
-    """The SetDeleteMe flag as the old per-member deletion pass read it
-    (tests/helpers/oracle_host_walks.py): the truth of
-    ``__dict__["_delete_me"]`` (never getattr: the instance's own flag
-    only)."""
-    d = getattr(obj, "__dict__", None)
-    return False if d is None else bool(d.get("_delete_me", False))
+    """The SetDeleteMe flag: the native record's (objects_native.h; C
+    runtime phase 2 Task 8), False for an object that is no ObjectClass."""
+    return _h.object_delete_me(obj)
 
 
 def on_delete_me(obj) -> None:
-    """ObjectClass.SetDeleteMe just wrote ``obj._delete_me``: the DeleteMe
+    """SetDeleteMe's flag changed: the DeleteMe
     roster's flag (a no-op while no set holds `obj`; the door reads it)."""
     _h.set_index_set_delete_me(obj, _delete_me(obj))
 
@@ -202,30 +206,16 @@ def push_set_order(sets: list) -> None:
     _h.set_index_set_order(sets)
 
 
-_ROCK = []
 _TORPEDO = []
 
 
-def _rock_class():
-    """RockClass, imported on first use (engine.rocks.rock imports the ship
-    classes, which import the sets)."""
-    if not _ROCK:
-        from engine.rocks.rock import RockClass
-        _ROCK.append(RockClass)
-    return _ROCK[0]
-
-
 def _torpedo_class():
-    """Torpedo, imported on first use, as `_rock_class`."""
+    """Torpedo, imported on first use (engine.appc.projectiles imports the
+    ship classes, which import the sets)."""
     if not _TORPEDO:
         from engine.appc.projectiles import Torpedo
         _TORPEDO.append(Torpedo)
     return _TORPEDO[0]
-
-
-def on_target_changed(ship) -> None:
-    """`ship._target` just changed (ShipClass.SetTarget, the only writer)."""
-    _h.set_index_set_target(ship, target_id(ship._target))
 
 
 def targeted_by_count(pSet, target) -> int:
@@ -350,3 +340,14 @@ def _configure():
 
 
 _ShipClass, _Nebula, _Planet, _Sun = _configure()
+
+#: ShipClass's own GetTarget, its method table's C function as installed
+#: (c_getters), captured at import: the record's target for the index's
+#: count whatever a subclass defines or a patch assigns later (Ruling OVR-1:
+#: native code ignores Python overrides; Python callers still see them).
+_GET_TARGET = _ShipClass.__dict__["GetTarget"]
+
+
+#: TGObject and its own C GetObjID, captured at import as `_GET_TARGET` is:
+#: the id every C writer of the index keys an App object under (target_id).
+_GET_OBJ_ID = _TGObject.__dict__["GetObjID"]

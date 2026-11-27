@@ -9,6 +9,7 @@ from engine.appc.actions import TGAction
 from engine.appc.ai import ConditionScript_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, WarpEngineSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -58,7 +59,7 @@ class _StallAction(TGAction):
 def _ship_in_set():
     pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
     # Real setter (not the dead-attribute `ship._warp_engine_subsystem = ...`
     # poke): SetWarpEngineSubsystem wires _parent_ship via _attach_subsystem,
     # and SequenceSet's SetStateFromSequence path requires
@@ -101,7 +102,7 @@ def test_condition_warping_to_set_follows_the_real_warp_lifecycle():
 
 def test_a_ship_with_no_warp_engine_still_warps():
     pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
-    ship = ShipClass(); ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    ship = ShipClass(); ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ship, "Ours")
     seq = App.WarpSequence_Create(ship, "S", 0.0, "Player Start")
     seq.Play()          # must not raise
@@ -120,3 +121,12 @@ def test_abort_also_detaches():
     assert ship.GetWarpEngineSubsystem().GetWarpSequence() is seq
     seq.Abort()
     assert ship.GetWarpEngineSubsystem().GetWarpSequence() is None
+
+
+@pytest.mark.parametrize("end", ["Stop", "Abort"])
+def test_a_sequence_with_no_ship_ends_quietly(end):
+    """A WarpSequence holding no ship (`_ship = None`) stops or aborts
+    without raising: there is no stranded ship to release."""
+    from engine.appc.warp import WarpSequence
+    seq = WarpSequence(None, "S", 0.0, "Player Start")
+    getattr(seq, end)()

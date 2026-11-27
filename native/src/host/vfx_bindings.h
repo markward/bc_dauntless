@@ -24,8 +24,10 @@
 //   vfx_take_explosion_skips()  {skip reason: n} the explosion-light builds
 //                          (combat_torpedo_feed's) counted since the last
 //                          take, zeroed
-//   vfx_feeds_debug(ctx)   TEST-ONLY: the four feeds as the deleted
-//                          builders' dicts, in doubles (the R10 observer)
+//   vfx_feeds_debug(ctx=None) TEST-ONLY: the four feeds as the deleted
+//                          builders' dicts, in doubles (the R10 observer);
+//                          no ctx: this frame's view (render_feeds.h
+//                          debug_ctx)
 //   hit_vfx_debug / shockwaves_debug / warp_in_flashes_debug: the lists the
 //                          renderer holds, as pushed (floats widened)
 //
@@ -59,9 +61,15 @@ void explosion_light_descriptors(
     std::int64_t view, const std::array<double, 3>& origin,
     std::vector<renderer::DynamicLightDescriptor>& out);
 
-// A feed's ctx dict ({"view", "origin"}: native_combat._vfx_ctx)
+// A feed's ctx dict ({"view", "origin"}: render_feeds.h THE FEED CONTEXT)
 // as the C context; shared with the particle feed (particle_records.h).
 FeedCtx feed_ctx(const pybind11::dict& ctx);
+
+// The bindings' bodies a native caller calls directly (the VFX and torpedo
+// feeds, render_feeds.h): vfx_feed(ctx) -> {skip reason: n};
+// vfx_take_explosion_skips() -> {skip reason: n}, then zeroed.
+pybind11::dict push_feeds(const pybind11::dict& ctx);
+pybind11::dict take_explosion_skips();
 
 // The renderer's per-frame lists the feeds fill (host_bindings.cc owns
 // them; frame() reads them).
@@ -76,6 +84,18 @@ void shockwave_spawn(const std::array<double, 3>& center, double max_radius,
 // row). Reported to the presentation observer once appended ("hit_vfx",
 // presentation_observer.h); the binding's Python calls are not.
 void hit_append(const HitVfx& e);
+
+// hit_vfx.spawn's BODY for a C caller holding Python values (OVR-1 fix
+// round 2 F4d: internal_blast's exit flash, damage_queues.h): exactly the
+// hit_vfx_spawn binding's body (SHIELD a no-op, the arguments converted as
+// the binding converts them; throws as it raises). NOT reported to the
+// presentation observer (the binding's Python calls are not either), which
+// hit_append is.
+void hit_spawn_body(pybind11::handle position, pybind11::handle normal,
+                    pybind11::handle severity, pybind11::handle instance_id,
+                    pybind11::handle body_point, pybind11::handle body_normal,
+                    pybind11::handle weapon_kind, pybind11::handle spark_count,
+                    pybind11::handle pset);
 
 // camera_shake.apply_kick(damage) for a C caller (Stage 9+10 Task D5:
 // HIT_PRESENT's player kick).

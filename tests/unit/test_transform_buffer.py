@@ -1,7 +1,7 @@
 """Unit tests for the render transform snapshot buffer."""
 
 from engine.appc.math import TGMatrix3, TGPoint3
-from engine.core.transform_buffer import TransformBuffer
+from tests.helpers.transform_buffer_oracle import TransformBuffer
 
 
 def _ident():

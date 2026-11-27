@@ -7,12 +7,15 @@ signal drives a ship's state, the rest-pose identity, and the geometry claim
 the pivots were derived from. The easing lives in test_articulation_states.py
 with the rest of the four-state model.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
 
 from engine.appc import articulation, part_pose
 from tests.helpers.articulation_stage import rig_store  # noqa: F401
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 # ── The rig itself ───────────────────────────────────────────────────────────
@@ -95,7 +98,7 @@ def test_an_npc_target_may_be_a_NAME_not_an_object(npc):
     from tests.helpers.articulation_stage import native_state
     import App
     App._set_current_game(None)
-    npc._target = "Enterprise"
+    _sm.put(npc, _target="Enterprise")
     assert native_state(npc) == "red"
 
 
@@ -106,7 +109,7 @@ def test_an_unresolvable_player_does_not_raise(npc):
     from engine.appc.articulated_part import STATES
     from tests.helpers.articulation_stage import native_state
     App._set_current_game(None)
-    npc._target = None
+    _sm.put(npc, _target=None)
     assert native_state(npc) in STATES
 
 
@@ -266,7 +269,7 @@ def test_the_conversion_constant_matches_BC_MODEL_SCALE():
 
 # ── part_transform_point ─────────────────────────────────────────────────────
 
-class _PosedShip:
+class _PosedShip(ArtShip):
     """Minimal stand-in: a leaf and a per-part pose map is all the
     transform needs (`part_transform_point` reads `pose_for_part`, which is
     backed ONLY by `ship._articulation_poses`). `deflection` here is a test
@@ -276,13 +279,14 @@ class _PosedShip:
     swung)."""
 
     def __init__(self, deflection, leaf="birdofprey"):
-        self._articulation_leaf = leaf
-        self._articulation_poses = {
+        super().__init__()
+        art_members.set_leaf(self, leaf)
+        art_members.put(self, poses={
             p.GetName(): part_pose.interpolate(
                 part_pose.IDENTITY, p.pose_for("cruise"), p.anchor,
                 deflection)
             for p in articulation.rig_for(leaf)
-        }
+        })
 
 
 def test_transform_is_identity_at_rest():

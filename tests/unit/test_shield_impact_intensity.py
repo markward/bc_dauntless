@@ -23,12 +23,13 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers.hit_present_spy import observe, present
+from tests.helpers import ship_members
 
 
 def _shielded_ship():
     s = ShipClass_Create("Target")
-    s._hull = HullSubsystem("Hull")
-    s._hull.SetMaxCondition(10000.0)
+    ship_members.put(s, _hull=HullSubsystem("Hull"))
+    s.GetHull().SetMaxCondition(10000.0)
     ss = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, 5000.0)

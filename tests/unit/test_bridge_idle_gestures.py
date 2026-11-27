@@ -202,9 +202,10 @@ def test_build_sequence_clips_runs_the_builder_in_the_presentation_scope(
     fake = types.ModuleType("fake_anim_mod")
     fake.Foo = builder
     monkeypatch.setitem(sys.modules, "fake_anim_mod", fake)
-    s1 = App.g_kSystemWrapper._rng.getstate()
+    import _dauntless_host as _h
+    s1 = _h.rng_state()
     clips = build_sequence_clips("fake_anim_mod.Foo", object(),
                                  _AnimMgr({"lean_0": "lean_0.nif"}))
     assert clips == [("lean_0.nif", 0.0)]
     assert seen == [True]
-    assert App.g_kSystemWrapper._rng.getstate() == s1
+    assert _h.rng_state() == s1

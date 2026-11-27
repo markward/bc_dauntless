@@ -156,13 +156,13 @@ def test_target_extent_without_a_box_is_a_sphere_at_the_pose():
 
 
 def test_target_extent_box_centre_is_offset_through_the_rotation():
-    class Boxed:
-        _shield_hull_box = ((0, 1, 0), (1, 2, 1))
+    """A ship's hull box is its record's (the realize step's C setter
+    writes it; combat._hull_box_for reads it by type)."""
+    import App
+    boxed = App.ShipClass_Create("Boxed")
+    boxed._set_shield_hull_box(((0, 1, 0), (1, 2, 1)))
 
-        def GetRadius(self):
-            return 2.0
-
-    ext = zf.target_extent(Boxed(), _v(10, 0, 0), _Rot(_rotz(math.pi / 2)))
+    ext = zf.target_extent(boxed, _v(10, 0, 0), _Rot(_rotz(math.pi / 2)))
     assert ext.centre == pytest.approx((9, 0, 0))
     assert ext.half == (1, 2, 1)
 

@@ -8,6 +8,9 @@ making a row the native chain cannot stand in for.
 The facts must reproduce, for every stock class, what the deleted
 `implements()` flags answered (recon §2's class scan): the scan below
 re-computes the old formulas independently and compares."""
+from tests.helpers import watcher_members
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -42,7 +45,7 @@ def _switch():
 
 
 def _dump(obj):
-    return _h.combat_dump(obj.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(obj))
 
 
 def _mro_defines(cls, name):
@@ -83,8 +86,8 @@ def _stock_objects():
     from engine.rocks.rock import RockClass_Create
     return {
         "ShipClass": (App.ShipClass_Create("Facts Ship"), 1, 1, 0),
-        "RockClass": (RockClass_Create(2.0, seed="facts", name="Facts Rock"),
-                      1, 1, 1),
+        "rock": (RockClass_Create(2.0, seed="facts", name="Facts Rock"),
+                 1, 1, 1),
         "DamageableObject": (DamageableObject(), 0, 1, 0),
         "Planet": (Planet_Create(100.0, ""), 0, 0, 0),
         "Sun": (Sun_Create(500.0, 50.0, 10.0), 0, 0, 0),
@@ -96,7 +99,8 @@ def _stock_objects():
 
 def test_object_rows_carry_the_isinstance_facts():
     for name, (obj, ship, damageable, rock) in _stock_objects().items():
-        assert type(obj).__name__ == name
+        assert type(obj).__name__ == ("ShipClass" if name == "rock"
+                                      else name)
         row = _dump(obj)
         assert row["is_ship_class"] == ship, name
         assert row["is_damageable"] == damageable, name
@@ -177,31 +181,18 @@ def test_has_shields_follows_max_shields_writes():
     for face in range(s.NUM_SHIELDS):
         s.SetMaxShields(face, 0.0)
     assert _dump(s)["has_shields"] == s.HasShields() == 0
-    s._max_shields = [0.0, 0.0, 0.0, 0.0, 0.0, 2.5]
+    _sm.put(s, _max_shields=[0.0, 0.0, 0.0, 0.0, 0.0, 2.5])
     assert _dump(s)["has_shields"] == s.HasShields() == 1
-    s._max_shields = [0.0] * s.NUM_SHIELDS
+    _sm.put(s, _max_shields=[0.0] * s.NUM_SHIELDS)
     assert _dump(s)["has_shields"] == s.HasShields() == 0
     # sum > 0, not any > 0: a negative face cancels.
-    s._max_shields = [5.0, -5.0, 0.0, 0.0, 0.0, 0.0]
+    _sm.put(s, _max_shields=[5.0, -5.0, 0.0, 0.0, 0.0, 0.0])
     assert _dump(s)["has_shields"] == s.HasShields() == 0
-    s._max_shields = [5.0, -4.0, 0.0, 0.0, 0.0, 0.0]
+    _sm.put(s, _max_shields=[5.0, -4.0, 0.0, 0.0, 0.0, 0.0])
     assert _dump(s)["has_shields"] == s.HasShields() == 1
-    # Python's own in-order float sum: 1e16 + 1.0 rounds back to 1e16.
-    s._max_shields = [1e16, 1.0, -1e16, 0.0, 0.0, 0.0]
-    assert _dump(s)["has_shields"] == s.HasShields() == 0
-
-
-def test_has_shields_is_a_left_to_right_loop_not_sum(monkeypatch):
-    """Final fix wave (Task 2 minor): HasShields adds the faces left to
-    right in an explicit loop, as the C++ derivation does, so the two agree
-    by construction: on Python 3.12+ sum() of floats is compensated
-    (1e16 + 1.0 - 1e16 is 1.0 there). Simulated here with math.fsum in the
-    module's `sum`."""
-    import math
-    from engine.appc import subsystems
-    monkeypatch.setattr(subsystems, "sum", math.fsum, raising=False)
-    s = _shields()
-    s._max_shields = [1e16, 1.0, -1e16, 0.0, 0.0, 0.0]
+    # A plain left-to-right float sum, never a compensated one (math.fsum
+    # answers 1.0 here): 1e16 + 1.0 rounds back to 1e16.
+    _sm.put(s, _max_shields=[1e16, 1.0, -1e16, 0.0, 0.0, 0.0])
     assert _dump(s)["has_shields"] == s.HasShields() == 0
 
 
@@ -227,18 +218,25 @@ def test_a_patched_has_shields_does_not_move_the_row(monkeypatch):
 
 
 def test_has_shields_is_not_writable_from_python():
+    """No Python writer names the fact: it is no record member (the raw
+    member write cannot reach it) and no generic row writer is left (T20
+    slice 20-G5b; tests/unit/test_p2_exit.py clause 2). Only the shield
+    setters write it."""
     s = _shields()
-    with pytest.raises(ValueError):
-        _h.combat_set_i(s.__dict__["_nslot"], nc._fid("has_shields"), 1)
+    assert "has_shields" not in _h.subsystem_member_names()
+    assert not [n for n in dir(_h)
+                if n.startswith(("combat_set_", "combat_get_"))]
+    assert _dump(s)["has_shields"] == 0
 
 
 def test_a_bad_max_shields_write_still_raises_and_changes_nothing():
     s = _shields()
     s.SetMaxShields(1, 3.0)
-    with pytest.raises(TypeError):
-        s._max_shields = ["x"] * s.NUM_SHIELDS
+    with pytest.raises(ValueError):     # float("x"), before any write
+        s.SetMaxShields(2, "x")
     assert _dump(s)["has_shields"] == 1
-    assert s._max_shields[1] == 3.0
+    assert _sm.get(s, '_max_shields')[1] == 3.0
+    assert _sm.get(s, '_max_shields')[2] == 0.0
 
 
 # ── Condition watchers: plain FloatRangeWatcher or None (spec §2.7) ─────────
@@ -250,115 +248,106 @@ def _sensor():
     return s
 
 
-def test_a_foreign_watcher_class_raises_and_changes_nothing():
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-
-    class Loud(FloatRangeWatcher):
-        pass
-    s = _sensor()
-    w = s.GetConditionWatcher()
-    with pytest.raises(TypeError):
-        s._condition_watcher = Loud(1.0)
-    assert s._condition_watcher is w
-    with pytest.raises(TypeError):
-        s._combined_watcher = object()
-    assert s.__dict__["_combined_watcher"] is None
-
-
-def test_another_subsystems_watcher_raises():
-    a, b = _sensor(), _sensor()
-    w = a.GetConditionWatcher()
-    with pytest.raises(TypeError):
-        b._condition_watcher = w
-    assert b.__dict__["_condition_watcher"] is None
-    assert w._cond_owner is a
-    # The same subsystem's other slot is another slot's watcher too.
-    with pytest.raises(TypeError):
-        a._combined_watcher = w
-    assert a.__dict__["_combined_watcher"] is None
-
-
 def test_plain_watchers_and_none_are_accepted():
-    from engine.appc import effect_queue as eq
-    from engine.appc.float_range_watcher import FloatRangeWatcher
+    """A fresh subsystem's condition watcher slot is None (the record's
+    -2); the one GetConditionWatcher makes is adopted, its check count the
+    record's (C runtime phase 2 Task 10 fix round 1)."""
+    import _dauntless_host as _hh
     s = _sensor()
-    w = FloatRangeWatcher(0.5)
-    s._condition_watcher = w
-    assert w._cond_owner is s
-    s._condition_watcher = w                # re-assigning its own: fine
-    checks = nc._cond_watch_state(s, eq.WATCH_CONDITION)[0]
-    assert checks == 0
-    s._condition_watcher = None
-    assert nc._cond_watch_state(s, eq.WATCH_CONDITION)[0] \
-        == nc.COND_WATCH_NONE
+    assert s.__dict__["_condition_watcher"] is None
+    assert _hh.combat_dump(_hh.handle_of(s))["cond_watch_checks"] == -2
+    w = s.GetConditionWatcher()
+    assert watcher_members.get(w)["cond_owner"] is s
+    assert _hh.combat_dump(_hh.handle_of(s))["cond_watch_checks"] == 0
+
+# ── A refused registration (spec §3, §2.5) ──────────────────────────────────
+# Registration once refused a class HIDING a mirrored field behind its own
+# attribute (`_hidden_fields`): that refusal went with the descriptors in
+# T20 slice 20-G1 (decision G1-5) -- no descriptor is left to hide, and a
+# subclass attribute of a record member's name is simply never read (the
+# tests below; Ruling OVR-1). What registration still refuses before the row
+# is a construction off the main thread, and it must leak nothing.
+
+def _off_main_register(monkeypatch):
+    """Registration sees another thread: THE main-thread test (C) is told
+    no thread is the main one for exactly the constructor's register call
+    (the C init before it runs as on the main thread, so the object gets
+    as far as its transform slot; the constructor's clean-up after it runs
+    on the main thread again)."""
+    from tests.helpers import main_thread
+    real = nc.register
+
+    def register(obj, kind):
+        main_thread.set_ident(-1)
+        try:
+            return real(obj, kind)
+        finally:
+            main_thread.restore()
+    monkeypatch.setattr(nc, "register", register)
 
 
-# ── Hidden mirrored fields: Torpedo only (spec §3) ──────────────────────────
-
-def test_a_class_hiding_a_mirrored_scalar_raises_at_register():
-    from engine.appc.ships import ShipClass
-
-    class HidesRadius(ShipClass):
-        @property
-        def _radius(self):
-            return 1.0
-
-        @_radius.setter
-        def _radius(self, value):
-            pass
-    with pytest.raises(TypeError):
-        HidesRadius()
-
-
-def test_a_refused_register_frees_the_transform_slot():
+def test_a_refused_register_frees_the_transform_slot(monkeypatch):
     """Final fix wave (Task 2 minor): ObjectClass allocates its transform
-    slot before register; a register that raises (a class hiding a
-    mirrored field) frees the slot again (at the next drain, as every slot
-    free), instead of leaking it with no finalizer to release it."""
+    slot before register; a register that raises (off the main thread)
+    frees the slot again (at the next drain, as every slot free), instead
+    of leaking it with no finalizer to release it."""
     import gc
+    from engine.appc.nebula import MetaNebula
     from engine.appc.objects import get_store
-    from engine.appc.ships import ShipClass
-
-    class HidesRadius(ShipClass):
-        @property
-        def _radius(self):
-            return 1.0
-
-        @_radius.setter
-        def _radius(self, value):
-            pass
     store = get_store()
     gc.collect()
     nc.drain()
     before = store.live_count()
+    _off_main_register(monkeypatch)
     for _ in range(3):
-        with pytest.raises(TypeError):
-            HidesRadius()
+        # The refusal is register's own (the C init ran: the slot exists).
+        with pytest.raises(RuntimeError,
+                           match=r"native_combat\.register\(.*off the main thread"):
+            MetaNebula()
+    monkeypatch.undo()
     gc.collect()
     nc.drain()
     assert store.live_count() == before
 
 
-def test_a_class_hiding_a_mirrored_ref_raises_at_register():
+# (The ref-hiding case -- a WarpEngineSubsystem subclass with a `_placement`
+# property refused at register -- left with T20 slice 20-WE: no engine
+# OwnedRef is left to hide; the placement is the warp engine's kind record's
+# member and a subclass's property of that name is never read (tests/unit/
+# test_warp_engine_native.py test_a_subclass_placement_property_is_never_
+# called).)
+
+
+def test_a_ship_class_defining_a_record_field_name_registers():
+    """C runtime phase 2 Task 13: ShipClass's `_target_subsystem` is its
+    native record's, no descriptor. A subclass defining that name hides
+    nothing: it registers, and the App methods (C over the record) never
+    read its attribute (Ruling OVR-1: native code ignores Python
+    overrides)."""
     from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import ShipSubsystem
 
-    class HidesSet(ShipClass):
+    class Defines(ShipClass):
         @property
-        def _containing_set(self):
-            return self.__dict__.get("_cs")
+        def _target_subsystem(self):
+            return "the subclass's"
 
-        @_containing_set.setter
-        def _containing_set(self, value):
-            self.__dict__["_cs"] = value
-    with pytest.raises(TypeError):
-        HidesSet()
+        @_target_subsystem.setter
+        def _target_subsystem(self, value):
+            raise AssertionError("never written")
+    ship = Defines()
+    assert handle_of(ship) is not None
+    lock = ShipSubsystem("Lock")
+    ship.SetTargetSubsystem(lock)
+    assert ship.GetTargetSubsystem() is lock
+    assert ship._target_subsystem == "the subclass's"
 
 
 def test_torpedo_still_registers_row_less():
     from engine.appc.projectiles import Torpedo
     torp = Torpedo()
-    assert "_nslot" not in torp.__dict__
-    assert nc.slot(torp) is None
+    assert handle_of(torp) is None
+    assert nc._h.handle_of(torp) is None
 
 
 # ── Stage 4b Task 7: the guard that replaces the reader contracts ───────────

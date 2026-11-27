@@ -17,6 +17,7 @@ retroactively rescales already-banked progress:
 These two tests pin both directions.  Reload runs on the GAME clock
 (App.g_kTimerManager._time), driven directly here as in test_torpedo_tube_reload.py.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -40,12 +41,12 @@ def _torpedo_fixture():
     from tests.helpers.torpedo_fixtures import arm as _arm
     _arm(system)    # a ship and a slot-0 script: tubes launch
     system.TurnOn()
-    system._power_factor = 1.0
+    _sm.put(system, _power_factor=1.0)
 
     tube = TorpedoTube("Tube1")
-    tube._max_ready = 1
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _max_ready=1)
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return system, tube
@@ -67,13 +68,13 @@ def test_power_drop_mid_reload_banks_prior_progress(clock):
     assert tube.GetNumReady() == 0
 
     # Full-power cooling phase: bank ~39 s of progress at factor 1.0.
-    system._power_factor = 1.0
+    _sm.put(system, _power_factor=1.0)
     clock(39.0)
     oracle_k0.update_reload(tube, 0.0)
     assert tube.GetNumReady() == 0, "39 s < 40 s: not loaded yet"
 
     # Power collapses to 10%.  11 more seconds at 0.1 adds 1.1 -> 40.1 >= 40.
-    system._power_factor = 0.1
+    _sm.put(system, _power_factor=0.1)
     clock(50.0)
     oracle_k0.update_reload(tube, 0.0)
     assert tube.GetNumReady() == 1, (
@@ -98,13 +99,13 @@ def test_power_rise_mid_reload_does_not_overcredit(clock):
     assert tube.GetNumReady() == 0
 
     # Low-power cooling phase: bank only ~3.9 effective seconds.
-    system._power_factor = 0.1
+    _sm.put(system, _power_factor=0.1)
     clock(39.0)
     oracle_k0.update_reload(tube, 0.0)
     assert tube.GetNumReady() == 0
 
     # Power restored to full.  One more second adds 1.0 -> 4.9, far below 40.
-    system._power_factor = 1.0
+    _sm.put(system, _power_factor=1.0)
     clock(40.0)
     oracle_k0.update_reload(tube, 0.0)
     assert tube.GetNumReady() == 0, (

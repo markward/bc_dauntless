@@ -7,7 +7,7 @@ the native observer's (the arguments the host body was handed)."""
 import pytest
 
 from engine.appc import warp_core_breach
-from engine.appc.subsystems import subsystem_world_position
+from _dauntless_host import subsystem_world_position
 from tests.helpers.damage_queue_rig import rig as _rig
 
 

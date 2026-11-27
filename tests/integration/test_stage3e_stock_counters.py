@@ -57,18 +57,18 @@ def test_stock_scene_refuses_nothing(scene):
     # with no view offset.
     assert c["k2_present_gone"] == 0, c["k2_present_gone"]
     assert c["k3_view_offset_skips"] == 0, c["k3_view_offset_skips"]
-    assert c["owned_refs"]["ref_list_mismatch"] == 0, c["owned_refs"]
+    # (The owned ref lists' side-list mismatch count, "owned_refs", went
+    # with the descriptors: T20 slice 20-G1.) No setter refused a value.
+    assert nc.setter_refusals() == {}, nc.setter_refusals()
     # The fire path's hand-backs to Python (Stage 5b, spec B13: the
     # start-firing prescan, the K1 session's target-list read, TargetVisible
     # and subsystems_hidden): none on a stock scene. (hidden_belt_fill, a
     # cache fill and not a fallback, is in combat_field_counts, not here.)
     assert c["fire_fallbacks"] and not any(c["fire_fallbacks"].values()), \
         c["fire_fallbacks"]
-    # ROW-LESS BY DESIGN (final review I1): a hit on a Torpedo or a
-    # DebrisChunk runs its Python body, counted `by_design`. 0 on these
-    # scenes because none of them severs a part, so no DebrisChunk exists
-    # (probed: debris_chunk.spawn is never called in any of SCENES); a stock
-    # fight that severs one counts its chunk collisions here.
-    assert nc.damage_python_calls()["by_design"] == 0
+    # No damage call took a Python path (C runtime phase 2 Task 12: a hit
+    # on a Torpedo or a DebrisChunk is native, its `by_design` reason gone).
+    assert not any(nc.damage_python_calls().values()), \
+        nc.damage_python_calls()
     # A hand-off lost to a collected object (final fix wave): none.
     assert native_motion.counts()["collected_skips"] == 0

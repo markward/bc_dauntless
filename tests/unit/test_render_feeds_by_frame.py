@@ -13,6 +13,7 @@ raw. Every test places one item in each of three sets:
 import pytest
 
 import App
+import _dauntless_host as _h
 import engine.host_loop as host_loop
 from engine.appc import explosion_lights, hit_vfx, native_combat, projectiles
 from engine.appc.lens_flare import LensFlare_Create, aggregate_lens_flares_for_renderer
@@ -61,10 +62,9 @@ def _shifted(p, off):
 
 
 def _vfx_feeds():
-    """The native VFX feeds in doubles (native_combat.vfx_feeds_debug:
+    """The native VFX feeds in doubles (_h.vfx_feeds_debug:
     shockwaves, warp-in flashes, params, hit VFX, explosion lights)."""
-    from engine.appc import native_combat
-    return native_combat.vfx_feeds_debug()
+    return _h.vfx_feeds_debug()
 
 
 A, B, C = (1.0, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 9.0)
@@ -481,7 +481,7 @@ def test_world_anchored_particles_by_frame(world):
         _world_smoke(ona1, A)
         _world_smoke(ona2, B)
         _world_smoke(other, C)
-        got = [d["emit_pos"] for d in native_combat.particles_feed_debug()]
+        got = [d["emit_pos"] for d in _h.particles_feed_debug()]
     finally:
         P.reset()
     assert len(got) == 2
@@ -504,7 +504,7 @@ def test_a_particle_on_an_unrealized_ship_is_placed_by_the_ships_set(world):
             s.SetTranslateXYZ(*xyz)
             c = _world_smoke(pSet, (0.0, 0.0, 0.0))
             c.SetEmitFromObject(s)
-        got = [d["emit_pos"] for d in native_combat.particles_feed_debug()]
+        got = [d["emit_pos"] for d in _h.particles_feed_debug()]
     finally:
         P.reset()
     assert len(got) == 2
@@ -529,7 +529,7 @@ def test_instance_attached_particles_pass_through_untouched(world):
         fake_instances.make({s: iid})
         c = _world_smoke(ona1, (0.0, 1.0, 0.0))
         c.SetEmitFromObject(s)
-        (d,) = native_combat.particles_feed_debug()
+        (d,) = _h.particles_feed_debug()
     finally:
         P.reset()
         fake_instances.make({})

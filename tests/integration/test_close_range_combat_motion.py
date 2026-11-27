@@ -7,6 +7,7 @@ approach each other now. no firing observed between them either.'
 The headless diagnostic showed setpoints landing — this test runs
 the integrator too, which is what the live game does.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -20,6 +21,7 @@ from engine.appc.subsystems import (
 )
 from engine.core.game import Game, Episode, Mission, _set_current_game
 from engine.core.loop import GameLoop, TICK_DELTA
+from tests.helpers import ship_members
 
 
 @pytest.fixture
@@ -53,7 +55,7 @@ def _isolate():
 def _make_combatant(pSet, name: str, x: float, y: float, z: float) -> ShipClass:
     s = ShipClass()
     s.SetTranslateXYZ(x, y, z)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(120.0)
     # Galaxy-class IES values: max accel ~10 GU/s², angular limits modest.
@@ -62,30 +64,30 @@ def _make_combatant(pSet, name: str, x: float, y: float, z: float) -> ShipClass:
     ies.SetMaxAccel(10.0)
     ies.SetMaxAngularVelocity(0.5)
     ies.SetMaxAngularAccel(2.0)
-    s._impulse_engine_subsystem = ies
-    s._sensor_subsystem = SensorSubsystem("Sensors")
+    ship_members.put(s, _impulse_engine_subsystem=ies)
+    ship_members.put(s, _sensor_subsystem=SensorSubsystem("Sensors"))
 
-    phaser = PhaserSystem("P"); phaser._parent_ship = s
+    phaser = PhaserSystem("P"); _sm.put(phaser, _parent_ship=s)
     bank = PhaserBank("PB0"); bank._parent = phaser
-    bank._max_charge = 100.0
-    bank._charge_level = 100.0
-    bank._min_firing_charge = 10.0
-    bank._recharge_rate = 50.0
-    bank._normal_discharge_rate = 25.0
+    _sm.put(bank, _max_charge=100.0)
+    _sm.put(bank, _charge_level=100.0)
+    _sm.put(bank, _min_firing_charge=10.0)
+    _sm.put(bank, _recharge_rate=50.0)
+    _sm.put(bank, _normal_discharge_rate=25.0)
     phaser._child_subsystems = [bank]
-    s._phaser_system = phaser
+    ship_members.put(s, _phaser_system=phaser)
 
-    torp = TorpedoSystem("T"); torp._parent_ship = s
-    torp._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
-    s._torpedo_system = torp
-    s._pulse_weapon_system = PulseWeaponSystem("PW")
-    s._pulse_weapon_system._parent_ship = s
+    torp = TorpedoSystem("T"); _sm.put(torp, _parent_ship=s)
+    _sm.put(torp, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
+    ship_members.put(s, _torpedo_system=torp)
+    ship_members.put(s, _pulse_weapon_system=PulseWeaponSystem("PW"))
+    _sm.put(s.GetPulseWeaponSystem(), _parent_ship=s)
 
     shield = ShieldSubsystem("Shields")
     for face in range(6):
         shield.SetMaxShields(face, 100.0)
         shield.SetCurShields(face, 100.0)
-    s._shield_subsystem = shield
+    ship_members.put(s, _shield_subsystem=shield)
 
     pSet.AddObjectToSet(s, name)
     return s
@@ -124,8 +126,8 @@ def test_two_hostile_ships_close_distance_over_time(game_context):
           f"{target.GetWorldLocation().z:.1f}")
     print(f"Attacker speed setpoint: {attacker.GetSpeedSetpoint()}")
     print(f"Target   speed setpoint: {target.GetSpeedSetpoint()}")
-    print(f"Attacker _current_speed: {attacker._current_speed}")
-    print(f"Target   _current_speed: {target._current_speed}")
+    print(f"Attacker _current_speed: {ship_members.get(attacker, '_current_speed')}")
+    print(f"Target   _current_speed: {ship_members.get(target, '_current_speed')}")
     # The minimum-observed distance should drop well below the
     # starting distance — that proves the ships actually flew at each
     # other and entered combat range. Post-engagement they may drift

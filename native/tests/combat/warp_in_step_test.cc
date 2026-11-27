@@ -40,8 +40,6 @@ struct World {
         m.set_i(h, Field::is_ship_class, 1);
         m.set_i(h, Field::is_damageable, 1);
         m.set_f(h, Field::_life_time, 1.0e30);
-        m.set_i(h, Field::warp_lookup_stock, 1);
-        m.set_i(h, Field::warp_hold_stock, 1);
         m.set_ref(h, Field::_containing_set, set);
         const int64_t w = m.register_row(Kind::Subsystem);
         m.set_i(w, Field::warp_in_kind, kStockWarpEngine);
@@ -89,8 +87,8 @@ TEST(WarpInStep, SlideLerpsWithTheSmoothstep) {
     EXPECT_EQ(p[0], -50.0 + (100.0 - -50.0) * k);
     EXPECT_EQ(p[1], 20.0 + (0.0 - 20.0) * k);
     EXPECT_EQ(p[2], 5.0 + (0.0 - 5.0) * k);
-    EXPECT_EQ(w.w(s)._dewarp_drive[kElapsed], elapsed);
-    EXPECT_EQ(w.w(s)._transition_remaining, std::vector<double>{2.0 - kDt});
+    EXPECT_EQ(w.w(s).warp()._dewarp_drive[kElapsed], elapsed);
+    EXPECT_EQ(w.w(s).warp()._transition_remaining, std::vector<double>{2.0 - kDt});
 }
 
 TEST(WarpInStep, TheHoldWritesTheRotationAndZeroes) {
@@ -123,17 +121,17 @@ TEST(WarpInStep, LandsOnTheHundredTwentiethSixtiethAndEnds) {
     const int64_t s = w.ship();
     w.slide(s);
     for (int i = 0; i < 119; ++i) ASSERT_EQ(w.step(s).refusal, WarpRefusal::None);
-    EXPECT_EQ(w.w(s)._dewarp_drive.size(), kDriveLen);
-    EXPECT_EQ(w.w(s)._warp_state, 5);
+    EXPECT_EQ(w.w(s).warp()._dewarp_drive.size(), kDriveLen);
+    EXPECT_EQ(w.w(s).warp()._warp_state, 5);
     ASSERT_EQ(w.step(s).refusal, WarpRefusal::None);
-    EXPECT_TRUE(w.w(s)._dewarp_drive.empty());
-    EXPECT_EQ(w.w(s)._placement, -1);
+    EXPECT_TRUE(w.w(s).warp()._dewarp_drive.empty());
+    EXPECT_EQ(w.w(s).warp()._placement, -1);
     EXPECT_EQ(w.m.object(s)->arriving, 0);
     EXPECT_EQ(w.pos(s), (std::array<double, 3>{100.0, 0.0, 0.0}));
     // The transition (2.0 s) lands the same tick: 120 sixtieths.
-    EXPECT_EQ(w.w(s)._warp_state, kNotWarping);
-    EXPECT_TRUE(w.w(s)._transition_remaining.empty());
-    EXPECT_EQ(w.w(s)._transition_remaining_set, 1);
+    EXPECT_EQ(w.w(s).warp()._warp_state, kNotWarping);
+    EXPECT_TRUE(w.w(s).warp()._transition_remaining.empty());
+    EXPECT_EQ(w.w(s).warp()._transition_remaining_set, 1);
 }
 
 TEST(WarpInStep, GuardsEndTheSlideUnmoved) {
@@ -147,10 +145,10 @@ TEST(WarpInStep, GuardsEndTheSlideUnmoved) {
         if (how == 3) w.m.set_ref(s, Field::_containing_set, -1);
         ASSERT_EQ(w.step(s).refusal, WarpRefusal::None) << how;
         EXPECT_EQ(w.pos(s), (std::array<double, 3>{-50.0, 20.0, 5.0})) << how;
-        EXPECT_TRUE(w.w(s)._dewarp_drive.empty()) << how;
-        EXPECT_EQ(w.w(s)._placement, -1) << how;
+        EXPECT_TRUE(w.w(s).warp()._dewarp_drive.empty()) << how;
+        EXPECT_EQ(w.w(s).warp()._placement, -1) << how;
         EXPECT_EQ(w.m.object(s)->arriving, 0) << how;
-        EXPECT_EQ(w.w(s)._transition_remaining,
+        EXPECT_EQ(w.w(s).warp()._transition_remaining,
                   std::vector<double>{2.0 - kDt}) << how;
     }
 }
@@ -161,7 +159,7 @@ TEST(WarpInStep, NoParentEndsWithoutAnArrivingWrite) {
     w.slide(s);
     w.m.set_ref(w.sub(s), Field::_parent_ship, -1);
     ASSERT_EQ(w.step(s).refusal, WarpRefusal::None);
-    EXPECT_TRUE(w.w(s)._dewarp_drive.empty());
+    EXPECT_TRUE(w.w(s).warp()._dewarp_drive.empty());
     EXPECT_EQ(w.m.object(s)->arriving, 1);  // push_arriving(None)
 }
 
@@ -172,8 +170,8 @@ TEST(WarpInStep, TransitionAloneAndItsEpsilon) {
     w.m.set_i(sub, Field::_warp_state, 6);
     w.m.set_floats(sub, Field::_transition_remaining, {0.5 + 0.5e-9});
     ASSERT_EQ(transition_step(w.m, sub, 0.5).refusal, WarpRefusal::None);
-    EXPECT_EQ(w.w(s)._warp_state, kNotWarping);
-    EXPECT_TRUE(w.w(s)._transition_remaining.empty());
+    EXPECT_EQ(w.w(s).warp()._warp_state, kNotWarping);
+    EXPECT_TRUE(w.w(s).warp()._transition_remaining.empty());
     // No transition, no slide: nothing.
     ASSERT_EQ(w.step(s).refusal, WarpRefusal::None);
     ASSERT_EQ(dewarp_drive_step(w.m, w.store, sub, kDt).refusal,
@@ -187,7 +185,7 @@ TEST(WarpInStep, NotAWarpEngineIsPassedOver) {
     w.slide(s);
     w.m.set_i(w.sub(s), Field::warp_in_kind, kNotWarpEngine);
     ASSERT_EQ(w.step(s).refusal, WarpRefusal::None);
-    EXPECT_EQ(w.w(s)._dewarp_drive[kElapsed], 0.0);
+    EXPECT_EQ(w.w(s).warp()._dewarp_drive[kElapsed], 0.0);
 }
 
 TEST(WarpInStep, Refusals) {
@@ -195,21 +193,18 @@ TEST(WarpInStep, Refusals) {
         World w;
         EXPECT_EQ(w.step(-1).refusal, WarpRefusal::NoRow);
     }
-    {   // the ship's lookup, the warp engine, the parent: not stock
+    {   // a parent that is no ShipClass: not stock. (The ship's lookup and
+        // the warp engine's class, warp_lookup_stock 0 and warp_in_kind 2,
+        // are no states since T20 slice 20-G5b: the fields and the value
+        // are deleted, so those refusals are unreachable.)
         World w;
         const int64_t s = w.ship();
         w.slide(s);
-        w.m.set_i(s, Field::warp_lookup_stock, 0);
+        w.m.set_i(s, Field::is_ship_class, 0);
         EXPECT_EQ(w.step(s).refusal, WarpRefusal::NotStock);
         EXPECT_EQ(w.step(s).not_stock, s);
-        w.m.set_i(s, Field::warp_lookup_stock, 1);
-        w.m.set_i(w.sub(s), Field::warp_in_kind, kOtherWarpEngine);
-        EXPECT_EQ(w.step(s).not_stock, w.sub(s));
-        w.m.set_i(w.sub(s), Field::warp_in_kind, kStockWarpEngine);
-        w.m.set_i(s, Field::warp_hold_stock, 0);
-        EXPECT_EQ(w.step(s).refusal, WarpRefusal::NotStock);
-        EXPECT_EQ(w.w(s)._dewarp_drive[kElapsed], 0.0);
-        EXPECT_EQ(w.w(s)._transition_remaining, std::vector<double>{2.0});
+        EXPECT_EQ(w.w(s).warp()._dewarp_drive[kElapsed], 0.0);
+        EXPECT_EQ(w.w(s).warp()._transition_remaining, std::vector<double>{2.0});
     }
     {   // unnamed refs
         World w;
@@ -235,14 +230,14 @@ TEST(WarpInStep, Refusals) {
         EXPECT_EQ(w.step(s).refusal, WarpRefusal::None);  // slides on
         w.m.set_i(other, Field::_dead, 1);
         EXPECT_EQ(w.step(s).refusal, WarpRefusal::DroppedRef);
-        EXPECT_EQ(w.w(s)._dewarp_drive.size(), kDriveLen);
+        EXPECT_EQ(w.w(s).warp()._dewarp_drive.size(), kDriveLen);
     }
     {   // a parent with no transform
         World w;
         const int64_t s = w.ship();
         w.slide(s);
         const int64_t other = w.m.register_row(Kind::Object);
-        w.m.set_i(other, Field::warp_hold_stock, 1);
+        w.m.set_i(other, Field::is_ship_class, 1);
         w.m.set_f(other, Field::_life_time, 1.0e30);
         w.m.set_ref(other, Field::_containing_set, w.set);
         w.m.set_ref(w.sub(s), Field::_parent_ship, other);
@@ -273,10 +268,13 @@ TEST(WarpInStepAll, RefusalsInHandleOrderEqualThePerHandleLoop) {
         w.slide(ok);
         const int64_t not_stock = w.ship(10.0);
         w.slide(not_stock);
-        w.m.set_i(not_stock, Field::warp_lookup_stock, 0);
+        w.m.set_i(not_stock, Field::is_ship_class, 0);   // a parent of another class
         const int64_t other_engine = w.ship(20.0);
         w.slide(other_engine);
-        w.m.set_i(w.sub(other_engine), Field::warp_in_kind, kOtherWarpEngine);
+        // (Its warp engine's kind 2, a class not stock, is no state since
+        // T20 slice 20-G5b: an engine that is no WarpEngineSubsystem is
+        // stepped as nothing to do.)
+        w.m.set_i(w.sub(other_engine), Field::warp_in_kind, kNotWarpEngine);
         const int64_t dropped = w.ship(30.0);
         w.slide(dropped);
         w.m.set_ref(w.sub(dropped), Field::_parent_ship, kRefUnrepresentable);
@@ -313,11 +311,11 @@ TEST(WarpInStepAll, RefusalsInHandleOrderEqualThePerHandleLoop) {
         for (size_t i = 0; i < a.ships.size(); ++i) {
             EXPECT_EQ(all_w.pos(b.ships[i]), loop_w.pos(a.ships[i]))
                 << tick << " " << i;
-            EXPECT_EQ(all_w.w(b.ships[i])._dewarp_drive,
-                      loop_w.w(a.ships[i])._dewarp_drive)
+            EXPECT_EQ(all_w.w(b.ships[i]).warp()._dewarp_drive,
+                      loop_w.w(a.ships[i]).warp()._dewarp_drive)
                 << tick << " " << i;
-            EXPECT_EQ(all_w.w(b.ships[i])._transition_remaining,
-                      loop_w.w(a.ships[i])._transition_remaining)
+            EXPECT_EQ(all_w.w(b.ships[i]).warp()._transition_remaining,
+                      loop_w.w(a.ships[i]).warp()._transition_remaining)
                 << tick << " " << i;
         }
     }
@@ -326,18 +324,16 @@ TEST(WarpInStepAll, RefusalsInHandleOrderEqualThePerHandleLoop) {
     const Built c = build(w);
     const std::vector<WarpStepRefused> first =
         warp_in_step_all(w.m, w.store, c.handles, kDt);
-    ASSERT_EQ(first.size(), 5u);
+    ASSERT_EQ(first.size(), 4u);
     EXPECT_EQ(first[0].handle, -1);
     EXPECT_EQ(first[0].why, WarpRefusal::NoRow);
     EXPECT_EQ(first[1].handle, c.ships[1]);
     EXPECT_EQ(first[1].why, WarpRefusal::NotStock);
     EXPECT_EQ(first[1].not_stock, c.ships[1]);
-    EXPECT_EQ(first[2].handle, c.ships[2]);
-    EXPECT_EQ(first[2].not_stock, w.sub(c.ships[2]));
-    EXPECT_EQ(first[3].handle, c.ships[3]);
-    EXPECT_EQ(first[3].why, WarpRefusal::DroppedRef);
-    EXPECT_EQ(first[4].handle, -1);
-    EXPECT_EQ(first[4].why, WarpRefusal::NoRow);
+    EXPECT_EQ(first[2].handle, c.ships[3]);
+    EXPECT_EQ(first[2].why, WarpRefusal::DroppedRef);
+    EXPECT_EQ(first[3].handle, -1);
+    EXPECT_EQ(first[3].why, WarpRefusal::NoRow);
     // An empty roster: no refusal, nothing written.
     EXPECT_TRUE(warp_in_step_all(w.m, w.store, {}, kDt).empty());
 }

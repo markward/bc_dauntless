@@ -16,6 +16,8 @@ and the recorder (:func:`record`), and the damage observer
 (:func:`observe_damage`), retargeted by C4 to the native stop loop.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
+from tests.helpers import event_posts
 
 import random
 
@@ -23,6 +25,7 @@ import App
 
 from engine.appc import collision_state, collisions, native_collisions
 from engine.appc.math import TGPoint3
+from tests.helpers import ship_members
 
 DT = 1.0 / 60.0
 SEED = 20261112
@@ -36,13 +39,11 @@ class Scene:
     frame does."""
 
     def __init__(self, objects=(), beat=None, ship_instances=None,
-                 boundary=True, expect_python_frames=0, expect_asks=0):
+                 boundary=True):
         self.objects = list(objects)
         self.beat = beat
         self.ship_instances = ship_instances
         self.boundary = boundary
-        self.expect_python_frames = expect_python_frames
-        self.expect_asks = expect_asks
 
 
 # ── Encoding ─────────────────────────────────────────────────────────────────
@@ -90,12 +91,17 @@ def iter_collidables():
     (combat_coll_roster) is pinned to it entry for entry
     (tests/unit/test_stage4c_collidables_roster.py), and the recorder labels
     and lists the frame's state in its order (:func:`_vstate`)."""
+    from engine.appc.objects import ObjectClass
     from engine.appc.ship_iter import iter_set_objects
     from engine.appc.ships import ShipClass
     from engine.appc.planet import Planet
     for pSet in App.g_kSetManager._sets.values():
         for obj in iter_set_objects(pSet):
-            if isinstance(obj, (ShipClass, Planet)) and obj.GetRadius() > 0.0:
+            # Re-anchored by C runtime phase 2 Task 8 (programme spec §3.2):
+            # the radius filter is ObjectClass's own C GetRadius (the
+            # native record's radius x scale), never an override or patch.
+            if isinstance(obj, (ShipClass, Planet)) and \
+                    ObjectClass.GetRadius(obj) > 0.0:
                 yield obj
     # Detached hull chunks are bodies too: they can be struck and can
     # strike. Not ShipClass on purpose -- see debris_chunk.py.
@@ -215,12 +221,13 @@ def observe_damage(mp, calls, label):
     entries are C (native/src/host/collision_stops.h THE DAMAGE ENTRY),
     which calls ``native_collisions._damage_observer`` (TEST ONLY) with each
     entry's ``(args, kwargs)`` -- the very arguments it passes on (to its
-    native hit, or ``combat._apply_hit`` on a refusal), in the shape
+    native hit; there is no Python body since C runtime phase 2 Task 12), in the shape
     ``combat.apply_hit`` was called -- before the entry runs, where the
-    spy recorded. The entries that still ARE ``combat.apply_hit`` calls
-    (an ASK's ``_respond_pair``, the whole-frame Python fallback) are spied
-    as before. Both append the same normalised row to the same stream, so
-    the rows, and their order, are the pre-C4 ones."""
+    spy recorded. ``combat.apply_hit`` itself is still spied (it is
+    entered by no collision since T20 slice 20-J deleted the ASK path and
+    the whole-frame Python fallback; a call would show in the stream).
+    Both append the same normalised row to the same stream, so the rows,
+    and their order, are the pre-C4 ones."""
     from engine.appc import combat
     real = combat.apply_hit
 
@@ -311,7 +318,7 @@ def record(mp, build, frames, dt=DT):
         label(o)
     for name in EMITS:
         spy(name)
-    mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(mp, add_event)
     observe_damage(mp, calls, label)
     rows = []
     for f in range(frames):
@@ -397,7 +404,7 @@ def _v_drive(objs, spin=False):
             v = o.GetVelocity()
             p = o.GetTranslate()
             o.SetTranslateXYZ(p.x + v.x * DT, p.y + v.y * DT, p.z + v.z * DT)
-            w = getattr(o, "_current_angular_velocity", None)
+            w = ship_members.get(o, "_current_angular_velocity", None)
             if spin and w is not None:
                 D = TGMatrix3()
                 D.MakeRotation(w.z * DT, _V_Z)
@@ -423,7 +430,7 @@ def _v_chunk(parent, s, label, pos, vel, ang, n):
     c = DebrisChunk(0, parent, 3, 40.0, 0.8, 1.0, TGPoint3(0.0, 0.0, 0.0),
                     TGPoint3(*pos), TGMatrix3(), TGPoint3(*vel),
                     TGPoint3(*ang), 0x7C100000 + n)
-    c._containing_set = s
+    _sm.put(c, _containing_set=s)
     collision_state.set_overlay(c, None)
     return c
 
@@ -448,13 +455,13 @@ def _v_glancing(rng, mp):
     turn = TGMatrix3()
     turn.MakeRotation(-0.6, _V_Z)
     a.SetMatrixRotation(turn)
-    a._current_angular_velocity = TGPoint3(0.0, 0.0, 3.0)
+    ship_members.put(a, _current_angular_velocity=TGPoint3(0.0, 0.0, 3.0))
     b = _v_ship(s, "B", (3.0, 0.4, 0.0), (0.0, 0.0, 0.0), mass=5000.0,
                 rng=rng, pieces=[(0.0, 0.0, 0.0, 1.4)])
-    b._current_angular_velocity = TGPoint3(0.2, -0.4, 0.9)
+    ship_members.put(b, _current_angular_velocity=TGPoint3(0.2, -0.4, 0.9))
     c = _v_ship(s, "C", (6.5, 2.2, 0.0), (-2.0, 0.0, 0.0), rng=rng,
                 pieces=[(0.0, 0.0, 0.0, 1.4)])
-    c._current_angular_velocity = TGPoint3(0.0, 0.5, -1.2)
+    ship_members.put(c, _current_angular_velocity=TGPoint3(0.0, 0.5, -1.2))
     return Scene([a, b, c], beat=_v_drive([a, b, c], spin=True))
 
 
@@ -657,7 +664,9 @@ def _v_dev_disable(rng, mp):
 
 class _VDuckShields:
     """A shield generator the mirror cannot name: a rock meeting this ship
-    is a pair the native geometry cannot decide (an ASK)."""
+    is a pair the native geometry cannot decide (a counted refusal, T20
+    slice 20-J; the retired ``ask`` case's scene is
+    tests/unit/test_collision_refusals.py's)."""
 
     def HasShields(self):
         return True
@@ -672,23 +681,10 @@ class _VDuckShields:
         return False
 
 
-def _v_ask(rng, mp):
-    s = _v_set()
-    a = _v_ship(s, "A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
-    b = _v_ship(s, "B", (3.1, 0.0, 0.0), (-2.0, 0.0, 0.0))
-    duck = _v_ship(s, "Duck", (0.0, 20.0, 0.0), radius=2.0)
-    duck._shield_subsystem = _VDuckShields()
-    rock = _v_rock(s, "Rock", (2.4, 20.0, 0.0), (-3.0, 0.0, 0.0))
-    c = _v_ship(s, "C", (0.0, 40.0, 0.0), (0.0, 2.0, 0.0))
-    d = _v_ship(s, "D", (0.0, 43.1, 0.0), (0.0, -2.0, 0.0))
-    objs = [a, b, duck, rock, c, d]
-    return Scene(objs, beat=_v_drive(objs))
-
-
 def _v_far_rock(rng, mp):
     s = _v_set()
     duck = _v_ship(s, "Duck", (0.0, 0.0, 0.0), radius=2.0)
-    duck._shield_subsystem = _VDuckShields()
+    ship_members.put(duck, _shield_subsystem=_VDuckShields())
     rock = _v_rock(s, "Rock", (0.0, 30.0, 0.0), (0.0, -1.0, 0.0))
     a = _v_ship(s, "A", (0.0, 60.0, 0.0), (2.0, 0.0, 0.0))
     b = _v_ship(s, "B", (3.1, 60.0, 0.0), (-2.0, 0.0, 0.0))
@@ -878,7 +874,6 @@ VECTOR_CASES = {
     "lethal": (_v_lethal, 30),
     "nan_position": (_v_nan, 20),
     "dev_disable": (_v_dev_disable, 40),
-    "ask": (_v_ask, 30),
     "far_rock": (_v_far_rock, 30),
     "nan_scale": (_v_nan_scale, 10),
     "planet_impact": (_v_planet_impact, 40),

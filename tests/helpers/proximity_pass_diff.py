@@ -123,6 +123,8 @@ from engine.appc.objects import ObjectClass
 from engine.appc.sets import (SetClass_Create, SetManager,
                               register_current_manager)
 from engine.appc.ships import ShipClass
+from tests.helpers import event_posts
+from tests.helpers.unstored_body import UnstoredBody
 
 _DEFAULT_OPS = 200
 GC_THRESHOLD = (5, 2, 2)
@@ -136,6 +138,16 @@ EMPTY_END = ("end", ())
 SDK_KINDS = frozenset(("op", "act", "tick", "passed", "raise", "fire",
                        "state", "teardown", "end"))
 
+
+
+import _dauntless_host as _h_obj  # noqa: E402
+
+
+def _deleted(o) -> bool:
+    """THE GONE-OBJECT RULE's mark: an ObjectClass's native record's (C
+    runtime phase 2 Task 8, objects_native.h), else `__dict__["_deleted"]`."""
+    return bool(_h_obj.object_is_deleted(o)) or bool(
+        getattr(o, "__dict__", {}).get("_deleted"))
 
 def _audit_key(levels):
     """The audit's key (the frozen pass's ``_key``, test-only since 8c.2:
@@ -169,21 +181,17 @@ def _label(o):
     return "?" + type(o).__name__
 
 
-class _Own(ObjectClass):
-    """Answers GetWorldLocation itself (a class override): the store cannot
-    test it, so its rows are _ALWAYS."""
-
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = list(xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(*self._own)
+class _Own(UnstoredBody):
+    """A body that is NO ObjectClass (tests/helpers/unstored_body.py): it
+    has no native record and no transform slot, so the store cannot test it
+    and its rows are _ALWAYS (Ruling CPA-28: stored-ness is the TYPE's; an
+    ObjectClass that overrides or patches GetWorldLocation is still stored,
+    pinned in tests/unit/test_proximity_table.py)."""
 
 
 class _Loc:
-    """An instance-level GetWorldLocation (``"GetWorldLocation" in
-    __dict__``): location_is_stored's other branch."""
+    """An instance-level GetWorldLocation on an unstored body (the "inst"
+    kind: the callable sits in the body's ``__dict__``)."""
 
     def __init__(self, xyz):
         self.xyz = list(xyz)
@@ -488,7 +496,7 @@ class _World:
         return App.g_kSetManager
 
     def live_bodies(self):
-        return [b for b in self.bodies if not b.__dict__.get("_deleted")]
+        return [b for b in self.bodies if not _deleted(b)]
 
     def set_names(self, m):
         return list(m._sets)
@@ -687,15 +695,16 @@ class _World:
     def new_body_in(self, s, kind, xyz):
         if kind == "own":
             b = _Own(xyz)
+        elif kind == "inst":
+            b = _Own(xyz)
+            b.GetWorldLocation = _Loc(xyz)
         elif kind == "ship":
             b = ShipClass()
             b.SetTranslateXYZ(*xyz)
         else:
             b = ObjectClass()
             b.SetTranslateXYZ(*xyz)
-            if kind == "inst":
-                b.GetWorldLocation = _Loc(xyz)
-            elif kind == "cyclic":
+            if kind == "cyclic":
                 b.__dict__["_pp_cycle"] = b
         self.name(b, "B")
         b.__dict__["_pp_kind"] = kind
@@ -716,10 +725,10 @@ class _World:
         self.new_body_in(s, kind, xyz)
 
     def move(self, b, xyz):
-        if isinstance(b, _Own):
-            b._own = list(xyz)
-        elif "GetWorldLocation" in b.__dict__:
+        if "GetWorldLocation" in b.__dict__:
             b.GetWorldLocation.xyz = list(xyz)
+        elif isinstance(b, _Own):
+            b._own = list(xyz)
         else:
             b.SetTranslateXYZ(*xyz)
 
@@ -766,7 +775,11 @@ class _World:
             return
         flag = self.rng.choice((1, 1, 0))
         self.log(inside, "delete_me", _label(b), flag)
-        b.SetDeleteMe(flag)
+        # The flag is an ObjectClass's record member: a body that is none
+        # has no flag (_h.object_delete_me is False for it), so the op is
+        # drawn and logged but writes nothing there.
+        if isinstance(b, ObjectClass):
+            b.SetDeleteMe(flag)
 
     def _watch(self, c, b, tt):
         if tt is None:
@@ -991,12 +1004,12 @@ class _World:
             for c in self.checks)
         bodies = []
         for b in self.bodies:
-            if b.__dict__.get("_deleted"):
+            if _deleted(b):
                 bodies.append((_label(b), "deleted"))
                 continue
             p = b.GetWorldLocation()
             bodies.append((_label(b), _label(b.GetContainingSet()),
-                           bool(b.__dict__.get("_delete_me")),
+                           bool(_h_obj.object_delete_me(b)),
                            (p.x, p.y, p.z)))
         self.row(("state", _label(self.current()), mgrs, checks,
                   tuple(bodies)))
@@ -1040,7 +1053,7 @@ class _World:
             if o is not None and lab.startswith("C"):
                 o.RemoveAndDelete()
             elif o is not None and lab.startswith("B") \
-                    and not o.__dict__.get("_deleted"):
+                    and not _deleted(o):
                 _objects.forget_deleted(o)
             del o
 
@@ -1080,8 +1093,6 @@ def _run(impl, script, stats, gc_mode=False, gc_threshold=GC_THRESHOLD,
     stats = stats if stats is not None else Stats()
     old_mgr = App.g_kSetManager
     em = App.g_kEventManager
-    had_add = "AddEvent" in em.__dict__
-    old_add = em.__dict__.get("AddEvent")
     was_enabled, was_threshold = gc.isenabled(), gc.get_threshold()
     # The heap from before the run is frozen for its length: a collection
     # (the gc op, the gc mode's automatic ones, the end) sees only the
@@ -1104,15 +1115,14 @@ def _run(impl, script, stats, gc_mode=False, gc_threshold=GC_THRESHOLD,
         else:
             gc.disable()
         w.impl.install()
-        em.AddEvent = w.add_event
         try:
-            script(w)
-            w.teardown()
+            # Every post (native or Python) goes to the world, undispatched:
+            # the TEST-ONLY post observer (Ruling OVR-5, OVR-6).
+            with event_posts.observing(
+                    lambda evt, _orig: w.add_event(evt), em):
+                script(w)
+                w.teardown()
         finally:
-            if had_add:
-                em.AddEvent = old_add
-            else:
-                em.__dict__.pop("AddEvent", None)
             w.impl.uninstall()
             App.g_kSetManager = old_mgr
             register_current_manager(old_mgr)
@@ -1548,8 +1558,9 @@ def _case_condition_dies_in_handler(w):
 
 
 def _case_always_rows(w):
-    """P4: an object with its own GetWorldLocation (class and instance) and
-    an explicit-anchor check run Python every pass."""
+    """P4: an object that is no ObjectClass (its GetWorldLocation its
+    class's, and one with an instance-level one) and an explicit-anchor
+    check run Python every pass."""
     _scene(w)
     s = w.sets[0]
     own = w.new_body_in(s, "own", (10.0, 0.0, 0.0))
@@ -1834,3 +1845,4 @@ for _door, _change in DOORS.items():
         must_live=([] if _door == "swap" else
                    [("tick", 2), ("act", "door"), ("finish", "C0", "B1")]),
         ref=_door in ("assign", "swap", "pm_recreated", "pm_raw"))
+

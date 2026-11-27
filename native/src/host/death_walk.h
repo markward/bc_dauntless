@@ -8,14 +8,14 @@
 // (names kept: advance, forget, entries, is_targetable_wreck, _mark_dead,
 // _clear_target_locks):
 //
-//   death_install(fire_blast, fire_final, release_tree, broadcast_destroyed,
-//                 remove, log_swallowed)
-//       each a (holder, name) pair: the callout is `getattr(holder, name)`
-//       looked up AT EVERY CALL (our design, the timers' AddEvent T10 and
-//       fire_ai_done precedent), so a module attribute replaced later (a
-//       test, the R6 harness's spies) is the one called. ship_death installs
-//       death_cascade._fire_blast / _fire_final, ai_teardown.release_tree,
-//       its own _broadcast_destroyed / _remove, dev_mode.log_swallowed.
+//   (No install: every callout is a C call -- the blast, the final
+//   barrage, the ET_OBJECT_DESTROYED broadcast and an evicted hulk's removal
+//   (death_native.h fire_blast / fire_final / broadcast_destroyed_ship /
+//   remove_ship; C runtime phase 2 Task 12 slice 3d, Ruling OVR-1 slice 4d),
+//   the swallow log (dev_log.h log_swallowed; slice 4c) and the tree release
+//   (ai_teardown_native.h release_tree; slice 4e-ii): a module attribute
+//   replaced later is never called by the walk. The (holder, name) callout
+//   pair `death_install` took is gone.)
 //   death_begin(ship, duration, blasts, rand)
 //       `_active.append(...)`: throes for `duration` s, the cascade's plan
 //       `blasts` (float() each), `rand` the blasts' stream (None: S1).
@@ -35,16 +35,20 @@
 //                          `last_sound_at` back to None
 //
 // _MARK_DEAD (the deleted Python body, statement for statement; spec §6.2
-// 1-4): `hasattr(ship, "SetDead")` then `ship.SetDead()` (the attribute,
-// fetched once); `ai = getattr(ship, "_ai", None)`; when not None the AI
+// 1-4): `hasattr(ship, "SetDead")` then `ship.SetDead()`: the C SetDead of
+// the App class declaring it (method_table.h call_native; Ruling OVR-1
+// slice 4g: a class patch or an instance attribute is never called), else
+// the attribute, fetched once (a double); `ai = getattr(ship, "_ai",
+// None)`; when not None the AI
 // teardown: aitree::deactivate_tree(ai) (B-E5: LostFocus / Deactivate only
 // where flagged), an Exception swallowed as "deactivate AI tree on death"
 // (a BaseException propagates); ai_teardown.tear_down's `root = getattr(
-// ship, "_ai", None)` re-read, `release_tree(root)` when not None (ONE
-// Python call per tree: spec §14 Q2), and ONE `ship._ai = None` write
-// (the old two writes were the same write); then `ship._end_in_system_warp(
-// "aborted")` iff `getattr(ship, "_insystem_warp_transit", None)` is not
-// None; then `_broadcast_destroyed(ship)`. `ai` is held to the end, as the
+// ship, "_ai", None)` re-read, the C release_tree(root) when not None
+// (ai_teardown_native.h; Ruling OVR-1 slice 4e-ii, superseding spec §14
+// Q2's one Python call per tree), and ONE `ship._ai = None` write (the old
+// two writes were the same write); then the in-system warp's end
+// (travel_native.h end_in_system_warp(ship, "aborted"), the C function:
+// nothing without a flight; C runtime phase 2 Task 15); then the C `_broadcast_destroyed(ship)`. `ai` is held to the end, as the
 // deleted frame local was (C1 review M1): a tree whose last reference it is
 // is freed after the destroyed broadcast. No ET_AI_DONE. Anything not
 // swallowed propagates (a SetDead that raises runs the whole sequence
@@ -54,34 +58,56 @@
 // order; for each ship other than the dying one whose `_target` is it (the
 // Object row's ship_target against the dying ship's handle; the attribute,
 // a C read, when the row cannot name it), `other.SetTarget(None)` then
-// `other.SetTargetSubsystem(None)` (attribute calls: ACTIONS, so a patch is
-// called; the patch rule, spec §5.4). `GetTarget` is a state read: a patch
-// of it is not seen. One swallow around the whole scan ("clear target
-// locks on dying ship"), as before.
+// `other.SetTargetSubsystem(None)`: ShipClass's C functions (call_native;
+// Ruling OVR-1 slice 4g, option A, superseding spec §5.4's "actions call a
+// patch": a patch or an instance attribute is never called; a Python
+// caller still sees it). `GetTarget` is a state read: a patch of it is not
+// seen either. One swallow around the whole scan ("clear target locks on
+// dying ship"), as before.
 //
 // NO NATIVE CONTEXT is pushed around any callout (Stage 8 ruling: these
 // walks were never Stage 4 exit drivers; spec §6.2). The frame profiler's
 // death.cascade / death.mark_dead / death.clear_locks sub-scopes are gone,
 // their time is in death.ship: a C span recorded through
 // frame_profiler.record() (ComputeSpan, the k*.compute rows) is a leaf and
-// cannot parent the Python casc.* scopes the blasts open, so they fold
-// (perf-register.md note 2026-11-19).
+// cannot parent a Python scope, so they fold (perf-register.md note
+// 2026-11-19).
 //
-// GC (our design; Review Focus 3): the table and the callout pairs are a
-// process-wide C root, never reachable from a Python object, exactly as the
+// GC (our design; Review Focus 3): the table is a process-wide C root, never reachable from a Python object, exactly as the
 // deleted `ship_death._active` module list (reachable from its module) was
 // a root: an entry's ship is kept alive by the table either way, and no
 // cycle can run through a root no Python object references. So nothing
 // here is GC-tracked.
 //
-// Main thread, the GIL held.
+// Main thread, the GIL held. Off it every writer binding (death_begin,
+// _advance, _forget, _reset, _mark_dead, _clear_locks) refuses FIRST
+// (AB-2; checkpoint A sweep A10: store_offmain::require_main).
 #pragma once
 
 #include <pybind11/pybind11.h>
+
+#include <vector>
 
 namespace dauntless::host::death_walk {
 
 // Add the bindings to `m`. Throws (pybind) on failure.
 void install(pybind11::module_& m);
+
+// ship_death.is_targetable_wreck(obj) / death_is_targetable_wreck: any
+// entry of `obj` not a hulk. An identity match against the table: no
+// Python runs, nothing throws. What native callers use (perception's
+// walk, perception_native.cc; T19b part B slice S5).
+bool is_targetable_wreck(PyObject* obj);
+
+// For native callers (death_native.h's ship_death.begin, retire, _remove):
+// death_begin's entry (`rand` None: S1), _mark_dead's sequence and the lock
+// scan. Each 0, or -1 with a Python error. The GIL held.
+int begin_entry(PyObject* ship, double duration, std::vector<double> blasts, PyObject* rand);
+int mark_dead_ship(PyObject* ship);
+int clear_ship_locks(PyObject* ship);
+// ship_death.forget(ship) (death_forget's one body): drop every entry of
+// `ship` (identity). 0, or -1 with a Python error (a C++ error converted,
+// cxx_errors.h). The shuttle service's _discard calls it (T19b S7d).
+int forget(PyObject* ship);
 
 }  // namespace dauntless::host::death_walk

@@ -2,9 +2,12 @@
 
 Spec: docs/superpowers/specs/2026-09-15-manual-aim-pick-fire-design.md
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
 from engine.appc.math import TGPoint3
+from tests.helpers import obj_members  # noqa: E402
 
 
 # ── Task 1: ShipClass target-offset state ────────────────────────────────────
@@ -14,7 +17,7 @@ def _ship_with_locked_subsystem():
     from engine.appc.subsystems import ShipSubsystem
     ship = ShipClass()
     sub = ShipSubsystem("Warp Core")
-    sub._position = TGPoint3(0.5, -2.0, 1.5)
+    _sm.put(sub, _position=TGPoint3(0.5, -2.0, 1.5))
     ship.SetTargetSubsystem(sub)
     return ship
 
@@ -84,7 +87,7 @@ def test_weapon_system_uses_the_ships_live_offset_while_manual_aim_is_on():
     from engine.appc import native_combat as nc
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import TorpedoSystem
-    assert nc._enabled                  # the mirror live (conftest)
+    assert nc._h.combat_live()                  # the mirror live (conftest)
     ship = ShipClass()
     sys_ = TorpedoSystem("Torpedoes")
     sys_.SetParentShip(ship)
@@ -92,9 +95,9 @@ def test_weapon_system_uses_the_ships_live_offset_while_manual_aim_is_on():
     def walk_offset():
         # The walk's offset, as the native walk computes it (fire control
         # native only, M3; the deleted _live_held_offset's rule).
-        return _h.combat_k1_walk_offset(sys_.__dict__["_nslot"])
+        return _h.combat_k1_walk_offset(handle_of(sys_))
 
-    sys_._held_offset = TGPoint3(0.0, 0.0, 0.0)          # captured at keydown
+    _sm.put(sys_, _held_offset=TGPoint3(0.0, 0.0, 0.0))          # captured at keydown
     assert walk_offset() == (0.0, 0.0, 0.0)               # off: held wins
 
     ship.set_manual_target_offset(TGPoint3(2.0, 0.0, 7.0))
@@ -118,7 +121,7 @@ def test_phaser_aim_point_is_the_locked_subsystem_when_no_manual_offset():
     ship = ShipClass()
     target = _galaxy_target_at(0.0, 100.0, 0.0)
     sub = ShipSubsystem("Bridge")
-    sub._position = TGPoint3(0.0, 0.0, 4.0)
+    _sm.put(sub, _position=TGPoint3(0.0, 0.0, 4.0))
     sub.SetParentShip(target)
     ship.SetTarget(target)
     ship.SetTargetSubsystem(sub)
@@ -153,7 +156,7 @@ def test_phaser_aim_point_uses_the_manual_offset_rotated_and_scaled():
     rot.MakeZRotation(math.pi / 2.0)
     target.SetMatrixRotation(rot)               # copied into the transform store
     sub = ShipSubsystem("Bridge")
-    sub._position = TGPoint3(0.0, 0.0, 4.0)
+    _sm.put(sub, _position=TGPoint3(0.0, 0.0, 4.0))
     sub.SetParentShip(target)
     ship.SetTarget(target)
     ship.SetTargetSubsystem(sub)
@@ -180,21 +183,23 @@ def test_advance_combat_routes_phaser_damage_at_the_manual_offset(monkeypatch):
     ship = ShipClass()
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     sys_ = PhaserSystem("Phasers")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     b = PhaserBank("Bank0")
-    b._max_charge = 5.0; b._charge_level = 5.0; b._min_firing_charge = 3.0
-    b._max_damage = 1.0; b._max_damage_distance = 1000.0
-    b._max_condition = 100.0; b._condition = 100.0; b._disabled_percentage = 0.25
+    _sm.put(b, _max_charge=5.0); _sm.put(b, _charge_level=5.0); _sm.put(b, _min_firing_charge=3.0)
+    _sm.put(b, _max_damage=1.0); _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0); _sm.put(b, _condition=100.0); _sm.put(b, _disabled_percentage=0.25)
     sys_.AddChildSubsystem(b)
     ship.SetPhaserSystem(sys_)
     target = _galaxy_target_at(0.0, 100.0, 0.0)
     # One set: the interim cross-set weapon guard (system-frames Plan 2
     # Ruling 5) puts a setless target out of range.
     import App
-    ship._containing_set = target._containing_set = App.SetClass_Create()
+    _v = App.SetClass_Create()
+    obj_members.set_containing_set(ship, _v)
+    obj_members.set_containing_set(target, _v)
     ship.SetTarget(target)
     ship.set_manual_target_offset(TGPoint3(0.0, 0.0, 5.0))
     sys_.StartFiring(target=target, offset=ship.GetTargetOffsetTG())
@@ -284,7 +289,7 @@ def _aim_fixture():
     player = ShipClass()
     target = _galaxy_target_at(0.0, 100.0, 0.0)
     sub = ShipSubsystem("Bridge")
-    sub._position = TGPoint3(0.0, 0.0, 4.0)
+    _sm.put(sub, _position=TGPoint3(0.0, 0.0, 4.0))
     sub.SetParentShip(target)
     player.SetTarget(target)
     player.SetTargetSubsystem(sub)

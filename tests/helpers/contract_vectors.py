@@ -109,6 +109,18 @@ def compare_or_record(target: Path, live_doc) -> None:
     compare(target, live_doc)
 
 
+def record_case(target: Path, name: str, live_case, fmt) -> None:
+    """In a recording run of a per-case file (``{"format": fmt, "cases":
+    {name: case}}``, each case replayed by its own test): replace `name`'s
+    case in `target` (the other cases kept, `fmt` written), so the replay
+    tests, run under :data:`RECORD_ENV`, re-record the whole file case by
+    case."""
+    doc = load(target) if target.is_file() else {"cases": {}}
+    doc["format"] = fmt
+    doc["cases"][name] = canon(live_case)
+    write(target, doc)
+
+
 def compare(target: Path, live_doc) -> None:
     """Hold `live_doc` (today's run) to the file: the decompressed text
     must be identical; on a difference, raise naming the first place."""

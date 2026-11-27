@@ -17,11 +17,13 @@ CONTACT, RUN_PYTHON, SYSTEM_STOP and BANK_STOP records). A session is one
 - a pulse's damage writes are applied in one batch after the walk, with
   the DONE record (§3.2).
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -33,9 +35,10 @@ pytestmark = pytest.mark.skipif(
     reason="native K2 bindings not built")
 
 from engine import host_loop  # noqa: E402
-from engine.appc import beam_blockers  # noqa: E402
+from tests.helpers import beam_blockers_oracle as beam_blockers  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import driver_hooks  # noqa: E402
 from engine.appc import object_lifetime, ship_death  # noqa: E402
 from engine.appc.objects import DamageableObject  # noqa: E402
 from engine.appc.planet import Planet  # noqa: E402
@@ -45,6 +48,7 @@ from engine.appc.subsystems import (  # noqa: E402
 from tests.helpers import presentation_observer  # noqa: E402
 from tests.helpers.beams import prime_lit_banks  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 DT = 1.0 / 60.0
 HULL = 1000.0
@@ -72,14 +76,14 @@ def _clean():
 
 def _bank(name, cls=PhaserBank):
     b = cls(name)
-    b._max_charge = 5.0
-    b._charge_level = 5.0
-    b._min_firing_charge = 3.0
-    b._max_damage = 100.0
-    b._max_damage_distance = 1000.0
-    b._max_condition = 100.0
-    b._condition = 100.0
-    b._disabled_percentage = 0.25
+    _sm.put(b, _max_charge=5.0)
+    _sm.put(b, _charge_level=5.0)
+    _sm.put(b, _min_firing_charge=3.0)
+    _sm.put(b, _max_damage=100.0)
+    _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0)
+    _sm.put(b, _condition=100.0)
+    _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
@@ -88,7 +92,7 @@ class Scene:
 
     def __init__(self, tag):
         nc.configure({})
-        assert nc._enabled
+        assert nc._h.combat_live()
         self.tag = tag
         self.set = App.SetClass_Create()
         App.g_kSetManager.AddSet(self.set, tag)
@@ -98,24 +102,24 @@ class Scene:
         ship = ShipClass_Create(name)
         ship.SetTranslateXYZ(*at)
         ship.SetRadius(5.0)
-        ship._hull = HullSubsystem("Hull")
-        ship._hull.SetMaxCondition(HULL)
-        ship._hull.SetCondition(HULL)
+        ship_members.put(ship, _hull=HullSubsystem("Hull"))
+        ship.GetHull().SetMaxCondition(HULL)
+        ship.GetHull().SetCondition(HULL)
         ss = ShieldSubsystem("Shield Generator")
         for f in range(ShieldSubsystem.NUM_SHIELDS):
             ss.SetMaxShields(f, shields)
         ship.SetShieldSubsystem(ss)
         if shielded:
-            ship._shield_hull_box = ((0.0, 0.0, 0.0), (4.0, 4.0, 4.0))
+            ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (4.0, 4.0, 4.0)))
         self.set.AddObjectToSet(ship, name)
         self.ships.append(ship)
         return ship
 
     def arm(self, shooter, bank_cls=PhaserBank):
         sys_ = PhaserSystem("Phasers")
-        sys_._max_condition = 100.0
-        sys_._condition = 100.0
-        sys_._disabled_percentage = 0.75
+        _sm.put(sys_, _max_condition=100.0)
+        _sm.put(sys_, _condition=100.0)
+        _sm.put(sys_, _disabled_percentage=0.75)
         sys_.TurnOn()
         bank = _bank("Bank0", bank_cls)
         sys_.AddChildSubsystem(bank)
@@ -133,10 +137,10 @@ class Scene:
         """A bank lit with its beam on at `target`, set on the bank itself
         (no held fire: fire control leaves it to the beam step)."""
         _sys, bank = self.arm(shooter)
-        bank._firing = True
-        bank._beam_on_countdown = 0.0
-        bank._dwell = dwell
-        bank._target = target
+        _sm.put(bank, _firing=True)
+        _sm.put(bank, _beam_on_countdown=0.0)
+        _sm.put(bank, _dwell=dwell)
+        _sm.put(bank, _target=target)
         return bank
 
     def tick(self, n=1):
@@ -167,7 +171,7 @@ def nexts(monkeypatch):
         rec = real()
         log.append(rec[0])
         return rec
-    monkeypatch.setattr(nc._h, "combat_k2_next", spy)
+    _driver_hook(monkeypatch, "k2.next", spy)
     return log
 
 
@@ -176,7 +180,7 @@ def _refusals():
 
 
 def _hull(ship):
-    return ship._hull.GetCondition()
+    return ship.GetHull().GetCondition()
 
 
 def _done():
@@ -252,6 +256,39 @@ def test_row_less_blocker_is_unblocked_and_counted(scene, nexts):
     r = _refusals()
     assert r.get("blocker") == 1, r
     assert set(r) <= {"blocker", "unslotted_ship"}, r
+
+
+def test_the_ship_handles_are_read_before_the_part_resolve(scene, nexts,
+                                                         monkeypatch):
+    """CC-5 (T20 slice 20-I1a; native/src/host/kernel_drivers.h, THE K2
+    STEP): the driver reads the ships' Object handles (step 4) BEFORE the
+    step boundary's part resolve (step 6), as the Python driver did. A
+    row-less ship (row-less via forget_rows (3e Task 6)) is given its row
+    INSIDE K2's own part resolve (the C sweep since T20 slice 20-I3a, spied
+    at its interpose point; K2's call told from the pump's and the scan's by the
+    driver's TEST-ONLY counter, which moves just before it): it was scanned
+    without one, so the walk refuses it (`unslotted_ship`). A scan anywhere
+    after the resolve -- before its hook point or after -- would have found
+    the row and stepped it."""
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
+    late = scene.ship("Late", (400.0, 0.0, 0.0))
+    forget_row(late)
+    scene.fire(shooter, target)
+    k2_start = _h.test_part_resolve_sites()["k2"]
+    real = nc.resolve_stale_part_slots
+    given = []
+
+    def resolve(ships, *a, **kw):
+        if not given and _h.test_part_resolve_sites()["k2"] > k2_start:
+            _h.native_register(late, "Object")      # K2's resolve: the row
+            given.append(nc._h.handle_of(late))
+        return real(ships, *a, **kw)
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", resolve)
+    scene.tick()
+    assert given and given[0] is not None, given
+    assert nexts == [_done()], nexts
+    assert _refusals().get("unslotted_ship") == 1, _refusals()
 
 
 def test_refusal_is_logged_once_per_reason(scene, capsys):
@@ -352,8 +389,8 @@ def test_walk_makes_no_python_call(scene, monkeypatch):
     scene.tick()                                        # the warm-up
 
     for bank in lit:
-        bank._firing = True
-        bank._beam_on_countdown = 0.0
+        _sm.put(bank, _firing=True)
+        _sm.put(bank, _beam_on_countdown=0.0)
     assert prime_lit_banks(shooter.GetPhaserSystem()) > 0
     calls = []
     real = _h.combat_k2_next
@@ -363,8 +400,11 @@ def test_walk_makes_no_python_call(scene, monkeypatch):
         if event == "call" and frame.f_code is not wrapped.__code__:
             calls.append(frame.f_code.co_name)
 
+    ran = []
+
     def wrapped():
         # On from the first call; off once DONE is returned (or a raise).
+        ran.append(1)
         sys.setprofile(hook)
         try:
             rec = real()
@@ -374,12 +414,15 @@ def test_walk_makes_no_python_call(scene, monkeypatch):
         if rec[0] == done:
             sys.setprofile(None)
         return rec
-    monkeypatch.setattr(nc._h, "combat_k2_next", wrapped)
+    _driver_hook(monkeypatch, "k2.next", wrapped)
     before = _hull(target)
     try:
         scene.tick()
     finally:
         sys.setprofile(None)
+    # The interpose ran (a positive control for the empty list: T20 slice
+    # 20-Xa, 20-I1a review Y M1; with the hook disarmed this passed).
+    assert ran, "the k2.next interpose never ran"
     assert calls == [], calls
     assert _hull(target) < before
     assert not lit[0].IsFiring()
@@ -403,7 +446,7 @@ def test_pulse_damage_lands_after_the_walk(scene, monkeypatch):
         log.append((rec[0], hull, _hull(target), _h.combat_effect_size() - size,
                     list(_h.combat_k2_last_hits())))
         return rec
-    monkeypatch.setattr(nc._h, "combat_k2_next", spy)
+    _driver_hook(monkeypatch, "k2.next", spy)
     scene.tick()
     assert len(log) == 1, log
     kind, before, after, queued, hits = log[0]
@@ -456,16 +499,6 @@ def test_plain_dict_instances_run_natively(scene, nexts):
     assert _hull(target) < HULL
 
 
-def test_audit_does_not_stand_k2_down(scene, nexts):
-    nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
-    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
-    scene.fire(shooter, target)
-    scene.tick()
-    assert nexts == [_done()], nexts
-    assert _hull(target) < HULL
-
-
 class _K2Kinds:
     """The real module with combat_k2_kinds answering `kinds`."""
 
@@ -486,8 +519,8 @@ def test_a_k2_build_with_asks_fails_the_self_check(monkeypatch):
     monkeypatch.setattr(nc, "_h", _K2Kinds(_h, stale))
     with pytest.raises(RuntimeError, match="self-check.*K2"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     nc.reset()
     monkeypatch.setattr(nc, "_h", _h)
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()

@@ -7,6 +7,7 @@ it, the lock survives range and drops on jam, and a set change wipes memory.
 
 Occlusion is switched off here: these tests prove memory and boost, and Beol4's
 own asteroids could otherwise sit on the line and answer instead."""
+from tests.helpers import sub_members as _sm
 import App
 import MissionLib
 import pytest
@@ -16,6 +17,12 @@ from engine.appc import perception, sensor_occlusion
 from engine.appc.sensor_detection import (can_detect, clear_undetectable_player_lock,
                                           effective_sensor_range)
 from tests.integration.test_sdk_bridge_load import _fresh_world
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 E2M1_MODULE = "Maelstrom.Episode2.E2M1.E2M1"
 
@@ -70,7 +77,7 @@ def test_a_nebula_around_the_player_alone_jams_memory(beol4_with_karoon):
 def test_boost_lists_an_unknown_karoon_far_away(beol4_with_karoon):
     beol4, player, karoon = beol4_with_karoon
     sensors = player.GetSensorSubsystem()
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     c = _contact(player, karoon)
     assert c is not None and c.perceivable is True and c.identified is False
     assert sensors.IsObjectKnown(karoon) == 0

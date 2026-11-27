@@ -3,6 +3,7 @@ import pytest
 import App
 from engine.appc.sets import SetClass, SetManager, SetClass_Create
 from engine.appc.ships import ShipClass_Create
+from tests.helpers import obj_members  # noqa: E402
 
 
 def test_set_class_create_returns_set():
@@ -463,7 +464,7 @@ def test_get_targetable_objects_must_be_alive_flag_filters_dying_objects():
     s = SetClass_Create()
     alive = ShipClass_Create("Galaxy")
     dying = ShipClass_Create("Galaxy")
-    dying._dying = True
+    obj_members.put(dying, _dying=True)
     s.AddObjectToSet(alive, "alive")
     s.AddObjectToSet(dying, "dying")
 

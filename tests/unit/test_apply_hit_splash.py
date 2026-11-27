@@ -8,34 +8,37 @@ cover:
 - shield-only hit (no bleed-through) leaves hull and subsystems untouched
 - WeaponHitEvent carries the radius and normal
 """
+from tests.helpers import sub_members as _sm
 
 import pytest
 
-# Their targets are duck-typed fakes with no mirror row: since native App
-# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
-# no_row, the call does nothing), so these pin the Python body itself,
-# combat._apply_hit (kept: the class / unrepresentable / reentrant /
-# pre-configure path).
-from engine.appc.combat import _apply_hit as apply_hit
+# Their targets are duck-typed fakes with no mirror row (native App layer
+# Stage 3e Task 6: combat.apply_hit refuses those, damage_refusals no_row),
+# so these pin the Python reference itself: the deleted combat._apply_hit,
+# frozen as tests/helpers/oracle_apply_hit.py (C runtime phase 2 Task 12).
+# tests/integration/test_native_damage_differential.py holds the native
+# entry to that reference, step for step.
+from tests.helpers.oracle_apply_hit import apply_hit  # the frozen reference (Task 12)
 from engine.appc.events import WeaponHitEvent
 from engine.appc.math import TGMatrix3, TGPoint3
 import App
 from engine.appc import effect_queue
+from tests.helpers import event_posts
 
 
 class _FakeSub:
     def __init__(self, name, pos, radius, max_condition=1000.0):
         self.name = name
         self._pos = pos
-        self._radius = radius
+        _sm.put(self, _radius=radius)
         self._max = max_condition
-        self._condition = max_condition
+        _sm.put(self, _condition=max_condition)
 
     def GetPosition(self):  return self._pos
-    def GetRadius(self):    return self._radius
-    def GetCondition(self): return self._condition
+    def GetRadius(self):    return _sm.get(self, '_radius')
+    def GetCondition(self): return _sm.get(self, '_condition')
     def GetMaxCondition(self): return self._max
-    def IsDamaged(self):    return self._condition < self._max
+    def IsDamaged(self):    return _sm.get(self, '_condition') < self._max
     def IsDisabled(self):   return False
     def IsDestroyed(self):  return False
 
@@ -61,24 +64,27 @@ class _FakeShip(App.TGEventHandlerObject):
 
     def DamageSystem(self, sub, amount, source=None):
         self.damage_log.append((sub.name, amount))
-        sub._condition = max(0.0, sub._condition - amount)
+        _sm.put(sub, _condition=max(0.0, _sm.get(sub, '_condition') - amount))
+
+
+_MP = [None]
 
 
 def _captured_event(holder):
-    """Patch App.g_kEventManager.AddEvent to capture the broadcast event."""
-    orig = App.g_kEventManager.AddEvent
-    def capture(evt):
+    """Capture every posted event (native or Python) through the TEST-ONLY
+    post observer; `restore_event_manager` removes the spy."""
+    def capture(evt, _orig):
         holder.append(evt)
-        return orig(evt)
-    App.g_kEventManager.AddEvent = capture
-    return orig
+        return _orig(evt)
+    event_posts.observe(_MP[0], capture)
 
 
 @pytest.fixture
 def restore_event_manager():
-    orig = App.g_kEventManager.AddEvent
-    yield
-    App.g_kEventManager.AddEvent = orig
+    with pytest.MonkeyPatch.context() as mp:
+        _MP[0] = mp
+        yield
+    _MP[0] = None
 
 
 def test_hull_always_takes_full_post_shield_damage(restore_event_manager):

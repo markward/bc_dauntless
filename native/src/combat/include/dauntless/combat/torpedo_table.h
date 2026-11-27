@@ -53,12 +53,12 @@ enum class TorpField : int32_t {
 const char* torp_field_name(TorpField f);
 
 // A torpedo's static visuals, read once at CreateTorpedoModel /
-// CreateDisruptorModel (engine/appc/native_combat.py torpedo_visual_changed)
+// CreateDisruptorModel (native/src/host/torpedoes_native.cc THE VISUAL RECORD)
 // and held for the native per-frame descriptor feed. Types are exactly what
 // set_torpedoes takes: sizes are Python
 // floats (double here; the feed casts to float32), colours are UNDIMMED
-// `_color_tuple` results (the feed dims core/glow/flares by TORPEDO_BRIGHTNESS
-// per frame), textures are `_resolve_game_texture` strings resolved at
+// `color_tuple` results (the feed dims core/glow/flares by TORPEDO_BRIGHTNESS
+// per frame), textures are `resolve_texture` strings resolved at
 // creation. `num_flares` and `id` are Python ints. `light_base` is Python's
 // `max(glow_size_a, glow_size_b)` (argument order, so a NaN or tie reads as
 // Python reads it); the raw glow sizes stay in the record.

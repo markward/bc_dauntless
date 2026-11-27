@@ -41,8 +41,9 @@
 //     1e-6); at u >= 1 the pose snaps to the target and the transition is
 //     dropped, else the pose is interpolate(pose0, target, anchor, u);
 //   * a ship whose pose moved gets its has_posed_parts flag and pose table
-//     (ObjectRow::part_poses) re-derived as native_combat._posed_flag /
-//     _push_pose_table derived them: the flag is 1 iff some pose is off
+//     (ObjectRow::part_poses) re-derived as part_slots.h derives them (the
+//     deleted native_combat._posed_flag / _push_pose_table did): the flag is
+//     1 iff some pose is off
 //     is_identity; the table, empty at 0, is one entry per rig part (rig
 //     order) and then every other posed name (sorted), each with its
 //     identity and detached (art_detached) bits.
@@ -53,10 +54,12 @@
 // THE REFUSALS (counted per ship and step, logged once by Python; the ship
 // does nothing that step, its state untouched; spec §1 refusal rule):
 //   RIG    its leaf's rig could not be encoded by Python (push_rig);
-//   STATE  its state is marked unrepresentable (a direct native write,
+//   STATE  its state is marked unrepresentable (unreachable since T20 slice
+//          20-G5b deleted the mark's only writer, the TEST-ONLY
 //          combat_set_art_state_unrepresentable): a counted guard, since
-//          Python's OwnedPoseMap setter raises TypeError for a value it
-//          cannot encode (Stage 3c Task 13);
+//          the C pose-table writers (articulation_native.cc) raise TypeError
+//          for a value they cannot encode, as the deleted OwnedPoseMap setter
+//          did (Stage 3c Task 13);
 //   MATH   the step would raise in Python: in practice `_dist`'s square
 //          overflowing (a pose ~1e154 GU away); the square roots and
 //          divisions are checked too, though _to_quat's branches keep them

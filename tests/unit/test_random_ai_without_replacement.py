@@ -10,6 +10,7 @@ from engine.appc.ai import (
     ArtificialIntelligence, PlainAI_Create, RandomAI_Create,
 )
 from engine.appc.ai_driver import tick_ai
+from tests.helpers import ai_fields
 
 
 class _DoneLeaf:
@@ -30,7 +31,7 @@ def test_every_child_runs_once_before_any_child_repeats():
     children = []
     for i in range(4):
         ai = PlainAI_Create(None, f"c{i}")
-        ai._script_instance = _DoneLeaf()
+        ai_fields.set(ai, "_script_instance", _DoneLeaf())
         rnd.AddAI(ai)
         children.append(ai)
 

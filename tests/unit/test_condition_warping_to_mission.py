@@ -26,6 +26,7 @@ import App
 from engine.appc.ai import ConditionScript_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, WarpEngineSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -47,10 +48,10 @@ def _ship_warping_within_a_set():
     App.g_kSetManager._sets["S"] = pSet
 
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
     warp = WarpEngineSubsystem("WES")
-    ship._warp_engine_subsystem = warp
+    ship_members.put(ship, _warp_engine_subsystem=warp)
     pSet.AddObjectToSet(ship, "Ours")
 
     seq = App.WarpSequence_Create(ship, "S", 0.0, "Player Start")
@@ -95,9 +96,9 @@ def test_condition_is_false_when_the_ship_is_not_warping_at_all():
     pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
-    ship._warp_engine_subsystem = WarpEngineSubsystem("WES")
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ship, _warp_engine_subsystem=WarpEngineSubsystem("WES"))
     pSet.AddObjectToSet(ship, "Ours")
 
     cond = ConditionScript_Create(

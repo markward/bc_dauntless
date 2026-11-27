@@ -23,6 +23,8 @@ Real headless hull instances (tests/helpers/headless_models.py) through the
 K2 rest scenes (tests/helpers/k2_rest_scenes.py), built from objects, no
 mission.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import sys
 
 import pytest
@@ -41,6 +43,7 @@ pytestmark = pytest.mark.skipif(
 from engine import host_io, host_loop  # noqa: E402
 from engine.appc import combat, hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import once_log
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.systems import frames  # noqa: E402
 from tests.helpers import k2_rest_scenes as scenes  # noqa: E402
@@ -50,6 +53,8 @@ from tests.helpers.headless_models import Models  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
     BEAM_CONTACT_KW, HIT_VFX_KW, RestRow, ShieldedContact, hx, split_calls,
     spy_presentation)
+from tests.helpers.driver_hooks import current as _driver_current
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 DT = scenes.DT
 
@@ -85,7 +90,9 @@ class Run:
                 if setup is not None:
                     setup(w, mp)
                 spy_presentation(mp, self.calls, lambda: w.n, w.label)
-                real = _h.combat_k2_drain
+                # A drain hook armed by `setup` is wrapped, as a patch's
+                # wrapper wrapped the attribute it found.
+                real = _driver_current("k2.drain") or _h.combat_k2_drain
 
                 def drain():
                     for e in _h.combat_k2_rests():
@@ -95,7 +102,7 @@ class Run:
                     if before_drain is not None:
                         before_drain(self)
                     return real()
-                mp.setattr(_h, "combat_k2_drain", drain)
+                _driver_hook(mp, "k2.drain", drain)
                 for _ in range(ticks):
                     w.tick()
                 self.counts = nc.counts()
@@ -226,14 +233,14 @@ def test_a_gone_rest_is_skipped_and_counted(monkeypatch):
     presented -- and counted k2_present_gone; the ticks before it were
     presented. k2_present_python stays 0. The target's row is really freed
     from the row object table (E1 review N2: `_take_back_rows`, so
-    walk.live's lookup answers None), not faked through its `_nslot`; the
+    walk.live's lookup answers None), not faked through its handle; the
     last tick, since the target is row-less after."""
     gone_at = 3
     events = []
 
     def before_drain(run):
         if run.w.n == gone_at:
-            h = nc.slot(run.w.target)
+            h = nc._h.handle_of(run.w.target)
             nc._take_back_rows([h])
             assert _h.combat_row_object(h) is None
 
@@ -263,28 +270,22 @@ def test_a_pinned_rest_object_whose_row_is_gone_is_skipped_and_counted(
     session); forced here by pinning the target, then unregistering its
     row before the drain."""
     gone_at = 2
-    walks = []
-
-    class _Seen(nc._K2Walk):
-        __slots__ = ()
-
-        def __init__(self):
-            super().__init__()
-            walks.append(self)
 
     def before_drain(run):
         if run.w.n == gone_at:
             target = run.w.target
-            h = nc.slot(target)
-            walks[-1].pins[h] = target            # walk.live answers it
+            h = nc._h.handle_of(target)
+            # Pinned in the open K2 run's pin set (the C driver's; T20
+            # slice 20-I1a): the applier context's resolver answers it.
+            _h.test_k2_session_pin(target)
+            ctx = _h.combat_applier_install(None)     # read it back, unchanged
+            _h.combat_applier_install(ctx)
+            assert ctx[0].get(h) is target, ctx   # walk.live answers it
             nc._take_back_rows([h])
             _h.combat_unregister(h)               # the mirror row is gone
 
-    def setup(w, mp):
-        mp.setattr(nc, "_K2Walk", _Seen)
-
     run = Run(monkeypatch, scenes.CASES["unshielded"], gone_at,
-              before_drain=before_drain, setup=setup)
+              before_drain=before_drain)
     per_tick = _per_tick(run)
     assert per_tick.get(gone_at), per_tick
     c = run.counts
@@ -297,13 +298,12 @@ def test_an_unpresentable_rest_is_logged_once(monkeypatch, capsys):
     that indexes no intensity, written past the setter's clamp) is counted
     k2_present_unpresentable and named by ONE stderr line, the first time
     since the counts' reset, through the K2 refusals' log."""
-    nc._logged_once.discard(("k2_refusal", "k2_present_unpresentable"))
+    once_log.forget()
 
     def before_drain(run):
         if run.w.n == 1:        # ticks 2 and 3 rest at level 5
             system = run.w.ships["Galaxy"].GetPhaserSystem()
-            _h.combat_set_i(system.__dict__["_nslot"], nc._fid("_power_level"),
-                            5)
+            _sm.put(system, _power_level=5)
 
     capsys.readouterr()
     run = Run(monkeypatch, scenes.CASES["unshielded"], 3,
@@ -335,11 +335,11 @@ def test_bank_values_are_read_from_the_row(monkeypatch):
     for (_t, e, objs), contact, row in zip(run.rests, contacts, vfx):
         bank = objs[0]
         dist, level = e[6], e[14]
-        md, mdd = bank._max_damage, bank._max_damage_distance
+        md, mdd = _sm.get(bank, '_max_damage'), _sm.get(bank, '_max_damage_distance')
         want = oracle_k2._phaser_damage_for_tick(
             max_damage=md, max_damage_distance=mdd, dist=dist,
             dt=DT) * host_loop.PHASER_INTENSITY_SCALE[level]
-        drf = bank._damage_radius_factor
+        drf = _sm.get(bank, '_damage_radius_factor')
         radius = drf if drf > 0.0 else combat.PHASER_DEFAULT_DAMAGE_RADIUS
         assert contact[7] == hx(want) and contact[9] == hx(float(radius))
         assert want < hit_feedback.SPARK_HULL_THRESHOLD
@@ -358,19 +358,19 @@ def test_the_drain_needs_the_applier_context(monkeypatch):
         try:
             w.target.GetShields().TurnOff()
             w.light()
-            ctx = {"view_offsets": {_h.combat_dump(nc.slot(w.target))[
+            ctx = {"view_offsets": {_h.combat_dump(nc._h.handle_of(w.target))[
                 "_containing_set"]: None}, "trace": False}
-            nc._k2_send_present_constants()
-            _h.combat_k2_begin([nc.slot(w.ships["Galaxy"])], DT, 100.0,
+            _h.combat_k2_present_constants(*_h.test_k2_present_constants())
+            _h.combat_k2_begin([nc._h.handle_of(w.ships["Galaxy"])], DT, 100.0,
                                True, 0.0, ctx)
             _h.combat_k2_next()
             assert _h.combat_k2_rests(), "no rest queued"
-            prev = _h.combat_set_applier(None)
+            prev = _h.combat_applier_install(None)
             try:
                 with pytest.raises(RuntimeError, match="applier context"):
                     _h.combat_k2_drain()
             finally:
-                _h.combat_set_applier(prev)
+                _h.combat_applier_install(prev)
             assert events == []
         finally:
             if _h.combat_k2_open():
@@ -404,7 +404,7 @@ def test_the_drain_enters_no_python(monkeypatch, case):
             finally:
                 sys.setprofile(None)
                 entered.setdefault(w.n, []).extend(frames_in)
-        mp.setattr(_h, "combat_k2_drain", drain)
+        _driver_hook(mp, "k2.drain", drain)
 
     def quiet(run):
         # spy_presentation installed an observer: off for ticks 1-2.

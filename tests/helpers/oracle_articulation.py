@@ -27,11 +27,12 @@ Two departures from the live function, neither of which changes a pose:
   ``rig_for`` (which leaf a ship has and what its snapshot holds are inputs,
   not the step);
 * (Stage 3c Task 13, I/O only) the two dicts are owned by the ship's C++
-  row (``native_combat.OwnedPoseMap``: read-only reads, whole-value
-  writes), so ``tick_ship`` works on copies and writes each back whole when
-  it changed -- the transitions, then the poses -- exactly as the live
-  ``tick_ship`` does; the arithmetic and the order of the values are
-  untouched.
+  row (read-only reads, whole-value writes; since C runtime phase 2 Task
+  16 its native record's members, read through state_probe and written
+  through tests/helpers/art_members.put), so ``tick_ship`` works on copies
+  and writes each back whole when it changed -- the transitions, then the
+  poses -- exactly as the live ``tick_ship`` does; the arithmetic and the
+  order of the values are untouched.
 
 ``install(mp)`` runs this oracle where the engine runs the native step: the
 subsystem stage's walk runs without its articulation piece
@@ -51,6 +52,7 @@ COMMIT, or the differential no longer proves anything.
 import math
 
 from engine.appc import native_combat, pose_sink
+from tests.helpers import art_members, state_probe
 
 IDENTITY = (((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
             (0.0, 0.0, 0.0))
@@ -182,10 +184,13 @@ def interpolate(pose0, pose1, anchor, u):
 def pose_for(part, state):
     """ArticulatedPartProperty.pose_for: the part's pose in `state`; the NIF
     pose (identity) when unset; a legacy angle through the hinge."""
-    if state in part._poses:
-        return pose_from6(part._poses[state])
-    if state in part._angles:
-        return hinge_pose(part._pivot, part._axis, part._angles[state])
+    poses = state_probe.read(part, "_poses")
+    if state in poses:
+        return pose_from6(poses[state])
+    angles = state_probe.read(part, "_angles")
+    if state in angles:
+        return hinge_pose(state_probe.read(part, "_pivot"),
+                          state_probe.read(part, "_axis"), angles[state])
     return IDENTITY
 
 
@@ -262,7 +267,8 @@ def _anchor_of(part):
 def _authored_states(part):
     from engine.appc.articulated_part import STATES
     return tuple(s for s in STATES
-                 if s in part._poses or s in part._angles)
+                 if s in state_probe.read(part, "_poses")
+                 or s in state_probe.read(part, "_angles"))
 
 
 def _swing_spreads(part):
@@ -307,14 +313,13 @@ def tick_ship(ship, dt: float) -> None:
             state = state_for(ship)
         except Exception:  # noqa: BLE001
             return
-    poses = getattr(ship, "_articulation_poses", None)
-    transitions = getattr(ship, "_articulation_transitions", None)
+    poses = state_probe.read(ship, "_articulation_poses", None)
+    transitions = state_probe.read(ship, "_articulation_transitions", None)
     if poses is None or transitions is None:
         poses = {} if poses is None else poses
         transitions = {} if transitions is None else transitions
         try:
-            ship._articulation_poses = poses
-            ship._articulation_transitions = transitions
+            art_members.put(ship, poses=poses, transitions=transitions)
         except Exception:  # noqa: BLE001
             return
     poses = dict(poses)
@@ -346,11 +351,12 @@ def tick_ship(ship, dt: float) -> None:
         transitions[name] = (pose0, state, u, duration)
     if changed:
         try:
-            ship._articulation_transitions = transitions
+            art_members.put(ship, transitions=transitions)
             if moved:
-                # OwnedPoseMap's write pushes the flag and the table
-                # (native_combat.push_posed_parts).
-                ship._articulation_poses = poses
+                # The poses write pushes the flag and the table
+                # (native_combat.push_posed_parts), as the deleted
+                # OwnedPoseMap's did.
+                art_members.put(ship, poses=poses)
         except Exception:  # noqa: BLE001
             return
     if moved:
@@ -372,7 +378,7 @@ def _step_set(handles, dt, native_roster=False) -> None:
                                        dt, native_combat._dmg_context(),
                                        articulate=False)
     except BaseException:
-        ns._resync(handles)
+        _resync(handles)
         raise
     finally:
         ns._compute_taken()     # timer 6, as _step_set takes it
@@ -397,3 +403,60 @@ def install(mp) -> None:
     ship of the set, in roster order."""
     from engine.appc import native_subsystems
     mp.setattr(native_subsystems, "_step_set", _step_set)
+
+
+# ── native_subsystems._resync, verbatim (CC-2: T20 slice 20-Xb X-5 deleted it
+# from the engine; this frozen oracle names it, so binds it, and the names
+# its body reads, in its own globals). ────────────────────────────────────
+
+def _ship_of(handle):
+    from engine.appc import native_subsystems
+    return native_subsystems._ship_of(handle)
+
+
+import _dauntless_host as _h  # noqa: E402 (the copy's `_h`)
+
+
+def _resync(handles) -> None:
+    """A raise out of combat_subsys_run (a broken invariant: the repair
+    piece's condition entries could not be queued): every row a native piece
+    of the ships under `handles` writes -- the generator, the plant and the
+    plant's consumers (the cloak and the bay among them), the bay's queued
+    items -- pushed again from its Python object, so no row keeps a write
+    Python never got. Each ship is found through the registry (a row-less
+    or collected one has nothing to push). No record member is pushed: the
+    record is its only copy. (The push is the deleted native_combat.
+    _push_all's frozen copy: THE PUSH is C since T20 slice 20-Z, CC-2.)"""
+    from tests.helpers import oracle_push_all as _frozen_push
+    nc = native_combat
+    for h in handles:
+        ship = _ship_of(h)
+        if ship is None:
+            continue
+        # The slots' C getters and the consumers' C read (ships_native.h;
+        # C runtime phase 2 Task 13 fix round 1): never the bridge's owned
+        # descriptors, and never an override (Ruling OVR-1: ShipClass's own
+        # C getters, captured at import).
+        from engine.appc import ships
+        objs = [ships._C_GET_SHIELD_SUBSYSTEM(ship),
+                ships._C_GET_POWER_SUBSYSTEM(ship),
+                ships._C_GET_CLOAKING_SUBSYSTEM(ship),
+                ships._C_GET_REPAIR_SUBSYSTEM(ship)]
+        objs += list(_h.ship_powered_consumers(ship))
+        bay = objs[3]
+        if bay is not None:
+            # The queue is the bay's record (C runtime phase 2 Task 10).
+            read = getattr(bay, "_repair_queue", None)
+            objs += list(read() if callable(read) else ())
+        for sub in objs:
+            if sub is None:
+                continue
+            h = _h.handle_of(sub)
+            if h is None or nc.row_object(h) is not sub:
+                continue
+            try:
+                _frozen_push._push_all(sub, h)
+            except Exception as e:  # noqa: BLE001 -- the raise in flight wins
+                nc._log_once(("subsystems-resync", type(e)),
+                             "native subsystems: a resync after a raise "
+                             "raised %r" % (e,))

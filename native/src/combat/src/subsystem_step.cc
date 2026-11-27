@@ -89,13 +89,13 @@ bool check_offsets(const std::vector<double>& c, size_t n_watchers,
 // The generator's rows are what the native piece reads: six faces in each
 // list, seven adopted stock watchers with well-formed checks.
 bool shield_ready(const SubsystemRow& s, std::array<size_t, kWatchers>& at) {
-    return s.shield_watch_ok == 1 && s._max_shields.size() == kFaces &&
-           s._current_shields.size() == kFaces &&
-           s._charge_per_second.size() == kFaces &&
-           s._ramp_fraction.size() == kFaces &&
-           s._ramp_set.size() == kFaces &&
-           s.shield_watch_values.size() == static_cast<size_t>(kWatchers) &&
-           check_offsets(s.shield_watch_checks, kWatchers, at.data());
+    return s.shields().shield_watch_ok == 1 && s.shields()._max_shields.size() == kFaces &&
+           s.shields()._current_shields.size() == kFaces &&
+           s.shields()._charge_per_second.size() == kFaces &&
+           s.shields()._ramp_fraction.size() == kFaces &&
+           s.shields()._ramp_set.size() == kFaces &&
+           s.shields().shield_watch_values.size() == static_cast<size_t>(kWatchers) &&
+           check_offsets(s.shields().shield_watch_checks, kWatchers, at.data());
 }
 
 // ShieldSubsystem.GetSingleShieldPercentage(f) for f in 0..5, and
@@ -107,22 +107,23 @@ bool shield_ready(const SubsystemRow& s, std::array<size_t, kWatchers>& at) {
 double watched_value(const SubsystemRow& s, int32_t w) {
     if (w < static_cast<int32_t>(kFaces)) {
         const size_t f = static_cast<size_t>(w);
-        const double mx = s._max_shields[f];
+        const double mx = s.shields()._max_shields[f];
         if (mx == 0.0) return 0.0;
-        if (!s._is_on) return 0.0;
-        return s._current_shields[f] / mx;
+        if (!s.powered()._is_on) return 0.0;
+        return s.shields()._current_shields[f] / mx;
     }
     double total_max = 0.0;
-    for (double x : s._max_shields) total_max += x;
+    for (double x : s.shields()._max_shields) total_max += x;
     if (total_max <= 0.0) return 1.0;
-    if (!s._is_on) return 0.0;
+    if (!s.powered()._is_on) return 0.0;
     double total_cur = 0.0;
-    for (double x : s._current_shields) total_cur += x;
+    for (double x : s.shields()._current_shields) total_cur += x;
     return total_cur / total_max;
 }
 
-// FloatRangeWatcher._crossed (float_range_watcher.py); code 1 FRW_ABOVE,
-// 2 FRW_BELOW, else either.
+// A watcher check's crossing test (the host's watcher_native.cc fire walk,
+// the deleted FloatRangeWatcher._crossed); code 1 FRW_ABOVE, 2 FRW_BELOW,
+// else either.
 bool crossed(double old_v, double new_v, double threshold, double code) {
     const bool downward = old_v >= threshold && threshold > new_v;
     const bool upward = old_v < threshold && threshold <= new_v;
@@ -166,9 +167,9 @@ void shield_watchers(SubsystemSession& s, Mirror& m, int64_t sh,
     for (int32_t w = 0; w < kWatchers; ++w) {
         const size_t k = static_cast<size_t>(w);
         const double v = watched_value(row, w);
-        const double old_v = row.shield_watch_values[k];
+        const double old_v = row.shields().shield_watch_values[k];
         m.set_float_at(sh, Field::shield_watch_values, k, v);
-        if (any_check_crossed(row.shield_watch_checks, at[k], old_v, v))
+        if (any_check_crossed(row.shields().shield_watch_checks, at[k], old_v, v))
             queue_entry(s, SubsystemEffect::SHIELD_CROSS, sh, w, old_v, v);
     }
 }
@@ -189,7 +190,7 @@ void shield_piece(SubsystemSession& s, Mirror& m, size_t i) {
         return skip(s, i, kP, SubsystemSkip::SHIELD_UNREADY, sh);
     const double period = m.globals().SHIELD_CHARGE_PERIOD_S;
     // self._charge_accum = self._charge_accum + float(dt)
-    const double accum = row->_charge_accum + s.dt;
+    const double accum = row->shields()._charge_accum + s.dt;
     if (accum < period) {
         m.set_f(sh, Field::_charge_accum, accum);
         return;
@@ -206,8 +207,8 @@ void shield_piece(SubsystemSession& s, Mirror& m, size_t i) {
     const double dt = accum;
     m.set_f(sh, Field::_charge_accum, 0.0);
     for (size_t f = 0; f < kFaces; ++f) {
-        const double mx = row->_max_shields[f];
-        const double ramp = mx > 0.0 ? row->_current_shields[f] / mx : 0.0;
+        const double mx = row->shields()._max_shields[f];
+        const double ramp = mx > 0.0 ? row->shields()._current_shields[f] / mx : 0.0;
         // A face never ramped (_ramp_set 0.0) reads None in Python
         // (OwnedRampField); the refresh sets it, so it reads a float from
         // now on, even when the value is 0.0.
@@ -216,16 +217,16 @@ void shield_piece(SubsystemSession& s, Mirror& m, size_t i) {
     }
     if (offline) {
         bool any = false;
-        for (double x : row->_current_shields) any = any || x != 0.0;
+        for (double x : row->shields()._current_shields) any = any || x != 0.0;
         if (!any) return;
         for (size_t f = 0; f < kFaces; ++f) {
             m.set_float_at(sh, Field::_current_shields, f, 0.0);
         }
     } else {
         for (size_t f = 0; f < kFaces; ++f) {
-            const double mx = row->_max_shields[f];
+            const double mx = row->shields()._max_shields[f];
             if (mx == 0.0) continue;
-            double v = row->_current_shields[f] + row->_charge_per_second[f] * dt;
+            double v = row->shields()._current_shields[f] + row->shields()._charge_per_second[f] * dt;
             if (v > mx) v = mx;
             m.set_float_at(sh, Field::_current_shields, f, v);
         }
@@ -235,7 +236,7 @@ void shield_piece(SubsystemSession& s, Mirror& m, size_t i) {
 
 // ── The power piece (subsystem_step.h THE POWER PIECE) ───────────────────
 
-constexpr int64_t kPlant = 3;          // native_combat._power_kind
+constexpr int64_t kPlant = 3;          // class_facts.h power_kind
 constexpr int64_t kConsumerBase = 0;   // PoweredSubsystem's rules
 constexpr int64_t kConsumerTractor = 1;
 constexpr int64_t kConsumerCloak = 2;
@@ -247,9 +248,9 @@ constexpr int64_t kPsmBackupFirst = 1;
 // The plant's two watchers are adopted stock watchers with well-formed
 // checks.
 bool battery_watch_ready(const SubsystemRow& p, size_t* at) {
-    return p.power_watch_ok == 1 &&
-           p.power_watch_values.size() == kBatteryWatchers &&
-           check_offsets(p.power_watch_checks, kBatteryWatchers, at);
+    return p.plant().power_watch_ok == 1 &&
+           p.plant().power_watch_values.size() == kBatteryWatchers &&
+           check_offsets(p.plant().power_watch_checks, kBatteryWatchers, at);
 }
 
 // A consumer the pump can run natively: a live row of a known kind (a
@@ -279,7 +280,7 @@ SubsystemSkip power_unready(const Mirror& m, const SubsystemRow& p,
     constexpr SubsystemSkip kReady = SubsystemSkip::kCount;
     if (p._property == -1) return kReady;     // the flow is `return`
     if (p._property == kRefUnrepresentable) return SubsystemSkip::PROPERTY;
-    const PropertyRow* prop = m.property(p._property);
+    const PropertyRecord* prop = m.property(p._property);
     if (prop == nullptr || prop->power_props_ok != 1)
         return SubsystemSkip::PROPERTY;
     size_t at[kBatteryWatchers];
@@ -291,7 +292,7 @@ SubsystemSkip power_unready(const Mirror& m, const SubsystemRow& p,
         return SubsystemSkip::PARENT_SHIP;
     // A consumer the pump cannot run is not the plant's readiness: the pump
     // passes over that one consumer (a CONSUMER skip, power_flow).
-    if (p._interval_elapsed + dt >= m.globals().POWER_INTERVAL) {
+    if (p.plant()._interval_elapsed + dt >= m.globals().POWER_INTERVAL) {
         try {
             (void)subsystem_is_offline(m, p);
             (void)condition_percentage(m, p);
@@ -397,11 +398,11 @@ void update_power(SubsystemSession& s, Mirror& m, int64_t h, Plant& p) {
     if (c.power_kind == kConsumerCloak) {
         // The cloak's rules (draws from the reserve while IsTryingToCloak:
         // its _wants_power).
-        const bool wants = c._cloak_state == 1 || c._cloak_state == 2;
+        const bool wants = c.cloak()._cloak_state == 1 || c.cloak()._cloak_state == 2;
         if (!wants) {
             write_consumer(m, h, 0.0, 0.0, 0.0, 0.0);
         } else {
-            const double base = c.CLOAK_RESERVE_DRAIN_PER_SECOND * dt;
+            const double base = c.cloak().CLOAK_RESERVE_DRAIN_PER_SECOND * dt;
             double received = 0.0;
             if (base > 0.0) {
                 // StealPowerFromReserve: take = min(amount, backup).
@@ -417,11 +418,11 @@ void update_power(SubsystemSession& s, Mirror& m, int64_t h, Plant& p) {
     }
     // PoweredSubsystem's rules; the tractor's _wants_power also needs
     // a firing child (IsOn() and _any_child_firing()).
-    bool wants = c._is_on != 0;
+    bool wants = c.powered()._is_on != 0;
     if (wants && c.power_kind == kConsumerTractor) {
         bool firing = false;
         for (int64_t ch : c._children)
-            if (m.subsystem(ch)->_firing) {
+            if (m.subsystem(ch)->weapon()._firing) {
                 firing = true;
                 break;
             }
@@ -431,14 +432,14 @@ void update_power(SubsystemSession& s, Mirror& m, int64_t h, Plant& p) {
         write_consumer(m, h, 0.0, 0.0, 0.0, 0.0);
         return;
     }
-    const double base = c._normal_power * dt;
+    const double base = c.powered()._normal_power * dt;
     if (base <= 0.0) {  // a free consumer: full function
         write_consumer(m, h, 0.0, 0.0, 1.0, 1.0);
         return;
     }
-    if (c.DRAWS_DIRECT_FROM_MAIN) {
+    if (c.powered().DRAWS_DIRECT_FROM_MAIN) {
         // StealPower(base): take = min(amount, main); not dispensed.
-        const double wanted = base * c._power_percentage_wanted;
+        const double wanted = base * c.powered()._power_percentage_wanted;
         const double received = py_min(base, p.main);
         p.main -= received;
         p.wrote_main = true;
@@ -446,9 +447,9 @@ void update_power(SubsystemSession& s, Mirror& m, int64_t h, Plant& p) {
                        received / base);
         return;
     }
-    const double wanted = base * c._power_percentage_wanted;
+    const double wanted = base * c.powered()._power_percentage_wanted;
     const double received =
-        wanted > 0.0 ? draw(p, wanted, c.POWER_MODE) : 0.0;
+        wanted > 0.0 ? draw(p, wanted, c.powered().POWER_MODE) : 0.0;
     write_consumer(m, h, wanted, received,
                    wanted > 0.0 ? received / wanted : 1.0, received / base);
 }
@@ -462,10 +463,10 @@ void battery_watcher(SubsystemSession& s, Mirror& m, int64_t ph, size_t w,
     // Its result is safe to ignore: power_unready ran this same
     // check_offsets (battery_watch_ready) earlier in the same piece, and
     // nothing between could change the checks list.
-    check_offsets(p.power_watch_checks, kBatteryWatchers, at);
-    const double old_v = p.power_watch_values[w];
+    check_offsets(p.plant().power_watch_checks, kBatteryWatchers, at);
+    const double old_v = p.plant().power_watch_values[w];
     m.set_float_at(ph, Field::power_watch_values, w, v);
-    if (any_check_crossed(p.power_watch_checks, at[w], old_v, v))
+    if (any_check_crossed(p.plant().power_watch_checks, at[w], old_v, v))
         queue_entry(s, SubsystemEffect::BATTERY_CROSS, ph,
                     static_cast<int64_t>(w), old_v, v);
 }
@@ -474,12 +475,12 @@ void battery_watcher(SubsystemSession& s, Mirror& m, int64_t ph, size_t w,
 void power_flow(SubsystemSession& s, Mirror& m, size_t i, int64_t ph) {
     const SubsystemRow& row = *m.subsystem(ph);
     if (row._property == -1) return;  // `if prop is None: return`
-    const PropertyRow& prop = *m.property(row._property);
+    const PropertyRecord& prop = *m.property(row._property);
     const double dt = s.dt;
-    Plant p{row._main_battery_power,    row._backup_battery_power,
-            row._main_conduit_current,  row._backup_conduit_current,
-            row._available_power,       row._power_dispensed};
-    double interval = row._interval_elapsed + dt;
+    Plant p{row.plant()._main_battery_power,    row.plant()._backup_battery_power,
+            row.plant()._main_conduit_current,  row.plant()._backup_conduit_current,
+            row.plant()._available_power,       row.plant()._power_dispensed};
+    double interval = row.plant()._interval_elapsed + dt;
     if (interval >= m.globals().POWER_INTERVAL) {
         const double elapsed = interval;
         interval = 0.0;     // reset, not subtracted
@@ -567,7 +568,7 @@ void power_flow(SubsystemSession& s, Mirror& m, size_t i, int64_t ph) {
         if (first != order.end())
             std::rotate(order.begin(), first, first + 1);
         for (int64_t c : order) update_power(s, m, c, p);
-        for (int64_t c : ready) total += m.subsystem(c)->_power_wanted;
+        for (int64_t c : ready) total += m.subsystem(c)->powered()._power_wanted;
         wrote_total = true;
     }
     m.set_f(ph, Field::_interval_elapsed, interval);
@@ -607,7 +608,7 @@ void power_piece(SubsystemSession& s, Mirror& m, size_t i) {
     // The breach first (Update's first line): it reads only the plant's
     // own row, so an unready rest of the plant cannot keep a destroyed one
     // from latching it.
-    if (subsystem_is_destroyed(*row) && !row->_breach_fired) {
+    if (subsystem_is_destroyed(*row) && !row->plant()._breach_fired) {
         m.set_i(ph, Field::_breach_fired, 1);
         queue_entry(s, SubsystemEffect::BREACH, ph);
     }
@@ -639,7 +640,7 @@ void cloak_piece(SubsystemSession& s, Mirror& m, size_t i) {
         ch == kRefUnrepresentable ? nullptr : m.subsystem(ch);
     if (row == nullptr || row->power_kind != kConsumerCloak)
         return skip(s, i, kP, SubsystemSkip::REF, ch);
-    const int64_t state = row->_cloak_state;
+    const int64_t state = row->cloak()._cloak_state;
     const bool trying = state == kCloaking || state == kCloaked;
     // offline = IsDisabled() or IsDestroyed(): _force_decloak, a no-op
     // unless trying to cloak.
@@ -647,14 +648,14 @@ void cloak_piece(SubsystemSession& s, Mirror& m, size_t i) {
         if (trying) force_decloak(s, m, ch, state);
         return;
     }
-    if (trying && row->CLOAK_RESERVE_DRAIN_PER_SECOND > 0.0 &&
-        row->_backup_reserve <= m.globals().MIN_RESERVE_TO_HOLD_CLOAK)
+    if (trying && row->cloak().CLOAK_RESERVE_DRAIN_PER_SECOND > 0.0 &&
+        row->cloak()._backup_reserve <= m.globals().MIN_RESERVE_TO_HOLD_CLOAK)
         return force_decloak(s, m, ch, state);
     if (state != kCloaking && state != kDecloaking) return;
     // self._transition_elapsed += float(dt)
-    const double elapsed = row->_transition_elapsed + s.dt;
+    const double elapsed = row->cloak()._transition_elapsed + s.dt;
     m.set_f(ch, Field::_transition_elapsed, elapsed);
-    if (elapsed < row->_transition_duration) return;
+    if (elapsed < row->cloak()._transition_duration) return;
     const int64_t done = state == kCloaking ? kCloaked : kDecloaked;
     m.set_i(ch, Field::_cloak_state, done);
     m.set_f(ch, Field::_transition_elapsed, 0.0);
@@ -666,14 +667,14 @@ void cloak_piece(SubsystemSession& s, Mirror& m, size_t i) {
 constexpr SubsystemPiece kRepair = SubsystemPiece::REPAIR;
 
 bool notified(const SubsystemRow& bay, int64_t h) {
-    const std::vector<int64_t>& n = bay._cannot_complete_notified;
+    const std::vector<int64_t>& n = bay.repair()._cannot_complete_notified;
     return std::binary_search(n.begin(), n.end(), h);
 }
 
 // `h` into (add) or out of the bay's notified set, in the mirror (set_ids
 // keeps it sorted and unique), which owns it.
 void set_notified(Mirror& m, int64_t bay, int64_t h, bool add) {
-    std::vector<int64_t> n = m.subsystem(bay)->_cannot_complete_notified;
+    std::vector<int64_t> n = m.subsystem(bay)->repair()._cannot_complete_notified;
     if (add) {
         n.push_back(h);
     } else {
@@ -713,11 +714,11 @@ void repair_piece(SubsystemSession& s, Mirror& m, size_t i) {
     if (bay == nullptr || bay->is_repair_bay != 1)
         return skip(s, i, kRepair, SubsystemSkip::REF, bh);
     // `if dt is None or dt <= 0.0 or not self._queue: return`
-    if (s.dt <= 0.0 || bay->_queue.empty()) return;
+    if (s.dt <= 0.0 || bay->repair()._queue.empty()) return;
     if (bay->_condition <= 0.0) return;
     // GetNumRepairTeams() / GetMaxRepairPoints(): 0 / 0.0 with no property.
     if (bay->_property == -1) return;
-    const PropertyRow* prop = bay->_property == kRefUnrepresentable
+    const PropertyRecord* prop = bay->_property == kRefUnrepresentable
                                   ? nullptr
                                   : m.property(bay->_property);
     if (prop == nullptr || prop->repair_props_ok != 1)
@@ -736,7 +737,7 @@ void repair_piece(SubsystemSession& s, Mirror& m, size_t i) {
     }
     // THE WALK, over the queue in order (`for sub in self._queue`).
     std::vector<int64_t> worked;
-    for (const int64_t h : bay->_queue) {
+    for (const int64_t h : bay->repair()._queue) {
         if (static_cast<int64_t>(worked.size()) >= teams) break;
         const SubsystemRow* it = h < 0 ? nullptr : m.subsystem(h);
         if (it == nullptr) {

@@ -3,8 +3,9 @@ layer Stage 9+10 Task A2; spec
 docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §4.1, §4.2
 A2, §15 items 10, 12 and 15; our design).
 
-``native_combat._method_flag(value, name)`` says, from `value`'s CLASS,
-what ``callable(getattr(value, name, None))`` is: METHOD_NONE (0, nothing
+``_method_flag(value, name)`` (C since Task 20 slice 20-B1; the Python
+reference is frozen in tests/helpers/method_flag_oracle.py) says, from
+`value`'s CLASS, what ``callable(getattr(value, name, None))`` is: METHOD_NONE (0, nothing
 callable), METHOD_CLASS (1, a class-level plain function or a callable that
 is no descriptor) or METHOD_ASK (2, decided by Python every time: the class
 answers attributes through code, the attribute is another descriptor, or
@@ -21,6 +22,7 @@ flags, the object sits in ``<name>_keep``); the focus flags
 (``_script_instance`` when not None, else ``_preprocessing_instance``) on a
 write of either; ``TGCondition._active`` is an owned bool. Boots nothing.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import pickle
 import threading
@@ -30,11 +32,13 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
-from tests.helpers.row_read import get_i as _get_i
+from tests.helpers import method_flag_oracle as oracle
+from tests.helpers.row_read import get as _get_row
 from engine.appc.ai import (ConditionScript, PlainAI, PreprocessingAI,
                             TGCondition, _AIScriptInstance)
+from tests.helpers import ai_fields
 
-NONE, CLASS, ASK = nc.METHOD_NONE, nc.METHOD_CLASS, nc.METHOD_ASK
+NONE, CLASS, ASK = oracle.METHOD_NONE, oracle.METHOD_CLASS, oracle.METHOD_ASK
 FOCUS = ("GotFocus", "LostFocus")
 ACTIVATION = ("Activate", "Deactivate")
 
@@ -49,10 +53,17 @@ def _live():
 
 
 def _get(obj, key):
-    return _get_i(obj.__dict__["_nslot"], nc._fid(key))
+    return _get_row(handle_of(obj), key)
 
 
 # ── the flag ──────────────────────────────────────────────────────────────
+# The rule tests in this section and the SDK-corpus section below assert on
+# the frozen oracle alone (tests/helpers/method_flag_oracle.py): on their own
+# they say nothing about production. They reach the C flags only through the
+# agreement tests further down (`_assert_twins_agree`: every stock class,
+# the synthetic classes, the foreign metatypes), which run the same classes
+# through `_h._test_method_flags`. Deleting an agreement case leaves a rule
+# test pinning only test code.
 
 def test_the_three_values():
     assert (NONE, CLASS, ASK) == (0, 1, 2)
@@ -117,19 +128,19 @@ class _InheritsBool(_Truthy):
     (_Dynamic, ASK), (_Intercepting, ASK), (_InheritsBool, ASK),
     (object, NONE)])
 def test_the_rule(cls, expected):
-    assert nc._method_flag(cls(), "GotFocus") == expected
+    assert oracle._method_flag(cls(), "GotFocus") == expected
 
 
 def test_none_has_no_method():
     """None is the absent instance: NONE, whatever NoneType defines."""
-    assert nc._method_flag(None, "GotFocus") == NONE
+    assert oracle._method_flag(None, "GotFocus") == NONE
 
 
 def test_the_data_bag_asks_python():
     """`_AIScriptInstance` answers every public name through `__getattr__`."""
     bag = _AIScriptInstance(None)
     for name in FOCUS + ACTIVATION:
-        assert nc._method_flag(bag, name) == ASK
+        assert oracle._method_flag(bag, name) == ASK
 
 
 def test_an_instance_level_method_is_not_seen():
@@ -137,7 +148,7 @@ def test_an_instance_level_method_is_not_seen():
     decides."""
     o = _Neither()
     o.LostFocus = lambda: None
-    assert nc._method_flag(o, "LostFocus") == NONE
+    assert oracle._method_flag(o, "LostFocus") == NONE
 
 
 def test_the_damage_event_flag_keeps_its_rule():
@@ -149,8 +160,8 @@ def test_the_damage_event_flag_keeps_its_rule():
 
         def __bool__(self):
             return False
-    assert nc._damage_event_flag(Gate()) == nc.DAMAGE_EVENT_CLASS
-    assert nc._method_flag(Gate(), "DamageEvent") == ASK
+    assert oracle._damage_event_flag(Gate()) == oracle.DAMAGE_EVENT_CLASS
+    assert oracle._method_flag(Gate(), "DamageEvent") == ASK
 
 
 # ── the SDK corpus ────────────────────────────────────────────────────────
@@ -198,7 +209,7 @@ def test_every_sdk_class_flag_matches_callable_getattr(module_name):
         inst = _bare(cls)
         for name in FOCUS + ACTIVATION + ("Update", "Reset"):
             expected = CLASS if callable(getattr(cls, name, None)) else NONE
-            assert nc._method_flag(inst, name) == expected, (
+            assert oracle._method_flag(inst, name) == expected, (
                 cls.__name__, name)
 
 
@@ -210,7 +221,7 @@ def test_the_corpus_sees_both_kinds_of_hook():
     for module_name in _sdk_modules():
         for cls in _classes_of(module_name):
             for name in seen:
-                if nc._method_flag(_bare(cls), name) == CLASS:
+                if oracle._method_flag(_bare(cls), name) == CLASS:
                     seen[name].add(module_name)
     assert seen["GotFocus"] and seen["LostFocus"]
     assert {"Conditions.ConditionFacingToward",
@@ -224,8 +235,8 @@ def test_the_corpus_sees_both_kinds_of_hook():
 
 # ── the three copies of the rule agree (A+B review M-3) ───────────────────
 # The method-presence rule has three implementations, each with its own
-# tests: native_combat's `_method_flag` / `_class_method_flag` (Python, the
-# reference), ai_mutators.cc's `method_flag` (the B5 mutators' kept-instance
+# tests: the frozen oracle's `_method_flag` / `_class_method_flag` (Python,
+# the reference), ai_mutators.cc's `method_flag` (the B5 mutators' kept-instance
 # writes) and condition_edges.cc's `instance_method_state` (the edges'
 # narrow "provably nothing to call" proof before a skip). The C pair is
 # read through the test-only `_h._test_method_flags(value, name)`. Agreement:
@@ -242,14 +253,14 @@ _TWIN_NAMES = FOCUS + ACTIVATION + ("Update", "DamageEvent")
 
 def _narrow_none(value, name):
     cls = type(value)
-    return (all(nc._class_attr(cls, d) is nc._NO_CLASS_ATTR
+    return (all(oracle._class_attr(cls, d) is oracle._NO_CLASS_ATTR
                 for d in ("__bool__", "__len__", "__getattr__", name))
-            and nc._class_attr(cls, "__getattribute__")
-            is nc._OBJECT_GETATTRIBUTE)
+            and oracle._class_attr(cls, "__getattribute__")
+            is oracle._OBJECT_GETATTRIBUTE)
 
 
 def _assert_twins_agree(value, name):
-    py = nc._method_flag(value, name)
+    py = oracle._method_flag(value, name)
     c_flag, state = _h._test_method_flags(value, name)
     where = (type(value).__name__, name)
     assert c_flag == py, where
@@ -312,8 +323,145 @@ def test_an_instance_level_hook_is_override_on_the_edges_only():
 
 def test_a_non_callable_class_attribute_is_the_stale_exception():
     """B1 review N-3 (standing): NONE by the flag, but not the narrow case,
-    so an edge asks Python (refresh_verdict) every time."""
+    so an edge takes the Python path every time (condition_edges.h: Stale
+    sends the core there)."""
     assert _h._test_method_flags(_Neither(), "GotFocus") == (NONE, _STALE)
+
+
+# ── a metatype other than `type` (Task 20 slice 20-B1) ────────────────────
+# The C flags read such a class with the oracle's statements (`__mro__`,
+# `__dict__`, `in`, the item read), where they used to call the Python
+# rule: the copies must still agree, and a metaclass's error must still
+# propagate from both.
+
+class _OrdinaryMeta(type):
+    pass
+
+
+class _MetaBoth(_Both, metaclass=_OrdinaryMeta):
+    pass
+
+
+class _MetaAbsent(metaclass=_OrdinaryMeta):
+    pass
+
+
+class _MetaGate(metaclass=_OrdinaryMeta):
+    def DamageEvent(self, e):
+        pass
+
+
+class _MetaDynamic(_Dynamic, metaclass=_OrdinaryMeta):
+    pass
+
+
+class _MetaTruthy(_Truthy, metaclass=_OrdinaryMeta):
+    pass
+
+
+class _MetaStatic(metaclass=_OrdinaryMeta):
+    GotFocus = staticmethod(lambda: None)
+
+
+class _MetaNeither(_Neither, metaclass=_OrdinaryMeta):
+    """A non-callable class attribute: NONE from the last `callable` test."""
+
+
+class _MetaIntercepting(_Intercepting, metaclass=_OrdinaryMeta):
+    """Its own `__getattribute__`: ASK before `__getattr__` is read."""
+
+
+class _MetaSized(_Sized, metaclass=_OrdinaryMeta):
+    """`__len__` alone (no `__bool__`): ASK from the `__len__` read."""
+
+
+class _ForeignCallable(metaclass=_OrdinaryMeta):
+    def __call__(self):
+        pass
+
+
+class _ForeignAttr:
+    """An ordinary class whose attribute's class has a foreign metatype."""
+    GotFocus = _ForeignCallable()
+    DamageEvent = _ForeignCallable()
+
+
+class _RaisingMeta(type):
+    def __getattribute__(cls, name):
+        if name == "__mro__":
+            raise LookupError("no __mro__ here")
+        return super().__getattribute__(name)
+
+
+class _MetaRaising(_Both, metaclass=_RaisingMeta):
+    pass
+
+
+_FOREIGN = [_MetaBoth, _MetaAbsent, _MetaGate, _MetaDynamic, _MetaTruthy,
+            _MetaStatic, _MetaNeither, _MetaIntercepting, _MetaSized,
+            _ForeignAttr]
+
+
+@pytest.mark.parametrize("cls,expected", [
+    (_MetaNeither, NONE), (_MetaIntercepting, ASK), (_MetaSized, ASK)],
+    ids=lambda c: getattr(c, "__name__", c))
+def test_a_foreign_metatype_keeps_the_rule(cls, expected):
+    """Each twin of a `test_the_rule` class reaches its statement-path
+    branch (the last `callable` test, an own `__getattribute__`, the
+    `__len__` read) and keeps its ordinary-class answer."""
+    assert oracle._method_flag(cls(), "GotFocus") == expected
+    assert _h._test_method_flags(cls(), "GotFocus")[0] == expected
+
+
+@pytest.mark.parametrize("cls", _FOREIGN, ids=lambda c: c.__name__)
+def test_the_three_copies_agree_on_a_foreign_metatype(cls):
+    for name in _TWIN_NAMES:
+        _assert_twins_agree(cls(), name)
+
+
+def test_a_foreign_metatype_reaches_every_flag_value():
+    """The foreign cases are not all one answer (each value is reached)."""
+    got = {oracle._method_flag(cls(), "GotFocus") for cls in _FOREIGN}
+    assert got == {NONE, CLASS, ASK}
+
+
+@pytest.mark.parametrize("cls", _FOREIGN, ids=lambda c: c.__name__)
+def test_the_damage_event_flag_on_a_foreign_metatype(cls):
+    """The SelectTarget gate's flag (a preprocessing instance's write) is
+    the oracle's `_damage_event_flag`, and the focus flags its
+    `_method_flag`, for a class the C fast path cannot read."""
+    n = PreprocessingAI()
+    inst = cls()
+    ai_fields.set(n, "_preprocessing_instance", inst)
+    assert _get(n, "ain_pre_inst_damage_event") == oracle._damage_event_flag(inst)
+    assert _focus(n) == (oracle._method_flag(inst, "GotFocus"),
+                         oracle._method_flag(inst, "LostFocus"))
+
+
+def test_the_foreign_damage_event_cases_reach_every_value():
+    got = {oracle._damage_event_flag(cls()) for cls in _FOREIGN}
+    assert got == {NONE, CLASS, ASK}
+
+
+def test_a_metaclass_error_propagates_from_both_flag_copies():
+    v = _MetaRaising()
+    for name in _TWIN_NAMES:
+        with pytest.raises(LookupError, match="no __mro__ here"):
+            oracle._method_flag(v, name)
+        with pytest.raises(LookupError, match="no __mro__ here"):
+            _h._test_method_flags(v, name)
+    with pytest.raises(LookupError, match="no __mro__ here"):
+        oracle._damage_event_flag(v)
+
+
+def test_a_metaclass_error_writes_no_instance():
+    """The gate's flag is read before anything is written: the error
+    propagates from the write and the node keeps no instance."""
+    n = PreprocessingAI()
+    with pytest.raises(LookupError, match="no __mro__ here"):
+        ai_fields.set(n, "_preprocessing_instance", _MetaRaising())
+    assert _get(n, "ain_pre_inst_set") == 0
+    assert n._preprocessing_instance is None
 
 
 # ── PlainAI._script_instance and the focus flags ──────────────────────────
@@ -329,28 +477,28 @@ def _focus(node):
     return _get(node, "ain_focus_got"), _get(node, "ain_focus_lost")
 
 
-def test_script_instance_is_a_kept_instance():
-    d = vars(PlainAI)["_script_instance"]
-    assert type(d) is nc.OwnedKeptInstance
-    assert d._key == "ain_script_inst_set"
+def test_script_instance_is_a_slot_not_a_descriptor():
+    """C runtime phase 2 Task 17: the script instance is a Python-object
+    slot in the node's instance dict, written by C (SetScriptInstance,
+    SetScriptModule), the record holding its flags."""
+    assert not any("_script_instance" in vars(k) for k in PlainAI.__mro__)
 
 
 def test_script_instance_lives_in_the_row():
     n = PlainAI()
     assert n._script_instance is None
-    assert "_script_instance" not in n.__dict__  # owned-guard: the row is the only copy
+    assert n.__dict__["_script_instance"] is None  # owned-guard: the slot
     assert _get(n, "ain_script_inst_set") == 0
     assert _get(n, "ain_script_inst_addr") == 0
     assert _focus(n) == (NONE, NONE)
     leaf = _Leaf()
-    n._script_instance = leaf
+    n.SetScriptInstance(leaf)
     assert n._script_instance is leaf
-    assert "_script_instance" not in n.__dict__  # owned-guard: the row is the only copy
-    assert n.__dict__["_script_instance_keep"] is leaf
+    assert n.__dict__["_script_instance"] is leaf  # owned-guard: the slot
     assert _get(n, "ain_script_inst_set") == 1
     assert _get(n, "ain_script_inst_addr") == id(leaf)
     assert _focus(n) == (CLASS, NONE)
-    n._script_instance = None
+    ai_fields.set(n, "_script_instance", None)
     assert n._script_instance is None
     assert "_script_instance_keep" not in n.__dict__
     assert _get(n, "ain_script_inst_set") == 0
@@ -371,7 +519,7 @@ def test_a_falsy_script_instance_is_present():
             return False
     n = PlainAI()
     f = Falsy()
-    n._script_instance = f
+    ai_fields.set(n, "_script_instance", f)
     assert n._script_instance is f
     assert _get(n, "ain_script_inst_set") == 1
     assert _focus(n) == (ASK, ASK)
@@ -384,9 +532,9 @@ def test_the_preprocessing_instance_sets_the_focus_flags():
     class Pre:
         def LostFocus(self):
             pass
-    n._preprocessing_instance = Pre()
+    ai_fields.set(n, "_preprocessing_instance", Pre())
     assert _focus(n) == (NONE, CLASS)
-    n._preprocessing_instance = None
+    ai_fields.set(n, "_preprocessing_instance", None)
     assert _focus(n) == (NONE, NONE)
 
 
@@ -401,15 +549,15 @@ def test_the_script_instance_wins_over_the_preprocessing_instance():
         def LostFocus(self):
             pass
     n = Both()
-    n._preprocessing_instance = Pre()
+    ai_fields.set(n, "_preprocessing_instance", Pre())
     assert _focus(n) == (NONE, CLASS)
-    n._script_instance = _Leaf()
+    ai_fields.set(n, "_script_instance", _Leaf())
     assert _focus(n) == (CLASS, NONE)
-    n._preprocessing_instance = None
+    ai_fields.set(n, "_preprocessing_instance", None)
     assert _focus(n) == (CLASS, NONE)
-    n._preprocessing_instance = Pre()
+    ai_fields.set(n, "_preprocessing_instance", Pre())
     assert _focus(n) == (CLASS, NONE)
-    n._script_instance = None
+    ai_fields.set(n, "_script_instance", None)
     assert _focus(n) == (NONE, CLASS)
 
 
@@ -422,7 +570,7 @@ def test_reset_reads_the_script_instance_attribute():
         def Reset(self):
             Counting.resets += 1
     n = PlainAI()
-    n._script_instance = Counting()
+    ai_fields.set(n, "_script_instance", Counting())
     n.Reset()
     assert Counting.resets == 1
 
@@ -430,7 +578,7 @@ def test_reset_reads_the_script_instance_attribute():
 def test_forget_rows_hands_the_script_instance_back():
     n = PlainAI()
     leaf = _Leaf()
-    n._script_instance = leaf
+    ai_fields.set(n, "_script_instance", leaf)
     nc.forget_rows()
     assert n.__dict__["_script_instance"] is leaf  # owned-guard: the hand-back
     assert "_script_instance_keep" not in n.__dict__
@@ -438,7 +586,7 @@ def test_forget_rows_hands_the_script_instance_back():
 
 def test_a_pickle_carries_the_script_instance():
     n = PlainAI()
-    n._script_instance = _Leaf()
+    ai_fields.set(n, "_script_instance", _Leaf())
     m = pickle.loads(pickle.dumps(n))
     assert type(m._script_instance) is _Leaf
     assert _get(m, "ain_script_inst_set") == 1
@@ -446,38 +594,45 @@ def test_a_pickle_carries_the_script_instance():
     assert _focus(m) == (CLASS, NONE)
 
 
-def test_an_off_main_write_is_queued_and_wins_at_the_drain():
-    """7b §8 item 7: an owned off-main write is queued with its value, and
-    the queued value is what the row holds after the drain."""
+def test_an_off_main_write_is_refused():
+    """AB-2 (C runtime phase 2 Task 17): an off-main write of a node is
+    refused, RuntimeError, nothing written (the descriptor used to queue
+    it)."""
     n = PlainAI()
     leaf = _Leaf()
-    t = threading.Thread(target=lambda: setattr(n, "_script_instance", leaf))
+    errors = []
+
+    def write():
+        try:
+            n.SetScriptInstance(leaf)
+        except RuntimeError as e:
+            errors.append(e)
+    t = threading.Thread(target=write)
     t.start()
     t.join()
-    assert _get(n, "ain_script_inst_set") == 0
+    assert len(errors) == 1 and "main thread" in str(errors[0])
     nc.drain()
-    assert n._script_instance is leaf
-    assert _focus(n) == (CLASS, NONE)
+    assert _get(n, "ain_script_inst_set") == 0
+    assert n._script_instance is None
 
 
 # ── TGCondition._active ───────────────────────────────────────────────────
 
-def test_active_is_an_owned_bool():
-    d = vars(TGCondition)["_active"]
-    assert type(d) is nc.OwnedScalar
-    assert d._type is bool and d._key == "cond_active"
+def test_active_is_a_record_member():
+    assert not any("_active" in vars(k) for k in TGCondition.__mro__)
+    assert ai_fields.get(TGCondition(), "_active") is False
 
 
 def test_active_lives_in_the_row():
     c = TGCondition()
-    assert c._active is False and c.IsActive() == 0
-    assert "_active" not in c.__dict__  # owned-guard: the row is the only copy
+    assert ai_fields.get(c, "_active") is False and c.IsActive() == 0
+    assert "_active" not in c.__dict__  # owned-guard: a member
     assert _get(c, "cond_active") == 0
     c.SetActive()
-    assert c._active is True and c.IsActive() == 1
+    assert ai_fields.get(c, "_active") is True and c.IsActive() == 1
     assert _get(c, "cond_active") == 1
     c.SetInactive()
-    assert c._active is False
+    assert ai_fields.get(c, "_active") is False
     assert _get(c, "cond_active") == 0
 
 
@@ -496,25 +651,23 @@ def _cond_flags(c):
             _get(c, "cond_inst_activate"), _get(c, "cond_inst_deactivate"))
 
 
-def test_instance_is_a_kept_instance():
-    d = vars(ConditionScript)["_instance"]
-    assert type(d) is nc.OwnedKeptInstance
-    assert d._key == "cond_inst_set"
+def test_instance_is_a_slot_not_a_descriptor():
+    assert not any("_instance" in vars(k) for k in ConditionScript.__mro__)
 
 
 def test_instance_lives_in_the_row():
     c = ConditionScript()
-    assert c._instance is None
-    assert "_instance" not in c.__dict__  # owned-guard: the row is the only copy
+    assert c._instance is None and c.GetConditionScript() is None
+    assert c.__dict__["_instance"] is None  # owned-guard: the slot
     assert _cond_flags(c) == (0, 0, NONE, NONE)
     inst = _CondInst()
-    c._instance = inst
-    assert c._instance is inst
-    assert c.__dict__["_instance_keep"] is inst
+    ai_fields.set(c, "_instance", inst)
+    assert c._instance is inst and c.GetConditionScript() is inst
+    assert c.__dict__["_instance"] is inst  # owned-guard: the slot
     assert _cond_flags(c) == (1, id(inst), CLASS, NONE)
     c.SetActive()
     assert inst.activations == 1
-    c._instance = None
+    ai_fields.set(c, "_instance", None)
     assert _cond_flags(c) == (0, 0, NONE, NONE)
 
 
@@ -525,7 +678,7 @@ def test_a_truthiness_class_asks():
         def __len__(self):
             return 0
     c = ConditionScript()
-    c._instance = Sized()
+    ai_fields.set(c, "_instance", Sized())
     assert _cond_flags(c)[2:] == (ASK, ASK)
     c.SetActive()
     assert c._instance.activations == 0        # falsy: never forwarded
@@ -533,9 +686,9 @@ def test_a_truthiness_class_asks():
 
 def test_a_pickle_carries_the_condition_state():
     c = ConditionScript()
-    c._instance = _CondInst()
+    ai_fields.set(c, "_instance", _CondInst())
     c.SetActive()
     d = pickle.loads(pickle.dumps(c))
     assert type(d._instance) is _CondInst
-    assert d._active is True and _get(d, "cond_active") == 1
+    assert ai_fields.get(d, "_active") is True and _get(d, "cond_active") == 1
     assert _cond_flags(d) == (1, id(d._instance), CLASS, NONE)

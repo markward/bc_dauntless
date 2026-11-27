@@ -2,19 +2,24 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "dauntless/combat/defensive_cloak_state.h"
+#include "dauntless/combat/object_members.h"
 #include "dauntless/combat/nebula_density.h"
 #include "dauntless/combat/nebula_state.h"
 #include "dauntless/combat/radiation_state.h"
 #include "dauntless/combat/profile_eval.h"
+#include "dauntless/combat/property_members.h"
 #include "dauntless/combat/sensor_state.h"
+#include "dauntless/combat/subsystem_members.h"
 #include "dauntless/combat/torpedo_table.h"
 #include "dauntless/transform_store.h"
 
@@ -25,32 +30,76 @@
 // them with no Python crossing. Every field is named after the Python
 // attribute it mirrors (field_name()).
 //
-// Handles are int64: index | generation << 32 | kind << 60. As in
-// TransformStore the generation bumps on free AND on reuse, so a stale handle
-// fails at once. A stale or wrong-kind handle throws std::invalid_argument
-// (Python ValueError). A reference STORED in a row (a ref field, a ship list)
-// is re-checked at read time: a ref to a since-freed row reads as none (-1),
-// never as the row that reused its index. kRefUnrepresentable (-2) is
-// stored and read back as is.
+// Handles are int64 (THE HANDLE LAYOUT, C runtime phase 2 Task 5; our
+// design):
+//
+//   bits  0-31  index       the row's slot in its kind's table
+//   bits 32-55  generation  24 bits, wrapping (kHandleGenMask)
+//   bits 56-62  kind        7 bits: up to 128 kinds (kHandleKindShift)
+//   bit  63     sign        0 for every handle; -1 is "none" and
+//                           kRefUnrepresentable (-2) a stored marker
+//
+// As in TransformStore the generation bumps on free AND on reuse, so a stale
+// handle fails at once (a slot must be reused 2^23 times before a handle of
+// it can come back). A stale or wrong-kind handle throws
+// std::invalid_argument (Python ValueError). A reference STORED in a row (a
+// ref field, a ship list) is re-checked at read time: a ref to a since-freed
+// row reads as none (-1), never as the row that reused its index.
+// kRefUnrepresentable (-2) is stored and read back as is.
+//
+// Until Task 5 the kind was 3 bits at 60 (all 8 used) and the generation 28.
+// Every decoder reads the layout through the constants and helpers below
+// (handle_kind, handle_is_kind, handle_index): mirror.cc, THE ROW OBJECT
+// TABLE (native/src/host/combat_write_apply.h, namespace rowobj) and the
+// host's readers; Python reads _dauntless_host.COMBAT_KIND_SHIFT
+// (native_combat._KIND_SHIFT). For a non-negative handle `h >> 56` IS its
+// kind (bit 63 is 0), so `(h >> kHandleKindShift) == kind` is exact and
+// false for every negative value.
 
 namespace dauntless::combat {
 
-// A handle's kind is 3 bits (`(h >> 60) & 7`; bit 63 is the sign), not 4
-// (native App layer Stage 5c plan P4; our design): AiNode = 6 and
-// Condition = 7 fill the space. A ninth kind needs a wider kind field (and
-// fewer generation bits): change make_handle, kind_of, find and every
-// `& 7` in mirror.cc together, and THE ROW OBJECT TABLE's decoding
-// (native/src/host/combat_write_apply.h, namespace rowobj: kKinds,
-// kIndexMask, the `(h >> 60) & 7` in entry() and bind()), which indexes
-// its per-kind vectors by the same fields (Stage 7e Task 3).
+constexpr int kHandleKindShift = 56;
+constexpr std::int64_t kHandleKindMask = 0x7F;
+constexpr std::uint32_t kHandleGenMask = 0x00FFFFFFu;
+constexpr std::int64_t kHandleIndexMask = 0xFFFFFFFFLL;
+constexpr int kHandleKindLimit = 128;
+
+// A handle's kind field (any value: a negative one gives a meaningless
+// field, so test `h >= 0` first or use handle_is_kind).
+constexpr std::int64_t handle_kind(std::int64_t h) {
+    return (h >> kHandleKindShift) & kHandleKindMask;
+}
+// `h` is a handle (non-negative) whose kind field is `kind`.
+constexpr bool handle_is_kind(std::int64_t h, std::int64_t kind) {
+    return h >= 0 && (h >> kHandleKindShift) == kind;
+}
+constexpr std::size_t handle_index(std::int64_t h) {
+    return static_cast<std::size_t>(h & kHandleIndexMask);
+}
+
+// The row kinds. Object..Condition have tables; Torpedo and Chunk (Task 5:
+// named now, their tables come with their tracks, Tasks 11 and 12) have
+// none yet, so register_row, valid() and every table visit refuse them.
+// Later tracks append per-kind subsystem and property kinds BEFORE kCount
+// (the layout has room for 128).
 enum class Kind : int32_t {
     Object = 0, Subsystem, Property, Set, Profile, Ammo,
     // Stage 5c (spec R1): one row per ArtificialIntelligence node and per
     // TGCondition (engine/appc/ai.py), registered as the first statement of
     // its constructor (native_combat.register).
     AiNode, Condition,
+    // C runtime phase 2 (Task 5): kinds with no table yet.
+    Torpedo, Chunk,
     kCount
 };
+static_assert(static_cast<int>(Kind::kCount) <= kHandleKindLimit,
+              "the handle's kind field is 7 bits");
+
+// The kinds that have a table (rows can be registered).
+constexpr bool kind_has_table(Kind k) {
+    return static_cast<int32_t>(k) >= 0 &&
+           static_cast<int32_t>(k) <= static_cast<int32_t>(Kind::Condition);
+}
 
 enum class FieldType : int32_t {
     F, I, Ref, Ids, Vec3, Spheres, Rows, IdLists,
@@ -62,8 +111,9 @@ enum class FieldType : int32_t {
 
 enum class Field : int32_t {
     // Object: constructor data (read-only) and class flags (isinstance facts
-    // computed at registration, native_combat._flags: is_rock, is_meta_nebula
-    // here; is_damageable and is_ship_class below; Stage 3e spec §3)
+    // computed at registration, the host's class_facts.h: is_meta_nebula
+    // here; is_damageable and is_ship_class below; Stage 3e spec §3; the
+    // rock flag is the record's own, rocks_native.h)
     xform_index, xform_gen, obj_id,
     is_rock, is_meta_nebula,
     // Object: mirrored attributes
@@ -71,7 +121,7 @@ enum class Field : int32_t {
     _sensor_subsystem, _cloaking_subsystem, _hull,
     _fbm, _seed, spheres,
     // Object: weapon-fire inputs (phase 1b K1). has_posed_parts is 1 while
-    // a part's current pose is off identity (native_combat._posed_flag);
+    // a part's current pose is off identity (part_slots.h's posed flag);
     // is_damageable is isinstance(obj, DamageableObject): 0 makes a target
     // read dead (`hasattr(x, "IsDead") and x.IsDead()` on a class with no
     // IsDead is TGObject's truthy stub: a Planet or a Sun target);
@@ -169,7 +219,7 @@ enum class Field : int32_t {
     // ShipSubsystem's, native_combat.register), and each condition watcher's
     // check count (cond_watch_checks for GetConditionWatcher's,
     // comb_watch_checks for GetCombinedPercentageWatcher's: -2 no watcher;
-    // a slot holds only a plain adopted FloatRangeWatcher, CondWatcherField)
+    // the slot holds the watcher its C GetConditionWatcher made and adopted)
     // and committed `_value`. A ShieldSubsystem's faces:
     // _current_shields and _max_shields (written IN PLACE by Python, each
     // writer pushes the whole list) and the ramp fractions (_ramp_fraction,
@@ -201,15 +251,17 @@ enum class Field : int32_t {
     _efficiency, _normal_power,
     // The SDK weapon routes (fire control native only, M8.2): a torpedo
     // system property's slot-0 script's launch, as an ammo type's
-    // (Property; native_combat.push_slot0_launch): the script a tube with no
+    // (Property; launch_cache.h push_slot0, the deleted
+    // native_combat.push_slot0_launch): the script a tube with no
     // ammo type launches (_spawn_torpedo's `GetTorpedoScript(0)` fallback),
     // 0 not cached yet, 1 cached, 2 no module (or no script); its speed.
     slot0_launch_state, slot0_launch_speed,
     // Kernel M's inputs (native motion phase 2, Task 2). Those kernel M
-    // also writes are OWNED by the row since Stage 3c (Python reads them
-    // here; native_combat.OwnedField / OwnedPoint): _current_speed,
-    // _current_angular_velocity, _drift_velocity,
-    // _target_angular_velocity_setpoint; the rest are pushed by Python.
+    // also writes are the row's own since Stage 3c, record members since C
+    // runtime phase 2 (the Stage 3c native_combat.OwnedField / OwnedPoint
+    // descriptors are deleted): _current_speed, _current_angular_velocity,
+    // _drift_velocity, _target_angular_velocity_setpoint; the rest are
+    // written by the ship's C methods.
     // Object: ShipClass._current_speed;
     // four TGPoint3-or-None vectors (ShipClass._current_angular_velocity,
     // _drift_velocity, _target_angular_velocity_setpoint and
@@ -257,9 +309,10 @@ enum class Field : int32_t {
     // Shields native (phase 6 A1, Task 3; subsystem_step.h THE SHIELD
     // PIECE). Subsystem: ShieldSubsystem._charge_per_second (written IN
     // PLACE by SetShieldChargePerSecond, which pushes the whole list) and
-    // _charge_accum; its seven FloatRangeWatchers (_shield_watchers, pushed
-    // by native_combat.ShieldWatchersField and by every watcher it adopted:
-    // each value committed, each check added or removed) as shield_watch_ok
+    // _charge_accum; its seven FloatRangeWatchers (_shield_watchers, made
+    // and adopted by its C __init__; each check added or removed re-encodes
+    // them, each value is the record's: subsystems_native.cc THE WATCHERS)
+    // as shield_watch_ok
     // (1: seven stock watchers, each adopted by this generator at its index;
     // 0: anything else, the piece is Python's), shield_watch_values (each
     // watcher's `_value`) and shield_watch_checks (per watcher in order: its
@@ -281,17 +334,18 @@ enum class Field : int32_t {
     // receipt (_power_wanted, _power_received), the cloak's reserve
     // snapshot (_backup_reserve), and the class values its draw reads
     // (POWER_MODE, DRAWS_DIRECT_FROM_MAIN, the cloak's
-    // CLOAK_RESERVE_DRAIN_PER_SECOND; an instance write pushes, an absent
-    // one reads the class's: native_combat.OwnedClassDefault). power_kind
+    // CLOAK_RESERVE_DRAIN_PER_SECOND: record members written at init from
+    // the class's constants, subsystems_native.cc "The power class
+    // defaults", where the deleted OwnedClassDefault read them). power_kind
     // is a class flag: which power rules the native pump applies to the class
-    // (native_combat._power_kind: 0 PoweredSubsystem's, 1 TractorBeamSystem's
+    // (the host's class_facts.h power_kind: 0 PoweredSubsystem's, 1 TractorBeamSystem's
     // _wants_power, 2 CloakingSubsystem's, 3 a plant, -1 none of these).
     // Property: the five PowerProperty values PowerSubsystem._prop_f reads
-    // every tick, each `float(data-bag value or 0.0)`, and power_props_ok
-    // (1: all five read through the data bag, every value a float; 0: the
-    // plant's piece is Python's). Pushed on every setter of the five
-    // (properties.py), so a shared template's write reaches every plant
-    // whose _property names it.
+    // every tick, each `float(value or 0.0)`, and power_props_ok (1: every
+    // value converts; 0: the plant's piece refuses, counted). Written by the
+    // template's own C setters (C runtime phase 2 Task 7,
+    // properties_native.h), so a shared template's write reaches every
+    // plant whose _property names it.
     _power_subsystem, _powered_consumers,
     _available_power, _main_battery_power, _backup_battery_power,
     _main_conduit_current, _backup_conduit_current, _interval_elapsed,
@@ -315,9 +369,9 @@ enum class Field : int32_t {
     // flag (1: a RepairSubsystem). Property: the RepairSubsystemProperty
     // values RepairSubsystem reads every tick, as GetMaxRepairPoints
     // (`float(v)`) and GetNumRepairTeams (`int(v)`) answer them (0.0 / 0 for
-    // None), and repair_props_ok (1: both read through the data bag, each
-    // converted; 0: the bay's piece is Python's). Pushed on every setter of
-    // the two (properties.py), so a shared template's write reaches every
+    // None), and repair_props_ok (1: both convert and fit; 0: the bay's
+    // piece refuses, counted). Written by the template's own C setters (C
+    // runtime phase 2 Task 7), so a shared template's write reaches every
     // bay whose _property names it.
     _repair_subsystem, _transition_elapsed, _transition_duration,
     _repair_complexity, _queue, _cannot_complete_notified, is_repair_bay,
@@ -352,8 +406,9 @@ enum class Field : int32_t {
     // cleared by any other write of the setpoint and by a new goal.
     turn_goal_owns_setpoint,
     // Stage 3c Task 9 (spec 5.1). Object: ShipClass._ai_next_walk_due, the
-    // AI roster's due stamp (an absolute game time), OWNED by the row: only
-    // aitree.cc and native_combat.OwnedField touch it. NaN = no stamp yet
+    // AI roster's due stamp (an absolute game time), a record member: only
+    // aitree.cc and the record's own reads and writes touch it (the deleted
+    // native_combat.OwnedField did). NaN = no stamp yet
     // (the ship is walked: `game_time < NaN` is false, exactly the old
     // "no stamp" outcome). An integer written from Python reads back a float.
     ai_next_walk_due,
@@ -380,8 +435,9 @@ enum class Field : int32_t {
     // flag per hardpoint value a mod script may set to something the row
     // cannot hold, as power_props_ok / repair_props_ok: MaxCondition_ok
     // (float(MaxCondition) converts, or it is unset), groups_ok
-    // (int(_groups) converts and fits int64), chains_ok (every chain an
-    // (label, groups) pair whose ids convert and fit). A value that does
+    // (int(_groups) fits int64), chains_ok (every chain's ids fit: since C
+    // runtime phase 2 Task 7 the C parser keeps single digits, so a
+    // template's chains always do; a gtest writes it 0). A value that does
     // not is stored neutral (0.0 / 0 / no chains) with its flag 0, and the
     // row is kept: every native reader of it refuses, counted (the damage
     // chain's `unrepresentable`; the max-condition readers' UnnamedRef;
@@ -390,23 +446,21 @@ enum class Field : int32_t {
     // Stage 4d Task 1 (spec 2026-11-16-native-app-stage4d-main §2.1; the
     // native nebula tracker, nebula_track.h). Object: a MetaNebula's
     // `_damage` (hull, shields), as two doubles (native_combat.
-    // OwnedOptTuple; [] until written); nebula_stock, a class flag: 1 for
-    // a MetaNebula whose class keeps the stock IsObjectInNebula and GetDamage
-    // (R5, decided per type at registration), else 0; and a ship's sensor
+    // OwnedOptTuple; [] until written); and a ship's sensor
     // range a nebula scaled, OWNED by the row (nebula_runtime, ShipClass.
     // _nebula_sensor_saved / _nebula_sensor_base: the tracker's former
     // `_sensor_saved` dict): saved flag and the base range to restore.
-    _damage, nebula_stock, nebula_sensor_saved, nebula_sensor_base,
+    // (nebula_stock, the class fact a MetaNebula row always held 1, is
+    // deleted with its NOT_STOCK refusal: T20 slice 20-G5b.)
+    _damage, nebula_sensor_saved, nebula_sensor_base,
     // Stage 4d Task 2 (spec 2026-11-16-native-app-stage4d-main §2.2; the
     // native radiation driver, radiation_step.h). Object: the ship's 16 Hz
     // accumulator, OWNED by the row (RadiationDriver's former `_accum`
     // dict; rad_accum_set 0 = no entry, read as 0.0), written by the step
-    // only; warp_lookup_stock, a class flag: 1 for a ShipClass whose class
-    // keeps the stock GetWarpEngineSubsystem (R5, per type, against the
-    // function captured at import). Subsystem: is_warping_stock, a class
-    // flag: 0 only for a WarpEngineSubsystem class whose IsWarping is not
-    // the stock one (R5).
-    rad_accum, rad_accum_set, warp_lookup_stock, is_warping_stock,
+    // only. (warp_lookup_stock and is_warping_stock, always 1 since Ruling
+    // OVR-1 retired R5's override checks, are deleted with their NOT_STOCK
+    // refusals: T20 slice 20-G5b.)
+    rad_accum, rad_accum_set,
     // Stage 4d Task 3 (spec 2026-11-16-native-app-stage4d-main §2.3; the
     // native defensive cloak, defensive_cloak.h). Object: the controller's
     // per-ship state, OWNED by the row (defensive_cloak's former `_defensive`
@@ -417,18 +471,12 @@ enum class Field : int32_t {
     // re-hide cooldown left; set 0 = no entry). READ-ONLY to the generic
     // setters: written only through Mirror::set_defensive (the step, the
     // reset, a test's write), which keeps the tracked list the prune walks.
-    // def_ship_stock, a class flag: 1 for a ShipClass whose GetAI,
-    // GetTarget, GetHull, GetCloakingSubsystem and GetPowerSubsystem are
-    // the stock ones (R5, per type, against the functions captured at
-    // import). Subsystem: def_sub_roles, a class flag, a bit per role the
-    // step may read the class in (defensive_cloak.h kRole*): 1 a cloak
-    // (a CloakingSubsystem keeping the stock IsDisabled, IsDestroyed,
-    // IsTryingToCloak, StartCloaking, StopCloaking), 2 a hull (stock
-    // GetConditionPercentage and GetMaxCondition), 4 a power plant (a
-    // PowerSubsystem keeping the stock GetBackupBatteryLimit,
-    // GetBackupBatteryPower, GetProperty and _prop_f).
-    def_hiding, def_elapsed, def_cooldown, def_cooldown_set, def_ship_stock,
-    def_sub_roles,
+    // (def_ship_stock, always 1 since Ruling OVR-1 retired R5's ship half,
+    // is deleted with its refusal: T20 slice 20-G5b.) (The subsystem roles
+    // went with C runtime phase 2 Task 10: a
+    // subsystem's methods are C, so the step reads its record and checks
+    // only its kind, defensive_cloak.h.)
+    def_hiding, def_elapsed, def_cooldown, def_cooldown_set,
     // Stage 4d Task 5 (spec 2026-11-16-native-app-stage4d-main §2.5; the
     // native warp-state step, warp_in_step.h; our design). Subsystem, OWNED
     // by the row (WarpEngineSubsystem; native_combat.OwnedOptFloat /
@@ -441,19 +489,17 @@ enum class Field : int32_t {
     // row-major, elapsed); _placement, the PlacementObject the ship arrives
     // at (an Object ref, -1 None). The `warp_active` roster
     // (warp_state.tick_warp_states) admits a ship whose warp engine has a
-    // slide or a transition. warp_in_kind, a class flag (R5, per type):
-    // 0 not a WarpEngineSubsystem, 1 one keeping the stock step_dewarp_drive,
-    // tick_transition, _hold_ship, _end_dewarp_drive, GetParentShip,
-    // _climb_to_ship and class constants, 2 any other WarpEngineSubsystem.
-    // Object: warp_hold_stock, a class flag: 1 for a ShipClass keeping the
-    // stock IsDead, IsDying, GetContainingSet, SetTranslate,
-    // SetMatrixRotation, SetVelocity and SetAngularVelocity (PhysicsObject-
-    // Class's or RockClass's), the methods the slide's hold and guards
-    // stand in for; else 0.
+    // slide or a transition. warp_in_kind, a class fact: 0 not a
+    // WarpEngineSubsystem, 1 one (Ruling OVR-1 retired R5's value 2 for a
+    // class overriding a member the step ports, AUD-3: the step runs its C
+    // body and constants; T20 slice 20-G5b deleted the 2 and its refusal,
+    // which no writer reached). (warp_hold_stock, the class flag
+    // isinstance(obj, ShipClass) the slide's parent check read, is deleted:
+    // T20 slice 20-G5b; the check reads is_ship_class, the same fact.)
     _transition_remaining, _transition_remaining_set, _dewarp_drive,
-    _placement, warp_in_kind, warp_hold_stock,
+    _placement, warp_in_kind,
     // Native App layer Stage 5c Task 1 (spec R1, plan P5; our design).
-    // AiNode: class facts computed at registration (native_combat._flags),
+    // AiNode: class facts computed at registration (ai_native_objects.cc),
     // read-only to Python after it: ain_kind, the node's handler kind as
     // aitree.cc's kind_of answers its type (0 NotStock, 1 Plain, 2
     // PriorityList, 3 Sequence, 4 Random, 5 Conditional, 6 Preprocessing,
@@ -505,12 +551,12 @@ enum class Field : int32_t {
     // decided from the instance's class at the write: 0 nothing callable,
     // 1 a class-level plain function or callable, 2 ask Python -- a
     // `__getattr__` / non-object `__getattribute__` or a descriptor
-    // DamageEvent; native_combat._damage_event_flag, Task 4. An
+    // DamageEvent; ai_mutators.cc's damage event flag, Task 4. An
     // instance-level DamageEvent is not seen, spec R14). `_preprocessing_method`:
     // ain_pre_method_set (not None; Stage 7c: -1 alone could not tell None
     // from a value that is not an exact str), ain_pre_method_truth (its
-    // truth) and ain_pre_method_id (an exact str's id in native_combat's
-    // append-only intern table; -1 any other value).
+    // truth) and ain_pre_method_id (an exact str's id in ai_mutators.cc's
+    // append-only method-name table; -1 any other value).
     // The EvalFunc (`_evaluation_function`): ain_eval_fn_set (not None) and
     // ain_eval_fn_addr (`id()`, 0 for None).
     // Since Stage 7c Task 3 the row OWNS all of these (the kept kinds hold
@@ -583,12 +629,11 @@ enum class Field : int32_t {
     // AiNode and Condition, native App layer Stage 9+10 Task A2 (spec
     // 2026-11-19-native-app-stage9-10 §4.2 A2; our design): what the AI
     // edges read of a node or a condition. Every one an int. The method
-    // flags are native_combat._method_flag's values (0 NONE: nothing
+    // flags are ai_mutators.cc's method flag values (0 NONE: nothing
     // callable, 1 CLASS: a class-level callable, 2 ASK: Python decides),
     // decided from the instance's CLASS at the write.
-    // AiNode: ain_hook, whose `_on_activated` / `_on_deactivated` the type
-    // has (0 ArtificialIntelligence's, 1 ConditionalAI's, 2 anything else;
-    // 2 until the type's row plan writes it, Task A3). PlainAI
+    // (AiNode: ain_hook, whose `_on_activated` / `_on_deactivated` the type
+    // had, is deleted: no reader; T20 slice 20-G5b, decision G5-3.) PlainAI
     // `_script_instance`, OWNED (native_combat.OwnedKeptInstance, the object
     // in `_script_instance_keep`): ain_script_inst_set (not None) and
     // ain_script_inst_addr (`id()`, 0 for None). ain_focus_got /
@@ -599,14 +644,14 @@ enum class Field : int32_t {
     // whether it was ever set (unset reads AttributeError). The EvalFunc
     // verdict memo (Task B3): ain_memo_verdict_fn_addr (the EvalFunc's
     // `id()`, 0 no entry) and ain_memo_verdict.
-    ain_hook, ain_script_inst_set, ain_script_inst_addr, ain_focus_got,
+    ain_script_inst_set, ain_script_inst_addr, ain_focus_got,
     ain_focus_lost, ain_done_fired, ain_done_fired_set,
     ain_memo_verdict_fn_addr, ain_memo_verdict,
     // Condition: cond_hook, whose SetActive / SetInactive the type has (0
     // TGCondition's, 1 ConditionScript's, 2 foreign; 2 until the row plan
     // writes it). cond_active: TGCondition `_active`, OWNED
     // (OwnedScalar(bool)). ConditionScript `_instance`, OWNED
-    // (OwnedKeptInstance, the object in `_instance_keep`): cond_inst_set,
+    // (OwnedKeptInstance, the object in the dict's `_instance`): cond_inst_set,
     // cond_inst_addr, and Activate / Deactivate's flags
     // (cond_inst_activate / cond_inst_deactivate).
     cond_hook, cond_active, cond_inst_set, cond_inst_addr,
@@ -689,10 +734,11 @@ using Rig = std::vector<RigPart>;
 // its place, a removal closes the gap, a new name goes last: Python dict
 // order). Any name, rig or not (the SPV forces poses by name). The native
 // articulation step (articulation_step.h) steps it for a ship with a row.
-// OWNED by the row (Stage 3c Task 13, spec 6.3): Python reads it through
-// native_combat.OwnedPoseMap (a fresh read-only mapping per read) and writes
-// either dict whole (set_art_poses / set_art_transitions); a row about to be
-// freed hands it back into the ship's __dict__. KEPT APART from
+// The ship's native record's member (C runtime phase 2 Task 16; Stage 3c
+// Task 13 owned it by the row): native/src/host/articulation_native.h reads
+// it (a fresh dict per read) and writes either dict whole (set_art_poses /
+// set_art_transitions); a row about to be freed parks it with the record
+// (objects_native.h THE PARKED RECORD). KEPT APART from
 // ObjectRow::part_poses, the pose table the kernels read, which the step
 // derives from it.
 struct ArtPoseEntry {
@@ -710,9 +756,11 @@ struct ArtShipState {
     // creates both dicts on a rigged ship's first step (as the deleted
     // Python tick_ship did).
     bool poses_set = false, transitions_set = false;
-    // Set only by a direct native write (combat_set_art_state_unrepresentable):
-    // Python's OwnedPoseMap setter raises TypeError for a value it cannot
-    // encode, so no Python write makes one (a counted guard, as motion's
+    // No writer sets it since T20 slice 20-G5b deleted its only one, the
+    // TEST-ONLY combat_set_art_state_unrepresentable (unreachable: a 20-X
+    // deletion candidate): the C pose-table writers (articulation_native.cc)
+    // raise TypeError for a value they cannot encode, as the deleted
+    // OwnedPoseMap setter did, so no Python write makes one (a counted guard, as motion's
     // Unrepresentable). The step refuses the ship (articulation_step.h
     // ArtRefusal::STATE) until a representable write; the lists keep the
     // last representable state.
@@ -817,73 +865,44 @@ struct ObjectRow {
     // The articulation state (Stage 3c Task 12; ArtShipState above).
     ArtShipState art;
     std::vector<double> _damage;  // Stage 4d Task 1 (Field comment)
-    int64_t nebula_stock = 0, nebula_sensor_saved = 0;
+    int64_t nebula_sensor_saved = 0;
     double nebula_sensor_base = 0.0;
     double rad_accum = 0.0;  // Stage 4d Task 2 (Field comment)
-    int64_t rad_accum_set = 0, warp_lookup_stock = 0;
+    int64_t rad_accum_set = 0;
     // Stage 4d Task 3 (Field comment). def_tracked (not a Field): the row
     // is on DefensiveCloakState::tracked.
-    int64_t def_hiding = 0, def_cooldown_set = 0, def_ship_stock = 0;
-    int64_t warp_hold_stock = 0;  // Stage 4d Task 5 (Field comment above)
+    int64_t def_hiding = 0, def_cooldown_set = 0;
     double def_elapsed = 0.0, def_cooldown = 0.0;
     bool def_tracked = false;
+    // THE NATIVE OBJECT RECORD (C runtime phase 2 Task 8): the family
+    // members no kernel reads (object_members.h). Not Fields: the object
+    // family's C methods (native/src/host/objects_native.cc) read and
+    // write them.
+    ObjectMembers members;
 };
 
+// THE NATIVE SUBSYSTEM RECORD (C runtime phase 2 Task 9; subsystem_members.h,
+// native/src/host/subsystems_native.h). A ShipSubsystem's state is this row:
+// its own C methods (the method table's subsystem family) write it at the
+// call (no push), so a write is what the kernels see at once. The row holds
+// what EVERY subsystem has (each field named after its Field); a kind's own
+// state is its kind record (subsystem_members.h: the power plant, shields,
+// sensors, impulse and warp engines, repair, cloak; a powered consumer's
+// state; the weapon kinds' and weapon parts since Task 11), held by that
+// kind's rows only.
 struct SubsystemRow {
     double _condition = 0.0, _max_condition = 0.0, _disabled_percentage = 0.0;
     int64_t _destroyed = 0, _radiation_out = 0;
     double _radius = 0.0;
     int64_t _parent_subsystem = -1, _parent_ship = -1, _property = -1;
-    double _power_factor = 0.0, _base_sensor_range = 0.0;
-    std::vector<int64_t> _known_objects;  // sorted, unique (set semantics)
-    std::vector<int64_t> _probe_ids;      // list order
-    int64_t _cloak_state = 0;
-    int64_t weapon_kind = 0, _is_on = 0;
-    int64_t _fire_held = 0, _held_target = -1;
-    Vec3 _held_offset{0, 0, 0};
-    bool held_offset_set = false;
-    std::vector<int64_t> _target_list, _children, _ammo_by_slot;
-    int64_t _force_update = 0, _last_weapon_idx = 0, _last_group_fired = 0,
-            _firing_chain_mode = 0, _group_fire_mode = 0, _single_fire = 0;
-    double _last_system_fire_time = 0.0;
-    int64_t _selected_slot = -1;
-    double _fire_timer = 0.0;
-    int64_t _firing = 0;
-    double _charge_level = 0.0, _max_charge = 0.0, _min_firing_charge = 0.0;
-    int64_t _depleted = 0;
-    double _normal_discharge_rate = 0.0;
-    int64_t _power_setting = 0;
-    double _cooldown_remaining = 0.0, _cooldown_time = 0.0;
-    int64_t _target = -1;
-    Vec3 _target_offset{0, 0, 0};
-    bool target_offset_set = false;
-    // THE OFFSET SOURCE (phase 6 A3; k1_fire_control.h, THE WALK OFFSET).
-    // Not a mirror of a Python value: which Python OBJECT a field holds.
-    //   held_offset_stamp: a mirror-wide stamp, new on EVERY set_fv of this
-    //     row's _held_offset (each Python push -- even of the same value, a
-    //     new TGPoint3 -- and each kernel write or undo). 0 for a row whose
-    //     _held_offset was never set since it was allocated.
-    //   target_offset_src / _stamp: the system whose _held_offset OBJECT
-    //     this row's _target_offset holds, and that system's stamp when K1
-    //     stamped it (set_target_offset_source); -1: not known. Every
-    //     set_fv of _target_offset (a push, any kernel's write or undo)
-    //     makes it -1 first.
-    // A K1 held walk's stamp is skipped only when the bank's source is the
-    // walked system at the stamp its walk object has: the same object.
-    uint64_t held_offset_stamp = 0;
-    int64_t target_offset_src = -1;
-    uint64_t target_offset_src_stamp = 0;
-    int64_t _num_ready = 0, _max_ready = 0;
-    double _last_fire_time = 0.0, _immediate_delay = 0.0;
-    int64_t _skew_fire = 0;
+    int64_t weapon_kind = 0;
+    std::vector<int64_t> _children;
     Vec3 _position{0, 0, 0}, _direction{0, 0, 0}, _up{0, 0, 0},
         _right{0, 0, 0};
     double _arc_width_lo = 0.0, _arc_width_hi = 0.0, _arc_height_lo = 0.0,
            _arc_height_hi = 0.0;
     int64_t _arc_set = 0;
-    double launch_speed = 0.0, lifetime = 0.0;
-    int64_t module_ok = 0;
-    double _length = 0.0, _beam_on_countdown = 0.0, _dwell = 0.0;
+    double _length = 0.0;
     // Beam visuals (Field comment above). A colour's *_set is false when
     // Python's value was not a 4-tuple of real numbers: unrepresentable.
     double _length_texture_tile_per_unit = 0.0, _phaser_width = 0.0,
@@ -894,88 +913,193 @@ struct SubsystemRow {
     int64_t _num_sides = 0;
     Vec4 _outer_shell_color{0, 0, 0, 0}, _inner_core_color{0, 0, 0, 0};
     bool outer_shell_color_set = false, inner_core_color_set = false;
-    // sum(_max_shields) > 0.0, derived by the mirror itself on every write
-    // of _max_shields (set_floats, set_float_at): ShieldSubsystem.HasShields'
-    // expression, never a Python call (Stage 3e spec §2.3; our design, Appc
-    // contract). Read-only (read_only()).
-    int64_t has_shields = 0;
-    // K0's inputs (Field comment above).
-    double _recharge_rate = 0.0, _reload_delay = 0.0;
-    std::vector<double> _reload_timers, _reload_advanced_at;
-    int64_t _watch_checks = 0, _power_level = 0;
-    double _watch_value = 0.0;
     double _damage_radius_factor = 0.0;
     // Native damage (Field comment above).
     int64_t _threshold_state = 0, _invincible = 0, _critical = 0,
             _in_repair_queue = 0, dmg_class = 0;
     int64_t cond_watch_checks = -2, comb_watch_checks = -2;
     double cond_watch_value = 0.0, comb_watch_value = 0.0;
-    std::vector<double> _current_shields, _max_shields, _ramp_fraction,
-        _ramp_set;
     double _max_damage = 0.0, _max_damage_distance = 0.0;
-    // Tractors native (Field comment above).
-    int64_t _mode = 0, _was_firing = 0, _next_emitter_index = 0,
-            engage_kind = 0;
-    Vec3 engage_point{0, 0, 0};
-    double _efficiency = 0.0, _normal_power = 0.0;
-    // Kernel M's inputs (Field comment above).
-    double _power_percentage_wanted = 0.0, _max_speed = 0.0, _max_accel = 0.0,
-           _max_angular_velocity = 0.0, _max_angular_accel = 0.0;
-    int64_t _warp_state = 0;
-    // The warp-state step (Field comment above; Stage 4d Task 5).
-    std::vector<double> _transition_remaining, _dewarp_drive;
-    int64_t _transition_remaining_set = 0, _placement = -1, warp_in_kind = 0;
     // Posed parts: the index into the owning ship's part_poses of the part
     // Python resolved for this subsystem's own mount (detachment ignored;
     // -1 = no posable part), stamped with the global part_gen at
     // resolution. A stamp != Mirror::part_gen() is stale: not resolved.
     int32_t part_slot = -1;
     uint64_t part_gen = 0;
-    // Shields native (Field comment above).
-    std::vector<double> _charge_per_second, shield_watch_values,
-        shield_watch_checks;
-    double _charge_accum = 0.0;
-    int64_t shield_watch_ok = 0;
-    // Power native (Field comment above).
-    double _available_power = 0.0, _main_battery_power = 0.0,
-           _backup_battery_power = 0.0, _main_conduit_current = 0.0,
-           _backup_conduit_current = 0.0, _interval_elapsed = 0.0,
-           _power_dispensed = 0.0, _power_wanted_total = 0.0;
-    int64_t _breach_fired = 0;
-    int64_t power_watch_ok = 0;
-    std::vector<double> power_watch_values, power_watch_checks;
-    double _power_wanted = 0.0, _power_received = 0.0, _backup_reserve = 0.0;
-    int64_t POWER_MODE = 0, DRAWS_DIRECT_FROM_MAIN = 0;
-    double CLOAK_RESERVE_DRAIN_PER_SECOND = 0.0;
+    // Class tags (Field comments above): what the row is.
     int64_t power_kind = -1;
-    // Cloak and repair native (Field comment above).
-    double _transition_elapsed = 0.0, _transition_duration = 0.0,
-           _repair_complexity = 0.0;
-    std::vector<int64_t> _queue, _cannot_complete_notified;
+    double _repair_complexity = 0.0;
     int64_t is_repair_bay = 0;
-    int64_t is_warping_stock = 0;  // Stage 4d Task 2 (Field comment)
-    int64_t def_sub_roles = 0;     // Stage 4d Task 3 (Field comment)
+    int64_t warp_in_kind = 0;      // Stage 4d Task 5 (Field comment)
+    // Every subsystem's members no kernel reads (subsystem_members.h). Not
+    // Fields: the subsystem family's C methods read and write them.
+    SubsystemMembers members;
+
+    // ── The per-kind records (subsystem_members.h) ────────────────────────
+    // A read of a record the row does not hold answers its defaults; a
+    // write (`*_mut`) makes it when the row holds no kind record yet and
+    // throws std::invalid_argument when the row is another kind.
+    const SubsystemPowered& powered() const {
+        return powered_ ? *powered_ : kind_defaults<SubsystemPowered>();
+    }
+    SubsystemPowered& powered_mut() {
+        if (!powered_) powered_.emplace();
+        return *powered_;
+    }
+    bool is_powered() const { return powered_.has_value(); }
+    SubsystemKind kind() const { return static_cast<SubsystemKind>(kind_.index()); }
+    template <class P>
+    const P& kind_get() const {
+        const P* p = std::get_if<P>(&kind_);
+        return p != nullptr ? *p : kind_defaults<P>();
+    }
+    template <class P>
+    P& kind_mut() {
+        if (std::holds_alternative<std::monostate>(kind_)) kind_.template emplace<P>();
+        P* p = std::get_if<P>(&kind_);
+        if (p == nullptr) kind_mismatch(kind_of<P>());
+        return *p;
+    }
+    // The constructor's kind (subsystem_init): makes the record (its
+    // defaults) unless the row already holds it; throws when another.
+    template <class P>
+    P& make_kind() { return kind_mut<P>(); }
+    const SubsystemPowerPlant& plant() const { return kind_get<SubsystemPowerPlant>(); }
+    SubsystemPowerPlant& plant_mut() { return kind_mut<SubsystemPowerPlant>(); }
+    const SubsystemShields& shields() const { return kind_get<SubsystemShields>(); }
+    SubsystemShields& shields_mut() { return kind_mut<SubsystemShields>(); }
+    const SubsystemSensors& sensors() const { return kind_get<SubsystemSensors>(); }
+    SubsystemSensors& sensors_mut() { return kind_mut<SubsystemSensors>(); }
+    const SubsystemImpulse& impulse() const { return kind_get<SubsystemImpulse>(); }
+    SubsystemImpulse& impulse_mut() { return kind_mut<SubsystemImpulse>(); }
+    const SubsystemWarp& warp() const { return kind_get<SubsystemWarp>(); }
+    SubsystemWarp& warp_mut() { return kind_mut<SubsystemWarp>(); }
+    const SubsystemRepair& repair() const { return kind_get<SubsystemRepair>(); }
+    SubsystemRepair& repair_mut() { return kind_mut<SubsystemRepair>(); }
+    const SubsystemCloak& cloak() const { return kind_get<SubsystemCloak>(); }
+    SubsystemCloak& cloak_mut() { return kind_mut<SubsystemCloak>(); }
+    // The weapon kinds (C runtime phase 2 Task 11). energy(): a phaser
+    // bank's or tractor beam's record, or a pulse cannon's energy part.
+    const SubsystemEnergyWeapon& energy() const {
+        if (const auto* e = std::get_if<SubsystemEnergyWeapon>(&kind_)) return *e;
+        if (const auto* p = std::get_if<SubsystemPulseWeapon>(&kind_)) return *p;
+        return kind_defaults<SubsystemEnergyWeapon>();
+    }
+    SubsystemEnergyWeapon& energy_mut() {
+        if (std::holds_alternative<std::monostate>(kind_)) kind_.template emplace<SubsystemEnergyWeapon>();
+        if (auto* e = std::get_if<SubsystemEnergyWeapon>(&kind_)) return *e;
+        if (auto* p = std::get_if<SubsystemPulseWeapon>(&kind_)) return *p;
+        kind_mismatch(SubsystemKind::EnergyWeapon);
+    }
+    const SubsystemPulseWeapon& pulse() const { return kind_get<SubsystemPulseWeapon>(); }
+    // Widens an energy record to the pulse record (its energy state kept):
+    // the one widening a row allows (subsystem_members.h).
+    SubsystemPulseWeapon& pulse_mut() {
+        if (auto* e = std::get_if<SubsystemEnergyWeapon>(&kind_)) {
+            SubsystemPulseWeapon p;
+            static_cast<SubsystemEnergyWeapon&>(p) = *e;
+            kind_ = std::move(p);
+        }
+        return kind_mut<SubsystemPulseWeapon>();
+    }
+    const SubsystemTube& tube() const { return kind_get<SubsystemTube>(); }
+    SubsystemTube& tube_mut() { return kind_mut<SubsystemTube>(); }
+    const SubsystemTorpedoSystem& torpedo_system() const { return kind_get<SubsystemTorpedoSystem>(); }
+    SubsystemTorpedoSystem& torpedo_system_mut() { return kind_mut<SubsystemTorpedoSystem>(); }
+    const SubsystemPhaserSystem& phaser_system() const { return kind_get<SubsystemPhaserSystem>(); }
+    SubsystemPhaserSystem& phaser_system_mut() { return kind_mut<SubsystemPhaserSystem>(); }
+    const SubsystemTractorSystem& tractor_system() const { return kind_get<SubsystemTractorSystem>(); }
+    SubsystemTractorSystem& tractor_system_mut() { return kind_mut<SubsystemTractorSystem>(); }
+    // The two weapon parts (present on the rows that have them).
+    const SubsystemWeapon& weapon() const {
+        return weapon_ ? *weapon_ : kind_defaults<SubsystemWeapon>();
+    }
+    SubsystemWeapon& weapon_mut() {
+        if (!weapon_) weapon_.emplace();
+        return *weapon_;
+    }
+    bool is_weapon() const { return weapon_.has_value(); }
+    const SubsystemWeaponSystem& wsys() const {
+        return wsys_ ? *wsys_ : kind_defaults<SubsystemWeaponSystem>();
+    }
+    SubsystemWeaponSystem& wsys_mut() {
+        if (!wsys_) wsys_.emplace();
+        return *wsys_;
+    }
+    bool is_weapon_system_part() const { return wsys_.has_value(); }
+    // The whole kind state, for the parked record's moves.
+    const std::optional<SubsystemPowered>& powered_record() const { return powered_; }
+    const SubsystemKindRecord& kind_record() const { return kind_; }
+    const std::optional<SubsystemWeapon>& weapon_record() const { return weapon_; }
+    const std::optional<SubsystemWeaponSystem>& wsys_record() const { return wsys_; }
+    void set_kind_state(const std::optional<SubsystemPowered>& p,
+                        const SubsystemKindRecord& k,
+                        const std::optional<SubsystemWeapon>& w,
+                        const std::optional<SubsystemWeaponSystem>& ws) {
+        powered_ = p;
+        kind_ = k;
+        weapon_ = w;
+        wsys_ = ws;
+    }
+    // The whole kind state MOVED from `f` (an unpark, which deletes `f`
+    // after; checkpoint A sweep 9f-N3): no list is copied.
+    void take_kind_state(SubsystemRow& f) {
+        powered_ = std::move(f.powered_);
+        kind_ = std::move(f.kind_);
+        weapon_ = std::move(f.weapon_);
+        wsys_ = std::move(f.wsys_);
+    }
+
+  private:
+    [[noreturn]] void kind_mismatch(SubsystemKind want) const;
+    std::optional<SubsystemPowered> powered_;
+    SubsystemKindRecord kind_;
+    std::optional<SubsystemWeapon> weapon_;
+    std::optional<SubsystemWeaponSystem> wsys_;
 };
 
-struct PropertyRow {
+// THE NATIVE PROPERTY OBJECT (C runtime phase 2 Task 7; property_members.h).
+// A property template's record: made when the template is (its __init__,
+// native/src/host/properties_native.cc), carried on its native base and
+// freed with its shadow. It is NOT a mirror of Python state: every field is
+// written by the template's own C setters at the call (no push), and
+// Mirror::clear() (a test's combat_clear) leaves the property table alone
+// -- a template outlives the per-test mirror reset, as a global template
+// lives for the whole session. The fields below are the ones a kernel reads
+// (each named after its Field, the generic surface combat_dump and the
+// gtests use); `members` holds every other typed member.
+struct PropertyRecord {
+    // GetMaxCondition's value converted: MaxCondition_set 0 for None (or
+    // unset), MaxCondition_ok 0 for a value float() refuses (stored 0.0).
     double MaxCondition = 0.0;
     int64_t MaxCondition_set = 0;
-    // One group list per chain, in chain (mode) order; the labels are not
-    // mirrored. Empty for a property with no chains.
+    // One group list per chain, in chain (mode) order (the labels are
+    // members.chain_labels). Empty for a property with no chains.
     std::vector<std::vector<int64_t>> _firing_chains;
+    // GetGroups, int64; a wide value reads 0 with groups_ok 0.
     int64_t _groups = 0;
+    // The slot-0 script's launch (0 not cached, 1 cached, 2 no script / no
+    // module): launch_cache.h push_slot0 writes it (the deleted
+    // native_combat.push_slot0_launch), the callout of SetTorpedoScript(0)
+    // (it imports the SDK projectile module).
     int64_t slot0_launch_state = 0;
     double slot0_launch_speed = 0.0;
-    // Power native (Field comment above).
+    // The five PowerProperty values as `float(value or 0.0)`, power_props_ok
+    // 0 when one does not convert (each then 0.0).
     double PowerOutput = 0.0, MainBatteryLimit = 0.0, BackupBatteryLimit = 0.0,
            MainConduitCapacity = 0.0, BackupConduitCapacity = 0.0;
     int64_t power_props_ok = 0;
-    // Cloak and repair native (Field comment above).
+    // The two RepairSubsystemProperty values as float(v) / int(v) (0.0 / 0
+    // for None), repair_props_ok 0 when one does not convert or fit.
     double MaxRepairPoints = 0.0;
     int64_t NumRepairTeams = 0, repair_props_ok = 0;
-    // Stage 3e Task 3 (Field comment above): 0 until pushed, so a row no
-    // push has filled refuses rather than reading a neutral value.
+    // Stage 3e Task 3 (Field comment above). 0 in a record default-built
+    // (a gtest's register_row: it refuses until written); a template's
+    // record starts with all three 1 (properties_native.cc: nothing set
+    // reads neutral).
     int64_t MaxCondition_ok = 0, groups_ok = 0, chains_ok = 0;
+    // Every other typed member (no kernel reads them).
+    PropertyMembers members;
 };
 
 struct AmmoRow {
@@ -985,8 +1109,15 @@ struct AmmoRow {
     double ammo_launch_speed = 0.0;
 };
 
-// Native App layer Stage 5c (spec R1): an ArtificialIntelligence node's row
-// (Field comment above). Later tasks add the scheduling state.
+// THE NATIVE AI NODE OBJECT (C runtime phase 2 Task 17; spec
+// docs/superpowers/specs/2026-11-21-c-runtime-phase2-native-objects-design.md
+// §5.1, §10): an ArtificialIntelligence node's record. It is made with the
+// node (its C __init__, native/src/host/ai_native_objects.h) and freed with
+// it (the drain); the per-test Mirror::clear() leaves it alone, as a
+// property template's record (a node is a native object, not a mirror row).
+// Every App method of the node is C over these members; the Python objects a
+// node holds (its script instance, the SDK's mapping dicts, ...) are slots in
+// its instance dict (ai_native_objects.h THE SLOTS).
 struct AiNodeRow {
     int64_t ain_kind = 0, ain_isa = 0;
     // The owned scheduling scalars (Task 2; the Field comment above). Every
@@ -1020,10 +1151,20 @@ struct AiNodeRow {
     std::vector<int64_t> ain_focused, ain_active;
     int64_t ain_focused_set = 0, ain_active_set = 0;
     // The edge fields (Stage 9+10 Task A2; the Field comment above).
-    int64_t ain_hook = 2, ain_script_inst_set = 0, ain_script_inst_addr = 0,
+    int64_t ain_script_inst_set = 0, ain_script_inst_addr = 0,
             ain_focus_got = 0, ain_focus_lost = 0, ain_done_fired = 0,
             ain_done_fired_set = 0, ain_memo_verdict_fn_addr = 0,
             ain_memo_verdict = 0;
+    // C runtime phase 2 Task 17: the members that were plain instance
+    // attributes. `ain_name` is GetName's (str(name)); `ain_paused` Pause /
+    // Unpause's; `ain_untried` a RandomAI's children not drawn this cycle
+    // (handles, the walk's draw pool); a SequenceAI's GetLoopCount and its
+    // two stored-unused flags.
+    std::string ain_name;
+    int64_t ain_paused = 0;
+    std::vector<int64_t> ain_untried;
+    int64_t ain_loop_count = 1, ain_reset_if_interrupted = 0,
+            ain_double_check_all_done = 0;
 };
 
 // A TGCondition's row (the Field comment above).
@@ -1369,14 +1510,51 @@ public:
 
     // Typed row access for the kernel: nullptr when the handle is stale,
     // freed or of another kind.
+    // TEST ONLY (tests/helpers/row_growth.py; checkpoint A sweep A9d). The
+    // row vector `h`'s kind names (Object, Subsystem, AiNode, Condition):
+    // its size, its capacity and its count of free slots. False for another
+    // kind. Stateless.
+    struct RowTableStats {
+        size_t size = 0;
+        size_t capacity = 0;
+        size_t free = 0;
+    };
+    bool row_table_stats(int64_t h, RowTableStats* out) const;
+    // TEST ONLY: gives that vector's spare capacity back (every row moves),
+    // so the next row past its free slots reallocates it. A vector doubles
+    // when it grows: without this each test that grows the table to move a
+    // row pays twice the rows of the one before. False for another kind.
+    // Throws std::logic_error while a released compute holds row references
+    // (refuse_during_compute, as register_row).
+    bool shrink_row_table(int64_t h);
+
     const ObjectRow* object(int64_t h) const;
     const SubsystemRow* subsystem(int64_t h) const;
-    const PropertyRow* property(int64_t h) const;
+    const PropertyRecord* property(int64_t h) const;
+    // A property template's record for its C methods to write
+    // (properties_native.cc), or nullptr. A write of a field a kernel reads
+    // (the PropertyRecord fields, not its members) is followed by
+    // bump_epoch(), as every generic setter bumps it.
+    PropertyRecord* property_mut(int64_t h);
+    // An ObjectClass's record for its C methods to write (objects_native.cc),
+    // or nullptr; a write of a field a kernel reads is followed by
+    // bump_epoch(), as every generic setter bumps it.
+    ObjectRow* object_mut(int64_t h);
+    // A ShipSubsystem's record for its C methods to write
+    // (subsystems_native.cc), or nullptr; a write of a field a kernel reads
+    // is followed by bump_epoch(), as every generic setter bumps it.
+    SubsystemRow* subsystem_mut(int64_t h);
+    void bump_epoch() { ++epoch_; }
     const SetRow* set(int64_t h) const;
     const ProfileRowSet* profile(int64_t h) const;
     const AmmoRow* ammo(int64_t h) const;
     const AiNodeRow* ai_node(int64_t h) const;
     const ConditionRow* condition(int64_t h) const;
+    // An AI node's / condition's record for its C methods to write
+    // (ai_native_objects.cc), or nullptr. Each write is followed by
+    // bump_epoch(), as every generic setter bumps it.
+    AiNodeRow* ai_node_mut(int64_t h);
+    ConditionRow* condition_mut(int64_t h);
 
     // The K3 torpedo table (torpedo_table.h). Its writes do not bump the
     // epoch: no K1/K2 answer reads a torpedo row.
@@ -1437,7 +1615,7 @@ private:
     const TransformStore& store_;
     Table<ObjectRow> objects_;
     Table<SubsystemRow> subsystems_;
-    Table<PropertyRow> properties_;
+    Table<PropertyRecord> properties_;
     Table<SetRow> sets_;
     Table<ProfileRowSet> profiles_;
     Table<AmmoRow> ammo_;

@@ -52,6 +52,62 @@ TEST(Mirror, RegisterSetReadBack) {
     EXPECT_THROW(f.m.set_f(o, Field::_dead, 1.0), std::invalid_argument);
 }
 
+// THE PER-KIND RECORDS (C runtime phase 2 Task 9, ruling T9-2;
+// subsystem_members.h): a row holds one kind record, made by the first
+// write of its fields when the row holds none; a read of another kind reads
+// that kind's defaults and makes nothing; a write of another kind throws.
+TEST(Mirror, ASubsystemRowIsOneKind) {
+    Fixture f;
+    int64_t s = f.m.register_row(Kind::Subsystem);
+    const SubsystemRow* r = f.m.subsystem(s);
+    ASSERT_NE(r, nullptr);
+    EXPECT_EQ(r->kind(), SubsystemKind::None);
+    EXPECT_FALSE(r->is_powered());
+    // A read makes nothing.
+    EXPECT_TRUE(f.m.get_floats(s, Field::_max_shields).empty());
+    EXPECT_EQ(f.m.get_i(s, Field::_cloak_state), 0);
+    EXPECT_EQ(r->kind(), SubsystemKind::None);
+    // The first write makes the record; the row is that kind from then on.
+    f.m.set_ids(s, Field::_known_objects, {4, 2});
+    EXPECT_EQ(r->kind(), SubsystemKind::Sensors);
+    EXPECT_THROW(f.m.set_floats(s, Field::_max_shields, {1, 2, 3, 4, 5, 6}),
+                 std::invalid_argument);
+    EXPECT_THROW(f.m.set_i(s, Field::_cloak_state, 2), std::invalid_argument);
+    EXPECT_EQ(r->kind(), SubsystemKind::Sensors);
+    EXPECT_TRUE(r->shields()._max_shields.empty());  // the defaults
+    EXPECT_EQ(f.m.get_ids(s, Field::_known_objects), (std::vector<int64_t>{2, 4}));
+    // The powered consumer's record is independent of the kind.
+    f.m.set_i(s, Field::_is_on, 1);
+    EXPECT_TRUE(r->is_powered());
+    EXPECT_EQ(r->powered()._is_on, 1);
+    // A hull-like row that is never written holds neither.
+    int64_t h = f.m.register_row(Kind::Subsystem);
+    f.m.set_f(h, Field::_condition, 3.0);
+    EXPECT_EQ(f.m.subsystem(h)->kind(), SubsystemKind::None);
+    EXPECT_FALSE(f.m.subsystem(h)->is_powered());
+}
+
+// A failed set_float_at writes nothing: an index past the list on a row that
+// holds no kind record leaves the row kind-less (the range is checked on the
+// read before the write makes the record; checkpoint A sweep 9f-L1).
+TEST(Mirror, AFailedSetFloatAtLeavesAKindLessRowKindLess) {
+    Fixture f;
+    const int64_t s = f.m.register_row(Kind::Subsystem);
+    const uint64_t epoch = f.m.epoch();
+    EXPECT_THROW(f.m.set_float_at(s, Field::_max_shields, 0, 1.0), std::out_of_range);
+    EXPECT_EQ(f.m.subsystem(s)->kind(), SubsystemKind::None);
+    EXPECT_EQ(f.m.epoch(), epoch);
+    // A sensor write still types it afterwards (nothing was made above).
+    f.m.set_ids(s, Field::_known_objects, {1});
+    EXPECT_EQ(f.m.subsystem(s)->kind(), SubsystemKind::Sensors);
+    // An in-range write on a shield row lands.
+    const int64_t h = f.m.register_row(Kind::Subsystem);
+    f.m.set_floats(h, Field::_max_shields, {1, 2, 3, 4, 5, 6});
+    f.m.set_float_at(h, Field::_max_shields, 5, 9.0);
+    EXPECT_EQ(f.m.get_floats(h, Field::_max_shields)[5], 9.0);
+    EXPECT_THROW(f.m.set_float_at(h, Field::_max_shields, 6, 1.0), std::out_of_range);
+}
+
 // THE COMPUTE TRIPWIRE (native App layer Stage 3e, spec §2.5; our design):
 // while a released compute runs (compute_depth() > 0), a row table must not
 // grow or shrink under the compute's row references.
@@ -69,6 +125,22 @@ TEST(Mirror, RegisterAndUnregisterThrowWhileAComputeIsReleased) {
     EXPECT_LT(f.m.find_by_obj_id(5), 0);
     f.m.unregister_row(s);              // depth 0: allowed again
     EXPECT_FALSE(f.m.valid(s));
+}
+
+// The TEST-ONLY shrink moves every row of a table: refused under a released
+// compute like every other change of a table's storage (A9d fix round 1, M2).
+TEST(Mirror, ShrinkRowTableIsRefusedDuringACompute) {
+    Fixture f;
+    const int64_t h = f.m.register_row(Kind::Object, 1, 1, 5);
+    Mirror::RowTableStats before;
+    ASSERT_TRUE(f.m.row_table_stats(h, &before));
+    compute_depth().fetch_add(1);
+    EXPECT_THROW(f.m.shrink_row_table(h), std::logic_error);
+    compute_depth().fetch_sub(1);
+    Mirror::RowTableStats after;
+    ASSERT_TRUE(f.m.row_table_stats(h, &after));
+    EXPECT_EQ(after.capacity, before.capacity);
+    EXPECT_TRUE(f.m.shrink_row_table(h));  // depth 0: allowed again
 }
 
 TEST(Mirror, StaleHandleRejected) {
@@ -139,6 +211,27 @@ TEST(Mirror, ClearInvalidatesAll) {
     EXPECT_THROW(f.m.set_profile_rows(pr, {}, 0.0), std::invalid_argument);
     EXPECT_EQ(f.m.find_by_obj_id(5), -1);
     EXPECT_FALSE(f.m.valid(o));
+}
+
+// C runtime phase 2 Task 7: a property template's record is a native object
+// its shadow owns, not a mirror row (mirror.h THE NATIVE PROPERTY OBJECT):
+// clear() (a test's combat_clear) keeps it, values and handle; only its
+// shadow's death (unregister_row at the drain) frees it.
+TEST(Mirror, ClearKeepsPropertyRecords) {
+    Fixture f;
+    const int64_t p = f.m.register_row(Kind::Property);
+    f.m.property_mut(p)->MaxCondition = 250.0;
+    f.m.property_mut(p)->members.phaser_width = 0.5;
+    const int64_t o = f.m.register_row(Kind::Object, -1, -1, 5);
+    f.m.clear();
+    EXPECT_FALSE(f.m.valid(o));
+    ASSERT_TRUE(f.m.valid(p));
+    EXPECT_EQ(f.m.property(p)->MaxCondition, 250.0);
+    EXPECT_EQ(f.m.property(p)->members.phaser_width, 0.5);
+    EXPECT_EQ(f.m.get_f(p, Field::MaxCondition), 250.0);
+    f.m.unregister_row(p);
+    EXPECT_FALSE(f.m.valid(p));
+    EXPECT_EQ(f.m.property_mut(p), nullptr);
 }
 
 // ids.unregister(obj_id) / ids.register(obj) (final review M5): an Object
@@ -569,16 +662,21 @@ TEST(MirrorK2, HasShieldsIsDerivedFromMaxShields) {
 
 TEST(MirrorK2, BankAndShieldFields) {
     Fixture f;
+    // A row is one kind (C runtime phase 2 Task 11): the bank's fields on
+    // one row, the generator's on another.
     int64_t s = f.m.register_row(Kind::Subsystem);
+    int64_t g = f.m.register_row(Kind::Subsystem);
     f.m.set_f(s, Field::_length, 3.5);
     f.m.set_f(s, Field::_beam_on_countdown, 0.66);
     f.m.set_f(s, Field::_dwell, 0.125);
-    f.m.set_floats(s, Field::_max_shields, {0, 0, 2.0, 0, 0, 0});
+    f.m.set_floats(g, Field::_max_shields, {0, 0, 2.0, 0, 0, 0});
     const SubsystemRow* r = f.m.subsystem(s);
     EXPECT_EQ(r->_length, 3.5);
-    EXPECT_EQ(r->_beam_on_countdown, 0.66);
-    EXPECT_EQ(r->_dwell, 0.125);
-    EXPECT_EQ(r->has_shields, 1);
+    EXPECT_EQ(r->energy()._beam_on_countdown, 0.66);
+    EXPECT_EQ(r->energy()._dwell, 0.125);
+    EXPECT_EQ(f.m.subsystem(g)->shields().has_shields, 1);
+    EXPECT_THROW(f.m.set_floats(s, Field::_max_shields, {0, 0, 1.0, 0, 0, 0}),
+                 std::invalid_argument);
     int64_t o = f.m.register_row(Kind::Object);
     EXPECT_THROW(f.m.set_f(o, Field::_dwell, 1.0), std::invalid_argument);
 }
@@ -936,7 +1034,7 @@ TEST(MirrorTest, FloatListRoundTrip) {
     f.m.set_floats(s, Field::_reload_timers, timers);
     EXPECT_GT(f.m.epoch(), e);
     EXPECT_TRUE(same_bits(f.m.get_floats(s, Field::_reload_timers), timers));
-    EXPECT_TRUE(same_bits(f.m.subsystem(s)->_reload_timers, timers));
+    EXPECT_TRUE(same_bits(f.m.subsystem(s)->tube()._reload_timers, timers));
 
     // The two lists are independent fields.
     f.m.set_floats(s, Field::_reload_advanced_at, {3.0, -0.0});
@@ -972,18 +1070,26 @@ TEST(MirrorTest, FloatListRoundTrip) {
 
 TEST(MirrorTest, ChargingScalarInputs) {
     Fixture f;
+    // One row per kind (C runtime phase 2 Task 11): a pulse cannon (an
+    // energy field first, then a pulse field widens its record, keeping
+    // it), a tube, a phaser system.
     int64_t s = f.m.register_row(Kind::Subsystem);
+    int64_t t = f.m.register_row(Kind::Subsystem);
+    int64_t p = f.m.register_row(Kind::Subsystem);
     f.m.set_f(s, Field::_recharge_rate, 0.3);
-    f.m.set_f(s, Field::_reload_delay, -0.0);
+    f.m.set_f(t, Field::_reload_delay, -0.0);
     f.m.set_i(s, Field::_watch_checks, 2);
-    f.m.set_i(s, Field::_power_level, 1);
+    f.m.set_i(p, Field::_power_level, 1);
     const SubsystemRow* r = f.m.subsystem(s);
-    EXPECT_EQ(r->_recharge_rate, 0.3);
-    EXPECT_TRUE(std::signbit(r->_reload_delay));
-    EXPECT_EQ(r->_watch_checks, 2);
-    EXPECT_EQ(r->_power_level, 1);
+    EXPECT_EQ(r->kind(), SubsystemKind::PulseWeapon);
+    EXPECT_EQ(r->energy()._recharge_rate, 0.3);
+    EXPECT_TRUE(std::signbit(f.m.subsystem(t)->tube()._reload_delay));
+    EXPECT_EQ(r->pulse()._watch_checks, 2);
+    EXPECT_EQ(f.m.subsystem(p)->phaser_system()._power_level, 1);
+    EXPECT_EQ(f.m.get_i(p, Field::_power_level), 1);
+    EXPECT_THROW(f.m.set_i(t, Field::_power_level, 1), std::invalid_argument);
+    EXPECT_THROW(f.m.set_f(s, Field::_reload_delay, 1.0), std::invalid_argument);
     EXPECT_EQ(f.m.get_f(s, Field::_recharge_rate), 0.3);
-    EXPECT_EQ(f.m.get_i(s, Field::_power_level), 1);
     EXPECT_THROW(f.m.set_i(s, Field::_recharge_rate, 1), std::invalid_argument);
     EXPECT_THROW(f.m.set_f(s, Field::_watch_checks, 1.0),
                  std::invalid_argument);
@@ -1008,14 +1114,14 @@ TEST(MirrorTest, FloatListElementInPlace) {
     Fixture f;
     int64_t s = f.m.register_row(Kind::Subsystem);
     f.m.set_floats(s, Field::_reload_timers, {-1.0, 2.0, 3.0});
-    const double* data = f.m.subsystem(s)->_reload_timers.data();
+    const double* data = f.m.subsystem(s)->tube()._reload_timers.data();
     uint64_t e = f.m.epoch();
     f.m.set_float_at(s, Field::_reload_timers, 1, -0.0);
     EXPECT_GT(f.m.epoch(), e);
     EXPECT_TRUE(same_bits(f.m.get_floats(s, Field::_reload_timers),
                           {-1.0, -0.0, 3.0}));
     // In place: the list is not reallocated.
-    EXPECT_EQ(f.m.subsystem(s)->_reload_timers.data(), data);
+    EXPECT_EQ(f.m.subsystem(s)->tube()._reload_timers.data(), data);
     // Out of range, the wrong field type, the wrong row, a stale handle.
     EXPECT_THROW(f.m.set_float_at(s, Field::_reload_timers, 3, 1.0),
                  std::out_of_range);
@@ -1108,11 +1214,11 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     f.m.set_f(ies, Field::_max_angular_velocity, 0.31);
     f.m.set_f(ies, Field::_max_angular_accel, 0.11);
     const SubsystemRow* q = f.m.subsystem(ies);
-    EXPECT_EQ(q->_power_percentage_wanted, 1.25);
-    EXPECT_EQ(q->_max_speed, 6.3);
-    EXPECT_EQ(q->_max_accel, 1.7);
-    EXPECT_EQ(q->_max_angular_velocity, 0.31);
-    EXPECT_EQ(q->_max_angular_accel, 0.11);
+    EXPECT_EQ(q->powered()._power_percentage_wanted, 1.25);
+    EXPECT_EQ(q->impulse()._max_speed, 6.3);
+    EXPECT_EQ(q->impulse()._max_accel, 1.7);
+    EXPECT_EQ(q->impulse()._max_angular_velocity, 0.31);
+    EXPECT_EQ(q->impulse()._max_angular_accel, 0.11);
 
     // Typed and kinded: an Object field on a Subsystem row, a scalar setter
     // on the setpoint list, and the other way round, all throw.
@@ -1255,7 +1361,7 @@ TEST(Mirror, ArticulationInputs) {
 // nodes and conditions get rows of their own kinds. An AiNode row records
 // its handler kind and stock-class bits (ain_kind / ain_isa); a Condition
 // row has no field yet.
-TEST(Mirror, AiNodeAndConditionRowsRegisterFreeAndClear) {
+TEST(Mirror, AiNodeAndConditionRecordsRegisterFreeAndOutliveClear) {
     Fixture f;
     const int64_t n = f.m.register_row(Kind::AiNode);
     const int64_t c = f.m.register_row(Kind::Condition);
@@ -1287,12 +1393,22 @@ TEST(Mirror, AiNodeAndConditionRowsRegisterFreeAndClear) {
     EXPECT_EQ(n2 & 0xFFFFFFFF, n & 0xFFFFFFFF);
     EXPECT_NE(n2, n);
     EXPECT_EQ(f.m.get_i(n2, Field::ain_kind), 0);       // a fresh row
-    // clear() frees both tables.
+    // clear() keeps both tables (C runtime phase 2 Task 17: an AI node's and
+    // a condition's record is a native object its shadow owns, freed with
+    // it, as a property template's: ClearKeepsPropertyRecords); the Object
+    // row goes.
+    f.m.set_i(n2, Field::ain_status, 2);
     f.m.clear();
+    EXPECT_FALSE(f.m.valid(o));
+    ASSERT_TRUE(f.m.valid(n2));
+    EXPECT_TRUE(f.m.valid(c));
+    EXPECT_EQ(f.m.ai_node(n2)->ain_status, 2);
+    EXPECT_NE(f.m.condition(c), nullptr);
+    f.m.unregister_row(n2);
+    f.m.unregister_row(c);
     EXPECT_FALSE(f.m.valid(n2));
-    EXPECT_FALSE(f.m.valid(c));
-    EXPECT_EQ(f.m.ai_node(n2), nullptr);
-    EXPECT_EQ(f.m.condition(c), nullptr);
+    EXPECT_EQ(f.m.ai_node_mut(n2), nullptr);
+    EXPECT_EQ(f.m.condition_mut(c), nullptr);
 }
 
 // Stage 5c Task 2: an AiNode row owns the walk's scheduling scalars; each
@@ -1442,16 +1558,31 @@ TEST(Mirror, AiNodeHoldsARootsLists) {
     EXPECT_THROW(f.m.set_ids(c, Field::ain_focused, {child}), std::invalid_argument);
 }
 
-// A handle's kind is 3 bits (bit 63 is the sign; plan P4): Condition, 7, is
-// the last kind that fits, and its handles are still positive.
-TEST(Mirror, ConditionIsTheLastKindThatFits) {
+// THE HANDLE LAYOUT (C runtime phase 2 Task 5; mirror.h): the kind is 7
+// bits at 56 (bit 63 the sign), the generation 24 bits at 32. Condition, 7,
+// keeps its handles positive and decodable; Torpedo and Chunk are named but
+// have no table, so they are refused.
+TEST(Mirror, HandleLayoutHasRoomForNewKinds) {
     Fixture f;
     static_assert(static_cast<int>(Kind::Condition) == 7);
-    static_assert(static_cast<int>(Kind::kCount) == 8);
+    static_assert(static_cast<int>(Kind::Torpedo) == 8);
+    static_assert(static_cast<int>(Kind::Chunk) == 9);
+    static_assert(kHandleKindShift == 56);
+    static_assert(static_cast<int>(Kind::kCount) <= kHandleKindLimit);
+    static_assert(kHandleKindLimit >= 16);
     const int64_t c = f.m.register_row(Kind::Condition);
     EXPECT_GT(c, 0);
-    EXPECT_EQ(c >> 60, 7);
+    EXPECT_EQ(c >> 56, 7);
+    EXPECT_EQ(handle_kind(c), 7);
+    EXPECT_TRUE(handle_is_kind(c, 7));
+    EXPECT_FALSE(handle_is_kind(-1, 0x7F));
     EXPECT_EQ(Mirror::kind_of(c), Kind::Condition);
+    EXPECT_THROW(f.m.register_row(Kind::Torpedo), std::invalid_argument);
+    EXPECT_THROW(f.m.register_row(Kind::Chunk), std::invalid_argument);
+    // A handle of a table-less kind is no row, and decodes as a bad kind.
+    const int64_t torp = static_cast<int64_t>(Kind::Torpedo) << kHandleKindShift;
+    EXPECT_FALSE(f.m.valid(torp));
+    EXPECT_THROW(Mirror::kind_of(torp), std::invalid_argument);
 }
 
 // Stage 9+10 Task A1 (spec 2026-11-19-native-app-stage9-10 §4.2 A1): the
@@ -1503,7 +1634,6 @@ TEST(Mirror, AiAndConditionEdgeFields) {
         int64_t initial;
     };
     const Spec specs[] = {
-        {Field::ain_hook, "ain_hook", Kind::AiNode, 2},
         {Field::ain_script_inst_set, "ain_script_inst_set", Kind::AiNode, 0},
         {Field::ain_script_inst_addr, "ain_script_inst_addr", Kind::AiNode, 0},
         {Field::ain_focus_got, "ain_focus_got", Kind::AiNode, 0},

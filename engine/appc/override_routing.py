@@ -30,6 +30,14 @@ def hardpoint_leaf_for_ship(ship) -> "str | None":
         script_name = getter()
     except Exception:
         return None
+    return hardpoint_leaf_for_script(script_name)
+
+
+def hardpoint_leaf_for_script(script_name) -> "str | None":
+    """The HardpointFile leaf the ship script `script_name` names in its
+    GetShipStats (SDK script code), or None (no name, any error). The
+    native articulation leaf_for hands it the name ObjectClass's C GetScript
+    returns (Ruling OVR-1: a patched GetScript is not consulted there)."""
     if not script_name:
         return None
     try:

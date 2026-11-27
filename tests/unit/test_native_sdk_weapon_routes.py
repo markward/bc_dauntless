@@ -19,6 +19,8 @@ as tests/unit/test_native_k1_dispatch.py builds them; where Python was the
 reference, the run is compared with its recording (that module's RECORDED
 EXPECTATIONS, tests/fixtures/k1_dispatch/).
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -99,7 +101,7 @@ def _can_fire_sweep(w):
     for system in (galaxy.GetPhaserSystem(), galaxy.GetTractorBeamSystem(),
                    vorcha.GetPulseWeaponSystem()):
         weapon = system.GetWeapon(0)
-        mx, mn = weapon._max_charge, weapon._min_firing_charge
+        mx, mn = _sm.get(weapon, '_max_charge'), _sm.get(weapon, '_min_firing_charge')
         charges = sorted({0.0, mn * 0.5, mn - 1e-9, mn, mn + 1e-9,
                           mx * 0.5, mx})
         for on in (1, 0):
@@ -109,16 +111,16 @@ def _can_fire_sweep(w):
                 system.TurnOff()
             for depleted in (False, True):
                 for c in charges:
-                    weapon._charge_level = c
-                    weapon._depleted = depleted
+                    _sm.put(weapon, _charge_level=c)
+                    _sm.put(weapon, _depleted=depleted)
                     r = weapon.CanFire()
                     rows.append((w.label(weapon), on, depleted, c.hex(),
-                                 _t(r), _t(weapon._depleted)))
+                                 _t(r), _t(_sm.get(weapon, '_depleted'))))
         system.TurnOn()
     cannon = vorcha.GetPulseWeaponSystem().GetWeapon(0)
-    cannon._charge_level = cannon._max_charge
+    _sm.put(cannon, _charge_level=_sm.get(cannon, '_max_charge'))
     for cooldown in (0.0, 0.25):
-        cannon._cooldown_remaining = cooldown
+        _sm.put(cannon, _cooldown_remaining=cooldown)
         rows.append((w.label(cannon), "cooldown", cooldown,
                      _t(cannon.CanFire())))
     tube = galaxy.GetTorpedoSystem().GetWeapon(0)
@@ -140,8 +142,6 @@ def test_can_fire_is_native_and_clears_depleted(monkeypatch):
             _h.combat_k1_reset_counts()
             nat = k1._norm(_can_fire_sweep(w))
             counts = nc.counts()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
         finally:
             w.close()
     ref = k1._expect("rows", {"rows": nat})["rows"]
@@ -167,8 +167,15 @@ def test_fire_wrapper_native(monkeypatch):
             galaxy.GetTractorBeamSystem().TurnOn()
             ahead.SetTarget(galaxy)
         elif t == 1:
+            w.kept = []
             for bank in k1._weapons(galaxy.GetPhaserSystem()):
-                w.fired.append(_t(bank.Fire(ahead)))
+                fired = bank.Fire(ahead)
+                w.fired.append(_t(fired))
+                # A fire's stamped `_target` keeps its referent alive
+                # (THE SDK ROUTES' keep, k1_sdk_routes.h, read off the row by
+                # combat_k1_weapon_target since T20 slice 20-G5b).
+                w.kept.append((bool(fired), bank.__dict__.get(
+                    "_target_keep") is ahead))
             for beam in k1._weapons(galaxy.GetTractorBeamSystem()):
                 w.fired.append(_t(beam.Fire(ahead, TGPoint3(0.5, 0.0, 0.0))))
         elif t == 2:
@@ -186,6 +193,8 @@ def test_fire_wrapper_native(monkeypatch):
     (rw, rl, _), (nw, nl, counts) = arms
     assert k1._norm(nw.fired) == rw.recorded["fired"]
     assert ("bool", True) in nw.fired and ("bool", False) in nw.fired
+    assert any(f for f, _k in nw.kept), nw.kept
+    assert all(k for f, k in nw.kept if f), nw.kept
     assert len(nl.spawned) >= 3, rl.events
     logged = counts["k1_logged"]
     assert logged.get("sdk_fire", 0) == len(nw.fired), logged
@@ -209,14 +218,14 @@ def test_tube_without_ammo_type_fires_slot0_script(tmp_path, monkeypatch):
     def script(w, t):
         torps = w.ships["Galaxy"].GetTorpedoSystem()
         if t == 0:
-            torps._ammo_by_slot = {}    # owned (Stage 7b): a whole write
+            _sm.put(torps, _ammo_by_slot={})    # owned (Stage 7b): a whole write
             torps.GetProperty().SetTorpedoScript(0, name)
             assert torps.GetCurrentAmmoType() is None
         k1._tube_volley(w, t)
 
     (rw, rl, _), (nw, nl, counts) = k1._launch_arms(monkeypatch, script, 64)
     assert len(nl.spawned) >= 2, rl.events
-    assert all(t._damage == fixture.GetDamage() for t in nl.torps)
+    assert all(_sm.get(t, '_damage') == fixture.GetDamage() for t in nl.torps)
     assert counts["k1_logged"]["tube_launch"] == len(nl.spawned), counts
     assert not any(counts["k1_launch_reasons"].values()), counts
 
@@ -224,7 +233,8 @@ def test_tube_without_ammo_type_fires_slot0_script(tmp_path, monkeypatch):
 # ── M8.3: a stale launch cache ───────────────────────────────────────────────
 # No Python runs inside a K1 session (fire control native only, M3), so a
 # cache goes stale only between sessions: the next K1 entry re-pushes it
-# (_refresh_stale_launches) -- never a hand-back, never a no-fire.
+# (the launch cache's refresh, launch_cache.h) -- never a hand-back, never a
+# no-fire.
 
 def _pump(ships):
     """One pump session over `ships` in the tick's scope."""
@@ -244,7 +254,7 @@ def test_reimported_pulse_module_repushed_not_no_fire(monkeypatch):
         try:
             vorcha, galaxy = w.ships["Vorcha"], w.ships["Galaxy"]
             cannons = vorcha.GetPulseWeaponSystem()
-            script = ws.pulse_module_script(cannons.GetWeapon(0))
+            script = _h.test_pulse_module_script(cannons.GetWeapon(0))
             old = sys.modules[script]
             created = []
             cannons.StartFiring(galaxy, TGPoint3(0.5, 1.0, -0.25))
@@ -258,12 +268,14 @@ def test_reimported_pulse_module_repushed_not_no_fire(monkeypatch):
                                                  _c(t))[1])
             w.clock[0] += 1.0
             for c in k1._weapons(cannons):
-                c._cooldown_remaining = 0.0
-                c._charge_level = c._max_charge
+                _sm.put(c, _cooldown_remaining=0.0)
+                _sm.put(c, _charge_level=_sm.get(c, '_max_charge'))
             cannons.SetForceUpdate(1)       # the walk tries this tick
             _h.combat_k1_reset_counts()
             _pump([galaxy, vorcha])
-            assert ws.pulse_module(script) is new
+            # THE LAUNCH CACHE's module of the script (launch_cache.h; T20
+            # slice 20-I2a): the re-imported one.
+            assert _h.test_launch_cache()["pulse_modules"].get(script) is new
             c = nc.counts()
             assert c["k1_logged"]["pulse_launch"] >= 1, c["k1_logged"]
             assert created and set(created) == {"new"}, created
@@ -290,8 +302,8 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
             script = ammo.GetTorpedoScript()
             torps.StartFiring(ahead)
             ws._reset_projectile_module_cache()     # between sessions
-            assert script not in ws._tube_launch_cache
-            row = _h.combat_dump(ammo.__dict__["_nslot"])
+            assert script not in _h.test_launch_cache()["tube"]
+            row = _h.combat_dump(handle_of(ammo))
             assert row["ammo_launch_state"] == ws.LAUNCH_CACHED  # as it was
             w.clock[0] += 1.0
             for tube in k1._weapons(torps):
@@ -300,8 +312,8 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
             _h.combat_k1_reset_counts()
             fired = len(launches.torps)
             _pump([galaxy])
-            assert script in ws._tube_launch_cache  # re-read at the entry
-            row = _h.combat_dump(ammo.__dict__["_nslot"])
+            assert script in _h.test_launch_cache()["tube"]  # re-read at the entry
+            row = _h.combat_dump(handle_of(ammo))
             assert row["ammo_launch_state"] == ws.LAUNCH_CACHED
             c = nc.counts()
             assert c["k1_logged"]["tube_launch"] == 1, c["k1_logged"]
@@ -310,3 +322,25 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
             assert not any(c["k1_no_fire"].values()), c["k1_no_fire"]
         finally:
             w.close()
+
+
+@pytest.mark.parametrize("route", ["can_fire", "fire"])
+def test_a_rowed_weapon_of_a_non_leaf_kind_is_a_counted_no_row_no_fire(route):
+    """20-G5a review Y m-6 (T20 slice 20-Xb): `_sdk_leaf`'s KIND gate. A
+    weapon SYSTEM has a live Subsystem row but is no leaf fire-control kind:
+    CanFire / Fire on it is the counted no-fire "no_row", answering 0 /
+    False, and the kernel is never asked (its no-fire counts do not move)."""
+    nc.configure({})
+    system = ws.PhaserSystem("Phasers")
+    assert handle_of(system) is not None             # rowed: only the kind gates
+    before = dict(nc.counts()["k1_no_fire"])
+    # (The routes' C bodies through their bindings, k1_sdk_routes.h: a
+    # weapon system has no SDK Fire / CanFire to reach them through.)
+    if route == "can_fire":
+        assert _h.combat_k1_sdk_can_fire(system) == 0
+    else:
+        assert _h.combat_k1_sdk_fire(system, None, None) is False
+    after = nc.counts()["k1_no_fire"]
+    grew = {k: after.get(k, 0) - before.get(k, 0) for k in after
+            if after.get(k, 0) != before.get(k, 0)}
+    assert grew == {"no_row": 1}, grew

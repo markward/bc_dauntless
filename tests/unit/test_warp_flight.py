@@ -1,4 +1,6 @@
-"""engine/appc/warp_flight.py — one in-system warp flight for every ship.
+"""One in-system warp flight for every ship: the native travel since C
+runtime phase 2 Task 15 (native/src/host/travel_native.h; the deleted
+engine/appc/warp_flight.py), driven here through its bindings.
 
 ShipClass.InSystemWarp (SDK AI/PlainAI/Intercept.py) keeps its contract; the
 per-tick motion underneath is a WarpFlight: planned in system coordinates,
@@ -20,11 +22,31 @@ from engine.appc.sets import SetClass_Create
 from tests.helpers.motion_stage import step_motion
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
-from engine.appc import warp_flight
-from engine.appc.warp_flight import WarpFlight
+import _dauntless_host as _h
+from _dauntless_host import warp_flight_of
 from engine.systems import resolve
-from engine.systems.warp_path import HEADING_DASH_GUPS, Obstacle, clearance_gu
+from tests.helpers.warp_planner_native import (
+    HEADING_DASH_GUPS, Obstacle, clearance_gu, comfort_gu)
+from tests.helpers import ship_members
+
+WarpFlight = _h.WarpFlight
+
+
+class warp_flight:
+    """The deleted module's reads, over the native travel's bindings."""
+    to_system = staticmethod(_h.warp_to_system)
+    to_local = staticmethod(_h.warp_to_local)
+    AI_WARP_TURN_RATE_RAD_S = _h.WARP_AI_TURN_RATE_RAD_S
+
+    @staticmethod
+    def obstacles_for(ship):
+        return [Obstacle(*o) for o in _h.warp_obstacles_for(ship)]
+
+    @staticmethod
+    def _chord_clear(p, q, obstacles, comfort=True, hold=False):
+        return _h.warp_line_clear(p, q, obstacles, comfort, hold)
 from tests.helpers.mapped_regions import load_region
+from tests.helpers import event_posts
 
 _DT = 1.0 / 60.0
 
@@ -43,7 +65,7 @@ def teardown_function(_):
 def posted(monkeypatch):
     """Every event the engine posts during the test, in order."""
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 
@@ -60,7 +82,7 @@ def _make_ship(xyz=(0.0, 0.0, 0.0), pSet=None, name="ship") -> ShipClass:
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
-    s._impulse_engine_subsystem = ies
+    ship_members.put(s, _impulse_engine_subsystem=ies)
     return s
 
 
@@ -77,7 +99,7 @@ def _xyz(p):
 def _fly(ship, max_ticks=200_000, each=None):
     """Advance the integrator until the flight ends; `each(ship)` per tick."""
     for _ in range(max_ticks):
-        if ship._insystem_warp_transit is None:
+        if warp_flight_of(ship) is None:
             return
         step_motion(ship, _DT)
         if each is not None:
@@ -112,11 +134,11 @@ def _old_straight_line(ship_xyz, target_xyz, drop, warp_speed, current_speed):
 
 def test_setless_ship_keeps_todays_arrival_speed_and_exit():
     ship = _make_ship()
-    ship._current_speed = 3.0
+    ship_members.put(ship, _current_speed=3.0)
     target = _make_ship((0.0, 1000.0, 0.0), name="target")
 
     assert ship.InSystemWarp(target, 295.0) == 1
-    assert isinstance(ship._insystem_warp_transit, WarpFlight)
+    assert isinstance(warp_flight_of(ship), WarpFlight)
     step_motion(ship, _DT)
     # The fixed in-system warp speed, whatever the ship's impulse.
     assert ship.GetVelocity().y == pytest.approx(400.0)
@@ -124,8 +146,8 @@ def test_setless_ship_keeps_todays_arrival_speed_and_exit():
 
     assert _xyz(ship.GetTranslate()) == pytest.approx((0.0, 705.0, 0.0))
     v = ship.GetVelocity()
-    assert v.y == pytest.approx(ship._current_speed)
-    assert ship._current_speed == 3.0
+    assert v.y == pytest.approx(ship_members.get(ship, "_current_speed"))
+    assert ship_members.get(ship, "_current_speed") == 3.0
     assert ship.IsDoingInSystemWarp() == 0
 
 
@@ -201,7 +223,7 @@ def test_ship_faces_the_path_tangent_every_tick_of_a_curved_flight():
     cosines, headings = [], []
 
     def check(s):
-        if s._insystem_warp_transit is None:
+        if warp_flight_of(s) is None:
             return                       # the exit tick carries impulse speed
         v = s.GetVelocity()
         n = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
@@ -237,7 +259,7 @@ def test_routed_flight_posts_true_once_and_false_once(posted):
     evts = _of_type(posted, App.ET_IN_SYSTEM_WARP)
     assert [e.GetBool() for e in evts] == [1, 0]
     assert all(e.GetDestination() is ship for e in evts)
-    assert ship._insystem_warp_transit is None
+    assert warp_flight_of(ship) is None
 
 
 # ── 6. Review Focus 5: an unobstructed same-set warp is today's trajectory ─
@@ -247,14 +269,14 @@ def test_unobstructed_same_set_warp_is_byte_for_byte_the_old_trajectory():
     start = (12.5, -40.25, 3.0)
     goal = (310.0, 3000.0, -77.0)
     ship = _make_ship(start, pSet, "ship")
-    ship._current_speed = 4.2
+    ship_members.put(ship, _current_speed=4.2)
     target = _make_ship(goal, pSet, "target")
     # Face the target exactly so the facing gate passes.
     d = TGPoint3(*(g - s for g, s in zip(goal, start)))
     ship.AlignToVectors(d, TGPoint3(0.0, 0.0, 1.0))
 
     expected, v_end = _old_straight_line(start, goal, 295.0,
-                                         ShipClass.IN_SYSTEM_WARP_SPEED_GUPS, 4.2)
+                                         _h.WARP_AI_SPEED_GUPS, 4.2)
     assert ship.InSystemWarp(target, 295.0) == 1
     got = []
     _fly(ship, each=lambda s: got.append(_xyz(s.GetTranslate())))
@@ -273,9 +295,8 @@ def test_heading_flight_drops_out_at_the_standoff_with_engaged_impulse():
     planet.SetTranslateXYZ(0.0, 50000.0, 0.0)
     ship = _make_ship((0.0, 0.0, 0.0), pSet, "ship")
 
-    flight = WarpFlight(heading=(0.0, 1.0, 0.0), speed_policy="heading",
-                        exit_policy="engaged_impulse", engaged_speed=5.0)
-    ship.begin_warp_flight(flight)
+    flight = _h.warp_make_heading_flight((0.0, 1.0, 0.0), 5.0, {})
+    _h.warp_start_flight(ship, flight)
     assert ship.IsDoingInSystemWarp() == 1
     step_motion(ship, _DT)
     assert ship.GetVelocity().y == pytest.approx(HEADING_DASH_GUPS)
@@ -286,7 +307,7 @@ def test_heading_flight_drops_out_at_the_standoff_with_engaged_impulse():
     assert flight.ended_reason == "body"
     assert flight.drop_point == pytest.approx((0.0, 48000.0, 0.0))
     assert _xyz(ship.GetVelocity()) == pytest.approx((0.0, 5.0, 0.0))
-    assert ship._current_speed == 5.0
+    assert ship_members.get(ship, "_current_speed") == 5.0
 
 
 def test_heading_flight_uses_the_callers_standoff():
@@ -297,9 +318,10 @@ def test_heading_flight_uses_the_callers_standoff():
     planet.SetTranslateXYZ(0.0, 50000.0, 0.0)
     ship = _make_ship((0.0, 0.0, 0.0), pSet, "ship")
 
-    flight = WarpFlight(heading=(0.0, 1.0, 0.0), speed_policy="heading",
-                        exit_policy="rest", standoff_of=lambda o: 7000.0)
-    ship.begin_warp_flight(flight)
+    # The caller's standoff for the body (a Warp on Heading's table; the
+    # exit keeps engaged impulse, here 0: at rest).
+    flight = _h.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {"Rock": 7000.0})
+    _h.warp_start_flight(ship, flight)
     _fly(ship)
 
     assert _xyz(ship.GetTranslate()) == pytest.approx((0.0, 43000.0, 0.0))
@@ -311,12 +333,11 @@ def test_heading_flight_uses_the_callers_standoff():
 def test_point_destination_arrives_along_end_dir_at_rest():
     pSet = _plain_set("Arena")
     ship = _make_ship((0.0, 0.0, 0.0), pSet, "ship")
-    ship._current_speed = 9.0
+    ship_members.put(ship, _current_speed=9.0)
     end, end_dir = (30000.0, 30000.0, 0.0), (1.0, 0.0, 0.0)
 
-    flight = WarpFlight(target=(end, end_dir), speed_policy="set_course",
-                        exit_policy="rest")
-    ship.begin_warp_flight(flight)
+    flight = _h.warp_make_set_course_flight(end, None, end_dir)
+    _h.warp_start_flight(ship, flight)
     ticks = [0]
     _fly(ship, each=lambda s: ticks.__setitem__(0, ticks[0] + 1))
 
@@ -326,7 +347,7 @@ def test_point_destination_arrives_along_end_dir_at_rest():
     f = ship.GetWorldRotation().GetCol(1)
     assert _xyz(f) == pytest.approx(end_dir, abs=1e-6)
     assert _xyz(ship.GetVelocity()) == pytest.approx((0.0, 0.0, 0.0))
-    assert ship._current_speed == 0.0
+    assert ship_members.get(ship, "_current_speed") == 0.0
     assert flight.ended_reason == "arrived"
 
 
@@ -356,7 +377,7 @@ def test_stop_in_system_warp_marks_the_flight_aborted():
     ship = _make_ship()
     target = _make_ship((0.0, 1000.0, 0.0), name="target")
     ship.InSystemWarp(target, 295.0)
-    flight = ship._insystem_warp_transit
+    flight = warp_flight_of(ship)
     ship.StopInSystemWarp()
     assert flight.ended_reason == "aborted"
     assert ship.IsDoingInSystemWarp() == 0
@@ -369,7 +390,7 @@ def test_stop_in_system_warp_marks_the_flight_aborted():
 # down, and the tick budgets up, by this ratio -- otherwise a target drifting
 # faster than the warp can never be caught (20 GU a tick = 1,200 GU/s; real
 # targets move at impulse, <= ~20 GU/s).
-_SCALE = ShipClass.IN_SYSTEM_WARP_SPEED_GUPS / 630.0
+_SCALE = _h.WARP_AI_SPEED_GUPS / 630.0
 
 @pytest.mark.parametrize("drift", [0.0, 1.5, -1.5, 4.0])
 def test_ai_flight_round_a_body_turns_smoothly_as_its_target_drifts(drift, monkeypatch):
@@ -378,16 +399,6 @@ def test_ai_flight_round_a_body_turns_smoothly_as_its_target_drifts(drift, monke
     drifts: no flip-flop onto the straight chord mid-curve, every R8 re-plan
     sets off along the heading already flown, and the body keeps the comfort
     margin."""
-    from engine.systems import warp_path
-    from engine.systems.warp_path import comfort_gu
-    plans = []
-
-    def spy(*args, **kwargs):
-        path = warp_path.plan_path(*args, **kwargs)
-        plans.append((len(headings), path.tangent_at(0.0)))
-        return path
-
-    monkeypatch.setattr(warp_flight, "plan_path", spy)
     pSet = _plain_set("Arena")
     planet = Planet_Create(1000.0, "")
     planet.SetName("Rock")
@@ -403,15 +414,19 @@ def test_ai_flight_round_a_body_turns_smoothly_as_its_target_drifts(drift, monke
         p = target.GetTranslate()
         target.SetTranslateXYZ(p.x + drift * _SCALE, p.y, p.z)
         gaps.append(math.dist(_xyz(s.GetTranslate()), (0.0, 10000.0, 0.0)))
-        if s._insystem_warp_transit is None:
+        if warp_flight_of(s) is None:
             return
         v = s.GetVelocity()
         n = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
         headings.append(math.atan2(v.x, v.y))
         dirs.append((v.x / n, v.y / n, v.z / n))
-        modes.append(s._insystem_warp_transit._path is None)
+        modes.append(warp_flight_of(s)._path is None)
+        flight[0] = warp_flight_of(s)
 
+    flight = [None]
     _fly(ship, each=each)
+    # Each plan the flight made: (its tick, its first tangent).
+    plans = flight[0]._plans
 
     assert max(headings) - min(headings) > 0.3, "flight was not curved"
     # Curved, then (once the live drop point is in clear view) straight at
@@ -433,7 +448,7 @@ def test_ai_flight_round_a_body_turns_smoothly_as_its_target_drifts(drift, monke
 
 # ── 12. The drop edge is measured from the LIVE target (review of b80085ba) ─
 
-_AI_STEP_GU = ShipClass.IN_SYSTEM_WARP_SPEED_GUPS * _DT   # one tick of AI warp travel
+_AI_STEP_GU = _h.WARP_AI_SPEED_GUPS * _DT   # one tick of AI warp travel
 
 
 def _heading_change(a, b):
@@ -525,7 +540,7 @@ def test_a_target_crossing_the_ship_turns_the_nose_instead_of_snapping():
 def test_the_flight_and_the_planner_agree_on_a_clear_line_at_the_boundary(offset):
     """One keep-out test for both: a line the planner draws straight is one
     the flight flies straight, to the last tolerance."""
-    from engine.systems import warp_path
+    from tests.helpers import warp_planner_native as warp_path
     body = [Obstacle("B", (50000.0, offset, 0.0), 3000.0)]   # comfort reach 7,000
     planned = warp_path.plan_path((0.0, 0.0, 0.0), (100000.0, 0.0, 0.0), body)
     straight = not planned.smooth and planned.length_gu == pytest.approx(100000.0)

@@ -38,6 +38,7 @@ native: a shield crossing's count moves with the test order), so
 ``_stage_trace``'s digest leaves the entry counts out. A test-isolation
 smell older than Stage 3e, not caused by it; not chased here.
 """
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
@@ -57,11 +58,10 @@ def _clean():
 
 
 def test_combat_scene_runs_every_piece_natively():
-    log, handled, counts, events, skips, rigged, audit = run()
+    log, handled, counts, events, skips, rigged = run()
     assert counts["stages"] == TICKS, counts
     assert len(log) == TICKS
     assert skips == {}, skips
-    assert audit == [], audit
     # Every shield, power, cloak, repair and articulation piece ran
     # natively (articulation: each rigged ship every stage, no Python
     # tick_ship), and their SDK events were queued and delivered inside the
@@ -91,16 +91,6 @@ def test_combat_scene_runs_every_piece_natively():
                for e in evs), "no stage-posted event besides ours"
 
 
-def test_scene_audit_is_clean(monkeypatch):
-    """The scene under the audit: no skip, and every mirrored field the
-    Python objects still hold agrees with its row (the fields the stage
-    writes are owned by the rows, Stage 3a, so they leave the audit)."""
-    monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
-    _log, _handled, _counts, _events, skips, _rigged, audit = run()
-    assert skips == {}, skips
-    assert audit == [], audit
-
-
 def test_a_ship_whose_shields_start_at_zero_gets_float_ramps():
     """A face never ramped holds None in Python; its first ramp must land as
     a float even when it is 0.0 (the native stage must not skip it as
@@ -113,8 +103,8 @@ def test_a_ship_whose_shields_start_at_zero_gets_float_ramps():
                 gen = ship.GetShields()
                 if gen is None:
                     continue
-                gen._current_shields = [0.0] * 6
-                gen._ramp_fraction = [None] * 6
+                _sm.put(gen, _current_shields=[0.0] * 6)
+                _sm.put(gen, _ramp_fraction=[None] * 6)
                 gens.append(gen)
             assert gens
             for _ in range(60):
@@ -124,11 +114,8 @@ def test_a_ship_whose_shields_start_at_zero_gets_float_ramps():
                 effect_queue.boundary()
                 nc.drain(boundary=True)
             for gen in gens:
-                assert all(isinstance(r, float) for r in gen._ramp_fraction), \
-                    gen._ramp_fraction
-            nc._failures.clear()
-            nc.audit_mirror()
-            assert list(nc._failures) == [], nc._failures
+                assert all(isinstance(r, float) for r in _sm.get(gen, '_ramp_fraction')), \
+                    _sm.get(gen, '_ramp_fraction')
         finally:
             world.close()
 
@@ -141,11 +128,11 @@ def _python_roster():
     ``g_kSetManager._sets`` order, each set's ``_objects`` in slot order with
     multiplicity, its ships that are not rocks; sets with none passed)."""
     from engine.appc.ships import ShipClass
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import is_rock
     out = []
     for _name, pSet in list(App.g_kSetManager._sets.items()):
         ships = [o for o in list(getattr(pSet, "_objects", {}).values())
-                 if isinstance(o, ShipClass) and not isinstance(o, RockClass)]
+                 if isinstance(o, ShipClass) and not is_rock(o)]
         if ships:
             out.append(ships)
     return out
@@ -153,7 +140,7 @@ def _python_roster():
 
 # sha256 of _stage_trace's JSON, recorded on HEAD 35e3ff2b8 (the stage's
 # roster built in Python by ship_iter.iter_non_rock_ship_sets, handles read
-# from `_nslot`), by this very trace code, before the roster went native.
+# from the handle), by this very trace code, before the roster went native.
 _HEAD_STAGE = {
     "native_subsystems_scene":
         "257ad5b1abac16eef6edac94b5a15a7e0f06221db65aa22995953be6404f1a87",

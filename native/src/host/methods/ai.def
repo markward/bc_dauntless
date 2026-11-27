@@ -1,0 +1,289 @@
+// native/src/host/methods/ai.def -- the ai family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"), EXTENSION(Class, Name, "ours: why"). The registry
+// (method_table.cc) is generated from it; c_getters.install asks for a
+// class's entries. Edit here only; tests/unit/test_method_table.py checks it
+// against BC's surface.
+//
+// C runtime phase 2 Task 17: every method of engine/appc/ai.py's node,
+// condition and handler classes, over the native record
+// (ai_native_objects.h). An entry sits on the class the deleted Python
+// method sat on (the surface is unchanged); where that is not on BC's own
+// surface it is an EXTENSION (ours, pinned).
+
+// ── TGCondition ─────────────────────────────────────────────────────────────
+METHOD(TGCondition, GetObjID, cond_get_obj_id, METH_NOARGS)
+DOC(TGCondition, GetObjID,
+    "The condition's object id (one counter with every TGObject's: E2M0.py:156\n"
+    "finds a condition by it; ten SDK conditions register external functions\n"
+    "under it).")
+METHOD(TGCondition, GetStatus, cond_get_status, METH_NOARGS)
+DOC(TGCondition, GetStatus, "The status, an int (SetStatus stores int(status)).")
+METHOD(TGCondition, SetStatus, cond_set_status, METH_O)
+DOC(TGCondition, SetStatus,
+    "int(status); on a change: each live handler's ConditionChanged(self)\n"
+    "while active, then ET_AI_CONDITION_CHANGED (the int, source and\n"
+    "destination the condition) through App.g_kEventManager's C AddEvent.")
+METHOD(TGCondition, AddHandler, cond_add_handler, METH_O)
+DOC(TGCondition, AddHandler,
+    "Watch the condition: held weakly (a handler that cannot be weakly\n"
+    "referenced, strongly); a handler already watching is not added again.")
+METHOD(TGCondition, RemoveHandler, cond_remove_handler, METH_O)
+DOC(TGCondition, RemoveHandler, "The first entry naming the handler, removed.")
+METHOD(TGCondition, IsActive, cond_is_active, METH_NOARGS)
+DOC(TGCondition, IsActive,
+    "1 if the condition is active (SetActive; an AI tree activates its\n"
+    "ConditionalAI's conditions when the node becomes active in the tree;\n"
+    "a ConditionEventCreator when it observes one), else 0.\n"
+    "SDK callers guard on it: `if pCondition.IsActive():`.")
+METHOD(TGCondition, SetActive, cond_set_active, METH_FASTCALL)
+DOC(TGCondition, SetActive, "Activate (any arguments are ignored).")
+METHOD(TGCondition, SetInactive, cond_set_inactive, METH_FASTCALL)
+DOC(TGCondition, SetInactive, "Deactivate (any arguments are ignored).")
+
+// ── TGConditionHandler ──────────────────────────────────────────────────────
+METHOD(TGConditionHandler, ConditionChanged, handler_condition_changed, METH_O)
+DOC(TGConditionHandler, ConditionChanged, "A watched condition changed: nothing (a handler class says what).")
+
+// ── ConditionScript ─────────────────────────────────────────────────────────
+METHOD(ConditionScript, GetConditionScript, cs_get_condition_script, METH_NOARGS)
+DOC(ConditionScript, GetConditionScript,
+    "The condition's script instance (the class the module named, made with\n"
+    "(self, *args)), or None when it could not be made (AI/Compound/\n"
+    "Defend.py:18 reads its target list through it).")
+METHOD(ConditionScript, RegisterExternalFunctions, cs_register_external_functions, METH_O)
+DOC(ConditionScript, RegisterExternalFunctions,
+    "The script instance's own RegisterExternalFunctions(pAI), if it has one\n"
+    "(an Exception it raises is logged and swallowed): ConditionalAI.AddCondition\n"
+    "calls it.")
+EXTENSION(ConditionScript, RegisterExternalFunctions, "ours: AddCondition's wiring of a condition's external functions (BC's C++ did it)")
+METHOD(ConditionScript, GetModuleName, cs_get_module_name, METH_NOARGS)
+DOC(ConditionScript, GetModuleName, "The script module's dotted name, as given.")
+EXTENSION(ConditionScript, GetModuleName, "ours: the AI inspector's read")
+METHOD(ConditionScript, GetClassName, cs_get_class_name, METH_NOARGS)
+DOC(ConditionScript, GetClassName, "The script class's name, as given.")
+EXTENSION(ConditionScript, GetClassName, "ours: the AI inspector's read")
+METHOD(ConditionScript, GetArguments, cs_get_arguments, METH_NOARGS)
+DOC(ConditionScript, GetArguments, "The script's extra arguments, a tuple.")
+EXTENSION(ConditionScript, GetArguments, "ours: the AI inspector's read")
+METHOD(ConditionScript, SetActive, cs_set_active, METH_FASTCALL)
+DOC(ConditionScript, SetActive,
+    "Activate, then the script instance's Activate() if it has one (an\n"
+    "Exception is logged and swallowed): ConditionTimer re-arms there.")
+METHOD(ConditionScript, SetInactive, cs_set_inactive, METH_FASTCALL)
+DOC(ConditionScript, SetInactive, "Deactivate, then the script instance's Deactivate() if it has one.")
+
+// ── ArtificialIntelligence ──────────────────────────────────────────────────
+METHOD(ArtificialIntelligence, GetID, ai_get_id, METH_NOARGS)
+DOC(ArtificialIntelligence, GetID, "The node's AI id (ArtificialIntelligence_GetAIByID finds it).")
+METHOD(ArtificialIntelligence, GetName, ai_get_name, METH_NOARGS)
+DOC(ArtificialIntelligence, GetName, "The node's name, a str.")
+METHOD(ArtificialIntelligence, GetShip, ai_get_ship, METH_NOARGS)
+DOC(ArtificialIntelligence, GetShip, "The ship this AI node drives.")
+METHOD(ArtificialIntelligence, GetObject, ai_get_ship, METH_NOARGS)
+DOC(ArtificialIntelligence, GetObject, "GetShip's alias.")
+METHOD(ArtificialIntelligence, GetAllAIsInTree, ai_get_all_ais_in_tree, METH_NOARGS)
+DOC(ArtificialIntelligence, GetAllAIsInTree,
+    "[self] then every node beneath, depth first: a container's children in\n"
+    "list order, then a contained node (SelectTarget's `[1:]` skips self).")
+METHOD(ArtificialIntelligence, GetFocusAIs, ai_get_focus_ais, METH_NOARGS)
+DOC(ArtificialIntelligence, GetFocusAIs, "The nodes of GetAllAIsInTree that have focus.")
+METHOD(ArtificialIntelligence, IsActive, ai_is_active, METH_NOARGS)
+DOC(ArtificialIntelligence, IsActive, "1 if the status is US_ACTIVE, else 0.")
+METHOD(ArtificialIntelligence, Pause, ai_pause, METH_NOARGS)
+DOC(ArtificialIntelligence, Pause, "Paused (IsPaused reads 1).")
+METHOD(ArtificialIntelligence, Unpause, ai_unpause, METH_NOARGS)
+DOC(ArtificialIntelligence, Unpause, "Not paused.")
+METHOD(ArtificialIntelligence, Reset, ai_reset, METH_NOARGS)
+DOC(ArtificialIntelligence, Reset,
+    "US_ACTIVE, due at once, then the script (or preprocessing) instance's\n"
+    "Reset() if it has one (an Exception is logged and swallowed).")
+METHOD(ArtificialIntelligence, SetInterruptable, ai_set_interruptable, METH_O)
+DOC(ArtificialIntelligence, SetInterruptable, "bool(v).")
+METHOD(ArtificialIntelligence, IsInterruptable, ai_is_interruptable, METH_NOARGS)
+DOC(ArtificialIntelligence, IsInterruptable,
+    "1 if the node is interruptable (SetInterruptable; default 1), else 0.\n"
+    "A PreprocessingAI over an ACTIVE contained node that is not\n"
+    "interruptable skips its preprocessor (AI/Compound/Defend.py,\n"
+    "CallDamageAI.py set it); the native walk reads `_interruptable`\n"
+    "for that itself.")
+METHOD(ArtificialIntelligence, HasFocus, ai_has_focus, METH_NOARGS)
+DOC(ArtificialIntelligence, HasFocus,
+    "1 if the node is on the active dispatch path (the walk sets the\n"
+    "focus latch on every node it reaches), else 0.")
+METHOD(ArtificialIntelligence, IsPaused, ai_is_paused, METH_NOARGS)
+DOC(ArtificialIntelligence, IsPaused, "1 if the node is paused (Pause / Unpause), else 0.")
+METHOD(ArtificialIntelligence, CallExternalFunction, ai_call_external_function, METH_FASTCALL)
+DOC(ArtificialIntelligence, CallExternalFunction,
+    "CallExternalFunction(name, *args): each mapping registered under name,\n"
+    "in order: its FunctionName (else Name) called with args on the\n"
+    "condition the CodeID names (its script instance), else on the node's\n"
+    "own instance (a PlainAI's script, a PreprocessingAI's preprocessor);\n"
+    "a mapping with nothing to call is skipped.")
+METHOD(ArtificialIntelligence, RegisterExternalFunction, ai_register_external_function, METH_FASTCALL)
+DOC(ArtificialIntelligence, RegisterExternalFunction,
+    "RegisterExternalFunction(name, mapping): the SDK's mapping kept as\n"
+    "itself (read at call time); one with the same (CodeID, function name)\n"
+    "already registered is not added again.")
+METHOD(ArtificialIntelligence, UnregisterExternalFunction, ai_unregister_external_function, METH_FASTCALL)
+DOC(ArtificialIntelligence, UnregisterExternalFunction,
+    "UnregisterExternalFunction(name, mapping=None): every mapping under\n"
+    "name when None, else the one with the same (CodeID, function name).")
+METHOD(ArtificialIntelligence, GetExternalFunctions, ai_get_external_functions, METH_NOARGS)
+DOC(ArtificialIntelligence, GetExternalFunctions, "name -> a list of the registered mappings (a copy).")
+EXTENSION(ArtificialIntelligence, GetExternalFunctions, "ours: introspection (the AI inspector, the contracts)")
+METHOD(ArtificialIntelligence, SetInactive, ai_set_inactive, METH_NOARGS)
+DOC(ArtificialIntelligence, SetInactive,
+    "The tree-activation edge down (BaseAI vtable +0x24): when active in the\n"
+    "tree, no longer, then the node's deactivation hook.")
+EXTENSION(ArtificialIntelligence, SetInactive, "ours: the tree detach's edge (BC's vtable call, no App binding)")
+METHOD(ArtificialIntelligence, _on_activated, ai_on_activated, METH_NOARGS)
+DOC(ArtificialIntelligence, _on_activated, "The tree-activation hook: nothing on the base.")
+EXTENSION(ArtificialIntelligence, _on_activated, "ours: the walk's activation edge hook (its C body runs; a subclass's own is never called, Ruling OVR-1)")
+METHOD(ArtificialIntelligence, _on_deactivated, ai_on_deactivated, METH_NOARGS)
+DOC(ArtificialIntelligence, _on_deactivated, "The tree-deactivation hook: nothing on the base.")
+EXTENSION(ArtificialIntelligence, _on_deactivated, "ours: the walk's activation edge hook (its C body runs; a subclass's own is never called, Ruling OVR-1)")
+METHOD(ArtificialIntelligence, ForceUpdate, ai_force_update, METH_NOARGS)
+DOC(ArtificialIntelligence, ForceUpdate,
+    "Due at once: the next walk that reaches the node runs it (a sleeping\n"
+    "tree is not woken: up to AI_MAX_SLEEP_TICKS later).")
+EXTENSION(ArtificialIntelligence, ForceUpdate, "ours: BC binds it on PreprocessingAI; any node reschedules here (one body on the base)")
+
+// ── PlainAI ─────────────────────────────────────────────────────────────────
+METHOD(PlainAI, SetScriptModule, plain_set_script_module, METH_O)
+DOC(PlainAI, SetScriptModule,
+    "Import AI.PlainAI.<name> and make <name>(self) the script instance; the\n"
+    "engine's data bag when the module or class is missing.")
+METHOD(PlainAI, GetScriptModule, plain_get_script_module, METH_NOARGS)
+DOC(PlainAI, GetScriptModule, "The script module's name, as given (\"\" before SetScriptModule).")
+EXTENSION(PlainAI, GetScriptModule, "ours: orbit_altitude and the shuttle service identify a leaf by it")
+METHOD(PlainAI, GetScriptInstance, plain_get_script_instance, METH_NOARGS)
+DOC(PlainAI, GetScriptInstance, "The script instance (an engine data bag is made when there is none).")
+METHOD(PlainAI, SetScriptInstance, plain_set_script_instance, METH_O)
+DOC(PlainAI, SetScriptInstance, "The script instance, as given (None for none).")
+METHOD(PlainAI, StopCallingActivate, ai_no_op, METH_FASTCALL)
+DOC(PlainAI, StopCallingActivate, "Nothing (our walk never calls Activate on a leaf).")
+
+// ── PriorityListAI ──────────────────────────────────────────────────────────
+METHOD(PriorityListAI, AddAI, pl_add_ai, METH_FASTCALL | METH_KEYWORDS)
+DOC(PriorityListAI, AddAI,
+    "AddAI(ai, priority=0): (int(priority), ai) appended, the list stably\n"
+    "sorted by priority (lowest first).")
+METHOD(PriorityListAI, RemoveAI, pl_remove_ai, METH_O)
+DOC(PriorityListAI, RemoveAI, "Every entry naming ai, removed (a new list).")
+METHOD(PriorityListAI, RemoveAIByPriority, pl_remove_ai_by_priority, METH_O)
+DOC(PriorityListAI, RemoveAIByPriority, "Every entry of priority int(p), removed (a new list).")
+METHOD(PriorityListAI, GetAIs, pl_get_ais, METH_NOARGS)
+DOC(PriorityListAI, GetAIs, "The children in priority order (a fresh list).")
+EXTENSION(PriorityListAI, GetAIs, "ours: the AI inspector's read")
+
+// ── SequenceAI ──────────────────────────────────────────────────────────────
+METHOD(SequenceAI, AddAI, seq_add_ai, METH_O)
+DOC(SequenceAI, AddAI, "ai appended.")
+METHOD(SequenceAI, RemoveAI, seq_remove_ai, METH_O)
+DOC(SequenceAI, RemoveAI, "The first child equal to ai, removed.")
+METHOD(SequenceAI, RemoveAIByIndex, seq_remove_ai_by_index, METH_O)
+DOC(SequenceAI, RemoveAIByIndex, "The child at int(index), removed when in range.")
+METHOD(SequenceAI, GetAI, seq_get_ai, METH_O)
+DOC(SequenceAI, GetAI, "The child at int(index), or None when out of range.")
+METHOD(SequenceAI, SetLoopCount, seq_set_loop_count, METH_O)
+DOC(SequenceAI, SetLoopCount, "int(n) passes (-1 forever); the remaining count restarts.")
+METHOD(SequenceAI, GetLoopCount, seq_get_loop_count, METH_NOARGS)
+DOC(SequenceAI, GetLoopCount, "The loop count SetLoopCount gave (1 before).")
+METHOD(SequenceAI, SetResetIfInterrupted, seq_set_reset_if_interrupted, METH_O)
+DOC(SequenceAI, SetResetIfInterrupted, "bool(v), stored (no tree we run depends on it).")
+METHOD(SequenceAI, SetDoubleCheckAllDone, seq_set_double_check_all_done, METH_O)
+DOC(SequenceAI, SetDoubleCheckAllDone, "bool(v), stored (no tree we run depends on it).")
+METHOD(SequenceAI, SetSkipDormant, seq_set_skip_dormant, METH_O)
+DOC(SequenceAI, SetSkipDormant, "bool(v): a dormant child is skipped, not held on.")
+
+// ── RandomAI ────────────────────────────────────────────────────────────────
+METHOD(RandomAI, AddAI, rnd_add_ai, METH_O)
+DOC(RandomAI, AddAI, "ai appended, and to the children not yet drawn this cycle.")
+METHOD(RandomAI, GetAIs, rnd_get_ais, METH_NOARGS)
+DOC(RandomAI, GetAIs, "The children (a fresh list).")
+EXTENSION(RandomAI, GetAIs, "ours: the AI inspector's read")
+
+// ── PreprocessingAI ─────────────────────────────────────────────────────────
+METHOD(PreprocessingAI, SetContainedAI, node_set_contained_ai, METH_O)
+DOC(PreprocessingAI, SetContainedAI, "The node the preprocessor guards.")
+METHOD(PreprocessingAI, GetContainedAI, node_get_contained_ai, METH_NOARGS)
+DOC(PreprocessingAI, GetContainedAI, "The contained node, or None.")
+METHOD(PreprocessingAI, SetPreprocessingMethod, pre_set_preprocessing_method, METH_FASTCALL)
+DOC(PreprocessingAI, SetPreprocessingMethod,
+    "SetPreprocessingMethod(method) with the engine's data bag as the\n"
+    "instance, or SetPreprocessingMethod(instance, method): the instance\n"
+    "(ai_optimized.optimized_version_of's answer for it) gets pCodeAI = self\n"
+    "and its CodeAISet() is called. A trailing \"()\" of the method name is\n"
+    "dropped.")
+METHOD(PreprocessingAI, GetPreprocessingInstance, pre_get_preprocessing_instance, METH_NOARGS)
+DOC(PreprocessingAI, GetPreprocessingInstance, "The preprocessing instance (an engine data bag is made when there is none).")
+METHOD(PreprocessingAI, ForceDormantStatus, ai_no_op, METH_FASTCALL)
+DOC(PreprocessingAI, ForceDormantStatus, "Nothing (SelectTarget's spread-across-frames path runs at once here).")
+METHOD(PreprocessingAI, ForceStatusChange, ai_no_op, METH_FASTCALL)
+DOC(PreprocessingAI, ForceStatusChange, "Nothing (as ForceDormantStatus).")
+
+// ── ConditionalAI ───────────────────────────────────────────────────────────
+METHOD(ConditionalAI, SetContainedAI, node_set_contained_ai, METH_O)
+DOC(ConditionalAI, SetContainedAI, "The node the conditions gate.")
+METHOD(ConditionalAI, GetContainedAI, node_get_contained_ai, METH_NOARGS)
+DOC(ConditionalAI, GetContainedAI, "The contained node, or None.")
+METHOD(ConditionalAI, SetEvaluationFunction, cnd_set_evaluation_function, METH_O)
+DOC(ConditionalAI, SetEvaluationFunction, "The EvalFunc, called with each condition's status.")
+METHOD(ConditionalAI, GetEvaluationFunction, cnd_get_evaluation_function, METH_NOARGS)
+DOC(ConditionalAI, GetEvaluationFunction, "The EvalFunc, or None.")
+EXTENSION(ConditionalAI, GetEvaluationFunction, "ours: the AI inspector's read")
+METHOD(ConditionalAI, AddCondition, cnd_add_condition, METH_O)
+DOC(ConditionalAI, AddCondition,
+    "The condition appended and watched; its script's external functions\n"
+    "registered on this node; activated at once when the node is active in\n"
+    "the tree.")
+METHOD(ConditionalAI, GetConditions, cnd_get_conditions, METH_NOARGS)
+DOC(ConditionalAI, GetConditions, "The conditions (a fresh list).")
+EXTENSION(ConditionalAI, GetConditions, "ours: the AI inspector and the teardown read them")
+METHOD(ConditionalAI, _on_activated, cnd_on_activated, METH_NOARGS)
+DOC(ConditionalAI, _on_activated, "Each condition activated, in list order.")
+EXTENSION(ConditionalAI, _on_activated, "ours: the walk's activation edge hook")
+METHOD(ConditionalAI, _on_deactivated, cnd_on_deactivated, METH_NOARGS)
+DOC(ConditionalAI, _on_deactivated, "Each condition deactivated, in list order.")
+EXTENSION(ConditionalAI, _on_deactivated, "ours: the walk's activation edge hook")
+
+// ── ConditionEventCreator ───────────────────────────────────────────────────
+METHOD(ConditionEventCreator, AddCondition, cec_add_condition, METH_O)
+DOC(ConditionEventCreator, AddCondition, "The condition appended, watched and activated.")
+METHOD(ConditionEventCreator, RemoveCondition, cec_remove_condition, METH_O)
+DOC(ConditionEventCreator, RemoveCondition, "The first equal condition forgotten (if any) and unwatched.")
+METHOD(ConditionEventCreator, GetConditions, cec_get_conditions, METH_NOARGS)
+DOC(ConditionEventCreator, GetConditions, "The conditions (a fresh list).")
+EXTENSION(ConditionEventCreator, GetConditions, "ours: the teardown reads them")
+METHOD(ConditionEventCreator, SetEvent, cec_set_event, METH_O)
+DOC(ConditionEventCreator, SetEvent, "The event posted on each change.")
+METHOD(ConditionEventCreator, GetEvent, cec_get_event, METH_NOARGS)
+DOC(ConditionEventCreator, GetEvent, "The event, or None.")
+EXTENSION(ConditionEventCreator, GetEvent, "ours: introspection")
+METHOD(ConditionEventCreator, ConditionChanged, cec_condition_changed, METH_O)
+DOC(ConditionEventCreator, ConditionChanged,
+    "The event queued for the tick boundary's condition drain (a handler\n"
+    "reads the status the changing code left).")
+
+// ── BuilderAI ───────────────────────────────────────────────────────────────
+METHOD(BuilderAI, GetModuleName, bld_get_module_name, METH_NOARGS)
+DOC(BuilderAI, GetModuleName, "The calling module's __name__ BuilderAI_Create was given.")
+EXTENSION(BuilderAI, GetModuleName, "ours: introspection")
+METHOD(BuilderAI, AddAIBlock, bld_add_ai_block, METH_FASTCALL)
+DOC(BuilderAI, AddAIBlock, "AddAIBlock(name, value): the block, kept as given.")
+METHOD(BuilderAI, GetAIBlock, bld_get_ai_block, METH_O)
+DOC(BuilderAI, GetAIBlock, "The block's value, or None.")
+EXTENSION(BuilderAI, GetAIBlock, "ours: introspection")
+METHOD(BuilderAI, AddDependency, bld_add_dependency, METH_FASTCALL)
+DOC(BuilderAI, AddDependency, "AddDependency(block, dep_block): kept, in order.")
+METHOD(BuilderAI, AddDependencyObject, bld_add_dependency_object, METH_FASTCALL)
+DOC(BuilderAI, AddDependencyObject, "AddDependencyObject(block, attr, value): kept, in order.")
+METHOD(BuilderAI, GetDependencies, bld_get_dependencies, METH_NOARGS)
+DOC(BuilderAI, GetDependencies, "The dependencies (a fresh list).")
+EXTENSION(BuilderAI, GetDependencies, "ours: introspection")
+METHOD(BuilderAI, GetDependencyObjects, bld_get_dependency_objects, METH_NOARGS)
+DOC(BuilderAI, GetDependencyObjects, "The dependency objects (a fresh list).")
+EXTENSION(BuilderAI, GetDependencyObjects, "ours: introspection")

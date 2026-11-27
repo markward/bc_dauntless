@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 import math
 from engine.appc.camera_modes import CameraMode, LockedMode, SWEEP_TAU_S
 from engine.appc.math import TGPoint3, TGMatrix3
@@ -8,7 +9,7 @@ class _FakeTarget:
     def __init__(self, loc, rot=None, radius=1.0):
         self._loc = TGPoint3(*loc)
         self._rot = rot if rot is not None else TGMatrix3()  # identity
-        self._radius = radius
+        _sm.put(self, _radius=radius)
 
     def GetWorldLocation(self):
         return TGPoint3(self._loc.x, self._loc.y, self._loc.z)
@@ -17,7 +18,7 @@ class _FakeTarget:
         return self._rot
 
     def GetRadius(self):
-        return self._radius
+        return _sm.get(self, '_radius')
 
 
 def test_locked_mode_snap_identity_rotation():
@@ -1009,6 +1010,7 @@ from engine.appc.camera_modes import (
     TorpCameraMode, TORP_DEFAULT_START_DISTANCE, TORP_DEFAULT_LATER_DISTANCE,
 )
 from engine.appc import projectiles as _projectiles
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture
@@ -1024,9 +1026,9 @@ def _fire(source, pos=(0.0, 100.0, 0.0), vel=(0.0, 19.0, 0.0)):
     weapon_subsystems._spawn_projectile does (it sets _source_ship then
     register()s). 19.0 GU/s is PhotonTorpedo.GetLaunchSpeed()."""
     t = _projectiles.Torpedo()
-    t._source_ship = source
+    _sm.put(t, _source_ship=source)
     t.SetTranslateXYZ(*pos)
-    t._velocity = TGPoint3(*vel)
+    obj_members.put(t, _velocity=TGPoint3(*vel))
     _projectiles.register(t)
     return t
 
@@ -1235,28 +1237,43 @@ def test_torp_cam_follows_the_torpedos_heading(torp_registry):
     m = _authored_torp_cam(ship)
     _eye, fwd, _up = m._ideal()
     assert fwd == (1.0, 0.0, 0.0)
-    torp._velocity = TGPoint3(0.0, 0.0, 19.0)
+    obj_members.put(torp, _velocity=TGPoint3(0.0, 0.0, 19.0))
     eye, fwd, _up = m._ideal()
     assert fwd == (0.0, 0.0, 1.0)
     assert eye == (0.0, 100.0, -TORP_DEFAULT_START_DISTANCE)
 
 
 def test_torp_cam_does_not_probe_stub_surface_on_the_torpedo(
-        torp_registry, monkeypatch):
-    """A Torpedo is TGObject-derived, so hasattr is vacuously true for every
-    engine name — the mode must decide optional surface on the MRO
-    (engine.core.ids.implements) instead of burning heatmap hits every frame."""
-    from engine.core import stub_telemetry
+        torp_registry):
+    """The mode reads only surface the torpedo has: it decides optional
+    surface on the MRO (engine.core.ids.implements), never by probing the
+    torpedo with hasattr. Since Stage 4d there is no TGObject catch-all, so
+    stub telemetry cannot see a probe; the live signal is the torpedo's own
+    attribute reads (a Torpedo subclass that records each read and each
+    AttributeError): the ride reads the torpedo, and no read misses
+    (checkpoint A sweep A4, CPA-11)."""
+    reads, missed = [], []
+
+    class Watched(_projectiles.Torpedo):
+        def __getattribute__(self, name):
+            reads.append(name)
+            try:
+                return super().__getattribute__(name)
+            except AttributeError:
+                missed.append(name)
+                raise
     ship = _FakeTarget((0.0, 0.0, 0.0))
-    _fire(ship, pos=(0.0, 100.0, 0.0))
-    hits = []
-    monkeypatch.setattr(stub_telemetry, "ENABLED", True)
-    monkeypatch.setattr(stub_telemetry, "record_attr",
-                        lambda owner, attr: hits.append((owner, attr)))
+    t = Watched()
+    _sm.put(t, _source_ship=ship)
+    t.SetTranslateXYZ(0.0, 100.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 19.0, 0.0))
+    _projectiles.register(t)
+    del reads[:]
     m = _authored_torp_cam(ship)
     m.Update()
     m.Update(1.0 / 60.0)
-    assert not hits, hits
+    assert {"GetWorldLocation", "GetVelocityTG"} <= set(reads), reads
+    assert missed == [], missed
 
 
 # -- _target_radius: the DRAWN radius (GetRadius() = base x GetScale) ------

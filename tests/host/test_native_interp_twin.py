@@ -1,7 +1,7 @@
 """The native render interpolation math is a twin of the Python oracle (phase 3c).
 
-`dauntless::lerp_pose` must match `engine.core.interpolate.lerp_transform` and
-`dauntless::HandoverBlend` must match `engine.core.handover_smoother`'s
+`dauntless::lerp_pose` must match `tests.helpers.transform_buffer_oracle.lerp_transform` and
+`dauntless::HandoverBlend` must match `tests.helpers.handover_smoother`'s
 `HandoverSmoother` element for element (|native - python| <= 1e-12), on random
 poses and on every degenerate input `tests/unit/test_interpolate.py` pins.
 """
@@ -15,8 +15,8 @@ pytest.importorskip("_dauntless_host")
 import _dauntless_host as _h  # noqa: E402
 
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
-from engine.core.handover_smoother import HandoverSmoother  # noqa: E402
-from engine.core.interpolate import lerp_transform  # noqa: E402
+from tests.helpers.handover_smoother import HandoverSmoother  # noqa: E402
+from tests.helpers.transform_buffer_oracle import lerp_transform  # noqa: E402
 
 _TOL = 1e-12
 

@@ -67,7 +67,7 @@ const SubsystemRow* sub_of(const Mirror& m, int64_t ref) {
 // rest of it.
 void start_cloaking(Mirror& m, DefensiveSession& s, int64_t ch,
                     const SubsystemRow& c) {
-    const int64_t state = c._cloak_state;
+    const int64_t state = c.cloak()._cloak_state;
     if (state == kCloaked || state == kCloaking) return;
     m.set_i(ch, Field::_cloak_state, kCloaking);
     m.set_f(ch, Field::_transition_elapsed, 0.0);
@@ -77,7 +77,7 @@ void start_cloaking(Mirror& m, DefensiveSession& s, int64_t ch,
 // CloakingSubsystem.StopCloaking's state change, likewise.
 void stop_cloaking(Mirror& m, DefensiveSession& s, int64_t ch,
                    const SubsystemRow& c) {
-    const int64_t state = c._cloak_state;
+    const int64_t state = c.cloak()._cloak_state;
     if (state == kDecloaked || state == kDecloaking) return;
     m.set_i(ch, Field::_cloak_state, kDecloaking);
     m.set_f(ch, Field::_transition_elapsed, 0.0);
@@ -94,7 +94,7 @@ std::optional<bool> reserve_recovered(const Mirror& m, const ObjectRow& o,
         refuse(s, DefensiveRefusal::POWER);
         return std::nullopt;
     }
-    if (!(p->def_sub_roles & kRolePower)) {
+    if (p->kind() != SubsystemKind::PowerPlant) {
         not_stock(s, ph);
         return std::nullopt;
     }
@@ -102,7 +102,7 @@ std::optional<bool> reserve_recovered(const Mirror& m, const ObjectRow& o,
     // `float(data-bag value or 0.0)` (power_props_ok: read exactly so).
     double limit = 0.0;
     if (p->_property != -1) {
-        const PropertyRow* prop = p->_property == kRefUnrepresentable
+        const PropertyRecord* prop = p->_property == kRefUnrepresentable
                                       ? nullptr
                                       : m.property(p->_property);
         if (prop == nullptr || prop->power_props_ok != 1) {
@@ -112,14 +112,13 @@ std::optional<bool> reserve_recovered(const Mirror& m, const ObjectRow& o,
         limit = prop->BackupBatteryLimit;
     }
     if (limit == 0.0) return true;  // `not limit` (a NaN is truthy)
-    const double reserve = p->_backup_battery_power;
+    const double reserve = p->plant()._backup_battery_power;
     return reserve >= kReentryReserveFraction * limit;
 }
 
 void update_ship(Mirror& m, DefensiveSession& s, int64_t h, double dt,
                  bool dev) {
     const ObjectRow& o = *m.object(h);
-    if (!o.def_ship_stock) return not_stock(s, h);
     // ai = ship.GetAI(): never the player.
     if (o.has_ai == 0) return forget(m, h);
     // _functional_cloak(ship)
@@ -127,7 +126,7 @@ void update_ship(Mirror& m, DefensiveSession& s, int64_t h, double dt,
     if (ch == -1) return forget(m, h);
     const SubsystemRow* c = sub_of(m, ch);
     if (c == nullptr) return refuse(s, DefensiveRefusal::CLOAK_REF);
-    if (!(c->def_sub_roles & kRoleCloak)) return not_stock(s, ch);
+    if (c->kind() != SubsystemKind::Cloak) return not_stock(s, ch);
     if (subsystem_is_disabled(*c) || subsystem_is_destroyed(*c))
         return forget(m, h);
     // _hull_pct(ship)
@@ -135,7 +134,6 @@ void update_ship(Mirror& m, DefensiveSession& s, int64_t h, double dt,
     if (hh == -1) return;
     const SubsystemRow* hull = sub_of(m, hh);
     if (hull == nullptr) return refuse(s, DefensiveRefusal::HULL);
-    if (!(hull->def_sub_roles & kRoleHull)) return not_stock(s, hh);
     double pct = 0.0;
     try {
         pct = condition_percentage(m, *hull);
@@ -148,7 +146,7 @@ void update_ship(Mirror& m, DefensiveSession& s, int64_t h, double dt,
         m.set_defensive(h, o.def_hiding, elapsed, o.def_cooldown_set,
                         o.def_cooldown);
         // Exit conditions (forced-out / healed / timed-out).
-        const int64_t state = c->_cloak_state;
+        const int64_t state = c->cloak()._cloak_state;
         if (!(state == kCloaking || state == kCloaked)) {
             forget(m, h);
             return log(s, dev, h, DefensiveLog::FORCED_OUT);

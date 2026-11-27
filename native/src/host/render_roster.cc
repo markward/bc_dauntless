@@ -12,13 +12,16 @@
 
 #include <pybind11/stl.h>
 
+#include "cxx_errors.h"
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/render_feed.h"
 #include "hide_mask.h"
 #include "instance_dict.h"
+#include "native_base.h"
 #include "instance_id_type.h"
 #include "store_offmain.h"
 #include "sys_module.h"
+#include "dev_log.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -150,6 +153,17 @@ EntryRef find_key(PyObject* key) {
 
 const std::list<EntryRef>& entries() { return st().order; }
 
+int rehandle(PyObject* key, std::int64_t handle) {
+    try {
+        door_check("render_roster_rehandle");
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+    if (Entry* e = find(key)) e->handle = handle;
+    return 0;
+}
+
 void find_by_value(PyObject* v, std::vector<Entry*>& out) {
     out.clear();
     std::int64_t code = -1;
@@ -177,18 +191,7 @@ std::int64_t live_handle(const Entry& e) {
 }
 
 std::int64_t slot_of(PyObject* obj) {
-    PyObject* d = k2_dict_of(obj);
-    if (d == nullptr) return -1;
-    PyObject* v = PyDict_GetItemString(d, "_nslot");  // borrowed
-    if (v == nullptr || !PyLong_CheckExact(v)) return -1;
-    const long long h = PyLong_AsLongLong(v);
-    if (h == -1 && PyErr_Occurred()) {
-        PyErr_Clear();
-        return -1;
-    }
-    if (((h >> 60) & 7) != static_cast<long long>(cb::Kind::Object))
-        return -1;
-    return static_cast<std::int64_t>(h);
+    return dauntless::host::native_base::handle_of(obj, cb::Kind::Object);
 }
 
 bool forced(const Entry& e) {
@@ -240,12 +243,11 @@ void refuse(const Entry& e, Item item, Why why) {
                 "nothing is drawn for it")
             .format(kItemNames[item], py::repr(e.key), kWhyText[why],
                     kWhyNames[why]);
-    // sys.modules' native_combat (sys_module.h; final review W-7): no
-    // import machinery per refused entry per item per frame.
-    sys_module("engine.appc.native_combat")
-        .attr("_log_once")(py::make_tuple("render-feed-refusal",
-                                          kItemNames[item], kWhyNames[why]),
-                           msg);
+    // THE ONCE TABLE (dev_log.h; T20 slice 20-Z): no Python lookup per
+    // refused entry per item per frame.
+    const py::tuple key = py::make_tuple("render-feed-refusal", kItemNames[item], kWhyNames[why]);
+    if (dauntless::host::dev_log::log_once(key.ptr(), msg.ptr()) < 0)
+        throw py::error_already_set();
 }
 
 const char* item_name(Item item) { return kItemNames[item]; }
@@ -306,11 +308,11 @@ void install(py::module_& m) {
     m.def(
         "render_roster_rehandle",
         [](const py::object& key, std::int64_t handle) {
-            door_check("render_roster_rehandle");
-            if (Entry* e = find(key.ptr())) e->handle = handle;
+            if (rehandle(key.ptr(), handle) < 0) throw py::error_already_set();
         },
         py::arg("key"), py::arg("handle"),
-        "`key` was given an Object row (native_combat._register_row).");
+        "`key` was given an Object row (registration: row_register.cc calls "
+        "the body, render_roster.h rehandle).");
     m.def(
         "render_roster_reset",
         [] {

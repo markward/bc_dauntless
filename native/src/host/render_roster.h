@@ -29,7 +29,7 @@
 // (a test's forget_rows) reads row-less (`live_handle` -1: the generation
 // in the handle no longer names a live Object row, so a row reused by
 // another object never answers for this one); a key that registers later
-// (native_combat._register_row, render_roster_rehandle) is found in place.
+// (registration, row_register.cc: rehandle below) is found in place.
 // A row-less entry is counted (`render_roster_unrowed`) and every feed item
 // refuses it (no_row), as the deleted per-item splits did.
 //
@@ -136,6 +136,11 @@ const std::list<EntryRef>& entries();
 // The entry of key `key` (identity, as the map's), null for none (the
 // scene reconcile's `session.ship_instances.get(ship)`, Task D3).
 EntryRef find_key(PyObject* key);
+// `key` was given an Object row (registration, row_register.cc; the
+// render_roster_rehandle door's body): its entry's handle, a no-op unless
+// `key` is in the roster. 0, or -1 with the door's error (off the main
+// thread, or during a released compute).
+int rehandle(PyObject* key, std::int64_t handle);
 // The entries whose value is `v` (map order not kept): an InstanceId by its
 // code, any other value by Python == (a raised comparison is cleared and
 // reads unequal). Empty for none.
@@ -144,8 +149,9 @@ void find_by_value(PyObject* v, std::vector<Entry*>& out);
 // The entry's live Object row handle, -1 for none (never set, freed, or
 // a row of another kind).
 std::int64_t live_handle(const Entry& e);
-// `obj`'s Object row handle as native_combat.slot reads it (its `_nslot`,
-// kind Object), -1 for none. A stale handle is returned as is.
+// `obj`'s Object row handle as native_combat.slot reads it (the handle its
+// native base carries, native_base.h; kind Object), -1 for none. A stale
+// handle is returned as is.
 std::int64_t slot_of(PyObject* obj);
 
 // The frame's force-python set (render_roster_force_python) holds `e`'s
@@ -159,8 +165,8 @@ bool note_path(Entry& e, Item item, bool native, bool quiet = false,
                const std::string& reason = std::string());
 // Mark the transition's reset (items A and B): AWAITING, counted once.
 void mark_awaiting(Entry& e, Item item);
-// Count one refused entry for `item` and say so once (native_combat.
-// _log_once, as native_render_feed._refuse).
+// Count one refused entry for `item` and say so once (THE ONCE TABLE,
+// dev_log.h).
 void refuse(const Entry& e, Item item, Why why);
 
 const char* item_name(Item item);

@@ -14,8 +14,14 @@ mirror tables while it computes. So:
 - Frees drain before pushes, each in recorded order. `nc.reset()` and a
   mission swap drain; `forget_rows()` (the test wipe, just before a
   combat_clear rebuilds the mirror) applies none of the pending row frees.
+
+The drain and the frees are C since T20 slice 20-F2 (native/src/host/
+combat_drain.h): its own pins are tests/unit/test_combat_drain_native.py.
 """
+from tests.helpers import watcher_members
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
+import math
 import sys
 import threading
 import types
@@ -33,6 +39,8 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers.oracle_k1_glue import _k1_clocks as _glue_clocks
+from tests.helpers import obj_members  # noqa: E402
 
 _INDEX_MASK = 0xFFFFFFFF
 
@@ -59,6 +67,24 @@ def _object():
     return ObjectClass()
 
 
+def _queued_ship(name):
+    """A ship with a row: the object the queue tests write for. The write
+    is a production one that is QUEUED off the main thread and replayed at
+    the drain: SetCollisionsOn (a real off-main caller's, Ruling T20-3 F-5;
+    a typed C record since T20 slice 20-J, collision_doors.h). (The carrier was an owned descriptor's write until
+    T20 slice 20-G1, then `push_mount_order` until 20-F1 made every push
+    with no real off-main caller refuse there.)"""
+    import App
+    ship = App.ShipClass_Create(name)
+    assert handle_of(ship) is not None
+    return ship
+
+
+def _queue_collisions_off(ship):
+    from engine.appc import collision_state
+    _in_thread(lambda: collision_state.set_collisions_on(ship, 0))
+
+
 def _forget(obj):
     """Drop the id registry's strong reference: once the caller drops its
     own, gc.collect() frees the object and its row token (on this, the
@@ -67,26 +93,23 @@ def _forget(obj):
     ids.unregister(obj.GetObjID())
 
 
-class _Spy:
-    """Stands in for the bindings module and logs the mirror calls a drain
-    makes, in order."""
-
-    def __init__(self, log):
-        self._log = log
-
-    def __getattr__(self, name):
-        fn = getattr(_h, name)
-        if name == "combat_unregister":
-            def unregister(h):
-                self._log.append(("free", h))
-                return fn(h)
-            return unregister
-        if name == "combat_push_scalar":
-            def push(h, fid, code, value):
-                self._log.append(("push", h, fid))
-                return fn(h, fid, code, value)
-            return push
-        return fn
+def _observe(log, watch=None):
+    """Log each queued collision write the drain applies, in order: the
+    door's records are typed and C (collision_doors.h; T20 slice 20-J), so
+    they are seen through THE OFF-MAIN QUEUE's TEST-ONLY apply observer --
+    ("push", the owner's row handle) per record that LANDED (a superseded
+    record dropped by its applier is not logged), or with `watch` a row
+    handle whose
+    liveness each applied record also records (the frees are THE DRAIN's C,
+    T20 slice 20-F2: no Python binding call of theirs is left to log).
+    Cleared per test (TEST_SEAMS)."""
+    def on_apply(label, owner, landed):
+        if label != "SetCollisionsOn" or not landed:
+            return
+        h = handle_of(owner)
+        log.append(("push", h) if watch is None
+                   else ("push", h, _live(watch)))
+    _h.offmain_set_apply_observer(on_apply)
 
 
 def _in_thread(fn):
@@ -99,7 +122,7 @@ def _in_thread(fn):
 
 def test_a_finalized_row_stays_valid_until_the_drain():
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -112,25 +135,25 @@ def test_a_finalized_row_stays_valid_until_the_drain():
 
 def test_a_pending_handle_is_not_reused_before_the_drain():
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
     early = _object()
-    assert early.__dict__["_nslot"] & _INDEX_MASK != h & _INDEX_MASK
+    assert handle_of(early) & _INDEX_MASK != h & _INDEX_MASK
     nc.drain()
     # The freed index is reused at once after the drain (the free list), so
     # the check above is not vacuous.
     late = _object()
-    assert late.__dict__["_nslot"] & _INDEX_MASK == h & _INDEX_MASK
-    assert late.__dict__["_nslot"] != h
+    assert handle_of(late) & _INDEX_MASK == h & _INDEX_MASK
+    assert handle_of(late) != h
 
 
 def test_no_drain_while_a_kernel_session_is_open():
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
-    t, use_memo, drift = nc._k1_clocks()
+    h = handle_of(obj)
+    t, use_memo, drift = _glue_clocks()
     _h.combat_k1_begin_pump([], 1.0 / 60.0, t, use_memo, drift)
     try:
         assert _h.combat_k1_depth() == 1
@@ -148,29 +171,37 @@ def test_no_drain_while_a_kernel_session_is_open():
 # ── With their row: the launch module, the part caches, the transform slot ───
 
 def test_the_launch_module_is_released_with_its_row():
-    obj = _object()
-    h = obj.__dict__["_nslot"]
-    mod = types.ModuleType("_t_launch")
-    _h.combat_set_launch_module(h, mod)
+    """A row's launch module is released when its row is FREED (the drain),
+    not when the object goes. Re-anchored by T20 slice 20-G5b on the launch
+    cache's own push (an ammo type's resolved projectile module: the row's
+    owned reference), the deleted TEST-ONLY combat_set_launch_module gone."""
+    from engine.appc import weapon_subsystems as ws
+    script = "Tactical.Projectiles.PhotonTorpedo"
+    ammo = ws.TorpedoAmmoType("Launch", launch_speed=1.0, power_cost=1.0,
+                              max_torpedoes=5, script=script)
+    assert handle_of(ammo) is not None
+    nc.push_ammo_launch(ammo)
+    mod = ws._projectile_modules[script]
     held = sys.getrefcount(mod)
-    _forget(obj)
-    del obj
+    del ammo
     gc.collect()
-    assert sys.getrefcount(mod) == held
+    assert sys.getrefcount(mod) == held      # the free waits for the drain
     nc.drain()
     assert sys.getrefcount(mod) == held - 1
 
 
 def test_the_part_caches_are_forgotten_with_their_row():
     obj = _object()
-    h = obj.__dict__["_nslot"]
-    nc._slot_names[h] = "part"
+    h = handle_of(obj)
+    # THE SLOT NAMES are C (part_slots.h; T20 slice 20-I3a): armed through
+    # the TEST-ONLY setter, read back through the state read.
+    _h.test_part_state(set_slot_names={h: ("part",)})
     _forget(obj)
     del obj
     gc.collect()
-    assert nc._slot_names.get(h) == "part"
+    assert _h.test_part_state()["slot_names"].get(h) == ("part",)
     nc.drain()
-    assert h not in nc._slot_names
+    assert h not in _h.test_part_state()["slot_names"]
 
 
 def test_the_transform_slot_is_freed_with_its_row():
@@ -193,126 +224,153 @@ def test_the_transform_slot_is_freed_with_its_row():
 # ── Off-main pushes are queued; main-thread pushes are direct (Focus 2) ─────
 
 def test_an_off_main_push_lands_at_the_next_drain_in_order():
+    """A queued write made off the main thread writes nothing there: it is
+    recorded, and the next drain replays it on the main thread, in recorded
+    order."""
+    from engine.appc import collision_state
     nc.configure({})
-    obj = _object()
-    h = obj.__dict__["_nslot"]
-
-    def write():
-        obj._radius = 3.5
-        obj._scale = 2.25
-    _in_thread(write)
-    # Owned since Stage 7b Task 3: the write is queued with its value, and
-    # the main thread reads the row until the drain (spec §5.4).
-    assert obj._radius == 0.0
-    assert "_radius" not in obj.__dict__           # owned-guard: the row owns it
-    assert _h.combat_dump(h)["_radius"] == 0.0     # the mirror not yet
-    assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_radius"), (True, "_scale")]
+    a, b = _queued_ship("Queued A"), _queued_ship("Queued B")
+    c = _queued_ship("Direct C")
+    ha, hb, hc = handle_of(a), handle_of(b), handle_of(c)
     log = []
-    real = nc._h
-    nc._h = _Spy(log)
-    try:
-        nc.drain()
-    finally:
-        nc._h = real
-    assert [e[2] for e in log] == [nc._fid("_radius"), nc._fid("_scale")]
-    row = _h.combat_dump(h)
-    assert (row["_radius"], row["_scale"]) == (3.5, 2.25)
-    assert nc.pending_pushes() == []
-
-
-def test_a_queued_push_applies_the_current_value():
-    """The MIRRORED rule: a main-thread write after a queued off-main one
-    must not be undone by the drain, because a mirrored push re-reads what
-    the object holds at the drain (`_main_or_queue`). Every mirrored
-    descriptor field is owned by now (`_radius` since 7b Task 3,
-    `_containing_set` since 7d), so this pins it on a value that is still
-    mirrored: a shared property's MaxCondition, which Python's data bag
-    holds and `push_property` copies to the Property row. The owned rule is
-    the next test's."""
-    from engine.appc.properties import SensorProperty
-    from engine.appc.subsystems import SensorSubsystem
-    nc.configure({})
-    prop = SensorProperty("Sensor Array")
-    SensorSubsystem("A").SetProperty(prop)
-    h = prop.__dict__["_nslot"]
-    _in_thread(lambda: prop.SetMaxCondition(100.0))
-    assert [(o is prop, n) for o, n in nc.pending_pushes()] == [
-        (True, "push_property")]
-    prop.SetMaxCondition(300.0)                     # direct
-    assert _h.combat_dump(h)["MaxCondition"] == 300.0
+    _observe(log)
+    _queue_collisions_off(b)
+    _queue_collisions_off(a)
+    assert log == []                                # not yet
+    assert nc.pending_pushes() == [
+        (b, "SetCollisionsOn"), (a, "SetCollisionsOn")]
+    assert collision_state.collisions_on(a)         # nothing written there
+    collision_state.set_collisions_on(c, 0)         # main thread: direct
+    assert not collision_state.collisions_on(c)     # landed at once ...
+    assert log == [] and len(nc.pending_pushes()) == 2   # ... unqueued
     nc.drain()
-    assert _h.combat_dump(h)["MaxCondition"] == 300.0
+    assert log == [("push", hb), ("push", ha)]
+    assert hc not in [e[1] for e in log]
     assert nc.pending_pushes() == []
+    assert not collision_state.collisions_on(a)
+    assert not collision_state.collisions_on(b)
 
 
-def test_an_off_main_owned_write_beats_a_later_main_write():
-    """The OWNED rule, as spec 2026-11-18 stage 7b §8 item 7 states it: an
-    owned write made off the main thread is queued with its value, so a
-    later main-thread write of the same field is overwritten by it at the
-    drain (the older value wins: a lost update). Our design, not
-    SDK-forced; no engine Python thread writes owned fields today, and the
-    threading stage (stage T, 7b §11.5: "An off-main owned write beats a
-    later main-thread write") owns changing it. `_containing_set` is owned
-    since 7d (an OwnedRef)."""
-    import App
+def test_an_off_main_push_with_no_real_caller_is_refused():
+    """T20 slice 20-F1 (Ruling T20-3 F-5): a mirror push with no real
+    off-main caller is REFUSED there -- RuntimeError, nothing written or
+    queued -- so the main thread's value stands. (Until 20-F1 it was queued
+    and re-read at the drain; pinned on a template's slot-0 launch, the
+    launch cache's push_slot0 since T20 slice 20-I2a, launch_cache.h.) A
+    template's own setters refuse off the main thread too (Task 7 fix
+    round 1: tests/unit/test_properties_native.py)."""
+    from engine.appc.properties import TorpedoSystemProperty
     nc.configure({})
-    obj = _object()
-    h = obj.__dict__["_nslot"]
-    a, b = App.SetClass_Create(), App.SetClass_Create()
-    _in_thread(lambda: setattr(obj, "_containing_set", a))
-    assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_containing_set")]
-    obj._containing_set = b                         # direct: the row now
-    assert _h.combat_dump(h)["_containing_set"] == b.__dict__["_nslot"]
-    assert obj._containing_set is b
-    nc.drain()                                      # the queued `a` lands
-    assert _h.combat_dump(h)["_containing_set"] == a.__dict__["_nslot"]
-    assert obj._containing_set is a
+    prop = TorpedoSystemProperty("Torpedoes")
+    h = handle_of(prop)
+    prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
+    before = _h.combat_dump(h)["slot0_launch_speed"]
+    errs = []
+
+    def push():
+        try:
+            _h.launch_push_slot0(prop)
+        except RuntimeError as e:
+            errs.append(str(e))
+    _in_thread(push)
+    assert len(errs) == 1 and "launch_push_slot0" in errs[0]
+    assert "off the main thread" in errs[0]
     assert nc.pending_pushes() == []
+    assert _h.combat_dump(h)["slot0_launch_speed"] == before
+    prop.SetTorpedoScript(0, "Tactical.Projectiles.KlingonTorpedo")  # direct
+    direct = _h.combat_dump(h)["slot0_launch_speed"]
+    nc.drain()
+    assert _h.combat_dump(h)["slot0_launch_speed"] == direct
+    # A typed value off the main thread is refused, nothing written or queued.
+    errs = []
+
+    def off_main():
+        try:
+            prop.SetMaxCondition(100.0)
+        except RuntimeError as e:
+            errs.append(e)
+    _in_thread(off_main)
+    assert len(errs) == 1 and nc.pending_pushes() == []
+    assert _h.combat_dump(h)["MaxCondition_set"] == 0
 
 
-def test_an_off_main_condition_watch_push_is_queued():
+# (test_an_off_main_owned_write_beats_a_later_main_write left with T20
+# slice 20-G1: it pinned the OWNED rule -- an owned descriptor's off-main
+# write was queued WITH ITS VALUE, so it overwrote a later main-thread write
+# at the drain. No descriptor is left and no member write queues: every C
+# member writer checks the main thread first and refuses off it, the next
+# test's case and tests/unit/test_ship_members.py's, test_warp_engine_
+# members.py's, test_nebula_native.py's and test_watcher_native.py's.)
+
+
+def test_an_off_main_condition_watch_write_is_refused():
+    """C runtime phase 2 Task 10 fix round 1: a subsystem's watcher state is
+    its record's, so an off-main AddRangeCheck is refused first (nothing
+    written: the deleted push was queued for the drain)."""
     nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Watched")
-    h = sub.__dict__["_nslot"]
+    h = handle_of(sub)
     w = sub.GetConditionWatcher()
     assert _h.combat_dump(h)["cond_watch_checks"] == 0
-    _in_thread(lambda: w.AddRangeCheck(0.5, w.FRW_BOTH, None))
-    assert _h.combat_dump(h)["cond_watch_checks"] == 0
+    errors = []
+
+    def add():
+        try:
+            w.AddRangeCheck(0.5, w.FRW_BOTH, None)
+        except RuntimeError as e:
+            errors.append(str(e))
+    _in_thread(add)
+    assert len(errors) == 1 and "nothing was written" in errors[0]
+    assert watcher_members.get(w)["checks"] == {}
     nc.drain()
-    assert _h.combat_dump(h)["cond_watch_checks"] == 1
+    assert _h.combat_dump(h)["cond_watch_checks"] == 0
 
-
-def test_a_queued_push_for_a_collected_object_is_skipped():
+def test_a_queued_push_for_a_collected_object_is_skipped(monkeypatch):
+    from engine.appc import collision_state
     nc.configure({})
     obj = _object()
-    _in_thread(lambda: setattr(obj, "_radius", 3.5))
+    # The record's apply, observed (the apply observer, after an applied
+    # record): the drain must not APPLY it for a collected owner -- "wrote
+    # nothing" alone would also hold for an apply with None (a keyless
+    # refusal).
+    ran = []
+    _h.offmain_set_apply_observer(lambda label, o, landed: ran.append(o))
+    keyless = collision_state.refusals()
+    _queue_collisions_off(obj)                      # a real queued record
+    assert nc.pending_pushes() == [(obj, "SetCollisionsOn")]
     _forget(obj)
     del obj
     gc.collect()
+    assert nc.pending_pushes() == [(None, "SetCollisionsOn")]
     nc.drain()                                      # must not raise
+    assert ran == []                                # skipped: never run
+    assert collision_state.refusals() == keyless
     assert nc.pending_pushes() == []
 
 
 def test_a_drain_off_the_main_thread_applies_nothing():
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
+    applied = _h.combat_row_free_counts()
     _in_thread(nc.drain)
     assert _live(h)
+    assert _h.combat_row_free_counts()["applied_off_main"] == \
+        applied["applied_off_main"]
     nc.drain()
     assert not _live(h)
+    assert _h.combat_row_free_counts()["applied_main"] == \
+        applied["applied_main"] + 1
 
 
 def test_a_main_thread_push_is_direct():
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
-    obj._radius = 4.0
+    h = handle_of(obj)
+    obj_members.put(obj, _radius=4.0)
     assert _h.combat_dump(h)["_radius"] == 4.0
     assert nc.pending_pushes() == []
 
@@ -322,11 +380,11 @@ def test_a_main_thread_del_push_is_direct():
     collected on the main thread pushes at once, as today."""
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
 
     class _Pusher:
         def __del__(self):
-            obj._radius = 9.0
+            obj_members.put(obj, _radius=9.0)
     p = _Pusher()
     p.cycle = p
     del p
@@ -336,22 +394,22 @@ def test_a_main_thread_del_push_is_direct():
 
 
 def test_frees_drain_before_pushes():
+    """The push recorded FIRST is replayed after the free recorded after it:
+    when its replay runs, the freed row is already gone (THE DRAIN's step 5
+    before step 6, combat_drain.h)."""
     nc.configure({})
-    live = _object()
+    live = _queued_ship("Live")
     gone = _object()
-    lh, gh = live.__dict__["_nslot"], gone.__dict__["_nslot"]
-    _in_thread(lambda: setattr(live, "_radius", 1.5))   # recorded first
+    lh, gh = handle_of(live), handle_of(gone)
+    _queue_collisions_off(live)                      # recorded first
     _forget(gone)
     del gone
     gc.collect()
     log = []
-    real = nc._h
-    nc._h = _Spy(log)
-    try:
-        nc.drain()
-    finally:
-        nc._h = real
-    assert [e[:2] for e in log] == [("free", gh), ("push", lh)]
+    _observe(log, watch=gh)
+    nc.drain()
+    assert log == [("push", lh, False)]
+    assert not _live(gh)
 
 
 # ── The drain points ────────────────────────────────────────────────────────
@@ -359,7 +417,7 @@ def test_frees_drain_before_pushes():
 def test_a_kernel_session_start_drains():
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -370,7 +428,7 @@ def test_a_kernel_session_start_drains():
 def test_the_host_tick_boundary_drains():
     from engine import host_loop
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -382,7 +440,7 @@ def test_the_game_loop_end_of_tick_drains():
     from engine.core.loop import GameLoop
     loop = GameLoop()
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -395,9 +453,10 @@ def test_the_game_loop_end_of_tick_drains():
 def test_reset_drains_the_pending_lists():
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
-    keep = _object()
-    _in_thread(lambda: setattr(keep, "_radius", 2.0))
+    h = handle_of(obj)
+    keep = _queued_ship("Keep")
+    _queue_collisions_off(keep)                     # a real queued record
+    assert nc.pending_pushes() == [(keep, "SetCollisionsOn")]
     _forget(obj)
     del obj
     gc.collect()
@@ -407,27 +466,31 @@ def test_reset_drains_the_pending_lists():
 
 
 def test_forget_rows_applies_no_stale_row_free_to_a_rebuilt_mirror():
+    """forget_rows (combat_discard_pending_rows, C): the queued record is
+    dropped unreplayed, no row free is applied (the drain's applied count
+    does not move), and the transform slot is freed."""
     from engine.appc.transform_store import get_store
     store = get_store()
     nc.configure({})
     obj = _object()
-    keep = _object()
-    _in_thread(lambda: setattr(keep, "_radius", 2.0))
+    keep = _queued_ship("Keep")
+    _queue_collisions_off(keep)                     # a real queued record
     _forget(obj)
     del obj
     gc.collect()
+    assert nc.pending_pushes() == [(keep, "SetCollisionsOn")]
+    assert len(nc.pending_frees()) == 1
     before = store.live_count()
+    applied = _h.combat_row_free_counts()["applied_main"]
     log = []
-    real = nc._h
-    nc._h = _Spy(log)
-    try:
-        # The conftest order: forget first (an owned field's value is read
-        # back from its live row), then the clear.
-        nc.forget_rows()
-    finally:
-        nc._h = real
+    _observe(log)
+    # The conftest order: forget first (an owned field's value is read
+    # back from its live row), then the clear.
+    nc.forget_rows()
     _h.combat_clear()
-    assert log == []                        # no row free, no push
+    nc.drain()
+    assert log == []                        # no push replayed
+    assert _h.combat_row_free_counts()["applied_main"] == applied  # no free
     assert nc.pending_frees() == [] and nc.pending_pushes() == []
     assert store.live_count() == before - 1  # the transform slot is freed
 
@@ -453,7 +516,7 @@ def _dev_swap():
 
 def test_the_dev_mission_swap_drains():
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -470,7 +533,7 @@ def test_the_dev_mission_swap_drains_what_its_resets_free(monkeypatch):
     failed in suite order."""
     import engine.host_loop as hl
     held = [_object()]                 # mission state holding a mirror row
-    h = held[0].__dict__["_nslot"]
+    h = handle_of(held[0])
     _forget(held[0])
     real = hl.reset_mission_state
 
@@ -494,7 +557,7 @@ def test_a_mission_change_drains():
         _install("_t.Old", Terminate=lambda m: None)
         _install("_t.New", Initialize=lambda m: None)
         obj = _object()
-        h = obj.__dict__["_nslot"]
+        h = handle_of(obj)
         _forget(obj)
         del obj
         gc.collect()
@@ -513,38 +576,23 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
     __del__, where Python reports it and carries on. A drain does the same:
     the push is logged (once per site), the rest is applied."""
     nc.configure({})
-    obj = _object()
-    h = obj.__dict__["_nslot"]
+    obj = _queued_ship("Boom")
+    applied = []
 
     def boom(o, arg):
         raise RuntimeError("boom %d" % arg)
-    nc._queue_push(obj, boom, 1, "boom")
-    _in_thread(lambda: setattr(obj, "_radius", 3.5))
-    nc._queue_push(obj, boom, 2, "boom")
+    _h.offmain_defer_call(obj, boom, 1, "boom")
+    _h.offmain_defer_call(obj, lambda o, arg: applied.append((o, arg)), 3, "ok")
+    _h.offmain_defer_call(obj, boom, 2, "boom")
     nc.drain()
-    assert _h.combat_dump(h)["_radius"] == 3.5
+    assert applied == [(obj, 3)]            # the push between them landed
     assert nc.pending_pushes() == []
     err = capsys.readouterr().err
     assert err.count("[native-combat]") == 1, err
     assert "boom" in err and "RuntimeError" in err
-    nc._queue_push(obj, boom, 3, "boom")             # the same site again
+    _h.offmain_defer_call(obj, boom, 3, "boom")             # the same site again
     nc.drain()
     assert "[native-combat]" not in capsys.readouterr().err
-
-
-def test_the_audit_runs_after_the_drain():
-    """M3: DAUNTLESS_NATIVE_AUDIT audits the mirror once a GameLoop tick. An
-    off-main push queued since the last drain is not a mirror bypass: the
-    audit drains first, so it does not read as Python != mirror."""
-    from engine.core.loop import GameLoop
-    loop = GameLoop(owns_boundary=False)    # a host's: its boundary is later
-    nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})   # (GameLoop configures)
-    assert nc.audit_enabled()
-    obj = _object()
-    _in_thread(lambda: setattr(obj, "_radius", 3.5))
-    loop.tick()
-    assert ("ObjectClass", "_radius") not in nc.audit_failures(), \
-        nc.audit_failures()
 
 
 def test_an_unregistered_object_id_is_not_found_by_the_mirror():
@@ -556,7 +604,7 @@ def test_an_unregistered_object_id_is_not_found_by_the_mirror():
     from engine.core import ids
     nc.configure({})
     obj = _object()
-    h, oid = obj.__dict__["_nslot"], obj.GetObjID()
+    h, oid = handle_of(obj), obj.GetObjID()
     assert _h.combat_find_by_obj_id(oid) == h
     ids.unregister(oid)
     assert ids.get_object_by_id(oid) is None
@@ -578,7 +626,9 @@ def test_an_unregistered_object_id_is_not_found_by_the_mirror():
 def test_a_long_pending_free_list_is_logged_once(monkeypatch, capsys):
     """M9: nothing drains while no tick runs (a menu, a pre-boot screen):
     the frees pile up. Past the bound, one line on stderr."""
-    monkeypatch.setattr(nc, "PENDING_FREES_WARN", 3)
+    # THE BOUND is C (combat_drain.h; T20 slice 20-F2, F-8): its TEST-ONLY
+    # seam, cleared between tests (tests/helpers/in_flight.py TEST_SEAMS).
+    _h.test_set_pending_frees_warn(3)
     for _ in range(3):
         nc.defer_free()
     assert "[native-combat]" not in capsys.readouterr().err
@@ -599,8 +649,8 @@ def test_a_drain_skipped_at_the_tick_boundary_by_an_open_session_is_logged(
     from engine import host_loop
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
-    t, use_memo, drift = nc._k1_clocks()
+    h = handle_of(obj)
+    t, use_memo, drift = _glue_clocks()
     _h.combat_k1_begin_pump([], 1.0 / 60.0, t, use_memo, drift)
     try:
         _forget(obj)

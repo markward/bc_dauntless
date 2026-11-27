@@ -40,11 +40,6 @@ class GameLoop:
         # before it), so this tick's AI-stage K1 calls read live.
         from engine.appc import native_motion
         native_motion.close_published()
-        # Drop the avoidance obstacle snapshot: a new tick means the world has
-        # moved. Explicit rather than inferred from the clock -- see
-        # collision_avoidance.invalidate_obstacle_snapshot.
-        from engine.appc.collision_avoidance import invalidate_obstacle_snapshot
-        invalidate_obstacle_snapshot()
         # Pulse banks re-read their projectile module after a cache reset.
         native_combat.refresh_stale_pulse_params()
 
@@ -55,7 +50,7 @@ class GameLoop:
 
         from engine.appc.time_slice import g_kAIManager
         from engine.appc.ai_driver import tick_all_ai
-        from engine.appc.ship_motion import tick_all_ship_motion
+        from engine.appc.native_motion import tick_all_ship_motion
         from engine.appc.defensive_cloak import tick_defensive_cloak
         game_time = App.g_kTimerManager.get_time()
         real_time = App.g_kRealtimeTimerManager.get_time()
@@ -132,15 +127,6 @@ class GameLoop:
 
         with _prof.scope("gl.subsystems"):
             _update_ship_subsystems()
-
-        # DAUNTLESS_NATIVE_AUDIT=1: every mirror row against its Python
-        # object, once a tick, so a write that bypassed a NativeField is
-        # caught where it happened (engine/appc/native_combat.py).
-        if native_combat.audit_enabled():
-            # After a drain: an off-main push queued since the last one is
-            # not a bypass, and would read as Python != mirror.
-            native_combat.drain()
-            native_combat.audit_mirror()
 
         # The tick boundary when no host drives this loop: the held damage
         # effects are delivered, the death check among them (native damage

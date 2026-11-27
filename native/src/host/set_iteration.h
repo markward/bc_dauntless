@@ -3,7 +3,7 @@
 // SetClass.GetObject / GetFirstObject / GetNextObject as C fixed getters
 // (native App layer Stage 7d Task 4; spec
 // docs/superpowers/specs/2026-11-18-native-app-stage7d-set-membership-design.md
-// section 2.4; our design). method_getters.cc's kFixed names them
+// section 2.4; our design). methods/set.def names them
 // ("SetClass.GetObject", ...); engine/appc/c_getters.py installs them. They
 // are defined in host_bindings.cc, beside the set index (namespace si) that
 // GetNextObject reads.

@@ -151,14 +151,6 @@ def test_role_table_is_the_headers():
     assert roles == {cls: names for _m, cls, names in ROLES}
 
 
-def test_role_table_is_the_drivers():
-    """... and the driver's (native_combat._K2_ROLES), so the guard checks
-    what the driver snapshots."""
-    from engine.appc import native_combat as nc
-    driver = {cls: tuple(names) for _r, _m, cls, names in nc._K2_ROLES}
-    assert driver == {cls: _names(i) for i, (_m, cls, _n) in enumerate(ROLES)}
-
-
 SUBSYSTEM_ROLES = 5
 
 

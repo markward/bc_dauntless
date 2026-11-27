@@ -12,6 +12,7 @@ import App
 from engine.appc.ai import PlainAI_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -30,10 +31,10 @@ def _build_scene_with_target(target_distance: float):
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ours = ShipClass(); ours.SetTranslateXYZ(0, 0, 0)
-    ours._hull = HullSubsystem("H"); ours._hull.SetMaxCondition(1000.0)
+    ship_members.put(ours, _hull=HullSubsystem("H")); ours.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ours, "Ours")
     target = ShipClass(); target.SetTranslateXYZ(0, target_distance, 0)
-    target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)
+    ship_members.put(target, _hull=HullSubsystem("H")); target.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(target, "Target")
     return ours, target
 
@@ -53,8 +54,8 @@ def test_follow_object_update_drives_impulse_when_far():
     _plain, inst = _wire_follow_object(ours)
     result = inst.Update()
     assert result == App.ArtificialIntelligence.US_ACTIVE
-    assert ours._speed_setpoint is not None
-    assert ours._speed_setpoint[0] > 0.0
+    assert ship_members.get(ours, "_speed_setpoint") is not None
+    assert ship_members.get(ours, "_speed_setpoint")[0] > 0.0
 
 
 def test_follow_object_update_turns_toward_target():

@@ -1,4 +1,4 @@
-// first_blocker (beam_block.h): engine/appc/beam_blockers.py's
+// first_blocker (beam_block.h): tests/helpers/beam_blockers_oracle.py's
 // first_blocker, statement by statement. Each block quotes the Python line
 // it stands for; keep the two in step.
 #if defined(__clang__)
@@ -40,7 +40,7 @@ int64_t containing_set(const Mirror& m, const ObjectRow& o) {
     return s;
 }
 
-// beam_blockers._dist(a, b): math.sqrt of the summed squares of b - a.
+// beam_blockers_oracle._dist(a, b): math.sqrt of the summed squares of b - a.
 double dist(const Vec3& a, const Vec3& b) {
     const double dx = b[0] - a[0];
     const double dy = b[1] - a[1];
@@ -48,7 +48,7 @@ double dist(const Vec3& a, const Vec3& b) {
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-// beam_blockers._in_reach, with `p` = c.GetWorldLocation().
+// beam_blockers_oracle._in_reach, with `p` = c.GetWorldLocation().
 bool in_reach(const Vec3& p, const Vec3& emitter, const Vec3& aim_unit,
               double contact_dist, double bound) {
     const double vx = p[0] - emitter[0];

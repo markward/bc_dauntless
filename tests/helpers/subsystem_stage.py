@@ -16,6 +16,7 @@ subsystems, the subsystem in its typed slot). A piece the mirror cannot
 run is SKIPPED by the stage (subsystem_step.h THE SKIPS); ``tick_subsystems``
 fails on any skip, so a test cannot pass by silently running nothing.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 from engine.core.loop import TICK_DELTA
 
 
@@ -25,12 +26,13 @@ def tick_subsystems(ships, dt: float = TICK_DELTA, ticks: int = 1,
     as the game's stage runs one set. Raises AssertionError when a piece
     was skipped, unless `allow_skips`."""
     from engine.appc import effect_queue, native_combat, native_subsystems
-    assert native_combat._enabled, (
+    assert native_combat._h.combat_live(), (
         "configure() has not run (native_combat.configure())")
     ships = list(ships)
     before = native_subsystems.skip_counts()
     for _ in range(ticks):
-        handles = [s.__dict__.get("_nslot", -1) for s in ships]
+        handles = [-1 if handle_of(s) is None else handle_of(s)
+                   for s in ships]
         try:
             native_subsystems._step_set(handles, dt)
         finally:

@@ -57,6 +57,7 @@ from __future__ import annotations
 
 from types import FunctionType
 
+from engine.appc import c_getters as _c_getters
 from engine.appc.app_surface_generated import SURFACE, surface_of
 from engine.core import stub_telemetry as _telemetry
 
@@ -93,7 +94,6 @@ CLASS_MAP: dict[str, tuple[str, ...]] = {
     "App:_UtopiaModule": ("UtopiaModule",),
     "App:_SystemWrapper": ("TGSystemWrapperClass",),
     # Engine-only: no BC class of their own.
-    "engine.rocks.rock:RockClass": (),
     "engine.appc.sets:_NullSet": (),
     "engine.appc.characters:_NullMenuClass": (),
     "engine.appc.weapon_subsystems:_HeldFireWeaponSystem": (),
@@ -212,13 +212,17 @@ def bc_classes_of(cls) -> tuple:
         return got
     if cls.__name__ in SURFACE:
         return (cls.__name__,)
-    mod = cls.__module__
-    if mod == "App" or mod == "engine" or mod.startswith("engine."):
+    if _is_engine(cls):
         raise TypeError(
             "app_surface: %s is an engine App class that names no BC "
             "class: add it to CLASS_MAP in engine/core/app_surface.py (the BC "
             "class(es) it stands for, or () if it is engine-only)" % key)
     return ()
+
+
+def _is_engine(cls) -> bool:
+    mod = cls.__module__
+    return mod == "App" or mod == "engine" or mod.startswith("engine.")
 
 
 def install(cls) -> None:
@@ -239,8 +243,15 @@ def install(cls) -> None:
     factory = getattr(cls, "_app_stub_factory", stub_for)
     own = cls.__dict__
     mro = cls.__mro__
+    # A C method counts as real: an engine class's own method table names
+    # are installed by c_getters.install right after the class body (the
+    # defining module's next statement; install_all checks every one), so
+    # they get no throwaway stub first. A class outside the engine (a double
+    # named like a BC class) gets nothing installed and keeps its stubs.
+    real = _c_getters.names_of(cls.__qualname__) if _is_engine(cls) \
+        else frozenset()
     for name in sorted(names):
-        if name in own:
+        if name in own or name in real:
             continue
         hit = _MISSING
         for k in mro:

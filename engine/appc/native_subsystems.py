@@ -38,15 +38,15 @@ tests/helpers/subsystem_stage.py. Per set:
    11 and frozen in tests/helpers/oracle_articulation.py; spec
    docs/superpowers/specs/2026-11-14-native-app-stage3c-motion-design.md
    §6): it steps every rigged ship's parts and derives its has_posed_parts
-   and pose table. The pose state is the row's own (Task 13:
-   ``native_combat.OwnedPoseMap``); nothing is copied back.
+   and pose table. The pose state is the ship's native record's
+   (articulation_native.h THE SHIP'S RECORD); nothing is copied back.
 2. After the walk, in roster order (Python, as tick_ship's side effects ran
    after it before; spec §6.4): a ship with no row is a REFUSAL (native App
    layer Stage 3e Task 6, our design; before, the live Python
    ``articulation.tick_ship`` ran for it): its parts hold their pose,
    counted ``articulation_refusals()["no_row"]`` and logged once; for a
    ship whose pose moved, its table's names recorded and, on a flag flip,
-   its hull pieces re-synced (``native_combat.art_after_step``), then the
+   its hull pieces re-synced (part_slots.h's after-step), then the
    render push (``pose_sink.notify``). Ships are found by the handles the
    walk ran with, through the weak row object table
    (``native_combat.row_object``; the roster holds no Python object,
@@ -63,16 +63,15 @@ next stage (spec §2.3, our design; BC queues its events too).
 
 A piece the mirror cannot run is SKIPPED (subsystem_step.h THE SKIPS): each
 (piece, reason) is logged once (``_log_once``, as fire control's no-fire is)
-and counted natively (``skip_counts()``), and under DAUNTLESS_NATIVE_AUDIT=1
-each is an audit failure. The goldens hold every count at 0. A script that
+and counted natively (``skip_counts()``). The goldens hold every count at 0. A script that
 patches the methods a piece stands in for is NOT honoured (spec §3 "Mods and
 patches (Part A)": BC's per-tick update was internal C++ that ignored such
 patches); neither is a class overriding the repair chain -- that item is a
 REPAIR_ITEM skip (the Appc contract).
 
-The fields the native pieces write are OWNED by the C++ rows (native App
-layer Stage 3a; ``native_combat.OwnedField`` and its kin): there is no copy
-back into the Python objects, and a Python read is a read of the row.
+The fields the native pieces write are the objects' native records' (no
+Python descriptor is left, C runtime phase 2 Task 20): there is no copy back
+into the Python objects, and a Python read is a read of the record.
 """
 from engine.appc import effect_queue, native_combat, pose_sink
 from engine.core import frame_profiler as _prof
@@ -210,12 +209,12 @@ _SKIP_TEXT = {
 def _ship_of(handle):
     """The object under a roster handle, from the weak row object table
     (``native_combat.row_object``), only while that object's own row is
-    still `handle` (``_nslot``); None for -1 (no row) or a ship collected (or
+    still `handle` (``_h.handle_of``); None for -1 (no row) or a ship collected (or
     left row-less by a test's forget_rows) since its set was reached."""
     if handle < 0:
         return None
     ship = native_combat.row_object(handle)
-    if ship is None or ship.__dict__.get("_nslot") != handle:
+    if ship is None or _h.handle_of(ship) != handle:
         return None
     return ship
 
@@ -271,12 +270,12 @@ def _step_set(handles, dt, native_roster: bool = False) -> None:
     order (-1: no row). With `native_roster` they are the set the stage's
     native roster reached, which the walk reads in place; without, the walk
     runs these (tests/helpers/subsystem_stage.py: a test's own ships)."""
+    # A raise out of the walk (a broken invariant) re-pushes nothing: the
+    # rows ARE the records (no Python copy to re-sync), and the class facts
+    # never change (T20 slice 20-Xb X-5 deleted `_resync`).
     try:
         session = _h.combat_subsys_run(None if native_roster else handles,
                                        dt, native_combat._dmg_context())
-    except BaseException:
-        _resync(handles)
-        raise
     finally:
         _compute_taken()
     if native_roster:
@@ -320,7 +319,7 @@ def _after_walk(handles, rowless, moved, flipped) -> None:
             from engine.appc import native_motion
             native_motion.count_collected_skip()
             continue
-        nc.art_after_step(ship, h, h in flipped)
+        nc._h.part_after_step(ship, h, h in flipped)
         # The render instance's node overrides follow the sim pose per
         # change (the Python tick_ship did this; phase 3a).
         pose_sink.notify(ship)
@@ -341,10 +340,9 @@ def _art_refused(refused, handles) -> None:
 
 
 def _skipped(session, handles) -> None:
-    """The session's skips (the stage's skip codes): each (piece, reason) logged once,
-    and, under the audit, recorded as a failure (subsystem_step.h THE
-    SKIPS; the native counts are skip_counts())."""
-    audit = native_combat.audit_enabled()
+    """The session's skips (the stage's skip codes): each (piece, reason)
+    logged once (subsystem_step.h THE SKIPS; the native counts are
+    skip_counts())."""
     for pos, piece, why, _sub in _h.combat_subsys_skips(session):
         pname = _PIECE_NAMES.get(piece, piece)
         wname = _SKIP_NAMES.get(why, why)
@@ -356,45 +354,5 @@ def _skipped(session, handles) -> None:
                                    else type(ship).__name__,
                                    _SKIP_TEXT.get(wname, wname), wname))
         native_combat._log_once(("subsystems-skip", pname, wname), line)
-        if audit:
-            native_combat._failures.append(
-                ("subsystem stage", "skip %s %s" % (pname, wname)))
 
 
-def _resync(handles) -> None:
-    """A raise out of combat_subsys_run (a broken invariant: the repair
-    piece's condition entries could not be queued): every row a native piece
-    of the ships under `handles` writes -- the generator, the plant and the
-    plant's consumers (the cloak and the bay among them), the bay's queued
-    items -- pushed again from its Python object, so no row keeps a write
-    Python never got. Each ship is found through the registry (a row-less
-    or collected one has nothing to push). The owned fields are left alone:
-    the row is their only copy (Stage 3a)."""
-    nc = native_combat
-    for h in handles:
-        ship = _ship_of(h)
-        if ship is None:
-            continue
-        # Read through the descriptors: the slots and the consumers are
-        # owned by the ship's row (Stage 7b Task 3), never in its __dict__.
-        objs = [getattr(ship, "_shield_subsystem", None),
-                getattr(ship, "_power_subsystem", None),
-                getattr(ship, "_cloaking_subsystem", None),
-                getattr(ship, "_repair_subsystem", None)]
-        objs += list(getattr(ship, "_powered_consumers", None) or ())
-        bay = objs[3]
-        if bay is not None:
-            # The queue is owned by the bay's row too (Stage 7b Task 4).
-            objs += list(getattr(bay, "_queue", None) or ())
-        for sub in objs:
-            if sub is None:
-                continue
-            h = getattr(sub, "__dict__", {}).get("_nslot")
-            if h is None or nc.row_object(h) is not sub:
-                continue
-            try:
-                nc._push_all(sub, h, owned=False)
-            except Exception as e:  # noqa: BLE001 -- the raise in flight wins
-                nc._log_once(("subsystems-resync", type(e)),
-                             "native subsystems: a resync after a raise "
-                             "raised %r" % (e,))

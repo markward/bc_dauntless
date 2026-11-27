@@ -15,8 +15,8 @@ with a source (a launch; an unload has none and is not queued),
 ET_TORPEDO_AMMO_CONSUMED, ET_TORPEDO_RELOAD, ET_TORPEDO_ENTERED_SET (posted
 by the spawn, which a K1 launch defers to the boundary: launch deferral,
 ruling L2), every event a weapon's charge
-watcher fires, and the bank sounds: `_play_fire_sfx` ("play") and a loop
-actually stopped by `_stop_loop_sound` ("stop"). Headless, no sound plays
+watcher fires, and the bank sounds: a FIRE_SOUND delivery ("play") and a
+loop actually stopped by a LOOP_STOP delivery ("stop"), both native. Headless, no sound plays
 (Play returns no handle), so the play spy gives a bank that got none a
 stand-in loop handle, in both arms: its stops are then real stops, and
 compared.
@@ -31,7 +31,7 @@ class StandInLoop:
 
     def Stop(self):
         pass
-from engine.appc.float_range_watcher import FloatRangeWatcher
+from tests.helpers import state_probe
 
 
 def _queued_types():
@@ -54,34 +54,52 @@ class Queued:
         self.tick = tick
         self.types = _queued_types()
         self._watching = [0]
-        play = ws._EnergyWeaponFireMixin._play_fire_sfx
-        stop = ws._EnergyWeaponFireMixin._stop_loop_sound
-        fire = FloatRangeWatcher._fire
+        # The owned watchers' fires the observer saw (20-W review Y M-1; T20
+        # slice 20-Xb): an observer lost to a clear (a Queued built before
+        # a scene build that runs clear_in_flight) would drop their events
+        # from both arms silently; a caller with owned fires asserts > 0.
+        self.owned_fires = 0
+        from engine.appc import effect_queue as eq
+        import _dauntless_host as _h
+        FIRE_SOUND, LOOP_STOP = eq.FIRE_SOUND, eq.LOOP_STOP
 
-        def play_spy(bank, _orig=play):
-            self.rows.append(("sound", "play", self.label(bank), self.tick()))
-            result = _orig(bank)
-            if bank.__dict__.get("_loop_handle") is None:
-                bank._loop_handle = StandInLoop()
-            return result
-
-        def stop_spy(bank, _orig=stop):
-            if bank.__dict__.get("_loop_handle") is not None:
-                self.rows.append(("sound", "stop", self.label(bank),
+        # The bank sounds are native deliveries since C runtime phase 2
+        # Task 11 (weapons_native.h): the drain's TEST-ONLY delivery stub
+        # (it also sees a direct delivery: effect_drain.h deliver_now)
+        # spies on FIRE_SOUND and LOOP_STOP, each then delivered for real.
+        def sound_spy(kind, ops):
+            if kind == FIRE_SOUND:
+                bank = ops[0]
+                self.rows.append(("sound", "play", self.label(bank),
                                   self.tick()))
-            return _orig(bank)
+                _h.effect_deliver_now(FIRE_SOUND, *ops)
+                if state_probe.read(bank, "_loop_handle", None) is None:
+                    bank._loop_handle = StandInLoop()   # its dict slot
+                return None
+            if kind == LOOP_STOP:
+                bank = ops[0]
+                if state_probe.read(bank, "_loop_handle", None) is not None:
+                    self.rows.append(("sound", "stop", self.label(bank),
+                                      self.tick()))
+            return NotImplemented
 
-        def fire_spy(watcher, pEvent, value, _orig=fire):
-            owned = watcher._owner is not None
+        # A charge watcher's crossings (every event an owned watcher
+        # fires): the watcher's C walk is handed to the TEST-ONLY fire
+        # observer (T20 slice 20-W; watcher_native.h), which wraps it as
+        # the deleted `_fire` spy wrapped each fire.
+        def fire_spy(watcher, old, new, body):
+            owned = state_probe.read(watcher, "_owner") is not None
+            self.owned_fires += owned
             self._watching[0] += owned
             try:
-                return _orig(watcher, pEvent, value)
+                return body()
             finally:
                 self._watching[0] -= owned
 
-        mp.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play_spy)
-        mp.setattr(ws._EnergyWeaponFireMixin, "_stop_loop_sound", stop_spy)
-        mp.setattr(FloatRangeWatcher, "_fire", fire_spy)
+        from tests.helpers import hit_present_spy
+        hit_present_spy.stub_every_delivery(mp, sound_spy)
+        _h.watcher_set_fire_observer(fire_spy)
+        state_probe.restore_on_undo(mp, None, _h.watcher_set_fire_observer)
 
     def takes(self, evt) -> bool:
         """Whether `evt` is a queued kind (see the module docstring)."""

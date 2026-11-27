@@ -4,15 +4,15 @@ docs/superpowers/specs/2026-11-02-native-damage-design.md §3 goals 1, 4, 5,
 §4.1-4.2).
 
 Two fresh worlds, native combat on in both -- the Python reference (the
-engine's live Python damage path: ``native_combat.apply_hit``,
-``set_condition`` and ``damage_system`` stand aside, so every call takes the
-body that answers a call the native chain refuses, spec 2026-11-13-native-
+engine's live Python damage path: ``native_combat.apply_hit`` and
+``damage_system`` stand aside, so every call takes the body that answers a
+call the native chain refuses -- the condition write is native in both arms
+since C runtime phase 2 Task 9 -- spec 2026-11-13-native-
 app-stage3b-weapons-design.md §4.5; Stage 3b, Task 5: no longer
 ``DAUNTLESS_NATIVE_COMBAT=0``) and native -- run the same script of steps,
 each step one tick: its calls, then the tick boundary
 (``effect_queue.boundary``). The callers are the real ones: ``combat.apply_hit`` called directly (weapon, collision and
-splash keyword shapes), ``AddDamage``, the collision pass
-(``collisions.resolve_collisions``), the death splash at its SPLASH delivery
+splash keyword shapes), ``AddDamage``, the death splash at its SPLASH delivery
 (a chain: one death's splash kills a neighbour, whose splash lands too),
 the death cascade's AddDamage and the hull's subsystem cascade
 (DestroySystem) in the deaths' later ticks,
@@ -27,10 +27,13 @@ off; hurtable(0), invincible ships and invincible subsystems; hits with no
 overlap, several overlaps and a tie for the primary subsystem; watcher
 crossings (COND_WATCH), the threshold events, the repair queue (R10: two
 same-tick writes, two REPAIR_ADD entries); deaths and a splash chain; and
-Review Focus 4 -- each of the SEVEN shield-face writers (construction,
+Review Focus 4 -- each of the shield-face writers (construction,
 SetMaxShields, SetCurrentShields, the charge tick's ramp refresh, the
-offline drain, the regen, a direct ApplyDamage) run between hits, so a
-writer whose mirror push is missing feeds the native hit a stale face.
+offline drain, the regen; the direct ApplyDamage went with C runtime phase 2
+Task 12, its face write the hit's own) run between hits, so a writer whose
+mirror push is missing feeds the native hit a stale face. The Python
+reference arm's hit is the frozen oracle of the deleted combat._apply_hit
+(tests/helpers/oracle_apply_hit.py).
 
 After every step it compares, by ``.hex()``: every subsystem's condition,
 threshold state and watcher values, every face charge and ramp fraction,
@@ -41,6 +44,8 @@ operand by its frozen-contract type (R/H by identity -- a label --, D by
 must show the native chain ran (hits, condition writes and DamageSystem
 calls, no fallback) and end with a clean mirror audit.
 """
+from tests.helpers import ship_members
+from tests.helpers import sub_members as _sm
 import random
 
 import pytest
@@ -52,7 +57,6 @@ try:
 except ImportError:
     _h = None
 
-from engine.appc import collisions
 from engine.appc import combat
 from engine.appc import effect_queue as eq
 from engine.appc import native_combat as nc
@@ -67,6 +71,7 @@ from engine.appc.subsystems import (HullSubsystem, ImpulseEngineSubsystem,
                                     SensorSubsystem, ShieldSubsystem)
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.subsystem_stage import tick_subsystem, tick_subsystems
+from tests.helpers import obj_members  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_effect_post_typed"),
@@ -95,12 +100,10 @@ def _clean():
 
 
 def _seed_every_rng(seed):
-    from engine.appc import collision_avoidance
     from engine.appc import presentation_rng
     from engine.appc.math import reset_random_unit_vector_rng
     random.seed(seed)
     App.g_kSystemWrapper.SetRandomSeed(seed)
-    collision_avoidance._rng.seed(collision_avoidance._AVOID_RNG_SEED)
     reset_random_unit_vector_rng()
     presentation_rng.reset()
 
@@ -113,7 +116,7 @@ def _yaw(deg):
 
 
 def _place(sub, x, y, z, r):
-    sub._position = TGPoint3(x, y, z)
+    _sm.put(sub, _position=TGPoint3(x, y, z))
     sub.SetRadius(r)
 
 
@@ -172,8 +175,8 @@ def _build(name, pos, yaw=0.0, scale=1.0, hull_max=1000.0):
     _place(shields, 0.0, 0.2, 0.0, 0.3)
     ship.SetShieldSubsystem(shields)
     ship.SetRepairSubsystem(RepairSubsystem("Engineering"))
-    ship._radius = 3.0
-    ship._shield_hull_box = ((0.0, 0.1, 0.0), (1.0, 2.0, 0.5))
+    obj_members.put(ship, _radius=3.0)
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.1, 0.0), (1.0, 2.0, 0.5)))
     ship.SetScale(scale)
     ship.SetTranslateXYZ(*pos)
     ship.SetMatrixRotation(_yaw(yaw))
@@ -199,7 +202,6 @@ class _World:
     """One arm: the world, the script, the per-step record."""
 
     def __init__(self, mp, env):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         nc.reset()
         eq.reset()
         subsystem_cascade.reset()
@@ -225,22 +227,34 @@ class _World:
         nc.configure(env)
         self.native = env is ON
         if env is PYTHON_DAMAGE:
-            # The native entries refuse every call: the engine runs its
-            # Python body, the path a refused call takes (spec §4.5).
-            for name in ("apply_hit", "set_condition", "damage_system",
-                         "set_max_condition"):
-                mp.setattr(nc, name, lambda *args, **kwargs: False)
+            # The native hit and DamageSystem refuse every call: the engine
+            # runs their Python bodies, the path a refused call takes (spec
+            # §4.5). A condition write and SetMaxCondition have no Python
+            # body since C runtime phase 2 Task 9 (the condition-setter
+            # fallbacks are deleted): both arms write conditions through the
+            # one native chain, so this compares the hit and DamageSystem.
+            # The hit's reference is the frozen oracle of the deleted
+            # combat._apply_hit (tests/helpers/oracle_apply_hit.py; C
+            # runtime phase 2 Task 12).
+            from tests.helpers import oracle_apply_hit
+            oracle_apply_hit.install(mp)
         self.labels = {}
         self.held = []
         self.rows = []
         self.entries = []
         self.step = None
-        wrapped = []
-        for kind, fn in enumerate(eq._DELIVER):
-            if kind in eq.DAMAGE_KINDS:
-                fn = self._spy(kind, fn)
-            wrapped.append(fn)
-        mp.setattr(eq, "_DELIVER", tuple(wrapped))
+        # Every damage-kind delivery recorded as it is delivered, native
+        # bodies included (C runtime phase 2 Task 10: COND_WATCH,
+        # SUBSYS_EVENT and REPAIR_ADD are delivered in C), through the
+        # drain's TEST-ONLY delivery log; HIT_PRESENT below.
+        from tests.helpers.hit_present_spy import on_delivery
+        damage = {eq.KIND_NAMES[k] for k in eq.DAMAGE_KINDS} - {"HIT_PRESENT"}
+
+        def seen(name, ops):
+            if name in damage:
+                self.entries.append((self.step, name,
+                                     tuple(self.operand(v) for v in ops)))
+        on_delivery(mp, seen)
         # HIT_PRESENT's delivery is native (Stage 9+10 Task D5), never
         # _DELIVER's: its entry is recorded, in delivery order with the
         # others, from the presentation observer's "hit_present" (the
@@ -295,13 +309,6 @@ class _World:
             return ("I", v)
         return ("R", self.label(v))
 
-    def _spy(self, kind, fn):
-        def deliver(*ops):
-            self.entries.append((self.step, eq.KIND_NAMES[kind],
-                                 tuple(self.operand(v) for v in ops)))
-            return fn(*ops)
-        return deliver
-
     # ── the record ──────────────────────────────────────────────────────────
 
     @staticmethod
@@ -309,30 +316,30 @@ class _World:
         out = []
         for s in ship.GetSubsystems():
             out.append(s)
-            out.extend(getattr(s, "_children", ()))
+            out.extend(_sm.get(s, '_children', ()))
         return out
 
     def record(self):
         row = []
         for name in sorted(self.ships):
             ship = self.ships[name]
-            row.append((name, bool(ship._dying), bool(ship._dead)))
+            row.append((name, bool(obj_members.get(ship, "_dying")), bool(obj_members.get(ship, "_dead"))))
             for s in self.subsystems(ship):
                 watchers = tuple(
-                    None if w is None else float(w._value).hex()
+                    None if w is None else float(w.GetWatchedVariable()).hex()
                     for w in (s.__dict__.get("_combined_watcher"),
                               s.__dict__.get("_condition_watcher")))
-                row.append((self.label(s), float(s._condition).hex(),
-                            s._threshold_state, bool(s._in_repair_queue),
+                row.append((self.label(s), float(_sm.get(s, '_condition')).hex(),
+                            _sm.get(s, '_threshold_state'), bool(_sm.get(s, "_in_repair_queue")),
                             watchers, bool(s.IsDestroyed())))
             sh = ship.GetShields()
             row.append(("faces", tuple(float(c).hex()
-                                       for c in sh._current_shields),
+                                       for c in _sm.get(sh, '_current_shields')),
                         tuple(None if r is None else float(r).hex()
-                              for r in sh._ramp_fraction),
-                        tuple(float(m).hex() for m in sh._max_shields)))
+                              for r in _sm.get(sh, '_ramp_fraction')),
+                        tuple(float(m).hex() for m in _sm.get(sh, '_max_shields'))))
             bay = ship.GetRepairSubsystem()
-            row.append(("repair", tuple(self.label(s) for s in bay._queue)))
+            row.append(("repair", tuple(self.label(s) for s in _sm.get(bay, "_queue"))))
         row.append(("counts", tuple(sorted(eq.counts().items()))))
         return row
 
@@ -437,13 +444,15 @@ def _radiation(w):
     sh.TurnOn()
 
 
-def _collide(w):
-    a, b = w.ships["Charlie"], w.ships["Delta"]
-    for s in (a, b):
-        s.SetMass(10.0)
-    a.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
-    b.SetVelocity(TGPoint3(-1.5, 0.0, 0.0))
-    collisions.resolve_collisions([a, b], None, 1.0 / 60.0)
+# (The "collision" step -- the collision pass, collisions.resolve_collisions,
+# which called combat.apply_hit in Python -- is RETIRED, T20 slice 20-J,
+# decision J-3 (iii): the pass is the native stage, whose damage entries are
+# C in BOTH arms (collision_stops.h THE DAMAGE ENTRY; no Python body since C
+# runtime phase 2 Task 12), so the step no longer compared a Python
+# reference with native. The C entry is pinned against the weapon paths'
+# builder by tests/unit/test_collision_damage_entry.py::
+# test_the_c_entry_matches_the_weapon_paths_builder, and its arguments by
+# the collision vectors.)
 
 
 def _new_ship(w):
@@ -468,19 +477,13 @@ def _repair_generator(w):
     w.ships["Alpha"].GetShields().SetCondition(100.0)   # faces still empty
 
 
-def _direct_apply(face, amount):
-    def step(w):
-        w.ships["Bravo"].GetShields().ApplyDamage(face, amount)   # W7
-    return step
-
-
 def _sqrt_edge(w):
     """DM H1: a hit whose squared distance to Delta's sensors is one where
     libm's pow(s, 0.5) (CPython's ``** 0.5``) and sqrt(s) differ by an ulp,
     with the catchment's edge r_sub + r_hit exactly at the larger: under one
     the sensors overlap, under the other they do not."""
     import math
-    from engine.appc.subsystems import subsystem_world_position
+    from tests.helpers.oracle_subsystem_mount import subsystem_world_position
     ship = w.ships["Delta"]
     sensor = _sub(w, "Delta", "Sensors")
     hw = subsystem_world_position(sensor, ship)
@@ -555,11 +558,11 @@ STEPS = [
                          shield_point=None)),
     ("W6 regen", _charge("Alpha")),
     ("regen hit", _hit("Alpha", 50.0, (0.0, 2.2, 0.0))),
-    ("W7 direct ApplyDamage", _call(_direct_apply(0, 350.0))),
-    ("after direct", _hit("Bravo", 120.0, (0.0, 2.2, 0.0), source="Alpha")),
-    ("W7 direct overdraw", _call(_direct_apply(1, 5000.0))),
-    ("after direct overdraw", _hit("Bravo", 90.0, (0.0, -2.2, 0.0),
-                                   source="Alpha", shield_point=None)),
+    ("after regen", _hit("Bravo", 120.0, (0.0, 2.2, 0.0), source="Alpha")),
+    ("rear overdraw", _hit("Bravo", 5000.0, (0.0, -2.2, 0.0),
+                           source="Alpha")),
+    ("after rear overdraw", _hit("Bravo", 90.0, (0.0, -2.2, 0.0),
+                                 source="Alpha", shield_point=None)),
     ("generator off", _call(lambda w: w.ships["Bravo"].GetShields()
                             .TurnOff())),
     ("unshielded", _hit("Bravo", 130.0, (0.0, 1.0, 0.0), source="Alpha")),
@@ -594,7 +597,6 @@ STEPS = [
                           source="Charlie")),
     ("same-tick repair writes", _call(_twice_below_max)),
     ("pow, not sqrt", _call(_sqrt_edge)),
-    ("collision", _call(_collide)),
     ("light phaser", _hit("Charlie", 90.0, (0.0, 1.0, 0.0), shield=False,
                           bypass_shields=True, damage_hull=False,
                           weapon_type="phaser")),
@@ -624,9 +626,6 @@ def _arm(monkeypatch, env):
         # The arm runs in developer mode, so a swallowed exception is
         # recorded here rather than vanishing.
         w.swallowed = dev_mode.swallowed_counts()
-        if w.native:
-            nc.audit_mirror()
-            w.audit = list(nc.audit_failures())
         w.damage_counts = dict(getattr(nc, "damage_counts",
                                        lambda: {})())
         App.g_kSetManager.DeleteSet(SET_NAME)
@@ -649,20 +648,18 @@ def test_native_damage_matches_python_for_every_non_kernel_caller(
     assert kinds == set(eq.KIND_NAMES[k] for k in eq.DAMAGE_KINDS), kinds
     deaths = [o for s, k, o in ref.entries if k == "SPLASH"]
     assert len(deaths) >= 2, "the splash chain killed a second ship"
-    collided = [o for s, k, o in ref.entries
-                if s == "collision" and k == "WEAPON_HIT"]
-    assert collided, "the collision pass applied a hit"
-    # The reference never reached the native chain.
+    # The reference never reached the native hit or DamageSystem (its
+    # condition writes are the native chain's: C runtime phase 2 Task 9).
     counts = ref.damage_counts
-    for key in ("hits", "conditions", "damage_systems"):
+    for key in ("hits", "damage_systems"):
         assert counts.get(key, 0) == 0, counts
+    assert counts.get("conditions", 0) > 0, counts
     # The native chain ran, for every caller, and never handed back.
     counts = nat.damage_counts
     assert counts.get("hits", 0) > 0, counts
     assert counts.get("conditions", 0) > 0, counts
     assert counts.get("damage_systems", 0) > 0, counts
     assert counts.get("fallbacks", 0) == 0, counts
-    assert nat.audit == []
     # The deaths' blasts ran to the end. A ship with no ShipProperty makes
     # the SDK's GetDeathExplosionSound raise, which the cascade swallows.
     for arm in (ref, nat):

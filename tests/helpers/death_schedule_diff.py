@@ -4,7 +4,12 @@ Task 0, R6; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.m
 
 REPLAY ONLY since Stage 9+10 CLEANUP-C: the Python this recorded is
 deleted (Track C), so its ``--record`` entry point went with it (as Task
-D6 did for R8-R11); the vector file is the contract, never re-recorded.
+D6 did for R8-R11); the vector file is the contract. C runtime phase 2
+Task 4 rebuilt the recorder (``python -m tests.helpers.death_schedule_diff
+--record``: the replay test writes each case from today's native walks
+under ``DAUNTLESS_CONTRACT_RECORD``) for its ONE consented re-record (spec
+2026-11-21-c-runtime-phase2 §10): the game RNG became one C stream, so the
+digests and every gameplay-drawn value moved. Any other move is BLOCKED.
 
 Track C moves the per-tick walks of ``ship_death`` (throes, the cascade's
 blasts and final barrage, ``_mark_dead`` with the AI teardown and the lock
@@ -22,11 +27,18 @@ THE WORLD (per case, built fresh): ships ``S0``, ``S1``, ... (and rocks
 
 WHAT IS STUBBED (presentation, not schedule): a blast's
 ``death_cascade._debris_explosion`` / ``_light`` / ``_death_sound``, the
-final barrage ``_fire_final`` (any signature: a cascade state or a ship),
-``rocks.death._break_up``; ``splash_damage.apply``; a ``("plan",
-times)`` op scripts ``death_cascade.plan``'s next answer; each ship's
-``AddDamage`` and ``DestroySystem`` (instance level). Each records a row and
-then runs the actions armed on it.
+final barrage (the C barrage's TEST-ONLY observer,
+``death_set_final_observer``, since Ruling OVR-1 slice 4d),
+the rock death's break-up (its TEST-ONLY observer,
+``rock_death_set_breakup_observer``, since T20 slice 20-R0; the break-up is
+C since 20-R3a); a ``("plan", times)`` op scripts
+``death_cascade.plan``'s next answer; each ship's the blast's
+``AddDamage``, the hull cascade's ``DestroySystem``, the SPLASH body's
+splash, the lifetime expiry's splash and begin's plan (the C death bodies'
+TEST seam, ``_dauntless_host._test_death_spy``, since C runtime phase 2
+Task 12 slice 3 made them C; the expiry is C since Ruling OVR-1 slice 4b
+and asks the same "splash" kind). Each records a row and then runs the
+actions armed on it.
 
 THE TRACE (plain JSON, objects by label, floats by hex, never ``id()``):
 
@@ -35,13 +47,14 @@ THE TRACE (plain JSON, objects by label, floats by hex, never ``id()``):
 * ``["op", op]`` before each op; ``["raised", type, message]`` when an op
   propagates (an exception that escaped every swallow);
 * one row per callback, ``[tick, kind, label, data..., digest]`` where
-  `digest` is the S1 (``App.g_kSystemWrapper``) and S2 (module ``random``)
-  state digests after it: ``add_damage`` (point, radius, strength: S1/S2
-  derived), ``explosion`` (its size only when the blast damaged: else it is
+  `digest` is the game stream's (the C generator behind
+  ``App.g_kSystemWrapper``, ``_h.rng_state()``) and the module ``random``'s
+  state digests after it: ``add_damage`` (point, radius, strength: game
+  stream derived), ``explosion`` (its size only when the blast damaged: else it is
   P), ``light``, ``sound``, ``final``, ``SetDead``, ``end_warp``,
   ``SetTarget`` (the lock scan), ``event`` (every ``AddEvent``: type name,
   source, destination), ``splash``, ``DestroySystem`` (the subsystem's
-  name), ``release`` (``ai_teardown.release_tree``'s root), ``breakup``,
+  name), ``release`` (the C release_tree's root), ``breakup``,
   ``swallowed`` (``dev_mode.log_swallowed``: context, exception type),
   ``hook`` (an AI script's LostFocus / a condition's Deactivate), ``del``
   (a released instance's finaliser), ``react`` (armed actions about to
@@ -59,22 +72,31 @@ broadcast method handlers and the stock conditions' statuses (a death tree
 can hold a stock ConditionTimer and ConditionAttacked).
 
 WHAT A PORT CHANGES: the table reads (:func:`tables`), the walks
-(:func:`tick`) and the spies (:func:`install`). C1's walk looks its Python
-callouts up by name at every call (``death_install``'s (holder, name)
-pairs: ``death_cascade._fire_blast`` / ``_fire_final``,
-``ai_teardown.release_tree``, ``ship_death._broadcast_destroyed`` /
-``_remove``, ``dev_mode.log_swallowed``), and so do C2's
-(``object_lifetime._expire``, ``subsystem_cascade._fire``,
-``ship_death.retire``), so the module attributes :func:`install` replaces
-are the ones the native walks call and nothing is re-installed; only
-:func:`tables` moved, to the native readbacks; the rows must not change.
+(:func:`tick`) and the spies (:func:`install`). C1's walk calls C only:
+the blast, ``ship_death._broadcast_destroyed`` / ``_remove`` since Task 12
+slice 3d, ``dev_mode.log_swallowed`` since Ruling OVR-1 slice 4c, the final
+barrage since slice 4d and ``ai_teardown.release_tree`` since slice 4e-ii
+(which SetAI / ClearAI and tear_down call too), each observed at its
+TEST-ONLY observer, and nothing is installed; _mark_dead's SetDead and the
+lock scan's SetTarget / SetTargetSubsystem are the C functions since slice
+4g, seen at the App-call observer (``method_table_set_call_observer``)
+while a Python caller (an op) still reaches the instance spy. C2's walks call C (the cascade's fire since C runtime phase 2
+Task 10, the ship's C DestroySystem, which the death bodies' seam replaces;
+the lifetime expiry and the rock retire since Ruling OVR-1 slice 4b, the
+expiry's splash seen at that seam). Only :func:`tables` moved, to the native
+readbacks; the rows must not change.
 """
 from __future__ import annotations
 
+from tests.helpers import state_probe  # noqa: E402
+import functools
 import gc
 import hashlib
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import event_posts
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 FORMAT = 1
 DT = 0.25
@@ -94,9 +116,8 @@ def _digest(state) -> str:
 
 def digests() -> str:
     import random
-    import App
-    return "%s/%s" % (_digest(App.g_kSystemWrapper._rng.getstate()),
-                      _digest(random.getstate()))
+    import _dauntless_host as _h
+    return "%s/%s" % (_digest(_h.rng_state()), _digest(random.getstate()))
 
 
 # ── the tables and the walks (the only two places a port changes) ──────────
@@ -121,7 +142,7 @@ def tables(w) -> list:
     # objects; the same {ship / rock, time_left} keys the deleted dicts held).
     timed = []
     for o in object_lifetime.entries():
-        life = getattr(o, "_life_time", None)
+        life = state_probe.read(o, "_life_time", None)
         timed.append([w.label(o), None if life is None else cv.hexf(life)])
     casc = [[w.label(e["ship"]), cv.hexf(e["time_left"])]
             for e in subsystem_cascade.entries()]
@@ -135,7 +156,7 @@ def locks(w) -> list:
     out = []
     for label, ship in w.by_label.items():
         t = ship.GetTarget() if hasattr(ship, "GetTarget") else None
-        sub = getattr(ship, "_target_subsystem", None)
+        sub = ship_members.get(ship, "_target_subsystem", None)
         if t is not None or sub is not None:
             out.append([label, w.label(t), None if sub is None else
                         sub.GetName()])
@@ -208,6 +229,15 @@ class World:
         self.last_tables = None
         self.stock = []
         self.plans = []
+        self.destroy = {}       # label -> the cascade's DestroySystem spy
+        self.add_damage = {}    # label -> the blast's AddDamage spy
+        # id(ship) -> (ship, {method name: spy(body, *args)}): SetDead and
+        # the lock pair as native code calls them (the App-call observer).
+        self.native_spies = {}
+        # label -> the ship's live flight (the "transit" op, an
+        # ET_IN_SYSTEM_WARP True post): a native end's reason is read off
+        # it at the False post, the ship's own slot being cleared by then.
+        self.flights = {}
 
     # labels
     def label(self, obj):
@@ -259,48 +289,46 @@ class World:
             w.row("DestroySystem", label, name)
             w.fire("DestroySystem", label)
 
-        set_dead = ship.SetDead
-
-        def set_dead_w(*a):
+        # SetDead and the lock pair: each spy records its row, runs the
+        # armed actions, then the body. A Python caller (an op) reaches it
+        # through the instance attribute; native code (the death walk's
+        # _mark_dead and lock scan, which call the C functions: Ruling
+        # OVR-1 slice 4g) through the TEST-ONLY App-call observer
+        # (install below), never the instance attribute.
+        def set_dead_w(body, *a):
             w.row("SetDead", label)
             w.fire("SetDead", label)
-            return set_dead(*a)
+            return body(*a)
 
-        set_target = ship.SetTarget
-
-        def set_target_w(t):
+        def set_target_w(body, t):
             w.row("SetTarget", label, w.label(t) if not isinstance(
                 t, str) else t)
             w.fire("SetTarget", label)
-            return set_target(t)
+            return body(t)
 
-        set_sub = ship.SetTargetSubsystem
-
-        def set_sub_w(sub):
+        def set_sub_w(body, sub):
             w.row("SetTargetSubsystem", label,
                   None if sub is None else sub.GetName())
             w.fire("SetTargetSubsystem", label)
-            return set_sub(sub)
+            return body(sub)
 
-        end = ship._end_in_system_warp
-
-        def end_w(reason="aborted"):
-            w.row("end_warp", label, reason)
-            return end(reason)
-        ship.AddDamage = add_damage
-        ship.DestroySystem = destroy_system
-        ship.SetDead = set_dead_w
-        ship.SetTarget = set_target_w
-        ship.SetTargetSubsystem = set_sub_w
-        ship._end_in_system_warp = end_w
+        # The blast's AddDamage and the cascade's DestroySystem are C since
+        # C runtime phase 2 Task 12 slice 3 (a ship attribute is never
+        # called): the spies are reached through the death bodies' seam
+        # (install below).
+        w.add_damage[label] = add_damage
+        w.destroy[label] = destroy_system
+        spies = {"SetDead": set_dead_w, "SetTarget": set_target_w,
+                 "SetTargetSubsystem": set_sub_w}
+        w.native_spies[id(ship)] = (ship, spies)
+        for name, spy in spies.items():
+            setattr(ship, name, functools.partial(spy, getattr(ship, name)))
 
 
 def install(w):
     """Module-level stubs and spies for the run (undone with `w.mp`)."""
     import App
-    from engine import dev_mode
-    from engine.appc import (death_cascade, splash_damage, ai_teardown,
-                             presentation_rng)
+    from engine.appc import death_cascade, presentation_rng
     from engine.rocks import death as rock_death
     mp = w.mp
 
@@ -325,41 +353,64 @@ def install(w):
         label = w.label(ship_of(state_or_ship))
         w.row("final", label)
         w.fire("final", label)
-    mp.setattr(death_cascade, "_fire_final", final)
+    # The C final barrage's TEST-ONLY observer (death_native.h; Ruling
+    # OVR-1 slice 4d): it replaces the barrage (the body is never called),
+    # cleared by run()'s finally.
+    import _dauntless_host as _hf
+    _hf.death_set_final_observer(lambda ship, body: final(ship))
 
-    plan = death_cascade.plan
-
-    def plan_w(duration, rand=None):
+    def plan_w(duration):
+        # ship_death.begin's plan (C): a scripted one, else drawn.
         if w.plans:
             return list(w.plans.pop(0))
-        return plan(duration, rand)
-    mp.setattr(death_cascade, "plan", plan_w)
+        return NotImplemented
 
     def breakup(rock, pSet, name, killer=None):
         w.row("breakup", w.label(rock), name)
-    mp.setattr(rock_death, "_break_up", breakup)
+    # The rock death's break-up observer (rocks_native.h THE ROCK-DEATH
+    # OBSERVERS; T20 slice 20-R0) stands in for it: the row, not the body.
+    from tests.helpers import rock_breakup_seam
+    rock_breakup_seam.intercept(mp, breakup)
 
     def splash(obj):
+        # SPLASH's and the lifetime expiry's splash (the seam, below).
         label = w.label(obj)
         w.row("splash", label)
         w.fire("splash", label)
-    mp.setattr(splash_damage, "apply", splash)
 
-    release = ai_teardown.release_tree
-
-    def release_w(root, spare=None):
+    # The C release_tree's TEST-ONLY observer (ai_teardown_native.h; Ruling
+    # OVR-1 slice 4e-ii: the death walk, SetAI / ClearAI and tear_down call
+    # it directly), cleared by run()'s finally: the row, then the body.
+    def release_w(root, spare, body):
         w.row("release", w.label(root) if w.labels.get(root, "") != ""
               else type(root).__name__)
-        return release(root, spare=spare)
-    mp.setattr(ai_teardown, "release_tree", release_w)
+        return body(root, spare)
+    _hf.ai_set_release_tree_observer(release_w)
 
-    swallowed = dev_mode.log_swallowed
+    # Every swallow, Python's and native code's: the C log_swallowed's
+    # TEST-ONLY observer (dev_log.h; Ruling OVR-1 slice 4c), cleared by
+    # run()'s finally.
+    import _dauntless_host as _hl
 
-    def log_w(context, exc=None, *a, **k):
+    def log_w(context, exc, body):
         w.row("swallowed", None, context,
               None if exc is None else type(exc).__name__)
-        return swallowed(context, exc, *a, **k)
-    mp.setattr(dev_mode, "log_swallowed", log_w)
+        return body(context, exc)
+    _hl.dev_set_swallow_observer(log_w)
+
+    # SetDead and the lock pair as native code calls them (the death walk
+    # calls the C functions: Ruling OVR-1 slice 4g): the TEST-ONLY App-call
+    # observer (method_table.h), cleared by run()'s finally. A labelled
+    # ship's spy (World._instrument) records, then runs the body; every
+    # other call runs its body unobserved.
+    def call_w(obj, name, args, body):
+        got = w.native_spies.get(id(obj))
+        if got is not None and got[0] is obj:
+            spy = got[1].get(name)
+            if spy is not None:
+                return spy(lambda *a: body(obj, *a), *args)
+        return body(obj, *args)
+    _hl.method_table_set_call_observer(call_w)
 
     names = {}
     for k in sorted(vars(App)):
@@ -367,19 +418,72 @@ def install(w):
         if k.startswith("ET_") and type(v) is int:
             names.setdefault(v, k)
     add_event = App.g_kEventManager.AddEvent
+    # The in-system warp's end (C runtime phase 2 Task 15: native, no
+    # ShipClass._end_in_system_warp to wrap). A Python caller (host_loop's
+    # helm takeover) calls `_dauntless_host.warp_end_in_system_warp` by
+    # module attribute: the spy logs each call there, as the per-ship wrap of
+    # the deleted method did (a call with no flight included). SetAI /
+    # ClearAI (Ruling OVR-1, AUD-4: consented re-record #7, the ai_teardown
+    # case's three no-flight rows went) and the death walk call the C end
+    # directly, which does nothing without a live flight and with one posts
+    # ET_IN_SYSTEM_WARP False: that row is logged at the post, before the
+    # event's (the order the wrap gave: the digests are the RNG streams',
+    # which the end does not touch), with the reason the flight ended for
+    # (its `ended_reason`, written before the post: "aborted" for the death
+    # walk and SetAI / ClearAI, "stopped" for CompleteStop, "arrived"); a
+    # flight the recorder never saw begin reads "aborted".
+    import _dauntless_host as _hm
+    end_real = _hm.warp_end_in_system_warp
+    in_end = [0]
 
-    def add_event_w(evt):
+    def end_w(ship, reason="aborted"):
+        w.row("end_warp", w.label(ship), reason)
+        in_end[0] += 1
+        try:
+            return end_real(ship, reason)
+        finally:
+            in_end[0] -= 1
+    mp.setattr(_hm, "warp_end_in_system_warp", end_w)
+
+    def add_event_w(evt, _orig=add_event):
         t = evt.GetEventType()
+        if t == App.ET_IN_SYSTEM_WARP:
+            ship = evt.GetDestination()
+            if evt.GetBool():
+                w.flights[w.label(ship)] = \
+                    ship.__dict__.get("_insystem_warp_flight")
+            else:
+                flight = w.flights.pop(w.label(ship), None)
+                if not in_end[0]:
+                    reason = getattr(flight, "ended_reason", None)
+                    w.row("end_warp", w.label(ship), reason or "aborted")
         src = evt.GetSource() if hasattr(evt, "GetSource") else None
         dst = evt.GetDestination() if hasattr(evt, "GetDestination") \
             else None
         name = names.get(t, t)
         w.row("event", w.label(src), name, w.label(dst))
         w.fire("event:%s" % name, w.label(src))
-        return add_event(evt)
-    mp.setattr(App.g_kEventManager, "AddEvent", add_event_w)
+        return _orig(evt)
+    event_posts.observe(mp, add_event_w)
 
     cv.install_p_log(mp, w.trace)
+
+    # The hull cascade's destroy (death_native.h THE RECORDER'S SEAM),
+    # cleared by run()'s finally.
+    import _dauntless_host as _hd
+
+    def death_spy(kind, *args):
+        if kind == "DestroySystem":
+            return w.destroy[w.label(args[0])](*args[1:])
+        if kind == "AddDamage":
+            return w.add_damage[w.label(args[0])](*args[1:])
+        if kind == "splash":
+            return splash(*args)
+        if kind == "duration":
+            return NotImplemented
+        assert kind == "plan", kind
+        return plan_w(*args)
+    _hd._test_death_spy(death_spy)
 
 
 # ── AI trees on a dying ship ─────────────────────────────────────────────────
@@ -439,14 +543,14 @@ def build_ai(w, label, stock=False):
         w.labels.name(obj, label + ".n")
         return obj
     leaf = named(ai.PlainAI_Create(s, label + ".leaf"))
-    leaf._script_instance = _Script(w, leaf, label + ".leaf")
+    ai_fields.set(leaf, "_script_instance", _Script(w, leaf, label + ".leaf"))
     pre = named(ai.PreprocessingAI_Create(s, label + ".pre"))
-    pre._preprocessing_instance = _Script(w, pre, label + ".pre")
-    pre._preprocessing_method = "PreUpdate"
+    ai_fields.set(pre, "_preprocessing_instance", _Script(w, pre, label + ".pre"))
+    ai_fields.set(pre, "_preprocessing_method", "PreUpdate")
     pre.SetContainedAI(leaf)
     cond = ai.ConditionScript()
     w.labels.name(cond, label + ".c")
-    cond._instance = _CondHook(w, label + ".cond")
+    ai_fields.set(cond, "_instance", _CondHook(w, label + ".cond"))
     cond.SetStatus(1)
     gate = named(ai.ConditionalAI_Create(s, label + ".gate"))
     gate.AddCondition(cond)
@@ -468,7 +572,7 @@ def build_ai(w, label, stock=False):
         gate.SetEvaluationFunction(lambda b: 0 if b else 2)
     gate.SetContainedAI(pre)
     fb = named(ai.PlainAI_Create(s, label + ".fb"))
-    fb._script_instance = _Script(w, fb, label + ".fb")
+    ai_fields.set(fb, "_script_instance", _Script(w, fb, label + ".fb"))
     root = named(ai.PriorityListAI_Create(s, label + ".root"))
     root.AddAI(gate, 1)
     root.AddAI(fb, 2)
@@ -501,7 +605,24 @@ def do(w, op):
     elif kind == "target":
         w.obj(op[1]).SetTarget(w.obj(op[2]))
     elif kind == "transit":
-        w.obj(op[1])._insystem_warp_transit = op[2]
+        # A live flight (the deleted descriptor's write: no post), a
+        # non-"ai" one as the old "dash" stand-in was: the native travel's
+        # flight in the instance dict and its presence on the row, both
+        # written by travel's store_flight (T20 slice 20-G5a: one TEST-ONLY
+        # call, no longer the dict and a generic combat_set_i by hand).
+        import _dauntless_host as _hm
+        ship = w.obj(op[1])
+        if op[2] is None:
+            _hm.test_travel_store_flight(ship, None)
+            w.flights.pop(op[1], None)
+        else:
+            _hm.test_travel_store_flight(
+                ship, _hm.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {}))
+            w.flights[op[1]] = ship.__dict__["_insystem_warp_flight"]
+    elif kind == "stop":
+        # CompleteStop: a live flight ends "stopped" (the C end, called
+        # directly, no module attribute).
+        w.obj(op[1]).CompleteStop()
     elif kind == "remove":
         s = w.obj(op[1])
         s.GetContainingSet().RemoveObjectFromSet(s.GetName())
@@ -585,6 +706,12 @@ def run(mp, ops) -> list:
         w.trace.append(["end", tables(w)])
     finally:
         w.active = False
+        import _dauntless_host as _hd
+        _hd._test_death_spy(None)
+        _hd.dev_set_swallow_observer(None)
+        _hd.death_set_final_observer(None)
+        _hd.ai_set_release_tree_observer(None)
+        _hd.method_table_set_call_observer(None)
         reset()
         App.g_kSetManager._sets.clear()
         if gc_was:
@@ -710,3 +837,9 @@ CASES = {
            ("arm", "SetDead", "R0", [("rock", "R3")]),
            ("rock", "R4"), ("remove", "R4")] + _ticks(6),
 }
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(cv.run_recorder("tests/unit/test_death_schedule_vectors.py",
+                             "death_schedule_vectors.json.gz", sys.argv[1:]))

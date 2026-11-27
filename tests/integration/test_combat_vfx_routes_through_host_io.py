@@ -9,6 +9,7 @@ vectors themselves, with no Python fallback), and since Stage 9+10 Tasks
 D2 / D3 so are the shockwaves, the warp-in flashes, the hit VFX and the
 particle emitters (native_combat.vfx_feed): no feed goes through a host_io
 setter any more."""
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -17,6 +18,7 @@ from engine import host_io
 from engine.appc.math import TGPoint3
 from engine.host_loop import _advance_combat
 from tests.helpers.viewed_set import place_in_viewed_set, release_viewed_set
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -65,11 +67,11 @@ def test_advance_combat_publishes_torpedo_descriptors_natively():
     t = Torpedo()
     t.SetTranslateXYZ(1.0, 2.0, 3.0)
     place_in_viewed_set(t)   # the render feeds carry only the viewed frame
-    t._velocity = TGPoint3(0.0, 0.0, 0.0)
-    t._ttl = 30.0
-    t._age = 0.0
-    t._source_ship = None
-    t._damage = 10.0
+    obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, 0.0))
+    _sm.put(t, _ttl=30.0)
+    _sm.put(t, _age=0.0)
+    _sm.put(t, _source_ship=None)
+    _sm.put(t, _damage=10.0)
     register(t)
 
     try:
@@ -111,7 +113,7 @@ def test_advance_combat_publishes_dynamic_light_descriptors_natively():
     )
     t.SetTranslateXYZ(1.0, 2.0, 3.0)
     place_in_viewed_set(t)   # the render feeds carry only the viewed frame
-    t._velocity = TGPoint3(0.0, 0.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, 0.0))
     register(t)
 
     try:

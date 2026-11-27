@@ -7,12 +7,14 @@ held at zero, heading held at the placement's, and every weapon on it held
 silent until it lands. Advanced by warp_state.tick_warp_states, which
 GameLoop.tick runs, so the host and the headless harness drive it alike.
 """
+from tests.helpers import ship_members
+from tests.helpers import sub_members as _sm
 import math
 
 import App
 import pytest
 
-from engine.appc import ship_motion, warp_state
+from engine.appc import native_motion, warp_state
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.placement import PlacementObject
@@ -35,22 +37,22 @@ def _isolate():
 
 def _bank(name):
     b = PhaserBank(name)
-    b._max_charge = 5.0
-    b._charge_level = 5.0
-    b._min_firing_charge = 3.0
-    b._max_damage = 1.0
-    b._max_damage_distance = 1000.0
-    b._max_condition = 100.0
-    b._condition = 100.0
-    b._disabled_percentage = 0.25
+    _sm.put(b, _max_charge=5.0)
+    _sm.put(b, _charge_level=5.0)
+    _sm.put(b, _min_firing_charge=3.0)
+    _sm.put(b, _max_damage=1.0)
+    _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0)
+    _sm.put(b, _condition=100.0)
+    _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
 def _phasers():
     sys_ = PhaserSystem("Phasers")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     for i in range(4):
         sys_.AddChildSubsystem(_bank("Bank%d" % i))
@@ -120,6 +122,20 @@ def test_initiate_with_placement_starts_drive_at_exit_point():
     assert warp_state.is_arriving(s) is True
 
 
+def test_drive_start_zeroes_the_speed_record_and_the_body_rate():
+    """_hold_ship's motion hold (T20 slice 20-M1: one C call,
+    _dauntless_host.motion_hold, for the two writes its deleted descriptors
+    took): the ship's speed record and body rate are zero at the start."""
+    from tests.helpers import ship_members
+    _, s, sub, p = _arrival()
+    ship_members.put(s, _current_speed=6.0)
+    ship_members.put(s, _current_angular_velocity=TGPoint3(0.1, -0.2, 0.3))
+    _start(s, sub, p)
+    assert ship_members.get(s, "_current_speed") == 0.0
+    cav = ship_members.get(s, '_current_angular_velocity')
+    assert (cav.x, cav.y, cav.z) == (0.0, 0.0, 0.0)
+
+
 def test_drive_lands_exactly_on_placement_after_2s():
     _, s, sub, p = _arrival()
     _start(s, sub, p)
@@ -174,11 +190,11 @@ def test_ai_setpoints_cannot_turn_or_move_during_drive():
     for _ in range(30):
         warp_state.tick_warp_states(DT)
     s.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 2.0))
-    s._current_angular_velocity = TGPoint3(0.0, 0.0, 2.0)
+    ship_members.put(s, _current_angular_velocity=TGPoint3(0.0, 0.0, 2.0))
     s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     before = _loc(s)
     for _ in range(5):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert _loc(s) == before
     _assert_rot(s.GetWorldRotation(), p.GetWorldRotation())
     x, y, z = _loc(s)
@@ -187,7 +203,7 @@ def test_ai_setpoints_cannot_turn_or_move_during_drive():
     # The drive itself also holds the heading against a stale spin.
     warp_state.tick_warp_states(DT)
     _assert_rot(s.GetWorldRotation(), p.GetWorldRotation())
-    w = s._current_angular_velocity
+    w = ship_members.get(s, '_current_angular_velocity')
     assert (w.x, w.y, w.z) == (0.0, 0.0, 0.0)
 
 
@@ -197,7 +213,7 @@ def test_fire_held_during_drive_then_released():
     sys_ = s.GetPhaserSystem()
     _start(s, sub, p)
     sys_.StartFiring(target=target)
-    assert sys_._fire_held is False
+    assert _sm.get(sys_, '_fire_held') is False
     assert all(sys_.GetWeapon(i).IsFiring() == 0 for i in range(4))
 
     for _ in range(120):
@@ -207,6 +223,14 @@ def test_fire_held_during_drive_then_released():
 
 
 def test_fire_dumb_is_a_noop_during_drive():
+    """FireDumb on a non-tube is held during the dewarp drive (nothing
+    fires, nothing is counted), and past the hold it is the weapon's OWN C
+    Fire (THE SDK ROUTES, k1_sdk_routes.h; Option A: a Python override of
+    Fire is never called): a real bank's FireDumb then runs its native
+    Fire, and a Weapon subclass whose Python Fire overrides nothing native
+    reaches Weapon's C Fire, which raises NotImplementedError (loud), its
+    override never called (T20 slice 20-Z2 fix round 1, Ruling T20-41)."""
+    from engine.appc import native_combat as nc
     from engine.appc.weapon_subsystems import Weapon
 
     calls = []
@@ -216,15 +240,42 @@ def test_fire_dumb_is_a_noop_during_drive():
             calls.append(1)
 
     _, s, sub, p = _arrival()
+    bank = s.GetPhaserSystem().GetWeapon(0)
     w = _Rec("Rec")
     s.GetPhaserSystem().AddChildSubsystem(w)
     _start(s, sub, p)
-    w.FireDumb(0, 1)
-    assert calls == []
+    # (The bank's dumb fire through the route's binding: PhaserBank derives
+    # no Weapon here, so it has no FireDumb method of its own.)
+    route = nc._h.combat_k1_sdk_dumb_fire
+    before = nc.counts()
+    route(bank)
+    w.FireDumb(0, 1)                    # held: no raise, nothing called
+    after = nc.counts()
+    assert calls == [] and bank.IsFiring() == 0
+    assert after["k1_logged"] == before["k1_logged"]
+    assert after["k1_no_fire"] == before["k1_no_fire"]
     for _ in range(120):
         warp_state.tick_warp_states(DT)
-    w.FireDumb(0, 1)
-    assert calls == [1]
+    # Past the hold the bank's dumb fire is its native Fire: what it fires
+    # and counts are what the frozen Python route gives (each from the same
+    # state: the C first, then the bank stopped and the frozen copy).
+    from tests.helpers import oracle_sdk_routes
+
+    def delta(fire):
+        c0 = nc.counts()
+        fire()
+        c1 = nc.counts()
+        return ({k: c1["k1_logged"][k] - c0["k1_logged"].get(k, 0)
+                 for k in c1["k1_logged"]},
+                {k: c1["k1_no_fire"][k] - c0["k1_no_fire"].get(k, 0)
+                 for k in c1["k1_no_fire"]}, bank.IsFiring())
+    got = delta(lambda: route(bank))
+    assert got[2] == 1 and got[0]["beam_edge"] == 1, got
+    bank.StopFiring()
+    assert delta(lambda: oracle_sdk_routes.k1_dumb_fire(bank)) == got
+    with pytest.raises(NotImplementedError):
+        w.FireDumb(0, 1)                # Weapon's C Fire, never the override
+    assert calls == []
 
 
 def test_drive_start_silences_weapons():
@@ -234,7 +285,7 @@ def test_drive_start_silences_weapons():
     sys_.StartFiring(target=_target(pSet))
     assert any(sys_.GetWeapon(i).IsFiring() == 1 for i in range(4))
     _start(s, sub, p)
-    assert sys_._fire_held is False
+    assert _sm.get(sys_, '_fire_held') is False
     assert all(sys_.GetWeapon(i).IsFiring() == 0 for i in range(4))
 
 

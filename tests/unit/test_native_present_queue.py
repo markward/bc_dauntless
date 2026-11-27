@@ -21,9 +21,12 @@ checked bit-exact against the formula worked out here from the oracle's
 contact inputs. Unit tests have no renderer: the shield pass is absent, so
 the drain pushes nothing and only the capture shows it (Review Focus 5).
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -44,6 +47,7 @@ from tests.helpers.k3_fight import (  # noqa: E402
     ShieldedContact, capture_native_shield_hits)
 from tests.unit.test_native_k2_dispatch import (  # noqa: E402
     GALAXY_VORCHA, World, _banks_in_arc, _light)
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 # The Vor'cha's render instance, far from the origin (a float32 would round
 # it: the relative point must be formed in double).
@@ -108,7 +112,7 @@ class Arm:
         try:
             v = w.ships["Vorcha"]
             if hull_box:
-                v._shield_hull_box = HULL_BOX
+                ship_members.put(v, _shield_hull_box=HULL_BOX)
             if native and isinstance(view, tuple):
                 # The instance's own sim view offset (no transform slot:
                 # index -1 leaves its drawn pose alone): what the drain reads.
@@ -131,7 +135,7 @@ class Arm:
     def _light(self, w):
         for bank in w.lit:
             _light(bank, w.ships["Vorcha"], countdown=0.0)
-            bank._dwell = 0.0
+            _sm.put(bank, _dwell=0.0)
 
     def _spy(self, mp, view, iids):
         w = self.w
@@ -167,8 +171,8 @@ class Arm:
             for name, iid in iids.items():
                 self.translation[name] = _h.instance_translation(iid)
             return real_drain()
-        mp.setattr(_h, "combat_k2_begin", begin)
-        mp.setattr(_h, "combat_k2_drain", drain)
+        _driver_hook(mp, "k2.begin", begin)
+        _driver_hook(mp, "k2.drain", drain)
 
     def contacts(self):
         return [c for c in self.w.calls if c[0] == "beam_contact"]
@@ -239,7 +243,7 @@ def test_shielded_rest_presents_natively_bit_exact(monkeypatch, instance,
         ref, nat, instance, None if view is None else INST_SHIFT)
     assert all(h[2] is not None for h in nat.as_hits())  # a live instance
     assert [(b, t) for b, t, *_ in nat.captured] == [
-        (bank.__dict__["_nslot"], nc.slot(nat.w.ships["Vorcha"]))
+        (handle_of(bank), nc._h.handle_of(nat.w.ships["Vorcha"]))
         for bank in nat.w.lit]
     assert ref.hits == nat.hits == []           # no Python shield_hit
     c = nat.counts
@@ -299,10 +303,10 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
     def setup(w, mp):
         g, v = w.ships["Galaxy"], w.ships["Vorcha"]
         bank = g.GetPhaserSystem().GetWeapon(0)
-        bank._length = 0.0
+        _sm.put(bank, _length=0.0)
         mount = bank.GetWorldLocation()
         v.SetTranslateXYZ(mount.x, mount.y, mount.z)
-        v._shield_subsystem = Shields()
+        ship_members.put(v, _shield_subsystem=Shields())
         w.point_blank = bank
 
     ref, nat = _both(monkeypatch, iids={"Vorcha": instance}, setup=setup,
@@ -310,7 +314,7 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
     assert nat.counts["k2_records"] > 0, nat.counts
     refused = {k: n for k, n in nat.counts["k2_refusals"].items() if n}
     assert refused == {"shields_block": len(nat.w.lit) - 1}, refused
-    bank = nat.w.point_blank.__dict__["_nslot"]
+    bank = handle_of(nat.w.point_blank)
     assert [e[0] for e in nat.drained] == [bank], nat.drained
     assert [e[12] for e in nat.drained] == [None]
     assert nat.hits == [] and nat.captured == [] and nat.contacts() == []
@@ -396,7 +400,7 @@ def test_patched_radius_factor_is_not_seen(monkeypatch, instance):
     radii = [item[7] for item in nat.captured]
     want = []
     for bank in nat.w.lit:
-        drf = bank._damage_radius_factor
+        drf = _sm.get(bank, '_damage_radius_factor')
         want.append(drf if drf > 0.0
                     else combat.PHASER_DEFAULT_DAMAGE_RADIUS)
     assert radii and [r.hex() for r in radii] == [

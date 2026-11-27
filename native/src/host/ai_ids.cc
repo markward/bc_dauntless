@@ -1,5 +1,7 @@
 // native/src/host/ai_ids.cc -- see ai_ids.h.
 #include "ai_ids.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
+#include "object_ids.h"
 
 #include <cmath>
 #include <cstdint>
@@ -8,6 +10,7 @@
 
 #include "combat_write_apply.h"
 #include "instance_dict.h"
+#include "native_base.h"
 
 namespace dauntless::host::ai_ids {
 namespace {
@@ -50,23 +53,16 @@ Maps& maps() {
 
 // ai_ids_install's arguments (strong references) and the interned names.
 PyObject* g_ai_class = nullptr;
-PyObject* g_ids = nullptr;  // engine.core.ids's module dict
 PyObject* s_next_id = nullptr;
 PyObject* s_id = nullptr;
 PyObject* s_obj_id = nullptr;
-PyObject* s_counter = nullptr;
-PyObject* s_nslot = nullptr;
 
 int intern_names() {
     if (s_next_id != nullptr) return 0;
     struct {
         PyObject** slot;
         const char* text;
-    } names[] = {{&s_next_id, "_next_id"},
-                 {&s_id, "_id"},
-                 {&s_obj_id, "_obj_id"},
-                 {&s_counter, "_counter"},
-                 {&s_nslot, "_nslot"}};
+    } names[] = {{&s_next_id, "_next_id"}, {&s_id, "_id"}, {&s_obj_id, "_obj_id"}};
     for (auto& n : names) {
         *n.slot = PyUnicode_InternFromString(n.text);
         if (*n.slot == nullptr) return -1;
@@ -100,54 +96,26 @@ int key_of(PyObject* o, std::int64_t* out) {
     return PyObject_Hash(o) == -1 ? -1 : 0;
 }
 
-// `obj`'s row handle (`__dict__["_nslot"]`), or -1 (no row). -2 with an
-// error set.
-std::int64_t handle_of(PyObject* obj) {
-    PyObject* d = k1_built_dict(obj);  // borrowed; none built: no row
-    if (d == nullptr) return -1;
-    PyObject* slot = PyDict_GetItemWithError(d, s_nslot);  // borrowed
-    if (slot == nullptr) return PyErr_Occurred() ? -2 : -1;
-    const long long h = PyLong_AsLongLong(slot);
-    if (h == -1 && PyErr_Occurred()) return -2;
-    return h < 0 ? -1 : h;
-}
-
-// engine.appc.native_combat, imported once and held for good (borrowed),
-// or nullptr with the import's error.
-PyObject* g_nc = nullptr;
-PyObject* combat_module() {
-    if (g_nc == nullptr) g_nc = PyImport_ImportModule("engine.appc.native_combat");
-    return g_nc;
-}
-
-// An entry a row-less object could not have (A+B review M-2): handed to
-// `native_combat._defer_id_bind(obj, w, key)`, which records it, in call
-// order, only for an object waiting for its deferred row (before
-// configure()); configure() makes it once the row exists
-// (`ai_ids_bind_deferred`). Anything else row-less (forget_rows: tests) is
-// left unentered, as before. 0, or -1 with an error set.
-int defer(int w, PyObject* obj, PyObject* key) {
-    static PyObject* const fn_name = PyUnicode_InternFromString("_defer_id_bind");
-    if (fn_name == nullptr) return -1;
-    PyObject* mod = combat_module();
-    if (mod == nullptr) return -1;
-    Ref which(PyLong_FromLong(w));
-    if (!which) return -1;
-    Ref r(PyObject_CallMethodObjArgs(mod, fn_name, obj, which.get(), key, nullptr));
-    return r ? 0 : -1;
-}
+// `obj`'s row handle (the one its native base carries, native_base.h), or
+// -1 (no row). Never -2 (an error) since Task 5; callers keep the branch.
+std::int64_t handle_of(PyObject* obj) { return native_base::handle_of(obj); }
 
 // `obj`'s entry in map `w` under `key` (a value of the object's id field),
-// naming its row; with no row yet, deferred (`defer`) unless `deferred`
-// (configure() making a deferred entry: a still row-less object enters
-// nothing). 0, or -1 with an error set.
-int bind(int w, PyObject* obj, PyObject* key, bool deferred = false) {
+// naming its record. Every caller runs after the C __init__ made the record
+// (C runtime phase 2 Task 17), so a record-less object is an engine bug:
+// RuntimeError (the deferred entry of A+B review M-2 is gone with the
+// deferred rows). 0, or -1 with an error set.
+int bind(int w, PyObject* obj, PyObject* key) {
     std::int64_t k = 0;
     const int r = key_of(key, &k);
     if (r <= 0) return r;
     const std::int64_t h = handle_of(obj);
     if (h == -2) return -1;
-    if (h < 0) return deferred ? 0 : defer(w, obj, key);
+    if (h < 0) {
+        PyErr_Format(PyExc_RuntimeError, "a %.200s has no AI record to enter an id for",
+                     Py_TYPE(obj)->tp_name);
+        return -1;
+    }
     try {
         Maps& m = maps();
         m.by_id[w][k] = h;
@@ -203,30 +171,16 @@ PyObject* ai_id_init(PyObject*, PyObject* node) {
 }  // namespace
 
 int condition_id_init(PyObject* cond) {
-    if (g_ids == nullptr) {
+    if (g_ai_class == nullptr) {
         PyErr_SetString(PyExc_RuntimeError,
                         "ai_ids_install has not run (engine.appc.ai does it)");
         return -1;
     }
-    // cond._obj_id = next(ids._counter), the counter read at call time
-    // (retire_previous_side swaps it).
-    PyObject* counter = PyDict_GetItemWithError(g_ids, s_counter);  // borrowed
-    if (counter == nullptr) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_NameError, "name '_counter' is not defined");
-        return -1;
-    }
-    if (!PyIter_Check(counter)) {
-        PyErr_Format(PyExc_TypeError, "'%.200s' object is not an iterator",
-                     Py_TYPE(counter)->tp_name);
-        return -1;
-    }
-    Ref keep(Py_NewRef(counter));
-    Ref v(PyIter_Next(keep.get()));
-    if (!v) {
-        if (!PyErr_Occurred()) PyErr_SetNone(PyExc_StopIteration);
-        return -1;
-    }
+    // cond._obj_id = the next id from THE COUNTER (object_ids.h; C runtime
+    // phase 2 Task 8 fix round 1: it was next(ids._counter), read at call
+    // time).
+    Ref v(object_ids::next_id());
+    if (!v) return -1;
     if (PyObject_SetAttr(cond, s_obj_id, v.get()) < 0) return -1;
     return bind(kObjId, cond, v.get());
 }
@@ -236,30 +190,22 @@ PyObject* object_id_lookup(PyObject* key) {
     return lookup(kObjId, key);
 }
 
+int forget_obj_id(PyObject* key) {
+    std::int64_t k = 0;
+    const int r = key_of(key, &k);
+    if (r < 0) return -1;
+    if (r > 0) maps().by_id[kObjId].erase(k);
+    return 0;
+}
+
+void clear_obj_ids() { maps().by_id[kObjId].clear(); }
+
 namespace {
 
 PyObject* condition_script_id_bind(PyObject*, PyObject* cond) {
     if (intern_names() < 0) return nullptr;
     Ref v(PyObject_GetAttr(cond, s_obj_id));
     if (!v || bind(kScript, cond, v.get()) < 0) return nullptr;
-    Py_RETURN_NONE;
-}
-
-// ai_ids_bind_deferred(obj, which, key): the entry `bind` deferred for a
-// row-less object, made now that configure() gave it its row
-// (native_combat._register_pending; A+B review M-2). No counter advances.
-PyObject* bind_deferred(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    long w = -1;
-    if (nargs == 3) {
-        w = PyLong_AsLong(args[1]);
-        if (w == -1 && PyErr_Occurred()) return nullptr;
-    }
-    if (nargs != 3 || w < 0 || w >= kMaps) {
-        PyErr_SetString(PyExc_TypeError, "ai_ids_bind_deferred(obj, which: 0-2, key)");
-        return nullptr;
-    }
-    if (intern_names() < 0) return nullptr;
-    if (bind(static_cast<int>(w), args[0], args[2], /*deferred=*/true) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -274,15 +220,12 @@ PyObject* condition_by_obj_id(PyObject*, PyObject* key) {
 }
 
 PyObject* condition_obj_id_forget(PyObject*, PyObject* key) {
-    std::int64_t k = 0;
-    const int r = key_of(key, &k);
-    if (r < 0) return nullptr;
-    if (r > 0) maps().by_id[kObjId].erase(k);
+    if (forget_obj_id(key) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* condition_obj_ids_clear(PyObject*, PyObject*) {
-    maps().by_id[kObjId].clear();
+    clear_obj_ids();
     Py_RETURN_NONE;
 }
 
@@ -295,43 +238,37 @@ PyObject* sizes(PyObject*, PyObject*) {
 }
 
 PyObject* install_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 2 || !PyType_Check(args[0]) || !PyDict_Check(args[1])) {
-        PyErr_SetString(PyExc_TypeError, "ai_ids_install(ai_class, ids_globals)");
+    if (nargs != 1 || !PyType_Check(args[0])) {
+        PyErr_SetString(PyExc_TypeError, "ai_ids_install(ai_class)");
         return nullptr;
     }
     if (intern_names() < 0) return nullptr;
     Py_XSETREF(g_ai_class, Py_NewRef(args[0]));
-    Py_XSETREF(g_ids, Py_NewRef(args[1]));
     Py_RETURN_NONE;
 }
 
 PyMethodDef kDefs[] = {
-    {"ai_ids_install", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&install_fn)),
+    {"ai_ids_install", cxx_errors::meth<&install_fn>(),
      METH_FASTCALL,
-     "ai_ids_install(ai_class, ids_globals): ArtificialIntelligence and "
-     "engine.core.ids's module dict, read at call time (ai_ids.h)."},
-    {"ai_id_init", &ai_id_init, METH_O,
+     "ai_ids_install(ai_class): ArtificialIntelligence, whose _next_id is "
+     "read at call time (ai_ids.h)."},
+    {"ai_id_init", cxx_errors::meth<&ai_id_init>(), METH_O,
      "ai_id_init(node): node._id from ArtificialIntelligence._next_id, the "
      "counter advanced, the id entered (ai_ids.h)."},
-    {"condition_script_id_bind", &condition_script_id_bind, METH_O,
+    {"condition_script_id_bind", cxx_errors::meth<&condition_script_id_bind>(), METH_O,
      "condition_script_id_bind(cond): cond._obj_id entered for "
      "ConditionScript_GetByID (ai_ids.h)."},
-    {"ai_ids_bind_deferred",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&bind_deferred)),
-     METH_FASTCALL,
-     "ai_ids_bind_deferred(obj, which, key): an entry a row-less construction "
-     "deferred, made once configure() gave the object its row (ai_ids.h)."},
-    {"ai_by_id", &ai_by_id, METH_O, "ai_by_id(id): the AI node, or None."},
-    {"condition_script_by_id", &condition_script_by_id, METH_O,
+    {"ai_by_id", cxx_errors::meth<&ai_by_id>(), METH_O, "ai_by_id(id): the AI node, or None."},
+    {"condition_script_by_id", cxx_errors::meth<&condition_script_by_id>(), METH_O,
      "condition_script_by_id(id): the ConditionScript, or None."},
-    {"condition_by_obj_id", &condition_by_obj_id, METH_O,
+    {"condition_by_obj_id", cxx_errors::meth<&condition_by_obj_id>(), METH_O,
      "condition_by_obj_id(id): the condition entered under its object id, or "
      "None."},
-    {"condition_obj_id_forget", &condition_obj_id_forget, METH_O,
+    {"condition_obj_id_forget", cxx_errors::meth<&condition_obj_id_forget>(), METH_O,
      "condition_obj_id_forget(id): the object-id entry gone (ids.unregister)."},
-    {"condition_obj_ids_clear", &condition_obj_ids_clear, METH_NOARGS,
+    {"condition_obj_ids_clear", cxx_errors::meth<&condition_obj_ids_clear>(), METH_NOARGS,
      "condition_obj_ids_clear(): every object-id entry gone (ids.clear_weak)."},
-    {"ai_ids_sizes", &sizes, METH_NOARGS,
+    {"ai_ids_sizes", cxx_errors::meth<&sizes>(), METH_NOARGS,
      "ai_ids_sizes() -> (ai, script, object id, rows): the maps' entry counts "
      "(tests: bounded by the live rows)."},
 };
@@ -349,6 +286,22 @@ void forget_row(std::int64_t h) {
         if (e != map.end() && e->second == h) map.erase(e);
     }
     m.rev.erase(it);
+}
+
+int node_id_init(PyObject* node) {
+    if (intern_names() < 0) return -1;
+    Ref r(ai_id_init(nullptr, node));
+    return r ? 0 : -1;
+}
+
+int script_id_bind(PyObject* cond) {
+    Ref r(condition_script_id_bind(nullptr, cond));
+    return r ? 0 : -1;
+}
+
+PyObject* script_by_id(PyObject* key) {
+    if (intern_names() < 0) return nullptr;
+    return lookup(kScript, key);
 }
 
 void clear_all() {

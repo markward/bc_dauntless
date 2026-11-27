@@ -6,7 +6,10 @@ IsDamaged transitions are excluded from _diff_state — see combat.py for WHY.
 """
 import pytest
 
-from engine.appc.combat import _subsystem_state_flags, _diff_state
+# The deleted combat helpers, frozen with the hit they served (C runtime
+# phase 2 Task 12): tests/helpers/oracle_apply_hit.py; the native hit's
+# transition is held to them by tests/integration/test_native_damage_differential.py.
+from tests.helpers.oracle_apply_hit import _subsystem_state_flags, _diff_state
 
 
 class _Sub:

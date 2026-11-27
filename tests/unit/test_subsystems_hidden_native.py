@@ -21,6 +21,7 @@ last PUSHED them, and the viewed set read in place. These pin:
 A TEST of our design throughout; the Python bodies are the reference.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
 import importlib
 import math
@@ -37,6 +38,7 @@ from engine.rocks import density, far_tier
 from engine.systems import region_hooks
 from tests.helpers import fire_diff, fire_glue_oracle, oracle_bodies, rowless
 from tests.helpers.native_push import setitem_pushed
+from tests.helpers import ship_members
 
 _h = importlib.import_module("_dauntless_host")
 
@@ -192,7 +194,7 @@ def test_pushed_belt_equals_the_cache_after_every_fill(sets):
     far_tier.field_strength_at(target)
     system, profile, belt = dump()
     assert system == "Vesuvi" and belt is far_tier._belt_cache["Vesuvi"]
-    assert profile == nc._profiles["Vesuvi"][1] >= 0
+    assert profile == _h.test_profiles()["Vesuvi"] >= 0
     # The fill after the tiles (the main branch).
     far_tier._belt_cache.clear()
     _push_tiles([_sphere((0.0, 0.0, 0.0), 5.0)])
@@ -265,8 +267,8 @@ def _scene(name, sets, mp):
         return [v, w.galaxy], True
     if name == "cloaked_target":
         cloak = CloakingSubsystem("Cloak")
-        cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
-        v._cloaking_subsystem = cloak
+        _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
+        ship_members.put(v, _cloaking_subsystem=cloak)
         _push_tiles([])
         return [v, w.galaxy], True
     if name == "dial_min":
@@ -574,8 +576,8 @@ def test_bindings_are_required():
 
 
 def test_the_dials_are_pushed_globals():
-    assert "field_unknown_threshold" in nc._SENSOR_DIALS
-    assert "nebula_unknown_threshold" in nc._SENSOR_DIALS
+    assert "field_unknown_threshold" in _h.test_globals_keys()
+    assert "nebula_unknown_threshold" in _h.test_globals_keys()
     got = _h.combat_dump_globals()
     assert got["field_unknown_threshold"] == sensor_dials.get(
         "field_unknown_threshold")

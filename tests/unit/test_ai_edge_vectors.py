@@ -16,13 +16,20 @@ with the same filter. The edges are C since Track B, so a recording now
 would record the native walk: the recorder (``tools/record_ai_edge_vectors.py``)
 and its recording-run test were removed at CLEANUP-C, as Task D6 did for
 R8-R11. A moved vector is BLOCKED (diagnose, then Mark rules); never
-re-record, never hand-edit.
+re-record without Mark's ruling, never hand-edit. Ruling OVR-1 slice 4g
+(Mark's consent #8) re-recorded the ``root_done`` scene alone: the
+roster's root end calls ShipClass's C ClearAI, so ``NoClear``'s instance
+``ClearAI = None`` is no longer consulted (its fire_ai_done-direct path
+became the C ClearAI's). The replay test records a scene under
+``DAUNTLESS_CONTRACT_RECORD=ai_edge_vectors.json.gz`` (run it with -k
+naming the consented scene only).
 """
 import pytest
 
 from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import ai_edge_scenes as scenes
 from tests.helpers import contract_vectors as cv
+from tests.helpers import ai_fields
 
 try:
     import _dauntless_host as _h
@@ -59,16 +66,16 @@ def _small(mp):
     ship = ShipClass()
     ship.SetName("F")
     cond = ai.ConditionScript()
-    cond._instance = Hook()
+    ai_fields.set(cond, "_instance", Hook())
     cond.SetStatus(1)
     gate = ai.ConditionalAI_Create(ship, "Gate")
     gate.AddCondition(cond)
     gate.SetEvaluationFunction(lambda b: 0 if b else 2)
     leaf = ai.PlainAI_Create(ship, "Leaf")
-    leaf._script_instance = Leaf(leaf)
+    ai_fields.set(leaf, "_script_instance", Leaf(leaf))
     gate.SetContainedAI(leaf)
     other = ai.PlainAI_Create(ship, "Other")
-    other._script_instance = Leaf(other)
+    ai_fields.set(other, "_script_instance", Leaf(other))
     root = ai.PriorityListAI_Create(ship, "Root")
     root.AddAI(gate, 1)
     root.AddAI(other, 2)
@@ -186,8 +193,33 @@ def test_the_file_covers_every_scene():
     assert sorted(doc["cases"]) == sorted(scenes.SCENES)
 
 
+def _recorded_case(items):
+    """The ONE scene a recording run may replace: the scene of the single
+    ``test_scene_replays`` case the session selected. A recording run that
+    selected none or several (the record env set without ``-k`` naming one
+    scene) would rewrite every case of the file, so it is refused."""
+    selected = [item.callspec.params["name"] for item in items
+                if getattr(item, "originalname", None) == "test_scene_replays"]
+    if len(selected) != 1:
+        raise pytest.UsageError(
+            "%s=%s records ONE consented scene: select exactly one "
+            "test_scene_replays case with -k (this run selected %d)"
+            % (cv.RECORD_ENV, FILE.name, len(selected)))
+    return selected[0]
+
+
 @pytest.mark.parametrize("name", sorted(scenes.SCENES))
-def test_scene_replays(name):
+def test_scene_replays(name, request):
+    if cv.recording(FILE):
+        # A consented re-record only (Ruling OVR-1 slice 4g, Mark's consent
+        # #8: root_done, recorded once with
+        # DAUNTLESS_CONTRACT_RECORD=ai_edge_vectors.json.gz and -k naming
+        # that scene): the scene's native run replaces its case, every
+        # other case kept as stored. Refused unless that one scene is the
+        # only one selected (_recorded_case).
+        assert _recorded_case(request.session.items) == name
+        cv.record_case(FILE, name, awv.vector_of(_run(name)), FORMAT)
+        return
     vector = _doc()["cases"][name]
     rec = _run(name)
     msg = awv.verify(dict(vector, ticks=awv.filter_ticks(vector["ticks"])),
@@ -195,6 +227,10 @@ def test_scene_replays(name):
                          [[log, snap] for log, snap in rec.ticks])),
                      rec.entries)
     assert msg is None, "%s: %s" % (name, msg)
+
+
+# (The recording guard's own test lives in test_ai_edge_record_guard.py: this
+# file is deep-tier as a whole, and the guard must run in the merge tier.)
 
 
 # ── R1 on the digest vectors (controller ruling, 2026-11-19) ────────────────

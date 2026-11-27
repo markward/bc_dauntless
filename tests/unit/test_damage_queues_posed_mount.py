@@ -17,6 +17,8 @@ The ship: a Bird of Prey (rigged: both wings) swung for cruise, its warp
 core and the blasting subsystem moved onto a wing (SetPhysicalParent), so
 the pose moves both mounts (not vacuous); a real headless Galaxy instance
 carries the records (tests/helpers/damage_queue_rig.py)."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
+from tests.helpers import swallow_observer
 import importlib
 import sys
 
@@ -30,6 +32,7 @@ from engine.appc import native_combat as nc
 from engine.appc import subsystems as ss
 from engine.appc.math import TGPoint3
 from tests.helpers.damage_queue_rig import rig as _rig
+from tests.helpers import oracle_subsystem_mount as osm
 
 LEAF = "birdofprey"
 WING = "left wing"
@@ -85,12 +88,12 @@ def _stale(ship, sub):
     """Pose the wings (cruise), resolve, then bump the generation: the
     mount's slot is stale, and the native mount refuses it."""
     articulation.force_pose(ship, "cruise")
-    assert nc._posed_flag(ship) == 1
+    assert _h.part_posed_flag(ship) == 1
     nc.resolve_stale_part_slots([ship])
     nc.bump_part_gen()
     with pytest.raises(ValueError, match="part_stale"):
-        _h.combat_test_mount_position(sub.__dict__["_nslot"],
-                                      ship.__dict__["_nslot"])
+        _h.combat_test_mount_position(handle_of(sub),
+                                      handle_of(ship))
 
 
 def _current(ship):
@@ -106,7 +109,7 @@ def _unposed(sub, ship):
 
 
 def _python_mount(sub, ship):
-    want = ss.subsystem_world_position(sub, ship)
+    want = osm.subsystem_world_position(sub, ship)
     assert _hx(want) != _hx(_unposed(sub, ship))     # the pose moves it
     return want
 
@@ -145,8 +148,8 @@ def _breach_run(rig, ship, stale_ticks):
 def swallowed(monkeypatch):
     out = []
     from engine import dev_mode
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, e: out.append((ctx, e)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, e: out.append((ctx, e)))
     return out
 
 

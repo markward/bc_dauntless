@@ -13,6 +13,9 @@ configure() every entry raises and nothing native runs (Stage 7a; there is
 no switch). The bit-exact comparison is
 tests/integration/test_native_damage_differential.py.
 """
+from tests.helpers import ship_members
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -31,11 +34,11 @@ from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     ShieldSubsystem, ShipSubsystem)
 from tests.helpers.rowless import forget_row
+from tests.helpers import obj_members  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
     reason="native damage bindings not built")
-
 
 
 @pytest.fixture(autouse=True)
@@ -55,14 +58,14 @@ def _ship():
     sensor = SensorSubsystem("Sensors")
     sensor.SetMaxCondition(100.0)
     sensor.SetRadius(0.5)
-    sensor._position = TGPoint3(0.0, 1.0, 0.0)
+    _sm.put(sensor, _position=TGPoint3(0.0, 1.0, 0.0))
     ship.SetSensorSubsystem(sensor)
     shields = ShieldSubsystem("Shield Generator")
     shields.SetMaxCondition(100.0)
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         shields.SetMaxShields(f, 100.0)
     ship.SetShieldSubsystem(shields)
-    ship._radius = 3.0
+    obj_members.put(ship, _radius=3.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 
@@ -77,15 +80,18 @@ def test_unconfigured_nothing_native_runs():
     raises and nothing native runs: there is no switch-off Python body
     (Stage 7a §2.4), and reset() keeps the mirror live (§2.3)."""
     ship = _ship()
+    # Read while the ship has its record: after it a ship's slot getters
+    # refuse (C runtime phase 2 Task 13, ruling T14-1).
+    sensors, hull = ship.GetSensorSubsystem(), ship.GetHull()
     nc._unconfigure()
     for call in (lambda: _hit(ship),
-                 lambda: ship.GetSensorSubsystem().SetCondition(10.0),
-                 lambda: ship.DamageSystem(ship.GetHull(), 5.0)):
+                 lambda: sensors.SetCondition(10.0),
+                 lambda: ship.DamageSystem(hull, 5.0)):
         with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
             call()
     assert nc.damage_counts() == dict.fromkeys(nc.damage_counts(), 0)
-    assert ship.GetHull().GetCondition() == 500.0
-    assert ship.GetSensorSubsystem().GetCondition() == 100.0
+    assert hull.GetCondition() == 500.0
+    assert sensors.GetCondition() == 100.0
 
 
 def test_on_every_entry_point_runs_native():
@@ -107,12 +113,12 @@ def test_a_patched_function_is_not_honoured(monkeypatch):
     ship = _ship()
     nc.configure({})
     seen = []
-    weight = combat._splash_weight
+    walk = combat._iter_subsystems
 
     def spy(*a):
         seen.append(a)
-        return weight(*a)
-    monkeypatch.setattr(combat, "_splash_weight", spy)
+        return walk(*a)
+    monkeypatch.setattr(combat, "_iter_subsystems", spy)
     _hit(ship)
     assert not seen and nc.damage_counts()["hits"] == 1
     assert nc.damage_counts()["fallbacks"] == 0
@@ -177,25 +183,24 @@ def test_an_instance_patch_on_a_reachable_subsystem_is_not_honoured(where):
     assert got == [], where
 
 
-def test_apply_hit_hands_back_an_unrepresentable_target():
-    """Representability, kept and now answered by the binding from the
-    mirror (damage.h dmg_target_representable): a ship one of whose
-    subsystems the mirror cannot name (the sensors have no row: row-less
-    via forget_rows (3e Task 6)) is handed back, counted as a fallback,
-    and the reference does the hit. The shields absorb it all, so the
-    native hit itself would never walk the mount order: only the
-    representability check hands it back."""
+def test_apply_hit_raises_on_an_unrepresentable_target():
+    """Representability, answered by the binding from the mirror (damage.h
+    dmg_target_representable): a ship one of whose subsystems the mirror
+    cannot name (the sensors have no row: row-less via forget_rows (3e Task
+    6)) raises, naming why, with nothing changed -- there is no Python body
+    to hand it to since C runtime phase 2 Task 12. The shields would absorb
+    it all, so only the representability check refuses it."""
     ship = _ship()
     nc.configure({})
     sensor = ship.GetSensorSubsystem()
     forget_row(sensor)
-    assert "_nslot" not in sensor.__dict__
+    assert handle_of(sensor) is None
     faces = _shield_faces(ship)
-    combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
+    with pytest.raises(RuntimeError, match="dmg_target_representable"):
+        combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
     assert nc.damage_counts()["hits"] == 0
-    assert nc.damage_counts()["fallbacks"] == 1
-    assert _shield_faces(ship) != faces             # the reference did it
-    assert ship.GetHull().GetCondition() == 500.0   # all absorbed
+    assert _shield_faces(ship) == faces
+    assert ship.GetHull().GetCondition() == 500.0
 
 
 def test_a_foreign_subsystem_class_is_not_honoured():
@@ -210,44 +215,32 @@ def test_a_foreign_subsystem_class_is_not_honoured():
     nc.configure({})
     odd.GetConditionWatcher()
     odd.SetCondition(80.0)
-    assert odd.GetConditionWatcher()._value == 0.8      # the stock reading
+    assert odd.GetConditionWatcher().GetWatchedVariable() == 0.8  # stock
     assert nc.damage_counts()["conditions"] == 1
     assert nc.damage_counts()["fallbacks"] == 0
 
 
-def test_a_foreign_watcher_raises_and_the_condition_write_stays_native():
-    """Stage 3e spec §2.7: before it, a foreign watcher made the condition
-    write run the reference; now its assignment raises (nothing changed)."""
-    class Loud(FloatRangeWatcher):
-        pass
-    sensor = _ship().GetSensorSubsystem()
-    nc.configure({})
-    with pytest.raises(TypeError):
-        sensor._condition_watcher = Loud(1.0)
-    w = sensor.GetConditionWatcher()
-    sensor.SetCondition(30.0)
-    assert w._value == 0.3
-    assert nc.damage_counts()["conditions"] == 1
-
-
-def test_a_fallback_changes_nothing_natively(monkeypatch):
-    """A native call that hands back part-way (here the hull is written,
-    then the walk meets a subsystem the mirror cannot name) leaves the
-    mirror and the queue as they were: the reference then does the hit
-    once, and the audit agrees."""
+def test_a_refused_hit_changes_nothing_natively(monkeypatch):
+    """A hit the native entry refuses (here the walk would meet a subsystem
+    the mirror cannot name: the sensors row-less via forget_rows, 3e Task 6,
+    and the mount order pushed by the engine's own push -- T20 slice 20-G5b
+    deleted the generic combat_set_mount_order this test wrote it with)
+    raises and leaves the mirror and the queue as they were, and the audit
+    agrees (the rollback of a fallback met part-way is damage_test.cc's
+    AFallbackRestoresEveryWriteAndKeepsWhatOutHeld)."""
     ship = _ship()
     nc.configure({})
-    _h.combat_set_mount_order(ship.__dict__["_nslot"],
-                              [nc.REF_UNREPRESENTABLE])
-    _hit(ship, 30.0)
-    # The reference's own DamageSystem calls (hull, sensors) run natively.
+    forget_row(ship.GetSensorSubsystem())
+    nc.push_mount_order(ship)
+    assert nc.REF_UNREPRESENTABLE in _h.combat_dump(
+        handle_of(ship))["mount_order"]
+    with pytest.raises(RuntimeError):
+        _hit(ship, 30.0)
     assert nc.damage_counts() == {"hits": 0, "conditions": 0,
-                                  "damage_systems": 2, "fallbacks": 1}
-    assert ship.GetHull().GetCondition() == 470.0       # once, by Python
+                                  "damage_systems": 0, "fallbacks": 0}
+    assert ship.GetHull().GetCondition() == 500.0
     eq.boundary()
     nc.push_mount_order(ship)
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def test_no_hit_point_runs_the_reference():
@@ -388,7 +381,7 @@ def _faces_after_one_hit(box):
     nc.reset()
     eq.reset()
     ship = _ship()
-    ship._shield_hull_box = box
+    ship_members.put(ship, _shield_hull_box=box)
     nc.configure({})
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
     return _shield_faces(ship)
@@ -409,27 +402,3 @@ def test_a_nan_hull_box_half_extent_picks_the_references_face(monkeypatch):
     assert on == off
 
 
-@pytest.mark.parametrize("python", (True, False), ids=("off", "on"))
-def test_a_subsystem_whose_position_raises_raises_out_of_the_hit(
-        monkeypatch, python):
-    """_apply_hit calls each subsystem's GetPosition() unguarded, so one
-    that raises raises out of the hit; the mount order the native hit walks
-    (part_severance._mounted_subsystems) used to skip it, and the native hit
-    went on without it (final review M-2). It now names it
-    REF_UNREPRESENTABLE, and the hit is the reference's. (Only a value
-    that bypassed the setter can be one; since Stage 3e resync raises on it
-    instead of dropping the row, so the sensor's row is forgotten BEFORE
-    the bad value would be pushed: forget_row.)"""
-    ship = _ship()
-    sensor = ship.GetSensorSubsystem()
-    nc.configure({})
-    forget_row(sensor)
-    # Row-less (forget_row): the dict is the store, and only a value that
-    # bypassed the setter can be one.
-    sensor.__dict__["_position"] = "not a point"   # owned-guard: row-less; GetPosition() raises
-    if python:          # the reference: the Python damage path
-        from tests.helpers.k1_fight import refuse_native_damage
-        refuse_native_damage(monkeypatch)
-    with pytest.raises(AttributeError):
-        _hit(ship)
-    assert nc.damage_counts()["hits"] == 0

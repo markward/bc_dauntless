@@ -22,9 +22,10 @@
 //                   (identity). A process-wide root, as the module list was.
 //
 // The SDK setters, the key adders and the analytic lifecycle are C method
-// descriptors on AnimTSParticleController / SparkParticleController,
-// installed through method_getters.cc's fixed table (kFixed; the install
-// table is engine/appc/c_getters.py's _particles()). Ordinary class
+// descriptors on AnimTSParticleController / SparkParticleController (and
+// SetUpRandomVelocity on ExplosionPlumeController, the class BC declares
+// it on: T20 slice 20-L), installed through the generated method table (methods/particle.def;
+// method_table.h). Ordinary class
 // attributes (the Appc contract, our design): no switch, no gate. The
 // tolerant __getattr__ (any other Set* / Add* a no-op) stays Python, on the
 // class.
@@ -46,15 +47,23 @@
 //   particles_feed(ctx)           push this frame's emitter list into the
 //                                 renderer (vfx_bindings.h's ctx); {skip
 //                                 reason: n}
-//   particles_feed_debug(ctx)     TEST-ONLY: the list as host_loop's deleted
-//                                 _build_particle_render_data returned it,
-//                                 in doubles
+//   particles_feed_debug(ctx=None) TEST-ONLY: the list as host_loop's
+//                                 deleted _build_particle_render_data
+//                                 returned it, in doubles; no ctx: this
+//                                 frame's view (render_feeds.h debug_ctx)
 //   particles_set_of(c)           the set a controller's world-space emit
 //                                 position is local to (particles.py's
 //                                 _controller_set), or None
 //   particle_emitters_debug()     the list the renderer holds, as pushed
 //                                 (floats widened)
-// Main thread only, the GIL held.
+// Main thread only, the GIL held. Off it every writer refuses FIRST (AB-2;
+// checkpoint A sweep A10): the registry bindings and particle_record
+// (store_offmain::require_main), the controller methods that write (before
+// the record is looked up or an argument converted) and the record's
+// setters (inside the setter templates, before the delete check: OD-T6),
+// each with RuntimeError naming it, and particles_feed (it replaces the
+// renderer's emitter list). The reads (particles_snapshot, the TEST-ONLY
+// particles_feed_debug: a local list) are not checked.
 #pragma once
 
 #include <Python.h>
@@ -71,7 +80,13 @@ namespace dauntless::host::particles {
 // (pybind) on failure.
 void install(pybind11::module_& m);
 
-// ── The C method descriptors (kFixed) ──────────────────────────────────────
+// particles.active() for a C caller (OVR-1 fix round 2 F4e: the breakup
+// silencer calls it directly, so a patch of particles.active is seen by
+// Python callers only): the registered controllers in order, a NEW list,
+// or nullptr with an error. No C++ exception.
+PyObject* active_list();
+
+// ── The C method descriptors (methods/particle.def) ────────────────────────
 // Each reads `self._prec` (TypeError: not a ParticleRecord). The numbers
 // take float() (int() for the counts), at the call: our design, the copy at
 // spawn (particle_core.h).
@@ -110,5 +125,9 @@ PyObject* effective_stop_age(PyObject* self, PyObject*);
 // The renderer's per-frame emitter list the feed fills (host_bindings.cc
 // owns it; frame() reads it).
 std::vector<renderer::ParticleEmitterDescriptor>& sink_particle_emitters();
+
+// particles_feed(ctx)'s body for a native caller (the VFX feed,
+// render_feeds.h): THE MAIN-THREAD RULE first; {skip reason: n}.
+pybind11::dict push_feed(const pybind11::dict& ctx);
 
 }  // namespace dauntless::host::particles

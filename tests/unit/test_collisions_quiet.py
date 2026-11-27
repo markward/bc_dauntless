@@ -7,8 +7,8 @@ collision_stops.h): per IMPACT the three ``collisions._emit_*`` posts are
 called back BY NAME (SDK-forced: ``AddEvent`` dispatches its handlers
 synchronously and later pairs read what they changed), then each movable
 side's hull trace and damage entry run natively. ``combat._apply_hit`` is
-entered only on a native refusal, ``native_collisions._ask`` only for a pair
-the geometry cannot decide.
+entered only on a native refusal; a pair the geometry cannot decide is a
+counted refusal inside the walk (T20 slice 20-J: the ASK path is deleted).
 
 THE PIN. Two ships ramming head on (Object rows, a ship -> instance map with
 no instance for them, no refusal): while ``collisions_run`` runs, the only

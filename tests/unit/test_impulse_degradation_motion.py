@@ -4,15 +4,17 @@ The derating law is BC's (ImpulseEngineSubsystem::GetMaxSpeed, FUN_00561230 —
 clean-room 2026-07-13): pods are condition-WEIGHTED, and the power term is the
 engine slider. It supersedes the binary online/offline pod fraction of
 docs/superpowers/specs/2026-06-10-impulse-engine-degradation-design.md §3.
-_effective_motion therefore just reads the subsystem's already-derated live
-limits; the drift trigger (every pod out) is still impulse_online_fraction.
+The motion law (C since C runtime phase 2 Task 14: motion_limits) therefore
+just reads the subsystem's already-derated live limits; the drift trigger (every pod out) is still impulse_online_fraction.
 """
 from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
-from engine.appc.ship_motion import _effective_motion, _cap_keep
+from tests.helpers.motion_limits import effective_motion as _effective_motion
+from tests.helpers.ship_motion_oracle import _cap_keep
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import ShipSubsystem
 from tests.helpers.motion_stage import step_motion
+from tests.helpers import ship_members
 
 POD_MAX_CONDITION = 2600.0
 
@@ -122,9 +124,9 @@ def _disable_pods(ship, count):
 
 
 def _fwd_setpoint(ship, speed):
-    ship._speed_setpoint = (
+    ship_members.put(ship, _speed_setpoint=(
         speed, TGPoint3(0.0, 1.0, 0.0), PhysicsObjectClass.DIRECTION_MODEL_SPACE,
-    )
+    ))
 
 
 def test_partial_loss_caps_top_speed_proportionally():
@@ -134,7 +136,7 @@ def test_partial_loss_caps_top_speed_proportionally():
     _fwd_setpoint(ship, 6.3)
     for _ in range(60 * 20):
         step_motion(ship, 1.0 / 60)
-    assert abs(ship._current_speed - 6.3 * (2.0 / 3.0)) < 1e-2
+    assert abs(ship_members.get(ship, "_current_speed") - 6.3 * (2.0 / 3.0)) < 1e-2
 
 
 def test_partial_loss_does_not_brake_ship_already_above_cap():
@@ -146,12 +148,12 @@ def test_partial_loss_does_not_brake_ship_already_above_cap():
     # the last sliver of the gap closes slowly (10 s still leaves 1.6e-3).
     for _ in range(60 * 20):
         step_motion(ship, 1.0 / 60)
-    assert abs(ship._current_speed - 6.3) < 1e-3
-    v_at_cap = ship._current_speed
+    assert abs(ship_members.get(ship, "_current_speed") - 6.3) < 1e-3
+    v_at_cap = ship_members.get(ship, "_current_speed")
     _disable_pods(ship, 1)          # cap drops to 4.2, ship is at 6.3
     for _ in range(60 * 5):
         step_motion(ship, 1.0 / 60)
-    assert abs(ship._current_speed - v_at_cap) < 1e-6  # unchanged, not braked
+    assert abs(ship_members.get(ship, "_current_speed") - v_at_cap) < 1e-6  # unchanged, not braked
 
 
 def test_first_frame_accelerates_it_does_not_teleport_to_commanded_speed():
@@ -164,8 +166,8 @@ def test_first_frame_accelerates_it_does_not_teleport_to_commanded_speed():
     ship = _galaxy()
     _fwd_setpoint(ship, 6.3)
     step_motion(ship, 1.0 / 60)
-    assert 0.0 < ship._current_speed < 0.1     # one tick of accel, not 6.3
-    assert isinstance(ship._current_speed, float)
+    assert 0.0 < ship_members.get(ship, "_current_speed") < 0.1     # one tick of accel, not 6.3
+    assert isinstance(ship_members.get(ship, "_current_speed"), float)
 
 
 def test_total_loss_drifts_at_constant_velocity():
@@ -173,7 +175,7 @@ def test_total_loss_drifts_at_constant_velocity():
     _fwd_setpoint(ship, 6.3)
     for _ in range(60 * 10):
         step_motion(ship, 1.0 / 60)
-    speed_before = ship._current_speed
+    speed_before = ship_members.get(ship, "_current_speed")
     pos_a = ship.GetTranslate()
     _disable_pods(ship, 3)          # all pods offline -> drift
     for _ in range(60 * 10):
@@ -192,7 +194,7 @@ def test_drift_velocity_decoupled_from_facing_while_tumbling():
     # world space even though the nose rotates.
     ship = _galaxy()
     _fwd_setpoint(ship, 6.3)
-    ship._target_angular_velocity_setpoint = TGPoint3(0.0, 0.0, 0.2)  # yaw
+    ship_members.put(ship, _target_angular_velocity_setpoint=TGPoint3(0.0, 0.0, 0.2))  # yaw
     for _ in range(60 * 5):
         step_motion(ship, 1.0 / 60)
     _disable_pods(ship, 3)          # drift with residual yaw
@@ -223,10 +225,10 @@ def test_repair_one_pod_resumes_powered_flight():
     _disable_pods(ship, 3)
     for _ in range(60 * 2):
         step_motion(ship, 1.0 / 60)
-    assert getattr(ship, "_drift_velocity", None) is not None
+    assert ship_members.get(ship, "_drift_velocity", None) is not None
     ies = ship.GetImpulseEngineSubsystem()
     pod = ies.GetChildSubsystem(0)
     pod.SetCondition(pod.GetMaxCondition())
     step_motion(ship, 1.0 / 60)
-    assert ship._drift_velocity is None
-    assert ship._current_speed > 0.0   # re-seeded from drift speed
+    assert ship_members.get(ship, '_drift_velocity') is None
+    assert ship_members.get(ship, "_current_speed") > 0.0   # re-seeded from drift speed

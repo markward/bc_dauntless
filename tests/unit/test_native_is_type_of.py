@@ -139,8 +139,15 @@ def test_errors_match_the_python_bodies():
 
 
 def test_a_stale_binary_surfaces_as_attributeerror(monkeypatch):
-    assert objects._is_type_of is _h.is_type_of
-    assert subsystems._subsystem_is_type_of is _h.subsystem_is_type_of
+    # ObjectClass.IsTypeOf is a C method since C runtime phase 2 Task 8
+    # (objects_native.cc, calling _dauntless_host.is_type_of).
+    assert type(vars(objects.ObjectClass)["IsTypeOf"]).__name__ == \
+        "method_descriptor"
+    # ShipSubsystem.IsTypeOf too, since Task 9 (subsystems_native.cc,
+    # calling _dauntless_host.subsystem_is_type_of).
+    assert type(vars(subsystems.ShipSubsystem)["IsTypeOf"]).__name__ == \
+        "method_descriptor"
+    assert not hasattr(subsystems, "_subsystem_is_type_of")
 
 
 def _calls_of_istypeof(fn):

@@ -21,6 +21,9 @@ the apply stay outside it) is tests/unit/test_native_k1_holds_gil.py; the
 library's warp-state loop is native/tests/combat/warp_in_step_test.cc
 (WarpInStepAll).
 """
+from tests.helpers import sub_members as _sm
+from tests.helpers import state_probe
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import pytest
@@ -65,7 +68,7 @@ def _isolate():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _set(name):
@@ -110,7 +113,7 @@ def _cloak_scene(_mp):
 
     def state():
         return (_h.combat_defensive_cloak_state(_slot(s)),
-                cloak._cloak_state, float(cloak._transition_elapsed).hex())
+                _sm.get(cloak, '_cloak_state'), float(_sm.get(cloak, '_transition_elapsed')).hex())
 
     def drive():
         from engine.appc import defensive_cloak
@@ -139,8 +142,8 @@ def _warp_scene(_mp):
         return _h.combat_warp_states_step(DT)
 
     def state():
-        return (float(sub._dewarp_drive.elapsed).hex(),
-                float(sub._transition_remaining).hex(),
+        return (float(state_probe.read(sub, "_dewarp_drive").elapsed).hex(),
+                float(state_probe.read(sub, "_transition_remaining")).hex(),
                 _hexes(s.GetWorldLocation()))
 
     def drive():
@@ -265,8 +268,8 @@ def _tractor_scene(mp):
 
     def drive():
         # The motion stage's tractor step: it opens motion.tractors itself.
-        from engine.appc import ship_motion
-        ship_motion.tick_tractors(DT)
+        from engine.appc import native_motion
+        native_motion.tick_tractors(DT)
     return call, state, drive
 
 
@@ -417,7 +420,7 @@ def test_the_warp_refusals_keep_their_shape_and_handle_order():
     forget_row(s[0], s[2])
     refused = _h.combat_warp_states_step(DT)
     assert refused == [(-1, "no_row", -1), (-1, "no_row", -1)], refused
-    assert float(sub[1]._dewarp_drive.elapsed) == DT
+    assert float(state_probe.read(sub[1], "_dewarp_drive").elapsed) == DT
 
 
 @pytest.mark.parametrize("scene", [_params(s) for s in sorted(SCENES)],
@@ -554,8 +557,8 @@ def test_step_scan_order_is_iter_ships():
         st = nc.step_scan()
         d = _h.combat_step_dump()
         assert [id(s) for s in st.ships] == [id(s) for s in roster]
-        want = [(nc.slot(s), i) for i, s in enumerate(roster)
-                if nc.slot(s) is not None]
+        want = [(nc._h.handle_of(s), i) for i, s in enumerate(roster)
+                if nc._h.handle_of(s) is not None]
         assert list(zip(d["ships"], d["index"])) == want
         assert len(want) == 3
         assert _h.combat_step_counts()["scan_excluded"]["no_row"] == 1
@@ -579,7 +582,7 @@ def _k4_scene():
     _KEEP.extend(ships)
     nc.clear_step()
     nc.step_scan()
-    player = nc.slot(ships[0])
+    player = nc._h.handle_of(ships[0])
 
     def call():
         return _h.combat_k4_eligible(player, 3, 1.0, 1.0)

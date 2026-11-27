@@ -56,6 +56,7 @@ poses and detached parts, and the world mount position of every subsystem
 of every posed ship (Python's, by .hex() -- the native arm also asks the kernel's own
 `mount_position` for each and requires the same bits).
 """
+from tests.helpers import sub_members as _sm
 import math
 import random
 
@@ -75,14 +76,18 @@ from engine.appc import physical_parents
 from engine.appc import projectiles
 from engine.appc import sensor_contacts
 from engine.appc import subsystems as ss
+from tests.helpers import oracle_subsystem_mount as osm
 from engine.appc import weapon_subsystems as ws
+from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import headless_mission
+from tests.helpers import driver_hooks  # noqa: E402
 from tests.helpers import oracle_articulation
+from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k1_fight import install_oracles, native_damage_done
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
@@ -92,6 +97,7 @@ from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     check_weapon_state_paths,
                                     presented, round_trips,
                                     seed_every_rng, weapon_rows, xyz)
+from tests.helpers import art_members
 
 TICKS = 660
 #: The arms, told apart by identity (distinct empty environments: there is
@@ -154,7 +160,7 @@ def walk(ship):
             return
         seen.add(id(sub))
         out.append(sub)
-        for c in getattr(sub, "_children", None) or ():
+        for c in state_probe.read(sub, "_children", None) or ():
             visit(c)
     for sub in ship.GetSubsystems():
         visit(sub)
@@ -198,24 +204,25 @@ def SeverHandler(_dest, evt):
     on_wing = [s for s, p in part_severance._mounted_subsystems(bop)
                if physical_parents.part_for_property(
                    leaf, physical_parents.property_of(s), p) == wing]
-    before = {id(s): _hexes(ss._subsystem_world_position(s, None))
+    before = {id(s): _hexes(osm._subsystem_world_position(s, None))
               for s in on_wing}
     _SEVER.update(tick=scene.tick, wing=wing, on_wing=len(on_wing),
                   step_open=step_memo.active())
     part_severance.sever(bop, scene.iid(bop), wing)
     rest = moved = checked = 0
     for s in on_wing:
-        want = ss._subsystem_world_position(s, None)
+        want = osm._subsystem_world_position(s, None)
         unposed = scene.unposed_mount(s)
         assert _hexes(want) == _hexes(unposed), s.GetName()
         rest += 1
         moved += _hexes(want) != before[id(s)]
     if scene.native:
         for sub, ship_arg in scene.mount_subs(bop):
-            want = ss._subsystem_world_position(sub, ship_arg)
+            want = osm._subsystem_world_position(sub, ship_arg)
             got = _h.combat_test_mount_position(
-                sub.__dict__["_nslot"],
-                -1 if ship_arg is None else ship_arg.__dict__["_nslot"])
+                state_probe.read(sub, "handle"),
+                -1 if ship_arg is None else state_probe.read(ship_arg,
+                                                             "handle"))
             assert tuple(c.hex() for c in got) == _hexes(want), \
                 (sub.GetName(), got, want)
             checked += 1
@@ -229,7 +236,6 @@ class PosedFight:
     headless."""
 
     def __init__(self, mp, env, seed, r=None, setup=None):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         if r is not None:
             # Radii come from the models (realize), as live.
             mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
@@ -298,7 +304,7 @@ class PosedFight:
         phasers = self.galaxy.GetPhaserSystem()
         for w in ws_weapons(phasers):
             prop = physical_parents.property_of(w)
-            mp.setattr(prop, "_physical_parent", prop._physical_parent)
+            state_probe.keep(mp, prop, "_physical_parent")
             prop.SetPhysicalParent(PROBE_FLAT if w.GetName() in FLAT_BANKS
                                    else PROBE_PART)
             if w.GetName() == SHARED_BANK:
@@ -306,7 +312,7 @@ class PosedFight:
                 self.shared = (p.x, p.y, p.z)
         assert physical_parents.property_of(phasers).GetPhysicalParent() \
             is None
-        phasers._position = TGPoint3(*self.shared)
+        _sm.put(phasers, _position=TGPoint3(*self.shared))
         # The parent is Python's first match at the point, and the parts
         # differ: the child's mount moves with the hinge, the parent's not.
         bank = next(w for w in ws_weapons(phasers)
@@ -325,7 +331,7 @@ class PosedFight:
         self.cannon_props = {}
         for w in ws_weapons(cruise.GetPulseWeaponSystem()):
             prop = physical_parents.property_of(w)
-            mp.setattr(prop, "_physical_parent", prop._physical_parent)
+            state_probe.keep(mp, prop, "_physical_parent")
             self.cannon_props[w.GetName()] = prop
         self.native = env is ON
         self.stats = {"stale_seen": 0, "record_resolves": 0,
@@ -337,11 +343,12 @@ class PosedFight:
         if setup is not None:
             setup(self, mp)
         step_memo.forget()
-        assert nc._enabled
+        assert nc._h.combat_live()
         # The native rule's NPC input for the swinging Bird of Prey, pushed
         # by its SetTarget above: it has a target (red). A read, in both
         # arms; no row records it.
-        assert _h.combat_dump(swing.__dict__["_nslot"])["has_target"] == 1
+        assert _h.combat_dump(
+            state_probe.read(swing, "handle"))["has_target"] == 1
         if env is ORACLE:
             install_oracles(mp)
             # The articulation step's frozen oracle too (Stage 3c Task 12):
@@ -369,8 +376,11 @@ class PosedFight:
                 self.rec.labels.setdefault(id(sub), "%s/%s" % (
                     b.GetName(), sub.GetName()))
         if self.native:
-            self.rec.tally = K3Tally(_h.combat_k3_next)
-            mp.setattr(_h, "combat_k3_next", self.rec.tally)
+            # The K3 driver is C (T20 slice 20-I2b): the tally wraps the
+            # driver's "k3.next" hook point (tests/helpers/driver_hooks.py).
+            self.rec.tally = K3Tally(driver_hooks.current("k3.next")
+                                     or _h.combat_k3_next)
+            driver_hooks.hook(mp, "k3.next", self.rec.tally)
         _SEVER.clear()
         _SEVER["scene"] = self
         self._handler = __name__ + ".SeverHandler"
@@ -414,7 +424,7 @@ class PosedFight:
         `bop`: the hull, whose own climb finds no ship, gets `bop`."""
         hull = bop.GetHull()
         return [(s, bop if s is hull else None) for s in walk(bop)
-                if s.__dict__.get("_nslot") is not None]
+                if state_probe.read(s, "handle", None) is not None]
 
     @staticmethod
     def unposed_mount(sub, ship=None):
@@ -436,7 +446,7 @@ class PosedFight:
         for _ in range(20):
             p = tuple(a + rng.uniform(0.2, 0.8) * (b - a)
                       for a, b in zip(lo, hi))
-            if (articulation._live_part(bop, None, p, False, None) == wing
+            if (art_members.live_part(bop, None, p, False, None) == wing
                     and part_severance.authored_mount_subsystem(bop, p)
                     is None):
                 return p
@@ -503,7 +513,8 @@ class PosedFight:
             g.StartFiring(target, rng.choice(
                 (None, rng.choice(lockable(target)).GetPosition())))
         elif kind == "retarget":
-            held = [g for g in self.firing if getattr(g, "_fire_held", None)]
+            held = [g for g in self.firing
+                    if state_probe.read(g, "_fire_held", None)]
             if held:
                 g = rng.choice(held)
                 ship = g.GetParentShip()
@@ -621,9 +632,9 @@ class PosedFight:
                 now = physical_parents.part_for_property(
                     LEAF, prop, (p.x, p.y, p.z))
                 assert now in WINGS, now
-                before = _hexes(ss._subsystem_world_position(w, None))
+                before = _hexes(osm._subsystem_world_position(w, None))
                 prop.SetPhysicalParent(WINGS[1 - WINGS.index(now)])
-                after = _hexes(ss._subsystem_world_position(w, None))
+                after = _hexes(osm._subsystem_world_position(w, None))
                 self.stats["parent_moved"] += before != after
             else:
                 prop.SetPhysicalParent(None)
@@ -638,10 +649,10 @@ class PosedFight:
             now = physical_parents.part_for_property(
                 LEAF, prop, (p.x, p.y, p.z))
             assert now in WINGS, now
-            before = _hexes(ss._subsystem_world_position(w, None))
+            before = _hexes(osm._subsystem_world_position(w, None))
             physical_parents.set_preview(
                 LEAF, {prop.GetName(): WINGS[1 - WINGS.index(now)]})
-            after = _hexes(ss._subsystem_world_position(w, None))
+            after = _hexes(osm._subsystem_world_position(w, None))
             self.stats["preview_moved"] += before != after
             self.check_stale()
         elif t == PREVIEW_TO:
@@ -700,12 +711,13 @@ class PosedFight:
         if not self.native:
             return
         for bop in self.posed:
-            if not nc._posed_flag(bop):
+            if not _h.part_posed_flag(bop):
                 continue
             sub, ship_arg = next((s, a) for s, a in self.mount_subs(bop)
                                  if a is None)
             try:
-                _h.combat_test_mount_position(sub.__dict__["_nslot"], -1)
+                _h.combat_test_mount_position(
+                    state_probe.read(sub, "handle"), -1)
             except ValueError as e:
                 assert "part_stale" in str(e), e
                 self.stats["stale_seen"] += 1
@@ -717,7 +729,7 @@ class PosedFight:
         cruise, swing = self.bops
         for bop in self.posed:
             # The getters: the owned state (Stage 3c Task 13).
-            poses = getattr(bop, "_articulation_poses", None) or {}
+            poses = state_probe.read(bop, "_articulation_poses", None) or {}
             # The frozen rule's state, not the native transition record: a
             # golden scene's row (tools/golden_ab.py compares it with the
             # base), and a settled part has no record to read.
@@ -733,7 +745,7 @@ class PosedFight:
         self.stats["swing_moving"] += bool(
             articulation.transitions_of(swing))
         self.stats["cruise_ticks"] += oracle_articulation.state_for(cruise) \
-            == "cruise" and nc._posed_flag(cruise) == 1
+            == "cruise" and _h.part_posed_flag(cruise) == 1
         self.stats["detached_ticks"] += bool(
             part_severance.detached_parts(cruise))
         return rows
@@ -743,14 +755,15 @@ class PosedFight:
         kernel's own answer must be the same bits."""
         out = []
         for sub, ship_arg in self.mount_subs(bop):
-            want = ss._subsystem_world_position(sub, ship_arg)
+            want = osm._subsystem_world_position(sub, ship_arg)
             out.append(_hexes(want))
             self.stats["mounts_posed"] += _hexes(want) != _hexes(
                 self.unposed_mount(sub, ship_arg))
             if not self.native:
                 continue
-            args = (sub.__dict__["_nslot"],
-                    -1 if ship_arg is None else ship_arg.__dict__["_nslot"])
+            args = (state_probe.read(sub, "handle"),
+                    -1 if ship_arg is None
+                    else state_probe.read(ship_arg, "handle"))
             try:
                 got = _h.combat_test_mount_position(*args)
             except ValueError as e:
@@ -776,19 +789,19 @@ class PosedFight:
         if ship.IsDead():
             return out
         foes = [xyz(f.GetWorldLocation()) for f in self.foes(ship)][:3]
-        sh = ship.__dict__["_nslot"]
+        sh = state_probe.read(ship, "handle")
         for g in groups(ship):
             for w in ws_weapons(g):
-                h = w.__dict__["_nslot"]
+                h = state_probe.read(w, "handle")
                 fwd = tuple(v.hex() for v in
                             _h.combat_test_emitter_forward_world(h, sh))
-                c = xyz(ss._subsystem_world_position(w, None))
+                c = xyz(osm._subsystem_world_position(w, None))
                 aims = []
                 for f in foes:
                     d = [f[i] - c[i] for i in range(3)]
                     n = math.sqrt(sum(v * v for v in d)) or 1.0
                     aims.append(TGPoint3(d[0] / n, d[1] / n, d[2] / n))
-                arcs = [bool(ws._emitter_in_arc(w, ship, a)) for a in aims]
+                arcs = [bool(_owg._emitter_in_arc(w, ship, a)) for a in aims]
                 strips = ([_hexes(w._strip_emit_position(TGPoint3(*f)))
                            for f in foes]
                           if isinstance(w, ws.PhaserBank) else [])
@@ -856,10 +869,7 @@ class PosedFight:
                     self.op(rng)
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        self.audit = []
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert not _h.combat_k3_open()
             assert _h.combat_k1_depth() == 0
             assert not _h.combat_k2_open()
@@ -890,7 +900,6 @@ def both(monkeypatch, ticks_per_frame, seed, r=None, ticks=TICKS,
                 scene.close()
     ref, nat = runs
     compare(ref.rec, nat.rec)
-    assert nat.audit == [], nat.audit
     assert ref.counts.get("k3_runs", 0) == 0, ref.counts
     # Fire control is native in both arms (fire control native only, M9):
     # the reference runs the frozen oracles of K0, K2, K3 and K4 and the
@@ -958,8 +967,7 @@ def check_posed(ref, nat):
                 "k1_logged/idle_bank_stop", "k2_batched_contacts"):
         assert trips[key] > 0, (key, trips)
     check_native_attributions(c, nat.rec.tally)
-    # K0 charged and reloaded every weapon, writes were C-applied and scalar
-    # pushes made in one call (native weapon state).
+    # K0 charged and reloaded every weapon (native weapon state).
     check_weapon_state_paths(c)
     # ... and their presentation was compared (per tick, compare_calls).
     assert presented(ref.rec.calls) > 0

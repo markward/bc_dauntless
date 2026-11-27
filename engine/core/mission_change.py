@@ -274,7 +274,7 @@ def _survivor_ids(player) -> set:
         return set()
     from engine.core import ids
     from engine.appc.warp import WarpSequence
-    return _subtree_ids([o for o in list(ids._registry.values())
+    return _subtree_ids([o for o in ids.registered_objects()
                          if isinstance(o, WarpSequence) and o.IsPlaying()
                          and o.GetShip() is player])
 
@@ -292,7 +292,7 @@ def _executing_ids() -> set:
     if not running:
         return set()
     parent = {}
-    for o in list(ids._registry.values()):
+    for o in ids.registered_objects():
         if isinstance(o, actions.TGSequence):
             for step in o._steps:
                 parent.setdefault(id(step.action), o)
@@ -339,8 +339,16 @@ def _drop_event_handlers(gone: set) -> None:
 
 
 def _mission_scoped(wrapper) -> bool:
-    get = getattr(type(wrapper), "GetPyWrapper", None)
-    py = get(wrapper) if get is not None else None
+    from engine.appc.events import TGPythonInstanceWrapper
+    if issubclass(type(wrapper), TGPythonInstanceWrapper):
+        # The stock GetPyWrapper body inline, by REAL type, as the bus and
+        # the C teardown filter read it (ai_teardown_native.cc; T20 slice
+        # 20-Xa, 20-L review X m5): a subclass's override is never asked.
+        ref = wrapper._py_ref
+        py = ref() if ref is not None else wrapper._py_wrapper
+    else:
+        get = getattr(type(wrapper), "GetPyWrapper", None)
+        py = get(wrapper) if get is not None else None
     if py is None:
         return True
     package = (type(py).__module__ or "").split(".")[0]

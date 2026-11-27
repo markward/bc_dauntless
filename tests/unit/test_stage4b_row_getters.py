@@ -5,7 +5,7 @@ design.md §2.2-§2.3 and §3. ``ObjectClass.GetRadius``,
 ``PhysicsObjectClass.GetVelocity`` / ``GetVelocityTG`` /
 ``GetAccelerationTG``, ``ShipClass.IsDoingInSystemWarp`` / ``IsCloaked`` and
 ``CloakingSubsystem.IsCloaked`` are fixed-function C getters
-(``c_getters._fixed()``, ``_dauntless_host.install_fixed_getter``). Their
+(native/src/host/methods/*.def, ``c_getters.install``). Their
 Python bodies are deleted; the frozen copies live in
 tests/helpers/oracle_app_getters.py (``ROW_GETTERS``).
 
@@ -19,6 +19,8 @@ the dict's int) and by ``float.hex`` and bit pattern for a float or a point's
 slots; an error by type, message, cause, context type, suppression and the
 AttributeError ``name`` / ``obj`` that LOAD_ATTR attaches.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import math
 import operator
 import struct
@@ -37,6 +39,8 @@ from tests.helpers import oracle_app_getters as oracle
 from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 _GETTERS = tuple(oracle.ROW_GETTERS)
 _NAN = float("nan")
@@ -102,9 +106,9 @@ def _assert_same(obj, key, where):
 # ── the table ───────────────────────────────────────────────────────────────
 
 def test_the_fixed_table_lists_the_seven_row_getters():
-    rows = {(q, m): gid for _mod, q, m, gid, _doc in c_getters._fixed()}
+    rows = {(q, m): reads for q, m, reads, _doc in c_getters.table()}
     for cls_name, name in _GETTERS:
-        assert rows.get((cls_name, name)) == "%s.%s" % (cls_name, name)
+        assert rows.get((cls_name, name)) == "fixed:%s.%s" % (cls_name, name)
 
 
 @pytest.mark.parametrize("key", _GETTERS)
@@ -163,7 +167,7 @@ def _build(mode, monkeypatch, make):
         nc._unconfigure()           # the autouse reset configures again
         objs = make()
         for o in objs:
-            assert "_nslot" not in o.__dict__     # deferred (Stage 7a D1)
+            assert handle_of(o) is None     # deferred (Stage 7a D1)
         if mode == "deferred":
             nc.configure({})
         return objs
@@ -171,7 +175,7 @@ def _build(mode, monkeypatch, make):
     if mode == "rowless":
         forget_row(*objs)
         for o in objs:
-            assert "_nslot" not in o.__dict__
+            assert handle_of(o) is None
     return objs
 
 
@@ -187,13 +191,17 @@ def test_velocity_in_every_mode(mode, vel, monkeypatch):
     def make():
         p, s = PhysicsObjectClass(), _ship()
         for o in (p, s):
-            o.SetVelocity(TGPoint3(*vel))
+            # The record's write (PhysicsObjectClass's: a ship's own
+            # SetVelocity also reseeds the motion law, and refuses a ship
+            # with no native record, ruling T14-1).
+            PhysicsObjectClass.SetVelocity(o, TGPoint3(*vel))
         return [p, s]
     for o in _build(mode, monkeypatch, make):
-        if mode in ("configured", "deferred"):
-            assert "_velocity" not in o.__dict__  # owned-guard: the row owns it
-        if mode in ("preconfigure", "rowless"):
-            assert "_velocity" in o.__dict__  # owned-guard: the dict holds it
+        # The native record holds it (C runtime phase 2 Task 8): the row, or
+        # the parked record while the object has none.
+        assert "_velocity" not in o.__dict__  # owned-guard: the record owns it
+        assert _h.object_members(o)["row"] is (mode in ("configured",
+                                                         "deferred"))
         for name in ("GetVelocityTG", "GetVelocity"):
             out = _assert_same(o, ("PhysicsObjectClass", name), (mode, vel))
             assert out[1] == "point"
@@ -202,16 +210,14 @@ def test_velocity_in_every_mode(mode, vel, monkeypatch):
 def test_a_never_set_velocity_row_reads_the_rows_zeros():
     """`_velocity` is not a point-or-none field: a row always holds a point
     (zeros until written), so a row whose velocity was never set reads
-    (0, 0, 0), and `_velocity_state` 2 is not read by it. The unset and
-    state-2 cases of a point-or-none field are the owned-read tests below."""
+    (0, 0, 0). (Its `_velocity_state` 2 case went with the generic row
+    writer, T20 slice 20-G5b: no writer makes state 2.) The unset case of a
+    point-or-none field is the owned-read tests below."""
     def make():
         o = PhysicsObjectClass.__new__(PhysicsObjectClass)
         o.__dict__["_obj_id"] = -12345  # what register reads (GetObjID)
         nc.register(o, "Object")        # a row, its _velocity never set
-        p = PhysicsObjectClass()
-        p.SetVelocity(TGPoint3(1.0, 2.0, 3.0))
-        _h.combat_set_i(p.__dict__["_nslot"], nc._fid("_velocity_state"), 2)
-        return [o, p]
+        return [o]
     for o in make():
         for name in ("GetVelocityTG", "GetVelocity"):
             out = _assert_same(o, ("PhysicsObjectClass", name), "configured")
@@ -231,31 +237,17 @@ def _stale_handle():
     return (nc._kind("Object") << nc._KIND_SHIFT) | (1 << 40)
 
 
-@pytest.mark.parametrize("dict_value", [True, False])
-def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
+# A malformed handle cannot exist since the handle is the native base's
+# int64 (C runtime phase 2 Task 5): -1 (none) is the one other value.
+@pytest.mark.parametrize("nslot", [-1])
+def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):  # name kept: deep_pytest.txt (generated) lists it
     o = PhysicsObjectClass.__new__(PhysicsObjectClass)
-    o.__dict__["_nslot"] = _stale_handle()
-    if dict_value:
-        o.__dict__["_velocity"] = TGPoint3(7.0, -0.0, _NAN)  # owned-guard: a stale-row fixture
-    for name in ("GetVelocityTG", "GetVelocity"):
-        out = _assert_same(o, ("PhysicsObjectClass", name), dict_value)
-        assert out[0] == ("value" if dict_value else "raise"), out
-    from engine.appc.ships import ShipClass
-    s = ShipClass.__new__(ShipClass)
-    s.__dict__["_nslot"] = _stale_handle()
-    s.__dict__["_acceleration"] = (1.0, 2.0, 3.0)  # owned-guard: a stale-row fixture
-    _assert_same(s, ("PhysicsObjectClass", "GetAccelerationTG"), "stale")
-
-
-@pytest.mark.parametrize("nslot", ["7", 2 ** 70, -1, True, 1.5])
-def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):
-    o = PhysicsObjectClass.__new__(PhysicsObjectClass)
-    o.__dict__["_nslot"] = nslot
+    native_set_handle(o, nslot)
     o.__dict__["_velocity"] = TGPoint3(1.0, 2.0, 3.0)  # owned-guard: a malformed-row fixture
     _assert_same(o, ("PhysicsObjectClass", "GetVelocityTG"), repr(nslot))
     from engine.appc.subsystems import CloakingSubsystem
     cloak = CloakingSubsystem.__new__(CloakingSubsystem)
-    cloak.__dict__["_nslot"] = nslot
+    native_set_handle(cloak, nslot)
     cloak.__dict__["_cloak_state"] = 2  # owned-guard: a malformed-row fixture
     _assert_same(cloak, ("CloakingSubsystem", "IsCloaked"), repr(nslot))
 
@@ -313,7 +305,7 @@ def test_velocity_is_one_fresh_point_per_call():
 def test_acceleration_in_every_mode(mode, acc, monkeypatch):
     def make():
         p, s = PhysicsObjectClass(), _ship()
-        s._acceleration = acc
+        ship_members.put(s, _acceleration=acc)
         return [p, s]
     for o in _build(mode, monkeypatch, make):
         out = _assert_same(o, ("PhysicsObjectClass", "GetAccelerationTG"),
@@ -321,11 +313,23 @@ def test_acceleration_in_every_mode(mode, acc, monkeypatch):
         assert out[1] == "point", out
 
 
-def test_acceleration_of_an_odd_dict_value_is_the_bodys():
+def test_acceleration_is_the_records_and_never_an_instance_attribute():
+    """T20 slice 20-M2: the commanded acceleration is the native record's
+    member (a ship's is the motion law's; any other physics object's is
+    unset and reads zeros). A value in the instance dict -- once the
+    row-less copy, and a non-ship's own attribute -- is not consulted."""
     for a in ([1, 2, 3], {0: 1.0, 1: 2.0, 2: 3.0}, (1.0, 2.0), "abc", 7):
-        p = PhysicsObjectClass.__new__(PhysicsObjectClass)
-        p.__dict__["_acceleration"] = a  # owned-guard: not owned on a PhysicsObjectClass
-        _assert_same(p, ("PhysicsObjectClass", "GetAccelerationTG"), repr(a))
+        p = PhysicsObjectClass()
+        p.__dict__["_acceleration"] = a
+        out = p.GetAccelerationTG()
+        assert (out.x, out.y, out.z) == (0.0, 0.0, 0.0), a
+        s = _ship()
+        ship_members.put(s, _acceleration=(1.0, 2.0, 3.0))
+        s.__dict__["_acceleration"] = a
+        out = s.GetAccelerationTG()
+        assert (out.x, out.y, out.z) == (1.0, 2.0, 3.0), a
+        assert _h.combat_ai_fire_read_acceleration(s) == (1.0, 2.0, 3.0)
+        assert _h.combat_ai_fire_read_acceleration(p) == (0.0, 0.0, 0.0)
 
 
 # ── GetRadius ───────────────────────────────────────────────────────────────
@@ -338,7 +342,12 @@ _SCALES = (2.0, 1.0, 0.0, -0.0, -3.0, _NAN, math.inf, -math.inf, 5e-324, 3,
 @pytest.mark.parametrize("mode", _MODES)
 def test_radius_in_every_mode(mode, monkeypatch):
     from engine.appc.planet import Planet
-    from engine.rocks.rock import RockClass
+    from engine.appc.ships import ShipClass
+
+    def rock():
+        r = ShipClass()
+        _h._test_set_rock(r, True)
+        return r
 
     def make():
         out = []
@@ -346,26 +355,20 @@ def test_radius_in_every_mode(mode, monkeypatch):
             for s in _SCALES:
                 for cls in (ObjectClass, PhysicsObjectClass):
                     o = cls()
-                    o._radius, o._scale = r, s
+                    _v = r, s
+                    obj_members.put(o, _radius=_v[0])
+                    obj_members.put(o, _scale=_v[1])
                     out.append(o)
-        out += [_ship(), Planet(90.0), RockClass()]
+        out += [_ship(), Planet(90.0), rock()]
         return out
-    ints = 0
     for o in _build(mode, monkeypatch, make):
-        r = getattr(o, "_radius", None)
+        r = _h.object_members(o)["_radius"]
         out = _assert_same(o, ("ObjectClass", "GetRadius"),
-                           (mode, r, getattr(o, "_scale", None)))
-        if out[1] == "object" and type(out[2]) is int and out[2] == r:
-            assert out[2] is r
-            ints += 1
-    # `_radius` / `_scale` are owned since Stage 7b Task 3: a row reads its
-    # float (spec §8.1), so an int radius comes back as the dict's own int
-    # only on an object that never had a row (a forgotten row hands its
-    # float back).
-    if mode == "preconfigure":
-        assert ints >= 6
-    else:
-        assert ints == 0
+                           (mode, r, _h.object_members(o)["_scale"]))
+        # The record holds a double (C runtime phase 2 Task 8): an int radius
+        # comes back as its float in every mode.
+        if out[1] == "object":
+            assert type(out[2]) is float, out
 
 
 def test_an_int_radius_with_no_scale_is_the_rows_float():
@@ -373,44 +376,17 @@ def test_an_int_radius_with_no_scale_is_the_rows_float():
     row-less object's dict keeps the int it was given."""
     o = ObjectClass()
     big = 10 ** 30
-    o._radius, o._scale = big, 0.0
+    _v = big, 0.0
+    obj_members.put(o, _radius=_v[0])
+    obj_members.put(o, _scale=_v[1])
     assert type(o.GetRadius()) is float and o.GetRadius() == float(big)
-    o._scale = 2.0
+    obj_members.put(o, _scale=2.0)
     assert o.GetRadius() == float(big) * 2.0
-    forget_row(o)
-    o._radius, o._scale = big, 0.0
-    assert o.GetRadius() is big
-
-
-@pytest.mark.parametrize("s", [10 ** 400, "2", None, [1], 2 ** 53 + 1])
-def test_a_scale_the_row_cannot_hold_is_the_bodys_arithmetic(s):
-    """Dict values no setter accepts: the body's comparison, isfinite and
-    product run as Python runs them (TypeError, OverflowError). Owned since
-    Stage 7b Task 3, so only a row-less object's dict can hold them."""
-    o = ObjectClass()
-    forget_row(o)
-    o.__dict__["_scale"] = s  # owned-guard: row-less, the dict is the truth
-    for r in (2.0, 3):
-        o.__dict__["_radius"] = r  # owned-guard: row-less, the dict is the truth
-        _assert_same(o, ("ObjectClass", "GetRadius"), (r, s))
-
-
-def test_a_numeric_subclass_runs_its_own_operators():
-    class F(float):
-        def __gt__(self, other):
-            return False
-
-        def __rmul__(self, other):
-            return "rmul"
-
-    class R(float):
-        def __mul__(self, other):
-            return "mul"
-    o = ObjectClass()
-    forget_row(o)       # owned (Stage 7b Task 3): only a dict keeps a subclass
-    for r, s in ((2.0, F(3.0)), (R(2.0), 3.0), (2.0, F(-1.0))):
-        o.__dict__["_radius"], o.__dict__["_scale"] = r, s  # owned-guard: row-less, the dict is the truth
-        _assert_same(o, ("ObjectClass", "GetRadius"), (r, s))
+    forget_row(o)       # parked: the record's double still (Task 8)
+    _v = big, 0.0
+    obj_members.put(o, _radius=_v[0])
+    obj_members.put(o, _scale=_v[1])
+    assert o.GetRadius() == float(big)
 
 
 def test_torpedo_radius_goes_through_its_property():
@@ -432,25 +408,18 @@ def test_a_proximity_check_still_returns_its_own_radius():
     assert ObjectClass.GetRadius(p) == oracle.ObjectClass_GetRadius(p)
 
 
-def test_a_class_shadowing_radius_takes_the_generic_read():
-    class Shadow(ObjectClass):
-        @property
-        def _radius(self):
-            return 9.0
-    s = Shadow.__new__(Shadow)
-    s.__dict__["_radius"] = 1.0  # owned-guard: shadowed by the property
-    s.__dict__["_scale"] = 2.0  # owned-guard: no __init__, no row: the dict is the truth
-    assert s.GetRadius() == 18.0
-    _assert_same(s, ("ObjectClass", "GetRadius"), "shadow")
-
-
 # ── IsDoingInSystemWarp ─────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("mode", _MODES)
 def test_in_system_warp_in_every_mode(mode, monkeypatch):
     def make():
         a, b, c, d = _ship(), _ship(), _ship(), _ship()
-        b._insystem_warp_transit = object()
+        # A live flight: the native travel keeps it in the instance dict
+        # (C runtime phase 2 Task 15), set here directly because these modes
+        # include ships with no native record (whose flight writers refuse:
+        # ruling T14-1) and the getter is what is under test.
+        import _dauntless_host as _th
+        b.__dict__["_insystem_warp_flight"] = _th.WarpFlight()
         c.__dict__["_doing_in_system_warp"] = True
         d.__dict__["_doing_in_system_warp"] = 0
         return [a, b, c, d]
@@ -475,8 +444,15 @@ def test_in_system_warp_truthiness_is_pythons():
 def _cloak(ship, state):
     from engine.appc.subsystems import CloakingSubsystem
     c = CloakingSubsystem("Cloaking Device")
-    ship.SetCloakingSubsystem(c)
-    c._cloak_state = state
+    if handle_of(ship) is None:
+        # Before configure() a ship has no native record and its slot
+        # setters refuse (C runtime phase 2 Task 13, ruling T14-1): the
+        # attach written as the bridge's owned descriptor holds it.
+        c.SetParentShip(ship)
+        ship_members.put(ship, _cloaking_subsystem=c)
+    else:
+        ship.SetCloakingSubsystem(c)
+    _sm.put(c, _cloak_state=state)
     return c
 
 
@@ -500,9 +476,10 @@ def test_is_cloaked_in_every_mode(mode, monkeypatch):
         assert out == ("value", "object", w)
 
 
-def test_ship_is_cloaked_calls_the_cloaks_method():
-    """A cloak whose class overrides IsCloaked: the ship asks it, as the
-    body's method call did."""
+def test_ship_is_cloaked_asks_the_cloaks_c_function():
+    """A cloak whose class overrides IsCloaked: the ship (native code) asks
+    the C function, never the override (C runtime phase 2 Task 9,
+    programme spec §3.2); a Python caller sees the override."""
     from engine.appc.subsystems import CloakingSubsystem
 
     class Odd(CloakingSubsystem):
@@ -512,8 +489,10 @@ def test_ship_is_cloaked_calls_the_cloaks_method():
             Odd.calls += 1
             return "yes"
     s = _ship()
-    s.SetCloakingSubsystem(Odd("Cloaking Device"))
-    assert s.IsCloaked() == 1 and Odd.calls == 1
+    odd = Odd("Cloaking Device")
+    s.SetCloakingSubsystem(odd)
+    assert s.IsCloaked() == 0 and Odd.calls == 0
+    assert odd.IsCloaked() == "yes" and Odd.calls == 1
     _assert_same(s, ("ShipClass", "IsCloaked"), "odd")
 
 
@@ -546,11 +525,14 @@ def test_an_assignment_on_the_class_steers_every_caller(key, monkeypatch):
 
 
 def test_torpedo_keeps_its_own_velocity_getter():
+    """A Torpedo's GetVelocityTG is its own (the torpedo record's velocity,
+    a C method since C runtime phase 2 Task 11c: torpedoes_native.h), not
+    PhysicsObjectClass's."""
     from engine.appc.projectiles import Torpedo
     t = Torpedo()
     assert "GetVelocityTG" in Torpedo.__dict__
-    assert type(Torpedo.__dict__["GetVelocityTG"]).__name__ == "function"
-    t._velocity = TGPoint3(1.0, 2.0, 3.0)
+    assert type(Torpedo.__dict__["GetVelocityTG"]).__name__ == "method_descriptor"
+    obj_members.put(t, _velocity=TGPoint3(1.0, 2.0, 3.0))
     v = t.GetVelocityTG()
     assert (v.x, v.y, v.z) == (1.0, 2.0, 3.0)
 
@@ -579,151 +561,15 @@ def test_get_velocity_rejects_what_the_body_rejected(args, kwargs):
         "PhysicsObjectClass_GetVelocity", "PhysicsObjectClass.GetVelocity")
 
 
-# ── the owned-read family, kind by kind (Tasks 4-5 reuse it) ────────────────
-# Fixed test entries reading `self.<field>` through the C replica of each
-# owned descriptor's __get__, checked against the descriptor itself.
-
-def _probe_classes():
-    from engine.appc.ships import ShipClass
-    from engine.appc.subsystems import CloakingSubsystem, ShipSubsystem
-
-    class ShipProbe(ShipClass):
-        pass
-
-    class SubProbe(ShipSubsystem):
-        pass
-
-    class CloakProbe(CloakingSubsystem):
-        pass
-    for cls, entries in ((ShipProbe, ("drift", "ang", "acceleration")),
-                         (SubProbe, ("condition", "destroyed")),
-                         (CloakProbe, ("cloak_state",))):
-        for e in entries:
-            _h.install_fixed_getter(cls, "probe_" + e, "_test_owned_" + e, "")
-    return ShipProbe, SubProbe, CloakProbe
-
-
-_FIELD = {"drift": "_drift_velocity", "ang": "_current_angular_velocity",
-          "acceleration": "_acceleration", "condition": "_condition",
-          "destroyed": "_destroyed", "cloak_state": "_cloak_state"}
-
-
-def _same_read(o, entry, where):
-    field = _FIELD[entry]
-    want = _outcome(lambda x: getattr(x, field), o)
-    got = _outcome(lambda x: getattr(x, "probe_" + entry)(), o)
-    assert _same(got, want) or (
-        got[:2] == want[:2] == ("value", "object")
-        and type(got[2]) is type(want[2]) is tuple
-        and [float.hex(v) for v in got[2]] == [float.hex(v) for v in want[2]]), \
-        (where, entry, got, want)
-    return got
-
-
-@pytest.mark.parametrize("mode", _MODES)
-def test_each_owned_kind_reads_as_its_descriptor(mode, monkeypatch):
-    ShipProbe, SubProbe, CloakProbe = _probe_classes()
-
-    def make():
-        s0, s1 = ShipProbe(), ShipProbe()
-        s1._drift_velocity = TGPoint3(1.0, -0.0, _NAN)
-        s1._current_angular_velocity = TGPoint3(0.5, 0.25, -1.0)
-        s1._acceleration = (1.0, 2.0, 3.0)
-        a, b = SubProbe("A"), SubProbe("B")
-        b._condition = 0.125
-        b._destroyed = True
-        c = CloakProbe("Cloaking Device")
-        c._cloak_state = 3
-        return [s0, s1, a, b, c]
-    objs = _build(mode, monkeypatch, make)
-    for o in objs[:2]:
-        for e in ("drift", "ang", "acceleration"):
-            _same_read(o, e, mode)
-    for o in objs[2:4]:
-        for e in ("condition", "destroyed"):
-            _same_read(o, e, mode)
-    _same_read(objs[4], "cloak_state", mode)
-
-
-def test_an_unset_and_a_state_2_row_point():
-    """A point-or-none row: unset reads None (optional) or the descriptor's
-    AttributeError (then __getattr__'s); state 2 reads its TypeError."""
-    ShipProbe, _sub, _cloak = _probe_classes()
-
-    def make():
-        s = ShipProbe()
-        s._drift_velocity = None
-        h = s.__dict__["_nslot"]
-        _h.combat_set_fv(h, nc._fid("_current_angular_velocity"), [])
-        t = ShipProbe()
-        for f in ("_drift_velocity", "_current_angular_velocity"):
-            _h.combat_set_fv(t.__dict__["_nslot"], nc._fid(f),
-                             [0.0, 0.0, 0.0, 0.0])
-        return [s, t]
-    s, t = make()
-    assert _same_read(s, "drift", "row") == ("value", "object", None)
-    assert _same_read(s, "ang", "row")[:3] == \
-        ("raise", AttributeError, "_current_angular_velocity")
-    for e in ("drift", "ang"):
-        got = _same_read(t, e, "row")
-        assert got[:2] == ("raise", TypeError), got
-
-
-def test_owned_reads_with_a_stale_or_malformed_nslot():
-    ShipProbe, SubProbe, _cloak = _probe_classes()
-    for nslot in (_stale_handle(), "7", 2 ** 70, -1, True, None):
-        s = ShipProbe.__new__(ShipProbe)
-        s.__dict__["_nslot"] = nslot
-        _same_read(s, "drift", repr(nslot))
-        _same_read(s, "ang", repr(nslot))
-        s.__dict__["_drift_velocity"] = TGPoint3(1.0, 2.0, 3.0)  # owned-guard: fixture
-        s.__dict__["_acceleration"] = (4.0, 5.0, 6.0)  # owned-guard: fixture
-        for e in ("drift", "acceleration"):
-            _same_read(s, e, repr(nslot))
-        b = SubProbe.__new__(SubProbe)
-        b.__dict__["_nslot"] = nslot
-        _same_read(b, "condition", repr(nslot))
-        b.__dict__["_condition"] = 7  # owned-guard: fixture
-        _same_read(b, "condition", repr(nslot))
-
-
-class _RaisingFlag:
-    def __bool__(self):
-        raise ZeroDivisionError("the flag's truth was tested")
-
-
-@pytest.mark.parametrize("flag", ["False", "raising", "deleted"])
-def test_the_owned_reads_never_read_the_mirror_flag(flag, monkeypatch):
-    """Stage 7a (spec §2.4; our design): an object has `_nslot` only while
-    its row is pushed (D1), so neither the descriptor nor its C replica
-    tests `native_combat._enabled`. Whatever it holds -- False, a value
-    whose truth raises, none at all -- a row-owning object reads its row in
-    C (a dict value beside the row, a fixture, never wins) and no Python
-    runs."""
-    ShipProbe, SubProbe, _cloak = _probe_classes()
-    s = ShipProbe()
-    s._drift_velocity = TGPoint3(1.0, -0.0, _NAN)
-    s._acceleration = (1.0, 2.0, 3.0)
-    b = SubProbe("A")
-    b._condition = 0.5
-    b.__dict__["_condition"] = 7  # owned-guard: a fixture beside the row
-    if flag == "False":
-        monkeypatch.setattr(nc, "_enabled", False)
-    elif flag == "raising":
-        monkeypatch.setattr(nc, "_enabled", _RaisingFlag())
-    else:
-        monkeypatch.delattr(nc, "_enabled")
-    got = _same_read(b, "condition", flag)
-    assert got[:3] == ("value", "float", float.hex(0.5)), got
-    for e in ("drift", "acceleration"):
-        _same_read(s, e, flag)
-
-    def calls():
-        b.probe_condition(), s.probe_drift(), s.probe_acceleration()
-    calls()
-    seen = [n for n in _python_calls(calls) if not n.endswith("<locals>.calls")]
-    assert seen == [], seen
-
+# (The owned-read family's probes over ShipClass's drift, body rate and
+# acceleration -- test entries reading `self.<field>` through the C replica
+# of each owned descriptor's __get__ -- left with T20 slice 20-M2: those are
+# the ship's native record's members, no descriptor and no replica. Their
+# reads, kind by kind, unset and unrepresentable, with and without a row, are
+# tests/unit/test_ship_members.py's. The last replica, kRef over the warp
+# engine's `_placement`, left with T20 slice 20-WE: tests/unit/
+# test_warp_engine_native.py and test_subsystems_native.py's parked warp
+# engines cover the placement read.)
 
 def test_a_huge_cloak_constant_never_equals_an_int64_state():
     s = _ship()
@@ -759,9 +605,8 @@ def test_the_getters_run_no_descriptor_code(mode, monkeypatch):
 
     def make():
         p, s = PhysicsObjectClass(), _ship()
-        s._acceleration = (1.0, 2.0, 3.0)
-        _cloak(s, 2)
-        return [p, s, s.GetCloakingSubsystem()]
+        ship_members.put(s, _acceleration=(1.0, 2.0, 3.0))
+        return [p, s, _cloak(s, 2)]
     p, s, c = _build(mode, monkeypatch, make)
 
     def calls():
@@ -771,8 +616,6 @@ def test_the_getters_run_no_descriptor_code(mode, monkeypatch):
         s.IsDoingInSystemWarp(), s.IsCloaked(), c.IsCloaked()
     calls()     # resolve and warm first
     seen = [n for n in _python_calls(calls) if not n.endswith("<locals>.calls")]
-    # The dict-held acceleration (pre-configure, row-less) is built as the
-    # body built it, through TGPoint3(a[0], a[1], a[2]); nothing else runs.
-    allowed = ["TGPoint3.__init__"] if mode in ("preconfigure", "rowless") \
-        else []
-    assert seen == allowed, seen
+    # The acceleration is the record's member in every mode (the parked
+    # record with no row; T20 slice 20-M2): no Python runs at all.
+    assert seen == [], seen

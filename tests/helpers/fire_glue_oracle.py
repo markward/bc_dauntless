@@ -10,7 +10,13 @@ for the sync, Task 6; the sync, Task 7) and delete or bypass the Python; this
 file keeps them, and the effect differential (tests/helpers/fire_diff.py)
 proves the C against them.
 
-VERBATIM as of 06288ad94 (code identical at 3380656e5):
+COPIED from 06288ad94 (code identical at 3380656e5). What compare_with_live
+holds equal to the live Python is each body's CODE: the AST of the def with
+every docstring left out (tests/helpers/oracle_bodies.without_docstrings;
+Ruling CPA-60), so every statement, the signature and the decorators are
+compared and a docstring's wording is not. A docstring here is whatever it
+was when the body was copied or last changed; rewording the live one changes
+nothing here. The bodies:
   * engine/appc/ai_optimized.py: ``_fire_update`` (:778), and the FireScript
     ``Update`` closure of ``_non_lethal_class`` (:825-846, the decorated def,
     kept inside :func:`_update_factory`; the two lines around it that pick
@@ -47,7 +53,7 @@ these bodies' BEHAVIOUR changes this oracle in the same commit. A PORT never
 edits an oracle body: it adds the key to :data:`PORTED` (compare_with_live
 stops comparing it) and leaves the text here as it is. While a body still
 exists in Python and is not PORTED, :func:`compare_with_live` fails on any
-drift between the two.
+drift between the two (of their statements; not of a docstring).
 
 :func:`installed` recompiles each body from its text here with its live
 owner module's ``__dict__`` as globals and binds it onto the live module for
@@ -71,6 +77,8 @@ only to prove the differential catches a wrong implementation.
 import contextlib
 import importlib
 import sys
+
+import _dauntless_host as _h
 
 from tests.helpers import oracle_bodies as _ob
 
@@ -264,8 +272,9 @@ def medium_unknown(obj, *, concealment=None) -> bool:
     ``sensor_detection.concealment_at(obj)`` — never an approximation, a
     cached value from a previous frame, or a value sampled for a different
     object. Pass it only when the caller has already taken that density
-    sample this frame for its own reasons (``perception.perceived_by`` is the
-    one caller that does, handing the SAME sample it gives ``can_detect``);
+    sample this frame for its own reasons (``perception.perceived_by``, in C,
+    is the one caller that does, handing the SAME sample it gives
+    ``can_detect``; it calls ``subsystems_hidden`` here BY NAME at each call);
     when None (every other caller) it is sampled here, so the default
     behaviour is unchanged. This mirrors the ``dist_sq_gu``/``concealment``
     hand-off precedent on ``sensor_detection.can_detect`` — concealment is a
@@ -593,6 +602,11 @@ def installed(mutations=None):
         if fire_script is not None and \
                 fire_script.__dict__.get("TargetVisible") is live_gate:
             binder.bind(fire_script, "TargetVisible", gate)
+        # The AI walk calls the sync's C function directly (OVR-1 slice 3e),
+        # never the module global bound above: the oracle body (or its
+        # mutant) runs in its place through the TEST-ONLY observer.
+        sync = built[SYNC_KEY]
+        _h.fire_sync_set_observer(lambda inst, _body: sync(inst))
         built[UPDATE_KEY] = []
         for base, cls in list(ao._NON_LETHAL_CLASSES.items()):
             update = _make_update(base, built[FIRE_UPDATE_KEY], update_edits)
@@ -603,6 +617,7 @@ def installed(mutations=None):
         with _ob.installed(_MODULE_ENTRIES, mutations, extra) as built:
             yield built
     finally:
+        _h.fire_sync_set_observer(None)
         for base in set(ao._NON_LETHAL_CLASSES) - cache_before:
             if base.__name__ == "FireScript":
                 del ao._NON_LETHAL_CLASSES[base]

@@ -30,10 +30,37 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # due / restamp sums: Stage 8 Task 8b.2; presentation_rng.cc: P's test-only
 # script maps a value with hit_present_corpus.ScriptedP's arithmetic, Stage
 # 9+10 Task D1; hit_present.cc: HIT_PRESENT's body, the deleted dispatch's
-# arithmetic, Stage 9+10 Task D5).
+# arithmetic, Stage 9+10 Task D5; properties_native.cc: WeaponProperty.
+# SetOrientation's cross product, C runtime phase 2 Task 7;
+# promotion_native.cc: rock promotion's math.dist, demote cap and tumble,
+# C runtime phase 2 T19b S6; shuttle_native.cc: the shuttle service's ring,
+# bands, float_pow distance and turn angle, T19b S7a; sensor_queries.cc: the
+# sensor entries' int -> double bound for dist_sq_gu, T20 slice 20k-c;
+# sensor_contacts_native.cc: the contact manager's due time and glimpse
+# age, T19b part B slice S3; perception_native.cc: perception's squared
+# distances, T19b part B slice S5 (combat_raw_reads.cc, T20 slice 20-G1's
+# five raw read bindings, is deleted: T20 slice 20-G5b); row_register.cc: no
+# arithmetic, every object's construction runs it, listed for the Debug
+# -O2, T20 slice 20-E; kernel_session.cc: no arithmetic, the kernel
+# sessions' shared pieces moved out of host_bindings.cc (Debug -O2 as it),
+# and kernel_drivers.cc: the K2, K0 and tractor drivers, no arithmetic,
+# T20 slice 20-I1a; render_feeds.cc: the render feed drivers, no
+# arithmetic, T20 slice 20-I1b; launch_cache.cc: the launch cache, no
+# arithmetic, T20 slice 20-I2a; step_drivers.cc: the step scan, K3 and K4
+# drivers, no arithmetic, T20 slice 20-I2b; part_slots.cc: the part state,
+# no arithmetic, T20 slice 20-I3a; set_frames.cc: the set frames and the
+# profile table, and mirror_globals.cc: the mirror's globals and the
+# player, no arithmetic, T20 slice 20-I3b; combat_drain.cc: the drain and
+# the deferred frees, no arithmetic, T20 slice 20-F2; class_facts.cc: the
+# class facts, no arithmetic, T20 slice 20-G5a; collision_doors.cc: the SDK
+# collision doors, no arithmetic, T20 slice 20-J).
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
-    r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present)\.cc$")
+    r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
+    r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native|perception_native"
+    r"|watcher_native|row_register|kernel_session|kernel_drivers|render_feeds"
+    r"|launch_cache|step_drivers|part_slots|set_frames|mirror_globals"
+    r"|combat_drain|class_facts|collision_doors)\.cc$")
 
 
 def _code(text):

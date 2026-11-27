@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 
 #include "dauntless/combat/mirror.h"
@@ -559,4 +560,71 @@ TEST(MotionStep, UntracedWritesTheRowAndLogsNothing) {
     EXPECT_TRUE(r.writes.empty());
     EXPECT_GT(w.m.get_f(a, Field::_current_speed), 0.0);
     EXPECT_EQ(w.m.get_floats(a, Field::_motion_vel).size(), 4u);
+}
+
+// ── motion_law: the ship motion API's and the helm's math (C runtime phase
+// 2 Task 14) ─────────────────────────────────────────────────────────────────
+
+namespace {
+const motion_law::Mat3 kIdentity{1, 0, 0, 0, 1, 0, 0, 0, 1};
+}  // namespace
+
+// The SDK's TurnToward* ETA is made of the steer's primary and roll angles:
+// a "dirs" goal +Y onto +X from rest turns acos(0) with no roll, and its
+// setpoint is the loc goal's of SteersLocGoalFromRest (the same turn).
+TEST(MotionLaw, SteerReturnsTheAnglesTheEtaIsMadeOf) {
+    const std::vector<double> goal{2.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0};
+    const motion_law::TurnSteer s = motion_law::steer_turn_goal(
+        goal, {0.0, 0.0, 0.0}, kIdentity, {0.0, 0.0, 0.0}, kDt, 0.12);
+    ASSERT_TRUE(s.wrote);
+    EXPECT_EQ(s.primary_angle, std::acos(0.0));
+    EXPECT_EQ(s.roll_angle, 0.0);
+    EXPECT_EQ(s.setpoint, (Vec3{0.0, 0.0, -0x1.eb851eb851eb6p-4}));
+}
+
+// A loc goal the ship sits on has no vectors: nothing written, no angles.
+TEST(MotionLaw, SteerOnTheGoalPointWritesNothing) {
+    const std::vector<double> goal{1.0, 5.0, 6.0, 7.0};
+    const motion_law::TurnSteer s = motion_law::steer_turn_goal(
+        goal, {5.0, 6.0, 7.0}, kIdentity, {0.0, 0.0, 0.0}, kDt, 0.12);
+    EXPECT_FALSE(s.wrote);
+    EXPECT_EQ(s.primary_angle, 0.0);
+    EXPECT_EQ(s.roll_angle, 0.0);
+}
+
+// Where CPython raises, the law throws PyError naming the exception: the
+// landing step's `-w / dt` at dt 0 is a ZeroDivisionError.
+TEST(MotionLaw, AZeroDivisionIsReportedAsPythonsError) {
+    const std::vector<double> goal{2.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+    try {
+        motion_law::steer_turn_goal(goal, {0.0, 0.0, 0.0}, kIdentity,
+                                    {0.0, 0.0, 0.1}, 0.0, 0.12);
+        FAIL() << "no PyError";
+    } catch (const motion_law::PyError& e) {
+        EXPECT_EQ(e.raised, motion_law::Raise::ZeroDivision);
+    }
+}
+
+// step_vector_velocity from rest: one law step along the nose, the
+// acceleration its own (v - v0) / dt. Python's values (ship_motion.
+// step_vector_velocity(ship, TGPoint3(0, 1, 0), 0.0, 6.3, 1.5, 1 / 60) on a
+// ship with no _motion_vel, before Task 14 froze it): vy and the speed
+// 0x1.999999999999bp-6, ay 0x1.8000000000001p+0.
+TEST(MotionLaw, StepVectorVelocityFromRest) {
+    const motion_law::VectorStep s = motion_law::step_vector_velocity(
+        {}, {0.0, 1.0, 0.0}, 0.0, 6.3, 1.5, kDt, false);
+    EXPECT_EQ(s.vel, (Vec3{0.0, 0x1.999999999999bp-6, 0.0}));
+    EXPECT_EQ(s.speed, 0x1.999999999999bp-6);
+    EXPECT_EQ(s.accel, (Vec3{0.0, 0x1.8000000000001p+0, 0.0}));
+    // snap (no authored limits): the whole gap in one step, from a trusted
+    // vector ([3] == the speed).
+    const motion_law::VectorStep t = motion_law::step_vector_velocity(
+        {1.0, 0.0, 0.0, 9.0}, {0.0, 1.0, 0.0}, 9.0, 9.0, kFallbackMaxAccel,
+        kDt, true);
+    EXPECT_EQ(t.vel, (Vec3{0.0, 9.0, 0.0}));
+    EXPECT_EQ(t.speed, 9.0);
+    // A _motion_vel of any other size is refused.
+    EXPECT_THROW(motion_law::step_vector_velocity({1.0}, {0.0, 1.0, 0.0}, 0.0,
+                                                  1.0, 1.0, kDt, false),
+                 std::invalid_argument);
 }

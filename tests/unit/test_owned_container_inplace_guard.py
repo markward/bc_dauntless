@@ -42,8 +42,9 @@ CONTAINER_NAMES: frozenset = frozenset({
     "_max_shields",         # Task 4: ShieldSubsystem (set_at)
     "_powered_consumers",   # Task 3: ShipClass (_attach_subsystem)
     "_probe_ids",           # Task 4: SensorSubsystem (AddProbe, probes)
-    "_queue",               # Task 4: RepairSubsystem (_RepairQueueField)
-    "_spheres",             # Task 5: MetaNebula (AddNebulaSphere)
+    "_queue",               # Task 4: RepairSubsystem (C since phase 2 Task 10)
+    # (Task 5's MetaNebula `_spheres` left with T20 slice 20-NC: its Object
+    # record's member, written by the C AddNebulaSphere.)
     # Stage 7c Task 3 (spec 2026-11-18-native-app-stage7c §8.4): a
     # container node's `_ais` (AddAI / RemoveAI: OwnedChildList.edit) and
     # a ConditionalAI's `_conditions` (AddCondition: a whole write).
@@ -51,11 +52,8 @@ CONTAINER_NAMES: frozenset = frozenset({
     # lists of their own: ai.py's one site carries an escape, actions.py
     # is out of scope.
     "_ais", "_conditions",
-    # Stage 7c Task 2: ShipClass `_turn_goal` (OwnedTurnGoal) reads a fresh
-    # `[spec, None]` list, so an in-place edit would change a copy
-    # (`_steer_turn_goal` rebinds the whole goal). `_speed_setpoint` reads a
-    # tuple: an edit raises.
-    "_turn_goal",
+    # (Stage 7c Task 2's ShipClass `_turn_goal` left with T20 slice 20-M1:
+    # the ship's native record's member, no attribute to edit in place.)
 })
 
 #: Methods that change a list, set or dict in place.

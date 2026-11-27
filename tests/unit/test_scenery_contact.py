@@ -134,7 +134,7 @@ def test_an_immobile_player_is_left_alone(player_moving_up, calls):
 
 
 def test_hit_tangent_is_how_the_rock_moves_across_the_ship(calls):
-    """As _respond_pair's tan_a: the rock's velocity relative to the ship,
+    """As the collision step's tan_a: the rock's velocity relative to the ship,
     normal part removed -- minus the ship's own slip."""
     ship = _player(6.0)
     ship.SetVelocity(TGPoint3(2.0, 6.0, 0.0))

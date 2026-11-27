@@ -19,6 +19,7 @@ import pytest
 pytest.importorskip("_dauntless_host")
 
 from tests.helpers import headless_mission as hm  # noqa: E402
+from tests.helpers import shuttle_steps  # noqa: E402
 from tests.integration.test_home_stations_free_roam import (  # noqa: E402
     _warp_to_starbase_12)
 from tests.integration.test_quickbattle_setup_e2e import world  # noqa: E402,F401
@@ -62,7 +63,7 @@ def _fly_round_trip(capsys, monkeypatch, live=False):
     import App
     from engine.systems import shuttle_service as ss
     from engine.systems import system_loader
-    monkeypatch.setattr(ss, "_rng", random.Random(_SEED))
+    ss.set_rng(random.Random(_SEED))
     App.g_kSystemWrapper.SetRandomSeed(_SEED)
     player = _warp_to_starbase_12()
     system_loader.ensure_loaded(player)
@@ -70,14 +71,16 @@ def _fly_round_trip(capsys, monkeypatch, live=False):
     first = ss.roster()[0]
     assert first.name == "SB12 Shuttle 1"
     seen = [first.phase.name]   # phase changes, in order, as entered: a
-    enter = ss._enter           # headless warp can start and end in one tick
+    # headless warp can start and end in one tick. Every enter, the C legs'
+    # and the binding's, through the step observer (T19b S7c).
 
-    def _recording_enter(shuttle, phase):
+    def _recording_enter(args, _orig):
+        shuttle, phase = args
         if shuttle is first:
             seen.append(phase.name)
-        enter(shuttle, phase)
+        _orig(*args)
 
-    monkeypatch.setattr(ss, "_enter", _recording_enter)
+    shuttle_steps.observe(monkeypatch, "enter", _recording_enter)
     docks = set()
     leg_s = {}         # seconds flown in each phase (sampled each second)
     held_s = 0         # seconds held outside the bay (APPROACHING, held)
@@ -134,3 +137,113 @@ def test_a_round_trip_with_live_radii_flies_its_open_legs_straight(
         warp.configure_warp_vfx()
     for leg, bound in _LEG_BOUND_S.items():
         assert leg_s[leg] <= bound, (leg, leg_s)
+
+
+def test_a_round_trip_after_a_campaign_mission_warped_in_the_same_process(
+        capsys, monkeypatch, tmp_path):
+    """Both scenarios in one test, the per-test reset between them exactly
+    as pytest runs it (checkpoint A sweep R1, Ruling CPA-20 (2)). E6M3
+    imports AI.PlainAI.Warp, whose ET_AI_EXITED_WARP is taken at import and
+    kept for the process; the reset once put the event-type counter back to
+    1200, so Quick Battle's ET_PRELOAD_DONE was the same number, every
+    shuttle warp exit reached its StartSimulation2 and a battle parked the
+    recreated player in the Starbase 12 bay mouth for the rest of the trip.
+    """
+    import App
+    import tests.conftest as conftest
+    from engine.systems import shuttle_service as ss
+    hm.load("Maelstrom.Episode6.E6M3.E6M3")
+    import AI.PlainAI.Warp as W
+    held = (W.ET_TOW_INCREMENT, W.ET_AI_EXITED_WARP)
+
+    conftest._reset_leakable_engine_globals_body()
+
+    from tests.host.test_quickbattle_boot import _fresh_quickbattle_loader
+    from engine.quickbattle import presets, spawn
+    from engine.ui.quick_battle_setup_panel import QuickBattleSetupPanel
+    _hl, controller = _fresh_quickbattle_loader(monkeypatch)
+    controller.loader.load_quickbattle()
+    panel = QuickBattleSetupPanel(
+        on_start=lambda: controller.loader.start_quickbattle(),
+        presets=presets.load_presets(tmp_path / "p.json"))
+    panel.open()
+    panel.render_payload()
+    try:
+        import QuickBattle.QuickBattle as QB
+        assert QB.ET_PRELOAD_DONE not in held
+        assert App.g_kSetManager.GetSet("QuickBattleRegion") is not None
+        _fly_round_trip(capsys, monkeypatch)
+        assert not ss._battle_running()
+    finally:
+        spawn.set_provider(None)
+
+
+def test_a_mission_swap_with_shuttles_out_logs_no_reset_failure(
+        world, caplog, monkeypatch):
+    """The game's swap (HostController._drain_pending_swap) takes every
+    shuttle out while the ships still have their native rows, so it logs
+    no "taking SB12 Shuttle N out on reset failed ... no native record"
+    (checkpoint A sweep R1, Ruling CPA-20 (3)). Its shuttle reset runs after
+    DeleteAllSets, which releases the shuttles without freeing their rows
+    (a row-less ship comes only from a test's forget_rows); taking them out
+    after it, in no set, posts no ET_EXITED_SET to the old mission's
+    handlers. Measured: this passed before the per-test reset's fix too."""
+    import logging
+    import random
+    import App
+    from engine.systems import shuttle_service as ss
+    from engine.systems import system_loader
+    hl, controller, _panel, _QB = world
+    ss.set_rng(random.Random(_SEED))
+    App.g_kSystemWrapper.SetRandomSeed(_SEED)
+    player = _warp_to_starbase_12()
+    system_loader.ensure_loaded(player)
+    hm.tick(90.0)
+    out = [s.name for s in ss.roster()
+           if s.ship is not None and s.ship.GetContainingSet() is not None]
+    assert out, [(s.name, s.phase.name) for s in ss.roster()]
+
+    class _StubLoader:
+        def load(self, name):
+            return None
+
+    controller.loader = _StubLoader()
+    controller.pending_swap = "SomeMission"
+    caplog.clear()
+    with caplog.at_level(logging.ERROR):
+        controller._drain_pending_swap()
+    failed = [r.getMessage() for r in caplog.records
+              if "on reset failed" in r.getMessage()]
+    assert failed == [], (out, failed)
+    assert ss.roster() == []
+
+
+def test_the_per_test_reset_with_shuttles_out_logs_no_reset_failure(
+        world, caplog, monkeypatch):
+    """The per-test reset (tests/conftest.py) takes every shuttle out before
+    it frees the native rows (native_combat.forget_rows / combat_clear),
+    as the game's swap does before its rows go (checkpoint A sweep R1,
+    Ruling CPA-20 (3)). It once ran shuttle_service.reset() after them, so
+    each shuttle still out logged "taking SB12 Shuttle N out on reset failed
+    ... no native record" at every such test's teardown."""
+    import logging
+    import random
+    import App
+    import tests.conftest as conftest
+    from engine.systems import shuttle_service as ss
+    from engine.systems import system_loader
+    ss.set_rng(random.Random(_SEED))
+    App.g_kSystemWrapper.SetRandomSeed(_SEED)
+    player = _warp_to_starbase_12()
+    system_loader.ensure_loaded(player)
+    hm.tick(90.0)
+    out = [s.name for s in ss.roster()
+           if s.ship is not None and s.ship.GetContainingSet() is not None]
+    assert out, [(s.name, s.phase.name) for s in ss.roster()]
+    caplog.clear()
+    with caplog.at_level(logging.ERROR):
+        conftest._reset_leakable_engine_globals_body()
+    failed = [r.getMessage() for r in caplog.records
+              if "on reset failed" in r.getMessage()]
+    assert failed == [], (out, failed)
+    assert ss.roster() == []

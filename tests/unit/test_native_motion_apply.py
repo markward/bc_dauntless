@@ -7,9 +7,11 @@ write-back into a ship's `__dict__` exists any more (the C applier,
 motion_write_apply.cc, and its Python reference were deleted), and every
 Python read is the row's value through the descriptor.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -22,7 +24,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
@@ -47,7 +49,7 @@ def _clean():
     nc.reset()
     nc.configure({})
     nm.reset()
-    assert nc._enabled
+    assert nc._h.combat_live()
     yield
     App.g_kSetManager._sets.clear()
     App.g_kSetManager._sets.update(saved)
@@ -79,7 +81,7 @@ def _set():
 
 
 def _slot(ship):
-    return ship.__dict__["_nslot"]
+    return handle_of(ship)
 
 
 def test_motion_fields_never_in_dict():
@@ -91,18 +93,18 @@ def test_motion_fields_never_in_dict():
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship.TurnTowardLocation(TGPoint3(100.0, 40.0, -7.0))
     for _ in range(10):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert nm.counts()["native_calls"] == 10, nm.counts()
     assert not any(nm.counts()["motion_refusals"].values()), nm.counts()
     present = [n for n in OWNED if n in ship.__dict__]
     assert present == []
     row = _h.combat_dump(_slot(ship))
-    assert ship._current_speed == row["_current_speed"] > 0.0
-    v = ship._velocity
+    assert ship_members.get(ship, "_current_speed") == row["_current_speed"] > 0.0
+    v = ship.GetVelocityTG()        # the object's record (Task 8)
     assert (v.x, v.y, v.z) == tuple(row["_velocity"])
-    assert ship._motion_vel == tuple(row["_motion_vel"])
-    assert ship._acceleration == tuple(row["_acceleration"])
-    cav = ship._current_angular_velocity
+    assert ship_members.get(ship, '_motion_vel') == tuple(row["_motion_vel"])
+    assert ship_members.get(ship, '_acceleration') == tuple(row["_acceleration"])
+    cav = ship_members.get(ship, '_current_angular_velocity')
     assert (cav.x, cav.y, cav.z) == tuple(row["_current_angular_velocity"])
     assert (cav.x, cav.y, cav.z) != (0.0, 0.0, 0.0)
 
@@ -116,42 +118,45 @@ def test_steering_owns_the_setpoint_through_the_row_bit():
     pSet = _set()
     ship = _galaxy("Steerer", pSet)
     ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    assert ship._turn_goal_owns_setpoint is False
+    assert ship_members.get(ship, "_turn_goal_owns_setpoint") is False
     ship.TurnTowardLocation(TGPoint3(100.0, 0.0, 0.0))
-    assert ship._turn_goal_owns_setpoint is True        # Python's steer
+    assert ship_members.get(ship, "_turn_goal_owns_setpoint") is True        # the API's steer (C)
     assert _h.combat_dump(_slot(ship))["turn_goal_owns_setpoint"] == 1
-    before = ship._target_angular_velocity_setpoint
+    before = ship_members.get(ship, "_target_angular_velocity_setpoint")
     for _ in range(30):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert not any(nm.counts()["motion_refusals"].values()), nm.counts()
-    after = ship._target_angular_velocity_setpoint
+    after = ship_members.get(ship, "_target_angular_velocity_setpoint")
     assert (after.x, after.y, after.z) != (before.x, before.y, before.z)
-    assert ship._turn_goal_owns_setpoint is True        # the kernel's steer
+    assert ship_members.get(ship, "_turn_goal_owns_setpoint") is True        # the kernel's steer
     # A setpoint written from anywhere else is no goal's.
-    ship._target_angular_velocity_setpoint = TGPoint3(0.0, 0.0, 0.1)
-    assert ship._turn_goal_owns_setpoint is False
+    ship_members.put(ship, _target_angular_velocity_setpoint=TGPoint3(0.0, 0.0, 0.1))
+    assert ship_members.get(ship, "_turn_goal_owns_setpoint") is False
     assert _h.combat_dump(_slot(ship))["turn_goal_owns_setpoint"] == 0
-    ship_motion.tick_all_ship_motion(DT)
-    sp = ship._target_angular_velocity_setpoint
+    native_motion.tick_all_ship_motion(DT)
+    sp = ship_members.get(ship, "_target_angular_velocity_setpoint")
     assert (sp.x, sp.y, sp.z) == (0.0, 0.0, 0.1)       # not steered
     # A new goal does not own the old setpoint until it steers.
-    ship._turn_goal_owns_setpoint = True
-    ship._turn_goal = [("loc", TGPoint3(5.0, 5.0, 5.0)), None]
-    assert ship._turn_goal_owns_setpoint is False
+    ship_members.put(ship, _turn_goal_owns_setpoint=True)
+    assert ship_members.get(ship, "_turn_goal_owns_setpoint") is True
+    ship_members.put(ship, _turn_goal=[("loc", TGPoint3(5.0, 5.0, 5.0)), None])
+    assert ship_members.get(ship, "_turn_goal_owns_setpoint") is False
 
 
 def test_a_row_less_ship_keeps_its_fields_in_its_dict():
-    """With no row the fields are plain attributes (Stage 3a's rule for an
-    owned field), handed back when a row is forgotten (forget_rows, a
-    test's mirror wipe; 3e Task 6)."""
+    """With no row the owned fields are plain attributes (Stage 3a's rule
+    for an owned field), handed back when a row is forgotten (forget_rows, a
+    test's mirror wipe; 3e Task 6). The speed record is no owned field
+    since T20 slice 20-M1: it parks with the native record (copy_family),
+    never in the dict."""
     pSet = _set()
     ship = _galaxy("Dropped", pSet)
     ship.SetSpeed(4.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     for _ in range(3):
-        ship_motion.tick_all_ship_motion(DT)
-    speed = ship._current_speed
+        native_motion.tick_all_ship_motion(DT)
+    speed = ship_members.get(ship, "_current_speed")
     forget_row(ship)
-    assert "_nslot" not in ship.__dict__
-    assert ship.__dict__["_current_speed"] == speed  # owned-guard: a row-less or handed-back value, or a test fixture
-    assert ship._current_speed == speed
-    assert ship._drift_velocity is None
+    assert handle_of(ship) is None
+    assert "_current_speed" not in ship.__dict__
+    assert ship_members.get(ship, "_current_speed") == speed
+    assert ship_members.get(ship, '_drift_velocity') is None

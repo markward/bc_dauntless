@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <exception>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -33,6 +34,7 @@ void SensorState::clear() {
     rock_cache.clear();
     pair_cache.clear();
     mounts.clear();
+    test_local_concealment.clear();
 }
 
 void SensorState::drop_object(int64_t h) {
@@ -44,6 +46,7 @@ void SensorState::drop_object(int64_t h) {
     });
     // The mount memo's ship_arg is an Object handle.
     std::erase_if(mounts, [h](const auto& kv) { return kv.first.b == h; });
+    test_local_concealment.erase(h);
 }
 
 void SensorState::drop_mounts_of(int64_t h) {
@@ -63,15 +66,28 @@ constexpr int64_t kCloakCloaked = 2;
 // engine/appc/objects.py DYING_THRESHOLD: IsDying reads _life_time below it.
 constexpr double kDyingThreshold = 1.0e6;
 
+// Counts one answer of a public query when it RETURNS (sensor_detect.h
+// SensorQueryCounts): a throw leaves the count alone.
+struct Answered {
+    int64_t& n;
+    int unwinding = std::uncaught_exceptions();
+    explicit Answered(int64_t& count) : n(count) {}
+    ~Answered() {
+        if (std::uncaught_exceptions() == unwinding) ++n;
+    }
+    Answered(const Answered&) = delete;
+    Answered& operator=(const Answered&) = delete;
+};
+
 [[noreturn]] void fall_back(const char* why) {
     throw std::invalid_argument(std::string("combat sensor_detect: ") + why +
-                                " -- answer in Python");
+                                " -- the query is refused");
 }
 
 // A ref `field` the mirror cannot name (-2) or whose row is gone.
 [[noreturn]] void unnamed_ref(const char* field) {
     throw UnnamedRef(std::string("combat sensor_detect: ") + field +
-                     " ref is unnamed -- answer in Python");
+                     " ref is unnamed -- the query is refused");
 }
 
 // ── Row and ref access: -1 is None, -2 / a gone row falls back ──────────────
@@ -176,7 +192,7 @@ bool _out_of_action(const Mirror& m, int64_t ship) {
     const ObjectRow& o = obj(m, ship);
     // implements(ship, "IsDying") / ("IsDead"): DamageableObject surface.
     // The mirror answers it for a ShipClass (is_ship_class; ShipClass is a
-    // DamageableObject). Any other parent goes to the Python.
+    // DamageableObject). Any other parent is refused.
     if (!o.is_ship_class) fall_back("parent ship is not a ShipClass row");
     // DamageableObject.IsDying (objects.py:886) / IsDead (objects.py:912).
     const bool dying = (o._dying != 0) || (o._life_time < kDyingThreshold);
@@ -197,7 +213,7 @@ bool is_offline_after_condition(const Mirror& m, const SubsystemRow& sub) {
         sub_ref(m, sub._parent_subsystem, "_parent_subsystem");
     if (parent && parent->_radiation_out) return true;
     // implements(sub, "GetParentShip"): every ShipSubsystem's (and every
-    // Subsystem row is one, native_combat.register).
+    // Subsystem row is one: registration's TypeError, row_register.h).
     return _out_of_action(m, GetParentShip(m, sub));
 }
 
@@ -217,7 +233,7 @@ bool _is_offline(const Mirror& m, const SubsystemRow* sub) {
 double GetMaxCondition(const Mirror& m, const SubsystemRow& s) {
     if (s._property != -1) {
         if (s._property == kRefUnrepresentable) unnamed_ref("_property");
-        const PropertyRow* p = m.property(s._property);
+        const PropertyRecord* p = m.property(s._property);
         if (!p) unnamed_ref("_property");
         if (p->MaxCondition_ok != 1) unnamed_ref("_property MaxCondition");
         if (p->MaxCondition_set && p->MaxCondition > 0.0) return p->MaxCondition;
@@ -242,8 +258,8 @@ double GetConditionPercentage(const Mirror& m, const SubsystemRow& s) {
 
 // SensorSubsystem.IsObjectKnown (subsystems.py:1541).
 bool IsObjectKnown(const SubsystemRow& sensors, const ObjectRow& obj_row) {
-    return std::binary_search(sensors._known_objects.begin(),
-                              sensors._known_objects.end(), obj_row.obj_id);
+    return std::binary_search(sensors.sensors()._known_objects.begin(),
+                              sensors.sensors()._known_objects.end(), obj_row.obj_id);
 }
 
 // ShipClass.GetSensorSubsystem behind `implements(ship, ...)`: ShipClass's
@@ -255,12 +271,12 @@ const SubsystemRow* GetSensorSubsystem(const Mirror& m, const ObjectRow& o) {
 
 // ── sensor_detection.py ─────────────────────────────────────────────────────
 
-// sensor_detection._latched (sensor_detection.py:150)
+// sensor_detection._latched
 bool _latched(const Mirror& m, int64_t observer, int64_t target) {
     return m.sensor_state().latch.count({observer, target}) != 0;
 }
 
-// sensor_detection._set_latched (sensor_detection.py:161)
+// sensor_detection._set_latched
 void _set_latched(Mirror& m, int64_t observer, int64_t target, bool broken) {
     auto& latch = m.sensor_state().latch;
     if (broken)
@@ -269,14 +285,14 @@ void _set_latched(Mirror& m, int64_t observer, int64_t target, bool broken) {
         latch.erase({observer, target});
 }
 
-// sensor_detection._cloak_subsystem (sensor_detection.py:188)
+// sensor_detection._cloak_subsystem
 const SubsystemRow* _cloak_subsystem(const Mirror& m, const ObjectRow& target) {
     // getattr(type(target), "GetCloakingSubsystem"): ShipClass's alone.
     if (!target.is_ship_class) return nullptr;
     return sub_ref(m, target._cloaking_subsystem, "_cloaking_subsystem");
 }
 
-// sensor_detection._sensorless_range (sensor_detection.py:217)
+// sensor_detection._sensorless_range
 double _sensorless_range(const Mirror& m) {
     return m.globals().sensorless_range_gu;
 }
@@ -300,9 +316,16 @@ std::array<double, 3> GetSeed(const ObjectRow& neb) {
     return out;
 }
 
-// sensor_detection._local_concealment (sensor_detection.py:254)
+// sensor_detection._local_concealment
 double _local_concealment(const Mirror& m, int64_t ship, double now) {
     const ObjectRow& o = obj(m, ship);
+    // TEST ONLY (sensor_state.h test_local_concealment): this object's
+    // local density is the test's. One empty() check outside a test.
+    const auto& test_values = m.sensor_state().test_local_concealment;
+    if (!test_values.empty()) {
+        const auto found = test_values.find(ship);
+        if (found != test_values.end()) return found->second;
+    }
     const int64_t pSet = GetContainingSet(m, o);
     if (pSet == -1) return 0.0;
     const auto loc = _get_xyz(m, o);  // GetWorldLocation
@@ -327,14 +350,14 @@ double _local_concealment(const Mirror& m, int64_t ship, double now) {
     return best;
 }
 
-// sensor_detection._profile_concealment_cap (sensor_detection.py:305)
+// sensor_detection._profile_concealment_cap
 double _profile_concealment_cap(const Mirror& m) {
     const Globals& g = m.globals();
     if (g.dev_mode) return g.conceal_cap;
     return g.PROFILE_CONCEALMENT_CAP;
 }
 
-// sensor_detection._same_set (sensor_detection.py:348)
+// sensor_detection._same_set
 bool _same_set(const Mirror& m, int64_t observer, int64_t target) {
     const ObjectRow& o = obj(m, observer);
     const ObjectRow& t = obj(m, target);
@@ -350,7 +373,7 @@ bool IsObjectInNebula(const Mirror& m, const ObjectRow& neb, int64_t obj_h) {
                             loc[1], loc[2]);
 }
 
-// sensor_detection._beyond_range_reach (sensor_detection.py:556)
+// sensor_detection._beyond_range_reach
 bool _beyond_range_reach(const Mirror& m, int64_t observer, int64_t target,
                          bool cloaked) {
     if (cloaked || !_same_set(m, observer, target)) return false;
@@ -359,7 +382,7 @@ bool _beyond_range_reach(const Mirror& m, int64_t observer, int64_t target,
     // implements(sensors, "GetNormalPowerPercentage"): a SensorSubsystem is
     // a PoweredSubsystem.
     const bool boosted =
-        sensors->_power_factor > m.globals().overboost_threshold;
+        sensors->powered()._power_factor > m.globals().overboost_threshold;
     if (!boosted) {
         const bool known = IsObjectKnown(*sensors, obj(m, target));
         if (!known) return false;
@@ -367,7 +390,7 @@ bool _beyond_range_reach(const Mirror& m, int64_t observer, int64_t target,
     return !jammed(m, observer, target);
 }
 
-// sensor_detection._live_probes (sensor_detection.py:586) via
+// sensor_detection._live_probes via
 // SensorSubsystem.probes(): ids resolving to no registered object are
 // skipped. probes() prunes them from _probe_ids in Python; that prune is
 // idempotent and stays Python's (CDM §5).
@@ -375,7 +398,7 @@ std::vector<int64_t> _live_probes(const Mirror& m, int64_t observer) {
     const SubsystemRow* sensors = GetSensorSubsystem(m, obj(m, observer));
     if (!sensors) return {};
     std::vector<int64_t> live;
-    for (int64_t oid : sensors->_probe_ids) {
+    for (int64_t oid : sensors->sensors()._probe_ids) {
         const int64_t h = m.find_by_obj_id(oid);
         if (h != -1) live.push_back(h);
     }
@@ -391,7 +414,7 @@ struct WalkingProbes {
     WalkingProbes& operator=(const WalkingProbes&) = delete;
 };
 
-// sensor_detection._probe_reach (sensor_detection.py:595)
+// sensor_detection._probe_reach
 bool _probe_reach(Mirror& m, int64_t observer, int64_t target, double now,
                   double occ_now, bool use_memo, bool apply_concealment,
                   std::optional<double> concealment) {
@@ -412,7 +435,7 @@ bool _probe_reach(Mirror& m, int64_t observer, int64_t target, double now,
     return false;
 }
 
-// sensor_detection._probe_in_reach (sensor_detection.py:632)
+// sensor_detection._probe_in_reach
 bool _probe_in_reach(Mirror& m, int64_t observer, int64_t target) {
     if (m.sensor_state().walking_probes || !_same_set(m, observer, target))
         return false;
@@ -450,7 +473,7 @@ double effective_radius(const Mirror& m, const ObjectRow& rock) {
     return base * rock._scale;  // * float(rock.GetScale())
 }
 
-// sensor_occlusion._major_rocks (sensor_occlusion.py:93)
+// sensor_occlusion._major_rocks
 const std::vector<FrozenRock>& _major_rocks(Mirror& m, int64_t pset,
                                             double now) {
     SensorState& st = m.sensor_state();
@@ -494,19 +517,26 @@ SensorSkips& sensor_skips() {
     return s;
 }
 
-// sensor_detection.effective_sensor_range (sensor_detection.py:227)
+SensorQueryCounts& sensor_query_counts() {
+    static SensorQueryCounts c;
+    return c;
+}
+
+// sensor_detection.effective_sensor_range
 double effective_sensor_range(const Mirror& m, int64_t ship) {
+    const Answered answered(sensor_query_counts().effective_sensor_range);
     const SubsystemRow* sensors = GetSensorSubsystem(m, obj(m, ship));
     if (!sensors) return _sensorless_range(m);
     if (_is_offline(m, sensors)) return 0.0;
-    const double base = sensors->_base_sensor_range;
+    const double base = sensors->sensors()._base_sensor_range;
     if (base <= 0.0) return _sensorless_range(m);
-    return base * GetConditionPercentage(m, *sensors) * sensors->_power_factor;
+    return base * GetConditionPercentage(m, *sensors) * sensors->powered()._power_factor;
 }
 
-// sensor_detection.concealment_at (sensor_detection.py:290), with
+// sensor_detection.concealment_at, with
 // profile.locate (profile.py:78) over the set's mirrored, resolved frame.
 double concealment_at(const Mirror& m, int64_t ship, double now) {
+    const Answered answered(sensor_query_counts().concealment_at);
     const double local = _local_concealment(m, ship, now);
     // _profile.locate(ship): frames.system_position -> frame_of(set)
     const ObjectRow& o = obj(m, ship);
@@ -528,14 +558,16 @@ double concealment_at(const Mirror& m, int64_t ship, double now) {
     return py_max(local, py_min(profile_term, _profile_concealment_cap(m)));
 }
 
-// sensor_detection.is_hidden_by_cloak (sensor_detection.py:315)
+// sensor_detection.is_hidden_by_cloak
 bool is_hidden_by_cloak(const Mirror& m, int64_t target) {
+    const Answered answered(sensor_query_counts().is_hidden_by_cloak);
     const SubsystemRow* cloak = _cloak_subsystem(m, obj(m, target));
-    return cloak != nullptr && cloak->_cloak_state == kCloakCloaked;
+    return cloak != nullptr && cloak->cloak()._cloak_state == kCloakCloaked;
 }
 
-// sensor_detection.jammed (sensor_detection.py:355)
+// sensor_detection.jammed
 bool jammed(const Mirror& m, int64_t observer, int64_t target) {
+    const Answered answered(sensor_query_counts().jammed);
     const int64_t pset = GetContainingSet(m, obj(m, observer));
     if (pset == -1) return false;
     for (int64_t e : m.set(pset)->nebulae) {  // contact_index.nebulae_in
@@ -543,7 +575,7 @@ bool jammed(const Mirror& m, int64_t observer, int64_t target) {
         if (!nr) continue;  // unnamed: jams nothing
         const ObjectRow& neb = *nr;
         // jammed does not cast: a plain App.Nebula would answer through a
-        // truthy explicit stub (CDM §9.14). Only the Python can say what it says.
+        // truthy explicit stub (CDM §9.14), which the kernel cannot read: refused.
         if (!neb.is_meta_nebula) fall_back("plain Nebula in jammed");
         if (IsObjectInNebula(m, neb, observer) ||
             IsObjectInNebula(m, neb, target))
@@ -552,8 +584,9 @@ bool jammed(const Mirror& m, int64_t observer, int64_t target) {
     return false;
 }
 
-// sensor_detection.in_reach (sensor_detection.py:654)
+// sensor_detection.in_reach
 bool in_reach(Mirror& m, int64_t observer, int64_t target) {
+    const Answered answered(sensor_query_counts().in_reach);
     const double r = effective_sensor_range(m, observer);
     if (r <= 0.0) return false;
     const auto o = _get_xyz(m, obj(m, observer));
@@ -565,10 +598,11 @@ bool in_reach(Mirror& m, int64_t observer, int64_t target) {
            _probe_in_reach(m, observer, target);
 }
 
-// sensor_occlusion.blocked (sensor_occlusion.py:132). Python swallows any
-// exception as "not blocked"; here the fallback re-runs the Python, which
-// swallows it as it always did.
+// sensor_occlusion.blocked. A throw from here is a refusal at the entry
+// (sensor_queries.h: counted, "not blocked"), the answer the deleted Python
+// gave when it swallowed any exception.
 bool occ_blocked(Mirror& m, int64_t observer, int64_t target, double now) {
+    const Answered answered(sensor_query_counts().blocked);
     if (!m.globals().occ_enabled) return false;
     const int64_t pset = GetContainingSet(m, obj(m, observer));
     if (pset == -1) return false;
@@ -608,14 +642,14 @@ bool occ_blocked(Mirror& m, int64_t observer, int64_t target, double now) {
 
 namespace {
 
-// sensor_detection._can_detect (sensor_detection.py:480): the rule itself.
+// sensor_detection._can_detect: the rule itself.
 bool _can_detect(Mirror& m, int64_t observer, int64_t target, double now,
                  double occ_now, bool use_memo, std::optional<double> dist_sq_gu,
                  bool apply_concealment, std::optional<double> concealment) {
     const Globals& g = m.globals();
     // ── Cloak gate
     const SubsystemRow* cloak = _cloak_subsystem(m, obj(m, target));
-    const bool cloaked = cloak != nullptr && cloak->_cloak_state == kCloakCloaked;
+    const bool cloaked = cloak != nullptr && cloak->cloak()._cloak_state == kCloakCloaked;
     if (cloaked && !g.enhanced_sensor_contest) return false;
 
     double r = effective_sensor_range(m, observer);
@@ -662,11 +696,12 @@ bool _can_detect(Mirror& m, int64_t observer, int64_t target, double now,
 
 }  // namespace
 
-// sensor_detection.can_detect (sensor_detection.py:377)
+// sensor_detection.can_detect
 bool can_detect(Mirror& m, int64_t observer, int64_t target, double now,
                 bool use_memo, std::optional<double> dist_sq_gu,
                 bool apply_concealment, std::optional<double> concealment,
                 std::optional<double> occ_now_arg) {
+    const Answered answered(sensor_query_counts().can_detect);
     const double occ_now = occ_now_arg ? *occ_now_arg : now;
     if (use_memo && !dist_sq_gu && apply_concealment && !concealment) {
         const HandlePair key{observer, target};
@@ -683,13 +718,13 @@ bool can_detect(Mirror& m, int64_t observer, int64_t target, double now,
                        dist_sq_gu, apply_concealment, concealment);
 }
 
-// sensor_occlusion.begin_tick (sensor_occlusion.py:71)
+// sensor_occlusion.begin_tick
 void occ_begin_tick(Mirror& m, double now_gt) {
     m.sensor_state().tick_time_set = true;
     m.sensor_state().tick_time = now_gt;
 }
 
-// sensor_occlusion.reset (sensor_occlusion.py:78)
+// sensor_occlusion.reset
 void occ_reset(Mirror& m) {
     SensorState& st = m.sensor_state();
     st.pair_cache.clear();
@@ -698,12 +733,13 @@ void occ_reset(Mirror& m) {
     st.tick_time = 0.0;
 }
 
-// sensor_detection.reset_concealment_state (sensor_detection.py:176)
+// sensor_detection.reset_concealment_state
 void latch_reset(Mirror& m) { m.sensor_state().latch.clear(); }
 
 // sensor_detection._latched for a registered pair. Both handles must be live
-// Object rows (a stale one throws), so a read and a write agree on who owns
-// the pair: native, or the Python fallback.
+// Object rows (a stale one throws), so a read and a write agree on whether
+// the pair has a latch at all (a stale pair has none: the entry answers
+// False for the read and counts a refusal for the write).
 bool latched(const Mirror& m, int64_t observer, int64_t target) {
     obj(m, observer);
     obj(m, target);
@@ -712,7 +748,7 @@ bool latched(const Mirror& m, int64_t observer, int64_t target) {
 
 // sensor_detection._set_latched for a registered pair (Task 6, ruling R7:
 // the Python's own writes land in this one latch). Both handles must be live
-// Object rows, or nothing is written and the Python keeps the pair.
+// Object rows, or nothing is written (a throw: the entry's counted refusal).
 void set_latched(Mirror& m, int64_t observer, int64_t target, bool broken) {
     obj(m, observer);
     obj(m, target);

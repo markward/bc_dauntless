@@ -56,11 +56,14 @@
 // each reason once). Nothing is handed to Python; a refused ship is not
 // decided (no entry, no state written for it):
 //   ROWLESS_SHIP  a member with no Object row (R4);
-//   NOT_STOCK     its class keeps a stock getter the step reads no longer
-//                 (def_ship_stock 0), or its cloak, hull or plant is of a
-//                 class not stock for that role (def_sub_roles; R5, per
-//                 type, decided at registration); the handle of the
-//                 offending object goes on not_stock;
+//   NOT_STOCK     its cloak slot holds no cloak or its power slot no power
+//                 plant (the ship half, def_ship_stock 0, reached only by a
+//                 raw test write since Ruling OVR-1, is deleted with the
+//                 field: T20 slice 20-G5b) (the row's kind record: C
+//                 runtime phase 2 Task 10 -- a subsystem's methods are C,
+//                 so its class's overrides and patches are not the step's
+//                 business); the handle of the offending object goes on
+//                 not_stock;
 //   CLOAK_REF     its _cloaking_subsystem names no row (-2 or freed);
 //   HULL          its _hull names no row, or the hull's max condition
 //                 cannot be read (its property's MaxCondition the row
@@ -78,9 +81,6 @@ constexpr double kReentryReserveFraction = 0.5;
 constexpr double kTimeoutS = 60.0;
 constexpr double kCooldownS = 60.0;
 
-// def_sub_roles bits (mirror.h).
-constexpr int64_t kRoleCloak = 1, kRoleHull = 2, kRolePower = 4;
-
 enum class DefensiveRefusal : int32_t {
     ROWLESS_SHIP = 0, NOT_STOCK, CLOAK_REF, HULL, POWER, kCount
 };
@@ -88,7 +88,8 @@ const char* defensive_refusal_name(DefensiveRefusal r);
 
 enum class DefensiveEffect : int32_t { CLOAK_BEGIN = 0, DECLOAK_BEGIN, LOG };
 
-// LOG's code: which dev trace line (defensive_cloak.deliver_log).
+// LOG's code: which dev trace line (DEF_LOG's C body,
+// subsystem_deliveries.cc b_def_log).
 enum class DefensiveLog : int32_t {
     FORCED_OUT = 0, REPAIRED, TIMEOUT, HIDE
 };

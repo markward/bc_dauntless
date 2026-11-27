@@ -22,12 +22,13 @@ The hole is sized by the volume's radius (floored at MIN_HOLE_RADIUS_GU, times
 BC's DamageRadMod) under a cap that scales with `strength`; see ADD_DAMAGE_*.
 
 The queue is NATIVE (native App layer Stage 9+10 Task C3;
-native/src/host/damage_queues.h): the queue_* functions keep their checks
-and conversions here and append to it; ``clear_for``, ``reset`` and
+native/src/host/damage_queues.h): the queue_* appends are C with their
+checks and conversions (Task 12 slice 3, death_native.h); ``clear_for``, ``reset`` and
 ``advance`` ARE the C bindings, which resolve each entry in the ship body
 frame, probe the hull (``ray_trace_mesh``), lay the record
 (``hull_damage_add`` / ``damage_decal_add``) through the host's own binding
-bodies and call ``hull_breakup.after_wear`` (looked up at each call).
+bodies and run the part check, ``hull_breakup.after_wear``'s C body, called
+directly (a module patch is seen by Python callers only).
 ``entries()`` is a readback. The budget is wall clock (steady_clock, spec
 2026-11-19 §14 Q1); ``advance``'s `clock` (seconds) replaces it for tests.
 """
@@ -75,34 +76,11 @@ ADD_DAMAGE_HOLE_SCALE_MAX = 3.0
 ADD_DAMAGE_ROOM_FRACTION = 0.7
 ADD_DAMAGE_BLOW_THROUGH_STRENGTH = 1080.0
 
-# Size multiplier on the VISIBLE half of AddDamage (queue_world_hole) while
-# a `hole_scale` block is active -- the death cascade's blast size tier.
-# AddDamage's gameplay half (combat.apply_hit) never sees it.
-_hole_scale = 1.0
-
-
-class hole_scale:
-    """`with hole_scale(m): ship.AddDamage(...)` scales the queued visible
-    radius and strength by m; gameplay damage is untouched."""
-
-    def __init__(self, m):
-        self._m = float(m)
-        self._prev = 1.0
-
-    def __enter__(self):
-        global _hole_scale
-        self._prev = _hole_scale
-        _hole_scale = self._m
-        return self
-
-    def __exit__(self, *exc):
-        global _hole_scale
-        _hole_scale = self._prev
-        return False
-
-
-def current_hole_scale() -> float:
-    return _hole_scale
+# The death cascade's blast size tier on the VISIBLE half of AddDamage
+# (queue_world_hole) -- `hole_scale` -- is C state since C runtime phase 2
+# Task 12 slice 3 (native/src/host/death_native.h; the blast sets it around
+# its AddDamage; `_dauntless_host.death_hole_scale(m)` sets it and answers
+# the previous value). AddDamage's gameplay half never sees it.
 
 
 # The native queue reads these (pushed once; their only home is here).
@@ -112,52 +90,22 @@ _h.dq_vd_configure(MAX_PENDING_AGE, CARVE_BUDGET_MS, NORMAL_PROBE_MARGIN_GU,
                    ADD_DAMAGE_BLOW_THROUGH_STRENGTH)
 
 
-def queue_body_volume(ship, x, y, z, influRad, strength=0.0) -> None:
-    """Queue an authored body-frame damage sphere (SDK AddObjectDamageVolume).
-    `influRad` is the metaball influence radius (merge proximity + size floor);
-    `strength` is the BC field strength (300/600) that also accumulates with
-    nearby combat damage."""
-    if ship is None:
-        return
-    _h.dq_vd_queue_body(ship, float(x), float(y), float(z), float(influRad),
-                        float(strength))
-
-
-def queue_world_hole(ship, pEmitPos, fRadius, fDamage=0.0) -> None:
-    """Queue AddDamage's visible hole (DamageableObject.AddDamage, e.g.
-    Effects.DeathExplosionDamage): once the ship's render instance exists it
-    becomes ONE Internal hull-damage record at the world-space point, sized
-    and worn by the native advance (ADD_DAMAGE_*), posed-frame. `pEmitPos` is
-    a point object (NiPoint3/TGPoint3 with .x/.y/.z); `fRadius` and `fDamage`
-    are BC's radius and field strength, both scaled by an active
-    `hole_scale`."""
-    if ship is None or pEmitPos is None:
-        return
-    try:
-        wp = (float(pEmitPos.x), float(pEmitPos.y), float(pEmitPos.z))
-    except (AttributeError, TypeError):
-        return
-    _h.dq_vd_queue_world(ship, wp[0], wp[1], wp[2],
-                         float(fRadius) * _hole_scale,
-                         float(fDamage) * _hole_scale)
-
-
-def queue_body_scuff(ship, x, y, z, radius_gu, tangent_body=(1.0, 0.0, 0.0),
-                     intensity=1.0, dent=0.0) -> None:
-    """Queue a collision-scuff DECAL (no damage record) at a body-frame point. Used by
-    the developer Damage Preview mission to seed known scuffs for live tuning.
-    `tangent_body` is the slip direction in the body frame; `dent` is the
-    impact weight (1 crumples, 0 scrapes); realised through
-    host_io.damage_decal_add's body once the ship's render instance exists."""
-    if ship is None:
-        return
-    pt = (float(x), float(y), float(z))
-    radius, inten = float(radius_gu), float(intensity)
-    # Stored as given: a tangent not of length 3 fails at advance's unpack
-    # (logged and dropped there), as the deleted Python's did.
-    tangent = tuple(float(c) for c in tangent_body)
-    _h.dq_vd_queue_scuff(ship, pt[0], pt[1], pt[2], radius, inten, tangent,
-                         float(dent))
+# THE APPENDS ARE C (C runtime phase 2 Task 12 slice 3; death_native.h),
+# their checks and conversions included:
+#
+# queue_body_volume(ship, x, y, z, influRad, strength=0.0): an authored
+#   body-frame damage sphere (SDK AddObjectDamageVolume); `influRad` the
+#   metaball influence radius, `strength` BC's field strength (300 / 600).
+# queue_world_hole(ship, pEmitPos, fRadius, fDamage=0.0): AddDamage's visible
+#   hole at a world point (a point with float x / y / z, else nothing),
+#   radius and strength scaled by the hole scale.
+# queue_body_scuff(ship, x, y, z, radius_gu, tangent_body=(1, 0, 0),
+#   intensity=1.0, dent=0.0): a collision-scuff DECAL at a body-frame point
+#   (the Damage Preview mission's); the tangent as given (one not of length
+#   3 fails at advance's unpack, logged and dropped there).
+queue_body_volume = _h.death_queue_body_volume
+queue_world_hole = _h.death_queue_world_hole
+queue_body_scuff = _h.death_queue_body_scuff
 
 
 #: ``clear_for(ship)``: drop a ship's not-yet-emitted volumes

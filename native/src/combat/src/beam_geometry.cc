@@ -135,18 +135,18 @@ Vec3 strip_emit_position(Mirror& m, int64_t bank, const Vec3& target_world,
 DwellResult accumulate_dwell(const Mirror& m, int64_t bank, double dt) {
     const SubsystemRow& b = sub(m, bank);
     // IsBeamOn: `self._firing and self._beam_on_countdown <= 0.0`
-    if (!(b._firing != 0 && b._beam_on_countdown <= 0.0))
-        return {0.0, b._dwell, false};
-    if (b._dwell > m.globals().BEAM_DWELL_FLUSH_S)
-        return {b._dwell + dt, 0.0};  // the flush frame counts
-    return {0.0, b._dwell + dt};
+    if (!(b.weapon()._firing != 0 && b.energy()._beam_on_countdown <= 0.0))
+        return {0.0, b.energy()._dwell, false};
+    if (b.energy()._dwell > m.globals().BEAM_DWELL_FLUSH_S)
+        return {b.energy()._dwell + dt, 0.0};  // the flush frame counts
+    return {0.0, b.energy()._dwell + dt};
 }
 
 DwellResult take_dwell(const Mirror& m, int64_t bank) {
-    return {sub(m, bank)._dwell, 0.0};
+    return {sub(m, bank).energy()._dwell, 0.0};
 }
 
-// ── combat.py:23 ray_sphere_entry (K2M F18) ─────────────────────────────────
+// ── combat.py ray_sphere_entry (K2M F18) ────────────────────────────────────
 
 SphereEntry ray_sphere_entry(const Vec3& origin, const Vec3& dir,
                              double max_dist, const Vec3& center,
@@ -168,7 +168,7 @@ SphereEntry ray_sphere_entry(const Vec3& origin, const Vec3& dir,
              origin[2] + dir[2] * t_enter}};
 }
 
-// ── collisions.py:117 world_radius ──────────────────────────────────────────
+// ── collisions.py world_radius ──────────────────────────────────────────────
 
 double world_radius(const Mirror& m, int64_t object) {
     const ObjectRow& o = obj(m, object);
@@ -177,7 +177,7 @@ double world_radius(const Mirror& m, int64_t object) {
     return (s > 0.0 && std::isfinite(s)) ? r * s : r;
 }
 
-// ── combat.py:343 shields_block (K2M 1.5) ───────────────────────────────────
+// ── combat.py shields_block (K2M 1.5) ───────────────────────────────────────
 
 bool shields_block(const Mirror& m, int64_t target, bool npc_shields_off,
                    int64_t player) {
@@ -190,17 +190,17 @@ bool shields_block(const Mirror& m, int64_t target, bool npc_shields_off,
     if (sref == kRefUnrepresentable || !m.subsystem(sref))
         fall_back("_shield_subsystem");
     const SubsystemRow& shields = sub(m, sref);
-    if (!shields.has_shields) return false;   // HasShields
-    if (!shields._is_on) return false;        // IsOn
+    if (!shields.shields().has_shields) return false;   // HasShields
+    if (!shields.powered()._is_on) return false;        // IsOn
     if (shield_is_disabled(shields)) return false;
     if (shield_is_destroyed(shields)) return false;
-    // cloak_shields_suspended (combat.py:580): a ShipClass's
+    // cloak_shields_suspended (combat.py): a ShipClass's
     // GetCloakingSubsystem is real.
     const int64_t cref = t._cloaking_subsystem;
     if (cref != -1) {
         if (cref == kRefUnrepresentable || !m.subsystem(cref))
             fall_back("_cloaking_subsystem");
-        const int64_t st = sub(m, cref)._cloak_state;
+        const int64_t st = sub(m, cref).cloak()._cloak_state;
         if (st == kCloaking || st == kDecloaking) return false;
     }
     if (npc_shields_off) {
@@ -209,13 +209,13 @@ bool shields_block(const Mirror& m, int64_t target, bool npc_shields_off,
     return true;
 }
 
-// ── combat.py:403 shield_bubble_entry (K2M F15-F16) ─────────────────────────
+// ── combat.py shield_bubble_entry (K2M F15-F16) ─────────────────────────────
 
 std::optional<Vec3> shield_bubble_entry(const Mirror& m, int64_t target,
                                         const Vec3& origin, const Vec3& dir,
                                         double max_dist) {
     const ObjectRow& t = obj(m, target);
-    // _hull_box_for (combat.py:308): no box, or a degenerate raw extent.
+    // _hull_box_for (combat.py): no box, or a degenerate raw extent.
     if (!t.hull_box_set) return std::nullopt;
     const Vec3& hc = t._shield_hull_box_center;
     const Vec3& hh = t._shield_hull_box_half;
@@ -247,13 +247,13 @@ std::optional<Vec3> shield_bubble_entry(const Mirror& m, int64_t target,
     const double db2 = dir[0] * R[2] + dir[1] * R[5] + dir[2] * R[8];
     double d0 = db0 / ax, d1 = db1 / ay, d2 = db2 / az;
     const double d_len = py_pow(d0 * d0 + d1 * d1 + d2 * d2, 0.5);
-    if (d_len < 1e-12) return std::nullopt;  // combat.py:453 (NaN passes)
+    if (d_len < 1e-12) return std::nullopt;  // shield_bubble_entry (NaN passes)
     d0 = d0 / d_len;
     d1 = d1 / d_len;
     d2 = d2 / d_len;
 
     const double b = o0 * d0 + o1 * d1 + o2 * d2;
-    const double c = o0 * o0 + o1 * o1 + o2 * o2 - 1.0;  // combat.py:459
+    const double c = o0 * o0 + o1 * o1 + o2 * o2 - 1.0;  // shield_bubble_entry
     if (c <= 0.0) return std::nullopt;  // origin inside the bubble
     if (b >= 0.0) return std::nullopt;  // pointing away
     const double disc = b * b - c;

@@ -14,6 +14,7 @@ delete notice: the swap posts no events, as before.
 The campaign change carries the player in the persistent "warp" set and the
 bridge set over: those are untouched.
 """
+import _dauntless_host as _h_obj  # the native record (C runtime phase 2 Task 8)
 import gc
 import weakref
 
@@ -28,6 +29,8 @@ from engine.core.game import _set_current_game
 from tests.helpers import mission_change_fixtures as mcf
 from tests.helpers.mission_change_fixtures import (
     _forget_world, _install, _world)
+from tests.helpers import ai_fields
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -53,12 +56,11 @@ def _ship(pSet, name):
 def _events(monkeypatch):
     """Every event type posted from here on."""
     posted = []
-    real = App.g_kEventManager.AddEvent
 
-    def spy(evt):
+    def spy(evt, _orig):
         posted.append(evt.GetEventType())
-        return real(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return posted
 
 
@@ -177,7 +179,7 @@ def test_a_released_ship_stays_listed_in_its_dead_set():
     ship = _ship(away, "Gone")
     App.g_kSetManager.DeleteSet("Away")
     assert ids.get_object_by_id(ship.GetObjID()) is None
-    assert ship.__dict__.get("_deleted") is True
+    assert _h_obj.object_is_deleted(ship) is True
     assert away.GetObject("Gone") is ship
     assert ship.GetContainingSet() is away
 
@@ -238,7 +240,7 @@ def test_a_ship_warping_out_when_its_set_is_deleted_arrives_intact(
     monkeypatch.setattr(App, "Game_GetCurrentPlayer", lambda: player)
     keldon = _ship(away, "Keldon")
     ai = PlainAI_Create(keldon, "Leaf")
-    ai._script_instance = _Leaf()
+    ai_fields.set(ai, "_script_instance", _Leaf())
     keldon.SetAI(ai)
     bystander = _ship(away, "Bystander")
     dest = _dest_module("OD1Like")
@@ -347,7 +349,7 @@ def test_a_spared_ship_whose_warp_aborts_is_released(held_warps):
     assert ids.get_object_by_id(keldon.GetObjID()) is keldon
     seq.Abort()
     assert ids.get_object_by_id(keldon.GetObjID()) is None
-    assert keldon.__dict__.get("_deleted") is True
+    assert _h_obj.object_is_deleted(keldon) is True
     assert keldon not in ship_lifecycle._live
 
 

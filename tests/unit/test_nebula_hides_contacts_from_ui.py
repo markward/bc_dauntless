@@ -17,11 +17,13 @@ not "what broke?".
 
 NOT VACUOUS BY CONSTRUCTION: the contacts below are real `ShipClass` instances
 added through `AddObjectToSet` — the only door into `contact_index`'s buckets.
-`test_nebula_concealment`'s own `_Ship` fake is not a `ShipClass` and would
-never be bucketed, so `perceived_by` would read an empty tuple and every
-"not perceivable" assertion would pass for the wrong reason.
+(`test_nebula_concealment`'s `_Ship` is a `ShipClass` factory now too; a fake
+that is no `ShipClass` would never be bucketed, so `perceived_by` would read
+an empty tuple and every "not perceivable" assertion would pass for the
+wrong reason.)
 `test_the_contacts_are_really_indexed` pins that they are.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import contact_index
@@ -35,6 +37,12 @@ from tests.helpers.cloak_geometry import inside_gu, outside_gu
 import test_nebula_concealment as _tnc
 from engine.appc import native_combat as _nc
 from tests.helpers.native_push import setattr_pushed
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 
@@ -58,8 +66,8 @@ def _observer(pSet, x, y, z, base_range=30000.0):
     ship.SetName("player")
     ship.SetTranslateXYZ(x, y, z)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     ship.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(ship, "player")
@@ -227,7 +235,7 @@ def test_toggle_off_agrees_with_the_pre_stage_4_rule_everywhere(monkeypatch,
     contact_index.reset()
     pSet, _neb = _tnc._set_with_dense_nebula()
     observer = _observer(pSet, 0.0, 0.0, 300.0, base_range=2000.0)
-    observer.GetSensorSubsystem()._condition = condition
+    _sm.put(observer.GetSensorSubsystem(), _condition=condition)
 
     cases = [
         ("in-nebula-core", 0.0, 0.0, 0.0, False),
@@ -248,8 +256,10 @@ def test_toggle_off_agrees_with_the_pre_stage_4_rule_everywhere(monkeypatch,
             "off-state disagrees with the pre-stage-4 rule for %s"
             % rec.ship.GetName())
 
-    # And the UI wrote nothing to the shared latch while doing it.
-    assert sum(len(t) for t in sd._broken.values()) == 0
+    # And the UI wrote nothing to the shared latch while doing it (the
+    # nebula-core contact is the one a concealment gate would have latched).
+    for rec in records:
+        assert sd._latched(observer, rec.ship) is False, rec.ship.GetName()
 
 
 # ── Cloak reaches the UI too (the other half of dropping is_hidden_by_cloak) ──

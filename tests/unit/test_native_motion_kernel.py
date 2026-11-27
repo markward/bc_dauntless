@@ -24,9 +24,13 @@ These call the binding directly; the driver is
 tests/unit/test_native_motion_driver.py. What the kernel commits, field by
 field, is pinned in C++ (native/tests/combat/motion_step_test.cc, traced).
 """
+from tests.helpers import main_thread
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -39,8 +43,8 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
-from engine.appc import warp_flight  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
+from tests.helpers import ship_motion_oracle  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
@@ -48,6 +52,7 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem, WarpEngineSubsystem,
 )
 from engine.core.game import Game, _set_current_game  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -59,7 +64,7 @@ def _switch():
     _set_current_game(None)
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     yield
     nc.reset()
     _set_current_game(None)
@@ -68,7 +73,7 @@ def _switch():
 # ── Building ships ───────────────────────────────────────────────────────────
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _hexed(v):
@@ -103,9 +108,9 @@ def _ship(name="Ship", pods=2, max_speed=6.3, accel=1.7, ang=0.31,
     ship = App.ShipClass_Create(name)
     ies = ImpulseEngineSubsystem("Impulse")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
-    ies._disabled_percentage = 0.25
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
+    _sm.put(ies, _disabled_percentage=0.25)
     ies.SetMaxSpeed(max_speed)
     ies.SetMaxAccel(accel)
     ies.SetMaxAngularVelocity(ang)
@@ -117,9 +122,9 @@ def _ship(name="Ship", pods=2, max_speed=6.3, accel=1.7, ang=0.31,
     ies.SetPowerPercentageWanted(slider)
     for i in range(pods):
         pod = ShipSubsystem("Pod%d" % i)
-        pod._max_condition = 100.0
-        pod._condition = 100.0
-        pod._disabled_percentage = 0.25
+        _sm.put(pod, _max_condition=100.0)
+        _sm.put(pod, _condition=100.0)
+        _sm.put(pod, _disabled_percentage=0.25)
         ies.AddChildSubsystem(pod)
     ship.SetTranslateXYZ(0.01, -0.02, 0.005)
     _rotate(ship)
@@ -128,7 +133,7 @@ def _ship(name="Ship", pods=2, max_speed=6.3, accel=1.7, ang=0.31,
 
 def _kill_pods(ies):
     for i in range(ies.GetNumChildSubsystems()):
-        ies.GetChildSubsystem(i)._condition = 0.0
+        _sm.put(ies.GetChildSubsystem(i), _condition=0.0)
 
 
 # ── Snapshot, state, the two runs ────────────────────────────────────────────
@@ -148,22 +153,22 @@ def _vec(p):
 def _state(ship):
     """Every motion field, read through its descriptor (the row's value)."""
     p = ship.GetTranslate()
-    goal = ship._turn_goal
+    goal = ship_members.get(ship, "_turn_goal")
     return {
         "pos": (_hx(p.x), _hx(p.y), _hx(p.z)),
         "rot": tuple(_hx(v) for v in ship.GetWorldRotation().as_tuple()),
-        "_current_speed": _hx(ship._current_speed),
-        "_current_angular_velocity": _vec(ship._current_angular_velocity),
-        "_velocity": _vec(ship._velocity),
-        "_drift_velocity": _vec(ship._drift_velocity),
-        "_motion_vel": _floats(ship._motion_vel),
-        "_acceleration": _floats(ship._acceleration),
+        "_current_speed": _hx(ship_members.get(ship, "_current_speed")),
+        "_current_angular_velocity": _vec(ship_members.get(ship, '_current_angular_velocity')),
+        "_velocity": _vec(obj_members.get(ship, "_velocity")),
+        "_drift_velocity": _vec(ship_members.get(ship, '_drift_velocity')),
+        "_motion_vel": _floats(ship_members.get(ship, '_motion_vel')),
+        "_acceleration": _floats(ship_members.get(ship, '_acceleration')),
         "_target_angular_velocity_setpoint": _vec(
-            ship._target_angular_velocity_setpoint),
+            ship_members.get(ship, "_target_angular_velocity_setpoint")),
         "_target_angular_velocity_fraction": _vec(
-            ship._target_angular_velocity_fraction),
+            ship_members.get(ship, '_target_angular_velocity_fraction')),
         "goal_owns_setpoint": (None if goal is None
-                               else ship._turn_goal_owns_setpoint),
+                               else ship_members.get(ship, "_turn_goal_owns_setpoint")),
     }
 
 
@@ -184,33 +189,33 @@ class _Snap:
         p = ship.GetTranslate()
         self.pos = (p.x, p.y, p.z)
         self.rot = ship.GetWorldRotation()
-        self.speed = ship._current_speed
-        self.cav = _copy(ship._current_angular_velocity)
-        self.vel = _copy(ship._velocity)
-        self.drift = _copy(ship._drift_velocity)
-        self.motion_vel = ship._motion_vel
-        self.accel = ship._acceleration
-        self.av = _copy(ship._target_angular_velocity_setpoint)
-        self.frac = _copy(ship._target_angular_velocity_fraction)
-        self.goal = ship._turn_goal
-        self.owns = ship._turn_goal_owns_setpoint
+        self.speed = ship_members.get(ship, "_current_speed")
+        self.cav = _copy(ship_members.get(ship, '_current_angular_velocity'))
+        self.vel = _copy(obj_members.get(ship, "_velocity"))
+        self.drift = _copy(ship_members.get(ship, '_drift_velocity'))
+        self.motion_vel = ship_members.get(ship, '_motion_vel')
+        self.accel = ship_members.get(ship, '_acceleration')
+        self.av = _copy(ship_members.get(ship, "_target_angular_velocity_setpoint"))
+        self.frac = _copy(ship_members.get(ship, '_target_angular_velocity_fraction'))
+        self.goal = ship_members.get(ship, "_turn_goal")
+        self.owns = ship_members.get(ship, "_turn_goal_owns_setpoint")
         self.state = _state(ship)
 
     def restore(self):
         s = self.ship
         s.SetTranslateXYZ(*self.pos)
         s.SetMatrixRotation(self.rot)
-        s._current_speed = self.speed
-        s._current_angular_velocity = self.cav
-        s._velocity = self.vel
-        s._drift_velocity = self.drift
-        s._motion_vel = self.motion_vel
-        s._acceleration = self.accel
-        s._target_angular_velocity_setpoint = self.av
-        s._target_angular_velocity_fraction = self.frac
-        s._turn_goal = self.goal
+        ship_members.put(s, _current_speed=self.speed)
+        ship_members.put(s, _current_angular_velocity=self.cav)
+        obj_members.put(s, _velocity=self.vel)
+        ship_members.put(s, _drift_velocity=self.drift)
+        ship_members.put(s, _motion_vel=self.motion_vel)
+        ship_members.put(s, _acceleration=self.accel)
+        ship_members.put(s, _target_angular_velocity_setpoint=self.av)
+        ship_members.put(s, _target_angular_velocity_fraction=self.frac)
+        ship_members.put(s, _turn_goal=self.goal)
         # Last: the setpoint and goal writes above clear it.
-        s._turn_goal_owns_setpoint = self.owns
+        ship_members.put(s, _turn_goal_owns_setpoint=self.owns)
         assert _state(s) == self.state
 
 
@@ -231,14 +236,31 @@ _OWNED = ("_current_speed", "_current_angular_velocity", "_velocity",
           "_insystem_warp_transit")
 
 
+def _goal_floats(goal):
+    """A `[spec, None]` turn goal (or None) as the row encodes it (the
+    deleted native_combat._goal_row's encoding, T20 slice 20-M1)."""
+    if goal is None:
+        return []
+    spec = goal[0]
+    if spec[0] == "loc":
+        p = spec[1]
+        return [1.0, p.x, p.y, p.z]
+    _kind, pf, pt, sf, st = spec
+    out = [2.0, pf.x, pf.y, pf.z, pt.x, pt.y, pt.z]
+    if sf is None:
+        return out + [0.0]
+    return out + [1.0, sf.x, sf.y, sf.z, st.x, st.y, st.z]
+
+
 def _assert_mirror(ship):
     """The row owns what the kernel reads and writes (no copy in
-    __dict__), and the row's turn goal spec is the goal's encoding (owned
-    since Stage 7c: nc._goal_row of the goal read back)."""
+    __dict__), and the row's turn goal spec is the goal's encoding (the
+    goal read back through the record's test-only read, ship_members)."""
     assert [n for n in _OWNED if n in ship.__dict__] == []
     row = _h.combat_dump(_slot(ship))
     goal = [_hx(v) for v in row["_turn_goal"]]
-    assert goal == [_hx(v) for v in nc._goal_row(ship._turn_goal)]
+    assert goal == [_hx(v) for v in _goal_floats(
+        ship_members.get(ship, "_turn_goal"))]
 
 
 def _differential(ships, ticks=1, player=None, dt=DT, begin=0, resume=False,
@@ -308,29 +330,29 @@ def test_powered_ramp_world_space():
 
 def test_cap_keep_does_not_brake():
     ship, _ies = _ship()
-    ship._current_speed = 9.0           # above max 6.3
+    ship_members.put(ship, _current_speed=9.0)           # above max 6.3
     ship.SetSpeed(12.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     _differential([ship], ticks=5)
-    assert ship._current_speed == 9.0
+    assert ship_members.get(ship, "_current_speed") == 9.0
 
 
 def test_reverse():
     ship, _ies = _ship()
     ship.SetSpeed(-3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     _differential([ship], ticks=30)
-    assert ship._current_speed < 0.0
+    assert ship_members.get(ship, "_current_speed") < 0.0
 
 
 def test_switched_off_engine_snaps_down():
     ship, ies = _ship()
-    ship._current_speed = 4.0
+    ship_members.put(ship, _current_speed=4.0)
     ies.TurnOff()
     ship.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     # Output 0: the cap keeps 4.0 (it does not brake), the commanded 2.0
     # is under it, and the zeroed accel falls back to FALLBACK_MAX_ACCEL,
     # so the closure rate alone brings the speed down toward 2.0.
     _differential([ship], ticks=3)
-    assert 2.0 < ship._current_speed < 4.0
+    assert 2.0 < ship_members.get(ship, "_current_speed") < 4.0
 
 
 def test_angular_caps():
@@ -340,7 +362,7 @@ def test_angular_caps():
     # Each axis capped at 0.31; the law then closes the rate vector's gap
     # at 0.11/s, then with tau = 1 s: within 1e-6 after 20 s.
     _differential([ship], ticks=1200)
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     for got, want in zip((cav.x, cav.y, cav.z), (0.31, -0.31, 0.31)):
         assert abs(got - want) < 1e-6
 
@@ -352,16 +374,16 @@ def test_turning_at_speed_the_course_lags_the_nose():
     the nose and the speed bleeds; the acceleration has a sideways part."""
     ship, _ies = _ship()
     ship.SetSpeed(6.3, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    ship._current_speed = 6.3
+    ship_members.put(ship, _current_speed=6.3)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.31))
     log = _differential([ship], ticks=240)
     assert all(tick[0]["_motion_vel"] is not None for tick in log)
     nose = ship.GetWorldRotation().GetCol(1)
-    v = ship._velocity
+    v = obj_members.get(ship, "_velocity")
     along = v.x * nose.x + v.y * nose.y + v.z * nose.z
     assert along < v.Length() - 1e-6            # off the nose
-    assert ship._current_speed < 6.3            # the speed bled
-    ax, ay, az = ship._acceleration
+    assert ship_members.get(ship, "_current_speed") < 6.3            # the speed bled
+    ax, ay, az = ship_members.get(ship, '_acceleration')
     assert (ax * ax + ay * ay + az * az) > 0.0
 
 
@@ -370,7 +392,7 @@ def test_a_set_speed_reseeds_the_vector():
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.2))
     _differential([ship], ticks=30)
-    ship._current_speed = 2.0       # someone set the speed directly
+    ship_members.put(ship, _current_speed=2.0)       # someone set the speed directly
     _differential([ship], ticks=30)
 
 
@@ -381,7 +403,7 @@ def test_keyboard_turn_fraction_of_the_live_rate():
     assert _h.combat_dump(_slot(ship))[
         "_target_angular_velocity_fraction_state"] == 1
     _differential([ship], ticks=60)
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     assert cav.x > 0.0 > cav.z
 
 
@@ -397,13 +419,13 @@ def test_a_loc_goal_is_steered_natively():
                                                          0.0]
     log = _differential([ship], ticks=240)
     assert _steered(log)
-    assert ship._turn_goal_owns_setpoint is True
+    assert ship_members.get(ship, "_turn_goal_owns_setpoint") is True
     # Another angular command ends the goal: no more steering.
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.1))
     assert _h.combat_dump(_slot(ship))["_turn_goal"] == []
     log = _differential([ship], ticks=3)
     assert all(tick[0]["goal_owns_setpoint"] is None for tick in log)
-    sp = ship._target_angular_velocity_setpoint
+    sp = ship_members.get(ship, "_target_angular_velocity_setpoint")
     assert (sp.x, sp.y, sp.z) == (0.0, 0.0, 0.1)
 
 
@@ -467,9 +489,11 @@ def test_a_half_turn_frame_is_steered_natively():
 
 
 def test_patched_steering_is_ignored(monkeypatch):
-    """A patch of the steering the kernel stands in for was never seen by
-    BC's engine (the Appc contract, Stage 3c): kernel M steers the goal
-    itself, the patch is never called, and no row goes to Python."""
+    """A patch of the turn API was never seen by BC's engine (the Appc
+    contract, Stage 3c): kernel M steers the stored goal itself, the patch
+    is never called, and no row goes to Python. (The steer is C since C
+    runtime phase 2 Task 14, so the API is the Python surface left to
+    patch.)"""
     saved = dict(App.g_kSetManager._sets)
     App.g_kSetManager._sets.clear()
     pSet = App.SetClass_Create()
@@ -484,21 +508,18 @@ def test_patched_steering_is_ignored(monkeypatch):
         other.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
         ship.TurnTowardLocation(TGPoint3(100.0, 0.0, 0.0))
         nm.reset()
-        real = ShipClass._steer_turn_goal
         calls = []
-
-        def wrapper(self, dt, max_aa):
-            calls.append(self.GetName())
-            return real(self, dt, max_aa)
-
-        monkeypatch.setattr(ShipClass, "_steer_turn_goal", wrapper)
+        for name in ("TurnDirectionsToDirections", "TurnTowardLocation"):
+            monkeypatch.setattr(
+                ShipClass, name,
+                lambda self, *a, _n=name: calls.append((_n, self.GetName())))
         for _ in range(3):
-            ship_motion.tick_all_ship_motion(DT)
+            native_motion.tick_all_ship_motion(DT)
         assert calls == []
         counts = nm.counts()
         assert counts["native_calls"] == 3, counts
         assert not any(counts["motion_refusals"].values()), counts
-        assert ship._turn_goal_owns_setpoint is True
+        assert ship_members.get(ship, "_turn_goal_owns_setpoint") is True
     finally:
         App.g_kSetManager._sets.clear()
         App.g_kSetManager._sets.update(saved)
@@ -510,7 +531,7 @@ def test_a_turn_goal_without_a_setpoint_is_flown():
     ship, _ies = _ship()
     ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship.TurnTowardLocation(TGPoint3(100.0, 0.0, 0.0))
-    ship._target_angular_velocity_setpoint = None
+    ship_members.put(ship, _target_angular_velocity_setpoint=None)
     _differential([ship], ticks=3)
 
 
@@ -522,21 +543,21 @@ def test_odd_acceleration_and_motion_vel_are_normalised_or_refused():
     for odd in ((1, 2, 3), [0.0, 0.0, 0.0]):
         ship, _ies = _ship()
         ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-        ship._acceleration = odd
-        assert ship._acceleration == tuple(float(v) for v in odd)
+        ship_members.put(ship, _acceleration=odd)
+        assert ship_members.get(ship, '_acceleration') == tuple(float(v) for v in odd)
         assert len(_h.combat_dump(_slot(ship))["_acceleration"]) == 3
         _differential([ship], ticks=2)
     ship, _ies = _ship()
     ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    ship._motion_vel = (1, 2, 3, 4)
-    assert ship._motion_vel == (1.0, 2.0, 3.0, 4.0)
+    ship_members.put(ship, _motion_vel=(1, 2, 3, 4))
+    assert ship_members.get(ship, '_motion_vel') == (1.0, 2.0, 3.0, 4.0)
     _differential([ship], ticks=2)
     for bad in ((1.0, 2.0), ("1", 2.0, 3.0), 7):
         with pytest.raises(TypeError):
-            ship._acceleration = bad
+            ship_members.put(ship, _acceleration=bad)
     with pytest.raises(TypeError):
-        ship._motion_vel = (1.0, 2.0, 3.0)
-    assert "_nslot" in ship.__dict__
+        ship_members.put(ship, _motion_vel=(1.0, 2.0, 3.0))
+    assert handle_of(ship) is not None
 
 
 # ── Every pod out: inertial drift ────────────────────────────────────────────
@@ -544,10 +565,10 @@ def test_odd_acceleration_and_motion_vel_are_normalised_or_refused():
 def test_total_loss_snapshot_then_hold():
     ship, ies = _ship()
     ship.SetSpeed(3.0, TGPoint3(0.2, 1.0, 0.1), MODEL)
-    ship._current_speed = 3.0
-    ship._current_angular_velocity = TGPoint3(0.01, 0.02, -0.03)
+    ship_members.put(ship, _current_speed=3.0)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.01, 0.02, -0.03))
     _kill_pods(ies)
-    assert ship._drift_velocity is None
+    assert ship_members.get(ship, '_drift_velocity') is None
     log = _differential([ship], ticks=3)
     # The snapshot is taken on the first tick, then held; the velocity is
     # it and the acceleration zero throughout.
@@ -555,30 +576,30 @@ def test_total_loss_snapshot_then_hold():
     assert drifts[0] is not None and drifts == [drifts[0]] * 3
     assert all(tick[0]["_velocity"] == drifts[0] for tick in log)
     assert all(tick[0]["_acceleration"] == (_hx(0.0),) * 3 for tick in log)
-    assert isinstance(ship._drift_velocity, TGPoint3)
+    assert isinstance(ship_members.get(ship, '_drift_velocity'), TGPoint3)
 
 
 def test_total_loss_with_no_speed_setpoint_drifts_world_y():
     ship, ies = _ship()
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.1))
-    assert ship._speed_setpoint is None
-    ship._current_speed = 2.5
+    assert ship_members.get(ship, "_speed_setpoint") is None
+    ship_members.put(ship, _current_speed=2.5)
     _kill_pods(ies)
     _differential([ship], ticks=2)
-    d = ship._drift_velocity
+    d = ship_members.get(ship, '_drift_velocity')
     assert (d.x, d.y, d.z) == (0.0, 2.5, 0.0)
 
 
 def test_repair_reseeds_speed_from_drift_length():
     ship, _ies = _ship()
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    ship._drift_velocity = TGPoint3(1.0, 2.0, 2.0)      # length 3
+    ship_members.put(ship, _drift_velocity=TGPoint3(1.0, 2.0, 2.0))      # length 3
     log = _differential([ship], ticks=2)
     # The first tick clears the snapshot and re-seeds the speed from its
     # length (3), then the law ramps it toward 5.
     assert log[0][0]["_drift_velocity"] is None
-    assert 3.0 < ship._current_speed <= 5.0
-    assert ship._drift_velocity is None
+    assert 3.0 < ship_members.get(ship, "_current_speed") <= 5.0
+    assert ship_members.get(ship, '_drift_velocity') is None
 
 
 # ── No real limits: the FALLBACK_MAX_ACCEL snap ──────────────────────────────
@@ -592,8 +613,8 @@ def test_fallback_limits_bare_ship():
     ship.SetSpeed(7.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.5, 0.0, -0.25))
     _differential([ship], ticks=3)
-    assert ship._current_speed == 7.0
-    cav = ship._current_angular_velocity
+    assert ship_members.get(ship, "_current_speed") == 7.0
+    cav = ship_members.get(ship, '_current_angular_velocity')
     assert (cav.x, cav.y, cav.z) == (0.5, 0.0, -0.25)
 
 
@@ -603,14 +624,14 @@ def test_fallback_limits_zero_authored():
     ship.SetSpeed(7.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.5, 0.0, -0.25))
     _differential([ship], ticks=3)
-    assert ship._current_speed == 7.0
+    assert ship_members.get(ship, "_current_speed") == 7.0
     # Real speed and rate caps, but accelerations 0: each falls back to
     # FALLBACK_MAX_ACCEL.
     ship2, _ies2 = _ship("Ship2", accel=0.0, ang_accel=0.0)
     ship2.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship2.SetTargetAngularVelocityDirect(TGPoint3(0.5, 0.0, -0.25))
     _differential([ship2], ticks=3)
-    assert ship2._current_angular_velocity.x == 0.31
+    assert ship_members.get(ship2, '_current_angular_velocity').x == 0.31
 
 
 # ── No setpoints ─────────────────────────────────────────────────────────────
@@ -648,7 +669,7 @@ def test_setpointless_player_is_untouched():
     # Its helm owns the acceleration: nothing written, not even zeros.
     assert log == [[before]] * 2
     assert _state(player) == before
-    assert player._acceleration is None
+    assert ship_members.get(player, '_acceleration') is None
 
 
 # ── Rows the kernel passes over ──────────────────────────────────────────────
@@ -665,23 +686,22 @@ def test_immobile_skips():
     before = [_motion(a), _motion(b)]
     _differential([a, b], ticks=2)
     assert [_motion(a), _motion(b)] == before
-    assert a._acceleration == b._acceleration == (0.0, 0.0, 0.0)
+    assert ship_members.get(a, '_acceleration') == ship_members.get(b, '_acceleration') == (0.0, 0.0, 0.0)
 
 
 def test_arriving_skips():
     ship, _ = _ship("Arriver")
     wes = WarpEngineSubsystem("Warp")
     ship.SetWarpEngineSubsystem(wes)
-    from engine.appc.subsystems import _DewarpDrive
-    wes._dewarp_drive = _DewarpDrive(TGPoint3(), TGPoint3(),
-                                     TGMatrix3())   # the slide is under way
+    _sm.put(wes, _dewarp_drive=(0.0,) * 6 + (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+            + (0.0,))                               # the slide is under way
     nc.push_arriving(ship)
     assert _h.combat_dump(_slot(ship))["arriving"] == 1
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     before = _motion(ship)
     _differential([ship], ticks=2)
     assert _motion(ship) == before
-    assert ship._acceleration == (0.0, 0.0, 0.0)
+    assert ship_members.get(ship, '_acceleration') == (0.0, 0.0, 0.0)
 
 
 # ── Odd values ───────────────────────────────────────────────────────────────
@@ -695,7 +715,7 @@ def test_nan_setpoint_takes_pythons_branch():
         lambda s: s.SetSpeed(2.0, TGPoint3(NAN, 1.0, 0.0), MODEL),
         lambda s: s.SetSpeed(2.0, TGPoint3(0.0, NAN, 0.0), WORLD),
         lambda s: s.SetTargetAngularVelocityDirect(TGPoint3(NAN, 0.1, 0.0)),
-        lambda s: setattr(s, "_current_speed", NAN),
+        lambda s: ship_members.put(s, _current_speed=NAN),
     )
     for i, case in enumerate(cases):
         ship, _ = _ship("Nan%d" % i)
@@ -714,7 +734,7 @@ def test_rows_python_raises_on_are_refused_untouched():
     # rate stays infinite (under the law's vector step it becomes a NaN).
     spinner = ShipClass()
     spinner.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    spinner._current_angular_velocity = TGPoint3(float("inf"), 0.0, 0.0)
+    ship_members.put(spinner, _current_angular_velocity=TGPoint3(float("inf"), 0.0, 0.0))
     drifter = App.ShipClass_Create("Tiny")
     drifter.SetAngularVelocity(TGPoint3(1e-200, 0.0, 0.0), WORLD)
     for ship, exc in ((spinner, ValueError), (drifter, ZeroDivisionError)):
@@ -727,48 +747,40 @@ def test_rows_python_raises_on_are_refused_untouched():
             oracle_motion._step_ship_motion(ship, DT)
 
 
-def _unrepresentable_cav(ship):
-    """State 2 in the row (Python can no longer write it: the owned
-    setter raises TypeError, Stage 3c)."""
-    with pytest.raises(TypeError):
-        ship._current_angular_velocity = (0.1, 0.2, 0.3)
-    _h.combat_set_fv(_slot(ship), nc._fid("_current_angular_velocity"),
-                     [0.0, 0.0, 0.0, 0.0])
-    assert _h.combat_dump(_slot(ship))[
-        "_current_angular_velocity_state"] == 2
-
-
-def test_unrepresentable_angular_velocity_is_refused_and_writes_nothing():
-    ship, _ = _ship()
-    ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    _unrepresentable_cav(ship)
-    row = _row_dump(ship)
-    assert _native([ship]) == (nm.DONE, 1,
-                               [(0, "Unrepresentable")])
-    assert _row_dump(ship) == row
+def _dropped_impulse_ref(ship):
+    """The ship's impulse engine row-less (via forget_rows: native App layer
+    Stage 3e Task 6), so its slot reads -2: kernel M's DroppedRef refusal.
+    (T20 slice 20-G5b: the refused row these tests used, an unrepresentable
+    body rate, was made only by the deleted generic combat_set_fv; no writer
+    makes one, so test_unrepresentable_angular_velocity_is_refused_and_
+    writes_nothing is retired: the branch is unreachable.)"""
+    from tests.helpers.rowless import forget_row
+    forget_row(ship.GetImpulseEngineSubsystem())
+    assert _h.combat_dump(_slot(ship))["_impulse_engine_subsystem"] == \
+        nc.REF_UNREPRESENTABLE
 
 
 def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
     ship, _ = _ship("Warper")
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.05))
-    ship.begin_warp_flight(warp_flight.WarpFlight(
-        heading=(0.0, 1.0, 0.0), speed_policy="heading"))
+    _h.warp_start_flight(ship, _h.warp_make_heading_flight((0.0, 1.0, 0.0),
+                                                           0.0, {}))
     assert _h.combat_dump(_slot(ship))["_insystem_warp_transit"] == 1
     before = _state(ship)
     assert _native([ship]) == (nm.WARP_ROW, 0, [])
     assert _state(ship) == before
-    # Resumed past the warp check (Python's warp_flight.step returned
-    # False): the rest of the row is the ordinary step.
-    monkeypatch.setattr(warp_flight, "step", lambda s, dt: False)
+    # Resumed past the warp check (the flight step returned False: an AI
+    # flight holding for its parts): the rest of the row is the ordinary
+    # step.
     _differential([ship], ticks=3, resume=True,
                   python=oracle_motion._step_after_warp)
     assert _moved(before, ship)[0]
     # resume_past_warp covers only the row it resumes at.
     other, _ = _ship("Warper2")
     other.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    other.begin_warp_flight(warp_flight.WarpFlight(
-        heading=(0.0, 1.0, 0.0), speed_policy="heading"))
+    _h.warp_start_flight(other, _h.warp_make_heading_flight((0.0, 1.0, 0.0),
+                                                            0.0, {}))
     before = _state(ship)
     before_other = _state(other)
     assert _native([ship, other], resume=True) == (nm.WARP_ROW, 1,
@@ -786,11 +798,11 @@ def test_a_refused_row_is_passed_over_and_the_walk_goes_on():
     for s in (a, b, c):
         s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
         s.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.05))
-    _unrepresentable_cav(b)
+    _dropped_impulse_ref(b)
     snap_a, snap_c = _Snap(a), _Snap(c)
     row_b = _row_dump(b)
     assert _native([a, b, c]) == (nm.DONE, 3,
-                                  [(1, "Unrepresentable")])
+                                  [(1, "DroppedRef")])
     got = [_state(a), _state(c)]
     assert got[0] != snap_a.state and got[1] != snap_c.state  # committed
     assert _row_dump(b) == row_b
@@ -856,6 +868,76 @@ def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():
     assert _h.combat_compute_take(5)[1] == 1
 
 
+def test_the_new_writer_doors_refuse_during_a_released_compute():
+    """THE COMPUTE TRIPWIRE on T20 slice 20-G5b's two writer doors
+    (TEST-ONLY test_set_row_put, the SDK fire routes' combat_k1_clear_depleted;
+    fix round 1, review Y m-1, its probe P3) and T20 slice 20-J's
+    (combat_coll_reset_refusals, the collision refusal counters' reset): a
+    released kernel M compute held open, another thread named the main
+    thread calls each door, which refuses "while a released compute",
+    nothing written."""
+    import threading
+    import time
+    from engine.appc.weapon_subsystems import PhaserBank
+    from tests.helpers import collision_refusal_scene
+    collision_refusal_scene.refuse(pair_frames=1, snapshot_frames=1)
+    refusals = _h.combat_coll_refusals()
+    assert refusals[0] == 1 and refusals[1]
+    ship, _ = _ship()
+    ship.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    s = App.SetClass_Create()
+    bank = PhaserBank("Latched")
+    _sm.put(bank, _depleted=True)
+    row_before = _h.combat_dump(handle_of(s))
+    out = {}
+
+    def other():
+        until = time.monotonic() + 10.0
+        while (_h.combat_compute_depth() == 0
+               and time.monotonic() < until):
+            time.sleep(0.0005)
+        out["depth"] = _h.combat_compute_depth()
+        main_thread.restore()
+        _h.test_set_main_ident(threading.get_ident())
+        try:
+            for name, call in (
+                    ("test_set_row_put",
+                     lambda: _h.test_set_row_put(s, set_in_manager=1)),
+                    ("combat_k1_clear_depleted",
+                     lambda: _h.combat_k1_clear_depleted(handle_of(bank))),
+                    ("combat_coll_reset_refusals",
+                     lambda: _h.combat_coll_reset_refusals())):
+                try:
+                    call()
+                    out[name] = None
+                except RuntimeError as e:
+                    out[name] = str(e)
+        finally:
+            _h.test_set_main_ident(None)
+        _h.combat_gil_probe_step()
+
+    _h.combat_gil_probe_arm(False)
+    _h.combat_gil_probe_take()
+    th = threading.Thread(target=other)
+    _h.combat_gil_probe_arm(True, holds=1, hold_ms=10000.0)
+    try:
+        th.start()
+        _native([ship])
+        th.join(10.0)
+    finally:
+        _h.combat_gil_probe_arm(False)
+        _h.combat_gil_probe_take()
+        _h.combat_compute_take(5)
+    assert out.get("depth", 0) >= 1, out
+    for door in ("test_set_row_put", "combat_k1_clear_depleted",
+                 "combat_coll_reset_refusals"):
+        msg = out.get(door) or ""
+        assert door in msg and "while a released compute" in msg, (door, out)
+    assert _h.combat_dump(handle_of(s)) == row_before
+    assert _h.combat_dump(handle_of(bank))["_depleted"] == 1
+    assert _h.combat_coll_refusals() == refusals
+
+
 def test_store_doors_refuse_and_an_effect_post_lands_during_a_compute():
     """THE COMPUTE TRIPWIRE on the transform store's alloc, free and set
     doors (native App layer Stage 11+12 Task A1, spec 2026-11-20 §4.2 A1):
@@ -866,10 +948,10 @@ def test_store_doors_refuse_and_an_effect_post_lands_during_a_compute():
     Debug guard fires on it.
 
     Since Task A2 (store_offmain.h) a store door called off
-    native_combat._MAIN_IDENT never reaches the store (the writes and the
+    the main thread never reaches the store (the writes and the
     free queue for the drain; test_store_offmain.py), so the tripwire guards
     the doors' MAIN-thread halves: the thread here is named the main thread
-    (`_MAIN_IDENT` is its ident) for its calls, so they take those halves.
+    (tests/helpers/main_thread.py) for its calls, so they take those halves.
 
     The effect queue's object append is NOT refused (Track A+B fix round 1,
     ruling AB-1, overruling A1's tripwire there): no released compute reads
@@ -898,12 +980,11 @@ def test_store_doors_refuse_and_an_effect_post_lands_during_a_compute():
                and time.monotonic() < until):
             time.sleep(0.0005)
         out["depth"] = _h.combat_compute_depth()
-        main_ident = nc._MAIN_IDENT
-        nc._MAIN_IDENT = threading.get_ident()
+        main_thread.set_ident(threading.get_ident())
         try:
             _calls()
         finally:
-            nc._MAIN_IDENT = main_ident
+            main_thread.set_ident(None)
         _h.combat_gil_probe_step()
 
     def _calls():
@@ -962,20 +1043,16 @@ def test_store_doors_refuse_and_an_effect_post_lands_during_a_compute():
 
 # ── Review fix round 1 ───────────────────────────────────────────────────────
 
-def test_tuple_velocity_is_refused_and_a_state_2_row_is_refused():
+def test_tuple_velocity_is_refused():
     """`_velocity` is owned since Stage 3c: a tuple raises TypeError at the
-    setter (the row keeps its TGPoint3). A row in state 2 (only C++ can
-    write one now) is refused for a drifter -- the one branch that READS
-    `_velocity` -- with nothing written."""
+    setter (the row keeps its TGPoint3). (Its state-2 half, a drifter whose
+    row velocity is unrepresentable, went with the generic row writer that
+    made it, T20 slice 20-G5b: no writer makes state 2, so kernel M's
+    refusal of one is unreachable.)"""
     drifter = App.ShipClass_Create("TupleV")
-    with pytest.raises(TypeError):
-        drifter._velocity = (1.0, 2.0, 3.0)
+    with pytest.raises(AttributeError):     # the setter's point reads
+        drifter.SetVelocity((1.0, 2.0, 3.0))
     assert _h.combat_dump(_slot(drifter))["_velocity_state"] == 1
-    _h.combat_set_i(_slot(drifter), nc._fid("_velocity_state"), 2)
-    row = _row_dump(drifter)
-    assert _native([drifter]) == (nm.DONE, 1,
-                                  [(0, "Unrepresentable")])
-    assert _row_dump(drifter) == row
 
 
 def test_large_angle_drift_differential():
@@ -1009,7 +1086,7 @@ def test_setpointless_drift_with_angular_space_absent():
     agree."""
     ship = App.ShipClass_Create("NoSpace")
     _rotate(ship)
-    ship._angular_velocity = TGPoint3(0.4, -0.2, 0.9)
+    obj_members.put(ship, _angular_velocity=TGPoint3(0.4, -0.2, 0.9))
     ship.SetVelocity(TGPoint3(0.1, 0.0, -0.3))
     assert "_angular_space" not in ship.__dict__  # owned-guard: absent, never written
     assert _h.combat_dump(_slot(ship))["_angular_space"] == 1
@@ -1020,7 +1097,7 @@ def test_setpointless_drift_with_angular_space_absent():
 
 def test_twin_constants_equal_pythons():
     """motion_step.h's kFallbackMaxAccel / kBcImpulseTau are twins of
-    ship_motion's FALLBACK_MAX_ACCEL / BC_IMPULSE_TAU: pinned by value."""
+    the frozen law's FALLBACK_MAX_ACCEL / BC_IMPULSE_TAU: pinned by value."""
     fallback, tau = _h.combat_motion_constants()
-    assert _hx(fallback) == _hx(ship_motion.FALLBACK_MAX_ACCEL)
-    assert _hx(tau) == _hx(ship_motion.BC_IMPULSE_TAU)
+    assert _hx(fallback) == _hx(ship_motion_oracle.FALLBACK_MAX_ACCEL)
+    assert _hx(tau) == _hx(ship_motion_oracle.BC_IMPULSE_TAU)

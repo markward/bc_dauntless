@@ -6,6 +6,7 @@ set(HOST_BINDINGS_SOURCES
     host_bindings.cc
     aitree.cc
     method_getters.cc
+    method_table.cc
     getters_store.cc
     getters_owned.cc
     getters_rows.cc
@@ -16,17 +17,44 @@ set(HOST_BINDINGS_SOURCES
     time_slice_bindings.cc
     frame_dump.cc
     combat_write_apply.cc
+    native_base.cc
+    properties_native.cc
+    objects_native.cc
+    nebula_sensor.cc
+    articulation_native.cc
+    ship_motion_native.cc
+    travel_native.cc
+    subsystems_native.cc
+    subsystem_deliveries.cc
+    death_native.cc
+    dev_log.cc
+    ai_teardown_native.cc
+    breakup_native.cc
+    rocks_native.cc
+    radiation_chunk.cc
+    sensor_queries.cc
+    sensor_contacts_native.cc
+    perception_native.cc
+    promotion_native.cc
+    shuttle_native.cc
+    weapons_native.cc
+    watcher_native.cc
+    torpedoes_native.cc
+    ammo_native.cc
+    ships_native.cc
+    object_ids.cc
     set_members.cc
-    owned_descr.cc
+    refusals.cc
     tick_queues.cc
     proximity_pass.cc
-    ai_row_init.cc
+    ai_native_objects.cc
     condition_edges.cc
     focus_edges.cc
     evalfunc_verdict.cc
     ai_mutators.cc
     ai_ids.cc
     presentation_rng.cc
+    game_rng.cc
     vfx_bindings.cc
     particle_records.cc
     death_walk.cc
@@ -37,6 +65,19 @@ set(HOST_BINDINGS_SOURCES
     hit_present.cc
     instance_id_type.cc
     store_offmain.cc
+    offmain_queue.cc
+    collision_doors.cc
+    combat_drain.cc
+    row_register.cc
+    kernel_session.cc
+    kernel_drivers.cc
+    render_feeds.cc
+    launch_cache.cc
+    step_drivers.cc
+    part_slots.cc
+    set_frames.cc
+    mirror_globals.cc
+    class_facts.cc
     frames_rows.cc
     debris_chunks.cc
     rock_ghosts.cc
@@ -59,9 +100,6 @@ set(HOST_BINDINGS_SOURCES
 #                        into these units in Stage 4d Task 6
 #   event_bus.cc         the event bus in C (Stage 4d; no float arithmetic
 #                        today, built alike: our design, spec 4d R8)
-#   owned_descr.cc       the C read of every owned scalar, point and ref
-#                        (Stage 7b; no float arithmetic: listed for the
-#                        Debug -O2, as it runs on every such read)
 #   time_slice_*.cc      the TimeSlice scheduler (Stage 8b): the core's
 #                        sums and compares, and the doubles its bindings
 #                        pass through
@@ -88,6 +126,61 @@ set(HOST_BINDINGS_SOURCES
 #                        frame shift's additions, the velocity and the
 #                        discontinuity guard (attached_sources.pump), the
 #                        deleted Python's arithmetic
+#   properties_native.cc the property templates (C runtime phase 2 Task 7):
+#                        WeaponProperty.SetOrientation's Right = Forward x
+#                        Up, the deleted Python's products and differences
+#   objects_native.cc    the ObjectClass family (C runtime phase 2 Task 8):
+#                        AlignToVectors, RandomOrientation, LineCollides and
+#                        GetRandomPointOnModel, the deleted Python's maths
+#   articulation_native.cc  articulation (C runtime phase 2 Task 16): the
+#                        part_pose maths, the swing spreads, the box
+#                        distances, the deleted Python's arithmetic
+#   nebula_sensor.cc     a ship's nebula sensor scale (C runtime phase 2
+#                        Task 16): `base * clamp01(density)`, the deleted
+#                        Python's product
+#   ship_motion_native.cc  the ship motion API and the helm law (C runtime
+#                        phase 2 Task 14): SetImpulse's scaling, the ETA,
+#                        TurnToward*'s lengths, the helm's key rates and
+#                        throttle, the deleted Python's arithmetic (the law
+#                        itself is native/src/combat motion_step.cc's)
+#   travel_native.cc     in-system travel (C runtime phase 2 Task 15): the
+#                        flight's steps, InSystemWarp's gate, the dash's
+#                        turns, the deleted Python's arithmetic (the planner
+#                        itself is native/src/combat warp_path.cc's)
+#   subsystems_native.cc the subsystem family (C runtime phase 2 Task 9):
+#                        the condition percentages, the power rescale, the
+#                        shield ramp and the conduit capacities, the deleted
+#                        Python's arithmetic
+#   ships_native.cc      the ship family (C runtime phase 2 Task 13):
+#                        SetupProperties' CloakStrength scaling, the
+#                        deleted Python's arithmetic
+#   death_native.cc      the death and damage bodies (C runtime phase 2
+#                        Task 12 slice 3): the cascade's plan and blast
+#                        rolls, the splash distances and weights, the
+#                        deleted Python's arithmetic
+#   breakup_native.cc    the breakup and the severance (C runtime phase 2
+#                        Task 12 slice 3d): the unit scalings, the bounds
+#                        test and the part totals, the deleted Python's
+#                        arithmetic
+#   rocks_native.cc      a rock is a flag (C runtime phase 2 Task 12 slice
+#                        4): the breakup plan's radii and spread distances
+#                        (CPython 3.11's math.dist), the debris offsets and
+#                        the inward strip, the deleted Python's arithmetic
+#   promotion_native.cc  rock promotion (C runtime phase 2 T19b S6): the
+#                        distances (CPython 3.11's math.dist), the demote
+#                        cap's min, the anchor sums, the tumble angle and
+#                        spin, the rate limit's compare: the deleted
+#                        Python's arithmetic
+#   shuttle_native.cc    the Tau Ceti shuttle service (C runtime phase 2
+#                        T19b S7a): the ring's cos / sin, the lane and
+#                        approach sums, the cross products, the orbit
+#                        bands' math.dist, min and max, _distance's
+#                        float_pow (pow of |x|, ** 0.5), _radial's dots and
+#                        _turned's sums and atan2: the deleted Python's
+#                        arithmetic
+#   weapons_native.cc    the weapon family (C runtime phase 2 Task 11): the
+#                        dwell sums, the charge percentages, CanHit's
+#                        distance and aim, the deleted Python's arithmetic
 #   contacts_refresh.cc  the contact distances (Stage 11+12 E2): the
 #                        squared distance, its pow(x, 0.5) and the radius
 #                        subtraction, perception.refresh_distances' deleted
@@ -96,6 +189,10 @@ set(HOST_BINDINGS_SOURCES
 #                        test-only script maps a value with
 #                        hit_present_corpus.ScriptedP's arithmetic, which a
 #                        contracted uniform / gauss would not round alike
+#   game_rng.cc          the one game generator (C runtime phase 2 Task 4):
+#                        CPython's uniform / gauss formulas, which must
+#                        round as Python's (GetRandomNumber's own sequence
+#                        is bit-identical to random.Random's)
 #   vfx_tables.cc,       the VFX tables (Stage 9+10 D2): their ageing, the
 #   vfx_bindings.cc      camera shake and the explosion-light envelope
 #                        replace Python float arithmetic
@@ -156,7 +253,6 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     getters_relpos.cc
     getters_rosters.cc
     event_bus.cc
-    owned_descr.cc
     timer_table.cc
     timer_bindings.cc
     time_slice_table.cc
@@ -164,6 +260,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     tick_queues.cc
     proximity_pass.cc
     presentation_rng.cc
+    game_rng.cc
     vfx_tables.cc
     vfx_bindings.cc
     particle_records.cc
@@ -183,6 +280,37 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     audio_attach.cc
     contacts_refresh.cc
     subsystem_match.cc
+    properties_native.cc
+    objects_native.cc
+    nebula_sensor.cc
+    articulation_native.cc
+    ship_motion_native.cc
+    travel_native.cc
+    subsystems_native.cc
+    radiation_chunk.cc
+    sensor_queries.cc
+    sensor_contacts_native.cc
+    perception_native.cc
+    weapons_native.cc
+    watcher_native.cc
+    ships_native.cc
+    death_native.cc
+    breakup_native.cc
+    rocks_native.cc
+    promotion_native.cc
+    shuttle_native.cc
+    row_register.cc
+    kernel_session.cc
+    kernel_drivers.cc
+    render_feeds.cc
+    launch_cache.cc
+    step_drivers.cc
+    part_slots.cc
+    set_frames.cc
+    mirror_globals.cc
+    class_facts.cc
+    combat_drain.cc
+    collision_doors.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

@@ -8,6 +8,7 @@ import App
 from engine.appc.ai import BuilderAI_Create, PlainAI_Create, SequenceAI_Create
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
+from tests.helpers import ai_fields
 
 
 def _make_module_with_builders(**funcs) -> str:
@@ -57,10 +58,10 @@ def test_synthetic_3block_graph_builds_in_dep_order():
     tick_ai(builder, game_time=0.01)
 
     assert order == ["A", "B", "C"] or order == ["B", "A", "C"]
-    assert builder._activated is True
-    assert builder._activation_failed is False
-    assert builder._contained_ai is not None
-    assert builder._contained_ai.GetName() == "C"
+    assert ai_fields.attr(builder, "_activated") is True
+    assert ai_fields.attr(builder, "_activation_failed") is False
+    assert ai_fields.attr(builder, "_contained_ai") is not None
+    assert ai_fields.attr(builder, "_contained_ai").GetName() == "C"
 
 
 def test_activation_idempotent_no_rebuild_on_second_tick():
@@ -137,7 +138,7 @@ def test_missing_builder_function_sets_activation_failed():
     builder.AddAIBlock("A", "BuilderCreate1")
 
     tick_ai(builder, game_time=0.01)
-    assert builder._activation_failed is True
+    assert ai_fields.attr(builder, "_activation_failed") is True
     assert "BuilderCreate1" in builder._activation_error[1]
 
 
@@ -156,7 +157,7 @@ def test_cyclic_dependency_sets_activation_failed():
     builder.AddDependency("B", "A")
 
     tick_ai(builder, game_time=0.01)
-    assert builder._activation_failed is True
+    assert ai_fields.attr(builder, "_activation_failed") is True
 
 
 def test_builder_raising_sets_activation_failed():
@@ -168,7 +169,7 @@ def test_builder_raising_sets_activation_failed():
     builder.AddAIBlock("A", "BuilderCreate1")
 
     tick_ai(builder, game_time=0.01)
-    assert builder._activation_failed is True
+    assert ai_fields.attr(builder, "_activation_failed") is True
     assert "boom" in builder._activation_error[1]
 
 
@@ -181,7 +182,7 @@ def test_builder_returning_none_for_last_block_fails_activation():
     builder.AddAIBlock("A", "BuilderCreate1")
 
     tick_ai(builder, game_time=0.01)
-    assert builder._activation_failed is True
+    assert ai_fields.attr(builder, "_activation_failed") is True
 
 
 def test_intermediate_none_does_not_fail_activation():
@@ -203,9 +204,9 @@ def test_intermediate_none_does_not_fail_activation():
     builder.AddDependency("B", "A")
 
     tick_ai(builder, game_time=0.01)
-    assert builder._activated is True
-    assert builder._activation_failed is False
-    assert builder._contained_ai.GetName() == "B"
+    assert ai_fields.attr(builder, "_activated") is True
+    assert ai_fields.attr(builder, "_activation_failed") is False
+    assert ai_fields.attr(builder, "_contained_ai").GetName() == "B"
 
 
 def test_failed_activation_short_circuits_subsequent_ticks():

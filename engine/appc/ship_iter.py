@@ -87,17 +87,18 @@ def iter_non_rock_ships(*, verbose: bool = False) -> Iterable:
     """iter_ships() minus rocks (rock-class spec §1). The AI, motion and
     subsystem stages no longer read it: their native rosters (host_bindings.cc
     ``roster::``, Stage 3c and Stage 3e Task 8) keep its order exactly."""
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import is_rock
     for ship in iter_ships(verbose=verbose):
-        if not isinstance(ship, RockClass):
+        if not is_rock(ship):
             yield ship
 
 
 def iter_rocks() -> Iterable:
-    """Walk only the rocks (RockClass instances) among every live ship."""
-    from engine.rocks.rock import RockClass
+    """Walk only the rocks (the rock flag, engine.rocks.rock.is_rock) among
+    every live ship."""
+    from engine.rocks.rock import is_rock
     for ship in iter_ships():
-        if isinstance(ship, RockClass):
+        if is_rock(ship):
             yield ship
 
 

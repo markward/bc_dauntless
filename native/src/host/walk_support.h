@@ -2,7 +2,9 @@
 // walks share (native App layer Stage 9+10, Track C review M5 / C1 review
 // N2; our design): float(o), the `getattr(o, name, None)` reads, the
 // `except` arm's handled exception (the ONE copy of its 3.11-3.14 gate),
-// the swallow every walk uses, and the install-time callout pair.
+// and the swallow every walk uses. (The install-time callout pair the death
+// and countdown walks looked up by name is gone: their callouts are C since
+// Ruling OVR-1 slices 4b-4e-ii.)
 //
 // Used by death_walk.cc, countdown_walks.cc and damage_queues.cc (Track C),
 // and for while_handling by aitree.cc and tick_queues.cc. Header-only
@@ -15,13 +17,17 @@
 // exception being HANDLED while the log runs (sys.exc_info() and the
 // __context__ of anything raised there are it, as in the `except` arm),
 // then the previous handled exception is put back. A BaseException that is
-// not an Exception, or a log that raises, propagates. The log function is
-// the caller's: the death walk's install-time callout, the damage queues'
-// module lookup (spec §6.2 C3 As-built, the two callout mechanisms).
+// not an Exception, or a log that raises, propagates. The log is the C
+// log_swallowed (dev_log.h; swallow_logged below), called directly: no
+// module lookup (Ruling OVR-1 slice 4c the death walk, 4f the damage
+// queues, rock ghosts and debris chunks).
 #pragma once
 
 #include <Python.h>
 #include <pybind11/pybind11.h>
+
+#include "cxx_errors.h"
+#include "dev_log.h"
 
 #include <string>
 #include <utility>
@@ -100,12 +106,11 @@ PyObject* while_handling(PyObject* exc, F&& body) {
 }
 
 // The PENDING error under `except Exception as _e: log(context, _e)` (THE
-// SWALLOW above). `get_log()` returns the log function as a new reference,
-// or nullptr with the error set; it is called after the context string is
-// made, inside the handled window. 0 logged; -1 with the error set (not an
-// Exception, or the log failed).
-template <class GetLog>
-int swallow_pending(const char* context, GetLog&& get_log) {
+// SWALLOW above). `log(what, exc)` logs (0, or -1 with the error set); it
+// is called after the context string is made, inside the handled window.
+// 0 logged; -1 with the error set (not an Exception, or the log failed).
+template <class Log>
+int swallow_pending_with(const char* context, Log&& log) {
     if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
     PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
     PyErr_Fetch(&t, &v, &tb);
@@ -117,16 +122,9 @@ int swallow_pending(const char* context, GetLog&& get_log) {
     PyObject* logged = while_handling(exc.ptr(), [&]() -> PyObject* {
         PyObject* what = PyUnicode_FromString(context);
         if (what == nullptr) return nullptr;
-        PyObject* fn = get_log();
-        if (fn == nullptr) {
-            Py_DECREF(what);
-            return nullptr;
-        }
-        PyObject* r = PyObject_CallFunctionObjArgs(fn, what, exc.ptr(), nullptr);
-        Py_DECREF(fn);
+        const int r = log(what, exc.ptr());
         Py_DECREF(what);
-        if (r == nullptr) return nullptr;
-        Py_DECREF(r);
+        if (r < 0) return nullptr;
         return Py_NewRef(Py_None);
     });
     if (logged == nullptr) return -1;
@@ -134,66 +132,35 @@ int swallow_pending(const char* context, GetLog&& get_log) {
     return 0;
 }
 
-// `try: f() except Exception as _e: log(context, _e)` for C++ bodies that
-// raise py::error_already_set: 1 ran, 0 swallowed (logged as
-// swallow_pending does); a BaseException, or a failing log, is rethrown.
-template <class GetLog, class F>
-int swallow_cxx(const char* context, GetLog&& get_log, F&& f) {
+// THE SWALLOW through the C log_swallowed (dev_log.h; no lookup: Ruling
+// OVR-1 slices 4c, 4f).
+inline int swallow_logged(const char* context) {
+    return swallow_pending_with(context, [](PyObject* what, PyObject* exc) {
+        return dauntless::host::dev_log::log_swallowed(what, exc);
+    });
+}
+
+// `try: f() except Exception as _e: log_swallowed(context, _e)` for C++
+// bodies: 1 ran, 0 swallowed (logged as swallow_logged does); a
+// BaseException, or a failing log, is rethrown (as error_already_set).
+// EVERY C++ exception is first the Python error pybind's dispatcher made
+// of it (cxx_errors.h set_from_current: a bad_alloc is MemoryError, a
+// cast_error RuntimeError, ...), then swallowed like any Exception: what
+// a body called through its pybind binding got before it became a direct
+// C call (F4d's hit_vfx spawn; checkpoint A sweep A7-X8, Ruling CPA-3 D5).
+template <class F>
+int swallow_cxx(const char* context, F&& f) {
     try {
         f();
         return 1;
     } catch (py::error_already_set& e) {
         if (!e.matches(PyExc_Exception)) throw;
         e.restore();
-        if (swallow_pending(context, get_log) < 0) throw py::error_already_set();
-        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) throw py::error_already_set();
     }
-}
-
-// ── The install-time callout pair ───────────────────────────────────────────
-//
-// `(holder, name)`, installed once; `getattr(holder, name)` at EVERY call,
-// so a replaced attribute of the holder (a monkeypatch) is the one called.
-// The holder object is the one installed: a module swapped in sys.modules
-// is not followed (spec §6.2 C3 As-built, the two callout mechanisms).
-
-struct Callout {
-    py::object holder;
-    py::object name;
-};
-
-// `pair` as a Callout, or py::type_error(`message`) when it is not a
-// 2-tuple whose second item is a str.
-inline Callout parse_callout(const py::tuple& pair, const std::string& message) {
-    if (pair.size() != 2 || !PyUnicode_Check(pair[1].ptr())) throw py::type_error(message);
-    return Callout{py::object(pair[0]), py::object(pair[1])};
-}
-
-// Put `next` in `slot`; the old pair is released after the new one is in
-// place (a release may re-enter).
-inline void install_callout(Callout& slot, Callout next) { std::swap(slot, next); }
-
-// The callout as its holder answers NOW: a new reference, or nullptr with
-// the error set (a RuntimeError "<walk>: <what> called before <install>"
-// when it was never installed).
-inline PyObject* lookup(const Callout& c, const char* walk, const char* what,
-                        const char* install) {
-    if (!c.holder) {
-        PyErr_Format(PyExc_RuntimeError, "%s: %s called before %s", walk, what, install);
-        return nullptr;
-    }
-    return PyObject_GetAttr(c.holder.ptr(), c.name.ptr());
-}
-
-// fn(args...) for a looked-up callout `fn` (a new reference, or nullptr
-// with the error set; consumed): 0, or -1 with the error set.
-template <class... A>
-int call_owned(PyObject* fn, A... args) {
-    if (fn == nullptr) return -1;
-    PyObject* r = PyObject_CallFunctionObjArgs(fn, args..., nullptr);
-    Py_DECREF(fn);
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
+    if (swallow_logged(context) < 0) throw py::error_already_set();
     return 0;
 }
 

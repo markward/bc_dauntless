@@ -7,9 +7,11 @@ R6's (tests/unit/test_death_schedule_vectors.py: the "lifetimes",
 "subsystem_cascade", "rock_deaths" and every other case that sets a
 lifetime). Here: each walk with entries but nothing due enters no Python at
 all (the lifetime walk reads AND writes the owned `_life_time` row in C);
-the callouts are looked up by name at every call, so a replaced module
-attribute is the one called; no native context is pushed around them; the
-readbacks answer the tables' state."""
+an expiry and a rock's retire are C calls (Ruling OVR-1 slice 4b: no
+callout, so a replaced module attribute changes Python callers only); no
+native context is pushed around them; the readbacks answer the tables'
+state."""
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import functools
 import sys
 
@@ -19,6 +21,7 @@ import _dauntless_host as _h
 from engine.appc import object_lifetime, ship_death, subsystem_cascade
 from engine.appc.objects import DamageableObject
 from engine.rocks import death as rock_death
+from tests.helpers import obj_members  # noqa: E402
 
 
 def _python_frames(fn):
@@ -42,8 +45,8 @@ def _clean():
     object_lifetime.reset()
     subsystem_cascade.reset()
     rock_death.reset()
-    # The first walk in a process resolves the lifetime field once
-    # (native_combat._fid, Python); every later one is C.
+    # A first walk warms the process (it resolved the lifetime field id
+    # once through native_combat._fid until T20 slice 20-G5b deleted it).
     warm = DamageableObject()
     warm.SetLifeTime(5.0)
     object_lifetime.advance(0.25)
@@ -58,7 +61,7 @@ def _clean():
 
 def test_lifetimes_with_nothing_due_walk_without_python_and_write_the_row():
     a, b = DamageableObject(), DamageableObject()
-    assert "_nslot" in a.__dict__ and "_nslot" in b.__dict__
+    assert handle_of(a) is not None and handle_of(b) is not None
     a.SetLifeTime(4.0)
     b.SetLifeTime(6.0)
     assert object_lifetime.entries() == [a, b]
@@ -81,30 +84,106 @@ def test_register_dedupes_by_identity_and_ignores_none():
     assert object_lifetime.entries() == [a]
 
 
-def test_a_due_lifetime_calls_expire_by_name_with_no_native_context(
-        monkeypatch):
+def _splash_spy(seen, answer=None):
+    """The C death bodies' TEST seam (death_native.h THE RECORDER'S SEAM):
+    each "splash" (the expiry's, SPLASH's) recorded with the native context
+    and answered `answer()` (None: the real splash does not run); every other
+    kind runs the real call."""
+    def spy(kind, *args):
+        if kind != "splash":
+            return NotImplemented
+        seen.append((args[0], _h.native_context()))
+        return answer() if answer is not None else None
+    _h._test_death_spy(spy)
+
+
+@pytest.fixture
+def _no_spy():
+    yield
+    _h._test_death_spy(None)
+
+
+def test_a_due_lifetime_expires_in_c_with_no_native_context(_no_spy):
+    """The expiry is C (Ruling OVR-1 slice 4b): IsDead, the splash (the
+    seam's "splash", else the C splash), then the C retire (SetDead,
+    ET_OBJECT_DESTROYED, removal); no native context around it."""
     seen = []
-    monkeypatch.setattr(object_lifetime, "_expire",
-                        lambda obj: seen.append((obj, _h.native_context())))
+    _splash_spy(seen)
     a, b = DamageableObject(), DamageableObject()
     a.SetLifeTime(0.25)
     b.SetLifeTime(1.0)
     object_lifetime.advance(0.25)            # `life > 0.0` strict: 0.0 expires
     assert seen == [(a, _h.native_context())]
     assert a.GetLifeTime() == 0.0
+    assert a.IsDead() == 1 and b.IsDead() == 0   # retired in C
     assert object_lifetime.entries() == [b]
+
+
+def test_the_expiry_has_no_python_callout_to_patch(monkeypatch, _no_spy):
+    """Option A (Ruling OVR-1): `object_lifetime._expire` is gone (no
+    callout, no binding: no Python caller), and a patch of
+    `ship_death.retire` changes Python callers only -- the walk retires in C."""
+    assert not hasattr(object_lifetime, "_expire")
+    assert not hasattr(_h, "lifetime_install")
+    patched = []
+    monkeypatch.setattr(ship_death, "retire", patched.append)
+    seen = []
+    _splash_spy(seen)
+    a = DamageableObject()
+    a.SetLifeTime(0.25)
+    object_lifetime.advance(0.25)
+    assert patched == [] and seen == [(a, _h.native_context())]
+    assert a.IsDead() == 1                   # the C retire ran
+    ship_death.retire(a)                     # a Python caller sees the patch
+    assert patched == [a]
+
+
+def test_an_already_dead_object_expires_without_a_splash(_no_spy):
+    seen = []
+    _splash_spy(seen)
+    a = DamageableObject()
+    a.SetLifeTime(0.25)
+    a.SetDead()
+    object_lifetime.advance(0.25)
+    assert seen == [] and object_lifetime.entries() == []
+
+
+def test_an_expiry_failure_is_swallowed_as_expire_lifetime_object(
+        monkeypatch, _no_spy):
+    """`except Exception as _e: log_swallowed("expire lifetime object", _e)`
+    around the splash AND the retire: a raising splash skips the retire."""
+    from engine import dev_mode
+    monkeypatch.setattr(_h, "developer_mode", True, raising=False)
+    dev_mode.reset_swallowed()
+
+    def boom():
+        raise RuntimeError("splash")
+    seen = []
+    _splash_spy(seen, boom)
+    a, b = DamageableObject(), DamageableObject()
+    a.SetLifeTime(0.25)
+    b.SetLifeTime(0.25)
+    try:
+        object_lifetime.advance(0.25)
+        counts = dev_mode.swallowed_counts()
+    finally:
+        dev_mode.reset_swallowed()
+    assert seen == [(a, _h.native_context()), (b, _h.native_context())]
+    assert counts == {("expire lifetime object", "RuntimeError"): 2}
+    assert a.IsDead() == 0 and b.IsDead() == 0   # the retire never ran
+    assert object_lifetime.entries() == []
 
 
 def test_a_row_less_object_and_a_lost_field():
     class Plain:
         pass
     p, gone = Plain(), Plain()
-    p._life_time = 1.0
+    obj_members.put(p, _life_time=1.0)
     object_lifetime.register(p)
     object_lifetime.register(gone)           # no `_life_time`: dropped
     assert _python_frames(functools.partial(object_lifetime.advance, 0.25)) \
         == []
-    assert p._life_time == 0.75
+    assert obj_members.get(p, "_life_time") == 0.75
     assert object_lifetime.entries() == [p]
 
 
@@ -127,7 +206,7 @@ class _Life:
 
 
 def test_a_non_float_life_is_subtracted_written_and_compared_in_python(
-        monkeypatch):
+        _no_spy):
     """C2 review m2: a life that is not an exact float takes Python's
     operators, in the deleted body's order (`life -= dt`, the write, then
     `life > 0.0`); an int life comes back a float, as `2 - 0.25` does."""
@@ -135,70 +214,75 @@ def test_a_non_float_life_is_subtracted_written_and_compared_in_python(
         pass
     p, q = Plain(), Plain()
     life = _Life(0.5)
-    p._life_time = life
-    q._life_time = 2                         # an int: int - float
+    obj_members.put(p, _life_time=life)
+    obj_members.put(q, _life_time=2)  # an int: int - float
     object_lifetime.register(p)
     object_lifetime.register(q)
     object_lifetime.advance(0.25)
-    assert p._life_time is life              # the in-place result, written
+    assert obj_members.get(p, "_life_time") is life              # the in-place result, written
     assert life.ops == [("isub", 0.25), ("gt", 0.0)]
-    assert q._life_time == 1.75 and type(q._life_time) is float
+    assert obj_members.get(q, "_life_time") == 1.75 and type(obj_members.get(q, "_life_time")) is float
     assert object_lifetime.entries() == [p, q]
     seen = []
-    monkeypatch.setattr(object_lifetime, "_expire", seen.append)
+    _splash_spy(seen)
     object_lifetime.advance(0.25)            # p: 0.0, `> 0.0` false
-    assert seen == [p]
+    assert seen == [(p, _h.native_context())]
     assert object_lifetime.entries() == [q]
 
 
-def test_off_the_main_thread_the_write_is_the_descriptors_queued_store():
-    """C2 review m2: off the main thread the walk's C store declines and the
-    descriptor's store runs, which queues the row write (OwnedField._store);
-    the main thread's reads see the row until the drain applies it."""
+def test_off_the_main_thread_the_walk_is_refused_every_time():
+    """C2 review m2, since C runtime phase 2 Task 8 fix round 1: off the
+    main thread the walk's record write is refused (THE MAIN-THREAD RULE,
+    objects_native.h, as SetLifeTime), before the first write, every time;
+    the entry is kept. On the main thread the same advance lands."""
     import threading
 
-    from engine.appc import native_combat as nc
     a = DamageableObject()
     a.SetLifeTime(4.0)
-    err = []
 
-    def run():
-        try:
-            object_lifetime.advance(0.25)
-        except BaseException as e:  # noqa: BLE001 - reported below
-            err.append(e)
-    th = threading.Thread(target=run)
-    th.start()
-    th.join()
-    assert not err, err
-    assert "_life_time" not in a.__dict__  # owned-guard: row
-    assert a.GetLifeTime() == 4.0            # main: the row until the drain
-    nc.drain()
+    def off_main():
+        err = []
+
+        def run():
+            try:
+                object_lifetime.advance(0.25)
+            except BaseException as e:  # noqa: BLE001 - reported below
+                err.append(e)
+        th = threading.Thread(target=run)
+        th.start()
+        th.join()
+        return err
+    for _ in range(3):
+        err = off_main()
+        assert len(err) == 1 and isinstance(err[0], RuntimeError), err
+        assert "SetLifeTime" in str(err[0]) and "main thread" in str(err[0])
+        assert a.GetLifeTime() == 4.0
+        assert object_lifetime.entries() == [a]
+    object_lifetime.advance(0.25)
     assert a.GetLifeTime() == 3.75
-    assert object_lifetime.entries() == [a]
 
 
 def test_a_stale_handle_is_left_to_the_descriptor():
-    """C2 review m2: a stale `_nslot` (forged here: a handle no row has)
+    """C2 review m2: a stale the handle (forged here: a handle no row has)
     whose value the dict answers. The walk's C store declines the stale
     handle and the descriptor's own store raises its own error, as the
     deleted body's `obj._life_time = life` did: the walk aborts, nothing is
     written, the entry is kept."""
     a = DamageableObject()
     a.SetLifeTime(4.0)
-    h = a.__dict__["_nslot"]
-    a.__dict__["_nslot"] = h + 100000
+    h = handle_of(a)
+    native_set_handle(a, h + 100000)
     a.__dict__["_life_time"] = 1.0  # owned-guard: forged
     try:
         with pytest.raises(ValueError) as walk:
             object_lifetime.advance(0.25)
         with pytest.raises(ValueError) as direct:
-            a._life_time = 0.75
+            obj_members.put(a, _life_time=0.75)
         assert str(walk.value) == str(direct.value)
         assert a.__dict__["_life_time"] == 1.0  # owned-guard: forged
         assert object_lifetime.entries() == [a]
     finally:
-        a.__dict__["_nslot"] = h
+        native_set_handle(a, h)
         del a.__dict__["_life_time"]  # owned-guard: undo
 
 
@@ -223,13 +307,26 @@ def test_cascades_with_nothing_due_walk_without_python():
 
 def test_a_due_cascade_calls_fire_by_name_with_no_native_context(
         monkeypatch):
+    """The cascade's fire is C (C runtime phase 2 Task 10,
+    subsystem_deliveries.h): a due ship's subsystems go to the ship's own
+    DestroySystem -- the hull, then the power plant, each once -- called
+    with no native context open, as the deleted `_fire` callout was."""
     seen = []
-    monkeypatch.setattr(subsystem_cascade, "_fire",
-                        lambda ship: seen.append((ship, _h.native_context())))
-    a = _Ship()
+    hull, plant = object(), object()
+
+    class Doomed(_Ship):
+        def GetHull(self):
+            return hull
+
+        def GetPowerSubsystem(self):
+            return plant
+
+        def DestroySystem(self, s):
+            seen.append((s, _h.native_context()))
+    a = Doomed()
     subsystem_cascade.schedule(a)
     subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY)
-    assert seen == [(a, _h.native_context())]
+    assert seen == [(hull, _h.native_context()), (plant, _h.native_context())]
     assert subsystem_cascade.entries() == []
 
 
@@ -272,16 +369,55 @@ def test_dying_rocks_with_nothing_due_walk_without_python():
     assert rock_death.is_dying_rock(a) and rock_death.is_dying_rock(b)
 
 
-def test_a_due_rock_retires_by_name_unless_setless_or_dead(monkeypatch):
-    seen = []
-    monkeypatch.setattr(ship_death, "retire",
-                        lambda rock: seen.append((rock, _h.native_context())))
+def test_a_due_rock_retires_in_c_unless_setless_or_dead(monkeypatch):
+    """The rock walk calls the C retire (Ruling OVR-1 slice 4b): the live
+    rock is marked dead (ET_OBJECT_DESTROYED, posted with no native
+    context) and leaves its set; the set-less and the dead are skipped.
+    Option A: a patch of `ship_death.retire` is not called by the walk; a
+    Python caller still sees it."""
+    import App
+    from tests.helpers import event_posts
+    patched = []
+    monkeypatch.setattr(ship_death, "retire", patched.append)
+    destroyed = []
+
+    def spy(evt, _orig):
+        if evt.GetEventType() == App.ET_OBJECT_DESTROYED:
+            destroyed.append((evt.GetDestination(), _h.native_context()))
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
+    assert not hasattr(_h, "rock_death_install")
     pSet = _set()
     live, setless, dead = _rock("L", pSet), _rock("S"), _rock("D", pSet)
     dead.SetDead()
     for r in (live, setless, dead):
         _h.rock_death_begin(r, 0.25)
     _h.rock_death_advance(0.25)
-    assert seen == [(live, _h.native_context())]
+    assert patched == []
+    assert destroyed == [(live, _h.native_context())]
+    assert live.IsDead() == 1 and live.GetContainingSet() is None
+    assert setless.IsDead() == 0
+    assert dead.GetContainingSet() is pSet
     assert rock_death.entries() == []
     assert not rock_death.is_dying_rock(live)
+    ship_death.retire(setless)               # a Python caller sees the patch
+    assert patched == [setless]
+
+
+def test_a_class_claim_does_not_make_an_object_damageable():
+    """The lifetime walk asks the object's REAL type (F3; checkpoint A sweep
+    A9a item 10): a native ObjectClass whose `__class__` claims to be a
+    DamageableObject keeps its own `_life_time` attribute, never the
+    record's."""
+    from engine.appc.objects import DamageableObject, ObjectClass
+
+    class Claims(ObjectClass):
+        __class__ = property(lambda self: DamageableObject)
+
+    o = Claims()
+    assert isinstance(o, DamageableObject)           # the claim
+    o.__dict__["_life_time"] = 5.0
+    object_lifetime.register(o)
+    object_lifetime.advance(1.0)
+    assert o.__dict__["_life_time"] == 4.0
+    object_lifetime.reset()

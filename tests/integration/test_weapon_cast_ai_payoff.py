@@ -38,6 +38,7 @@ from engine.appc.weapon_subsystems import (
     PulseWeaponSystem, PulseWeapon, TractorBeamSystem, TractorBeam,
 )
 from engine.appc.properties import PulseWeaponProperty
+from tests.helpers import ship_members
 
 _PULSE_DISRUPTOR_MODULE = "Tactical.Projectiles.PulseDisruptor"
 
@@ -51,8 +52,8 @@ def _fully_kitted_ship():
     single leaf emitter child — the shape IntelligentCircleObject and
     FireScript both walk."""
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
 
     phasers = PhaserSystem("Phasers")
     bank = PhaserBank("P1")
@@ -139,8 +140,8 @@ def test_fire_script_pulse_branch_enumerates_real_directions():
     pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
 
     pulses = PulseWeaponSystem("Pulses")
     pulse_a = PulseWeapon("PW1")

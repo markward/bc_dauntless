@@ -12,6 +12,7 @@ three-arg form used by Viewscreen* / FirstPersonCamera mounts.
 See ``docs/reference/instrumented_experiments/hardpoint_handling_research.md``
 section "Bug B" for the full investigation.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.math import TGPoint3
 from engine.appc.properties import (
     PhaserProperty,
@@ -68,8 +69,9 @@ def test_set_orientation_available_on_pulse_and_tractor():
 def test_orientation_does_not_leak_to_data_bag():
     p = PhaserProperty("DorsalPhaser1")
     p.SetOrientation(TGPoint3(-1.0, 0.0, 0.0), TGPoint3(0.0, 0.0, 1.0))
-    leaks = [k for k in p._data.keys() if k[0] == "Orientation"]
-    assert leaks == [], f"SetOrientation fell through to data-bag: {leaks}"
+    assert _typed(PhaserProperty, "SetOrientation"), \
+        "SetOrientation falls through to the data bag"
+    assert p.GetDirection().x == -1.0
 
 
 def test_set_orientation_returns_fresh_copies():
@@ -118,26 +120,26 @@ def test_position_orientation_property_three_arg_round_trip():
 def test_position_orientation_property_does_not_leak_to_data_bag():
     p = PositionOrientationProperty("ViewscreenForward")
     p.SetOrientation(TGPoint3(0, 1, 0), TGPoint3(0, 0, 1), TGPoint3(1, 0, 0))
-    leaks = [k for k in p._data.keys() if k[0] == "Orientation"]
-    assert leaks == []
+    assert _typed(PositionOrientationProperty, "SetOrientation")
+    assert p.GetForward().y == 1.0
 
 
 # ---------------------------------------------------------------------------
 # End-to-end arc gating — the original symptom this bug class produced.
 # ---------------------------------------------------------------------------
 
-class _FakeEmitter:
-    """Minimal stand-in for ShipSubsystem matching _emitter_in_arc's reads."""
-    _arc_set = True
-    def __init__(self, d, r, aw, ah):
-        self._direction = d
-        self._right     = r
-        self._arc_w     = aw
-        self._arc_h     = ah
-    def GetDirection(self):       return self._direction
-    def GetRight(self):           return self._right
-    def GetArcWidthAngles(self):  return self._arc_w
-    def GetArcHeightAngles(self): return self._arc_h
+def _FakeEmitter(d, r, aw, ah):
+    """A real PhaserBank whose record holds the emitter's mount (the gate is
+    C: weapons_native.cc geom -> weapon_geometry.cc emitter_in_arc; the
+    duck-typed double the deleted Python helper read is frozen with it in
+    tests/helpers/oracle_weapon_geometry.py). Up is the body +Z the
+    double's missing GetUp defaulted to."""
+    from engine.appc.subsystems import PhaserBank
+    b = PhaserBank("OrientationArc")
+    _sm.put(b, _direction=d, _right=r, _up=TGPoint3(0.0, 0.0, 1.0),
+            _arc_set=True, _arc_width_lo=aw[0], _arc_width_hi=aw[1],
+            _arc_height_lo=ah[0], _arc_height_hi=ah[1])
+    return b
 
 
 def test_dorsal_phaser1_arc_rejects_target_dead_ahead():
@@ -163,3 +165,10 @@ def test_dorsal_phaser1_arc_accepts_target_to_port():
     emitter = _FakeEmitter(p.GetDirection(), p.GetRight(), arc_w, arc_h)
     assert _emitter_in_arc(emitter, ship=None,
                            aim_world=TGPoint3(-1.0, 0.0, 0.0)) is True
+
+
+def _typed(cls, name):
+    """`name` resolves on the class to a C method of the property method
+    table (C runtime phase 2 Task 7), so a call never reaches the data bag
+    (TGModelProperty's catch-all answers only names the class lacks)."""
+    return type(getattr(cls, name, None)).__name__ == "method_descriptor"

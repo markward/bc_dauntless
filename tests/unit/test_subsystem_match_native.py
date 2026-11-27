@@ -7,10 +7,12 @@ Task E3; spec docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md
 ``EndGetSubsystemMatch`` are method descriptors (no Python frame), the
 Python signatures unchanged; the match iterator is a C object. Pinned: the
 descriptors and their ``c_getters`` records, the iterator, an override of any
-of them still used by the native rating path (programme §3.2: the native
-rating reaches them by attribute), the frozen Python bodies' results
+of them NOT used by the native rating path (C runtime phase 2 Task 18;
+programme §3.2: the native rating calls their C functions, a Python override
+reaches the SDK body only), the frozen Python bodies' results
 (``float.hex()``), and what the held table cannot see.
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import pytest
@@ -22,6 +24,7 @@ from engine.appc import ai_native, c_getters, subsystem_types
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShipSubsystem
 from engine.appc.weapon_subsystems import PhaserSystem
+from tests.helpers import ship_members
 
 _h = pytest.importorskip("_dauntless_host")
 
@@ -48,7 +51,7 @@ def _armed(name):
     hull.SetMaxCondition(1000.0)
     s.SetHull(hull)
     for slot in _WEAPON_SLOTS:
-        getattr(s, slot).SetMaxCondition(400.0)
+        ship_members.get(s, slot).SetMaxCondition(400.0)
     sen = s.GetSensorSubsystem()
     sen.SetMaxCondition(100.0)
     sen.SetBaseSensorRange(2000.0)
@@ -110,7 +113,7 @@ def test_the_iterator_is_a_snapshot_taken_at_start():
     it = ship.StartGetSubsystemMatch(App.CT_PHASER_SYSTEM)
     first = ship.GetNextSubsystemMatch(it)
     assert isinstance(first, PhaserSystem)
-    ship._phaser_system = None
+    ship_members.put(ship, _phaser_system=None)
     assert ship.GetNextSubsystemMatch(it) is None
     # a snapshot of the slots: a later Start sees the change
     again = ship.StartGetSubsystemMatch(App.CT_PHASER_SYSTEM)
@@ -119,7 +122,7 @@ def test_the_iterator_is_a_snapshot_taken_at_start():
 
 def test_a_python_iterator_still_works_and_a_non_iterator_raises():
     ship = ShipClass_Create("Test")
-    sub = ship._hull
+    sub = ship.GetHull()
     assert ship.GetNextSubsystemMatch(iter([sub])) is sub
     with pytest.raises(TypeError):
         ship.GetNextSubsystemMatch(5)
@@ -131,14 +134,15 @@ def _old_start(self, match_type=None):
     """The frozen Python body StartGetSubsystemMatch had before E3."""
     if match_type is None:
         return iter(())
-    candidates = [
-        self._sensor_subsystem, self._impulse_engine_subsystem,
-        self._warp_engine_subsystem, self._torpedo_system,
-        self._phaser_system, self._pulse_weapon_system,
-        self._tractor_beam_system, self._shield_subsystem,
-        self._power_subsystem, self._repair_subsystem,
-        self._cloaking_subsystem, self._hull,
-    ]
+    # The raw slots, as the body read them (ship_members: the record, never
+    # a getter a subclass could override).
+    candidates = [ship_members.get(self, name) for name in (
+        "_sensor_subsystem", "_impulse_engine_subsystem",
+        "_warp_engine_subsystem", "_torpedo_system",
+        "_phaser_system", "_pulse_weapon_system",
+        "_tractor_beam_system", "_shield_subsystem",
+        "_power_subsystem", "_repair_subsystem",
+        "_cloaking_subsystem", "_hull")]
     target_class = subsystem_types.subsystem_class_for_ct(match_type)
     if target_class is None:
         return iter(())
@@ -174,7 +178,7 @@ def test_the_filter_resolves_through_the_held_function_for_non_ints():
     ship = ShipClass_Create("Test")
     ship.SetHull(HullSubsystem("Hull"))
     assert _drain(ship, ship.StartGetSubsystemMatch(App.HullProperty)) == \
-        [ship._hull]
+        [ship.GetHull()]
     assert _drain(ship, ship.StartGetSubsystemMatch(True)) == []
 
 
@@ -184,44 +188,53 @@ def test_combined_condition_equals_the_python_body_hex():
         sub = HullSubsystem("Hull")
         mx = rng.choice([0.0, -3.0, 1.0, 300.0, 1000.0, 7.25, 1e-300])
         sub.SetMaxCondition(mx)
-        sub._condition = mx * rng.choice([0.0, 0.1, 0.3333333333333333, 1.0,
-                                          1.7])
+        _sm.put(sub, _condition=mx * rng.choice([0.0, 0.1, 0.3333333333333333, 1.0,
+                                          1.7]))
         want = sub.GetConditionPercentage()
         got = sub.GetCombinedConditionPercentage()
         assert type(got) is type(want)
         assert got.hex() == want.hex()
 
 
-def test_combined_condition_asks_the_percentage_by_attribute():
+def test_combined_condition_calls_the_percentages_c_function():
+    """C runtime phase 2 Task 9 (programme spec §3.2): native code calls
+    GetConditionPercentage's C function; a subclass override or an instance
+    attribute changes Python callers only."""
     class Fixed(HullSubsystem):
         def GetConditionPercentage(self):
             return 0.125
     sub = Fixed("Hull")
-    assert sub.GetCombinedConditionPercentage() == 0.125
+    assert sub.GetConditionPercentage() == 0.125
+    assert sub.GetCombinedConditionPercentage() == 1.0
     sub = HullSubsystem("Hull")
     sub.GetConditionPercentage = lambda: 0.5
-    assert sub.GetCombinedConditionPercentage() == 0.5
+    assert sub.GetCombinedConditionPercentage() == 1.0
 
 
-def test_a_subclass_overriding_combined_condition_is_used_by_the_rating():
+def test_a_subclass_overriding_combined_condition_is_not_seen_by_the_rating():
+    """The native rating calls GetCombinedConditionPercentage's C function
+    (C runtime phase 2 Task 18; method_table.h THE RULE): a hull class's
+    Python override reaches the SDK body only."""
     class Half(HullSubsystem):
         def GetCombinedConditionPercentage(self):
             return 0.5
 
     pSet, ours, them, inst = _pair()
     stock = inst.GetTargetRating(them)
-    them._hull = Half("Hull")
-    them._hull.SetMaxCondition(1000.0)
+    ship_members.put(them, _hull=Half("Hull"))
+    them.GetHull().SetMaxCondition(1000.0)
     r = inst.GetTargetRating(them)
-    assert r.hex() == pp.SelectTarget.GetTargetRating(inst, them).hex()
-    assert r != stock
+    assert r.hex() == stock.hex()
+    assert pp.SelectTarget.GetTargetRating(inst, them) != stock
     s = ai_native.stats()["select"]
     assert s["native"] >= 2 and s["python"] == 0, s
 
 
-def test_a_ship_overriding_the_match_methods_is_used_by_the_rating(monkeypatch):
-    """The native rating asks StartGetSubsystemMatch / GetNext / End by
-    attribute: an override on the ship's class is what it calls."""
+def test_a_ship_overriding_the_match_methods_is_not_used_by_the_rating(monkeypatch):
+    """The native rating calls StartGetSubsystemMatch / GetNext / End's C
+    functions (C runtime phase 2 Task 18; method_table.h THE RULE): an
+    override on the ship's class is what the SDK body calls, never the
+    native rating."""
     calls = []
     real_start = ShipClass.StartGetSubsystemMatch
     real_next = ShipClass.GetNextSubsystemMatch
@@ -241,6 +254,8 @@ def test_a_ship_overriding_the_match_methods_is_used_by_the_rating(monkeypatch):
     calls.clear()
     r = inst.GetTargetRating(them)
     assert r.hex() == stock.hex()
+    assert calls == [], calls
+    assert pp.SelectTarget.GetTargetRating(inst, them).hex() == stock.hex()
     assert "start" in calls and "next" in calls, calls
     s = ai_native.stats()["select"]
     assert s["python"] == 0, s

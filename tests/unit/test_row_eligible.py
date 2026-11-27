@@ -10,6 +10,7 @@ every mark. ``damage_eligibility.reset()`` (the mission swap) clears them
 too. The frozenset stays for the Python readers, so after each of these the
 rows equal ``damage_eligibility.current()``. A marked row freed since (its
 ship collected) is skipped at the next clear. Boots nothing."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import math
 
@@ -20,7 +21,7 @@ import _dauntless_host as _h
 import App
 from engine.appc import damage_eligibility as de
 from engine.appc import native_combat as nc
-from tests.helpers.row_read import get_i as _get_i
+from tests.helpers.row_read import get as _get_row
 from engine.appc import objects
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
@@ -63,7 +64,7 @@ def ships():
 
 
 def _bit(obj) -> int:
-    return _get_i(obj.__dict__["_nslot"], nc._fid("obj_eligible"))
+    return _get_row(handle_of(obj), "obj_eligible")
 
 
 def _rows_equal_the_set(objs) -> set:
@@ -140,7 +141,7 @@ def test_a_marked_row_freed_since_is_skipped(ships):
     nc.k4_update(player, ships)
     gone = ships.pop(1)
     assert _bit(gone) == 1
-    h = gone.__dict__["_nslot"]
+    h = handle_of(gone)
     App.g_kSetManager._sets[SET_NAME].RemoveObjectFromSet(gone.GetName())
     objects.forget_deleted_all((gone,))     # its ids released
     del gone
@@ -149,8 +150,8 @@ def test_a_marked_row_freed_since_is_skipped(ships):
     gc.collect()
     nc.drain()                              # its row is freed here
     with pytest.raises(ValueError):
-        _get_i(h, nc._fid("obj_eligible"))
-    assert h in nc._k4_marked
+        _get_row(h, "obj_eligible")
+    assert h in _h.test_k4_marked()
     nc.k4_update(player, ships)             # the stale mark: no raise
-    assert h not in nc._k4_marked
+    assert h not in _h.test_k4_marked()
     _rows_equal_the_set(ships)

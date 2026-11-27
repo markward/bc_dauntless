@@ -1,6 +1,7 @@
 """Where a ship's articulated part poses go when they CHANGE (phase 3a).
 
-`notify(ship)` is called whenever `ship._articulation_poses` changes: by the
+`notify(ship)` is called whenever the ship's articulation poses change (its
+native record's member since C runtime phase 2 Task 16): by the
 native articulation step's after-walk handler (`native_subsystems`, Stage 3c:
 C++ owns the pose state and reports which ships moved; a row-less ship is
 refused, and there is no Python step since Stage 3e Task 11), and by the

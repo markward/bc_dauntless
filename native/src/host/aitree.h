@@ -18,6 +18,17 @@
 // R1 / R8 class i; the forwarders with no such caller are deleted). There is
 // no `_native_walker` flag any more; the walk is always this one.
 //
+// C RUNTIME PHASE 2 TASK 17 (spec docs/superpowers/specs/2026-11-21-c-
+// runtime-phase2-native-objects-design.md §5.1, §10): the nodes and
+// conditions are NATIVE OBJECTS (ai_native_objects.h). The "owned
+// descriptors", "row plans" and "the descriptor's read / write" the
+// sections below name are gone: each such read or write is the record
+// member's own (ai_native_objects.h member_get / member_set, the deleted
+// descriptors' rules), the kept objects are instance-dict slots under their
+// own names (`_script_instance`, ...), and an AI write off the main thread
+// is refused (AB-2) where the descriptors queued it. The walk itself and
+// every vector are unchanged.
+//
 // Task 2 (S1): the per-tick ROSTER and its sleep scheduling, i.e.
 // `_tick_all_ai_python` in C++ (since native App layer Stage 3c Task 10
 // its ship list, rock, defensive-cloak, no-AI and sleep skips decided with
@@ -80,6 +91,15 @@
 //                                         PYTHON CALL COUNT, aitree.cc)
 //   aitree_set_walk_observer(fn_or_None)  the TEST-ONLY walk observer
 //                                         (Stage 5c P6; below)
+//   aitree_set_lost_focus_observer(fn_or_None=None)  TEST-ONLY (OVR-1 fix
+//                                         round 2 F4f): every
+//                                         `_dispatch_lost_focus` C body
+//                                         call (aitree_run's, the row-less
+//                                         detach's) is fn(node, body) in
+//                                         place of it; body(node) runs it
+//                                         (aitree.cc THE LOST-FOCUS
+//                                         OBSERVER; tests/conftest.py
+//                                         clears it)
 //   aitree_constants() -> dict            the core's US_* / PS_* /
 //                                         DYING_THRESHOLD twins (tests)
 //   aitree_focus_depth()                  the walk state's depth (0 between
@@ -89,7 +109,7 @@
 //                                         else whether it dropped something
 //                                         (the test reset)
 //   aitree_kind_of(type) -> int           the handler kind of a node type
-//                                         (below; native_combat._flags)
+//                                         (below; ai_native_objects.cc)
 //   aitree_object_of(handle) -> object    an AI row's live object (THE ROW
 //                                         TABLE, below)
 //   aitree_owned_counts() -> tuple        (row reads, row writes, descriptor
@@ -99,10 +119,9 @@
 // THE ROWS (native App layer Stage 5c Task 1; spec R1, R3, R4; plan P4,
 // P5, P13; our design). Every ArtificialIntelligence node and TGCondition
 // has a combat mirror row of kind AiNode / Condition (mirror.h), registered
-// as the first statement of its constructor (since Stage 9+10 Task A3 by
-// ONE row init call from its type's row plan, ai_row_init.h; else
-// native_combat.register; off the main thread either raises RuntimeError
-// naming the class). An AiNode
+// by its class's C __init__ (C runtime phase 2 Task 17: the record is the
+// native object, ai_native_objects.h; off the main thread it raises
+// RuntimeError naming the class). An AiNode
 // row records its handler kind (`ain_kind`, kind_of's answer for its type)
 // and the stock classes the type subclasses (`ain_isa`), pushed at
 // registration (a node built before configure() is registered, and pushed,
@@ -136,11 +155,11 @@
 // if `== PS_SKIP_DORMANT`, elif 0 if `not (!= PS_NORMAL)`, elif 3 if
 // `== PS_DONE`, else PS_INVALID -- counted; a comparison that raises raises
 // at the write). Every walk read and
-// write of them goes by the node's handle (`__dict__["_nslot"]`, then the
-// row; aitree.cc owned_get / owned_set), where that is provably the
-// descriptor's answer with no Python run (a str-keyed built dict, the owner class's own descriptor on the type, an exact-int
-// `_nslot`; for a write the descriptor's own main-thread test,
-// `get_ident() == native_combat._MAIN_IDENT`, and a value the row holds as
+// write of them goes by the node's handle (the one its native base carries,
+// native_base.h, then the row; aitree.cc owned_get / owned_set), where that
+// is provably the descriptor's answer with no Python run (a str-keyed built
+// dict, the owner class's own descriptor on the type, a row handle; for a write the descriptor's own main-thread test,
+// store_offmain::on_main_thread(), and a value the row holds as
 // given); anything else (a row-less test double, a stale handle, a value
 // the row cannot hold exactly) is the descriptor
 // through PyObject_GetAttr / SetAttr, which validates, coerces or raises
@@ -159,13 +178,13 @@
 // TGCondition `_status` (an int) and ShipClass `_ai` (ai_root with has_ai)
 // -- are OWNED by the rows: nothing is in __dict__ while the row lives. A
 // reference's -2 referent and a kept field's object (the preprocessing
-// instance and method, the EvalFunc: native_combat.OwnedKept*) sit in
+// instance and method, the EvalFunc: the deleted native_combat.OwnedKept*
+// descriptors, now ai_native_objects.cc's kept writers) sit in
 // `<name>_keep`; a child list's unnamed members in `_ais_unnamed`. The
 // walk core reads them from the rows; the host reads a kept field as its
 // descriptor does, with no Python run (kept_value: the row's presence, then
 // the keep). The walk's one write, RandomAI's `_current_child`, is the
-// OwnedRef's main-thread store made in C by owned::ref_store behind the
-// whole stock-descriptor check (current_child_set), else setattr.
+// node record's, made by the draw itself (ai_native_objects.h random_draw).
 //
 // THE CHILD-LIST VERSION AND THE REBIND STASH (Stage 7c Task 3, spec §5;
 // our design). A container's `_ais` has no list object: the row's
@@ -181,8 +200,8 @@
 //
 // THE ROOT LISTS (Stage 5c Task 8; spec R10, plan P20; our design). A
 // root's `_focused_preprocessors` / `_active_nodes` are OWNED by its row
-// (ain_focused / ain_active, AiNode handles, with a set flag;
-// native_combat.RootNodeList): a read is a fresh list (AttributeError while
+// (ain_focused / ain_active, AiNode handles, with a set flag; the deleted
+// native_combat.RootNodeList's rules): a read is a fresh list (AttributeError while
 // never set, so the oracle's `getattr(root, name, ())` default holds), a
 // write takes row-holding nodes only (TypeError otherwise) and replaces
 // `<name>_keep` in the instance dict with a tuple of the members, the root
@@ -192,9 +211,11 @@
 // asks the `store_root_keep` op, which replaces the keep by the same rule
 // (the old tuple released there, at the store statement). An unchanged
 // list writes and asks nothing, so a settled walk makes no op.
-// `ships._deactivate_ai_tree` (native since Stage 9+10 Task B4: ai_walk.h
-// THE TREE DETACH) stores [] by the root end's rule; the AI inspector
-// reads and writes through the descriptor (R16).
+// The tree detach (deactivate_tree below, the deleted Python
+// `ships._deactivate_ai_tree`; C since Stage 9+10 Task B4: ai_walk.h THE
+// TREE DETACH) stores [] by the root end's rule; the AI inspector reads and
+// writes through ai_node_field / ai_node_set_field (ai_native_objects.h;
+// R16).
 //
 // THE NATIVE MEMOS AND THE SELECTTARGET LATCH (Stage 5c Task 4; spec R8,
 // R14; plan P14; pre-flight PF3, PF10; our design). The EvalFunc memo
@@ -204,14 +225,15 @@
 // cache as (instance address, interned method id, arity). The object part
 // is held strongly in the instance's `<name>_keep` slot, so a recorded
 // address cannot be reused while its entry lives. The attributes are views
-// (native_combat.EvalMemoField / ArityCacheField): a read is a fresh
+// (the deleted native_combat.EvalMemoField / ArityCacheField; their rules
+// are the record member's, ai_native_objects.h): a read is a fresh
 // `(fn, key tuple, status)` / `(inst, method str, arity)` or AttributeError,
 // a write takes the whole tuple, and a key or status that is not an exact
 // int within int64 stores NO entry (dropping the previous one, as the dict
 // write replaced it), so a bool, float, NaN or str status is never
 // memoised: a lost saving, never a wrong answer. The walk TESTS both in C
-// when `memo_row` admits the node (owned_fast's conditions for the view,
-// the descriptor's main thread, a live row): `cache[0] is fn and cache[1]
+// when `memo_row` admits the node (the main thread and a live AiNode
+// row; aitree.cc): `cache[0] is fn and cache[1]
 // == key` is the address and the int64s (args that are an exact list or
 // tuple of exact ints are compared in place, with no key tuple built; any
 // other key item is compared as tuple equality compares it, `int == item`),
@@ -224,7 +246,7 @@
 // identity of `_preprocessing_method_keep`), else through the attribute. A memo hit runs no Python. The
 // oracle reads and writes through the views (R16), so both walkers keep the
 // same entries. The SelectTarget gate reads the instance's class flag
-// (ain_pre_inst_damage_event, native_combat._damage_event_flag) for the
+// (ain_pre_inst_damage_event, ai_mutators.cc's damage event flag) for the
 // instance it records (ain_pre_inst_addr): 0, nothing is read; 1 (a
 // class-level plain function), 5a's gate until the sentinel
 // `_dauntless_codeaiset_done` reads true, which sets ain_select_latched,
@@ -245,13 +267,17 @@
 // of their module globals: a patch, wrapper or reassigned `__code__` of one
 // of them is not seen by the walk.
 // Glue with a real Python body of its own (class ii:
-// `_ensure_select_target_initialized` and `_sync_fire_script_target_subsystem`
-// behind their C gates, `fire_ai_done`, `_report_script_error`,
-// `_resolve_dispatch`, `_timed_dispatch`) is still called by its
-// module-global name at the call. `_memoisable_evalfunc` left class ii in
-// Stage 9+10 Task B3: its body is C (evalfunc_verdict.h), run directly; the
-// name is a forwarder for test callers. `_activate_builder` left it in Task
-// B5 the same way (ai_mutators.h).
+// `_report_script_error`, `_resolve_dispatch`, `_timed_dispatch`) is still
+// called by its module-global name at the call. `fire_ai_done` (the root
+// end's) is C, called directly since Ruling OVR-1 (ai_native_objects.h);
+// so is `_sync_fire_script_target_subsystem` behind its C gate since OVR-1
+// slice 3e (host_bindings.h fire_sync). `_memoisable_evalfunc` left
+// class ii in Stage 9+10 Task B3: its body is C (evalfunc_verdict.h), run
+// directly; the name is a forwarder for test callers. `_activate_builder`
+// left it in Task B5 the same way (ai_mutators.h), and
+// `_ensure_select_target_initialized` behind its C gate under Ruling OVR-1
+// (ai_native_objects.h; tests observe it through
+// `ai_set_ensure_select_observer`).
 //
 // THE WALK CORE AND THE BRIDGE (native App layer Stage 5c Task 5; spec R4,
 // R5, R6, R12; plan P1-P3, P6-P8, P12, P19, P21; our design, the SDK sees
@@ -262,8 +288,8 @@
 // arm that needs Python is one op of `HostBridge` in aitree.cc, with the GIL
 // held: a NotStock node's `_DISPATCH_BY_TYPE` handler (`foreign`), the breakdown's
 // `_timed_dispatch` (`timed`), LostFocus (`lost_focus`), the GotFocus flush
-// (`flush_got_focus`), `_on_activated` / `_on_deactivated`
-// (`activation_hook`), the root list's keep (`store_root_keep`, Task 8; P21's
+// (`flush_got_focus`), a condition instance's Activate / Deactivate
+// (`condition_hook`), the root list's keep (`store_root_keep`, Task 8; P21's
 // transitional `root_list` op is gone), the pending list's truncation, the
 // TEST-ONLY observer and the pin release (`unpin`, which takes the pin step
 // first, as every op does: Task 7 review o4). The roster's own arms are two
@@ -304,8 +330,9 @@
 // `eval_conditional` (an EvalFunc on a memo miss: eval_impl's miss body;
 // an answer the int64 row cannot hold is written through the descriptor,
 // which raises), `random_draw` (the untried refill -- `list(ai._ais)` built
-// from the row --, `random.choice` through ai_driver's `random` -- the
-// shared stream, one call per draw in the walk's order --, the remove, the
+// from the row --, CPython's `choice` index drawn from the one game stream
+// (game_rng.h, C runtime phase 2 Task 4; one draw per pick in the walk's
+// order, no Python call) --, the remove, the
 // re-arm, `_current_child`) and `child_entry` (R7: a loop's step after its
 // list was rebound, read from the pin's stash, or at a -2 entry, read
 // through the attribute, with Python's unpacking and errors; the
@@ -406,9 +433,9 @@
 // the previous
 // `_active_nodes` order, SetActive in reached order. The `{id(n) for n in
 // reached}` sets are membership tests by handle. The root's lists are its
-// row's (THE ROOT LISTS above); `ships._deactivate_ai_tree` resets them
-// (the core's detach, Stage 9+10 Task B4) and the AI inspector reads them
-// through the descriptor. Every
+// row's (THE ROOT LISTS above); the tree detach (deactivate_tree below)
+// resets them (the core's detach, Stage 9+10 Task B4) and the AI inspector
+// reads them through ai_node_field. Every
 // LostFocus / GotFocus is called as a script step (below).
 //
 // THE ROSTER BY HANDLE (Stage 5c Task 8; spec R11, R15, plan P10, P12,
@@ -429,9 +456,12 @@
 // `_done_event_fired`, absent until set) tested and set, then "still
 // installed" as the ship row's `ai_root` (re-found through the set index
 // when the walk ran Python; a ship whose row went mid-walk reads not
-// installed); only then the `root_done` op: `getattr(ship, "ClearAI")()`
-// (the attribute: the vector recorder wraps it per ship) else
-// `fire_ai_done(ship, ai)` by global name. A done root already fired, or
+// installed); only then the `root_done` op: an App ship's C ClearAI
+// (method_table.h call_native; Ruling OVR-1 slice 4g: an override,
+// `ClearAI = None` included, is not consulted; the vector recorder sees it
+// at the App-call observer), else, for a ship no App class declares it on,
+// `getattr(ship, "ClearAI")()` when callable, else fire_ai_done's C
+// function. A done root already fired, or
 // replaced, makes no op. THE ROSTER'S HELD SLOTS: the frame's `ship` and `ai`
 // locals are filled only by the first bridge op of that ship's walk (or a
 // roster op), from the roster's object() and THE ROW TABLE, and released
@@ -448,21 +478,23 @@
 // from the row; spec §2 item 6, R1; our design). `node.SetActive()` /
 // `node.SetInactive()` is not called: the core runs the stock body, `if
 // [not] self._is_active_in_tree: return`, the store of True / False in the
-// node's row (owned since Stage 5c Task 2), then the `activation_hook` op,
-// `self._on_activated()` / `self._on_deactivated()` through Python's own
-// method lookup (a subclass's hook is called; ConditionalAI's is the
-// condition SetActive / Activate calls), on an edge only. Every node has a
+// node's row (owned since Stage 5c Task 2), then, on an edge only, the C
+// `_on_activated` / `_on_deactivated` of the node's kind (ConditionalAI's:
+// its conditions' C SetActive / SetInactive; a subclass's own hook is never
+// called, Ruling OVR-1). Every node has a
 // row (P7): 5a's arm calling a test double's own SetActive is gone.
 //
 // `DAUNTLESS_AI_BREAKDOWN`: with the breakdown on, `_dispatch_ai` hands each
-// handler to the Python `_timed_dispatch`: a foreign type's handler, or for
-// a stock kind the ai_driver global `_tick_<kind>` (its forwarder) read by
-// name at that dispatch, which `_timed_dispatch` calls (and so the native
-// body) under a timer. `_AI_BREAKDOWN` is read once per roster run, in its
+// handler to the Python `_timed_dispatch` (the profiler whose table the
+// breakdown report reads; called by name): a foreign type's handler, or for
+// a stock kind its C handler (aitree.cc THE BREAKDOWN'S C HANDLERS: the
+// kind's native body; OVR-1 fix round 2 F4g, no `_tick_<kind>` global is
+// read), which `_timed_dispatch` calls under a timer. `_AI_BREAKDOWN` is read once per roster run, in its
 // prologue, and handed to every root walk of that run (R15; Stage 5c Task
 // 7); any other host entry (aitree_tick, aitree_run, a condition entry)
-// reads it once. Not at each dispatch. The results are the same; the timings carry one
-// Python frame per node that the walk does not have with the breakdown off.
+// reads it once. Not at each dispatch. The results are the same; the timings carry the
+// `_timed_dispatch` frame per node that the walk does not have with the
+// breakdown off.
 // A diagnostic only.
 //
 // THE SCRIPT STEP (native App layer Stage 5a Task 4; our design, the SDK
@@ -879,8 +911,9 @@
 //    type is decided once: a type whose bases are reassigned after its first
 //    walk keeps its first kind until `aitree_kind_cache_clear()`, as its
 //    `_DISPATCH_BY_TYPE` entry kept its handler. With the breakdown on, a
-//    stock kind's handler is read by name (`_tick_<kind>`), where Python
-//    hands `_timed_dispatch` the `_DISPATCH_BY_TYPE` entry.
+//    stock kind's handler is its C handler (never the `_tick_<kind>`
+//    global; OVR-1 fix round 2 F4g), where Python handed
+//    `_timed_dispatch` the `_DISPATCH_BY_TYPE` entry.
 //  - On an exception, Python keeps the frame's locals alive through the
 //    traceback (the frame object) until the caller's `except` clause ends;
 //    the native roster releases them before it returns the error. A
@@ -891,22 +924,28 @@
 
 #include <Python.h>
 
+#include <cstdint>
 #include <span>
+#include <vector>
 
 namespace dauntless::host::aitree {
 
 // The functions above, for host_bindings.cc to add to the module.
 std::span<PyMethodDef> method_defs();
 
-// `ShipClass._deactivate_ai_tree(root)` (Stage 9+10 Task B4, spec §5.2
-// B-E5; the binding `aitree_deactivate_tree`, and Track C's death walk):
+// The tree detach, the deleted Python `ShipClass._deactivate_ai_tree(root)`
+// (Stage 9+10 Task B4, spec §5.2 B-E5). Its callers: the binding
+// `aitree_deactivate_tree`, ships_native.cc retire_ai_tree and Track C's
+// death walk (death_walk.cc):
 // on the main thread, a root with an AiNode row goes to the walk core
 // (ai_walk.h THE TREE DETACH: per node of GetAllAIsInTree on the rows,
 // LostFocus where it has focus, then the SetInactive edge; then the
 // root's two lists emptied), calling Python only for a hook the rows
-// cannot rule out; a root with no row, or the detach off the main thread,
-// runs the old Python body through the attributes (the descriptors queue
-// off-main writes). GIL held; 0, or -1 with a Python error set.
+// cannot rule out; a root with no row runs the old Python body through the
+// attributes, each focused node departing through `_dispatch_lost_focus`'s
+// C body called directly (OVR-1 fix round 2 F4f: a patch of the ai_driver
+// global is seen by Python callers only); off the main thread the detach is
+// refused (AB-2). GIL held; 0, or -1 with a Python error set.
 // THE CALLER'S CONTRACT (B4 review n-2): `root` is borrowed, and the caller
 // must OWN a reference to it for the whole call. The rows path pins each
 // member through the core's frames, but the attribute body holds `root`
@@ -917,12 +956,14 @@ std::span<PyMethodDef> method_defs();
 // swallows the failure (Track C's death walk, as `ShipClass`'s `except
 // Exception`) must swallow only `PyExc_Exception`: a BaseException that is
 // not an Exception propagates, as before.
-// A row-less MEMBER (B4 review n-4): on the main thread it sends the tree
-// to the `tree_nodes` op, which raises R3's TypeError (`_handle_of`) before
-// any hook; off the main thread the attribute body calls the member's own
-// `HasFocus` / `SetInactive` (duck typing, as the old body did). The
-// asymmetry is ruled (B2 review N-4's precedent: the main-thread TypeError
-// is raised up front instead of mid-loop).
+// A row-less MEMBER of a root that has a row (B4 review n-4): it sends the
+// tree to the `tree_nodes` op, which raises R3's TypeError (`_handle_of`)
+// before any hook (B2 review N-4's precedent: the TypeError is raised up
+// front instead of mid-loop). Off the main thread nothing of this runs: the
+// whole detach is refused first (AB-2). Only a root with NO row takes the
+// attribute body (aitree.cc detach_by_attributes), on the main thread: each
+// member's HasFocus is its C function (method_table call_native), its
+// SetInactive the attribute when callable.
 int deactivate_tree(PyObject* root);
 
 // sets.current_manager_sync() made natively (native App layer Stage 3c,
@@ -932,5 +973,21 @@ int deactivate_tree(PyObject* root);
 // native roster, before it reads the set order. GIL held; -1: a Python
 // error is set.
 int sets_manager_sync();
+
+// The handler kind of a node type (aitree_kind_of's answer; the record's
+// ain_kind at construction, ai_native_objects.cc). -1 with an error.
+int node_kind_of(PyObject* type);
+
+// `_h.condition_set_active(cond, on, body)` for C callers (the AI family's
+// C methods): body -1 the C body of the row's kind (cond_hook), 0 / 1
+// TGCondition's / ConditionScript's C body. 0 / -1.
+int condition_set_active(PyObject* cond, bool on, int body);
+
+// `aitree_set_children(h, ids, prios, rebind, old_keep, old_unnamed)` for C
+// callers: a container's `_ais` in one write (a REBIND of a version a loop
+// holds stashes the old content into its pin: THE CHILD-LIST VERSION). 0 /
+// -1.
+int set_children(std::int64_t h, std::vector<std::int64_t> ids, std::vector<std::int64_t> prios,
+                 bool rebind, PyObject* old_keep, PyObject* old_unnamed);
 
 }  // namespace dauntless::host::aitree

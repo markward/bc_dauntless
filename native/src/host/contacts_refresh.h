@@ -8,25 +8,31 @@
 // the deleted Python's order and arithmetic exactly:
 //
 //   no observer or no records: the tuple passed, as is;
-//   the observer's set (observer.GetContainingSet()) not a SetClass: the
-//   tuple passed;
-//   else, the observer's position (`_get_xyz`: its GetTranslate; the
-//   transform store's position where the call reaches the stock fixed
-//   getter (method_getters' verdict), else perception's `_get_xyz` called,
-//   counted `python_positions`: the §12 rule), then per record IN ORDER:
+//   the observer's set (an ObjectClass: its record's, GetContainingSet's C
+//   body, never an instance or patched GetContainingSet; anything else:
+//   observer.GetContainingSet() by attribute) not a SetClass: the tuple
+//   passed;
+//   else, the observer's position (`_get_xyz`: an ObjectClass's is the
+//   transform store's, GetTranslate's C body, never an instance, overriding
+//   or patched GetTranslate; anything else (fallback: not an ObjectClass)
+//   subsystems._get_xyz called by name, counted `python_positions`), then
+//   per record IN ORDER:
 //     its ship a member of the set's contact view (the DISTINCT live ships,
 //     first-entry order: native_roster.h contact_ships), positions read from
 //     the transform store by `_xform` as contact_index.ship_positions_in
 //     reads them (never through an overriding GetWorldLocation): a NEW
 //     record, built as dataclasses.replace builds it (Contact.__new__, the
-//     fields' __dict__ copied, surface_gu replaced: Contact has no
+//     dataclass fields copied, surface_gu replaced: Contact has no
 //     __post_init__, InitVar or init=False field; the guard test is
-//     tests/unit/test_contacts_refresh_native.py), with
+//     tests/unit/test_contacts_refresh_native.py; the field names are
+//     dataclasses.fields()'s, read from the type's __dataclass_fields__ in
+//     C, no Python frame), with
 //       surface_gu = d - r if d > r else 0.0,  d = (dx*dx + dy*dy + dz*dz)
-//       ** 0.5 (pow, as Python's float power calls it), r = the ship's
-//       GetRadius() when its class implements it, else 0.0 (the stock
-//       getter's body where the call reaches it; a class or instance with
-//       its own is called by attribute, counted `python_radii`);
+//       ** 0.5 (pow, as Python's float power calls it), r = an
+//       ObjectClass's record radius (GetRadius's C body: a patch or an
+//       instance GetRadius changes Python callers only); anything else
+//       (fallback: not an ObjectClass) its GetRadius() by attribute when
+//       its class implements it, else 0.0;
 //     any other record (a planet: ship_positions_in lists ships only; a
 //     ship of another set; one that left the set): the SAME record object.
 //   The result is a new tuple (the same objects where kept).
@@ -35,11 +41,11 @@
 // arithmetic rounds as Python's did.
 //
 // Holds no Python object between calls: no table, nothing for the mission
-// resets (only the two counts, zeroed by contacts_refresh_reset_counts).
+// resets (only the one count, zeroed by contacts_refresh_reset_counts).
 //
 // Bindings (install):
 //   contacts_refresh(contacts, observer) -> tuple
-//   contacts_refresh_counts() -> dict      python_positions, python_radii
+//   contacts_refresh_counts() -> dict      python_positions
 //   contacts_refresh_reset_counts()
 #pragma once
 
@@ -48,5 +54,19 @@
 namespace dauntless::host::contacts_refresh {
 
 void install(pybind11::module_& m);
+
+// THE ONE BODY EACH, for perception's verdicts (perception_native.cc; C
+// runtime phase 2 T19b part B slice S5). The GIL held; no C++ exception
+// leaves either; -1 has the Python error set.
+
+// `ship`'s transform-store position, as contact_index.ship_positions_in
+// read it (`_xform`, then the store; a stale handle is StaleHandleError).
+int position_of(PyObject* ship, double out[3]);
+
+// perception._surface_gu(dist_sq, ship): `d - r if d > r else 0.0`, d =
+// dist_sq ** 0.5 (pow), r the radius as described above (an ObjectClass's
+// record; anything else its GetRadius by attribute when its class
+// implements it, else 0.0).
+int surface_gu_of(double dist_sq, PyObject* ship, double* out);
 
 }  // namespace dauntless::host::contacts_refresh

@@ -9,6 +9,7 @@ appears or goes at runtime (a generation bump, as every ship spawn makes)
 is picked up or dropped with no Python step. Bit-exactness against the
 frozen oracle: tests/integration/test_native_articulation_differential.py.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import App
@@ -20,6 +21,7 @@ from engine.appc import native_subsystems
 from engine.appc.ship_iter import iter_non_rock_ships
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers import art_members
 
 SHIPS = 3
 
@@ -55,7 +57,7 @@ def _add_rig(leaf):
     part = articulated_part.ArticulatedPartProperty_Create("test wing")
     part.SetStateAngle("cruise", 10.0)
     part.SetStateAngle("red", 40.0)
-    articulated_part.restore({**articulated_part._BY_LEAF, leaf: (part,)})
+    articulated_part.restore({**articulated_part.snapshot(), leaf: (part,)})
 
 
 def _rigged(ship):
@@ -65,7 +67,7 @@ def _rigged(ship):
 def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
         monkeypatch):
     ships = _world(monkeypatch)
-    snap = dict(articulated_part._BY_LEAF)
+    snap = articulated_part.snapshot()
     leaves = [articulation.leaf_for(s) for s in ships]
     assert len(set(leaves)) >= 2, leaves
     _add_rig(leaves[0])
@@ -80,15 +82,15 @@ def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
         for ship in rigged:
             # Its part is on its way (the getters read the owned native
             # state), and the mirror's table says so.
-            assert "test wing" in ship._articulation_poses
-            assert "test wing" in ship._articulation_transitions
+            assert "test wing" in art_members.poses(ship)
+            assert "test wing" in art_members.transitions(ship)
             assert _h_row(ship)["has_posed_parts"] == 1
         for ship in rigless:
             # Never stepped (tick_ship's "no parts" return): the row's
             # state has neither dict, and no pose table.
             import _dauntless_host as _h
             poses_set, trs_set, bad, poses, trs = _h.combat_art_state(
-                ship.__dict__["_nslot"])
+                handle_of(ship))
             assert (poses_set, trs_set, bad, poses, trs) == (
                 False, False, False, [], []), ship.GetName()
             assert _h_row(ship)["has_posed_parts"] == 0
@@ -98,7 +100,7 @@ def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
 
 def _h_row(ship):
     import _dauntless_host as _h
-    return _h.combat_dump(ship.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(ship))
 
 
 def test_a_rig_added_or_removed_at_runtime_needs_no_python_step(
@@ -107,16 +109,16 @@ def test_a_rig_added_or_removed_at_runtime_needs_no_python_step(
     ship = next(s for s in ships if not _rigged(s))
     _tick(3)
     leaf = articulation.leaf_for(ship)
-    snap = dict(articulated_part._BY_LEAF)
+    snap = articulated_part.snapshot()
     try:
         _add_rig(leaf)          # a generation bump, as a ship spawn makes
         assert _rigged(ship)
         _tick(2)
-        assert "test wing" in ship._articulation_poses
-        moving = dict(ship._articulation_poses)
+        assert "test wing" in art_members.poses(ship)
+        moving = dict(art_members.poses(ship))
     finally:
         articulated_part.restore(snap)
     # The rig is gone again: the part holds where it was, as tick_ship's
     # "no parts" return left it.
     _tick(3)
-    assert ship._articulation_poses == moving
+    assert art_members.poses(ship) == moving

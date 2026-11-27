@@ -9,13 +9,15 @@ generation cap. A chunk is a debris minor in the dead rock's free cloud
 (death.debris_specs, minor-rocks spec §4), so there is no per-death cap here:
 the cloud's own max_debris_per_death (minor_dials) bounds it.
 """
-import math
-import random
-import zlib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
-kMajorMinRadiusGU = 1.0
-kChunkMinRadiusGU = 0.08
+import _dauntless_host as _h
+
+# THE PLAN's constants: their home is C (native/src/host/rocks_native.h; C
+# runtime phase 2 Task 12), bound here by name.
+_K = _h.ROCK_BREAKUP
+kMajorMinRadiusGU = _K["kMajorMinRadiusGU"]
+kChunkMinRadiusGU = _K["kChunkMinRadiusGU"]
 # Remnant + capped small rocks after live test 2026-10-01 (third: the
 # size-mix split scaled every piece from the parent, so a big rock still threw
 # out big pieces). Fractions are of the parent's VOLUME. The remnant is
@@ -27,20 +29,21 @@ kChunkMinRadiusGU = 0.08
 # the range becomes [kTinySmallRadiusMinFrac, kTinySmallRadiusMaxFrac] x the
 # remnant's radius, so small rocks stay smaller than it. Replaces the
 # retired kLarge*/kMedium*/kSmallCount*/kSmallFrac*/kVolumeTotalMax.
-kRemnantFrac = 0.30
-kSmallMaxCount = 12
-kSmallRadiusMinGU = 0.5
-kSmallRadiusMaxGU = 1.5
-kSmallVolumeFrac = 0.70
-kSmallMaxDraws = 48
-kTinySmallRadiusMinFrac = 0.3
-kTinySmallRadiusMaxFrac = 0.9
+kRemnantFrac = _K["kRemnantFrac"]
+kSmallMaxCount = _K["kSmallMaxCount"]
+kSmallRadiusMinGU = _K["kSmallRadiusMinGU"]
+kSmallRadiusMaxGU = _K["kSmallRadiusMaxGU"]
+kSmallVolumeFrac = _K["kSmallVolumeFrac"]
+kSmallMaxDraws = _K["kSmallMaxDraws"]
+kTinySmallRadiusMinFrac = _K["kTinySmallRadiusMinFrac"]
+kTinySmallRadiusMaxFrac = _K["kTinySmallRadiusMaxFrac"]
 # Tuned after live test 2026-10-01 (unbounded generations read as a lagging
-# cascade): a rock whose _rock_generation is already >= kMaxMajorGeneration
+# cascade): a rock whose generation (its record's, rocks_native.h THE ROCK
+# MEMBERS) is already >= kMaxMajorGeneration
 # breaks into chunks and dust only -- its would-be majors become chunks.
 # The old per-death chunk cap retired with rock chunks: debris minors are
 # capped by minor_dials max_debris_per_death instead.
-kMaxMajorGeneration = 1
+kMaxMajorGeneration = _K["kMaxMajorGeneration"]
 # Large remnants listed as targets obstructed E1M2 (Mark's rule, live tests
 # 2026-10-01): only the remnant may be targetable, and only when its
 # BUILT radius is at least this; it then copies the parent's flag. Every
@@ -48,13 +51,13 @@ kMaxMajorGeneration = 1
 kTargetableMinRadiusGU = 2.0
 # 0.8 since the size-mix split (was 0.4): with several large majors, 0.4
 # left sibling pairs overlapping past kGhostMaxTime. Tune by feel.
-kSeparationSpeedGU = 0.8
+kSeparationSpeedGU = _K["kSeparationSpeedGU"]
 # Every major (the remnant and each small rock >= kMajorMinRadiusGU) takes a
 # spread direction: the best of kSpreadCandidates seeded unit vectors, the one
 # farthest from the majors already placed. Random directions nearly always
 # gave one near-parallel pair that never separated (scenario A, 2026-10-01).
 # Chunk-sized pieces stay random.
-kSpreadCandidates = 64
+kSpreadCandidates = _K["kSpreadCandidates"]
 kTumbleRate = 0.5
 # A breakup group (parent, major pieces, killer) ignores collisions
 # pair by pair until that pair's contact spheres are kGhostSeparationMarginGU
@@ -76,75 +79,10 @@ class PieceSpec:
     rank: str                # "remnant" or "small"
 
 
-def _rng(name: str) -> random.Random:
-    return random.Random(zlib.crc32(name.encode("utf-8")))
-
-
-def _tier(r: float) -> str:
-    if r < kChunkMinRadiusGU:
-        return "dust"
-    if r >= kMajorMinRadiusGU:
-        return "major"
-    return "chunk"
-
-
-def _small_radii(rng, parent_r: float, remnant_r: float) -> list:
-    if remnant_r < kSmallRadiusMinGU:
-        lo = kTinySmallRadiusMinFrac * remnant_r
-        hi = kTinySmallRadiusMaxFrac * remnant_r
-    else:
-        lo, hi = kSmallRadiusMinGU, kSmallRadiusMaxGU
-    out = []
-    took = 0.0
-    for _ in range(kSmallMaxDraws):
-        if len(out) >= kSmallMaxCount:
-            break
-        r = min(rng.uniform(lo, hi), remnant_r)
-        v = (r / parent_r) ** 3
-        if took + v > kSmallVolumeFrac:
-            continue
-        took += v
-        out.append(r)
-    return out
-
-
-def _unit(rng) -> tuple:
-    z = rng.uniform(-1.0, 1.0)
-    t = rng.uniform(0.0, 2.0 * math.pi)
-    s = math.sqrt(max(0.0, 1.0 - z * z))
-    return (s * math.cos(t), s * math.sin(t), z)
-
-
-def _spread_unit(rng, placed: list) -> tuple:
-    """Best-candidate sampling: the seeded unit vector, of kSpreadCandidates,
-    whose nearest already-placed direction is farthest away."""
-    if not placed:
-        return _unit(rng)
-    return max((_unit(rng) for _ in range(kSpreadCandidates)),
-               key=lambda c: min(math.dist(c, o) for o in placed))
-
-
-def plan(parent_name: str, parent_radius_gu: float, generation: int = 0) -> list:
-    """`generation` is the PARENT's _rock_generation (0 for a mission rock).
-    Plan order: the remnant first, then the small rocks."""
-    rng = _rng(str(parent_name))
-    R = float(parent_radius_gu)
-    remnant_r = R * kRemnantFrac ** (1.0 / 3.0)
-    sized = [("remnant", remnant_r, kRemnantFrac)]
-    if R > 0.0:
-        sized += [("small", r, (r / R) ** 3)
-                  for r in _small_radii(rng, R, remnant_r)]
-    out = []
-    spread = []
-    for rank, r, v in sized:
-        tier = _tier(r)
-        if tier == "major":
-            offset = _spread_unit(rng, spread)
-            spread.append(offset)
-        else:
-            offset = _unit(rng)
-        out.append(PieceSpec(radius_gu=r, offset=offset, v_ratio=v,
-                             tier=tier, rank=rank))
-    if generation >= kMaxMajorGeneration:
-        out = [replace(p, tier="chunk") if p.tier == "major" else p for p in out]
-    return out
+#: THE PLAN (rocks_native.h; the deleted Python plan and its helpers are
+#: tests/helpers/oracle_rocks.py): `plan(parent_name, parent_radius_gu,
+#: generation=0)` -> [PieceSpec], seeded by crc32(parent_name) in a private
+#: C generator (CPython's random.Random for that seed). `generation` is the
+#: PARENT's generation (its record's; 0 for a mission rock). Plan order: the remnant
+#: first, then the small rocks.
+plan = _h.rock_breakup_plan

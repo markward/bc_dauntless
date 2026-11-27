@@ -21,9 +21,10 @@ the native hit and condition chain. The reference (native App layer Stage
 3b, Task 5: no longer ``DAUNTLESS_NATIVE_COMBAT=0``) runs the kernels' frozen
 oracles (tests/helpers/oracle_k*.py) in place of K0, K2, K3 and K4, and the
 engine's live Python damage path in place of the native chain: its entries
-(``native_combat.apply_hit``, ``set_condition``, ``damage_system``) refuse
-every call, so the body a refused call takes answers it (spec
-2026-11-13-native-app-stage3b-weapons-design.md §4.5).
+(``native_combat.apply_hit``, ``damage_system``) refuse every call, so the
+body a refused call takes answers it (spec
+2026-11-13-native-app-stage3b-weapons-design.md §4.5); a condition write has
+no Python body since C runtime phase 2 Task 9 and is native in both arms.
 """
 import sys
 
@@ -54,9 +55,8 @@ def arm(request, monkeypatch):
     not counted either. Native, the native chain must have done some of the
     work; the reference, none."""
     native = request.param == "native"
-    if not nc.available():
+    if not (not nc.missing_bindings()):
         pytest.skip("native combat bindings not built")
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     nc.reset()
     if not native:
         install_oracles(monkeypatch)    # the damage entries refuse too
@@ -64,7 +64,9 @@ def arm(request, monkeypatch):
     counts = nc.damage_counts()
     done = native_damage_done(counts)
     if native:
-        assert done > 0, counts
+        # A condition write is the native chain's in both arms (C runtime
+        # phase 2 Task 9): a beat of scripted condition writes alone counts.
+        assert done + counts["conditions"] > 0, counts
     else:
         assert done == 0, counts
     nc.reset()
@@ -242,6 +244,11 @@ def test_e3m1_a_knocked_out_ship_is_repaired_and_nobody_dies():
     assert _alive(geronimo) and geronimo.IsInvincible()
 
 
+# The native arm only (T20 slice 20-J): the collision stage's damage entries
+# are C in every arm (collision_stops.h THE DAMAGE ENTRY; no Python body), so
+# a Python-reference arm cannot take them. Before, the deleted Python pair
+# loop called combat.apply_hit, which the reference arm's oracles answered.
+@pytest.mark.parametrize("arm", ["native"], indirect=True)
 def test_e3m1_a_collision_damages_the_invincible_player():
     """StartSimulation makes the player invincible and installs
     PlayerCollisionHandler. A crash still damages the player (the original
@@ -262,7 +269,10 @@ def test_e3m1_a_collision_damages_the_invincible_player():
     player.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
     hull = player.GetHull()
     before = hull.GetCondition()
-    collisions.resolve_collisions([player, rammer])
+    # The production stage over the mission's sets (T20 slice 20-J deleted
+    # the Python pair loop): the player and the rammer meet.
+    hits = collisions.tick_collisions(0.0)
+    assert {player, rammer} in [{h[0], h[1]} for h in hits]
     headless_mission.tick(1.0 / 60.0)
     assert hull.GetCondition() < before
     assert player.IsInvincible()                       # the handler re-armed it

@@ -6,17 +6,21 @@ Mocks the renderer and audio; asserts mutual-exclusivity (no tick has
 both a shield_hit call and a hit_vfx descriptor pushed for the same
 impact) and asserts the severity sequence.
 """
-# Their targets are duck-typed fakes with no mirror row: since native App
-# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
-# no_row, the call does nothing), so these pin the Python body itself,
-# combat._apply_hit (kept: the class / unrepresentable / reentrant /
-# pre-configure path).
+# Their targets are duck-typed fakes with no mirror row (native App layer
+# Stage 3e Task 6: combat.apply_hit refuses those, damage_refusals no_row),
+# so these pin the Python reference itself: the deleted combat._apply_hit,
+# frozen as tests/helpers/oracle_apply_hit.py (C runtime phase 2 Task 12).
+# tests/integration/test_native_damage_differential.py holds the native
+# entry to that reference, step for step.
+from tests.helpers import oracle_apply_hit  # noqa: E402
 import pytest
 
 from engine.appc import combat, hit_feedback, hit_vfx, camera_shake
 from engine.appc.hit_feedback import Severity
 from engine.appc.math import TGPoint3
 from engine.appc import effect_queue
+from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 
 # ── fixtures ───────────────────────────────────────────────────────────────
@@ -61,13 +65,14 @@ class _Sensors:
         return 1000.0
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, hull, shields, sensors):
-        self._hull = hull
+        super().__init__()
+        ship_members.put(self, _hull=hull)
         self._shields = shields
         self._sensors = sensors
         self._loc = TGPoint3(0.0, 0.0, 0.0)
-    def GetHull(self): return self._hull
+    def GetHull(self): return ship_members.get(self, "_hull")
     def GetShields(self): return self._shields
     def GetWorldLocation(self): return self._loc
     def GetSubsystems(self):
@@ -186,7 +191,7 @@ def test_severity_sequence_shield_then_hull_then_critical(setup):
     for tick in range(10):
         host_before = host.presented
         snap_before = hit_vfx.snapshot()
-        combat._apply_hit(ship, damage=30.0, hit_point=point,
+        oracle_apply_hit.apply_hit(ship, damage=30.0, hit_point=point,
                           source=None,
                           normal=TGPoint3(0.0, 1.0, 0.0),
                           ship_instances=ship_instances)
@@ -210,7 +215,7 @@ def test_camera_shake_fires_only_when_target_is_player(monkeypatch):
         set_player(ship)
         camera_shake.reset()
         for _ in range(5):
-            combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
+            oracle_apply_hit.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
                               source=None, normal=None)
             effect_queue.boundary()             # the tick boundary
         energy_when_player = camera_shake.get_energy()
@@ -220,7 +225,7 @@ def test_camera_shake_fires_only_when_target_is_player(monkeypatch):
         set_player(make_ship("Other", 50.0))
         camera_shake.reset()
         for _ in range(5):
-            combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
+            oracle_apply_hit.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
                               source=None, normal=None)
             effect_queue.boundary()             # the tick boundary
         assert camera_shake.get_energy() == 0.0

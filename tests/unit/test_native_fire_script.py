@@ -26,6 +26,8 @@ systems' rows and owned fields, the fire events in delivery order, the
 mirror's counters moved), so what those calls did is compared, not that they
 were made. Plus Review Focus 4 (a callback that removes the target
 mid-Update) and 5 (a FireScript method patched after a native call)."""
+from tests.helpers import ship_members
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
 import re
@@ -64,9 +66,21 @@ def _reset_app_state():
     App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
+def PhysicsObjectClass_Cast(obj):
+    """A Python stand-in named as the deleted body, on App for BOTH sides:
+    C runtime phase 2 Task 8 made the cast a C function, which makes no
+    Python frame, and the scenes' facts (the predict path reached, a target
+    that is not physics) read the cast's frame and argument. The SDK script
+    and the native Update both call ``App.PhysicsObjectClass_Cast`` at the
+    call (app_call), so both reach this, as both reached the deleted body."""
+    from engine.appc import objects
+    return objects.PhysicsObjectClass_Cast(obj)
+
+
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
     monkeypatch.setattr(ai_native, "_force_python", False)
+    monkeypatch.setattr(App, "PhysicsObjectClass_Cast", PhysicsObjectClass_Cast)
     _reset_app_state()
     ai_native.reset_stats()
     yield
@@ -106,6 +120,30 @@ _STAND_INS = {n: _stand_in(n) for n in (
 def _put(obj, name, ret=None, effect=None):
     setattr(obj, name, types.MethodType(_STAND_INS[name],
                                         _Holder(obj, ret, effect)))
+
+
+def _route_to_stand_ins(obj, name, args, body):
+    """The TEST-ONLY App-call observer (``method_table_set_call_observer``,
+    OVR-1 slice 3e): a native App call on an object carrying a stand-in for
+    that method (_put) runs the stand-in, as a Python caller does, so the
+    recorder logs it (sys.setprofile) and its effect stays the scene's;
+    every other call runs its C function (body). Installed for both builds
+    alike (_stand_ins_for_native_calls)."""
+    own = getattr(obj, "__dict__", None)
+    m = own.get(name) if isinstance(own, dict) else None
+    if isinstance(m, types.MethodType) and isinstance(m.__self__, _Holder):
+        return m(*args)
+    return body(obj, *args)
+
+
+@pytest.fixture(autouse=True)
+def _stand_ins_for_native_calls():
+    """The native Update calls the App methods' C functions (method_table::
+    call_native), never an instance attribute: the stand-ins reach it
+    through the TEST-ONLY App-call observer instead (_route_to_stand_ins)."""
+    _h.method_table_set_call_observer(_route_to_stand_ins)
+    yield
+    _h.method_table_set_call_observer(None)
 
 
 # ── The call recorder ───────────────────────────────────────────────────────
@@ -218,6 +256,12 @@ def _canon_id(obj_id):
     return ("id", _canon(App.TGObject_GetTGObjectPtr(obj_id)))
 
 
+#: C functions installed as App methods under another name: the SDK
+#: side's GetRandomNumber is the C game generator's builtin (C runtime phase
+#: 2 Task 4), seen as a c_call; the native side draws it with no call event.
+_C_NAMES = {"rng_get_random_number": "GetRandomNumber"}
+
+
 class _Recorder:
     def __init__(self):
         self.calls = []
@@ -225,18 +269,26 @@ class _Recorder:
         # C method getter, Stage 4b: GetConditionPercentage, IsDisabled, ...):
         # seen, never compared (a native caller makes no such event).
         self.c_calls = set()
+        # Every recorded name, Python call or C call, in call order (seen,
+        # never compared: a fact that reads a C method's place in the SDK's
+        # sequence -- GetDisabledPercentage is C since C runtime phase 2
+        # Task 9 -- reads it here).
+        self.order = []
 
     def __call__(self, frame, event, arg):
         if event == "c_call":
             name = getattr(arg, "__name__", None)
+            name = _C_NAMES.get(name, name)
             if name in _RECORDED:
                 self.c_calls.add(name)
+                self.order.append(name)
             return
         if event != "call":
             return
         code = frame.f_code
         if code.co_name not in _RECORDED:
             return
+        self.order.append(code.co_name)
         loc = frame.f_locals
         names = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
         receiver = loc.get("self", "<fn>") if names and names[0] == "self" \
@@ -278,11 +330,11 @@ def _state(inst):
 
 
 def _rng_state():
-    return (App.g_kSystemWrapper._rng.getstate(), random.getstate())
+    return (_h.rng_state(), random.getstate())
 
 
 def _set_rng_state(s):
-    App.g_kSystemWrapper._rng.setstate(s[0])
+    _h.rng_setstate(s[0])
     random.setstate(s[1])
 
 
@@ -514,15 +566,13 @@ class _Scene:
             self.target.SetAngleAxisRotation(angle, axis)
         if isinstance(self.target, PhysicsObjectClass):
             self.target.SetVelocity(velocity)
-            # A ship's `_acceleration` is owned by its row (Stage 3c): an
-            # attribute write; "missing" is a ship's None, and a plain
-            # physics object's absent attribute (the class default).
-            if accel_mode == "tuple":
-                self.target._acceleration = accel
-            elif accel_mode == "none" or isinstance(self.target, ShipClass):
-                self.target._acceleration = None
-            else:
-                self.target.__dict__.pop("_acceleration", None)  # owned-guard: a row-less or handed-back value, or a test fixture
+            # A ship's acceleration is its native record's member (T20 slice
+            # 20-M2): the record's test-only write; "none" and "missing" are
+            # a ship's None. A plain physics object's is never set and reads
+            # zeros (it has no such member to write).
+            if isinstance(self.target, ShipClass):
+                ship_members.put(self.target, _acceleration=(
+                    accel if accel_mode == "tuple" else None))
         if opt.get("visibility"):
             sen = self.ours.GetSensorSubsystem()
             sen.SetCondition(sen.GetMaxCondition()
@@ -661,8 +711,8 @@ def _effects(scene, log, counts_before):
 def _step_both(sdk, nat, step_rng_seed, monkeypatch, perturb=True):
     """One Update of each build under the same world change (made here
     unless `perturb` is False: the caller made it); returns the two
-    (outcome, calls, state, rng, digest, c_calls) records (c_calls: seen
-    only, never compared)."""
+    (outcome, calls, state, rng, digest, c_calls, order) records (c_calls
+    and order: seen only, never compared)."""
     out = []
     rng0 = _rng_state()
     for scene, native in ((sdk, False), (nat, True)):
@@ -684,7 +734,7 @@ def _step_both(sdk, nat, step_rng_seed, monkeypatch, perturb=True):
         out.append((result, rec.calls, _state(scene.inst),
                     _rng_state(), (scene.digest(),
                                    _effects(scene, log, counts)),
-                    rec.c_calls))
+                    rec.c_calls, rec.order))
     monkeypatch.setattr(ai_native, "_force_python", False)
     return out
 
@@ -877,7 +927,7 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
         ai_sensor_gate.install_ai_sensor_gate()
     seed = sum(map(ord, scene_name))
     random.seed(seed)
-    App.g_kSystemWrapper._rng.seed(seed)
+    App.g_kSystemWrapper.SetRandomSeed(seed)
     sdk = _Scene("A", opt)
     nat = _Scene("B", opt)
     seen_calls = set()
@@ -906,7 +956,8 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
         if rated - keys and "ChooseTargetSubsystem" in names:
             facts.add("pruned")
         rated = keys
-        if "GetTargetSubsystem" in names:
+        # A C method since C runtime phase 2 Task 13: seen as a c_call.
+        if "GetTargetSubsystem" in names or "GetTargetSubsystem" in a[5]:
             facts.add("player target kept" if a[2].get("idTargetedSubsystem")
                       else "player target dropped"
                       if sdk.ours.GetTargetSubsystem() is not None
@@ -947,9 +998,10 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
             facts.add("weapons emptied")
         # WeaponTooDangerous' verdict: configuring goes on (the tractor
         # cast is next) only when it was not too dangerous.
-        for i, n in enumerate(names):
+        order = a[6]
+        for i, n in enumerate(order):
             if n == "GetDisabledPercentage":
-                nxt = names[i + 1] if i + 1 < len(names) else None
+                nxt = order[i + 1] if i + 1 < len(order) else None
                 too_dangerous[nxt == "TractorBeamSystem_Cast"] += 1
     stats = ai_native.stats()["fire"]
     # Every native-side step ran the native Update; the SDK side never did.
@@ -1014,6 +1066,38 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
         assert "ZeroDivisionError" in raised, raised
     if scene_name == "torp_bad_script":
         assert "UnboundLocalError" in raised, raised
+
+
+def test_weapon_too_dangerous_reads_the_targets_c_containing_set(
+        monkeypatch):
+    """Ruling OVR-3 (Mark's option A): the native WeaponTooDangerous calls
+    the App methods it reaches on App objects -- here the target's
+    GetContainingSet -- as their C functions, so an instance attribute
+    shadowing one is never called by the native Update (the SDK body, a
+    Python caller, still calls it). The disable_only scene reaches the test
+    with torpedoes in flight at the target."""
+    scene = _Scene("Wtd", _SCENES["disable_only"])
+    real = scene.target.GetContainingSet
+    calls = []
+
+    def shadow():
+        calls.append(1)
+        return real()
+    scene.target.GetContainingSet = shadow
+    for seed in range(40):
+        scene.perturb(random.Random(seed))
+        scene.inst.bAttackDisabledSubsystems = 0
+        monkeypatch.setattr(ai_native, "_force_python", False)
+        scene.inst.Update(0.0)
+    native_calls = len(calls)
+    monkeypatch.setattr(ai_native, "_force_python", True)
+    for seed in range(40):
+        scene.perturb(random.Random(seed))
+        scene.inst.bAttackDisabledSubsystems = 0
+        scene.inst.Update(0.0)
+    monkeypatch.setattr(ai_native, "_force_python", False)
+    assert native_calls == 0
+    assert len(calls) > 0          # the SDK body reaches the shadow
 
 
 def test_a_target_destroyed_by_the_volley_mid_update(monkeypatch):
@@ -1439,10 +1523,10 @@ def test_fire_script_reads_row_acceleration():
     nc.configure({})
     try:
         ship = App.ShipClass_Create("Accel")
-        assert "_nslot" in ship.__dict__
-        ship._acceleration = (1.0, 2.0, 3.0)
+        assert handle_of(ship) is not None
+        ship_members.put(ship, _acceleration=(1.0, 2.0, 3.0))
         assert _h.combat_ai_fire_read_acceleration(ship) == (1.0, 2.0, 3.0)
-        ship._acceleration = None
+        ship_members.put(ship, _acceleration=None)
         assert _h.combat_ai_fire_read_acceleration(ship) == (0.0, 0.0, 0.0)
     finally:
         nc.reset()
@@ -1457,13 +1541,18 @@ def _reader_modes_ships(mode, monkeypatch):
     from tests.helpers.rowless import forget_row
     if mode == "preconfigure":
         nc._unconfigure()
-    ship = App.ShipClass_Create("Reader")
-    ship._acceleration = (1.0, 2.0, 3.0)
-    ship.SetVelocity(TGPoint3(4.0, 5.0, 6.0))
+    # Before configure() a bare ship: ShipClass_Create's slot setters refuse
+    # a ship with no native record (C runtime phase 2 Task 13).
+    ship = App.ShipClass() if mode == "preconfigure" \
+        else App.ShipClass_Create("Reader")
+    ship_members.put(ship, _acceleration=(1.0, 2.0, 3.0))
+    # The record's write (PhysicsObjectClass's): ShipClass.SetVelocity
+    # refuses a ship with no native record (ruling T14-1).
+    App.PhysicsObjectClass.SetVelocity(ship, TGPoint3(4.0, 5.0, 6.0))
     if mode == "rowless":
         forget_row(ship)
     if mode == "preconfigure":
-        assert "_nslot" not in ship.__dict__
+        assert handle_of(ship) is None
     return ship
 
 

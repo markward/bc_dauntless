@@ -12,6 +12,8 @@ the publish, a freed and reused slot) reads live inside the window too.
 combat_stress with 2 ships, GameLoop(owns_boundary=False), and the host's
 whole-tick body (host_loop._run_frame_sim's _whole_tick) called by hand.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -26,7 +28,7 @@ from engine.appc import ai_driver, effect_queue
 from engine.appc.ships import ShipClass
 from engine.core.loop import TICK_DELTA, GameLoop
 from engine.rocks import motion as rock_motion
-from tests.helpers import bc_assets, headless_mission
+from tests.helpers import bc_assets, headless_mission, hit_present_spy
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_motion_published"),
@@ -73,11 +75,11 @@ def _live(ship):
 
 
 def _read(ship):
-    return _hex(_h.combat_pose_read(ship.__dict__["_nslot"]))
+    return _hex(_h.combat_pose_read(handle_of(ship)))
 
 
 def _published(ship):
-    h = ship.__dict__["_nslot"]
+    h = handle_of(ship)
     for row_h, pos, rot, _vel in _h.combat_motion_published()[1]:
         if row_h == h:
             return _hex((pos, rot))
@@ -155,17 +157,17 @@ def test_handler_after_combat_reads_live(fight, monkeypatch):
     enemy = _ship("Enemy-1")
     sentinel = object()
     got = []
-    real_deliver = effect_queue._DELIVER
 
+    # FIRE_SOUND is a native delivery since C runtime phase 2 Task 11: the
+    # drain's TEST-ONLY stub stands in for it (replacing _DELIVER no longer
+    # reaches the native body).
     def fire_sound(bank):
         if bank is not sentinel:
-            return real_deliver[effect_queue.FIRE_SOUND](bank)
+            return hit_present_spy.play_fire_sound(bank)
         enemy.SetTranslateXYZ(*FAR)
         got.append((_h.combat_motion_published_open(), _read(enemy),
                     _live(enemy)))
-    deliver = list(real_deliver)
-    deliver[effect_queue.FIRE_SOUND] = fire_sound
-    monkeypatch.setattr(effect_queue, "_DELIVER", tuple(deliver))
+    hit_present_spy.on_fire_sound(monkeypatch, fire_sound)
 
     def post():
         assert effect_queue.deferring()
@@ -278,7 +280,7 @@ def synthetic():
 
 
 def _publish(nc, *ships):
-    _h.combat_motion_publish([nc.slot(s) for s in ships], 1)
+    _h.combat_motion_publish([nc._h.handle_of(s) for s in ships], 1)
     assert _h.combat_motion_published_open()
 
 
@@ -304,7 +306,7 @@ def test_mid_combat_teleport_k4_reads_published(synthetic):
         assert scan.ok
         assert [id(x) for x in scan.ships] == [id(x) for x in ships]
         # max_count 2: the player's slot and the nearest other ship's.
-        idx, refused = _h.combat_k4_eligible(nc.slot(player), 2,
+        idx, refused = _h.combat_k4_eligible(nc._h.handle_of(player), 2,
                                              de.PROX_WEIGHT, de.SIZE_WEIGHT)
         assert refused is None
         return idx
@@ -325,8 +327,8 @@ def test_mid_combat_teleport_can_detect_reads_published(synthetic):
         s = App.ShipClass_Create("Galaxy")
         s.SetTranslateXYZ(x, 0.0, 0.0)
         sensors = SensorSubsystem("Sensors")
-        sensors._max_condition = 100.0
-        sensors._condition = 100.0
+        _sm.put(sensors, _max_condition=100.0)
+        _sm.put(sensors, _condition=100.0)
         sensors.SetBaseSensorRange(2000.0)
         s.SetSensorSubsystem(sensors)
         pSet.AddObjectToSet(s, name)
@@ -334,7 +336,7 @@ def test_mid_combat_teleport_can_detect_reads_published(synthetic):
     obs, tgt = ships
 
     def detects():
-        return _h.combat_can_detect(nc.slot(obs), nc.slot(tgt), 0.0, False,
+        return _h.sensor_kernel_can_detect(nc._h.handle_of(obs), nc._h.handle_of(tgt), 0.0, False,
                                     apply_concealment=False)
     assert detects()                # the scene detects at 100 GU
     _publish(nc, *ships)

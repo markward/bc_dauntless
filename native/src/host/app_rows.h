@@ -1,8 +1,8 @@
 // native/src/host/app_rows.h
 //
 // What a C reader of an App object's native state needs without running
-// Python: the object's combat-mirror row handle (its instance dict's
-// "_nslot"), the transform store's stale-handle error, and a fresh
+// Python: the object's combat-mirror row handle (the handle its native base
+// carries, native_base.h), the transform store's stale-handle error, and a fresh
 // TGMatrix3 to return. Shared by the native combat scans (host_bindings.cc,
 // where the handle readers were file-local until Stage 4b) and the C method
 // getters (method_getters.cc; native App layer Stage 4b, spec
@@ -16,64 +16,31 @@
 
 #include "dauntless/combat/mirror.h"
 #include "instance_dict.h"
+#include "native_base.h"
 
 namespace dauntless::host {
 
-// "_nslot", interned: the instance-dict key of an object's mirror handle
-// (native_combat.register writes it; kind in bits >= 60). Retry-safe
-// (nullptr with MemoryError until it succeeds); interned at module init by
-// method_getters::init_names(), which fails the import instead, so its
-// readers below, which clear errors, never see nullptr.
-inline PyObject* nslot_name() {
-    static PyObject* n = nullptr;
-    if (n == nullptr) n = PyUnicode_InternFromString("_nslot");
-    return n;
-}
-
-// `d`'s "_nslot" as a handle of `kind`, or -1 (none, not an int, or another
-// kind). Never leaves an error set. `d` an exact dict.
-inline std::int64_t k0_handle(PyObject* d, std::int64_t kind) {
-    PyObject* hs = PyDict_GetItemWithError(d, nslot_name());
-    if (hs == nullptr || !PyLong_Check(hs)) {
-        PyErr_Clear();
-        return -1;
-    }
-    const long long v = PyLong_AsLongLong(hs);
-    if (v == -1 && PyErr_Occurred()) {
-        PyErr_Clear();
-        return -1;
-    }
-    return (v >= 0 && (v >> 60) == kind) ? v : -1;
+// `o`'s row handle when it names a row of `kind`, else -1: the handle the
+// object carries in its native base (native_base.h; C runtime phase 2
+// Task 5: it replaced the instance dict's "_nslot"). Runs no Python, never
+// leaves an error set.
+inline std::int64_t row_handle(PyObject* o, std::int64_t kind) {
+    return native_base::handle_of(o, static_cast<dauntless::combat::Kind>(kind));
 }
 
 // native_combat._dmg_handle(o, kind): 1 with `*h` (-1 for None); 0 the
-// mirror cannot name it (None in Python); -1 not decided here (no error
-// set): an object with no plain instance dict, a non-int `_nslot`.
+// mirror cannot name it (None in Python: no row of `kind`, or `o` is no
+// NativeBase). The old -1 ("not decided here": no plain instance dict, a
+// non-int `_nslot`) cannot arise since the handle lives in the base; the
+// callers' -1 branches are kept for their own other reasons.
 inline int dmg_fast_handle(PyObject* o, dauntless::combat::Kind kind,
                            std::int64_t* h) {
     if (o == Py_None) {
         *h = -1;
         return 1;
     }
-    if (_PyObject_GetDictPtr(o) == nullptr) return -1;
-    PyObject* d = k2_dict_of(o);
-    if (d == nullptr) return -1;
-    PyObject* s = PyDict_GetItemWithError(d, nslot_name());
-    if (s == nullptr) {
-        if (PyErr_Occurred()) {
-            PyErr_Clear();
-            return -1;
-        }
-        return 0;
-    }
-    if (!PyLong_CheckExact(s)) return -1;
-    int overflow = 0;
-    const long long v = PyLong_AsLongLongAndOverflow(s, &overflow);
-    if (overflow != 0 || (v == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return -1;
-    }
-    if (v < 0 || ((v >> 60) & 7) != static_cast<long long>(kind)) return 0;
+    const std::int64_t v = native_base::handle_of(o, kind);
+    if (v < 0) return 0;
     *h = v;
     return 1;
 }

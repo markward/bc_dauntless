@@ -14,16 +14,19 @@ hull rim.
 See ``docs/reference/instrumented_experiments/hardpoint_handling_research.md``
 section "Bug D" for the full investigation.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import PhaserProperty
 from engine.appc.subsystems import PhaserBank
+from tests.helpers.art_ship import ArtShip
 
 
-class _StubShip:
+class _StubShip(ArtShip):
     """Minimal ship stand-in: identity rotation, origin position."""
     def __init__(self):
+        super().__init__()
         self._loc = TGPoint3(0.0, 0.0, 0.0)
         self._rot = TGMatrix3()  # identity by default
     def GetWorldLocation(self): return self._loc
@@ -45,7 +48,7 @@ def _galaxy_dorsal1_bank():
     prop.SetArcHeightAngles(-0.052360, 1.047198)
     bank.SetProperty(prop)
     # Attach to a stub ship at origin (identity rotation).
-    bank._parent_ship = _StubShip()
+    _sm.put(bank, _parent_ship=_StubShip())
     return bank
 
 
@@ -105,7 +108,7 @@ def test_emit_point_for_length_zero_emitter_collapses_to_position():
     prop.SetOrientation(TGPoint3(0.0, 1.0, 0.0), TGPoint3(0.0, 0.0, 1.0))
     prop.SetLength(0.0)
     bank.SetProperty(prop)
-    bank._parent_ship = _StubShip()
+    _sm.put(bank, _parent_ship=_StubShip())
     target = TGPoint3(5.0, 5.0, 5.0)
     emit = bank._strip_emit_position(target)
     assert (round(emit.x, 6), round(emit.y, 6), round(emit.z, 6)) == (0.0, 1.0, 0.0)
@@ -116,7 +119,7 @@ def test_set_property_mirrors_up_axis_onto_subsystem():
     prop = PhaserProperty("DorsalPhaser1")
     prop.SetOrientation(TGPoint3(-1.0, 0.0, 0.0), TGPoint3(0.0, 0.0, 1.0))
     bank.SetProperty(prop)
-    assert (bank._up.x, bank._up.y, bank._up.z) == (0.0, 0.0, 1.0)
+    assert (_sm.get(bank, '_up').x, _sm.get(bank, '_up').y, _sm.get(bank, '_up').z) == (0.0, 0.0, 1.0)
 
 
 def test_set_property_mirrors_width_onto_subsystem():

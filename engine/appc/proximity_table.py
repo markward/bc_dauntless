@@ -43,9 +43,9 @@ while the epoch is the one its build recorded and App.g_kSetManager's set
 dict is the one it was built from (a manager swap is not a write). No
 per-tick key: a quiet pass reads no set.
 
-Pairs the store cannot test -- an object or anchor that answers
-GetWorldLocation itself, a check registered with an explicit anchor -- are
-always reported, and Python runs them in their place in the order.
+Pairs the store cannot test -- an object or anchor that is no ObjectClass
+(a debris chunk), a check registered with an explicit anchor -- are always
+reported, and Python runs them in their place in the order.
 """
 import _dauntless_host as _h
 
@@ -62,10 +62,12 @@ def epoch() -> int:
     return _h.proximity_epoch()
 
 
-# Is `obj`'s GetWorldLocation exactly its transform-store slot? False for
-# anything that answers GetWorldLocation itself (DebrisChunk, subsystems,
-# bridge objects, test doubles): those must be asked. C's (the build's own
-# read since B3), so the pass and GetNearObjects (planet.py) share one rule.
+# Is `obj`'s location the transform store's? Decided by TYPE (Ruling
+# CPA-28): True for an ObjectClass with a native record, whatever its class
+# or instance says GetWorldLocation is (native code ignores the override);
+# False for anything that is no ObjectClass (DebrisChunk, subsystems, bridge
+# objects): those must be asked. C's (the build's own read since B3), so the
+# pass and GetNearObjects (planet.py) share one rule.
 location_is_stored = _h.proximity_location_is_stored
 
 # ProximityCheck.SetTriggerType(obj, tt) re-armed `obj` on `check`: patch

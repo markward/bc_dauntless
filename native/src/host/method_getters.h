@@ -4,7 +4,11 @@
 // spec docs/superpowers/specs/2026-11-15-native-app-stage4a-getters-design.md
 // §2.2-2.3). BC's SWIG layer bound each App method straight onto an Appc C
 // function, so an SDK call ran no Python frame; this is that binding for our
-// App classes. The install table is engine/appc/c_getters.py.
+// App classes. The install table is C's: the generated per-family method
+// tables (method_table.h, methods/<family>.def; C runtime phase 2 Task 6),
+// installed by engine/appc/c_getters.py through install_method, whose three
+// kinds are the install cores below (a SLOT, a GLOBAL_CALL, a C function).
+// The install_* functions here are those cores' test surface.
 //
 // install_slot_getter(cls, method_name, attr_name, doc) puts on `cls` a real
 // method_descriptor (PyDescr_NewMethod, METH_NOARGS) named `method_name`.
@@ -54,14 +58,15 @@
 //
 // install_fixed_getter(cls, method_name, getter_id, doc) (Stage 4b; spec
 // docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md
-// §2.1) puts on `cls` a method_descriptor bound to one C function from
-// method_getters.cc's fixed table (kFixed), METH_NOARGS or METH_O (or
+// §2.1) puts on `cls` a method_descriptor bound to one C function, a
+// method table entry's (its id "Class.Name") or a test entry's
+// (method_getters.cc kTestFixed), METH_NOARGS or METH_O (or
 // METH_FASTCALL | METH_KEYWORDS for a body with optional arguments,
 // PhysicsObjectClass.GetVelocity's `space`): a getter
 // whose body is its own C code (a store or row read, a computation). The
 // function carries no per-install state, so it is the same for every class
-// it is installed on; an unknown getter_id raises KeyError. The table is
-// engine/appc/c_getters.py's _fixed(). method_getters.cc builds with
+// it is installed on; an unknown getter_id raises KeyError. method_getters.cc
+// builds with
 // -ffp-contract=off, so its float arithmetic rounds as Python's does.
 //
 // Python surface (raw METH_FASTCALL):
@@ -98,8 +103,8 @@ int init_names();
 // `self._velocity` (PhysicsObjectClass's OwnedPoint) and `self._acceleration`
 // (ShipClass's OwnedOptTuple), read exactly as the field's descriptor reads
 // it: the owned-read helpers the C getters use (spec 4b §2.2): the row while
-// the object has one, else the dict (no mirror flag: an object has `_nslot`
-// only while its row is pushed, Stage 7a D1). For the native AI readers in
+// the object has one, else the dict (no mirror flag: an object carries a
+// row handle only while its row is pushed, Stage 7a D1; native_base.h). For the native AI readers in
 // host_bindings.cc (avoid::read_velocity, fire::read_acceleration). 1: the
 // row's value (three doubles in xyz; the
 // tuple's floats in *vals, non-empty); 0: the value the read gave, a new

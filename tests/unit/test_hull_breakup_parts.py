@@ -7,8 +7,12 @@ inside the part. Throttled per ship (kBreakupCheckInterval).
 """
 import pytest
 
+import _dauntless_host as _h
+
 from engine import host_io
 from engine.appc.math import TGPoint3, TGMatrix3
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 class _Sub:
@@ -22,18 +26,12 @@ class _Sub:
     def IsDestroyed(self): return self.condition <= 0.0
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, radius=3.5, subs=()):
-        self._r = radius; self._subs = list(subs)
-        self._loc = TGPoint3(0, 0, 0); self._rot = TGMatrix3()
-        self._articulation_poses = {}
-    def GetRadius(self): return self._r
-    def GetWorldLocation(self): return self._loc
-    def GetWorldRotation(self): return self._rot
-    def GetVelocity(self): return TGPoint3(0, 0, 0)
-    def GetMass(self): return 120.0
-    def GetScale(self): return 1.0
-    def GetHull(self): return None
+        super().__init__()
+        self._subs = list(subs)
+        self.SetRadius(radius); self.SetMass(120.0)   # the record's: C reads it
+        art_members.put(self, poses={})
     def _iter_subsystems(self): return iter(self._subs)
 
 
@@ -56,15 +54,15 @@ def _part(part, chunk_iid, voxels, lo, hi, total=4000):
 @pytest.fixture
 def spawns(monkeypatch):
     """debris_chunk.spawn replaced by a recorder; returns the call list."""
-    from engine.appc import debris_chunk
     calls = []
 
-    def fake_spawn(iid, ship, cells, centroid, radius, parent_mass, total, rng=None):
+    def fake_spawn(iid, ship, cells, centroid, radius, parent_mass, total):
         calls.append({"iid": iid, "ship": ship, "cells": cells,
                       "centroid": centroid, "radius": radius,
                       "parent_mass": parent_mass, "total": total})
         return ("chunk", iid)
-    monkeypatch.setattr(debris_chunk, "spawn", fake_spawn)
+    from tests.helpers import chunk_spawn
+    chunk_spawn.intercept(monkeypatch, fake_spawn)
     return calls
 
 
@@ -120,16 +118,15 @@ def test_severed_part_spawns_once_and_kills_its_subsystems(monkeypatch, spawns):
 
 def test_small_ships_and_rocks_never_sever(monkeypatch, spawns):
     from engine.appc import hull_breakup
-    from engine.rocks.rock import RockClass
+    from engine.appc.ships import ShipClass
     asked = []
     monkeypatch.setattr(host_io, "hull_split_parts",
                         lambda iid: asked.append(iid) or
                         [_part(1, 21, 600, (1.0, -.5, -.5), (2.0, .5, .5))])
 
-    class _Rock(RockClass):
-        def GetRadius(self): return 3.5      # well above the size gate
-
-    rock = object.__new__(_Rock)
+    rock = ShipClass()
+    rock.SetRadius(3.5)                      # well above the size gate
+    _h._test_set_rock(rock, True)
     assert hull_breakup.after_wear(_Ship(radius=0.141), 11, now=10.0) == []   # Shuttle
     assert hull_breakup.after_wear(rock, 12, now=10.0) == []
     assert hull_breakup.after_wear(_Ship(radius=3.5), None, now=10.0) == []
@@ -183,17 +180,22 @@ def test_a_part_reported_again_destroys_its_new_instance(monkeypatch, spawns):
 
 def test_the_severed_record_does_not_keep_a_ship_alive(monkeypatch):
     import gc
-    import weakref
-    from engine.appc import debris_chunk, hull_breakup
-    monkeypatch.setattr(debris_chunk, "spawn", lambda *a, **k: object())
+    import sys
+    from engine.appc import hull_breakup
+    from tests.helpers import chunk_spawn
+    chunk_spawn.intercept(monkeypatch, lambda *a, **k: object())
     monkeypatch.setattr(host_io, "hull_split_parts",
                         lambda iid: [_part(1, 21, 600, (1.0, -.5, -.5), (2.0, .5, .5))])
+    # A real ship is kept by the engine's own tables until it is deleted, so
+    # "not kept alive by the severed record" is: the breakup took no
+    # reference to it.
     ship = _Ship(radius=3.5)
-    assert len(hull_breakup.after_wear(ship, 11, now=10.0)) == 1
-    ref = weakref.ref(ship)
-    del ship
     gc.collect()
-    assert ref() is None, "hull_breakup._severed held the ship alive"
+    before = sys.getrefcount(ship)
+    assert len(hull_breakup.after_wear(ship, 11, now=10.0)) == 1
+    gc.collect()
+    assert sys.getrefcount(ship) == before, \
+        "hull_breakup._severed held the ship alive"
 
 
 def test_an_articulated_ship_at_rest_never_structure_severs(monkeypatch, spawns):
@@ -207,9 +209,9 @@ def test_an_articulated_ship_at_rest_never_structure_severs(monkeypatch, spawns)
                         lambda iid: asked.append(iid) or
                         [_part(1, 21, 600, (1.0, -.5, -.5), (2.0, .5, .5))])
     ship = _Ship(radius=3.5)
-    ship._articulation_leaf = "birdofprey"   # resolvable rig, poses at rest
+    art_members.set_leaf(ship, "birdofprey")   # resolvable rig, poses at rest
     assert articulation.parts_for_ship(ship), "fixture: the ship is rigged"
-    assert ship._articulation_poses == {}, "fixture: no pose overrides"
+    assert art_members.poses(ship) == {}, "fixture: no pose overrides"
     assert hull_breakup.after_wear(ship, 11, now=10.0) == []
     hull_breakup.drain(now=20.0)
     assert asked == [] and spawns == []
@@ -318,8 +320,8 @@ def test_a_failing_poll_stops_awaiting(monkeypatch, spawns):
     monkeypatch.setattr(host_io, "hull_split_parts", fake_split)
     ship = _Ship(radius=3.5)
     hull_breakup.after_wear(ship, 11, now=10.0)
-    assert hull_breakup._awaiting
+    assert _h.breakup_state()["awaiting"]
     hull_breakup.drain(now=10.016)
-    assert hull_breakup._awaiting == {}
+    assert _h.breakup_state()["awaiting"] == {}
     hull_breakup.reset()
-    assert hull_breakup._awaiting == {}
+    assert _h.breakup_state()["awaiting"] == {}

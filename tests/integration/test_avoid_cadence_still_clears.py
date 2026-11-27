@@ -7,12 +7,11 @@ tick reproduces the last PS_SKIP_ACTIVE (ai_driver._tick_preprocessing's
 else-branch), leaving the contained AI suppressed and the ship steering on the
 TurnTowardDirection / SetImpulse setpoints already issued.
 
-Nothing in the existing avoidance suite covered this. Those 110 tests all call
-`tick_collision_avoidance()` -- the standalone driver -- which has no cadence
-and no preprocessor at all. This file drives the REAL path: tick_all_ai over a
+This file drives the REAL path: tick_all_ai over a
 ship carrying an SDK AvoidObstacles node, swapped at bind time by
 GetOptimizedVersion exactly as a mission's CreateAI builds it.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import importlib
 import sys
 
@@ -21,15 +20,15 @@ import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import HullSubsystem
-from engine.appc.ship_motion import tick_all_ship_motion
+from engine.appc.native_motion import tick_all_ship_motion
 from engine.appc.ai_driver import tick_all_ai
 from engine.appc.objects import PhysicsObjectClass
-from engine.appc import collision_avoidance as ca
+from tests.helpers import ship_members
 
 
 # [scans, scans that returned an override], counted at the shipped scan's
-# entry (ai_optimized._native_test_course_override, the default binding's
-# TestCourseOverride for a stock node).
+# entry (the default binding's TestCourseOverride, a C callable since C
+# runtime phase 2 Task 18; host_bindings.cc namespace ppentry).
 _SCAN_COUNT = [0, 0]
 
 
@@ -37,9 +36,12 @@ _SCAN_COUNT = [0, 0]
 def _count_scans(monkeypatch):
     """Count the shipped scan, as the removed engine scan's own counter did.
     The default binding is the registry's (_wrap_avoid_obstacles); only the
-    count is added."""
+    count is added, on its engine class (marked as the C callable is, so the
+    stock rule still checks the SDK base's TestCourseOverride)."""
+    import AI.Preprocessors as pp
     from engine.appc import ai_optimized
-    real = ai_optimized._native_test_course_override
+    cls = ai_optimized._phased_avoidance_class(pp.AvoidObstacles)
+    real = cls.__dict__["TestCourseOverride"]
 
     def counting(self):
         r = real(self)
@@ -47,9 +49,10 @@ def _count_scans(monkeypatch):
         if r[0] is not None:
             _SCAN_COUNT[1] += 1
         return r
+    counting._dauntless_native_entry = True
 
     _SCAN_COUNT[:] = [0, 0]
-    monkeypatch.setattr(ai_optimized, "_native_test_course_override", counting)
+    monkeypatch.setattr(cls, "TestCourseOverride", counting)
 
 
 def _load_galaxy(ship):
@@ -66,7 +69,6 @@ def _load_galaxy(ship):
 @pytest.fixture(autouse=True)
 def _isolate():
     App.g_kSetManager._sets.clear()
-    ca.reset_avoidance_state()
     yield
     App.g_kSetManager._sets.clear()
     App.g_kModelPropertyManager.ClearLocalTemplates()
@@ -103,7 +105,7 @@ def _scene():
     charger = ShipClass_Create("Charger")
     h = HullSubsystem("Hull")
     h.SetMaxCondition(1e9)
-    charger._hull = h
+    ship_members.put(charger, _hull=h)
     charger.SetWorldLocation(TGPoint3(0, 260, 0))
     charger.SetRadius(20.0)
     pSet.AddObjectToSet(charger, "Charger")
@@ -119,7 +121,6 @@ def _run(attacker, charger, ticks=2400):
     closest = 1e18
     t = 0.0
     for _ in range(ticks):
-        ca.invalidate_obstacle_snapshot()
         t += dt
         tick_all_ai(game_time=t)
         tick_all_ship_motion(dt)
@@ -168,7 +169,6 @@ def _head_on_closest(delay, base, monkeypatch, pin):
     from engine.appc.math import reset_random_unit_vector_rng
     monkeypatch.setattr(ai_optimized, "AVOID_EVADING_UPDATE_DELAY_S", delay)
     App.g_kSetManager._sets.clear()
-    ca.reset_avoidance_state()
     reset_random_unit_vector_rng()
     pin(base)
     _pSet, attacker, charger = _scene()
@@ -261,7 +261,6 @@ def _run_crowd(ships, ticks=900):
     t = 0.0
     closest = 1e18
     for _ in range(ticks):
-        ca.invalidate_obstacle_snapshot()
         t += dt
         tick_all_ai(game_time=t)
         tick_all_ship_motion(dt)
@@ -280,7 +279,6 @@ def _run_crowd_scan_profile(ships, ticks=300):
     t = 0.0
     per_tick = []
     for _ in range(ticks):
-        ca.invalidate_obstacle_snapshot()
         t += dt
         before = _SCAN_COUNT[0]
         tick_all_ai(game_time=t)
@@ -312,7 +310,6 @@ def test_scans_do_not_all_land_on_the_same_tick():
     objects — the structural claim is what matters here.
     """
     App.g_kSetManager._sets.clear()
-    ca.reset_avoidance_state()
     pSet, ships = _crowd(n=8)
     per_tick = _run_crowd_scan_profile(ships, ticks=300)[1:]
     assert sum(per_tick) > 0, "nothing re-scanned; the scene is not exercising the cadence"
@@ -327,7 +324,6 @@ def _measure(delay, ticks=900):
     saved = ai_optimized.AVOID_EVADING_UPDATE_DELAY_S
     ai_optimized.AVOID_EVADING_UPDATE_DELAY_S = delay
     App.g_kSetManager._sets.clear()
-    ca.reset_avoidance_state()
     try:
         pSet, ships = _crowd()
         before = list(_SCAN_COUNT)
@@ -376,21 +372,23 @@ def pinned_id_counter():
     and put everything back afterwards: the counter AND the id registries, so
     a base that reuses ids already handed out elsewhere cannot leave another
     test's object shadowed."""
-    import itertools
-    from engine.core import ids
-    saved = (ids._counter, dict(ids._registry), dict(ids._weak_registry))
+    saved = obj_ids.snapshot()
+    resume = []     # the counter where the first pin found it
 
     def pin(base):
-        ids._counter = itertools.count(base)
+        if not resume:
+            resume.append(obj_ids.COUNTER.next)
+        obj_ids.COUNTER.next = base
 
     try:
         yield pin
     finally:
-        ids._counter = saved[0]
-        ids._registry.clear()
-        ids._registry.update(saved[1])
-        ids._weak_registry.clear()
-        ids._weak_registry.update(saved[2])
+        # The tables as they were; the counter where the first pin found
+        # it (the deleted fixture put back the counter object it had saved,
+        # which only that pin's replacement stopped advancing).
+        now = obj_ids.COUNTER.next
+        obj_ids.restore(saved)
+        obj_ids.COUNTER.next = resume[0] if resume else now
 
 
 def test_the_cadence_pays_for_itself_and_costs_no_separation(pinned_id_counter):

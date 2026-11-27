@@ -21,6 +21,9 @@
 
 #include "particle_records.h"
 
+#include "render_feeds.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
+
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -36,6 +39,7 @@
 #include "dauntless/combat/mirror.h"
 #include "particle_core.h"
 #include "presentation_rng.h"
+#include "store_offmain.h"
 #include "scenegraph/instance.h"
 #include "vfx_bindings.h"
 #include "vfx_tables.h"
@@ -46,6 +50,33 @@ namespace cb = dauntless::combat;
 namespace dauntless::host::particles {
 
 namespace {
+
+// THE MAIN-THREAD RULE, FIRST (AB-2; checkpoint A sweep A10): 0 on
+// the main thread; off it -1 with RuntimeError naming
+// `entry`, before the record is looked up, an argument converted or the
+// delete check made (OD-T6). Every writer below calls it first.
+int main_first(const char* entry) {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_Format(PyExc_RuntimeError,
+                 "%s: off the main thread (the main thread); nothing was written",
+                 entry);
+    return -1;
+}
+
+// A record setter's: "ParticleRecord.<field>" first (the getset closure or
+// the literal name).
+int setter_first(const char* field) {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_Format(PyExc_RuntimeError,
+                 "ParticleRecord.%s: off the main thread (the main thread); nothing "
+                 "was written",
+                 field);
+    return -1;
+}
 
 // ── Interned names (made by install(), held for the process) ───────────────
 PyObject* n_prec = nullptr;          // the controller's record
@@ -211,6 +242,7 @@ PyObject* get_d(PyObject* o, void*) {
 }
 template <double ParticleState::*F>
 int set_d(PyObject* o, PyObject* v, void* name) {
+    if (setter_first(static_cast<const char*>(name)) < 0) return -1;
     if (no_delete(v, static_cast<const char*>(name)) < 0) return -1;
     double d = 0.0;
     if (as_float(v, &d) < 0) return -1;
@@ -223,6 +255,7 @@ PyObject* get_i(PyObject* o, void*) {
 }
 template <std::int64_t ParticleState::*F>
 int set_i(PyObject* o, PyObject* v, void* name) {
+    if (setter_first(static_cast<const char*>(name)) < 0) return -1;
     if (no_delete(v, static_cast<const char*>(name)) < 0) return -1;
     std::int64_t n = 0;
     if (as_int(v, &n) < 0) return -1;
@@ -238,6 +271,7 @@ PyObject* get_od(PyObject* o, void*) {
 }
 template <bool ParticleState::*H, double ParticleState::*F>
 int set_od(PyObject* o, PyObject* v, void* name) {
+    if (setter_first(static_cast<const char*>(name)) < 0) return -1;
     if (no_delete(v, static_cast<const char*>(name)) < 0) return -1;
     ParticleState& s = as_rec(o)->s;
     if (v == Py_None) {
@@ -262,6 +296,7 @@ PyObject* get_op(PyObject* o, void*) {
 }
 template <bool ParticleState::*H, V3 ParticleState::*F>
 int set_op(PyObject* o, PyObject* v, void* name) {
+    if (setter_first(static_cast<const char*>(name)) < 0) return -1;
     if (no_delete(v, static_cast<const char*>(name)) < 0) return -1;
     ParticleState& s = as_rec(o)->s;
     if (v == Py_None) {
@@ -337,16 +372,19 @@ int keys_from(PyObject* v, std::vector<K>* out) {
 
 PyObject* get_color_keys(PyObject* o, void*) { return key4_list(as_rec(o)->s.color_keys); }
 int set_color_keys(PyObject* o, PyObject* v, void*) {
+    if (setter_first("color_keys") < 0) return -1;
     if (no_delete(v, "color_keys") < 0) return -1;
     return keys_from<Key4, 4>(v, &as_rec(o)->s.color_keys);
 }
 PyObject* get_alpha_keys(PyObject* o, void*) { return key2_list(as_rec(o)->s.alpha_keys); }
 int set_alpha_keys(PyObject* o, PyObject* v, void*) {
+    if (setter_first("alpha_keys") < 0) return -1;
     if (no_delete(v, "alpha_keys") < 0) return -1;
     return keys_from<Key2, 2>(v, &as_rec(o)->s.alpha_keys);
 }
 PyObject* get_size_keys(PyObject* o, void*) { return key2_list(as_rec(o)->s.size_keys); }
 int set_size_keys(PyObject* o, PyObject* v, void*) {
+    if (setter_first("size_keys") < 0) return -1;
     if (no_delete(v, "size_keys") < 0) return -1;
     return keys_from<Key2, 2>(v, &as_rec(o)->s.size_keys);
 }
@@ -355,6 +393,7 @@ PyObject* get_texture_path(PyObject* o, void*) {
     return PyUnicode_FromStringAndSize(p.data(), static_cast<Py_ssize_t>(p.size()));
 }
 int set_texture_path(PyObject* o, PyObject* v, void*) {
+    if (setter_first("texture_path") < 0) return -1;
     if (no_delete(v, "texture_path") < 0) return -1;
     if (!PyUnicode_Check(v)) {
         PyErr_Format(PyExc_TypeError, "ParticleRecord.texture_path must be str, not %.100s",
@@ -372,6 +411,7 @@ PyObject* get_pivot(PyObject* o, void*) {
     return Py_BuildValue("(dd)", p[0], p[1]);
 }
 int set_pivot(PyObject* o, PyObject* v, void*) {
+    if (setter_first("pivot") < 0) return -1;
     if (no_delete(v, "pivot") < 0) return -1;
     double a = 0.0, b = 0.0;
     PyObject* c0 = PySequence_GetItem(v, 0);
@@ -388,17 +428,19 @@ int set_pivot(PyObject* o, PyObject* v, void*) {
     return 0;
 }
 
-#define PR_D(name, field, doc)                                                       \
-    {name, get_d<&ParticleState::field>, set_d<&ParticleState::field>, doc,          \
+#define PR_D(name, field, doc)                                   \
+    {name, cxx_errors::guarded<&get_d<&ParticleState::field>>,   \
+     cxx_errors::guarded<&set_d<&ParticleState::field>>, doc,    \
      const_cast<char*>(name)}
-#define PR_I(name, field, doc)                                                       \
-    {name, get_i<&ParticleState::field>, set_i<&ParticleState::field>, doc,          \
+#define PR_I(name, field, doc)                                   \
+    {name, cxx_errors::guarded<&get_i<&ParticleState::field>>,   \
+     cxx_errors::guarded<&set_i<&ParticleState::field>>, doc,    \
      const_cast<char*>(name)}
 
 PyGetSetDef record_getset[] = {
-    {"color_keys", get_color_keys, set_color_keys, "[(t, r, g, b)], as added.", nullptr},
-    {"alpha_keys", get_alpha_keys, set_alpha_keys, "[(t, a)], as added.", nullptr},
-    {"size_keys", get_size_keys, set_size_keys, "[(t, s)], as added.", nullptr},
+    {"color_keys", cxx_errors::guarded<&get_color_keys>, cxx_errors::guarded<&set_color_keys>, "[(t, r, g, b)], as added.", nullptr},
+    {"alpha_keys", cxx_errors::guarded<&get_alpha_keys>, cxx_errors::guarded<&set_alpha_keys>, "[(t, a)], as added.", nullptr},
+    {"size_keys", cxx_errors::guarded<&get_size_keys>, cxx_errors::guarded<&set_size_keys>, "[(t, s)], as added.", nullptr},
     PR_D("emit_velocity", emit_velocity, "SetEmitVelocity's value."),
     PR_D("angle_variance", angle_variance, "SetAngleVariance's value (degrees)."),
     PR_D("emit_life", emit_life, "SetEmitLife's value."),
@@ -407,13 +449,13 @@ PyGetSetDef record_getset[] = {
     PR_D("effect_life_time", effect_life_time, "SetEffectLifeTime's value."),
     PR_D("inherit", inherit, "SetInheritsVelocity: 1.0 or 0.0."),
     PR_I("draw_old_to_new", draw_old_to_new, "SetDrawOldToNew: 1 or 0."),
-    {"texture_path", get_texture_path, set_texture_path, "CreateTarget's texture.", nullptr},
-    {"emit_pos", get_op<&ParticleState::has_emit_pos, &ParticleState::emit_pos>,
-     set_op<&ParticleState::has_emit_pos, &ParticleState::emit_pos>,
+    {"texture_path", cxx_errors::guarded<&get_texture_path>, cxx_errors::guarded<&set_texture_path>, "CreateTarget's texture.", nullptr},
+    {"emit_pos", cxx_errors::guarded<&get_op<&ParticleState::has_emit_pos, &ParticleState::emit_pos>>,
+     cxx_errors::guarded<&set_op<&ParticleState::has_emit_pos, &ParticleState::emit_pos>>,
      "SetEmitPositionAndDirection's position, copied: (x, y, z) or None.",
      const_cast<char*>("emit_pos")},
-    {"emit_dir", get_op<&ParticleState::has_emit_dir, &ParticleState::emit_dir>,
-     set_op<&ParticleState::has_emit_dir, &ParticleState::emit_dir>,
+    {"emit_dir", cxx_errors::guarded<&get_op<&ParticleState::has_emit_dir, &ParticleState::emit_dir>>,
+     cxx_errors::guarded<&set_op<&ParticleState::has_emit_dir, &ParticleState::emit_dir>>,
      "SetEmitPositionAndDirection's direction, copied: (x, y, z) or None.",
      const_cast<char*>("emit_dir")},
     PR_D("emit_radius", emit_radius, "SetEmitRadius's value."),
@@ -426,18 +468,18 @@ PyGetSetDef record_getset[] = {
     PR_I("playback", playback, "The sprite library's playback code."),
     PR_D("fps", fps, "The sprite library's loop rate."),
     PR_D("size_scale", size_scale, "The sprite library's size scale."),
-    {"pivot", get_pivot, set_pivot, "The sprite library's quad anchor (x, y).", nullptr},
+    {"pivot", cxx_errors::guarded<&get_pivot>, cxx_errors::guarded<&set_pivot>, "The sprite library's quad anchor (x, y).", nullptr},
     PR_I("orient", orient, "The sprite library's orientation code."),
     PR_D("roll_rate", roll_rate, "Billboard tumble, radians/sec."),
     PR_D("seed", seed, "The per-emitter hash seed, drawn from P at construction."),
     PR_D("damping", damping, "SparkParticleController.SetDamping's value."),
     PR_D("tail_length", tail_length, "SparkParticleController.SetTailLength's value."),
-    {"duration", get_od<&ParticleState::has_duration, &ParticleState::duration>,
-     set_od<&ParticleState::has_duration, &ParticleState::duration>,
+    {"duration", cxx_errors::guarded<&get_od<&ParticleState::has_duration, &ParticleState::duration>>,
+     cxx_errors::guarded<&set_od<&ParticleState::has_duration, &ParticleState::duration>>,
      "A spark's emission window, or None.", const_cast<char*>("duration")},
     PR_D("effect_age", effect_age, "The effect's age (the registry's advance)."),
-    {"stop_age", get_od<&ParticleState::has_stop_age, &ParticleState::stop_age>,
-     set_od<&ParticleState::has_stop_age, &ParticleState::stop_age>,
+    {"stop_age", cxx_errors::guarded<&get_od<&ParticleState::has_stop_age, &ParticleState::stop_age>>,
+     cxx_errors::guarded<&set_od<&ParticleState::has_stop_age, &ParticleState::stop_age>>,
      "The age emission stopped at, or None while emitting.",
      const_cast<char*>("stop_age")},
     {nullptr, nullptr, nullptr, nullptr, nullptr},
@@ -465,8 +507,8 @@ PyTypeObject* record_type() {
         t.tp_flags = Py_TPFLAGS_DEFAULT;  // NOT HAVE_GC: it holds no Python object
         t.tp_doc = "A particle controller's numbers, in its __dict__ as _prec "
                    "(particle_records.h). Not picklable.";
-        t.tp_dealloc = record_dealloc;
-        t.tp_repr = record_repr;
+        t.tp_dealloc = cxx_errors::guarded<&record_dealloc>;
+        t.tp_repr = cxx_errors::guarded<&record_repr>;
         t.tp_getset = record_getset;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
@@ -853,6 +895,9 @@ py::dict skips_dict(const Skips& k) {
 }
 
 py::dict feed(const py::dict& ctx) {
+    // A write (the renderer's emitter list, below): AB-2 first (fix round 1
+    // of checkpoint A sweep A10, review I1).
+    store_offmain::require_main("particles_feed");
     const vfx::FeedCtx c = vfx::feed_ctx(ctx);
     Skips skips;
     const std::vector<Desc> ds = build(&c, skips);
@@ -925,7 +970,8 @@ py::list emitters_debug() {
 
 // A setter's float() into `field`.
 template <double ParticleState::*F>
-PyObject* set_float(PyObject* self, PyObject* v) {
+PyObject* set_float(const char* name, PyObject* self, PyObject* v) {
+    if (main_first(name) < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     double d = 0.0;
@@ -948,6 +994,7 @@ int two_floats(const char* name, PyObject* const* args, Py_ssize_t nargs, PyObje
 
 PyObject* add_color_key(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                         PyObject* kwnames) {
+    if (main_first("AnimTSParticleController.AddColorKey") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     if (check_args("AddColorKey", nargs, kwnames, 4) < 0) return nullptr;
@@ -960,6 +1007,7 @@ PyObject* add_color_key(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 
 PyObject* add_alpha_key(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                         PyObject* kwnames) {
+    if (main_first("AnimTSParticleController.AddAlphaKey") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     double t = 0.0, a = 0.0;
@@ -970,6 +1018,7 @@ PyObject* add_alpha_key(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 
 PyObject* add_size_key(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                        PyObject* kwnames) {
+    if (main_first("AnimTSParticleController.AddSizeKey") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     double t = 0.0, s = 0.0;
@@ -979,34 +1028,44 @@ PyObject* add_size_key(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 }
 
 PyObject* set_emit_velocity(PyObject* self, PyObject* v) {
-    return set_float<&ParticleState::emit_velocity>(self, v);
+    return set_float<&ParticleState::emit_velocity>("AnimTSParticleController.SetEmitVelocity",
+                                                    self, v);
 }
 PyObject* set_angle_variance(PyObject* self, PyObject* v) {
-    return set_float<&ParticleState::angle_variance>(self, v);
+    return set_float<&ParticleState::angle_variance>("AnimTSParticleController.SetAngleVariance",
+                                                     self, v);
 }
 PyObject* set_emit_life(PyObject* self, PyObject* v) {
-    return set_float<&ParticleState::emit_life>(self, v);
+    return set_float<&ParticleState::emit_life>("AnimTSParticleController.SetEmitLife",
+                                                self, v);
 }
 PyObject* set_emit_life_variance(PyObject* self, PyObject* v) {
-    return set_float<&ParticleState::emit_life_variance>(self, v);
+    return set_float<&ParticleState::emit_life_variance>(
+        "AnimTSParticleController.SetEmitLifeVariance", self, v);
 }
 PyObject* set_emit_frequency(PyObject* self, PyObject* v) {
-    return set_float<&ParticleState::emit_frequency>(self, v);
+    return set_float<&ParticleState::emit_frequency>("AnimTSParticleController.SetEmitFrequency",
+                                                     self, v);
 }
 PyObject* set_effect_life_time(PyObject* self, PyObject* v) {
-    return set_float<&ParticleState::effect_life_time>(self, v);
+    return set_float<&ParticleState::effect_life_time>("AnimTSParticleController.SetEffectLifeTime",
+                                                       self, v);
 }
 PyObject* set_emit_radius(PyObject* self, PyObject* v) {
-    return set_float<&ParticleState::emit_radius>(self, v);
+    return set_float<&ParticleState::emit_radius>("AnimTSParticleController.SetEmitRadius",
+                                                  self, v);
 }
 PyObject* set_damping(PyObject* self, PyObject* v) {
-    return set_float<&ParticleState::damping>(self, v);
+    return set_float<&ParticleState::damping>("SparkParticleController.SetDamping",
+                                              self, v);
 }
 PyObject* set_tail_length(PyObject* self, PyObject* v) {
-    return set_float<&ParticleState::tail_length>(self, v);
+    return set_float<&ParticleState::tail_length>("SparkParticleController.SetTailLength",
+                                                  self, v);
 }
 
 PyObject* set_inherits_velocity(PyObject* self, PyObject* on) {
+    if (main_first("AnimTSParticleController.SetInheritsVelocity") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     const int t = PyObject_IsTrue(on);  // 1.0 if on else 0.0
@@ -1016,6 +1075,7 @@ PyObject* set_inherits_velocity(PyObject* self, PyObject* on) {
 }
 
 PyObject* set_draw_old_to_new(PyObject* self, PyObject* on) {
+    if (main_first("AnimTSParticleController.SetDrawOldToNew") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     const int t = PyObject_IsTrue(on);  // 1 if on else 0
@@ -1026,6 +1086,7 @@ PyObject* set_draw_old_to_new(PyObject* self, PyObject* on) {
 
 PyObject* set_texture_cells(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                             PyObject* kwnames) {
+    if (main_first("AnimTSParticleController.SetTextureCells") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     if (check_args("SetTextureCells", nargs, kwnames, 2) < 0) return nullptr;
@@ -1038,6 +1099,7 @@ PyObject* set_texture_cells(PyObject* self, PyObject* const* args, Py_ssize_t na
 }
 
 PyObject* set_emit_from_object(PyObject* self, PyObject* obj) {
+    if (main_first("AnimTSParticleController.SetEmitFromObject") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     EmitFrom kind = EmitFrom::None;
@@ -1092,6 +1154,7 @@ PyObject* set_emit_from_object(PyObject* self, PyObject* obj) {
 }
 
 PyObject* attach_effect(PyObject* self, PyObject* node) {
+    if (main_first("AnimTSParticleController.AttachEffect") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     AttachTo kind = AttachTo::None;
@@ -1131,6 +1194,7 @@ PyObject* attach_effect(PyObject* self, PyObject* node) {
 
 PyObject* set_emit_position_and_direction(PyObject* self, PyObject* const* args,
                                           Py_ssize_t nargs, PyObject* kwnames) {
+    if (main_first("AnimTSParticleController.SetEmitPositionAndDirection") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     if (check_args("SetEmitPositionAndDirection", nargs, kwnames, 2) < 0) return nullptr;
@@ -1148,6 +1212,7 @@ PyObject* set_emit_position_and_direction(PyObject* self, PyObject* const* args,
 
 PyObject* set_up_random_velocity(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                                  PyObject* kwnames) {
+    if (main_first("ExplosionPlumeController.SetUpRandomVelocity") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     double cone = 0.0, speed = 0.0;
@@ -1160,6 +1225,7 @@ PyObject* set_up_random_velocity(PyObject* self, PyObject* const* args, Py_ssize
 
 PyObject* set_target_alpha_blend_modes(PyObject* self, PyObject* const* args,
                                        Py_ssize_t nargs, PyObject* kwnames) {
+    if (main_first("AnimTSParticleController.SetTargetAlphaBlendModes") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     if (check_args("SetTargetAlphaBlendModes", nargs, kwnames, 2) < 0) return nullptr;
@@ -1170,6 +1236,7 @@ PyObject* set_target_alpha_blend_modes(PyObject* self, PyObject* const* args,
 }
 
 PyObject* stop_emitting(PyObject* self, PyObject*) {
+    if (main_first("AnimTSParticleController.stop_emitting") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     particles::stop_emitting(me.s());
@@ -1194,6 +1261,9 @@ PyObject* effective_stop_age(PyObject* self, PyObject*) {
     return PyFloat_FromDouble(particles::effective_stop_age(me.s()));
 }
 
+// particles_feed(ctx)'s body for a native caller (particle_records.h).
+py::dict push_feed(const py::dict& ctx) { return feed(ctx); }
+
 void install(py::module_& m) {
     intern_names();
     PyTypeObject* type = record_type();
@@ -1202,20 +1272,39 @@ void install(py::module_& m) {
         reinterpret_cast<PyObject*>(type));
 
     m.def("particle_record", [] {
+        store_offmain::require_main("particle_record");
         PyObject* r = make_record();
         if (r == nullptr) throw py::error_already_set();
         return py::reinterpret_steal<py::object>(r);
     }, "A new ParticleRecord: the controller defaults, its seed drawn from P.");
-    m.def("particles_register", [](py::handle c) { reg_register(c.ptr()); },
+    m.def("particles_register",
+          [](py::handle c) {
+              store_offmain::require_main("particles_register");
+              reg_register(c.ptr());
+          },
           py::arg("controller"),
           "particles.register: restart the controller (age 0, emitting) and add "
           "it once, by identity, at the end.");
-    m.def("particles_deregister", [](py::handle c) { reg_deregister(c.ptr()); },
+    m.def("particles_deregister",
+          [](py::handle c) {
+              store_offmain::require_main("particles_deregister");
+              reg_deregister(c.ptr());
+          },
           py::arg("controller"), "particles.deregister: remove it (absent: nothing).");
-    m.def("particles_advance", [](py::handle dt) { reg_advance(dt); }, py::arg("dt"),
+    m.def("particles_advance",
+          [](py::handle dt) {
+              store_offmain::require_main("particles_advance");
+              reg_advance(dt);
+          },
+          py::arg("dt"),
           "particles.advance: age every controller by float(dt); drop those past "
           "their effect life whose particles have all expired, order kept.");
-    m.def("particles_reset", [] { reg_reset(); }, "particles.reset: drop every controller.");
+    m.def("particles_reset",
+          [] {
+              store_offmain::require_main("particles_reset");
+              reg_reset();
+          },
+          "particles.reset: drop every controller.");
     m.def("particles_active", [] {
         // The controllers held first (a reference each, no allocation), then
         // the list built (D3 review Nit-1: no live iterator across it).
@@ -1258,13 +1347,17 @@ void install(py::module_& m) {
     m.def("particles_feed", &feed, py::arg("ctx"),
           "Push this frame's particle emitters into the renderer (vfx_bindings.h's "
           "ctx); {skip reason: n}.");
-    m.def("particles_feed_debug", [](const py::dict& ctx) {
-        const vfx::FeedCtx c = vfx::feed_ctx(ctx);
+    m.def("particles_feed_debug", [](py::object ctx) {
+        // No ctx: this frame's view, as the feeds read it (render_feeds.h
+        // debug_ctx: configure() first).
+        const vfx::FeedCtx c = vfx::feed_ctx(
+            ctx.is_none() ? render_feeds::debug_ctx() : ctx.cast<py::dict>());
         Skips skips;
         return desc_list(owned(build(&c, skips)));
-    }, py::arg("ctx"),
+    }, py::arg("ctx") = py::none(),
        "TEST-ONLY: the feed's descriptors as host_loop's deleted "
-       "_build_particle_render_data returned them, in doubles.");
+       "_build_particle_render_data returned them, in doubles, for `ctx` "
+       "(none: this frame's view).");
     m.def("particles_set_of", [](py::handle c) -> py::object {
         PyObject* rec = record_of(c.ptr());
         if (rec == nullptr) throw py::error_already_set();
@@ -1285,6 +1378,32 @@ void install(py::module_& m) {
     m.def("particle_emitters_debug", &emitters_debug,
           "The pushed particle emitters, as dicts (floats widened; has_instance "
           "False for the unattached sentinel).");
+}
+
+// particles.active()'s list for a C caller (OVR-1 fix round 2 F4e: the
+// breakup silencer): the registered controllers in order, a NEW list. Raw
+// CPython, no C++ escapes (a raw C caller); nullptr with MemoryError.
+// The controllers are held FIRST (a reference each, no Python run), then
+// the list built from that snapshot: PyList_New can run a collection whose
+// Python (a finaliser) registers or deregisters, so the registry's length
+// after it is not the list's (checkpoint A sweep A7-X7; the
+// particles_active binding's shape).
+PyObject* active_list() {
+    std::vector<PyObject*> held;
+    try {
+        held.reserve(reg().live.size());
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    }
+    for (const Entry& e : reg().live) held.push_back(Py_NewRef(e.controller));
+    PyObject* out = PyList_New(static_cast<Py_ssize_t>(held.size()));
+    if (out == nullptr) {
+        for (PyObject* c : held) Py_DECREF(c);
+        return nullptr;
+    }
+    for (std::size_t i = 0; i < held.size(); ++i)
+        PyList_SET_ITEM(out, static_cast<Py_ssize_t>(i), held[i]);
+    return out;
 }
 
 }  // namespace dauntless::host::particles

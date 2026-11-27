@@ -5,6 +5,7 @@ tactical menu drive these helpers so state stays in sync.
 Every helper is raise-safe: a ship missing a subsystem is a silent no-op on
 mutation and an absent flag on read.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -25,6 +26,8 @@ from engine.appc.subsystems import (
 from engine.appc.weapon_subsystems import TorpedoAmmoType
 from engine.appc import weapon_config
 import App
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 # One set for every ship here: the interim cross-set weapon guard
 # (system-frames Plan 2 Ruling 5) puts a setless target out of range, which
@@ -37,7 +40,7 @@ _SHARED_SET = App.SetClass_Create()
 def _bare_ship():
     ship = ShipClass_Create("Player")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
-    ship._containing_set = _SHARED_SET
+    obj_members.set_containing_set(ship, _SHARED_SET)
     return ship
 
 
@@ -52,17 +55,17 @@ def _attach_torpedoes(ship, *, num_tubes=2, ammo_names=("Photon", "Quantum"),
     parent = TorpedoSystem("Torpedoes")
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Torpedoes"))
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     for i, name in enumerate(ammo_names):
         parent.AddAmmoType(TorpedoAmmoType(
             name, power_cost=20.0 + i,
             max_torpedoes=None if ammo_maxes is None else ammo_maxes[i]))
     for i in range(num_tubes):
         tube = TorpedoTube(f"Tube {i}")
-        tube._max_ready = ready_per_tube
-        tube._num_ready = ready_per_tube
+        _sm.put(tube, _max_ready=ready_per_tube)
+        _sm.put(tube, _num_ready=ready_per_tube)
         parent.AddChildSubsystem(tube)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     return parent
 
 
@@ -80,10 +83,10 @@ def _sovereign_torpedoes(ship):
 def _attach_phasers(ship, *, banks=2):
     parent = PhaserSystem("Phasers")
     parent.TurnOn()
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     for i in range(banks):
         parent.AddChildSubsystem(PhaserBank(f"Bank {i}"))
-    ship._phaser_system = parent
+    ship_members.put(ship, _phaser_system=parent)
     return parent
 
 
@@ -92,27 +95,27 @@ def _attach_tractor(ship):
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Tractors"))
     parent.SetSingleFire(1)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     em = TractorBeam("Aft Tractor")
-    em._max_charge = 10.0
-    em._min_firing_charge = 1.0
-    em._charge_level = 10.0
+    _sm.put(em, _max_charge=10.0)
+    _sm.put(em, _min_firing_charge=1.0)
+    _sm.put(em, _charge_level=10.0)
     parent.AddChildSubsystem(em)
-    ship._tractor_beam_system = parent
+    ship_members.put(ship, _tractor_beam_system=parent)
     return parent
 
 
 def _attach_cloak(ship):
     cloak = CloakingSubsystem("Cloak")
     cloak.TurnOn()
-    ship._cloaking_subsystem = cloak
+    ship_members.put(ship, _cloaking_subsystem=cloak)
     return cloak
 
 
 def _target(*, shields_up=False, pos=(0, 40, 0)):
     t = ShipClass_Create("Enemy")
     t.SetWorldLocation(TGPoint3(*pos))
-    t._containing_set = _SHARED_SET
+    obj_members.set_containing_set(t, _SHARED_SET)
     if shields_up:
         shields = ShieldSubsystem("Shields")
         shields.TurnOn()
@@ -235,7 +238,7 @@ def test_phaser_system_with_zero_banks_not_present():
     ship = _bare_ship()
     p = PhaserSystem("Phasers")
     p.TurnOn()
-    ship._phaser_system = p
+    ship_members.put(ship, _phaser_system=p)
     cfg = weapon_config.read_weapon_config(ship)
     assert cfg["has_phasers"] is False
 
@@ -334,7 +337,7 @@ def test_toggle_tractor_on_then_off():
     # instantaneous IsFiring beam state.
     ship = _bare_ship()
     parent = _attach_tractor(ship)
-    ship._target = _target()
+    _sm.put(ship, _target=_target())
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         weapon_config.toggle_tractor(ship)
         assert parent.IsEngaged() == 1
@@ -347,7 +350,7 @@ def test_toggle_tractor_engages_shielded_target():
     # deflected elsewhere) — the toggle must go on.
     ship = _bare_ship()
     parent = _attach_tractor(ship)
-    ship._target = _target(shields_up=True)
+    _sm.put(ship, _target=_target(shields_up=True))
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         weapon_config.toggle_tractor(ship)
         assert parent.IsEngaged() == 1
@@ -360,7 +363,7 @@ def test_tractor_on_follows_engaged_intent():
     # read got wrong.
     ship = _bare_ship()
     parent = _attach_tractor(ship)
-    ship._target = _target(pos=(0, 5000, 0))   # far beyond TRACTOR_MAX_RANGE_GU
+    _sm.put(ship, _target=_target(pos=(0, 5000, 0)))   # far beyond TRACTOR_MAX_RANGE_GU
     assert weapon_config.read_weapon_config(ship)["tractor_on"] is False
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         weapon_config.toggle_tractor(ship)

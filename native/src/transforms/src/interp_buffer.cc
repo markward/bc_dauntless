@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-// Every expression below is engine/core/interpolate.py's, in the same order,
+// Every expression below is engine/core/interpolate.py's (nlerp_rotation) and tests/helpers/transform_buffer_oracle.py's (lerp), in the same order,
 // so with -ffp-contract=off (CMakeLists.txt) it rounds exactly as CPython.
 
 namespace dauntless {

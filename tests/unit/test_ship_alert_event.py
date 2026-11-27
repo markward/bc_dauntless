@@ -47,8 +47,9 @@ def _green_player():
 def _bridge_with_xo(monkeypatch):
     """A "bridge" set with an XO in it, for MissionLib.RedAlert's
     CharacterClass_GetObject(GetSet("bridge"), "XO"). Owned by the test:
-    sets persist across tests on purpose (tests/conftest.py), and a
-    "bridge" set an earlier test left behind with no XO made the lookup
+    a set a test makes is deleted at its teardown (THE SETS A TEST MADE,
+    tests/conftest.py), but a session, module or class fixture's sets
+    persist, and a "bridge" set left behind with no XO made the lookup
     return None (BC-faithful for a real set), so the XO said nothing."""
     from engine.appc.characters import CharacterClass
     bridge = SetClass()
@@ -111,15 +112,28 @@ def test_queued_levels_apply_in_posting_order():
 
 
 def test_event_applies_the_alert_power_policy():
-    """The event goes through SetAlertLevel, not a bare field write."""
-    ship = ShipClass()
+    """The event goes through ShipClass's SetAlertLevel -- the alert power
+    policy (shields up at yellow), not a bare field write -- as its C
+    function: an instance attribute shadowing it is never called by the
+    drain (Ruling OVR-1, Mark's option A), and a Python caller still
+    reaches the shadow. (Before: the drain called the shadow by
+    attribute.)"""
+    ship = ShipClass_Create("Galaxy")
+    ship.SetAlertLevel(ShipClass.GREEN_ALERT)
+    shields = ship.GetShields()
+    assert not shields.IsOn()
     calls = []
     ship.SetAlertLevel = calls.append
 
     App.g_kEventManager.AddEvent(_alert_event(ship, ShipClass.YELLOW_ALERT))
     _h.tickq_drain()
 
-    assert calls == [ShipClass.YELLOW_ALERT]
+    assert calls == []
+    assert ship.GetAlertLevel() == ShipClass.YELLOW_ALERT
+    assert shields.IsOn()
+    assert shields.GetPowerPercentageWanted() == 1.0
+    ship.SetAlertLevel(ShipClass.RED_ALERT)
+    assert calls == [ShipClass.RED_ALERT]
 
 
 def test_xo_red_alert_button_puts_the_player_on_red_alert():
@@ -214,3 +228,42 @@ def test_missionlib_red_alert_from_green_says_shields_up(monkeypatch):
 
     assert lines == ["RedAlert"]
     assert player.GetAlertLevel() == ShipClass.RED_ALERT
+
+
+def test_the_ship_reads_an_events_type_as_the_bus_does():
+    """ShipClass.ProcessEvent's alert test reads the event's type through
+    TGEvent's own C getter, as the bus does (event_bus.h event_type_of;
+    T20 slice 20-Xa, 20-L review X M4 / Ruling T20-25 L-3 (a)): a subclass's
+    GetEventType override is never asked, so the ship and the bus cannot
+    pick different branches for one event."""
+    base = type(App.TGIntEvent_Create())
+    asked = []
+
+    class _Disguised(base):
+        def GetEventType(self):
+            asked.append(1)
+            return self._answer
+
+    player = _green_player()
+    # A plain event that answers ET_SET_ALERT_LEVEL from its override: not
+    # an alert to the ship.
+    evt = _Disguised()
+    evt.SetDestination(player)
+    evt.SetEventType(App.ET_SET_ALERT_LEVEL + 1)
+    evt.SetInt(ShipClass.RED_ALERT)
+    evt._answer = App.ET_SET_ALERT_LEVEL
+    player.ProcessEvent(evt)
+    assert "_chain_passed" not in vars(evt)
+    GameLoop().tick()
+    assert player.GetAlertLevel() == ShipClass.GREEN_ALERT
+    # A real alert whose override answers another type: an alert.
+    evt = _Disguised()
+    evt.SetDestination(player)
+    evt.SetEventType(App.ET_SET_ALERT_LEVEL)
+    evt.SetInt(ShipClass.RED_ALERT)
+    evt._answer = App.ET_SET_ALERT_LEVEL + 1
+    player.ProcessEvent(evt)
+    assert vars(evt).get("_chain_passed") is True
+    GameLoop().tick()
+    assert player.GetAlertLevel() == ShipClass.RED_ALERT
+    assert asked == []

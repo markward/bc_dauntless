@@ -6,15 +6,30 @@ ported the law. It was then finished on main (2026-11-06). Kernel M
 reference is the frozen `tests/helpers/oracle_motion.py` (the Python
 per-ship step `_step_ship_motion` and the drift step, deleted from the
 engine in native App layer Stage 3e Task 11); the golden fights and the
-40-seed differential check the kernel against it bit for bit. The law's
-Python halves the helm shares stay live: `engine/appc/ship_motion.py`
-(`step_vector_velocity`, `law_step_vector`) and `engine/appc/ships.py`
-(`_steer_turn_goal`). A unit test steps one ship by kernel M through
-`tests/helpers/motion_stage.py`. Since Stage 3c (our design) C++ owns
+40-seed differential check the kernel against it bit for bit. Since C
+runtime phase 2 Task 14 the law has ONE implementation, kernel M's own
+(`motion_step.h` `motion_law`: `step_vector_velocity`, `law_step_vector`,
+`effective_motion`, the stored turn goal's `steer_turn_goal`), which three
+callers share: the motion stage, the SDK's ShipClass motion API (SetSpeed,
+SetImpulse, SetVelocity, CompleteStop, TurnDirectionsToDirections and the
+TurnToward*: C methods, `native/src/host/ship_motion_native.cc`; a turn
+steers the goal once and returns (|primary| + |roll|) / the live
+MaxAngularVelocity from the steer's own angles) and the player's helm
+(`_PlayerControl.apply` -> `_dauntless_host.helm_fly`, per frame; the key
+reading, the AI hand-off, the dash and the tunnel override stay Python).
+The Python law is frozen in `tests/helpers/ship_motion_oracle.py` (the
+deleted `engine/appc/ship_motion.py`) and the Python steer in
+`oracle_motion.py`; the stage's driver (`tick_all_ship_motion`,
+`tick_tractors`) is `engine/appc/native_motion.py`'s. The contracts
+`p2_ship_motion_api` and `p2_helm` pin the API and the helm. A unit test
+steps one ship by kernel M through `tests/helpers/motion_stage.py`. Since Stage 3c (our design) C++ owns
 the fields the kernel writes (`_current_speed`, `_velocity`,
 `_current_angular_velocity`, `_drift_velocity`, `_motion_vel`,
 `_acceleration`, the setpoint and its fraction, `_turn_goal_owns_setpoint`);
-Python reads and writes them only through their descriptors. A ship with no
+since C runtime phase 2 they are members of the ship's native record
+(`native/src/host/ship_motion_native.h`, THE MOTION STATE), read and written
+only by C methods; a Python attribute of those names is a dead instance-dict
+entry nothing reads (tests use `tests/helpers/ship_members.py`). A ship with no
 mirror row, or whose impulse engine, a pod, or a ref the impulse fractions
 read (a `_parent_subsystem`, `_parent_ship` or `_property`) has no row, is
 refused: it is not moved this tick and is counted in
@@ -51,12 +66,13 @@ match, and the vector is re-seeded along the nose. A writer that must keep
 the vector has to write both. None does today.
 
 Code that moves a ship without the law and without writing `_current_speed`
-must drop the vector instead (`ship._motion_vel = None`, through the
-descriptor so kernel M's mirror drops it too), or the law resumes the
+must drop the vector instead (in C, on the record: a Python
+`ship._motion_vel = None` writes a dead dict entry and drops nothing), or the law resumes the
 course flown before it. Every in-system warp end does
-(`ShipClass._end_in_system_warp`, AI flights and dashes alike), so does a
-set-to-set arrival (`warp._PlacePlayerAction`), and so do the helm's warp
-burst and dash branches (`host_loop._drop_motion_vel`). The warp-in slide
+(the flight's end, C since C runtime phase 2 Task 15: `travel_native.h`
+`end_in_system_warp`, AI flights and dashes alike), so does a set-to-set
+arrival (`warp._PlacePlayerAction` through `warp_arrive_at_rest`), and so do
+the helm's warp burst and dash branches (`motion_no_thrust(player, True)`). The warp-in slide
 writes `_current_speed = 0`, so it needs nothing.
 
 **The SDK's `SetVelocity` is a hard set of the law's vector.** SDK-forced:
@@ -120,8 +136,8 @@ with every pod out (open).
 
 **Every impulse pod out (SDK-forced).** A ship with every pod out flies
 its frozen drift snapshot (`_drift_velocity`), not the law. `SetVelocity`
-replaces a standing snapshot with the written vector, through its owned
-descriptor, so kernel M and the oracle both drift on it. E2M1's tractor
+replaces a standing snapshot with the written vector, in the record (its C
+method), so kernel M and the oracle both drift on it. E2M1's tractor
 push on the disabled-engines Karoon is one case. A snapshot is never
 CREATED by `SetVelocity`: a powered ship's next step would read it as
 "engines back" and re-seed its speed from it. Gap: a push in the same
@@ -193,18 +209,20 @@ included). Per tick:
 - **Kernel M does not fly an arriving ship**: the row's `arriving` flag
   (`warp_state.is_arriving`) gives it `_no_thrust` and returns
   (`motion_step.cc`), so the law never fights the slide.
-- **Refusals (R4)**: a row-less ship, a non-stock class (R5, decided per type
-  when its first row registers), an unnamed ref, an unwritable pose: nothing
+- **Refusals (R4)**: a row-less ship, an unnamed ref, an unwritable pose
+  (Rulings OVR-1 and OVR-3 retired R5: the warp engine's own members, the
+  ship's warp-engine lookup and the parent's hold and guard methods are the
+  step's C bodies, whatever a class overrides or a patch assigns): nothing
   of that ship is written this tick (counted, `native_motion.counts()
   ["warp_refusals"]`). A parent whose own warp-engine slot is unnamed (-2) or
   freed refuses the slide's END: the slide never lands, every later landing
   tick refuses again, and the ship stays held where the last step put it.
-- **The mirror off** (before `native_combat.configure`, or switched off): the
-  step reads no live row, so slides do not advance and the ship is held
-  (pinned by `test_the_stage_with_the_mirror_switched_off_holds_the_ship`).
-  In play warps only run after configure.
-- `_placement`'s `_placement_keep` copy (OwnedRef liveness) outlives the
-  native end's clear until the next Python write of `_placement`.
+- **Before `native_combat.configure`** there are no rows, so no slide
+  advances (the mirror has no switch). In play warps only run after configure.
+- A slide's native end writes the warp engine's `_placement` -1 with no
+  Python; back under the GIL the step drops its `_placement_keep` (the
+  referent the record cannot name) for each such ship, in roster order
+  (`host_bindings.cc`, the warp-states driver; T20 slice 20-Xa fix round 1).
 
 ## Acceleration is the controller's output (designed — Mark, 2026-11-06)
 
@@ -264,7 +282,7 @@ None of this has been seen in a live game yet. Things to watch for:
   finish the approach (the intercept smoke test now checks the slowdown
   after the warp, not the final speed).
 - **Shuttles are slower for the first ~10 s of each circle.** The Tau Ceti
-  dry-dock shuttles (`engine/systems/shuttle_service.py`) run
+  dry-dock shuttles (`native/src/host/shuttle_native.cc`; `engine/systems/shuttle_service.py` binds it) run
   `CircleObject` at `SetCircleSpeed(0.4)` until the bearing has turned
   0.5 rad, so the lagging course does not slide them inside the band; then
   the default speed.

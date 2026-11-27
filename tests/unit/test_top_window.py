@@ -1,4 +1,5 @@
 """Unit tests for the TopWindow shim (engine/appc/top_window.py)."""
+from tests.helpers import sub_members as _sm
 
 
 def test_singleton_exists():
@@ -439,7 +440,7 @@ def test_add_child_records_tuple():
     assert tw.GetNumChildren() == 1
     assert tw.GetChildren() == [label]
     # Internal storage retains the position for the future CEF mirror.
-    assert tw._children == [(label, 100.0, 200.0)]
+    assert _sm.get(tw, '_children') == [(label, 100.0, 200.0)]
 
 
 def test_add_child_accepts_no_position():

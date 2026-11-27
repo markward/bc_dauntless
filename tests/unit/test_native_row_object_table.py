@@ -1,10 +1,13 @@
 """The native handle -> object table (Stage 7e Task 3; spec
 docs/superpowers/specs/2026-11-18-native-app-stage7e-row-tokens-design.md
-§2.2).
+§2.2; C runtime phase 2 Task 5).
 
-ONE table, owned by C++, for every row kind: a row's entry is one weak
-reference to its object (no callback), made at registration beside the
-row's token. It replaced ``native_combat._registry`` (a
+ONE table, owned by C++, for every row kind: a row's entry is a back-pointer
+to its object (a NativeBase: native/src/host/native_base.h) that owns
+nothing -- a callback-less weak reference the collector does not track --
+set at registration with the object's handle (``combat_row_bind``) and
+cleared by CPython at the object's death. It replaced (Stage 7e)
+``native_combat._registry`` (a
 WeakValueDictionary: a KeyedRef a row) and aitree's row table (AI rows'
 second weakref). Every handle -> object read goes through it:
 ``_dauntless_host.combat_row_object(h)`` from Python (``native_combat.
@@ -14,10 +17,11 @@ owned-ref member lists, the queue entries' resolver, the AI walk's
 
 The lookup answers the object while it is alive and its row is the one
 the handle names, and None otherwise: after the object's death (before the
-drain too: the weak reference is dead), after its row's free (the drain:
-the object may still live, its token deleted), after forget_rows, and for
-a stale generation (an index freed and reused names the new row only).
+drain too: the weak reference is dead), after its row's release or free,
+after forget_rows, and for a stale generation (an index freed and reused
+names the new row only).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import weakref
 
@@ -33,6 +37,7 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import row_read  # noqa: E402
 
 KINDS = ("Object", "Subsystem", "AiNode", "Condition")
 _INDEX = 0xFFFFFFFF
@@ -69,7 +74,7 @@ def _forget_id(obj):
 
 
 def _h_of(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def test_the_weak_value_dictionary_is_gone():
@@ -100,38 +105,70 @@ def test_a_dead_object_is_not_found_before_the_drain(kind):
     del obj
     gc.collect()
     assert ref() is None
-    assert nc._live(h)                      # the row waits for the drain
+    assert row_read.live(h)                      # the row waits for the drain
     assert _h.combat_row_object(h) is None
     assert h not in [e[0] for e in nc.row_objects()]
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
     assert _h.combat_row_object(h) is None
 
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_freed_row_of_a_living_object_is_not_found(kind):
-    """The token deleted (the hazard the token test pins): the row is freed
-    at the drain while the object lives; from there its handle names
-    nothing."""
+    """The row released while the object lives (native_release: the
+    failed-registration path): the free is recorded and the back-pointer
+    cleared at once; the row is freed at the drain; its handle names
+    nothing from the release on."""
     obj = _make(kind)
     h = _h_of(obj)
-    del obj.__dict__[nc.ROW_TOKEN]
-    assert _h.combat_row_object(h) is obj   # recorded, not yet applied
+    _h.native_release(obj)
+    assert _h.combat_row_object(h) is None  # recorded, not yet applied
+    assert row_read.live(h)
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
     assert _h.combat_row_object(h) is None
     assert h not in [e[0] for e in nc.row_objects()]
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", ("Object", "Subsystem"))
 def test_forget_rows_empties_the_table(kind):
     objs = [_make(kind) for _ in range(3)]
     handles = [_h_of(o) for o in objs]
     nc.forget_rows()
     assert [_h.combat_row_object(h) for h in handles] == [None] * 3
-    assert nc.row_objects() == []
+    # Only native-object records stay: property templates (C runtime
+    # phase 2 Task 7) and AI nodes and conditions (Task 17) are not
+    # mirror rows.
+    native = {nc._kind(k) for k in ("Property", "AiNode", "Condition")}
+    assert [o for h, o in nc.row_objects()
+            if (h >> nc._KIND_SHIFT) not in native] == []
     _h.combat_clear()
     nc.configure({})
+
+
+@pytest.mark.parametrize("kind", ("AiNode", "Condition"))
+def test_forget_rows_keeps_an_ai_record_in_the_table(kind):
+    """Task 17: an AI node or condition IS its record; the test wipe
+    leaves it, and the table still finds it."""
+    obj = _make(kind)
+    h = _h_of(obj)
+    nc.forget_rows()
+    _h.combat_clear()
+    nc.configure({})
+    assert _h.combat_row_object(h) is obj
+
+
+def test_forget_rows_keeps_a_property_templates_record():
+    """C runtime phase 2 Task 7: a template's record outlives the per-test
+    wipe, in the table under the same handle."""
+    from engine.appc.properties import HullProperty
+    prop = HullProperty("kept")
+    h = _h.handle_of(prop)
+    nc.forget_rows()
+    _h.combat_clear()
+    nc.configure({})
+    assert _h.handle_of(prop) == h
+    assert _h.combat_row_object(h) is prop
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -153,15 +190,15 @@ def test_a_stale_generation_finds_only_the_new_row(kind):
     assert _h.combat_row_object(new_h) is reused[0]
 
 
-class _Held:
-    pass
+class _Held(_h.NativeBase):
+    """A bare row owner (the table binds only a NativeBase)."""
 
 
 _PROPERTY, _AMMO = 2, 5     # mirror.h Kind
 
 
 def _gen(h):
-    return (h >> 32) & 0xFFFFFFF
+    return (h >> 32) & 0xFFFFFF        # 24 bits (mirror.h THE HANDLE LAYOUT)
 
 
 def _rows_sharing_index_and_generation():
@@ -220,7 +257,8 @@ def test_two_live_rows_of_different_kinds_at_one_index_each_find_their_own():
     hp, ha = _rows_sharing_index_and_generation()
     try:
         assert hp != ha and hp & _INDEX == ha & _INDEX
-        assert hp & ((1 << 60) - 1) == ha & ((1 << 60) - 1)
+        low = (1 << nc._KIND_SHIFT) - 1
+        assert hp & low == ha & low
         p, a = _Held(), _Held()
         _h.combat_row_bind(hp, p)
         _h.combat_row_bind(ha, a)
@@ -236,23 +274,22 @@ def test_two_live_rows_of_different_kinds_at_one_index_each_find_their_own():
 # ── Binding refuses what is not a live mirror row (review M2) ───────────────
 
 def test_a_bind_refuses_a_handle_that_is_no_live_row():
-    """combat_row_bind and combat_row_token(obj=) bind only a live mirror
-    row: a never-made index (no huge resize), a freed handle and a negative
-    one raise ValueError and leave nothing behind."""
+    """combat_row_bind binds only a live mirror row: a never-made index (no
+    huge resize), a freed handle and a negative one raise ValueError and
+    leave nothing behind."""
     sub = _make("Subsystem")
     h = _h_of(sub)
-    kind = h >> 60
-    never = (kind << 60) | (h & ~_INDEX & ((1 << 60) - 1)) | 0xFFFFFFF0
+    kind = h >> nc._KIND_SHIFT
+    low = (1 << nc._KIND_SHIFT) - 1
+    never = (kind << nc._KIND_SHIFT) | (h & ~_INDEX & low) | 0xFFFFFFF0
     freed = _h.combat_register(_AMMO)
     _h.combat_unregister(freed)
     target = _Held()
     for bad in (never, freed, -1, -5):
         with pytest.raises(ValueError):
             _h.combat_row_bind(bad, target)
-        with pytest.raises(ValueError):
-            _h.combat_row_token(bad, -1, -1, target)
         assert _h.combat_row_object(bad) is None
-    assert weakref.getweakrefcount(target) == 0
+        assert _h.handle_of(target) is None
     assert _h.combat_row_object(h) is sub   # the live row untouched
 
 
@@ -268,7 +305,7 @@ _REENTRANT_BIND = """
 import gc
 import _dauntless_host as _h
 
-class Victim:
+class Victim(_h.NativeBase):
     pass
 
 class Bomb2:
@@ -331,11 +368,14 @@ def test_row_objects_lists_live_rows_in_registration_order():
 
 
 @pytest.mark.parametrize("kind", ("AiNode", "Subsystem"))
-def test_a_row_costs_its_object_one_weak_reference(kind):
+def test_a_row_costs_its_object_one_untracked_weak_reference(kind):
     """One weakref a row, for AI rows too (aitree's own table is merged in:
-    no second one). A condition's id-registry entry is not the row's."""
+    no second one), and the collector does not track it (C runtime phase 2
+    Task 5: a callback-less weakref references nothing, so it can be in no
+    cycle). A condition's id-registry entry is not the row's."""
     obj = _make(kind)
     assert weakref.getweakrefcount(obj) == 1
+    assert not gc.is_tracked(weakref.getweakrefs(obj)[0])
 
 
 def test_the_ai_walk_reads_the_same_table():
@@ -344,7 +384,7 @@ def test_the_ai_walk_reads_the_same_table():
     n = _make("AiNode")
     h = _h_of(n)
     assert _h.aitree_object_of(h) is n
-    del n.__dict__[nc.ROW_TOKEN]
+    _h.native_release(n)
     nc.drain()
     with pytest.raises(ValueError):
         _h.aitree_object_of(h)
@@ -358,8 +398,8 @@ def test_a_row_taken_back_is_not_found_at_once(kind):
     obj = _make(kind)
     h = _h_of(obj)
     nc._take_back_rows([h])
-    assert "_nslot" not in obj.__dict__
+    assert handle_of(obj) is None
     assert _h.combat_row_object(h) is None
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
     assert _h.combat_row_object(h) is None

@@ -20,10 +20,11 @@ it owns, keeps each ship's accumulator on its row, and queues one RAD_ENV
 (ship, r, m) per due 1/16 s (effect_queue.py, THE RADIATION KIND). Python
 delivers them in emission order at the end of update's own
 effect_queue.session(): deliver_env below fires the event and, if the chain
-passed, lands apply_chunk at once. apply_chunk, the outage roll (its RNG
-draws in the same order) and on_local_event stay Python; an outage
-registers natively (combat_radiation_outage_start). The Python body it
-replaced is frozen in tests/helpers/nebula_radiation_oracle.py.
+passed, lands apply_chunk at once. apply_chunk and the outage roll (its RNG
+draws in the same order) are C too since C runtime phase 2 Task 19
+(native/src/host/radiation_chunk.h; the driver's RNG called out per draw);
+on_local_event stays Python. The Python bodies they replaced are frozen in
+tests/helpers/nebula_radiation_oracle.py.
 
 One driver: the native state is the process's (the mirror's), so a new
 RadiationDriver forgets the outage list and the accumulators (writing
@@ -36,21 +37,16 @@ import random
 
 import App
 
-from engine.core.ids import implements
 
 try:
     import _dauntless_host as _h
 except ImportError:
     _h = None
 
+#: radiation_step.h's kEventHz twin (tests/unit/test_stage4d_radiation_driver
+#: pins it). The drain and outage constants are radiation_chunk.cc's.
 EVENT_HZ = 16.0
-HULL_PER_S = 150.0
-SHIELD_PER_S = 20.0
 DIFFICULTY_MULT = (0.0, 0.5, 1.0)
-
-OUTAGE_MEAN_INTERVAL_S = 30.0
-OUTAGE_MIN_S = 5.0
-OUTAGE_MAX_S = 20.0
 
 
 def _mult() -> float:
@@ -67,34 +63,10 @@ def _fire(ship) -> bool:
     return dispatch_passes(evt)
 
 
-def _shields_absorbing(ship):
-    """The generator that takes this chunk, or None when the hull does.
-
-    The hull is exposed when the shields are off, the generator is offline
-    (disabled, destroyed, or in a radiation outage -- subsystems._is_offline),
-    or every face is at 0. Radiation-local on purpose: nebula_runtime's
-    _shields_up keeps BC's measured creation-hit rule (IsOn only)."""
-    from engine.appc.nebula_runtime import _shields_up
-    from engine.appc.subsystems import _is_offline
-    shields = _shields_up(ship)
-    if shields is None:
-        return None
-    if implements(shields, "IsDisabled") and _is_offline(shields):
-        return None
-    for face in range(shields.NUM_SHIELDS):
-        if shields.GetCurrentShields(face) > 0.0:
-            return shields
-    return None
-
-
 #: What each refusal means (radiation_step.h THE REFUSALS, plus Python's
 #: own rowless_outage), for its one line.
 _REFUSAL_TEXT = {
     "rowless_ship": "a ship with no mirror row is not served (R4)",
-    "not_stock": "class %s overrides a stock warp predicate "
-                 "(ShipClass.GetWarpEngineSubsystem or WarpEngineSubsystem."
-                 "IsWarping), or the stock one was patched: its ships are "
-                 "refused (R5)",
     "warp_ref": "a ship's warp engine has no mirror row: that ship is not "
                 "served",
     "frame": "a ship's set frame could not be resolved: that ship is not "
@@ -131,8 +103,7 @@ def _native():
 
 
 def _slot(obj):
-    d = getattr(obj, "__dict__", None)
-    return d.get("_nslot") if d is not None else None
+    return _h.handle_of(obj)
 
 
 def _log_once(why, name=None) -> None:
@@ -142,13 +113,6 @@ def _log_once(why, name=None) -> None:
         text = text % name
     native_combat._log_once(("radiation", why, name),
                             "radiation driver: " + text)
-
-
-def _log_not_stock(handle) -> None:
-    """The NOT_STOCK line, once per class, naming it."""
-    from engine.appc import native_combat
-    obj = native_combat.row_object(handle)
-    _log_once("not_stock", type(obj).__name__ if obj is not None else "?")
 
 
 # ── Delivery: the radiation kind (effect_queue.py THE RADIATION KIND) ───────
@@ -203,28 +167,6 @@ class RadiationDriver:
                 out[id(ship)] = acc
         return out
 
-    def _maybe_start_outage(self, ship, radiation: float, mult: float) -> None:
-        p = radiation * mult * (1.0 / EVENT_HZ) / OUTAGE_MEAN_INTERVAL_S
-        if self._rng.random() >= p:
-            return
-        from engine.appc.subsystems import HullSubsystem, PowerSubsystem
-        h = _native()
-        subs = ship.GetSubsystems() if implements(ship, "GetSubsystems") else []
-        pool = [s for s in subs
-                if s is not None
-                and not isinstance(s, (HullSubsystem, PowerSubsystem))
-                and not _listed(h, s)]
-        if not pool:
-            return
-        sub = self._rng.choice(pool)
-        seconds = self._rng.uniform(OUTAGE_MIN_S, OUTAGE_MAX_S)
-        ship_h = _slot(ship)
-        sub_h = _slot(sub)
-        if sub_h is None or not h.combat_radiation_outage_start(
-                sub_h, -1 if ship_h is None else ship_h, seconds):
-            _counts["rowless_outage"] += 1
-            _log_once("rowless_outage")
-
     def update(self, pSet, dt) -> None:
         """One fixed sim tick over `pSet`: the native step, then its entries
         delivered at the end of this call's own effect-queue session (R2).
@@ -236,18 +178,14 @@ class RadiationDriver:
         from engine.appc import effect_queue, native_combat
         with effect_queue.session():
             try:
-                refused, not_stock = h.combat_radiation_step(pSet, dt,
-                                                             _mult())
+                refused = h.combat_radiation_step(pSet, dt, _mult())
             finally:
                 native_combat.site_compute_taken(
                     native_combat.TIMER_RADIATION)
             for why, n in refused.items():
                 if n:
                     _counts[why] += n
-                    if why != "not_stock":
-                        _log_once(why)
-            for oh in not_stock:
-                _log_not_stock(oh)
+                    _log_once(why)
 
     def on_local_event(self, ship, passed) -> None:
         """NebulaTracker listener: a local armed nebula fired this ship's
@@ -261,34 +199,15 @@ class RadiationDriver:
             self.apply_chunk(ship, r, m)
 
     def apply_chunk(self, ship, radiation: float, mult: float) -> None:
-        """1/16 s of drain: shields per face while they can absorb it, else
-        the hull (see _shields_absorbing).
-        An immune ship (SetHurtable(0)) takes neither drain nor an outage
-        roll, matching combat.apply_hit's IsImmuneToDamage gate. An
-        invincible one (E3M2's Derelict Warbird) is drained like any other
-        and cannot die of it (ruling M1, engine/appc/death_check.py)."""
-        if implements(ship, "IsImmuneToDamage") and bool(ship.IsImmuneToDamage()):
-            return
-        dt = 1.0 / EVENT_HZ
-        shields = _shields_absorbing(ship)
-        if shields is not None:
-            per_face = SHIELD_PER_S * radiation * mult * dt
-            for face in range(shields.NUM_SHIELDS):
-                cur = shields.GetCurrentShields(face) - per_face
-                shields.SetCurrentShields(face, cur if cur > 0.0 else 0.0)
-        else:
-            hull = ship.GetHull() if implements(ship, "GetHull") else None
-            amount = HULL_PER_S * radiation * mult * dt
-            if hull is not None and amount > 0.0:
-                if implements(ship, "DamageSystem"):
-                    ship.DamageSystem(hull, amount)
-                else:
-                    new = hull.GetCondition() - amount
-                    hull.SetCondition(new if new > 0.0 else 0.0)
-        self._maybe_start_outage(ship, radiation, mult)
-
-
-def _listed(h, sub) -> bool:
-    """Whether `sub` is already out (the pool's exclusion)."""
-    sh = _slot(sub)
-    return sh is not None and h.combat_radiation_outage_listed(sh)
+        """1/16 s of drain, then the outage roll from this driver's RNG: the
+        C chunk (native/src/host/radiation_chunk.h; C runtime phase 2 Task
+        19). Shields per face while they can absorb it (on, the generator
+        not offline, a face above 0), else the hull. An immune ship
+        (SetHurtable(0)) takes neither drain nor an outage roll, matching
+        combat.apply_hit's IsImmuneToDamage gate; an invincible one (E3M2's
+        Derelict Warbird) is drained like any other and cannot die of it
+        (ruling M1, native/src/host/death_native.h). A roll that drew a
+        subsystem with no row is this module's `rowless_outage` refusal."""
+        if _native().radiation_apply_chunk(ship, radiation, mult, self._rng):
+            _counts["rowless_outage"] += 1
+            _log_once("rowless_outage")

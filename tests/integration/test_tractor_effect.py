@@ -13,9 +13,10 @@ mode-correct direction:
 Mirrors tests/integration/test_disruptor_fire_and_damage.py (build a firing
 energy weapon, then drive it through the per-frame combat passes).  The effect
 is exercised both directly (engine.appc.tractor.advance_tractors) and through
-the motion stage (ship_motion.tick_all_ship_motion) to confirm the wiring
+the motion stage (native_motion.tick_all_ship_motion) to confirm the wiring
 reaches it.
 """
+from tests.helpers import sub_members as _sm
 
 import pytest
 
@@ -24,6 +25,7 @@ from unittest.mock import patch
 import App  # noqa: F401  (installs the SDK import finder via conftest)
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
+from tests.helpers import ship_members
 
 
 # One set for every ship in this file: the interim cross-set weapon guard
@@ -33,11 +35,12 @@ _SHARED_SET = App.SetClass_Create()
 
 from engine.appc.subsystems import TractorBeam, TractorBeamSystem
 from engine.appc.properties import TractorBeamProperty, WeaponSystemProperty
-from engine.appc.ship_motion import tick_all_ship_motion
+from engine.appc.native_motion import tick_all_ship_motion
 from engine.appc.tractor import advance_tractors
 from engine.host_loop import _advance_combat, _advance_weapons
 
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
 
 # Tractors are native only (fire control native only, M4).
 pytestmark = pytest.mark.usefixtures("native_combat_on")
@@ -61,32 +64,32 @@ def _make_emitter(name):
     prop.SetRechargeRate(0.5)
     prop.SetNormalDischargeRate(1.0)
     emitter.SetProperty(prop)
-    emitter._max_charge = 5.0
-    emitter._min_firing_charge = 3.0
-    emitter._recharge_rate = 0.5
-    emitter._normal_discharge_rate = 1.0
-    emitter._charge_level = 5.0
+    _sm.put(emitter, _max_charge=5.0)
+    _sm.put(emitter, _min_firing_charge=3.0)
+    _sm.put(emitter, _recharge_rate=0.5)
+    _sm.put(emitter, _normal_discharge_rate=1.0)
+    _sm.put(emitter, _charge_level=5.0)
     return emitter
 
 
 def _source_with_tractor(mass=100.0):
     ship = ShipClass_Create("Source")
-    ship._containing_set = _SHARED_SET
+    obj_members.set_containing_set(ship, _SHARED_SET)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     ship.SetMass(mass)
     parent = TractorBeamSystem("Tractors")
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Tractors"))
     parent.SetSingleFire(1)
-    parent._parent_ship = ship
-    ship._tractor_beam_system = parent
+    _sm.put(parent, _parent_ship=ship)
+    ship_members.put(ship, _tractor_beam_system=parent)
     parent.AddChildSubsystem(_make_emitter("Aft Tractor"))
     return ship, parent
 
 
 def _target(pos, mass=100.0):
     t = ShipClass_Create("Target")
-    t._containing_set = _SHARED_SET
+    obj_members.set_containing_set(t, _SHARED_SET)
     t.SetWorldLocation(TGPoint3(*pos))
     t.SetMass(mass)
     return t
@@ -215,7 +218,7 @@ def test_tow_target_follows_source():
 # ── Wiring: the effect is reached through the motion stage ───────────────────
 
 def test_effect_runs_through_the_motion_stage():
-    """The force runs in ship_motion.tick_all_ship_motion (GameLoop's motion
+    """The force runs in native_motion.tick_all_ship_motion (GameLoop's motion
     stage, Mark 2026-11-04), over the iter_ships() roster, so the ships are
     in a registered set; _advance_combat no longer runs it."""
     ship, parent = _source_with_tractor()

@@ -5,16 +5,26 @@
 // are replayed by tests/unit/test_tick_queue_vectors.py):
 //   ships.apply_pending_alert_levels    -> drain_alerts
 //   ObjectGroup.deliver_changes         -> drain_groups (its per-group body
-//                                          stays Python: _post_changed)
+//                                          is objects_native's C
+//                                          group_post_changed, called
+//                                          directly: A8c-3, H15)
 //   ai.deliver_condition_events         -> drain_conditions
 // Each attribute read and call is made where the body made it, through the
-// generic C API, so a subclass, a stub or a patched manager behaves as it
-// did (an ordinary attribute call is not a gate: the Appc contract).
+// generic C API, so a stub or a patched manager behaves as it did (an
+// ordinary attribute call is not a gate: the Appc contract) -- except the
+// alert drain's `ship.SetAlertLevel(level)`, an App method native code calls
+// as its C function (method_table.h THE RULE; Ruling OVR-1): a subclass's
+// override or a patch is seen by Python callers only.
 // Released batches are freed last to first, as the Python lists were
 // (list_dealloc and list clear walk backwards).
 #include "tick_queues.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
+#include "event_bus.h"
+#include "method_table.h"
+#include "objects_native.h"  // group_post_changed (the group drain body)
 #include "walk_support.h"  // while_handling
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
+#include "store_offmain.h"  // the main-thread test (CPA-53)
 
 #include <deque>
 #include <utility>
@@ -27,7 +37,6 @@ struct Store {
     std::vector<std::pair<PyObject*, PyObject*>> alerts;  // (ship, level)
     std::vector<PyObject*> groups;                         // first-mark order
     std::deque<PyObject*> conditions;                      // oldest first
-    PyObject* post_group_body = nullptr;        // ObjectGroup._post_changed
     PyObject* log_condition_failure = nullptr;  // ai._log_condition_event_failure
 };
 
@@ -40,7 +49,6 @@ Store& store() {
 
 PyObject* g_set_alert_level = nullptr;
 PyObject* g_event_manager = nullptr;
-PyObject* g_add_event = nullptr;
 PyObject* g_app = nullptr;
 
 // Release owned references, last to first, with any raised error kept
@@ -96,9 +104,11 @@ PyObject* take_exception() {
 using dauntless::host::walk_support::while_handling;
 
 // Q1: `pending = list(_pending_alert_levels); del _pending_alert_levels[:];
-// for ship, level in pending: ship.SetAlertLevel(level)`. No try: a raise
-// drops the rest of the batch and propagates. A level queued while these
-// run waits for the next drain. 0, or -1 with the error set.
+// for ship, level in pending: ship.SetAlertLevel(level)`, SetAlertLevel
+// being ShipClass's C function (method_table::call_native; an object no App
+// class of whose declares it, by attribute). No try: a raise drops the rest
+// of the batch and propagates. A level queued while these run waits for the
+// next drain. 0, or -1 with the error set.
 int drain_alerts() {
     Store& s = store();
     if (s.alerts.empty()) return 0;
@@ -106,7 +116,8 @@ int drain_alerts() {
     batch.swap(s.alerts);
     int rc = 0;
     for (auto& [ship, level] : batch) {
-        PyObject* r = PyObject_CallMethodOneArg(ship, g_set_alert_level, level);
+        PyObject* r = method_table::call_native(ship, "SetAlertLevel", g_set_alert_level,
+                                                &level, 1);
         if (r == nullptr) {
             rc = -1;
             break;
@@ -118,31 +129,25 @@ int drain_alerts() {
 }
 
 // Q2: `if not cls._changed: return; groups, cls._changed = cls._changed, [];
-// for group in groups: <the per-group body>`, the body being the Python
-// ObjectGroup._post_changed (it catches and logs an Exception itself).
-// Anything escaping it drops the rest of the batch and propagates.
+// for group in groups: <the per-group body>`, the body being the C
+// objects::group_post_changed (objects_native.h; it catches and logs an
+// Exception itself), called directly (checkpoint A sweep A8c-3, H15; Ruling
+// OVR-1 option A: no installed or patched Python object is called).
+// Anything escaping it drops the rest of the batch and propagates; a C++
+// exception inside it is the binding's error (cxx_errors.h call_direct).
 int drain_groups() {
     Store& s = store();
     if (s.groups.empty()) return 0;
-    if (s.post_group_body == nullptr) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "tickq: groups queued before tickq_install");
-        return -1;
-    }
     std::vector<PyObject*> batch;
     batch.swap(s.groups);
-    PyObject* body = Py_NewRef(s.post_group_body);
     int rc = 0;
     for (PyObject* group : batch) {
-        PyObject* r = PyObject_CallOneArg(body, group);
-        if (r == nullptr) {
+        if (cxx_errors::call_direct([&] { return objects::group_post_changed(group); }) < 0) {
             rc = -1;
             break;
         }
-        Py_DECREF(r);
     }
     release_objects(batch);
-    release_one(body);
     return rc;
 }
 
@@ -170,7 +175,7 @@ int drain_conditions() {
         PyObject* mgr = PyObject_GetAttr(app, g_event_manager);
         PyObject* r = mgr == nullptr
                           ? nullptr
-                          : PyObject_CallMethodOneArg(mgr, g_add_event, evt);
+                          : event_bus::post(mgr, evt);
         Py_XDECREF(mgr);
         if (r == nullptr) {
             if (!PyErr_ExceptionMatches(PyExc_Exception)) {
@@ -237,23 +242,39 @@ PyObject* post_alert(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
-PyObject* post_group(PyObject*, PyObject* group) {
-    DAUNTLESS_REQUIRE_GIL("tick_queues post_group");
-    std::vector<PyObject*>& groups = store().groups;
-    for (PyObject* g : groups)
-        if (g == group) Py_RETURN_NONE;
-    groups.push_back(Py_NewRef(group));
+}  // namespace
+
+int post_alert_level(PyObject* ship, PyObject* level) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues post_alert_level");
+    store().alerts.emplace_back(Py_NewRef(ship), Py_NewRef(level));
+    return 0;
+}
+
+namespace {
+
+PyObject* post_group_fn(PyObject*, PyObject* group) {
+    if (post_group(group) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* post_condition(PyObject*, PyObject* evt) {
-    DAUNTLESS_REQUIRE_GIL("tick_queues post_condition");
-    store().conditions.push_back(Py_NewRef(evt));
+    if (post_condition_event(evt) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* drain(PyObject*, PyObject*) {
     DAUNTLESS_REQUIRE_GIL("tick_queues drain");
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1): the drain takes
+    // the queues and runs their deliveries (SDK Python) on the calling
+    // thread, so off the main thread it REFUSES (not combat_drain's quiet
+    // return: GameLoop.tick, its one caller, is the main thread's).
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "tickq_drain: off the main thread (the main thread)");
+        return nullptr;
+    }
     if (drain_alerts() < 0 || drain_groups() < 0 || drain_conditions() < 0)
         return nullptr;
     Py_RETURN_NONE;
@@ -348,60 +369,59 @@ PyObject* snapshot(PyObject*, PyObject* arg) {
     return out;
 }
 
-PyObject* install_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+PyObject* install_fn(PyObject*, PyObject* log) {
     DAUNTLESS_REQUIRE_GIL("tick_queues install_fn");
-    if (!two_args("tickq_install", nargs)) return nullptr;
-    for (Py_ssize_t i = 0; i < 2; ++i) {
-        if (!PyCallable_Check(args[i])) {
-            PyErr_Format(PyExc_TypeError,
-                         "tickq_install: argument %zd must be callable", i + 1);
-            return nullptr;
-        }
+    if (!PyCallable_Check(log)) {
+        PyErr_SetString(PyExc_TypeError, "tickq_install: argument 1 must be callable");
+        return nullptr;
     }
     Store& s = store();
-    PyObject* old_body = s.post_group_body;
     PyObject* old_log = s.log_condition_failure;
-    s.post_group_body = Py_NewRef(args[0]);
-    s.log_condition_failure = Py_NewRef(args[1]);
-    Py_XDECREF(old_body);
+    s.log_condition_failure = Py_NewRef(log);
     Py_XDECREF(old_log);
     Py_RETURN_NONE;
 }
 
 PyMethodDef kDefs[] = {
-    {"tickq_post_alert", reinterpret_cast<PyCFunction>(
-         reinterpret_cast<void (*)()>(&post_alert)), METH_FASTCALL,
+    {"tickq_post_alert", cxx_errors::meth<&post_alert>(), METH_FASTCALL,
      "tickq_post_alert(ship, level): queue ship.SetAlertLevel(level) for "
      "the next drain (ShipClass.ProcessEvent, a passed ET_SET_ALERT_LEVEL)."},
-    {"tickq_post_group", &post_group, METH_O,
+    {"tickq_post_group", cxx_errors::meth<&post_group_fn>(), METH_O,
      "tickq_post_group(group): queue the group's ET_OBJECT_GROUP_CHANGED for "
      "the next drain, once per group (identity), in first-mark order."},
-    {"tickq_post_condition", &post_condition, METH_O,
+    {"tickq_post_condition", cxx_errors::meth<&post_condition>(), METH_O,
      "tickq_post_condition(evt): queue a ConditionEventCreator's event for "
      "the next condition drain (no dedupe)."},
-    {"tickq_drain", &drain, METH_NOARGS,
+    {"tickq_drain", cxx_errors::meth<&drain>(), METH_NOARGS,
      "tickq_drain(): GameLoop.tick's drain: the alert levels, then the group "
      "changes, then the condition events (spec 8d Q1-Q4). Runs no Python "
      "when all three are empty."},
-    {"tickq_drain_conditions", &drain_conditions_fn, METH_NOARGS,
+    {"tickq_drain_conditions", cxx_errors::meth<&drain_conditions_fn>(), METH_NOARGS,
      "tickq_drain_conditions(): the condition events alone "
      "(effect_queue.boundary, Q4)."},
-    {"tickq_clear", &clear, METH_O,
+    {"tickq_clear", cxx_errors::meth<&clear>(), METH_O,
      "tickq_clear(kind): drop the queued 'alerts', 'groups' or 'conditions' "
      "(the mission-swap reset sites, Q5)."},
-    {"tickq_snapshot", &snapshot, METH_O,
+    {"tickq_snapshot", cxx_errors::meth<&snapshot>(), METH_O,
      "tickq_snapshot(kind): a copy of the queued 'alerts' ([(ship, level)]), "
      "'groups' or 'conditions', oldest first (tests)."},
-    {"tickq_install", reinterpret_cast<PyCFunction>(
-         reinterpret_cast<void (*)()>(&install_fn)), METH_FASTCALL,
-     "tickq_install(post_group_body, log_condition_failure): the Python "
-     "bodies the drains call (ObjectGroup._post_changed, "
-     "ai._log_condition_event_failure)."},
+    {"tickq_install", cxx_errors::meth<&install_fn>(), METH_O,
+     "tickq_install(log_condition_failure): the Python callout the "
+     "condition drain calls (ai._log_condition_event_failure)."},
 };
 
 }  // namespace
 
 int drain_condition_events() { return drain_conditions(); }
+
+int post_group(PyObject* group) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues post_group");
+    std::vector<PyObject*>& groups = store().groups;
+    for (PyObject* g : groups)
+        if (g == group) return 0;
+    groups.push_back(Py_NewRef(group));
+    return 0;
+}
 
 int install(PyObject* module) {
     struct {
@@ -409,7 +429,6 @@ int install(PyObject* module) {
         const char* text;
     } names[] = {{&g_set_alert_level, "SetAlertLevel"},
                  {&g_event_manager, "g_kEventManager"},
-                 {&g_add_event, "AddEvent"},
                  {&g_app, "App"}};
     for (auto& n : names) {
         if (*n.slot != nullptr) continue;
@@ -430,4 +449,12 @@ int install(PyObject* module) {
     return 0;
 }
 
+}  // namespace dauntless::host::tickq
+
+namespace dauntless::host::tickq {
+int post_condition_event(PyObject* evt) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues post_condition");
+    store().conditions.push_back(Py_NewRef(evt));
+    return 0;
+}
 }  // namespace dauntless::host::tickq

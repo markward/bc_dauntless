@@ -19,6 +19,8 @@ from engine.appc.ai import PlainAI_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
 from engine.appc import projectiles
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _reset():
@@ -38,9 +40,9 @@ def _build_ship():
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
-    ship._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ship._impulse_engine_subsystem.SetMaxSpeed(120.0)
+    ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ship, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ship.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     pSet.AddObjectToSet(ship, "Ours")
     return ship
@@ -51,7 +53,7 @@ def test_evade_torps_records_incoming_torpedo():
     # A torpedo 100 GU dead ahead on +Y, closing at 50 GU/s.
     torp = projectiles.Torpedo()
     torp.SetTranslateXYZ(0, 100, 0)
-    torp._velocity = TGPoint3(0, -50, 0)
+    obj_members.put(torp, _velocity=TGPoint3(0, -50, 0))
     projectiles.register(torp)
     # Sourceless, so it joined no set at launch; an object in no set is never
     # incoming on anything (system-frames), so place it in the ship's set.

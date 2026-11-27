@@ -15,6 +15,7 @@ NOT a dev cheat, so these apply with dev mode OFF:
 Before this surface existed, all four methods fell through to the truthy
 TGObject _Stub and combat.apply_hit had no immunity gate at all, so an
 "invincible" mission ship could be destroyed."""
+from tests.helpers import sub_members as _sm
 from tests.helpers.hit_present_spy import presented
 
 import pytest
@@ -24,20 +25,22 @@ from engine.appc.combat import apply_hit
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem, SensorSubsystem
 from engine.appc import effect_queue
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _ship(name, hull_max=2000.0, face_max=1000.0):
     ship = ShipClass_Create(name)
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(hull_max)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxCondition(100.0)
     ss.SetDisabledPercentage(0.25)
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, face_max)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 
@@ -100,7 +103,7 @@ def _ship_with_sensor(name):
     sensor.SetMaxCondition(400.0)
     sensor.SetCondition(400.0)
     sensor.SetRadius(5.0)
-    sensor._position = TGPoint3(0.0, 10.0, 0.0)   # at the hit point
+    _sm.put(sensor, _position=TGPoint3(0.0, 10.0, 0.0))   # at the hit point
     ship.SetSensorSubsystem(sensor)
     return ship, sensor
 

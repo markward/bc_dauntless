@@ -15,11 +15,6 @@ CLASS scope (App.WeaponHitEvent.PHASER), which never went through
 TGObject's catch-all __getattr__ (removed in Stage 4d) — so they must be
 real class attributes, not stubs.
 """
-# Their targets are duck-typed fakes with no mirror row: since native App
-# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
-# no_row, the call does nothing), so these pin the Python body itself,
-# combat._apply_hit (kept: the class / unrepresentable / reentrant /
-# pre-configure path).
 import pytest
 
 import App
@@ -27,6 +22,7 @@ from engine.appc import combat
 from engine.appc.events import WeaponHitEvent, ET_WEAPON_HIT
 from engine.appc.math import TGPoint3
 from engine.appc import effect_queue
+from tests.helpers import event_posts
 
 
 # ── Constants ───────────────────────────────────────────────────────────────
@@ -63,41 +59,26 @@ def test_distinct_weapon_types_do_not_compare_equal():
 
 # ── apply_hit maps its weapon_type string onto the engine int ───────────────
 
-class _Hull:
-    def GetCondition(self): return 1000.0
-    def IsDestroyed(self): return 0
-
-
-class _Ship:
-    """Unshielded, subsystem-free target: apply_hit routes straight to hull."""
-    def __init__(self):
-        self._hull = _Hull()
-        self._loc = TGPoint3(0.0, 0.0, 0.0)
-    def GetHull(self): return self._hull
-    def GetShields(self): return None
-    def GetWorldLocation(self): return self._loc
-    def GetSubsystems(self): return []
-    def DamageSystem(self, sub, amount, source=None): pass
-
-
 @pytest.fixture
 def hit_events(monkeypatch):
     """Capture every WeaponHitEvent apply_hit broadcasts."""
     seen = []
-    real_add = App.g_kEventManager.AddEvent
 
-    def spy(evt, *a, **k):
+    def spy(evt, _orig):
         if evt.GetEventType() == ET_WEAPON_HIT:
             seen.append(evt)
-        return real_add(evt, *a, **k)
+        return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     return seen
 
 
 def _hit(weapon_type):
-    combat._apply_hit(_Ship(), damage=50.0, hit_point=TGPoint3(0.0, 1.0, 0.0),
-                     source=None, weapon_type=weapon_type)
+    """A hit on a real, unshielded ship (THE DAMAGE ENTRY is native: C
+    runtime phase 2 Task 12 deleted combat._apply_hit)."""
+    combat.apply_hit(App.ShipClass_Create(), damage=50.0,
+                     hit_point=TGPoint3(0.0, 1.0, 0.0), source=None,
+                     weapon_type=weapon_type)
     effect_queue.boundary()             # the tick boundary
 
 

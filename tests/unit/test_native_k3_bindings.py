@@ -9,6 +9,8 @@ and begin's protocol errors. The kernel's
 walk itself is pinned by native/tests/combat/k3_projectiles_test.cc; the
 native-vs-Python differential is Task 5's. Floats compare by .hex().
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -29,6 +31,7 @@ from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
 from engine.appc.sets import SetClass  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 DT = 1.0 / 60.0
 SET = "K3BindSet"
@@ -43,7 +46,7 @@ def _switch():
     App.g_kSetManager._sets.clear()
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     nc.torpedo_table_rebuild(projectiles._active)
     if _h.combat_k3_open():
         _h.combat_k3_abandon()
@@ -86,11 +89,11 @@ def world():
 
 def _fire(w, at, vel, target=None):
     t = Torpedo()
-    t._source_ship = w.src
+    _sm.put(t, _source_ship=w.src)
     t.SetTranslateXYZ(*at)
-    t._velocity = TGPoint3(*vel)
+    obj_members.put(t, _velocity=TGPoint3(*vel))
     if target is not None:
-        t._target_ship = target
+        _sm.put(t, _target_ship=target)
     projectiles.register(t)          # joins the source's set; a table row
     assert "_k3_row" in t.__dict__
     return t
@@ -101,7 +104,7 @@ def _row(t):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _hx(xyz):
@@ -121,7 +124,7 @@ def test_done_layout_writes_and_expiry_order(world):
     assert kinds == {"DONE": 0}
     hit = _fire(w, (0.0, 40.0, 0.0), (0.0, 600.0, 0.0))
     ttl = _fire(w, (0.0, -500.0, 0.0), (0.0, 600.0, 0.0))
-    ttl._age = 59.99
+    _sm.put(ttl, _age=59.99)
     st = nc.step_scan()
     assert st.ok
     assert _begin() is None
@@ -168,7 +171,7 @@ def test_untraced_done_builds_no_write_log(world):
     kernel M's `trace` pattern)."""
     w = world
     ttl = _fire(w, (0.0, -500.0, 0.0), (0.0, 600.0, 0.0))
-    ttl._age = 1.5
+    _sm.put(ttl, _age=1.5)
     assert nc.step_scan().ok
     assert _begin() is None
     rec = _h.combat_k3_next()
@@ -214,11 +217,20 @@ def test_an_unattributable_steer_point_is_refused(world):
     offset -- unattributed): refused (steer_point), named once in DONE's
     refused_new; the torpedo flies on its own velocity with no guide write
     and no `_mount_key`."""
+    # The entry: a mounted subsystem with no row (row-less via forget_rows,
+    # 3e Task 6), pushed by the engine's own mount-order push (T20 slice
+    # 20-G5b: the generic combat_set_mount_order is gone).
+    from engine.appc.subsystems import SensorSubsystem
+    from tests.helpers.rowless import forget_row
     w = world
+    sensor = SensorSubsystem("Unnamed")
+    w.x.SetSensorSubsystem(sensor)
+    forget_row(sensor)
+    nc.push_mount_order(w.x)
+    assert _h.combat_dump(_slot(w.x))["mount_order"][0] == \
+        nc.REF_UNREPRESENTABLE
     t = _fire(w, (0.0, -100.0, 0.0), (0.0, 60.0, 0.0), target=w.x)
     t.SetTargetOffset(TGPoint3(1.0, 0.0, 0.0))
-    order = _h.combat_dump(_slot(w.x))["mount_order"]
-    _h.combat_set_mount_order(_slot(w.x), [-2] + list(order))
     assert nc.step_scan().ok
     assert _begin() is None
     rec = _h.combat_k3_next(trace=True)

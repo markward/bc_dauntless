@@ -9,14 +9,19 @@ bodies that are now C method descriptors (engine/appc/c_getters.py), and of
 reads this file.
 
 ``GETTERS`` names each one as ``(module, class, method, attribute)``; the
-body is ``return self.<attribute>``, written out below exactly as it was.
+body is ``return self.<attribute>``, written out below as it was, the read
+going through tests/helpers/state_probe (today that same attribute read; C
+runtime phase 2 Task 1: the task that moves a field repoints the probe).
 """
 from __future__ import annotations
 
 import types
 
-#: (module, class name, method name, attribute it returns), in the install
-#: table's order.
+from tests.helpers import state_probe
+
+#: (module, class name, method name, attribute it returns), in the order
+#: the Python install table held them (the table is C's since C runtime
+#: phase 2 Task 6: native/src/host/methods/<family>.def).
 GETTERS = (
     ("engine.core.ids", "TGObject", "GetObjID", "_obj_id"),
     ("engine.appc.events", "TGEvent", "GetEventType", "_event_type"),
@@ -25,21 +30,23 @@ GETTERS = (
     ("App", "_TGTypedEvent", "GetEventType", "_event_type"),
     ("App", "_TGTypedEvent", "GetDestination", "_destination"),
     ("App", "_TGTypedEvent", "GetSource", "_source"),
-    ("engine.appc.objects", "ObjectClass", "GetContainingSet",
-     "_containing_set"),
-    ("engine.appc.ships", "ShipClass", "GetAI", "_ai"),
-    ("engine.appc.ships", "ShipClass", "GetShields", "_shield_subsystem"),
-    ("engine.appc.ships", "ShipClass", "GetHull", "_hull"),
-    ("engine.appc.ships", "ShipClass", "GetCloakingSubsystem",
-     "_cloaking_subsystem"),
-    ("engine.appc.ships", "ShipClass", "GetTarget", "_target"),
-    ("engine.appc.ai", "ArtificialIntelligence", "GetShip", "_ship"),
-    # Torpedo.GetDamage became a slot getter in Stage 7b Task 5 (review M1):
-    # engine/appc/c_getters.py appends it to _table() after GetShip.
-    ("engine.appc.projectiles", "Torpedo", "GetDamage", "_damage"),
+    # ObjectClass.GetContainingSet left the slot getters at C runtime phase
+    # 2 Task 8: a C function over the native record (objects_native.h).
+    # ShipClass.GetAI / GetShields / GetHull / GetCloakingSubsystem /
+    # GetTarget left the slot getters at C runtime phase 2 Task 13: C
+    # functions over the ship's Object row (ships_native.h);
+    # tests/unit/test_ships_native.py pins them.
+    # ArtificialIntelligence.GetShip left this table with C runtime phase 2
+    # Task 17: a METHOD of the native AI node now (methods/ai.def), its
+    # `_ship` a C member; tests/unit/test_ai_native_objects.py pins it.
+    # Torpedo.GetDamage, a slot getter since Stage 7b Task 5 (review M1),
+    # left this table with C runtime phase 2 Task 11c: a C function over the
+    # torpedo's native record (torpedoes_native.h);
+    # tests/unit/test_stage7b_torpedo_c_reads.py pins it against its frozen
+    # body (oracle_app_getters.TORPEDO_GETTERS).
     # TGTimerManager.get_time left the slot getters in Stage 8a (Task 8a.3):
     # it is a fixed C getter over the manager's native timer table now
-    # (engine/appc/c_getters.py _timers(); pinned by the recorded timer
+    # (native/src/host/methods/timer.def; pinned by the recorded timer
     # vectors since the timer oracle retired at Stage 8.end).
 )
 
@@ -47,51 +54,52 @@ GETTERS = (
 # ── The bodies, as they were ────────────────────────────────────────────────
 
 def TGObject_GetObjID(self) -> int:
-    return self._obj_id
+    return state_probe.read(self, "_obj_id")
 
 
 def TGEvent_GetEventType(self) -> int:
-    return self._event_type
+    return state_probe.read(self, "_event_type")
 
 
 def TGEvent_GetDestination(self):
-    return self._destination
+    return state_probe.read(self, "_destination")
 
 
 def TGEvent_GetSource(self):
-    return self._source
+    return state_probe.read(self, "_source")
 
 
 # App.py's _TGTypedEvent: the same three bodies.
-def _TGTypedEvent_GetEventType(self): return self._event_type
-def _TGTypedEvent_GetDestination(self): return self._destination
-def _TGTypedEvent_GetSource(self): return self._source
-
-
-def ObjectClass_GetContainingSet(self):
-    return self._containing_set
+def _TGTypedEvent_GetEventType(self):
+    return state_probe.read(self, "_event_type")
+def _TGTypedEvent_GetDestination(self):
+    return state_probe.read(self, "_destination")
+def _TGTypedEvent_GetSource(self):
+    return state_probe.read(self, "_source")
 
 
 def ShipClass_GetAI(self):
-    return self._ai
+    return state_probe.read(self, "_ai")
 
 
-def ShipClass_GetShields(self):                         return self._shield_subsystem
-def ShipClass_GetHull(self):                            return self._hull
+def ShipClass_GetShields(self):
+    return state_probe.read(self, "_shield_subsystem")
+def ShipClass_GetHull(self):
+    return state_probe.read(self, "_hull")
 
 
 def ShipClass_GetCloakingSubsystem(self):
-    return self._cloaking_subsystem
+    return state_probe.read(self, "_cloaking_subsystem")
 
 
-def ShipClass_GetTarget(self):                          return self._target
-def ArtificialIntelligence_GetShip(self):              return self._ship
+def ShipClass_GetTarget(self):
+    return state_probe.read(self, "_target")
 
 
 # Stage 7b Task 5: Torpedo.GetDamage, verbatim (also frozen in
 # tests/helpers/oracle_app_getters.TORPEDO_GETTERS).
 def Torpedo_GetDamage(self) -> float:
-    return self._damage
+    return state_probe.read(self, "_damage")
 
 
 def body(class_name: str, method_name: str):

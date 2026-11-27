@@ -16,6 +16,8 @@ Review Focus (plan docs/superpowers/plans/2026-11-03-native-proximity-phase1.md)
 import random
 import sys
 
+import _dauntless_host as _dh
+
 import pytest
 
 import App
@@ -29,20 +31,12 @@ from engine.appc.planet import ProximityManager
 from engine.appc.projectiles import Torpedo
 from engine.appc.transform_store import StaleHandleError, get_store
 from tests.helpers import proximity_oracle as oracle
+from tests.helpers.unstored_body import UnstoredBody
 
 
-class _OwnLocation(ObjectClass):
-    """Answers GetWorldLocation itself: never read from the store."""
-
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = TGPoint3(*xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(self._own.x, self._own.y, self._own.z)
-
-    def SetTranslateXYZ(self, x, y, z):
-        self._own = TGPoint3(x, y, z)
+class _OwnLocation(UnstoredBody):
+    """Answers GetWorldLocation itself and is NO ObjectClass: never read
+    from the store (Ruling CPA-28: stored-ness is the type's)."""
 
 
 class _RadiusRaises(ObjectClass):
@@ -348,9 +342,9 @@ def test_cached_query_never_raises_stale_handle():
     old = pm._cand
     pSet.DeleteObjectFromSet("B")
     # Free B's transform slot now, as its collection would (engine.core.ids
-    # holds it, so gc.collect() never does): dropping its row token records
-    # the free (Stage 7e). Then recycle slots.
-    del b.__dict__[native_combat.ROW_TOKEN]
+    # holds it, so gc.collect() never does): releasing its native base's
+    # records records the free (C runtime phase 2 Task 5). Then recycle slots.
+    _dh.native_release(b)
     native_combat.drain(boundary=True)
     fresh = [ObjectClass() for _ in range(8)]
     # The old list is now stale: reusing it past its generation would raise.

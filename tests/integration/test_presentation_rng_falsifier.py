@@ -34,6 +34,7 @@ import random
 import pytest
 
 import App
+import _dauntless_host
 
 from engine import host_loop
 from engine.appc import hit_feedback
@@ -116,7 +117,7 @@ def _arm_body(monkeypatch, ticks, noisy):
     with monkeypatch.context() as mp:
         scene = _Scene(mp, k1d.ORACLE)
         loop = game_loop.GameLoop()
-        assert scene.oracle and nc._enabled
+        assert scene.oracle and nc._h.combat_live()
         k1d._deterministic_loop(mp)
         for ship in scene.ships:
             hull = ship.GetHull()
@@ -149,7 +150,7 @@ def _arm_body(monkeypatch, ticks, noisy):
             scene.record()
             sensor_contacts.tick(scene.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        scene.streams = (App.g_kSystemWrapper._rng.getstate(),
+        scene.streams = (_dauntless_host.rng_state(),
                          random.getstate())
         return scene
 

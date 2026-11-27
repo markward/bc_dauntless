@@ -14,6 +14,7 @@ the subsystem's part every tick.
 An unposed target's steer point is the old per-tick transform, byte for
 byte.
 """
+from tests.helpers import sub_members as _sm
 import importlib
 import math
 import random
@@ -29,6 +30,7 @@ from engine.appc import subsystems
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.projectiles import Torpedo
 from tests.helpers import oracle_k3
+from tests.helpers import art_members
 
 
 def _load_hardpoint(ship, name):
@@ -67,7 +69,7 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     no subsystem's mount."""
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
-    assert articulation._live_part(bop, None, p, False, None) == part, p
+    assert art_members.live_part(bop, None, p, False, None) == part, p
     assert part_severance.authored_mount_subsystem(bop, p) is None, p
     return p
 
@@ -98,7 +100,7 @@ def _body_world(target, point):
 def _launch(target, offset):
     """What the tube's spawn does: target first, then the offset."""
     t = Torpedo()
-    t._target_ship = target
+    _sm.put(t, _target_ship=target)
     t.SetTargetOffset(offset)
     return t
 
@@ -142,7 +144,7 @@ def test_a_subsystem_lock_still_follows_the_wing(ships):
     at_launch = _steer(t, bop)
     articulation.force_pose(bop, None)
     got = _steer(t, bop)
-    assert t._mount_key[4] is cannon
+    assert _sm.get(t, '_mount_key')[4] is cannon
     assert _hx(got) == _hx(subsystems.target_offset_world(
         bop, TGPoint3(off.x, off.y, off.z), cannon))
     assert _hx(got) != _hx(at_launch)       # it followed the wing

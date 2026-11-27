@@ -1,6 +1,9 @@
 """Pass 4 copies typed charge/reload fields from per-emitter property
 to runtime emitter, in addition to the MaxCondition copy that already works.
 """
+from tests.helpers import main_thread
+import pytest
+
 from engine.appc.ships import ShipClass_Create
 from engine.appc.properties import (
     WeaponSystemProperty, PhaserProperty, PulseWeaponProperty,
@@ -132,3 +135,54 @@ def test_pass4_field_copy_idempotent():
     assert ship.GetPhaserSystem().GetNumWeapons() == 1
     bank = ship.GetPhaserSystem().GetWeapon(0)
     assert bank.GetMaxCharge() == 5.0
+
+
+# ── The child by its REAL type (checkpoint A sweep A7-X6) ───────────────────
+
+_CHILD_KINDS = [
+    (_phaser_parent_prop, PhaserProperty, "PhaserBank"),
+    (_pulse_parent_prop, PulseWeaponProperty, "PulseWeapon"),
+    (_tractor_parent_prop, TractorBeamProperty, "TractorBeam"),
+    (_torpedo_parent_prop, TorpedoTubeProperty, "TorpedoTube"),
+]
+
+
+@pytest.mark.parametrize("parent, prop, name", _CHILD_KINDS,
+                         ids=[k[2] for k in _CHILD_KINDS])
+def test_a_child_weapon_lookalike_is_not_written_as_a_record(monkeypatch, parent,
+                                                             prop, name):
+    """Pass 4 writes a child weapon's fields into its record only for a
+    native object whose REAL type is the weapon class (F3's is_object
+    shape): a Mock(spec=...) the class made claims it through `__class__`
+    but has no record, and the writes reach one through a reinterpret_cast
+    of its memory. Making the child moves the main ident, so the next
+    record write refuses before it reads anything: for a lookalike that is
+    the parent's AddChildSubsystem, never a write into the child."""
+    from unittest import mock
+    from engine.appc import native_combat as nc
+    from engine.appc import subsystems
+
+    class _Lookalike:
+        """The module's weapon class, as a test's or a mod's stand-in."""
+
+        def __new__(cls, child_name):
+            main_thread.name_main(monkeypatch, -1)
+            return mock.Mock(spec=cls)
+
+        def SetProperty(self, p):
+            pass
+
+        def SetMaxCondition(self, v):
+            pass
+
+        def SetTargetable(self, v):
+            pass
+
+    monkeypatch.setattr(subsystems, name, _Lookalike)
+    ship = ShipClass_Create("X")
+    ps = ship.GetPropertySet()
+    ps.AddToSet("Scene Root", parent())
+    ps.AddToSet("Scene Root", prop("Child"))
+    with pytest.raises(RuntimeError, match="main thread only") as err:
+        ship.SetupProperties()
+    assert ".AddChildSubsystem:" in str(err.value), err.value

@@ -30,15 +30,26 @@ THE OPS (spec §4, 8d; review fixes I1, I2, M1, L3):
   ``("swap_sdk",)`` / ``("swap_mission",)``: the two mission-swap reset
   sites (the live side calls the real ``host_loop.reset_sdk_globals`` /
   ``reset_mission_state``), also from inside a handler mid-drain (I2);
-  ``("swap_add_event",)``: replace ``App.g_kEventManager.AddEvent`` (tag
-  A <-> B), also mid-drain, so a drain that caches the bound method shows
-  (L3).
+  ``("swap_add_event",)``: swap the post spy's tag (A <-> B), also
+  mid-drain. The spy is on the TEST-ONLY post observer
+  (tests/helpers/event_posts.py, Ruling OVR-5), which sees every post
+  whether a drain posts by attribute or through the C AddEvent directly
+  (Ruling OVR-1; then there is no bound method to cache, L3's concern); the
+  tag a row carries is the one current at its post.
 
 THE TRACE, plain values, objects by label (``S0`` ships, ``G0`` groups,
 ``C0`` creators, ``E0`` their events, ``F<n>.<kind>`` fresh objects), never
 ``id()``:
 
-* ``("alert", ship, level, ship)`` per ``SetAlertLevel`` call;
+* ``("alert_applied", ship, queued level, level after)`` per entry of the
+  alert batch a tick drained, in batch order, read after the drain
+  (``GetAlertLevel``): the drain applies each queued level through
+  ShipClass's C ``SetAlertLevel`` and runs no Python (Ruling OVR-1: native
+  code ignores a Python override; the harness ships' own override, which
+  would trace ``("alert_override_called", ship, level)``, is never called),
+  so nothing can be observed or armed inside it. Before the re-record the
+  override itself traced ``("alert", ship, level, ship)`` per call and a
+  reaction armed on a ship ran there;
 * ``("group" | "cond", label, event type, destination, source, payload,
   AddEvent tag)`` per ``AddEvent`` of a queued event (payload: the int or
   string of a TGIntEvent / TGStringEvent, else None);
@@ -61,16 +72,19 @@ True)`` (the named lifetime cases) also runs ``gc.collect()`` before each
 that keeps a reference it should drop keeps a fresh object alive, and the
 ``alive`` rows differ.
 
-LIVE QUEUE ACCESS: the live lists are read only by :meth:`LiveImpl.snapshot`
-and :meth:`LiveImpl.clear_all`, and the live drains named only by
-:meth:`LiveImpl.tick`; 8d's port changes those (to ``_h.tickq_snapshot`` /
-``_h.tickq_clear`` / ``_h.tickq_drain``) and nothing else.
+LIVE QUEUE ACCESS: the live lists are read only by :meth:`LiveImpl.snapshot`,
+:meth:`LiveImpl.clear_all` and :meth:`LiveImpl.tick` (the alert batch it is
+about to drain), and the live drains named only by :meth:`LiveImpl.tick`;
+8d's port changes those (to ``_h.tickq_snapshot`` / ``_h.tickq_clear`` /
+``_h.tickq_drain``) and nothing else.
 """
 from __future__ import annotations
 
 import gc
 import random
 import weakref
+
+from tests.helpers import event_posts
 
 SHIPS = ("S0", "S1", "S2")
 GROUPS = ("G0", "G1", "G2")          # G2 is an ObjectGroupWithInfo
@@ -349,16 +363,17 @@ class LiveImpl:
     """The engine: real ShipClass / ObjectGroup / ConditionEventCreator /
     TGEvent objects, the real drains and reset sites (since Stage 8d.2 the
     native TickQueues, native/src/host/tick_queues.cc). AddEvent,
-    ``_log_broadcast_failure`` and ``dev_mode.log_swallowed`` are wrapped
-    (through `monkeypatch`) to trace; an ``ET_SET_ALERT_LEVEL`` post goes on
+    ``_log_broadcast_failure`` are wrapped (through `monkeypatch`) to trace,
+    and every swallow is traced at the C log's observer (tests/helpers/
+    swallow_observer.py); an ``ET_SET_ALERT_LEVEL`` post goes on
     to the real AddEvent, so it reaches ShipClass.ProcessEvent's queue.
     Objects carry their label as ``_tq_label`` (never an id map: a fresh
     object's id is reused once it is freed)."""
 
     def __init__(self, monkeypatch):
         import App
-        from engine import dev_mode as _dev
         from engine.appc.ships import ShipClass
+        from tests.helpers import swallow_observer
         from engine.core import ids as _ids
         self.world = None
         self._App = App
@@ -366,9 +381,11 @@ class LiveImpl:
         impl = self
 
         class _QShip(ShipClass):
+            # Never called by the drain (Ruling OVR-1: the C SetAlertLevel
+            # is); a Python caller still reaches it.
             def SetAlertLevel(self, level):
-                lab = self._tq_label
-                impl.world.delivered(("alert", lab, level, lab), lab)
+                impl.world.trace.append(
+                    ("alert_override_called", self._tq_label, level))
 
         self._ship_cls = _QShip
         self.ships = {}
@@ -382,6 +399,13 @@ class LiveImpl:
             grp.SetEventFlag(App.ObjectGroup.GROUP_CHANGED)
             grp._tq_label = g
             self.groups[g] = grp
+        # The vectors hold these types as numbers, recorded from 1200 (where
+        # the per-test reset once put the counter, which is never reset now:
+        # checkpoint A sweep R1, Ruling CPA-20 (2)). Taken from 1200 here,
+        # whatever ran before in the process; monkeypatch puts the counter
+        # back after (the scene's types die with it, and the per-test reset
+        # leaves no other handler to hear them).
+        monkeypatch.setattr(App, "_next_event_type_id", 1200)
         self.cond_types = tuple(App.Mission_GetNextEventType() for _ in EVENTS)
         self.et_group_changed = App.ET_OBJECT_GROUP_CHANGED
         self._et_alert = App.ET_SET_ALERT_LEVEL
@@ -405,14 +429,19 @@ class LiveImpl:
                 cr.SetEvent(self.events["E" + c[1:]])
             self.creators[c] = cr
         self._cond = App.TGCondition()
-        self._mgr = mgr = App.g_kEventManager
-        self._real_add_event = mgr.AddEvent
-        self._dispatch = {tag: self._make_dispatch(tag) for tag in "AB"}
+        self._mgr = App.g_kEventManager
         self._tag = "A"
-        monkeypatch.setattr(mgr, "AddEvent", self._dispatch["A"])
-        monkeypatch.setattr(mgr, "_log_broadcast_failure",
+        # Every post to the manager, native or Python, before dispatch
+        # (Ruling OVR-5): a queued event is traced and NOT delivered, as the
+        # retired instance patch did; anything else goes on.
+        event_posts.observe(monkeypatch,
+                            lambda evt, _orig: self._add_event(
+                                evt, self._tag, _orig))
+        monkeypatch.setattr(self._mgr, "_log_broadcast_failure",
                             self._log_broadcast_failure)
-        monkeypatch.setattr(_dev, "log_swallowed", self._log_swallowed)
+        # Every swallow, Python's and native code's, in place of the log
+        # (the C log's TEST-ONLY observer, dev_log.h; OVR-1 slice 4f).
+        swallow_observer.intercept(monkeypatch, self._log_swallowed)
 
     def _make_event(self, kind, payload):
         App = self._App
@@ -451,22 +480,17 @@ class LiveImpl:
         self.world.trace.append(
             ("cond_fail", context, type(exc).__name__, str(exc)))
 
-    def _make_dispatch(self, tag):
-        def AddEvent(evt):
-            return self._add_event(evt, tag)
-        return AddEvent
-
-    def _add_event(self, evt, tag):
+    def _add_event(self, evt, tag, through):
         et = evt.GetEventType()
         if et == self._et_alert:
-            return self._real_add_event(evt)
+            return through(evt)
         label = getattr(evt, "_tq_label", None)
         kind = "cond"
         if label is None and et == self.et_group_changed:
             kind, label = "group", self._label(evt.GetDestination())
         if label is None:
             # Anything else (an engine-internal post) goes on untouched.
-            return self._real_add_event(evt)
+            return through(evt)
         self.world.delivered(
             (kind, label, et, self._label(evt.GetDestination()),
              self._label(evt.GetSource()), self._payload(evt), tag), label)
@@ -516,9 +540,19 @@ class LiveImpl:
     def tick(self):
         # engine/core/loop.py's one drain (Stage 8d.2: the native TickQueues
         # drain alerts, then groups, then conditions; the differential's test
-        # file pins its position in loop.py).
+        # file pins its position in loop.py). The alert batch it takes is
+        # read first and each entry's level read back after the drain
+        # (raising or not), traced as ``alert_applied``; the copy is dropped
+        # before returning, so liveness is the queue's alone.
         import _dauntless_host as _h
-        _h.tickq_drain()
+        batch = _h.tickq_snapshot("alerts")
+        try:
+            _h.tickq_drain()
+        finally:
+            rows = [("alert_applied", self._label(s), lv, s.GetAlertLevel())
+                    for s, lv in batch]
+            del batch
+            self.world.trace.extend(rows)
 
     def boundary(self):
         from engine.appc import effect_queue
@@ -539,7 +573,6 @@ class LiveImpl:
 
     def swap_add_event(self):
         self._tag = "B" if self._tag == "A" else "A"
-        self._mgr.AddEvent = self._dispatch[self._tag]
 
     def snapshot(self):
         import _dauntless_host as _h
@@ -554,7 +587,6 @@ class LiveImpl:
         for kind in ("alerts", "groups", "conditions"):
             _h.tickq_clear(kind)
         self._tag = "A"
-        self._mgr.AddEvent = self._dispatch["A"]
 
 
 # -- recorded vectors (spec §4: oracle -> vectors; the oracle retired at 8.end) --

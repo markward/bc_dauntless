@@ -5,6 +5,7 @@ native only, Task 6): the Python of weapon_subsystems as it stood at
 these are recorded expectations for tests/unit/test_native_weapon_geometry.py
 only -- nothing in the engine may import this module.
 """
+from tests.helpers import sub_members as _sm
 import math as _math
 
 from engine.appc.math import TGMatrix3, TGPoint3
@@ -12,6 +13,15 @@ from tests.helpers.oracle_target_dead import target_reads_dead
 from engine.appc.weapon_subsystems import (_PULSE_DEFAULT_LIFETIME,
                                            _PULSE_RANGE_GATE_SECONDS,
                                            _TORPEDO_CONE_HALF_ANGLE)
+
+
+def _emitter_world_position(sub):
+    """The mount from the frozen Python mount (oracle_subsystem_mount), never
+    the C one the K1 geometry twins this reference checks use (Ruling
+    T20-36 item 2; 20-Z2 review X m-6): what the deleted method's body
+    answered."""
+    from tests.helpers import oracle_subsystem_mount as osm
+    return osm.subsystem_world_position(sub)
 
 
 def _emitter_forward_world(emitter, ship, *, skew=False) -> TGPoint3:
@@ -62,7 +72,7 @@ def _solve_pulse_launch_direction(cannon, ship, target, mod):
     aim = _resolve_torpedo_aim_point(cannon, target)
     if aim is None:
         return None
-    muzzle = cannon._emitter_world_position()
+    muzzle = _emitter_world_position(cannon)
     to_aim = aim - muzzle
     dist = to_aim.Length()
     if dist < 1e-6:
@@ -108,7 +118,7 @@ def _resolve_torpedo_aim_point(tube, target):
         return None
     if target_reads_dead(target):
         return None
-    offset = getattr(tube, "_target_offset", None)
+    offset = _sm.get(tube, '_target_offset', None)
     if not isinstance(offset, TGPoint3):
         pos = target.GetWorldLocation()
         return TGPoint3(pos.x, pos.y, pos.z)
@@ -121,7 +131,7 @@ def _in_torpedo_cone(tube, ship, aim_point) -> bool:
     direction, yaw and pitch checked INDEPENDENTLY via atan2; forward must
     be > 0.  No occlusion test -- firing through an asteroid is legal
     (audited)."""
-    mount = tube._emitter_world_position()
+    mount = _emitter_world_position(tube)
     to_aim = aim_point - mount
     if to_aim.Length() < 1e-6:
         return False

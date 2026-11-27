@@ -5,7 +5,7 @@ docs/superpowers/specs/2026-11-15-native-app-stage4c-fixes-design.md §3).
 The one-process regression for the 4a order failure:
 test_stage4a_getter_differential's motion_branches scene found a live
 engine.appc.ai node whenever test_native_motion_driver (this scene: its
-test_audit_clean_with_native_motion) or test_native_k3_differential ran
+test_native_motion_flies_combat_stress) or test_native_k3_differential ran
 first in the same process. Two things held the old QuickBattleRegion set,
 and through it its ships and their AI trees:
 
@@ -39,7 +39,7 @@ def _live_ai():
 
 
 def _combat_stress(tmp_path):
-    """test_native_motion_driver.test_audit_clean_with_native_motion's
+    """test_native_motion_driver.test_native_motion_flies_combat_stress's
     scene (tests/unit/test_native_motion_driver.py:680, copied: keep in
     step): 120 GameLoop ticks of an 8-ship combat_stress, then that test's
     own teardown (its `_clean` fixture and its monkeypatch's undo)."""
@@ -48,7 +48,6 @@ def _combat_stress(tmp_path):
     from engine.core.loop import GameLoop
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-        mp.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
         nc.reset()
         App.g_kTimerManager._time = 0.0

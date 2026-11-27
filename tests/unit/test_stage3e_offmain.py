@@ -4,13 +4,16 @@ can make an object lose its row.
 
 - A stale handle (a row freed behind the object's back: only a test's
   combat_clear without forget_rows makes one) RAISES the binding's
-  ValueError at the push; the object keeps its `_nslot`. Before 3e the
+  ValueError at the push; the object keeps its handle. Before 3e the
   push dropped the row.
 - `register` off the main thread raises RuntimeError and gives no row.
-- Every mirror push the spec lists, called off the main thread, is queued:
-  it writes nothing on the thread, and at the drain the main thread makes
-  exactly the binding calls a main-thread call makes.
+- Every mirror push the spec lists, called off the main thread, is REFUSED
+  (T20 slice 20-F1; until then it was queued): RuntimeError, nothing
+  written. The writes with a real off-main caller are native records
+  (tests/unit/test_offmain_queue.py).
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import threading
 
@@ -28,7 +31,10 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import row_read  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import art_members
 
 _MAIN = threading.main_thread().ident
 
@@ -44,7 +50,7 @@ def _live():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _stale(obj) -> int:
@@ -59,32 +65,24 @@ def _sensors(name="S"):
     return SensorSubsystem(name)
 
 
-class _Lists(ShipSubsystem):
-    faces = nc.OwnedFloatList(key="_reload_timers")
-    ramp = nc.OwnedRampField(key="_ramp_fraction")
-    tgt = nc.OwnedRef("Object", key="_target")
-
-    def __init__(self) -> None:     # no self-registration: the tests do it
-        pass
-
-
-def _lists():
-    o = _Lists()
-    nc.register(o, "Subsystem")
-    o.faces = [1.0, 2.0]
-    o.ramp = [0.5, None]
+def _shields():
+    """A real shield subsystem holding a float list and a ramp (the stale
+    writes below are the record's raw writes, tests/helpers/sub_members)."""
+    from engine.appc.subsystems import ShieldSubsystem
+    o = ShieldSubsystem("Stale shields")
+    _sm.put(o, _charge_per_second=[1.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+            _ramp_fraction=[0.5, None, None, None, None, None])
     return o
 
 
 def _assert_kept(obj, h):
-    """Python dropped nothing: the object keeps its handle and its row
-    token still names it. The row object table follows the MIRROR (Stage
+    """Python dropped nothing: the object keeps its handle (its native
+    base). The row object table follows the MIRROR (Stage
     7e Task 3): a live row finds the object, a row freed behind the
     object's back names nothing (until then the Python `_registry` kept
     its entry either way)."""
-    assert obj.__dict__["_nslot"] == h      # no drop
-    assert obj.__dict__[nc.ROW_TOKEN].handle == h
-    assert nc.row_object(h) is (obj if nc._live(h) else None)
+    assert handle_of(obj) == h      # no drop
+    assert nc.row_object(h) is (obj if row_read.live(h) else None)
 
 
 # ── A stale handle raises (spec §2.2) ────────────────────────────────────────
@@ -93,7 +91,7 @@ def test_stale_scalar_native_field_raises_and_keeps_the_handle():
     sub = _sensors()
     h = _stale(sub)
     with pytest.raises(ValueError):
-        sub._radius = 2.0
+        obj_members.put(sub, _radius=2.0)
     _assert_kept(sub, h)
 
 
@@ -101,19 +99,7 @@ def test_stale_owned_scalar_raises_and_keeps_the_handle():
     sub = _sensors()
     h = _stale(sub)
     with pytest.raises(ValueError):
-        sub._destroyed = True
-    _assert_kept(sub, h)
-
-
-def test_stale_call_site_raises_and_keeps_the_handle():
-    """`_call`, the funnel of the module-level pushes: push_cond_watch here
-    (push_ids, this test's site until Stage 7b, is deleted: its containers
-    are owned)."""
-    from engine.appc import effect_queue
-    sub = _sensors()
-    h = _stale(sub)
-    with pytest.raises(ValueError):
-        nc.push_cond_watch(sub, effect_queue.WATCH_CONDITION)
+        _sm.put(sub, _destroyed=True)
     _assert_kept(sub, h)
 
 
@@ -121,7 +107,7 @@ def test_stale_holder_of_a_native_ref_raises():
     sub, other = _sensors("A"), _sensors("B")
     h = _stale(sub)
     with pytest.raises(ValueError):
-        sub._parent_subsystem = other
+        _sm.put(sub, _parent_subsystem=other)
     _assert_kept(sub, h)
 
 
@@ -130,31 +116,31 @@ def test_stale_referent_of_a_native_ref_raises_and_keeps_both():
     hs = _slot(sub)
     ho = _stale(other)
     with pytest.raises(ValueError):
-        sub._parent_subsystem = other
+        _sm.put(sub, _parent_subsystem=other)
     _assert_kept(sub, hs)
     _assert_kept(other, ho)
 
 
 def test_stale_owned_lists_raise_and_keep_the_handle():
-    o = _lists()
+    o = _shields()
     h = _stale(o)
     with pytest.raises(ValueError):
-        o.faces = [3.0, 4.0]
+        _sm.put(o, _charge_per_second=[3.0, 4.0, 0.0, 0.0, 0.0, 0.0])
     with pytest.raises(ValueError):
-        type(o).faces.set_at(o, 0, 5.0)
-    with pytest.raises(ValueError):
-        type(o).ramp.set_at(o, 1, 0.25)
+        _sm.put(o, _ramp_fraction=[None, 0.25, None, None, None, None])
     _assert_kept(o, h)
-    assert "faces" not in o.__dict__ and "ramp" not in o.__dict__
+    assert "_charge_per_second" not in o.__dict__
+    assert "_ramp_fraction" not in o.__dict__
 
 
 def test_stale_referent_of_an_owned_ref_raises_and_keeps_both():
-    o = _lists()
+    from engine.appc.weapon_subsystems import PhaserSystem
+    o = PhaserSystem("Stale holder")
     ho = _slot(o)
     ship = App.ShipClass_Create("Stale target")
     hs = _stale(ship)
     with pytest.raises(ValueError):
-        o.tgt = ship
+        _sm.put(o, _target=ship)
     _assert_kept(o, ho)
     _assert_kept(ship, hs)
 
@@ -163,26 +149,28 @@ def test_stale_owned_pose_map_raises_and_keeps_the_handle():
     ship = App.ShipClass_Create("Stale poses")
     h = _stale(ship)
     with pytest.raises(ValueError):
-        ship._articulation_poses = {}
+        art_members.put(ship, poses={})
     _assert_kept(ship, h)
 
 
 def test_unencodable_pose_table_keeps_the_row(monkeypatch):
     """`_push_pose_table`'s old drop=True: a pose table that cannot be
-    encoded (OwnedPoseMap validates its values, so only a raising rig
-    lookup reaches it) pushes nothing and keeps the row, as the mid-walk
-    heal (drop=False) always did."""
+    encoded pushes nothing and keeps the row, as the mid-walk heal
+    (drop=False) always did. The table is C (part_slots.h; T20 slice
+    20-I3a): a name of the table with no pose reads part_pose.IDENTITY BY
+    NAME, so an IDENTITY that is no pose makes it unencodable."""
+    from engine.appc import part_pose
+    from tests.helpers import art_members
     ship = App.ShipClass_Create("Bad table")
     h = _slot(ship)
-
-    def boom(*_a):
-        raise TypeError("no table")
-    monkeypatch.setattr(nc, "_pose_table", boom)
-    monkeypatch.setattr(nc, "_posed_flag", lambda _s: 1)
-    gen = nc._part_gen
-    assert nc._push_pose_table(ship, h, 1) is False
+    art_members.put(ship, poses={"wing": part_pose.hinge_pose(
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 10.0)})
+    assert _h.part_posed_flag(ship) == 1
+    monkeypatch.setattr(part_pose, "IDENTITY", None)    # `R, t = None`
+    gen = nc.part_gen()
+    assert _h.test_push_pose_table(ship, h, 1, ("wing", "no pose")) is False
     # Slots resolved against the table last pushed read stale now.
-    assert nc._part_gen == gen + 1
+    assert nc.part_gen() == gen + 1
     nc.push_posed_parts(ship)
     _assert_kept(ship, h)
     assert _h.combat_dump(h)["has_posed_parts"] == 1
@@ -216,10 +204,10 @@ def test_register_off_the_main_thread_raises_and_gives_no_row():
     out = _on_thread(lambda: nc.register(o, "Subsystem"))
     assert isinstance(out.get("error"), RuntimeError), out
     assert "main thread" in str(out["error"])
-    assert "_nslot" not in o.__dict__
+    assert handle_of(o) is None
     assert nc.row_objects() == before
     nc.register(o, "Subsystem")             # the main thread still can
-    assert "_nslot" in o.__dict__
+    assert handle_of(o) is not None
 
 
 # ── Every listed push is queued off the main thread (spec §2.6) ─────────────
@@ -244,7 +232,7 @@ class _Recorder:
 
 
 # The part-map generation moves on with every bump: compared by name only.
-_NO_ARGS = {"combat_set_part_gen"}
+_NO_ARGS = {"combat_push_part_gen"}
 
 
 def _seq(calls):
@@ -260,10 +248,12 @@ def _seq(calls):
 # The bindings that write native state (the rest -- dumps, gets, the
 # drain's session checks -- only read, and reads are not this file's topic).
 # set_index_write_contacts: the Set row's ids, written natively (Stage 7d
-# Task 3; push_set_members' only binding call).
+# Task 3; push_set_members' only binding call). class_facts_write: a row's
+# class facts, written natively (T20 slice 20-G5a: the deleted `_flags`
+# loop's combat_set_i calls).
 _WRITE_PREFIXES = ("combat_set", "combat_push", "combat_register",
                    "combat_unregister", "combat_coll_set", "combat_torp_set",
-                   "set_index_write_contacts")
+                   "set_index_write_contacts", "class_facts_write")
 
 
 def _writes(calls):
@@ -280,47 +270,61 @@ def _ship_scene():
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "stage3e_offmain_set")
     pSet.AddObjectToSet(ship, "Queued")
-    ship.__dict__["_articulation_leaf"] = "stage3e_no_such_leaf"
+    art_members.set_leaf(ship, "stage3e_no_such_leaf")
     ammo = TorpedoAmmoType("Queued photon", script="Tactical.Projectiles.PhotonTorpedo")
     tprop = TorpedoSystemProperty("Queued torpedoes")
     tsys = TorpedoSystem("Queued tubes")
     tsys.SetProperty(tprop)
     tprop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
-    return ship, sub, prop, pSet, ammo, tprop
+    # A pulse cannon (its launch push is C since T20 slice 20-I2a).
+    from engine.appc.weapon_subsystems import PulseWeapon
+    cannon = PulseWeapon("Queued cannon")
+    return ship, sub, prop, pSet, ammo, tprop, cannon
 
 
 # (function name = the label it queues under, its args from the scene)
 _PUSHES = [
-    ("push_mount_order", lambda s: (s[0],)),
-    ("push_arriving", lambda s: (s[0],)),
-    ("push_set_members", lambda s: (s[3],)),
-    ("push_set_frame", lambda s: (s[3],)),
-    ("push_property", lambda s: (s[2],)),
+    # (push_mount_order, push_posed_parts and resolve_part_slots left with
+    # T20 slice 20-I3a: they are C, part_slots.h, and each refuses off the
+    # main thread first -- tests/unit/test_kernel_drivers_native.py
+    # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
+    # (push_arriving left with T20 slice 20-WE: it is C and refuses off the
+    # main thread, test_push_arriving_is_refused_off_the_main_thread.)
+    # (push_set_members left with T20 slice 20-I3b: a Set's registration
+    # calls the binding set_index_write_contacts, and an off-main door's
+    # write is a native record, test_a_deferred_set_row_reads_the_state_at_
+    # the_drain.)
+    # (push_set_frame is not here: a mod thread's AddSet reaches it, so it
+    # is queued, test_push_set_frame_is_queued_off_the_main_thread.)
+    # push_property is gone (C runtime phase 2 Task 7): a property
+    # template's C setters write its record at the call (properties_native.h).
     # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
     # `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push).
-    # push_field is not listed since Stage 7 (7c + 7d integrated): no
-    # mirrored NativeField is left for it to re-push (the ledger,
-    # test_mirrored_field_ledger.py, holds only the watcher slots and the
-    # articulation leaf, which push through their own calls), so on the
-    # main thread it writes nothing. The fields it last named are owned:
-    # the subsystem `_radius` (7b Task 2), `_target_subsystem` (7c Task 2),
-    # `_containing_set` (7d Task 5).
-    ("reclassify", lambda s: (s[0],)),
-    ("push_posed_parts", lambda s: (s[0],)),
-    ("push_pulse_params", lambda s: (s[1],)),
-    ("resolve_part_slots", lambda s: (s[0],)),
-    ("push_globals", lambda s: ()),
-    ("push_ammo_launch", lambda s: (s[4],)),
-    ("_push_ammo_row", lambda s: (s[4],)),
-    ("push_slot0_launch", lambda s: (s[5],)),
-    ("_push_slot0_row", lambda s: (s[5],)),
+    # push_field is gone (T20 slice 20-G1, with the descriptors it
+    # re-pushed through): the fields it last named -- the subsystem
+    # `_radius`, `_target_subsystem`, `_containing_set` -- are native record
+    # members.
+    # (reclassify left with T20 slice 20-Xb X-6: deleted, no engine caller.)
+    # (push_globals left with T20 slice 20-I3b: it is C, mirror_globals.h,
+    # and refuses off the main thread first --
+    # tests/unit/test_kernel_drivers_native.py
+    # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
+    # (push_pulse_params, push_ammo_launch, _push_ammo_row,
+    # push_slot0_launch and _push_slot0_row left with T20 slice 20-I2a: the
+    # launch cache is C, launch_cache.h, and each of its doors refuses off
+    # the main thread first --
+    # tests/unit/test_kernel_drivers_native.py
+    # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
 ]
 
 
 @pytest.mark.parametrize("name,args", _PUSHES, ids=[p[0] for p in _PUSHES])
-def test_each_listed_push_queues_off_the_main_thread(monkeypatch, name,
-                                                      args):
-    monkeypatch.setattr(nc, "_pulse_params", lambda _b: (0, 0.0, 0.0))
+def test_each_listed_push_is_refused_off_the_main_thread(monkeypatch, name,
+                                                         args):
+    """T20 slice 20-F1 (Ruling T20-3 F-5): none of these has a real
+    off-main caller (its C callers refuse first), so called off the main
+    thread it raises RuntimeError before anything is written or queued.
+    (Until 20-F1 each was queued and re-run at the drain.)"""
     scene = _ship_scene()
     try:
         fn = getattr(nc, name)
@@ -328,51 +332,128 @@ def test_each_listed_push_queues_off_the_main_thread(monkeypatch, name,
         nc.drain()
         rec = _Recorder(_h)
         monkeypatch.setattr(nc, "_h", rec)
-        # The reference: the same call on the main thread.
+        # The reference: the same call on the main thread writes.
         fn(*args(scene))
         main = _seq(_writes(rec.calls))
         assert main, "%s wrote nothing on the main thread" % name
         rec.calls.clear()
         out = _on_thread(lambda: fn(*args(scene)))
-        assert "error" not in out, out
-        assert _writes(rec.calls) == [], "%s wrote on the thread" % name
-        assert [label for _o, label in nc.pending_pushes()] == [name]
+        assert type(out.get("error")) is RuntimeError, out
+        assert "off the main thread" in str(out["error"]), out
+        assert name in str(out["error"]), out
+        # The check is FIRST: not one binding was called on the thread.
+        assert rec.calls == [], "%s reached the bindings on the thread" % name
+        assert _h.offmain_pending() == []
         nc.drain()
-        assert all(c[0] == _MAIN for c in rec.calls)
-        # The drain applies pending frees first (an earlier test's garbage,
-        # collected meanwhile): no listed push unregisters a row itself.
-        assert _seq([c for c in _writes(rec.calls)
-                     if c[1] != "combat_unregister"]) == main
+        # (THE DRAIN is C, T20 slice 20-F2: its frees' unregisters never
+        # pass through native_combat._h, so no filter is needed.)
+        assert _writes(rec.calls) == []
+    finally:
+        App.g_kSetManager.DeleteSet("stage3e_offmain_set")
+
+
+def _frames_row(pSet):
+    """The Set row's two frames as push_set_frame writes them: its
+    frames.frame_of (system id, anchor) and its profile frame."""
+    row = _h.combat_dump(_slot(pSet))
+    return (_h.frame_of_set(_slot(pSet)), row["profile"], row["mapped"],
+            row["anchor"], row["star"])
+
+
+def test_push_set_frame_is_queued_off_the_main_thread():
+    """The one listed push with a real off-main caller (SetManager.AddSet
+    renames the set: ruling AB-2's mod-thread call; Ruling CPA-82): off the
+    main thread it writes nothing there and queues ONE record; the main
+    thread's drain replays it through the C body (set_frames.h; T20 slice
+    20-I3b), which writes what a main-thread push writes."""
+    scene = _ship_scene()
+    pSet = scene[3]
+    h = _slot(pSet)
+    try:
+        gc.collect()
+        nc.drain()
+        nc.push_set_frame(pSet)
+        main = _frames_row(pSet)
+        # The row disturbed, so only a body that runs can restore it.
+        _h.test_set_row_put(
+            pSet, frame=(nc.FRAME_UNRESOLVED, (0.0, 0.0, 0.0)),
+            profile_frame=(nc.REF_UNREPRESENTABLE, (0.0, 0.0, 0.0),
+                           (0.0, 0.0, 0.0)))
+        disturbed = _frames_row(pSet)
+        assert disturbed != main
+        counts = _h.test_set_frame_counts()
+        out = _on_thread(lambda: nc.push_set_frame(pSet))
+        assert "error" not in out, out
+        after = _h.test_set_frame_counts()
+        # Recorded, not run: no body ran, nothing written.
+        assert after["queued"] == counts["queued"] + 1
+        assert after["pushes"] == counts["pushes"]
+        assert _frames_row(pSet) == disturbed
+        assert _h.offmain_pending() == [(pSet, "push_set_frame")]
+        nc.drain()
+        # The drain ran the body once, on the main thread.
+        assert _h.test_set_frame_counts()["pushes"] == after["pushes"] + 1
+        assert _frames_row(pSet) == main
+        assert nc.pending_pushes() == []
+        # The real caller: a rename on another thread.
+        out = _on_thread(lambda: pSet.SetName("stage3e_offmain_set"))
+        assert "error" not in out, out
+        assert nc.pending_pushes() == [(pSet, "push_set_frame")]
+        nc.drain()
         assert nc.pending_pushes() == []
     finally:
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 
 
-def test_a_queued_push_reads_the_state_at_the_drain(monkeypatch):
-    """The drain re-runs the push, so it writes what the object holds THEN:
-    a set member added after the thread's call is in the pushed list."""
+def test_push_arriving_is_refused_off_the_main_thread():
+    """T20 slice 20-WE: push_arriving is C (travel_native.h); off the main
+    thread it raises RuntimeError and queues nothing (the deleted Python
+    push queued); the row's flag is unchanged until a main-thread push."""
+    from engine.appc.subsystems import WarpEngineSubsystem
     scene = _ship_scene()
-    pSet = scene[3]
+    ship = scene[0]
     try:
-        _on_thread(lambda: nc.push_set_members(pSet))
-        late = App.ShipClass_Create("Late")
-        pSet.AddObjectToSet(late, "Late")
+        warp = WarpEngineSubsystem("Queued warp")
+        ship.SetWarpEngineSubsystem(warp)
+        _sm.put(warp, _dewarp_drive=(0.0,) * 6 + (
+            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) + (0.0,))
         nc.drain()
-        assert _slot(late) in _h.combat_dump(_slot(pSet))["ships"]
+        out = _on_thread(lambda: nc.push_arriving(ship))
+        assert type(out.get("error")) is RuntimeError, out
+        assert nc.pending_pushes() == []
+        assert _h.combat_dump(_slot(ship))["arriving"] == 0
+        nc.push_arriving(ship)
+        assert _h.combat_dump(_slot(ship))["arriving"] == 1
     finally:
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 
 
-def test_the_gil_release_checklist_names_no_unqueued_push():
-    """THE GIL RELEASE checklist (host_bindings.cc) ticks only what is
-    queued; register is guarded now, not an open item."""
-    import pathlib
-    src = (pathlib.Path(__file__).resolve().parents[2]
-           / "native/src/host/host_bindings.cc").read_text()
-    start = src.index("// THE GIL RELEASE")
-    block = src[start:src.index("enum class ComputeSite")]
-    assert "_main_or_queue" in block
-    assert "[ ] register" not in block
+def test_a_deferred_set_row_reads_the_state_at_the_drain(monkeypatch):
+    """The one set write with a real off-main caller (a door or hide on a
+    mod's thread: set_index's DEFERRED) is a native record, and the drain
+    writes what the set holds THEN: a member added after the thread's call
+    is in the written list."""
+    from engine.appc import set_index
+    scene = _ship_scene()
+    pSet = scene[3]
+    try:
+        out = _on_thread(lambda: set_index._follow(pSet, set_index.DEFERRED))
+        assert "error" not in out, out
+        assert [label for o, label in _h.offmain_pending() if o is pSet] == [
+            "push_set_members"]
+        late = App.ShipClass_Create("Late")
+        pSet.AddObjectToSet(late, "Late")
+        nc.drain()
+        assert _slot(late) in _h.combat_dump(_slot(pSet))["ships"]
+        assert _h.offmain_pending() == []
+    finally:
+        App.g_kSetManager.DeleteSet("stage3e_offmain_set")
+
+
+# (test_the_gil_release_checklist_names_no_unqueued_push left with T20 slice
+# 20-F1: it read host_bindings.cc's checklist comment for a decorator's
+# name. The behaviour is pinned above (every listed push refuses off the
+# main thread) and in tests/unit/test_offmain_queue.py.)
 
 
 # ── The torpedo table's writers (review I2) ──────────────────────────────────
@@ -400,8 +481,8 @@ def _torpedo(projectiles, src):
     from engine.appc.math import TGPoint3
     from engine.appc.projectiles import Torpedo
     t = Torpedo()
-    t._source_ship = src
-    t._velocity = TGPoint3(0.0, 10.0, 0.0)
+    _sm.put(t, _source_ship=src)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     projectiles.register(t)
     return t
 
@@ -420,73 +501,65 @@ def _thread_writes(rec):
     return [c for c in _writes(rec.calls) if c[0] != _MAIN]
 
 
-def test_a_queued_torpedo_field_pushes_the_value_it_carries_at_the_drain(
-        torps, monkeypatch):
-    """`_damage` is owned by the torpedo row since Stage 7b Task 5: an
-    off-main write is queued WITH its value, so a later main-thread write
-    is overwritten by it at the drain (the owned rule, spec 2026-11-18 §8
-    item 7; the mirrored TorpedoField re-pushed what the torpedo held at
-    the drain, 7.0)."""
+@pytest.mark.parametrize("member, value", [
+    ("_damage", 5.0), ("_source_ship", "other")])
+def test_an_off_main_torpedo_write_is_refused_nothing_queued(
+        torps, monkeypatch, member, value):
+    """C runtime phase 2 Task 11c: a torpedo's members are its native
+    record's (torpedoes_native.h), and a write off the main thread is
+    refused first (RuntimeError), nothing written and nothing queued --
+    the deleted owned descriptors and push_torpedo_field queued it with its
+    value for the drain (the retired
+    test_a_queued_torpedo_field_pushes_the_value_it_carries_at_the_drain and
+    test_a_queued_push_torpedo_field_pushes_the_value_held_at_the_drain)."""
     projectiles, src = torps
     t = _torpedo(projectiles, src)
+    if value == "other":
+        value = App.ShipClass_Create("TorpSrc2")
+    before = _torp_row(t)
     rec = _recording(monkeypatch)
-    out = _on_thread(lambda: setattr(t, "_damage", 5.0))
-    assert "error" not in out, out
+    out = _on_thread(lambda: _sm.put(t, **{member: value}))
+    assert isinstance(out.get("error"), RuntimeError), out
+    assert "main thread" in str(out["error"])
     assert _thread_writes(rec) == []
-    t._damage = 7.0                         # main thread, before the drain
-    assert _torp_row(t)["damage"] == 7.0
+    assert nc.pending_pushes() == []
     nc.drain()
-    assert _thread_writes(rec) == []
-    assert _torp_row(t)["damage"] == 5.0
-
-
-def test_a_queued_push_torpedo_field_pushes_the_value_held_at_the_drain(
-        torps, monkeypatch):
-    projectiles, src = torps
-    t = _torpedo(projectiles, src)
-    other = App.ShipClass_Create("TorpSrc2")
-    rec = _recording(monkeypatch)
-    out = _on_thread(lambda: setattr(t, "_source_ship", other))
-    assert "error" not in out, out
-    assert _thread_writes(rec) == []
-    assert [label for _o, label in nc.pending_pushes()] == [
-        "push_torpedo_field"]
-    nc.drain()
-    assert _torp_row(t)["source"] == _slot(other)
+    assert _torp_row(t) == before
 
 
 @pytest.mark.parametrize("op", ["append", "remove"])
-def test_an_off_main_table_append_or_remove_rebuilds_at_the_next_read(
+def test_an_off_main_table_append_or_remove_is_refused(
         torps, monkeypatch, op):
-    """torpedo_row_add / torpedo_row_drop off the main thread write nothing
-    there; the drain marks the table dirty, and the next read rebuilds it
-    from `_active` as it is then: the rows a main-thread call gives."""
+    """`_active`'s append / remove off the main thread is refused (the
+    registry is C: torpedoes_native.h THE REGISTRY; AB-2), checked FIRST:
+    RuntimeError, nothing written -- the list, the K3 table and the
+    incoming-torpedo scan as they were. The retired
+    test_an_off_main_table_append_or_remove_rebuilds_at_the_next_read pinned
+    the deleted Python hooks' queue (torpedo_row_add / _drop) and its drain."""
     projectiles, src = torps
     a = _torpedo(projectiles, src)
     from engine.appc.math import TGPoint3
     from engine.appc.projectiles import Torpedo
     b = Torpedo()
-    b._source_ship = src
-    b._velocity = TGPoint3(0.0, 5.0, 0.0)
+    _sm.put(b, _source_ship=src)
+    obj_members.put(b, _velocity=TGPoint3(0.0, 5.0, 0.0))
     if op == "remove":
         projectiles.register(b)
     nc._k3_table_current()
+    projectiles.incoming_ids(src, 1.0, 0, False)     # the scan live
+    before = (list(projectiles._active), list(_h.combat_torp_handles()),
+              _h.torpedo_registry_probe())
     rec = _recording(monkeypatch)
     if op == "append":
         out = _on_thread(lambda: projectiles._active.append(b))
     else:
         out = _on_thread(lambda: projectiles._active.remove(b))
-    assert "error" not in out, out
+    assert isinstance(out.get("error"), RuntimeError), out
+    assert "main thread" in str(out["error"])
     assert _thread_writes(rec) == []
-    assert [label for _o, label in nc.pending_pushes()] == [
-        "torpedo_row_add" if op == "append" else "torpedo_row_drop"]
-    nc.drain()
-    assert nc._k3_dirty
-    nc._k3_table_current()
-    assert not nc._k3_dirty
-    want = [t.__dict__["_k3_row"] for t in projectiles._active]
-    assert list(_h.combat_torp_handles()) == want
+    assert nc.pending_pushes() == []
+    after = (list(projectiles._active), list(_h.combat_torp_handles()),
+             _h.torpedo_registry_probe())
+    assert after == before
     assert (a in projectiles._active, b in projectiles._active) == (
-        True, op == "append")
-    if op == "remove":
-        assert "_k3_row" not in b.__dict__
+        True, op == "remove")

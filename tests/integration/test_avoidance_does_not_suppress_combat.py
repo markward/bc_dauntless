@@ -24,6 +24,7 @@ crowded fight keeps being allowed to fight.
 import os
 
 import pytest
+from tests.helpers import ai_fields
 
 
 # The scene has to be genuinely crowded or nothing evades and the test passes
@@ -84,8 +85,8 @@ def _alert_level_nodes():
         inst = getattr(node, "_preprocessing_instance", None)
         if inst is not None and type(inst).__name__ == "AlertLevel":
             found.append(node)
-        walk(getattr(node, "_contained_ai", None))
-        for child in (getattr(node, "_ais", None) or []):
+        walk(ai_fields.attr(node, "_contained_ai", None))
+        for child in (ai_fields.attr(node, "_ais", None) or []):
             walk(child[1] if isinstance(child, tuple) else child)
 
     for ship in iter_ships():
@@ -105,7 +106,7 @@ def test_an_evading_ship_is_still_allowed_to_fight(combat_scene):
     for _ in range(MEASURE_TICKS):
         loop.tick()
         for node in nodes:
-            if not getattr(node, "_has_focus", False):
+            if not ai_fields.attr(node, "_has_focus", False):
                 current[id(node)] += 1
             elif current[id(node)]:
                 runs.append(current[id(node)])

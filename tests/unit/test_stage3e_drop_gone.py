@@ -3,9 +3,11 @@ close-design.md §4; our design): `native_combat._drop` and its hand-back
 machinery are deleted. Nothing in the engine takes a live object's row
 away any more (a bad value raises TypeError at the setter, a stale handle
 raises ValueError, Property rows refuse with ok flags), so nothing is
-handed back to Python one object at a time. `hand_back_owned` stays: a
-test's `forget_rows` uses it.
+handed back to Python one object at a time. (`hand_back_owned` went with
+the descriptors in T20 slice 20-G1: a test's `forget_rows` parks each
+record, objects_native.h THE PARKED RECORD; asserted below.)
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -21,7 +23,6 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import collision_state as cs  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import sensor_detection  # noqa: E402
 
 _DELETED = ("_drop", "_drop_queued", "_hand_latch_to_python",
             "_hand_collision_state_to_python", "_repush_referrers",
@@ -40,29 +41,31 @@ def _live():
 def test_drop_is_gone():
     for name in _DELETED:
         assert not hasattr(nc, name), name
-    for cls in (nc.OwnedRef, nc.OwnedRefList):
-        assert not hasattr(cls, "_unname"), cls.__name__
-    # The Python latch body stays: a row-less pair (a test fake) is still
-    # the Python's (spec §6 keeps the sensor _py_* bodies).
-    assert callable(sensor_detection._py_set_latched)
+    # The descriptor classes `_unname` lived on are gone themselves (T20
+    # slice 20-G1), and the hand-back with them: a record parks itself.
+    assert not hasattr(nc, "OwnedRef") and not hasattr(nc, "OwnedRefList")
+    # (The spec §6 sentence that kept the sensor `_py_*` bodies for a
+    # row-less pair is superseded by Ruling T20-1 / T20 slice 20k-c: a
+    # row-less pair has no latch; tests/unit/test_sensor_rowless_counter.py.)
     assert not hasattr(_h, "combat_effect_rebind")
     assert "combat_effect_rebind" not in nc._REQUIRED_BINDINGS
     assert "dropped" not in nc.counts()["k1_no_fire"]
-    assert callable(nc.hand_back_owned)         # forget_rows' own
+    assert not hasattr(nc, "hand_back_owned")
 
 
 def test_forget_rows_resends_the_kernels_iids_tables():
     """The iids tables are keyed on (the map, its version): a handle used
     to change only through _drop (its epoch). forget_rows changes every
     handle and combat_clear empties the kernels' tables, so it marks each
-    one unsent."""
-    nc._k2_iids_cache[:] = [object(), 3, {1: 2}]
-    for sent in (nc._k2_iids_sent, nc._k3_iids_sent, nc._beam_iids_sent):
-        sent[:] = [None, 7]
+    one unsent. THE IIDS CACHE and the three keys are C since T20 slice
+    20-I1a (native/src/host/kernel_drivers.h): armed and read through its
+    TEST-ONLY state seam."""
+    import _dauntless_host as _h
+    armed = {"cache_version": 3, "k2_sent": 7, "k3_sent": 7, "beam_sent": 7}
+    assert _h.test_iids_state(set=armed) == armed
     nc.forget_rows()
-    assert nc._k2_iids_cache == [None, -1, None]
-    for sent in (nc._k2_iids_sent, nc._k3_iids_sent, nc._beam_iids_sent):
-        assert sent == [nc._K2_UNSENT, -1]
+    assert _h.test_iids_state() == {"cache_version": -1, "k2_sent": None,
+                                    "k3_sent": None, "beam_sent": None}
 
 
 def test_obj_id_findable_on_a_stale_handle_raises():
@@ -71,11 +74,11 @@ def test_obj_id_findable_on_a_stale_handle_raises():
     one) raises, never passes silently (Task 4 review)."""
     from engine.core import ids
     ship = App.ShipClass_Create("Stale")
-    h = ship.__dict__["_nslot"]
+    h = handle_of(ship)
     _h.combat_unregister(h)
     with pytest.raises(ValueError):
         ids.unregister(ship.GetObjID())
-    assert ship.__dict__["_nslot"] == h
+    assert handle_of(ship) == h
 
 
 def test_keyless_object_reads_defaults_and_refuses_writes(capsys):

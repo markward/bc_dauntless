@@ -22,6 +22,7 @@ from engine.appc import ai_driver
 from engine.appc.ai import ArtificialIntelligence
 from engine.appc.ships import ShipClass
 from tests import conftest
+from tests.helpers import ship_members
 
 
 class _Finalised:
@@ -72,11 +73,11 @@ def test_release_walk_state_reports_what_it_dropped(monkeypatch):
 def test_the_reset_collects_a_tree_of_a_ship_with_an_ai(collects):
     log = []
     ship = ShipClass()
-    ship._ai = None
+    ship_members.put(ship, _ai=None)
     holder = _Finalised(log)
     ship.__dict__["_tree"] = holder
     holder.ship = ship
-    ship._ai = holder
+    ship_members.put(ship, _ai=holder)
     del ship, holder
     gc.disable()
     try:

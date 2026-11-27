@@ -19,9 +19,20 @@ which made the model layer depend on the UI layer —
 perception -> App -> target_menu -> perception, a cycle held apart only by lazy
 imports. It is now `target_menu.surface_gu_to`, on the class that owns the
 record; what stayed is the measurement it falls back to,
-`measure_surface_gu_to`. This module imports no App itself (sensor_contacts and
-sensor_media, hoisted for the per-contact hot path, do; sensor_detection
-stays function-local) and knows nothing about menus.
+`measure_surface_gu_to`. This module imports no App and knows nothing about
+menus.
+
+WHERE THE VERDICTS RUN: in C (native/src/host/perception_native.h; C runtime
+phase 2 T19b part B slice S5). This module keeps the `Contact` record and
+binds its functions to the C entries at the bottom; everything below about
+the rule describes those bodies. Native code calls C directly: a patch of
+`sensor_detection.can_detect`, `sensor_contacts.shows_identity`,
+`ship_death._out_of_action` or an App method changes Python callers only.
+Three things are still read BY NAME at each call, so a replacement is seen:
+`perception.Contact` (the record class), `sensor_media.subsystems_hidden`
+(the medium rule, which stays Python) and
+`sensor_detection.ENHANCED_SENSOR_CONTEST`. The Python the C replaced is
+frozen in tests/helpers/oracle_perception.py.
 
 STAGE 4 SCOPE: there is now exactly ONE detection rule.
 `sensor_detection.can_detect` — already the gate for weapons, AI targeting and
@@ -65,10 +76,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import _dauntless_host as _h
-
-from engine.appc import contact_index, sensor_contacts, sensor_media, sets, ship_death
-from engine.appc.subsystems import _get_xyz
-from engine.core.ids import implements
 
 
 @dataclass(frozen=True)
@@ -150,143 +157,6 @@ class Contact:
     identified: bool = True
 
 
-def perceived_by(observer) -> tuple:
-    """Every ship in *observer*'s system, resolved for this frame.
-
-    Empty when there is no observer or it is in no set — which is also what
-    makes warp self-correcting: mid-warp the player's containing set is BC's
-    persistent "warp" set (spec §1b), so this returns whatever ships that set
-    holds -- empty unless a mission parked some there -- with no explicit
-    clear needed either way.
-    """
-    from engine.appc import sensor_detection as sd  # hot-import: imports App; this module promises none
-
-    if observer is None:
-        return ()
-    pSet = observer.GetContainingSet()
-    # Ask the TYPE, not the private dict. This used to be
-    # `not hasattr(pSet, "_objects")` — a duck-type test reaching into
-    # SetClass's own internals, i.e. exactly the structure contact_index
-    # replaced as the membership source. `contact_index` buckets by SetClass,
-    # so SetClass is the honest precondition; a `_Stub` or a None set is
-    # rejected the same way it was before.
-    if not isinstance(pSet, sets.SetClass):
-        return ()
-
-    # Sensors offline => effective range 0 => nothing perceivable. One check,
-    # before any iteration. can_detect re-derives this per contact and returns
-    # False on its own for range 0, so this is purely a saved-work short
-    # circuit; the answer is the same either way.
-    range_gu = sd.effective_sensor_range(observer)
-    ox, oy, oz = _get_xyz(observer)
-    # Read the stage-4 toggle ONCE per frame, not per contact, so every row in
-    # a frame is answered under one configuration even if it were flipped
-    # mid-pass. See the gate note in the loop below.
-    apply_conceal = sd.ENHANCED_SENSOR_CONTEST
-    observer_sensors = _sensors_of(observer)
-
-    out = []
-    for ship, (sx, sy, sz) in contact_index.ship_positions_in(pSet):
-        if ship is observer:
-            continue
-        dx, dy, dz = sx - ox, sy - oy, sz - oz
-        dist_sq = dx * dx + dy * dy + dz * dz
-        known = _knows(observer_sensors, ship)
-        # `concealment_at` is a density-field sample, not a cheap read, and
-        # this frame needs it for up to three different callers for the SAME
-        # ship: can_detect's nebula gate (when apply_conceal), and — only for
-        # a KNOWN contact — shows_identity's medium check and
-        # sensor_media.subsystems_hidden (an unknown contact short-circuits
-        # both). Sample it ONCE here, only when at least one consumer will
-        # actually read it, and hand the identical value to both — the same
-        # precedent as the already-derived `dist_sq` below. Do NOT let either
-        # consumer re-sample: that would double real work on perceived_by,
-        # which runs every contact on every re-derivation.
-        conceal = sd.concealment_at(ship) if (apply_conceal or known) else None
-        # identified / subsystems_targetable: `_identity_verdict`, shared with
-        # `target_verdict` (the per-frame re-check of the player's target).
-        identified, subsystems_targetable = _identity_verdict(
-            ship, observer_sensors, known, conceal)
-        # ONE detection rule, shared with the weapons, AI targeting and the
-        # player's lock. can_detect also mutates a per-(observer, target)
-        # hysteresis latch, which this loop writes once per contact. That is
-        # economy, NOT a uniqueness requirement: other frame-synchronous callers
-        # (the firing chokepoint, torpedo guidance, sensor identification, the
-        # lock guard) legitimately re-ask the same key in the same frame, and
-        # the answer is stable because the latch is set membership and
-        # concealment does not move within a frame. See the module docstring.
-        # The already-derived squared distance is handed in rather than
-        # recomputed inside.
-        #
-        # `apply_concealment` carries the stage-4 toggle: with it off, the same
-        # call yields range + absolute cloak + distance, which IS the
-        # pre-stage-4 UI rule exactly — so the off state is a real rollback
-        # without a second copy of the rule here to drift out of step.
-        perceivable = range_gu > 0.0 and sd.can_detect(
-            observer, ship, dist_sq_gu=dist_sq,
-            apply_concealment=apply_conceal, concealment=conceal)
-        alive_or_wreck = (not ship_death._out_of_action(ship)) or ship_death.is_targetable_wreck(ship)
-        out.append(Contact(
-            ship=ship,
-            surface_gu=_surface_gu(dist_sq, ship),
-            perceivable=perceivable,
-            targetable=perceivable and alive_or_wreck and bool(ship.IsTargetable()),
-            subsystems_targetable=subsystems_targetable,
-            identified=identified,
-        ))
-    return tuple(out)
-
-
-def _sensors_of(observer):
-    """The observer's sensor subsystem, or None."""
-    return (observer.GetSensorSubsystem()
-            if implements(observer, "GetSensorSubsystem") else None)
-
-
-def _knows(observer_sensors, ship) -> bool:
-    return bool(observer_sensors is not None
-                and observer_sensors.IsObjectKnown(ship))
-
-
-def _identity_verdict(ship, observer_sensors, known: bool, conceal) -> tuple:
-    """``(identified, subsystems_targetable)`` for one ship: THE expressions,
-    used by `perceived_by` for every contact and by `target_verdict` for the
-    player's target. *conceal* is this frame's `concealment_at(ship)` sample;
-    it may be None when *known* is False (both answers are then False and it
-    is never read).
-
-    identified is THE display answer (sensor_contacts.shows_identity): known
-    AND not unknown-by-medium (or freshly scanned), read from the OBSERVER's
-    sensors. A cloaked contact, or one inside an identity-hiding medium (an
-    asteroid field or moderate nebula -- sensor_media.medium_unknown), is a
-    fuzzy sensor return: targetable at ship level but not down to individual
-    subsystems. `sensor_media.subsystems_hidden` is NOT a detectability
-    gate -- `perceived_by` settles detectability via can_detect's
-    range-contest cloak bubble, so a cloaked ship well inside that bubble is
-    routinely perceivable AND subsystem-hidden at once. That combination is
-    exactly what subsystems_targetable exists to express.
-    """
-    identified = known and sensor_contacts.shows_identity(
-        ship, sensors=observer_sensors, concealment=conceal)
-    subsystems_targetable = identified and not sensor_media.subsystems_hidden(
-        ship, concealment=conceal)
-    return identified, subsystems_targetable
-
-
-def target_verdict(observer, target) -> tuple:
-    """``(identified, subsystems_targetable)`` of *target* as *observer*
-    perceives it NOW: the same expressions `perceived_by` puts on the
-    target's record (`_identity_verdict`), without re-running detection for
-    the whole set. host_loop._pump_contacts compares it with the record every
-    frame, because the record is only re-derived on the sweep and on events,
-    and medium entry/exit or a glimpse expiry posts nothing."""
-    from engine.appc import sensor_detection as sd  # hot-import: imports App; this module promises none
-    sensors = _sensors_of(observer)
-    known = _knows(sensors, target)
-    conceal = sd.concealment_at(target) if known else None
-    return _identity_verdict(target, sensors, known, conceal)
-
-
 def refresh_distances(contacts: tuple, observer) -> tuple:
     """*contacts* with every record's `surface_gu` re-measured from this
     frame's positions; nothing else re-derived. A ship absent from the
@@ -298,64 +168,101 @@ def refresh_distances(contacts: tuple, observer) -> tuple:
     App layer Stage 11+12 Task E2): the observer's position, one read of
     the set's ship positions from the transform store, `_surface_gu`'s
     arithmetic and a record built as `dataclasses.replace` builds it.
-    `_surface_gu` below stays for `perceived_by` and `measure_surface_gu_to`.
+    `perceived_by` and `measure_surface_gu_to` measure with the same C body
+    (contacts_refresh.h `surface_gu_of`).
     """
     return _h.contacts_refresh(contacts, observer)
 
 
-def _surface_gu(dist_sq: float, ship) -> float:
-    """Distance to the target's bounding sphere, BC's range-readout convention
-    (verified against the original game by orbiting Haven — see
-    engine/ui/reticle_text.py). Negligible for ships, decisive for planets."""
-    d = dist_sq ** 0.5
-    r = ship.GetRadius() if implements(ship, "GetRadius") else 0.0
-    return d - r if d > r else 0.0
+#: perceived_by(observer) -> tuple of Contact: every ship in *observer*'s
+#: system, resolved for this frame. Empty when there is no observer or it is
+#: in no set -- which is also what makes warp self-correcting: mid-warp the
+#: player's containing set is BC's persistent "warp" set (spec §1b), so this
+#: returns whatever ships that set holds -- empty unless a mission parked
+#: some there -- with no explicit clear needed either way.
+#:
+#: Per contact: the squared centre distance (a local: it feeds can_detect's
+#: `dist_sq_gu=` hand-off and the surface distance); `known` from the
+#: observer's sensors; the density sample `concealment_at(ship)` taken ONCE
+#: and only when a consumer will read it (can_detect's nebula gate when the
+#: contest switch is on, or -- for a KNOWN contact -- shows_identity's medium
+#: check and sensor_media.subsystems_hidden), handed to all of them; the
+#: identity verdict; `perceivable` from the ONE detection rule
+#: (`range > 0 and can_detect(...)`, `apply_concealment` carrying the stage-4
+#: switch, read once per call); `targetable = perceivable and (alive or a
+#: targetable wreck) and IsTargetable()`.
+#:
+#: Sensors offline => effective range 0 => nothing perceivable (one check,
+#: before the walk). The set must be a real SetClass; the observer an
+#: ObjectClass (anything else is refused: it has no native record).
+perceived_by = _h.perception_perceived_by
 
+#: _identity_verdict(ship, observer_sensors, known, conceal) ->
+#: (identified, subsystems_targetable) for one ship: THE expressions, used
+#: by `perceived_by` for every contact and by `target_verdict` for the
+#: player's target. *conceal* is this frame's `concealment_at(ship)` sample;
+#: it may be None when *known* is False (both answers are then False and it
+#: is never read).
+#:
+#: identified is THE display answer (sensor_contacts.shows_identity): known
+#: AND not unknown-by-medium (or freshly scanned), read from the OBSERVER's
+#: sensors. A cloaked contact, or one inside an identity-hiding medium (an
+#: asteroid field or moderate nebula -- sensor_media.medium_unknown), is a
+#: fuzzy sensor return: targetable at ship level but not down to individual
+#: subsystems. `sensor_media.subsystems_hidden` is NOT a detectability gate
+#: -- `perceived_by` settles detectability via can_detect's range-contest
+#: cloak bubble, so a cloaked ship well inside that bubble is routinely
+#: perceivable AND subsystem-hidden at once. That combination is exactly
+#: what subsystems_targetable exists to express.
+_identity_verdict = _h.perception_identity_verdict
 
-def measure_surface_gu_to(ship, observer) -> float:
-    """Measure the *observer* → *ship* surface distance from LIVE world positions.
+#: target_verdict(observer, target) -> (identified, subsystems_targetable) of
+#: *target* as *observer* perceives it NOW: the same expressions
+#: `perceived_by` puts on the target's record (`_identity_verdict`), without
+#: re-running detection for the whole set. host_loop._pump_contacts compares
+#: it with the record every frame, because the record is only re-derived on
+#: the sweep and on events, and medium entry/exit or a glimpse expiry posts
+#: nothing.
+target_verdict = _h.perception_target_verdict
 
-    THE arithmetic, in one place. `perceived_by` reaches `_surface_gu`
-    directly because it already holds the squared centre distance (it computed
-    it for `can_detect`'s `dist_sq_gu=` hand-off, and re-deriving it here would
-    undo exactly the consolidation this module exists for); every other caller
-    wants this, which does the vector too.
+#: _surface_gu(dist_sq, ship): distance to the target's bounding sphere, BC's
+#: range-readout convention (verified against the original game by orbiting
+#: Haven -- see engine/ui/reticle_text.py). Negligible for ships, decisive
+#: for planets.
+_surface_gu = _h.perception_surface_gu
 
-    ARGUMENT ORDER IS `(ship, observer)`, matching `target_menu.surface_gu_to`
-    and `STTargetMenu.surface_gu_to` exactly — all three entry points to this
-    quantity take the same two things the same way round, and the shared `_to`
-    suffix is the reminder that the DESTINATION comes first. That symmetry is
-    load-bearing, not cosmetic: the two arguments are indistinguishable
-    ship-like objects and only *ship*'s bounding radius is subtracted, so a
-    transposition does not raise — it silently returns a believable wrong
-    number. Pinned by tests/unit/test_perceived_by.py::
-    test_the_three_surface_distance_entry_points_share_one_argument_order,
-    which uses a 90 GU planet so the transposed answer differs. Do not "improve"
-    one of the three signatures on its own.
+#: measure_surface_gu_to(ship, observer): the *observer* -> *ship* surface
+#: distance from LIVE world positions.
+#:
+#: THE arithmetic, in one place. `perceived_by` reaches the same body
+#: directly because it already holds the squared centre distance (it
+#: computed it for `can_detect`'s `dist_sq_gu=` hand-off, and re-deriving it
+#: would undo exactly the consolidation this module exists for); every other
+#: caller wants this, which does the vector too.
+#:
+#: ARGUMENT ORDER IS `(ship, observer)`, matching `target_menu.surface_gu_to`
+#: and `STTargetMenu.surface_gu_to` exactly -- all three entry points to this
+#: quantity take the same two things the same way round, and the shared `_to`
+#: suffix is the reminder that the DESTINATION comes first. That symmetry is
+#: load-bearing, not cosmetic: the two arguments are indistinguishable
+#: ship-like objects and only *ship*'s bounding radius is subtracted, so a
+#: transposition does not raise -- it silently returns a believable wrong
+#: number. Pinned by tests/unit/test_perceived_by.py::
+#: test_the_three_surface_distance_entry_points_share_one_argument_order,
+#: which uses a 90 GU planet so the transposed answer differs. Do not
+#: "improve" one of the three signatures on its own.
+#:
+#: The name still carries the VERB because the distinction matters at the
+#: call site: this always measures, where `target_menu.surface_gu_to` prefers
+#: the frame's already-pushed record and falls back to this. A caller that
+#: wants "the number on screen" wants that one; this is the measurement it
+#: delegates to, and keeping it here is what stops a second copy of the
+#: convention growing inside the menu.
+measure_surface_gu_to = _h.perception_measure_surface_gu_to
 
-    The name still carries the VERB because the distinction matters at the call
-    site: this always measures, where `target_menu.surface_gu_to` prefers the
-    frame's already-pushed record and falls back to this. A caller that wants
-    "the number on screen" wants that one; this is the measurement it delegates
-    to, and keeping it here is what stops a second copy of the convention
-    growing inside the menu.
-    """
-    ox, oy, oz = _get_xyz(observer)
-    sx, sy, sz = _get_xyz(ship)
-    dx, dy, dz = sx - ox, sy - oy, sz - oz
-    return _surface_gu(dx * dx + dy * dy + dz * dz, ship)
-
-
-def contacts_for(observer) -> tuple:
-    """Targetable ships in *observer*'s system. Back-compat wrapper over
-    perceived_by for callers not yet migrated to Contact records.
-
-    Has zero production callers as of this branch — `_pump_contacts` moved to
-    `perceived_by` directly. Only tests call this now. It is kept, not
-    deleted, because its tests are real coverage of the membership rule; it is
-    just not on a hot path, so there is no obligation to keep it fast or to
-    route new production code through it.
-    """
-    return tuple(c.ship for c in perceived_by(observer) if c.targetable)
-
-
+#: contacts_for(observer): targetable ships in *observer*'s system. A
+#: back-compat wrapper over perceived_by for callers not yet migrated to
+#: Contact records. It has zero production callers -- `_pump_contacts` uses
+#: `perceived_by` directly; only tests call it. It is kept because its tests
+#: are real coverage of the membership rule.
+contacts_for = _h.perception_contacts_for

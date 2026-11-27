@@ -20,6 +20,8 @@ import pytest
 
 from engine.appc import articulation
 from engine.appc.math import TGMatrix3, TGPoint3
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip, place
 
 STAR_CANNON = (1.008, 0.450, -0.670)     # starboard wingtip, rest pose
 TARGET_POS = (0.0, 100.0, 0.0)
@@ -31,19 +33,23 @@ class _Cannon:
     def GetPosition(self): return TGPoint3(*STAR_CANNON)
 
 
-class _BoP:
+class _BoP(ArtShip):
     """A Bird of Prey target with both wings at their cruise pose, carrying
     the starboard wingtip cannon (so STAR_CANNON is an authored mount)."""
 
     def __init__(self, wings_up=True, leaf="birdofprey"):
+        super().__init__()
         from engine.appc import part_pose
         self._cannon = _Cannon()
-        self._articulation_leaf = leaf
-        self._articulation_poses = {
+        # The record holds the position the getter answers (art_ship's
+        # rule): a C reader sees TARGET_POS too.
+        place(self, TARGET_POS)
+        art_members.set_leaf(self, leaf)
+        art_members.put(self, poses={
             p.GetName(): (p.pose_for("cruise") if wings_up
                           else part_pose.IDENTITY)
             for p in articulation.rig_for("birdofprey")
-        }
+        })
 
     def _iter_subsystems(self): return [self._cannon]
     def GetWorldLocation(self): return TGPoint3(*TARGET_POS)

@@ -17,6 +17,9 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 _DEFAULT_LIGHT_REGION = {
     "shape": "Sphere", "position": (0.0, 0.0, 0.0),
@@ -61,13 +64,11 @@ class _FakeSubsystem:
         return 0
 
 
-class _FakeShip:
+class _FakeShip(ArtShip):
     def __init__(self):
-        self._hull = _FakeSubsystem()
+        super().__init__()
+        ship_members.put(self, _hull=_FakeSubsystem())
         self._sensors = _FakeSubsystem()
-
-    def GetHull(self):
-        return self._hull
 
     def GetSensorSubsystem(self):
         return self._sensors
@@ -272,7 +273,7 @@ def test_an_unbreakable_part_never_saves_a_break_call(make_panel):
                for c in calls)
 
 
-class _RotShip:
+class _RotShip(ArtShip):
     """Just enough of a ship for transform_gizmo()/rotate_gizmo() to place an
     origin: identity world transform (no rotation/translation to account
     for)."""
@@ -418,12 +419,12 @@ class _RiggedShip(_FakeShip):
 
     def __init__(self):
         super().__init__()
-        self._articulation_leaf = "birdofprey"
-        self._articulation_poses = {}
+        art_members.set_leaf(self, "birdofprey")
+        art_members.put(self, poses={})
 
 
 def _poses(ship):
-    return dict(ship._articulation_poses)
+    return dict(art_members.poses(ship))
 
 
 def test_opening_the_viewer_snaps_the_ship_to_the_ANCHOR_pose(make_panel):
@@ -432,9 +433,9 @@ def test_opening_the_viewer_snaps_the_ship_to_the_ANCHOR_pose(make_panel):
     from engine.appc import articulation, part_pose
     p, holder, _target = make_panel
     holder["ship"] = _RiggedShip()
-    holder["ship"]._articulation_poses = {
+    art_members.put(holder["ship"], poses={
         part.GetName(): part.pose_for("cruise")
-        for part in articulation.rig_for("birdofprey")}
+        for part in articulation.rig_for("birdofprey")})
     assert any(not part_pose.is_identity(v)
                for v in _poses(holder["ship"]).values()), "fixture check"
 

@@ -1,4 +1,13 @@
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** `engine/appc/ship_motion.py` (`SM` below) is deleted: the law is C (`native/src/combat/src/motion_step.cc`; ShipClass's motion API `native/src/host/ship_motion_native.{h,cc}`), frozen in `tests/helpers/ship_motion_oracle.py`. No descriptor exists (T20 slice 20-G1; `FrozenField` with it): kernel M's fields are the ship record's members (`ship_motion_native.h` THE MOTION STATE), and a `__dict__` read of one finds nothing.
+
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
+> **Superseded in part (2026-11-24, C runtime phase 2 Task 14 and checkpoint A):** `subsystems.impulse_output_fraction` / `impulse_fractions` are deleted. The live `GetMax*` limits are authored × the output fraction of ONE C walk (`native/src/combat/include/dauntless/combat/impulse.h` `impulse_fractions`); the Python text is frozen in `tests/helpers/impulse_oracle.py`. The `SS:` reader lines below that name them are history.
+
 # Native motion (phase 2): motion-state reader/writer audit
+
+> **Superseded in part (C runtime phase 2 Task 12 slice 4).** `RockClass` and its `__class__` swap are gone: rock-ness is the object record's flag (`native/src/host/rocks_native.h`), read by `rocks.rock.is_rock`; the rock SetAI/ClearAI branches, the breakup plan and the debris specs are C. Mentions below are history.
+
 
 Read-only map, 2026-11-03, branch `project/combat_threading` at **`2369cba41`**. Every line number is at that commit (read with `git show`/`git grep`; the working tree is an older main). SDK lines are from the BC SDK scripts root (`paths.sdk_scripts()`). Input to `docs/superpowers/specs/2026-11-03-native-motion-and-proximity-design.md` §5.2 ("Python attributes become row-backed... Audit every reader and writer first"). Nothing was built, run or measured. Anything not read directly off the code is marked **inferred**.
 
@@ -121,7 +130,7 @@ Initialised None SHIPS:167 (eager, so `getattr` sees None not a `_Stub`). Reboun
 | Site | Op | When |
 |---|---|---|
 | SHIPS:297 `SetSpeed` | write | gl.ai (SDK AI: `Intercept`, `Stay`, `FollowWaypoints`, `Ram`, `StationaryAttack`, `TurnToOrientation`, `Warp`, `DockWithStarbase`); SDK `MissionLib.py:4631` (player) |
-| SHIPS:333 `SetImpulse` → `SetSpeed` | write (fraction × authored max) | gl.ai (19 SDK files, e.g. `GoForward`, `Flee`, `EvadeTorps`, `Preprocessors`); gl.timers (`Actions/ShipScriptActions.py:423`); `collision_avoidance.py:730` (test driver only, :639-650) |
+| SHIPS:333 `SetImpulse` → `SetSpeed` | write (fraction × authored max) | gl.ai (19 SDK files, e.g. `GoForward`, `Flee`, `EvadeTorps`, `Preprocessors`); gl.timers (`Actions/ShipScriptActions.py:423`); (the former `collision_avoidance.py` test driver, deleted 2026-11-21) |
 | SHIPS:374 `CompleteStop` | write `(0.0, (0,1,0), 0)` | gl.ai / SDK |
 | DASH:287, DASH:338 | write None | event (Set Course / Warp on Heading press) |
 | HL:3297 `_sync_control_from_ship` | write None | sim.input |
@@ -165,7 +174,7 @@ Writers (all `SetVelocity`, OBJ:645-646):
 | SDK `SetVelocity` (12 files: `E1M2`, `E2M1`, `E3M1`, `E3M2`, `E3M5`, `E7M2`, `E8M1`, `E8M2`, `MissionLib`, `Actions/ShipScriptActions`, `AI/PlainAI/Warp.py:69`, `DockWithStarbase`, ...) | event / gl.ai |
 | `rocks/death.py:272`, `rocks/promotion.py:164` | rocks (not motion rows) |
 
-Readers (engine): `DR:60` (gl.motion and gl.rock_motion), COL:300 (sim.collisions), HL:3290 `_sync_control_from_ship` (sim.input), DASH:321 (event), `debris_chunk.py:134` (severance), `collision_avoidance.py:186-188` (AvoidObstacles preprocessor, gl.ai), `weapon_subsystems.py:604-605, 689-690` and `projectiles.py:696-697, 776, 1205` (combat Python fallbacks), HL:2216 (emitters), HL:8632 (camera speed), `camera_modes.py:493`, `ui/reticle_text.py:46`, `ui/ship_display_panel.py:631`, `ui/weapons_display_panel.py:182` (under AI), `ui/ai_inspector_model.py:482,518`. Native readers of the Object row: `weapon_geometry.cc:364-365` (K1 lead), `k1_fire_control.cc:1020` (launch velocity), `projectile_geometry.cc:406` (K3 guidance).
+Readers (engine): `DR:60` (gl.motion and gl.rock_motion), COL:300 (sim.collisions), HL:3290 `_sync_control_from_ship` (sim.input), DASH:321 (event), `debris_chunk.py:134` (severance), `weapon_subsystems.py:604-605, 689-690` and `projectiles.py:696-697, 776, 1205` (combat Python fallbacks), HL:2216 (emitters), HL:8632 (camera speed), `camera_modes.py:493`, `ui/reticle_text.py:46`, `ui/ship_display_panel.py:631`, `ui/weapons_display_panel.py:182` (under AI), `ui/ai_inspector_model.py:482,518`. Native readers of the Object row: `weapon_geometry.cc:364-365` (K1 lead), `k1_fire_control.cc:1020` (launch velocity), `projectile_geometry.cc:406` (K3 guidance).
 
 ### 1.7 `_angular_velocity` and `_angular_space` (PhysicsObjectClass; scripted spin)
 
@@ -202,7 +211,7 @@ A Python object; the kernel only needs "is set". Initialised SHIPS:177. Rebound 
 |---|---|---|---|
 | `_static` (bool) | OBJ:640, `SetStatic` OBJ:715-716 | SDK mid-mission: `E1M1.py:810`, `E3M1.py:387,396,401,1768`, `E3M2.py:2083,2086`, `E3M4.py:191`, `E2M1.py:484`, `Multi1.py:107`, `Multi6_S.py:68`; `dev_missions/collision_sim.py:67` | `IsStatic` OBJ:718-719 |
 | `_stationary` (int) | SHIPS:139, `SetStationary` SHIPS:962 | `SetupProperties` from `ShipProperty.GetStationary` (SHIPS:1302) at spawn | `IsStationary` SHIPS:961; `systems/station_hostility.py:107` |
-| derived | `IsImmobile` SHIPS:964-971 = `IsStatic() or IsStationary()` | — | SM:198 (gl.motion), DR:58, COL:294 (sim.collisions), `collision_avoidance.py:690` (gl.ai), `rocks/scenery_contact.py:79`, `rocks/death.py:99` |
+| derived | `IsImmobile` SHIPS:964-971 = `IsStatic() or IsStationary()` | — | SM:198 (gl.motion), DR:58, COL:294 (sim.collisions), `rocks/scenery_contact.py:79`, `rocks/death.py:99` |
 
 `_static` changes mid-mission, so an immobile flag must be pushed on write, not taken at spawn. `ShipClass.IsStationary`/`SetStationary` are **not BC surface on ShipClass**: the SDK's App.py binds them only on `ShipProperty` (`SDK/App.py:9761, 9772`). `PlacementObject` has its own `SetStatic` (`placement.py:40-43`), not a motion row.
 

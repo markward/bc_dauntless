@@ -315,9 +315,10 @@ class _Cand:
     Holds strong references, so no listed object's transform slot can be
     freed while the cache lists it (a stale handle would raise).
 
-    `stored` and `physics` are frozen at build: a class swap must go through
-    native_combat.reclassify, and a patched GetWorldLocation through a
-    proximity_cache.bump(), or the cache keeps the old answer."""
+    `stored` and `physics` are frozen at build: no class change exists in
+    the engine (T20 slice 20-Xb deleted native_combat.reclassify), and a
+    patched GetWorldLocation must go through a proximity_cache.bump(), or
+    the cache keeps the old answer."""
     __slots__ = ("gen", "objs", "is_set", "physics", "stored", "dup_of",
                  "packed", "packed_pos", "unstored_pos")
 

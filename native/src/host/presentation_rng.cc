@@ -1,5 +1,6 @@
 // native/src/host/presentation_rng.cc -- see presentation_rng.h.
 #include "presentation_rng.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <cstdint>
 #include <vector>
@@ -30,6 +31,7 @@ Generator& gen() {
 }
 
 PyObject* g_log = nullptr;          // the test-only draw log (strong), or null
+thread_local int t_scope_depth = 0; // presentation_rng.scope() on this thread
 PyObject* g_one = nullptr;          // the int 1: randrange's `step is _ONE`
 PyObject* g_zero = nullptr;
 PyObject* g_name_rand = nullptr;
@@ -156,8 +158,8 @@ int raise_range(Range r, std::int64_t start, std::int64_t stop) {
 }
 
 // THE MAIN THREAD ONLY (native App layer Stage 11+12 Task A2, spec ruling
-// 7): each draw binding refuses a thread other than native_combat's
-// `_MAIN_IDENT` (store_offmain::on_main_thread, the descriptors' own test)
+// 7): each draw binding refuses a thread other than
+// the main thread (store_offmain::on_main_thread)
 // with RuntimeError, before it logs or draws. 0, or -1 with an error.
 int require_main() {
     const int main = dauntless::host::store_offmain::on_main_thread();
@@ -317,34 +319,68 @@ PyObject* test_hooks_fn(PyObject*, PyObject*) {
     return PyTuple_Pack(2, g_log ? g_log : Py_None, script ? script.get() : Py_None);
 }
 
-template <class F>
-PyCFunction fast(F f) {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(f));
+PyObject* scope_enter_fn(PyObject*, PyObject*) {
+    ++t_scope_depth;
+    Py_RETURN_NONE;
 }
 
+PyObject* scope_exit_fn(PyObject*, PyObject*) {
+    if (t_scope_depth <= 0) {
+        PyErr_SetString(PyExc_RuntimeError, "presrng_scope_exit: no presentation scope open");
+        return nullptr;
+    }
+    --t_scope_depth;
+    Py_RETURN_NONE;
+}
+
+PyObject* scope_depth_fn(PyObject*, PyObject*) { return PyLong_FromLong(t_scope_depth); }
+
 PyMethodDef kDefs[] = {
-    {"presrng_reset", fast(&reset_fn), METH_FASTCALL,
+    {"presrng_reset", cxx_errors::meth<&reset_fn>(), METH_FASTCALL,
      "presrng_reset(seed=0x9E5E17): reseed P (presentation_rng.h)."},
-    {"presrng_rand", &rand_fn, METH_O,
+    {"presrng_rand", cxx_errors::meth<&rand_fn>(), METH_O,
      "rand(n): GetRandomNumber's semantics on P, an int in [0, n), 0 for n <= 0."},
-    {"presrng_random", &random_fn, METH_NOARGS, "random(): a float in [0, 1) from P."},
-    {"presrng_uniform", fast(&uniform_fn), METH_FASTCALL,
+    {"presrng_random", cxx_errors::meth<&random_fn>(), METH_NOARGS, "random(): a float in [0, 1) from P."},
+    {"presrng_uniform", cxx_errors::meth<&uniform_fn>(), METH_FASTCALL,
      "uniform(a, b): a + (b - a) * random(), from P."},
-    {"presrng_gauss", fast(&gauss_fn), METH_FASTCALL,
+    {"presrng_gauss", cxx_errors::meth<&gauss_fn>(), METH_FASTCALL,
      "gauss(mu, sigma): Python's gauss formula on P."},
-    {"presrng_randrange", fast(&randrange_fn), METH_FASTCALL,
+    {"presrng_randrange", cxx_errors::meth<&randrange_fn>(), METH_FASTCALL,
      "randrange(start[, stop[, step]]): Python's rules, drawn from P."},
-    {"presrng_state", &state_fn, METH_NOARGS,
+    {"presrng_state", cxx_errors::meth<&state_fn>(), METH_NOARGS,
      "presrng_state(): an opaque tuple of ints (tests: did P move)."},
-    {"presrng_script", &script_fn, METH_O,
+    {"presrng_script", cxx_errors::meth<&script_fn>(), METH_O,
      "presrng_script(values | None): TEST-ONLY scripted draws (presentation_rng_core.h)."},
-    {"presrng_set_log", &set_log_fn, METH_O,
+    {"presrng_set_log", cxx_errors::meth<&set_log_fn>(), METH_O,
      "presrng_set_log(fn | None): TEST-ONLY draw log, fn(method, args) per draw call."},
-    {"presrng_test_hooks", &test_hooks_fn, METH_NOARGS,
+    {"presrng_test_hooks", cxx_errors::meth<&test_hooks_fn>(), METH_NOARGS,
      "presrng_test_hooks(): TEST-ONLY (log fn or None, script tuple or None)."},
+    {"presrng_scope_enter", cxx_errors::meth<&scope_enter_fn>(), METH_NOARGS,
+     "presrng_scope_enter(): open a presentation scope on this thread."},
+    {"presrng_scope_exit", cxx_errors::meth<&scope_exit_fn>(), METH_NOARGS,
+     "presrng_scope_exit(): close this thread's innermost presentation scope."},
+    {"presrng_scope_depth", cxx_errors::meth<&scope_depth_fn>(), METH_NOARGS,
+     "presrng_scope_depth(): the presentation scopes open on this thread."},
 };
 
 }  // namespace
+
+int scope_depth() { return t_scope_depth; }
+
+void scope_enter() { ++t_scope_depth; }
+void scope_exit() {
+    if (t_scope_depth > 0) --t_scope_depth;
+}
+
+PyObject* rand_object(PyObject* n) { return rand_fn(nullptr, n); }
+
+PyObject* randrange_object(PyObject* const* args, Py_ssize_t nargs) {
+    return randrange_fn(nullptr, args, nargs);
+}
+
+PyObject* gauss_object(PyObject* const* args, Py_ssize_t nargs) {
+    return gauss_fn(nullptr, args, nargs);
+}
 
 int draw_rand(std::int64_t n, std::int64_t* out) {
     if (g_log != nullptr && log_call(g_name_rand, Py_BuildValue("(L)", static_cast<long long>(n))) < 0) {

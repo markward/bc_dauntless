@@ -7,13 +7,16 @@ delivers every entry in emission order when the deferral scope closes (the
 tick boundary). Outside the scope every producer acts at once; host_loop
 opens the scope only with native combat on.
 """
+from tests.helpers import sub_members as _sm
+from tests.helpers import watcher_members
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gc
 import logging
 
 import pytest
 
 import App
-from tests.helpers import host_frame_source
+from tests.helpers import hit_present_spy, host_frame_source
 
 try:
     import _dauntless_host as _h
@@ -30,6 +33,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.actions import TGObjPtrEvent  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
+from tests.helpers import event_posts, weapon_fired  # noqa: E402
 
 
 
@@ -42,12 +46,19 @@ def _clean():
 
 @pytest.fixture
 def calls(monkeypatch):
-    """Every bank sound delivered, as (what, bank name), in order."""
+    """Every bank sound delivered, as (what, bank name), in order. The
+    FIRE_SOUND and LOOP_STOP deliveries are C (C runtime phase 2 Task 11:
+    no `_play_fire_sfx` / `_stop_loop_sound` to patch), so the drain's
+    TEST-ONLY delivery stub records them in their place."""
     log = []
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx",
-                        lambda self: log.append(("play", self.GetName())))
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_stop_loop_sound",
-                        lambda self: log.append(("stop", self.GetName())))
+    what = {eq.FIRE_SOUND: "play", eq.LOOP_STOP: "stop"}
+
+    def stub(kind, ops):
+        if kind not in what:
+            return NotImplemented
+        log.append((what[kind], ops[0].GetName()))
+        return None
+    hit_present_spy.stub_every_delivery(monkeypatch, stub)
     return log
 
 
@@ -64,7 +75,7 @@ def events(monkeypatch):
                     evt.GetDestination(), ptr))
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(monkeypatch, add_event)
     return log
 
 
@@ -96,9 +107,9 @@ def test_order_across_native_and_python_appends(calls):
     a, b, c = _bank("A"), _bank("B"), _bank("C")
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
-        _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(b))
         eq.post(eq.LOOP_STOP, a)
-        _post_native(eq.LOOP_STOP, b.__dict__["_nslot"])
+        _post_native(eq.LOOP_STOP, handle_of(b))
         eq.post(eq.FIRE_SOUND, c)
         assert calls == []
     assert calls == [("play", "A"), ("play", "B"), ("stop", "A"),
@@ -112,9 +123,19 @@ def test_native_minus_one_handle_is_none(events):
     """A kernel's -1 operand is None (a dumbfire's target)."""
     bank = _bank("A")
     with eq.scope():
-        _post_native(eq.WEAPON_FIRED, bank.__dict__["_nslot"], -1)
+        _post_native(eq.WEAPON_FIRED, handle_of(bank), -1)
     assert [(e[0], e[1], e[3]) for e in events] == [
         (App.ET_WEAPON_FIRED, bank, None)]
+
+
+def test_the_engine_keeps_no_test_only_weapon_fired_producer():
+    """Checkpoint A sweep A3 (m7, m8): WEAPON_FIRED's only producers are C
+    (K1's entries, a SPAWN delivery); the Python one these tests drive is
+    the frozen helper tests/helpers/weapon_fired.py, and K1Spawn::Kind's
+    unused Python names are gone."""
+    for name in ("_post_weapon_fired", "SPAWN_TUBE", "SPAWN_PULSE",
+                 "SPAWN_DUMB"):
+        assert not hasattr(ws, name), name
 
 
 # ── The scope ────────────────────────────────────────────────────────────────
@@ -122,7 +143,7 @@ def test_native_minus_one_handle_is_none(events):
 def test_outside_the_scope_producers_act_at_once(events):
     bank, target = _bank("A"), _bank("T")
     assert not eq.deferring()
-    ws._post_weapon_fired(bank, target)
+    weapon_fired._post_weapon_fired(bank, target)
     assert [(e[0], e[1], e[3]) for e in events] == [
         (App.ET_WEAPON_FIRED, bank, target)]
     assert _h.combat_effect_take() == []
@@ -132,7 +153,7 @@ def test_inside_the_scope_producers_append(events):
     bank, target = _bank("A"), _bank("T")
     with eq.scope():
         assert eq.deferring()
-        ws._post_weapon_fired(bank, target)
+        weapon_fired._post_weapon_fired(bank, target)
         assert events == []
     assert not eq.deferring()
     assert [(e[0], e[1], e[3]) for e in events] == [
@@ -167,9 +188,9 @@ def test_delivery_acts_at_once(monkeypatch, events):
 
     def play(self):
         seen.append(eq.deferring())
-        ws._post_weapon_fired(self, target)
+        weapon_fired._post_weapon_fired(self, target)
         seen.append(len(events))
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, bank)
     assert seen == [False, 1]
@@ -180,7 +201,7 @@ def test_the_tick_scope_always_defers():
     Stage 3b): the scope defers while open, and only then."""
     assert not eq.deferring()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     with host_loop._combat_effect_scope():
         assert eq.deferring()
     assert not eq.deferring()
@@ -202,8 +223,8 @@ def test_the_tick_flush_is_its_own_profiler_row(monkeypatch, profiler):
     under the row the scope sits in."""
     fp = profiler
     stack = []
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx",
-                        lambda self: stack.append(list(fp._scope_stack)))
+    hit_present_spy.on_fire_sound(
+        monkeypatch, lambda bank: stack.append(list(fp._scope_stack)))
     nc.configure({})
     fp.begin_frame()
     with fp.scope("sim"):
@@ -237,13 +258,15 @@ def test_freed_or_unregistered_handle_is_skipped_and_counted(calls):
     skipped and counted; the rest are delivered."""
     a, gone, stale = _bank("A"), _bank("Gone"), _bank("Stale")
     with eq.scope():
-        _post_native(eq.FIRE_SOUND, gone.__dict__["_nslot"])
-        _post_native(eq.FIRE_SOUND, stale.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(gone))
+        _post_native(eq.FIRE_SOUND, handle_of(stale))
         eq.post(eq.FIRE_SOUND, a)
         _free(gone)
         del gone
         gc.collect()
-        h = stale.__dict__.pop("_nslot")
+        _popped = handle_of(stale)
+        native_set_handle(stale, -1)
+        h = _popped
         nc.unregister_handle(h)
     assert calls == [("play", "A")]
     assert eq.counts() == {"delivered": 1, "skipped_gone": 2,
@@ -268,11 +291,11 @@ def test_a_row_forgotten_by_a_delivery_keeps_its_later_entries(monkeypatch):
         log.append(("play", bank.GetName()))
         if bank is a:
             forget_row(b)
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
-        _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
-    assert "_nslot" not in b.__dict__
+        _post_native(eq.FIRE_SOUND, handle_of(b))
+    assert handle_of(b) is None
     assert log == [("play", "A"), ("play", "B")]
     assert eq.counts() == {"delivered": 2, "skipped_gone": 0,
                            "failed": 0, "damage": 0}
@@ -291,10 +314,10 @@ def test_a_reset_by_a_delivery_stops_its_batch(monkeypatch):
         log.append(("play", bank.GetName()))
         if bank is a:
             eq.reset()
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
-        _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(b))
         eq.post(eq.FIRE_SOUND, c)
     assert log == [("play", "A")]
     assert not eq.deferring() and _h.combat_effect_take() == []
@@ -318,7 +341,7 @@ def _failing(monkeypatch, log, bad=("B", "C")):
         if self.GetName() in bad:
             raise _Boom("bank " + self.GetName())
         log.append(self.GetName())
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
 
 
 def test_play_logs_a_failing_entry_and_carries_on(monkeypatch, caplog):
@@ -374,7 +397,8 @@ def _session(appends, monkeypatch, log):
             for h in appends:
                 _post_native(eq.FIRE_SOUND, h)
             eq.session_ended()
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
+    return play
 
 
 def test_a_session_started_by_a_delivery_delivers_at_its_end(monkeypatch):
@@ -384,7 +408,7 @@ def test_a_session_started_by_a_delivery_delivers_at_its_end(monkeypatch):
     outer batch."""
     log = []
     a, b, c = _bank("A"), _bank("B"), _bank("C")
-    _session([b.__dict__["_nslot"]], monkeypatch, log)
+    _session([handle_of(b)], monkeypatch, log)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
         eq.post(eq.FIRE_SOUND, c)
@@ -398,14 +422,13 @@ def test_a_nested_session_error_is_raised_by_the_outermost_flush(
     of the nested session's does not stop C, and is raised after it."""
     log = []
     a, b, c = _bank("A"), _bank("B"), _bank("C")
-    _session([b.__dict__["_nslot"]], monkeypatch, log)
-    play = ws._EnergyWeaponFireMixin._play_fire_sfx
+    play = _session([handle_of(b)], monkeypatch, log)
 
     def failing(self):
         if self.GetName() == "B":
             raise _Boom("nested")
         play(self)
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", failing)
+    hit_present_spy.on_fire_sound(monkeypatch, failing)
     monkeypatch.setattr(eq, "_strict", lambda: True)
     with pytest.raises(_Boom, match="nested"):
         with eq.scope():
@@ -418,7 +441,7 @@ def test_a_nested_session_error_is_raised_by_the_outermost_flush(
 def test_session_ended_inside_the_scope_waits_for_the_boundary(calls):
     b = _bank("B")
     with eq.scope():
-        _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(b))
         eq.session_ended()
         assert calls == []
     assert calls == [("play", "B")]
@@ -426,7 +449,7 @@ def test_session_ended_inside_the_scope_waits_for_the_boundary(calls):
 
 def test_session_ended_outside_the_scope_delivers_now(calls):
     b = _bank("B")
-    _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+    _post_native(eq.FIRE_SOUND, handle_of(b))
     eq.session_ended()
     assert calls == [("play", "B")]
 
@@ -443,10 +466,10 @@ def test_a_session_defers_every_producer_until_it_ends(calls, events):
     assert not eq.deferring()
     with eq.session():
         assert eq.deferring()
-        _post_native(eq.FIRE_SOUND, a.__dict__["_nslot"])
-        b._firing = True
+        _post_native(eq.FIRE_SOUND, handle_of(a))
+        _sm.put(b, _firing=True)
         b.StopFiring()                      # a Python producer: queued
-        ws._post_weapon_fired(b, t)
+        weapon_fired._post_weapon_fired(b, t)
         assert calls == [] and events == []
     assert not eq.deferring()
     assert calls == [("play", "A"), ("stop", "B")]
@@ -459,7 +482,7 @@ def test_a_session_inside_the_scope_leaves_delivery_to_the_boundary(calls):
     a = _bank("A")
     with eq.scope():
         with eq.session():
-            _post_native(eq.FIRE_SOUND, a.__dict__["_nslot"])
+            _post_native(eq.FIRE_SOUND, handle_of(a))
         assert calls == [] and eq.deferring()
     assert calls == [("play", "A")]
 
@@ -467,9 +490,9 @@ def test_a_session_inside_the_scope_leaves_delivery_to_the_boundary(calls):
 def test_a_session_inside_a_session_delivers_at_the_outer_end(calls):
     a, b = _bank("A"), _bank("B")
     with eq.session():
-        _post_native(eq.FIRE_SOUND, a.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(a))
         with eq.session():
-            _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+            _post_native(eq.FIRE_SOUND, handle_of(b))
         assert calls == []
     assert calls == [("play", "A"), ("play", "B")]
 
@@ -488,10 +511,10 @@ def test_a_session_started_by_a_delivery_defers_then_delivers_nested(
         if self.GetName() == "A":
             with eq.session():
                 assert eq.deferring()
-                _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+                _post_native(eq.FIRE_SOUND, handle_of(b))
                 eq.post(eq.FIRE_SOUND, d)       # Python: queued too
                 assert len(log) == 1        # nothing delivered mid-session
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
         eq.post(eq.FIRE_SOUND, c)
@@ -504,7 +527,7 @@ def test_a_raising_session_still_delivers_and_keeps_its_error(calls):
     a = _bank("A")
     with pytest.raises(KeyError):
         with eq.session():
-            _post_native(eq.FIRE_SOUND, a.__dict__["_nslot"])
+            _post_native(eq.FIRE_SOUND, handle_of(a))
             raise KeyError("session")
     assert calls == [("play", "A")]
     assert not eq.deferring()
@@ -512,7 +535,7 @@ def test_a_raising_session_still_delivers_and_keeps_its_error(calls):
 
 def test_reset_closes_an_open_session(calls):
     with eq.session():
-        _post_native(eq.FIRE_SOUND, _bank("A").__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(_bank("A")))
         nc.reset()
         assert not eq.deferring()
     assert calls == []
@@ -595,12 +618,12 @@ def _beam_edge(bank, target):
     defers, played at once otherwise (the deleted Python _fire_effect's
     order). These tests are the queue's; the kernel's edge is
     K1Native.BeamEdgeIsLoggedWritesAndEntries."""
-    bank._firing = True
-    bank._target = target
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _target=target)
     if eq.deferring():
         eq.post(eq.FIRE_SOUND, bank)
     else:
-        bank._play_fire_sfx()
+        _h.effect_deliver_now(eq.FIRE_SOUND, bank)  # the C delivery, now
     return True
 
 
@@ -609,7 +632,7 @@ def test_fire_sound_is_queued_on_the_edge(calls):
     q = _deferred(_beam_edge, bank, target)
     assert q == [(eq.FIRE_SOUND, (bank,))]
     assert calls == [("play", "A")]
-    assert bank._firing is True and bank._target is target
+    assert _sm.get(bank, '_firing') is True and _sm.get(bank, '_target') is target
 
 
 def test_loop_stop_is_queued_for_a_firing_bank_without_a_handle_yet(calls):
@@ -620,7 +643,7 @@ def test_loop_stop_is_queued_for_a_firing_bank_without_a_handle_yet(calls):
     with eq.scope():
         _beam_edge(bank, target)
         bank.StopFiring()
-        assert bank._firing is False and calls == []
+        assert _sm.get(bank, '_firing') is False and calls == []
     assert calls == [("play", "A"), ("stop", "A")]
 
 
@@ -637,9 +660,9 @@ def test_stop_loop_sound_stops_and_clears_the_handle():
             stopped.append(1)
     bank = _bank("A")
     bank._loop_handle = Handle()
-    bank._stop_loop_sound()
+    _h.effect_deliver_now(eq.LOOP_STOP, bank)   # the C delivery (Task 11)
     assert stopped == [1] and bank._loop_handle is None
-    bank._stop_loop_sound()                 # no handle: nothing
+    _h.effect_deliver_now(eq.LOOP_STOP, bank)   # no handle: nothing
     assert stopped == [1]
 
 
@@ -650,7 +673,7 @@ def test_stop_firing_outside_the_scope_stops_at_once():
         def Stop(self):
             stopped.append(1)
     bank = _bank("A")
-    bank._firing = True
+    _sm.put(bank, _firing=True)
     bank._loop_handle = Handle()
     bank.StopFiring()
     assert stopped == [1] and bank._loop_handle is None
@@ -663,24 +686,31 @@ def test_stopping_a_loop_that_played_before_the_scope_stops_it_once():
         def Stop(self):
             stopped.append(_h.effect_drain_state()["draining"])
     bank = _bank("A")
-    bank._firing = True
+    _sm.put(bank, _firing=True)
     bank._loop_handle = Handle()
     with eq.scope():
         bank.StopFiring()
-        assert stopped == [] and bank._firing is False
+        assert stopped == [] and _sm.get(bank, '_firing') is False
     assert stopped == [True] and bank._loop_handle is None
+
+
+def _producer(kind, *ops):
+    """A tube's producer, as the kernels and the C launch make it (C runtime
+    phase 2 Task 11: the deleted `tube._broadcast_*` bodies are the kinds'
+    C deliveries, which queue themselves while the queue defers)."""
+    return lambda: _h.effect_deliver_now(kind, *ops)
 
 
 def test_tube_producers_are_queued(events, monkeypatch):
     tube, torp = ws.TorpedoTube("Tube"), ws.PhaserBank("Torp")
     monkeypatch.setattr(App, "Game_GetCurrentPlayer", lambda: None)
-    assert _deferred(tube._broadcast_weapon_fire_failed) == [
+    assert _deferred(_producer(eq.WEAPON_FIRE_FAILED, tube)) == [
         (eq.WEAPON_FIRE_FAILED, (tube,))]
-    assert _deferred(tube._broadcast_torpedo_fired, torp) == [
+    assert _deferred(_producer(eq.TORPEDO_FIRED, tube, torp)) == [
         (eq.TORPEDO_FIRED, (tube, torp))]
-    assert _deferred(tube._broadcast_ammo_consumed_if_player) == [
+    assert _deferred(_producer(eq.AMMO_CONSUMED, tube)) == [
         (eq.AMMO_CONSUMED, (tube,))]
-    assert _deferred(tube._broadcast_reload) == [
+    assert _deferred(_producer(eq.TORPEDO_RELOAD, tube)) == [
         (eq.TORPEDO_RELOAD, (tube,))]
     assert [e[0] for e in events] == [
         App.ET_WEAPON_FIRE_FAILED, App.ET_TORPEDO_FIRED,
@@ -692,18 +722,18 @@ def test_ammo_consumed_reads_the_player_gate_at_delivery(events,
                                                          monkeypatch):
     """The gate (is the firing ship the player?) is read when the entry is
     delivered, not when it is queued."""
-    tube, ship = ws.TorpedoTube("Tube"), _bank("Ship")
-    monkeypatch.setattr(tube, "_climb_to_ship", lambda: ship, raising=False)
+    tube, ship = ws.TorpedoTube("Tube"), App.ShipClass_Create("Ship")
+    _sm.put(tube, _parent_ship=ship)    # the C climb's (Task 11: no patch)
     player = [None]
     monkeypatch.setattr(App, "Game_GetCurrentPlayer", lambda: player[0])
     with eq.scope():
-        tube._broadcast_ammo_consumed_if_player()   # not the player yet
+        _producer(eq.AMMO_CONSUMED, tube)()     # not the player yet
         player[0] = ship
     assert [(e[0], e[1], e[2]) for e in events] == [
         (App.ET_TORPEDO_AMMO_CONSUMED, tube, ship)]
     events.clear()
     with eq.scope():
-        tube._broadcast_ammo_consumed_if_player()   # the player now...
+        _producer(eq.AMMO_CONSUMED, tube)()     # the player now...
         player[0] = None                            # ...not at delivery
     assert events == []
 
@@ -727,26 +757,27 @@ def test_cant_fire_posted_while_deferring_raises_when_strict(events,
 
 def test_tube_producers_act_at_once_outside(events):
     tube = ws.TorpedoTube("Tube")
-    tube._broadcast_weapon_fire_failed()
-    tube._broadcast_reload()
+    _producer(eq.WEAPON_FIRE_FAILED, tube)()
+    _producer(eq.TORPEDO_RELOAD, tube)()
     assert [e[0] for e in events] == [App.ET_WEAPON_FIRE_FAILED,
                                       App.ET_TORPEDO_RELOAD]
 
 
 # ── The charge watcher ───────────────────────────────────────────────────────
 
-def _watched(owner=True):
+def _watched(mp, owner=True):
+    """A watcher whose posts go to a real TGEventManager recorded in place
+    (CPA-80, T20 slice 20-Z2: a crossing posts to an App event manager
+    only)."""
     fired = []
 
     class Evt:
         def SetFloat(self, v):
             self.v = v
 
-    class Mgr:
-        def AddEvent(self, evt):
-            fired.append((evt.name, evt.v))
-
-    w = FloatRangeWatcher(1.0, event_manager=Mgr(),
+    em = event_posts.recording_manager(
+        mp, lambda evt: fired.append((evt.name, evt.v)))
+    w = FloatRangeWatcher(1.0, event_manager=em,
                           owner=ws.PulseWeapon("P") if owner else None)
     return w, fired, Evt
 
@@ -757,8 +788,8 @@ def _check(w, Evt, name, threshold, direction):
     return w.AddRangeCheck(threshold, direction, e)
 
 
-def test_watcher_commits_at_once_and_fires_at_delivery():
-    w, fired, Evt = _watched()
+def test_watcher_commits_at_once_and_fires_at_delivery(monkeypatch):
+    w, fired, Evt = _watched(monkeypatch)
     _check(w, Evt, "below", 0.5, FloatRangeWatcher.FRW_BELOW)
     with eq.scope():
         w._update(0.25)
@@ -771,8 +802,8 @@ def test_watcher_commits_at_once_and_fires_at_delivery():
     assert fired == [("below", 0.25)]
 
 
-def test_watcher_delivery_uses_the_checks_registered_at_delivery():
-    w, fired, Evt = _watched()
+def test_watcher_delivery_uses_the_checks_registered_at_delivery(monkeypatch):
+    w, fired, Evt = _watched(monkeypatch)
     gone = _check(w, Evt, "gone", 0.5, FloatRangeWatcher.FRW_BELOW)
     with eq.scope():
         w._update(0.25)
@@ -781,18 +812,18 @@ def test_watcher_delivery_uses_the_checks_registered_at_delivery():
     assert fired == [("added", 0.25)]
 
 
-def test_watcher_without_checks_queues_nothing():
-    w, fired, Evt = _watched()
+def test_watcher_without_checks_queues_nothing(monkeypatch):
+    w, fired, Evt = _watched(monkeypatch)
     with eq.scope():
         w._update(0.25)
         assert _h.combat_effect_take() == []
     assert w.GetWatchedVariable() == 0.25
 
 
-def test_unowned_watcher_acts_at_once():
+def test_unowned_watcher_acts_at_once(monkeypatch):
     """Only a weapon's charge watcher is queued (§4.2 WATCH); a shield,
     condition or battery watcher fires where it is pushed, as today."""
-    w, fired, Evt = _watched(owner=False)
+    w, fired, Evt = _watched(monkeypatch, owner=False)
     _check(w, Evt, "below", 0.5, FloatRangeWatcher.FRW_BELOW)
     with eq.scope():
         w._update(0.25)
@@ -800,9 +831,9 @@ def test_unowned_watcher_acts_at_once():
         assert _h.combat_effect_take() == []
 
 
-def test_two_crossings_in_one_tick_fire_in_order():
+def test_two_crossings_in_one_tick_fire_in_order(monkeypatch):
     """1.0 -> 0.25 -> 0.9 inside one scope: below@0.25, then above@0.9."""
-    w, fired, Evt = _watched()
+    w, fired, Evt = _watched(monkeypatch)
     _check(w, Evt, "below", 0.5, FloatRangeWatcher.FRW_BELOW)
     _check(w, Evt, "above", 0.5, FloatRangeWatcher.FRW_ABOVE)
     with eq.scope():
@@ -823,13 +854,12 @@ def test_native_watch_names_the_weapon(monkeypatch):
     cannon = ws.PulseWeapon("P")
     watcher = cannon.GetChargeWatcher()
 
-    class Mgr:
-        def AddEvent(self, evt):
-            fired.append(evt.v)
-    watcher._event_manager = Mgr()
+    em = event_posts.recording_manager(
+        monkeypatch, lambda evt: fired.append(evt.v))
+    watcher_members.put(watcher, event_manager=em)
     watcher.AddRangeCheck(0.5, FloatRangeWatcher.FRW_ABOVE, Evt())
     with eq.scope():
-        _post_native(eq.WATCH, cannon.__dict__["_nslot"], 0.25, 0.75)
+        _post_native(eq.WATCH, handle_of(cannon), 0.25, 0.75)
     assert fired == [0.75]
 
 
@@ -853,7 +883,7 @@ def _spawn_scene():
 
 
 def _h_of(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _module(name):
@@ -888,14 +918,14 @@ def test_spawn_builds_the_torpedo_from_its_record(events):
         torp = new[0]
         p = torp.GetTranslate()
         assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
-        v = torp._velocity
+        v = _sm.get(torp, '_velocity')
         assert (v.x, v.y, v.z) == (4.0, 5.0, 6.0)
-        assert torp._source_ship is ship
-        assert torp._target_ship is target
-        o = torp._target_offset
+        assert _sm.get(torp, '_source_ship') is ship
+        assert _sm.get(torp, '_target_ship') is target
+        o = _sm.get(torp, '_target_offset')
         assert (o.x, o.y, o.z) == (0.125, -0.25, 0.5)
-        assert torp._damage_radius_factor == 0.25   # the launcher's override
-        assert torp._damage == 500.0                 # PhotonTorpedo.Create
+        assert _sm.get(torp, '_damage_radius_factor') == 0.25   # the launcher's override
+        assert _sm.get(torp, '_damage') == 500.0                 # PhotonTorpedo.Create
         assert torp.GetContainingSet() is kset
         assert [(e[0], e[1], e[2]) for e in events] == [
             (App.ET_TORPEDO_ENTERED_SET, torp, torp),
@@ -923,11 +953,11 @@ def test_spawn_without_velocity_offset_or_override(events):
                          1.0, 2.0, 3.0, 0.0, 9.0, 9.0, 9.0,
                          0.0, 9.0, 9.0, 9.0, 0.0, 1.0, -1)
         (torp,) = [t for t in projectiles._active if t not in before]
-        v = torp._velocity
+        v = _sm.get(torp, '_velocity')
         assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
-        assert torp._target_ship is None
-        assert torp._target_offset is None
-        assert torp._damage_radius_factor == 0.13   # PhotonTorpedo.Create
+        assert _sm.get(torp, '_target_ship') is None
+        assert _sm.get(torp, '_target_offset') is None
+        assert _sm.get(torp, '_damage_radius_factor') == 0.13   # PhotonTorpedo.Create
     finally:
         for t in list(projectiles._active):
             if t not in before:
@@ -949,12 +979,12 @@ def test_pulse_spawn_scales_its_bolt_then_reports_the_shot(events,
 
     def add(evt, _orig=orig):
         if evt.GetEventType() == App.ET_TORPEDO_ENTERED_SET:
-            seen.append(evt.GetDestination()._damage)
+            seen.append(_sm.get(evt.GetDestination(), '_damage'))
         return _orig(evt)
     events.clear()
     try:
         before = list(projectiles._active)
-        monkeypatch.setattr(App.g_kEventManager, "AddEvent", add)
+        event_posts.observe(monkeypatch, add)
         with eq.scope():
             _post_native(eq.SPAWN, _h_of(cannon), 1.0, _h_of(ship),
                          _h_of(kset), _module("Disruptor"), -1,
@@ -963,7 +993,7 @@ def test_pulse_spawn_scales_its_bolt_then_reports_the_shot(events,
         (bolt,) = [t for t in projectiles._active if t not in before]
         import Tactical.Projectiles.Disruptor as mod
         assert seen == [float(mod.GetDamage())]
-        assert bolt._damage == float(mod.GetDamage()) * 1.5
+        assert _sm.get(bolt, '_damage') == float(mod.GetDamage()) * 1.5
         assert bolt._is_disruptor
         assert [(e[0], e[1], e[3]) for e in events] == [
             (App.ET_TORPEDO_ENTERED_SET, bolt, None),

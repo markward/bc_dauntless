@@ -28,7 +28,6 @@ kinds and walk state are C++ (5a spec §2); dispatch is by stock node class
 """
 import inspect
 import os
-import random
 import time as _time
 
 from engine.appc.ai import (
@@ -73,10 +72,11 @@ PS_DONE = PreprocessingAI.PS_DONE
 #
 # With the native walker (aitree.cc) the breakdown costs a Python frame per
 # node: when it is on, the native _dispatch_ai hands each handler to the
-# Python _timed_dispatch below (a stock node's handler is the `_tick_<kind>`
-# global, read by name at that dispatch), which calls the handler's forwarder
-# (which runs the native body). The walk's results are identical, and the self-times
-# are those of the native handler bodies plus that forwarder frame, so read
+# Python _timed_dispatch below (a stock node's handler is the kind's C
+# handler, aitree.cc THE BREAKDOWN'S C HANDLERS: no `_tick_<kind>` global is
+# read, OVR-1 fix round 2 F4g), which calls it (the native body). The walk's
+# results are identical, and the self-times are those of the native handler
+# bodies plus the _timed_dispatch frame, so read
 # them as relative weights, never as the cost of the walk with the breakdown
 # off (aitree.h says the same).
 _AI_BREAKDOWN = {} if os.environ.get("DAUNTLESS_AI_BREAKDOWN") else None
@@ -389,85 +389,23 @@ def _aitree(name):
 _sync_fire_script_target_subsystem = _aitree("fire_sync_target_subsystem")
 
 
-def _ensure_select_target_initialized(inst) -> None:
-    """Phase-1 substitute for the C++ CodeAISet path on SelectTarget.
-
-    The SDK's SelectTarget.__init__ leaves three pieces of state to be
-    set up by the engine after pCodeAI is bound: a TGPythonInstanceWrapper
-    to receive events, the dDamageReceived accounting dict, and a broadcast
-    handler for ET_WEAPON_HIT routed to its DamageEvent method (see the
-    block comment in AI/Preprocessors.py:1133-1148).
-
-    Duck-typed on having a DamageEvent method + a bound pCodeAI so we
-    don't accidentally instrument unrelated preprocessors. Guarded by a
-    sentinel attribute so re-ticks are no-ops.
-    """
-    if getattr(inst, "_dauntless_codeaiset_done", False):
-        return
-    if not callable(getattr(inst, "DamageEvent", None)):
-        return
-    pCodeAI = getattr(inst, "pCodeAI", None)
-    if pCodeAI is None:
-        return
-    pShip = pCodeAI.GetShip() if hasattr(pCodeAI, "GetShip") else None
-    if pShip is None:
-        return
-
-    import App
-    if not hasattr(inst, "pEventHandler") or inst.pEventHandler is None:
-        wrapper = App.TGPythonInstanceWrapper()
-        # Stored on the instance BEFORE SetPyWrapper, the SDK's own order
-        # (Preprocessors.py's commented-out SelectTarget.__init__): that is
-        # how SetPyWrapper recognises the owner idiom and holds `inst`
-        # weakly. The other order held it strongly from a wrapper the id
-        # registry keeps, so every SelectTarget (and its ship and targets)
-        # outlived its battle.
-        inst.pEventHandler = wrapper
-        wrapper.SetPyWrapper(inst)
-    if not hasattr(inst, "dDamageReceived") or inst.dDamageReceived is None:
-        inst.dDamageReceived = {}
-    App.g_kEventManager.AddBroadcastPythonMethodHandler(
-        App.ET_WEAPON_HIT, inst.pEventHandler, "DamageEvent", pShip,
-    )
-    # Neither this registration nor the three below are ever removed on node
-    # teardown (grep for RemoveBroadcastHandler in ai_driver.py/ai.py finds
-    # no call site) -- a pre-existing gap this task does not close.
-
-    # The native CodeAISet's other registrations (SDK Preprocessors.py:1094-
-    # 1157, commented out there because the native node did this work). Each
-    # handler just ForceUpdate()s so the next tick re-selects instead of
-    # waiting out the 5 s cadence. GROUP_CHANGED is not registered: no engine
-    # producer (see plan Task 11).
-    group = getattr(inst, "pTargetGroup", None)
-    if group is not None and callable(getattr(inst, "TargetEnteredSet", None)):
-        group.SetEventFlag(App.ObjectGroup.ENTERED_SET)
-        App.g_kEventManager.AddBroadcastPythonMethodHandler(
-            App.ET_OBJECT_GROUP_OBJECT_ENTERED_SET, inst.pEventHandler, "TargetEnteredSet", group)
-    if callable(getattr(inst, "OurShipEnteredSet", None)):
-        App.g_kEventManager.AddBroadcastPythonMethodHandler(
-            App.ET_ENTERED_SET, inst.pEventHandler, "OurShipEnteredSet", pShip)
-    if callable(getattr(inst, "ObjectDecloaked", None)):
-        # ObjectDecloaked filters on pTargetGroup.IsNameInGroup(destination
-        # name) itself (Preprocessors.py:1291-1295), so the broadcast target
-        # is None -- events.py:806-810 treats target=None as unfiltered.
-        App.g_kEventManager.AddBroadcastPythonMethodHandler(
-            App.ET_DECLOAK_BEGINNING, inst.pEventHandler, "ObjectDecloaked", None)
-
-    # Initial ship-target push. NonFedAttack/FedAttack build SelectTarget
-    # with ForceCurrentTargetString(sInitialTarget), which presets
-    # sCurrentTarget *without* calling pShip.SetTarget — the on-change
-    # branch in SelectTarget.Update (Preprocessors.py:1255) then sees no
-    # change and skips it forever. In stock BC the C++-optimized CodeAISet
-    # performed this initial push (the Python CodeAISet is a dead `return`
-    # stub, lines 1136-1157). Without it the AI ship's GetTarget() stays
-    # None and every torpedo dumbfires forward (subsystems.py:1700). Mirror
-    # SelectTarget.Update's `pOurShip.SetTarget(self.sCurrentTarget)`
-    # (line 1260); mid-combat target *changes* are handled by the same
-    # call once HasFocus() is true.
-    if getattr(inst, "bSetShipTarget", 0) and getattr(inst, "sCurrentTarget", None):
-        pShip.SetTarget(inst.sCurrentTarget)
-
-    inst._dauntless_codeaiset_done = True
+# The native CodeAISet's work for a SelectTarget instance (C runtime phase 2
+# Task 17: its body is C, ai_native_objects.h
+# ensure_select_target_initialized). The SDK's SelectTarget.__init__
+# leaves three pieces of state for the engine once pCodeAI is bound: a
+# TGPythonInstanceWrapper to receive events (stored on the instance BEFORE
+# SetPyWrapper, the SDK's own order, so the wrapper holds the instance
+# weakly), the dDamageReceived dict, and broadcast handlers (ET_WEAPON_HIT ->
+# DamageEvent on the ship; ET_OBJECT_GROUP_OBJECT_ENTERED_SET ->
+# TargetEnteredSet on pTargetGroup; ET_ENTERED_SET -> OurShipEnteredSet;
+# ET_DECLOAK_BEGINNING -> ObjectDecloaked, unfiltered), then the initial
+# `pShip.SetTarget(sCurrentTarget)` the C++ CodeAISet made, and the sentinel
+# `_dauntless_codeaiset_done`. Duck-typed on a DamageEvent method and a bound
+# pCodeAI. The name stays a module global for Python callers; the native
+# walk calls the C body directly, behind its C gate, so a patch of the name
+# is not seen by the walk (Ruling OVR-1; none of these registrations is
+# removed on node teardown: ai_teardown.silence removes them by owner).
+_ensure_select_target_initialized = _aitree("ai_ensure_select_target_initialized")
 
 
 # The BuilderAI activation (Stage 9+10 Task B5, spec §5.2 B-builder): its
@@ -500,29 +438,20 @@ def _activate_builder(ai: BuilderAI) -> None:
     _aitree_activate_builder(ai)
 
 
-def fire_ai_done(ship, ai) -> None:
-    """Broadcast ET_AI_DONE for an AI that just ended on `ship`.
-
-    BC fires this when a ship's AI is destroyed/replaced or completes;
-    listeners key on GetInt() == the ended AI's id with the ship as the
-    event destination (Conditions/ConditionPlayerOrbitting.OrbitDone
-    registers a method-broadcast handler with target=pPlayer, and
-    Bridge/HelmCharacterHandlers.AIDone is an instance handler on the
-    player). Skips AIs without a GetID (bare test doubles)."""
-    get_id = getattr(ai, "GetID", None)
-    if not callable(get_id):
-        return
-    try:
-        import App
-        evt = App.TGIntEvent_Create()
-        evt.SetEventType(App.ET_AI_DONE)
-        evt.SetInt(int(get_id()))
-        evt.SetSource(ship)
-        evt.SetDestination(ship)
-        App.g_kEventManager.AddEvent(evt)
-    except Exception as _e:
-        from engine import dev_mode
-        dev_mode.log_swallowed("fire ET_AI_DONE", _e)
+# Broadcast ET_AI_DONE for an AI that just ended on `ship` (C runtime phase 2
+# Task 17: its body is C, ai_native_objects.h fire_ai_done). BC fires this
+# when a ship's AI is destroyed/replaced or completes; listeners key on
+# GetInt() == the ended AI's id with the ship as the event destination
+# (Conditions/ConditionPlayerOrbitting.OrbitDone registers a method-broadcast
+# handler with target=pPlayer, and Bridge/HelmCharacterHandlers.AIDone is an
+# instance handler on the player). An AI with no callable GetID (a bare test
+# double) posts nothing; an Exception building or posting the event is
+# logged (dev_mode.log_swallowed "fire ET_AI_DONE") and swallowed. The name
+# stays a module global for Python callers; the roster's root end and
+# ShipClass's C SetAI / ClearAI call the C function directly (Ruling OVR-1:
+# a patch of the name is not seen; tests observe through
+# `_dauntless_host.ai_set_fire_ai_done_observer`).
+fire_ai_done = _aitree("ai_fire_ai_done")
 
 
 # ── Due-time tree walking ────────────────────────────────────────────────────
@@ -661,9 +590,10 @@ def _note_due_ret(when: float) -> bool:
 #
 # What stays here is what a Python caller outside the walk uses: the roster
 # and walk entry points (tick_all_ai, tick_ai), the seven `_tick_*` handlers
-# (`_resolve_dispatch` answers them, the DAUNTLESS_AI_BREAKDOWN
-# `_timed_dispatch` calls them, a foreign type's handler may too), `_dispatch_lost_focus` (ships._deactivate_ai_tree) and the two S2
-# entry points. The forwarders with no Python caller (`_dispatch_ai`, the
+# (`_resolve_dispatch` answers them, a foreign type's handler may call them;
+# the DAUNTLESS_AI_BREAKDOWN `_timed_dispatch` gets C handlers instead),
+# `_dispatch_lost_focus` (a test's or script's own call: native code runs
+# its C body directly) and the two S2 entry points. The forwarders with no Python caller (`_dispatch_ai`, the
 # focus helpers, the reconcilers, `_dispatch_priority_child`,
 # `_condition_statuses`, `_any_condition`) are gone with the gates that read
 # them.
@@ -745,8 +675,9 @@ def _tick_builder(ai, game_time: float) -> int:
 
 def _dispatch_lost_focus(node) -> None:
     """Call the node's script instance's LostFocus() (if any) and clear the
-    focus latches so a later re-entry re-fires GotFocus(). Also called by
-    ships._deactivate_ai_tree. A forwarder (Stage 9+10 Task B2): on the main
+    focus latches so a later re-entry re-fires GotFocus(). The C detach
+    (aitree.cc detach_by_attributes) runs the same C body directly, never
+    this name (OVR-1 fix round 2 F4f). A forwarder (Stage 9+10 Task B2): on the main
     thread the walk core's body (ai_walk.h THE FOCUS EDGES), which calls
     Python only for a LostFocus the rows cannot rule out; a node with no
     AiNode row raises TypeError."""

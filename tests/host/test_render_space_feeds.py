@@ -13,6 +13,7 @@ The scene here is placed directly: the player 450,000 GU from its set's
 origin, the camera 30 GU behind it, every effect within a few hundred GU. In
 render space all of it must sit within a few thousand GU of zero.
 """
+from tests.helpers import sub_members as _sm
 import ast
 import inspect
 import textwrap
@@ -30,6 +31,7 @@ from engine.core.native_transform_buffer import NativeTransformBuffer
 from engine.systems import frames
 from tests.helpers.mapped_regions import load_region
 from tests.helpers import host_frame_source
+from tests.helpers import ship_members
 
 FAR = 450000.0
 P = (FAR, 0.0, 0.0)              # the player, set-local == view
@@ -168,12 +170,12 @@ def _arm(gunner, target):
         prop.SetOuterShellColor(_colour(1.0, 0.5, 0.25))
         prop.SetInnerCoreColor(_colour(0.25, 0.5, 1.0))
         bank.SetProperty(prop)
-        bank._target = target
-        bank._firing = True
+        _sm.put(bank, _target=target)
+        _sm.put(bank, _firing=True)
         sys_ = sys_cls(name + "s")
         sys_.SetProperty(WeaponSystemProperty(name + "s"))
-        sys_._parent_ship = gunner
-        setattr(gunner, attr, sys_)
+        _sm.put(sys_, _parent_ship=gunner)
+        ship_members.put(gunner, **{attr: sys_})
         sys_.AddChildSubsystem(bank)
 
 

@@ -25,11 +25,13 @@ tools/probes/results/q13_constants_battle.txt:523
 in the measured torpedo cluster: ...65 reload, ...66 fired, ...67 ammo-consumed,
 ...68 type-changed. Not invented.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
 from engine.appc.subsystems import TorpedoSystem
 from engine.appc.weapon_subsystems import TorpedoAmmoType
+from tests.helpers import ship_members
 
 
 @pytest.fixture
@@ -56,8 +58,8 @@ def _two_type_ship():
         ammo = TorpedoAmmoType(name, max_torpedoes=50)
         ammo.SetAvailable(50)
         system.AddAmmoType(ammo)
-    system._parent_ship = ship
-    ship._torpedo_system = system
+    _sm.put(system, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=system)
     return ship, system
 
 
@@ -129,8 +131,8 @@ def test_unselectable_cycle_posts_nothing(captured):
     ammo = TorpedoAmmoType("Photon", max_torpedoes=50)
     ammo.SetAvailable(50)
     system.AddAmmoType(ammo)
-    system._parent_ship = ship
-    ship._torpedo_system = system
+    _sm.put(system, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=system)
     App.Game_SetCurrentPlayer(ship)
 
     system.CycleAmmoType()

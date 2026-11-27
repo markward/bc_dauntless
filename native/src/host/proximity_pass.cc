@@ -18,10 +18,12 @@
 // differential (tests/helpers/proximity_pass_diff.py) reads from this
 // file's readbacks.
 #include "proximity_pass.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "proximity_pass_core.h"
 
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
+#include "objects_native.h"  // is_object_class / record_of: stored-ness by TYPE
 #include "store_offmain.h"  // the main-thread test (ruling AB-2)
 
 #include <cstddef>
@@ -47,8 +49,8 @@ PyObject* g_run = nullptr;
 PyObject* g_finish = nullptr;
 PyObject* g_observe = nullptr;      // test seam; nullptr in the engine
 
-// Reported `_ALWAYS` rows run (want byte 2: an object or anchor that answers
-// GetWorldLocation itself, an explicit anchor), for the perf capture.
+// Reported `_ALWAYS` rows run (want byte 2: an object or anchor that is no
+// ObjectClass with a record, an explicit anchor), for the perf capture.
 std::uint64_t g_always_rows = 0;
 
 // The want bytes (TransformStore::proximity_report reads them): the
@@ -67,9 +69,6 @@ PyObject* n_radius = nullptr;           // ProximityCheck._proximity_radius
 PyObject* n_check_objects = nullptr;    // ProximityCheck._check_objects
 PyObject* n_xform = nullptr;            // ObjectClass._xform
 PyObject* n_dict = nullptr;             // __dict__
-PyObject* n_gwl = nullptr;              // GetWorldLocation
-PyObject* n_objects_mod = nullptr;      // engine.appc.objects
-PyObject* n_object_class = nullptr;     // ObjectClass
 PyObject* n_app = nullptr;              // App
 PyObject* n_mgr = nullptr;              // g_kSetManager
 PyObject* n_set_dict = nullptr;         // _set_dict
@@ -90,9 +89,6 @@ int intern_names() {
         {&n_check_objects, "_check_objects"},
         {&n_xform, "_xform"},
         {&n_dict, "__dict__"},
-        {&n_gwl, "GetWorldLocation"},
-        {&n_objects_mod, "engine.appc.objects"},
-        {&n_object_class, "ObjectClass"},
         {&n_app, "App"},
         {&n_mgr, "g_kSetManager"},
         {&n_set_dict, "_set_dict"},
@@ -212,7 +208,31 @@ void clear_body(Body& b) {
         Py_XDECREF(old.anchor_args[i]);
 }
 
-int table_traverse(PyObject* o, visitproc visit, void* arg) {
+// clear_body for the DEALLOC (checkpoint A sweep A9a item 11): the same
+// references released in the same order, with NO container built (a Body's
+// default construction allocates on some STLs: MSVC's unordered_map; a
+// bad_alloc between Py_TRASHCAN_BEGIN and _END would skip _PyTrash_end).
+// Each reference leaves the body before it is released. Throw-free: it only
+// pops. The dying table is unreachable, so nothing re-enters it.
+void release_body_in_place(Body& b) noexcept {
+    PyObject* d = b.set_dict;
+    b.set_dict = nullptr;
+    Py_XDECREF(d);
+    while (!b.levels.empty()) {
+        const Level l = b.levels.back();
+        b.levels.pop_back();
+        Py_XDECREF(l.checks);
+        Py_XDECREF(l.set);
+    }
+    for (std::vector<PyObject*>* v : {&b.checks, &b.objs, &b.anchor_args})
+        while (!v->empty()) {
+            PyObject* x = v->back();
+            v->pop_back();
+            Py_XDECREF(x);
+        }
+}
+
+int table_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     const Body& b = body_of(o);
     Py_VISIT(b.set_dict);
     for (const Level& l : b.levels) {
@@ -232,9 +252,10 @@ int table_clear(PyObject* o) {
 
 void table_dealloc(PyObject* o) {
     PyObject_GC_UnTrack(o);
-    Py_TRASHCAN_BEGIN(o, table_dealloc)
+    // The slot's guarded trampoline: _PyTrash_cond compares by identity.
+    Py_TRASHCAN_BEGIN(o, cxx_errors::guarded<&table_dealloc>)
     TableObject* t = reinterpret_cast<TableObject*>(o);
-    clear_body(*t->body);
+    release_body_in_place(*t->body);   // no allocation, no throw
     delete t->body;
     t->body = nullptr;
     Py_TYPE(o)->tp_free(o);
@@ -250,9 +271,9 @@ PyTypeObject* table_type() {
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
         t.tp_doc = "The proximity pass's pair table (proximity_pass.h): held by C, "
                    "never handed to Python; read back with proximity_table_rows.";
-        t.tp_traverse = table_traverse;
-        t.tp_clear = table_clear;
-        t.tp_dealloc = table_dealloc;
+        t.tp_traverse = cxx_errors::nothrow<&table_traverse>;
+        t.tp_clear = cxx_errors::guarded<&table_clear>;
+        t.tp_dealloc = cxx_errors::guarded<&table_dealloc>;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
     }
@@ -328,46 +349,16 @@ int unpack2(PyObject* item, PyObject** a, PyObject** b) {
     return 0;
 }
 
-// engine.appc.objects.ObjectClass (a new reference), as the deleted Python's
-// `from engine.appc.objects import ObjectClass` resolved it per call.
-PyObject* object_class() {
-    PyObject* mod = PyImport_GetModule(n_objects_mod);
-    if (mod == nullptr) {
-        if (PyErr_Occurred()) return nullptr;
-        mod = PyImport_Import(n_objects_mod);
-        if (mod == nullptr) return nullptr;
-    }
-    PyObject* cls = PyObject_GetAttr(mod, n_object_class);
-    Py_DECREF(mod);
-    return cls;
-}
-
-// The deleted location_is_stored(obj): is `obj`'s GetWorldLocation exactly
-// its transform-store slot? 1 / 0, or -1 with an error.
-//   d = getattr(obj, "__dict__", None)
-//   d is not None and "_xform" in d and "GetWorldLocation" not in d
-//   and getattr(type(obj), "GetWorldLocation", None)
-//       is ObjectClass.GetWorldLocation
-int location_is_stored(PyObject* obj) {
-    PyObject* d = nullptr;
-    const int found = lookup_attr(obj, n_dict, &d);
-    if (found < 0) return -1;
-    const Owned dict(d);
-    if (found == 0 || d == Py_None) return 0;
-    const int has_xform = PySequence_Contains(d, n_xform);
-    if (has_xform <= 0) return has_xform;
-    const int own_gwl = PySequence_Contains(d, n_gwl);
-    if (own_gwl != 0) return own_gwl < 0 ? -1 : 0;
-    PyObject* tattr = nullptr;
-    const int tfound =
-        lookup_attr(reinterpret_cast<PyObject*>(Py_TYPE(obj)), n_gwl, &tattr);
-    if (tfound < 0) return -1;
-    const Owned type_gwl(tattr);
-    const Owned cls(object_class());
-    if (cls.get() == nullptr) return -1;
-    const Owned ref(PyObject_GetAttr(cls.get(), n_gwl));
-    if (ref.get() == nullptr) return -1;
-    return (tfound == 1 ? tattr : Py_None) == ref.get() ? 1 : 0;
+// Is `obj`'s location the transform store's to answer? (Never an error,
+// no Python run.) A TYPE question (Ruling CPA-28, OD-A1): an
+// ObjectClass (objects::is_object_class, the real type) with a record (its
+// row or its parked one) has its location in the store, whatever its class
+// or its instance dict says GetWorldLocation is (native code ignores a
+// Python override). Anything else answers for itself and is asked: a
+// DebrisChunk (its own C type), a subsystem, a bridge object, an
+// ObjectClass with neither row nor parked record (a stale handle).
+bool location_is_stored(PyObject* obj) {
+    return objects::is_object_class(obj) == 1 && objects::record_of(obj) != nullptr;
 }
 
 // The deleted `_want(trigger_type)`: 0 when `tt == 0`, 1 when `tt == 1`,
@@ -454,8 +445,7 @@ int build_check(Body& b, PyObject* check, std::uint32_t si, std::uint32_t ci) {
             centre.reset(Py_NewRef(check));
         }
     }
-    const int centre_ok = location_is_stored(centre.get());
-    if (centre_ok < 0) return -1;
+    const bool centre_ok = location_is_stored(centre.get());
     // r2 = radius * radius (the number protocol: an int stays an int until
     // the double conversion each row's append made).
     Owned r2obj;
@@ -506,11 +496,7 @@ int build_check(Body& b, PyObject* check, std::uint32_t si, std::uint32_t ci) {
         if (unpack2(item.get(), &o, &t) < 0) return -1;
         const Owned obj(o);
         Py_DECREF(t);
-        int stored = 0;
-        if (centre_ok) {
-            stored = location_is_stored(obj.get());
-            if (stored < 0) return -1;
-        }
+        const bool stored = centre_ok && location_is_stored(obj.get());
         if (stored) {
             const auto f = first.find(obj.get());
             if (f == first.end()) {
@@ -740,6 +726,9 @@ PyObject* call_finish(PyObject* fn, const Body& b, std::uint32_t k) {
 
 PyObject* pass_fn(PyObject*, PyObject*) {
     DAUNTLESS_REQUIRE_GIL("proximity_pass");
+    // THE MAIN-THREAD RULE first (CPA-53; final review m2): the pass builds
+    // and holds the table and runs a released report.
+    dauntless::host::store_offmain::require_main("proximity_pass");
     if (g_run == nullptr) {
         PyErr_SetString(PyExc_RuntimeError,
                         "proximity_pass: proximity_install has not run "
@@ -894,6 +883,9 @@ PyObject* table_levels_fn(PyObject*, PyObject*) {
 }
 
 PyObject* table_clear_fn(PyObject*, PyObject*) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1): the held table
+    // is what a released report walks.
+    dauntless::host::store_offmain::require_main("proximity_table_clear");
     release_held();
     Py_RETURN_NONE;
 }
@@ -973,7 +965,7 @@ PyObject* offmain_drain_fn(PyObject*, PyObject*) {
     if (main == 0) {
         PyErr_SetString(PyExc_RuntimeError,
                         "proximity_offmain_drain: off the main thread "
-                        "(native_combat._MAIN_IDENT)");
+                        "(the main thread)");
         return nullptr;
     }
     if (!g_offmain_retrigger) Py_RETURN_FALSE;
@@ -983,9 +975,7 @@ PyObject* offmain_drain_fn(PyObject*, PyObject*) {
 }
 
 PyObject* location_is_stored_fn(PyObject*, PyObject* obj) {
-    const int r = location_is_stored(obj);
-    if (r < 0) return nullptr;
-    return PyBool_FromLong(r);
+    return PyBool_FromLong(location_is_stored(obj));
 }
 
 PyObject* touch_fn(PyObject*, PyObject*) {
@@ -1002,15 +992,15 @@ PyObject* always_rows_fn(PyObject*, PyObject*) {
 }
 
 PyMethodDef kDefs[] = {
-    {"proximity_touch", &touch_fn, METH_NOARGS,
+    {"proximity_touch", cxx_errors::meth<&touch_fn>(), METH_NOARGS,
      "proximity_touch(): move the proximity epoch (a door: a set dict, a "
      "set's manager, a check list, radius, anchor or registration "
      "changed), so the pass's pair table is stale; the table C holds is "
      "dropped."},
-    {"proximity_epoch", &epoch_fn, METH_NOARGS,
+    {"proximity_epoch", cxx_errors::meth<&epoch_fn>(), METH_NOARGS,
      "proximity_epoch() -> int: the proximity epoch. A table built at this "
      "epoch is reusable while it stays the same."},
-    {"proximity_install", reinterpret_cast<PyCFunction>(&install_fn),
+    {"proximity_install", cxx_errors::meth<&install_fn>(),
      METH_VARARGS | METH_KEYWORDS,
      "proximity_install(run, finish, observe=None): the pass's callables. "
      "run(check, obj, anchor) runs a reported row (truthy: a handler may "
@@ -1018,48 +1008,49 @@ PyMethodDef kDefs[] = {
      "finish(check, obj, anchor, rest, checks, ci, later_sets) finishes "
      "the pass the old way. observe(start, rows), a test seam, sees each "
      "report."},
-    {"proximity_installed", &installed_fn, METH_NOARGS,
+    {"proximity_installed", cxx_errors::meth<&installed_fn>(), METH_NOARGS,
      "proximity_installed() -> (run, finish, observe): what "
      "proximity_install registered (None for a missing one)."},
-    {"proximity_reusable_table", &reusable_table_fn, METH_NOARGS,
+    {"proximity_reusable_table", cxx_errors::meth<&reusable_table_fn>(), METH_NOARGS,
      "proximity_reusable_table() -> int | None: the build serial of the "
      "table the next pass reuses, or None when it rebuilds (no table, "
      "another epoch or another App.g_kSetManager set dict)."},
-    {"proximity_table_rows", &table_rows_fn, METH_NOARGS,
+    {"proximity_table_rows", cxx_errors::meth<&table_rows_fn>(), METH_NOARGS,
      "proximity_table_rows() -> list | None: the held table's rows, in "
      "order: (check, obj, anchor, (si, ci), r2, want, (anchor slot), "
      "(object slot)); a whole-check row has its explicit anchor and obj "
      "None. None when C holds no table."},
-    {"proximity_table_levels", &table_levels_fn, METH_NOARGS,
+    {"proximity_table_levels", cxx_errors::meth<&table_levels_fn>(), METH_NOARGS,
      "proximity_table_levels() -> (serial, [(set, checks or None)]) | None: "
      "the held table's build serial and the levels it was built from."},
-    {"proximity_table_clear", &table_clear_fn, METH_NOARGS,
+    {"proximity_table_clear", cxx_errors::meth<&table_clear_fn>(), METH_NOARGS,
      "proximity_table_clear(): drop the table C holds (the next pass "
      "rebuilds); the epoch does not move. The resets' (mission swap, "
      "tests)."},
-    {"proximity_builds", &builds_fn, METH_NOARGS,
+    {"proximity_builds", cxx_errors::meth<&builds_fn>(), METH_NOARGS,
      "proximity_builds() -> int: tables built since start."},
-    {"proximity_build_rows", &build_rows_fn, METH_O,
+    {"proximity_build_rows", cxx_errors::meth<&build_rows_fn>(), METH_O,
      "proximity_build_rows(levels) -> list: TEST SEAM. The rows the build "
      "makes now from levels [(set, checks or None)], held nowhere."},
     {"proximity_retrigger",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&retrigger_fn)),
+     cxx_errors::meth<&retrigger_fn>(),
      METH_FASTCALL,
      "proximity_retrigger(check, obj, tt): ProximityCheck.SetTriggerType(obj, "
      "tt) re-armed obj on check: patch the held table's want bytes."},
-    {"proximity_offmain_drain", &offmain_drain_fn, METH_NOARGS,
+    {"proximity_offmain_drain", cxx_errors::meth<&offmain_drain_fn>(), METH_NOARGS,
      "proximity_offmain_drain() -> bool: an off-main proximity_retrigger "
      "settled on the main thread (native_combat.drain()): the held table "
      "dropped, so the next pass rebuilds it from the check lists. True when "
      "one was pending."},
-    {"proximity_location_is_stored", &location_is_stored_fn, METH_O,
-     "proximity_location_is_stored(obj) -> bool: is obj's GetWorldLocation "
-     "exactly its transform-store slot? False for anything that answers "
-     "GetWorldLocation itself."},
-    {"proximity_pass", &pass_fn, METH_NOARGS,
+    {"proximity_location_is_stored", cxx_errors::meth<&location_is_stored_fn>(), METH_O,
+     "proximity_location_is_stored(obj) -> bool: is obj's location the "
+     "transform store's? True for an ObjectClass with a record (by TYPE: a "
+     "GetWorldLocation override or patch is not looked for); False for "
+     "anything else (a DebrisChunk, any object that is no ObjectClass)."},
+    {"proximity_pass", cxx_errors::meth<&pass_fn>(), METH_NOARGS,
      "proximity_pass(): one ProximityCheck pass (planet."
      "evaluate_proximity_checks; engine/appc/proximity_table.py)."},
-    {"proximity_always_rows", &always_rows_fn, METH_NOARGS,
+    {"proximity_always_rows", cxx_errors::meth<&always_rows_fn>(), METH_NOARGS,
      "proximity_always_rows() -> int: reported _ALWAYS rows run since "
      "start (rows the store cannot test)."},
 };
@@ -1078,7 +1069,7 @@ PyObject* release_at_exit_fn(PyObject*, PyObject*) {
 }
 
 PyMethodDef kReleaseAtExit = {
-    "_proximity_release_at_exit", &release_at_exit_fn, METH_NOARGS,
+    "_proximity_release_at_exit", cxx_errors::meth<&release_at_exit_fn>(), METH_NOARGS,
     "Release the proximity pass's held table and callables (atexit)."};
 
 }  // namespace
@@ -1088,6 +1079,13 @@ std::uint64_t epoch() { return g_epoch; }
 void touch() {
     ++g_epoch;
     release_held();
+}
+
+int offmain_drain() {
+    PyObject* r = offmain_drain_fn(nullptr, nullptr);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
 }
 
 int install(PyObject* module) {

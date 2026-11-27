@@ -59,6 +59,15 @@ def test_resolve_is_not_called_from_the_set_dynamic_lights_binding(name):
     end = src.find("m.def(", start + 1)
     binding = src[start:end]
     assert "resolve_attached_dynamic_lights" not in binding
+    # A binding that IS a kbind function (its body moved out of the lambda
+    # so the native torpedo feed calls it, T20 slice 20-I1b): that body.
+    m = re.match(r'm\.def\("%s",\s*&dauntless::host::kbind::(\w+),' % name,
+                 binding)
+    if m is not None:
+        body = re.search(r"\n\S[^\n]*\b%s\([^)]*\) \{\n(.*?)\n\}\n" % m.group(1),
+                         src, re.S)
+        assert body is not None, m.group(1)
+        assert "resolve_attached_dynamic_lights" not in body.group(1)
     helper = src.find("dynamic_light_from_dict(const py::dict& d)")
     assert helper >= 0
     assert "resolve_attached_dynamic_lights" not in src[

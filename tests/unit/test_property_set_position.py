@@ -88,8 +88,12 @@ def test_position_does_not_leak_to_data_bag():
     that's the bug class this hoist eliminates."""
     prop = SubsystemProperty("any")
     prop.SetPosition(0.0, 1.27, 0.5)
-    leaks = [k for k in prop._data.keys() if k[0] == "Position"]
-    assert leaks == [], f"SetPosition fell through to data-bag: {leaks}"
+    assert _typed(SubsystemProperty, "SetPosition"), \
+        "SetPosition falls through to the data bag"
+    # The bag's indexed reader would see a stray ("Position", (0.0, 1.27)).
+    from engine.appc.properties import read_indexed_setter_args
+    assert read_indexed_setter_args(prop, "Position", 0.0) is None
+    assert prop.GetPosition().z == 0.5
 
 
 def test_subsystem_property_2d_position_round_trip():
@@ -105,3 +109,10 @@ def test_subsystem_position_3d_and_2d_are_independent():
     assert (prop.GetPosition().x, prop.GetPosition().y,
             prop.GetPosition().z) == (0.0, -1.5, -0.5)
     assert prop.GetPosition2D() == (60.0, 50.0)
+
+
+def _typed(cls, name):
+    """`name` resolves on the class to a C method of the property method
+    table (C runtime phase 2 Task 7), so a call never reaches the data bag
+    (TGModelProperty's catch-all answers only names the class lacks)."""
+    return type(getattr(cls, name, None)).__name__ == "method_descriptor"

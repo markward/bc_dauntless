@@ -1,6 +1,17 @@
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** no input is fed by a descriptor (T20 slice 20-G1 deleted every Owned* / FrozenField / NativeField class): each is a member of its object's native record, read in C. The `_py_*` Python copies are deleted (slice 20k); `SensorSubsystem.GetSensorRange` is C (`methods/subsystem.def`, `subsystems::sn_get_sensor_range`: the sensor queries' `effective_sensor_range` of the owner), so the `subs:` line cited for it below names deleted code.
+
 > Snapshot map written 2026-10-31 at commit 7c6ece598 for the native combat step (spec docs/superpowers/specs/2026-10-30-native-combat-step-design.md). Line numbers drift; re-check them against the code before relying on one.
 
 # `can_detect` port map: native combat step K1 / §7.6 items 2-4
+
+> **Superseded in part (2026-11-24, C runtime phase 2 Task 20 slice 20k-c):** the Python rule this map describes is DELETED from `engine/appc/sensor_detection.py` and `sensor_occlusion.py`. The kernel (`native/src/combat/src/sensor_detect.cc`) is the one implementation; the modules' public names are C entry points (`native/src/host/sensor_queries.{h,cc}`). There is no dispatch and no fallback: an object with no mirror row, or a question the kernel cannot answer, is a counted REFUSAL (False / 0.0), never a Python answer; only a non-finite value in the nebula noise still raises (ruling R5). The latch, memo, probe-walk guard, occlusion caches and query counts are the kernel's alone. Every "falls back to Python" / "the wrapper" sentence and every `sd` / `occ` line number below is history; the deleted text is frozen verbatim as the differentials' reference in `tests/helpers/oracle_sensor_detection.py` and `oracle_sensor_occlusion.py`.
+
+> **Superseded in part (C runtime phase 2 Task 12 slice 4).** `RockClass` and its `__class__` swap are gone: rock-ness is the object record's flag (`native/src/host/rocks_native.h`), read by `rocks.rock.is_rock`; the rock SetAI/ClearAI branches, the breakup plan and the debris specs are C. Mentions below are history.
+
+
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 13):** ShipClass's non-motion surface is C (`native/src/host/ships_native.{h,cc}`, `methods/ship.def`): SetupProperties (its passes and `_resolve_torpedo_ammo`), SetTarget and the target offsets, SetAI / ClearAI (the deleted `_retire_ai_tree` / `_deactivate_ai_tree`), the subsystem slots and `_attach_subsystem`, SetAlertLevel / ProcessEvent's alert step, GetWeaponSystemGroup, StopFiringWeapons, the identity and flags and the death script. The `engine/appc/ships.py` line numbers below for those bodies name code that no longer exists there; the behaviour is unchanged.
+
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 19):** the sensors' `_known_objects` and `_probe_ids` and the subsystem's `_radiation_out` (rows 19, 25, 26) are native record members with no descriptor. `AddProbe`, `probes()`, `IsObjectKnown`, `Add/RemoveKnownObject` and the contact manager's wipe (`_forget_known_objects`) are C methods (`methods/subsystem.def`, `subsystems_native.cc`); a contact's id is GetObjID's SLOT body (`_obj_id`), never a patch. `_is_offline` reads the flag through the C `_radiation_outage` (`subsystems.radiation_outage`, still `is True`). Behaviour unchanged.
 
 Worktree: `/Users/mward/Documents/Projects/bc_dauntless/.claude/worktrees/anim-visibility` at `7c6ece598` (branch perf/native-combat docs head).
 Read-only survey, done 2026-10-31. All line numbers are for this tree. Interpreter: CPython **3.11.15** (`.venv`).
@@ -130,14 +141,14 @@ Related functions that are **not** part of `can_detect`'s body but share its pie
 | 9 | Sensor continuity | `engine/appc/sensor_contacts.py:202` (`is_concealed`) | `can_detect(player, obj)` after `in_reach` and `is_hidden_by_cloak` | `_continuity` (1 s sweep) and `_commit_due` (scan commits), from `sensor_contacts.tick` ← host_loop.py:12544 (sim-gated, after combat) | no | **exception → False** (sensor_contacts.py:203-205) |
 | 10 | Passive identification commit | `engine/appc/sensor_contacts.py:398` (`_commit_due`) | `can_detect(player, obj)` | each `sensor_contacts.tick` | no | propagates |
 | 11 | Identification sweep | `engine/appc/sensor_contacts.py:427` (`_sweep`) | `can_detect(player, obj)` | 1 s sweep (`sweep_period_s`) | no | propagates |
-| 12 | SDK `IsObjectVisible` | `subs:1673` (`SensorSubsystem.IsObjectVisible`) | `can_detect(ship, obj)` after its own same-set gate | SDK callers: TacticalInterfaceHandlers.py:797, :867, E1M2.py:6694, E3M2.py:2558/2627/2696/2765 (SDK at `/Users/mward/Documents/Star Trek Bridge Commander/sdk/Build/scripts`) | depends on caller | propagates |
+| 12 | SDK `IsObjectVisible` | `SensorSubsystem.IsObjectVisible` (C since T19b part B: `subsystems_native.cc` `sn_is_object_visible`; it calls the C `can_detect` body directly) | `can_detect(ship, obj)` after its own same-set gate | SDK callers: TacticalInterfaceHandlers.py:797, :867, E1M2.py:6694, E3M2.py:2558/2627/2696/2765 (SDK at `/Users/mward/Documents/Star Trek Bridge Commander/sdk/Build/scripts`) | depends on caller | propagates |
 | 13 | Internal probe walk | `sd:623` (`_probe_reach`) | `can_detect(probe, target, apply_concealment=apply_concealment, concealment=concealment)`. `concealment` is never None when `apply_concealment` is True, so this call is **never memoised**. | recursion, one level | never | propagates (the `finally` resets `_walking_probes`) |
 
 No caller uses the `sensor_detection.can_detect` attribute form. `ai_sensor_gate` binds the name at import (ai_sensor_gate.py:44), so tests patch `ai_sensor_gate.can_detect`. `ai_driver.py:1132` and the others are comments only.
 
 Direct callers of the **pieces** (Python-side, will read native-adjacent state):
 - `concealment_at`: perception.py:198 and `sensor_media.medium_unknown` (sensor_media.py:45; exception → 0.0).
-- `effective_sensor_range`: perception.py:181, sensor_contacts.py:363 and :404, subs:1608 (`GetSensorRange`, which feeds `IsObjectNear`/`IsObjectFar` bands).
+- `effective_sensor_range`: perception.py:181, sensor_contacts.py:363 and :404, and `GetSensorRange` (then subs:1608; C since T19: `subsystems::sn_get_sensor_range`, which feeds `IsObjectNear`/`IsObjectFar` bands).
 - `in_reach`: sensor_contacts.py:198.
 - `is_hidden_by_cloak`: sensor_contacts.py:200, sensor_media.py:61, science_scan_labels.py:89.
 - `occ.blocked`: **`sensor_contacts._scan_blocked` (sensor_contacts.py:375)**, which shares the occlusion pair cache.
@@ -380,7 +391,7 @@ Here `off = offset_between(src set, target set) = tuple(b - a for a, b in zip(fa
 - `math.floor` (fbm).
 - `math.dist` (profile radius; CPython `vector_norm`).
 
-There is **no** `** 0.5`, `atan2` or trig inside `can_detect`. (`SensorSubsystem._band_distance` uses `(...)**0.5`, i.e. `pow`, but that is the bands, not `can_detect`.)
+There is **no** `** 0.5`, `atan2` or trig inside `can_detect`. (The SensorSubsystem band distance, `sensor_band_distance` in `subsystems_native.cc`, is `(...)**0.5`, i.e. `pow`, but that is the bands, not `can_detect`.)
 
 ---
 
@@ -438,7 +449,7 @@ Two clocks, not one (row 12 and the 2026-10-31 correction). Concealment's drift 
 | Positions | TransformStore doubles (already native) | – | per tick |
 | Set membership: ordered ships per set (`contact_index._buckets`, the occlusion iteration order), ordered nebulae per set (`_nebula_buckets`) | dozens of ships, 0–N nebulae | sets.py:208/273/291; reset on mission swap (host_loop.py:4655), `forget_set` on carry-over change | rare |
 | MetaNebula: spheres list `(x,y,z,r)` (≤13 per set in stock: Multi5), `_fbm` (3 doubles), seed (3 doubles) | small | SDK `Systems/*_S.py` at set creation | effectively constant |
-| Rocks: per set, `RockClass` flag, `effective_radius` inputs (`_radius`, hull radius, `_scale`) | up to dozens (E1M2 rocks, promoted "Field Rock" ≤8 near the player) | spawn, SetScale, breakup (rocks/death), field promotion (rocks/promotion.py) | rare; positions per tick |
+| Rocks: per set, `RockClass` flag, `effective_radius` inputs (`_radius`, hull radius, `_scale`) | up to dozens (E1M2 rocks, promoted "Field Rock" ≤8 near the player) | spawn, SetScale, breakup (rocks/death), field promotion (native/src/host/promotion_native.cc, bound by rocks/promotion.py) | rare; positions per tick |
 | Profiles: for each mapped set → (map key, anchor_gu (3 doubles), star position, rows `[distance_gu, sensors]`, `full_concealment`) | 33 maps, 3–15 rows | JSON once per process (resolve `_index` lru_cache); mapped flag set once per set (`mark_mapped`) | constant (plus the set-name-lookup quirk) |
 | Dials: `sensorless_range_gu`, `cloak_bubble_cap_gu`, `overboost_threshold`, `min_blocker_radius_gu`; `conceal_cap` (dev only); `dev_mode.is_enabled`; `occ._enabled`; `ENHANCED_SENSOR_CONTEST` | scalars | dev keys / Developer Options; **not** reset on mission swap | developer-only changes |
 | Latch `_broken` | pairs | reset on mission swap (`_reset_sensor_state`, host_loop.py:4919-4947; mission_change.py:220) and conftest. Python uses weak keys; ships are pinned by the id registry, so entries persist for the session. | per call |

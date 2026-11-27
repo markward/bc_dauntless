@@ -6,10 +6,13 @@ the headless harness's ``clear_in_flight``). One test per table (spec
 docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md, the
 Global Constraint); later tasks add theirs.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import threading
 
 import _dauntless_host as _h
+
+from tests.helpers import driver_hooks
 
 
 def _in_flight_resets():
@@ -110,11 +113,9 @@ def test_step_roster_dropped_by_reset():
 
 def _spawned_chunk(parent):
     """One chunk through the production spawn (a real render instance)."""
-    import random
     from engine.appc import debris_chunk
     return debris_chunk.spawn(_h.create_instance(0), parent, 5,
-                              (0.5, 0.0, 0.0), 0.3, 100.0, 100,
-                              rng=random.Random(1))
+                              (0.5, 0.0, 0.0), 0.3, 100.0, 100)
 
 
 def test_chunks_cleared_by_reset():
@@ -137,23 +138,23 @@ def test_chunks_cleared_by_reset():
         s.AddObjectToSet(parent, "Parent")
         old = _spawned_chunk(parent)
         iids.append(old.iid)
-        key = old.__dict__["_ckey"]
+        key = _h.chunk_key(old)
         where = old.GetWorldLocation()
         assert _h.chunks_live() == [old]
         host_loop.reset_mission_state(None)
         assert _h.chunks_live() == []
-        assert "_ckey" not in old.__dict__
+        assert _h.chunk_key(old) is None
         assert _h.combat_test_coll_chunk(key) is None
         new = _spawned_chunk(parent)
         iids.append(new.iid)
-        assert new.__dict__["_ckey"] != key
+        assert _h.chunk_key(new) != key
         new.SetTranslateXYZ(9.0, 9.0, 9.0)
         got = old.GetWorldLocation()
         assert (got.x, got.y, got.z) == (where.x, where.y, where.z)
         assert _h.chunks_live() == [new]
         _in_flight_resets()
         assert _h.chunks_live() == []
-        assert "_ckey" not in new.__dict__
+        assert _h.chunk_key(new) is None
     finally:
         App.g_kSetManager.DeleteSet("Chunks")
         for iid in iids:
@@ -204,7 +205,7 @@ def test_render_roster_cleared_by_reset():
                       _in_flight_resets):
             s = ShipClass()
             fake_instances.make({s: iid})
-            assert _h.render_roster_entries() == [(s.__dict__["_nslot"], iid)]
+            assert _h.render_roster_entries() == [(handle_of(s), iid)]
             assert _h.render_roster_force_python([iid]) == [(s, iid)]
             nrf.note_path(s, "cloak", False)
             assert nrf.counts()["cloak"]["python_ships"] == 1
@@ -312,13 +313,14 @@ def test_a_raising_step_scan_leaves_no_held_roster(monkeypatch):
     def boom(_ships):
         raise RuntimeError("scan failed")
 
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", boom)
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", boom)
     try:
         with pytest.raises(RuntimeError, match="scan failed"):
             host_loop._advance_combat_step(ships, 1.0 / 60.0,
                                            push_render_data=False)
-        assert nc._step is None
-        assert nc._tick_ships is None
+        state = _h.test_step_state()
+        assert state["step"] is None
+        assert state["ships"] is None
         assert not _h.combat_step_roster_held()
     finally:
         nc.clear_step()

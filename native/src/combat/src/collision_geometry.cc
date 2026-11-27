@@ -1,6 +1,8 @@
 // The native contact geometry -- see collision_geometry.h. Each function
-// ports the Python function named in its comment (engine/appc/...:line),
-// statement by statement: keep them in step. Inline literals are Python's.
+// ports the Python function named in its comment (engine/appc/...:line;
+// for the deleted pair geometry, its frozen copy in tests/helpers/
+// oracle_collisions.py: T20 slice 20-J), statement by statement. Inline
+// literals are Python's.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
@@ -52,15 +54,15 @@ Vec3 live_location(const CollCtx& c, int kind, int64_t key) {
     return world_location(c.m, obj(c.m, key));
 }
 
-// engine/rocks/rock.py:56 is_rock: isinstance(obj, RockClass). A chunk is
-// never one.
+// rocks.rock.is_rock: the object record's rock flag (rocks_native.h; the
+// deleted RockClass's isinstance). A chunk is never one.
 bool is_rock(const CollCtx& c, int kind, int64_t key) {
     check_kind(kind);
     if (kind == kCollChunk) return false;
     return obj(c.m, key).is_rock != 0;
 }
 
-// combat.py:307 _hull_box_for: the cached box at the ship's current scale.
+// combat.py _hull_box_for: the cached box at the ship's current scale.
 struct Box {
     Vec3 c, h;
 };
@@ -75,7 +77,7 @@ std::optional<Box> hull_box_for(const ObjectRow& o) {
                {hh[0] * scale, hh[1] * scale, hh[2] * scale}};
 }
 
-// combat.py:953 bubble_bound_radius.
+// combat.py bubble_bound_radius.
 double bubble_bound_radius(const CollCtx& c, int64_t ship) {
     const double radius = world_radius(c.m, ship);
     const auto box = hull_box_for(obj(c.m, ship));
@@ -91,7 +93,7 @@ double bubble_bound_radius(const CollCtx& c, int64_t ship) {
     return py_max(radius, centre_len + max_semi);
 }
 
-// collisions.py:411 _shielded_against_rocks.
+// tests/helpers/oracle_collisions.py _shielded_against_rocks.
 bool shielded_against_rocks(const CollCtx& c, int kind, int64_t key) {
     if (kind != kCollObject) return false;          // not a ShipClass
     const ObjectRow& o = obj(c.m, key);
@@ -100,7 +102,7 @@ bool shielded_against_rocks(const CollCtx& c, int kind, int64_t key) {
     return shields_block(c.m, key, c.npc_shields_off, c.player);
 }
 
-// hull_bounds.py:212 hull_spheres_near(ship, center, radius): the ship's
+// hull_bounds.py hull_spheres_near(ship, center, radius): the ship's
 // pieces reaching within `radius` of world point `center`, in world space.
 using Piece = std::pair<Vec3, double>;
 std::vector<Piece> hull_spheres_near(const CollCtx& c, int64_t ship,
@@ -151,7 +153,7 @@ const std::vector<HullPiece>* pieces_of(const CollCtx& c, int kind,
 
 }  // namespace
 
-// ── collisions.py:118 world_radius ──────────────────────────────────────────
+// ── collisions.py world_radius ──────────────────────────────────────────────
 
 double coll_world_radius(const CollCtx& c, int kind, int64_t key) {
     check_kind(kind);
@@ -159,7 +161,7 @@ double coll_world_radius(const CollCtx& c, int kind, int64_t key) {
     return world_radius(c.m, key);
 }
 
-// ── collisions.py:278 _resolve_body ─────────────────────────────────────────
+// ── collisions.py _resolve_body ─────────────────────────────────────────────
 
 CollBody coll_snapshot(const CollCtx& c, int kind, int64_t key) {
     check_kind(kind);
@@ -215,12 +217,12 @@ CollBody coll_snapshot(const CollCtx& c, int kind, int64_t key) {
     }
     b.velocity = v;
     b.angular = w;
-    // collisions.py:151 _boundary_shrink.
+    // collisions.py _boundary_shrink.
     b.shrink = is_rock(c, kind, key) ? 1.0 : c.k.radius_scale;
     return b;
 }
 
-// ── collisions.py:339 _deepest_piece_overlap ────────────────────────────────
+// ── tests/helpers/oracle_collisions.py _deepest_piece_overlap ───────────────
 
 PieceOverlap coll_deepest_piece_overlap(const CollCtx& c, int kind_a,
                                         int64_t key_a, int kind_b,
@@ -273,7 +275,7 @@ PieceOverlap coll_deepest_piece_overlap(const CollCtx& c, int kind_a,
     return out;
 }
 
-// ── collisions.py:433 _closest_on_ellipsoid ─────────────────────────────────
+// ── collisions.py _closest_on_ellipsoid ─────────────────────────────────────
 
 Vec3 coll_closest_on_ellipsoid(const Vec3& e, const Vec3& y) {
     double hi = py_max(py_max(e[0], e[1]), e[2]) *
@@ -297,7 +299,7 @@ Vec3 coll_closest_on_ellipsoid(const Vec3& e, const Vec3& y) {
     return x;
 }
 
-// ── collisions.py:455 _bubble_contact ───────────────────────────────────────
+// ── collisions.py _bubble_contact ───────────────────────────────────────────
 
 BubbleResult coll_bubble_contact(const CollCtx& c, const CollBody& ship,
                                  const CollBody& rock) {
@@ -357,7 +359,7 @@ BubbleResult coll_bubble_contact(const CollCtx& c, const CollBody& ship,
     return out;
 }
 
-// ── collisions.py:615 _hull_contact ─────────────────────────────────────────
+// ── tests/helpers/oracle_collisions.py _hull_contact ────────────────────────
 
 std::optional<HullContact> coll_hull_contact(const CollCtx& c,
                                              const CollBody& a,
@@ -416,7 +418,7 @@ std::optional<HullContact> coll_hull_contact(const CollCtx& c,
     return h;
 }
 
-// ── collisions.py:682 _shield_contact (with :420 _shield_pair) ──────────────
+// ── tests/helpers/oracle_collisions.py _shield_contact (with _shield_pair) ───
 
 ShieldContact coll_shield_contact(const CollCtx& c, const CollBody& a,
                                   const CollBody& b) {
@@ -461,7 +463,7 @@ double coll_bubble_bound_radius(const CollCtx& c, int64_t ship) {
     return bubble_bound_radius(c, ship);
 }
 
-// ── collisions.py:78 scuff_radius_gu ────────────────────────────────────────
+// ── collisions.py scuff_radius_gu ───────────────────────────────────────────
 
 double coll_scuff_radius(const CollConstants& k, double r_small, double pen) {
     const double chord = std::sqrt(py_max(0.0, 2.0 * r_small * pen));

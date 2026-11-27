@@ -4,6 +4,7 @@ The hull hides the lights mirror are the native hide mask's bits on the
 render roster's entries (native App layer Stage 11+12 Task D2): the session
 map here is an owner (tests/helpers/fake_instances), and the flush's pushes
 are read back (`_h.hide_last_flush`)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import _dauntless_host as _h
@@ -16,6 +17,8 @@ from engine.appc.properties import TGModelPropertySet
 from engine.appc.subsystems import CloakingSubsystem
 from tests.helpers import fake_instances, host_frame_source
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 class _FakeRenderer:
@@ -33,8 +36,9 @@ class _FakeRenderer:
         self.dials = (size_gu_per_radius, min_px, intensity)
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, n_lights=2, name="USS Voyager", cloak=None, power=None):
+        super().__init__()
         self._pset = TGModelPropertySet()
         for i in range(n_lights):
             p = App.BlinkingLightProperty_Create("L%d" % i)
@@ -115,7 +119,7 @@ def test_push_scope_hidden_ship_is_dark():
 def test_push_reads_cloak_fraction():
     c = CloakingSubsystem("Cloak")
     c.StartCloaking()
-    tick_subsystem(c, c._transition_duration * 0.5)
+    tick_subsystem(c, _sm.get(c, '_transition_duration') * 0.5)
     frac = c.GetTransitionFraction()
     r = _FakeRenderer()
     ship = _Ship(2, cloak=c)
@@ -299,7 +303,7 @@ class _RiggedShip(_Ship):
             pt = TGPoint3(); pt.SetXYZ(*pos)
             p.SetPosition(pt)
             self._pset.AddToSet("Scene Root", p)
-        self._articulation_leaf = "birdofprey"
+        art_members.set_leaf(self, "birdofprey")
 
 
 def _wing_pose():

@@ -9,6 +9,13 @@
 #endif
 
 #include "damage_queues.h"
+#include "breakup_native.h"
+#include "callout.h"
+#include "cxx_errors.h"
+#include "method_table.h"
+#include "objects_native.h"
+#include "ships_native.h"
+#include "store_offmain.h"
 
 #include <Python.h>
 
@@ -38,13 +45,17 @@
 #include "scenegraph/instance.h"
 #include "vfx_bindings.h"
 #include "walk_support.h"
+#include "weapons_native.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
+namespace breakup = dauntless::host::breakup;
 namespace dq = dauntless::host::damage_queues;
 namespace mg = dauntless::host::method_getters::detail;
 namespace mq = dauntless::host::mesh_queries;
+namespace objects = dauntless::host::objects;
 namespace ws = dauntless::host::walk_support;
+namespace weapons = dauntless::host::weapons;
 
 namespace dauntless::host::damage_queues {
 
@@ -72,6 +83,7 @@ struct Params {
     // internal_blast
     double ib_strength = 10.0, ib_hole_k = 1.1, ib_hole_min = 0.35;
     double ib_add_damage_max_hole_gu = 0.35, ib_max_pending_age = 5.0;
+    double ib_radius_scale = 1.4;
     long ib_max_exits = 3, ib_max_pending = 64;
     // plating_dials.current()["breach_wear"] / ["deck_break_wear"]
     double breach_wear = 4.5, deck_break_wear = 6.0;
@@ -85,6 +97,16 @@ struct State {
     dq::BlastTable<Obj> blast;
     Params p;
     Obj observer;  // TEST-ONLY
+    // TEST-ONLY (dq_set_detonate_observer): the drain's detonation becomes
+    // detonate_observer(ship, ship_instances, detonate_body). The body is
+    // the dq_breach_detonate binding, held from install().
+    Obj detonate_observer;
+    Obj detonate_body;
+    // TEST-ONLY (dq_set_hit_vfx_observer): an internal blast's exit flash
+    // becomes hit_vfx_observer(position, kwargs, hit_vfx_body). The body is
+    // the hit_vfx_spawn binding, held from install().
+    Obj hit_vfx_observer;
+    Obj hit_vfx_body;
 };
 
 State& st() {
@@ -120,31 +142,22 @@ auto cxx(F&& f) -> decltype(f()) {
 
 // ── Callouts: getattr(module, name) at every call ───────────────────────────
 
+// The module and the name through callout.h (no import machinery on a
+// sys.modules hit); the attribute read here, at each call.
 Obj attr_of(const char* module, const char* name) {
-    PyObject* mod = PyImport_ImportModule(module);
-    if (mod == nullptr) throw py::error_already_set();
-    PyObject* f = PyObject_GetAttrString(mod, name);
-    Py_DECREF(mod);
+    PyObject* f = callout::mod_attr(module, name);
     if (f == nullptr) throw py::error_already_set();
     return py::reinterpret_steal<Obj>(f);
 }
 
 // try: f() except Exception as _e: dev_mode.log_swallowed(ctx, _e)
 // (walk_support.h THE SWALLOW: the death walk's semantics, the exception
-// being handled while it is logged). 1 ran, 0 swallowed; a BaseException
-// (or a failing log) propagates.
+// being handled while it is logged; the C log, Ruling OVR-1 slice 4f: no
+// lookup). 1 ran, 0 swallowed; a BaseException (or a failing log)
+// propagates.
 template <class F>
 int swallow(const char* ctx, F&& f) {
-    return ws::swallow_cxx(
-        ctx,
-        []() -> PyObject* {
-            PyObject* mod = PyImport_ImportModule("engine.dev_mode");
-            if (mod == nullptr) return nullptr;
-            PyObject* fn = PyObject_GetAttrString(mod, "log_swallowed");
-            Py_DECREF(mod);
-            return fn;
-        },
-        std::forward<F>(f));
+    return ws::swallow_cxx(ctx, std::forward<F>(f));
 }
 
 // The test observer: fn(name, *args), after the call it records.
@@ -204,54 +217,41 @@ Pose pose_of(py::handle ship) {
     });
 }
 
-// step_memo.active(): `_depth > 0`.
-bool step_memo_active() {
-    Obj depth = attr_of("engine.core.step_memo", "_depth");
-    const int r = PyObject_RichCompareBool(depth.ptr(), py::int_(0).ptr(), Py_GT);
-    if (r < 0) throw py::error_already_set();
-    return r == 1;
-}
-
-// subsystems.subsystem_world_position(sub, ship): the mirror's twin (its
-// memo while step_memo is active, as the Python's). A posed ship whose
-// mount's part slot is not current is the twin's PartStale ("answer in
-// Python", weapon_geometry.h FALLBACK): Python answers, the function by
-// name -- the one the deleted bodies called, which always answered (a
-// class whose pose table cannot be encoded keeps its slots stale for good:
-// native_combat._push_pose_table). Any other refusal stays a ValueError.
+// subsystems.subsystem_world_position(sub, ship): THE MOUNT
+// (weapons_native.h: the mirror's twin, its memo while step_memo is active,
+// as the Python's; else its C port of the deleted Python, which always
+// answered: a posed ship's stale part slot included; T20 slice 20-Xb X-1b).
 V3 mount(py::handle sub, py::handle ship) {
-    const std::int64_t sh = row_of(sub, cb::Kind::Subsystem, "subsystem");
-    const std::int64_t oh = row_of(ship, cb::Kind::Object, "ship");
-    const bool memo = step_memo_active();
-    const std::optional<V3> got = cxx([&]() -> std::optional<V3> {
-        try {
-            return cb::subsystem_world_position(cb::mirror(), sh, oh, memo);
-        } catch (const cb::PartStale&) {
-            return std::nullopt;
-        }
-    });
-    if (got) return *got;
-    const Obj p = attr_of("engine.appc.subsystems", "subsystem_world_position")(sub, ship);
-    return {as_float(p.attr("x")), as_float(p.attr("y")), as_float(p.attr("z"))};
+    // THE DAMAGE PATH's row-less rule first (Track C's one rule, spec
+    // §6.2; kept by Ruling T20-36: THE MOUNT's port answers a row-less
+    // object for the UI / SPV callers, never here): a subsystem or ship
+    // with no combat row is the TypeError refusal, before the mount.
+    row_of(sub, cb::Kind::Subsystem, "subsystem");
+    row_of(ship, cb::Kind::Object, "ship");
+    double v[3];
+    if (weapons::mount_world(sub.ptr(), ship.ptr(), true, v) < 0) throw py::error_already_set();
+    return {v[0], v[1], v[2]};
 }
-
-mg::FieldRef g_containing_set{"engine.appc.objects", "ObjectClass", "_containing_set",
-                              mg::FieldKind::kRef};
 
 // frames.containing_set(ship) (a row's ObjectClass implements
-// GetContainingSet): the owned reference.
+// GetContainingSet): its C function (objects_native.h).
 Obj containing_set(py::handle ship) {
-    PyObject* s = mg::owned_ref_object(g_containing_set, ship.ptr());
+    PyObject* s = objects::containing_set_of(ship.ptr());
     if (s == nullptr) throw py::error_already_set();
     return py::reinterpret_steal<Obj>(s);
 }
 
 // `ship.GetPowerSubsystem() if hasattr(ship, "GetPowerSubsystem") else
-// None`: the slot GetPowerSubsystem returns, read through its descriptor.
+// None`: a ShipClass's C getter (ships_native.h; C runtime phase 2 Task 13
+// fix round 1: never the bridge's owned descriptor), else the method.
 Obj power_subsystem(py::handle ship) {
     const int has = PyObject_HasAttrString(ship.ptr(), "GetPowerSubsystem");
     if (!has) return py::none();
-    return ship.attr("_power_subsystem");
+    if (dauntless::host::method_table::resolve_fixed(ship.ptr(), "GetPowerSubsystem") == nullptr)
+        return ship.attr("GetPowerSubsystem")();
+    PyObject* p = dauntless::host::ships::slot_of(ship.ptr(), dauntless::host::ships::kSlotPower);
+    if (p == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<Obj>(p);
 }
 
 // ship.GetRadius(): ObjectClass.GetRadius's C body (a state read).
@@ -425,13 +425,22 @@ std::optional<std::pair<V3, V3>> io_world_to_body(py::handle iid, const V3& p,
     return out;
 }
 
-// hull_breakup.after_wear(ship, iid[, ship_instances]).
+// hull_breakup.after_wear(ship, iid[, ship_instances]): the C body, called
+// directly (Ruling OVR-1 option A; checkpoint A sweep A2), its result
+// discarded; a patch of the module's after_wear is seen by Python callers
+// only. The part-check observer (TEST-ONLY, breakup_native.h) stands in
+// first. A C++ exception inside the body is raised as the binding's
+// boundary raised it (OD-9, cxx_errors::call_raw), so the caller's swallow
+// sees a Python error.
 void after_wear(py::handle ship, py::handle iid, const py::object* si) {
-    Obj fn = attr_of("engine.appc.hull_breakup", "after_wear");
-    if (si != nullptr)
-        fn(ship, iid, *si);
-    else
-        fn(ship, iid);
+    PyObject* args[3] = {ship.ptr(), iid.ptr(), si != nullptr ? si->ptr() : nullptr};
+    const int seen = breakup::observe_after_wear(args, si != nullptr ? 3 : 2);
+    if (seen < 0) throw py::error_already_set();
+    if (seen) return;
+    cxx_errors::call_raw([&] {
+        return breakup::after_wear(ship.ptr(), iid.ptr(), si != nullptr ? si->ptr() : Py_None,
+                                   Py_None);
+    });
 }
 
 // ── warp_core_breach ────────────────────────────────────────────────────────
@@ -515,10 +524,15 @@ struct BreachHooks {
         return keep ? 1 : 0;
     }
     int detonate(const Obj& ship) {
-        // Module-global lookup so tests can monkeypatch `detonate`.
-        py::dict kw;
-        kw["ship_instances"] = si;
-        attr_of("engine.appc.warp_core_breach", "detonate")(ship, **kw);
+        if (st().detonate_observer) {
+            Obj fn = st().detonate_observer;  // held across the call
+            fn(ship, si, st().detonate_body);
+            return 0;
+        }
+        // The C detonate, called directly (Ruling OVR-1 option A; fix round
+        // 2 F4c): a patch of warp_core_breach.detonate is seen by Python
+        // callers only.
+        dq::detonate(ship, si);
         return 0;
     }
 };
@@ -585,8 +599,13 @@ Resolved resolve(const dq::VdEntry<Obj>& e, bool world, py::handle ship,
     return r;
 }
 
-// _radius_mod(ship).
+// _radius_mod(ship): a DamageableObject's SetVisibleDamageRadiusModifier
+// (its record, objects_native.h), else the object's own attribute.
 double radius_mod(py::handle ship) {
+    bool row = false;
+    if (const dauntless::combat::ObjectRow* r = objects::damageable_record(ship.ptr(), &row))
+        return r->members.vis_dmg_radius_mod;
+    if (PyErr_Occurred()) throw py::error_already_set();
     PyObject* v = PyObject_GetAttrString(ship.ptr(), "_vis_dmg_radius_mod");
     double m = 1.0;
     if (v == nullptr) {
@@ -793,7 +812,15 @@ void blast(const dq::BlastEntry<Obj>& e, const Obj& iid) {
     }
     const std::vector<Exit> exits = find_exits(iid, centre, radius, dirs);
     py::object name = py::str("?");
-    if (PyObject_HasAttrString(sub.ptr(), "GetName")) name = sub.attr("GetName")();
+    // The subsystem's C GetName (call_native; checkpoint A sweep A8c-4, M14).
+    if (PyObject_HasAttrString(sub.ptr(), "GetName")) {
+        static PyObject* const get_name = PyUnicode_InternFromString("GetName");
+        if (get_name == nullptr) throw py::error_already_set();
+        PyObject* r = dauntless::host::method_table::call_native(sub.ptr(), "GetName", get_name,
+                                                                 nullptr, 0);
+        if (r == nullptr) throw py::error_already_set();
+        name = py::reinterpret_steal<py::object>(r);
+    }
     if (exits.empty()) {
         print_line(fmt_str("[internal-blast] %s contained (radius %.2f GU): no hull in reach",
                           py::make_tuple(name, radius)));
@@ -824,8 +851,19 @@ void blast(const dq::BlastEntry<Obj>& e, const Obj& iid) {
         kw["weapon_kind"] = 1;
         kw["spark_count"] = conv ? 60 : 0;
         kw["pSet"] = pset;
-        attr_of("engine.appc.hit_vfx", "spawn")(point_cls(p_set[0], p_set[1], p_set[2]),
-                                                **kw);
+        const Obj position = point_cls(p_set[0], p_set[1], p_set[2]);
+        if (st().hit_vfx_observer) {
+            Obj fn = st().hit_vfx_observer;  // held across the call
+            fn(position, kw, st().hit_vfx_body);
+        } else {
+            // hit_vfx.spawn's C body, called directly (Ruling OVR-1 option
+            // A; fix round 2 F4d): a patch of the module's spawn is seen
+            // by Python callers only. Not vfx::hit_append: the binding's
+            // body, which the presentation observer does not see.
+            vfx::hit_spawn_body(position, kw["normal"], kw["severity"], kw["instance_id"],
+                                kw["body_point"], kw["body_normal"], kw["weapon_kind"],
+                                kw["spark_count"], kw["pSet"]);
+        }
         io_breach_burst(iid, body_gu, radius * 0.5);
     }
     // The blow-out's wear is in the store: it may have cut a part off.
@@ -933,25 +971,80 @@ void vd_push(VdKind kind, const Obj& ship, double x, double y, double z) {
 
 }  // namespace
 
+void vd_queue(int kind, PyObject* ship_p, double x, double y, double z, double influ,
+              double strength) {
+    const Obj ship = py::reinterpret_borrow<Obj>(ship_p);
+    vd_push(kind == 0 ? VdKind::kBody : VdKind::kWorld, ship, x, y, z);
+    st().vis.pending.back()->influ = influ;
+    st().vis.pending.back()->strength = strength;
+}
+
+void vd_queue_scuff(PyObject* ship_p, double x, double y, double z, double radius,
+                    double intensity, std::vector<double> tangent, double dent) {
+    const Obj ship = py::reinterpret_borrow<Obj>(ship_p);
+    vd_push(VdKind::kScuff, ship, x, y, z);
+    auto& e = *st().vis.pending.back();
+    e.radius = radius;
+    e.intensity = intensity;
+    e.tangent = std::move(tangent);
+    e.dent = dent;
+}
+
+void ib_push(PyObject* ship, PyObject* sub, double radius) {
+    dq::ib_queue(st().blast, py::reinterpret_borrow<Obj>(ship), py::reinterpret_borrow<Obj>(sub),
+                 radius, static_cast<std::size_t>(st().p.ib_max_pending));
+}
+
+double ib_radius_scale() { return st().p.ib_radius_scale; }
+
+void breach_arm(PyObject* ship) {
+    if (ship == Py_None) return;
+    dq::breach_arm(st().breach, py::reinterpret_borrow<Obj>(ship), same);
+}
+
+int vd_clear_for(PyObject* ship) {
+    try {
+        dq::vd_clear_for(st().vis, py::reinterpret_borrow<Obj>(ship), same);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+    return 0;
+}
+
 void install(py::module_& m) {
+    // Every writer below refuses off the main thread FIRST (AB-2;
+    // checkpoint A sweep A10): store_offmain::require_main names the entry,
+    // and nothing is written. The readbacks and the TEST-ONLY seams are not
+    // checked (reads; seams cleared per test).
     // ── warp_core_breach ──
     m.def("dq_breach_arm", [](const Obj& ship) {
+        store_offmain::require_main("dq_breach_arm");
         if (ship.is_none()) return;
         dq::breach_arm(st().breach, ship, same);
     }, py::arg("ship"));
     m.def("dq_breach_advance", [](double dt, const py::object& ship_instances) {
+        store_offmain::require_main("dq_breach_advance");
         BreachHooks h{ship_instances};
         dq::breach_advance(st().breach, dt, same, h);
     }, py::arg("dt"), py::arg("ship_instances") = py::none());
     m.def("dq_breach_detonate", [](const Obj& ship, const py::object& ship_instances) {
+        store_offmain::require_main("dq_breach_detonate");
         detonate(ship, ship_instances);
     }, py::arg("ship"), py::arg("ship_instances") = py::none());
-    m.def("dq_breach_reset", [] { dq::breach_reset(st().breach); });
+    st().detonate_body = m.attr("dq_breach_detonate");
+    // vfx_bindings.h installs first (host_bindings.cc).
+    st().hit_vfx_body = m.attr("hit_vfx_spawn");
+    m.def("dq_breach_reset", [] {
+        store_offmain::require_main("dq_breach_reset");
+        dq::breach_reset(st().breach);
+    });
     m.def("dq_breach_rows", &breach_rows,
           "(armed ships, breached ships, [{ship, age, next}]): the tables.");
     m.def("dq_breach_configure",
           [](double radius_gu, std::vector<std::pair<double, double>> records,
              double ship_fraction, double min_gu, double max_gu, double wear, long kind) {
+              store_offmain::require_main("dq_breach_configure");
               if (records.size() != 3)
                   throw py::value_error("dq_breach_configure: three core records");
               Params& p = st().p;
@@ -970,12 +1063,14 @@ void install(py::module_& m) {
     // ── visible_damage ──
     m.def("dq_vd_queue_body", [](const Obj& ship, double x, double y, double z,
                                  double influ, double strength) {
+        store_offmain::require_main("dq_vd_queue_body");
         vd_push(VdKind::kBody, ship, x, y, z);
         st().vis.pending.back()->influ = influ;
         st().vis.pending.back()->strength = strength;
     });
     m.def("dq_vd_queue_world", [](const Obj& ship, double x, double y, double z,
                                   double influ, double strength) {
+        store_offmain::require_main("dq_vd_queue_world");
         vd_push(VdKind::kWorld, ship, x, y, z);
         st().vis.pending.back()->influ = influ;
         st().vis.pending.back()->strength = strength;
@@ -983,6 +1078,7 @@ void install(py::module_& m) {
     m.def("dq_vd_queue_scuff", [](const Obj& ship, double x, double y, double z,
                                   double radius, double intensity,
                                   std::vector<double> tangent, double dent) {
+        store_offmain::require_main("dq_vd_queue_scuff");
         vd_push(VdKind::kScuff, ship, x, y, z);
         auto& e = *st().vis.pending.back();
         e.radius = radius;
@@ -991,13 +1087,18 @@ void install(py::module_& m) {
         e.dent = dent;
     });
     m.def("dq_vd_clear_for", [](const Obj& ship) {
+        store_offmain::require_main("dq_vd_clear_for");
         dq::vd_clear_for(st().vis, ship, same);
     }, py::arg("ship"));
-    m.def("dq_vd_reset", [] { dq::vd_reset(st().vis); });
+    m.def("dq_vd_reset", [] {
+        store_offmain::require_main("dq_vd_reset");
+        dq::vd_reset(st().vis);
+    });
     m.def("dq_vd_rows", &vd_rows, "[{ship, kind, pt, ..., age}]: the queue, in order.");
     m.def("dq_vd_advance",
           [](double dt, const py::object& ship_instances, const py::object& budget_ms,
              const py::object& clock) {
+              store_offmain::require_main("dq_vd_advance");
               VdHooks h{ship_instances, clock, dt};
               VdHookAdapter a{h};
               const double budget =
@@ -1010,6 +1111,7 @@ void install(py::module_& m) {
           [](double max_pending_age, double budget_ms, double probe_margin_gu,
              double min_hole_gu, double hole_scale_min, double hole_scale_max,
              double room_fraction, double blow_through) {
+              store_offmain::require_main("dq_vd_configure");
               Params& p = st().p;
               p.vd_max_pending_age = max_pending_age;
               p.vd_budget_ms = budget_ms;
@@ -1021,6 +1123,7 @@ void install(py::module_& m) {
               p.vd_blow_through = blow_through;
           });
     m.def("dq_set_plating", [](double breach_wear, double deck_break_wear) {
+        store_offmain::require_main("dq_set_plating");
         st().p.breach_wear = breach_wear;
         st().p.deck_break_wear = deck_break_wear;
     }, py::arg("breach_wear"), py::arg("deck_break_wear"));
@@ -1030,20 +1133,27 @@ void install(py::module_& m) {
 
     // ── internal_blast ──
     m.def("dq_ib_queue", [](const Obj& ship, const Obj& sub, double radius) {
-        dq::ib_queue(st().blast, ship, sub, radius,
-                     static_cast<std::size_t>(st().p.ib_max_pending));
-    });
+        store_offmain::require_main("dq_ib_queue");
+        ib_push(ship.ptr(), sub.ptr(), radius);
+    }, "The raw append (ib_push; the checks are death_queue_blast's): tests seed with it.");
     m.def("dq_ib_advance", [](double dt, const py::object& ship_instances) {
+        store_offmain::require_main("dq_ib_advance");
         IbHooks h{ship_instances, py::none()};
         dq::ib_advance(st().blast, dt, st().p.ib_max_pending_age, h);
     }, py::arg("dt") = 0.0, py::arg("ship_instances") = py::none());
-    m.def("dq_ib_reset", [] { dq::ib_reset(st().blast); });
+    m.def("dq_ib_reset", [] {
+        store_offmain::require_main("dq_ib_reset");
+        dq::ib_reset(st().blast);
+    });
     m.def("dq_ib_rows", &ib_rows, "[{ship, sub, radius, age}]: the queue, in order.");
     m.def("dq_ib_hole_radius", &hole_radius, py::arg("blast_radius"), py::arg("dist"));
     m.def("dq_ib_configure",
-          [](double strength, long max_exits, double hole_k, double hole_min,
-             double add_damage_max_hole_gu, long max_pending, double max_pending_age) {
+          [](double radius_scale, double strength, long max_exits, double hole_k,
+             double hole_min, double add_damage_max_hole_gu, long max_pending,
+             double max_pending_age) {
+              store_offmain::require_main("dq_ib_configure");
               Params& p = st().p;
+              p.ib_radius_scale = radius_scale;
               p.ib_strength = strength;
               p.ib_max_exits = max_exits;
               p.ib_hole_k = hole_k;
@@ -1058,6 +1168,24 @@ void install(py::module_& m) {
           "TEST-ONLY: fn(name, *args) after each mesh query, record and "
           "shockwave the damage queues make (None, or no argument: off; "
           "tests/helpers/in_flight.py IN_FLIGHT_RESETS clears it).");
+    m.def("dq_set_detonate_observer",
+          [](const py::object& fn) {
+              st().detonate_observer = fn.is_none() ? Obj() : fn;
+          },
+          py::arg("fn") = py::none(),
+          "TEST-ONLY: every detonation the breach drain makes becomes "
+          "fn(ship, ship_instances, body) in place of the C detonate; "
+          "body(ship, ship_instances) runs it (None, or no argument: off; "
+          "tests/conftest.py clears it).");
+    m.def("dq_set_hit_vfx_observer",
+          [](const py::object& fn) {
+              st().hit_vfx_observer = fn.is_none() ? Obj() : fn;
+          },
+          py::arg("fn") = py::none(),
+          "TEST-ONLY: each exit flash an internal blast makes becomes "
+          "fn(position, kwargs, body) in place of the C spawn; "
+          "body(position, **kwargs) makes it (None, or no argument: off; "
+          "tests/conftest.py clears it).");
     m.def("dq_observer", [] { return st().observer ? st().observer : py::none(); },
           "TEST-ONLY: the observer set (None: off), a readback.");
 }

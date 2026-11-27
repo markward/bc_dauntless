@@ -20,17 +20,22 @@
 // together: at refcount zero after its finaliser, in a collection before
 // the finalisers). The maps hold no Python object.
 //
-// The counters stay Python (spec): the calls read and advance them.
+// The AI counter stays Python (ArtificialIntelligence._next_id: the call
+// reads and advances it); a condition's object id is THE COUNTER's
+// (object_ids.h, C runtime phase 2 Task 8).
 //
-//   ai_ids_install(ai_class, ids_globals)   ai.py at import
+//   ai_ids_install(ai_class)  ai.py at import
 //   ai_id_init(node)          ArtificialIntelligence.__init__'s last
 //                             statement (the old _allocate_id): node._id =
 //                             ArtificialIntelligence._next_id; the class's
 //                             _next_id += 1; the AI map's entry
-//   condition_init's last step (ai_row_init.cc; the old ids.allocate_id +
+//   condition_id_init(cond), the condition's C __init__'s step
+//                             (ai_native_objects.cc; the old ids.allocate_id +
 //                             ids.register_weak in TGCondition.__init__,
-//                             right after the row): cond._obj_id =
-//                             next(ids._counter); the object-id map's entry
+//                             right after the row): cond._obj_id = the
+//                             next id from THE COUNTER (object_ids.h; C
+//                             runtime phase 2 Task 8); the object-id map's
+//                             entry
 //   condition_script_id_bind(cond)  ConditionScript.__init__ (the old
 //                             `_registry[self._obj_id] = weakref.ref(self)`):
 //                             the script map's entry under cond._obj_id
@@ -40,21 +45,15 @@
 //   condition_obj_ids_clear()     ids.clear_weak: every object-id entry gone
 //   ai_ids_sizes()            (ai, script, object id, rows): entry counts
 //
-//   ai_ids_bind_deferred(obj, which, key)   configure()'s
-//                             _register_pending: an entry deferred below
-//
-// An entry names the object's row as its handle when it is made. An object
-// built before configure() (only tests: `_unconfigure`) has no row then:
-// its entry is DEFERRED (native_combat._defer_id_bind records map, key and
-// object, in call order) and made by configure() once the deferred row
-// exists (A+B review M-2; our design), so it is found from then on exactly
-// as a weak dict entry made at construction was; no counter advances. A
-// pickled copy never ran its constructor and defers nothing. An object
-// row-less after forget_rows (tests) is not pending: its entries are not
-// remade. A later entry under the same id replaces the earlier (the
-// dicts' overwrite; deferred ones in construction order). An entry goes when its row is forgotten (rowobj::forget
-// calls forget_row, rowobj::clear calls clear_all), or when a lookup finds
-// it dead: the maps are bounded by the live rows.
+// An entry names the object's record as its handle when it is made: the
+// node's or condition's C __init__ makes the record first (C runtime phase 2
+// Task 17), so an entry is never deferred (the A+B review M-2 deferral went
+// with the deferred rows; a record-less object raises). A pickled copy never
+// ran its constructor and enters nothing. A later entry under the same id
+// replaces the earlier (the dicts' overwrite). An entry goes when its record
+// is freed (rowobj::forget calls forget_row), or when a lookup finds it
+// dead: the maps are bounded by the live records. The per-test mirror wipe
+// keeps them (the records outlive it, combat_write_apply.cc clear()).
 #pragma once
 
 #include <Python.h>
@@ -74,6 +73,22 @@ int condition_id_init(PyObject* cond);
 // host_bindings.cc's `object_by_id`, the C twin of ids.get_object_by_id,
 // asks it where the Python one does (B6 review M1).
 PyObject* object_id_lookup(PyObject* key);
+
+// The node's AI id (ArtificialIntelligence.__init__'s last statement, the
+// old _allocate_id) and the condition script map's entry
+// (ConditionScript.__init__), for the C __init__s (ai_native_objects.cc);
+// `ConditionScript_GetByID(key)` for C callers (a new reference). 0 / -1.
+int node_id_init(PyObject* node);
+int script_id_bind(PyObject* cond);
+PyObject* script_by_id(PyObject* key);
+
+// `condition_obj_id_forget(key)` / `condition_obj_ids_clear()` for C
+// callers (object_ids.cc's ids.unregister / ids.clear_weak; checkpoint A
+// sweep A8c-3, Ruling OVR-1 option A: a patch of the binding is seen by
+// Python callers only). forget_obj_id: 0, or -1 with the key's error.
+// Neither runs Python.
+int forget_obj_id(PyObject* key);
+void clear_obj_ids();
 
 // Row `h` was forgotten (rowobj::forget): its entries go. Runs no Python.
 void forget_row(std::int64_t h);

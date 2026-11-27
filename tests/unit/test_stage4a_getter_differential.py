@@ -1,7 +1,8 @@
 """Stage 4a Task 3: the simple App getters are C method descriptors.
 
 Spec docs/superpowers/specs/2026-11-15-native-app-stage4a-getters-design.md
-§2.4-§2.5, §3 and §4. Each getter in engine/appc/c_getters.py's table is,
+§2.4-§2.5, §3 and §4. Each slot getter in the method table (C's, one .def
+per family: native/src/host/methods/; engine/appc/c_getters.py installs it) is,
 on its class, a method_descriptor whose call is exactly
 ``PyObject_GetAttr(self, attr)`` (Task 2's mechanism); its Python body
 ``return self.<attr>`` is deleted, and ``UtopiaModule.GetGameTime`` is a C
@@ -16,6 +17,7 @@ Then the review-focus cases: a subclass override wins (1), a missing
 attribute behaves as the body did (2), a property of that name goes through
 the property (3), and an assignment on the class steers every caller (4).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import importlib
 import operator
@@ -109,8 +111,8 @@ def _assert_same(c, py, where):
     """The C getter's outcome is the body's: the same object (`is`), or the
     same exception. A __getattr__ stub is a fresh object per call in BOTH,
     so two stubs agree when their type and state do. So is a float a
-    C++-owned field hands back (Torpedo._damage since Stage 7b Task 5, an
-    OwnedTorpFloat over the torpedo's native table): two floats agree when
+    C++-owned field hands back (Torpedo._damage since Stage 7b Task 5, the
+    torpedo's native record since C runtime phase 2 Task 11c): two floats agree when
     their bit patterns do (value, sign of zero and NaN payload alike); 8a
     did the same for GetGameTime."""
     if c[0] == py[0] == "value":
@@ -128,26 +130,35 @@ def _assert_same(c, py, where):
 
 # ── the table ───────────────────────────────────────────────────────────────
 
+def _slot_rows():
+    """The table's slot getters, (module, class, method, attr), in registry
+    order (C runtime phase 2 Task 6: the table is C's, one .def per
+    family; native/src/host/methods/)."""
+    return [(c_getters.class_of(q).__module__, q, m, reads)
+            for q, m, reads, _doc in c_getters.table()
+            if _h.method_table_info(dict(_h.method_table(q))[m])["kind"] == "slot"]
+
+
 def test_the_table_is_the_spec_list():
-    table = c_getters._table()
-    assert [(mod, q, m, a) for mod, q, m, a, _doc in table] == \
-        list(oracle.GETTERS)
-    assert all(doc for *_rest, doc in table)
-    assert [e[:5] for e in c_getters._global_calls()] == \
-        [("App", "_UtopiaModule", "GetGameTime", "g_kTimerManager",
-          "get_time")]
+    assert sorted(_slot_rows()) == sorted(oracle.GETTERS)
+    assert all(doc for _q, _m, _r, doc in c_getters.table())
+    globals_ = [(q, m, reads) for q, m, reads, _doc in c_getters.table()
+                if reads.endswith("()")]
+    assert globals_ == [("_UtopiaModule", "GetGameTime",
+                         "g_kTimerManager.get_time()")]
 
 
 def test_installed_records_every_getter_and_game_time():
-    want = tuple((c, m, a) for c, m, a, _body in _getters()) + (_GAME_TIME,)
-    # Stage 4b's fixed-function getters follow (test_stage4b_*).
-    assert c_getters.INSTALLED[:len(want)] == want
-    assert all(reads.startswith("fixed:")
-               for _c, _m, reads in c_getters.INSTALLED[len(want):])
+    want = {(c, m, a) for c, m, a, _body in _getters()} | {_GAME_TIME}
+    slots = {(c, m, r) for c, m, r in c_getters.INSTALLED
+             if not r.startswith("fixed:")}
+    assert slots == want
+    # Every other entry is a C function (test_method_table pins them).
+    assert len(c_getters.INSTALLED) == len(set(c_getters.INSTALLED))
 
 
 def test_each_getter_is_a_c_method_descriptor_and_its_body_is_gone():
-    docs = {(q, m): d for _mod, q, m, _a, d in c_getters._table()}
+    docs = {(q, m): d for q, m, _r, d in c_getters.table()}
     for owner, meth, _attr, _body in _getters():
         d = owner.__dict__[meth]
         assert type(d).__name__ == "method_descriptor", (owner, meth, d)
@@ -182,6 +193,12 @@ def test_every_engine_class_resolves_the_descriptor_or_its_own_override():
             definer = _definer(cls, meth)
             if definer is owner:
                 assert getattr(cls, meth) is installed, (cls, meth)
+            elif isinstance(vars(definer)[meth], _h.PropertyMask):
+                # The property classes (TGObjects since C runtime phase 2
+                # Task 5) mask TGObject's names for their data-bag
+                # catch-all (engine/appc/properties.py, the C PropertyMask
+                # since Task 7), as before.
+                assert getattr(definer, "_app_surface_bag", False), definer
             else:
                 assert type(vars(definer)[meth]).__name__ == "function"
                 found.add((definer.__module__, definer.__qualname__, meth))
@@ -247,8 +264,7 @@ def _scene_env(monkeypatch, tmp_path):
 #: Getters a scene leaves no live object for: the motion scene has no AI
 #: and fires nothing, so no torpedo (golden_fight._motion_branches: "no
 #: weapon rows").
-_ABSENT = {"motion_branches": {("engine.appc.ai", "GetShip"),
-                               ("engine.appc.projectiles", "GetDamage")}}
+_ABSENT = {"motion_branches": {("engine.appc.ai", "GetShip")}}
 
 
 @pytest.mark.parametrize("scene", _SCENES)
@@ -305,9 +321,11 @@ def test_a_missing_attribute_raises_the_bodys_error():
     # AttributeError("_obj_id")); the same in both, and the same name.
     assert str(c_err.value) == str(py_err.value)
     assert c_err.value.name == py_err.value.name == "_obj_id"
+    # A ship no __init__ ran on reads its record's defaults (THE PARKED
+    # RECORD, made with every family default: C runtime phase 2 Task 13 fix
+    # round 1), never an attribute: no AI.
     s = ShipClass.__new__(ShipClass)
-    _assert_same(_outcome(ShipClass.GetAI, s),
-                 _outcome(oracle.ShipClass_GetAI, s), "ship _ai")
+    assert ShipClass.GetAI(s) is None
     # The App.py event shim lost its catch-all __getattr__ (Stage 4d): the
     # missing slot raises in both, as the body always would on a TGObject.
     e = App._TGIntEvent.__new__(App._TGIntEvent)
@@ -316,16 +334,6 @@ def test_a_missing_attribute_raises_the_bodys_error():
     with pytest.raises(AttributeError) as py_err:
         oracle._TGTypedEvent_GetSource(e)
     assert str(c_err.value) == str(py_err.value)
-
-
-def test_a_property_of_that_name_goes_through_the_property():
-    from engine.appc.objects import ObjectClass
-    from engine.appc.projectiles import Torpedo
-    t = Torpedo.__new__(Torpedo)
-    t._cset = marker = object()                # the property's __slots__ slot
-    t.__dict__["_containing_set"] = object()  # owned-guard: the property wins over it
-    assert t.GetContainingSet() is marker is oracle.ObjectClass_GetContainingSet(t)
-    assert _h.slot_getter_path(t, ObjectClass, "GetContainingSet") == "getattr"
 
 
 @pytest.mark.parametrize("index", range(len(oracle.GETTERS)))
@@ -483,12 +491,12 @@ _WINDOW_PROBE = """
     import _dauntless_host as h
     from engine.appc import characters, native_combat
     menu = characters._NULL_MENU
-    assert ("_nslot" in menu.__dict__) == %r, sorted(menu.__dict__)
-    if "_nslot" not in menu.__dict__:
-        ent = native_combat._pending_rows.get(id(menu))
-        assert ent is not None and ent[0]() is menu, ent
+    assert (h.handle_of(menu) is not None) == %r, sorted(menu.__dict__)
+    if h.handle_of(menu) is None:
+        ent = [k for o, k in h.test_pending_rows() if o is menu]
+        assert ent == ["Object"], ent
         native_combat.configure()
-    row = h.combat_dump(menu.__dict__["_nslot"])
+    row = h.combat_dump(h.handle_of(menu))
     assert row["obj_id"] == menu.__dict__["_obj_id"], (row["obj_id"], menu.__dict__)
     print("OK window")
 """

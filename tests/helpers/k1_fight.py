@@ -57,7 +57,9 @@ from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
+from tests.helpers import event_posts
 from tests.helpers import bc_assets, effect_split, headless_mission
+from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (compare_calls, presented,
                                    spy_hits, spy_presentation)
@@ -71,25 +73,35 @@ SEED = 20261031
 ON = {}
 #: The oracle arm (Stage 3b, Task 5): K0, K2, K3 and K4 run by their frozen
 #: Python oracles (tests/helpers/oracle_k*.py) where the engine runs the
-#: kernels, and the engine's live Python damage path in place of the native
-#: hit and condition chain (install_oracles); fire control and everything
-#: else as in ON.
+#: kernels, and the damage reference arm in place of the native hit
+#: (install_oracles: the frozen oracle of the deleted combat._apply_hit,
+#: DamageSystem refusing into its C refusal branch); fire control and
+#: everything else as in ON.
 ORACLE = {}
 
 #: The native hit and condition chain's entries, which the oracle arm makes
 #: refuse every call.
-NATIVE_DAMAGE_ENTRIES = ("apply_hit", "set_condition", "damage_system",
-                         "set_max_condition")
+# The native damage entries a reference arm stands aside: the hit (its
+# reference the frozen oracle of the deleted combat._apply_hit, Task 12) and
+# the DamageSystem (DamageableObject.DamageSystem's refusal branch, its
+# condition write: C since Task 12 slice 3). The condition
+# write and SetMaxCondition have none since C runtime phase 2 Task 9 (the
+# condition-setter fallbacks are deleted): every arm writes a condition
+# through the one native chain.
+#: The native damage entries a reference arm stands aside (refuse_native_
+#: damage: the hit through the frozen oracle, DamageSystem refusing).
+NATIVE_DAMAGE_ENTRIES = ("apply_hit", "damage_system")
 
 
 def install_oracles(mp):
     """The Python reference, for the life of `mp` (a pytest monkeypatch):
     the four kernels' frozen oracles in place of the kernels, and the
-    native damage chain's entries refusing every call, so every hit and
-    condition write takes the engine's live Python body -- the path a call
-    the native chain refuses takes (spec 2026-11-13-native-app-stage3b-
-    weapons-design.md §5: the damage Python path is not frozen in 3b; the
-    kernel differentials keep comparing native damage against it)."""
+    damage reference arm (refuse_native_damage): every hit through the
+    frozen oracle of the deleted combat._apply_hit, every DamageSystem
+    through DamageableObject.DamageSystem's refusal branch (C since C
+    runtime phase 2 Task 12) -- the kernel differentials keep comparing
+    native damage against it (spec 2026-11-13-native-app-stage3b-weapons-
+    design.md §5)."""
     from tests.helpers import oracle_k0, oracle_k2, oracle_k3, oracle_k4
     for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4):
         oracle.install(mp)
@@ -97,21 +109,27 @@ def install_oracles(mp):
 
 
 def refuse_native_damage(mp):
-    """The native hit and condition chain's entries refusing every call,
-    for the life of `mp`: every hit, condition write and DamageSystem takes
-    the engine's live Python body (the path a call the native chain refuses
-    for representability takes, spec 2026-11-13 §4.5). The Python damage
-    arm a test once got from DAUNTLESS_NATIVE_COMBAT=0."""
-    for name in NATIVE_DAMAGE_ENTRIES:
-        mp.setattr(nc, name, lambda *args, **kwargs: False)
+    """The Python damage arm, for the life of `mp`: every hit takes the
+    frozen oracle of the deleted combat._apply_hit (tests/helpers/
+    oracle_apply_hit.py; C runtime phase 2 Task 12 deleted it from engine/)
+    and every DamageSystem DamageableObject.DamageSystem's refusal branch
+    (native_combat.damage_system refusing; the branch is C since Task 12
+    slice 3: its one condition write).
+    The condition write is the one native chain's in both arms (Task 9).
+    The Python damage arm a test once got from DAUNTLESS_NATIVE_COMBAT=0."""
+    from tests.helpers import oracle_apply_hit
+    oracle_apply_hit.install(mp)
 
 
 def native_damage_done(counts) -> int:
-    """The native damage chain's work in `counts` (nc.damage_counts()):
-    hits, condition writes and DamageSystem calls. 0 in an oracle arm."""
-    return counts["hits"] + counts["conditions"] + counts["damage_systems"]
+    """The native damage entries' work in `counts` (nc.damage_counts()) that
+    a reference arm refuses: hits and DamageSystem calls. 0 in an oracle
+    arm. (Its condition writes are the one native chain's since C runtime
+    phase 2 Task 9: no Python body is left to take them.)"""
+    return counts["hits"] + counts["damage_systems"]
 
-# Weapon kinds (native_combat._weapon_kind): systems, then their leaves.
+# Weapon kinds (_dauntless_host.weapon_kind_of_class; class_facts.h): systems,
+# then their leaves.
 PHASERS, PULSES, TORPEDOES = 1, 2, 4
 BANK, CANNON, TUBE = 5, 6, 8
 
@@ -147,14 +165,12 @@ def _vec(p):
 def _seed_every_rng(seed):
     """Every RNG a fight draws on, to one state: the module `random`, the
     SDK's App.g_kSystemWrapper.GetRandomNumber (unseeded by default), the
-    engine's two process-lifetime streams (avoidance, random unit vectors)
+    engine's process-lifetime random-unit-vector stream
     and the presentation generator."""
-    from engine.appc import collision_avoidance
     from engine.appc import presentation_rng
     from engine.appc.math import reset_random_unit_vector_rng
     random.seed(seed)
     App.g_kSystemWrapper.SetRandomSeed(seed)
-    collision_avoidance._rng.seed(collision_avoidance._AVOID_RNG_SEED)
     reset_random_unit_vector_rng()
     presentation_rng.reset()
 
@@ -179,7 +195,6 @@ class _Scene:
         return self._fire_count("system_session")
 
     def __init__(self, mp, env, ships="8"):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models, as live: a leaked headless flag from
         # another test gives every ship a nominal radius and changes the fight.
         mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
@@ -205,7 +220,7 @@ class _Scene:
         for ship in self.ships:
             self.face(ship, self._enemy_of(face, ship))
         step_memo.forget()
-        assert nc._enabled
+        assert nc._h.combat_live()
         self.native = env is ON
         self.oracle = env is ORACLE
         if self.oracle:
@@ -253,7 +268,7 @@ class _Scene:
                 self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
         # The presentation (round trips Task 5): every hit as its
         # HIT_PRESENT is delivered (k3_fight.spy_hits: a spy on
@@ -287,12 +302,14 @@ class _Scene:
         return name
 
     def torp_row(self, t):
-        g = lambda name: getattr(t, name, None)  # noqa: E731
-        return (self.label(t), _vec(t.GetTranslate()), _vec(t._velocity),
+        g = lambda name: state_probe.read(t, name, None)  # noqa: E731
+        return (self.label(t), _vec(t.GetTranslate()),
+                _vec(state_probe.read(t, "_velocity")),
                 self.label(g("_target_ship")), _vec(g("_target_offset")),
                 _t(g("_damage")), _t(g("_damage_radius_factor")),
                 _t(g("_ttl")), _t(g("_age")), _t(g("_guidance_lifetime")),
-                _t(g("_max_angular_accel")), self.label(t._source_ship),
+                _t(g("_max_angular_accel")),
+                self.label(state_probe.read(t, "_source_ship")),
                 t.GetContainingSet() is not None, _t(g("_is_disruptor")))
 
     def payload(self, evt):
@@ -385,7 +402,8 @@ class _Scene:
             for i in range(torps.GetNumWeapons()):
                 torps.GetWeapon(i).SetNumReady(1)
         elif kind == "retarget":
-            held = [g for g in self.firing if g._fire_held]
+            held = [g for g in self.firing
+                    if state_probe.read(g, "_fire_held")]
             if held:
                 group = rng.choice(held)
                 group.StartFiring(self._enemy_of(rng, group.GetParentShip()),
@@ -413,7 +431,8 @@ class _Scene:
             # the time a lit bank is picked: an idle phaser bank this low no
             # longer starts (it lights only at MinFiringCharge), so only a
             # held beam can run dry.
-            lit = [w for w in self.emitters if w._firing]
+            lit = [w for w in self.emitters
+                   if state_probe.read(w, "_firing")]
             w = (rng.choice(lit) if lit and rng.random() < 0.5
                  else rng.choice(self.emitters))
             w.SetChargeLevel(w.GetMaxCharge()
@@ -457,9 +476,10 @@ class _Scene:
     # ── Record ───────────────────────────────────────────────────────────────
 
     def record(self):
-        """The rows. Fields are read as attributes: the weapon fields are
-        owned by the C++ row since Stage 3b (spec 2026-11-13 §3), so
-        __dict__ no longer holds them. Three columns were object
+        """The rows. Fields are read through tests/helpers/state_probe
+        (today attribute reads: the weapon fields are owned by the C++ row
+        since Stage 3b, spec 2026-11-13 §3, so __dict__ no longer holds
+        them). Three columns were object
         IDENTITIES of the Python write-back, which Stage 3b deletes:
         `_target_list_is_new` (a fresh list each walk), the offset's first
         holder and `offset_is_held_offset` (one offset object per walk).
@@ -468,7 +488,7 @@ class _Scene:
         golden A/B shows them change by design (Task 10)."""
         row = []
         for g in self.systems:
-            f = lambda name, g=g: getattr(g, name, None)  # noqa: E731
+            f = lambda name, g=g: state_probe.read(g, name, None)  # noqa: E731
             lst = f("_target_list")
             new = lst is not self.lists.get(id(g))
             self.lists[id(g)] = lst
@@ -481,10 +501,10 @@ class _Scene:
                         [self.label(t) for t in (lst or ())],
                         new))
         first = {}      # id(offset object) -> the first bank holding it
-        held = [g._held_offset for g in self.systems]
+        held = [state_probe.read(g, "_held_offset") for g in self.systems]
         offsets = []    # held: each read is a new object, ids never reused
         for i, w in enumerate(self.weapons):
-            f = lambda name, w=w: getattr(w, name, None)  # noqa: E731
+            f = lambda name, w=w: state_probe.read(w, name, None)  # noqa: E731
             energy = isinstance(w, ws._EnergyWeaponFireMixin)
             tube = isinstance(w, ws.TorpedoTube)
             off = f("_target_offset")
@@ -494,7 +514,8 @@ class _Scene:
             row.append((
                 self.label(w), _t(w.IsFiring()),
                 self.label(f("_target")),
-                _t(getattr(w, "_fire_timer", 0.0)), _t(f("_depleted")),
+                _t(state_probe.read(w, "_fire_timer", 0.0)),
+                _t(f("_depleted")),
                 w.GetChargeLevel().hex() if energy else None,
                 _t(f("_cooldown_remaining")),
                 _t(w.GetNumReady()) if tube else None,
@@ -603,8 +624,6 @@ class _Scene:
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert _h.combat_k1_depth() == 0
         self.counts = nc.counts()
         end = nc.damage_counts()
@@ -638,7 +657,6 @@ def _compare(ref, nat):
     assert len(ref.events) == len(nat.events)
     effect_split.compare(ref.queued, nat.queued)
     compare_calls(ref.calls, nat.calls)
-    assert nat.audit == [], nat.audit
     for arm in (ref, nat):
         assert arm.counts["k1_records"] > 0, arm.counts
         assert arm.counts["k1_logged"]["walk_start"] > 0, arm.counts
@@ -816,7 +834,7 @@ def _deterministic_loop(mp):
     from engine.appc import ai_optimized
 
     def phase_key(node):
-        ai = node.__dict__.get("pCodeAI")
+        ai = state_probe.read(node, "pCodeAI", None)
         ship = ai.GetShip() if ai is not None else None
         return zlib.crc32(ship.GetName().encode()) if ship is not None else 0
 
@@ -850,7 +868,7 @@ def _loop_setup(mp, env, owns_boundary=True):
     scene = _Scene(mp, env)
     loop = game_loop.GameLoop(          # configure() again: still live
         owns_boundary=owns_boundary)
-    assert nc._enabled
+    assert nc._h.combat_live()
     _deterministic_loop(mp)
     for ship in scene.ships:
         hull = ship.GetHull()
@@ -899,11 +917,7 @@ def _loop_arm(monkeypatch, env, ticks=LOOP_TICKS):
             sensor_contacts.tick(scene.player,
                                  App.g_kUtopiaModule.GetGameTime())
         if scene.native:
-            nc.audit_mirror()
-            scene.audit = list(nc.audit_failures())
             assert _h.combat_k1_depth() == 0
-        else:
-            scene.audit = []
         scene.counts = nc.counts()
         end = nc.damage_counts()
         scene.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}

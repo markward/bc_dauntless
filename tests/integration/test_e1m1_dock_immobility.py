@@ -5,6 +5,9 @@ co-located with the first Dry Dock (collisions between them disabled by the
 mission), while nearby static docks must not drift/rotate even when a moving
 object touches them. See docs/superpowers/specs/2026-07-07-static-object-
 immobility-design.md.
+
+Each collision is the PRODUCTION stage (tests/helpers/collision_stage; T20
+slice 20-J deleted the Python pair loop these tests drove).
 """
 import App
 from engine.appc import collision_state
@@ -12,9 +15,8 @@ import pytest
 from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.ships import ShipClass
-from engine.appc.collisions import resolve_collisions
 from tests.helpers.motion_stage import step_motion
-from tests.helpers.one_set import share_one_set
+from tests.helpers import collision_stage as stage
 
 
 def _reset_app_state():
@@ -62,8 +64,7 @@ def test_static_dock_does_not_move_under_setpoint_or_collision():
     dock_pos, dock_rot = _pos(dock), _rot_cols(dock)
 
     step_motion(dock, 1.0)         # integrator must not move it
-    share_one_set(dock, intruder)        # only one set's objects meet
-    resolve_collisions([dock, intruder]) # collision must not move it
+    assert stage.collide(dock, intruder)   # collision must not move it
 
     assert _pos(dock) == pytest.approx(dock_pos)
     assert _rot_cols(dock) == pytest.approx(dock_rot)
@@ -89,8 +90,7 @@ def test_docked_player_is_not_shoved_out_of_its_drydock():
     drydock.EnableCollisionsWith(player, 0)  # mission: disable while docked
 
     player_pos = _pos(player)
-    share_one_set(player, drydock)             # only one set's objects meet
-    hits = resolve_collisions([player, drydock])
+    hits = stage.collide(player, drydock)
 
     assert hits == []                         # pair skipped
     assert _pos(player) == pytest.approx(player_pos)   # not de-penetrated out
@@ -115,6 +115,5 @@ def test_reenabling_collisions_after_undock_restores_the_bump():
     drydock.EnableCollisionsWith(player, 0)
     drydock.EnableCollisionsWith(player, 1)   # re-enabled
 
-    share_one_set(player, drydock)             # only one set's objects meet
-    hits = resolve_collisions([player, drydock])
+    hits = stage.collide(player, drydock)
     assert hits != []                          # collides again

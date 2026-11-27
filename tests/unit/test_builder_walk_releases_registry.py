@@ -8,6 +8,7 @@ leaves the registry only when it completes, aborts or stops, so each walk
 used to leave the sequence and every action in it registered for the
 session: ~1,000 objects per Quick Battle, one per officer per hit.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import App
 from engine.core import ids
 
@@ -30,14 +31,14 @@ class _AnimMgr:
 
 
 def _new_entries(before):
-    return {k: type(v).__name__ for k, v in ids._registry.items() if k not in before}
+    return {k: type(v).__name__ for k, v in obj_ids.strong_items() if k not in before}
 
 
 def test_build_sequence_clips_releases_the_built_tree():
     from engine.bridge_idle_gestures import build_sequence_clips
     ch = _char("DBTactical")
     for builder in ("HitStanding", "HitHardStanding", "ReactLeft", "ReactRight"):
-        before = set(ids._registry)
+        before = set(obj_ids.strong_ids())
         clips = build_sequence_clips(
             "Bridge.Characters.CommonAnimations." + builder, ch, _AnimMgr())
         assert clips, builder                     # the walk still reads its clips
@@ -52,7 +53,7 @@ def test_build_sequence_clips_releases_on_a_failed_walk(monkeypatch):
             raise RuntimeError("walk failed")
 
     ch = _char("DBTactical")
-    before = set(ids._registry)
+    before = set(obj_ids.strong_ids())
     try:
         build_sequence_clips("Bridge.Characters.CommonAnimations.HitStanding",
                              ch, _Boom())
@@ -69,7 +70,7 @@ def test_capture_registered_and_chair_clips_release_the_built_tree():
                 "Bridge.Characters.SmallAnimations.TurnAtETowardsCaptain"),
                ("DBEngineerBreathe",
                 "Bridge.Characters.CommonAnimations.StandingConsole"))
-    before = set(ids._registry)
+    before = set(obj_ids.strong_ids())
     assert capture_registered_clip(ch, "TurnCaptain") is not None
     assert capture_registered_clip(ch, "Breathe") is not None
     capture_chair_clip(ch, "TurnCaptain")
@@ -86,7 +87,7 @@ def test_a_turn_back_record_releases_its_unplayed_builder():
     ch = _char("DBEngineer",            # Brex.py's registration
                ("DBEngineerBackCaptain",
                 "Bridge.Characters.CommonAnimations.StandingConsole"))
-    before = set(ids._registry)
+    before = set(obj_ids.strong_ids())
     seq = bridge_placement._resolve_builder_sequence(ch, "BackCaptain")
     assert seq is not None
     ctrl = BridgeCharacterAnimController()

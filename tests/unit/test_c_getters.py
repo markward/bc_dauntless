@@ -172,102 +172,136 @@ def test_a_class_changed_after_install_is_re_decided():
     assert o.M() == "dict"
 
 
-def _table_class(monkeypatch, name, entries):
-    """A test-local class the table names: reachable as this module's
-    `name` (install_all resolves (module, qualname)), the table holding
-    `entries` [(method, attr)] for it and no global call."""
-    C = type(name, (), {})
+def _mid(cls_name, method):
+    """The registry id of `cls_name.method` (the generated method table)."""
+    return dict(_h.method_table(cls_name))[method]
+
+
+def _table_class(monkeypatch, name, entries, bases=()):
+    """A test-local class the table names, `entries` [(registry class,
+    method)] being real registry entries (C runtime phase 2 Task 6: the
+    table is C's, so a probe borrows its entries; the class they are
+    installed on is the probe, derived from `bases`), and no other class in
+    the table."""
+    C = type(name, bases, {})
     C.__module__ = __name__
-    monkeypatch.setattr(sys.modules[__name__], name, C, raising=False)
-    monkeypatch.setattr(c_getters, "_table", lambda: tuple(
-        (__name__, name, m, a, "doc " + m) for m, a in entries))
-    monkeypatch.setattr(c_getters, "_global_calls", lambda: ())
-    monkeypatch.setattr(c_getters, "_fixed", lambda: ())
+    ids = tuple((m, _mid(c, m)) for c, m in entries)
+    monkeypatch.setattr(c_getters, "_method_table",
+                        lambda n: ids if n == name else ())
+    monkeypatch.setattr(c_getters, "_table_classes", lambda: (name,))
+    monkeypatch.setattr(c_getters, "_CLASSES", {})
     monkeypatch.setattr(c_getters, "INSTALLED", ())
     return C
 
 
+_OBJ_ID = ("TGObject", "GetObjID")             # a slot getter: _obj_id
+# A slot getter (ShipClass.GetTarget was one until C runtime phase 2 Task 13,
+# Torpedo.GetDamage until Task 11c).
+_CONTAINING = ("TGEvent", "GetSource")  # a slot getter: _source
+_GAME_TIME = ("_UtopiaModule", "GetGameTime")  # a global call
+
+
 def test_assignment_replaces_it_and_delete_does_not_restore(monkeypatch):
-    C = _table_class(monkeypatch, "_ProbeAssign", [("M", "_x")])
+    C = _table_class(monkeypatch, "_ProbeAssign", [_OBJ_ID])
     c_getters.install(C)
     o = C()
-    o._x = 5
-    assert o.M() == 5
-    C.M = lambda self: 7
-    assert o.M() == 7
+    o._obj_id = 5
+    assert o.GetObjID() == 5
+    C.GetObjID = lambda self: 7
+    assert o.GetObjID() == 7
     # Python semantics: the assignment REPLACED the descriptor in C's dict,
     # so deleting it removes the attribute; the MRO (here: nothing) decides.
-    del C.M
+    del C.GetObjID
     with pytest.raises(AttributeError):
-        o.M()
+        o.GetObjID()
     # Restoring it is install(C) again -- test-only.
     c_getters.install(C)
-    assert o.M() == 5
+    assert o.GetObjID() == 5
 
 
 def test_install_all_checks_and_records_installed(monkeypatch):
-    C = _table_class(monkeypatch, "_ProbeRecord", [("M", "_x"), ("N", "_y")])
+    C = _table_class(monkeypatch, "_ProbeRecord", [_OBJ_ID, _CONTAINING])
     c_getters.install(C)
     c_getters.install_all()
-    assert c_getters.INSTALLED == ((C, "M", "_x"), (C, "N", "_y"))
+    assert c_getters.INSTALLED == ((C, "GetObjID", "_obj_id"),
+                                   (C, "GetSource", "_source"))
     o = C()
-    o._x, o._y = 1, 2
-    assert (o.M(), o.N()) == (1, 2)
+    o._obj_id, o._source = 1, 2
+    assert (o.GetObjID(), o.GetSource()) == (1, 2)
+    assert C.GetObjID.__doc__ == _h.method_table_info(_mid(*_OBJ_ID))["doc"]
 
 
 def test_install_all_installs_nothing_and_raises_on_a_missing_getter(monkeypatch):
-    C = _table_class(monkeypatch, "_ProbeMissing", [("M", "_x")])
-    with pytest.raises(RuntimeError, match="_ProbeMissing.M"):
+    C = _table_class(monkeypatch, "_ProbeMissing", [_OBJ_ID])
+    with pytest.raises(RuntimeError,
+                       match=r"_ProbeMissing.GetObjID \(its class was never "):
         c_getters.install_all()
-    assert "M" not in vars(C)
+    assert "GetObjID" not in vars(C)
     assert c_getters.INSTALLED == ()
-    C.M = lambda self: self._x     # a Python function is not installed
-    with pytest.raises(RuntimeError, match=r"_ProbeMissing.M \(function\)"):
+    c_getters.install(C)
+    del C.GetObjID
+    with pytest.raises(RuntimeError, match=r"_ProbeMissing.GetObjID \(NoneType\)"):
+        c_getters.install_all()
+    C.GetObjID = lambda self: self._obj_id     # a Python function is not installed
+    with pytest.raises(RuntimeError, match=r"_ProbeMissing.GetObjID \(function\)"):
         c_getters.install_all()
 
 
 def test_install_all_raises_on_a_descriptor_reading_another_attribute(monkeypatch):
-    C = _table_class(monkeypatch, "_ProbeWrongAttr", [("M", "_x")])
-    _h.install_slot_getter(C, "M", "_y", "")
-    with pytest.raises(RuntimeError, match=r"_ProbeWrongAttr.M \(reads _y\)"):
+    C = _table_class(monkeypatch, "_ProbeWrongAttr", [_OBJ_ID])
+    c_getters.install(C)
+    _h.install_slot_getter(C, "GetObjID", "_y", "")
+    with pytest.raises(RuntimeError, match=r"_ProbeWrongAttr.GetObjID \(reads _y\)"):
         c_getters.install_all()
     assert c_getters.INSTALLED == ()
 
 
 def test_install_all_raises_on_a_foreign_method_descriptor(monkeypatch):
-    C = _table_class(monkeypatch, "_ProbeForeign", [("M", "_x")])
-    C.M = str.upper  # a method_descriptor, but not one of ours
+    C = _table_class(monkeypatch, "_ProbeForeign", [_OBJ_ID])
+    c_getters.install(C)
+    C.GetObjID = str.upper  # a method_descriptor, but not one of ours
     with pytest.raises(RuntimeError,
-                       match=r"_ProbeForeign.M \(not a C getter\)"):
+                       match=r"_ProbeForeign.GetObjID \(not a C getter\)"):
         c_getters.install_all()
 
 
 def test_install_all_raises_on_a_descriptor_installed_for_another_class(monkeypatch):
-    C = _table_class(monkeypatch, "_ProbeCopied", [("M", "_x")])
+    C = _table_class(monkeypatch, "_ProbeCopied", [_OBJ_ID])
+    c_getters.install(C)
 
     class Other:
         pass
-    _install(Other)  # Other.M reads _x, but it is Other's getter
-    C.M = vars(Other)["M"]
-    with pytest.raises(RuntimeError, match=r"_ProbeCopied.M \(installed as "):
+    _install(Other, method="GetObjID", attr="_obj_id")  # Other's getter
+    C.GetObjID = vars(Other)["GetObjID"]
+    with pytest.raises(RuntimeError, match=r"_ProbeCopied.GetObjID \(installed as "):
         c_getters.install_all()
+
+
+g_kTimerManager = None  # the probe's global (a global call looks it up here)
 
 
 def test_install_all_checks_a_global_call_reads_its_global(monkeypatch):
-    C = _table_class(monkeypatch, "_ProbeCall", [])
-    monkeypatch.setattr(c_getters, "_global_calls", lambda: (
-        (__name__, "_ProbeCall", "M", "g_kProbe", "get_time", "doc"),))
-    _h.install_global_call(C, "M", globals(), "g_kProbe", "other_call", "")
+    C = _table_class(monkeypatch, "_ProbeCall", [_GAME_TIME])
+
+    class _Clock:
+        def get_time(self):
+            return 12.5
+    monkeypatch.setattr(sys.modules[__name__], "g_kTimerManager", _Clock())
+    c_getters.install(C)
+    # The call looks the global up in the CLASS's module, at call time.
+    assert C().GetGameTime() == 12.5
+    _h.install_global_call(C, "GetGameTime", globals(), "g_kTimerManager",
+                           "other_call", "")
     with pytest.raises(RuntimeError,
-                       match=r"_ProbeCall.M \(reads g_kProbe.other_call\(\)\)"):
+                       match=r"_ProbeCall.GetGameTime \(reads g_kTimerManager.other_call\(\)\)"):
         c_getters.install_all()
-    _h.install_global_call(C, "M", globals(), "g_kProbe", "get_time", "")
+    c_getters.install(C)
     c_getters.install_all()
-    assert c_getters.INSTALLED == ((C, "M", "g_kProbe.get_time()"),)
+    assert c_getters.INSTALLED == ((C, "GetGameTime", "g_kTimerManager.get_time()"),)
 
 
 def test_install_of_a_class_the_table_does_not_name_raises(monkeypatch):
-    _table_class(monkeypatch, "_ProbeNamed", [("M", "_x")])
+    _table_class(monkeypatch, "_ProbeNamed", [_OBJ_ID])
 
     class Other:
         pass
@@ -701,14 +735,6 @@ def test_a_failed_install_does_not_free_a_reentrant_install():
 # §2.1). The table's test entries prove the mechanism: "_test_shared_a"
 # (METH_NOARGS) answers self, "_test_echo_arg" (METH_O) answers (self, arg).
 
-def _fixed_class(monkeypatch, name, entries):
-    """A test-local class the FIXED table names [(method, getter_id)]."""
-    C = _table_class(monkeypatch, name, [])
-    monkeypatch.setattr(c_getters, "_fixed", lambda: tuple(
-        (__name__, name, m, g, "doc " + m) for m, g in entries))
-    return C
-
-
 def test_a_fixed_getter_is_a_real_method_descriptor():
     class C:
         pass
@@ -757,69 +783,84 @@ def test_install_fixed_getter_bad_arguments_raise_type_error(args):
     assert "M" not in vars(int)
 
 
+_DELAY = ("TGTimer", "GetDelay")        # a METH_NOARGS C function
+_SET_DELAY = ("TGTimer", "SetDelay")    # a METH_O C function
+
+
 def test_install_all_checks_a_fixed_getter_and_records_it(monkeypatch):
-    C = _fixed_class(monkeypatch, "_ProbeFixed",
-                     [("M", "_test_shared_a"), ("N", "_test_echo_arg")])
+    from engine.appc.timers import TGTimer
+    C = _table_class(monkeypatch, "_ProbeFixed", [_DELAY, _SET_DELAY],
+                     bases=(TGTimer,))
     c_getters.install(C)
     c_getters.install_all()
     assert c_getters.INSTALLED == (
-        (C, "M", "fixed:_test_shared_a"),
-        (C, "N", "fixed:_test_echo_arg"))
-    assert C().N(5)[1] == 5
+        (C, "GetDelay", "fixed:TGTimer.GetDelay"),
+        (C, "SetDelay", "fixed:TGTimer.SetDelay"))
+    # The probe's OWN descriptors are called (they shadow TGTimer's): the
+    # METH_O one receives its argument, the METH_NOARGS one reads it back.
+    assert "SetDelay" in vars(C) and "GetDelay" in vars(C)
+    o = C()
+    assert o.SetDelay(5.0) is None
+    assert o.GetDelay() == 5.0
 
 
 def test_two_ids_sharing_one_c_function_are_told_apart(monkeypatch):
     """An identical-code-folding linker (MSVC Release /OPT:ICF) may give two
     fixed getters with alike bodies ONE function address (GetWorldLocation /
-    GetTranslate). "_test_shared_a" and "_test_shared_b" are that case by
-    construction: each descriptor still reports its own id, and install_all
-    accepts both."""
-    C = _fixed_class(monkeypatch, "_ProbeFixedShared",
-                     [("A", "_test_shared_a"), ("B", "_test_shared_b")])
-    c_getters.install(C)
+    GetTranslate are that case). "_test_shared_a" and "_test_shared_b" are
+    it by construction: each descriptor still reports its own id. And the
+    table's own shared function (TGEventHandlerObject.CallNextHandler, also
+    the wrapper's) is told apart by its entry's id."""
+    class C:
+        pass
+    _h.install_fixed_getter(C, "A", "_test_shared_a", "")
+    _h.install_fixed_getter(C, "B", "_test_shared_b", "")
     da, db = C.__dict__["A"], C.__dict__["B"]
     assert _h.method_getter_target(da) == (C, "A", "fixed:_test_shared_a")
     assert _h.method_getter_target(db) == (C, "B", "fixed:_test_shared_b")
-    c_getters.install_all()
-    assert c_getters.INSTALLED == (
-        (C, "A", "fixed:_test_shared_a"), (C, "B", "fixed:_test_shared_b"))
     o = C()
     assert o.A() is o and o.B() is o
+    P = _table_class(monkeypatch, "_ProbeFixedShared",
+                     [("TGEventHandlerObject", "CallNextHandler"),
+                      ("TGPythonInstanceWrapper", "CallNextHandler")])
+    c_getters.install(P)  # the second entry replaces the first (one name)
+    assert _h.method_getter_target(P.__dict__["CallNextHandler"]) == \
+        (P, "CallNextHandler", "fixed:TGPythonInstanceWrapper.CallNextHandler")
 
 
 def test_install_all_raises_for_a_fixed_row_that_is_a_python_function(monkeypatch):
-    C = _fixed_class(monkeypatch, "_ProbeFixedPy",
-                     [("M", "_test_shared_a")])
-    C.M = lambda self: True
-    with pytest.raises(RuntimeError, match=r"_ProbeFixedPy.M \(function\)"):
+    C = _table_class(monkeypatch, "_ProbeFixedPy", [_DELAY])
+    c_getters.install(C)
+    C.GetDelay = lambda self: True
+    with pytest.raises(RuntimeError, match=r"_ProbeFixedPy.GetDelay \(function\)"):
         c_getters.install_all()
     assert c_getters.INSTALLED == ()
 
 
 def test_install_all_raises_for_a_fixed_row_bound_to_another_function(monkeypatch):
-    C = _fixed_class(monkeypatch, "_ProbeFixedOther",
-                     [("M", "_test_shared_a")])
-    _h.install_fixed_getter(C, "M", "_test_echo_arg", "")
+    C = _table_class(monkeypatch, "_ProbeFixedOther", [_DELAY])
+    c_getters.install(C)
+    _h.install_fixed_getter(C, "GetDelay", "_test_echo_arg", "")
     with pytest.raises(RuntimeError,
-                       match=r"_ProbeFixedOther.M \(reads fixed:_test_echo_arg\)"):
+                       match=r"_ProbeFixedOther.GetDelay \(reads fixed:_test_echo_arg\)"):
         c_getters.install_all()
     # A slot getter reading an attribute of the id's name is not it either.
-    _h.install_slot_getter(C, "M", "_test_shared_a", "")
+    _h.install_slot_getter(C, "GetDelay", "TGTimer.GetDelay", "")
     with pytest.raises(RuntimeError,
-                       match=r"_ProbeFixedOther.M \(reads _test_shared_a\)"):
+                       match=r"_ProbeFixedOther.GetDelay \(reads TGTimer.GetDelay\)"):
         c_getters.install_all()
 
 
 def test_install_all_raises_for_a_fixed_getter_installed_for_another_class(monkeypatch):
-    C = _fixed_class(monkeypatch, "_ProbeFixedCopied",
-                     [("M", "_test_shared_a")])
+    C = _table_class(monkeypatch, "_ProbeFixedCopied", [_DELAY])
+    c_getters.install(C)
 
     class Other:
         pass
-    _h.install_fixed_getter(Other, "M", "_test_shared_a", "")
-    C.M = vars(Other)["M"]
+    _h.install_fixed_getter(Other, "GetDelay", "TGTimer.GetDelay", "")
+    C.GetDelay = vars(Other)["GetDelay"]
     with pytest.raises(RuntimeError,
-                       match=r"_ProbeFixedCopied.M \(installed as "):
+                       match=r"_ProbeFixedCopied.GetDelay \(installed as "):
         c_getters.install_all()
 
 

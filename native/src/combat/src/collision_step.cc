@@ -1,5 +1,6 @@
 // The native collision step -- see collision_step.h. Each block ports the
-// Python named in its comment (engine/appc/collisions.py), statement by
+// Python named in its comment (engine/appc/collisions.py's loop, deleted by
+// T20 slice 20-J: the names are the deleted bodies'), statement by
 // statement: double everywhere, the same operand order, every NaN branch as
 // Python's comparison takes it. Pinned bitwise by the collision vectors,
 // tests/unit/test_collision_vectors.py (R2; recorded while the retired
@@ -23,6 +24,9 @@
 namespace dauntless::combat {
 
 namespace {
+
+// TEST ONLY: set_snapshot_probe's (null in play).
+SnapshotProbe g_snapshot_probe = nullptr;
 
 bool has_xform(const ObjectRow& o) {
     return o.xform_index >= 0 && o.xform_gen >= 0 &&
@@ -50,11 +54,11 @@ bool all_finite(const Vec3& v) {
 // A rock and a non-rock that CANNOT touch, whatever their shields: their
 // centres (B shifted into A's frame) are `dist2` apart, at least the plain
 // contact sum AND the ship's bubble bound plus the rock's contact radius.
-// Then _respond_pair returns None with no effect in every branch -- no
+// Then the deleted _respond_pair returned None with no effect in every branch -- no
 // shields: the hull sphere test fails; shields up, no box or the rock inside
 // the bubble: the same test; outside the bubble: |y| >= |d| - |c| >=
 // max(e) + r, a miss -- so skipping it keeps the contacts and their order,
-// and spares the far pair shields_block (and its fallback, an ASK). The
+// and spares the far pair shields_block (and its fallback, a refusal). The
 // bound gets a 1e-6 relative margin over the rounding of the Python's own
 // sums.
 //
@@ -97,6 +101,8 @@ bool cull_rock_pair(const CollCtx& c, const CollBody& ship,
 
 }  // namespace
 
+void set_snapshot_probe(SnapshotProbe probe) { g_snapshot_probe = probe; }
+
 // ── collisions.py tick_collisions: _apply_overlay_all, then the snapshot ───
 
 std::vector<SnapshotFailure> CollisionStep::begin(
@@ -128,7 +134,9 @@ std::vector<SnapshotFailure> CollisionStep::begin(
     std::vector<SnapshotFailure> failed;
     if (!resolve_pairs) return failed;   // disable_collisions_active()
 
-    // resolve_collisions([o for o in objects if _collisions_enabled(o)]).
+    // The bodies of the entries whose _collisions_enabled twin holds. A
+    // body the snapshot cannot take is left out of the frame (decision
+    // J-6): the frame goes on without it.
     const CollCtx c{m_, cs_, k_, npc_shields_off_, player_};
     for (size_t i = 0; i < roster.size(); ++i) {
         const RosterEntry& e = roster[i];
@@ -139,6 +147,7 @@ std::vector<SnapshotFailure> CollisionStep::begin(
         sn.index = static_cast<int64_t>(i);
         sn.set = e.set;
         try {
+            if (g_snapshot_probe != nullptr) g_snapshot_probe();
             sn.body = coll_snapshot(c, e.kind, e.key);
         } catch (const std::invalid_argument& ex) {
             failed.push_back({sn.index, ex.what()});
@@ -154,10 +163,7 @@ std::vector<SnapshotFailure> CollisionStep::begin(
         }
         snap_.push_back(std::move(sn));
     }
-    if (!failed.empty()) {
-        end();
-        return failed;
-    }
+    if (!failed.empty()) ++refusals_.snapshot_frames;
     live_ = true;
     return failed;
 }
@@ -249,18 +255,9 @@ void CollisionStep::add_overlay(int kind, int64_t key, double dx, double dy,
     s.overlay[2] = s.overlay[2] + dz;
 }
 
-CollRecord CollisionStep::ask(const Snap& a, const Snap& b, const Vec3& off,
-                              std::string why) const {
-    CollRecord r;
-    r.kind = kCollAsk;
-    r.i = a.index;
-    r.k = b.index;
-    r.b_offset = off;
-    r.body_a = a.body;
-    r.body_b = b.body;
-    r.why = std::move(why);
-    return r;
-}
+// A pair the step cannot decide (T20 slice 20-J, spec §10 ruling 23): counted
+// by reason; the caller `continue`s, nothing written.
+void CollisionStep::refuse(const char* why) { ++refusals_.pairs[why]; }
 
 // ── resolve_collisions' pair loop + _respond_pair ───────────────────────────
 
@@ -304,10 +301,12 @@ std::optional<CollRecord> CollisionStep::next() {
         }
 
         // The EnableCollisionsWith mask, live. A row gone since the
-        // snapshot hands its state back to Python's __dict__: ask.
+        // snapshot: refused (nothing of it can be read or written).
         if (!row_alive(A.body.kind, A.body.key) ||
-            !row_alive(B.body.kind, B.body.key))
-            return ask(A, B, off, "a row was dropped mid-step");
+            !row_alive(B.body.kind, B.body.key)) {
+            refuse("a row was dropped mid-step");
+            continue;
+        }
         if (disabled(A.body.kind, A.body.key, B.obj_id) ||
             disabled(B.body.kind, B.body.key, A.obj_id))
             continue;
@@ -316,8 +315,6 @@ std::optional<CollRecord> CollisionStep::next() {
         r.i = A.index;
         r.k = B.index;
         r.b_offset = off;
-        r.body_a = A.body;
-        r.body_b = B.body;
         r.movable_a = a.movable;
         r.movable_b = b.movable;
         HullContact h;
@@ -341,7 +338,8 @@ std::optional<CollRecord> CollisionStep::next() {
                 r.shielded_b = flag && !sh.ship_is_a;   // shielded is False
             }
         } catch (const std::invalid_argument& ex) {
-            return ask(A, B, off, ex.what());
+            refuse(ex.what());
+            continue;
         }
         const double nx = h.normal[0], ny = h.normal[1], nz = h.normal[2];
         const double pen = h.pen;
@@ -394,15 +392,21 @@ std::optional<CollRecord> CollisionStep::next() {
             return r;
         }
 
-        // The impact. Everything Python would raise on is checked before
-        // the first write, so an ASK leaves the pair untouched.
-        if (!(inv_sum > 0.0))   // _ke_damage's assert (a NaN inv_sum)
-            return ask(A, B, off, "inv_sum is NaN (_ke_damage asserts)");
-        if (k_.shield_splash_reach == 0.0)
-            return ask(A, B, off, "SHIELD_SPLASH_REACH_PER_RADIUS is 0");
+        // The impact. Everything the step cannot decide is checked before
+        // the first write, so a refusal leaves the pair untouched.
+        if (!(inv_sum > 0.0)) {   // _ke_damage's assert (a NaN inv_sum)
+            refuse("inv_sum is NaN (_ke_damage asserts)");
+            continue;
+        }
+        if (k_.shield_splash_reach == 0.0) {
+            refuse("SHIELD_SPLASH_REACH_PER_RADIUS is 0");
+            continue;
+        }
         if ((a.movable && !can_move(a.kind, a.key)) ||
-            (b.movable && !can_move(b.kind, b.key)))
-            return ask(A, B, off, "a mover has no valid transform");
+            (b.movable && !can_move(b.kind, b.key))) {
+            refuse("a mover has no valid transform");
+            continue;
+        }
 
         // Slip direction for the scuff.
         const double tvx = rvx - v_rel * nx, tvy = rvy - v_rel * ny,

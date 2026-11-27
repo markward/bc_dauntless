@@ -25,7 +25,6 @@ except ImportError:
 from engine.appc import combat
 from engine.appc import effect_queue as eq
 from engine.appc import native_combat as nc
-from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.projectiles import Torpedo
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, SensorSubsystem
@@ -65,13 +64,17 @@ def _native_write(sensor, value) -> bool:
     return after["conditions"] == before["conditions"] + 1
 
 
-def test_a_patched_watcher_method_is_not_honoured(monkeypatch):
+def test_the_native_condition_write_feeds_the_watcher_record():
+    """The condition write moves the watcher's record in C (watcher.h
+    deliver_crossed), with no Python watcher method on the path to patch
+    (T20 slice 20-Xa; 20-W review Y M-2: the patch of `_update` this test
+    carried was read by nothing, so it pinned nothing; renamed to what it
+    pins)."""
     _ship, sensor = _sensor()
     sensor.GetConditionWatcher()
     assert _native_write(sensor, 90.0)
-    monkeypatch.setattr(FloatRangeWatcher, "_update_queued",
-                        lambda self, *a, **k: None)
     assert _native_write(sensor, 80.0)
+    assert sensor.GetConditionWatcher().GetWatchedVariable() == 0.8
 
 
 def test_a_class_defined_with_a_foreign_override_is_not_honoured():
@@ -93,10 +96,10 @@ def test_a_class_defined_with_a_foreign_override_is_not_honoured():
 
 def test_the_kernels_context_ignores_patched_arithmetic(monkeypatch):
     _sensor()
-    assert nc._kdmg_ctx("phaser", None)["ok"]
+    assert _h.test_kdmg_ctx("phaser", None)["ok"]
     monkeypatch.setattr(Torpedo, "GetDamageRadiusFactor",
                         lambda self: 1.0)
-    assert nc._kdmg_ctx("torpedo", None)["ok"]
+    assert _h.test_kdmg_ctx("torpedo", None)["ok"]
 
 
 def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
@@ -107,8 +110,8 @@ def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     real = combat.apply_hit
     monkeypatch.setattr(combat, "apply_hit",
                         lambda *a, **k: real(*a, **k))
-    assert nc._kdmg_ctx("torpedo", None)["ok"]
-    assert nc._kdmg_ctx("phaser", None)["ok"]
+    assert _h.test_kdmg_ctx("torpedo", None)["ok"]
+    assert _h.test_kdmg_ctx("phaser", None)["ok"]
     assert not hasattr(nc, "_kdmg_apply_hit_stock")
 
 

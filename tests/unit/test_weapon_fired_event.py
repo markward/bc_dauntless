@@ -3,6 +3,7 @@ WeaponFired handlers (E1M2, E2M1) read the target with
 ShipClass_Cast(pEvent.GetObjPtr()) and return when it is None.  Source = the
 weapon, Destination = the owning ship, ObjPtr = the target the shot went at.
 Pulse weapons post it too (one per shot); tractors never do."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -76,7 +77,7 @@ def test_tube_launch_carries_the_target_and_keeps_its_order(fired):
             getattr(App, n), object(), __name__ + "._order")
     try:
         target = _Target()
-        ship._target = target
+        _sm.put(ship, _target=target)
         t1.Fire(target, None)
     finally:
         for n in names:
@@ -92,8 +93,8 @@ def test_pulse_shot_posts_one_event_per_shot_with_the_target(fired):
     ship = cannon._climb_to_ship()
     target = _Target()
     for i in range(2):
-        cannon._cooldown_remaining = 0.0
-        cannon._charge_level = cannon._max_charge
+        _sm.put(cannon, _cooldown_remaining=0.0)
+        _sm.put(cannon, _charge_level=_sm.get(cannon, '_max_charge'))
         assert cannon.Fire(target, None) is True
     assert len(fired) == 2
     assert all(e.GetObjPtr() is target and e.GetSource() is cannon
@@ -109,12 +110,12 @@ def test_pulse_shot_with_no_bolt_posts_nothing(fired):
     from engine.appc import native_combat as nc
     from tests.unit.test_pulse_weapon_fire import _pulse_weapon
     cannon = _pulse_weapon(module_name="k1fx_no_such_pulse_module")
-    cannon._cooldown_remaining = 0.0
-    cannon._charge_level = cannon._max_charge
+    _sm.put(cannon, _cooldown_remaining=0.0)
+    _sm.put(cannon, _charge_level=_sm.get(cannon, '_max_charge'))
     assert cannon.Fire(_Target(), None) is False
     assert fired == []
-    assert cannon._charge_level == cannon._max_charge
-    assert cannon._cooldown_remaining == 0.0
+    assert _sm.get(cannon, '_charge_level') == _sm.get(cannon, '_max_charge')
+    assert _sm.get(cannon, '_cooldown_remaining') == 0.0
     assert nc.counts()["k1_no_fire"]["decision"] == 1
 
 
@@ -122,10 +123,10 @@ def test_tractor_posts_no_weapon_fired(fired):
     ship = ShipClass_Create("Tractor")
     system = TractorBeamSystem("Tractors")
     system.TurnOn()
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
     beam = TractorBeam("Beam")
-    beam._max_charge = 100.0
-    beam._charge_level = 100.0
+    _sm.put(beam, _max_charge=100.0)
+    _sm.put(beam, _charge_level=100.0)
     system.AddChildSubsystem(beam)
     beam.Fire(target=_Target())
     assert fired == []

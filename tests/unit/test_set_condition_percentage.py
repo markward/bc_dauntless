@@ -4,6 +4,7 @@ on main): condition = fraction x GetMaxCondition(), through the same path as
 any other condition change, so a script-set condition posts the same events
 as weapon damage. It used to fall through to the truthy TGObject _Stub and
 do nothing (docs/stub_heatmap.md)."""
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
@@ -11,6 +12,7 @@ from engine.appc import effect_queue
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import (HullSubsystem, PhaserBank, PhaserSystem,
                                     RepairSubsystem, ShipSubsystem)
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -22,12 +24,11 @@ def _clean():
 
 def _capture(monkeypatch):
     fired = []
-    orig = App.g_kEventManager.AddEvent
 
-    def spy(evt):
+    def spy(evt, _orig):
         fired.append(evt)
-        orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return fired
 
 
@@ -62,11 +63,11 @@ def test_sets_the_fraction_of_max_condition():
 def test_uses_the_property_max_so_the_percentage_reads_back():
     """GetMaxCondition is the property's (E1M2 edits it after load); E3M5's
     clamp compares GetConditionPercentage() with the value it set."""
-    class _Prop:
-        def GetMaxCondition(self):
-            return 300.0
+    from engine.appc.properties import SubsystemProperty
+    prop = SubsystemProperty("Prop")
+    prop.SetMaxCondition(300.0)
     s = _sub()
-    s._property = _Prop()
+    s.SetProperty(prop)
     s.SetConditionPercentage(0.15)
     assert s.GetCondition() == pytest.approx(45.0)
     assert s.GetConditionPercentage() == pytest.approx(0.15)
@@ -121,7 +122,7 @@ def test_enqueues_the_repair_like_damage():
     ship.SetRepairSubsystem(bay)
     s.SetConditionPercentage(0.5)
     effect_queue.boundary()             # the tick boundary
-    assert bay.IsBeingRepaired(s) or s in bay._queue
+    assert bay.IsBeingRepaired(s) or s in _sm.get(bay, "_queue")
 
 
 def test_works_on_a_child_weapon():

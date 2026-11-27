@@ -10,7 +10,7 @@
 //          resolved through the row object table (rowobj, Stage 7e) before
 //          any delivery, by effect_kind_operands: an R (or, for a kind
 //          with no layout, any int) is a row's object -- -1 None; no live
-//          row, or an object whose `__dict__["_nslot"]` is not that handle,
+//          row, or an object whose carried handle is not that one,
 //          and the entry is skipped (skipped_gone) -- an H int is None, a D
 //          a float, an I an int, a B a bool; an owned object is itself.
 //          Python's entries are their objects. The operands become ONE
@@ -45,6 +45,18 @@
 // effect_session_enter() -> epoch, effect_session_exit(epoch) -> bool,
 // effect_reset, effect_counts, effect_drain_state (tests' readback) and
 // effect_drain_install(module) (effect_queue at import).
+//
+// THREADS (AB-2; checkpoint A sweep A10; Ruling CPA-17 OD-T3; fix round 1):
+// off the main thread every entry here that writes refuses FIRST, before
+// any state is read (`deferring()` included), an argument parsed or a batch
+// taken, with RuntimeError naming it: a flush (effect_drain, the C flush),
+// effect_boundary, effect_session_ended (and the C session_ended), the
+// direct delivery (effect_deliver_now and the C deliver_now: any kind,
+// HIT_PRESENT included), effect_scope_enter / _exit, effect_session_enter /
+// _exit, effect_reset and effect_drain_install. The flush and the direct
+// delivery are HIT_PRESENT's two ways in (hit_present.h): nothing is
+// delivered on another thread. The readbacks and the TEST-ONLY seams are
+// not checked.
 //
 // GC (our design): the drain's state holds Python references only inside a
 // flush -- the held entries and the collected errors, both taken at the
@@ -81,5 +93,15 @@ int flush(bool boundary);
 // nullptr detaches. For D5 (HIT_PRESENT); none is attached today.
 using NativeBody = int (*)(PyObject* ops);
 void set_native_body(EffectKind kind, NativeBody body);
+
+// A producer acting directly (not deferring: C runtime phase 2 Task 11, the
+// weapon family's UpdateCharge / StopFiring outside the effect queue's
+// scope): `kind`'s delivery called NOW on `ops` (a tuple of the objects a
+// delivery receives), its native body when one is attached, else
+// `effect_queue._DELIVER[kind](*ops)` -- no flush, no gone rule, no
+// collection: an error propagates to the producer, as the deleted direct
+// call's did. 0, or -1 with a Python error. Python: effect_deliver_now(kind,
+// *operands).
+int deliver_now(EffectKind kind, PyObject* ops);
 
 }  // namespace dauntless::host::effect_drain

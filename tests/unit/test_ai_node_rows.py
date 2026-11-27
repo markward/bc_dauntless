@@ -12,8 +12,10 @@ it walks or writes anything.
 
 Helpers shared with Tasks 2-8: slot(o) is the row handle, read(o, key) a
 field of its row, ids(o, key) an Ids field of it, live(h) whether a handle
-names a live row, fid(key) a field id.
+names a live row. (fid(key), a field id, went with the field ids: T20 slice
+20-G5b.)
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import pickle
 import threading
@@ -27,10 +29,11 @@ from engine.appc import native_combat
 from engine.appc.ai import (BuilderAI, ConditionalAI, ConditionScript,
                             PlainAI, PreprocessingAI, PriorityListAI,
                             RandomAI, SequenceAI, TGCondition)
+from tests.helpers import ai_fields
 
 
 def slot(o) -> int:
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def read(o, key):
@@ -42,10 +45,8 @@ def ids(o, key):
 
 
 def live(h) -> bool:
-    return native_combat._live(h)
-
-
-fid = native_combat._fid
+    from tests.helpers import row_read
+    return row_read.live(h)
 
 
 CLASSES = [(PlainAI, 1), (PriorityListAI, 2), (SequenceAI, 3),
@@ -116,7 +117,7 @@ def run_in_thread(fn):
 def test_every_node_has_an_ainode_row_with_its_kind(cls, kind):
     n = cls()
     h = slot(n)
-    assert h >> 60 == native_combat._kind("AiNode")
+    assert h >> native_combat._KIND_SHIFT == native_combat._kind("AiNode")
     assert read(n, "ain_kind") == kind
     assert _h.aitree_object_of(h) is n
 
@@ -150,7 +151,7 @@ def test_kind_of_answers_by_type_in_the_walk_order():
 def test_conditions_have_a_condition_row():
     for c, hook in ((TGCondition(), 0), (ConditionScript(), 1)):
         h = slot(c)
-        assert h >> 60 == native_combat._kind("Condition")
+        assert h >> native_combat._KIND_SHIFT == native_combat._kind("Condition")
         assert _h.aitree_object_of(h) is c
         # Its fields are a condition's own (Task 3: the status; Stage 7c
         # Task 3 deleted P14's exact flag: the row OWNS an int status;
@@ -166,7 +167,9 @@ def test_conditions_have_a_condition_row():
 def test_the_kinds_are_named_in_order():
     assert _h.combat_kinds() == {
         "Object": 0, "Subsystem": 1, "Property": 2, "Set": 3, "Profile": 4,
-        "Ammo": 5, "AiNode": 6, "Condition": 7}
+        "Ammo": 5, "AiNode": 6, "Condition": 7,
+        # C runtime phase 2 Task 5: named, no table yet (Tasks 11, 12).
+        "Torpedo": 8, "Chunk": 9}
 
 
 def test_a_row_is_freed_at_the_drain_after_its_object_dies():
@@ -225,39 +228,42 @@ def test_a_live_row_whose_object_is_gone_raises_runtime_error():
         _h.aitree_object_of(h)
 
 
-def test_forget_rows_drops_every_ai_row_and_the_object_table():
+def test_forget_rows_keeps_every_ai_record():
+    """C runtime phase 2 Task 17: a node's or condition's record is a native
+    object its shadow owns, not a mirror row: the per-test reset
+    (forget_rows, combat_clear) keeps it, its handle and its table entry,
+    as it keeps a property template's (Task 7)."""
     n = PlainAI()
     c = TGCondition()
     h, hc = slot(n), slot(c)
     native_combat.forget_rows()
     _h.combat_clear()
-    assert "_nslot" not in n.__dict__ and "_nslot" not in c.__dict__
-    with pytest.raises(ValueError):
-        _h.aitree_object_of(h)
-    with pytest.raises(ValueError):
-        _h.aitree_object_of(hc)
+    assert handle_of(n) == h and handle_of(c) == hc
+    assert _h.aitree_object_of(h) is n
+    assert _h.aitree_object_of(hc) is c
 
 
-def test_rows_clear_empties_the_object_table():
+def test_rows_clear_keeps_the_ai_entries():
     """The AI table is THE ROW OBJECT TABLE (Stage 7e Task 3): its own bind
-    and clear bindings are gone; combat_rows_clear (forget_rows) empties
-    the one table."""
+    and clear bindings are gone; combat_rows_clear (forget_rows) empties the
+    one table but an AI record's entry (C runtime phase 2 Task 17)."""
     assert not hasattr(_h, "aitree_bind_row")
     assert not hasattr(_h, "aitree_rows_clear")
     n = PlainAI()
     h = slot(n)
     _h.combat_rows_clear()
-    assert live(h)              # the row is the mirror's: still live
-    assert _h.combat_row_object(h) is None
-    with pytest.raises(ValueError):
-        _h.aitree_object_of(h)
+    assert live(h)
+    assert _h.combat_row_object(h) is n
+    assert _h.aitree_object_of(h) is n
 
 
-def test_a_node_built_before_configure_has_its_kind_after_it():   # PF5
+def test_a_node_built_before_configure_has_its_record_at_once():   # PF5
+    """C runtime phase 2 Task 17: the record is the node's from its C
+    __init__, configured mirror or not (Stage 7a's deferral is gone)."""
     native_combat._unconfigure()
     n = SequenceAI()
     b = BuilderAI()
-    assert "_nslot" not in n.__dict__       # deferred (Stage 7a D1)
+    assert handle_of(n) is not None and handle_of(b) is not None
     native_combat.configure({})
     assert _h.aitree_object_of(slot(n)) is n
     assert read(n, "ain_kind") == 3
@@ -270,7 +276,7 @@ NOT_CONFIGURED = r"configure\(\) has not run"
 
 def call_lost_focus() -> None:
     n = PlainAI()
-    n._has_focus = True
+    ai_fields.set(n, "_has_focus", True)
     _h.aitree_run("_dispatch_lost_focus", ai_driver.__dict__, n)
 
 
@@ -296,23 +302,16 @@ def test_a_walk_entry_before_configure_raises_naming_configure(entry):
     with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
         _call(entry)
     assert _h.aitree_walk_counts()[0] == walks
-    assert native_combat._enabled is False
-
-
-class _TruthyFlag:
-    """A `_enabled` that is truthy but not exactly True."""
-
-    def __bool__(self):
-        return True
+    assert native_combat._h.combat_live() is False
 
 
 @pytest.mark.parametrize("entry", ENTRIES)
-def test_a_truthy_flag_that_is_not_true_is_not_configured(entry,
-                                                          monkeypatch):
-    """The walk tests the flag as the K1 session and _require_live do:
-    only exactly True is configured."""
-    native_combat._unconfigure()
-    monkeypatch.setattr(native_combat, "_enabled", _TruthyFlag())
+def test_the_flag_down_with_rows_live_is_not_configured(entry, monkeypatch):
+    """The walk tests THE LIVE FLAG as the K1 session and _require_live do
+    (row_register.h; T20 slice 20-Z): the flag down -- a state only a test
+    makes, the rows still live -- is not configured."""
+    from tests.helpers.live_flag import LIVE
+    monkeypatch.setattr(LIVE, "live", False)
     with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
         _call(entry)
 
@@ -331,23 +330,23 @@ def test_pickle_round_trip_registers_a_fresh_row():
     assert slot(n2) != slot(n)
     assert _h.aitree_object_of(slot(n2)) is n2
     assert read(n2, "ain_kind") == 1
-    assert n2.GetName() == "N" and n2._status == n._status
+    assert n2.GetName() == "N" and ai_fields.attr(n2, "_status") == ai_fields.attr(n, "_status")
     assert not any(k.endswith("_keep") for k in n2.__dict__)
 
 
 def test_pickle_round_trip_of_a_condition():
     c = TGCondition()
-    c._status = 1
+    ai_fields.set(c, "_status", 1)
     c2 = pickle.loads(pickle.dumps(c))
     assert slot(c2) != slot(c)
-    assert slot(c2) >> 60 == native_combat._kind("Condition")
-    assert c2._status == 1
+    assert slot(c2) >> native_combat._KIND_SHIFT == native_combat._kind("Condition")
+    assert ai_fields.attr(c2, "_status") == 1
 
 
 def test_reduce_state_drops_the_slot_and_the_keeps():
     n = PlainAI(None, "N")
     n.__dict__["_probe_keep"] = object()
     _fn, _args, state = n.__reduce_ex__(2)
-    assert "_nslot" not in state
+    assert "_nslot" not in state and "_nrow" not in state
     assert not any(k.endswith("_keep") for k in state)
     assert state["_name"] == "N"

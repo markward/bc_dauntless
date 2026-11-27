@@ -18,6 +18,7 @@ The two power fields are different objects: PhaserSystem.PowerLevel is the
 system's; EnergyWeapon.PowerSetting is the emitter's.  Collapsing them is the
 next bug of this shape.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -30,6 +31,7 @@ from engine.appc.subsystems import (
 )
 from engine.appc.properties import PulseWeaponProperty, WeaponSystemProperty
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 
 # ── PhaserBank: table, not property ──────────────────────────────────────────
@@ -43,11 +45,11 @@ def _cgsov_bank(power_level):
     parent.TurnOn()
     parent.SetPowerLevel(power_level)
     parent.AddChildSubsystem(bank)
-    bank._max_charge = 1.0
-    bank._min_firing_charge = 1.0
-    bank._charge_level = 1.0
-    bank._recharge_rate = 0.4
-    bank._normal_discharge_rate = 200.0
+    _sm.put(bank, _max_charge=1.0)
+    _sm.put(bank, _min_firing_charge=1.0)
+    _sm.put(bank, _charge_level=1.0)
+    _sm.put(bank, _recharge_rate=0.4)
+    _sm.put(bank, _normal_discharge_rate=200.0)
     return bank
 
 
@@ -60,8 +62,8 @@ def test_phaser_drain_is_the_power_table_not_the_authored_rate(
         level, expected_after_half_second):
     bank = _cgsov_bank(level)
     assert bank.Fire(target=None, offset=None)
-    bank._beam_on_countdown = 0.0     # past the 0.66 s beam-on delay (oracle B6)
-    bank.UpdateCharge(dt=0.5)
+    _sm.put(bank, _beam_on_countdown=0.0)     # past the 0.66 s beam-on delay (oracle B6)
+    bank.UpdateCharge(0.5)
     assert bank.GetChargeLevel() == pytest.approx(expected_after_half_second)
     assert bank.IsFiring() == 1
 
@@ -77,8 +79,8 @@ def test_phaser_still_stops_on_the_update_that_empties_it():
     """Q-D7: exhaustion stops the beam on the same update, no interval."""
     bank = _cgsov_bank(PhaserSystem.PP_HIGH)
     assert bank.Fire(target=None, offset=None)
-    bank._beam_on_countdown = 0.0     # past the beam-on delay
-    bank.UpdateCharge(dt=1.0)
+    _sm.put(bank, _beam_on_countdown=0.0)     # past the beam-on delay
+    bank.UpdateCharge(1.0)
     assert bank.GetChargeLevel() == 0.0
     assert bank.IsFiring() == 0
 
@@ -96,8 +98,8 @@ def _bop_cannon():
     parent = PulseWeaponSystem("Pulse")
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Pulse"))
-    parent._parent_ship = ship
-    ship._pulse_weapon_system = parent
+    _sm.put(parent, _parent_ship=ship)
+    ship_members.put(ship, _pulse_weapon_system=parent)
 
     cannon = PulseWeapon("Port Cannon")
     prop = PulseWeaponProperty("Port Cannon")
@@ -109,12 +111,12 @@ def _bop_cannon():
     prop.SetMaxDamage(200.0)
     prop.SetModuleName(_MODULE)
     cannon.SetProperty(prop)
-    cannon._max_charge = 3.8
-    cannon._min_firing_charge = 3.6
-    cannon._recharge_rate = 0.4
-    cannon._normal_discharge_rate = 1.0
-    cannon._cooldown_time = 0.2
-    cannon._charge_level = 3.8
+    _sm.put(cannon, _max_charge=3.8)
+    _sm.put(cannon, _min_firing_charge=3.6)
+    _sm.put(cannon, _recharge_rate=0.4)
+    _sm.put(cannon, _normal_discharge_rate=1.0)
+    _sm.put(cannon, _cooldown_time=0.2)
+    _sm.put(cannon, _charge_level=3.8)
     parent.AddChildSubsystem(cannon)
     return cannon
 
@@ -157,7 +159,7 @@ def test_pulse_shot_costs_authored_rate_times_power_scale(
 def test_pulse_shot_cost_floors_at_zero():
     """A bolt that costs exactly the stored charge fires and leaves 0."""
     cannon = _bop_cannon()
-    cannon._normal_discharge_rate = 3.8
+    _sm.put(cannon, _normal_discharge_rate=3.8)
     assert _fire(cannon)
     assert cannon.GetChargeLevel() == 0.0
 
@@ -168,7 +170,7 @@ def test_pulse_cannot_fire_a_bolt_it_cannot_afford():
     front_40`: cannons fire well below MinFiringCharge and stop exactly when
     the next bolt's cost exceeds the charge)."""
     cannon = _bop_cannon()
-    cannon._normal_discharge_rate = 50.0
+    _sm.put(cannon, _normal_discharge_rate=50.0)
     assert cannon.CanFire() == 0
     assert not _fire(cannon)
     assert cannon.GetChargeLevel() == pytest.approx(3.8)
@@ -181,7 +183,7 @@ def test_pulse_refire_cadence_is_seconds_not_a_full_refill():
     cannon = _bop_cannon()
     assert _fire(cannon)
     for _ in range(20):          # 2.0 s at 0.1 s steps (cooldown 0.2 s expires)
-        cannon.UpdateCharge(dt=0.1)
+        cannon.UpdateCharge(0.1)
     assert cannon.GetChargeLevel() == pytest.approx(3.6)
     assert cannon.CanFire() == 1
 

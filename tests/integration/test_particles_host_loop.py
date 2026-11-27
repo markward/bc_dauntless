@@ -6,7 +6,7 @@ def test_build_particle_render_data_snapshots_active():
     """The frame's particle feed (host_loop's _build_particle_render_data
     until Stage 9+10 D3; now native_combat.vfx_feed's, read back through
     particles_feed_debug) carries every active controller."""
-    from engine.appc import native_combat
+    import _dauntless_host as _h
     from tests.helpers.viewed_set import viewed_set, release_viewed_set
     P.reset()
     c = AnimTSParticleController()
@@ -19,7 +19,7 @@ def test_build_particle_render_data_snapshots_active():
     P.EffectAction_Create(c).Start()
     P.advance(0.1)
     try:
-        data = native_combat.particles_feed_debug()
+        data = _h.particles_feed_debug()
     finally:
         release_viewed_set()
     assert len(data) == 1

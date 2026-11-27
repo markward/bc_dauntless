@@ -9,6 +9,7 @@ can_detect) and its nebula sampling.
 
 Bodies are verbatim from the file they came out of; only the import moved.
 """
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
@@ -21,6 +22,13 @@ from engine.appc.objects import ObjectGroup
 from tests.helpers.cloak_geometry import inside_gu, outside_gu
 
 from tests.helpers.native_push import setattr_pushed
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _ship_with_sensor(base_range, condition=100.0, max_condition=100.0,
@@ -28,8 +36,8 @@ def _ship_with_sensor(base_range, condition=100.0, max_condition=100.0,
     ship = ShipClass_Create("Galaxy")
     ship.SetTranslateXYZ(*at)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = max_condition
-    sensors._condition = condition
+    _sm.put(sensors, _max_condition=max_condition)
+    _sm.put(sensors, _condition=condition)
     sensors.SetBaseSensorRange(base_range)
     ship.SetSensorSubsystem(sensors)
     return ship, sensors

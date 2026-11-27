@@ -1,35 +1,30 @@
 """How many GC-tracked objects a mirror row costs, beyond its object (Stage
 7e Task 1; spec docs/superpowers/specs/2026-11-18-native-app-stage7e-row-
-tokens-design.md §1, §5).
+tokens-design.md §1, §5; C runtime phase 2 Task 5).
 
 Before Stage 7e every row was freed by a Python ``weakref.finalize``
 (4-5 tracked objects a row; SIG-246 measured about 16.5k finalize sets and
-80k weakrefs at 128 ships). Since Task 2 a row is freed by its native
-``RowToken`` (``native_combat.ROW_TOKEN`` in the object's ``__dict__``),
-which the collector does not track; since Task 3 a row is found again
-through ONE native handle -> object table for every kind (one weakref a
-row, no callback; ``combat_row_object``), which replaced ``_registry`` (a
-WeakValueDictionary: a KeyedRef a row) and aitree's row table (AI rows'
-second weakref).
+80k weakrefs at 128 ships). Stage 7e freed a row by a native, untracked
+``RowToken`` in the object's ``__dict__`` and found it again through ONE
+native handle -> object table with one weakref a row (1 tracked object a
+row). Since C runtime phase 2 Task 5 the object's own native base
+(``_dauntless_host.NativeBase``, native/src/host/native_base.h) carries the
+handle and frees the row (no token), and the table's entry is a back-pointer
+that owns nothing: an untracked, callback-less weakref CPython clears
+(ruling T5-1). One weakref object a row in memory, zero GC cost.
 
-THE 7e TARGET is at most ``ROW_COST_TARGET`` (1) tracked object per row
-beyond the object: the one handle -> object weakref. Every kind in
-``KINDS`` meets it (Task 3).
+THE TARGET is ``ROW_COST_TARGET`` (0) tracked objects per row beyond the
+object, for every kind in ``KINDS``.
 
 What counts: every tracked object made while N objects of a kind are built
 that is NOT part of an object's own state, per object, as a slope between
 two batch sizes (a one-off cache or a dict resize cancels). Own state is
-what an object's ``__dict__`` reaches through objects made in the batch,
-except through ``ROW_KEYS`` (row bookkeeping kept in the ``__dict__``: a
-token that IS tracked would count).
+what an object's ``__dict__`` reaches through objects made in the batch.
 
 The id lookups count too (Stage 9+10 Task B6, spec 2026-11-19-native-app-
-stage9-10 §5 "B-registries"): until B6 a condition's ``ids.register_weak``
-entry (a weakref, its callback and that callback's defaults: 3 tracked
-objects, which 7e excluded) made a Condition row cost 4. The id -> row
-handle map is native now and costs nothing tracked, so ``ConditionScript``
-(``ConditionScript_GetByID``'s registry too) and every other kind meet the
-target with nothing excluded.
+stage9-10 §5 "B-registries"): the id -> row handle map is native and costs
+nothing tracked, so ``ConditionScript`` (``ConditionScript_GetByID``'s
+registry too) and every other kind meet the target with nothing excluded.
 """
 import gc
 from collections import Counter
@@ -47,14 +42,9 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 
-ROW_COST_TARGET = 1
+ROW_COST_TARGET = 0
 
 KINDS = ("Object", "Subsystem", "AiNode", "Condition", "ConditionScript")
-
-# Row bookkeeping an object keeps in its own __dict__: the row token's key,
-# so a token that turned out to be tracked would be counted, not taken for
-# the object's own state.
-ROW_KEYS = (nc.ROW_TOKEN,)
 
 @pytest.fixture(autouse=True)
 def _switch():
@@ -108,7 +98,7 @@ def _bookkeeping(kind, n):
         own.add(id(o))
         d = o.__dict__
         own.add(id(d))
-        todo.extend(v for k, v in d.items() if k not in ROW_KEYS)
+        todo.extend(d.values())
     while todo:
         x = todo.pop()
         if id(x) not in new or id(x) in own:
@@ -137,9 +127,9 @@ def _per_row(kind):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_row_bookkeeping_per_row_meets_the_7e_target(kind):
+def test_row_bookkeeping_per_row_meets_the_target(kind):
     """At most ROW_COST_TARGET tracked objects per row beyond the object,
-    for every kind."""
+    for every kind: none (the table's weakref a row is untracked)."""
     per_row = _per_row(kind)
     assert sum(per_row.values()) <= ROW_COST_TARGET, per_row
 
@@ -147,8 +137,8 @@ def test_row_bookkeeping_per_row_meets_the_7e_target(kind):
 def test_the_census_counts_a_tracked_object_held_only_by_a_registry(
         monkeypatch):
     """The census is not blind: a tracked object per row that the object
-    does not reach (a registry's weakref, as the native row table's) is
-    counted, one per row; the object's own state is not."""
+    does not reach (a registry's weakref, as the Stage 7e row table's was)
+    is counted, one per row; the object's own state is not."""
     import sys
     import weakref
     held = []

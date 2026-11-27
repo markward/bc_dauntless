@@ -3,6 +3,7 @@ import types
 import pytest
 from engine.appc.events import TGEvent_Create, TGEventHandlerObject, TGEventManager
 from engine.appc.timers import TGTimer, TGTimer_Create, TGTimerManager
+from tests.helpers import event_posts
 
 TICK = 1.0 / 60.0  # 60 Hz game tick
 ET_TEST = 8001
@@ -249,8 +250,8 @@ def test_a_timer_deleted_by_gc_mid_tick_does_not_break_the_tick():
         # is not given back), so the threshold-1 collector runs here.
         held.append(_Cell())
 
-    em.AddEvent = add_event
-    with deleter:
+    with event_posts.observing(lambda ev, _orig: add_event(ev), em), \
+            deleter:
         tm.tick(TICK)
     assert deleter.deleted, "no collection ran during the tick"
     assert any(deleter.deleted[v] < deleter.fired.get(v, float("inf"))

@@ -1,5 +1,9 @@
 """The native contact geometry (native App layer, Stage 1, Task 4) is
-bit-exact with the per-pair Python helpers in engine/appc/collisions.py.
+bit-exact with the per-pair Python helpers: the ones engine/appc/
+collisions.py keeps (the snapshot body, the bubble, the ellipsoid, the
+radii) and the frozen copies of the deleted pair geometry in
+tests/helpers/oracle_collisions.py (the piece narrow phase, the hull and
+shield contacts; T20 slice 20-J).
 
 Each test builds real objects, then compares the native twin
 (`combat_test_coll_*`) with the Python function over seeded random cases,
@@ -7,6 +11,9 @@ bitwise: floats by their bytes (so -0.0 != 0.0), NaN as NaN on both sides.
 A mismatch means the C++ operand order differs from the Python; never
 loosen a comparison here.
 """
+from tests.helpers import ship_members
+from tests.helpers import obj_ids  # noqa: E402
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import math
 import random
@@ -19,6 +26,7 @@ import pytest
 import _dauntless_host as _h
 from engine.appc import collision_state
 from engine.appc import collisions as C
+from tests.helpers import oracle_collisions as O
 from engine.appc import hull_bounds as hb
 from engine.appc import native_collisions
 from engine.appc import native_combat as nc
@@ -29,6 +37,7 @@ from engine.appc.ships import ShipClass
 from engine.systems.frames import shifted
 from tests.helpers.shielded_ship import make_shielded_ship
 from tests.unit.test_hull_bounds_parts import BODY_PT, WING_PT, _nif, _pose
+from tests.helpers import art_members
 
 N = 500
 NAN = float("nan")
@@ -166,7 +175,7 @@ def _ship(rng, pos=None, rock=False, immobile=False):
     # raises TypeError): the None draw keeps the default zero point, which
     # every reader treats as None's no spin. (A DebrisChunk keeps None.)
     if spin is not None:
-        s._current_angular_velocity = spin
+        ship_members.put(s, _current_angular_velocity=spin)
     if immobile:
         if rng.random() < 0.5:
             s.SetStatic(1)
@@ -216,7 +225,7 @@ def _settle():
     one clear frees ~13,000 rows with no drain and trips native_combat's
     pending-frees warning. Nothing here looks objects up by id."""
     from engine.core import ids
-    ids._registry.clear()
+    obj_ids.strong_clear()
     gc.collect()
     nc.drain(boundary=True)
 
@@ -226,7 +235,8 @@ def _offset(rng):
 
 
 def _bodies(a, b, off):
-    """_respond_pair's view: B's centre shifted into A's frame."""
+    """The deleted pair body's view (oracle_collisions): B's centre shifted
+    into A's frame."""
     ba, bb = C._resolve_body(a), C._resolve_body(b)
     if off != C._NO_OFFSET:
         bb = replace(bb, center=shifted(bb.center, off))
@@ -285,7 +295,7 @@ def _piece_answer(ans):
 
 
 def _check_overlap(a, b, off, tag):
-    want = _piece_answer(C._deepest_piece_overlap(a, b, off))
+    want = _piece_answer(O._deepest_piece_overlap(a, b, off))
     got = _h.combat_test_coll_piece_overlap(*_key(a), *_key(b), off, _k())
     assert _same(want, got), (tag, want, got)
     return want
@@ -334,7 +344,7 @@ def test_piece_overlap_exact_ties_and_cull_boundary():
 
 def _rigged(rng):
     ship = ShipClass()
-    ship._articulation_leaf = "birdofprey"
+    art_members.set_leaf(ship, "birdofprey")
     hb.cache_hull_bound_spheres(
         ship, _nif([(*WING_PT, 0.05), (*BODY_PT, 0.05)]))
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
@@ -348,8 +358,8 @@ def test_piece_overlap_posed_and_detached():
     ship = _rigged(rng)
     _pose(ship, 0.7)
     nc.push_posed_parts(ship)
-    h = ship.__dict__["_nslot"]
-    assert nc._posed_flag(ship) == 1
+    h = handle_of(ship)
+    assert _h.part_posed_flag(ship) == 1
     assert any(p[4] >= 0 for p in _h.combat_test_coll_pieces(h))
     wing_rest = hb.hull_spheres_world(ship)
 
@@ -396,7 +406,7 @@ def test_bubble_contact_matches_all_branches():
         ship.SetTranslateXYZ(*_r3(rng, -5.0, 5.0))
         _orient(rng, ship)
         if rng.random() < 0.08:
-            ship._shield_hull_box = None
+            ship_members.put(ship, _shield_hull_box=None)
         rock = _ship(rng, rock=True)
         rock.SetRadius(rng.uniform(0.1, 2.0))
         rock.SetScale(1.0)
@@ -448,13 +458,13 @@ def test_hull_contact_matches(monkeypatch):
     rng = random.Random(1234)
     seen = set()
     narrowed = {"none": 0, "miss": 0, "hit": 0}
-    real = C._deepest_piece_overlap
+    real = O._deepest_piece_overlap
 
     def _counted(*args):
         r = real(*args)
         narrowed["none" if r is None else "miss" if r == () else "hit"] += 1
         return r
-    monkeypatch.setattr(C, "_deepest_piece_overlap", _counted)
+    monkeypatch.setattr(O, "_deepest_piece_overlap", _counted)
     for i in range(N):
         a = _any_body(rng, _r3(rng, -2.0, 2.0))
         u = rng.random()
@@ -473,7 +483,7 @@ def test_hull_contact_matches(monkeypatch):
                 hb.cache_hull_bound_spheres(a, _nif([(0.0, 0.0, 0.0, 1.0)]))
         off = _offset(rng)
         ba, bb = _bodies(a, b, off)
-        want = _hull_answer(C._hull_contact(ba, bb, off))
+        want = _hull_answer(O._hull_contact(ba, bb, off))
         got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), off, _k())
         assert _same(want, got), (i, want, got)
         seen.add(want is None)
@@ -486,11 +496,11 @@ def test_hull_contact_coincident_piece_centres():
     distance, but their deepest pieces share one centre."""
     a = _plain_ship((0.0, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     b = _plain_ship((0.5, 0.0, 0.0), 2.0, [(-0.5, 0.0, 0.0, 1.0)])
-    over = C._deepest_piece_overlap(a, b, ZERO)
+    over = O._deepest_piece_overlap(a, b, ZERO)
     assert over and _p(over[0]) == _p(over[2])     # coincident centres
     _check_overlap(a, b, ZERO, "coincident")
     ba, bb = _bodies(a, b, ZERO)
-    want = _hull_answer(C._hull_contact(ba, bb, ZERO))
+    want = _hull_answer(O._hull_contact(ba, bb, ZERO))
     assert want is None
     got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), ZERO, _k())
     assert _same(want, got), got
@@ -502,7 +512,7 @@ def test_all_pieces_severed_is_a_miss_not_broad_phase():
     fall back to the bounding spheres."""
     from engine.appc import part_severance as ps
     ship = ShipClass()
-    ship._articulation_leaf = "birdofprey"
+    art_members.set_leaf(ship, "birdofprey")
     ship.SetRadius(2.0)
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05)]))
     (_c, _r, part), = ship.__dict__["_hull_bound_spheres"]
@@ -511,10 +521,10 @@ def test_all_pieces_severed_is_a_miss_not_broad_phase():
     assert hb.has_hull_bounds(ship)
     other = _plain_ship((0.5, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     for a, b in ((ship, other), (other, ship)):
-        assert C._deepest_piece_overlap(a, b, ZERO) == ()
+        assert O._deepest_piece_overlap(a, b, ZERO) == ()
         _check_overlap(a, b, ZERO, "severed")
         ba, bb = _bodies(a, b, ZERO)
-        want = _hull_answer(C._hull_contact(ba, bb, ZERO))
+        want = _hull_answer(O._hull_contact(ba, bb, ZERO))
         assert want is None
         got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), ZERO,
                                                _k())
@@ -542,7 +552,7 @@ def test_shield_contact_matches():
         ship.SetTranslateXYZ(*_r3(rng, -2.0, 2.0))
         _orient(rng, ship)
         if rng.random() < 0.1:
-            ship._shield_hull_box = None
+            ship_members.put(ship, _shield_hull_box=None)
         u = rng.random()
         if u < 0.7:
             other = _ship(rng, pos=_r3(rng, -6.0, 6.0), rock=True)
@@ -555,7 +565,7 @@ def test_shield_contact_matches():
         a, b = (ship, other) if rng.random() < 0.5 else (other, ship)
         off = _offset(rng)
         ba, bb = _bodies(a, b, off)
-        want = _shield_answer(C._shield_contact(ba, bb))
+        want = _shield_answer(O._shield_contact(ba, bb))
         got = _h.combat_test_coll_shield_contact(*_key(a), *_key(b), off, _k(),
                                                  False, -1)
         assert _same(want, got), (i, want, got)
@@ -576,7 +586,7 @@ def test_scuff_radius_matches():
 def test_chunk_row_round_trips_and_is_forgotten():
     rng = random.Random(1234)
     c = _chunk(rng)
-    key = c.__dict__["_ckey"]
+    key = _h.chunk_key(c)
     assert _h.combat_test_coll_chunk(key) is not None
     _h.chunks_clear(False)        # a release: the chunk table's (C2)
     assert _h.combat_test_coll_chunk(key) is None

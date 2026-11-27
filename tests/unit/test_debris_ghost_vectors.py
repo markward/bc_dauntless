@@ -16,8 +16,12 @@ Track C's native chunks (C2) and ghosts (C3) must replay it. Recorded by
 is BLOCKED after Task 0 (diagnose, then Mark rules), never re-recorded.
 
 The recorders' Python (the deleted engine bodies they recorded) is gone
-(Stage 11+12 Task P): the vectors can no longer be re-recorded, so the
-whole-file drift test is retired and every replay below is the contract.
+(Stage 11+12 Task P), so the whole-file drift test is retired and every
+replay below is the contract. A recording run (``DAUNTLESS_CONTRACT_RECORD``
+naming the file: ``python -m tests.helpers.debris_ghost_scenes --record``)
+writes each case from today's native run instead (rebuilt by C runtime
+phase 2 Task 4, whose tumble move onto the C game stream left the file
+unmoved). A moved vector is BLOCKED (diagnose, then Mark rules).
 """
 import pytest
 
@@ -73,7 +77,7 @@ def test_the_file_covers_every_chunk_and_ghost_path(monkeypatch):
     vis = _calls(chunks, "r")
     assert [c for _f, c in vis if c[1] == "set_visible" and c[3] is False]
     assert [c for f, c in vis if c[1] == "set_visible" and c[3] is True]
-    # The tumble axis came from the scripted rng: chunks tumble differently.
+    # The tumble axis came from the seeded stream: chunks tumble differently.
     tumbles = {tuple(c[4]) for c in chunks[1]["chunks"]}
     assert len(tumbles) == 3
     # Cap: the oldest evicted (destroyed), the cap held, the ghosted rock
@@ -107,8 +111,11 @@ def test_the_file_covers_every_chunk_and_ghost_path(monkeypatch):
 
 @pytest.mark.parametrize("name", sorted(scenes.CASES))
 def test_case_replays(name, monkeypatch):
-    """Today's case against the file."""
+    """Today's case against the file (or, recording, into it)."""
     live = _run(name, monkeypatch)
+    if cv.recording(FILE):
+        cv.record_case(FILE, name, live, scenes.FORMAT)
+        return
     stored = cv.load(FILE)["cases"][name]
     where = cv.first_difference(stored, live)
     assert where is None, "%s moved at %s:\n  vector: %r\n  run:    %r" % (

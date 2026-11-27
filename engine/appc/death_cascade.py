@@ -22,7 +22,7 @@ that damaged nothing at all.
 
 WHY THIS IS REIMPLEMENTED RATHER THAN CALLED. `Effects.ObjectExploding` would be
 the faithful thing to invoke, but it calls `SetLifeTime`, which registers the
-ship with `engine.appc.object_lifetime`, whose `_expire` calls
+ship with `engine.appc.object_lifetime`, whose C expiry calls
 `ship_death.retire` -> `_mark_dead` -> a SECOND `ET_OBJECT_DESTROYED` broadcast
 racing the one `ship_death` fires at the end of its own throes. 24 SDK missions
 do kill-detection on those events, so double-firing them is a correctness bug,
@@ -32,7 +32,12 @@ clears on mission swap. Since native App layer Stage 9+10 Task C1 that tick
 is C (native/src/host/death_walk_core.h cascade_advance: `elapsed`, the
 blast index, the sound throttle, the final barrage), calling `_fire_blast`
 per due blast and `_fire_final` once; `begin` returns the plan for the
-native entry.
+native entry. Since C runtime phase 2 Task 12 slice 3 the rolls, the plan
+and the blast are C too (native/src/host/death_native.h THE THROES); the
+presentation the blast calls out to (the fireball, the light, the sound)
+stays here: SDK Effects calls in the presentation scope. The final
+barrage is C since Ruling OVR-1 slice 4d (death_native.h THE FINAL
+BARRAGE), calling the same three back by name.
 
 The damage call goes straight to `ship.AddDamage` rather than through BC's
 `DamageableObject_GetObjectByID(...)` round-trip: that lookup exists only
@@ -43,8 +48,9 @@ See engine/appc/visible_damage.py (ADD_DAMAGE_*) for the hole size and wear.
 
 RANDOM STREAMS (presentation RNG, docs/reference/engine/native-combat/rng-map.md
 §7.4). The throes, the blast plan and each blast's damage roll are gameplay and
-draw BC's stream (GetRandomNumber). A damaging blast's point is gameplay too
-(the module random, through GetRandomPointOnModel), and so is its size: the
+draw BC's stream (GetRandomNumber: the one C game stream,
+native/src/host/game_rng.h). A damaging blast's point is gameplay too (the
+same stream, through GetRandomPointOnModel), and so is its size: the
 size scales the hole (visible_damage.hole_scale), and the hole feeds hull
 breakup (hull_breakup.after_wear: part severing, the subsystems inside it,
 collidable debris), so it draws BC's stream right after the damage roll.
@@ -57,23 +63,21 @@ before it.
 """
 import _dauntless_host as _h
 
-import engine.dev_mode as dev_mode
 from engine.appc import presentation_rng
-from engine.core import frame_profiler
 
-# ── BC constants (Effects.py) ────────────────────────────────────────────────
-THROES_MIN = 5.0          # random(100)/10.0 + 5.0 -> [5.0, 15.0)
+# ── BC constants (Effects.py): their C home is death_native.cc ──────────────
+THROES_MIN = _h.DEATH_THROES_MIN  # random(100)/10.0 + 5.0 -> [5.0, 15.0)
 THROES_MAX = 15.0
-LIFETIME_UNSET = 1.0e6    # BC's "lifetime has not been set yet" sentinel
+LIFETIME_UNSET = _h.DEATH_LIFETIME_UNSET  # BC's "lifetime has not been set yet" sentinel
 
-BLAST_SPACING_UNIT = 0.15   # fExplosionTime += random(4) * 0.15
-BLAST_SPACING_STEPS = 4     # GetRandomNumber(4) -> 0..3
+BLAST_SPACING_UNIT = _h.DEATH_BLAST_SPACING_UNIT  # fExplosionTime += random(4) * 0.15
+BLAST_SPACING_STEPS = _h.DEATH_BLAST_SPACING_STEPS  # GetRandomNumber(4) -> 0..3
 
-DAMAGE_CHANCE_IN_10 = 3        # if random(10) < 3
-DAMAGE_RADIUS_FRACTION = 0.25  # fRadius / 4.0
-DAMAGE_STRENGTH = 600.0        # the "major hull breach" authored tier
+DAMAGE_CHANCE_IN_10 = _h.DEATH_DAMAGE_CHANCE_IN_10  # if random(10) < 3
+DAMAGE_RADIUS_FRACTION = _h.DEATH_DAMAGE_RADIUS_FRACTION  # fRadius / 4.0
+DAMAGE_STRENGTH = _h.DEATH_DAMAGE_STRENGTH  # the "major hull breach" authored tier
 
-BLAST_SIZE_FRACTION = 0.25   # CreateDebrisExplosion(fRadius * 0.25, ...)
+BLAST_SIZE_FRACTION = _h.DEATH_BLAST_SIZE_FRACTION  # CreateDebrisExplosion(fRadius * 0.25, ...)
 
 # ── Blast size tiers: a DELIBERATE departure from BC (Ruling 5, 2026-10-21) ──
 # BC sizes every blast at fRadius * 0.25 and every hole at 600; Mark found the
@@ -117,7 +121,7 @@ def reset_blast_size_tiers() -> None:
     BLAST_SIZE_TIERS = DEFAULT_BLAST_SIZE_TIERS
 
 
-BLAST_LIFE = 1.5             # fLife argument to CreateDebrisExplosion
+BLAST_LIFE = _h.DEATH_BLAST_LIFE  # fLife argument to CreateDebrisExplosion (1.5)
 
 # ── Fireball timing: OVERRIDES of the SDK helper, tuned by eye ───────────────
 # `Effects.CreateDebrisExplosion` hardcodes SetEmitLife(1.5) and emits every
@@ -138,7 +142,7 @@ PUFF_LIFE = 1.0            # per-puff life = the ANIMATION duration. The rendere
                            # doubles the frame rate.
 PUFF_EMIT_INTERVAL = 0.2   # SDK CreateDebrisExplosion's own emit frequency
 PUFFS_MIN = 1              # puffs per blast, rolled per blast so explosions
-PUFFS_MAX = 5              # vary between small pops and fuller bursts
+PUFFS_MAX = _h.DEATH_PUFFS_MAX  # (5) vary between small pops and fuller bursts
 # "don't play a sound for every explosion, or we end up flooding all the 3D
 # sound handles" (0.4 s), and the big finish at fTotalLifeLeft - 2.5: the C
 # walk's constants (death_walk_core.h kSoundMinGap, kFinalBarrageLead).
@@ -148,155 +152,34 @@ FINAL_BARRAGE_LEAD = _h.DEATH_FINAL_BARRAGE_LEAD
 # A zero roll from GetRandomNumber(4) advances BC's loop by nothing, so its
 # worst case is unbounded. BC tolerates that; we cap it. The cap is ~3x the
 # expected count for the longest window (15 s / 0.225 s mean ~= 67).
-MAX_BLASTS = 200
+MAX_BLASTS = _h.DEATH_MAX_BLASTS
 
 
-def _rand(n: int) -> int:
-    """BC's RNG, so the cascade draws from the same stream the SDK does."""
-    import App
-    return App.g_kSystemWrapper.GetRandomNumber(n)
+# THE BODIES ARE C (C runtime phase 2 Task 12 slice 3; native/src/host/
+# death_native.h THE THROES), statement for statement, on the same streams
+# in the same order: roll_duration(ship, rand=None) (a set lifetime <= 1e6
+# honoured, else rand(100) / 10 + THROES_MIN), plan(duration, rand=None)
+# (BLAST_SPACING_UNIT x rand(BLAST_SPACING_STEPS), at most MAX_BLASTS),
+# begin(ship, duration, rand=None) (the plan ship_death.begin hands the walk),
+# roll_blast_scale(rand) (two draws against BLAST_SIZE_TIERS, read at use)
+# and _fire_blast(ship, sound_ok, rand=None) (one blast: the damage roll
+# first, the point, the size, AddDamage under the hole scale, then this
+# module's _debris_explosion / _light / _death_sound by name; raise-safe).
+# `rand` None is BC's stream (the C GetRandomNumber).
+roll_duration = _h.death_roll_duration
+plan = _h.death_plan
+begin = _h.death_begin_plan
+roll_blast_scale = _h.death_roll_blast_scale
+_fire_blast = _h.death_fire_blast
 
 
-def roll_duration(ship, rand=None) -> float:
-    """The ship's death window, BC's way: honour an already-set lifetime,
-    otherwise roll 5-15 s.
-
-    A mission that set one means it (E7M1's doomed freighter uses 4.0), and BC
-    keys off the >1e6 sentinel rather than a null check.
-    """
-    rand = rand or _rand
-    try:
-        life = float(ship.GetLifeTime())
-    except Exception:
-        life = LIFETIME_UNSET * 10.0
-    if life > LIFETIME_UNSET:
-        return float(rand(100)) / 10.0 + THROES_MIN
-    return life
-
-
-def roll_blast_scale(rand) -> float:
-    """One blast's size multiplier from BLAST_SIZE_TIERS: two draws of
-    `rand`, which the caller chooses. A damaging blast's size scales its
-    hole, which feeds hull breakup (part severing, the subsystems inside,
-    collidable debris), so `_fire` passes BC's stream (S1); a blast that only
-    shows passes the presentation generator."""
-    pick = rand(1000) / 1000.0
-    acc = 0.0
-    for p, lo, hi in BLAST_SIZE_TIERS:
-        acc += p
-        if pick < acc:
-            break
-    return lo + (hi - lo) * (rand(1001) / 1000.0)
-
-
-def plan(duration: float, rand=None) -> list:
-    """The blast times for a death window, spaced BC's way.
-
-    Returns offsets in seconds from the start of the throes; the first is
-    always 0.0 (BC enters the loop at fExplosionTime = 0).
-    """
-    rand = rand or _rand
-    times = []
-    t = 0.0
-    while t < duration and len(times) < MAX_BLASTS:
-        times.append(t)
-        t += rand(BLAST_SPACING_STEPS) * BLAST_SPACING_UNIT
-    return times
-
-
-def begin(ship, duration: float, rand=None) -> list:
-    """Plan a cascade for `ship` over `duration` seconds: the blast times
-    (`plan`, BC's stream unless `rand`). ship_death.begin hands them to the
-    native entry (`_h.death_begin`), whose walk fires them."""
-    return plan(float(duration), rand)
-
-
-def _fire_blast(ship, sound_ok: bool, rand=None) -> None:
-    """One explosion of the cascade: roll whether it damages, sample a point
-    on the hull, maybe damage it there, then play the debris explosion (and
-    maybe a sound) at it. The native walk calls it per due blast, with the
-    sound throttle's verdict and the plan's stream (None: BC's, `_rand`).
-
-    The damage roll comes before the point (BC samples the point first): a
-    damaging blast's point is gameplay and is drawn from the module random,
-    a non-damaging one's only shows and is drawn from the presentation
-    generator, so how many blasts merely show never shifts a gameplay roll.
-    A damaging blast's fireball is at its hole: the one point serves both.
-    The size follows the same split (S1 for a damaging blast, after its
-    damage roll; P for one that only shows).
-
-    The damage is done BEFORE the VFX deliberately: a missing effect backend
-    must never cost the ship its damage. Raise-safe as a whole -- death logic
-    cannot depend on VFX succeeding.
-    """
-    rand = rand or _rand
-    try:
-        damaging = rand(10) < DAMAGE_CHANCE_IN_10
-        with frame_profiler.scope("casc.point"):
-            if damaging:
-                point = ship.GetRandomPointOnModel()
-            else:
-                with presentation_rng.scope():
-                    point = ship.GetRandomPointOnModel()
-        radius = float(ship.GetRadius())
-        # A damaging blast's size scales its hole, which can sever a part
-        # (hull_breakup: subsystems destroyed, collidable debris), so it is
-        # gameplay and draws S1 right after the damage roll. A blast that
-        # only shows sizes its fireball and light alone: P.
-        m = roll_blast_scale(rand if damaging else presentation_rng.rand)
-
-        if damaging:
-            from engine.appc import visible_damage
-            with frame_profiler.scope("casc.add_damage"), visible_damage.hole_scale(m):
-                ship.AddDamage(point, radius * DAMAGE_RADIUS_FRACTION, DAMAGE_STRENGTH)
-
-        with frame_profiler.scope("casc.explosion"):
-            _debris_explosion(ship, point, radius * BLAST_SIZE_FRACTION * m)
-        with frame_profiler.scope("casc.light"):
-            _light(ship, radius * BLAST_SIZE_FRACTION * m)
-        if sound_ok:
-            with frame_profiler.scope("casc.sound"):
-                _death_sound(ship)
-    except Exception as _e:
-        dev_mode.log_swallowed("death cascade blast", _e)
-
-
-def _fire_final(ship) -> None:
-    """BC's closing barrage: sparks plus full-ship-radius explosions at fresh
-    points, two more of them above the MEDIUM effect level. Presentation
-    only, so every draw in it (the points, the SDK sparks and sound) is the
-    presentation generator's. The native walk calls it once per death."""
-    try:
-        radius = float(ship.GetRadius())
-        import App
-        import Effects
-
-        pSet = ship.GetContainingSet()
-        root = pSet.GetEffectRoot() if pSet is not None else None
-
-        count = 2
-        if App.EffectController_GetEffectLevel() >= App.EffectController.MEDIUM:
-            count = 4
-        # The points and the SDK builders draw in the scope; the actions
-        # play outside it, so nothing Play() dispatches inline draws from P.
-        with presentation_rng.scope():
-            point = ship.GetRandomPointOnModel()
-            actions = [Effects.CreateDebrisSparks(1.0, point, 0, root)]
-            for _ in range(count):
-                actions.append(Effects.CreateDebrisExplosion(
-                    radius, BLAST_LIFE, ship.GetRandomPointOnModel(), 1, root))
-        for action in actions[1:]:
-            # Same animation speed as every other blast — a finale that
-            # plays at a different frame rate reads as a different effect.
-            # It does get the full puff count: this is the one that should
-            # be big.
-            _tune(action, PUFFS_MAX)
-        for action in actions:
-            action.Play()
-        _light(ship, radius)
-        _death_sound(ship)
-    except Exception as _e:
-        dev_mode.log_swallowed("death cascade final barrage", _e)
+# The final barrage is C too (Ruling OVR-1 slice 4d; death_native.h THE
+# FINAL BARRAGE): BC's closing sparks plus full-ship-radius explosions at
+# fresh points, two more above the MEDIUM effect level, built in the
+# presentation scope and played outside it, then this module's _tune /
+# _light / _death_sound by name; raise-safe ("death cascade final barrage").
+# The death walk calls the C function; this name is its binding.
+_fire_final = _h.death_fire_final
 
 
 def _debris_explosion(ship, point, size, rand=None) -> None:

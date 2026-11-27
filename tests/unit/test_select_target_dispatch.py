@@ -10,6 +10,8 @@ from engine.appc.ai import (
 from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -30,8 +32,8 @@ def _kitted_ship(x, y, z):
     shield percentages off every ShipClass target) doesn't NPE. Mirrors
     the rating-test pattern in test_select_target_rating._make_target_ship_at."""
     s = ShipClass(); s.SetTranslateXYZ(x, y, z)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
-    s._shield_subsystem = ShieldSubsystem("Shd")
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(s, _shield_subsystem=ShieldSubsystem("Shd"))
     return s
 
 
@@ -54,7 +56,7 @@ def _wire_select_target(ours, *target_names):
     # SDK's Update gates pShip.SetTarget on pCodeAI.HasFocus(); ai_driver
     # owns focus in normal play. In a headless unit test we grant focus
     # directly so the SetTarget dispatch path runs.
-    pp._has_focus = True
+    ai_fields.set(pp, "_has_focus", True)
     grp = ObjectGroup()
     for n in target_names:
         grp.AddName(n)
@@ -115,7 +117,7 @@ def test_update_dispatches_set_target_to_contained_leaf_with_registered_function
         def SetObj(self, name):
             received.append(name)
 
-    leaf._script_instance = _Inst()
+    ai_fields.set(leaf, "_script_instance", _Inst())
     leaf.RegisterExternalFunction("SetTarget", {"FunctionName": "SetObj"})
     pp.SetContainedAI(leaf)
 
@@ -139,7 +141,7 @@ def test_unregistered_set_target_hook_is_not_dispatched():
         def SetObj(self, name):
             received.append(name)
 
-    leaf._script_instance = _Inst()
+    ai_fields.set(leaf, "_script_instance", _Inst())
     leaf.RegisterExternalFunction("SetTarget", {"FunctionName": "SetObj"})
     leaf.UnregisterExternalFunction("SetTarget", None)
     pp.SetContainedAI(leaf)

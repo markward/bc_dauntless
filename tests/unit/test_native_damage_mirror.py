@@ -17,9 +17,10 @@ hold, pushed at every writer.
                     stock rules the class follows, is_ship_class 0 for an
                     object whose hit the native chain hands to Python
 
-Each writer is checked against the row itself (combat_dump), and the audit
-(audit_mirror) must agree.
+Each writer is checked against the row itself (combat_dump).
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -48,22 +49,18 @@ pytestmark = pytest.mark.skipif(
 def _native():
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     yield
     nc.reset()
 
 
 def _row(obj):
-    return _h.combat_dump(obj.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(obj))
 
 
 def _hexes(values):
     return [float(v).hex() for v in values]
 
-
-def _clean():
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def _ship():
@@ -92,9 +89,9 @@ def _faces(sh):
 
 
 def _want(sh):
-    return (_hexes(sh._current_shields), _hexes(sh._max_shields),
-            [0.0 if r is None else float(r) for r in sh._ramp_fraction],
-            [0 if r is None else 1 for r in sh._ramp_fraction])
+    return (_hexes(_sm.get(sh, '_current_shields')), _hexes(_sm.get(sh, '_max_shields')),
+            [0.0 if r is None else float(r) for r in _sm.get(sh, '_ramp_fraction')],
+            [0 if r is None else 1 for r in _sm.get(sh, '_ramp_fraction')])
 
 
 def _same(sh):
@@ -102,7 +99,6 @@ def _same(sh):
     want = _want(sh)
     assert (_hexes(cur), _hexes(mx), _hexes(ramp), rset) == (
         want[0], want[1], _hexes(want[2]), want[3])
-    _clean()
 
 
 # ── The seven face writers ───────────────────────────────────────────────────
@@ -156,13 +152,11 @@ def test_the_regen_pushes_every_face():                        # W6
     _same(sh)
 
 
-def test_apply_damage_pushes_the_face():                       # W7
-    sh = _ship().GetShields()
-    sh.ApplyDamage(0, 350.0)
-    assert _faces(sh)[0][0] == 650.0
-    sh.ApplyDamage(5, 5000.0)           # the overdraw branch
-    assert _faces(sh)[0][5] == 0.0
-    _same(sh)
+# Retired (C runtime phase 2 Task 12): test_apply_damage_pushes_the_face (W7)
+# drove ShieldSubsystem.ApplyDamage, deleted with combat._apply_hit; the hit's
+# ramp writes the face on its row (damage.h): native/tests/combat/
+# damage_test.cc TheLinearBandPassesAShareThrough / AnOverdrawEmptiesTheFace
+# AndBleedsTheRest, tests/unit/test_shield_subsystem.py's ramp tests.
 
 
 # ── Subsystem and ship fields ───────────────────────────────────────────────
@@ -171,13 +165,12 @@ def test_threshold_invincible_and_critical_are_mirrored():
     ship = _ship()
     sensor = ship.GetSensorSubsystem()
     sensor.SetCondition(20.0)           # disabled: the state machine moved
-    assert _row(sensor)["_threshold_state"] == sensor._threshold_state == 1
+    assert _row(sensor)["_threshold_state"] == _sm.get(sensor, '_threshold_state') == 1
     sensor.SetInvincible(1)
     sensor.SetCritical(1)
     row = _row(sensor)
     assert (row["_invincible"], row["_critical"]) == (1, 1)
     assert _row(ship.GetHull())["_critical"] == 1     # HullSubsystem's own
-    _clean()
 
 
 def test_repair_queue_membership_is_mirrored():
@@ -188,11 +181,10 @@ def test_repair_queue_membership_is_mirrored():
     sensor.SetCondition(50.0)
     from engine.appc import effect_queue
     effect_queue.boundary()             # REPAIR_ADD delivered: queued
-    assert sensor._in_repair_queue is True
+    assert _sm.get(sensor, "_in_repair_queue") is True
     assert _row(sensor)["_in_repair_queue"] == 1
-    bay._queue = ()                     # owned (Stage 7b): a whole write
+    _sm.put(bay, _queue=())                     # owned (Stage 7b): a whole write
     assert _row(sensor)["_in_repair_queue"] == 0
-    _clean()
 
 
 def test_condition_watchers_are_mirrored():
@@ -211,41 +203,6 @@ def test_condition_watchers_are_mirrored():
     assert _row(sensor)["comb_watch_value"] == 0.3
     watcher.RemoveRangeCheck(cid)
     assert _row(sensor)["cond_watch_checks"] == 0
-    _clean()
-
-
-def test_the_audit_checks_an_adopted_watcher_by_its_check_count_only(
-        monkeypatch):
-    """Stage 3d spec §5 (final review M7): the row owns an adopted
-    watcher's value, so the audit does not compare it (it would compare the
-    row with itself); a check added behind the watcher's methods is still
-    caught."""
-    sensor = _ship().GetSensorSubsystem()
-    watcher = sensor.GetConditionWatcher()
-    sensor.GetCombinedPercentageWatcher()
-    real = nc._cond_watch_state
-    monkeypatch.setattr(nc, "_cond_watch_state",
-                        lambda sub, which: (real(sub, which)[0], 99.0))
-    _clean()
-    watcher.__dict__["_checks"][object()] = None     # behind its methods
-    nc.audit_mirror()
-    assert nc.audit_failures() == [("SensorSubsystem", "cond_watch_checks")]
-
-
-def test_a_watcher_the_chain_cannot_stand_in_for_raises():
-    """Stage 3e spec §2.7: before it such a watcher read -1 and the chain
-    handed the subsystem's writes to Python."""
-    class Odd(FloatRangeWatcher):
-        pass
-    sensor = _ship().GetSensorSubsystem()
-    with pytest.raises(TypeError):
-        sensor._condition_watcher = Odd()
-    assert _row(sensor)["cond_watch_checks"] == -2
-    sensor._condition_watcher = FloatRangeWatcher()
-    assert _row(sensor)["cond_watch_checks"] == 0
-    sensor._condition_watcher = None
-    assert _row(sensor)["cond_watch_checks"] == -2
-    _clean()
 
 
 def test_hurtable_and_the_class_flags_are_mirrored():
@@ -254,13 +211,12 @@ def test_hurtable_and_the_class_flags_are_mirrored():
     ship.SetHurtable(0)
     assert _row(ship)["_hurtable"] == 0
     assert _row(ship)["is_ship_class"] == 1
-    assert _row(ship.GetSensorSubsystem())["dmg_class"] == nc.DMG_LEAF
-    assert _row(ship.GetShields())["dmg_class"] == nc.DMG_LEAF
+    assert _row(ship.GetSensorSubsystem())["dmg_class"] == 0
+    assert _row(ship.GetShields())["dmg_class"] == 0
     system = ws.PhaserSystem("Phasers")
-    assert _row(system)["dmg_class"] == nc.DMG_AGGREGATE
+    assert _row(system)["dmg_class"] == 1
     tube = ws.TorpedoTube("Tube")
-    assert _row(tube)["dmg_class"] == nc.DMG_LEAF
-    _clean()
+    assert _row(tube)["dmg_class"] == 0
 
 
 def test_a_class_overriding_the_chain_is_not_flagged():
@@ -270,8 +226,7 @@ def test_a_class_overriding_the_chain_is_not_flagged():
     class Patched(ShipSubsystem):
         def GetConditionPercentage(self):
             return 0.5
-    assert _row(Patched("odd"))["dmg_class"] == nc.DMG_LEAF
-    _clean()
+    assert _row(Patched("odd"))["dmg_class"] == 0
 
 
 # ── What K2 and K3 read to apply a hit in the kernel (native damage Task 4) ──
@@ -304,7 +259,6 @@ def test_a_banks_pulse_inputs_are_mirrored():
     bank.SetDamageRadiusFactor(0.125)
     assert float(_row(bank)["_damage_radius_factor"]).hex() == \
         (0.125).hex()
-    _clean()
 
 
 def test_a_torpedos_hit_inputs_are_mirrored():
@@ -323,10 +277,9 @@ def test_a_torpedos_hit_inputs_are_mirrored():
             _hexes((412.5, 0.3125))
         # The launch's damage scale (weapon_subsystems: `torp._damage =
         # float(torp._damage) * scale`) is a plain write: pushed too.
-        t._damage = float(t._damage) * 1.5
+        _sm.put(t, _damage=float(_sm.get(t, '_damage')) * 1.5)
         d = _h.combat_torp_dump(t.__dict__["_k3_row"])
         assert float(d["damage"]).hex() == (412.5 * 1.5).hex()
-        _clean()
     finally:
         projectiles.expire(t)
 
@@ -345,4 +298,3 @@ def test_a_ships_invincible_and_splash_are_mirrored():
         _hexes((150.0, 7.5))
     ship.SetInvincible(0)
     assert _row(ship)["_invincible"] == 0
-    _clean()

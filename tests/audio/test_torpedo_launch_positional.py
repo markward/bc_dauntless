@@ -22,10 +22,12 @@ launch position, and a later attached_sources.pump() follows the torpedo as
 it moves -- proving AttachToNode (not a one-shot position snapshot) is what's
 wired up.
 """
+from tests.helpers import sub_members as _sm
 import os
 import struct
 
 import pytest
+from tests.helpers import ship_members
 
 os.environ.setdefault("OPEN_STBC_AUDIO", "0")
 _dauntless_host = pytest.importorskip("_dauntless_host")
@@ -71,13 +73,13 @@ def _tube_on_ship_away_from_origin():
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(prop)
-    parent._parent_ship = ship
-    ship._torpedo_system = parent
+    _sm.put(parent, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=parent)
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._max_ready = 1
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     parent.AddChildSubsystem(tube)
     return tube, ship
 
@@ -114,7 +116,7 @@ def test_launch_sound_tracks_the_torpedo_in_flight(audio):
 
     # Advance the torpedo the way projectiles.update_all does (position +=
     # velocity * dt), then pump attached sources exactly like host_loop does.
-    advanced = torp.GetTranslate() + torp._velocity * 1.0
+    advanced = torp.GetTranslate() + _sm.get(torp, '_velocity') * 1.0
     torp.SetTranslateXYZ(advanced.x, advanced.y, advanced.z)
 
     _dauntless_host.audio.clear_command_log()

@@ -111,28 +111,42 @@ std::vector<std::int64_t> TorpedoScan::incoming(
         const double* p = store_.at(r.xi).pos;
 
         // projectiles._closing_time, operation for operation.
-        const double dx = (p[0] + off[0]) - obs[0];
-        const double dy = (p[1] + off[1]) - obs[1];
-        const double dz = (p[2] + off[2]) - obs[2];
-        const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const double local[3] = {p[0] + off[0], p[1] + off[1], p[2] + off[2]};
+        double d[3];
+        const double dist = closing_distance(local, obs, d);
         double t;
         if (dist < 1e-6) {
             t = 0.0;                           // already on top of us
         } else {
-            const double rx = r.vel[0] - obs_vel[0];
-            const double ry = r.vel[1] - obs_vel[1];
-            const double rz = r.vel[2] - obs_vel[2];
-            const double inv = 1.0 / dist;
-            const double tx = dx * inv;
-            const double ty = dy * inv;
-            const double tz = dz * inv;
-            const double closing = -(rx * tx + ry * ty + rz * tz);
-            if (closing <= 1e-6) continue;     // not approaching
-            t = dist / closing;
+            const std::optional<double> eta = closing_eta(d, dist, r.vel, obs_vel);
+            if (!eta) continue;                // not approaching
+            t = *eta;
         }
         if (t <= threshold) out.push_back(r.id);
     }
     return out;
+}
+
+double closing_distance(const double p[3], const double obs[3], double d[3]) {
+    d[0] = p[0] - obs[0];
+    d[1] = p[1] - obs[1];
+    d[2] = p[2] - obs[2];
+    return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+std::optional<double> closing_eta(const double d[3], double dist,
+                                  const double torp_vel[3],
+                                  const double obs_vel[3]) {
+    const double rx = torp_vel[0] - obs_vel[0];
+    const double ry = torp_vel[1] - obs_vel[1];
+    const double rz = torp_vel[2] - obs_vel[2];
+    const double inv = 1.0 / dist;
+    const double tx = d[0] * inv;
+    const double ty = d[1] * inv;
+    const double tz = d[2] * inv;
+    const double closing = -(rx * tx + ry * ty + rz * tz);
+    if (closing <= 1e-6) return std::nullopt;
+    return dist / closing;
 }
 
 TorpedoScan& torpedo_scan() {

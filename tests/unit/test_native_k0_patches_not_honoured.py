@@ -15,7 +15,13 @@ seen by K0 (the native arm matches the unpatched native arm).
 This file replaces test_native_k0_override_guard.py, whose tests asserted
 the opposite (the guard's hand-backs, its class-verdict and object caches).
 """
+from tests.helpers import watcher_members
+from tests.helpers import sub_members as _sm
+import contextlib
+
 import pytest
+
+from tests.helpers import built_as
 
 import App
 
@@ -45,9 +51,14 @@ def _switch():
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
-def _swap_class(obj, cls):
-    obj.__class__ = cls
-    nc.reclassify(obj)          # the row's class flags (both arms)
+def _built_as(name, cls):
+    """A build context (run_both's `build`): every `name` the engine
+    constructs from engine.appc.<module> is `cls`, constructed directly (T20
+    slice 20-Xb X-6: no class change exists in the engine; reclassify, the
+    deleted swap's re-push, is gone)."""
+    from engine.appc import ships, subsystems
+    module = ships if name == "ShipClass" else subsystems
+    return lambda: built_as.constructing(module, name, cls)
 
 
 # Each spy records (tick, label) into the arm's own log and delegates, so
@@ -57,7 +68,10 @@ _LOG = []
 
 def _spied(real):
     def f(self, *args):
-        _LOG[-1].append(type(self).__name__)
+        # A call while the world is built (the object constructed as the
+        # spy class: T20 slice 20-Xb X-6) is the build's, before any log.
+        if _LOG:
+            _LOG[-1].append(type(self).__name__)
         return real(self, *args)
     return f
 
@@ -78,22 +92,22 @@ def _drain_banks(w):
     """Galaxy's first bank firing nearly dry: it depletes (its StopFiring)
     and then recharges (UpdateCharge, the system's IsOn)."""
     bank = w.weapons("Galaxy", PHASER)[0]
-    bank._firing = True
-    bank._beam_on_countdown = 0.0
-    bank._charge_level = 0.01
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _beam_on_countdown=0.0)
+    _sm.put(bank, _charge_level=0.01)
     for b in w.weapons("Galaxy", PHASER)[1:]:
         b.SetChargeLevel(0.0)
 
 
 def _reloading_tubes(w):
     for tube in w.weapons("Galaxy", TORPEDO):
-        tube._reload_delay = 0.4
+        _sm.put(tube, _reload_delay=0.4)
         tube.SetNumReady(0)
 
 
 def _class_update_charge(w):
     _drain_banks(w)
-    _swap_class(w.weapons("Galaxy", PHASER)[1], _SpyBank)
+    assert type(w.weapons("Galaxy", PHASER)[1]) is _SpyBank
 
 
 def _instance_update_charge(w):
@@ -137,7 +151,7 @@ def _watcher_update(w):
     real = FloatRangeWatcher._update
 
     def patched(self, value):
-        if isinstance(self.__dict__.get("_owner"), ws.PulseWeapon):
+        if isinstance(watcher_members.get(self)["owner"], ws.PulseWeapon):
             _LOG[-1].append("watcher")
         real(self, value)
     w.mp.setattr(FloatRangeWatcher, "_update", patched)
@@ -164,40 +178,43 @@ def _system_instance_is_on(w):
 
 def _ship_class_getter(w):
     _drain_banks(w)
-    _swap_class(w.ships["Galaxy"], _SpyShip)
+    assert type(w.ships["Galaxy"]) is _SpyShip
 
 
 def _magazine_get_available(w):
     torps = w.ships["Vorcha"].GetTorpedoSystem()
     for tube in w.weapons("Vorcha", TORPEDO):
-        tube._reload_delay = 0.4
+        _sm.put(tube, _reload_delay=0.4)
         tube.SetNumReady(0)
-    _swap_class(torps.GetCurrentAmmoType(), _SpyAmmo)
+    assert type(torps.GetCurrentAmmoType()) is _SpyAmmo
+
+
+_class_update_charge.build = _built_as("PhaserBank", _SpyBank)
+_ship_class_getter.build = _built_as("ShipClass", _SpyShip)
+_magazine_get_available.build = _built_as("TorpedoAmmoType", _SpyAmmo)
 
 
 PATCHES = {
+    "watcher_update": _watcher_update,
+    "system_instance_is_on": _system_instance_is_on,
+    "ship_class_getter": _ship_class_getter,
+}
+
+# The weapon methods whose Python bodies the oracle holds FROZEN (C runtime
+# phase 2 Task 11: UpdateCharge and the StopFiring it reaches are the C K0
+# step since, so the reference no longer calls the class's method either):
+# a patch of them is seen by neither arm.
+FROZEN = {
     "class_update_charge": _class_update_charge,
     "instance_update_charge": _instance_update_charge,
     "class_stop_firing": _class_stop_firing,
-    "watcher_update": _watcher_update,
-    "mixin_update_charge": _mixin_update_charge,
-    "system_instance_is_on": _system_instance_is_on,
-    "ship_class_getter": _ship_class_getter,
+    # C runtime phase 2 Task 11c: TorpedoAmmoType.GetAvailable is a C method
+    # (ammo_native.h), so the reload gate (weapons_native.cc reload_denied,
+    # both arms' path) calls the C function, not a subclass's override.
     "magazine_get_available": _magazine_get_available,
 }
 
-# Half K0's: Python's ReloadTorpedo calls `_broadcast_reload` (which, inside
-# the effect scope, queues TORPEDO_RELOAD), and the queue's delivery calls
-# it again to post the event (effect_queue.py). K0 stands in for the first
-# call -- not honoured -- while the delivery, the same in both arms, still
-# calls the patch.
-DELIVERED = {
-    "class_broadcast_reload": _class_broadcast_reload,
-    "instance_broadcast_reload": _instance_broadcast_reload,
-}
-
-
-def _run(monkeypatch, patch_setup):
+def _run(monkeypatch, patch_setup, reference_calls=True):
     calls = {}
 
     def setup(w):
@@ -219,10 +236,12 @@ def _run(monkeypatch, patch_setup):
 
     try:
         _ref, _nat, counts = run_both(monkeypatch.context,
-                                      lambda w, t: None, 60, setup=setup)
+                                      lambda w, t: None, 60, setup=setup,
+                                      build=getattr(patch_setup, "build", None))
     finally:
         _LOG.clear()
-    assert calls[False], "the Python reference never called the patch"
+    if reference_calls:
+        assert calls[False], "the Python reference never called the patch"
     assert "override" not in counts["k0_refusals"], counts
     assert not any(counts["k0_refusals"].values()), counts
     assert counts["k0_steps"] > 0, counts
@@ -237,11 +256,22 @@ def test_a_patched_k0_method_is_not_honoured(monkeypatch, patch):
     assert calls[True] == [], calls[True][:5]
 
 
-@pytest.mark.parametrize("patch", sorted(DELIVERED))
-def test_a_patched_reload_broadcast_is_called_at_delivery(monkeypatch,
-                                                         patch):
-    calls = _run(monkeypatch, DELIVERED[patch])
-    assert calls[True] and 2 * len(calls[True]) == len(calls[False]), calls
+@pytest.mark.parametrize("patch", sorted(FROZEN))
+def test_a_patched_frozen_method_is_seen_by_neither_arm(monkeypatch, patch):
+    """The oracle runs its frozen copy and K0 its C step: neither calls the
+    class's patched UpdateCharge / StopFiring, and both arms agree."""
+    calls = _run(monkeypatch, FROZEN[patch], reference_calls=False)
+    assert calls[False] == [] and calls[True] == [], calls
+
+
+def test_the_reload_broadcast_is_a_native_delivery():
+    """C runtime phase 2 Task 11: TORPEDO_RELOAD is delivered natively
+    (weapons_native.h); TorpedoTube has no Python `_broadcast_reload` a
+    patch could reach (the two former delivery-patch cases)."""
+    from engine.appc import effect_queue
+    assert not hasattr(ws.TorpedoTube, "_broadcast_reload")
+    with pytest.raises(RuntimeError, match="delivered natively"):
+        effect_queue._DELIVER[effect_queue.TORPEDO_RELOAD]()
 
 
 class _AlwaysOnPhasers(ws.PhaserSystem):
@@ -249,15 +279,14 @@ class _AlwaysOnPhasers(ws.PhaserSystem):
         return 1
 
 
-def _native_log(mp_factory, setup, script, ticks):
+def _native_log(mp_factory, setup, script, ticks, build=None):
     with mp_factory() as mp:
-        w = World(mp, True, "k0_patched")
+        with (build() if build is not None else contextlib.nullcontext()):
+            w = World(mp, True, "k0_patched")
         try:
             setup(w)
             for t in range(ticks):
                 w.tick(before=lambda w, t=t: script(w, t))
-            nc.audit_mirror()
-            assert nc.audit_failures() == []
             banks = {w.label(b) for b in w.weapons("Galaxy", PHASER)}
             return w.log, nc.counts(), banks
         finally:
@@ -277,13 +306,14 @@ def test_a_patch_that_changes_an_answer_is_not_seen(monkeypatch):
                 bank.SetChargeLevel(0.0)
 
     def patched(w):
-        _swap_class(w.ships["Galaxy"].GetPhaserSystem(), _AlwaysOnPhasers)
+        assert type(w.ships["Galaxy"].GetPhaserSystem()) is _AlwaysOnPhasers
 
     plain, _c, _b = _native_log(monkeypatch.context, lambda w: None, script,
                                 30)
     nc.reset()
-    with_patch, counts, banks = _native_log(monkeypatch.context, patched,
-                                            script, 30)
+    with_patch, counts, banks = _native_log(
+        monkeypatch.context, patched, script, 30,
+        build=_built_as("PhaserSystem", _AlwaysOnPhasers))
     assert with_patch == plain
     assert not any(counts["k0_refusals"].values()), counts
     # The banks stayed empty natively (the system is off in the mirror).

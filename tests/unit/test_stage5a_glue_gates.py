@@ -1,5 +1,5 @@
 """Stage 5a Task 3: the native AI walk decides in C whether to call the two
-engine glue functions (their bodies stay Python).
+engine glue functions (their bodies are C too: ai_driver binds the names).
 
 Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
 (R3, R8 class ii). ``ai_driver._ensure_select_target_initialized`` is called
@@ -8,8 +8,10 @@ for a SelectTarget-shaped preprocessor only while its
 falsy; ``ai_driver._sync_fire_script_target_subsystem`` only when the
 instance has ``lWeapons`` (getattr, AttributeError reads as absent) and
 ``idTargetedSubsystem`` in its own ``__dict__`` (the first two statements of
-the Python body). Both are still called by module-global name when the gate
-passes, so the tests count by patching the names.
+the deleted Python body). The walk calls both C bodies directly since Ruling
+OVR-1 (a patch of either ai_driver name is not seen), so the tests count
+through the TEST-ONLY C observers (tests/helpers/glue_observers.py:
+observe_select, observe_sync).
 """
 import pytest
 
@@ -20,6 +22,9 @@ from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from tests.helpers import ai_walk_vectors as awv
+from tests.helpers import ai_fields
+from tests.helpers import glue_observers
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -36,13 +41,13 @@ def _pre(inst):
     pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ship, "Ours")
     pp = PreprocessingAI_Create(ship, "PP")
     inst.pCodeAI = pp
-    pp._preprocessing_instance = inst
-    pp._preprocessing_method = "Update"
+    ai_fields.set(pp, "_preprocessing_instance", inst)
+    ai_fields.set(pp, "_preprocessing_method", "Update")
     return pp
 
 
@@ -62,7 +67,22 @@ def _ticks(pp, n=10):
 
 
 def _count(monkeypatch, name, real=None):
+    """The walk's calls of `name`: _ensure_select_target_initialized and
+    (OVR-1 slice 3e) _sync_fire_script_target_subsystem through their
+    TEST-ONLY C observers (Ruling OVR-1: the walk calls the C body
+    directly, never the ai_driver name), the body run when `real`."""
     calls = []
+    observe = {"_ensure_select_target_initialized":
+               glue_observers.observe_select,
+               "_sync_fire_script_target_subsystem":
+               glue_observers.observe_sync}.get(name)
+    if observe is not None:
+        def observer(inst, body):
+            calls.append(inst)
+            if real is not None:
+                return body(inst)
+        observe(observer)
+        return calls
 
     def fn(inst):
         calls.append(inst)

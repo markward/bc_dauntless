@@ -36,6 +36,7 @@ from __future__ import annotations
 import App
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import ship_members
 
 FORMAT = 1
 
@@ -98,7 +99,7 @@ def tree(ship) -> list:
         for i in range(n):
             walk(sub.GetChildSubsystem(i))
     for slot in SLOTS:
-        walk(getattr(ship, slot))
+        walk(ship_members.get(ship, slot))
     return out
 
 

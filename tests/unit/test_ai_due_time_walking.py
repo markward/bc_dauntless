@@ -17,6 +17,7 @@ A blanket every-N-ticks stride was tried first and rejected: it was faster but
 delayed nodes that WERE due, which measurably changed combat. The last test
 here is the shape of that regression.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 from engine.appc import ai_driver
@@ -25,6 +26,8 @@ from tests.helpers.ai_rows import roster_sets
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE
 from engine.appc.ships import ShipClass
 from tests.helpers.rowless import forget_row
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 class _Ship(ShipClass):
@@ -34,7 +37,7 @@ class _Ship(ShipClass):
     def __init__(self, name, ai):
         super().__init__()
         self.SetName(name)
-        self._ai = ai
+        ship_members.put(self, _ai=ai)
 
 
 class _Node(ArtificialIntelligence):
@@ -45,7 +48,7 @@ class _Node(ArtificialIntelligence):
     def __init__(self, interval):
         super().__init__()
         self._interval = interval
-        self._contained_ai = None
+        ai_fields.set(self, "_contained_ai", None)
         self.walks = 0
         self.runs = 0
 
@@ -53,12 +56,12 @@ class _Node(ArtificialIntelligence):
 def _handler(ai, game_time):
     """Stands in for _tick_plain: reports its due time, runs only when due."""
     ai.walks += 1
-    ai_driver._note_due(ai._next_update_time)
-    if game_time < ai._next_update_time:
+    ai_driver._note_due(ai_fields.attr(ai, "_next_update_time"))
+    if game_time < ai_fields.attr(ai, "_next_update_time"):
         return US_ACTIVE
     ai.runs += 1
-    ai._next_update_time = game_time + ai._interval
-    ai_driver._note_due(ai._next_update_time)
+    ai_fields.set(ai, "_next_update_time", game_time + ai._interval)
+    ai_driver._note_due(ai_fields.attr(ai, "_next_update_time"))
     return US_ACTIVE
 
 
@@ -71,7 +74,7 @@ def scene(monkeypatch):
     def build(interval, max_sleep=4):
         node = _Node(interval)
         ship = _Ship("S", node)
-        node._ship = ship
+        ai_fields.set(node, "_ship", ship)
         monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", max_sleep)
         ai_driver._DISPATCH_BY_TYPE[_Node] = _handler
         # The roster is the real sets (read through the set index).
@@ -148,7 +151,7 @@ def test_due_stamp_owned(scene):
     node, ship = scene(interval=10.0, max_sleep=4)
     _run(1)
     assert "_ai_next_walk_due" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
-    assert ship._ai_next_walk_due == 0.0
+    assert ship_members.get(ship, '_ai_next_walk_due') == 0.0
 
 
 def test_a_row_less_ship_is_refused_and_counted(scene):
@@ -158,7 +161,7 @@ def test_a_row_less_ship_is_refused_and_counted(scene):
     Before, it was walked every tick with no stamp kept."""
     node, ship = scene(interval=10.0, max_sleep=4)
     forget_row(ship)            # row-less via forget_rows (3e Task 6)
-    assert "_nslot" not in ship.__dict__
+    assert handle_of(ship) is None
     before = ai_driver.roster_refusals()["no_row"]
     _run(30)
     assert node.walks == 0, "a row-less ship was walked"
@@ -192,7 +195,7 @@ def test_a_due_stamp_from_a_previous_mission_cannot_freeze_a_ship(scene):
 
     # Run out at a late epoch so a real due stamp is written.
     _run(60, start=300.0)
-    stale = ship._ai_next_walk_due
+    stale = ship_members.get(ship, '_ai_next_walk_due')
     assert stale is not None and stale > 100.0, (
         f"expected a due stamp in the old epoch, got {stale!r}")
 
@@ -207,7 +210,7 @@ def test_a_due_stamp_from_a_previous_mission_cannot_freeze_a_ship(scene):
 
 def _has_ai(ship):
     import _dauntless_host as h
-    return h.combat_dump(ship.__dict__["_nslot"])["has_ai"]
+    return h.combat_dump(handle_of(ship))["has_ai"]
 
 
 def test_the_has_ai_row_flag_follows_every_ai_writer():
@@ -218,7 +221,7 @@ def test_the_has_ai_row_flag_follows_every_ai_writer():
     from engine.appc import ai_teardown, native_combat, ship_death
     from engine.appc.ai import PlainAI
     from engine.appc.ships import ShipClass
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import become_rock
     ship = ShipClass()
     assert _has_ai(ship) == 0
     ship.SetAI(PlainAI())
@@ -237,8 +240,7 @@ def test_the_has_ai_row_flag_follows_every_ai_writer():
     assert _has_ai(ship) == 1
     rock = ShipClass()
     rock.SetAI(PlainAI())
-    rock.__class__ = RockClass
-    rock._become_rock()
+    become_rock(rock)
     assert _has_ai(rock) == 0
 
 
@@ -252,9 +254,12 @@ def test_has_ai_is_pushed_when_the_mirror_goes_live():
     from engine.appc.ships import ShipClass
     native_combat._unconfigure()
     got, lost = ShipClass(), ShipClass()
-    lost.SetAI(PlainAI())
-    got.SetAI(PlainAI())
-    lost.ClearAI()
-    assert "_nslot" not in got.__dict__ and "_nslot" not in lost.__dict__
+    # SetAI / ClearAI refuse a ship with no native record (C runtime phase 2
+    # Task 13, ruling T14-1): the root is written through the bridge's owned
+    # descriptor, whose deferred push this pins (Task 20 deletes both).
+    ship_members.put(lost, _ai=PlainAI())
+    ship_members.put(got, _ai=PlainAI())
+    ship_members.put(lost, _ai=None)
+    assert handle_of(got) is None and handle_of(lost) is None
     native_combat.configure({})
     assert (_has_ai(got), _has_ai(lost)) == (1, 0)

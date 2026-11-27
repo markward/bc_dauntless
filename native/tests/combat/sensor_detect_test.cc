@@ -660,15 +660,25 @@ TEST(SensorDetect, UnregisterDropsLatchAndMemo) {
     int64_t o = w.ship(0, 0, 0, 100.0);
     int64_t t = w.ship(10, 0, 0);
     int64_t u = w.ship(20, 0, 0);
-    int64_t s = w.set({o, t, u});
+    int64_t v = w.ship(30, 0, 0);
+    int64_t s = w.set({o, t, u, v});
     EXPECT_FALSE(w.detect(o, t, 1.0, 0.5));
     EXPECT_FALSE(w.detect(o, u, 1.0, 0.5));
     EXPECT_TRUE(can_detect(w.m, t, u, 1.0, true));
-    EXPECT_EQ(w.m.sensor_state().latch.size(), 2u);
+    // t is the TARGET of (o, t) and the OBSERVER of (t, u): both sides go.
+    set_latched(w.m, t, u, true);
+    EXPECT_EQ(w.m.sensor_state().latch.size(), 3u);
     EXPECT_EQ(w.m.sensor_state().memo.size(), 1u);
     w.m.unregister_row(t);
     EXPECT_EQ(w.m.sensor_state().latch.size(), 1u);
     EXPECT_TRUE(latched(w.m, o, u));
+    EXPECT_TRUE(w.m.sensor_state().memo.empty());
+    // A dead OBSERVER: every pair left is o's own, latch and memo.
+    EXPECT_TRUE(can_detect(w.m, o, v, 1.0, true));
+    EXPECT_EQ(w.m.sensor_state().latch.size(), 1u);
+    EXPECT_EQ(w.m.sensor_state().memo.size(), 1u);
+    w.m.unregister_row(o);
+    EXPECT_TRUE(w.m.sensor_state().latch.empty());
     EXPECT_TRUE(w.m.sensor_state().memo.empty());
     // An unregistered set drops its occlusion caches (WeakKeyDictionary).
     EXPECT_EQ(w.m.sensor_state().rock_cache.count(s), 1u);
@@ -714,12 +724,12 @@ TEST(SensorDetect, SetLatchedIsTheOneLatch) {
     EXPECT_TRUE(w.detect(o, t, 1.0, 0.25));     // in the band, fresh
     set_latched(w.m, o, t, false);              // clearing twice: no-op
     EXPECT_FALSE(latched(w.m, o, t));
-    // A stale handle writes nothing and falls back to the Python latch.
+    // A stale handle writes nothing: a throw (the entry's counted refusal).
     w.m.unregister_row(gone);
     EXPECT_THROW(set_latched(w.m, o, gone, true), std::invalid_argument);
     EXPECT_THROW(set_latched(w.m, gone, o, true), std::invalid_argument);
     EXPECT_EQ(w.m.sensor_state().latch.size(), 0u);
-    // ...and the read agrees: the pair is not native's.
+    // ...and the read agrees: a stale pair has no latch to read.
     EXPECT_THROW(latched(w.m, o, gone), std::invalid_argument);
     EXPECT_THROW(latched(w.m, gone, o), std::invalid_argument);
 }
@@ -779,4 +789,98 @@ TEST(SensorDetect, LatchSnapshotRestoreAndPairsOf) {
     std::sort(want.begin(), want.end());
     EXPECT_EQ(latch_pairs_of(w.m, t), want);
     EXPECT_EQ(latch_pairs_of(w.m, o), (std::vector<P>{{o, u}}));
+}
+
+// concealment_at's combine, max(local, min(profile term, cap)), on a LOCAL
+// value given through the test seam (sensor_state.h test_local_concealment;
+// C runtime phase 2 Task 20, slice 20k-a). The cases are the ones
+// tests/unit/test_profile_concealment.py pinned on the Python rule with a
+// patched _local_concealment and a patched profile.locate.
+TEST(SensorDetect, ConcealmentCombinesTheTestLocalValueWithTheProfileTerm) {
+    World w;
+    const double cap = 0.28 - 0.08 - 0.01;
+    int64_t t = w.ship(1000.0, 0.0, 0.0);
+    int64_t other = w.ship(0.0, 0.0, 0.0);
+    int64_t s = w.set({t, other});
+    auto& local = w.m.sensor_state().test_local_concealment;
+    // Unmapped: the local value alone, 0.0 when none is given.
+    EXPECT_EQ(concealment_at(w.m, t, 1.0), 0.0);
+    local[t] = 0.3;
+    EXPECT_EQ(concealment_at(w.m, t, 1.0), 0.3);
+    EXPECT_EQ(concealment_at(w.m, other, 1.0), 0.0);  // per object
+    local[t] = 0.0;
+    EXPECT_EQ(concealment_at(w.m, t, 1.0), 0.0);
+    // Mapped, the profile term under the cap and no local density: the term.
+    int64_t p = w.m.register_row(Kind::Profile);
+    w.m.set_frame(s, p, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0});
+    w.m.set_profile_rows(p, {{0.0, 0.4}}, 0.4);
+    ASSERT_LT(0.4 * 0.4, cap);
+    EXPECT_EQ(concealment_at(w.m, t, 1.0), 0.4 * 0.4);
+    // The larger of local and profile wins.
+    w.m.set_profile_rows(p, {{0.0, 0.25}}, 0.4);
+    local[t] = 0.3;
+    EXPECT_EQ(concealment_at(w.m, t, 1.0), 0.3);
+    local[t] = 0.05;
+    EXPECT_EQ(concealment_at(w.m, t, 1.0), 0.25 * 0.4);
+    // The profile at full sensors is capped below the lock-break line ...
+    w.m.set_profile_rows(p, {{0.0, 1.0}}, 0.9);
+    local[t] = 0.0;
+    EXPECT_EQ(concealment_at(w.m, t, 1.0), cap);
+    EXPECT_LT(concealment_at(w.m, t, 1.0), 0.28);
+    // ... and a local value at lock-break still wins over the capped term.
+    local[t] = 0.28 + 0.05;
+    EXPECT_EQ(concealment_at(w.m, t, 1.0), 0.28 + 0.05);
+    // The value replaces the nebula sample, it is not added to it: a dense
+    // real nebula around the ship no longer counts.
+    int64_t neb = w.nebula({{1000.0, 0.0, 0.0, 500.0}});
+    w.m.set_ids(s, Field::nebulae, {neb});
+    w.m.set_fv(neb, Field::_fbm, {0.02, 1.0, -1.0});
+    w.m.set_profile_rows(p, {{0.0, 0.0}}, 0.9);
+    local.erase(t);
+    EXPECT_GT(concealment_at(w.m, t, 1.0), 0.5);
+    local[t] = 0.125;
+    EXPECT_EQ(concealment_at(w.m, t, 1.0), 0.125);
+    // can_detect's own sample reads it too (the lock breaks on it).
+    local[t] = 0.9;
+    EXPECT_FALSE(can_detect(w.m, other, t, 1.0, false));
+    EXPECT_TRUE(latched(w.m, other, t));
+    // The value goes with its row, and with the mirror.
+    local[other] = 0.5;
+    w.m.unregister_row(t);
+    EXPECT_EQ(local.count(t), 0u);
+    EXPECT_EQ(local.count(other), 1u);
+    w.m.clear();
+    EXPECT_TRUE(w.m.sensor_state().test_local_concealment.empty());
+}
+
+// sensor_query_counts: one per ANSWER (a return), nested queries included;
+// a throw counts nothing.
+TEST(SensorDetect, QueryCountsCountAnswersNotThrows) {
+    World w;
+    int64_t o = w.ship(0, 0, 0, 100.0);
+    int64_t t = w.ship(10, 0, 0);
+    w.set({o, t});
+    sensor_query_counts() = SensorQueryCounts{};
+    EXPECT_TRUE(w.detect(o, t));
+    const SensorQueryCounts& c = sensor_query_counts();
+    EXPECT_EQ(c.can_detect, 1);
+    EXPECT_EQ(c.effective_sensor_range, 1);
+    EXPECT_EQ(c.blocked, 1);
+    EXPECT_EQ(c.concealment_at, 1);
+    EXPECT_EQ(c.in_reach, 0);
+    EXPECT_EQ(c.jammed, 0);
+    EXPECT_EQ(c.is_hidden_by_cloak, 0);
+    // A sample handed in is not taken again.
+    EXPECT_TRUE(w.detect(o, t, 1.0, 0.0));
+    EXPECT_EQ(c.can_detect, 2);
+    EXPECT_EQ(c.concealment_at, 1);
+    // A stale target: can_detect throws and is not counted.
+    w.m.unregister_row(t);
+    sensor_query_counts() = SensorQueryCounts{};
+    EXPECT_THROW(w.detect(o, t), std::invalid_argument);
+    EXPECT_EQ(c.can_detect, 0);
+    EXPECT_THROW(concealment_at(w.m, t, 1.0), std::invalid_argument);
+    EXPECT_EQ(c.concealment_at, 0);
+    EXPECT_THROW(is_hidden_by_cloak(w.m, t), std::invalid_argument);
+    EXPECT_EQ(c.is_hidden_by_cloak, 0);
 }

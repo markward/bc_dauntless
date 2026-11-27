@@ -7,6 +7,7 @@ PreprocessingAI(FireScript) with phaser+torpedo. SelectTarget propagates
 the chosen target name to FireScript via the existing
 CallExternalFunction(SetTarget) dispatch (Slice B Task 8).
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -17,6 +18,7 @@ from engine.appc.ai_driver import tick_ai
 from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, PhaserSystem, TorpedoSystem, TorpedoAmmoType
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -34,7 +36,7 @@ def _isolate():
 def _kitted_target():
     """Target with a hull subsystem so it can absorb damage."""
     target = ShipClass(); target.SetTranslateXYZ(0, 100, 0)
-    target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)
+    ship_members.put(target, _hull=HullSubsystem("H")); target.GetHull().SetMaxCondition(1000.0)
     return target
 
 
@@ -46,12 +48,12 @@ def _kitted_attacker_with_weapons():
     on !IsOn().
     """
     ours = ShipClass(); ours.SetTranslateXYZ(0, 0, 0)
-    ours._hull = HullSubsystem("H"); ours._hull.SetMaxCondition(1000.0)
-    phaser = PhaserSystem("P"); phaser._parent_ship = ours; phaser.TurnOn()
-    torp   = TorpedoSystem("T"); torp._parent_ship = ours;   torp.TurnOn()
+    ship_members.put(ours, _hull=HullSubsystem("H")); ours.GetHull().SetMaxCondition(1000.0)
+    phaser = PhaserSystem("P"); _sm.put(phaser, _parent_ship=ours); phaser.TurnOn()
+    torp   = TorpedoSystem("T"); _sm.put(torp, _parent_ship=ours);   torp.TurnOn()
     # FireScript.GetWeaponInfo reads GetCurrentAmmoType().GetLaunchSpeed();
     # seed slot 0 with photon ammo (matches Task 2 TorpedoRun fixture).
-    torp._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(torp, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     return ours, phaser, torp
 
 
@@ -117,12 +119,12 @@ def test_select_target_plus_fire_script_starts_weapon_firing():
     # update dispatches eligible emitters.  IsFiring() unifies the held
     # trigger and any actively-firing child.
     fired = bool(phaser.IsFiring()) or bool(torp.IsFiring()) \
-            or phaser._fire_held
+            or _sm.get(phaser, '_fire_held')
     assert fired, (
         "no weapon ever started firing — "
         "phaser._fire_held=%s phaser.IsFiring()=%s "
         "torp.IsFiring()=%s fs.iLastUpdate=%s fs.bTargetVisible=%s"
-        % (phaser._fire_held, phaser.IsFiring(),
+        % (_sm.get(phaser, '_fire_held'), phaser.IsFiring(),
            torp.IsFiring(), fs.iLastUpdate, fs.bTargetVisible)
     )
 
@@ -148,7 +150,7 @@ def test_fire_script_receives_set_target_dispatch_from_select_target():
     pSet.AddObjectToSet(target, "Target")
 
     bare_torp = TorpedoSystem("T")
-    bare_torp._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(bare_torp, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     st, pp_select, fs = _wire_select_target_and_fire_script(
         ours, phaser, bare_torp, "Target")
 

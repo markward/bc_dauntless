@@ -10,6 +10,8 @@ import App
 from engine.appc import ship_death
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -23,8 +25,8 @@ def _clean():
 
 def _ship():
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
     return ship
 
 
@@ -50,7 +52,7 @@ def test_evicting_a_hulk_leaves_its_namesake():
     new = _ship()
     pSet.AddObjectToSet(new, "A")
     # The dead hull still believes it belongs to the set.
-    old._containing_set = pSet
+    obj_members.set_containing_set(old, pSet)
     for i in range(ship_death.MAX_HULKS):
         other = _ship()
         pSet.AddObjectToSet(other, "H%d" % i)

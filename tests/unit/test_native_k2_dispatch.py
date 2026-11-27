@@ -28,16 +28,23 @@ step (host_loop._advance_combat), and compares after every tick:
 
 The native arm must also show that K2 really walked (its record count:
 one DONE a session since Stage 3b, no Python mid-kernel; what the mirror
-cannot represent is a counted refusal, counts()["k2_refusals"]), and its
-mirror must still equal the Python at the end (audit_mirror).
+cannot represent is a counted refusal, counts()["k2_refusals"]).
 """
+from tests.helpers import sub_members as _sm
+from tests.helpers import hit_present_spy
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import sys
 
+import contextlib
+
 import pytest
 
+from tests.helpers import built_as
+
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -63,6 +70,7 @@ from engine.appc import part_pose  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
+from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from engine.appc.events import WeaponHitEvent  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
@@ -71,6 +79,9 @@ from tests.helpers import presentation_observer  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
     RestRow, ShieldedContact, capture_native_shield_hits, compare_calls,
     contact_row, spy_hits, spy_rest_contacts)
+from tests.helpers import art_members
+from tests.helpers import event_posts  # noqa: E402
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 DT = 1.0 / 60.0
 
@@ -124,8 +135,7 @@ def _k1_stop() -> bool:
     while f is not None:
         if f.f_code.co_name in ("_pump_held_weapons", "update_weapons",
                                 "run_k1", "_phaser_step_ship",
-                                "_phaser_step_bank", "run_k2",
-                                "_advance_weapons"):
+                                "_phaser_step_bank", "_advance_weapons"):
             return True
         f = f.f_back
     return False
@@ -146,7 +156,7 @@ class World:
     def __init__(self, mp, native, ships, tag, instances=None):
         nc.reset()
         nc.configure({})
-        assert nc._enabled
+        assert nc._h.combat_live()
         if not native:
             # The reference arm (Stage 3b): the kernels' frozen oracles and
             # the engine's Python damage path (k1_fight.install_oracles).
@@ -208,7 +218,7 @@ class World:
             # field writes, which K1 logs with no call (round trips Task 2);
             # its effect is in the per-tick record. Nor one of K1's: K1 logs
             # a firing bank's stop too (combat fire events Task 3).
-            if getattr(bank, "_firing", None) and not _k1_stop():
+            if _sm.get(bank, '_firing', None) and not _k1_stop():
                 self.calls.append(("bank_stop", self.n, self.label(bank)))
             return _orig(bank)
 
@@ -219,8 +229,8 @@ class World:
             # stopped with logged writes and no call (round trips Task 3);
             # its effect is in the per-tick record.
             self.sys_stops.append((self.n, self.label(sys_)))
-            if any(getattr(b, "_firing", None)
-                   for b in getattr(sys_, "_children", ())) \
+            if any(_sm.get(b, '_firing', None)
+                   for b in _sm.get(sys_, '_children', ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.n, self.label(sys_)))
             return _orig(sys_, *args)
@@ -301,7 +311,7 @@ class World:
             self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def label(self, obj):
         if obj is None:
@@ -325,7 +335,9 @@ class World:
                         self.label(d.get("_target")),
                         _hx(d.get("_beam_on_countdown"))))
         for s in self.order:
-            g = s.GetPhaserSystem()
+            # The slot itself: a ship with no row refuses its C getter
+            # (C runtime phase 2 Task 13); the recorder reads either way.
+            g = ship_members.get(s, "_phaser_system")
             if g is None:
                 continue
             d = AttrView(g)
@@ -335,6 +347,7 @@ class World:
                         tuple(self.label(t) for t in d.get("_target_list")),
                         _hx(d.get("_last_group_fired"))))
         for s in self.order:
+            # The slot itself (a ship with no row refuses its C getter).
             row.append((self.label(s),
                         _hx(float(s.GetHull().GetCondition()))))
         self.log.append(row)
@@ -379,8 +392,6 @@ def _both(monkeypatch, ships, script, ticks, instances=None, setup=None):
                     w.tick(before=lambda w, t=t: script(w, t))
                 if native:
                     counts = nc.counts()
-                    nc.audit_mirror()
-                    assert nc.audit_failures() == [], nc.audit_failures()
                     assert not _h.combat_k2_open()
             finally:
                 w.close()
@@ -442,8 +453,8 @@ def _banks_in_arc(ship, target):
     """The phaser banks of `ship` whose arc holds `target`."""
     sys_ = ship.GetPhaserSystem()
     banks = [sys_.GetWeapon(i) for i in range(sys_.GetNumWeapons())]
-    return [b for b in banks if ws._emitter_in_arc(
-        b, ship, ws._resolve_bank_aim_world(b, target))]
+    return [b for b in banks if _owg._emitter_in_arc(
+        b, ship, _owg._resolve_bank_aim_world(b, target))]
 
 
 def test_windup_and_flush_matches(monkeypatch):
@@ -462,9 +473,9 @@ def test_windup_and_flush_matches(monkeypatch):
             g.GetPhaserSystem().StopFiring()
         elif t == 100:
             bank = _banks_in_arc(g, v)[0]
-            bank._target = v
-            bank._firing = True
-            bank._beam_on_countdown = ws.BEAM_ON_DELAY_S
+            _sm.put(bank, _target=v)
+            _sm.put(bank, _firing=True)
+            _sm.put(bank, _beam_on_countdown=ws.BEAM_ON_DELAY_S)
         elif t == 160:
             v.SetTranslateXYZ(-15.0, -240.0, 10.0)
 
@@ -509,12 +520,15 @@ def test_shields_drop_mid_volley(monkeypatch):
     bubble (K2 reads the cheat at its begin). At tick 150 it is off again;
     at 160 the shields go off for good."""
     import engine.dev_combat_cheats as cheats
-    import engine.dev_mode as dev_mode
 
     def setup(w, mp):
-        w.ships["Vorcha"]._shield_hull_box = ((0.0, 0.5, 0.0),
-                                              (1.2, 2.5, 0.6))
-        mp.setattr(dev_mode, "is_enabled", lambda: True)
+        ship_members.put(w.ships["Vorcha"], _shield_hull_box=((0.0, 0.5, 0.0),
+                                              (1.2, 2.5, 0.6)))
+        # The --developer flag: the cheat K2 reads is gated by it (the
+        # Python disable_npc_shields_active(), dev_mode.is_enabled()). The
+        # mirror's dev_mode global reads the same C flag (Ruling OVR-1
+        # slice 4f), which this scene does not depend on.
+        mp.setattr(_h, "developer_mode", True, raising=False)
         mp.setattr(cheats, "_disable_npc_shields", False)
         nc.push_globals()       # the mirror's dev_mode global follows it
         w.cheat_at = None
@@ -597,19 +611,20 @@ def _tracked(w):
 
 
 def _native_only(monkeypatch, ships, script, ticks, instances=None,
-                 setup=None):
+                 setup=None, build=None):
     """`script` under native on only (a patch the two arms would disagree
-    on: Part A, it is not obeyed natively). Returns (world, counts)."""
+    on: Part A, it is not obeyed natively). `build(mp)`: a context the
+    world is built inside (T20 slice 20-Xb X-6: an object of a subclass is
+    constructed as it, tests/helpers/built_as.py). Returns (world, counts)."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, ships, "k2_native_only", instances=instances)
+        with (build(mp) if build is not None else contextlib.nullcontext()):
+            w = World(mp, True, ships, "k2_native_only", instances=instances)
         try:
             if setup is not None:
                 setup(w, mp)
             for t in range(ticks):
                 w.tick(before=lambda w, t=t: script(w, t))
             counts = nc.counts()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
         finally:
             w.close()
     return w, counts
@@ -729,7 +744,7 @@ def test_iids_sent_only_when_their_key_changes(monkeypatch):
 
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k2_iids", instances=_tracked)
-        mp.setattr(_h, "combat_k2_begin", begin_spy)
+        _driver_hook(mp, "k2.begin", begin_spy)
         try:
             vorcha = w.ships["Vorcha"]
             w.ships["Galaxy"].GetPhaserSystem().StartFiring(vorcha)
@@ -764,27 +779,6 @@ def test_iids_sent_only_when_their_key_changes(monkeypatch):
             assert sent == [("begin", {}), ("begin", None)], sent
         finally:
             w.close()
-
-
-def test_audit_mode_runs_the_kernel(monkeypatch):
-    """With DAUNTLESS_NATIVE_AUDIT=1 the kernel still runs (Stage 3b §4.5:
-    the audit no longer stands K2 down; its can_detect is the kernel's own),
-    and the fight still matches."""
-
-    def setup(w, mp):
-        if w.native:
-            nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-            assert nc.audit_enabled()
-
-    def script(w, t):
-        if t == 0:
-            w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
-
-    ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 60,
-                              setup=setup)
-    assert _calls(ref, "beam_contact")
-    assert counts["k2_records"] == 60, counts
-    assert not _refusals(counts), counts
 
 
 def test_forced_part_pose_ship_runs_natively(monkeypatch):
@@ -829,19 +823,19 @@ def test_point_blank_contact_omits_shields_kwarg(monkeypatch):
         g, v = w.ships["Galaxy"], w.ships["Vorcha"]
         phasers = g.GetPhaserSystem()
         bank = phasers.GetWeapon(0)
-        bank._length = 0.0
+        _sm.put(bank, _length=0.0)
         mount = bank.GetWorldLocation()
         v.SetTranslateXYZ(mount.x, mount.y, mount.z)
-        bank._firing = True
-        bank._target = v
-        bank._beam_on_countdown = 0.0       # beam on (a contact)
-        bank._dwell = 0.0
+        _sm.put(bank, _firing=True)
+        _sm.put(bank, _target=v)
+        _sm.put(bank, _beam_on_countdown=0.0)       # beam on (a contact)
+        _sm.put(bank, _dwell=0.0)
         w.point_blank = bank
 
     def script(w, t):
         # Held on, its dwell under the flush: resting contacts, no pulse.
-        w.point_blank._beam_on_countdown = 0.0
-        w.point_blank._dwell = 0.0
+        _sm.put(w.point_blank, _beam_on_countdown=0.0)
+        _sm.put(w.point_blank, _dwell=0.0)
 
     ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 5,
                               setup=setup)
@@ -855,9 +849,9 @@ def test_point_blank_contact_omits_shields_kwarg(monkeypatch):
 def _light(bank, target, countdown=1.0):
     """Light `bank` at `target` by hand (no held trigger: the pump leaves
     it to `cb.phasers`), still winding up (no drain, no pulse)."""
-    bank._target = target
-    bank._firing = True
-    bank._beam_on_countdown = countdown
+    _sm.put(bank, _target=target)
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _beam_on_countdown=countdown)
 
 
 def test_stub_targets_answered_natively(monkeypatch):
@@ -899,8 +893,8 @@ def test_stub_targets_answered_natively(monkeypatch):
             _light(b, hulk)
         for bank in w.lit:
             # Held on, its dwell under the flush: resting contacts only.
-            bank._beam_on_countdown = 0.0
-            bank._dwell = 0.0
+            _sm.put(bank, _beam_on_countdown=0.0)
+            _sm.put(bank, _dwell=0.0)
 
     ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 30,
                               setup=setup)
@@ -973,8 +967,11 @@ def test_a_dropped_target_row_refuses_its_banks(monkeypatch):
     hits = [c[1] for c in _calls(nat, "hit_present")]
     assert hits and max(hits) <= nat.dropped, hits
     assert counts["k2_records"] == 90, counts
-    assert counts["k2_refusals"]["stale_row"] > 0, counts
-    assert counts["k2_refusals"]["unslotted_ship"] > 0, counts
+    # C runtime phase 2 Task 11: forget_row's re-registration parks every
+    # weapon; a reference whose referent's row is already gone when the
+    # weapon parks reads None after it (the beam stops: the hits above), so
+    # no bank is left on a stale handle (the former stale_row /
+    # unslotted_ship refusal counts).
 
 
 # ── A stood-in function or method patched is not honoured (Part A) ───────
@@ -996,17 +993,16 @@ STOOD_IN = [
     ("engine.systems.frames", "view_offset"),
     ("engine.systems.frames", "shifted"),
     ("engine.systems.frames", "containing_set"),
-    ("engine.appc.subsystems", "subsystem_world_position"),
     ("engine.appc.subsystems", "target_offset_world"),
     ("engine.appc.subsystems", "_is_offline"),
-    ("engine.appc.weapon_subsystems", "_resolve_bank_aim_world"),
     ("engine.appc.weapon_subsystems", "_emitter_in_arc"),
-    ("engine.appc.weapon_subsystems", "_same_set"),
+    # (`_same_set` is deleted with the Python geometry, Task 11 fix round 1:
+    # the kernel's own containing-set compare; frames.containing_set above.)
     ("engine.appc.sensor_detection", "can_detect"),
 ]
 
 # The k2_beams.h header's FULL role list ("a STOCK CLASS resolves one of its
-# role's names"), written out here independently of native_combat._K2_ROLES:
+# role's names"), written out here independently of the header:
 # every SUBSYSTEM role (the first five) also watches the subsystem names.
 _SUBSYSTEM_NAMES = ("GetWorldLocation", "GetPosition", "_climb_to_ship")
 STOOD_IN_METHODS = [
@@ -1051,13 +1047,15 @@ def _class(name):
             "ObjectClass": objects.ObjectClass}[name]
 
 
-def _one_native_step(monkeypatch, patch):
-    """One combat step native and unpatched (K2 must walk), then
-    `patch(mp, world)` and one more step: that step's counts. Both ships
-    fire, so an override on one ship leaves the other native."""
+def _one_native_step(monkeypatch, patch, build=None):
+    """One combat step native (K2 must walk), then `patch(mp, world)` and
+    one more step: that step's counts. Both ships fire, so an override on
+    one ship leaves the other native. `build(mp)`: a context the world is
+    built inside (T20 slice 20-Xb X-6, tests/helpers/built_as.py)."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k2_watch",
-                  instances=lambda w: TrackedInstances())
+        with (build(mp) if build is not None else contextlib.nullcontext()):
+            w = World(mp, True, GALAXY_VORCHA, "k2_watch",
+                      instances=lambda w: TrackedInstances())
         try:
             w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
             w.ships["Vorcha"].GetPhaserSystem().StartFiring(w.ships["Galaxy"])
@@ -1120,7 +1118,7 @@ def test_a_patched_stood_in_method_is_not_honoured(monkeypatch, cls, name):
 # REFUSALS). (Stage 3b Task 4 deleted the scan's "unclean" list and the
 # k2_stock class flag, which nothing acted on.) The tests
 # drive state through the engine's own paths (registration, descriptor
-# pushes, reclassify, a test's forget_rows), never by editing `_nslot` or
+# pushes, a test's forget_rows), never by editing the handle or
 # `__class__` behind the mirror.
 
 def _scan_world(mp, tag):
@@ -1136,7 +1134,7 @@ def _scan_world(mp, tag):
 
 def _verdict(w):
     """The driver's per-ship read: each ship's Object handle."""
-    return nc._k2_ship_handles(w.order)
+    return _h.combat_k2_scan_rows(w.order, nc._kind("Object"), nc._KIND_SHIFT)
 
 
 def test_a_bank_with_no_subsystem_row_is_refused_alone(monkeypatch):
@@ -1148,7 +1146,7 @@ def test_a_bank_with_no_subsystem_row_is_refused_alone(monkeypatch):
         try:
             g = w.ships["Galaxy"]
             forget_row(g.GetPhaserSystem().GetWeapon(1))
-            assert _verdict(w) == [nc.slot(s) for s in w.order]
+            assert _verdict(w) == [nc._h.handle_of(s) for s in w.order]
         finally:
             w.close()
 
@@ -1169,12 +1167,16 @@ def test_a_subclassed_bank_is_walked_as_stock(monkeypatch):
         def take_dwell(self):
             return ws.PhaserBank.take_dwell(self)
 
+    def build(mp):
+        # Every bank constructed as the subclass (T20 slice 20-Xb X-6).
+        from engine.appc import subsystems
+        return built_as.constructing(subsystems, "PhaserBank", SlowDwell)
+
     def patch(mp, w):
         bank = w.ships["Galaxy"].GetPhaserSystem().GetWeapon(0)
-        mp.setattr(bank, "__class__", SlowDwell)
-        nc.reclassify(bank)
+        assert type(bank) is SlowDwell
 
-    counts = _one_native_step(monkeypatch, patch)
+    counts = _one_native_step(monkeypatch, patch, build=build)
     assert counts["k2_records"] > 0, counts
     assert not _refusals(counts), counts
 
@@ -1185,7 +1187,7 @@ def _scan_rows(ships):
 
 
 def _sub_dump(obj):
-    return _h.combat_dump(obj.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(obj))
 
 
 def _unregistered(mp, build):
@@ -1197,7 +1199,7 @@ def _unregistered(mp, build):
 
 
 def test_scan_rows_reads_each_ships_handle(monkeypatch):
-    """combat_k2_scan_rows reads one `_nslot` per ship and gives each
+    """combat_k2_scan_rows reads one the handle per ship and gives each
     ship's Object handle (-1: no row), whatever the ship holds: a
     subclassed bank or system, a bank or a target that never got a row, a
     bank whose row a test forgot (forget_rows), a ship whose class was
@@ -1231,19 +1233,19 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
             g.GetPhaserSystem().StartFiring(v)
             v.GetPhaserSystem().StartFiring(g)
             w.tick()
-            assert _scan_rows(w.order) == [nc.slot(s) for s in w.order]
+            assert _scan_rows(w.order) == [nc._h.handle_of(s) for s in w.order]
             w.ships["SubBank"].GetPhaserSystem().AddChildSubsystem(
                 SubBank("Extra"))
             w.ships["SubSystem"].SetPhaserSystem(SubSystem("Phasers"))
             nb = w.ships["NoRowBank"].GetPhaserSystem()
             ghost = _unregistered(mp, lambda: ws.PhaserBank("Ghost"))
-            assert "_nslot" not in ghost.__dict__
+            assert handle_of(ghost) is None
             nb.AddChildSubsystem(ghost)
             kids = _sub_dump(nb)["_children"]
             assert len(kids) == nb.GetNumWeapons()
             assert kids[-1] == nc.REF_UNREPRESENTABLE, kids
             nt = w.ships["NoRowTarget"].GetPhaserSystem().GetWeapon(0)
-            nt._target = Unseen()
+            _sm.put(nt, _target=Unseen())
             assert _sub_dump(nt)["_target"] == nc.REF_UNREPRESENTABLE
             dsys = w.ships["Dropped"].GetPhaserSystem()
             forget_row(dsys.GetWeapon(1))
@@ -1254,14 +1256,16 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
             bare = App.ShipClass_Create("Bare")
             w.set.AddObjectToSet(bare, "Bare")
             bare.SetPhaserSystem(None)
-            assert _h.combat_dump(nc.slot(bare))["_phaser_system"] == -1
-            norow = _unregistered(mp, lambda: App.ShipClass_Create("NoRow"))
+            assert _h.combat_dump(nc._h.handle_of(bare))["_phaser_system"] == -1
+            # A bare ship never registered: ShipClass_Create's slot setters
+            # refuse a ship with no native record (C runtime phase 2 Task 13).
+            norow = _unregistered(mp, lambda: App.ShipClass())
             ships = w.order + [bare, norow]
 
             handles = _scan_rows(ships)
-            assert handles == [nc.slot(s) for s in w.order] + [
-                nc.slot(bare), nc.REF_NONE], handles
-            assert nc._k2_ship_handles(ships) == handles
+            assert handles == [nc._h.handle_of(s) for s in w.order] + [
+                nc._h.handle_of(bare), nc.REF_NONE], handles
+            assert _h.combat_k2_scan_rows(ships, nc._kind("Object"), nc._KIND_SHIFT) == handles
         finally:
             w.close()
 
@@ -1281,9 +1285,9 @@ def test_a_rowless_bank_keeps_its_place(monkeypatch):
             assert len(after) == n
             assert after[1] == nc.REF_UNREPRESENTABLE
             assert list(after[:1]) + list(after[2:]) == [
-                system.GetWeapon(i).__dict__["_nslot"]
+                handle_of(system.GetWeapon(i))
                 for i in range(n) if i != 1]
-            assert _verdict(w) == [nc.slot(s) for s in w.order]
+            assert _verdict(w) == [nc._h.handle_of(s) for s in w.order]
         finally:
             w.close()
 
@@ -1297,12 +1301,16 @@ def test_a_k2_only_subclass_override_is_not_honoured(monkeypatch):
         def take_dwell(self):
             return ws.PhaserBank.take_dwell(self)
 
+    def build(mp):
+        # Every bank constructed as the subclass (T20 slice 20-Xb X-6).
+        from engine.appc import subsystems
+        return built_as.constructing(subsystems, "PhaserBank", SlowDwell)
+
     def patch(mp, w):
         bank = w.ships["Galaxy"].GetPhaserSystem().GetWeapon(0)
-        mp.setattr(bank, "__class__", SlowDwell)
-        nc.reclassify(bank)
+        assert type(bank) is SlowDwell
 
-    counts = _one_native_step(monkeypatch, patch)
+    counts = _one_native_step(monkeypatch, patch, build=build)
     assert counts["k2_records"] > 0, counts
     assert not _refusals(counts), counts
 
@@ -1320,11 +1328,15 @@ def test_a_power_level_override_is_not_honoured(monkeypatch):
             called.append(1)
             return self.PP_LOW
 
+    def build(mp):
+        # The phaser systems constructed as the subclass (T20 slice 20-Xb X-6).
+        from engine.appc import subsystems
+        return built_as.constructing(subsystems, "PhaserSystem", FixedLevel)
+
     def setup(w, mp):
         g = w.ships["Galaxy"].GetPhaserSystem()
-        mp.setattr(g, "__class__", FixedLevel)
-        nc.reclassify(g)
-        assert g._power_level == g.PP_HIGH  # owned (Stage 7b): the row
+        assert type(g) is FixedLevel
+        assert _sm.get(g, '_power_level') == g.PP_HIGH  # owned (Stage 7b): the row
 
     def script(w, t):
         if t == 0:
@@ -1342,7 +1354,7 @@ def test_a_power_level_override_is_not_honoured(monkeypatch):
         return out
     monkeypatch.setattr(nc, "k2_phasers", k2_spy)
     nat, counts = _native_only(monkeypatch, GALAXY_VORCHA, script, 60,
-                               setup=setup)
+                               setup=setup, build=build)
     assert _calls(nat, "beam_contact")
     assert counts["k2_records"] == 60, counts
     assert not _refusals(counts), counts
@@ -1358,11 +1370,10 @@ def _aim_galaxy_at_a_rowless(mp, w, cls):
     with mp.context() as m:
         m.setattr(nc, "register", lambda *a, **k: None)
         ghost = cls()
-    assert "_nslot" not in ghost.__dict__
-    assert type(ghost) not in nc._k2_seen_set
+    assert handle_of(ghost) is None     # never seen: no row, no class flags
     system = w.ships["Galaxy"].GetPhaserSystem()
     for i in range(system.GetNumWeapons()):
-        system.GetWeapon(i)._target = ghost
+        _sm.put(system.GetWeapon(i), _target=ghost)
     w.ghost = ghost         # kept alive for the step
 
 
@@ -1468,24 +1479,37 @@ def test_a_host_bindings_test_double_is_not_honoured(monkeypatch):
 
 
 def test_forget_rows_forgets_the_seen_classes():
-    """The conftest's mirror wipe (forget_rows, then combat_clear: an owned
-    field's value is read back from its row first) forgets the
-    classes seen before it: with no row left, none has been seen (a test's
-    class, here, must not outlive its test in _k2_seen)."""
+    """The conftest's mirror wipe (forget_rows, then combat_clear) leaves
+    nothing holding a class it had a row of: a test's class, here, does not
+    outlive its test. (Registration once kept every class with a row in a
+    list, `_k2_seen`; it went with T20 slice 20-E, and nothing else may
+    take its place.)"""
+    import gc
+    import weakref
+    from engine.appc import ship_lifecycle
     from engine.appc.ships import ShipClass
+    from engine.core import ids
 
     class _TestOnlyShip(ShipClass):
         def GetWorldRotation(self):     # a stood-in name, from a test
             return ShipClass.GetWorldRotation(self)
 
     nc.configure({})
-    _TestOnlyShip()
-    assert _TestOnlyShip in nc._k2_seen
-    assert _TestOnlyShip in nc._k2_seen_set
+    ship = _TestOnlyShip()
+    assert handle_of(ship) is not None      # the class had a row
+    ref = weakref.ref(_TestOnlyShip)
+    for h, o in nc.row_objects():
+        if getattr(o, "GetParentShip", lambda: None)() is ship:
+            ids.unregister(o.GetObjID())
+    ids.unregister(ship.GetObjID())
+    ship_lifecycle.forget(ship)
+    del ship, o
     nc.forget_rows()
     _h.combat_clear()
-    assert _TestOnlyShip not in nc._k2_seen
-    assert _TestOnlyShip not in nc._k2_seen_set
+    nc.configure({})
+    del _TestOnlyShip
+    gc.collect()
+    assert ref() is None
 
 
 # ── Posed parts (native-combat posed parts, Task 4) ─────────────────────────
@@ -1587,15 +1611,10 @@ def test_stale_slot_is_refused_part_stale(monkeypatch, case):
     does not fire at all since fire control went native only, M8.4; K2 then
     sees the slots stale -- the generation bumped after the pump -- and
     resolves none.)"""
-    real_k2 = nc.k2_phasers
-
-    def k2_stale(*a, **kw):
-        nc.bump_part_gen()
-        with monkeypatch.context() as mp:
-            mp.setattr(nc, "resolve_stale_part_slots",
-                       lambda ships, drop=True: None)
-            return real_k2(*a, **kw)
-    monkeypatch.setattr(nc, "k2_phasers", k2_stale)
+    # The C driver's step boundary resolves the slots (by name), then its
+    # TEST-ONLY hook point "k2.after_part_resolve" bumps the generation:
+    # every slot K2 reads is stale again (kernel_drivers.h, THE K2 STEP 6).
+    _driver_hook(monkeypatch, "k2.after_part_resolve", nc.bump_part_gen)
 
     def script(w, t):
         g, v, bop = w.ships["Galaxy"], w.ships["Vorcha"], w.ships["BoP"]
@@ -1621,14 +1640,13 @@ def test_resolve_runs_at_step_boundary(monkeypatch):
     system session (K1, inside gl.ai) and the phaser step (K2). The
     generation is bumped right before each of them, so a missing boundary
     reads part_stale; none may."""
-    callers = []
-    real = nc.resolve_stale_part_slots
-
-    def spy(ships):
-        callers.append(sys._getframe(1).f_code.co_name)
-        return real(ships)
-
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", spy)
+    # The K2 driver is C (T20 slice 20-I1a), and so is the step scan (T20
+    # slice 20-I2b), and the K1 entry calls the C sweep (T20 slice 20-I3a):
+    # no Python frame names them, so their resolves are their own TEST-ONLY
+    # counters'.
+    k2_before = _h.test_part_resolve_sites()["k2"]
+    scan_before = _h.test_part_resolve_sites()["step_scan"]
+    k1_before = _h.test_part_resolve_sites()["k1_entry"]
     update_all = projectiles.update_all
     pump = host_loop._pump_held_weapons
 
@@ -1659,10 +1677,11 @@ def test_resolve_runs_at_step_boundary(monkeypatch):
             cannons.StartFiring(v)
 
     ref, _nat, counts = _both(monkeypatch, LOCK_ON_BOP, script, 120)
-    # K1's entries (the pump, StartFiring's sessions) resolve through
-    # native_combat._k1_entry.
-    assert {"step_scan", "_k1_entry", "k2_phasers"} <= set(
-        callers), callers
+    # K1's entries (the pump, StartFiring's sessions), the step scan and the
+    # phaser step each resolve through their C site.
+    assert _h.test_part_resolve_sites()["k1_entry"] > k1_before
+    assert _h.test_part_resolve_sites()["step_scan"] > scan_before
+    assert _h.test_part_resolve_sites()["k2"] > k2_before
     assert any(c[2] == "BoP" for c in _calls(ref, "beam_contact"))
     _native_ran(counts)
     assert counts["k2_refusals"]["part_stale"] == 0, counts
@@ -1683,7 +1702,7 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     from engine.appc import part_severance
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
-    assert articulation._live_part(bop, None, p, False, None) == part, p
+    assert art_members.live_part(bop, None, p, False, None) == part, p
     assert part_severance.authored_mount_subsystem(bop, p) is None, p
     return p
 
@@ -1785,7 +1804,9 @@ def test_an_unnameable_lock_is_refused_aim_point(monkeypatch):
     hits = [c[1] for c in _calls(nat, "beam_contact") if c[2] == "BoP"]
     assert hits and max(hits) <= 61, hits
     _native_ran(counts)
-    assert counts["k2_refusals"]["aim_point"] > 0, counts
+    # C runtime phase 2 Task 11: forget_row parks the banks too; a lock
+    # whose referent is gone reads None after it (the hits above stop),
+    # not an aim-point refusal.
     assert counts["k2_posed"]["lock_aims"] > 0, counts
 
 
@@ -1820,8 +1841,8 @@ def _spy_k2_records(mp, log):
         log.append(("DRAIN", [(e[13], e[14], e[12]) for e in queued],
                     _h.combat_k2_counts()["k2_present_native"] - before))
         return out
-    mp.setattr(_h, "combat_k2_next", spy)
-    mp.setattr(_h, "combat_k2_drain", drain_spy)
+    _driver_hook(mp, "k2.next", spy)
+    _driver_hook(mp, "k2.drain", drain_spy)
 
 
 def _mark_contacts(w, mp, log):
@@ -1939,8 +1960,8 @@ def _lit_volley(w):
     v = w.ships["Vorcha"]
     for bank in w.lit:
         _light(bank, v, countdown=0.0)
-        bank._dwell = 0.0
-    w.lit[-1]._dwell = 0.6          # past the flush: pulses at once
+        _sm.put(bank, _dwell=0.0)
+    _sm.put(w.lit[-1], _dwell=0.6)          # past the flush: pulses at once
 
 
 def _lit_setup(w, mp):
@@ -2109,8 +2130,6 @@ def test_abandoned_step_presents_nothing_next_step(monkeypatch):
             assert raised == [1]
             assert not _h.combat_k2_open()
             assert _h.combat_k2_rests() == []
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
             before = nc.counts()["k2_batched_contacts"]
             del log[:]
             w.tick()
@@ -2157,6 +2176,9 @@ def test_firing_bank_on_offline_system_is_logged_with_loop_stop(
     assert stops[False] == [(11, stops[False][0][1]),
                             (26, stops[False][0][1])], stops
     assert stops[True] == stops[False]
+    # The spy saw the walk (a positive control for the zero: T20 slice
+    # 20-Xa, 20-I1a review Y M1; with the hook disarmed this passed).
+    assert any(r[0] == "DONE" for r in log), log
     assert sum(1 for r in log if r[0] == "SYSTEM_STOP") == 0, log
     assert counts.get("k2_logged_system_stop", 0) > 0, counts
     assert counts["k2_logged_firing_system_stop"] == 2, counts
@@ -2206,7 +2228,12 @@ def test_a_patched_stop_firing_is_not_honoured(monkeypatch, where):
             monkeypatch.undo()
 
     _both(monkeypatch, GALAXY_VORCHA, script, 30)
-    assert len(calls[False]) >= 25, calls
+    if where.startswith("bank"):
+        # C runtime phase 2 Task 11: the system's StopFiring is C and calls
+        # each bank's C function, in the reference arm too.
+        assert calls[False] == [], calls
+    else:
+        assert len(calls[False]) >= 25, calls
     assert calls[True] == [], calls          # not obeyed
 
 
@@ -2249,15 +2276,11 @@ def test_raise_in_the_drain_stops_it_then_the_fight_goes_on(monkeypatch):
             assert _h.combat_k2_rests() == []
             assert tried.count(raise_at) == 1
             assert nc.counts()["k2_present_python"] == 0
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
             # ... and the fight goes on natively.
             before = nc.counts()["k2_records"]
             w.tick()
             assert nc.counts()["k2_records"] > before
             assert tried.count(raise_at + 1) > 0
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
         finally:
             w.close()
 
@@ -2288,7 +2311,7 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             v.GetShields().TurnOff()        # the pulses reach the hull
             hull = v.GetHull()
-            hull_h = hull.__dict__["_nslot"]
+            hull_h = handle_of(hull)
             g.GetPhaserSystem().SetSingleFire(0)
             g.GetPhaserSystem().StartFiring(v)
 
@@ -2308,26 +2331,20 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
                     o = nc.row_object(key)
                     return default if o is None else o
 
-            real_context = nc._applier_context
-            mp.setattr(nc, "_applier_context",
-                       lambda walk: (real_context(walk)[0], Hooked()))
-            try:
+            # The C driver's applier context takes its resolver from the
+            # TEST-ONLY hook point "k2.applier_resolver" (T20 slice 20-I1a).
+            with monkeypatch.context() as hooked:
+                _driver_hook(hooked, "k2.applier_resolver", Hooked)
                 with pytest.raises(RuntimeError, match="deliver"):
                     for _ in range(600):
                         w.tick()
-            finally:
-                mp.setattr(nc, "_applier_context", real_context)
             assert Hooked.asked > 0
             assert len(seen) == 1 and "deliver" in seen[0], seen
             assert not _h.combat_k2_open()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
             before = nc.counts()["k2_records"]
             w.tick()                                # the next tick runs
             assert nc.counts()["k2_records"] > before
             assert not _h.combat_k2_open()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
         finally:
             w.close()
 
@@ -2366,8 +2383,8 @@ def test_damage_pulse_handler_starts_another_ships_k1_session(monkeypatch):
             v = w.ships["Vorcha"]
             for bank in w.lit:
                 _light(bank, v, countdown=0.0)
-                bank._dwell = 0.0
-            w.lit[-1]._dwell = 0.6          # past the flush: pulses at once
+                _sm.put(bank, _dwell=0.0)
+            _sm.put(w.lit[-1], _dwell=0.6)          # past the flush: pulses at once
 
     ref, nat, counts = _both(monkeypatch, ships, script, 60, setup=setup)
     _native_ran(counts)
@@ -2388,7 +2405,7 @@ def _sound_log(mp, log, w):
     def play(bank):
         log.append(("play", w.label(bank)))
         bank._loop_handle = _Loop(log, ("stop", w.label(bank)))
-    mp.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(mp, play)
 
 
 def test_lit_by_k1_and_stopped_by_k2_in_one_scope_plays_then_stops(
@@ -2414,17 +2431,17 @@ def test_lit_by_k1_and_stopped_by_k2_in_one_scope_plays_then_stops(
                     phasers = g.GetPhaserSystem()
                     banks = [phasers.GetWeapon(i)
                              for i in range(phasers.GetNumWeapons())]
-                    lit = [b for b in banks if getattr(b, "_firing", None)]
+                    lit = [b for b in banks if _sm.get(b, '_firing', None)]
                     assert lit, "nothing lit"
                     # The trigger released (the pump leaves the system to
                     # `cb.phasers`), the banks still lit; the target dies.
-                    phasers._fire_held = False
+                    _sm.put(phasers, _fire_held=False)
                     v.SetDead(1)
                     host_loop._advance_combat(list(w.order), DT,
                                               ship_instances=w.instances,
                                               push_render_data=False)
                     assert log == []        # nothing delivered mid-scope
-                assert not any(getattr(b, "_firing", None) for b in lit)
+                assert not any(_sm.get(b, '_firing', None) for b in lit)
                 assert all(b.__dict__.get("_loop_handle") is None
                            for b in banks)
                 if native:
@@ -2534,7 +2551,12 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
         shields = ship.GetShields()
         for obj, name in ((ship, "IsImmuneToDamage"),
                           (shields, "ApplyDamage")):
-            stock = getattr(type(obj), name)
+            # ApplyDamage went with combat._apply_hit (C runtime phase 2
+            # Task 12): its stock answer is the frozen reference's ramp,
+            # which the reference arm calls the instance patch in place of.
+            from tests.helpers import oracle_apply_hit
+            stock = (getattr(type(obj), name, None)
+                     or oracle_apply_hit.shield_apply_damage)
 
             def patched(*a, _o=obj, _stock=stock, _w=w, _n=name):
                 seen.append((_n, _w.native))

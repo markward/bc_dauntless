@@ -6,7 +6,7 @@
 // presrng::Generator (presentation_rng_core.h), main thread only, the GIL
 // held: each draw binding (rand, random, uniform, gauss, randrange) raises
 // RuntimeError "presentation_rng: main thread only" on a thread other than
-// native_combat._MAIN_IDENT, before it logs or draws (Stage 11+12 Task A2,
+// the main thread (store_offmain.h), before it logs or draws (Stage 11+12 Task A2,
 // spec 2026-11-20 ruling 7; the C draws below are the main thread's
 // callers', unchecked). engine/appc/presentation_rng.py's draws ARE these bindings (no
 // Python frame); its scope() / in_scope() / check_gameplay stay Python.
@@ -38,6 +38,11 @@
 //                                  install_p_log builds from it).
 //   presrng_test_hooks()           TEST-ONLY: (log fn or None, script tuple
 //                                  or None), for MonkeyPatch's undo
+//   presrng_scope_enter()          the presentation scope's depth on THIS
+//   presrng_scope_exit()           thread (C runtime phase 2 Task 4: moved
+//   presrng_scope_depth()          from a Python threading.local so the C
+//                                  GetRandomNumber, game_rng.h, reads it);
+//                                  presentation_rng.scope() enters / exits
 //
 // The C draws below are for native presentation code (D3's particle seed,
 // D5's smoke roll). They go through the same generator, script and log as
@@ -58,6 +63,30 @@ namespace dauntless::host::presrng {
 int install(PyObject* module);
 
 int draw_rand(std::int64_t n, std::int64_t* out);
+
+// The presentation scope's depth on the calling thread (0: no scope open).
+int scope_depth();
+// presentation_rng.scope() for native callers (the death cascade's blast,
+// death_native.h): enter, then exit on every path (a guard).
+void scope_enter();
+void scope_exit();
+struct Scope {
+    Scope() { scope_enter(); }
+    ~Scope() { scope_exit(); }
+    Scope(const Scope&) = delete;
+    Scope& operator=(const Scope&) = delete;
+};
+
+// presrng_rand(n) itself (log, main-thread check and all): what
+// GetRandomNumber answers inside a scope. A new reference, or null with a
+// Python error.
+PyObject* rand_object(PyObject* n);
+// presrng_randrange(*args) and presrng_gauss(mu, sigma) themselves (main-
+// thread check, log, argument rules and errors): the draws
+// ObjectClass.GetRandomPointOnModel makes inside a scope (checkpoint A
+// sweep A8c-3, H4). A new reference, or null with a Python error.
+PyObject* randrange_object(PyObject* const* args, Py_ssize_t nargs);
+PyObject* gauss_object(PyObject* const* args, Py_ssize_t nargs);
 int draw_random(double* out);
 int draw_uniform(double a, double b, double* out);
 int draw_gauss(double mu, double sigma, double* out);

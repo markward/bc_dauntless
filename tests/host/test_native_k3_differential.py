@@ -36,6 +36,7 @@ full call and event logs; they must be equal. The native arm's kernel records
 are tallied: the mesh, sphere and bubble branches must have happened IN THE
 KERNEL.
 """
+from tests.helpers import ship_members
 import math
 import os
 import random
@@ -45,6 +46,7 @@ import pytest
 
 import App
 from tests.helpers import bc_assets
+from tests.helpers import driver_hooks  # noqa: E402
 
 try:
     import _dauntless_host as _h
@@ -72,6 +74,7 @@ from tests.helpers.k1_fight import (  # noqa: E402
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,  # noqa: E402
                                     check_no_refusals,
                                     check_native_attributions,
+                                    check_registered,
                                     check_weapon_state_paths, compare, face,
                                     fire, nebula_around, presented,
                                     round_trips, seed_every_rng,
@@ -130,7 +133,6 @@ def _hermetic(monkeypatch, tmp_path):
 
 class _Scene:
     def __init__(self, mp, r, env):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models (realize), as live.
         mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
@@ -151,7 +153,7 @@ class _Scene:
         self.ships = list(iter_ships())
         assert len(self.ships) == 9
         assert all(s in self.session.ship_instances for s in self.ships)
-        assert all(getattr(s, "_shield_hull_box", None) is not None
+        assert all(ship_members.get(s, "_shield_hull_box", None) is not None
                    for s in self.ships)
         assert all(s.GetRadius() > 0.0 for s in self.ships)
         self.by_name = {s.GetName(): s for s in self.ships}
@@ -170,8 +172,11 @@ class _Scene:
                             ship_instances=self.session.ship_instances,
                             native=self.native)
         if self.native:
-            self.rec.tally = K3Tally(_h.combat_k3_next)
-            mp.setattr(_h, "combat_k3_next", self.rec.tally)
+            # The K3 driver is C (T20 slice 20-I2b): the tally wraps the
+            # driver's "k3.next" hook point (tests/helpers/driver_hooks.py).
+            self.rec.tally = K3Tally(driver_hooks.current("k3.next")
+                                     or _h.combat_k3_next)
+            driver_hooks.hook(mp, "k3.next", self.rec.tally)
 
     def close(self):
         projectiles._active.clear()
@@ -315,10 +320,7 @@ class _Scene:
                     self.op(rng)
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        self.audit = []
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert not _h.combat_k3_open()
         self.counts = nc.counts()
         end = nc.damage_counts()
@@ -337,7 +339,6 @@ def _both(monkeypatch, r, ticks_per_frame, ticks=TICKS):
                 scene.close()
     ref, nat = runs
     compare(ref.rec, nat.rec)
-    assert nat.audit == [], nat.audit
     assert ref.counts.get("k3_runs", 0) == 0, ref.counts
     assert ref.counts.get("k4_runs", 0) == 0, ref.counts
     # The reference's damage was Python's: the native chain did nothing
@@ -373,8 +374,11 @@ def test_k3_matches_the_oracle_with_real_instances(monkeypatch, host,
     # walked the ships' tubes with no WALK_START record (Task 1). A torpedo
     # fight: no beam sustains or batched contacts (measured 0).
     check_native_attributions(nat.counts, nat.rec.tally)
-    # K0 charged and reloaded every weapon, writes were C-applied and
-    # scalar pushes made in one call (native weapon state).
+    # Every torpedo was numbered at its registration, the tubes' too
+    # (the launch's observer; checkpoint A sweep A8a).
+    check_registered(ref.rec)
+    check_registered(nat.rec)
+    # K0 charged and reloaded every weapon (native weapon state).
     check_weapon_state_paths(nat.counts)
     assert nat.counts["k1_logged"]["walk_start"] > 0, round_trips(
         nat.counts)

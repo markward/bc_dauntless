@@ -61,6 +61,7 @@ memo is live (CPython 3.11, ``ai_memo_status()["enabled"]``): with the memos
 off the C Update asks it on every call by design (Review Focus 2), so there
 it is left out of the asserted set, with that reason (PF8).
 """
+from tests.helpers import obj_ids  # noqa: E402
 import collections
 import importlib
 import math
@@ -130,8 +131,6 @@ FIVE_B_NAMES = frozenset({
     (_NC, "_k1_clocks"),
     (_NC, "now"),
     (_NC, "drain"),
-    (_NC, "_refresh_stale_launches"),
-    (_NC, "resolve_stale_part_slots"),
     (_NC, "_k1_compute_enter"),
     (_NC, "_k1_compute_exit"),
     (_EQ, "session"),
@@ -179,6 +178,38 @@ _NOW_C_STAGE910 = frozenset({
     (_EQ, "session_ended"),
     (_EQ, "flush"),
 })
+#: Python defs C runtime phase 2 Task 8 (fix round 1) replaced with C: THE
+#: OBJECT ID REGISTRY is native (native/src/host/object_ids.h), and
+#: ``ids.get_object_by_id`` IS the host function. Pinned as C like
+#: :data:`_NOW_C_STAGE910` (no Python frame of it can be entered).
+_NOW_C_T8 = frozenset({
+    ("engine.core.ids", "get_object_by_id"),
+})
+#: C runtime phase 2 Task 11 fix round 1: the range gate's Python body is
+#: deleted; the name is bound to its C front-end (weapons_native.cc geom).
+_NOW_C_T11F = frozenset({
+    ("engine.appc.weapon_subsystems", "_target_within_range_gu"),
+})
+#: C runtime phase 2 Task 11: the weapon classes' `_can_engage` are C
+#: methods from the method table (methods/weapon.def), no Python code.
+_NOW_C_T11 = frozenset({
+    ("engine.appc.weapon_subsystems", "PhaserSystem._can_engage"),
+    ("engine.appc.weapon_subsystems", "_HeldFireWeaponSystem._can_engage"),
+})
+#: C runtime phase 2 Task 20 slice 20k-c: the sensor rule's Python copies
+#: are deleted; the three names ARE the C entry points
+#: (native/src/host/sensor_queries.cc), no Python code.
+_NOW_C_T20K = frozenset({
+    ("engine.appc.sensor_detection", "can_detect"),
+    ("engine.appc.sensor_detection", "is_hidden_by_cloak"),
+    ("engine.appc.sensor_detection", "concealment_at"),
+})
+#: C runtime phase 2 Task 20 slice 20-F2: the drain's Python body is
+#: deleted; native_combat.drain IS THE DRAIN's binding (native/src/host/
+#: combat_drain.h), no Python code (the K1 entry calls its C directly).
+_NOW_C_T20F2 = frozenset({
+    (_NC, "drain"),
+})
 #: Python defs 5b deleted outright: the C sync does _subsystem_belongs_to's
 #: work (Task 7), the C Update _fire_update's (Task 5), the C K1 session
 #: builds the ship list _k1_system_ships built (Task 2).
@@ -186,10 +217,22 @@ _GONE = frozenset({
     (_AD, "_subsystem_belongs_to"),
     ("engine.appc.ai_optimized", "_fire_update"),
     (_NC, "_k1_system_ships"),
+    # C runtime phase 2 Task 11: PhaserSystem's range check is its C
+    # `_can_engage` (no separate helper).
+    ("engine.appc.weapon_subsystems", "PhaserSystem._target_in_system_range"),
+    # C runtime phase 2 Task 20 slice 20-Z: THE K1 COMPUTE STACK is C
+    # (kernel_session.h); the Python enter / exit are deleted.
+    (_NC, "_k1_compute_enter"),
+    (_NC, "_k1_compute_exit"),
+    # (20-Z) the SDK routes' clocks are the C entry's replicas; the Python
+    # copy is frozen in tests/helpers/oracle_k1_glue.py.
+    (_NC, "_k1_clocks"),
+    (_NC, "now"),
 })
 #: Judged wherever entered (see the module docstring); _CLOSURE too, when
 #: its self is a FireScript.
-_ANYWHERE = _NOW_C | _NOW_C_STAGE910 | _GONE | {_SDK_TV}
+_ANYWHERE = (_NOW_C | _NOW_C_STAGE910 | _NOW_C_T20K | _NOW_C_T20F2 | _GONE
+             | {_SDK_TV})
 
 _IS_STOCK = ("engine.appc.ai_native", "preprocessor_is_stock")
 
@@ -229,14 +272,15 @@ if not _MEMOS_LIVE:
     })
 
 #: The fire path's fallback counters (B13; nc.counts()["fire_fallbacks"]):
-#: the start-firing prescan's, the K1 session's target-list read, the
-#: TargetVisible gate's and subsystems_hidden's. ``hidden_belt_fill``
+#: the start-firing prescan's, the K1 session's target-list read and
+#: subsystems_hidden's (the TargetVisible gate hands nothing back since T20
+#: slice 20k-c). ``hidden_belt_fill``
 #: (combat_field_counts) is a cache fill, not a fallback (PF12), so not here.
 B13_COUNTERS = frozenset({
     "prescan_pending", "prescan_system_row",
-    "prescan_ship_row", "prescan_target_row", "prescan_probe_walk",
-    "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
-    "session_target_list", "target_visible_python",
+    "prescan_ship_row", "prescan_target_row",
+    "prescan_sets", "prescan_kind", "prescan_gate_row",
+    "session_target_list",
     "hidden_view", "hidden_target_row", "hidden_frame_row",
     "hidden_source_stale", "hidden_belt_miss",
 })
@@ -365,7 +409,7 @@ def _retire():
     _h.aitree_release_walk_state()    # the walk's last ship, held in C
     App.g_kSetManager._sets.clear()
     App.g_kEventManager.RemoveAllBroadcastHandlers()
-    ids._registry.clear()
+    obj_ids.strong_clear()
     ids.clear_weak()        # the conditions' native id entries too (B6)
     for _ in range(3):
         gc.collect()
@@ -449,6 +493,39 @@ def test_every_name_is_spelled_as_the_code_spells_it():
                 "Stage 9+10 Task D4 replaced this Python def with C", key)
             assert getattr(_h, obj.__name__, None) is obj, (
                 "a host function", key, obj)
+            continue
+        if key in _NOW_C_T8:
+            assert getattr(obj, "__code__", None) is None, (
+                "C runtime phase 2 Task 8 replaced this Python def with C",
+                key)
+            assert getattr(_h, obj.__name__, None) is obj, (
+                "a host function", key, obj)
+            continue
+        if key in _NOW_C_T20K:
+            assert getattr(obj, "__code__", None) is None, (
+                "C runtime phase 2 Task 20 slice 20k-c replaced this Python "
+                "def with C", key)
+            assert type(obj).__name__ == "builtin_function_or_method", key
+            continue
+        if key in _NOW_C_T11F:
+            assert getattr(obj, "__code__", None) is None, (
+                "C runtime phase 2 Task 11 fix round 1 replaced this Python "
+                "def with C", key)
+            assert getattr(_h, obj.__name__, None) is obj, (
+                "a host function", key, obj)
+            continue
+        if key in _NOW_C_T20F2:
+            assert getattr(obj, "__code__", None) is None, (
+                "C runtime phase 2 Task 20 slice 20-F2 replaced this Python "
+                "def with C", key)
+            assert getattr(_h, obj.__name__, None) is obj, (
+                "a host function", key, obj)
+            continue
+        if key in _NOW_C_T11:
+            assert getattr(obj, "__code__", None) is None, (
+                "C runtime phase 2 Task 11 replaced this Python def with C",
+                key)
+            assert type(obj).__name__ == "method_descriptor", (key, obj)
             continue
         if "<locals>" in qualname:
             assert qualname.split(".<locals>.")[0] == obj.__qualname__

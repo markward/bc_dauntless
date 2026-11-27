@@ -1,7 +1,7 @@
 """Native App layer Stage 4c Task 3 (spec 2026-11-15-native-app-stage4c-
 rosters-design.md section 2.3, R1, R3, R6): the native collision stage takes
 its members from the SetIndex ``collidables`` roster, not the Python
-``collisions.iter_collidables`` walk.
+``iter_collidables`` walk (now tests/helpers/collision_diff).
 
 The contract is ORDER EQUALITY with the frozen walk
 (tests/helpers/collision_diff.iter_collidables, kept from the oracle Stage
@@ -14,12 +14,14 @@ gives. Pair order, and so ET_OBJECT_COLLISION / ET_PLANET_COLLISION order,
 follows from it (the collision vectors, tests/unit/
 test_collision_vectors.py (R2), check the events themselves).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
 
 import pytest
 
 import App
+from engine.rocks.rock import is_rock
 
 try:
     import _dauntless_host as _h
@@ -61,8 +63,9 @@ def _clean():
 
 
 class _OwnRadius(ShipClass):
-    """An engine-style subclass with its own GetRadius: the stage must call
-    it, as ``obj.GetRadius()`` does."""
+    """An engine-style subclass with its own GetRadius: the stage never
+    calls it (C runtime phase 2 Task 8, programme spec §3.2): it reads the
+    native record's radius, as ObjectClass.GetRadius does."""
     calls = 0
 
     def GetRadius(self):
@@ -72,7 +75,8 @@ class _OwnRadius(ShipClass):
 
 class _ShadowedRadius(ShipClass):
     """A subclass whose MRO puts a property under ``_radius`` (Torpedo's
-    shape): GetRadius reads the property."""
+    shape): neither GetRadius nor the stage reads it (the radius is the
+    native record's since C runtime phase 2 Task 8)."""
 
     @property
     def _radius(self):
@@ -134,12 +138,11 @@ def _expected(members):
     `members`, and its no-row refusal count (the driver's own rules)."""
     out, refused = [], 0
     for o in members:
-        d = o.__dict__
-        ck = d.get("_ckey")
+        ck = _h.chunk_key(o)
         if ck is not None:
             out.append((1, ck))
             continue
-        slot = d.get("_nslot")
+        slot = handle_of(o)
         if slot is None:
             refused += 1
             continue
@@ -189,7 +192,7 @@ def _scene(seed):
             obj = Waypoint()
         else:
             obj = App._NamedStub(name)
-        if what in ("ship", "rock", "planet", "sun"):
+        if what in ("ship", "rock", "planet", "sun", "own", "shadow"):
             obj.SetRadius(rng.choice(_RADII))
             obj.SetScale(rng.choice(_SCALES))
         if not isinstance(obj, App._NamedStub):
@@ -212,9 +215,9 @@ def _scene(seed):
     return made
 
 
-def test_the_stage_never_walks_iter_collidables(monkeypatch):
-    """The per-frame Python walk is gone from the stage: the roster serves
-    the members (the walk itself stays for collision_avoidance)."""
+def test_the_tick_begins_from_the_roster_members(monkeypatch):
+    """The tick's begin record is the roster's members (the Python walk is
+    gone from the engine; it lives on as the frozen test oracle)."""
     s = _set("S")
     for i in range(3):
         ship = ShipClass_Create("Ship%d" % i)
@@ -222,9 +225,6 @@ def test_the_stage_never_walks_iter_collidables(monkeypatch):
         _place(ship, (100.0 * i, 0.0, 0.0))
         s.AddObjectToSet(ship, "Ship%d" % i)
 
-    def walked():
-        raise AssertionError("native_collisions.tick walked iter_collidables")
-    monkeypatch.setattr(collisions, "iter_collidables", walked)
     rec = _record(monkeypatch)
     native_collisions.tick(DT)
     assert len(rec.begun) == 1 and len(rec.begun[0]) == 3
@@ -235,7 +235,7 @@ def test_the_stage_never_walks_iter_collidables(monkeypatch):
 def test_the_step_is_handed_the_frozen_walks_order(monkeypatch, seed):
     """Per seed: the (kind, key) list handed to combat_coll_begin is the
     frozen walk's, member for member, the radius filter and the chunk tail
-    included; the own-GetRadius ships were asked."""
+    included; the own-GetRadius ships were never asked (Task 8)."""
     _scene(seed)
     _OwnRadius.calls = 0
     members = list(collision_diff.iter_collidables())
@@ -246,8 +246,8 @@ def test_the_step_is_handed_the_frozen_walks_order(monkeypatch, seed):
     want, refused = _expected(members)
     assert rec.begun == [want]
     assert native_collisions.refusals() == {"no_row": refused}
-    # Exactly the walk's asks of the overriding GetRadius.
-    assert _OwnRadius.calls == own_asks
+    # The overriding GetRadius is asked by neither (Task 8).
+    assert _OwnRadius.calls == own_asks == 0
 
 
 def test_the_scenes_reach_every_case():
@@ -264,7 +264,7 @@ def test_the_scenes_reach_every_case():
         for o in made:
             if isinstance(o, App._NamedStub):
                 continue
-            tag = type(o).__name__
+            tag = "rock" if is_rock(o) else type(o).__name__
             if any(m is o for m in members):
                 kinds.add((tag, "in"))
             elif any(m is o for m in listed):
@@ -274,7 +274,7 @@ def test_the_scenes_reach_every_case():
         if debris_chunk.live():
             kinds.add(("chunk", "in"))
     for need in (("ShipClass", "in"), ("ShipClass", "out"),
-                 ("RockClass", "in"), ("RockClass", "out"),
+                 ("rock", "in"), ("rock", "out"),
                  ("Planet", "in"), ("Planet", "out"),
                  ("Sun", "in"), ("Sun", "out"),
                  ("_OwnRadius", "in"), ("_OwnRadius", "out"),
@@ -299,7 +299,7 @@ def test_review_focus_4_a_radius_dropping_to_zero_leaves_the_same_frame(
     other.SetRadius(2.0)
     s.AddObjectToSet(_place(other, (-500.0, 0.0, 0.0)), "Other")
     rec = _record(monkeypatch)
-    slot = {id(o): o.__dict__["_nslot"] for o in (ship, planet, other)}
+    slot = {id(o): handle_of(o) for o in (ship, planet, other)}
     native_collisions.tick(DT)
     ship.SetRadius(0.0)
     planet.SetScale(1e-200)
@@ -351,9 +351,10 @@ def test_a_rowless_member_is_refused_after_the_radius_filter():
     assert native_collisions.counts()["native_frames"] == 1
 
 
-def test_a_raising_get_radius_propagates_before_any_step(monkeypatch):
-    """GetRadius raising (an override) leaves the stage as the walk's
-    exception, before the native step begins (as the generator did)."""
+def test_a_raising_get_radius_override_is_never_called(monkeypatch):
+    """A GetRadius override (here one that raises) changes Python callers
+    only: the stage reads the native record's radius and begins with both
+    members (C runtime phase 2 Task 8, programme spec §3.2)."""
     s = _set("S")
     ok = ShipClass_Create("Ok")
     ok.SetRadius(2.0)
@@ -364,11 +365,11 @@ def test_a_raising_get_radius_propagates_before_any_step(monkeypatch):
             raise ZeroDivisionError("boom")
     bad = ShipClass_Create("Bad")
     bad.__class__ = _Boom
+    bad.SetRadius(2.0)
     s.AddObjectToSet(_place(bad, (100.0, 0.0, 0.0)), "Bad")
     rec = _record(monkeypatch)
-    with pytest.raises(ZeroDivisionError, match="boom"):
-        native_collisions.tick(DT)
-    assert rec.begun == []
+    native_collisions.tick(DT)
+    assert len(rec.begun) == 1 and len(rec.begun[0]) == 2
 
 
 def test_a_nan_radius_is_filtered_as_python_filters_it(monkeypatch):
@@ -385,4 +386,4 @@ def test_a_nan_radius_is_filtered_as_python_filters_it(monkeypatch):
     assert list(collision_diff.iter_collidables()) == [b]
     rec = _record(monkeypatch)
     native_collisions.tick(DT)
-    assert rec.begun == [[(0, b.__dict__["_nslot"])]]
+    assert rec.begun == [[(0, handle_of(b))]]

@@ -15,6 +15,8 @@ import pytest
 from engine.appc import set_index
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass, ShipClass_Create
+from tests.helpers import ai_fields
+from tests.helpers import event_posts
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -185,18 +187,14 @@ def test_the_count_is_visible_to_a_target_changed_handler():
     S.AddObjectToSet(prey, "Prey")
     S.AddObjectToSet(hunter, "Hunter")
     seen = []
-    orig = App.g_kEventManager.AddEvent
 
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetEventType() == App.ET_TARGET_WAS_CHANGED:
             seen.append(_count(S, prey))
-        return orig(evt)
+        return _orig(evt)
 
-    App.g_kEventManager.AddEvent = spy
-    try:
+    with event_posts.observing(spy):
         hunter.SetTarget(prey)
-    finally:
-        del App.g_kEventManager.AddEvent
     assert seen == [1]
 
 
@@ -236,7 +234,7 @@ def test_door_ai_driver_select_target():
     from engine.appc.objects import ObjectGroup
     S, hunter, prey = _hunter_and_prey()
     pp = PreprocessingAI_Create(hunter, "SelectPP")
-    pp._has_focus = True
+    ai_fields.set(pp, "_has_focus", True)
     grp = ObjectGroup()
     grp.AddName("Prey")
     inst = SelectTarget(grp)
@@ -380,4 +378,40 @@ def test_target_has_one_writer():
         for fn in [n for n in ast.walk(cls) if isinstance(n, ast.FunctionDef)]:
             if _target_writes(fn):
                 owners.add(fn.name)
-    assert owners == {"__init__", "SetTarget"}, owners
+    # SetTarget is C since C runtime phase 2 Task 13 (ships_native.cc
+    # set_target, which tells the set index first); since its fix round the
+    # default is object_init's, so no Python method writes it.
+    assert owners == set(), owners
+    import _dauntless_host as _h
+    assert "SetTarget" in dict(_h.method_table("ShipClass"))
+
+
+# ── one key per index (checkpoint A sweep A9a item 14) ───────────────────────
+
+class _OwnId(ShipClass):
+    """A target class with its own GetObjID (a mod's)."""
+
+    def GetObjID(self):
+        return 424242
+
+
+def test_a_target_overriding_get_obj_id_is_read_under_the_key_it_was_written():
+    """SetTarget writes the index under the target's C id (native code
+    ignores Python overrides); the readers ask under the same key, never the
+    override's answer."""
+    pSet = _set()
+    a, b = _ship("A"), _ship("B")
+    odd = _OwnId()
+    odd.SetName("Odd")
+    for obj, name in ((a, "A"), (b, "B"), (odd, "Odd")):
+        pSet.AddObjectToSet(obj, name)
+    a.SetTarget(odd)
+    b.SetTarget(odd)
+    assert odd.GetObjID() == 424242                    # a Python caller: the override
+    assert _count(pSet, odd) == 2
+    assert set_index.targeting(pSet, odd) == [a, b]
+    assert set_index.popularity(pSet, a, odd) == 1.0
+    # ... and the odd ship's own targets are counted under their keys.
+    odd.SetTarget(a)
+    assert _count(pSet, a) == 1
+    assert set_index.targeting(pSet, a) == [odd]

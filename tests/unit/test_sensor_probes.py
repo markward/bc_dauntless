@@ -3,6 +3,7 @@
 A probe is a ShipClass with its own SensorSubsystem (SDK Hardpoints/probe.py:
 1000 GU). The launching ship's sensors hold its object ID (BC AddProbe); its
 sensors see for the launcher. Fixtures reuse test_sensor_reach's helpers."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -11,23 +12,22 @@ from engine.appc import sensor_detection as sd
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
-from tests.unit.test_sensor_reach import _observer_in_set, _ship_at, _Neb, _nebulae
+import _dauntless_host as _h
+from tests.unit.test_sensor_reach import _observer_in_set, _ship_at
 from tests.helpers.rocks import occlusion_enabled  # noqa: F401  (fixture)
-# A test marked python_sensor_rules pins a `_py_*` sensor rule with a double
-# only Python sees (a fake nebula, a patched concealment or field
-# strength): its ships reach the dispatchers row-less, as a script-made
-# object does (tests/helpers/py_sensor_rules.py). Every other test here
-# runs natively.
-from tests.helpers.py_sensor_rules import python_sensor_rules  # noqa: E402,F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
+from tests.helpers.sensor_scene import jam_nebula, set_local_density
 
+# Every sensor query here is answered by the native kernel.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _probe_at(s, owner_sensors, x, base_range=1000.0):
     probe = ShipClass_Create("Probe")
     probe.SetTranslateXYZ(float(x), 0.0, 0.0)
     ps = SensorSubsystem("Sensor Array")
-    ps._max_condition = 100.0
-    ps._condition = 100.0
+    _sm.put(ps, _max_condition=100.0)
+    _sm.put(ps, _condition=100.0)
     ps.SetBaseSensorRange(base_range)
     probe.SetSensorSubsystem(ps)
     s.AddObjectToSet(probe, "Probe %d" % probe.GetObjID())
@@ -89,7 +89,7 @@ def test_probes_prunes_a_deleted_probe():
     gone = _probe_at(s, sensors, 4000.0)
     ids.unregister(gone.GetObjID())
     assert sensors.probes() == [keep]
-    assert sensors._probe_ids == (keep.GetObjID(),)   # owned: a tuple
+    assert _sm.get(sensors, "_probe_ids") == (keep.GetObjID(),)
 
 
 # ── reach ───────────────────────────────────────────────────────────────────
@@ -116,8 +116,8 @@ def test_probe_in_another_set_does_not_reach():
     probe = ShipClass_Create("Probe")
     probe.SetTranslateXYZ(4400.0, 0.0, 0.0)
     ps = SensorSubsystem("Sensor Array")
-    ps._max_condition = 100.0
-    ps._condition = 100.0
+    _sm.put(ps, _max_condition=100.0)
+    _sm.put(ps, _condition=100.0)
     ps.SetBaseSensorRange(1000.0)
     probe.SetSensorSubsystem(ps)
     other.AddObjectToSet(probe, "Probe 1")
@@ -129,7 +129,7 @@ def test_probe_with_offline_sensors_does_not_reach():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 4500.0)
     probe = _probe_at(s, sensors, 4000.0)
-    probe.GetSensorSubsystem()._condition = 0.0
+    _sm.put(probe.GetSensorSubsystem(), _condition=0.0)
     assert sd.can_detect(obs, far) is False
 
 
@@ -137,7 +137,7 @@ def test_dead_observer_sensors_ignore_probes():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 4500.0)
     _probe_at(s, sensors, 4000.0)
-    sensors._condition = 10.0                         # below the disabled threshold
+    _sm.put(sensors, _condition=10.0)                         # below the disabled threshold
     assert sd.can_detect(obs, far) is False
 
 
@@ -150,52 +150,54 @@ def test_rock_between_probe_and_target_hides_it(occlusion_enabled):
     assert sd.can_detect(obs, far) is False
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
-def test_jam_does_not_cancel_the_probe_branch(monkeypatch):
+def test_jam_does_not_cancel_the_probe_branch():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 4500.0)
     _probe_at(s, sensors, 4000.0)
-    _nebulae(monkeypatch, _Neb(far, obs))
+    jam_nebula(s, far, obs)
     assert sd.jammed(obs, far) is True
     assert sd.can_detect(obs, far) is True
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
-def test_dense_core_still_hides_from_the_probe(monkeypatch):
+def test_dense_core_still_hides_from_the_probe():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 4500.0)
     _probe_at(s, sensors, 4000.0)
-    monkeypatch.setattr(sd, "concealment_at", lambda ship: 0.9)
+    assert sd.can_detect(obs, far) is True         # through the probe
+    set_local_density(far, 0.9)
     assert sd.can_detect(obs, far) is False
 
 
-def test_probe_reach_obeys_apply_concealment_false(monkeypatch):
+def test_probe_reach_obeys_apply_concealment_false():
     """The ENHANCED_SENSOR_CONTEST-off UI path (apply_concealment=False) skips
     the nebula gate for a directly seen contact; a probe-reached one must
     obey the same switch, not re-sample the core from the probe."""
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 4500.0)
     _probe_at(s, sensors, 4000.0)
-    monkeypatch.setattr(sd, "concealment_at", lambda ship: 0.9)
+    set_local_density(far, 0.9)
+    assert sd.can_detect(obs, far) is False        # the core hides it ...
+    before = _h.sensor_query_counts()["concealment_at"]
     assert sd.can_detect(obs, far, apply_concealment=False) is True
+    # ... and with the gate off it is not even sampled.
+    assert _h.sensor_query_counts()["concealment_at"] == before
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
-def test_probe_walk_samples_concealment_once(monkeypatch):
+def test_probe_walk_samples_concealment_once():
     """concealment_at depends only on the target: one sample per can_detect,
     however many probes the walk visits."""
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 9300.0)
     for x in (3000.0, 6000.0, 9000.0):
         _probe_at(s, sensors, x)
-    calls = []
-
-    def _sample(ship):
-        calls.append(ship)
-        return 0.0
-    monkeypatch.setattr(sd, "concealment_at", _sample)
+    before = _h.sensor_query_counts()
     assert sd.can_detect(obs, far) is True
-    assert calls == [far]
+    after = _h.sensor_query_counts()
+    # The observer's own can_detect and one per probe walked: all three
+    # (only the last, 300 GU from the target, reaches it) ...
+    assert after["can_detect"] - before["can_detect"] == 4
+    # ... over ONE sample.
+    assert after["concealment_at"] - before["concealment_at"] == 1
 
 
 def test_cloak_bubble_applies_from_the_probe():
@@ -263,7 +265,7 @@ def test_in_reach_via_probe_needs_live_observer_sensors():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 4500.0)
     _probe_at(s, sensors, 4000.0)
-    sensors._condition = 10.0
+    _sm.put(sensors, _condition=10.0)
     assert sd.in_reach(obs, far) is False
 
 
@@ -361,11 +363,26 @@ def test_sweep_identifies_a_contact_in_the_probes_near_band(_no_game):
     assert sensors.IsObjectKnown(bird) == 1
 
 
+def _band_posts(monkeypatch):
+    """Every FAR / NEAR proximity post from here on, as (type, source,
+    entered): the sweep posts through the C AddEvent, so the TEST-ONLY post
+    observer sees them (tests/helpers/event_posts.py); each goes on to its
+    handlers."""
+    from tests.helpers import event_posts
+    bands = (App.ET_SENSORS_SHIP_FAR_PROXIMITY, App.ET_SENSORS_SHIP_NEAR_PROXIMITY)
+    posted = []
+
+    def spy(evt, _orig):
+        if evt.GetEventType() in bands:
+            posted.append((evt.GetEventType(), evt.GetSource(), bool(evt.GetBool())))
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
+    return posted
+
+
 def test_sweep_posts_far_and_near_via_probe(_no_game, monkeypatch):
     from engine.appc import sensor_contacts
-    posted = []
-    monkeypatch.setattr(sensor_contacts, "_post",
-                        lambda et, obj, entered, sensors: posted.append((et, obj, entered)))
+    posted = _band_posts(monkeypatch)
     s, player, sensors = _player_world()
     bird = _ship_at(s, "Bird", 4400.0)
     _probe_at(s, sensors, 4000.0)
@@ -376,13 +393,11 @@ def test_sweep_posts_far_and_near_via_probe(_no_game, monkeypatch):
 
 def test_sweep_posts_nothing_via_probe_when_player_sensors_dead(_no_game, monkeypatch):
     from engine.appc import sensor_contacts
-    posted = []
-    monkeypatch.setattr(sensor_contacts, "_post",
-                        lambda et, obj, entered, sensors: posted.append((et, obj, entered)))
+    posted = _band_posts(monkeypatch)
     s, player, sensors = _player_world()
     bird = _ship_at(s, "Bird", 4400.0)
     _probe_at(s, sensors, 4000.0)
-    sensors._condition = 10.0
+    _sm.put(sensors, _condition=10.0)
     sensor_contacts.tick(player, 0.0)
     assert [p for p in posted if p[1] is bird] == []
 

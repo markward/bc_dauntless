@@ -2,7 +2,7 @@
 A2, spec docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md
 §4.2 A2, ruling 6; our design).
 
-A thread other than ``native_combat._MAIN_IDENT`` never touches the store:
+A thread other than the main thread never touches the store:
 its ``transform_set_position`` / ``_set_rotation`` queue a native record,
 its ``transform_free`` is deferred, both applied in order on the main
 thread by ``native_combat.drain()``; its ``transform_alloc`` raises. No
@@ -10,6 +10,7 @@ read-your-writes overlay: the writer reads the old pose until the drain.
 A released compute (kernel M reads and writes the store) therefore never
 sees another thread's write.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import threading
 import time
 
@@ -153,7 +154,7 @@ def test_offmain_alloc_raises():
     err = out.get("error")
     assert isinstance(err, RuntimeError), out
     assert str(err) == ("transform_alloc: off the main thread "
-                        "(native_combat._MAIN_IDENT)")
+                        "(the main thread)")
     assert _h.transform_live_count() == live
     assert _h.transform_offmain_pending() == 0
 
@@ -194,7 +195,7 @@ def test_held_compute_never_sees_a_thread_write():
     try:
         th.start()
         _h.combat_motion_step_rows(
-            [ours.__dict__["_nslot"], twin.__dict__["_nslot"]], -1,
+            [handle_of(ours), handle_of(twin)], -1,
             1.0 / 60.0, 0, False)
         th.join(10.0)
     finally:
@@ -217,7 +218,8 @@ def test_held_compute_never_sees_a_thread_write():
 
 
 # ── never an older value over a newer main write (final review W-3) ────────
-# _main_or_queue's rule (native_combat.py) and collision_state's C-2: a
+# The deleted native_combat._main_or_queue's rule and the collision doors'
+# C-2 (collision_doors.h; T20 slice 20-J): a
 # queued absolute write lands at the drain only if no main-thread door write
 # to that slot's position (or rotation) came after it was queued. A queued
 # write that lands does not count, so queued writes still land in order; a

@@ -23,6 +23,7 @@ state in the native arm (whose Python dicts, the temporary read-back until
 Task 13, must equal it too), and the mirror's derived ``has_posed_parts``
 and pose table. Everything posed_fight records is compared as well.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 try:
@@ -38,6 +39,7 @@ from engine.appc import native_subsystems
 from tests.helpers import bc_assets, oracle_articulation
 from tests.helpers.k3_fight import compare
 from tests.helpers.posed_fight import ON, ORACLE, PosedFight
+from tests.helpers import art_members
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_art_state"),
@@ -57,7 +59,7 @@ def _hermetic(monkeypatch, tmp_path):
     bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
     nc.reset()
-    snap = dict(articulated_part._BY_LEAF)
+    snap = articulated_part.snapshot()
     yield
     articulation.set_dev_override(None)
     articulated_part.restore(snap)
@@ -89,8 +91,8 @@ def _python_state(ship):
     """(poses, transitions) as Python's readers see them (the getters: the
     owned state's fresh read for a ship with a row, its __dict__ value for
     one without), every float by .hex(), in dict order."""
-    poses = getattr(ship, "_articulation_poses", None)
-    trs = getattr(ship, "_articulation_transitions", None)
+    poses = art_members.poses(ship)
+    trs = art_members.transitions(ship)
     return (None if poses is None else
             [(n, _hex_pose(p)) for n, p in poses.items()],
             None if trs is None else
@@ -101,7 +103,7 @@ def _python_state(ship):
 def _native_state(ship):
     """The same, read from the C++ state."""
     poses_set, trs_set, _bad, poses, trs = _h.combat_art_state(
-        ship.__dict__["_nslot"])
+        handle_of(ship))
 
     def pose(r9, t3):
         return (tuple(c.hex() for c in r9), tuple(c.hex() for c in t3))
@@ -113,7 +115,7 @@ def _native_state(ship):
 
 
 def _table(ship):
-    row = _h.combat_dump(ship.__dict__["_nslot"])
+    row = _h.combat_dump(handle_of(ship))
     return (row["has_posed_parts"],
             [(tuple(c.hex() for c in r), tuple(c.hex() for c in t),
               bool(i), bool(dt)) for r, t, i, dt in row["part_poses"]])
@@ -130,7 +132,7 @@ class _Arm:
         player = scene.player
         leaf = articulation.leaf_for(player)
         assert leaf and not articulation.rig_for(leaf), leaf
-        articulated_part.restore({**articulated_part._BY_LEAF,
+        articulated_part.restore({**articulated_part.snapshot(),
                                   leaf: (_player_part(),)})
         player.SetAlertLevel(App.ShipClass.GREEN_ALERT)
         # posed_fight's ORACLE arm installs oracle_articulation itself.
@@ -154,7 +156,7 @@ class _Arm:
         row = []
         for ship in scene.ships:
             state = _python_state(ship)
-            if self.env is ON and "_nslot" in ship.__dict__:
+            if self.env is ON and handle_of(ship) is not None:
                 # Getter consistency only: the row owns the state (Stage 3c
                 # Task 13), so the Python reads ARE the row's values. What
                 # pins the native step is the arm-against-oracle compare
@@ -192,7 +194,6 @@ def test_articulation_bit_exact(monkeypatch):
         assert a == b, "tick %d differs:\n oracle %r\n native %r" % (
             tick, a, b)
     compare(ref.scene.rec, nat.scene.rec)
-    assert nat.scene.audit == [], nat.scene.audit
     # The oracle's own tick_ship ran in the reference, the native piece in
     # the native arm (no row-less ship; the engine has no Python step since
     # Stage 3e Task 11).

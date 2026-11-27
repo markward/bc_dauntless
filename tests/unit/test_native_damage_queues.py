@@ -5,9 +5,11 @@ C3; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 The behaviour (the records, the callouts, each queue's quirk, the tables
 after every tick) is R7's (tests/unit/test_damage_queue_vectors.py). Here:
 each walk with entries but nothing due enters no Python at all; the
-per-frame entry points are C builtins; the callouts are looked up by name at
-every call, with no native context pushed; the readbacks answer."""
+per-frame entry points are C builtins; the part check is hull_breakup.
+after_wear's C body, called directly (checkpoint A sweep A2), with no native
+context pushed; the readbacks answer."""
 import functools
+from tests.helpers import swallow_observer
 import sys
 
 import pytest
@@ -15,6 +17,7 @@ import pytest
 import _dauntless_host as _h
 from engine.appc import internal_blast, visible_damage, warp_core_breach
 from engine.appc.math import TGPoint3
+from tests.helpers import part_check
 from tests.helpers.damage_queue_rig import rig as _rig
 
 
@@ -73,13 +76,11 @@ def test_a_growing_wound_with_nothing_due_grows_without_python(rig):
         (0.1, 1)]
 
 
-def test_the_part_check_is_called_by_name_with_no_native_context(
-        rig, monkeypatch):
-    from engine.appc import hull_breakup
+def test_the_part_check_runs_with_no_native_context(rig, monkeypatch):
     seen = []
-    monkeypatch.setattr(hull_breakup, "after_wear",
-                        lambda ship, iid, si=None: seen.append(
-                            (ship, _h.native_context())))
+    part_check.after_wear(
+        monkeypatch, lambda ship, iid, si=None: seen.append(
+            (ship, _h.native_context())))
     ship = rig.ship()
     rig.realise(ship)
     visible_damage.queue_world_hole(ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)
@@ -87,36 +88,66 @@ def test_the_part_check_is_called_by_name_with_no_native_context(
     assert seen == [(ship, _h.native_context())]
 
 
+def test_the_part_check_is_the_c_body_not_the_module_patch(rig, monkeypatch):
+    """Option A (Ruling OVR-1; checkpoint A sweep A2): a visible-damage hole's
+    part check is hull_breakup.after_wear's C body, called directly, so a
+    patch of the module's ``after_wear`` is not called by the queue; the C
+    body ran (its first by-name ask, damage_geometry.breakables_allowed_for,
+    saw the ship); a Python caller of ``hull_breakup.after_wear`` reaches
+    the patch."""
+    from engine.appc import damage_geometry, hull_breakup
+    part_check.off(monkeypatch)          # the rig's observer: not this pin's
+    patched, asked = [], []
+    monkeypatch.setattr(hull_breakup, "after_wear",
+                        lambda *a, **k: patched.append(a))
+    monkeypatch.setattr(damage_geometry, "breakables_allowed_for",
+                        lambda ship: asked.append(ship) or False)
+    ship = rig.ship()
+    iid = rig.realise(ship)
+    visible_damage.queue_world_hole(ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)
+    visible_damage.advance(0.0, rig.instances, clock=lambda: 0.0)
+    assert len(rig.named("hull_damage_add")) == 1
+    assert patched == []
+    assert asked == [ship]
+    hull_breakup.after_wear(ship, iid)
+    assert patched == [(ship, iid)]
+
+
 def test_an_exception_from_the_part_check_is_the_advances_swallow(
         rig, monkeypatch):
     """visible_damage's per-entry `except Exception` logs and drops the
     entry; the walk goes on to the next."""
     from engine import dev_mode
-    from engine.appc import hull_breakup
     logged = []
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__)))
+
+    # Option A (Ruling OVR-1 slice 4f): the native log is the C one, never a
+    # patch of the Python name.
+    patched = []
     monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__)))
+                        lambda *a, **k: patched.append(a))
 
     def boom(*a, **k):
         raise KeyError("armed")
-    monkeypatch.setattr(hull_breakup, "after_wear", boom)
+    part_check.after_wear(monkeypatch, boom)
     ship = rig.ship()
     rig.realise(ship)
     for y in (30.0, 31.0):
         visible_damage.queue_world_hole(ship, TGPoint3(0.0, y, 0.0), 0.5, 300.0)
     visible_damage.advance(0.0, rig.instances, clock=lambda: 0.0)
     assert logged == [("visible damage advance", "KeyError")] * 2
+    assert patched == []
     assert len(rig.named("hull_damage_add")) == 2
     assert visible_damage.entries() == []
 
 
 def test_a_base_exception_is_not_swallowed(rig, monkeypatch):
-    from engine.appc import hull_breakup
 
     def stop(*a, **k):
         raise KeyboardInterrupt
-    monkeypatch.setattr(hull_breakup, "after_wear", stop)
+    part_check.after_wear(monkeypatch, stop)
     ship = rig.ship()
     rig.realise(ship)
     visible_damage.queue_world_hole(ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)
@@ -132,9 +163,9 @@ def test_a_row_less_ship_is_refused_inside_the_swallow(rig, monkeypatch):
     entry's swallow, the entry dropped."""
     from engine import dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__)))
     fake = object()
     visible_damage.queue_body_volume(fake, 1.0, 0.0, 0.0, 0.5, 300.0)
     visible_damage.advance(0.0, {fake: rig.models.stale()}, clock=lambda: 0.0)
@@ -161,9 +192,9 @@ def test_a_row_less_detonation_cannot_abort_the_drain(rig, monkeypatch):
     never skipped)."""
     from engine import dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__)))
     fake = _RowLessShip()
     real = rig.ship()
     rig.realise(real)
@@ -184,9 +215,9 @@ def test_a_realised_row_less_detonation_refuses_in_both_swallows(
     "start warp core wound"; nothing escapes the drain."""
     from engine import dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__)))
     fake = _RowLessShip()
     warp_core_breach.arm(fake)
     warp_core_breach.advance(0.0, {fake: rig.models.stale()})
@@ -204,20 +235,41 @@ def test_the_swallowed_exception_is_being_handled_while_it_is_logged(
     raised there gets it as __context__; after the walk nothing is being
     handled."""
     from engine import dev_mode
-    from engine.appc import hull_breakup
     seen = []
 
     def spy(ctx, exc=None, *a, **k):
         seen.append((ctx, sys.exc_info()[1] is exc,
                      exc.__traceback__ is not None))
-    monkeypatch.setattr(dev_mode, "log_swallowed", spy)
+    swallow_observer.intercept(monkeypatch, spy)
 
     def boom(*a, **k):
         raise KeyError("armed")
-    monkeypatch.setattr(hull_breakup, "after_wear", boom)
+    part_check.after_wear(monkeypatch, boom)
     ship = rig.ship()
     rig.realise(ship)
     visible_damage.queue_world_hole(ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)
     visible_damage.advance(0.0, rig.instances, clock=lambda: 0.0)
     assert seen == [("visible damage advance", True, True)]
     assert sys.exc_info() == (None, None, None)
+
+
+def test_a_row_less_ship_with_a_rowed_core_is_refused_by_the_mount(
+        rig, monkeypatch):
+    """THE DAMAGE PATH's row-less rule checks the SHIP too (damage_queues.cc
+    mount(); Ruling T20-36): a row-less ship whose warp core has a row is
+    refused there, naming the ship, before THE MOUNT's port (which would
+    answer a row-less object for the UI) is reached (T20 slice 20-Z; 20-Xb
+    re-review mutant M1b)."""
+    logged = []
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__, str(exc))))
+    real = rig.ship()
+    fake = _RowLessShip()
+    fake._power_subsystem = real.GetPowerSubsystem()
+    assert _h.handle_of(fake._power_subsystem) is not None
+    warp_core_breach.arm(fake)
+    warp_core_breach.advance(0.0, rig.instances)
+    assert logged[0] == ("spawn warp core shockwave", "TypeError",
+                         "damage queues: the ship has no combat row")
+    assert rig.named("shockwave") == []

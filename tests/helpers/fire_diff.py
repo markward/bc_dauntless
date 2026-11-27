@@ -20,7 +20,9 @@ FIRER (every weapon system it has), so the table serves every weapon kind.
 A TEST helper. Our design throughout.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import contextlib
 import importlib
 import math
@@ -41,6 +43,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import CloakingSubsystem, ShipSubsystem
 from tests.helpers import fire_glue_oracle, game_clock, start_firing_oracle
 from tests.helpers.attr_view import AttrView
+from tests.helpers import ship_members
 
 _h = importlib.import_module("_dauntless_host")
 
@@ -218,8 +221,8 @@ def _off(w, mp):
 
 def _disabled(w, mp):
     for system in w.weapon_systems():
-        for c in system._children:
-            c._condition = c._disabled_percentage * c._max_condition
+        for c in _sm.get(system, '_children'):
+            _sm.put(c, _condition=_sm.get(c, '_disabled_percentage') * _sm.get(c, '_max_condition'))
 
 
 def _destroyed(w, mp):
@@ -229,19 +232,19 @@ def _destroyed(w, mp):
 
 def _radiation(w, mp):
     for system in w.weapon_systems():
-        system._radiation_out = True
+        _sm.put(system, _radiation_out=True)
 
 
 def _radiation_truthy_not_true(w, mp):
     for system in w.weapon_systems():
-        system._radiation_out = 1     # `is True` only
+        _sm.put(system, _radiation_out=1)     # `is True` only
 
 
 def _parent_radiation(w, mp):
     holder = ws.ShipSubsystem("Holder")
-    holder._radiation_out = True
+    _sm.put(holder, _radiation_out=True)
     for system in w.weapon_systems():
-        system._parent_subsystem = holder
+        _sm.put(system, _parent_subsystem=holder)
 
 
 def _dying(w, mp):
@@ -254,20 +257,22 @@ def _dead(w, mp):
 
 def _cloaked(w, mp):
     cloak = CloakingSubsystem("Cloak")
-    cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
-    w.firer._cloaking_subsystem = cloak
+    _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
+    ship_members.put(w.firer, _cloaking_subsystem=cloak)
 
 
 def _decloaking(w, mp):
     cloak = CloakingSubsystem("Cloak")
-    cloak._cloak_state = CloakingSubsystem.CLOAK_DECLOAKING
-    w.firer._cloaking_subsystem = cloak
+    _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_DECLOAKING)
+    ship_members.put(w.firer, _cloaking_subsystem=cloak)
 
 
 def _dewarping(w, mp):
-    from engine.appc.subsystems import _DewarpDrive
-    w.firer.GetWarpEngineSubsystem()._dewarp_drive = _DewarpDrive(
-        TGPoint3(), TGPoint3(), TGMatrix3())
+    # A slide (start, end at the origin, the identity rotation, elapsed 0):
+    # the warp engine's record member (T20 slice 20-WE), its raw write.
+    _sm.put(w.firer.GetWarpEngineSubsystem(),
+            _dewarp_drive=(0.0,) * 6 + tuple(TGMatrix3().as_tuple())
+            + (0.0,))
     # The ship row's `arriving` flag, as the slide's real writer
     # (WarpEngineSubsystem._begin_dewarp_drive) pushes it.
     nc.push_arriving(w.firer)
@@ -279,12 +284,15 @@ def _undetectable(w, mp):
     w.firer.GetSensorSubsystem().SetDestroyed(1)
 
 
-def _can_detect_raises(w, mp):
-    """The target has no row, so the rows cannot answer can_detect: the
+def _rowless_target(w, mp):
+    """The target has no row, so the rows cannot answer the gates: the
     prescan falls back (counted prescan_target_row) and the gates are the
-    Python functions, can_detect's own Python rule included. Row-less via
-    forget_rows (3e Task 6). Formerly a patched can_detect that raised
-    (B3: engine internals are not patchable)."""
+    Python functions. Their can_detect is the C entry, which REFUSES a
+    row-less target (counted python_rowless; T20 slice 20k-c): not
+    detectable, so nothing is written and nothing fires. Row-less via
+    forget_rows (3e Task 6). Formerly named `can_detect_raises`, for the
+    patched can_detect that raised (B3: engine internals are not
+    patchable); nothing raises now."""
     from tests.helpers import rowless
     rowless.forget_row(w.target)
 
@@ -344,7 +352,7 @@ SCENARIOS = {
     "radiation_truthy_not_true": _radiation_truthy_not_true,
     "parent_radiation": _parent_radiation, "dying": _dying, "dead": _dead,
     "cloaked": _cloaked, "decloaking": _decloaking, "dewarping": _dewarping,
-    "undetectable": _undetectable, "can_detect_raises": _can_detect_raises,
+    "undetectable": _undetectable, "rowless_target": _rowless_target,
     "out_of_range": _out_of_range,
     "cloaked_and_undetectable": _cloaked_and_undetectable,
     "nothing": _nothing,
@@ -405,33 +413,41 @@ class EventLog:
 # ── The effect snapshot ─────────────────────────────────────────────────────
 
 #: Row fields holding mirror handles (or lists of them), with the kind they
-#: refer to, for those no Python descriptor names (the rest, and their
-#: kinds, are found from the descriptors' ``_target``). `_containing_set`
-#: is named by a descriptor too since Stage 7d Task 5 (an OwnedRef("Set"):
-#: the same kind), as `_hull` is (NativeMountRefField); both are kept until
-#: NativeRefField goes (7c).
+#: refer to. Every one is listed here: no Python descriptor names a
+#: reference any more (the descriptor classes this also read are deleted,
+#: T20 slice 20-G1).
 _NATIVE_REF_KEYS = {
     "mount_order": "Subsystem", "_powered_consumers": "Subsystem",
     "_containing_set": "Set", "_hull": "Subsystem",
+    # A subsystem's references are its native record's (C runtime phase 2
+    # Task 9): no descriptor names them.
+    "_parent_subsystem": "Subsystem", "_parent_ship": "Object",
+    "_property": "Property", "_children": "Subsystem",
+    # A ship's row-backed references are its native record's (C runtime
+    # phase 2 Task 13 fix round 1): no descriptor names them.
+    **{k: "Subsystem" for k in (
+        "_sensor_subsystem", "_impulse_engine_subsystem",
+        "_warp_engine_subsystem", "_torpedo_system", "_phaser_system",
+        "_pulse_weapon_system", "_tractor_beam_system", "_shield_subsystem",
+        "_power_subsystem", "_repair_subsystem", "_cloaking_subsystem",
+        "_target_subsystem")},
+    "ship_target": "Object", "ai_root": "AiNode",
+    # A weapon's references are its kind record's (C runtime phase 2 Task
+    # 11): the deleted OwnedRef / OwnedRefList / OwnedSlotMap named them.
+    "_target": "Object", "_held_target": "Object", "_target_list": "Object",
+    "_ammo_by_slot": "Ammo",
+    # A warp engine's placement is its kind record's (T20 slice 20-WE).
+    "_placement": "Object",
 }
 #: Row fields holding object ids.
 _ID_KEYS = frozenset({"obj_id", "_known_objects", "_probe_ids"})
 #: Row fields that are an address: the process's, the transform store's.
 _DROPPED_KEYS = frozenset({"py_id", "xform_index", "xform_gen"})
-_REF_DESCRIPTORS = (nc.NativeRefField, nc._OwnedRefKind)
 
 
 def _ref_keys(obj) -> dict:
     """{row field: the mirror kind id its handles have}."""
-    names = dict(_NATIVE_REF_KEYS)
-    for klass in reversed(type(obj).__mro__):
-        for k, v in vars(klass).items():
-            if isinstance(v, _REF_DESCRIPTORS):
-                names[k] = v._target
-                # The row field, where the descriptor's key differs from
-                # its name (ShipClass._target is `ship_target`, Stage 7c).
-                names[getattr(v, "_dump_key", k)] = v._target
-    return {k: nc._kind(t) for k, t in names.items()}
+    return {k: nc._kind(t) for k, t in _NATIVE_REF_KEYS.items()}
 
 
 def _by_id(world, obj_id):
@@ -454,7 +470,7 @@ def _scalar(v):
 
 
 def _row(world, obj, handles):
-    h = obj.__dict__.get("_nslot")
+    h = handle_of(obj)
     if h is None:
         return None
     try:
@@ -494,7 +510,7 @@ def _assert_no_handle(key, v, handles):
 
 
 #: __dict__ entries that are identity, not state.
-_DICT_SKIP = frozenset({"_nslot", "_obj_id", "_xform"})
+_DICT_SKIP = frozenset({"_obj_id", "_xform"})
 
 
 def _dict(world, obj):
@@ -521,15 +537,13 @@ def _owned(world, obj):
     return None
 
 
-#: nc.counts() keys left out of the effects. "fast_pushes" counts the
-#: scalar pushes a Python descriptor makes through combat_push_scalar: B5's
-#: C write replica (Task 3) writes the row without it, so the count moves
-#: while every effect stays equal. "fire_fallbacks" counts which path a
-#: native fire body took (B13): the oracle's Python bodies never count, so
-#: it says how, not what (tests read it from nc.counts() directly). Every
-#: other counter is kept (the _run_k1 and _fire_update mutations bite
-#: through k1_logged / ai_native).
-_COUNTS_LEFT_OUT = ("fast_pushes", "fire_fallbacks")
+#: nc.counts() keys left out of the effects. "fire_fallbacks" counts which
+#: path a native fire body took (B13): the oracle's Python bodies never
+#: count, so it says how, not what (tests read it from nc.counts()
+#: directly). Every other counter is kept (the _run_k1 and _fire_update
+#: mutations bite through k1_logged / ai_native). (The "fast_pushes" counter
+#: this also left out went with the descriptors, T20 slice 20-G1.)
+_COUNTS_LEFT_OUT = ("fire_fallbacks",)
 
 
 def _nc_counts():
@@ -550,10 +564,10 @@ def state(world, objects, dicts=True) -> dict:
         if dicts is not None:
             dicts[name] = _dict(world, obj)
         owned[name] = _owned(world, obj)
-        if isinstance(obj, ShipClass) and "_nslot" in obj.__dict__:
+        if isinstance(obj, ShipClass) and handle_of(obj) is not None:
             # The observers latched against it: Object handles, sorted by
             # handle, so by label here.
-            snap = _h.combat_latch_snapshot(obj.__dict__["_nslot"])
+            snap = _h.sensor_kernel_latch_snapshot(handle_of(obj))
             latch[name] = sorted((handles.get(x, ("ref", x)) for x in snap),
                                  key=repr)
     return {"rows": rows, "dicts": dicts, "owned": owned, "latch": latch}
@@ -568,7 +582,7 @@ def effects(world, objects) -> dict:
         "effect_queue": effect_queue.counts(),
         "nc": _nc_counts(),
         "ai_native": ai_native.stats(),
-        "rng": (App.g_kSystemWrapper._rng.getstate(), random.getstate()),
+        "rng": (_h.rng_state(), random.getstate()),
     }
 
 
@@ -634,7 +648,7 @@ def run(side, build, act, mutations=None, *, seed=0, entered=None) -> dict:
     assert side == "oracle" or not (sf or fg), "an engine run is unmutated"
     with pytest.MonkeyPatch.context() as mp, contextlib.ExitStack() as stack:
         random.seed(seed)
-        App.g_kSystemWrapper._rng.seed(seed)
+        App.g_kSystemWrapper.SetRandomSeed(seed)
         ai_native.reset_stats()
         codes = {}
         if side == "oracle":
@@ -770,7 +784,7 @@ def fire_scene(seed):
         cloak = w.vorcha.GetCloakingSubsystem()
         if cloak is None:
             cloak = CloakingSubsystem("Cloak")
-            w.vorcha._cloaking_subsystem = cloak
+            ship_members.put(w.vorcha, _cloaking_subsystem=cloak)
         w.cloak = cloak
         w.step_rng = random.Random(seed * 104729 + 3)
         return w
@@ -787,9 +801,9 @@ def _perturb(w, mp, rng):
     w.vorcha.SetMatrixRotation(m)
     r = rng.random()
     if r < 0.15:
-        w.cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
+        _sm.put(w.cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
     elif r < 0.5:
-        w.cloak._cloak_state = CloakingSubsystem.CLOAK_DECLOAKED
+        _sm.put(w.cloak, _cloak_state=CloakingSubsystem.CLOAK_DECLOAKED)
     if rng.random() < 0.3:
         subs = [s for s in _all_subsystems(w.vorcha) if not s.IsCritical()]
         sub = rng.choice(subs)

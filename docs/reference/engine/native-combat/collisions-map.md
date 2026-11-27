@@ -1,3 +1,5 @@
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** there is no Python collision loop. T20 slice 20-J deleted `collisions.resolve_collisions` / `_respond_pair` / `_grind_contact` (their pair geometry is frozen in `tests/helpers/oracle_collisions.py`), the whole-frame Python fallback and the ASK path: a body the snapshot cannot take is left out of its frame and a pair the C step cannot decide is skipped, each a counted refusal (`native_collisions.counts()`'s `python_frames` / `asks`, kept names). THE WALK COUNTS (`native/src/host/collision_stops.h`), the keyless refusal (`collision_doors.h` THE KEYLESS REFUSAL) and the rock ghosts' row-less frame count (`ghosts_counts()['rowless_offsets']`, `rock_ghosts.h`) are C (slice 20-Z2). `engine/appc/ship_motion.py` is deleted (kernel M; the law frozen in `tests/helpers/ship_motion_oracle.py`). `COL:` / `ship_motion.py:` line numbers below name deleted code.
+
 # Collisions into the sim tick — map (roadmap decision 10)
 
 > **Historical (before Stage 11+12):** `debris_chunk.tick` is now a native chunk tick (`chunks_tick`), `collisions.spheres_clear` and `collision_oracle.py` are gone (the walk and its impact/grind decisions are C; the oracle and its differential are retired), and `set_frames` / `combat_step_frames` are replaced by the frames table on the Set row. Line numbers below are the old code.
@@ -45,7 +47,7 @@ The comment above the call states the intent: "Runs once per render frame after 
 
 ### 1.3 What one call does (`tick_collisions`, COL:1225-1241)
 
-1. `iter_collidables()` (COL:1205-1222; **since Stage 4c Task 3 the live walk is the native `Collidables` roster via `combat_collidables`; this function survives as a frozen oracle (tests/helpers/collision_oracle.py) plus collision_avoidance's test-only driver**): every `ShipClass` (rocks included) and `Planet` (moons, suns) with `GetRadius() > 0` in **every** set in `g_kSetManager._sets`, plus live `DebrisChunk`s.
+1. `iter_collidables()` (COL:1205-1222; **since Stage 4c Task 3 the live walk is the native `Collidables` roster via `combat_collidables`; this function survives as a frozen oracle (tests/helpers/collision_oracle.py) only**): every `ShipClass` (rocks included) and `Planet` (moons, suns) with `GetRadius() > 0` in **every** set in `g_kSetManager._sets`, plus live `DebrisChunk`s.
 2. `_apply_overlay_all(objects, dt)` (COL:1037-1054): each object's `_collision_velocity` overlay displaces it by `overlay × dt` (`SetTranslateXYZ`) and decays by `exp(-dt / 0.5)` (`COLLISION_DECAY_TAU`, COL:26). Runs even when the dev "Disable Collisions" toggle is on.
 3. Dev toggle `disable_collisions_active()` → return (COL:1237-1239).
 4. Filter `_collisions_enabled` (COL:238-259): the SDK `SetCollisionsOn` flag **and** `not is_ship_warping(obj)` (warp suppression).
@@ -65,7 +67,7 @@ The comment above the call states the intent: "Runs once per render frame after 
 ### 1.4 Contacts that are NOT in `tick_collisions`
 
 - **Minor rocks** (`engine/rocks/minor_contact.py:100-128`) and **large field rocks** (`engine/rocks/scenery_contact.py:63-163`) are swept **natively inside `frame()`** (`native/src/host/host_bindings.cc:1519-1564`: `step_minor_field`, `step_near_field`) against the player's **drawn instance** (`player_box_of`, `inst->world`), and drained by Python the next frame (HL:12856-12857). They are player-only, render-side, and use game time only for throttles. Scenery contact writes the player's overlay + translate and calls `apply_hit` (scenery_contact.py:110-143); no collision events (scenery_contact.py:16-18).
-- **Collision avoidance** (AI preprocessor inside `gl.ai`, LP:57-58 and LP:77-86) reads the overlay through `collision_avoidance.py:195-198` and its obstacle snapshot is invalidated each tick (LP:31-35).
+- **Collision avoidance** (AI preprocessor inside `gl.ai`, LP:57-58 and LP:77-86) (the SDK `AvoidObstacles` scan, native for a stock node) no longer reads the overlay: the Python port `collision_avoidance.py` that did was deleted 2026-11-21.
 
 ---
 
@@ -73,7 +75,7 @@ The comment above the call states the intent: "Runs once per render frame after 
 
 | Mover | Cadence / dt | What it writes | Interaction with collisions |
 |---|---|---|---|
-| `tick_all_ship_motion` (LP:105-106; `ship_motion.py:154-300`) | per tick, `TICK_DELTA` | translate (`GetTranslate`+v·dt) and `SetVelocity` (ship_motion.py:265-298) | Collision response **never writes `GetVelocity`**, only the overlay and translates. Motion integrates from the current translate, so de-penetration and overlay displacement carry into the next tick's position; the impulse does **not** feed back into motion's velocity (grep: only COL and collision_avoidance read `_collision_velocity`). |
+| `tick_all_ship_motion` (LP:105-106; `ship_motion.py:154-300`) | per tick, `TICK_DELTA` | translate (`GetTranslate`+v·dt) and `SetVelocity` (ship_motion.py:265-298) | Collision response **never writes `GetVelocity`**, only the overlay and translates. Motion integrates from the current translate, so de-penetration and overlay displacement carry into the next tick's position; the impulse does **not** feed back into motion's velocity (grep: only COL reads `_collision_velocity`). |
 | `rocks.motion.tick_all` (LP:108-110; `engine/rocks/motion.py:18-21` → `drift.step`) | per tick | translate | same as above |
 | `rock_death.advance` (LP:112-114) | per tick | rock retirement | a collision kill's rock begins death inside `apply_hit`; retirement follows in a later GameLoop tick (inventory R4) |
 | `_PlayerControl.apply` (manual player) | **per frame, `_player_dt`**, after all GameLoop ticks, before combat (HL:12572) | rotation, `SetVelocity`, translate (HL:3484-3496); publishes body-frame angular velocity for the collision model (HL:3168-3179) | today collisions run after it, so the drawn player is always de-penetrated |
@@ -121,7 +123,7 @@ All N GameLoop ticks (AI, motion) run **before** any combat tick (inventory §0.
 Tests that drive `tick_collisions` **already step it per tick with 1/60 dt**, interleaved with `GameLoop.tick()`, so none assumes wall-clock dt:
 
 - `tests/integration/test_e1m2_rocks.py:80-110` (Haven, R1; mutation-proven, inventory line 240), `:113-156` (Facility), `:159-218` (no cascade), `:221-292` (breakup grind, with `debris_chunk.tick(dt)`): `loop.tick(); collisions.tick_collisions(1.0 / 60.0)`.
-- `tests/unit/test_shuttle_service.py:349-380`: `loop.tick(); tick_collisions(DT)`.
+- `tests/unit/test_shuttle_service.py:389-398` (`_sim`): `loop.tick(); tick_collisions(DT)`.
 - `tests/oracle/conftest.py:74-86`: loop, `_advance_weapons`, `_advance_combat`, `tick_collisions(TICK_DELTA)` per tick.
 - Unit tests (`test_collisions.py:272-355`, `test_collision_sustained_contact.py` (`FRAME = 1/60`, :31, :62-66), `test_collision_event.py`, `test_planet_collision_event.py`, `test_collision_scuff.py`, `test_collision_hull_wear.py`, `test_collision_radius_scale.py`, `test_collision_broadphase.py`, `test_rock_shield_collision.py`, `test_cross_set_interaction_gate.py`, `test_debris_chunk.py:148-173`, `test_scenery_contact.py`, `test_part_detach_render.py` (docstring about order, :10-14)) call `tick_collisions` / `resolve_collisions` / `_respond_pair` with an explicit dt. They are placement-agnostic.
 - `tests/integration/test_e1m1_dock_immobility.py:40-118`: `resolve_collisions` with dt 0, placement-agnostic.

@@ -3,6 +3,7 @@ PhotonTorpedo.py:22-45 — 14 args populate visual fields. SetDamage /
 SetDamageRadiusFactor / SetGuidanceLifetime / SetMaxAngularAccel /
 SetNetType complete the per-projectile init surface.
 """
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.projectiles import Torpedo
 
@@ -55,10 +56,10 @@ def test_set_damage_setters_coerce():
     t.SetDamageRadiusFactor(0.13)
     t.SetGuidanceLifetime(6.0)
     t.SetMaxAngularAccel(0.15)
-    assert isinstance(t._damage, float) and t._damage == 500.0
-    assert t._damage_radius_factor == 0.13
-    assert t._guidance_lifetime == 6.0
-    assert t._max_angular_accel == 0.15
+    assert isinstance(_sm.get(t, '_damage'), float) and _sm.get(t, '_damage') == 500.0
+    assert _sm.get(t, '_damage_radius_factor') == 0.13
+    assert _sm.get(t, '_guidance_lifetime') == 6.0
+    assert _sm.get(t, '_max_angular_accel') == 0.15
 
 
 def test_set_net_type_is_noop_accept():
@@ -78,6 +79,6 @@ def test_create_torpedo_model_via_photon_script():
     assert t._core_size_a == 0.2
     assert t._glow_size_a == 3.0
     assert t._num_flares == 8
-    assert t._damage == 500.0
-    assert t._guidance_lifetime == 6.0
-    assert t._max_angular_accel == 0.15
+    assert _sm.get(t, '_damage') == 500.0
+    assert _sm.get(t, '_guidance_lifetime') == 6.0
+    assert _sm.get(t, '_max_angular_accel') == 0.15

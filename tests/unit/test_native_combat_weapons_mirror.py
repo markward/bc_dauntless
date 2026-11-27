@@ -7,6 +7,9 @@ reads must equal the Python on every write. Each test drives a field through
 its PUBLIC API and reads the row back with combat_dump; floats compare by
 float.hex(), never with a tolerance.
 """
+from tests.helpers import sub_members as _sm
+from tests.helpers import obj_members
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -26,7 +29,9 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
+from tests.helpers import art_members
 
 
 
@@ -61,7 +66,7 @@ def arena():
     """A Galaxy (phasers, tubes, tractors), a Klingon Vorcha (pulse
     disruptors) and a Warbird, in one set, native combat on."""
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "native_weapons_mirror")
     galaxy = _ship("Galaxy1", "galaxy")
@@ -76,7 +81,7 @@ def arena():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -102,7 +107,8 @@ def _py(value, none=-1):
         return out
     if isinstance(value, (list, tuple)):
         return [_py(v) for v in value]
-    return getattr(value, "__dict__", {}).get("_nslot", -2)
+    h = handle_of(value)
+    return -2 if h is None else h
 
 
 def _native(value):
@@ -117,7 +123,9 @@ def _native(value):
 
 def _assert_field(obj, field, none=-1):
     got = _native(_dump(obj)[field])
-    want = _py(getattr(obj, field), none)
+    # A subsystem's own members are its native record's (C runtime phase 2
+    # Task 9), an ObjectClass's its record's (Task 8): obj_members reads both.
+    want = _py(obj_members.get(obj, field), none)
     assert got == want, (
         f"{type(obj).__name__}.{field}: mirror {got!r} != python {want!r}")
 
@@ -170,10 +178,11 @@ def _check_all(ship):
         _check_system(system)
         for i in range(system.GetNumWeapons()):
             _check_leaf(system.GetWeapon(i))
-        for ammo in getattr(system, "_ammo_by_slot", {}).values():
+        for ammo in _sm.get(system, '_ammo_by_slot', {}).values():
             for f in AMMO_FIELDS:
+                # The ammo type's record (C runtime phase 2 Task 11c).
                 assert _native(_h.combat_dump(_slot(ammo))[f]) == _py(
-                    getattr(ammo, f)), f
+                    _h.ammo_member(ammo, f)), f
         prop = system.GetProperty()
         row = _h.combat_dump(_slot(prop))
         assert row["_groups"] == int(prop.GetGroups() or 0)
@@ -241,7 +250,7 @@ def test_every_weapon_field_writes_through(arena):
 
     # StartFiring arms the held state and runs update_weapons(0.0).
     phasers.StartFiring(vorcha)
-    assert phasers._fire_held is True
+    assert _sm.get(phasers, '_fire_held') is True
     _check_all(galaxy)
     assert _dump(phasers)["_held_target"] == _slot(vorcha)
     phasers.StopFiring()
@@ -278,7 +287,7 @@ def test_every_weapon_field_writes_through(arena):
 
     # Pulse emitters: a shot starts the cooldown and spends charge.
     cannon = pulse.GetWeapon(0)
-    cannon.SetChargeLevel(cannon._max_charge)
+    cannon.SetChargeLevel(_sm.get(cannon, '_max_charge'))
     pulse.StartFiring(warbird)
     _check_all(vorcha)
 
@@ -306,7 +315,7 @@ def test_every_weapon_field_writes_through(arena):
     _check_all(galaxy)
     extra = TorpedoAmmoType("Quantum", launch_speed=1.0, power_cost=30.0,
                             max_torpedoes=5)
-    assert "_nslot" in extra.__dict__
+    assert handle_of(extra) is not None
     torps.AddAmmoType(extra)
     _check_all(galaxy)
     assert _dump(torps)["_ammo_by_slot"] == [0, _slot(ammo), 1, _slot(extra)]
@@ -325,19 +334,17 @@ def test_every_weapon_field_writes_through(arena):
     _assert_field(galaxy, "_velocity")
     assert _dump(galaxy)["_velocity"] == (1.5, -2.25, 0.125)
 
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def test_children_follow_add_child_subsystem(arena):
     galaxy, _, _ = arena
     from engine.appc.weapon_subsystems import PhaserBank
     phasers = galaxy.GetPhaserSystem()
-    before = list(phasers._children)
+    before = list(_sm.get(phasers, '_children'))
     extra = PhaserBank("Extra")
     phasers.AddChildSubsystem(extra)
     # Owned since Stage 7b Task 2: a read is a tuple.
-    assert list(phasers._children) == before + [extra]
+    assert list(_sm.get(phasers, '_children')) == before + [extra]
     assert _dump(phasers)["_children"] == [_slot(c) for c in before] + [
         _slot(extra)]
     assert _dump(extra)["_parent_subsystem"] == _slot(phasers)
@@ -349,11 +356,11 @@ def test_target_list_order_follows_append_and_prune(arena):
     # The bare in-place append (update_weapons' prune would re-push it).
     phasers._add_target(vorcha)
     assert _dump(phasers)["_target_list"] == [_slot(vorcha)]
-    phasers._target_list = []
+    _sm.put(phasers, _target_list=[])
     phasers.TurnOn()
     phasers.StartFiring(vorcha)
     phasers.StartFiring(warbird)        # no stop in between
-    assert list(phasers._target_list) == [vorcha, warbird]
+    assert list(_sm.get(phasers, '_target_list')) == [vorcha, warbird]
     assert _dump(phasers)["_target_list"] == [_slot(vorcha), _slot(warbird)]
     # A duplicate does not append again.
     phasers.StartFiring(vorcha)
@@ -362,7 +369,7 @@ def test_target_list_order_follows_append_and_prune(arena):
     # the list without the dead.
     vorcha.SetDead(1)
     nc.k1_system(phasers, 0.0)
-    assert list(phasers._target_list) == [warbird]
+    assert list(_sm.get(phasers, '_target_list')) == [warbird]
     assert _dump(phasers)["_target_list"] == [_slot(warbird)]
     phasers.StopFiring()
     assert _dump(phasers)["_target_list"] == []
@@ -375,12 +382,12 @@ def test_unregistered_target_is_unrepresentable(arena):
     class Fake:
         pass
     fake = Fake()
-    phasers._held_target = fake
+    _sm.put(phasers, _held_target=fake)
     assert _dump(phasers)["_held_target"] == nc.REF_UNREPRESENTABLE
-    phasers._target_list = [fake]
+    _sm.put(phasers, _target_list=[fake])
     assert _dump(phasers)["_target_list"] == [nc.REF_UNREPRESENTABLE]
-    phasers._held_target = None
-    phasers._target_list = []
+    _sm.put(phasers, _held_target=None)
+    _sm.put(phasers, _target_list=[])
 
 
 def test_firing_chains_and_groups_are_pushed(arena):
@@ -437,7 +444,7 @@ def test_posed_parts_flag_follows_force_pose(arena):
     hinge = part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 15.0)
     assert _dump(galaxy)["has_posed_parts"] == 0
     articulation.force_part_pose(galaxy, "TestPart", part_pose.IDENTITY)
-    assert "TestPart" in galaxy._articulation_poses
+    assert "TestPart" in art_members.poses(galaxy)
     assert _dump(galaxy)["has_posed_parts"] == 0    # named, at identity
     articulation.force_part_pose(galaxy, "TestPart", hinge)
     assert _dump(galaxy)["has_posed_parts"] == 1
@@ -447,11 +454,11 @@ def test_posed_parts_flag_follows_force_pose(arena):
     # A rig appearing (the leaf's snapshot) moves nothing by itself; the
     # flag rises when tick_ship swings its part off identity (no target:
     # cruise), and a rig going leaves the swung pose, which still counts.
-    saved = dict(articulated_part._BY_LEAF)
+    saved = articulated_part.snapshot()
     try:
         part = articulated_part.ArticulatedPartProperty("rigpart")
         part.SetStatePose("cruise", 0.0, 0.0, 0.1, 0.0, 0.0, 10.0)
-        galaxy._articulation_leaf = "rigtest_leaf"
+        art_members.set_leaf(galaxy, "rigtest_leaf")
         articulated_part.restore({"rigtest_leaf": (part,)})
         assert _dump(galaxy)["has_posed_parts"] == 0
         step_articulation(galaxy, 1.0 / 60.0)
@@ -463,15 +470,11 @@ def test_posed_parts_flag_follows_force_pose(arena):
         assert _dump(galaxy)["has_posed_parts"] == 0
     finally:
         articulated_part.restore(saved)
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
-def test_reclassify_repushes_the_flags(arena):
-    galaxy, _, _ = arena
-    _h.combat_set_i(_slot(galaxy), nc._fid("is_damageable"), 0)
-    nc.reclassify(galaxy)
-    assert _dump(galaxy)["is_damageable"] == 1
+# (T20 slice 20-Xb X-6: test_reclassify_repushes_the_flags is retired with
+# native_combat.reclassify; the class facts' write itself is
+# test_class_facts_native.py::test_the_write_follows_the_class_the_object_has_now.)
 
 
 def test_weapon_fields_and_is_on_push(arena):
@@ -480,14 +483,14 @@ def test_weapon_fields_and_is_on_push(arena):
     and a consumer's _is_on."""
     galaxy, _, _ = arena
     bank = galaxy.GetPhaserSystem().GetWeapon(0)
-    bank.SetChargeLevel(bank._max_charge - 0.5)      # a _charge_level write
+    bank.SetChargeLevel(_sm.get(bank, '_max_charge') - 0.5)      # a _charge_level write
     _assert_field(bank, "_charge_level")
-    bank._firing = True
+    _sm.put(bank, _firing=True)
     _assert_field(bank, "_firing")
-    bank._firing = False
+    _sm.put(bank, _firing=False)
 
     tube = galaxy.GetTorpedoSystem().GetWeapon(0)
-    tube._num_ready = 0
+    _sm.put(tube, _num_ready=0)
     _assert_field(tube, "_num_ready")
 
     # A consumer's _is_on pushes.
@@ -497,13 +500,13 @@ def test_weapon_fields_and_is_on_push(arena):
     _assert_field(phasers, "_is_on")
 
 
-def test_audit_mirror_clean_on_combat_stress(monkeypatch, tmp_path):
-    """The whole mirror, weapon fields included, equals the Python after 120
-    ticks of the busiest dev scene driven the host's way."""
+def test_combat_stress_holds_fire_natively(monkeypatch, tmp_path):
+    """120 ticks of the busiest dev scene driven the host's way: the
+    weapon records hold the fight's fire (its oracle was the deleted
+    mirror audit, T20 slice 20-A; the records read instead)."""
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "6")
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -518,7 +521,7 @@ def test_audit_mirror_clean_on_combat_stress(monkeypatch, tmp_path):
     host_loop._reset_sensor_state()
     step_memo.forget()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     player = App.Game_GetCurrentPlayer()
     ships = list(iter_ships())
     assert len(ships) == 7
@@ -537,8 +540,6 @@ def test_audit_mirror_clean_on_combat_stress(monkeypatch, tmp_path):
         host_loop._advance_weapons(live, TICK_DELTA)
         host_loop._advance_combat(live, TICK_DELTA, player=player,
                                   push_render_data=False)
-        nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
     assert any(_dump(s.GetPhaserSystem())["_fire_held"]
                for s in ships if s.GetPhaserSystem() is not None)
 
@@ -551,35 +552,33 @@ def test_posed_flag_does_not_cache_a_rigless_leaf_for_a_scriptless_ship():
     for good."""
     nc.configure({})
     ship = App.ShipClass_Create("Scriptless")
-    assert ship.__dict__["_articulation_leaf"] is None
-    assert nc._posed_flag(ship) == 0
+    assert art_members.leaf(ship) is None
+    assert _h.part_posed_flag(ship) == 0
     nc.push_posed_parts(ship)
-    nc.reclassify(ship)
-    assert ship.__dict__["_articulation_leaf"] is None
+    assert art_members.leaf(ship) is None
 
 
-def test_pulse_cache_reset_is_lazy_and_audit_resolves_independently(
+def test_pulse_cache_reset_is_lazy_and_a_fresh_resolve_sees_the_module(
         arena, monkeypatch):
     vorcha = arena[1]
     cannon = vorcha.GetPulseWeaponSystem().GetWeapon(0)
     mod = importlib.import_module(cannon.GetProperty().GetModuleName())
     real = float(mod.GetLaunchSpeed())
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    # The module changes under a warm cache: the audit must see it.
+    assert _pulse_record(cannon) == _hexed(_fresh_pulse(cannon))
+    # The module changes under a warm cache: a fresh resolve sees it, the
+    # record keeps the cached value.
     monkeypatch.setattr(mod, "GetLaunchSpeed", lambda: real + 1.0)
-    nc.audit_mirror()
-    assert ("PulseWeapon", "launch_speed") in nc.audit_failures()
-    nc.audit_failures().clear()
+    assert _pulse_record(cannon) != _hexed(_fresh_pulse(cannon))
     # A reset only clears and marks stale: nothing is re-resolved mid-teardown.
     from engine.appc import weapon_subsystems as ws
     ws._reset_projectile_module_cache()
-    assert ws._pulse_params_cache == {}
+    # The params cache is THE LAUNCH CACHE's (launch_cache.h; T20 slice
+    # 20-I2a): emptied by the reset.
+    assert _h.test_launch_cache()["pulse_params"] == {}
     assert float(_dump(cannon)["launch_speed"]).hex() == real.hex()
     nc.refresh_stale_pulse_params()
     assert float(_dump(cannon)["launch_speed"]).hex() == (real + 1.0).hex()
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+    assert _pulse_record(cannon) == _hexed(_fresh_pulse(cannon))
 
 
 def test_dropped_ammo_row_reads_unrepresentable_in_the_slot_table(arena):
@@ -590,7 +589,121 @@ def test_dropped_ammo_row_reads_unrepresentable_in_the_slot_table(arena):
     ammo = torps.GetAmmoType(0)
     assert _dump(torps)["_ammo_by_slot"] == [0, _slot(ammo)]
     forget_row(ammo)
-    assert "_nslot" not in ammo.__dict__
+    assert handle_of(ammo) is None
     assert _dump(torps)["_ammo_by_slot"] == [0, nc.REF_UNREPRESENTABLE]
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+
+
+# ── The launch caches against a fresh resolve (T20 slice 20-A) ──────────────
+# What the deleted mirror audit still checked that was real: each record's
+# launch cache equals what Python's projectile resolve answers NOW (never
+# the cache the push read, which a stale row would agree with), and inside
+# THE P6 WINDOW (a cache reset between K1 sessions) the row keeps the
+# launch it had until the next K1 entry.
+
+def _fresh_pulse(cannon):
+    from engine.appc import weapon_subsystems as ws
+    return ws.resolve_pulse_module_params(_h.test_pulse_module_script(cannon))
+
+
+def _pulse_record(cannon):
+    row = _dump(cannon)
+    return (row["module_ok"], float(row["launch_speed"]).hex(),
+            float(row["lifetime"]).hex())
+
+
+def _hexed(params):
+    ok, speed, life = params
+    return (ok, float(speed).hex(), float(life).hex())
+
+
+def _fresh_tube(script):
+    from engine.appc import weapon_subsystems as ws
+    if not script:
+        return (ws.LAUNCH_UNRESOLVED, 0.0)
+    # tube_launch_params is C (launch_cache.h; T20 slice 20-I2a, Ruling
+    # T20-9 I2-2): its TEST-ONLY binding, over a fresh resolve.
+    return _h.test_tube_launch_params(ws._resolve_projectile_module(script))
+
+
+def _k1_entry(ships):
+    """One K1 session over `ships` (a K1 entry: it re-reads a stale launch
+    cache first, the launch cache's refresh, launch_cache.h)."""
+    from engine.appc import effect_queue as eq
+    from engine.core import step_memo
+    with eq.scope(), step_memo.combat_step():
+        nc.k1_pump(list(ships), 1.0 / 60.0)
+
+
+def test_pulse_record_equals_a_fresh_resolve_and_follows_the_module(
+        arena, monkeypatch):
+    from engine.appc import weapon_subsystems as ws
+    vorcha = arena[1]
+    cannons = [vorcha.GetPulseWeaponSystem().GetWeapon(i) for i in
+               range(vorcha.GetPulseWeaponSystem().GetNumChildSubsystems())]
+    assert cannons
+    for cannon in cannons:
+        assert _pulse_record(cannon) == _hexed(_fresh_pulse(cannon))
+        assert _pulse_record(cannon)[0] == 1
+    mod = importlib.import_module(cannons[0].GetProperty().GetModuleName())
+    real = float(mod.GetLaunchSpeed())
+    monkeypatch.setattr(mod, "GetLaunchSpeed", lambda: real + 1.0)
+    # The module changed under a warm cache: the record is stale, a fresh
+    # resolve is not.
+    assert _pulse_record(cannons[0]) != _hexed(_fresh_pulse(cannons[0]))
+    ws._reset_projectile_module_cache()         # the stale bump
+    nc.refresh_stale_pulse_params()
+    for cannon in cannons:
+        assert _pulse_record(cannon) == _hexed(_fresh_pulse(cannon))
+        assert _pulse_record(cannon)[1] == (real + 1.0).hex()
+
+
+def _tube_records(galaxy):
+    torps = galaxy.GetTorpedoSystem()
+    prop = torps.GetProperty()
+    ammo = torps.GetAmmoType(0)
+    p, a = _dump(prop), _dump(ammo)
+    return (prop, ammo,
+            (p["slot0_launch_state"], float(p["slot0_launch_speed"]).hex()),
+            (a["ammo_launch_state"], float(a["ammo_launch_speed"]).hex()))
+
+
+def _hexed_tube(launch):
+    return (launch[0], float(launch[1]).hex())
+
+
+def test_tube_launch_records_equal_a_fresh_resolve_and_keep_the_p6_window(
+        arena, monkeypatch):
+    from engine.appc import weapon_subsystems as ws
+    galaxy = arena[0]
+    prop, ammo, slot0, launch = _tube_records(galaxy)
+    slot0_script = _h.property_torpedo_script(prop, 0)
+    ammo_script = ammo.GetTorpedoScript()
+    # One script for both records, so the one module edited below reaches
+    # both.
+    assert slot0_script and slot0_script == ammo_script
+    assert slot0 == _hexed_tube(_fresh_tube(slot0_script))
+    assert launch == _hexed_tube(_fresh_tube(ammo_script))
+    assert slot0[0] == launch[0] == ws.LAUNCH_CACHED
+    old = (slot0, launch)
+    mod = importlib.import_module(ammo_script)
+    real = float(mod.GetLaunchSpeed())
+    monkeypatch.setattr(mod, "GetLaunchSpeed", lambda: real + 1.0)
+    # THE P6 WINDOW: the cache reset between sessions leaves every row with
+    # the launch it had, the module's new speed unread, through every
+    # step that is not a K1 entry (each read follows one: the subsystem
+    # stage, then K0's charging).
+    from engine import host_loop
+    from engine.core import loop as game_loop
+    from engine.core.loop import TICK_DELTA
+    ws._reset_projectile_module_cache()
+    for step in (game_loop._update_ship_subsystems,
+                 lambda: host_loop._advance_weapons(list(arena), TICK_DELTA)):
+        App.g_kTimerManager._time += TICK_DELTA
+        step()
+        assert _tube_records(galaxy)[2:] == old
+    # The next K1 entry re-reads it: each record equals a fresh resolve.
+    _k1_entry([galaxy])
+    _prop, _ammo, slot0, launch = _tube_records(galaxy)
+    assert launch == _hexed_tube(_fresh_tube(ammo_script))
+    assert slot0 == _hexed_tube(_fresh_tube(slot0_script))
+    assert launch[1] == slot0[1] == (real + 1.0).hex()

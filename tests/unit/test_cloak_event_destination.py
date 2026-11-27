@@ -12,6 +12,7 @@ cloak event sourced from the subsystem with no destination silently skips the
 handler, so the AI never learns its target cloaked. This test pins that cloak
 events now carry the ship, exactly like ET_OBJECT_DESTROYED.
 """
+from tests.helpers import sub_members as _sm
 import App
 
 from engine.appc.ships import ShipClass_Create
@@ -71,7 +72,7 @@ def test_transition_completion_reaches_handler():
     sink = _register_target_scoped(App.ET_CLOAK_COMPLETED, ship)
 
     cloak.StartCloaking()
-    tick_subsystem(cloak, cloak._transition_duration + 0.01)
+    tick_subsystem(cloak, _sm.get(cloak, '_transition_duration') + 0.01)
 
     assert len(sink.events) == 1
     assert sink.events[0].GetDestination() is ship

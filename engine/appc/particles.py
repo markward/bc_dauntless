@@ -11,8 +11,8 @@ NATIVE (native App layer Stage 9+10 Task D3; spec docs/superpowers/specs/
 particle_core.h, particle_records.h). A controller's numbers live in a
 non-GC native record, ``self._prec`` (a ParticleRecord: our design, the
 timers' TimerRecord precedent), and its SDK setters, key adders and
-analytic lifecycle are C method descriptors (engine/appc/c_getters.py,
-``_particles()``). A value is converted with float() / int() when it is SET
+analytic lifecycle are C method descriptors
+(native/src/host/methods/particle.def). A value is converted with float() / int() when it is SET
 (the copy at spawn: our design), where this module's deleted Python stored
 the object and converted it when the feed read it. The emit-from object and
 the attach node stay in ``__dict__`` (``_emit_from`` / ``_attach_node``,
@@ -81,7 +81,7 @@ class AnimTSParticleController:
 
     # The SDK setters, the key adders and stop_emitting / is_emitting /
     # has_live_particles / _effective_stop_age are C method descriptors:
-    # engine/appc/c_getters.py (_particles()).
+    # native/src/host/methods/particle.def.
 
     def CreateTarget(self, path):
         """Bind the target texture. A path the sprite library knows (spec
@@ -309,15 +309,20 @@ def AnimTSParticleController_Create():
     return AnimTSParticleController()
 
 
-def ExplosionPlumeController_Create():
-    """Stand-in for the SDK's ExplosionPlumeController.
+class ExplosionPlumeController(AnimTSParticleController):
+    """BC's ExplosionPlumeController: an AnimTSParticleController with
+    SetUpRandomVelocity, a C method descriptor (methods/particle.def; T20
+    slice 20-L, decision L-4: BC declares it here, not on the base). Its
+    other BC methods (SetEmitterVelocity, and SetDetachEmitObject, which
+    SDK Effects.CreateExplosionPlumeHigh calls) are the base's tolerant
+    Set*/Add* no-op."""
 
-    The real engine type has SetUpRandomVelocity / SetDetachEmitObject on top
-    of the AnimTSParticleController API.  Our AnimTSParticleController's
-    __getattr__ no-ops any unknown Set*/Add* call, so returning one here lets
-    Effects.CreateExplosionPlumeHigh run without crashing while the full
-    ExplosionPlumeController implementation is deferred to A2."""
-    return AnimTSParticleController()
+
+_c_getters.install(ExplosionPlumeController)
+
+
+def ExplosionPlumeController_Create():
+    return ExplosionPlumeController()
 
 
 class SparkParticleController(AnimTSParticleController):

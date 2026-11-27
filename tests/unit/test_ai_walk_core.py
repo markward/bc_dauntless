@@ -27,6 +27,7 @@ calls GetShip; the bridge counts its ops. The gtest suite `AiWalk`
 (native/tests/combat/ai_walk_test.cc) pins the core itself with a fake
 bridge. Our design throughout: the SDK sees none of it.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import weakref
 
@@ -39,6 +40,8 @@ from engine.appc.ai import (ArtificialIntelligence, ConditionalAI, PlainAI,
                             PreprocessingAI, PriorityListAI, RandomAI,
                             SequenceAI, TGCondition)
 from engine.appc.ai_driver import tick_ai
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 US_ACTIVE = ai_driver.US_ACTIVE
 US_DONE = ai_driver.US_DONE
@@ -89,7 +92,7 @@ class _Script:
 
 def _leaf():
     ai = PlainAI(None, "leaf")
-    ai._script_instance = _Script()
+    ai_fields.set(ai, "_script_instance", _Script())
     return ai
 
 
@@ -123,25 +126,29 @@ def test_the_dying_threshold_twin_matches_objects():               # R12
 
 def test_a_rowless_node_raises_naming_its_type():           # Review Focus 4
     p = PriorityListAI()
-    p._ais = [(1, _Duck())]
+    ai_fields.set(p, "_ais", [(1, _Duck())])
     with pytest.raises(TypeError, match="_Duck"):
         tick_ai(p, 0.0)
-    assert p._status == US_ACTIVE           # nothing written after the raise
+    assert ai_fields.attr(p, "_status") == US_ACTIVE           # nothing written after the raise
     assert _h.aitree_focus_depth() == 0
 
 
-def test_a_tree_walked_after_forget_rows_raises():          # Review Focus 4
+def test_a_tree_walked_after_forget_rows_still_walks():     # Review Focus 4
+    """C runtime phase 2 Task 17: a node's record is a native object the
+    per-test reset keeps (not a mirror row), so a tree built before it walks
+    after it; a node whose __init__ never ran has none: R3's TypeError."""
     n = PlainAI()
     native_combat.forget_rows()
     _h.combat_clear()
+    assert tick_ai(n, 0.0) == US_ACTIVE
     with pytest.raises(TypeError, match="PlainAI"):
-        tick_ai(n, 0.0)
+        tick_ai(PlainAI.__new__(PlainAI), 0.0)
 
 
 def test_a_rowless_ship_reads_alive_and_is_counted():                 # P8
     n = _CountingNode()
-    n._ship = object()
-    assert _h.combat_dump(n.__dict__["_nslot"])["ain_ship"] == -2
+    ai_fields.set(n, "_ship", object())
+    assert _h.combat_dump(handle_of(n))["ain_ship"] == -2
     d = _h.aitree_death_checks()
     tick_ai(n, 0.0)
     assert n.runs == 1 and _h.aitree_death_checks() - d == 1
@@ -183,7 +190,7 @@ def test_a_foreign_result_that_is_no_exact_int_raises(monkeypatch):  # P19
 
 def test_the_bridge_counts_its_ops():
     names = {"walks", "bridge_free_walks", "foreign", "timed",
-             "focus_hook", "activation_hook", "observe_root", "unpin",
+             "focus_hook", "condition_hook", "observe_root", "unpin",
              "eval_conditional", "random_draw",
              "child_entry", "store_root_keep", "get_ai", "root_done",
              "held_ships", "tree_nodes"}
@@ -198,6 +205,11 @@ def test_the_bridge_counts_its_ops():
     # LostFocus / GotFocus are the one `focus_hook` op
     for gone in ("lost_focus", "flush_got_focus", "pending_truncate",
                  "queue_got_focus"):
+        assert gone not in before, gone
+    # Ruling OVR-1: a node's / a condition's own hook is never called, and
+    # nothing is decided again: their ops are gone
+    for gone in ("activation_hook", "condition_activate", "condition_super",
+                 "refresh_verdict"):
         assert gone not in before, gone
     tick_ai(_CountingNode(), 0.0)
     after = _h.aitree_bridge_counts()
@@ -246,7 +258,7 @@ class _Every:
 
 def _pre_over_plain(interval=0.05):
     leaf = PlainAI(None, "leaf")
-    leaf._script_instance = _Every(interval, US_ACTIVE)
+    ai_fields.set(leaf, "_script_instance", _Every(interval, US_ACTIVE))
     pre = PreprocessingAI(None, "pre")
     pre.SetContainedAI(leaf)
     pre.SetPreprocessingMethod(_Every(interval, PS_NORMAL), "Update")
@@ -316,28 +328,28 @@ def test_a_not_due_skip_active_keeps_the_focused_childs_focus_with_no_op():
     pre, leaf = _pre_over_plain(interval=1.0)
     tick_ai(pre, 0.0)
     assert leaf._script_instance.runs == 1
-    assert pre._focused_preprocessors == [pre, leaf] and leaf._has_focus
+    assert ai_fields.attr(pre, "_focused_preprocessors") == [pre, leaf] and ai_fields.attr(leaf, "_has_focus")
     pre._preprocessing_instance.result = PreprocessingAI.PS_SKIP_ACTIVE
     tick_ai(pre, 1.0)                      # due: answers SKIP_ACTIVE
     assert pre._preprocessing_instance.runs == 2
     assert leaf._script_instance.runs == 1
-    assert pre._focused_preprocessors == [pre, leaf]
+    assert ai_fields.attr(pre, "_focused_preprocessors") == [pre, leaf]
     _h.aitree_release_walk_state()         # the due walk's pins go now
     d0 = _h.aitree_bridge_counts()
     tick_ai(pre, 1.5)                      # not due: the stored answer
     d = _delta(d0)
     assert {k: v for k, v in d.items() if k not in _COUNTERS and v} == {}
     assert leaf._script_instance.runs == 1
-    assert pre._focused_preprocessors == [pre, leaf] and leaf._has_focus
+    assert ai_fields.attr(pre, "_focused_preprocessors") == [pre, leaf] and ai_fields.attr(leaf, "_has_focus")
 
 
 def test_a_contained_cycle_raises_recursion_error():
     pre = PreprocessingAI(None, "loop")
-    pre._contained_ai = pre
+    ai_fields.set(pre, "_contained_ai", pre)
     with pytest.raises(RecursionError):
         tick_ai(pre, 0.0)
     assert _h.aitree_focus_depth() == 0
-    pre._contained_ai = None
+    ai_fields.set(pre, "_contained_ai", None)
 
 
 # ── Task 7: the containers in the core (plan P7, P14; Review Focus 5) ──────
@@ -383,7 +395,7 @@ def test_a_bool_or_integral_status_is_the_rows_int(value, stored):
     and the walk reads the row (P14's bridge read is gone): the EvalFunc
     gets the int."""
     c = TGCondition()
-    c._status = value
+    ai_fields.set(c, "_status", value)
     f = _Counted()
     ai = _conditional([c], f)
     d0 = _h.aitree_bridge_counts()
@@ -391,12 +403,12 @@ def test_a_bool_or_integral_status_is_the_rows_int(value, stored):
     d = _delta(d0)
     assert d["eval_conditional"] == 1
     assert f.args == [(stored,)] and type(f.args[0][0]) is int
-    assert ai._status == US_ACTIVE
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE
 
 
 def test_an_exact_condition_status_is_read_from_its_row():
     c = TGCondition()
-    c._status = 1
+    ai_fields.set(c, "_status", 1)
     f = _Counted()
     ai = _conditional([c], f)
     ai_driver._refresh_conditional_status(ai)
@@ -416,12 +428,12 @@ def test_a_settled_container_tree_walk_is_bridge_free():
     once settled, a walk with nothing due makes no op (Task 7:
     the containers, the condition reads and the memo hit are the core's)."""
     leaf = PlainAI(None, "leaf")
-    leaf._script_instance = _Every(1.0, US_ACTIVE)
+    ai_fields.set(leaf, "_script_instance", _Every(1.0, US_ACTIVE))
     seq = SequenceAI(None, "seq")
     seq.AddAI(leaf)
     seq.SetLoopCount(-1)
     c = TGCondition()
-    c._status = 1
+    ai_fields.set(c, "_status", 1)
     gate = _conditional([c], _Counted())
     gate.SetContainedAI(seq)
     root = PriorityListAI(None, "root")
@@ -435,8 +447,8 @@ def test_a_settled_container_tree_walk_is_bridge_free():
     d = _delta(d0)
     assert {k: v for k, v in d.items() if k not in _COUNTERS and v} == {}
     assert d["walks"] == d["bridge_free_walks"] == 4
-    assert root._focused_preprocessors == [leaf]
-    assert root._active_nodes == [root, gate, seq, leaf]
+    assert ai_fields.attr(root, "_focused_preprocessors") == [leaf]
+    assert ai_fields.attr(root, "_active_nodes") == [root, gate, seq, leaf]
 
 
 def test_a_container_forwarder_runs_the_core():
@@ -483,7 +495,7 @@ def test_the_breakdown_is_read_once_per_roster_run(monkeypatch):
 
     def ship(name, script):
         leaf = PlainAI(None, name)
-        leaf._script_instance = script
+        ai_fields.set(leaf, "_script_instance", script)
         s = ShipClass()
         s.SetName(name)
         s.SetAI(leaf)
@@ -541,11 +553,11 @@ def _rostered(monkeypatch, *names, sleep=0, then=None, interval=1.0):
 
 
 def _runs(ship):
-    return ship._ai._script_instance.runs
+    return ship_members.get(ship, "_ai")._script_instance.runs
 
 
 def _row(node):
-    return _h.combat_dump(node.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(node))
 
 
 def test_root_lists_read_back_as_fresh_lists_and_deactivate_resets_them():
@@ -554,27 +566,27 @@ def test_root_lists_read_back_as_fresh_lists_and_deactivate_resets_them():
     from engine.appc.ships import ShipClass
     root = _leaf()
     with pytest.raises(AttributeError):
-        root._active_nodes                 # unset: the oracle's default holds
+        ai_fields.attr(root, "_active_nodes")                 # unset: the oracle's default holds
     assert getattr(root, "_focused_preprocessors", ()) == ()
     tick_ai(root, 0.0)
-    a = root._active_nodes
-    b = root._active_nodes
+    a = ai_fields.attr(root, "_active_nodes")
+    b = ai_fields.attr(root, "_active_nodes")
     assert a == b == [root] and a is not b and type(a) is list
-    assert root._focused_preprocessors == [root]
+    assert ai_fields.attr(root, "_focused_preprocessors") == [root]
     row = _row(root)
-    assert row["ain_active"] == [root.__dict__["_nslot"]]
+    assert row["ain_active"] == [handle_of(root)]
     assert row["ain_active_set"] == 1 and row["ain_focused_set"] == 1
     assert "_active_nodes" not in root.__dict__     # owned-guard: the row is the only copy
-    ShipClass._deactivate_ai_tree(root)
-    assert root._active_nodes == [] and root._focused_preprocessors == []
+    _h.aitree_deactivate_tree(root)
+    assert ai_fields.attr(root, "_active_nodes") == [] and ai_fields.attr(root, "_focused_preprocessors") == []
 
 
 def test_a_root_list_member_with_no_row_raises_at_the_write():
     root = _leaf()
     with pytest.raises(TypeError, match="_Duck"):
-        root._active_nodes = [_Duck()]
+        ai_fields.set(root, "_active_nodes", [_Duck()])
     with pytest.raises(AttributeError):
-        root._active_nodes                 # nothing was written
+        ai_fields.attr(root, "_active_nodes")                 # nothing was written
 
 
 def test_the_keep_holds_departed_members_until_the_rewrite():
@@ -601,7 +613,7 @@ def test_the_keep_holds_departed_members_until_the_rewrite():
 def test_a_root_is_not_in_its_own_keep():                              # P20
     root = _leaf()
     tick_ai(root, 0.0)
-    assert root._active_nodes == [root]
+    assert ai_fields.attr(root, "_active_nodes") == [root]
     assert root.__dict__.get("_active_nodes_keep") == ()
     assert root.__dict__.get("_focused_preprocessors_keep") == ()
 
@@ -638,7 +650,7 @@ def test_a_non_node_ai_slot_asks_get_ai_then_raises_on_walk(monkeypatch):
     """R11 -2 (an AI with no AiNode row): the roster asks GetAI through the
     bridge (`get_ai`), then the walk raises R3's TypeError (P7)."""
     (ship,) = _rostered(monkeypatch, "A")
-    ship._ai = _Duck()
+    ship_members.put(ship, _ai=_Duck())
     assert _row(ship)["ai_root"] == -2
     d0 = _h.aitree_bridge_counts()
     with pytest.raises(TypeError, match="_Duck"):
@@ -651,12 +663,12 @@ def test_a_done_root_goes_to_the_root_done_op(monkeypatch):
     are C, on the rows (Stage 9+10 Task B4), then one op (`root_done`):
     ClearAI."""
     (ship,) = _rostered(monkeypatch, "A")
-    root = ship._ai
-    root._status = ai_driver.US_DONE
+    root = ship_members.get(ship, "_ai")
+    ai_fields.set(root, "_status", ai_driver.US_DONE)
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(0.0)
     assert _delta(d0)["root_done"] == 1
-    assert root._done_event_fired is True and ship.GetAI() is None
+    assert ai_fields.attr(root, "_done_event_fired") is True and ship.GetAI() is None
 
 
 def test_the_spy_still_sees_each_walk_once(monkeypatch):
@@ -683,12 +695,12 @@ def test_prologue_globals_are_read_once_per_roster(monkeypatch):
                      interval=100.0)
     ai_driver.tick_all_ai(0.0)             # A's step bumps it mid-run
     assert _runs(a) == _runs(b) == 1
-    assert a._ai_next_walk_due == pytest.approx(4 / 60)    # the cap wins
-    assert b._ai_next_walk_due == pytest.approx(4 / 60)    # the run's read
+    assert ship_members.get(a, '_ai_next_walk_due') == pytest.approx(4 / 60)    # the cap wins
+    assert ship_members.get(b, '_ai_next_walk_due') == pytest.approx(4 / 60)    # the run's read
     ai_driver.tick_all_ai(1.0)             # past both stamps: walked
     assert _runs(a) == _runs(b) == 1       # nothing due
-    assert a._ai_next_walk_due == pytest.approx(5.0)       # 1.0 + 4 * 1.0
-    assert b._ai_next_walk_due == pytest.approx(5.0)
+    assert ship_members.get(a, '_ai_next_walk_due') == pytest.approx(5.0)       # 1.0 + 4 * 1.0
+    assert ship_members.get(b, '_ai_next_walk_due') == pytest.approx(5.0)
 
 
 def test_a_settled_roster_tick_holds_no_ship_reference(monkeypatch):
@@ -789,16 +801,24 @@ def test_get_ai_rebinds_the_roster_ai_after_its_call(monkeypatch):
     a = ShipClass()
     a.SetName("A")
     a.SetAI(_LoggedRoot(log))
-    real_clear = a.ClearAI
-
-    def clear_ai(*args):
-        real_clear(*args)                   # the roster's US_DONE tail
-        _h.aitree_release_walk_state()      # the walk state lets it go too
-    a.ClearAI = clear_ai
     b = ShipClass()
     b.SetName("B")
-    b._ai = _Duck()                         # ai_root -2
-    b.GetAI = lambda: log.append("B.GetAI")  # answers None: no walk
+    ship_members.put(b, _ai=_Duck())                         # ai_root -2
+    # The roster calls ShipClass's C GetAI (Ruling OVR-1 slice 3e) and C
+    # ClearAI (slice 4g), never an instance attribute: the TEST-ONLY
+    # App-call observer stands in for B's GetAI at the call, answering None
+    # (no walk), and rides on A's ClearAI (the roster's US_DONE tail) to
+    # let the walk state go too.
+
+    def route(obj, name, args, body):
+        if obj is b and name == "GetAI":
+            return log.append("B.GetAI")
+        if obj is a and name == "ClearAI":
+            r = body(obj, *args)
+            _h.aitree_release_walk_state()  # the walk state lets it go too
+            return r
+        return body(obj, *args)
+    _h.method_table_set_call_observer(route)    # the conftest reset clears it
     roster_sets(monkeypatch, [("S", [a, b])])
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(0.0)
@@ -820,8 +840,8 @@ class _OldInst:
 
     def Update(self, *_a):
         succ = _Every(100.0, PreprocessingAI.PS_NORMAL)
-        self.node._preprocessing_instance = succ
-        self.node._preprocess_arity_cache = (succ, "Update", 0)
+        ai_fields.set(self.node, "_preprocessing_instance", succ)
+        ai_fields.set(self.node, "_preprocess_arity_cache", (succ, "Update", 0))
         return PreprocessingAI.PS_NORMAL
 
     def GetNextUpdateTime(self):
@@ -841,19 +861,19 @@ def test_the_unpin_op_pins_what_the_walk_holds_first():
     other reference; the leaf stays alive for the root end, whose keep then
     holds it, as the oracle's list would."""
     leaf = PlainAI(None, "victim")
-    leaf._script_instance = _Every(100.0, US_ACTIVE)
-    leaf._got_focus_called = True          # settled: its walk makes no op
-    leaf._next_update_time = 100.0
+    ai_fields.set(leaf, "_script_instance", _Every(100.0, US_ACTIVE))
+    ai_fields.set(leaf, "_got_focus_called", True)  # settled: its walk makes no op
+    ai_fields.set(leaf, "_next_update_time", 100.0)
     plist = PriorityListAI(None, "list")
     plist.AddAI(leaf, 0)
     pre = PreprocessingAI(None, "pre")
     pre.SetContainedAI(plist)
     pre.SetPreprocessingMethod(_OldInst(pre, plist, leaf), "Update")
-    pre._got_focus_called = True           # no GotFocus queue holds the inst
+    ai_fields.set(pre, "_got_focus_called", True)  # no GotFocus queue holds the inst
     r = weakref.ref(leaf)
     del leaf
     tick_ai(pre, 0.0)                      # no error: the leaf was pinned
-    assert pre._focused_preprocessors == [pre, r()]
+    assert ai_fields.attr(pre, "_focused_preprocessors") == [pre, r()]
     assert r() in pre.__dict__["_focused_preprocessors_keep"]
     _h.aitree_release_walk_state()
     tick_ai(pre, 1.0)                      # the leaf left the path
@@ -884,10 +904,10 @@ def _engine_frames(fn):
 
 
 def test_a_random_draw_enters_no_engine_python_frame():
-    """Final review M1: the draw's `ai._current_child = child` is the
-    OwnedRef's main-thread store made in C (Stage 7c Task 3, spec §7: the
-    shared ref_store -- the row, the name popped, the keep), so a draw runs
-    no descriptor `__set__` / `_write` frame. One child, already active and
+    """Final review M1: the draw's `ai._current_child = child` is the node
+    record's main-thread store made in C (Stage 7c Task 3, spec §7: the row,
+    the name popped, the keep; the shared ref_store and the OwnedRef until
+    T20 slices 20-B2 / 20-G1), so a draw runs no engine Python frame. One child, already active and
     settled, finished: the second tick's re-draw is the only arm with work
     (no activation edge, no step, no GotFocus), so the only engine frame is
     the `tick_ai` forwarder the test calls."""
@@ -895,15 +915,15 @@ def test_a_random_draw_enters_no_engine_python_frame():
     a = _leaf()
     r.AddAI(a)
     tick_ai(r, 0.0)                        # the first draw; a activates
-    assert r._current_child is a
-    a._next_update_time = 100.0            # not due at the re-draw
-    a._status = US_DONE                    # finished: re-drawn next tick
-    r._untried = []                        # the refill path too
+    assert ai_fields.attr(r, "_current_child") is a
+    ai_fields.set(a, "_next_update_time", 100.0)  # not due at the re-draw
+    ai_fields.set(a, "_status", US_DONE)  # finished: re-drawn next tick
+    ai_fields.set(r, "_untried", [])  # the refill path too
     frames = _engine_frames(lambda: tick_ai(r, 1.0))
-    assert (r._current_child, a._status) == (a, US_ACTIVE)   # re-drawn
+    assert (ai_fields.attr(r, "_current_child"), ai_fields.attr(a, "_status")) == (a, US_ACTIVE)   # re-drawn
     assert r.__dict__["_current_child_keep"] is a
     assert "_current_child" not in r.__dict__  # owned-guard: the owned invariant
-    assert _row(r)["ain_current_child"] == a.__dict__["_nslot"]
+    assert _row(r)["ain_current_child"] == handle_of(a)
     assert frames == [("ai_driver.py", "tick_ai")], frames
 
 
@@ -922,14 +942,14 @@ class _NestedFailingWalk:
             return US_ACTIVE
         inner = PreprocessingAI(None, "inner")
         cyc = PreprocessingAI(None, "cycle")
-        cyc._contained_ai = cyc            # kept alive by its own cycle
+        ai_fields.set(cyc, "_contained_ai", cyc)  # kept alive by its own cycle
         inner.SetContainedAI(cyc)
         self.dropped = weakref.ref(inner)
         try:
             tick_ai(inner, 0.0)
         except RecursionError as e:
             self.caught = type(e)
-        cyc._contained_ai = None
+        ai_fields.set(cyc, "_contained_ai", None)
         del inner, cyc
         return US_ACTIVE
 
@@ -946,7 +966,8 @@ def test_a_failed_walk_nested_in_an_op_leaves_its_pushes_pinned():
     (unpinned, it was freed and the root end met a dead entry: R4's
     RuntimeError), whose keep holds it until the next tick leaves it."""
     leaf = PlainAI(None, "outer")
-    leaf._script_instance = script = _NestedFailingWalk()
+    script = _NestedFailingWalk()
+    ai_fields.set(leaf, "_script_instance", script)
     tick_ai(leaf, 0.0)
     assert script.caught is RecursionError
     assert script.dropped() is not None    # held by the walk, as Python's list
@@ -968,11 +989,11 @@ def test_retain_does_not_follow_a_plain_contained_attribute():
     oracle's `n.__dict__.get` would re-record `deep` too); only test types
     carry one."""
     carrier = _PlainCarrier(None, "carrier")
-    carrier._script_instance = _Every(100.0, US_ACTIVE)
+    ai_fields.set(carrier, "_script_instance", _Every(100.0, US_ACTIVE))
     deep = _leaf()
     carrier.__dict__["_contained_ai"] = deep  # owned-guard: a plain attribute (M4)
-    carrier._has_focus = True
-    deep._has_focus = True
+    ai_fields.set(carrier, "_has_focus", True)
+    ai_fields.set(deep, "_has_focus", True)
     pre = PreprocessingAI(None, "pre")
     pre.SetContainedAI(carrier)
     pre.SetPreprocessingMethod(_Every(0.0, PreprocessingAI.PS_SKIP_ACTIVE),
@@ -980,4 +1001,4 @@ def test_retain_does_not_follow_a_plain_contained_attribute():
     d0 = _h.aitree_bridge_counts()
     tick_ai(pre, 0.0)
     assert _delta(d0)["retain_subtree_focus"] == 0     # on the rows
-    assert pre._focused_preprocessors == [pre, carrier]
+    assert ai_fields.attr(pre, "_focused_preprocessors") == [pre, carrier]

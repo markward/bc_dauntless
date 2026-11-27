@@ -13,7 +13,7 @@ from engine.appc.math import TGPoint3, TGMatrix3
 
 # Canonical implementation lives in engine.appc.subsystems so the renderer,
 # camera, and Ship Property Viewer all share one source of truth.
-from engine.appc.subsystems import subsystem_world_position  # noqa: F401
+from _dauntless_host import subsystem_world_position  # noqa: F401
 
 # Module-level (not function-local) so tests can monkeypatch
 # `spv.baked_glow_regions` and have both `_light_region_spec` and

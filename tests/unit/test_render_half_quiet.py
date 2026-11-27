@@ -31,6 +31,7 @@ import App
 
 
 from tests.helpers import render_half_scenes as scenes
+from tests.helpers import ship_members
 
 ENTRIES = frozenset({"_reconcile_runtime_instances",
                      "_sync_instance_transforms",
@@ -65,7 +66,7 @@ def _scene(n, *, unanswerable=0):
                             cloak=True, lights=((0.0, 1.0, 0.5),))
         for k in range(unanswerable):
             ship = scenes.add_ship(w, s, "U%d" % k, (0.0, 90.0 + k, 0.0))
-            ship._cloaking_subsystem = _DuckCloak()
+            ship_members.put(ship, _cloaking_subsystem=_DuckCloak())
         return None
     return build, FRAMES
 

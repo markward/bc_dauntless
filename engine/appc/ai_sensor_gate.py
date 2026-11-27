@@ -21,9 +21,10 @@ import (``from ... import can_detect``), where before the split the wrappers
 resolved it out of sensor_detection's own globals, so patching it there no
 longer reaches them. ⚠️ A stock FireScript's native Update runs the
 TargetVisible gate in C (host_bindings.cc ``fire::target_visible``, native App
-layer Stage 5b B7): with rows for both ships its can_detect is the native one
-and the patch is NOT seen (B3: engine internals are not patchable); only its
-counted fallback (``target_visible_python``) calls this module's name. Steer
+layer Stage 5b B7): its can_detect is the C entry's body for EVERY pair and
+the patch is NOT seen (B3: engine internals are not patchable; a ship or
+target with no mirror row is that entry's counted refusal, not visible --
+there is no Python fallback since C runtime phase 2 Task 20 slice 20k-c). Steer
 that gate by state (sensors, range, cloak), never by this patch. Patching the
 *flag* is unaffected and still belongs on sensor_detection — ``can_detect``
 reads ``ENHANCED_SENSOR_CONTEST`` at call time, from its own module, and this
@@ -134,8 +135,10 @@ def _best_detectable_candidate(select_target, ship):
     sdk/Build/scripts/AI/Preprocessors.py:1444-1450 with an unconditional
     `if pCloakSystem.IsCloaked(): continue`.
 
-    Scoring is the SDK's OWN `GetTargetRating`, and the dead/dying and
-    skip-ourselves filters mirror its loop exactly. The ONLY rule that differs is
+    Scoring is the SDK's OWN `GetTargetRating` (for a stock instance the
+    engine class's C callable, native, bit for bit the SDK body; C runtime
+    phase 2 Task 18), and the dead/dying and skip-ourselves filters mirror
+    its loop exactly. The ONLY rule that differs is
     cloak, which `can_detect` has already decided upstream. Do not add scoring or
     filtering of our own here — the point of the fallback shape is that the
     original selection logic stays the single source of ranking.

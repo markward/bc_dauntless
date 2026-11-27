@@ -8,20 +8,21 @@ where it changes, never polled per tick (the Python `tick_ship` is gone since
 Stage 3e Task 11; the native step reads these pushes); these
 tests pin only the pushes:
 
-* the per-leaf RIG (`combat_set_rig`): part names in rig order, anchor,
+* the per-leaf RIG (read back through `art_rig_pushed`): part names in rig order, anchor,
   transition seconds, the four state poses precomputed (unset = identity)
   and the full-swing spreads, pushed by every writer of the snapshot store
   AND by every pose-shaping setter of a template the store holds (a setter
   on a snapshotted template changes live behaviour today: like for like);
 * the NPC rule's has-target bit (`_target` truthiness) and the player rule's
   alert level, on the ship's row, by every writer;
-* the player handle (`combat_set_player`), on SetPlayer, on a game switch and
+* the player handle (the `player_handle` global), on SetPlayer, on a game switch and
   when the player's row (re)registers;
-* the dev override (`combat_set_art_dev_override`);
+* the dev override (the `art_dev_override` global);
 * the ship's hardpoint LEAF, resolved at the edge where its script becomes
   known (SetScript), so a ship has it before its first subsystem stage;
 * the severed (detached) part names.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -42,6 +43,7 @@ from engine.appc import articulated_part, articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import art_members
 
 LEAF = "birdofprey"
 STATES = ("cruise", "yellow", "red", "warp")
@@ -67,7 +69,7 @@ def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
 @pytest.fixture
 def scene():
     """A Bird of Prey (rigged) and a Galaxy (no rig) in one set."""
-    assert nc._enabled
+    assert nc._h.combat_live()
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "art_inputs")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")
@@ -82,7 +84,7 @@ def scene():
 
 
 def _row(ship):
-    return _h.combat_dump(ship.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(ship))
 
 
 def _globals():
@@ -95,10 +97,13 @@ def _hx(values):
 
 def _expected_part(part):
     """What the rig push must carry for `part`, read from the template the
-    way tick_ship reads it, in float.hex."""
+    way tick_ship read it, in float.hex: the frozen Python (C runtime phase
+    2 Task 16: the push is C's, tests/helpers/oracle_articulation.py the
+    deleted bodies)."""
+    from tests.helpers import oracle_articulation as oracle
     poses = {}
     for state in STATES:
-        R, t = part.pose_for(state)
+        R, t = oracle.pose_for(part, state)
         poses[state] = (_hx(R[i][j] for i in range(3) for j in range(3)),
                         _hx(t))
     anchor = part.anchor
@@ -106,12 +111,12 @@ def _expected_part(part):
             None if anchor is None else _hx(anchor),
             float(part.transition_seconds).hex(),
             poses,
-            _hx(articulation._swing_spreads(part)))
+            _hx(oracle._swing_spreads(part)))
 
 
 def _pushed(leaf):
     """The rig C++ holds for `leaf`, in the same float.hex shape, or None."""
-    rig = _h.combat_get_rig(leaf)
+    rig = _h.art_rig_pushed(leaf)
     if rig is None:
         return None
     out = []
@@ -153,44 +158,44 @@ def test_a_template_setter_after_the_snapshot_repushes_the_rig(scene):
 def test_every_writer_of_the_snapshot_store_pushes():
     """snapshot_for_leaf / restore / reset, and a direct write (the test
     fixture's seed) all reach C++: the store pushes on write."""
-    snap = dict(articulated_part._BY_LEAF)
+    snap = articulated_part.snapshot()
     articulated_part.reset()
-    assert _h.combat_get_rig(LEAF) is None
+    assert _h.art_rig_pushed(LEAF) is None
     articulated_part.restore(snap)
     assert _pushed(LEAF) == [_expected_part(p) for p in snap[LEAF]]
-    del articulated_part._BY_LEAF[LEAF]
-    assert _h.combat_get_rig(LEAF) is None
-    articulated_part._BY_LEAF[LEAF] = snap[LEAF]
+    art_members.drop_rig(LEAF)
+    assert _h.art_rig_pushed(LEAF) is None
+    art_members.set_rig(LEAF, snap[LEAF])
     assert _pushed(LEAF) == [_expected_part(p) for p in snap[LEAF]]
 
 
 @pytest.mark.parametrize("leaf", [LEAF, "no_such_leaf"],
                          ids=["replace", "new"])
 def test_a_write_the_push_refuses_leaves_the_store_unchanged(leaf):
-    """A value whose rig cannot be read (not a part: AttributeError out of
-    push_rig) is refused: the write raises and the store keeps what it
-    held, so the store and the native rig still agree and the next
+    """A value whose rig cannot be read (not a part: TypeError from the
+    store, C runtime phase 2 Task 16) is refused: the write raises and the
+    store keeps what it held, so the store and the native rig still agree and the next
     configure's push_all_rigs does not raise on it. (Kept, it failed every
     later test's reset: the full gate's cascade, test_qb_stats' sentinel.)"""
-    before = dict(articulated_part._BY_LEAF)
-    rig_before = _h.combat_get_rig(leaf)
-    with pytest.raises(AttributeError):
-        articulated_part._BY_LEAF[leaf] = (object(),)
-    assert articulated_part._BY_LEAF == before
-    assert _h.combat_get_rig(leaf) == rig_before
+    before = articulated_part.snapshot()
+    rig_before = _h.art_rig_pushed(leaf)
+    with pytest.raises(TypeError):
+        art_members.set_rig(leaf, (object(),))
+    assert articulated_part.snapshot() == before
+    assert _h.art_rig_pushed(leaf) == rig_before
     nc.reset()
     _h.combat_clear()
     nc.configure({})
-    assert _h.combat_get_rig(leaf) == rig_before
+    assert _h.art_rig_pushed(leaf) == rig_before
 
 
 def test_rigs_are_pushed_when_the_mirror_goes_live():
     nc.reset()
     _h.combat_clear()
-    assert _h.combat_get_rig(LEAF) is None
+    assert _h.art_rig_pushed(LEAF) is None
     nc.configure({})
     assert _pushed(LEAF) == [_expected_part(p)
-                             for p in articulated_part._BY_LEAF[LEAF]]
+                             for p in articulated_part.parts_for_leaf(LEAF)]
 
 
 # ── State inputs on the row ──────────────────────────────────────────────────
@@ -218,19 +223,20 @@ def test_every_set_target_writes_has_target(scene):
     `_target` is an OwnedTargetRef: SetTarget makes ONE write of the
     resolved target, which writes `ship_target` and `has_target` together
     every time (TruthField's push-only-on-a-truth-change is gone; C-605
-    measured 0.02 writes/tick). So a sentinel poked into the row is
-    overwritten by every call, the same target's included."""
+    measured 0.02 writes/tick): the bit follows every call, the same
+    target's, one by name and another included."""
     bop, galaxy = scene
-    h = bop.__dict__["_nslot"]
-    fid = nc._fid("has_target")
     bop.SetTarget(galaxy)
     assert _row(bop)["has_target"] == 1
+    # (The sentinel this test poked into the row between calls went with the
+    # generic row writer, T20 slice 20-G5b: no writer left sets has_target
+    # apart from ship_target -- SetTarget and the raw ship_members write
+    # both write the two in one statement -- so the row can no longer
+    # disagree with its target for a call to repair.)
     for again in (galaxy, "Galaxy1", bop):  # the same, by name, another
-        _h.combat_set_i(h, fid, 7)
         bop.SetTarget(again)
         assert _row(bop)["has_target"] == 1, again
     for none in (None, "NoSuchShip"):       # resolves to None
-        _h.combat_set_i(h, fid, 7)
         bop.SetTarget(none)
         assert _row(bop)["has_target"] == 0, none
     bop.SetTarget(galaxy)
@@ -257,7 +263,7 @@ def test_set_player_pushes_the_handle(scene):
     game = Game()
     _set_current_game(game)
     game.SetPlayer(bop)
-    assert _globals()["player_handle"] == bop.__dict__["_nslot"]
+    assert _globals()["player_handle"] == handle_of(bop)
     game.SetPlayer(None)
     assert _globals()["player_handle"] == -1
     # A game that is not the current one does not move it ...
@@ -266,13 +272,13 @@ def test_set_player_pushes_the_handle(scene):
     assert _globals()["player_handle"] == -1
     # ... until it becomes the current one (a mission swap).
     _set_current_game(other)
-    assert _globals()["player_handle"] == galaxy.__dict__["_nslot"]
+    assert _globals()["player_handle"] == handle_of(galaxy)
     # The player's row dropped (row-less: -1), then re-registered under a
     # new handle.
     forget_row(galaxy)
     assert _globals()["player_handle"] == -1
     nc.register(galaxy, "Object")
-    assert _globals()["player_handle"] == galaxy.__dict__["_nslot"]
+    assert _globals()["player_handle"] == handle_of(galaxy)
     _set_current_game(None)
     assert _globals()["player_handle"] == -1
 
@@ -295,14 +301,14 @@ def test_a_bops_leaf_is_resolved_before_its_first_subsystem_stage(
         scene, monkeypatch):
     from engine.appc import native_subsystems
     bop, galaxy = scene
-    assert bop.__dict__["_articulation_leaf"] == LEAF
+    assert art_members.leaf(bop) == LEAF
     assert _row(bop)["art_leaf"] == LEAF
     assert _row(galaxy)["art_leaf"] == "galaxy"
     seen = []
     real = native_subsystems._step_set
 
     def spy(handles, dt, **kw):
-        if bop.__dict__["_nslot"] in handles:
+        if handle_of(bop) in handles:
             seen.append(_row(bop)["art_leaf"])
         return real(handles, dt, **kw)
 
@@ -316,20 +322,20 @@ def test_a_scriptless_ship_never_caches_an_empty_leaf():
     good. A ship with no script keeps no leaf; SetScript("") resolves
     nothing; the real script, set later, still resolves."""
     ship = App.ShipClass_Create("Scriptless")
-    assert ship.__dict__["_articulation_leaf"] is None
+    assert art_members.leaf(ship) is None
     assert _row(ship)["art_leaf"] is None
     ship.SetScript("")
-    assert ship.__dict__["_articulation_leaf"] is None
+    assert art_members.leaf(ship) is None
     ship.SetScript("ships.BirdOfPrey")
-    assert ship.__dict__["_articulation_leaf"] == LEAF
+    assert art_members.leaf(ship) == LEAF
     assert _row(ship)["art_leaf"] == LEAF
 
 
 def test_a_leaf_written_directly_is_pushed():
     ship = App.ShipClass_Create("Direct")
-    ship._articulation_leaf = "galaxy"
+    art_members.set_leaf(ship, "galaxy")
     assert _row(ship)["art_leaf"] == "galaxy"
-    ship._articulation_leaf = ""
+    art_members.set_leaf(ship, "")
     assert _row(ship)["art_leaf"] == ""
     forget_row(ship)
     nc.register(ship, "Object")
@@ -352,9 +358,13 @@ def test_severed_parts_are_pushed(scene):
     assert _row(bop)["art_detached"] == []
 
 
-def test_the_mirror_audit_agrees_after_every_push(scene):
-    """The audit re-derives each field and global from Python: every push
-    above leaves it clean."""
+def test_every_push_lands_together_and_a_dropped_row_unsets_the_player(
+        scene):
+    """Every input pushed above, made together, lands in the record and
+    the globals; the player's row dropped (row-less), the player global
+    reads -1 and the dev override stays. (Its oracle was the deleted
+    mirror audit, T20 slice 20-A; ruling T20-1 D6: the record read
+    instead.)"""
     from engine.core.game import Game, _set_current_game
     bop, galaxy = scene
     bop.SetTarget(galaxy)
@@ -363,8 +373,12 @@ def test_the_mirror_audit_agrees_after_every_push(scene):
     _set_current_game(game)
     game.SetPlayer(bop)
     articulation.set_dev_override("cruise")
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+    row = _row(bop)
+    assert row["has_target"] == 1
+    assert row["alert_level"] == App.ShipClass.YELLOW_ALERT
+    assert _globals()["player_handle"] == handle_of(bop)
+    assert _globals()["art_dev_override"] == STATES.index("cruise")
     forget_row(bop)
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+    assert _globals()["player_handle"] == -1
+    assert _globals()["art_dev_override"] == STATES.index("cruise")
+    assert _row(galaxy)["has_target"] == 0

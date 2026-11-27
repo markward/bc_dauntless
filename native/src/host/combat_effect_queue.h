@@ -71,7 +71,7 @@ enum class EffectKind : int {
     SHIELD_CROSS,        // RIDD (generator, shield index 0-6, old, new)
                          //  that watcher's crossed checks
     BATTERY_CROSS,       // RIDD (plant, 0 main / 1 backup, old, new)
-    BREACH,              // R (plant)              _trigger_breach
+    BREACH,              // R (plant)  the breach trigger (C delivery)
     DECLOAK,             // RB (cloak, was cloaked) forced decloak's log,
                          //  contact mark and ET_DECLOAK_COMPLETED
     CLOAK_DONE,          // RB (cloak, 1 cloaked / 0 decloaked)
@@ -121,7 +121,7 @@ enum class EffectKind : int {
                          //  internal blast
     REPAIR_ADD,          // R (subsystem)          AddToRepairList
     ZERO_CROSS,          // RRBH (ship, subsystem, crossed, killer)  the
-                         //  boundary death check (death_check._check)
+                         //  boundary death check (death_native.h)
     SPLASH,              // R (ship)               its death splash
     HIT_PRESENT,         // 35 operands: hit_feedback.dispatch's inputs,
                          //  points as xyz (effect_queue.HIT_PRESENT_FIELDS)

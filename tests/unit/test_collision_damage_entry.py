@@ -31,6 +31,7 @@ Nothing here boots a mission.
 """
 from __future__ import annotations
 
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import _dauntless_host as _h
 import pytest
 
@@ -132,7 +133,7 @@ def _effects(objs):
                          (o.GetName() + ".shields",
                           o.GetShields() if hasattr(type(o), "GetShields")
                           else None)):
-            h = None if x is None else x.__dict__.get("_nslot")
+            h = None if x is None else handle_of(x)
             if h is not None:
                 names[h] = label
     layouts = _h.combat_effect_operands()
@@ -303,42 +304,32 @@ def test_npc_shields_off_skips_the_npc_shield_layer(monkeypatch):
 
 # ── the argument build's refusals and C-API edges (C-m3) ──────────────────
 
-def _body_calls(monkeypatch):
-    """combat._apply_hit (the Python body a refusal runs, looked up by name)
-    recorded, not run."""
-    from engine.appc import combat
-    calls = []
-    monkeypatch.setattr(combat, "_apply_hit",
-                        lambda *a, **k: calls.append(a[0]))
-    return calls
-
-
-def test_an_int_failing_weapon_code_is_a_counted_refusal(monkeypatch):
+def test_an_int_failing_weapon_code_raises_ints_error(monkeypatch):
     """int(combat._WEAPON_TYPE_IDS.get("collision", ...)) raising
-    ValueError: refused "unrepresentable" and the Python body run, as
-    native_combat.apply_hit does -- never a raise out of the stage."""
+    ValueError: it raises out of the stage, as native_combat.apply_hit's
+    int() does (C runtime phase 2 Task 12: there is no Python body to hand
+    a refusal to), and no hit was counted."""
     from engine.appc import combat
     objs, _by = _world(monkeypatch, "ram", None, None, True)
-    calls = _body_calls(monkeypatch)
     monkeypatch.setitem(combat._WEAPON_TYPE_IDS, "collision", "not an int")
-    before = nc.damage_python_calls()["unrepresentable"]
+    hits0 = nc.damage_counts()["hits"]
     cd._v_drive(objs)(0)
-    collisions.tick_collisions(DT)
-    assert calls == objs
-    assert nc.damage_python_calls()["unrepresentable"] - before == 2
+    with pytest.raises(ValueError, match="not an int"):
+        collisions.tick_collisions(DT)
+    assert nc.damage_counts()["hits"] == hits0
+    assert not any(nc.damage_python_calls().values())
 
 
-def test_a_weapon_code_table_without_get_is_a_counted_refusal(monkeypatch):
-    """effect_queue._HIT_WEAPON_CODES with no .get: AttributeError, refused
-    as the reference refuses it."""
+def test_a_weapon_code_table_without_get_raises_its_error(monkeypatch):
+    """effect_queue._HIT_WEAPON_CODES with no .get: the AttributeError
+    native_combat.apply_hit's lookup raises, out of the stage."""
     objs, _by = _world(monkeypatch, "ram", None, None, True)
-    calls = _body_calls(monkeypatch)
     monkeypatch.setattr(effect_queue, "_HIT_WEAPON_CODES", None)
-    before = nc.damage_python_calls()["unrepresentable"]
+    hits0 = nc.damage_counts()["hits"]
     cd._v_drive(objs)(0)
-    collisions.tick_collisions(DT)
-    assert calls == objs
-    assert nc.damage_python_calls()["unrepresentable"] - before == 2
+    with pytest.raises(AttributeError, match="get"):
+        collisions.tick_collisions(DT)
+    assert nc.damage_counts()["hits"] == hits0
 
 
 def test_a_missing_dmg_counts_raises_name_error(monkeypatch):

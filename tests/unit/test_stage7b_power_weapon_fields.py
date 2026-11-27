@@ -4,20 +4,25 @@ Stage 7b, spec
 docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
 §2, §4, §5, §8, traps §6.3, §6.4, §6.10; our design).
 
-Pinned here: the 38 fields are owned kinds on their declaring classes; no
-owned name sits in the instance dict while the row lives; every §5.4
-in-place site is a whole write the row shows (AddProbe, Add/
-RemoveKnownObject, the exited-set clear, SetMaxShields,
+Pinned here: no owned field is left on a declaring class (38 before C
+runtime phase 2 Task 9, 27 before Task 19 moved the sensors' `_probe_ids`
+and `_known_objects`, 15 before Task 11c moved SetupProperties' weapon
+writes into the weapon record and the ammo's counts into its record, 5
+before T20 slice 20-NC made the power class defaults plain constants over
+record members); no owned name sits in the instance dict while the row
+lives; every §5.4
+in-place site is a whole write the row shows (SetMaxShields,
 SetShieldChargePerSecond, the repair queue's add / priority toggle /
-completion / clear, AddAmmoType, RemoveAmmoType); IsObjectKnown equals
-membership; `probes()` writes only on a change; the class defaults (class
-read, instance override, `del`); `_max_ready` resizes both slot lists to the
-WRITTEN value, on the main thread at once and off it at the drain; the
-ammo lookups equal the dict's `.get`; each SDK int setter takes 2.0 and
+completion / clear, AddAmmoType, RemoveAmmoType; the sensors' AddProbe,
+Add/RemoveKnownObject, the exited-set clear and probes() are pinned in
+tests/unit/test_sensor_known_native.py since Task 19); the class defaults (the
+class read and the record's member, 20-NC); the ammo lookups equal the dict's `.get`; each SDK int setter takes 2.0 and
 stores 2; the repair queue keeps `_in_repair_queue` on every write; the
 selected slot reads None from the row and refuses -1 (the row's None);
 and the subsystem resync finds the bay's queue through the descriptor.
 Boots nothing."""
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import threading
 
 import pytest
@@ -30,56 +35,38 @@ from engine.appc import native_combat as nc
 from engine.appc import native_subsystems, sensor_contacts
 from engine.appc.subsystems import (
     PSM_BACKUP_ONLY, PSM_MAIN_FIRST, CloakingSubsystem,
-    ImpulseEngineSubsystem, PoweredSubsystem, RepairSubsystem,
+    ImpulseEngineSubsystem, RepairSubsystem,
     SensorSubsystem, ShieldSubsystem, ShipSubsystem, repair_ship_fully)
 from engine.appc.weapon_subsystems import (
     PhaserSystem, PulseWeapon, TorpedoAmmoType, TorpedoSystem, TorpedoTube,
     TractorBeamSystem, WeaponSystem, _EnergyWeaponFireMixin)
 
-_S = nc.OwnedScalar
-#: name -> (declaring class, owned kind, scalar type or None), all 38.
+#: name -> (declaring class, owned kind, scalar type or None), 5 (C
+#: runtime phase 2 Task 10: the repair queue is the bay's native record,
+#: tests/unit/test_subsystem_deliveries_native.py; Task 19: the sensors'
+#: known set and probe list, tests/unit/test_sensor_known_native.py).
 KINDS = {
-    # B5
-    ("POWER_MODE", PoweredSubsystem): (nc.OwnedClassDefault, int),
-    ("DRAWS_DIRECT_FROM_MAIN", PoweredSubsystem): (nc.OwnedClassDefault, bool),
-    ("_is_on", PoweredSubsystem): (_S, bool),
-    ("_normal_power", PoweredSubsystem): (_S, float),
-    ("_power_percentage_wanted", PoweredSubsystem): (_S, float),
-    ("_base_sensor_range", SensorSubsystem): (_S, float),
-    ("_probe_ids", SensorSubsystem): (nc.OwnedIds, list),
-    ("_known_objects", SensorSubsystem): (nc.OwnedIds, set),
-    ("_max_speed", ImpulseEngineSubsystem): (_S, float),
-    ("_max_accel", ImpulseEngineSubsystem): (_S, float),
-    ("_max_angular_velocity", ImpulseEngineSubsystem): (_S, float),
-    ("_max_angular_accel", ImpulseEngineSubsystem): (_S, float),
-    ("_max_shields", ShieldSubsystem): (nc.OwnedFloatList, list),
-    ("_charge_per_second", ShieldSubsystem): (nc.OwnedFloatList, list),
-    ("_queue", RepairSubsystem): (nc.OwnedRefList, list),
-    ("_transition_duration", CloakingSubsystem): (_S, float),
-    ("POWER_MODE", CloakingSubsystem): (nc.OwnedClassDefault, int),
-    ("CLOAK_RESERVE_DRAIN_PER_SECOND", CloakingSubsystem):
-        (nc.OwnedClassDefault, float),
-    # B6
-    ("_max_charge", _EnergyWeaponFireMixin): (_S, float),
-    ("_min_firing_charge", _EnergyWeaponFireMixin): (_S, float),
-    ("_normal_discharge_rate", _EnergyWeaponFireMixin): (_S, float),
-    ("_power_setting", _EnergyWeaponFireMixin): (_S, int),
-    ("_recharge_rate", _EnergyWeaponFireMixin): (_S, float),
-    ("_firing_chain_mode", WeaponSystem): (_S, int),
-    ("_single_fire", WeaponSystem): (_S, int),
-    ("_unlimited", TorpedoAmmoType): (_S, bool),
-    ("_max_torpedoes", TorpedoAmmoType): (_S, int),
-    ("_selected_slot", TorpedoSystem): (nc.OwnedOptInt, nc.OPT_INT),
-    ("_ammo_by_slot", TorpedoSystem): (nc.OwnedSlotMap, list),
-    ("_power_level", PhaserSystem): (_S, int),
-    ("DRAWS_DIRECT_FROM_MAIN", TractorBeamSystem): (nc.OwnedClassDefault, bool),
-    ("_mode", TractorBeamSystem): (_S, int),
-    ("_cooldown_time", PulseWeapon): (_S, float),
-    ("_watch_checks", PulseWeapon): (_S, int),
-    ("_max_ready", TorpedoTube): (nc.OwnedMaxReady, int),
-    ("_immediate_delay", TorpedoTube): (_S, float),
-    ("_skew_fire", TorpedoTube): (_S, bool),
-    ("_reload_delay", TorpedoTube): (_S, float),
+    # B5 (C runtime phase 2 Task 9: B5's scalars and float lists --
+    # _is_on, _normal_power, _power_percentage_wanted, _base_sensor_range,
+    # the impulse limits, _max_shields, _charge_per_second,
+    # _transition_duration -- are subsystem native record members, no
+    # owned kind; tests/unit/test_subsystems_native.py pins them.)
+    # (B5's class defaults -- POWER_MODE, DRAWS_DIRECT_FROM_MAIN and the
+    # cloak's CLOAK_RESERVE_DRAIN_PER_SECOND -- are plain class constants
+    # since T20 slice 20-NC, their instance values the record's members:
+    # tests/unit/test_power_class_defaults_native.py.)
+    # B6 (C runtime phase 2 Task 11: a weapon's own -- `_power_setting`,
+    # `_firing_chain_mode`, `_single_fire`, `_selected_slot`,
+    # `_ammo_by_slot`, `_power_level`, `_mode`, `_skew_fire` -- are its
+    # native record's members, no owned kind; test_weapons_native pins
+    # them; the pulse watcher's `_watch_checks` is the pulse record's,
+    # ruling T10-2; Task 11c: SetupProperties' `_max_charge`,
+    # `_min_firing_charge`, `_normal_discharge_rate`, `_recharge_rate`,
+    # `_cooldown_time`, `_max_ready`, `_immediate_delay` and `_reload_delay`
+    # are written into the record from C, test_weapons_native pins them;
+    # and the ammo's `_unlimited` / `_max_torpedoes` are its native record's,
+    # test_ammo_native pins them.)
+    # (The tractor's DRAWS_DIRECT_FROM_MAIN likewise, 20-NC.)
 }
 
 
@@ -107,25 +94,37 @@ def _off_main(fn):
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
+# The row reads through the test-only dump (T20 slice 20-G5b: the generic
+# field-id reads are gone), the id and float lists as the tuples the
+# deleted reads returned.
 def _ids(o, key):
-    return _h.combat_get_ids(_row(o), nc._fid(key))
+    return tuple(_h.combat_dump(_row(o))[key])
 
 
 def _floats(o, key):
-    return _h.combat_get_floats(_row(o), nc._fid(key))
+    return tuple(_h.combat_dump(_row(o))[key])
 
 
 def _int(o, key):
-    return _h.combat_get_scalar(_row(o), nc._fid(key),
-                                nc._push_code("PUSH_INT"))
+    return _h.combat_dump(_row(o))[key]
 
 
 def _owned_in_dict(o):
-    names = {n for n, _f in nc._owned_fields_of(type(o))}
-    return sorted(names & set(o.__dict__))
+    """The record member names an instance dict holds (none may: a member
+    is its record's, and a dict entry of its name is a dead write)."""
+    if isinstance(o, TorpedoAmmoType):
+        return sorted(set(_h.ammo_member_names()) & set(o.__dict__))
+    held = []
+    for name in sorted(o.__dict__):
+        try:
+            _h.subsystem_member(o, name)    # KeyError: not this record's
+        except KeyError:
+            continue
+        held.append(name)
+    return held
 
 
 def _damaged(cond=50.0):
@@ -137,15 +136,10 @@ def _damaged(cond=50.0):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_38_fields_are_owned_kinds():
-    assert len(KINDS) == 38
-    for (name, owner), (kind, t) in KINDS.items():
-        d = vars(owner)[name]
-        assert type(d) is kind or (kind is nc.OwnedRefList
-                                   and isinstance(d, kind)), (name, type(d))
-        assert d._type is t, (name, d._type)
-    assert vars(TorpedoSystem)["_ammo_by_slot"]._target == "Ammo"
-    assert vars(RepairSubsystem)["_queue"]._target == "Subsystem"
+# (test_the_5_fields_are_owned_kinds retired, T20 slice 20-NC: KINDS is
+# empty -- the last five, the power class defaults, are plain constants;
+# tests/unit/test_power_class_defaults_native.py::
+# test_each_class_default_is_a_plain_constant.)
 
 
 @pytest.mark.parametrize("make", [
@@ -155,75 +149,11 @@ def test_the_38_fields_are_owned_kinds():
     lambda: TorpedoAmmoType("Photon", max_torpedoes=4)])
 def test_no_owned_name_in_the_dict_while_the_row_lives(make):
     o = make()
-    assert "_nslot" in o.__dict__
+    assert handle_of(o) is not None
     assert _owned_in_dict(o) == []
 
 
 # ── §5.4: every in-place site is a whole write ────────────────────────────
-
-def test_add_probe_is_a_whole_write():
-    s = SensorSubsystem()
-    s.AddProbe(7)
-    s.AddProbe(9.0)
-    assert s._probe_ids == (7, 9)
-    assert _ids(s, "_probe_ids") == (7, 9)
-
-
-def test_known_objects_add_and_remove_are_whole_writes():
-    s = SensorSubsystem()
-    a, b = App.ShipClass_Create(), App.ShipClass_Create()
-    s.AddKnownObject(a)
-    s.AddKnownObject(b)
-    s.AddKnownObject(a)
-    assert sorted(_ids(s, "_known_objects")) == sorted(
-        [a.GetObjID(), b.GetObjID()])
-    s.RemoveKnownObject(a)
-    assert list(_ids(s, "_known_objects")) == [b.GetObjID()]
-    assert s._known_objects == frozenset([b.GetObjID()])
-
-
-def test_known_objects_raising_obj_changes_nothing_and_is_logged(monkeypatch):
-    """No mutation sits inside the swallow: an object whose GetObjID
-    raises is logged and the row is unchanged."""
-    s = SensorSubsystem()
-    a = App.ShipClass_Create()
-    s.AddKnownObject(a)
-    logged = []
-    from engine import dev_mode
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda what, e: logged.append(what))
-
-    class _Bad:
-        def GetObjID(self):
-            raise RuntimeError("no id")
-    s.AddKnownObject(_Bad())
-    s.RemoveKnownObject(_Bad())
-    assert logged == ["AddKnownObject", "RemoveKnownObject"]
-    assert list(_ids(s, "_known_objects")) == [a.GetObjID()]
-
-
-def test_the_players_exit_clears_the_known_set(monkeypatch):
-    player = App.ShipClass_Create()
-    sensors = player.GetSensorSubsystem()
-    other = App.ShipClass_Create()
-    sensors.AddKnownObject(other)
-    assert _ids(sensors, "_known_objects")
-    monkeypatch.setattr(sensor_contacts, "current_player", lambda: player)
-    sensor_contacts.on_exited_set(None, player)
-    assert _ids(sensors, "_known_objects") == ()
-    assert sensors._known_objects == frozenset()
-
-
-def test_is_object_known_equals_membership():
-    s = SensorSubsystem()
-    ships = [App.ShipClass_Create() for _ in range(3)]
-    s.AddKnownObject(ships[1])
-    for o in ships:
-        assert s.IsObjectKnown(o) == (1 if o.GetObjID()
-                                      in s._known_objects else 0)
-    assert s.IsObjectKnown(ships[1]) == 1
-    assert s.IsObjectKnown(None) == 0
-
 
 def test_set_max_shields_and_charge_rate_are_whole_writes():
     sh = ShieldSubsystem()
@@ -245,26 +175,30 @@ def test_the_repair_queue_writes_are_whole_and_mark_membership():
         assert bay.AddToRepairList(s) == 1
     want = [_row(a), _row(b), _row(c)]
     assert list(_ids(bay, "_queue")) == want
-    assert bay._queue == (a, b, c)
-    assert a._in_repair_queue and b._in_repair_queue and c._in_repair_queue
+    assert _sm.get(bay, "_queue") == (a, b, c)
+    assert _sm.get(a, "_in_repair_queue") and _sm.get(b, "_in_repair_queue") and _sm.get(c, "_in_repair_queue")
     assert bay.AddToRepairList(a) == 0          # a duplicate
     # the priority toggle: a waiting entry (no teams: all waiting) to head
     bay.HandleIncreasePriority(c)
-    assert bay._queue == (c, a, b)
+    assert _sm.get(bay, "_queue") == (c, a, b)
     assert list(_ids(bay, "_queue")) == [_row(c), _row(a), _row(b)]
     # an active one (one team: the head works) demotes to the tail
-    bay.GetNumRepairTeams = lambda: 1
+    from engine.appc.properties import RepairSubsystemProperty
+    prop = RepairSubsystemProperty("Engineering")
+    prop.SetNumRepairTeams(1)
+    bay.SetProperty(prop)
     bay.HandleIncreasePriority(c)
-    assert bay._queue == (a, b, c)
+    assert _sm.get(bay, "_queue") == (a, b, c)
     # completion (the native piece's REPAIR_DONE delivery)
-    effect_queue._repair_done(bay, b)
-    assert bay._queue == (a, c)
+    effect_queue.emit(effect_queue.REPAIR_DONE, bay, b)
+    effect_queue.flush(boundary=False)
+    assert _sm.get(bay, "_queue") == (a, c)
     assert list(_ids(bay, "_queue")) == [_row(a), _row(c)]
-    assert not b._in_repair_queue and a._in_repair_queue
+    assert not _sm.get(b, "_in_repair_queue") and _sm.get(a, "_in_repair_queue")
     # a whole write from any caller keeps the marks
-    bay._queue = ()
+    _sm.put(bay, _queue=())
     assert _ids(bay, "_queue") == ()
-    assert not a._in_repair_queue and not c._in_repair_queue
+    assert not _sm.get(a, "_in_repair_queue") and not _sm.get(c, "_in_repair_queue")
 
 
 def test_repair_ship_fully_clears_the_bay_queue():
@@ -275,17 +209,29 @@ def test_repair_ship_fully_clears_the_bay_queue():
     assert _ids(bay, "_queue")
     repair_ship_fully(ship)
     assert _ids(bay, "_queue") == ()
-    assert not sub._in_repair_queue
+    assert not _sm.get(sub, "_in_repair_queue")
 
 
-def test_an_off_main_queue_write_marks_at_the_drain():
+def test_an_off_main_queue_write_is_refused():
+    """C runtime phase 2 Task 10: the queue is the bay's record, so an
+    off-main AddToRepairList is refused first, nothing written (the deleted
+    owned descriptor queued it for the drain)."""
     bay = RepairSubsystem()
     a = _damaged()
-    _off_main(lambda: bay.AddToRepairList(a))
-    assert _ids(bay, "_queue") == ()            # the row: at the drain
+    err = []
+
+    def run():
+        try:
+            bay.AddToRepairList(a)
+        except RuntimeError as e:
+            err.append(str(e))
+    th = threading.Thread(target=run)
+    th.start()
+    th.join()
+    assert len(err) == 1 and "nothing was written" in err[0]
     nc.drain()
-    assert list(_ids(bay, "_queue")) == [_row(a)]
-    assert a._in_repair_queue
+    assert _ids(bay, "_queue") == ()
+    assert not _sm.get(a, "_in_repair_queue")
 
 
 def test_add_and_remove_ammo_type_are_whole_writes():
@@ -297,34 +243,11 @@ def test_add_and_remove_ammo_type_are_whole_writes():
     assert list(_ids(ts, "_ammo_by_slot")) == [0, _row(p), 1, _row(q)]
     assert ts.GetNumAmmoTypes() == 2
     ts.SetCurrentAmmoSlot(1)
-    assert ts._selected_slot == 1
+    assert _sm.get(ts, '_selected_slot') == 1
     ts.RemoveAmmoType(1)
     assert list(_ids(ts, "_ammo_by_slot")) == [0, _row(p)]
-    assert ts._selected_slot is None
+    assert _sm.get(ts, '_selected_slot') is None
     assert _int(ts, "_selected_slot") == -1
-
-
-# ── probes(): writes only on a change ─────────────────────────────────────
-
-def test_probes_writes_only_when_the_list_changed(monkeypatch):
-    s = SensorSubsystem()
-    probe = App.ShipClass_Create()
-    s.AddProbe(probe.GetObjID())
-    s.AddProbe(10 ** 9)                         # resolves to nothing
-    field = vars(SensorSubsystem)["_probe_ids"]
-    writes = []
-    real = field._store
-    monkeypatch.setattr(field, "_store",
-                        lambda o, v: (writes.append(v), real(o, v)))
-    assert s.probes() == [probe]
-    assert writes == [(probe.GetObjID(),)]       # the dead id pruned
-    writes.clear()
-    for _ in range(3):
-        assert s.probes() == [probe]
-    assert writes == []
-    s2 = SensorSubsystem()
-    writes.clear()                              # its construction's write
-    assert s2.probes() == [] and writes == []
 
 
 # ── the class defaults (trap §6.10) ───────────────────────────────────────
@@ -335,68 +258,31 @@ def test_probes_writes_only_when_the_list_changed(monkeypatch):
     (SensorSubsystem, "DRAWS_DIRECT_FROM_MAIN", False),
     (TractorBeamSystem, "DRAWS_DIRECT_FROM_MAIN", True),
     (CloakingSubsystem, "CLOAK_RESERVE_DRAIN_PER_SECOND", 1000.0)])
-def test_class_defaults_class_read_override_and_del(cls, name, default):
+def test_class_defaults_class_read_and_record(cls, name, default):
+    """T20 slice 20-NC: the class read is the constant, an instance's value
+    the record's member, written at init from it (no instance override, no
+    `del`: the deleted OwnedClassDefault's)."""
     assert getattr(cls, name) == default
     o = cls()
-    assert getattr(o, name) == default
+    assert _sm.get(o, name) == default
     assert name not in o.__dict__
     other = 1 if type(default) is int else (
         not default if type(default) is bool else 0.25)
-    setattr(o, name, other)
-    assert getattr(o, name) == other
+    _sm.put(o, **{name: other})
+    assert _sm.get(o, name) == other
     assert getattr(cls, name) == default        # the class keeps its constant
-    assert getattr(cls(), name) == default
-    delattr(o, name)
-    assert getattr(o, name) == default
+    assert _sm.get(cls(), name) == default
 
 
-# ── `_max_ready` resizes with the written value (trap §6.3) ───────────────
-
-def test_max_ready_resizes_both_lists_on_the_main_thread():
-    t = TorpedoTube()
-    t._max_ready = 2
-    assert len(t._reload_timers) == 2 and len(t._reload_advanced_at) == 2
-    t._max_ready = 3.0
-    assert t._max_ready == 3
-    assert len(_floats(t, "_reload_timers")) == 3
-    assert len(_floats(t, "_reload_advanced_at")) == 3
-
-
-def test_an_off_main_max_ready_resizes_to_the_written_length_at_the_drain():
-    t = TorpedoTube()
-    t._max_ready = 2
-    _off_main(lambda: setattr(t, "_max_ready", 4))
-    assert t._max_ready == 2                     # main reads the row
-    assert len(_floats(t, "_reload_timers")) == 2
-    nc.drain()
-    assert t._max_ready == 4
-    assert len(_floats(t, "_reload_timers")) == 4
-    assert len(_floats(t, "_reload_advanced_at")) == 4
-
-
-def test_a_queued_max_ready_whose_row_went_before_the_drain_resizes():
-    """Task 4 review L2: the drain item's row-less branch (the object has
-    no row when its queued write is applied) stores through the field's
-    row-less store, so the resize still runs with the written value."""
-    t = TorpedoTube()
-    t._max_ready = 2
-    _off_main(lambda: setattr(t, "_max_ready", 5))
-    nc.hand_back_owned(t)           # the row's values into __dict__ ...
-    _h.combat_unregister(t.__dict__.pop("_nslot"))    # ... and no row
-    assert len(t._reload_timers) == 2
-    nc.drain()
-    assert t._max_ready == 5
-    assert len(t._reload_timers) == 5 and len(t._reload_advanced_at) == 5
-
-
-def test_a_rowless_tube_resizes_at_once():
-    t = TorpedoTube()
-    from tests.helpers.rowless import forget_row
-    forget_row(t)
-    assert "_nslot" not in t.__dict__
-    t._max_ready = 3
-    assert t._max_ready == 3
-    assert len(t._reload_timers) == 3 and len(t._reload_advanced_at) == 3
+# ── `_max_ready` and the slot lists (trap §6.3) ─────────────────────────────
+# (test_max_ready_resizes_both_lists_on_the_main_thread,
+# test_an_off_main_max_ready_resizes_to_the_written_length_at_the_drain and
+# test_a_rowless_tube_resizes_at_once left with C runtime phase 2 Task 11c:
+# the OwnedMaxReady descriptor whose write resized is deleted. The one
+# engine writer of `_max_ready`, SetupProperties, writes the record from C
+# and then rebuilds both slot lists to it (the tube's C _resize_slots), so
+# no kernel meets lists of another length: test_weapons_native.py::
+# test_setup_properties_calls_the_weapons_c_functions_not_a_patch.)
 
 
 # ── the ammo lookups ──────────────────────────────────────────────────────
@@ -408,18 +294,15 @@ def test_the_ammo_lookups_equal_the_dicts_get(monkeypatch):
     q = TorpedoAmmoType("Quantum", max_torpedoes=2)
     ts.AddAmmoType(p)
     ts.AddAmmoType(q)
-    calls = []
-    field = vars(TorpedoSystem)["_ammo_by_slot"]
-    real = field._lookup
-    monkeypatch.setattr(field, "_lookup",
-                        lambda o, s: (calls.append(s), real(o, s))[1])
-    snapshot = ts._ammo_by_slot
+    # The slot map is the torpedo system's record (C runtime phase 2 Task
+    # 11): the C lookups read it (the deleted OwnedSlotMap._lookup's call
+    # count has nothing left to count).
+    snapshot = _sm.get(ts, '_ammo_by_slot')
     for slot in (0, 1, 2, -1, 1.0):
         assert ts.GetAmmoType(slot) is snapshot.get(int(slot)), slot
     assert ts.GetCurrentAmmoType() is p
     ts.SetCurrentAmmoSlot(1)
     assert ts.GetCurrentAmmoType() is q
-    assert len(calls) == 7
 
 
 # ── SDK-facing int setters coerce ─────────────────────────────────────────
@@ -427,18 +310,18 @@ def test_the_ammo_lookups_equal_the_dicts_get(monkeypatch):
 def test_each_sdk_int_setter_takes_a_float():
     ph = PhaserSystem()
     ph.SetPowerLevel(1.0)
-    assert ph.GetPowerLevel() == 1 and type(ph._power_level) is int
+    assert ph.GetPowerLevel() == 1 and type(_sm.get(ph, '_power_level')) is int
     pw = PulseWeapon()
     pw.SetPowerSetting(2.0)
     assert pw.GetPowerSetting() == 2
     ws = TorpedoSystem()
     ws.SetSingleFire(2.0)
-    assert ws.GetSingleFire() == 2 and type(ws._single_fire) is int
+    assert ws.GetSingleFire() == 2 and type(_sm.get(ws, '_single_fire')) is int
     ws.SetFiringChainMode(0.0)
     assert ws.GetFiringChainMode() == 0
     tr = TractorBeamSystem()
     tr.SetMode(2.0)
-    assert tr.GetMode() == 2 and type(tr._mode) is int
+    assert tr.GetMode() == 2 and type(_sm.get(tr, '_mode')) is int
     tr.SetMode(3.7)
     assert tr.GetMode() == 3
     ammo = TorpedoAmmoType("Photon", max_torpedoes=4)
@@ -450,38 +333,53 @@ def test_each_sdk_int_setter_takes_a_float():
     ts.AddAmmoType(ammo)
     ts.AddAmmoType(TorpedoAmmoType("Quantum", max_torpedoes=2))
     ts.SetCurrentAmmoSlot(1.0)
-    assert ts._selected_slot == 1 and type(ts._selected_slot) is int
+    assert _sm.get(ts, '_selected_slot') == 1 and type(_sm.get(ts, '_selected_slot')) is int
     tube = TorpedoTube()
     tube.SetSkewFire(1)
-    assert tube._skew_fire is True and tube.IsSkewFire() == 1
+    assert _sm.get(tube, '_skew_fire') is True and tube.IsSkewFire() == 1
     assert nc.setter_refusals() == {}
 
 
 # ── the selected slot (an owned int or None) ──────────────────────────────
 
-def test_the_selected_slot_reads_none_from_the_row_and_refuses_minus_one():
+def test_the_selected_slot_reads_none_from_the_row():
+    """The torpedo system record's `_selected_slot` (C runtime phase 2 Task
+    11): -1 in the row reads None. (The descriptor's refusals and its
+    hand-back are gone with it: the record member's write converts, and a
+    parked record carries it whole.)"""
     ts = TorpedoSystem()
-    assert ts._selected_slot is None
+    assert _sm.get(ts, '_selected_slot') is None
     assert _int(ts, "_selected_slot") == -1
-    ts._selected_slot = 3
-    assert ts._selected_slot == 3 and _int(ts, "_selected_slot") == 3
-    for bad in (-1, 2.5, "1"):
-        with pytest.raises(TypeError):
-            ts._selected_slot = bad
-    assert ts._selected_slot == 3
-    assert nc.setter_refusals() == {"_selected_slot": 3}
-    ts._selected_slot = None
-    assert ts._selected_slot is None
+    _sm.put(ts, _selected_slot=3)
+    assert _sm.get(ts, '_selected_slot') == 3 and _int(ts, "_selected_slot") == 3
+    _sm.put(ts, _selected_slot=None)
+    assert _sm.get(ts, '_selected_slot') is None
 
 
-def test_the_selected_slot_hand_back_round_trip():
+@pytest.mark.parametrize("value, reads", [
+    (-1, None), (2.5, 2), ("1", 1), (True, 1), (-2, -2), (3.0, 3)])
+def test_the_selected_slot_writer_coerces_with_int(value, reads):
+    """The C member writer (weapons_native.cc `_selected_slot`) converts
+    with int(): a float truncates, a numeric str parses, -1 is the
+    no-selection sentinel and reads None (checkpoint A sweep A4, m6)."""
     ts = TorpedoSystem()
-    ts._selected_slot = 2
-    nc.hand_back_owned(ts)
-    assert ts.__dict__["_selected_slot"] == 2  # owned-guard: handed back
-    ts2 = TorpedoSystem()
-    nc.hand_back_owned(ts2)
-    assert ts2.__dict__["_selected_slot"] is None  # owned-guard: handed back
+    _sm.put(ts, _selected_slot=value)
+    assert _sm.get(ts, '_selected_slot') == reads
+    if reads is None:
+        assert _sm.get(ts, '_selected_slot') is None
+        assert _int(ts, "_selected_slot") == -1
+
+
+@pytest.mark.parametrize("value, error", [
+    ("x", ValueError), (object(), TypeError), (2 ** 70, OverflowError)])
+def test_the_selected_slot_writer_refuses_what_int_cannot_hold(value, error):
+    """What int() refuses (or a 64-bit row cannot hold) raises, and the row
+    keeps its slot (checkpoint A sweep A4, m6)."""
+    ts = TorpedoSystem()
+    _sm.put(ts, _selected_slot=3)
+    with pytest.raises(error):
+        _sm.put(ts, _selected_slot=value)
+    assert _sm.get(ts, '_selected_slot') == 3 and _int(ts, "_selected_slot") == 3
 
 
 # ── a power slider and the switch ─────────────────────────────────────────
@@ -498,26 +396,7 @@ def test_turn_on_and_off_and_the_slider_write_the_row():
 
 # ── the resync reads the bay's queue through the descriptor ───────────────
 
-def test_the_subsystem_resync_finds_the_queued_items(monkeypatch):
-    ship = App.ShipClass_Create()
-    bay = ship.GetRepairSubsystem()
-    sub = _damaged()
-    bay.AddToRepairList(sub)
-    pushed = []
-    monkeypatch.setattr(nc, "_push_all",
-                        lambda o, h, owned=True: pushed.append(o))
-    native_subsystems._resync([_row(ship)])
-    assert sub in pushed
+# (T20 slice 20-Xb X-5: the test of native_subsystems._resync's reads is
+# retired with it; its cover is test_subsystem_stage_events.py::
+# test_a_raise_out_of_the_walk_leaves_every_row_its_record.)
 
-
-# ── the audit still checks a pulse weapon's watcher count ─────────────────
-
-def test_the_audit_checks_a_pulse_weapons_watch_checks():
-    pw = PulseWeapon()
-    nc._failures.clear()
-    nc.audit_mirror()
-    assert not [f for f in nc.audit_failures() if f[1] == "_watch_checks"]
-    pw._charge_watcher._checks[99] = (0.5, 1, None)   # behind its methods
-    nc.audit_mirror()
-    assert ("PulseWeapon", "_watch_checks") in nc.audit_failures()
-    nc._failures.clear()

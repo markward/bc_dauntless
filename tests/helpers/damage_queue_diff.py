@@ -46,11 +46,17 @@ AS PORTED (Task C3): :func:`tables` reads the native readbacks
 :func:`install` observes the mesh queries, records and shockwave through
 ``_dauntless_host.dq_set_observer`` (called after each REAL binding body,
 with the arguments the deleted Python passed host_io / shockwaves.spawn),
-producing the old spies' rows; the native callouts are looked up by name at
-every call, so the ``hit_vfx.spawn`` / ``after_wear`` / ``log_swallowed``
-spies need no re-install. :func:`tick` is unchanged.
+producing the old spies' rows; an exit flash through the blast's
+``dq_set_hit_vfx_observer`` seam (OVR-1 fix round 2 F4d); ``after_wear`` at
+the part check's TEST-ONLY observer (tests/helpers/part_check.py,
+checkpoint A sweep A2), in place of the C part check, and at its module
+patch for a Python caller; swallows are seen at the C log's observer (OVR-1
+slice 4f: native code calls the log directly). :func:`tick` is unchanged.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
+
+from tests.helpers import obj_members  # noqa: E402
 
 from tests.helpers import contract_vectors as cv
 
@@ -181,7 +187,7 @@ class World:
         for sub in _subs(ship):
             m = mounts.get(sub.GetName())
             if m is not None:
-                sub._position = TGPoint3(*m)
+                _sm.put(sub, _position=TGPoint3(*m))
             if sub.GetName() in ("Sensors", "T", "WES"):
                 sub.SetRadius(0.5 + 0.1 * n)
         if n % 2:
@@ -216,12 +222,17 @@ def install(w):
     host's REAL binding bodies; ``_dauntless_host.dq_set_observer`` reports
     each call after it (with the arguments the deleted Python passed host_io
     and shockwaves.spawn), and the rows are the old host_io spies' (run()
-    clears the observer). ``hit_vfx.spawn``, ``hull_breakup.after_wear`` and
-    ``dev_mode.log_swallowed`` are looked up by name at each call, so their
-    spies are plain module patches."""
+    clears the observer). An exit flash is seen through the blast's
+    TEST-ONLY seam (``dq_set_hit_vfx_observer``; the blast calls the C spawn
+    directly, OVR-1 fix round 2 F4d), a Python ``hit_vfx.spawn`` call at its
+    module patch; ``hull_breakup.after_wear`` at the part check's TEST-ONLY
+    observer in place of the C part check, and at its module patch
+    (tests/helpers/part_check.py); every swallow is seen at the C log's
+    observer (tests/helpers/swallow_observer.py)."""
     import _dauntless_host as _h
-    from engine.appc import hit_vfx, hull_breakup
+    from engine.appc import hit_vfx
     from engine.appc.math import TGPoint3
+    from tests.helpers import part_check
     mp = w.mp
 
     def observe(name, *args):
@@ -259,22 +270,30 @@ def install(w):
         w.row("hit_vfx", point, normal, getattr(severity, "name", severity),
               sorted((k, cv.norm(v, w.labels)) for k, v in kw.items()
                      if k != "pSet"))
+    # An internal blast's exit flash: the C spawn, called directly (OVR-1
+    # fix round 2 F4d), seen through the blast's TEST-ONLY seam IN PLACE of
+    # it (as the module patch stood in for it); a Python caller of
+    # hit_vfx.spawn still meets the module patch.
+    _h.dq_set_hit_vfx_observer(lambda point, kw, body: vfx(point, **kw))
     mp.setattr(hit_vfx, "spawn", vfx)
 
     def after_wear(ship, iid, ship_instances=None):
         label = w.label(ship)
         w.row("after_wear", label, w.iid(iid), ship_instances is not None)
         w.fire("after_wear", label)
-    mp.setattr(hull_breakup, "after_wear", after_wear)
+    # The part check: the C callers' observer IN PLACE of the C after_wear
+    # (as the module patch stood in for it while they looked it up), and
+    # the module patch for a Python caller (checkpoint A sweep A2).
+    part_check.after_wear(mp, after_wear)
 
-    from engine import dev_mode
-    swallowed = dev_mode.log_swallowed
-
-    def log_w(context, exc=None, *a, **k):
-        w.row("swallowed", context, None if exc is None else type(
-            exc).__name__)
-        return swallowed(context, exc, *a, **k)
-    mp.setattr(dev_mode, "log_swallowed", log_w)
+    # Every swallow, Python's and native code's (the C log's TEST-ONLY
+    # observer, dev_log.h: native code calls it directly, OVR-1 slice 4f):
+    # the row, then the log.
+    from tests.helpers import swallow_observer
+    swallow_observer.observe(
+        mp, lambda context, exc: w.row(
+            "swallowed", context,
+            None if exc is None else type(exc).__name__))
     mp.setattr("builtins.print", lambda *a, **k: None)
 
 
@@ -294,8 +313,14 @@ def do(w, op):
     elif kind == "vd_world":
         _, label, pt, r, dmg = op[:5]
         if len(op) > 5:
-            with vd.hole_scale(op[5]):
+            # The blast's hole scale (C state since C runtime phase 2 Task
+            # 12 slice 3: death_native.h; visible_damage.hole_scale is gone).
+            import _dauntless_host as _hd
+            prev = _hd.death_hole_scale(op[5])
+            try:
                 vd.queue_world_hole(w.obj(label), TGPoint3(*pt), r, dmg)
+            finally:
+                _hd.death_hole_scale(prev)
         else:
             vd.queue_world_hole(w.obj(label), TGPoint3(*pt), r, dmg)
     elif kind == "vd_body":
@@ -306,7 +331,9 @@ def do(w, op):
         vd.queue_body_scuff(w.obj(label), *pt, radius, tuple(tangent),
                             intensity, dent)
     elif kind == "vd_radius_mod":
-        w.obj(op[1])._vis_dmg_radius_mod = op[2]
+        # SetVisibleDamageRadiusModifier's member, raw (the old attribute
+        # write; C runtime phase 2 Task 8: the native record's).
+        obj_members.put(w.obj(op[1]), vis_dmg_radius_mod=op[2])
     elif kind == "clear_for":
         vd.clear_for(w.obj(op[1]))
     elif kind == "ib":
@@ -362,6 +389,7 @@ def run(mp, ops) -> list:
     finally:
         import _dauntless_host as _h
         _h.dq_set_observer(None)
+        _h.dq_set_hit_vfx_observer(None)
         reset()
         App.g_kSetManager._sets.clear()
     return cv.canon(w.trace)

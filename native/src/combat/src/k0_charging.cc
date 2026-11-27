@@ -141,7 +141,7 @@ Rate phaser_discharge(const Mirror& m, const SubsystemRow& w) {
         const SubsystemRow* p = ref < 0 ? nullptr : m.subsystem(ref);
         if (p == nullptr || p->weapon_kind != kPhaserSystem)
             return Rate{K0Reason::Parent};
-        level = p->_power_level;  // PhaserSystem.GetPowerLevel
+        level = p->phaser_system()._power_level;  // PhaserSystem.GetPowerLevel
     }
     const Globals& g = m.globals();
     const int64_t len = g.PHASER_DISCHARGE_LEN;
@@ -189,7 +189,7 @@ std::optional<bool> reload_denied_by_ammo(const Mirror& m,
             *why = K0Reason::Unrepresentable;
             return std::nullopt;
         }
-        if (r->weapon_kind == kTorpedoTube) total += r->_num_ready;
+        if (r->weapon_kind == kTorpedoTube) total += r->tube()._num_ready;
     }
     return ammo->_available <= total;
 }
@@ -222,7 +222,6 @@ const char* k0_reason_name(K0Reason r) {
         case K0Reason::Parent: return "parent";
         case K0Reason::Unrepresentable: return "unrepresentable";
         case K0Reason::UnknownKind: return "unknown_kind";
-        case K0Reason::Watcher: return "watcher";
         case K0Reason::kCount: break;
     }
     return "?";
@@ -252,7 +251,7 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
     // TractorBeam.UpdateCharge (WS:3291): a holding tractor (fire control
     // native only, M4). Its stop's `_firing` is an owned field, written natively. An idle one is `super().UpdateCharge(dt)`, this mixin step
     // (ruling W6).
-    if (w->weapon_kind == kTractorBeam && w->_firing) {
+    if (w->weapon_kind == kTractorBeam && w->weapon()._firing) {
         // parent = self.GetParentSubsystem()
         const Parent p = powered_parent(m, *w);
         if (!p.ok) return refuse(s, K0Reason::Parent);
@@ -260,29 +259,29 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
         // elif parent.GetPowerPercentage() <= 0.0 and
         //      parent.GetNormalPowerWanted() > 0.0: self.StopFiring()
         // (the starvation gate) -- else no discharge while holding.
-        if (p.row == nullptr || !p.row->_is_on ||
-            (p.row->_efficiency <= 0.0 && p.row->_normal_power > 0.0)) {
+        if (p.row == nullptr || !p.row->powered()._is_on ||
+            (p.row->powered()._efficiency <= 0.0 && p.row->powered()._normal_power > 0.0)) {
             push_stop(s, *w);
             s.record = K0Kind::HOLD_STOP;
         }
         return;
     }
-    if (w->_firing) {
-        if (w->_beam_on_countdown > 0.0) {
+    if (w->weapon()._firing) {
+        if (w->energy()._beam_on_countdown > 0.0) {
             // self._beam_on_countdown -= dt; return
-            push_float(s, Field::_beam_on_countdown, w->_beam_on_countdown - dt);
+            push_float(s, Field::_beam_on_countdown, w->energy()._beam_on_countdown - dt);
             return;
         }
         // self._discharge_rate_per_second(): PhaserBank's table; the mixin's
         // _normal_discharge_rate for a pulse cannon.
-        double rate = w->_normal_discharge_rate;
+        double rate = w->energy()._normal_discharge_rate;
         if (w->weapon_kind == kPhaserBank) {
             const Rate r = phaser_discharge(m, *w);
             if (r.refusal) return refuse(s, *r.refusal);
             rate = r.value;
         }
         // self._charge_level = max(0.0, self._charge_level - rate * dt)
-        const double charge = py_max(0.0, w->_charge_level - rate * dt);
+        const double charge = py_max(0.0, w->energy()._charge_level - rate * dt);
         push_float(s, Field::_charge_level, charge);
         if (charge <= 0.0) {
             // self._depleted = True; self.StopFiring(): the stop's writes,
@@ -297,25 +296,25 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
         return;
     }
     // if self._max_charge - self._charge_level <= 0.0: return
-    if (w->_max_charge - w->_charge_level <= 0.0) return;
+    if (w->energy()._max_charge - w->energy()._charge_level <= 0.0) return;
     const Parent p = powered_parent(m, *w);
     if (!p.ok) return refuse(s, K0Reason::Parent);
-    if (p.row == nullptr || p.row->_is_on) {  // parent is None or IsOn()
+    if (p.row == nullptr || p.row->powered()._is_on) {  // parent is None or IsOn()
         // max(0.0, parent.GetNormalPowerPercentage() if parent else 1.0)
         const double power_factor =
-            py_max(0.0, p.row != nullptr ? p.row->_power_factor : 1.0);
+            py_max(0.0, p.row != nullptr ? p.row->powered()._power_factor : 1.0);
         double condition_factor;  // self.GetConditionPercentage()
         try {
             condition_factor = condition_percentage(m, *w);
         } catch (const std::invalid_argument&) {
             return refuse(s, K0Reason::Unrepresentable);
         }
-        const double headroom = w->_max_charge - w->_charge_level;
+        const double headroom = w->energy()._max_charge - w->energy()._charge_level;
         if (headroom > 0.0) {
             const double want = py_min(
-                w->_recharge_rate * power_factor * condition_factor * dt,
+                w->energy()._recharge_rate * power_factor * condition_factor * dt,
                 headroom);
-            push_float(s, Field::_charge_level, w->_charge_level + want);
+            push_float(s, Field::_charge_level, w->energy()._charge_level + want);
         }
     }
 }
@@ -324,36 +323,32 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
 void pulse_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
     const SubsystemRow* w = weapon < 0 ? nullptr : m.subsystem(weapon);
     if (w == nullptr) return refuse(s, K0Reason::StaleRow);
-    // A watcher the weapon does not own (WATCH_ALWAYS) runs its own
-    // `_update` at the step's last line: the whole step is refused.
-    if (w->_watch_checks < 0) return refuse(s, K0Reason::Watcher);
-    if (w->_cooldown_remaining > 0.0)
+    if (w->pulse()._cooldown_remaining > 0.0)
         push_float(s, Field::_cooldown_remaining,
-                   py_max(0.0, w->_cooldown_remaining - dt));
+                   py_max(0.0, w->pulse()._cooldown_remaining - dt));
     // _EnergyWeaponFireMixin.UpdateCharge(self, dt): reads no cooldown.
     // Its writes follow the cooldown's; its refusal discards both.
     energy_into(m, weapon, dt, s);
 }
 
 // self._charge_watcher._update(self.GetChargePercentage()) (WS:3020), the
-// owned FloatRangeWatcher's (float_range_watcher.py) inside the effect
-// queue's deferral: `self._value = float(new_value)`, and with checks
-// WATCH(self, old, new) for delivery to fire the crossings.
+// owned FloatRangeWatcher's (host watcher_native.h `_update`) inside the
+// effect queue's deferral: the value committed, and with checks WATCH(self,
+// old, new) for delivery to fire the crossings.
 void watch_into(const Mirror& m, int64_t weapon, K0Step& s) {
     const SubsystemRow* w = weapon < 0 ? nullptr : m.subsystem(weapon);
     if (w == nullptr) return refuse(s, K0Reason::StaleRow);
-    if (w->_watch_checks < 0) return refuse(s, K0Reason::Watcher);
     // PulseWeapon.GetChargePercentage (WS:2841).
     const double value =
-        (w->_max_charge <= 0.0) ? 0.0 : w->_charge_level / w->_max_charge;
+        (w->energy()._max_charge <= 0.0) ? 0.0 : w->energy()._charge_level / w->energy()._max_charge;
     K0FieldWrite x;
     x.type = K0FieldWrite::Type::Watcher;
     x.field = Field::_watch_value;  // the mirror's copy of `_value`
     x.d = value;
     s.writes.push_back(x);
-    if (w->_watch_checks > 0) {
+    if (w->pulse()._watch_checks > 0) {
         s.record = K0Kind::WATCH;
-        s.watch_old = w->_watch_value;
+        s.watch_old = w->pulse()._watch_value;
         s.watch_new = value;
     }
 }
@@ -367,20 +362,20 @@ void tube_into(const Mirror& m, int64_t tube, double now, K0Step& s,
     if (t == nullptr) return refuse(s, K0Reason::StaleRow);
     // self._ensure_slots(): a length mismatch rebinds both lists (refused:
     // `slot_heal`).
-    const auto max_ready = t->_max_ready;
-    if (static_cast<int64_t>(t->_reload_timers.size()) != max_ready ||
-        static_cast<int64_t>(t->_reload_advanced_at.size()) != max_ready)
+    const auto max_ready = t->tube()._max_ready;
+    if (static_cast<int64_t>(t->tube()._reload_timers.size()) != max_ready ||
+        static_cast<int64_t>(t->tube()._reload_advanced_at.size()) != max_ready)
         return refuse(s, K0Reason::SlotHeal);
-    if (t->_num_ready >= max_ready) return;
+    if (t->tube()._num_ready >= max_ready) return;
     // factor = parent.GetNormalPowerPercentage() if parent is not None
     //          else 1.0; non-number or < 0.0 -> 0.0 (NaN passes).
     const Parent p = powered_parent(m, *t);
     if (!p.ok) return refuse(s, K0Reason::Parent);
-    double factor = p.row != nullptr ? p.row->_power_factor : 1.0;
+    double factor = p.row != nullptr ? p.row->powered()._power_factor : 1.0;
     if (factor < 0.0) factor = 0.0;
-    timers.assign(t->_reload_timers.begin(), t->_reload_timers.end());
-    advanced.assign(t->_reload_advanced_at.begin(),
-                    t->_reload_advanced_at.end());
+    timers.assign(t->tube()._reload_timers.begin(), t->tube()._reload_timers.end());
+    advanced.assign(t->tube()._reload_advanced_at.begin(),
+                    t->tube()._reload_advanced_at.end());
     for (size_t i = 0; i < timers.size(); ++i) {
         const double prog = timers[i];
         if (prog == kSlotLoaded) continue;
@@ -393,7 +388,7 @@ void tube_into(const Mirror& m, int64_t tube, double now, K0Step& s,
     }
     bool reload = false;
     for (const double prog : timers) {
-        if (prog != kSlotLoaded && prog >= t->_reload_delay) {
+        if (prog != kSlotLoaded && prog >= t->tube()._reload_delay) {
             reload = true;  // self.ReloadTorpedo(); return  (one per call)
             break;
         }
@@ -422,7 +417,7 @@ void tube_into(const Mirror& m, int64_t tube, double now, K0Step& s,
     K0FieldWrite n;  // self._num_ready += 1
     n.type = K0FieldWrite::Type::Int;
     n.field = Field::_num_ready;
-    n.i = t->_num_ready + 1;
+    n.i = t->tube()._num_ready + 1;
     s.writes.push_back(n);
     s.record = K0Kind::RELOADED;  // self._broadcast_reload() (Python's)
 }
@@ -624,8 +619,8 @@ private:
                         if (r == nullptr) lost("a slot write's row is gone");
                         const std::vector<double>& list =
                             w.field == Field::_reload_timers
-                                ? r->_reload_timers
-                                : r->_reload_advanced_at;
+                                ? r->tube()._reload_timers
+                                : r->tube()._reload_advanced_at;
                         u.type = K0Undo::Type::Floats;
                         u.from = log_.undo_floats.size();
                         u.n = list.size();
@@ -666,8 +661,8 @@ private:
                     const SubsystemRow* r = m_.subsystem(h);
                     if (r == nullptr) lost("a stop's row is gone");
                     u.type = K0Undo::Type::Offset;
-                    u.set = r->target_offset_set;
-                    u.v = r->_target_offset;
+                    u.set = r->weapon().target_offset_set;
+                    u.v = r->weapon()._target_offset;
                     m_.set_fv(h, w.field, {});
                     log_.undo.push_back(u);
                     break;

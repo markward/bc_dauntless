@@ -125,7 +125,10 @@ def test_no_parent_ship_does_not_raise():
     prop.SetMainConduitCapacity(1200.0)
     power.SetProperty(prop)
     power.SetCondition(0.0)
-    power._trigger_breach()  # must not raise
+    # The BREACH record's C body (subsystem_deliveries.h), delivered.
+    from engine.appc import effect_queue as eq
+    eq.emit(eq.BREACH, power)
+    eq.flush(boundary=False)  # must not raise
 
 
 def test_non_targetable_power_plant_does_not_arm_breach():

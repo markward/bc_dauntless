@@ -57,44 +57,14 @@ class _FakePoint:
         self.x, self.y, self.z = float(x), float(y), float(z)
 
 
-class _FakeShip:
-    """Minimal duck-typed ship matching the engine.appc.objects.ObjectClass
-    transform API used by _PlayerControl."""
-    # The impulse law's vector and acceleration (ship_motion.
-    # step_vector_velocity): owned fields on ShipClass since Stage 3c,
-    # which read None on a row-less ship, as these defaults do.
-    _motion_vel = None
-    _acceleration = None
-
-    def __init__(self):
-        from engine.appc.math import TGMatrix3
-        self._pos = _FakePoint(0.0, 0.0, 0.0)
-        self._rot = TGMatrix3()  # identity
-        self._vel = _FakePoint(0.0, 0.0, 0.0)
-
-    def GetTranslate(self):
-        return _FakePoint(self._pos.x, self._pos.y, self._pos.z)
-
-    def SetVelocity(self, v):
-        self._vel = _FakePoint(v.x, v.y, v.z)
-
-    # The helm's publish (PhysicsObjectClass._publish_velocity).
-    _publish_velocity = SetVelocity
-
-    def GetVelocity(self):
-        return _FakePoint(self._vel.x, self._vel.y, self._vel.z)
-
-    def SetTranslateXYZ(self, x, y, z):
-        self._pos = _FakePoint(x, y, z)
-
-    def GetWorldRotation(self):
-        from engine.appc.math import TGMatrix3
-        out = TGMatrix3()
-        out.set_from_tuple(self._rot.as_tuple())
-        return out
-
-    def SetMatrixRotation(self, mat):
-        self._rot = mat
+def _FakeShip():
+    """A real ship, as the helm flies it (C runtime phase 2 Task 14: the
+    helm's flight is the C motion law, which reads and writes the ship's
+    native record): a bare ShipClass at the origin, identity rotation, no
+    impulse engine (the legacy IMPULSE_UNIT / TURN_RATE fallbacks), as the
+    duck-typed fake this replaced stood."""
+    from engine.appc.ships import ShipClass
+    return ShipClass()
 
 
 def test_initial_impulse_level_is_zero():
@@ -254,7 +224,7 @@ def test_pitch_up_rotates_forward_above_horizontal():
 
 
 def test_yaw_d_rotates_forward_toward_plus_x():
-    """Hold D for one second. D produces +yaw_rate, which _apply_body_rotation
+    """Hold D for one second. D produces +yaw_rate, which the helm (helm_fly)
     NEGATES (right-handed un-mirror, 2026-06-18), so forward rotates around
     world Z by -1.5 rad: from +Y toward +X (nose swings to starboard)."""
     import math
@@ -331,7 +301,7 @@ def test_full_stop_after_movement_stops_advancement():
 
 def test_roll_e_rotates_up_toward_plus_x():
     """Hold E for one second at identity start. Roll is around ship-Y (forward
-    axis). E produces -roll_rate, which _apply_body_rotation NEGATES (right-
+    axis). E produces -roll_rate, which the helm (helm_fly) NEGATES (right-
     handed un-mirror), so up (col 2) starts at +Z and rolls toward +X."""
     import math
     pc = _PlayerControl()

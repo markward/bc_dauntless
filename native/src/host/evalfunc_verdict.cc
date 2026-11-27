@@ -1,5 +1,6 @@
 // native/src/host/evalfunc_verdict.cc -- see evalfunc_verdict.h.
 #include "evalfunc_verdict.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <cstddef>
 #include <vector>
@@ -175,8 +176,7 @@ PyObject* memoisable_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"aitree_memoisable", reinterpret_cast<PyCFunction>(
-         reinterpret_cast<void (*)(void)>(&memoisable_py)), METH_FASTCALL,
+    {"aitree_memoisable", cxx_errors::meth<&memoisable_py>(), METH_FASTCALL,
      "aitree_memoisable(fn) -> bool: whether a ConditionalAI EvalFunc may be "
      "memoised (it reads only its arguments and App; Stage 9+10 Task B3)."},
 };

@@ -18,10 +18,13 @@
 #include <utility>
 #include <vector>
 
+#include "cxx_errors.h"
+#include "dauntless/combat/py_math.h"
 #include "dauntless/transform_store.h"
 #include "getters_internal.h"
 #include "method_getters.h"
 #include "native_roster.h"
+#include "objects_native.h"
 #include "sys_module.h"
 
 namespace py = pybind11;
@@ -33,14 +36,10 @@ namespace {
 
 using Vec3 = std::array<double, 3>;
 
-// The §12 counts (contacts_refresh_counts; contacts_refresh_reset_counts):
-// observers whose position perception._get_xyz answered, radii a class's or
-// instance's own GetRadius (or a non-stock `implements` answer) gave.
+// The §12 count (contacts_refresh_counts; contacts_refresh_reset_counts):
+// observers whose position subsystems._get_xyz answered (the fallback: an
+// observer that is no ObjectClass).
 std::int64_t g_python_positions = 0;
-std::int64_t g_python_radii = 0;
-
-mg::TypeVerdicts g_translate_verdicts{};
-mg::TypeVerdicts g_radius_verdicts{};
 
 PyObject* name_of(PyObject*& slot, const char* text) {
     if (slot == nullptr && (slot = PyUnicode_InternFromString(text)) == nullptr)
@@ -86,19 +85,18 @@ Vec3 stored_position(PyObject* ship) {
     return out;
 }
 
-// perception._get_xyz(observer): the first accessor a ship implements is
-// GetTranslate. Where that call reaches the stock fixed getter (the type
-// resolves it so, the instance dict lacks the name) its body runs here on
-// the store; anything else is perception._get_xyz itself, counted.
+// subsystems._get_xyz(observer). An ObjectClass: the transform store's
+// position, GetTranslate's C body (a patch, a subclass override or an
+// instance GetTranslate changes Python callers only: option A; C runtime
+// phase 2 T19b part B slice S5 took this reader off method_table.h's honour
+// list). Anything else (fallback: not an ObjectClass, which has no record):
+// subsystems._get_xyz itself, by name, counted.
 Vec3 observer_position(PyObject* observer) {
-    static PyObject* name = nullptr;
-    name_of(name, "GetTranslate");
-    if (mg::reaches_fixed(g_translate_verdicts, observer, name,
-                          "ObjectClass.GetTranslate"))
-        return stored_position(observer);
-    if (PyErr_Occurred()) throw py::error_already_set();
+    const int object = dauntless::host::objects::is_object_class(observer);
+    if (object < 0) throw py::error_already_set();
+    if (object) return stored_position(observer);
     ++g_python_positions;
-    py::object r = sys_module("engine.appc.perception").attr("_get_xyz")(
+    py::object r = sys_module("engine.appc.subsystems").attr("_get_xyz")(
         py::handle(observer));
     Vec3 out{};
     for (Py_ssize_t k = 0; k < 3; ++k) {
@@ -112,30 +110,27 @@ Vec3 observer_position(PyObject* observer) {
     return out;
 }
 
-// `ship.GetRadius() if implements(ship, "GetRadius") else 0.0`. The class
-// names no GetRadius: not implemented. A C method descriptor (the stock
-// getter, every ObjectClass) implements it; the call runs the getter's body
-// where it reaches it, else the method itself (counted). Any other
-// resolution (a Python function, or a marked stub implements() rejects)
-// asks ids.implements itself, counted.
+// `ship.GetRadius() if implements(ship, "GetRadius") else 0.0`. An
+// ObjectClass: GetRadius's C body on its record (a patch or an instance
+// GetRadius changes Python callers only: option A, CPA-16 (b)). Anything
+// else (fallback: not an ObjectClass): the class names no GetRadius, not
+// implemented; a C method descriptor implements it; any other resolution
+// asks ids.implements itself; then the method by attribute.
 double radius_of(PyObject* ship) {
-    static PyObject* name = nullptr;
-    name_of(name, "GetRadius");
-    PyObject* found = _PyType_Lookup(Py_TYPE(ship), name);  // borrowed
-    if (found == nullptr) return 0.0;
-    if (Py_IS_TYPE(found, &PyMethodDescr_Type)) {
-        if (!mg::reaches_fixed(g_radius_verdicts, ship, name,
-                               "ObjectClass.GetRadius")) {
-            if (PyErr_Occurred()) throw py::error_already_set();
-            ++g_python_radii;
+    const int object = dauntless::host::objects::is_object_class(ship);
+    if (object < 0) throw py::error_already_set();
+    if (object == 0) {
+        static PyObject* name = nullptr;
+        name_of(name, "GetRadius");
+        PyObject* found = _PyType_Lookup(Py_TYPE(ship), name);  // borrowed
+        if (found == nullptr) return 0.0;
+        if (!Py_IS_TYPE(found, &PyMethodDescr_Type)) {
+            py::object impl = sys_module("engine.core.ids").attr("implements")(
+                py::handle(ship), "GetRadius");
+            const int t = PyObject_IsTrue(impl.ptr());
+            if (t < 0) throw py::error_already_set();
+            if (t == 0) return 0.0;
         }
-    } else {
-        ++g_python_radii;
-        py::object impl = sys_module("engine.core.ids").attr("implements")(
-            py::handle(ship), "GetRadius");
-        const int t = PyObject_IsTrue(impl.ptr());
-        if (t < 0) throw py::error_already_set();
-        if (t == 0) return 0.0;
     }
     PyObject* v = dauntless::host::method_getters::k2_planet_world_radius(ship);
     if (v == nullptr) throw py::error_already_set();
@@ -147,27 +142,78 @@ double radius_of(PyObject* ship) {
 
 // _surface_gu: `d - r if d > r else 0.0` (d = dist_sq ** 0.5).
 double surface_gu(double dist_sq, PyObject* ship) {
-    const double d = std::pow(dist_sq, 0.5);
+    // `** 0.5` through py_pow (libm pow, CPython's float_pow): clang folds
+    // std::pow(x, 0.5) into a sqrt, an ulp off for some x (T20 slice 20-Xa
+    // fix round 1; Ruling CPA-67).
+    const double d = dauntless::combat::py_pow(dist_sq, 0.5);
     const double r = radius_of(ship);
     return d > r ? d - r : 0.0;
 }
 
-// The dataclass FIELD names of `t` (dataclasses.fields), cached for the last
-// type seen. Never destroyed (no teardown order at exit).
+// The dataclass FIELD names of `t`, exactly dataclasses.fields(t)'s names
+// read without entering a Python frame (fields() is `tuple(f for f in
+// getattr(cls, "__dataclass_fields__").values() if f._field_type is
+// _FIELD)`): the type's __dataclass_fields__ by MRO lookup (a plain class
+// dict entry: what getattr finds, no metaclass __getattr__ run), walked in
+// dict (definition) order, keeping each KEY (== f.name) whose
+// `_field_type` (a member descriptor: Field.__slots__) is dataclasses'
+// _FIELD, so ClassVar / InitVar pseudo-fields drop as fields() drops them.
+// Cached for the last type seen. Never destroyed (no teardown order at
+// exit).
 struct FieldNames {
     py::object type;
     std::vector<py::object> names;
 };
 
+PyObject* field_sentinel() {
+    static PyObject* sentinel = nullptr;  // strong, held for good
+    if (sentinel != nullptr) return sentinel;
+    static PyObject* module_name = nullptr;
+    PyObject* mod = PyImport_GetModule(name_of(module_name, "dataclasses"));
+    if (mod == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        mod = PyImport_ImportModule("dataclasses");  // cold path only
+        if (mod == nullptr) throw py::error_already_set();
+    }
+    sentinel = PyObject_GetAttrString(mod, "_FIELD");
+    Py_DECREF(mod);
+    if (sentinel == nullptr) throw py::error_already_set();
+    return sentinel;
+}
+
 const std::vector<py::object>& field_names(PyTypeObject* t) {
     static auto* cache = new FieldNames();
     if (cache->type.ptr() != reinterpret_cast<PyObject*>(t)) {
-        py::object fields = sys_module("dataclasses").attr("fields")(
-            py::handle(reinterpret_cast<PyObject*>(t)));
+        static PyObject* dc_fields = nullptr;
+        static PyObject* field_type = nullptr;
+        PyObject* d = _PyType_Lookup(t, name_of(dc_fields, "__dataclass_fields__"));
+        if (d == nullptr || !PyDict_Check(d)) {
+            PyErr_SetString(PyExc_TypeError,
+                            "must be called with a dataclass type or instance");
+            throw py::error_already_set();
+        }
+        // HELD before anything below can run Python (field_sentinel's cold
+        // import, a field's `_field_type` read): the lookup's result is
+        // borrowed from the type (checkpoint A sweep A9a item 4).
+        const py::object hold = py::reinterpret_borrow<py::object>(d);
+        PyObject* sentinel = field_sentinel();
+        name_of(field_type, "_field_type");
         FieldNames fresh;
         fresh.type = py::reinterpret_borrow<py::object>(
             reinterpret_cast<PyObject*>(t));
-        for (py::handle f : fields) fresh.names.push_back(f.attr("name"));
+        Py_ssize_t pos = 0;
+        PyObject* key;
+        PyObject* field;
+        while (PyDict_Next(d, &pos, &key, &field)) {
+            // The entry too: the read may empty the dict it came from.
+            const py::object key_hold = py::reinterpret_borrow<py::object>(key);
+            const py::object field_hold = py::reinterpret_borrow<py::object>(field);
+            PyObject* kind = PyObject_GetAttr(field, field_type);
+            if (kind == nullptr) throw py::error_already_set();
+            const bool keep = kind == sentinel;
+            Py_DECREF(kind);
+            if (keep) fresh.names.push_back(key_hold);
+        }
         *cache = std::move(fresh);
     }
     return cache->names;
@@ -219,9 +265,19 @@ py::object refresh(py::object contacts, py::object observer) {
     if (has < 0) throw py::error_already_set();
     if (has == 0) return contacts;
 
-    static PyObject* get_set = nullptr;
-    PyObject* r = PyObject_CallMethodNoArgs(
-        observer.ptr(), name_of(get_set, "GetContainingSet"));
+    // An ObjectClass observer's set is its record's (GetContainingSet's C
+    // body; an instance or patched GetContainingSet changes Python callers
+    // only). Anything else (fallback: not an ObjectClass): by attribute.
+    const int object = dauntless::host::objects::is_object_class(observer.ptr());
+    if (object < 0) throw py::error_already_set();
+    PyObject* r;
+    if (object) {
+        r = dauntless::host::objects::get_containing_set(observer.ptr(), nullptr);
+    } else {
+        static PyObject* get_set = nullptr;
+        r = PyObject_CallMethodNoArgs(
+            observer.ptr(), name_of(get_set, "GetContainingSet"));
+    }
     if (r == nullptr) throw py::error_already_set();
     const py::object pset = py::reinterpret_steal<py::object>(r);
     const py::object set_cls = sys_module("engine.appc.sets").attr("SetClass");
@@ -273,6 +329,31 @@ py::object refresh(py::object contacts, py::object observer) {
 
 }  // namespace
 
+// ── For perception's verdicts (contacts_refresh.h) ──────────────────────────
+
+int position_of(PyObject* ship, double out[3]) {
+    try {
+        const Vec3 p = stored_position(ship);
+        out[0] = p[0];
+        out[1] = p[1];
+        out[2] = p[2];
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
+int surface_gu_of(double dist_sq, PyObject* ship, double* out) {
+    try {
+        *out = surface_gu(dist_sq, ship);
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
 void install(py::module_& m) {
     m.def("contacts_refresh", &refresh, py::arg("contacts"), py::arg("observer"),
           "perception.refresh_distances in C (contacts_refresh.h): every "
@@ -281,13 +362,11 @@ void install(py::module_& m) {
     m.def("contacts_refresh_counts", [] {
         py::dict d;
         d["python_positions"] = g_python_positions;
-        d["python_radii"] = g_python_radii;
         return d;
-    }, "The §12 counts: observers perception._get_xyz answered, radii a "
-       "class's own GetRadius answered.");
+    }, "The §12 count: observers subsystems._get_xyz answered (no ObjectClass).");
     m.def("contacts_refresh_reset_counts", [] {
-        g_python_positions = g_python_radii = 0;
-    }, "Zero the counts (reset_mission_state).");
+        g_python_positions = 0;
+    }, "Zero the count (reset_mission_state).");
 }
 
 }  // namespace dauntless::host::contacts_refresh

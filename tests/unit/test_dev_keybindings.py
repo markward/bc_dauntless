@@ -4,6 +4,7 @@ Handlers are pulled straight from the dev_mode registry after
 register_for_frame(), bypassing is_enabled() — dispatch gating is covered
 by test_dev_mode.py; here we test the handler behaviour itself.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import engine.dev_mode as dev_mode
@@ -57,12 +58,12 @@ class _FakeHost:
 class _Hull:
     def __init__(self):
         self._cond = 100.0
-        self._destroyed = False
+        _sm.put(self, _destroyed=False)
     def GetCondition(self):     return self._cond
     def SetCondition(self, v):  self._cond = max(0.0, float(v))
     def IsCritical(self):       return 1
-    def SetDestroyed(self, v):  self._destroyed = bool(v)
-    def IsDestroyed(self):      return 1 if self._destroyed else 0
+    def SetDestroyed(self, v):  _sm.put(self, _destroyed=bool(v))
+    def IsDestroyed(self):      return 1 if _sm.get(self, '_destroyed') else 0
 
 
 class _Ship:
@@ -71,12 +72,12 @@ class _Ship:
         self._hull = _Hull()
         self._dying = False
         self._dead = False
-        self._target = None
+        _sm.put(self, _target=None)
     def GetName(self):           return self._name
     def GetRadius(self):         return 1.0
     def GetContainingSet(self):  return None
     def GetHull(self):           return self._hull
-    def GetTarget(self):         return self._target
+    def GetTarget(self):         return _sm.get(self, '_target')
     def IsDying(self):           return 1 if self._dying else 0
     def IsDead(self):            return 1 if self._dead else 0
     def SetDying(self, v):       self._dying = bool(v)
@@ -98,7 +99,7 @@ def test_right_bracket_destroys_current_target():
     ship_death.reset()
     player = _Ship("Player")
     target = _Ship("Victim")
-    player._target = target
+    _sm.put(player, _target=target)
     register_for_frame(_FakeHost(), session=None, player=player)
     _handler_for(_Keys.KEY_RIGHT_BRACKET)()
     assert target.GetHull().GetCondition() == 0.0
@@ -112,7 +113,7 @@ def test_right_bracket_noop_without_target_or_on_self():
     player = _Ship("Player")
     register_for_frame(_FakeHost(), session=None, player=player)
     _handler_for(_Keys.KEY_RIGHT_BRACKET)()   # no target: must not raise
-    player._target = player                   # self-target: ignored
+    _sm.put(player, _target=player)                   # self-target: ignored
     _handler_for(_Keys.KEY_RIGHT_BRACKET)()
     assert player.IsDying() == 0
     ship_death.reset()

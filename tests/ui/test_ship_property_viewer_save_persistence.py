@@ -15,6 +15,8 @@ Fixture mirrors test_ship_property_viewer_save_refresh.py.
 import pytest
 
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 _DEFAULT_LIGHT_REGION = {
     "shape": "Sphere", "position": (0.0, 0.0, 0.0),
@@ -52,13 +54,11 @@ class _FakeSubsystem:
         return 0
 
 
-class _FakeShip:
+class _FakeShip(ArtShip):
     def __init__(self):
-        self._hull = _FakeSubsystem()
+        super().__init__()
+        ship_members.put(self, _hull=_FakeSubsystem())
         self._sensors = _FakeSubsystem()
-
-    def GetHull(self):
-        return self._hull
 
     def GetSensorSubsystem(self):
         return self._sensors

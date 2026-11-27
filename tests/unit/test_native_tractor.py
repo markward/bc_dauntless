@@ -15,6 +15,7 @@ are effect-queue entries, delivered at the boundary.
 Real Galaxy and Vor'cha ships (tests/helpers/k0_fight.World, native on):
 the Galaxy's four projectors fire single (two forward, two aft).
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -34,9 +35,11 @@ from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import tractor  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
+from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.k0_fight import DT, World  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 TBS = ws.TractorBeamSystem
 AHEAD = 30.0            # GU: inside TRACTOR_MAX_RANGE_GU (120)
@@ -72,7 +75,7 @@ def world(monkeypatch):
                                      effect_queue.deferring()))
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(monkeypatch, add_event)
     nc._h.combat_k1_reset_counts()
     yield w
     w.close()
@@ -89,8 +92,8 @@ def _lit(ship):
 
 def _bears(ship, target):
     return [b.GetName() for b in _beams(ship)
-            if ws._emitter_in_arc(b, ship,
-                                  ws._resolve_bank_aim_world(b, target))]
+            if _owg._emitter_in_arc(b, ship,
+                                  _owg._resolve_bank_aim_world(b, target))]
 
 
 def _yaw(ship, angle):
@@ -119,9 +122,9 @@ def test_tractor_engage_native(world):
     tractors = g.GetTractorBeamSystem()
     tractors.StartFiring(v)
     lit = [b for b in _beams(g) if b.IsFiring()]
-    assert len(lit) == 1 and lit[0]._target is v
+    assert len(lit) == 1 and _sm.get(lit[0], '_target') is v
     assert tractors.IsEngaged() and tractors.IsFiring()
-    assert tractors._was_firing is True
+    assert _sm.get(tractors, '_was_firing') is True
     for _ in range(5):
         world.tick()
     assert _lit(g) == [lit[0].GetName()]
@@ -151,11 +154,11 @@ def test_tractor_sustain_drop_out_of_arc_reacquires(world):
     world.tick()
     assert _lit(g) == []
     assert tractors.IsEngaged() and not tractors.IsFiring()
-    assert tractors._was_firing is False
+    assert _sm.get(tractors, '_was_firing') is False
     g.SetMatrixRotation(base)
     world.tick()
     assert len(_lit(g)) == 1
-    assert tractors._was_firing is True
+    assert _sm.get(tractors, '_was_firing') is True
     # Astern: the forward projector drops and an aft one grips in the same
     # tick (no event: the system never stopped firing).
     _yaw(g, math.pi)
@@ -179,7 +182,7 @@ def test_tractor_round_robin_single_fire(world):
     tractors.StartFiring(v)
     a = _lit(g)
     assert len(a) == 1
-    assert tractors._next_emitter_index == (
+    assert _sm.get(tractors, '_next_emitter_index') == (
         names.index(a[0]) + 1) % len(names)
     tractors.StopFiring()
     tractors.StartFiring(v)
@@ -267,7 +270,7 @@ def test_tractor_force_matches_law(world, mode):
                                                  for c in want_t)
     assert _hexes(g.GetWorldLocation()) == tuple(float(c).hex()
                                                  for c in want_s)
-    state = tractors._engage_state
+    state = _sm.get(tractors, '_engage_state')
     if mode == TBS.TBS_HOLD:
         # Pinned where it was grabbed, its velocity damped.
         assert _hexes(v.GetVelocityTG()) == _hexes(TGPoint3(0, 0, 0))
@@ -328,8 +331,8 @@ def test_firing_write_and_the_starvation_stop(world):
     tractors.StartFiring(v)
     assert _lit(g)
     # Starved: GetPowerPercentage() 0 while it wants power. K0 stops it.
-    tractors._normal_power = 600.0
-    tractors._efficiency = 0.0
+    _sm.put(tractors, _normal_power=600.0)
+    _sm.put(tractors, _efficiency=0.0)
     with effect_queue.scope():
         from engine import host_loop
         host_loop._advance_weapons(list(world.order), DT)
@@ -362,6 +365,27 @@ def test_unnamed_tractor_is_never_handed_to_python(world, monkeypatch,
     assert tractors.IsEngaged() and _lit(g)
 
 
+def test_a_row_less_ship_in_the_tractor_step_is_a_counted_no_fire(
+        world, capsys, monkeypatch):
+    """THE TRACTOR STEP (native/src/host/kernel_drivers.h; its driver is C
+    since T20 slice 20-I1a): a listed ship with no Object row (row-less via
+    forget_rows (3e Task 6)) that has a tractor system (getattr's presence
+    test) moves nothing and is counted k1_no_fire tractor_row, once a step,
+    logged once; a listed object with neither is not counted. The roster's
+    row-less ships (ships None: the binding's fifth element) likewise."""
+    g = world.ships["Galaxy"]
+    forget_row(g)
+    nc.reset()
+    nc.tractor_force_step([g, object()], DT)
+    assert nc.counts()["k1_no_fire"]["tractor_row"] == 1
+    # The roster: the world's set the manager's only one, so nothing an
+    # earlier test left registered is counted.
+    monkeypatch.setattr(App.g_kSetManager, "_sets", {"T": world.set})
+    nc.tractor_force_step(None, DT)
+    assert nc.counts()["k1_no_fire"]["tractor_row"] == 2
+    assert capsys.readouterr().err.count("tractor_row") == 1
+
+
 def test_tractor_default_roster_includes_rocks(monkeypatch):
     """The tractor step's default roster (ships None) is iter_ships' (rocks
     INCLUDED), not the non-rock ships': a row-less rock in a set is counted
@@ -383,3 +407,143 @@ def test_tractor_default_roster_includes_rocks(monkeypatch):
     assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 0
     forget_row(rock)        # row-less via forget_rows (3e Task 6)
     assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 1
+
+
+# ── The engage state's test-only write and read (T20 slice 20-B2) ────────────
+# `sub_members.put(sys, _engage_state=...)` / `get` are the record's raw
+# member paths (weapons_native.cc member_set / member_get). Their parser is
+# C: the deleted EngageStateField._parse's rules, the keys table a C
+# constant. Native code reads no native_combat name for it.
+
+class _PointKid(TGPoint3):
+    __slots__ = ()
+
+
+def _engage_system():
+    nc.configure({})
+    return TBS("Engage")
+
+
+def _engage_cases():
+    p = TGPoint3(1.0, 2.0, 3.0)
+    kid = _PointKid(4.0, 5.0, 6.0)
+    loose = TGPoint3()
+    loose.x, loose.y, loose.z = 7, "8.5", True     # float() of each
+    return [
+        (None, None),
+        ({"hold_point": p}, ("hold_point", (1.0, 2.0, 3.0))),
+        ({"tow_offset": p}, ("tow_offset", (1.0, 2.0, 3.0))),
+        ({"tow_offset": kid}, ("tow_offset", (4.0, 5.0, 6.0))),
+        ({"hold_point": loose}, ("hold_point", (7.0, 8.5, 1.0))),
+    ]
+
+
+def _engage_picture(state):
+    if state is None:
+        return None
+    assert type(state) is dict and len(state) == 1
+    (key, p), = state.items()
+    assert type(p) is TGPoint3
+    return key, (p.x, p.y, p.z)
+
+
+def test_engage_state_takes_each_accepted_value():
+    """None, and a one-entry exact dict whose `hold_point` / `tow_offset`
+    is a TGPoint3 (a subclass too), each coordinate float()'d: stored as
+    the row's engage_kind (0 none, 1 hold, 2 tow; what the tractor force
+    reads) and read back as a fresh dict holding a fresh TGPoint3."""
+    sys = _engage_system()
+    h = _h.handle_of(sys)
+    assert h is not None
+    kinds = {None: 0, "hold_point": 1, "tow_offset": 2}
+    for value, want in _engage_cases():
+        _sm.put(sys, _engage_state=value)
+        assert _h.combat_dump(h)["engage_kind"] == \
+            kinds[want and want[0]], value
+        got = _sm.get(sys, "_engage_state")
+        assert _engage_picture(got) == want, value
+        if value is not None:
+            assert got is not value
+            assert next(iter(got.values())) is not next(iter(value.values()))
+
+
+class _DictKid(dict):
+    pass
+
+
+def _refused_values():
+    p = TGPoint3(1.0, 2.0, 3.0)
+    return [5, "hold_point", [("hold_point", p)], {}, _DictKid(hold_point=p),
+            {"hold_point": p, "tow_offset": p}, {"other": p},
+            {"hold_point": (1.0, 2.0, 3.0)}, {"tow_offset": None},
+            {1: p}]
+
+
+def test_engage_state_refuses_anything_else_and_changes_nothing():
+    """Any other value raises TypeError "engage state: <repr>" and leaves
+    the state as it was."""
+    sys = _engage_system()
+    _sm.put(sys, _engage_state={"tow_offset": TGPoint3(1.0, 2.0, 3.0)})
+    for bad in _refused_values():
+        with pytest.raises(TypeError) as e:
+            _sm.put(sys, _engage_state=bad)
+        assert str(e.value) == "engage state: %r" % (bad,)
+        assert _engage_picture(_sm.get(sys, "_engage_state")) == \
+            ("tow_offset", (1.0, 2.0, 3.0))
+
+
+def test_engage_state_coordinate_errors_propagate():
+    """float() of a coordinate raising is that error, not a TypeError
+    refusal, and nothing is written."""
+    sys = _engage_system()
+    _sm.put(sys, _engage_state=None)
+    bad = TGPoint3()
+    bad.y = "not a number"
+    with pytest.raises(ValueError):
+        _sm.put(sys, _engage_state={"hold_point": bad})
+    assert _sm.get(sys, "_engage_state") is None
+
+
+def test_engage_state_reads_no_native_combat_name(monkeypatch):
+    """The parser and the keys table are C: native_combat's
+    EngageStateField and _ENGAGE_KEYS are gone (T20 slice 20-G1), and the
+    write and the read answer (native code reads no Python name for
+    them)."""
+    sys = _engage_system()
+    for gone in ("EngageStateField", "_ENGAGE_KEYS", "ENGAGE_NONE",
+                 "ENGAGE_HOLD", "ENGAGE_TOW"):
+        assert not hasattr(nc, gone), gone
+    for value, want in _engage_cases():
+        _sm.put(sys, _engage_state=value)
+        assert _engage_picture(_sm.get(sys, "_engage_state")) == want
+    with pytest.raises(TypeError):
+        _sm.put(sys, _engage_state={"other": TGPoint3()})
+
+
+def test_the_kernel_and_driver_tractor_row_no_fires_sum_and_say_their_why(
+        world, monkeypatch):
+    """THE DRIVER'S NO-FIRES (kernel_session.h; T20 slice 20-Z; review Y N2,
+    N3, N4): counts()["k1_no_fire"] is the kernel's count PLUS the driver's
+    for the one why both count (tractor_row), never either alone; the
+    kernel's why is logged once under the key ("k1_no_fire", why) with its
+    text (the deleted _K1_NO_FIRE_TEXT, frozen in oracle_k1_glue) and the
+    driver's later one says nothing (the key is logged)."""
+    import _dauntless_host as _h
+    from tests.helpers import once_log, oracle_k1_glue
+    g, v = world.ships["Galaxy"], world.ships["Vorcha"]
+    tractors = g.GetTractorBeamSystem()
+    tractors.StartFiring(v)
+    forget_row(tractors)
+    once_log.forget()
+    seen = []
+    once_log.observe(monkeypatch, lambda k, m: seen.append((k, m)))
+    before = nc.counts()["k1_no_fire"]["tractor_row"]
+    world.tick()                                     # the kernel's
+    assert nc.counts()["k1_no_fire"]["tractor_row"] == before + 1
+    _h.combat_k1_no_fire("tractor_row", "a driver-side tractor no-fire")
+    assert nc.counts()["k1_no_fire"]["tractor_row"] == before + 2
+    lines = [m for k, m in seen if k == ("k1_no_fire", "tractor_row")]
+    text = oracle_k1_glue._K1_NO_FIRE_TEXT["tractor_row"]
+    assert lines[0] == ("fire control: %s -- does not fire (no_fire "
+                        "tractor_row)" % text), lines
+    assert ("k1_no_fire", "tractor_row") in once_log.keys()

@@ -11,6 +11,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import (
     HullSubsystem, ImpulseEngineSubsystem, WarpEngineSubsystem,
 )
+from tests.helpers import ship_members
 
 
 _VALID_STATUS = (
@@ -36,12 +37,12 @@ def _isolate():
 def test_warp_update_returns_valid_status():
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
-    ours = ShipClass(); ours._hull = HullSubsystem("H")
-    ours._hull.SetMaxCondition(1000.0)
-    ours._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ours._impulse_engine_subsystem.SetMaxSpeed(120.0)
+    ours = ShipClass(); ship_members.put(ours, _hull=HullSubsystem("H"))
+    ours.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ours, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ours.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
     # Warp script reads pShip.GetWarpEngineSubsystem(); seed it.
-    ours._warp_engine_subsystem = WarpEngineSubsystem("WES")
+    ship_members.put(ours, _warp_engine_subsystem=WarpEngineSubsystem("WES"))
     pSet.AddObjectToSet(ours, "Ours")
 
     plain = PlainAI_Create(ours, "TestAI")

@@ -52,7 +52,7 @@ from tests.helpers import bc_assets
 from tests.helpers.posed_fight import both, check_posed, report
 
 pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_set_part_slot"),
+    _h is None or not hasattr(_h, "part_resolve"),
     reason="native posed-parts bindings not built")
 
 SEED = 20261105

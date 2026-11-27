@@ -13,6 +13,7 @@ ship, exactly as it once did after a live warp. A consumer that compares by
 FRAME never does -- except within the one real system where region anchors
 genuinely put two objects close together.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -26,13 +27,15 @@ from engine.appc.planet import Planet_Create, Sun
 from engine.appc.projectiles import Torpedo, register
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
-from tests.helpers import oracle_k4
+from tests.helpers import collision_diff, oracle_k4
 from engine.systems import frames, map as system_map
 import engine.host_loop as host_loop
 from tests.helpers import bc_assets, native_render_feeds
 from tests.helpers.bc_assets import require_game_asset
 from tests.helpers.mapped_regions import load_region
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import collision_stage as stage  # noqa: E402
 
 ARRIVAL = (0.0, 5236.0, 1.5)   # the measured XiEntrades4 arrival point
 
@@ -114,7 +117,9 @@ def world():
 
 def test_collisions_never_pair_across_frames(world):
     sets, sentinels, bodies = world
-    hits = collisions.resolve_collisions(list(collisions.iter_collidables()))
+    # The production stage over every registered set (T20 slice 20-J
+    # deleted the Python pair loop this drove with iter_collidables()).
+    hits = stage.frame()
     for a_obj, b_obj, _c, _v in hits:
         assert frames.same_frame(a_obj, b_obj), (
             "a collision paired two objects in different frames")
@@ -135,7 +140,7 @@ def test_collisions_inside_one_system_compare_by_system_position(world):
     must NOT collide: their regions' anchors put them far apart in the
     system. The Ona2 one is nudged 1 GU along x (still overlapping by raw
     numbers: two radius-1 hulls) and made to close on s1, because at exactly
-    identical numbers _respond_pair's concentric skip (degenerate normal)
+    identical numbers the step's concentric skip (degenerate normal)
     would hide a raw compare -- a zero-offset mutation passed this test until
     the nudge. Positive control: two ships at the same SYSTEM position
     (Ona2's placed at Ona1's point shifted by the anchor offset) DO."""
@@ -163,7 +168,7 @@ def test_collisions_inside_one_system_compare_by_system_position(world):
     b.SetVelocity(TGPoint3(-1.0, 0.0, 0.0))
     ona2.AddObjectToSet(b, "SysB")
 
-    hits = collisions.resolve_collisions([s1, s2, a, b])
+    hits = stage.frame()
     pairs = [{id(x), id(y)} for x, y, _c, _v in hits]
     assert {id(a), id(b)} in pairs, (
         "two ships at the same SYSTEM position in Ona1/Ona2 did not collide")
@@ -244,19 +249,19 @@ def test_torpedo_hits_only_its_own_frame(world, monkeypatch):
     sets["Ona1"].AddObjectToSet(victim, "OnaTorpVictim")
     torp_positive = Torpedo()
     torp_positive.SetTranslateXYZ(ARRIVAL[0], ARRIVAL[1] - 6.0, ARRIVAL[2])
-    torp_positive._velocity = TGPoint3(20.0, 0.0, 0.0)   # lands exactly on victim
-    torp_positive._ttl = 30.0
-    torp_positive._source_ship = src
-    torp_positive._damage = 100.0
+    obj_members.put(torp_positive, _velocity=TGPoint3(20.0, 0.0, 0.0))  # lands exactly on victim
+    _sm.put(torp_positive, _ttl=30.0)
+    _sm.put(torp_positive, _source_ship=src)
+    _sm.put(torp_positive, _damage=100.0)
     register(torp_positive)
 
     # Negative check: lands exactly on the shared ARRIVAL point this tick.
     torp_negative = Torpedo()
     torp_negative.SetTranslateXYZ(ARRIVAL[0], ARRIVAL[1] - 6.0, ARRIVAL[2])
-    torp_negative._velocity = TGPoint3(0.0, 6.0, 0.0)
-    torp_negative._ttl = 30.0
-    torp_negative._source_ship = src
-    torp_negative._damage = 100.0
+    obj_members.put(torp_negative, _velocity=TGPoint3(0.0, 6.0, 0.0))
+    _sm.put(torp_negative, _ttl=30.0)
+    _sm.put(torp_negative, _source_ship=src)
+    _sm.put(torp_negative, _damage=100.0)
     register(torp_negative)
     assert torp_negative.GetContainingSet() is sets["Ona1"]
 
@@ -353,8 +358,8 @@ def test_render_feeds_exclude_ona_and_starbase_when_xientrades4_viewed(
         explosion_lights.register(sentinels[name], size_gu=10.0, count=1,
                                   spacing_s=1.0, life_s=100.0)
     explosion_lights.advance(1.0 / 60.0)
-    from engine.appc import native_combat
-    exp_out = native_combat.vfx_feeds_debug()[4]
+    import _dauntless_host as _h
+    exp_out = _h.vfx_feeds_debug()[4]
     assert len(exp_out) == 1, "an explosion light from Ona/Starbase12 leaked in"
 
     # -- lens flares.
@@ -444,10 +449,10 @@ def test_a_setless_object_is_not_struck_by_a_torpedo_that_would_hit_it(world):
     sets["Ona1"].AddObjectToSet(src, "TorpSrc2")
     t = Torpedo()
     t.SetTranslateXYZ(ARRIVAL[0], ARRIVAL[1] - 6.0, ARRIVAL[2])
-    t._velocity = TGPoint3(0.0, 6.0, 0.0)       # lands exactly on loose's position
-    t._ttl = 30.0
-    t._source_ship = src
-    t._damage = 100.0
+    obj_members.put(t, _velocity=TGPoint3(0.0, 6.0, 0.0))  # lands exactly on loose's position
+    _sm.put(t, _ttl=30.0)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=100.0)
     register(t)
 
     torp_hits = projectiles.update_all(1.0, [loose])
@@ -464,8 +469,10 @@ def test_a_setless_object_does_not_interact_in_collisions_or_eligibility(world):
     loose.SetVelocity(TGPoint3(-1.0, 0.7, 0.0))
     assert loose.GetContainingSet() is None
 
-    collidables = list(collisions.iter_collidables()) + [loose]
-    hits = collisions.resolve_collisions(collidables)
+    # The production stage (T20 slice 20-J): its roster is the registered
+    # sets' members, so a setless object is never a body there.
+    assert loose not in list(collision_diff.iter_collidables())
+    hits = stage.frame()
     for a_obj, b_obj, _c, _v in hits:
         assert a_obj is not loose and b_obj is not loose
 

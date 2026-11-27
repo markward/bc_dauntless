@@ -13,6 +13,8 @@
 
 #include "vfx_bindings.h"
 
+#include "render_feeds.h"
+
 #include <Python.h>
 
 #include <string>
@@ -21,11 +23,13 @@
 #include <pybind11/stl.h>
 
 #include "app_rows.h"
+#include "cxx_errors.h"
 #include "combat_write_apply.h"
 #include "dauntless/combat/mirror.h"
 #include "frames_rows.h"
 #include "presentation_observer.h"
 #include "scenegraph/instance.h"
+#include "store_offmain.h"
 #include "vfx_tables.h"
 
 namespace py = pybind11;
@@ -479,6 +483,15 @@ py::tuple v3f(const glm::vec3& a) {
 
 }  // namespace
 
+void hit_spawn_body(py::handle position, py::handle normal, py::handle severity,
+                    py::handle instance_id, py::handle body_point,
+                    py::handle body_normal, py::handle weapon_kind,
+                    py::handle spark_count, py::handle pset) {
+    cxx_errors::fault_point("vfx.hit_spawn");
+    hit_spawn(position, normal, severity, instance_id, body_point, body_normal,
+              weapon_kind, spark_count, pset);
+}
+
 // shockwaves.spawn(center, max_radius, lifetime, pSet) for a C caller (Stage
 // 9+10 Task C3: warp_core_breach.detonate): the values already converted, the
 // set as its row handle (-1 None, -2 no row), the tint white (None).
@@ -526,6 +539,24 @@ void explosion_light_descriptors(
         d.intensity = static_cast<float>(l.intensity);
         out.push_back(d);
     }
+}
+
+// ── The bodies a native caller calls directly (vfx_bindings.h) ─────────────
+
+// CPA-53: each body's main-thread check FIRST, before the ctx is read or
+// a tally zeroed (T20 slice 20-Xa P4; the frame entries check their own
+// door before, render_feeds.h).
+py::dict push_feeds(const py::dict& ctx) {
+    store_offmain::require_main("vfx_feed");
+    return feed(ctx);
+}
+
+py::dict take_explosion_skips() {
+    store_offmain::require_main("vfx_take_explosion_skips");
+    py::dict d;
+    add_skips(d, "explosion", st().explosion_skips);
+    st().explosion_skips = FeedSkips{};
+    return d;
 }
 
 void install(py::module_& m) {
@@ -698,19 +729,23 @@ void install(py::module_& m) {
           py::arg("lateral_gain"));
 
     // The feeds.
-    m.def("vfx_feed", &feed, py::arg("ctx"),
+    m.def("vfx_feed", &push_feeds, py::arg("ctx"),
           "Push this frame's hit-VFX, shockwave and warp-in flash feeds and "
           "the dial look into the renderer; {skip reason: n}.");
-    m.def("vfx_take_explosion_skips", [] {
-        py::dict d;
-        add_skips(d, "explosion", st().explosion_skips);
-        st().explosion_skips = FeedSkips{};
-        return d;
-    }, "{skip reason: n}: the explosion lights the torpedo feed's builds "
-       "skipped since the last take (then zeroed).");
-    m.def("vfx_feeds_debug", &feeds_debug, py::arg("ctx"),
+    m.def("vfx_take_explosion_skips", &take_explosion_skips,
+          "{skip reason: n}: the explosion lights the torpedo feed's builds "
+          "skipped since the last take (then zeroed).");
+    m.def("vfx_feeds_debug",
+          [](py::object ctx) {
+              // No ctx: this frame's view, as the feeds read it
+              // (render_feeds.h debug_ctx: configure() first).
+              return feeds_debug(ctx.is_none() ? render_feeds::debug_ctx()
+                                               : ctx.cast<py::dict>());
+          },
+          py::arg("ctx") = py::none(),
           "TEST-ONLY: (shockwaves, warp_in_flashes, warp_in_params, hit_vfx, "
-          "explosion_lights) as the deleted builders' dicts, in doubles.");
+          "explosion_lights) as the deleted builders' dicts, in doubles, for "
+          "`ctx` (none: this frame's view).");
     m.def("hit_vfx_debug", [] {
         py::list out;
         for (const renderer::HitVfxDescriptor& v : sink_hit_vfx())

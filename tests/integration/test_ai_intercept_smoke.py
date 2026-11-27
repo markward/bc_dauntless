@@ -5,6 +5,7 @@ Proves the full chain: real SDK script load (Steps 1-3 of the prior
 slice), AI driver, motion integrator + TurnTowardLocation + InSystemWarp
 + GetAccelerationTG (this slice), plus the existing TurnDirections-
 ToDirections + GetRelativePositionInfo helpers."""
+from _dauntless_host import warp_flight_of
 import pytest
 
 import App
@@ -13,6 +14,8 @@ from engine.appc.ai import PlainAI_Create, ArtificialIntelligence
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def _attach_ies(ship, *, max_speed=120.0, max_accel=50.0,
@@ -109,9 +112,9 @@ def test_intercept_eventually_reaches_intercept_distance():
     max_ticks = TICK_RATE * 60  # 60 simulated seconds is the ceiling
     for _ in range(max_ticks):
         loop.tick()
-        if pai._status == ArtificialIntelligence.US_DONE:
+        if ai_fields.attr(pai, "_status") == ArtificialIntelligence.US_DONE:
             break
-    assert pai._status == ArtificialIntelligence.US_DONE, (
+    assert ai_fields.attr(pai, "_status") == ArtificialIntelligence.US_DONE, (
         "Intercept never completed within 60s of simulated time"
     )
     final_dist = _hostile_player_distance(player, hostile)
@@ -131,7 +134,7 @@ def test_intercept_hostile_faces_player_at_completion():
     loop = GameLoop()
     for _ in range(TICK_RATE * 60):
         loop.tick()
-        if pai._status == ArtificialIntelligence.US_DONE:
+        if ai_fields.attr(pai, "_status") == ArtificialIntelligence.US_DONE:
             break
 
     fwd = hostile.GetWorldForwardTG()
@@ -159,15 +162,15 @@ def test_intercept_speed_ramps_up_then_back_toward_zero():
     after_warp = []
     for _ in range(TICK_RATE * 60):
         loop.tick()
-        if pai._status == ArtificialIntelligence.US_DONE:
+        if ai_fields.attr(pai, "_status") == ArtificialIntelligence.US_DONE:
             break
-        peak_speed = max(peak_speed, hostile._current_speed)
-        warped = getattr(hostile, "_insystem_warp_transit", None) is not None
+        peak_speed = max(peak_speed, ship_members.get(hostile, "_current_speed"))
+        warped = warp_flight_of(hostile) is not None
         if warped:
             after_warp = []
         elif peak_speed > 0.0:
-            after_warp.append(hostile._current_speed)
-    assert pai._status == ArtificialIntelligence.US_DONE
+            after_warp.append(ship_members.get(hostile, "_current_speed"))
+    assert ai_fields.attr(pai, "_status") == ArtificialIntelligence.US_DONE
     assert peak_speed > 10.0, (
         f"hostile never accelerated meaningfully; peak={peak_speed}"
     )
@@ -194,6 +197,6 @@ def test_intercept_returns_us_active_while_still_approaching():
     # interesting — skip in that case.
     dist = _hostile_player_distance(player, hostile)
     if dist > 60.0:
-        assert pai._status == ArtificialIntelligence.US_ACTIVE, (
-            f"AI reported {pai._status} while still {dist} units out"
+        assert ai_fields.attr(pai, "_status") == ArtificialIntelligence.US_ACTIVE, (
+            f"AI reported {ai_fields.attr(pai, '_status')} while still {dist} units out"
         )

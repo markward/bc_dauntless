@@ -26,9 +26,11 @@
 #include "frames_rows.h"
 #include "instance_dict.h"
 #include "mesh_queries.h"
+#include "presentation_rng.h"
 #include "scenegraph/instance.h"
 #include "store_offmain.h"
 #include "sys_module.h"
+#include "row_register.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -45,6 +47,14 @@ struct Counts {
 };
 Counts g_counts;
 
+// THE WALK COUNTS (collision_stops.h).
+struct WalkCounts {
+    std::int64_t native_frames = 0;
+    std::int64_t impacts = 0;
+    std::int64_t grinds = 0;
+};
+WalkCounts g_walk;
+
 // sys.modules[name] (imported only when absent; sys_module.h): the module
 // a callout is looked up on at its call.
 py::object module(const char* name) { return sys_module(name); }
@@ -55,14 +65,8 @@ PyObject* item(PyObject* d, const char* key) {
     return v;
 }
 
-bool truthy(const py::object& o) {
-    const int t = PyObject_IsTrue(o.ptr());
-    if (t < 0) throw py::error_already_set();
-    return t != 0;
-}
-
-// `d[key] += 1` (native_collisions._counts, native_combat._dmg_counts): any
-// mapping, as the Python statement takes it (C-m3).
+// `d[key] += 1` (native_combat._dmg_counts): any mapping, as the Python
+// statement takes it (C-m3).
 void bump(PyObject* d, const char* key) {
     const py::object m = py::reinterpret_borrow<py::object>(d);
     const py::object v = m[key];
@@ -246,28 +250,13 @@ py::dict entry_kwargs(const Side& s, PyObject* si) {
 }
 
 // presentation_rng.check_gameplay("combat.apply_hit"): its in_scope() read
-// here (`getattr(_local, "depth", 0) > 0`); only in a scope is the Python
-// called (it raises under tests, logs under --developer).
+// here (the scope depth on this thread, in C since C runtime phase 2 Task
+// 4: presentation_rng.h); only in a scope is the Python called (it raises
+// under tests, logs under --developer).
 void check_gameplay() {
+    if (dauntless::host::presrng::scope_depth() <= 0) return;
     const py::object prng = module("engine.appc.presentation_rng");
-    const py::object local = prng.attr("_local");
-    PyObject* depth = PyObject_GetAttrString(local.ptr(), "depth");
-    if (depth == nullptr) {
-        if (!PyErr_ExceptionMatches(PyExc_AttributeError))
-            throw py::error_already_set();
-        PyErr_Clear();
-        return;
-    }
-    PyObject* zero = PyLong_FromLong(0);
-    if (zero == nullptr) {
-        Py_DECREF(depth);
-        throw py::error_already_set();
-    }
-    const int in_scope = PyObject_RichCompareBool(depth, zero, Py_GT);
-    Py_DECREF(zero);
-    Py_DECREF(depth);
-    if (in_scope < 0) throw py::error_already_set();
-    if (in_scope) prng.attr("check_gameplay")("combat.apply_hit");
+    prng.attr("check_gameplay")("combat.apply_hit");
 }
 
 // `for x in seq: f(x)`: a list by index (re-reading its length, as list
@@ -293,14 +282,6 @@ void forget() {
         }
     });
     for_each(sm.attr("_forget_hooks"), [](const py::object& fn) { fn(); });
-}
-
-// The pending error is one native_combat.apply_hit's argument build
-// catches and refuses: (TypeError, ValueError, AttributeError,
-// OverflowError).
-bool refusable(const py::error_already_set& e) {
-    return e.matches(PyExc_TypeError) || e.matches(PyExc_ValueError) ||
-           e.matches(PyExc_AttributeError) || e.matches(PyExc_OverflowError);
 }
 
 // `<flag> and dev_mode.is_enabled()` (dev_combat_cheats' *_active()).
@@ -339,30 +320,28 @@ PyObject* applier_ctx() {
     return ctx;
 }
 
-// The whole entry as native_combat.apply_hit's Python (a case the fast
-// reads cannot decide): its answer.
-bool python_entry(const py::object& nc, const py::tuple& args,
+// The whole entry as native_combat.apply_hit (a case the fast reads cannot
+// decide: off the main thread, a game with no plain `_player` field).
+void python_entry(const py::object& nc, const py::tuple& args,
                   const py::dict& kw) {
     ++g_counts.python_entry;
-    return truthy(nc.attr("apply_hit")(*args, **kw));
+    nc.attr("apply_hit")(*args, **kw);
 }
 
-// native_combat.apply_hit for a collision entry: true done (nothing more
-// to run), false the Python body runs (combat._apply_hit).
-bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
+// native_combat.apply_hit for a collision entry (THE DAMAGE ENTRY; there is
+// no Python body behind it since C runtime phase 2 Task 12).
+void native_hit(const Side& s, PyObject* si, const py::tuple& args,
                 const py::dict& kw) {
     const py::object nc = module("engine.appc.native_combat");
     PyObject* ncd = PyModule_GetDict(nc.ptr());
-    // _require_live(): raises before configure().
-    if (item(ncd, "_enabled") != Py_True) nc.attr("_require_live")();
+    // THE LIVE FLAG (row_register.h): raises before configure().
+    if (dauntless::host::row_register::require_live() < 0) throw py::error_already_set();
     const int main = store_offmain::on_main_thread();
     if (main < 0) throw py::error_already_set();
-    if (main == 0) return python_entry(nc, args, kw);
-    std::int64_t ship_h = -1;
-    const int sh = dmg_fast_handle(s.ship, cb::Kind::Object, &ship_h);
-    if (sh < 0) return python_entry(nc, args, kw);
-    if (sh == 0) return truthy(nc.attr("_dmg_no_row")("hit", py::handle(s.ship)));
-    if (ship_h == -1) return truthy(nc.attr("_dmg_refused")("unrepresentable"));
+    if (main == 0) {
+        python_entry(nc, args, kw);
+        return;
+    }
     // The player: the current game's `_player` field.
     const py::object game_mod = module("engine.core.game");
     PyObject* game = item(PyModule_GetDict(game_mod.ptr()), "_current_game");
@@ -370,14 +349,18 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
     if (game != nullptr && game != Py_None) {
         PyObject* gd = k2_dict_of(game);
         player = gd == nullptr ? nullptr : item(gd, "_player");
-        if (player == nullptr) return python_entry(nc, args, kw);
+        if (player == nullptr) {
+            python_entry(nc, args, kw);
+            return;
+        }
     }
     std::int64_t player_h = -1, source_h = -1;
     const int ph = dmg_fast_handle(player, cb::Kind::Object, &player_h);
-    if (ph < 0) return python_entry(nc, args, kw);
     const int oh = dmg_fast_handle(s.source, cb::Kind::Object, &source_h);
-    if (oh < 0) return python_entry(nc, args, kw);
     if (oh == 0) source_h = cb::kRefUnrepresentable;
+    // A row-less player (damage.h kPlayerNoRow).
+    if (ph == 0)
+        player_h = s.source == player ? cb::kRefUnrepresentable : cb::kPlayerNoRow;
     // r_hit = weapon_splash_radius(None, None), float()'d.
     const py::object combat = module("engine.appc.combat");
     PyObject* cd = PyModule_GetDict(combat.ptr());
@@ -386,26 +369,16 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
         PyErr_SetString(PyExc_NameError, "PHASER_DEFAULT_DAMAGE_RADIUS");
         throw py::error_already_set();
     }
-    // The argument build: float(r_hit) and the two weapon codes, under the
-    // reference's `except (TypeError, ValueError, AttributeError,
-    // OverflowError): refused "unrepresentable"` (C-m3).
-    double r_hit = 0.0;
-    py::object hit_weapon, hit_type;
-    try {
-        r_hit = py::float_(py::reinterpret_borrow<py::object>(radius));
-        const py::object eq = module("engine.appc.effect_queue");
-        hit_weapon = eq.attr("_HIT_WEAPON_CODES").attr("get")(
-            "collision", eq.attr("HIT_WEAPON_NONE"));
-        hit_type = py::int_(combat.attr("_WEAPON_TYPE_IDS").attr("get")(
-            "collision", eq.attr("WEAPON_HIT_NON_WEAPON")));
-    } catch (py::error_already_set& e) {
-        if (!refusable(e)) throw;
-        return truthy(nc.attr("_dmg_refused")("unrepresentable"));
-    }
-    if (ph == 0) return truthy(nc.attr("_dmg_refused")("unrepresentable"));
+    // The argument build: float(r_hit) and the two weapon codes; their
+    // error raises, as the deleted Python body's float() did.
+    const double r_hit = py::float_(py::reinterpret_borrow<py::object>(radius));
+    const py::object eq = module("engine.appc.effect_queue");
+    const py::object hit_weapon = eq.attr("_HIT_WEAPON_CODES").attr("get")(
+        "collision", eq.attr("HIT_WEAPON_NONE"));
+    const py::object hit_type = py::int_(combat.attr("_WEAPON_TYPE_IDS").attr("get")(
+        "collision", eq.attr("WEAPON_HIT_NON_WEAPON")));
 
     cb::HitInput in;
-    in.ship = ship_h;
     in.source = source_h;
     in.damage = s.damage;
     in.point = {s.point.v[0], s.point.v[1], s.point.v[2]};
@@ -448,7 +421,7 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
         if (!fresh) throw py::error_already_set();
         ctx = fresh.ptr();
     }
-    PyObject* done = apply_hit_native(in, dc, s.source, ctx);
+    PyObject* done = apply_hit_native(in, dc, s.ship, s.source, ctx);
     if (done == nullptr) throw py::error_already_set();
     const py::object answer = py::reinterpret_steal<py::object>(done);
     if (done == Py_True) {
@@ -459,9 +432,9 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
             throw py::error_already_set();
         }
         bump(counts, "hits");
-        return true;
+        return;
     }
-    return truthy(nc.attr("_dmg_refused")(answer));
+    nc.attr("_dmg_no_row")("hit");      // "no_row": nothing ran
 }
 
 void damage_entry(const Side& s, PyObject* si, const py::object& nc_mod) {
@@ -474,8 +447,7 @@ void damage_entry(const Side& s, PyObject* si, const py::object& nc_mod) {
     check_gameplay();
     forget();
     try {
-        if (!native_hit(s, si, args, kw))
-            module("engine.appc.combat").attr("_apply_hit")(*args, **kw);
+        native_hit(s, si, args, kw);
     } catch (...) {
         forget();   // apply_hit's `finally` (its own raise wins, as there)
         throw;
@@ -566,16 +538,15 @@ py::object v3(const cb::Vec3& v) { return py::make_tuple(v[0], v[1], v[2]); }
 
 py::list run(const py::object& dt, const py::object& si,
              const py::object& objects) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review m2): the walk is a
+    // released compute and its stops write the mirror.
+    store_offmain::require_main("collisions_run");
+    // `dt`: the binding's signature, kept (the deleted ASK's argument; the
+    // walk was given its dt at combat_coll_begin).
+    static_cast<void>(dt);
     Env e{si.ptr(), module("engine.appc.native_collisions"),
           module("engine.appc.collisions"),
           module("engine.appc.debris_chunk").attr("DebrisChunk")};
-    PyObject* counts =
-        PyDict_GetItemString(PyModule_GetDict(e.nc_mod.ptr()), "_counts");
-    if (counts == nullptr) {
-        PyErr_SetString(PyExc_NameError, "native_collisions._counts");
-        throw py::error_already_set();
-    }
-    const py::object keep_counts = py::reinterpret_borrow<py::object>(counts);
     py::list hits;
     for (;;) {
         const std::optional<cb::CollRecord> r = coll_next_step();
@@ -583,15 +554,11 @@ py::list run(const py::object& dt, const py::object& si,
         const py::object a = objects[py::int_(r->i)];
         const py::object b = objects[py::int_(r->k)];
         if (r->kind == cb::kCollImpact) {
-            bump(counts, "impacts");
+            ++g_walk.impacts;
             hits.append(impact(*r, a.ptr(), b.ptr(), e));
-        } else if (r->kind == cb::kCollGrind) {
-            bump(counts, "grinds");
+        } else {   // kCollGrind: the walk has no other stop
+            ++g_walk.grinds;
             grind(*r, a.ptr(), b.ptr(), e);
-        } else {
-            const py::object hit =
-                e.nc_mod.attr("_ask")(record_dict(*r), a, b, si, dt);
-            if (!hit.is_none()) hits.append(hit);
         }
     }
     return hits;
@@ -599,22 +566,14 @@ py::list run(const py::object& dt, const py::object& si,
 
 }  // namespace
 
+void count_native_frame() { ++g_walk.native_frames; }
+
 py::dict record_dict(const cb::CollRecord& r) {
-    static const auto body = [](const cb::CollBody& b) {
-        return py::make_tuple(v3(b.center), b.radius, b.inv_mass, b.movable,
-                              v3(b.velocity), v3(b.angular), b.shrink);
-    };
     py::dict d;
     d["kind"] = r.kind;
     d["i"] = r.i;
     d["k"] = r.k;
     d["b_offset"] = v3(r.b_offset);
-    if (r.kind == cb::kCollAsk) {
-        d["why"] = r.why;
-        d["body_a"] = body(r.body_a);
-        d["body_b"] = body(r.body_b);
-        return d;
-    }
     d["contact"] = v3(r.contact);
     d["normal"] = v3(r.normal);
     d["pen"] = r.pen;
@@ -643,9 +602,8 @@ void install(py::module_& m) {
           py::arg("objects"),
           "The collision walk's stops, natively (collision_stops.h): every "
           "segment released, each stop's event callouts, hull traces and "
-          "damage entries (or native_collisions._ask) in the deleted "
-          "_impact / _grind's order. [(a, b, contact, v_rel)] per impact "
-          "(and per hit an ASK returned).");
+          "damage entries in the deleted _impact / _grind's order. "
+          "[(a, b, contact, v_rel)] per impact.");
     m.def("collisions_stop_counts",
           [] {
               py::dict d;
@@ -657,6 +615,36 @@ void install(py::module_& m) {
           "native_combat.apply_hit's Python, view offsets read through "
           "frames.py, since the last collisions_reset_stop_counts.");
     m.def("collisions_reset_stop_counts", [] { g_counts = Counts{}; });
+    m.def("collisions_counts",
+          [] {
+              // Every counter copied before anything is built (CPA-66): a
+              // collection the build makes may run a reset.
+              const WalkCounts walk = g_walk;
+              const cb::CollRefusals got = cb::collision_step().refusals();
+              std::int64_t asks = 0;
+              for (const auto& [why, n] : got.pairs) asks += n;
+              py::dict reasons;
+              for (const auto& [why, n] : got.pairs) reasons[py::str(why)] = n;
+              py::dict d;
+              d["native_frames"] = walk.native_frames;
+              d["python_frames"] = got.snapshot_frames;
+              d["impacts"] = walk.impacts;
+              d["grinds"] = walk.grinds;
+              d["asks"] = asks;
+              d["ask_reasons"] = reasons;
+              return d;
+          },
+          "native_collisions.counts(): {'native_frames', 'python_frames', "
+          "'impacts', 'grinds', 'asks', 'ask_reasons'} since the last resets "
+          "(THE WALK COUNTS and the step's refusals; collision_stops.h).");
+    m.def("collisions_reset_counts",
+          [] {
+              store_offmain::require_main("collisions_reset_counts");
+              cb::refuse_during_compute("collisions_reset_counts");
+              g_walk = WalkCounts{};
+          },
+          "Zero THE WALK COUNTS (native_collisions.reset_counts); main "
+          "thread first, never inside a released compute.");
 }
 
 }  // namespace dauntless::host::collision_stops

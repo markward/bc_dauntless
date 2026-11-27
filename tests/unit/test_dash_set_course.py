@@ -6,6 +6,7 @@ the destination placement. Regions are real (tests/helpers/mapped_regions),
 the Helm menu is the SDK's own (HelmMenuHandlers.CreateMenus), and the warp
 is started by BC's own ET_WARP_BUTTON_PRESSED chain (warp_button.press).
 """
+from _dauntless_host import warp_flight_of
 import math
 import sys
 
@@ -21,6 +22,7 @@ from engine.core.loop import GameLoop, TICK_DELTA
 from engine.systems import handoff
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.mapped_regions import load_region
+from tests.helpers import event_posts
 
 ONA2 = "Systems.Ona.Ona2"
 # The real flash/sound hooks, captured before the fixture stubs them.
@@ -91,9 +93,8 @@ def world(monkeypatch):
 
     # Every event posted, still dispatched.
     w.events = []
-    orig = App.g_kEventManager.AddEvent
 
-    def _add(evt):
+    def _add(evt, _orig):
         name = None
         if evt.GetEventType() == App.ET_EXITED_SET:
             name = evt.GetCString()
@@ -101,8 +102,8 @@ def world(monkeypatch):
             s = evt.GetDestination().GetContainingSet()
             name = s.GetName() if s is not None else None
         w.events.append((evt.GetEventType(), name, evt))
-        orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", _add)
+        _orig(evt)
+    event_posts.observe(monkeypatch, _add)
 
     # The engage / drop-out flashes (Task 6 fills the hooks).
     w.flashes = []
@@ -388,9 +389,9 @@ def test_set_ai_mid_dash_runs_the_drop_out(world):
 def test_pressing_warp_again_during_the_dash_starts_nothing(world):
     w = world
     _mid_flight(w, seconds=1.0)
-    flight = w.player._insystem_warp_transit
+    flight = warp_flight_of(w.player)
     warp_button.press(w.button)
-    assert w.player._insystem_warp_transit is flight
+    assert warp_flight_of(w.player) is flight
     assert w.player.GetWarpEngineSubsystem().GetWarpSequence() is None
     assert w.helm.IsEnabled()
     assert [k for k, _ in w.flashes] == ["engage"]
@@ -681,8 +682,10 @@ def test_the_set_course_path_is_straight_when_unobstructed(world):
     w = world
     warp_button.press(w.button)
     path = dash._state(w.player).path
-    assert [p[0] for p in path._pieces] == ["line"]
-    assert path.length_gu == pytest.approx(math.dist(path._start, path._end))
+    # One piece, the same tangent at both ends: one line.
+    assert not path.smooth and len(path._starts) == 1
+    assert path.tangent_at(0.0) == path.tangent_at(path.length_gu)
+    assert path.length_gu == pytest.approx(math.dist(path.point_at(0.0), path.end))
 
 
 def test_arrival_drops_out_facing_the_travel_direction(world):
@@ -819,7 +822,7 @@ def test_an_ai_order_mid_turn_cancels_it(world):
 
 def test_a_course_round_the_sun_sets_off_angled_away_on_a_smooth_curve(world):
     from engine.systems import resolve
-    from engine.systems.warp_path import comfort_gu
+    from tests.helpers.warp_planner_native import comfort_gu
     w = world
     w.ona3 = load_region("Ona", "Ona3")
     w.button.set_player_destination("Systems.Ona.Ona3")
@@ -847,11 +850,11 @@ def test_a_course_round_the_sun_sets_off_angled_away_on_a_smooth_curve(world):
 
     # ... and the flight still takes ten seconds flash to flash, clear of
     # the sun by the comfort margin.
-    from engine.appc import warp_flight
+    import _dauntless_host as _h
     gaps = []
 
     def fly():
-        p = warp_flight.to_system(w.player, _vec(w.player.GetTranslate()))
+        p = _h.warp_to_system(w.player, _vec(w.player.GetTranslate()))
         gaps.append(math.dist(p, sun.position_gu))
         return not dash.is_dashing(w.player)
 
@@ -867,9 +870,8 @@ def test_a_course_round_the_sun_sets_off_angled_away_on_a_smooth_curve(world):
 
 def _parts(monkeypatch, seconds):
     """A rig whose parts need ``seconds`` to reach their warp pose."""
-    from engine.appc import articulation
-    monkeypatch.setattr(articulation, "time_to_reach",
-                        lambda ship, state: seconds if state == "warp" else 0.0)
+    from tests.helpers import parts_time
+    parts_time.knob(monkeypatch, lambda ship, state: seconds if state == "warp" else 0.0)
 
 
 def _fwd(ship):
@@ -1082,7 +1084,10 @@ def test_a_short_align_waits_for_the_preroll(world, monkeypatch):
     engage PREROLL s later, held aligned at rest in between."""
     w = world
     _parts(monkeypatch, 0.0)
-    monkeypatch.setattr(warp, "_align_duration", lambda ship, h: 0.5)
+    # A turn rate so fast the align clamps to its floor (warp._T_ALIGN_MIN,
+    # 0.5 s): the align is C since C runtime phase 2 Task 15 fix round 1,
+    # so the ship's own impulse engine sets it, not a patch.
+    w.player.GetImpulseEngineSubsystem().SetMaxAngularVelocity(1.0e4)
     t0, st, trace = _press_and_trace(w)
     [(_, ship, t_sound, _)] = _enter_sounds(w)
     assert ship is w.player

@@ -8,6 +8,7 @@ import App
 from engine.appc.ai import PlainAI_Create, ArtificialIntelligence
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 _VALID_STATUS = (
@@ -33,8 +34,8 @@ def _isolate():
 def test_self_destruct_update_returns_valid_status():
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
-    ours = ShipClass(); ours._hull = HullSubsystem("H")
-    ours._hull.SetMaxCondition(1000.0)
+    ours = ShipClass(); ship_members.put(ours, _hull=HullSubsystem("H"))
+    ours.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ours, "Ours")
 
     plain = PlainAI_Create(ours, "TestAI")

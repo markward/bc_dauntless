@@ -5,12 +5,14 @@ as hit_point and crashed downstream on `.x` attribute access.
 Since pick_target_subsystem was removed (splash attribution), update_all
 now returns 3-tuples: (torpedo, ship, hit_point).
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.one_set import InSet, one_set_for
 from engine.appc.math import TGPoint3
 from engine.appc.projectiles import Torpedo, register, _active
 from tests.helpers.oracle_k3 import update_all
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -23,11 +25,11 @@ def clear_registry():
 def _torp_at(x, y, z, vx, vy, vz, ttl=30.0, age=0.0, src=None):
     t = Torpedo()
     t.SetTranslateXYZ(x, y, z)
-    t._velocity = TGPoint3(vx, vy, vz)
-    t._ttl = ttl
-    t._age = age
-    t._source_ship = src
-    t._damage = 100.0
+    obj_members.put(t, _velocity=TGPoint3(vx, vy, vz))
+    _sm.put(t, _ttl=ttl)
+    _sm.put(t, _age=age)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=100.0)
     register(t)
     return t
 
@@ -38,7 +40,7 @@ class _FakeShip(InSet):
         self._r = radius
         self._dead = dead
         self._hull = None
-        self._children = []
+        _sm.put(self, _children=[])
         self._shields = None
 
     def GetWorldLocation(self): return self._loc
@@ -46,8 +48,8 @@ class _FakeShip(InSet):
     def IsDead(self): return 1 if self._dead else 0
     def GetHull(self): return self._hull
     def GetShields(self): return self._shields
-    def GetNumChildSubsystems(self): return len(self._children)
-    def GetChildSubsystem(self, i): return self._children[i]
+    def GetNumChildSubsystems(self): return len(_sm.get(self, '_children'))
+    def GetChildSubsystem(self, i): return _sm.get(self, '_children')[i]
 
 
 def test_update_all_hit_point_is_tgpoint_not_tuple():

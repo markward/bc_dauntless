@@ -17,6 +17,8 @@ from engine.appc.math import TGPoint3
 from engine.appc.subsystems import HullSubsystem
 from engine.core.game import Game, Episode, Mission, _set_current_game
 from engine.core.loop import GameLoop
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _load_galaxy(ship):
@@ -70,12 +72,12 @@ def test_engagement_distance_trajectory(game_context, monkeypatch):
     start = 300.0
     target = ShipClass_Create("Target")
     thull = HullSubsystem("Hull"); thull.SetMaxCondition(1e6)
-    target._hull = thull
+    ship_members.put(target, _hull=thull)
     target.SetWorldLocation(TGPoint3(0, start, 0))
-    target._radius = 20.0
+    obj_members.put(target, _radius=20.0)
     # monkeypatch, not a bare class assignment: that outlived the test and
     # made every later native-combat step see ShipClass as patched.
-    monkeypatch.setattr(type(target), "GetRadius", lambda self: self._radius)
+    monkeypatch.setattr(type(target), "GetRadius", lambda self: self.GetBaseRadius())
     pSet.AddObjectToSet(target, "Target")
 
     import AI.Compound.NonFedAttack as non_fed_attack

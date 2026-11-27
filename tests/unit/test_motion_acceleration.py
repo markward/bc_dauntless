@@ -1,7 +1,7 @@
 """GetAccelerationTG is the motion law's own output, not dv/dt.
 
 Mark's ruling 2026-11-06: a ship's acceleration is what its controller
-commands this tick -- the law's step / dt (``ship_motion.step_vector_velocity``)
+commands this tick -- the law's step / dt (the motion law's ``step_vector_velocity``)
 -- so a direct velocity write (a warp drop-out, a dash stop, a test) gives no
 one-tick spike, the manually flown player (whose helm runs the law outside
 the motion stage) reports its real acceleration, and kernel M writes back an
@@ -12,11 +12,15 @@ Every scene runs with kernel M and with the frozen oracle installed
 (tests/helpers/oracle_motion.py, the Python reference); both must report
 the same.
 """
+from tests.helpers import sub_members as _sm
+from tests.helpers import obj_members
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -29,7 +33,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
@@ -76,8 +80,8 @@ def _engine(ship, pods=3):
     """Galaxy-like limits: MaxSpeed 6.3, MaxAccel 1.5."""
     ies = ImpulseEngineSubsystem("Impulse Engines")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
     ies.SetMaxAngularVelocity(0.28)
@@ -133,7 +137,7 @@ def test_straight_line_acceleration_is_the_law_step(env):
     fwd = ship.GetWorldRotation().GetCol(1)
     fwd.Unitize()
     ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     for got, want in zip(_accel(ship), (fwd.x * 1.5, fwd.y * 1.5,
                                          fwd.z * 1.5)):
         assert abs(got - want) < 1e-12
@@ -147,10 +151,10 @@ def test_external_velocity_write_gives_no_spike(env):
     _arm(env)
     ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     for _ in range(5 * 60):
-        ship_motion.tick_all_ship_motion(DT)
-    assert ship._current_speed > 3.0
-    ship._current_speed = 0.0
-    ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
+    assert ship_members.get(ship, "_current_speed") > 3.0
+    ship_members.put(ship, _current_speed=0.0)
+    native_motion.tick_all_ship_motion(DT)
     assert _norm(_accel(ship)) <= 1.5 + 1e-9
 
 
@@ -159,20 +163,20 @@ def test_drift_and_immobile_rows_report_zero(env):
     pSet = _set()
     drifter = _ship("Drifter", pSet)
     drifter.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    drifter._current_speed = 3.0
+    ship_members.put(drifter, _current_speed=3.0)
     ies = drifter.GetImpulseEngineSubsystem()
     for i in range(ies.GetNumChildSubsystems()):
-        ies.GetChildSubsystem(i)._condition = 0.0
+        _sm.put(ies.GetChildSubsystem(i), _condition=0.0)
     anchor = _ship("Anchor", pSet, pos=(0.3, 0.0, 0.0))
     anchor.SetStatic(1)
     anchor.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     anchor.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
     _arm(env)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     # The drifter really is drifting on its snapshot velocity.
-    assert drifter._drift_velocity is not None
-    assert _norm((drifter._velocity.x, drifter._velocity.y,
-                  drifter._velocity.z)) > 2.9
+    assert ship_members.get(drifter, '_drift_velocity') is not None
+    v = drifter.GetVelocityTG()
+    assert _norm((v.x, v.y, v.z)) > 2.9
     assert _accel(drifter) == (0.0, 0.0, 0.0)
     assert _accel(anchor) == (0.0, 0.0, 0.0)
 
@@ -218,13 +222,13 @@ def test_player_helm_records_controller_acceleration():
     reader = _Reader()
     reader.pressed_once.add(reader.keys.KEY_9)
     pc.apply(player, dt=DT, h=reader)
-    mv = player._motion_vel
+    mv = ship_members.get(player, '_motion_vel')
     assert mv is not None
     # From rest: the helm stepped from (0, 0, 0).
     want = ((mv[0] - 0.0) / DT, (mv[1] - 0.0) / DT, (mv[2] - 0.0) / DT)
     assert _norm(want) > 1.0
     assert _accel(player) == want
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert nm.counts()["native_calls"] >= 1
     assert _accel(player) == want
 
@@ -249,7 +253,7 @@ def _then_stage_stays_zero(player):
     """The motion stage (kernel M on) passes the setpoint-less player over:
     the helm's zero stands."""
     assert _accel(player) == (0.0, 0.0, 0.0)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert _accel(player) == (0.0, 0.0, 0.0)
 
 
@@ -259,7 +263,7 @@ def test_player_helm_engines_out_drift_reports_zero():
     player, pc, reader = _helm_after_powered_tick()
     ies = player.GetImpulseEngineSubsystem()
     for i in range(ies.GetNumChildSubsystems()):
-        ies.GetChildSubsystem(i)._condition = 0.0
+        _sm.put(ies.GetChildSubsystem(i), _condition=0.0)
     before = player.GetTranslate()
     pc.apply(player, dt=DT, h=reader)
     assert pc._drift_velocity is not None           # really drifting
@@ -307,14 +311,14 @@ def test_zero_acceleration_rows_hold_zero_in_the_row():
     anchor.SetStatic(1)
     anchor.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ships.append(anchor)
-    handles = [s.__dict__["_nslot"] for s in ships]
-    assert [s._acceleration for s in ships] == [None] * 4
+    handles = [handle_of(s) for s in ships]
+    assert [ship_members.get(s, '_acceleration') for s in ships] == [None] * 4
     for _ in range(2):
         stop, at, refused = _h.combat_motion_step_rows(
             handles, -1, DT, 0, False)
         assert (stop, at, refused) == (nm.DONE, len(ships), [])
         for s in ships:
-            assert s._acceleration == (0.0, 0.0, 0.0)
-            assert _h.combat_dump(s.__dict__["_nslot"])["_acceleration"] == \
+            assert ship_members.get(s, '_acceleration') == (0.0, 0.0, 0.0)
+            assert _h.combat_dump(handle_of(s))["_acceleration"] == \
                 [0.0, 0.0, 0.0]
             assert "_acceleration" not in s.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)

@@ -72,6 +72,21 @@ Vec3 _resolve_bank_aim_world_at(Mirror& m, int64_t bank, const Vec3& target_pos,
 bool _emitter_in_arc(const Mirror& m, int64_t emitter, int64_t ship,
                      const Vec3& aim);
 
+// THE ONE IMPLEMENTATION over its inputs (C runtime phase 2 Task 11 fix
+// round 1): the kernels' _emitter_in_arc / _emitter_forward_world /
+// _target_within_range_gu above and below read their inputs from the
+// Mirror and call these; the SDK methods' C front-ends (weapons_native.cc:
+// CalculateRoughDirection, PhaserBank.CanHit, PhaserSystem._can_engage)
+// read the emitter's record and the ship's GetWorldRotation / the objects'
+// GetWorldLocation and call the same. The deleted Python copies
+// (weapon_subsystems._emitter_world_direction / _emitter_in_arc /
+// _target_within_range_gu / _same_set) are frozen in
+// tests/helpers/oracle_weapon_geometry.py. `rot` is a row-major 3x3, or
+// nullptr for no ship (the body direction un-rotated). No throw.
+Vec3 emitter_world_direction(const SubsystemRow& e, const double* rot);
+bool emitter_in_arc(const SubsystemRow& e, const double* rot, const Vec3& aim);
+bool within_range(const Vec3& sp, const Vec3& tp, double max_range_gu);
+
 // weapon_subsystems._emitter_forward_world with skew=False.
 Vec3 _emitter_forward_world(const Mirror& m, int64_t emitter, int64_t ship);
 

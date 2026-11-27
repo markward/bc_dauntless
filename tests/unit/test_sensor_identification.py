@@ -12,7 +12,9 @@ sensor_detection.can_detect. ``tests.helpers.sensor_time.settle_identification``
 drives the manager through one sweep plus one full dwell, which is all any of
 these tests need.
 """
+from tests.helpers import sub_members as _sm
 import App
+import _dauntless_host as _h
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.appc.sets import SetClass
@@ -22,6 +24,14 @@ from tests.helpers.cloak_geometry import inside_gu, outside_gu
 from tests.helpers.sensor_time import settle_identification
 
 from tests.helpers.native_push import setattr_pushed
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+from tests.helpers import ship_members
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 _identified: list = []
 
@@ -41,8 +51,8 @@ def _player_in_set(base_range=2000.0, at=(0.0, 0.0, 0.0)):
     player = ShipClass_Create("Galaxy")
     player.SetTranslateXYZ(*at)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
@@ -254,11 +264,33 @@ def test_identify_object_with_no_player_is_a_no_op():
     _set_current_game(None)
     orphan = SensorSubsystem("Sensors")
     target = ShipClass_Create("BirdOfPrey")
-    before = dict(sensor_contacts._pending)
+    before = _h.sensor_contacts_state()["pending"]
 
     orphan.IdentifyObject(target)   # must not raise
 
-    assert dict(sensor_contacts._pending) == before
+    assert _h.sensor_contacts_state()["pending"] == before
+
+
+def test_the_players_identify_object_arms_a_deferred_scan():
+    """The positive twin of the two no-ops above: on the PLAYER's sensors
+    IdentifyObject arms one pending scan, due one identification time from
+    now, and identifies nothing yet."""
+    _subscribe()
+    s, player, sensors = _player_in_set()
+    target = ShipClass_Create("BirdOfPrey")
+    target.SetTranslateXYZ(999999.0, 0.0, 0.0)   # range is ignored
+    s.AddObjectToSet(target, "Bird")
+    game = Game()
+    game.SetPlayer(player)
+    _set_current_game(game)
+    assert _h.sensor_contacts_state()["pending"] == []
+
+    sensors.IdentifyObject(target)
+
+    now = App.g_kUtopiaModule.GetGameTime()
+    assert _h.sensor_contacts_state()["pending"] == [
+        (target, now + sensors.GetIdentificationTime(), True)]
+    assert sensors.IsObjectKnown(target) == 0 and _identified == []
 
 
 def test_force_object_identified_none_safe():
@@ -272,7 +304,7 @@ def test_no_sensor_subsystem_is_noop():
     _subscribe()
     s = SetClass()
     player = ShipClass_Create("Galaxy")
-    player._sensor_subsystem = None   # force the no-sensor path
+    ship_members.put(player, _sensor_subsystem=None)   # force the no-sensor path
     s.AddObjectToSet(player, "player")
     game = Game()
     game.SetPlayer(player)

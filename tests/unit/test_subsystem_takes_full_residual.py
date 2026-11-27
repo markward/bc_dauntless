@@ -26,14 +26,16 @@ dominant factor is the ~59% of hits that overlap nothing at all, because the
 catchment is tiny against the hull. This change is a fidelity fix worth ~25%,
 not a fix for the scarcity.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
-# Their targets are duck-typed fakes with no mirror row: since native App
-# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
-# no_row, the call does nothing), so these pin the Python body itself,
-# combat._apply_hit (kept: the class / unrepresentable / reentrant /
-# pre-configure path).
-from engine.appc.combat import _apply_hit as apply_hit
+# Their targets are duck-typed fakes with no mirror row (native App layer
+# Stage 3e Task 6: combat.apply_hit refuses those, damage_refusals no_row),
+# so these pin the Python reference itself: the deleted combat._apply_hit,
+# frozen as tests/helpers/oracle_apply_hit.py (C runtime phase 2 Task 12).
+# tests/integration/test_native_damage_differential.py holds the native
+# entry to that reference, step for step.
+from tests.helpers.oracle_apply_hit import apply_hit  # the frozen reference (Task 12)
 from engine.appc.math import TGPoint3
 from engine.appc import effect_queue
 
@@ -44,14 +46,14 @@ class _Sub:
     def __init__(self, name, pos, radius, condition=100000.0):
         self._name = name
         self._pos = TGPoint3(*pos)
-        self._radius = radius
-        self._condition = condition
+        _sm.put(self, _radius=radius)
+        _sm.put(self, _condition=condition)
 
     def GetName(self):      return self._name
     def GetPosition(self):  return self._pos
-    def GetRadius(self):    return self._radius
-    def GetCondition(self): return self._condition
-    def SetCondition(self, v): self._condition = max(0.0, float(v))
+    def GetRadius(self):    return _sm.get(self, '_radius')
+    def GetCondition(self): return _sm.get(self, '_condition')
+    def SetCondition(self, v): _sm.put(self, _condition=max(0.0, float(v)))
     def GetMaxCondition(self): return 100000.0
 
 
@@ -66,14 +68,14 @@ class _Ship:
 
     def __init__(self, hull, children):
         self._hull = hull
-        self._children = list(children)
+        _sm.put(self, _children=list(children))
         self._loc = TGPoint3(0, 0, 0)
         self._dying = False
 
     def GetShields(self): return None          # unshielded: damage reaches subs
     def GetHull(self): return self._hull
-    def GetNumChildSubsystems(self): return len(self._children)
-    def GetChildSubsystem(self, i): return self._children[i]
+    def GetNumChildSubsystems(self): return len(_sm.get(self, '_children'))
+    def GetChildSubsystem(self, i): return _sm.get(self, '_children')[i]
     def GetWorldLocation(self): return self._loc
     def IsDying(self): return 1 if self._dying else 0
     def SetDying(self, v): self._dying = bool(v)

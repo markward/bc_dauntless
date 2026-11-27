@@ -1,6 +1,6 @@
 """The motion law's velocity vector stays honest across hand-offs.
 
-``ship_motion.step_vector_velocity`` keeps the world velocity in
+the motion law's ``step_vector_velocity`` keeps the world velocity in
 ``ship._motion_vel`` and trusts it only while ``current_speed`` equals its
 ``[3]`` (the re-seed contract). Two holes the final review found:
 
@@ -18,11 +18,14 @@
 Stage scenes run with kernel M and with the frozen oracle installed
 (tests/helpers/oracle_motion.py, the Python reference).
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of, warp_flight_of  # noqa: E402 (the native base's handle)
 import math
 
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -35,7 +38,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
@@ -81,8 +84,8 @@ def _engine(ship):
     """Galaxy-like limits: MaxSpeed 6.3, MaxAccel 1.5, turn 0.28 rad/s."""
     ies = ImpulseEngineSubsystem("Impulse Engines")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(MAX_ACCEL)
     ies.SetMaxAngularVelocity(0.28)
@@ -131,15 +134,15 @@ def _nose(ship):
 
 def _mirrored_motion_vel(ship):
     """Kernel M's mirror of ``_motion_vel`` ([] for None)."""
-    return list(_h.combat_dump(ship.__dict__["_nslot"])["_motion_vel"])
+    return list(_h.combat_dump(handle_of(ship))["_motion_vel"])
 
 
 def _cruise(ship, seconds=8.0):
     """Full impulse along the nose (+Y) until the vector is the target."""
     ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     for _ in range(int(seconds * 60)):
-        ship_motion.tick_all_ship_motion(DT)
-    assert ship._current_speed > 6.0
+        native_motion.tick_all_ship_motion(DT)
+    assert ship_members.get(ship, "_current_speed") > 6.0
     assert _angle_deg(_vec(ship.GetVelocity()), (0.0, 1.0, 0.0)) < 1e-6
 
 
@@ -159,14 +162,14 @@ def test_in_system_warp_drop_out_follows_the_drop_out_heading(env):
     # The target moves off the nose; the flight turns the ship onto it.
     target.SetTranslateXYZ(3000.0, 0.0, 0.0)
     for _ in range(60 * 60):
-        if ship._insystem_warp_transit is None:
+        if warp_flight_of(ship) is None:
             break
-        ship_motion.tick_all_ship_motion(DT)
-    assert ship._insystem_warp_transit is None, "flight never dropped out"
-    assert ship._motion_vel is None and _mirrored_motion_vel(ship) == []
+        native_motion.tick_all_ship_motion(DT)
+    assert warp_flight_of(ship) is None, "flight never dropped out"
+    assert ship_members.get(ship, '_motion_vel') is None and _mirrored_motion_vel(ship) == []
     nose = _nose(ship)
     assert _angle_deg(nose, (0.0, 1.0, 0.0)) > 45.0, "heading did not change"
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     v = _vec(ship.GetVelocity())
     assert _norm(v) > 6.0
     assert _angle_deg(v, nose) < 1e-6, (
@@ -193,10 +196,10 @@ def test_set_to_set_arrival_follows_the_placement_heading(env):
     _PlacePlayerAction(ship, "Dest", "Arrival")._do_play()
     v0 = _vec(ship.GetVelocity())
     assert v0 == (0.0, 0.0, 0.0)
-    assert ship._motion_vel is None and _mirrored_motion_vel(ship) == []
+    assert ship_members.get(ship, '_motion_vel') is None and _mirrored_motion_vel(ship) == []
     nose = _nose(ship)
     assert _angle_deg(nose, (1.0, 0.0, 0.0)) < 1e-6
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     v = _vec(ship.GetVelocity())
     assert _norm(v) > 0.0
     assert _angle_deg(v, nose) < 1e-6, (
@@ -250,7 +253,7 @@ def test_taking_the_helm_mid_turn_keeps_the_velocity_vector(env):
     player.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     player.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.28))
     for _ in range(20 * 60):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     v0 = _vec(player.GetVelocity())
     lag = _angle_deg(v0, _nose(player))
     assert lag > 10.0, "the course should lag the nose in the turn (%r)" % lag
@@ -298,14 +301,14 @@ def test_warp_burst_drops_the_helm_vector():
     reader.pressed_once.add(reader.keys.KEY_9)
     for _ in range(8 * 60):
         pc.apply(player, dt=DT, h=reader)
-    cruise = player._motion_vel[3]
+    cruise = ship_members.get(player, '_motion_vel')[3]
     assert cruise > 6.0
     pc._warp_speed_override = 0.0                # the tunnel's align
     R = TGMatrix3()
     R.MakeZRotation(-math.pi / 2.0)
     player.SetMatrixRotation(R)
     pc.apply(player, dt=DT, h=reader)
-    assert player._motion_vel is None and _mirrored_motion_vel(player) == []
+    assert ship_members.get(player, '_motion_vel') is None and _mirrored_motion_vel(player) == []
     pc._warp_speed_override = cruise             # a burst at that speed
     pc.apply(player, dt=DT, h=reader)
     pc._warp_speed_override = None

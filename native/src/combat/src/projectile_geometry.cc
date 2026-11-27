@@ -293,7 +293,7 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
             } else {
                 // G10: in the SOURCE's frame; never memoised. use_memo is
                 // false, as sensor_detection.can_detect's delegation passes
-                // it whenever dist_sq_gu is given (sensor_detection.py:527).
+                // it whenever dist_sq_gu is given (the rule's memo condition).
                 const Vec3 o = world_location(m, obj(m, src));
                 const Vec3 p = shifted(world_location(m, tr), soff);
                 const double dx = p[0] - o[0], dy = p[1] - o[1],

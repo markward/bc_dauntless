@@ -5,12 +5,12 @@ but never actually moves (the same bug as the probe launch). NOT the same
 fix as E8M2's Matan: Matan already has an AI installed when its script
 fires SetVelocity, so it takes the ramp path instead of this drift path
 and its scripted velocity is still ignored -- see the "known gap"
-paragraph in engine/appc/ship_motion.py's module docstring.
+paragraph in tests/helpers/ship_motion_oracle.py's module docstring.
 """
 from tests.integration.test_e1m2_asteroid_crash import _init_e1m2
 
 import App
-from engine.appc.ship_motion import tick_all_ship_motion
+from engine.appc.native_motion import tick_all_ship_motion
 
 
 def test_station_drifts_toward_planet_after_asteroid_hit():

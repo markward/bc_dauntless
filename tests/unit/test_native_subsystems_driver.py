@@ -9,6 +9,8 @@ native roster (Stage 3e Task 8): patching a Python roster changes nothing
 (tests/unit/test_subsystem_stage_events.py THE ROSTER), where it raised
 before (ruling R8-5, retired with the patch gate: the Appc contract).
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import App
@@ -22,6 +24,7 @@ from engine.appc import articulated_part
 from tests.helpers import bc_assets, headless_mission
 from tests.helpers.rig_all_ships import rig_all_ships
 from tests.helpers.rowless import forget_row
+from tests.helpers import ship_members
 
 TICKS = 40      # past the first shield charge (tick 30 or 31)
 
@@ -35,16 +38,13 @@ def _clean():
     articulated_part.reset()
 
 
-def _world(mp, audit=False):
+def _world(mp):
     mp.setenv("DAUNTLESS_COMBAT_SHIPS", "2")
     App.g_kTimerManager._time = 0.0
     random.seed(0)
     headless_mission.clear_in_flight()
     headless_mission.load("engine.dev_missions.combat_stress")
-    env = {}
-    if audit:
-        env["DAUNTLESS_NATIVE_AUDIT"] = "1"
-    nc.configure(env)
+    nc.configure({})
     # Every ship rigged: its native ARTICULATION piece steps it every tick,
     # and its parts swing (the after-walk render push runs) for the first
     # two seconds.
@@ -100,20 +100,20 @@ def test_a_ship_that_loses_a_subsystem_after_the_walk(monkeypatch):
         bay = victim.GetRepairSubsystem()
         sub = victim.GetSensorSubsystem()
         sub.SetCondition(sub.GetMaxCondition() * 0.5)
-        bay._queue = tuple(bay._queue) + (sub,)  # owned: a whole write
+        _sm.put(bay, _queue=tuple(_sm.get(bay, "_queue")) + (sub,))  # owned: a whole write
         cloak.StartCloaking()
         game_loop._update_ship_subsystems()
-        before = (cloak._transition_elapsed, sub._condition)
+        before = (_sm.get(cloak, '_transition_elapsed'), _sm.get(sub, '_condition'))
 
         def detach(ship):
             if ship is ships[0]:
-                victim._cloaking_subsystem = None
-                victim._repair_subsystem = None
+                ship_members.put(victim, _cloaking_subsystem=None)
+                ship_members.put(victim, _repair_subsystem=None)
         _after_walk_hook(mp, detach)
         game_loop._update_ship_subsystems()
-        during = (cloak._transition_elapsed, sub._condition)
+        during = (_sm.get(cloak, '_transition_elapsed'), _sm.get(sub, '_condition'))
         game_loop._update_ship_subsystems()
-        after = (cloak._transition_elapsed, sub._condition)
+        after = (_sm.get(cloak, '_transition_elapsed'), _sm.get(sub, '_condition'))
     assert before[0] > 0.0          # the cloak was moving
     assert during[0] > before[0]    # the walk ran before the detach
     assert during[1] > before[1]
@@ -135,7 +135,7 @@ def test_a_dropped_row_skips_its_pieces(capsys):
     with pytest.MonkeyPatch.context() as mp:
         _world(mp)
         ships = list(iter_non_rock_ships())
-        assert all(isinstance(s.__dict__.get("_nslot"), int) for s in ships)
+        assert all(isinstance(handle_of(s), int) for s in ships)
         dropped = []
 
         def drop(ship):
@@ -144,7 +144,7 @@ def test_a_dropped_row_skips_its_pieces(capsys):
                     # After the walk: its queued entries are skipped as
                     # gone (not what this pins).
                     forget_row(s, pending_ok=True)
-                    dropped.append(s.__dict__.get("_nslot"))
+                    dropped.append(handle_of(s))
         _after_walk_hook(mp, drop)
         native_subsystems.reset_counts()
         for _ in range(2):
@@ -171,28 +171,22 @@ def test_a_dropped_row_skips_its_pieces(capsys):
             assert "persists" in line, line
 
 
-def test_a_skip_is_an_audit_failure():
-    """Under DAUNTLESS_NATIVE_AUDIT=1 every skip is an audit failure (ruling
-    R8-1): a generator with no row (forget_rows) reads unrepresentable from
-    its
-    ship (a REF skip) and from the plant's consumer list (the whole plant
-    is a CONSUMER skip), and the stage never calls a Python copy for
-    either."""
+def test_a_skip_is_counted():
+    """Every skip is counted (ruling R8-1): a generator with no row
+    (forget_rows) reads unrepresentable from its ship (a REF skip) and from
+    the plant's consumer list (the whole plant is a CONSUMER skip), and the
+    stage never calls a Python copy for either."""
     from engine.appc.ship_iter import iter_non_rock_ships
     with pytest.MonkeyPatch.context() as mp:
-        _world(mp, audit=True)
+        _world(mp)
         ship = list(iter_non_rock_ships())[1]
         gen = ship.GetShields()
         # The world's queued entries are skipped as gone (not pinned here).
         forget_row(gen, pending_ok=True)
-        nc._failures.clear()
         native_subsystems.reset_counts()
         game_loop._update_ship_subsystems()
-        failures = list(nc._failures)
         skips = native_subsystems.skip_counts()
     assert skips == {("SHIELD", "REF"): 1, ("POWER", "CONSUMER"): 1}, skips
-    assert ("subsystem stage", "skip SHIELD REF") in failures, failures
-    assert ("subsystem stage", "skip POWER CONSUMER") in failures, failures
 
 
 def test_the_entry_kinds_are_the_queues_stage_kinds():
@@ -205,7 +199,10 @@ def test_the_entry_kinds_are_the_queues_stage_kinds():
     assert set(effects) == stage == {
         "SHIELD_CROSS", "BATTERY_CROSS", "BREACH", "DECLOAK", "CLOAK_DONE",
         "REPAIR_CANNOT", "REPAIR_DONE"}
+    # Each is delivered by its native body (C runtime phase 2 Task 10,
+    # subsystem_deliveries.h): its _DELIVER slot only says so.
     for k in effect_queue.STAGE_KINDS:
         name = effect_queue.KIND_NAMES[k]
-        assert effect_queue._DELIVER[k].__name__ == "_" + name.lower(), name
+        with pytest.raises(RuntimeError, match="delivered natively"):
+            effect_queue._DELIVER[k]()
     assert not hasattr(native_subsystems, "_EVENT_HANDLERS")

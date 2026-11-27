@@ -26,6 +26,7 @@ Evidence tiers:
     - armed-but-unresolved source (id == NULL_ID, match == 1) reports NOTHING:
       SetupInitialState:162 declines to count torps in exactly that case.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -33,6 +34,9 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from engine.appc import projectiles
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
+from tests.helpers import oracle_incoming
 
 
 NULL_ID = App.NULL_ID
@@ -56,8 +60,8 @@ def _clear_active_torps():
 
 def _ship(x=0.0, y=0.0, z=0.0):
     s = ShipClass()
-    s._hull = HullSubsystem("H")
-    s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("H"))
+    s.GetHull().SetMaxCondition(1000.0)
     s.SetWorldLocation(TGPoint3(x, y, z))
     _space.AddObjectToSet(s, f"Ship{id(s)}")
     return s
@@ -69,8 +73,8 @@ def _torp(pos, vel, source=None):
     shared set by hand."""
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(*pos)
-    t._velocity = TGPoint3(*vel)
-    t._source_ship = source
+    obj_members.put(t, _velocity=TGPoint3(*vel))
+    _sm.put(t, _source_ship=source)
     projectiles.register(t)
     if t.GetContainingSet() is None:
         _space.AddObjectToSet(t, f"Torp{t._id}")
@@ -209,7 +213,7 @@ def test_torpedo_get_velocity_tg_returns_a_copy():
     torp = _torp((0, 0, 0), (1.0, 2.0, 3.0))
     v = torp.GetVelocityTG()
     v.Subtract(TGPoint3(1.0, 2.0, 3.0))
-    assert (torp._velocity.x, torp._velocity.y, torp._velocity.z) == (1.0, 2.0, 3.0)
+    assert (_sm.get(torp, '_velocity').x, _sm.get(torp, '_velocity').y, _sm.get(torp, '_velocity').z) == (1.0, 2.0, 3.0)
 
 
 # ── Frames: a torpedo in another frame is never incoming ─────────────────────
@@ -229,6 +233,9 @@ def test_a_torpedo_in_another_frame_is_never_incoming():
         # ETA 2 s by raw numbers -- but QuickBattle is its own frame.
         torp = _torp((0, 100, 0), (0, -50, 0), source=shooter)
         assert torp.GetContainingSet() is qb
-        assert projectiles.is_incoming(observer, torp, 100.0, None, False) is False
+        assert oracle_incoming.is_incoming(observer, torp, 100.0, None, False) is False
+        # The engine's answer (the C incoming table) agrees.
+        assert torp.GetObjID() not in projectiles.incoming_ids(
+            observer, 100.0, App.NULL_ID, False)
     finally:
         App.g_kSetManager._sets.clear()

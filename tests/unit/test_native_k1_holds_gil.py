@@ -153,14 +153,49 @@ def source():
 
 
 def _bindings(source):
-    """{name: (code, raw)} for every m.def("combat_...") binding: its whole
-    m.def(...) call, stripped and raw."""
+    """{name: (code, raw)} for every m.def("combat_...") binding and the
+    sensor kernel's ("sensor_kernel_...", renamed off the prefix in T20
+    slice 20k-c): its whole m.def(...) call, stripped and raw. A binding
+    that IS a kernel binding's body (`&dauntless::host::kbind::<fn>`, T20
+    slice 20-I1a: the native drivers call the body, kernel_drivers.h), or
+    a lambda that checks the main thread and then calls that body alone
+    (the final review's m2: the check is the binding's, the drivers check
+    first themselves; nothing after the call, Ruling T20-48 M4), reads as
+    that body, so the binding's code is still the code it runs after the
+    check."""
     text, code = source
     out = {}
-    for m in re.finditer(r'm\.def\("(combat_\w+)"', text):
+    for m in re.finditer(r'm\.def\("((?:combat|sensor_kernel)_\w+)"', text):
         s, e = _call_span(code, m.start())
-        out[m.group(1)] = (code[s:e], text[s:e])
+        k = (re.search(r"&dauntless::host::kbind::(\w+)\b", code[s:e]) or
+             re.search(r"\{\s*dauntless::host::store_offmain::require_main\("
+                       r'"[^"]*"\);\s*(?:return\s+)?dauntless::host::kbind::'
+                       r"(\w+)\([^;{}]*\);\s*\}", code[s:e]))
+        out[m.group(1)] = (_kbind_body(source, k.group(1)) if k
+                           else (code[s:e], text[s:e]))
     return out
+
+
+def _kbind_body(source, name):
+    """(code, raw) of the kernel binding body `name`'s definition in
+    namespace kbind (host_bindings.cc), stripped and raw."""
+    text, code = source
+    ns = code.index("namespace dauntless::host::kbind {")
+    # (The closing comment is blanked in `code`; the offsets are equal.)
+    end = text.index("}  // namespace dauntless::host::kbind", ns)
+    found = [m for m in re.finditer(r"\b%s\([^;{]*\) \{" % re.escape(name),
+                                    code[ns:end])]
+    assert len(found) == 1, (name, len(found))
+    start = ns + found[0].end() - 1
+    depth = 0
+    for j in range(start, len(code)):
+        if code[j] == "{":
+            depth += 1
+        elif code[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[start:j + 1], text[start:j + 1]
+    raise AssertionError("unbalanced body: %s" % name)
 
 
 def _function(source, name):
@@ -316,7 +351,9 @@ def test_k4_cpython_stays_outside_the_release(source):
     _s, e = _call_span(code, at)
     for token in ("k4_counts()", "PyList_New(", "py::make_tuple("):
         assert code.index(token, e) > e, token
-    head = code[:at].split("-> py::object {", 1)[1]
+    # The body before the release (its first `{`: the lambda's, or since
+    # T20 slice 20-I2b the kbind function's the binding is).
+    head = code[:at].split("{", 1)[1]
     assert "py::" not in head and "Py" not in head, head
 
 
@@ -385,13 +422,18 @@ def test_no_other_combat_binding_releases_the_gil(source):
     bindings = _bindings(source)
     for name in ("combat_k0_begin", "combat_k1_begin_pump", "combat_k2_begin",
                  "combat_k3_begin", "combat_k4_eligible",
-                 "combat_can_detect"):
+                 "sensor_kernel_can_detect"):
         assert name in bindings, name
     for name, (code, _raw) in bindings.items():
         for token in _RELEASE_TOKENS:
             assert token not in code, (name, token)
         if name not in RELEASED:
             assert "released_compute" not in code, name
+    # The public sensor entries (raw, their own file) keep the GIL too.
+    entries = _strip((BINDINGS.parent / "sensor_queries.cc").read_text())
+    assert "py_can_detect" in entries and "cb::can_detect" in entries
+    for token in _RELEASE_TOKENS + ("released_compute",):
+        assert token not in entries, token
 
 
 def test_the_helper_releases_before_the_span_and_runs_only_compute(source):
@@ -555,3 +597,69 @@ def test_sites_enum_matches_timer_rows(source):
     for site, k, row in SITE_TIMERS:
         assert rows[k] == row, (site, k, rows[k], row)
     assert sorted(set(cases.values())) == list(range(kernels))
+
+
+# THE MAIN-THREAD RULE's place (CPA-53; final review m2, Ruling T20-48 M1):
+# each binding that runs a released compute (or opens the K3 session one
+# runs), the K1 session's raw entries and the incoming-torpedo table's
+# writers check the main thread as their FIRST statement. A source-order
+# check, as this file's release checks are: their off-main pins
+# (test_kernel_drivers_native.py OFF_MAIN) cannot arm a write for every
+# stage (an empty roster writes nothing either way).
+_MAIN_FIRST_LAMBDAS = (
+    "combat_k0_next", "combat_k1_next", "combat_k2_next", "combat_k3_begin",
+    "combat_k3_next", "combat_k3_apply_hits", "combat_k4_eligible",
+    "combat_tractor_force_step", "combat_coll_begin", "combat_coll_next",
+    "combat_motion_step", "combat_motion_step_rows", "combat_rock_drift_step",
+    "combat_defensive_cloak_step", "combat_warp_states_step",
+    "combat_subsys_run", "combat_nebula_step", "combat_radiation_step",
+    "torpedo_scan_add", "torpedo_scan_remove", "torpedo_scan_set_velocity",
+    "torpedo_scan_set_source", "torpedo_scan_set_group", "torpedo_scan_clear")
+# raw function -> (its file, the statements allowed before the check, the
+# check's normalised text)
+_MAIN_FIRST_FUNCTIONS = {
+    "system_fn": ("host_bindings.cc", (),
+                  'if (!main_first("combat_k1_session_system")) return nullptr;'),
+    "run_fn": ("host_bindings.cc", (),
+               'if (!main_first("combat_k1_session_run")) return nullptr;'),
+    "run": ("collision_stops.cc", (),
+            'store_offmain::require_main("collisions_run");'),
+    "pass_fn": ("proximity_pass.cc",
+                ('DAUNTLESS_REQUIRE_GIL("proximity_pass");',),
+                'dauntless::host::store_offmain::require_main("proximity_pass");'),
+}
+
+
+def _first_statements(text, code, brace, n):
+    """The first `n` statements after the body's "{" at `brace`: raw text,
+    whitespace collapsed (comments are blanked in `code`; an `if (...)
+    return x;` is one statement)."""
+    out, i = [], brace + 1
+    for _ in range(n):
+        j = code.index(";", i)
+        raw = re.sub(r"//[^\n]*", "", text[i:j + 1])   # the comments
+        out.append(re.sub(r"\s+", " ", raw).strip())
+        i = j + 1
+    return out
+
+
+@pytest.mark.parametrize("name", _MAIN_FIRST_LAMBDAS)
+def test_the_binding_checks_its_own_main_thread_first(source, name):
+    text, code = source
+    at = [m.start() for m in re.finditer(r'm\.def\("%s"' % name, text)]
+    assert len(at) == 1, (name, len(at))
+    first = _first_statements(text, code, code.index("{", at[0]), 1)[0]
+    assert first == ('dauntless::host::store_offmain::require_main("%s");'
+                     % name), (name, first)
+
+
+@pytest.mark.parametrize("fn", sorted(_MAIN_FIRST_FUNCTIONS))
+def test_the_raw_entry_checks_the_main_thread_first(fn):
+    file, before, check = _MAIN_FIRST_FUNCTIONS[fn]
+    text = (BINDINGS.parent / file).read_text()
+    code = _strip(text)
+    found = [m for m in re.finditer(r"\b%s\([^;{]*\) \{" % re.escape(fn), code)
+             if not code[:m.start()].rstrip().endswith((".", "->", "::"))]
+    assert len(found) == 1, (fn, len(found))
+    got = _first_statements(text, code, found[0].end() - 1, len(before) + 1)
+    assert got == list(before) + [check], (fn, got)

@@ -24,12 +24,21 @@ import math
 
 import pytest
 
-from engine.appc.combat import apply_hit, _shield_face_from_hit_point
+from _dauntless_host import combat_test_shield_face, handle_of
+from engine.appc.combat import apply_hit
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 FRONT, REAR, TOP, BOTTOM, LEFT, RIGHT = 0, 1, 2, 3, 4, 5
+
+
+def _shield_face_from_hit_point(ship, p):
+    """THE FACE RULE, the C the damage entry chooses by (damage.h
+    shield_face), on the ship's row."""
+    return combat_test_shield_face(handle_of(ship), (p.x, p.y, p.z))
 
 # Real Galaxy hull AABB half-extents in the units combat works in — world
 # units at GetScale() == 1, i.e. NIF x BC_MODEL_SCALE. Bubble semi-axes are
@@ -41,17 +50,17 @@ def _galaxy_with_powered_shields(face_max=1000.0):
     ship = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(20000.0)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxCondition(100.0)
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, face_max)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 4.0
+    obj_members.put(ship, _radius=4.0)
     # The cached hull box host_loop._cache_shield_hull_box installs at spawn.
     # Without it the chooser falls back to a raw-component compare and the
     # geometry below stops meaning anything.
-    ship._shield_hull_box = ((0.0, 0.0, 0.0), GALAXY_HALF)
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), GALAXY_HALF))
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 

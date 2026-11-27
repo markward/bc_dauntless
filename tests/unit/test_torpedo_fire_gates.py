@@ -9,6 +9,8 @@ backward at a forward target).  The stagger throttles same-tick multi-fire
 to one launch; the cone rejects tubes that can't physically point at the
 resolved aim point.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 from unittest.mock import patch
 
 import pytest
@@ -123,7 +125,7 @@ def test_fresh_system_first_shot_passes_stagger():
     """TorpedoSystem._last_system_fire_time inits to -1000.0 so a fresh
     system's first shot always satisfies the 0.5s gate."""
     ship, sys_, (t1, _) = make_ship_with_two_tubes()
-    assert sys_._last_system_fire_time == -1000.0
+    assert _sm.get(sys_, '_last_system_fire_time') == -1000.0
     advance_game_clock_to(0.0)
     with _patched_sound():
         assert t1.Fire(None, None) is True
@@ -226,7 +228,7 @@ def _h():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def test_resolve_aim_point_none_for_dead_target():

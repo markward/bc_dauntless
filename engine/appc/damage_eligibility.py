@@ -70,10 +70,7 @@ def update(ships) -> None:
     _native_combat.k4_update(player, ships)
 
 
-# K4 reads DEFAULT_MAX_ELIGIBLE and the weights from this module
-# (native_combat k4_update), handed over once they are defined.
-import sys as _sys  # noqa: E402
-
+# K4 (native_combat.k4_update, C since T20 slice 20-I2b) reads
+# DEFAULT_MAX_ELIGIBLE and the weights from this module by name at each
+# call, and stores its verdict through set_current.
 from engine.appc import native_combat as _native_combat  # noqa: E402
-
-_native_combat.k4_snapshot_stock(_sys.modules[__name__])

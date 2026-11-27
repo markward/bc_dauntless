@@ -13,6 +13,7 @@ setters are honoured so a mission can still suppress damage for a cutscene.
 Breakable components additionally require a hull larger than the maximum
 combat carve radius.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -21,10 +22,10 @@ from engine.appc import damage_geometry
 
 class FakeShip:
     def __init__(self, radius_gu):
-        self._radius = radius_gu
+        _sm.put(self, _radius=radius_gu)
 
     def GetRadius(self):
-        return self._radius
+        return _sm.get(self, '_radius')
 
 
 @pytest.fixture(autouse=True)

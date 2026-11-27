@@ -54,8 +54,15 @@ then re-install the native callouts (``_play_audio``, ``_emit_smoke``,
 ``after_wear``, ``record_hit``, ``log_swallowed``) with its stubs for the run
 and restore them after, observe the rest through D5's native presentation
 observer, and the P events through D1's draw log; the rows must not change.
+
+SINCE CHECKPOINT A SWEEP A2: ``after_wear`` and ``record_hit`` are C
+bodies (native/src/host/breakup_native.h), so their rows come from the
+part check's TEST-ONLY observers, which stand in for those bodies at
+HIT_PRESENT's calls (tests/helpers/part_check.py); the rows are unchanged.
 """
 from __future__ import annotations
+
+import contextlib
 
 from tests.helpers import contract_vectors as cv
 
@@ -113,13 +120,43 @@ SHIPS = {
 
 def set_eligible(w, labels) -> None:
     """The eligible ships: the stored id set AND their rows' obj_eligible,
-    as K4's verdict marks them (native_combat._k4_mark; D5 reads the row,
-    A1 concern 3). damage_eligibility.reset() clears both."""
+    as K4's verdict marks them (the K4 driver's marks, C since T20 slice
+    20-I2b: its TEST-ONLY test_k4_mark; D5 reads the row, A1 concern 3).
+    damage_eligibility.reset() clears both."""
+    import _dauntless_host as _h
     from engine.appc import damage_eligibility
     from engine.appc import native_combat as nc
     ships = [w.ships[lb] for lb in labels]
     damage_eligibility.set_current(id(s) for s in ships)
-    nc._k4_mark([nc.slot(s) for s in ships])
+    _h.test_k4_mark([nc._h.handle_of(s) for s in ships])
+
+
+@contextlib.contextmanager
+def world(mp):
+    """The corpus' World (real ships, real hulls), the player P, the
+    eligible ships marked, the clock pinned at 0; nothing spied (no
+    :func:`install`). The pins' world (tests/unit/test_hit_present_native.py,
+    tests/unit/test_part_check_seams.py)."""
+    import App
+    from engine.core.game import Game, _set_current_game
+    from tests.helpers import game_clock
+    from tests.helpers.headless_models import Models
+    _reset()
+    App.g_kSetManager._sets.clear()
+    try:
+        with Models(mp) as models:
+            w = World(mp, models)
+            w.raise_after_wear = False
+            game = Game()
+            game.SetPlayer(w.ships["P"])
+            _set_current_game(game)
+            set_eligible(w, [lb for lb, v in SHIPS.items() if v[2]])
+            game_clock.pin(mp, 0.0)
+            yield w
+    finally:
+        _reset()
+        _set_current_game(None)
+        App.g_kSetManager._sets.clear()
 
 
 def deliver(w, inputs) -> None:
@@ -175,13 +212,10 @@ class World:
         ship = _equipped_ship(20.0 * n, -3.0 * n)
         ship.SetName(label)
         if rock:
-            from engine.appc import native_combat
-            from engine.rocks.rock import RockClass
-            ship.__class__ = RockClass
-            # As engine.rocks.rock's own class switches do: the row's class
-            # facts (is_rock, which D5's body reads) follow the new class.
-            native_combat.reclassify(ship)
-            ship._become_rock()
+            from engine.rocks.rock import become_rock
+            # The rock flag (is_rock, which D5's body reads), then BECOME,
+            # as RockClass_Create does.
+            become_rock(ship)
         self.labels._by_id[id(ship)] = label
         self.labels._held.append(ship)
         self.ships[label] = ship
@@ -193,19 +227,21 @@ class World:
 
 def install(w):
     """The spies and stubs, retargeted by D5 (module docstring). The native
-    body looks each callout up on its module at the call, so the callouts
-    are stubbed where they live (``_play_audio``, ``_emit_smoke``,
-    ``hull_breakup.after_wear``, ``part_severance.record_hit``,
-    ``dev_mode.log_swallowed``); everything else it does is observed through
+    body looks its Python callouts up on their modules at the call, so those
+    are stubbed where they live (``_play_audio``, ``_emit_smoke``); the part
+    check and the severance (``hull_breakup.after_wear``,
+    ``part_severance.record_hit``) at their TEST-ONLY observers in place of
+    the C bodies, and at their module patches for a Python caller
+    (tests/helpers/part_check.py, checkpoint A sweep A2); its swallow
+    is seen at the C log's observer (tests/helpers/swallow_observer.py,
+    OVR-1 slice 4f); everything else it does is observed through
     the TEST-ONLY presentation observer (native/src/host/
     presentation_observer.h), rebuilt into the rows the deleted host_io /
     hit_vfx spies logged (their arguments as the Python passed them: hit_vfx
     points as TGPoint3s, the rest as tuples); P through D1's draw log."""
-    from engine import dev_mode
-    from engine.appc import (hit_feedback, hull_hit_smoke, hull_breakup,
-                             part_severance)
+    from engine.appc import hit_feedback, hull_hit_smoke
     from engine.appc.math import TGPoint3
-    from tests.helpers import presentation_observer
+    from tests.helpers import part_check, presentation_observer, swallow_observer
     mp = w.mp
 
     def pt(v):
@@ -245,18 +281,18 @@ def install(w):
         w.row("after_wear", w.labels.get(ship), w.iid(iid))
         if w.raise_after_wear:
             raise RuntimeError("armed after_wear")
-    mp.setattr(hull_breakup, "after_wear", after_wear)
-    mp.setattr(part_severance, "record_hit",
-               lambda ship, iid, bp, absorbed: w.row(
-                   "record_hit", w.labels.get(ship), w.iid(iid), bp,
-                   absorbed))
-    swallowed = dev_mode.log_swallowed
-
-    def log_w(context, exc=None, *a, **k):
-        w.row("swallowed", context, None if exc is None else type(
-            exc).__name__)
-        return swallowed(context, exc, *a, **k)
-    mp.setattr(dev_mode, "log_swallowed", log_w)
+    part_check.after_wear(mp, after_wear)
+    part_check.record_hit(mp,
+                          lambda ship, iid, bp, absorbed: w.row(
+                              "record_hit", w.labels.get(ship), w.iid(iid), bp,
+                              absorbed))
+    # Every swallow, Python's and native code's (the C log's TEST-ONLY
+    # observer, dev_log.h: native code calls it directly, OVR-1 slice 4f):
+    # the row, then the log.
+    swallow_observer.observe(
+        mp, lambda context, exc: w.row(
+            "swallowed", context,
+            None if exc is None else type(exc).__name__))
     cv.install_p_log(mp, w.log, ScriptedP())
 
 

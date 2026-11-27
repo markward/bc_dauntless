@@ -11,6 +11,8 @@ checked for a Python override or patch (spec 2026-11-15 §2.5).
 Pinned here: the native list against the real SDK loop on random scenes, a
 patched NeedToAvoid (SDK code) sending the whole call back to the SDK, and
 lDontAvoidTypes read from the instance on every call."""
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 import sys
 
@@ -26,7 +28,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet_Create, Sun_Create, _ProximityIteration
 from engine.appc.projectiles import Torpedo
 from engine.appc.ships import ShipClass
-from engine.rocks.rock import RockClass
+from tests.helpers import ai_fields
 
 try:
     import _dauntless_host as _h
@@ -87,7 +89,7 @@ def _pool():
     """One of every kind of object a near query can hand AvoidObstacles."""
     out = [_ship() for _ in range(18)]
     rock = _ship()
-    rock.__class__ = RockClass
+    _h._test_set_rock(rock, True)
     out.append(rock)
     out.append(Planet_Create(6.0, ""))
     out.append(Sun_Create(9.0, 1.0, 0.0, "", ""))
@@ -401,13 +403,13 @@ def test_a_node_the_scan_cannot_read_runs_the_sdk_loop_counted_no_mirror():
 
 
 def test_the_scan_reads_velocity_from_the_row_not_through_python():
-    """Stage 3c final review I-1: `_velocity` is an OwnedPoint, so a getattr
-    runs its Python `__get__` (two frames and a TGPoint3 per object). The
-    scan reads each ship's mirror row instead, as read_acceleration does,
-    with no Python call for `_velocity`, and decides as the SDK loop does
-    with the descriptor's values."""
-    import sys
-    from engine.appc import native_combat as nc
+    """Stage 3c final review I-1: the scan reads each ship's velocity from
+    its mirror row, as read_acceleration does, and decides as the SDK loop
+    does with the values Python reads. (`_velocity` is the object's native
+    record's member since C runtime phase 2 Task 8, with no descriptor: the
+    profile spy this test had on the deleted descriptor's `__get__` could
+    record nothing and left with the descriptor classes, T20 slice
+    20-G1.)"""
     rng = random.Random(20261114)
     ship = _ship(1.0)
     others = []
@@ -418,28 +420,15 @@ def test_the_scan_reads_velocity_from_the_row_not_through_python():
         others.append(o)
     ship.SetVelocity(TGPoint3(1.5, -2.0, 0.25))
     for o in [ship] + others:
-        assert "_nslot" in o.__dict__           # every ship has its row
+        assert handle_of(o) is not None           # every ship has its row
     inst = _inst(ship)
     psr = ship.GetRadius() * inst.fPersonalSpace
     want = _sdk_loop(inst, ship, psr, _ProximityIteration([ship] + others))
     assert 0 < len(want) < len(others)
 
-    get_code = nc._OwnedAggregate.__get__.__code__
-    reads = []
-
-    def spy(frame, event, arg):
-        if event == "call" and frame.f_code is get_code \
-                and frame.f_locals["self"]._name == "_velocity":
-            reads.append(frame.f_locals["obj"])
-
     it = _ProximityIteration([ship] + others)
-    sys.setprofile(spy)
-    try:
-        got = _h.combat_ai_avoid_scan(inst, ship, psr, it)
-    finally:
-        sys.setprofile(None)
+    got = _h.combat_ai_avoid_scan(inst, ship, psr, it)
     assert [id(o) for o in got] == [id(o) for o in want]
-    assert reads == []
 
 
 # ── Stage 4b Task 7: no reader contracts ────────────────────────────────────
@@ -468,18 +457,19 @@ def _python_calls(fn, *codes):
 
 def test_a_rock_is_read_natively_and_a_patched_getradius_is_not_seen(
         monkeypatch):
-    """RockClass has no GetRadius of its own: the scan reads its radius as
-    for any ship. A patch of RockClass.GetRadius (an App method) is not seen
-    by the native scan (the Appc contract), though the SDK loop sees it."""
+    """A rock (the flag; a ShipClass) has no GetRadius of its own: the scan
+    reads its radius as for any ship. A patch of ShipClass.GetRadius (an
+    App method) is not seen by the native scan (the Appc contract), though
+    the SDK loop sees it."""
     ship = _ship(1.0)
     inst = _inst(ship)
     rock = _ship(0.5)
-    rock.__class__ = RockClass
+    _h._test_set_rock(rock, True)
     rock.SetTranslateXYZ(0.0, 8.0, 0.0)
     psr = ship.GetRadius() * inst.fPersonalSpace
     assert _scan_both(inst, ship, [rock]) == []
-    monkeypatch.setattr(RockClass, "GetRadius", lambda self: 10.0,
-                        raising=False)
+    monkeypatch.setattr(ShipClass, "GetRadius",
+                        lambda self: 10.0 if self is rock else 1.0)
     assert _sdk_loop(inst, ship, psr, _ProximityIteration([rock])) == [rock]
     got, calls = _python_calls(
         lambda: _h.combat_ai_avoid_scan(inst, ship, psr,
@@ -519,7 +509,7 @@ def test_the_scan_reads_a_rowed_ships_radius_from_the_row():
     others = [_ship(0.5) for _ in range(3)]
     for i, o in enumerate(others):
         o.SetTranslateXYZ(4.0 * (i + 1), 0.0, 0.0)
-        assert "_nslot" in o.__dict__
+        assert handle_of(o) is not None
     psr = ship.GetRadius() * inst.fPersonalSpace
     before = _h._test_radius_row_reads()
     got = _h.combat_ai_avoid_scan(inst, ship, psr,
@@ -551,9 +541,9 @@ def test_the_scan_radius_is_get_radius_bit_for_bit(radius, scale):
 
 def test_the_scan_radius_memo_re_decides_when_the_type_changes():
     """The memo is per type and version tag: a ship of another class, and
-    a class attribute patched in and out, are each re-decided -- a shadowed
-    `_radius` is read through Python (no row read), the stock one from the
-    row again -- and every answer is GetRadius' to the bit."""
+    a class attribute patched in and out, are each re-decided -- and every
+    answer is the native record's (C runtime phase 2 Task 8: a class
+    attribute named `_radius` is not read), GetRadius' to the bit."""
 
     class _Shadowing(ShipClass):
         pass
@@ -565,12 +555,14 @@ def test_the_scan_radius_memo_re_decides_when_the_type_changes():
         before = _h._test_radius_row_reads()
         assert _h._test_read_radius(obj).hex() == obj.GetRadius().hex()
         assert _h._test_radius_row_reads() == before + 1
-    _Shadowing._radius = property(lambda self: 0.3)     # the tag moves
+    _sm.put(_Shadowing, _radius=property(lambda self: 0.3))     # the tag moves
     try:
+        # C runtime phase 2 Task 8: the radius is the native record's, so a
+        # class attribute of that name is read by neither (the record again).
         before = _h._test_radius_row_reads()
         got = _h._test_read_radius(odd)
-        assert _h._test_radius_row_reads() == before     # generic read
-        assert got.hex() == (0.3 * 3.0).hex() == odd.GetRadius().hex()
+        assert _h._test_radius_row_reads() == before + 1
+        assert got.hex() == (0.7 * 3.0).hex() == odd.GetRadius().hex()
     finally:
         del _Shadowing._radius
     before = _h._test_radius_row_reads()

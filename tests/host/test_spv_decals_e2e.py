@@ -33,6 +33,7 @@ from engine.appc import hull_decals
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.host_loop import BC_MODEL_SCALE, _world_matrix_from
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers.art_ship import ArtShip
 
 GAME_DATA = bc_assets.GAME_ROOT / "data"
 AMB_DIR = "data/Models/Ships/Ambassador"
@@ -92,7 +93,7 @@ def _init_host(label):
     return _dauntless_host
 
 
-class _FakeShip:
+class _FakeShip(ArtShip):
     """Identity transform at the origin: the real host instance is set to
     match exactly (`set_world_transform`), so `host_io.world_to_body`'s
     real inversion round-trips a synthetic body-frame hit."""
@@ -110,7 +111,7 @@ class _FakeShip:
         return 10.0
 
 
-class _OffsetShip:
+class _OffsetShip(ArtShip):
     """A ship in a set that is NOT the viewed one (the in-system-warp case):
     its world location is in its OWN set coordinates, and the renderer holds
     its instance at that point plus the set's view offset."""
@@ -118,7 +119,9 @@ class _OffsetShip:
     LOC = (1234.5, -2345.25, 345.75)
 
     def __init__(self, containing_set):
+        super().__init__()
         self._set = containing_set
+        self.SetTranslateXYZ(*self.LOC)     # the record's too: C reads it
 
     def GetContainingSet(self):
         return self._set

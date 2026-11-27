@@ -37,13 +37,13 @@
 //   1. the source finished (AudioSystem::is_finished, or no audio system:
 //      `_PlayingSound.is_live`'s rule) -> the record is dropped;
 //   2. the position (node_world_position's outcome), None -> dropped:
-//      ROW record: the owner gone -> None; its GetWorldLocation where the
-//      call reaches the stock fixed getter (method_getters' g_loc_verdicts)
-//      is the transform store's SIM position read here (no point built);
-//      a class or instance with its own GetWorldLocation is called by
-//      attribute, counted (python_locations). The owner's containing set by
-//      its GetContainingSet (the C slot getter; any other callable is
-//      called by attribute too, counted python_containing).
+//      ROW record: the owner gone -> None; its location is its C
+//      GetWorldLocation's transform store SIM position, read here (routed
+//      by TYPE, frames_rows.h sim_world_location: a class or instance with
+//      its own GetWorldLocation is never called). The owner's containing set:
+//      an ObjectClass's C GetContainingSet (a patch or an override seen by
+//      Python callers only; checkpoint A sweep A8c-4); only an owner that
+//      is no ObjectClass is asked by attribute, counted python_containing.
 //      NODE record: getattr(node, "GetWorldLocation", None); None -> None;
 //      the call raising an Exception -> None; a None point -> None; x / y /
 //      z read with getattr(..., None), each isinstance(int, float) or None;
@@ -54,7 +54,7 @@
 //      frames.offset_between(view, set) over the Set rows (frames_rows.h:
 //      one set zero, the same system frame the anchors' difference, else
 //      None -> dropped), a set with no live Set row or an unresolved frame
-//      asking frames.offset_between itself, counted (python_offsets); the
+//      a counted refusal (rowless_offsets; dropped: T20 slice 20-Xb X-2); the
 //      offset ADDED (so -0.0 + 0.0 rounds as Python's did);
 //   3. AudioSystem::set_position(pid, float(x), float(y), float(z));
 //   4. the velocity: (pos - prev) / dt with a previous position and dt >
@@ -98,8 +98,8 @@
 //                                     record
 //   audio_attached_node(pid) -> node | None
 //                                     the record's node (None: no record)
-//   audio_attach_counts() -> dict     python_nodes, python_locations,
-//                                     python_containing, python_offsets
+//   audio_attach_counts() -> dict     python_nodes, python_containing,
+//                                     rowless_offsets
 //   audio_attach_clear()              every record and count dropped
 #pragma once
 

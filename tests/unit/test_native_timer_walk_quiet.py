@@ -14,6 +14,7 @@ import sys
 import _dauntless_host as _h
 from engine.appc.events import TGEvent_Create, TGEventManager
 from engine.appc.timers import TGTimer_Create, TGTimerManager
+from tests.helpers import event_posts
 
 TICK = 1.0 / 60.0
 
@@ -59,13 +60,16 @@ def test_a_due_delivery_runs_under_the_delivery_label():
     timers[1].SetTimerStart(0.0)                 # the only one due
     seen = []
 
-    def add_event(ev):
+    def add_event(ev, _orig):
         seen.append((ev, _h.native_context()))
 
-    mgr._event_manager.AddEvent = add_event
-    calls = _frames_during(mgr.tick, TICK)
+    with event_posts.observing(add_event, mgr._event_manager):
+        calls = _frames_during(mgr.tick, TICK)
     assert seen == [(timers[1].GetEvent(), "delivery")]
-    assert [name for _f, name in calls] == ["add_event"]
+    # The post reaches the spy through the TEST-ONLY post observer (Ruling
+    # OVR-5): its own frames are the test seam's, not the walk's.
+    assert [name for f, name in calls
+            if f != event_posts.__file__] == ["add_event"]
     assert _h.native_context() is None           # popped after the delivery
 
 
@@ -75,11 +79,12 @@ def test_the_label_is_popped_when_a_delivery_raises():
     def add_event(_ev):
         raise RuntimeError("handler")
 
-    mgr._event_manager.AddEvent = add_event
-    try:
-        mgr.tick(TICK)
-    except RuntimeError:
-        pass
-    else:
-        raise AssertionError("the handler's raise must propagate")
+    with event_posts.observing(lambda ev, _orig: add_event(ev),
+                               mgr._event_manager):
+        try:
+            mgr.tick(TICK)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("the handler's raise must propagate")
     assert _h.native_context() is None

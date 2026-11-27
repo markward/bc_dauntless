@@ -11,18 +11,24 @@ These guard the geometry against regressing to the old left-handed derivation
 (which lit the opposite-side bank and raked the beam through the firing ship's
 own hull). See docs/superpowers/plans/2026-06-18-render-handedness-unmirror.md.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import PhaserProperty
-from engine.appc.subsystems import PhaserBank, subsystem_world_position
-from engine.appc.weapon_subsystems import _emitter_in_arc, _resolve_bank_aim_world
+from engine.appc.subsystems import PhaserBank
+from _dauntless_host import subsystem_world_position
+from engine.appc.weapon_subsystems import _emitter_in_arc
+from _dauntless_host import weapon_bank_aim_world as _resolve_bank_aim_world
+from tests.helpers.art_ship import ArtShip
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, R):
+        super().__init__()
         self._loc = TGPoint3(0.0, 0.0, 0.0)
         self._R = R
+        self.SetMatrixRotation(R)           # the record's too: C reads it
     def GetWorldLocation(self):
         return self._loc
     def GetWorldRotation(self):
@@ -67,7 +73,7 @@ def _bank(name, forward, arc_height, ship, arc_width=(-1.396263, 1.396263)):
     p.SetArcWidthAngles(*arc_width)
     p.SetArcHeightAngles(*arc_height)
     b.SetProperty(p)
-    b._parent_ship = ship
+    _sm.put(b, _parent_ship=ship)
     return b
 
 

@@ -27,6 +27,7 @@ the value both walkers agreed on when it was recorded (native App layer
 Stage 7c, spec §10.3 step 3;
 ``tests/fixtures/ai_walk_vectors/test_ai_node_memos/``).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import inspect
 import sys
@@ -46,10 +47,13 @@ from engine.appc.ai_driver import US_ACTIVE, US_DORMANT
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from tests.helpers import ai_walk_vectors as awv
+from tests.helpers import ai_fields
+from tests.helpers import glue_observers
+from tests.helpers import ship_members
 
 
 def slot(o) -> int:
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def read(o, key):
@@ -97,7 +101,7 @@ class _Counted:
 
 def _cond(status):
     c = TGCondition()
-    c._status = status
+    ai_fields.set(c, "_status", status)
     return c
 
 
@@ -123,7 +127,7 @@ def test_a_memo_hit_calls_the_evalfunc_once():
     for _ in range(5):
         _refresh(c)
     assert f.calls == 1
-    assert c._status == US_ACTIVE
+    assert ai_fields.attr(c, "_status") == US_ACTIVE
 
 
 def test_a_native_memo_hit_runs_no_python():
@@ -168,16 +172,16 @@ def test_native_misses_write_the_rows_without_the_descriptors():
     t = _cond(1)
     c = _conditional([t], f)
     _refresh(c)                                 # the verdict is taken
-    t._status = 0
+    ai_fields.set(t, "_status", 0)
     binding, g = ai_driver._aitree_refresh_conditional, ai_driver._GLOBALS
     mods = _modules_called(lambda: binding(c, g))
-    assert f.calls == 2 and c._evalfn_cache[1] == (0,)
+    assert f.calls == 2 and ai_fields.attr(c, "_evalfn_cache")[1] == (0,)
     assert "engine.appc.native_combat" not in mods, mods
     pre = _bare_pre()
     ai_driver.tick_ai(pre, 0.0)
     pre.SetPreprocessingMethod(_Inst(), "Other")
     mods = _modules_called(lambda: ai_driver.tick_ai(pre, 1.0))
-    assert pre._preprocess_arity_cache[1:] == ("Other", 0)
+    assert ai_fields.attr(pre, "_preprocess_arity_cache")[1:] == ("Other", 0)
     assert "inspect" in mods
     assert "engine.appc.native_combat" not in mods, mods
 
@@ -194,9 +198,9 @@ def _memo_entries_run():
     c = _conditional([t, u], f)
     views = []
     for status in (1, 0, 0, 5):
-        t._status = status
+        ai_fields.set(t, "_status", status)
         _refresh(c)
-        views.append(getattr(c, "_evalfn_cache", None))
+        views.append(ai_fields.attr(c, "_evalfn_cache", None))
     return f.calls, [None if v is None else v[1:] for v in views]
 
 
@@ -217,7 +221,7 @@ def test_a_new_evalfunc_misses():
     _refresh(c)
     _refresh(c)
     assert (f.calls, g.calls) == (1, 1)
-    assert c._status == US_DORMANT
+    assert ai_fields.attr(c, "_status") == US_DORMANT
 
 
 def test_a_changed_status_misses():
@@ -225,20 +229,20 @@ def test_a_changed_status_misses():
     t = _cond(1)
     c = _conditional([t], f)
     _refresh(c)
-    t._status = 0
+    ai_fields.set(t, "_status", 0)
     _refresh(c)
     _refresh(c)
     assert f.calls == 2
-    assert c._evalfn_cache[1] == (0,)
+    assert ai_fields.attr(c, "_evalfn_cache")[1] == (0,)
 
 
 def test_the_view_reads_back_fn_key_status():
     f = _Counted()
     c = _conditional([_cond(1), _cond(-7)], f)
     with pytest.raises(AttributeError):
-        c._evalfn_cache
+        ai_fields.attr(c, "_evalfn_cache")
     _refresh(c)
-    view = c._evalfn_cache
+    view = ai_fields.attr(c, "_evalfn_cache")
     assert view == (f, (1, -7), US_ACTIVE)
     assert view[0] is f and type(view[1]) is tuple and type(view[2]) is int
     assert read(c, "ain_memo_set") == 1
@@ -258,12 +262,12 @@ def test_a_bool_status_is_its_int_in_the_key():
     t = _cond(0)
     c = _conditional([t], f)
     _refresh(c)
-    t._status = True
-    assert t._status == 1 and type(t._status) is int
+    ai_fields.set(t, "_status", True)
+    assert ai_fields.attr(t, "_status") == 1 and type(ai_fields.attr(t, "_status")) is int
     _refresh(c)
     assert f.calls == 2 and f.args[-1] == (1,)
     assert type(f.args[-1][0]) is int
-    assert c._evalfn_cache[1] == (1,)
+    assert ai_fields.attr(c, "_evalfn_cache")[1] == (1,)
     assert read(c, "ain_memo_set") == 1
     _refresh(c)
     assert f.calls == 2                         # a hit on (1,)
@@ -279,10 +283,10 @@ def test_a_status_the_row_cannot_hold_is_refused(value):
     c = _conditional([t], f)
     _refresh(c)
     with pytest.raises(TypeError):
-        t._status = value
-    assert t._status == 0
+        ai_fields.set(t, "_status", value)
+    assert ai_fields.attr(t, "_status") == 0
     _refresh(c)
-    assert f.calls == 1 and c._evalfn_cache[1] == (0,)
+    assert f.calls == 1 and ai_fields.attr(c, "_evalfn_cache")[1] == (0,)
 
 
 def test_a_status_the_row_cannot_hold_stores_no_entry():
@@ -294,7 +298,7 @@ def test_a_status_the_row_cannot_hold_stores_no_entry():
     assert ai_driver._eval_conditional(c, f, [1]) == 2 ** 70
     assert f.calls == 2
     with pytest.raises(AttributeError):
-        c._evalfn_cache
+        ai_fields.attr(c, "_evalfn_cache")
     assert read(c, "ain_memo_set") == 0
 
 
@@ -313,40 +317,43 @@ def test_the_memo_keeps_its_function_alive():
     _refresh(c)
     gc.collect()
     assert r() is None
-    assert c._evalfn_cache[0] is other
+    assert ai_fields.attr(c, "_evalfn_cache")[0] is other
 
 
 def test_a_memo_write_must_be_a_triple():
     c = ConditionalAI()
     with pytest.raises(TypeError):
-        c._evalfn_cache = (1, 2)
+        ai_fields.set(c, "_evalfn_cache", (1, 2))
     with pytest.raises(TypeError):
-        c._evalfn_cache = None
+        ai_fields.set(c, "_evalfn_cache", None)
     with pytest.raises(AttributeError):
-        c._evalfn_cache
+        ai_fields.attr(c, "_evalfn_cache")
 
 
-def test_a_memo_written_before_configure_moves_into_the_row():
+def test_a_memo_written_before_configure_is_the_records_at_once():
+    """C runtime phase 2 Task 17: the record exists from the C __init__, so
+    a memo written before configure() is in it at once, its keep beside
+    it."""
     native_combat._unconfigure()
     f = _Counted()
     c = ConditionalAI()
-    c._evalfn_cache = (f, (3, 4), US_ACTIVE)
-    assert c.__dict__["_evalfn_cache"] == (f, (3, 4), US_ACTIVE)  # owned-guard: row-less: the dict
+    ai_fields.set(c, "_evalfn_cache", (f, (3, 4), US_ACTIVE))
+    assert "_evalfn_cache" not in c.__dict__  # owned-guard: a member
     native_combat.configure({})
-    assert "_evalfn_cache" not in c.__dict__  # owned-guard: the owned invariant
     assert read(c, "ain_memo_key") == [3, 4]
-    assert c._evalfn_cache == (f, (3, 4), US_ACTIVE)
+    assert ai_fields.attr(c, "_evalfn_cache") == (f, (3, 4), US_ACTIVE)
     assert c.__dict__["_evalfn_cache_keep"] is f
 
 
-def test_forget_rows_hands_the_memo_back():
+def test_forget_rows_keeps_the_memo():
+    """The record survives the per-test reset (Task 17): the memo too."""
     f = _Counted()
     c = ConditionalAI()
-    c._evalfn_cache = (f, (1,), US_DORMANT)
+    ai_fields.set(c, "_evalfn_cache", (f, (1,), US_DORMANT))
     native_combat.forget_rows()
-    assert c.__dict__["_evalfn_cache"] == (f, (1,), US_DORMANT)  # owned-guard: row-less: the dict
-    assert "_evalfn_cache_keep" not in c.__dict__
-    assert c._evalfn_cache[0] is f
+    assert "_evalfn_cache" not in c.__dict__  # owned-guard: a member
+    assert c.__dict__["_evalfn_cache_keep"] is f
+    assert ai_fields.attr(c, "_evalfn_cache") == (f, (1,), US_DORMANT)
 
 
 def _module_eval(*statuses):
@@ -356,19 +363,19 @@ def _module_eval(*statuses):
 def test_a_pickle_carries_the_memo_not_its_keep():                  # R13
     import pickle
     c = ConditionalAI()
-    c._evalfn_cache = (_module_eval, (1, 2), US_ACTIVE)
+    ai_fields.set(c, "_evalfn_cache", (_module_eval, (1, 2), US_ACTIVE))
     pre = PreprocessingAI()
-    pre._preprocess_arity_cache = (_module_eval, "Update", 1)
+    ai_fields.set(pre, "_preprocess_arity_cache", (_module_eval, "Update", 1))
     c2 = pickle.loads(pickle.dumps(c))
-    assert c2._evalfn_cache == (_module_eval, (1, 2), US_ACTIVE)
+    assert ai_fields.attr(c2, "_evalfn_cache") == (_module_eval, (1, 2), US_ACTIVE)
     assert slot(c2) != slot(c) and read(c2, "ain_memo_key") == [1, 2]
     assert c2.__dict__["_evalfn_cache_keep"] is _module_eval
     pre2 = pickle.loads(pickle.dumps(pre))
-    assert pre2._preprocess_arity_cache == (_module_eval, "Update", 1)
+    assert ai_fields.attr(pre2, "_preprocess_arity_cache") == (_module_eval, "Update", 1)
     assert read(pre2, "ain_arity_set") == 1
     bare = pickle.loads(pickle.dumps(ConditionalAI()))
     with pytest.raises(AttributeError):
-        bare._evalfn_cache
+        ai_fields.attr(bare, "_evalfn_cache")
 
 
 # ── the arity cache (R8) ─────────────────────────────────────────────────────
@@ -404,7 +411,7 @@ def test_arity_hit_after_one_probe(monkeypatch):
     for t in range(5):
         ai_driver.tick_ai(pre, float(t))
     assert len(seen) == 1
-    view = pre._preprocess_arity_cache
+    view = ai_fields.attr(pre, "_preprocess_arity_cache")
     assert view == (pre._preprocessing_instance, "Update", 1)
     assert view[0] is pre._preprocessing_instance
     assert read(pre, "ain_arity_set") == 1
@@ -423,11 +430,11 @@ def test_arity_misses_on_a_new_instance_or_method(monkeypatch):
     ai_driver.tick_ai(pre, 2.0)
     ai_driver.tick_ai(pre, 3.0)
     assert len(seen) == 2
-    pre._preprocessing_method = "Other"
+    ai_fields.set(pre, "_preprocessing_method", "Other")
     ai_driver.tick_ai(pre, 4.0)
     ai_driver.tick_ai(pre, 5.0)
     assert len(seen) == 3
-    assert pre._preprocess_arity_cache[1:] == ("Other", 0)
+    assert ai_fields.attr(pre, "_preprocess_arity_cache")[1:] == ("Other", 0)
 
 
 class _RebindProbe:
@@ -462,13 +469,14 @@ def test_a_method_rebound_mid_visit_misses_the_arity_cache(monkeypatch):
     pre.SetPreprocessingMethod(inst, "Other")
     armed = []
 
-    def ensure(i):
+    def ensure(i, _body):
         if armed:
-            pre._preprocessing_method = "Other"
-    monkeypatch.setattr(ai_driver, "_ensure_select_target_initialized",
-                        ensure)
+            ai_fields.set(pre, "_preprocessing_method", "Other")
+    # the walk calls the C body directly (Ruling OVR-1): its stand-in is
+    # the TEST-ONLY observer
+    glue_observers.observe_select(ensure)
     ai_driver.tick_ai(pre, 0.0)
-    pre._preprocessing_method = "Update"
+    ai_fields.set(pre, "_preprocessing_method", "Update")
     armed.append(True)
     ai_driver.tick_ai(pre, 1.0)
     assert inst.seen == [("Other",), ("Update", 2.0)]
@@ -490,26 +498,26 @@ def test_the_arity_cache_keeps_its_instance_alive():
 def test_an_arity_write_must_be_a_triple():
     pre = PreprocessingAI()
     with pytest.raises(TypeError):
-        pre._preprocess_arity_cache = ("x",)
+        ai_fields.set(pre, "_preprocess_arity_cache", ("x",))
     with pytest.raises(AttributeError):
-        pre._preprocess_arity_cache
+        ai_fields.attr(pre, "_preprocess_arity_cache")
 
 
 def test_a_method_that_is_not_a_str_stores_no_arity_entry():
     pre = PreprocessingAI()
-    pre._preprocess_arity_cache = (_Inst(), 5, 0)
+    ai_fields.set(pre, "_preprocess_arity_cache", (_Inst(), 5, 0))
     with pytest.raises(AttributeError):
-        pre._preprocess_arity_cache
+        ai_fields.attr(pre, "_preprocess_arity_cache")
     assert read(pre, "ain_arity_set") == 0
 
 
-def test_forget_rows_hands_the_arity_cache_back():
+def test_forget_rows_keeps_the_arity_cache():
     pre = PreprocessingAI()
     inst = _Inst()
-    pre._preprocess_arity_cache = (inst, "Update", 1)
+    ai_fields.set(pre, "_preprocess_arity_cache", (inst, "Update", 1))
     native_combat.forget_rows()
-    assert pre.__dict__["_preprocess_arity_cache"] == (inst, "Update", 1)  # owned-guard: row-less: the dict
-    assert "_preprocess_arity_cache_keep" not in pre.__dict__
+    assert ai_fields.attr(pre, "_preprocess_arity_cache") == (inst, "Update", 1)
+    assert pre.__dict__["_preprocess_arity_cache_keep"] is inst
 
 
 # ── the SelectTarget latch (R14) ─────────────────────────────────────────────
@@ -519,8 +527,8 @@ def _ship_in_set():
     pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ship, "Ours")
     return ship
 
@@ -545,13 +553,14 @@ def _select_pre(inst):
 
 
 def _spy_ensure(monkeypatch):
-    real = ai_driver._ensure_select_target_initialized
+    """The walk's calls of the C body (Ruling OVR-1: through its TEST-ONLY
+    observer, never a patch of the ai_driver name), each run."""
     calls = []
 
-    def ensure(inst):
+    def ensure(inst, body):
         calls.append(inst)
-        return real(inst)
-    monkeypatch.setattr(ai_driver, "_ensure_select_target_initialized", ensure)
+        return body(inst)
+    glue_observers.observe_select(ensure)
     return calls
 
 
@@ -578,7 +587,7 @@ def test_the_class_flag_is_three_way():
                        (Dyn(), 2), (Getattribute(), 2), (Static(), 2),
                        (NotCallable(), 0), (CallableObject(), 1),
                        (_AIScriptInstance(pre), 2)):
-        pre._preprocessing_instance = inst
+        ai_fields.set(pre, "_preprocessing_instance", inst)
         assert read(pre, "ain_pre_inst_damage_event") == flag, type(inst)
 
 
@@ -621,7 +630,7 @@ def test_a_latched_node_reads_nothing(monkeypatch):
     for t in range(3, 6):
         ai_driver.tick_ai(pre, float(t))
     assert len(calls) == 1
-    pre._preprocessing_instance = inst
+    ai_fields.set(pre, "_preprocessing_instance", inst)
     ai_driver.tick_ai(pre, 7.0)
     assert len(calls) == 2
 
@@ -642,12 +651,11 @@ def _script_instance_run(monkeypatch, n):
     so the gate passes every visit and the init returns early (no ship from
     the stub pCodeAI), never setting the sentinel."""
     calls = []
-    monkeypatch.setattr(ai_driver, "_ensure_select_target_initialized",
-                        lambda inst: calls.append(inst))
+    glue_observers.observe_select(lambda inst, _body: calls.append(inst))
     pre = PreprocessingAI_Create(_ship_in_set(), "Lazy")
     inst = pre.GetPreprocessingInstance()
     assert type(inst) is _AIScriptInstance
-    pre._preprocessing_method = "Update"
+    ai_fields.set(pre, "_preprocessing_method", "Update")
     statuses = []
     for t in range(n):
         statuses.append(ai_driver.tick_ai(pre, float(t)))

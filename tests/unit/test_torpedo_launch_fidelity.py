@@ -10,15 +10,16 @@ all resolve through production code, not doubles) — only the projectile
 module (mod.GetLaunchSpeed) is faked, so the test can pin an exact speed
 without depending on PhotonTorpedo.py's authored 19.0.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
 
-from engine.appc import projectiles
 from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGPoint3
 
 from tests.helpers.torpedo_fixtures import system_with_tubes, LiveTarget
+from tests.helpers import register_spy
 
 
 SKEW = 0.033   # audited .rdata constant, fixed sign, local frame
@@ -28,20 +29,18 @@ SKEW = 0.033   # audited .rdata constant, fixed sign, local frame
 def spawned(monkeypatch):
     """Every torpedo the launches register (at their SPAWN delivery)."""
     out = []
-    real = projectiles.register
-
-    def spy(torp, *a, **kw):
-        out.append(torp)
-        return real(torp, *a, **kw)
-    monkeypatch.setattr(projectiles, "register", spy)
+    register_spy.before(monkeypatch, lambda torp, *a: out.append(torp))
     return out
 
 
 def _launch_speed():
     """The stock photon's launch speed (the fixture tubes' slot-0 script),
     as the launch cache holds it."""
+    import _dauntless_host as _h
     mod = ws._resolve_projectile_module("Tactical.Projectiles.PhotonTorpedo")
-    return ws.tube_launch_params(mod)[1]
+    # tube_launch_params is C (launch_cache.h; T20 slice 20-I2a, Ruling
+    # T20-9 I2-2): its TEST-ONLY binding.
+    return _h.test_tube_launch_params(mod)[1]
 
 
 def _fire_and_capture(spawned, tube_direction, tube_right, ship_vel,
@@ -70,7 +69,7 @@ def test_targeted_launch_ignores_target_position(spawned):
     torp = _fire_and_capture(spawned, tube_direction=TGPoint3(0, 1, 0),
                              tube_right=TGPoint3(1, 0, 0),
                              ship_vel=TGPoint3(0, 0, 0))
-    v = torp._velocity
+    v = _sm.get(torp, '_velocity')
     speed = v.Length()
     assert abs(v.y / speed - 1.0) < 1e-6      # straight out the tube
     assert abs(v.x) < 1e-6 and abs(v.z) < 1e-6
@@ -80,8 +79,8 @@ def test_velocity_inherits_ship_motion(spawned):
     torp = _fire_and_capture(spawned, tube_direction=TGPoint3(0, 1, 0),
                              tube_right=TGPoint3(1, 0, 0),
                              ship_vel=TGPoint3(3.0, 0, 0))
-    assert abs(torp._velocity.x - 3.0) < 1e-6
-    assert abs(torp._velocity.y - _launch_speed()) < 1e-6
+    assert abs(_sm.get(torp, '_velocity').x - 3.0) < 1e-6
+    assert abs(_sm.get(torp, '_velocity').y - _launch_speed()) < 1e-6
 
 
 def test_skew_perturbs_local_direction_fixed_sign(spawned):
@@ -91,11 +90,11 @@ def test_skew_perturbs_local_direction_fixed_sign(spawned):
     skewed = _fire_and_capture(spawned, TGPoint3(0, 1, 0), TGPoint3(1, 0, 0),
                                TGPoint3(0, 0, 0), skew=True)
     # +0.033 x Right -> positive x component, same speed.
-    assert skewed._velocity.x > 0
+    assert _sm.get(skewed, '_velocity').x > 0
     expected = math.atan2(SKEW, 1.0)
-    got = math.atan2(skewed._velocity.x, skewed._velocity.y)
+    got = math.atan2(_sm.get(skewed, '_velocity').x, _sm.get(skewed, '_velocity').y)
     assert abs(got - expected) < 1e-6
-    assert abs(skewed._velocity.Length() - straight._velocity.Length()) < 1e-6
+    assert abs(_sm.get(skewed, '_velocity').Length() - _sm.get(straight, '_velocity').Length()) < 1e-6
 
 
 def test_target_lock_still_stamped_but_not_used_for_velocity(spawned):
@@ -106,7 +105,7 @@ def test_target_lock_still_stamped_but_not_used_for_velocity(spawned):
     torp = _fire_and_capture(spawned, tube_direction=TGPoint3(0, 1, 0),
                              tube_right=TGPoint3(1, 0, 0),
                              ship_vel=TGPoint3(0, 0, 0))
-    target = torp._target_ship
+    target = _sm.get(torp, '_target_ship')
     assert target is not None and target.GetName() == "Target"
-    v = torp._velocity
+    v = _sm.get(torp, '_velocity')
     assert abs(v.x) < 1e-6 and abs(v.z) < 1e-6   # straight out regardless

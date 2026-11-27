@@ -5,6 +5,7 @@ dict the sync pruned per frame before Task D1 (``ship_glow_controllers``,
 registration (``native_render_feed._emit_reg``), and, at the roster's door,
 its native ship cache and emitter store. One assertion each. Boots nothing.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import _dauntless_host as _h
 import pytest
 
@@ -22,7 +23,7 @@ def _live():
 
 
 def _populate(session, ship, iid):
-    h = ship.__dict__["_nslot"]
+    h = handle_of(ship)
     session.ship_instances[ship] = iid
     session.ship_glow_controllers[iid] = object()
     session.emissive_scales[iid] = 2.0

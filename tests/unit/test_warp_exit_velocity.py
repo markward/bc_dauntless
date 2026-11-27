@@ -12,77 +12,86 @@ zeroed.
 Not a default we get to pick. Do not re-introduce a "preserve throttle" rule
 because it feels better to fly.
 """
-from engine.appc.math import TGPoint3
+import math
+
+import App
+from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.warp import _PlacePlayerAction
 
 
-class _Placed:
-    """Ship double: PlaceObjectByName installs a new heading, as the real
-    placement does. Only the surface _do_play touches."""
-    def __init__(self, speed, heading):
-        self._current_speed = speed
-        self._heading = heading
-        self._velocity = TGPoint3(0.0, 0.0, 0.0)
-        self.placed_as = None
-    def GetName(self): return "player"
-    def PlaceObjectByName(self, name): self.placed_as = name
-    def GetWorldForwardTG(self): return self._heading
-    def SetVelocity(self, v): self._velocity = v
-    # The engine's own publish (PhysicsObjectClass._publish_velocity).
-    _publish_velocity = SetVelocity
-    def GetVelocity(self): return self._velocity
+def teardown_function(_):
+    App.g_kSetManager._sets.clear()
 
 
-class _Set:
-    def __init__(self): self.added = []
-    def GetObject(self, name): return None
-    def RemoveObjectFromSet(self, name): pass
-    def AddObjectToSet(self, obj, name): self.added.append(name)
+def _space_set(name):
+    pSet = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pSet, name)
+    return pSet
 
 
-def _run(monkeypatch, ship, dest_name="dest"):
-    import App
-    dest = _Set()
+def _ship(velocity, heading_rot=None):
+    """A real ship (it has a native record: the arrival is C, travel_native's
+    warp_arrive_at_rest, and refuses a record-less double) carrying
+    `velocity` into the warp. Its PlaceObjectByName installs `heading_rot`,
+    as the real placement turns the ship onto the marker's facing."""
+    src = _space_set("Src")
+    ship = App.ShipClass_Create()
+    ship.SetName("player")
+    src.AddObjectToSet(ship, "player")
+    ship.SetVelocity(TGPoint3(*velocity))
+    v = ship.GetVelocity()
+    assert (v.x, v.y, v.z) == tuple(velocity)   # the carried-in vector is real
+    ship.placed_as = []
 
-    from engine.appc.sets import SetManager
+    def _place(name):
+        ship.placed_as.append(name)
+        if heading_rot is not None:
+            ship.SetMatrixRotation(heading_rot)
+    ship.PlaceObjectByName = _place
+    return ship
 
-    class _SetMgr(SetManager):  # a SetManager: the proximity pass reads its _set_dict
-        def GetSet(self, name): return dest if name == dest_name else None
 
-    monkeypatch.setattr(App, "g_kSetManager", _SetMgr(), raising=False)
+def _run(ship, dest_name="dest"):
+    dest = _space_set(dest_name)
     _PlacePlayerAction(ship, dest_name, "placement_a")._do_play()
+    assert ship.placed_as == ["placement_a"]
+    assert dest.GetObject("player") is ship
     return dest
 
 
-def test_arrival_velocity_is_the_zero_vector(monkeypatch):
+def test_arrival_velocity_is_the_zero_vector():
     """All three components zeroed, regardless of throttle carried in."""
-    ship = _Placed(speed=4.0, heading=TGPoint3(0.0, 1.0, 0.0))
-    _run(monkeypatch, ship)
+    ship = _ship((0.0, 4.0, 0.0))
+    _run(ship)
     v = ship.GetVelocity()
     assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
 
 
-def test_heading_does_not_leak_into_arrival_velocity(monkeypatch):
+def test_heading_does_not_leak_into_arrival_velocity():
     """Guards the specific error this replaced: velocity re-aimed along the
     placement's facing. A ship arriving pointing +X must still be at rest."""
-    ship = _Placed(speed=3.0, heading=TGPoint3(1.0, 0.0, 0.0))
-    _run(monkeypatch, ship)
+    R = TGMatrix3()
+    R.MakeZRotation(-math.pi / 2.0)            # nose +Y -> +X
+    ship = _ship((0.0, 3.0, 0.0), heading_rot=R)
+    _run(ship)
+    f = ship.GetWorldForwardTG()
+    assert abs(f.x - 1.0) < 1e-6               # the placement did turn it
     v = ship.GetVelocity()
     assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
 
 
-def test_a_stopped_ship_arrives_stopped(monkeypatch):
-    ship = _Placed(speed=0.0, heading=TGPoint3(0.0, 1.0, 0.0))
-    _run(monkeypatch, ship)
+def test_a_stopped_ship_arrives_stopped():
+    ship = _ship((0.0, 0.0, 0.0))
+    _run(ship)
     v = ship.GetVelocity()
     assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
 
 
-def test_no_destination_set_leaves_velocity_untouched(monkeypatch):
+def test_no_destination_set_leaves_velocity_untouched():
     """Existing no-op path must stay a no-op — do not stamp velocity on a ship
     that never moved."""
-    ship = _Placed(speed=5.0, heading=TGPoint3(0.0, 1.0, 0.0))
-    ship.SetVelocity(TGPoint3(9.0, 9.0, 9.0))
+    ship = _ship((9.0, 9.0, 9.0))
     _PlacePlayerAction(ship, "", "placement_a")._do_play()
     v = ship.GetVelocity()
     assert (v.x, v.y, v.z) == (9.0, 9.0, 9.0)
+    assert ship.placed_as == []

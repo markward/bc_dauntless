@@ -7,6 +7,7 @@ and the renderer resolves them to world through the hull's own matrix. See
 `.superpowers/sdd/2026-07-29-subsystem-light-emitters/task-5-brief.md` and
 `.superpowers/sdd/2026-09-16-instance-attached-emitter-lights/task-4-brief.md`.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -19,6 +20,7 @@ from engine.host_loop import (
     _build_emitter_light_render_data,
     _build_ship_emitter_cache,
 )
+from tests.helpers.art_ship import ArtShip, place
 
 
 def _point_prop(position, color=(1.0, 0.5, 0.25), radius=3.0, intensity=2.5):
@@ -58,14 +60,14 @@ class _Sub:
 
     def __init__(self, prop, destroyed=False, disabled=False):
         self._prop = prop
-        self._destroyed = destroyed
+        _sm.put(self, _destroyed=destroyed)
         self._disabled = disabled
 
     def GetProperty(self):
         return self._prop
 
     def IsDestroyed(self):
-        return self._destroyed
+        return _sm.get(self, '_destroyed')
 
     def IsDisabled(self):
         return self._disabled
@@ -78,12 +80,20 @@ def _bind_viewed_set():
     release_viewed_set()
 
 
-class _Ship:
-    """Fake ship: only the getters the producer/cache-build actually touch."""
+class _Ship(ArtShip):
+    """Fake ship: only the getters the producer/cache-build actually touch.
+
+    Its pose is in the native record too (art_ship's rule), so the "must
+    not read the rotation" guard below, which only a Python read trips, has
+    a twin for a C read: the rotated-ship tests assert body-frame positions
+    with the rotation in the record, and a producer that read and applied
+    the record's rotation would move them."""
 
     def __init__(self, loc=(0.0, 0.0, 0.0), rot=None):
+        super().__init__()
         self._loc = TGPoint3(*loc)
         self._rot = rot if rot is not None else TGMatrix3()
+        place(self, loc, self._rot)
 
     def GetWorldLocation(self):
         return self._loc

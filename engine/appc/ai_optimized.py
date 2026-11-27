@@ -16,11 +16,13 @@ stages-native-design.md section 5) built native versions of three hot bodies,
 used for an instance the stock rule (engine/appc/ai_native.py) calls stock and
 the SDK Python otherwise (the mod path; no build switch):
 
-* ``AvoidObstacles.TestCourseOverride``'s obstacle scan -> native. STAYS SDK
+* ``AvoidObstacles.TestCourseOverride`` -> native: a C callable (C runtime
+  phase 2 Task 18), the SDK body with its obstacle scan native. STAYS SDK
   Python: the rest of AvoidObstacles, and its RNG (the draws keep the stream
   order the goldens pin).
-* ``SelectTarget.GetTargetRating`` -> native. STAYS SDK Python:
-  ``FindGoodTarget``'s candidate step (the sensor gate patches it).
+* ``SelectTarget.GetTargetRating`` -> native: a C callable (Task 18). STAYS
+  SDK Python: ``FindGoodTarget``'s candidate step (the sensor gate patches
+  it).
 * ``FireScript.Update`` -> native, with ``ChooseTargetSubsystem`` and
   ``ChooseTorpType``. STAYS SDK Python: every side effect, RNG draw and script
   call it makes is performed by calling back into the SDK object.
@@ -264,18 +266,24 @@ def _phase_factor(node) -> float:
 # ── AvoidObstacles: the obstacle scan, native for a stock instance ─────────
 #
 # Phase 6 AI part 2, Task 2. NeedToAvoid was 19% of AI time at 128 ships
-# (SIG-205). The engine TestCourseOverride below is the SDK's
-# (AI/Preprocessors.py:1713-1767) with ONE change: the while loop over the
-# near objects is one ``combat_ai_avoid_scan`` call, which returns the SDK
-# loop's ``lAvoidObjects``, identical by object and order
-# (native/src/host/host_bindings.cc, the ``avoid`` namespace;
-# native/src/combat/include/dauntless/combat/ai_avoid.h). Every App call
+# (SIG-205). The engine TestCourseOverride is a C callable (C runtime phase 2
+# Task 18: ``_dauntless_host.make_test_course_override``; native/src/host/
+# host_bindings.cc, namespace ``ppentry``): the stock decision below, then the
+# SDK's body (AI/Preprocessors.py:1713-1767) with ONE change: the while loop
+# over the near objects is the native scan (``avoid::scan``, also the
+# ``combat_ai_avoid_scan`` binding), which returns the SDK loop's
+# ``lAvoidObjects``, identical by object and order
+# (native/src/combat/include/dauntless/combat/ai_avoid.h). Every call
 # before the loop, the GetNearObjects / EndObjectIteration pair and
 # AvoidObjects (whose random unit vectors stay on their Python stream) are
-# the SDK's, in its order. It runs only for an instance the SDK would run
-# unchanged (ai_native.preprocessor_is_stock on the three methods below) whose
-# NeedToAvoid's module still holds the engine's App and the stock math
-# [SDK-forced]; anything else runs the SDK method itself.
+# made in the SDK's order; the App methods among them are the C functions the
+# method table installed (a Python patch reaches Python callers only), the
+# SDK's NeedToAvoid / AvoidObjects are SDK Python calls. It runs only for an
+# instance the SDK would run unchanged (ai_native.preprocessor_is_stock on
+# the three methods below) whose NeedToAvoid's module still holds the
+# engine's App and the stock math [SDK-forced]; anything else runs the SDK
+# method itself. The deleted Python wrapper and body are frozen in
+# tests/helpers/preprocessor_glue_oracle.py.
 
 #: The preprocessor methods the native path replaces or calls.
 _AVOID_METHODS = ("TestCourseOverride", "NeedToAvoid", "AvoidObjects")
@@ -416,86 +424,14 @@ def _decide_avoid_surface(cls) -> bool:
     return getattr(g.get("math"), "sqrt", None) is _AVOID_SURFACE["sqrt"]
 
 
-#: The host's bindings, looked up on the first native call (the host module
-#: is not importable when this module is): [avoid scan, target rating].
-#: FireScript's Update is the host's own callable (_non_lethal_class).
-_BINDINGS = [None]
-
-
-def _bindings():
-    b = _BINDINGS[0]
-    if b is None:
-        import _dauntless_host as h
-        b = _BINDINGS[0] = (h.combat_ai_avoid_scan, h.combat_ai_target_rating)
-    return b
-
-
-def _native_test_course_override(self):
-    """AvoidObstacles.TestCourseOverride (AI/Preprocessors.py:1713-1767),
-    statement for statement, with the loop native."""
-    # Get our ship...
-    pShip = self.pCodeAI.GetShip()
-    if (pShip == None):                              # noqa: E711 (SDK spelling)
-        return (None, None)
-
-    pSet = pShip.GetContainingSet()
-    if (pSet == None):                               # noqa: E711
-        return (None, None)
-
-    # Predict our location in the near future...
-    vPredictedLocation = pShip.GetPredictedPosition(
-        pShip.GetWorldLocation(),
-        pShip.GetVelocityTG(),
-        pShip.GetAccelerationTG(),
-        self.fPredictionTime)
-
-    # Figure out how far that is from us...
-    vDiff = App.TGPoint3()
-    vDiff.Set( vPredictedLocation )
-    vDiff.Subtract( pShip.GetWorldLocation() )
-    fDistance = vDiff.Length()
-
-    fPersonalSpaceRadius = pShip.GetRadius() * self.fPersonalSpace
-    fCheckRadius = fDistance + fPersonalSpaceRadius
-    if fCheckRadius < self.fMinimumRadius:
-        fCheckRadius = self.fMinimumRadius
-
-    pProxManager = pSet.GetProximityManager()
-    lAvoidObjects = []
-    if (pProxManager != None):                       # noqa: E711
-        pObjectIter = pProxManager.GetNearObjects( vPredictedLocation, fCheckRadius )
-        # None, with nothing walked, when the ship or this node's parameters
-        # are not native reads. The handle is the engine's _ProximityIteration
-        # (GetNearObjects is App code): one that is not raises TypeError here
-        # rather than falling back to the SDK loop (the Appc contract; Stage
-        # 4b spec 2026-11-15 §2.5, our design).
-        scan = (_BINDINGS[0] or _bindings())[0]
-        found = scan(self, pShip, fPersonalSpaceRadius, pObjectIter)
-        if found is not None:
-            ai_native.note("avoid", "native")
-            lAvoidObjects = found
-            ai_native.count("avoid", "avoided", len(lAvoidObjects))
-        else:
-            # A ship or parameters the scan cannot read: the SDK loop.
-            ai_native.note("avoid", "python", "no_mirror")
-            pObject = pProxManager.GetNextObject( pObjectIter )
-            while (pObject != None):                 # noqa: E711
-                if pObject.GetObjID() != pShip.GetObjID():
-                    if self.NeedToAvoid( pShip, fPersonalSpaceRadius, pObject ):
-                        lAvoidObjects.append( pObject )
-                pObject = pProxManager.GetNextObject( pObjectIter )
-        pProxManager.EndObjectIteration( pObjectIter )
-
-    return self.AvoidObjects( pShip, lAvoidObjects )
-
-
 _PHASED_AVOIDANCE_CLASSES: dict = {}
 
 
 def _phased_avoidance_class(base: type) -> type:
     """Non-lethal `base` plus the one-off first-schedule phase offset, and
     the native obstacle scan for a stock instance (``TestCourseOverride``,
-    marked ``_dauntless_native_entry``; see _native_test_course_override).
+    a C callable marked ``_dauntless_native_entry``; host_bindings.cc,
+    namespace ppentry).
 
     The offset and the evading cadence below were once applied only to the
     removed opt-in engine scan; they belong to this default path.
@@ -524,18 +460,17 @@ def _phased_avoidance_class(base: type) -> type:
         with frame_profiler.scope("ai.avoid"):
             return non_lethal.Update(self, *args, **kwargs)
 
-    def TestCourseOverride(self):
-        """The SDK's TestCourseOverride with its obstacle loop native, for a
-        stock instance (_native_test_course_override); otherwise the SDK's
-        own, resolved at call time so a patch is seen."""
-        if not (ai_native.preprocessor_is_stock(self, "AvoidObstacles",
-                                                _AVOID_METHODS)
-                and _avoid_surface_is_stock(self)):
-            ai_native.note("avoid", "python", "not_stock")
-            return non_lethal.TestCourseOverride(self)
-        # Counts itself: native only where the scan runs (early returns
-        # count nothing).
-        return _native_test_course_override(self)
+    # The SDK's TestCourseOverride with its obstacle loop native, for a
+    # stock instance; otherwise `non_lethal`'s (the SDK's), resolved at call
+    # time so a patch is seen. A C callable (host_bindings.cc, namespace
+    # ppentry; C runtime phase 2 Task 18), bound like a function, carrying
+    # the SDK method's wraps metadata. Marked: the stock rule checks the SDK
+    # base's TestCourseOverride instead.
+    import _dauntless_host as h
+    TestCourseOverride = h.make_test_course_override(base, non_lethal)
+    sdk_course = getattr(base, "TestCourseOverride", None)
+    if sdk_course is not None:                  # (a test's stand-in class)
+        functools.update_wrapper(TestCourseOverride, sdk_course)
     TestCourseOverride._dauntless_native_entry = True
 
     # The native AI walk reads these two (Stage 5a Task 5; our design): for
@@ -828,14 +763,17 @@ def _wrap_non_lethal(instance):
 #
 # Phase 6 AI part 2, Task 3. GetTargetRating was 20.7% of AI time at 128 ships
 # (SIG-205), mostly its popularity loop over every ship in the set. The engine
-# subclass overrides that one method: for an instance the SDK would run
-# unchanged it is one ``combat_ai_target_rating`` call (native/src/host/
-# host_bindings.cc, the ``rating`` namespace; the sum in native/src/combat/
-# include/dauntless/combat/ai_rating.h), bit-identical to the SDK body, with
-# popularity from the native set index. FindGoodTarget -- the candidate step,
-# the sensor gate's wrapper and its fallback, which all call
-# self.GetTargetRating -- stays the SDK's. Anything the native call cannot
-# answer exactly runs the SDK body for that call.
+# subclass overrides that one method, with a C callable (C runtime phase 2
+# Task 18; ``_dauntless_host.make_target_rating``, host_bindings.cc namespace
+# ``ppentry``): for an instance the SDK would run unchanged it rates natively
+# (the ``rating`` namespace, also the ``combat_ai_target_rating`` binding;
+# the sum in native/src/combat/include/dauntless/combat/ai_rating.h),
+# bit-identical to the SDK body, with popularity from the native set index
+# and every App method it reads the method table's C function. FindGoodTarget
+# -- the candidate step, the sensor gate's wrapper and its fallback, which
+# all call self.GetTargetRating -- stays the SDK's. Anything the native call
+# cannot answer exactly runs the SDK body for that call. The deleted Python
+# wrapper is frozen in tests/helpers/preprocessor_glue_oracle.py.
 
 #: The preprocessor methods the native path replaces or calls.
 _SELECT_METHODS = ("GetTargetRating",)
@@ -901,24 +839,16 @@ def _native_select_class(base: type) -> type:
     if cached is not None:
         return cached
 
-    def GetTargetRating(self, pTarget):
-        """The SDK's GetTargetRating, native for a stock instance."""
-        app = None
-        if ai_native.preprocessor_is_stock(self, "SelectTarget",
-                                           _SELECT_METHODS):
-            app = _select_surface_app(base)
-        if app is None:
-            ai_native.note("select", "python", "not_stock")
-            return base.GetTargetRating(self, pTarget)
-        rating = (_BINDINGS[0] or _bindings())[1](self, pTarget, app)
-        if type(rating) is float:
-            ai_native.note("select", "native")
-            return rating
-        if type(rating) is int:            # the SDK's -1: no ship (uncounted)
-            return rating
-        # A call the native path cannot answer exactly: the SDK's, whole.
-        ai_native.note("select", "python", rating)
-        return base.GetTargetRating(self, pTarget)
+    # The SDK's GetTargetRating, native for a stock instance: a C callable
+    # (host_bindings.cc, namespace ppentry; C runtime phase 2 Task 18) that
+    # decides stock (_SELECT_METHODS, _select_surface_app), rates natively
+    # (the `rating` namespace) and runs `base`'s for anything else, bound
+    # like a function, carrying the SDK method's wraps metadata.
+    import _dauntless_host as h
+    GetTargetRating = h.make_target_rating(base)
+    sdk_rating = getattr(base, "GetTargetRating", None)
+    if sdk_rating is not None:                  # (a test's stand-in class)
+        functools.update_wrapper(GetTargetRating, sdk_rating)
     GetTargetRating._dauntless_native_entry = True
 
     cls = type(base.__name__ + "_Native", (base,), {

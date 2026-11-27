@@ -34,21 +34,15 @@ from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass
 from engine.appc.sets import (SetClass_Create, SetManager,
                               register_current_manager)
+from tests.helpers.unstored_body import UnstoredBody
 
 N_CHECKS = 30
 N_WATCHED = 10          # 30 x 10 = 300 pairs
 
 
-class _Own(ObjectClass):
-    """Answers GetWorldLocation itself: the store cannot test it (an
-    `_ALWAYS` row)."""
-
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = list(xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(*self._own)
+class _Own(UnstoredBody):
+    """NO ObjectClass, so it has no transform slot: the store cannot test
+    it (an `_ALWAYS` row; Ruling CPA-28)."""
 
 
 @pytest.fixture
@@ -376,8 +370,8 @@ from engine.appc.objects import ObjectClass
 from engine.appc.sets import SetClass_Create
 
 
-class Watched(ObjectClass):
-    """Far away, and answers GetWorldLocation itself (an _ALWAYS row)."""
+class Watched:
+    """Far away, and no ObjectClass (so not in the store: an _ALWAYS row)."""
 
     def GetWorldLocation(self):
         return TGPoint3(1000.0, 0.0, 0.0)

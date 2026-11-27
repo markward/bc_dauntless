@@ -1,0 +1,335 @@
+// native/src/host/methods/ship.def -- the ship family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── ShipClass ───────────────────────────────────────────────────────────────
+METHOD(ShipClass, GetAI, ships::get_ai, METH_NOARGS)
+DOC(ShipClass, GetAI, "The ship's AI tree root, or None (the player, an AI-less ship).")
+METHOD(ShipClass, GetShields, ships::get_shield, METH_NOARGS)
+DOC(ShipClass, GetShields,
+    "SDK-facing alias of GetShieldSubsystem: pShip.GetShields() in mission scripts and SDK helpers.")
+METHOD(ShipClass, GetHull, ships::get_hull, METH_NOARGS)
+DOC(ShipClass, GetHull, "The ship's hull subsystem, or None.")
+METHOD(ShipClass, GetCloakingSubsystem, ships::get_cloak, METH_NOARGS)
+DOC(ShipClass, GetCloakingSubsystem,
+    "Return the ship's cloaking device, or None if it has none.\n"
+    "SDK CloakShip.CheckCloak (Preprocessors.py:2111) and the\n"
+    "FedAttack/NonFedAttack doctrines gate cloak usage on this being\n"
+    "truthy; None keeps the non-cloak path active for ships with no\n"
+    "CloakingSubsystemProperty in their hardpoint.")
+METHOD(ShipClass, GetTarget, ships::get_target, METH_NOARGS)
+DOC(ShipClass, GetTarget, "The ship's current target object, or None.")
+METHOD(ShipClass, IsDoingInSystemWarp, is_doing_in_system_warp, METH_NOARGS)
+DOC(ShipClass, IsDoingInSystemWarp,
+    "Whether the ship is mid in-system-warp (the SDK\n"
+    "ShipClass.IsDoingInSystemWarp query). AvoidObstacles uses this to\n"
+    "skip collision steering during a warp, because the warp check does\n"
+    "its own clearance (Preprocessors.py:1692-1693).\n"
+    "\n"
+    "True while a transit recorded by InSystemWarp is still being\n"
+    "advanced by the integrator. The explicit ``_doing_in_system_warp``\n"
+    "flag remains honoured for tests / future warp-VFX passes.")
+METHOD(ShipClass, InSystemWarp, travel::in_system_warp, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, InSystemWarp,
+    "InSystemWarp(target, distance): begin (or report) a sub-light warp toward `target` (SDK AI/PlainAI/Intercept.py). 1 while a flight is live; 0 for a None target, a target in another frame, a ship already within `distance` of the target's surface (GetRadius() + distance from its centre, as BC; that latches: one warp per StopInSystemWarp cycle) or one whose nose is not on it (cos 0.985). Otherwise a flight is begun at 400 GU/s (WES_WARP_INITIATED and a hold while articulated parts swing, else WES_WARPING; ET_IN_SYSTEM_WARP True) and 1 returned. The motion stage flies it: straight while the line keeps every body's clearance, round the bodies otherwise (travel_native.h).")
+METHOD(ShipClass, StopInSystemWarp, travel::stop_in_system_warp, METH_NOARGS)
+DOC(ShipClass, StopInSystemWarp,
+    "Abort any live in-system warp (ET_IN_SYSTEM_WARP False) and clear InSystemWarp's latch, so a fresh warp can fire (SDK Intercept.LostFocus).")
+METHOD(ShipClass, IsCloaked, ship_is_cloaked, METH_NOARGS)
+DOC(ShipClass, IsCloaked,
+    "1 if the ship's cloak has fully engaged, else 0. Ships with no\n"
+    "cloaking subsystem are never cloaked. SDK ShipClass.IsCloaked.\n"
+    "\n"
+    "Must be a real 0/1, not a truthy _Stub: HelmMenuHandlers.\n"
+    "ShipIdentified gates hail-button creation on `not pShip.IsCloaked()`, so\n"
+    "a stub suppressed the Hail button for every non-cloaking ship/station —\n"
+    "e.g. E1M2's \"Haven Facility\" never appeared. The cloak is asked\n"
+    "through its own IsCloaked.")
+METHOD(ShipClass, GetRelativePositionInfo, get_relative_position_info, METH_O)
+DOC(ShipClass, GetRelativePositionInfo,
+    "Geometry of a world-space point relative to this ship.\n"
+    "\n"
+    "Returns (diff_vec, distance, unit_dir, angle_off_forward_rad)\n"
+    "where diff_vec = target - ship_world_location,\n"
+    "distance = |diff_vec|, unit_dir = diff_vec / distance\n"
+    "(zero vec if distance ≈ 0), and angle_off_forward is the angle\n"
+    "between unit_dir and the ship's world-forward (model-Y mapped\n"
+    "through GetWorldRotation()).")
+METHOD(ShipClass, StartGetSubsystemMatch, subsystem_match::start, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, StartGetSubsystemMatch,
+    "StartGetSubsystemMatch(match_type=None): an iterator over the ship's subsystems matching `match_type`, a CT_* tag (a snapshot of the twelve top-level slots, in slot order, that are instances of the class the tag selects: engine.appc.subsystem_types). A `None` or unknown filter gives an empty iterator, so SDK while-loops end cleanly. Pair with GetNextSubsystemMatch / EndGetSubsystemMatch.")
+METHOD(ShipClass, GetNextSubsystemMatch, subsystem_match::next_match, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, GetNextSubsystemMatch,
+    "GetNextSubsystemMatch(iterator=None): the next subsystem of an iterator from StartGetSubsystemMatch, or None when it is spent (the SDK while-loop's end).")
+METHOD(ShipClass, EndGetSubsystemMatch, subsystem_match::end, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, EndGetSubsystemMatch,
+    "EndGetSubsystemMatch(iterator=None): a no-op, for symmetry with the SDK's native iterator API; returns None.")
+
+// ── ShipClass: the motion API (C runtime phase 2 Task 14) ──────────────────
+// The deleted ships.py bodies over the ship's motion state (its native
+// record: kernel M's row fields, the parked record for a row-less ship;
+// never an attribute), the turns on kernel M's own steer
+// (ship_motion_native.h). Each calls the others' C functions: a patch of one
+// reaches Python callers only.
+METHOD(ShipClass, SetSpeed, ship_motion::set_speed, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, SetSpeed,
+    "SetSpeed(speed, direction, frame): the commanded speed (absolute GU/s) along `direction` in `frame` (DIRECTION_MODEL_SPACE or world), stored as (float(speed), a copy of direction, int(frame)) for the motion stage. The direction is copied: a caller may reuse and mutate its point.")
+METHOD(ShipClass, SetImpulse, ship_motion::set_impulse, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, SetImpulse,
+    "SetImpulse(speed, direction, frame): `speed` is a FRACTION of the impulse engine's live max speed (damaged pods x the Engines power slider; the authored max while that is 0), then SetSpeed. With no impulse engine or no authored MaxSpeed the value is stored as it is.")
+METHOD(ShipClass, GetSpeedSetpoint, ship_motion::get_speed_setpoint, METH_NOARGS)
+DOC(ShipClass, GetSpeedSetpoint, "The last SetSpeed command as (speed, direction, frame), or None.")
+EXTENSION(ShipClass, GetSpeedSetpoint, "ours: the engine's read of the speed command (subsystem_glow, tests), where the deleted Python method sat")
+METHOD(ShipClass, SetTargetAngularVelocityDirect, ship_motion::set_target_av_direct, METH_O)
+DOC(ShipClass, SetTargetAngularVelocityDirect,
+    "The angular-velocity setpoint (body frame, rad/s), copied; ends a stored turn goal and the keyboard fraction.")
+METHOD(ShipClass, SetTargetAngularVelocityFraction, ship_motion::set_target_av_fraction, METH_O)
+DOC(ShipClass, SetTargetAngularVelocityFraction,
+    "BC's keyboard turn (TacticalInterfaceHandlers.TurnShip): a model-space axis whose length is the fraction of the ship's LIVE max turn rate, resolved every tick by the motion stage. Zeroes the setpoint and ends a stored turn goal.")
+METHOD(ShipClass, GetTargetAngularVelocitySetpoint, ship_motion::get_target_av_setpoint, METH_NOARGS)
+DOC(ShipClass, GetTargetAngularVelocitySetpoint, "The angular-velocity setpoint (body frame), or None.")
+EXTENSION(ShipClass, GetTargetAngularVelocitySetpoint, "ours: the engine's read of the angular command (subsystem_glow, tests), where the deleted Python method sat")
+METHOD(ShipClass, GetAngularVelocity, ship_motion::get_angular_velocity, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, GetAngularVelocity,
+    "GetAngularVelocity(space=None): the ship's actual angular velocity (rad/s), a fresh TGPoint3: the body rate itself for DIRECTION_MODEL_SPACE, else rotated into world space (GetAngularVelocityTG). A ship that is not turning under its own controller answers PhysicsObjectClass's spin.")
+METHOD(ShipClass, GetAngularVelocityTG, ship_motion::get_angular_velocity_tg, METH_NOARGS)
+DOC(ShipClass, GetAngularVelocityTG,
+    "The ship's actual angular velocity, world space (rad/s), a fresh TGPoint3: the motion law's body rate through the world rotation (the original reports the live rate; the drop-and-watch camera predicts the target's rotation from it). A zero body rate answers PhysicsObjectClass's spin (a drifter's or a rock's SetAngularVelocity).")
+METHOD(ShipClass, GetImpulse, ship_motion::get_impulse, METH_NOARGS)
+DOC(ShipClass, GetImpulse,
+    "Current impulse as a FRACTION of the authored max speed (0.0..1.0), magnitude only (IsReverse gives the sign); 0.0 with no impulse engine or a max speed of 0.")
+METHOD(ShipClass, IsReverse, ship_motion::is_reverse, METH_NOARGS)
+DOC(ShipClass, IsReverse, "1 iff the ship is moving in reverse, else 0.")
+METHOD(ShipClass, SetVelocity, ship_motion::set_velocity, METH_O)
+DOC(ShipClass, SetVelocity,
+    "The velocity, hard set (SDK-forced: the impulse law acts on the vector itself, so a hard stop is what its next step starts from): the motion law's vector becomes the written one, at the speed the law last returned. A standing inertial-drift snapshot takes it too. Writing the law's own start changes nothing.")
+METHOD(ShipClass, CompleteStop, ship_motion::complete_stop, METH_NOARGS)
+DOC(ShipClass, CompleteStop,
+    "Halt at once: zero speed and rate and their setpoints, end a stored turn goal, and stop an in-system warp.")
+METHOD(ShipClass, TurnDirectionsToDirections, ship_motion::turn_directions_to_directions, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, TurnDirectionsToDirections,
+    "TurnDirectionsToDirections(primary_from, primary_to, secondary_from=None, secondary_to=None): turn so primary_from lands on primary_to (and, given both, secondary_from on secondary_to about it); the goal is kept and steered every tick until another angular command replaces it. Returns the ETA in seconds: (primary angle + roll angle) / the live MaxAngularVelocity, 0.0 with none.")
+METHOD(ShipClass, TurnTowardOrientation, ship_motion::turn_toward_orientation, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, TurnTowardOrientation,
+    "TurnTowardOrientation(vForward, vUp): steer world-forward onto vForward and world-up onto vUp (TurnDirectionsToDirections from the current forward and up). Returns None.")
+METHOD(ShipClass, TurnTowardDirection, ship_motion::turn_toward_direction, METH_O)
+DOC(ShipClass, TurnTowardDirection,
+    "Steer world-forward onto a world-space direction; returns the ETA. A zero-length direction is a no-op (0.0), any prior setpoint kept.")
+METHOD(ShipClass, TurnTowardLocation, ship_motion::turn_toward_location, METH_O)
+DOC(ShipClass, TurnTowardLocation,
+    "Steer to face a world-space point: the point is the goal, its direction re-taken every tick. Returns None. At the point itself, a no-op.")
+METHOD(ShipClass, TurnTowardDifference, ship_motion::turn_toward_difference, METH_O)
+DOC(ShipClass, TurnTowardDifference,
+    "Steer through a world-space rotation delta (axis x angle; AI/PlainAI/ManeuverLoop) applied to both forward and up; returns the ETA. A zero-length delta is a no-op (0.0).")
+// ── ShipClass: the non-motion surface (C runtime phase 2 Task 13;
+// native/src/host/ships_native.h) ───────────────────────────────────────
+METHOD(ShipClass, GetGenus, ships::get_genus, METH_NOARGS)
+DOC(ShipClass, GetGenus, "The hardpoint ShipProperty's genus (an int; GENUS_ASTEROID makes a rock).")
+EXTENSION(ShipClass, GetGenus, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetGenus, ships::set_genus, METH_O)
+DOC(ShipClass, SetGenus, "int(v): the genus.")
+EXTENSION(ShipClass, SetGenus, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetSpecies, ships::get_species, METH_NOARGS)
+DOC(ShipClass, GetSpecies, "The species (an int).")
+EXTENSION(ShipClass, GetSpecies, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetSpecies, ships::set_species, METH_O)
+DOC(ShipClass, SetSpecies, "int(v): the species.")
+EXTENSION(ShipClass, SetSpecies, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetAffiliation, ships::get_affiliation, METH_NOARGS)
+DOC(ShipClass, GetAffiliation, "The affiliation (an int).")
+METHOD(ShipClass, SetAffiliation, ships::set_affiliation, METH_O)
+DOC(ShipClass, SetAffiliation, "int(v): the affiliation.")
+METHOD(ShipClass, GetShipName, ships::get_ship_name, METH_NOARGS)
+DOC(ShipClass, GetShipName, "The ShipProperty's ship name (a str).")
+EXTENSION(ShipClass, GetShipName, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetShipName, ships::set_ship_name, METH_O)
+DOC(ShipClass, SetShipName, "str(v): the ship name.")
+EXTENSION(ShipClass, SetShipName, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetAIString, ships::get_ai_string, METH_NOARGS)
+DOC(ShipClass, GetAIString, "The ShipProperty's AI string.")
+EXTENSION(ShipClass, GetAIString, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetAIString, ships::set_ai_string, METH_O)
+DOC(ShipClass, SetAIString, "str(v): the AI string.")
+EXTENSION(ShipClass, SetAIString, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetDamageResolution, ships::get_damage_resolution, METH_NOARGS)
+DOC(ShipClass, GetDamageResolution, "The damage resolution (a float).")
+EXTENSION(ShipClass, GetDamageResolution, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetDamageResolution, ships::set_damage_resolution, METH_O)
+DOC(ShipClass, SetDamageResolution, "float(v): the damage resolution.")
+EXTENSION(ShipClass, SetDamageResolution, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetModelFilename, ships::get_model_filename, METH_NOARGS)
+DOC(ShipClass, GetModelFilename, "The hardpoint's model file name.")
+EXTENSION(ShipClass, GetModelFilename, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetModelFilename, ships::set_model_filename, METH_O)
+DOC(ShipClass, SetModelFilename, "str(v): the model file name.")
+EXTENSION(ShipClass, SetModelFilename, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, IsStationary, ships::is_stationary, METH_NOARGS)
+DOC(ShipClass, IsStationary, "The class stationary flag (an int; a station or drydock).")
+EXTENSION(ShipClass, IsStationary, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetStationary, ships::set_stationary, METH_O)
+DOC(ShipClass, SetStationary, "int(v): the stationary flag.")
+EXTENSION(ShipClass, SetStationary, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, IsImmobile, ships::is_immobile, METH_NOARGS)
+DOC(ShipClass, IsImmobile, "True when the ship is a fixed anchor: SetStatic per instance or the class stationary flag. Honoured by motion, collision response and avoidance.")
+EXTENSION(ShipClass, IsImmobile, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetDeathExplosionSound, ships::get_death_explosion_sound, METH_NOARGS)
+DOC(ShipClass, GetDeathExplosionSound, "The death explosion sound name.")
+EXTENSION(ShipClass, GetDeathExplosionSound, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetDeathExplosionSound, ships::set_death_explosion_sound, METH_O)
+DOC(ShipClass, SetDeathExplosionSound, "str(v): the death explosion sound name.")
+EXTENSION(ShipClass, SetDeathExplosionSound, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetSpecularKs, ships::get_specular_ks, METH_NOARGS)
+DOC(ShipClass, GetSpecularKs, "The Fresnel-rim intensity from the hardpoint stats' SpecularCoef, or None (not authored: the renderer's default).")
+EXTENSION(ShipClass, GetSpecularKs, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetSpecularKs, ships::set_specular_ks, METH_O)
+DOC(ShipClass, SetSpecularKs, "float(v): the Fresnel-rim intensity.")
+METHOD(ShipClass, SetNetType, ships::set_net_type, METH_O)
+DOC(ShipClass, SetNetType, "The multiplayer net type, stored as given.")
+METHOD(ShipClass, GetNetType, ships::get_net_type, METH_NOARGS)
+DOC(ShipClass, GetNetType, "The multiplayer net type.")
+METHOD(ShipClass, GetNetPlayerID, ships::get_net_player_id, METH_NOARGS)
+DOC(ShipClass, GetNetPlayerID, "The multiplayer player id (-1: not networked).")
+METHOD(ShipClass, SetNetPlayerID, ships::set_net_player_id, METH_O)
+DOC(ShipClass, SetNetPlayerID, "int(v): the multiplayer player id.")
+METHOD(ShipClass, IsPlayerShip, ships::is_player_ship, METH_NOARGS)
+DOC(ShipClass, IsPlayerShip, "1 iff this ship is the current game's player, else 0 (no game or player: 0).")
+METHOD(ShipClass, GetShipProperty, ships::get_ship_property, METH_NOARGS)
+DOC(ShipClass, GetShipProperty, "The ShipProperty in the ship's property set, or None.")
+METHOD(ShipClass, GetAlertLevel, ships::get_alert_level, METH_NOARGS)
+DOC(ShipClass, GetAlertLevel, "The alert level (GREEN 0, YELLOW 1, RED 2; RED at spawn).")
+METHOD(ShipClass, SetAlertLevel, ships::set_alert_level, METH_O)
+DOC(ShipClass, SetAlertLevel, "int(v): the alert level and its power policy: phasers, torpedoes and pulse weapons on only at red; shields up at yellow or red (the stored charge untouched). The tractor stays manual.")
+METHOD(ShipClass, ProcessEvent, ships::process_event, METH_O)
+DOC(ShipClass, ProcessEvent, "Script handlers first, then the ship's own ET_SET_ALERT_LEVEL step, queued for the next tick (SetAlertLevel) only when the instance chain passes.")
+METHOD(ShipClass, _attach_subsystem, ships::attach_subsystem, METH_O)
+DOC(ShipClass, _attach_subsystem, "Wire `s` to this ship (SetParentShip) and, a powered subsystem, append it to the power pump's consumers in attach order; returns `s`.")
+EXTENSION(ShipClass, _attach_subsystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, AddPoweredConsumer, ships::add_powered_consumer, METH_O)
+DOC(ShipClass, AddPoweredConsumer, "_attach_subsystem for a consumer outside the typed slots.")
+EXTENSION(ShipClass, AddPoweredConsumer, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetSensorSubsystem, ships::get_sensor, METH_NOARGS)
+DOC(ShipClass, GetSensorSubsystem, "The sensor array, or None.")
+METHOD(ShipClass, SetSensorSubsystem, ships::set_sensor, METH_O)
+DOC(ShipClass, SetSensorSubsystem, "Attach `s` as the sensor array.")
+EXTENSION(ShipClass, SetSensorSubsystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetImpulseEngineSubsystem, ships::get_impulse, METH_NOARGS)
+DOC(ShipClass, GetImpulseEngineSubsystem, "The impulse engines, or None.")
+METHOD(ShipClass, SetImpulseEngineSubsystem, ships::set_impulse, METH_O)
+DOC(ShipClass, SetImpulseEngineSubsystem, "Attach `s` as the impulse engines.")
+EXTENSION(ShipClass, SetImpulseEngineSubsystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetWarpEngineSubsystem, ships::get_warp, METH_NOARGS)
+DOC(ShipClass, GetWarpEngineSubsystem, "The warp engines, or None.")
+METHOD(ShipClass, SetWarpEngineSubsystem, ships::set_warp, METH_O)
+DOC(ShipClass, SetWarpEngineSubsystem, "Attach `s` as the warp engines.")
+EXTENSION(ShipClass, SetWarpEngineSubsystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetTorpedoSystem, ships::get_torpedo, METH_NOARGS)
+DOC(ShipClass, GetTorpedoSystem, "The torpedo system, or None.")
+METHOD(ShipClass, SetTorpedoSystem, ships::set_torpedo, METH_O)
+DOC(ShipClass, SetTorpedoSystem, "Attach `s` as the torpedo system.")
+EXTENSION(ShipClass, SetTorpedoSystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetPhaserSystem, ships::get_phaser, METH_NOARGS)
+DOC(ShipClass, GetPhaserSystem, "The phaser system, or None.")
+METHOD(ShipClass, SetPhaserSystem, ships::set_phaser, METH_O)
+DOC(ShipClass, SetPhaserSystem, "Attach `s` as the phaser system.")
+EXTENSION(ShipClass, SetPhaserSystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetPulseWeaponSystem, ships::get_pulse, METH_NOARGS)
+DOC(ShipClass, GetPulseWeaponSystem, "The pulse weapon system, or None.")
+METHOD(ShipClass, SetPulseWeaponSystem, ships::set_pulse, METH_O)
+DOC(ShipClass, SetPulseWeaponSystem, "Attach `s` as the pulse weapon system.")
+EXTENSION(ShipClass, SetPulseWeaponSystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetTractorBeamSystem, ships::get_tractor, METH_NOARGS)
+DOC(ShipClass, GetTractorBeamSystem, "The tractor beam system, or None.")
+METHOD(ShipClass, SetTractorBeamSystem, ships::set_tractor, METH_O)
+DOC(ShipClass, SetTractorBeamSystem, "Attach `s` as the tractor beam system and power it on (a manual toggle at every alert level).")
+EXTENSION(ShipClass, SetTractorBeamSystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetShieldSubsystem, ships::get_shield, METH_NOARGS)
+DOC(ShipClass, GetShieldSubsystem, "The shield generator, or None.")
+EXTENSION(ShipClass, GetShieldSubsystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetShieldSubsystem, ships::set_shield, METH_O)
+DOC(ShipClass, SetShieldSubsystem, "Attach `s` as the shield generator.")
+EXTENSION(ShipClass, SetShieldSubsystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetPowerSubsystem, ships::get_power, METH_NOARGS)
+DOC(ShipClass, GetPowerSubsystem, "The power plant, or None.")
+METHOD(ShipClass, SetPowerSubsystem, ships::set_power, METH_O)
+DOC(ShipClass, SetPowerSubsystem, "Attach `s` as the power plant.")
+EXTENSION(ShipClass, SetPowerSubsystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetRepairSubsystem, ships::get_repair, METH_NOARGS)
+DOC(ShipClass, GetRepairSubsystem, "The repair bay, or None.")
+METHOD(ShipClass, SetRepairSubsystem, ships::set_repair, METH_O)
+DOC(ShipClass, SetRepairSubsystem, "Attach `s` as the repair bay.")
+EXTENSION(ShipClass, SetRepairSubsystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, IsTryingToCloak, ships::is_trying_to_cloak, METH_NOARGS)
+DOC(ShipClass, IsTryingToCloak, "1 while the ship's cloak is mid-transition (cloaking), else 0.")
+EXTENSION(ShipClass, IsTryingToCloak, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetCloakingSubsystem, ships::set_cloak, METH_O)
+DOC(ShipClass, SetCloakingSubsystem, "Attach `s` as the cloaking device.")
+EXTENSION(ShipClass, SetCloakingSubsystem, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, SetHull, ships::set_hull, METH_O)
+DOC(ShipClass, SetHull, "Attach `h` as the primary hull (GetHull).")
+EXTENSION(ShipClass, SetHull, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetWeaponSystemGroup, ships::get_weapon_system_group, METH_O)
+DOC(ShipClass, GetWeaponSystemGroup, "The weapon system for a WG_* group: primary is phasers (the pulse system when the ship has no banks), secondary torpedoes, tertiary pulse, WG_TRACTOR the tractor; else None.")
+METHOD(ShipClass, StopFiringWeapons, ships::stop_firing_weapons, METH_NOARGS)
+DOC(ShipClass, StopFiringWeapons, "Cease fire on every weapon system; one system's raise never stops the rest.")
+METHOD(ShipClass, GetSubsystems, ships::get_subsystems, METH_NOARGS)
+DOC(ShipClass, GetSubsystems, "Every populated top-level subsystem slot, in slot order.")
+METHOD(ShipClass, GetObjectEmitters, ships::get_object_emitters, METH_NOARGS)
+DOC(ShipClass, GetObjectEmitters, "The ship's ObjectEmitter mount markers (shuttle / probe launch points), a fresh list.")
+EXTENSION(ShipClass, GetObjectEmitters, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, GetSubsystemByProperty, ships::get_subsystem_by_property, METH_O)
+DOC(ShipClass, GetSubsystemByProperty, "The top-level subsystem whose property is `prop`, or None.")
+METHOD(ShipClass, SetupProperties, ships::setup_properties, METH_NOARGS)
+DOC(ShipClass, SetupProperties, "Copy the property set's templates onto the ship and its subsystems (passes 1-6: identity, subsystems, ammo, scrubbed slots, child weapons, engine pods, object emitters), then apply the spawn alert level.")
+METHOD(ShipClass, SetTarget, ships::set_target, METH_O)
+DOC(ShipClass, SetTarget, "SetTarget(name or object): a name resolves in the containing set (else the target menu's rows); on a change of the resolved object, the set index first, the manual offset dropped, then ET_TARGET_WAS_CHANGED (unguarded).")
+METHOD(ShipClass, GetTargetSubsystem, ships::get_target_subsystem, METH_NOARGS)
+DOC(ShipClass, GetTargetSubsystem, "The locked subsystem, or None.")
+METHOD(ShipClass, SetTargetSubsystem, ships::set_target_subsystem, METH_O)
+DOC(ShipClass, SetTargetSubsystem, "Lock `s` (None: no lock).")
+METHOD(ShipClass, GetTargetOffsetTG, ships::get_target_offset_tg, METH_NOARGS)
+DOC(ShipClass, GetTargetOffsetTG, "The target-local aim offset: the Manual Aim pick while in use, else the locked subsystem's position, else zero.")
+METHOD(ShipClass, UseTargetOffsetTG, ships::use_target_offset_tg, METH_O)
+DOC(ShipClass, UseTargetOffsetTG, "0 drops the manual offset; 1 re-arms one already stored.")
+METHOD(ShipClass, set_manual_target_offset, ships::set_manual_target_offset, METH_O)
+DOC(ShipClass, set_manual_target_offset, "Store the Manual Aim pick (target-local, unscaled) and put it in use.")
+EXTENSION(ShipClass, set_manual_target_offset, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, is_using_target_offset, ships::is_using_target_offset, METH_NOARGS)
+DOC(ShipClass, is_using_target_offset, "Whether a Manual Aim offset is stored and in use.")
+EXTENSION(ShipClass, is_using_target_offset, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, IsDocked, ships::is_docked, METH_NOARGS)
+DOC(ShipClass, IsDocked, "1 while docked, else 0.")
+METHOD(ShipClass, SetDocked, ships::set_docked, METH_O)
+DOC(ShipClass, SetDocked, "bool(v): docked.")
+METHOD(ShipClass, IsDestroyBrokenSystems, ships::is_destroy_broken_systems, METH_NOARGS)
+DOC(ShipClass, IsDestroyBrokenSystems, "1 when hull death cascades to every subsystem (the default), else 0.")
+METHOD(ShipClass, SetDestroyBrokenSystems, ships::set_destroy_broken_systems, METH_O)
+DOC(ShipClass, SetDestroyBrokenSystems, "bool(v): destroy broken systems.")
+METHOD(ShipClass, IsInvincible, ships::is_invincible, METH_NOARGS)
+DOC(ShipClass, IsInvincible, "1 when the ship can never begin dying, else 0.")
+METHOD(ShipClass, SetInvincible, ships::set_invincible, METH_O)
+DOC(ShipClass, SetInvincible, "bool(v): invincible (damage lands, the death never starts).")
+METHOD(ShipClass, IsHurtable, ships::is_hurtable, METH_NOARGS)
+DOC(ShipClass, IsHurtable, "1 when the ship takes damage, else 0.")
+METHOD(ShipClass, SetHurtable, ships::set_hurtable, METH_O)
+DOC(ShipClass, SetHurtable, "bool(v): hurtable (0: immune to gameplay damage).")
+METHOD(ShipClass, IsImmuneToDamage, ships::is_immune_to_damage, METH_NOARGS)
+DOC(ShipClass, IsImmuneToDamage, "True when SetHurtable(0): the hit and radiation gates.")
+EXTENSION(ShipClass, IsImmuneToDamage, "ours: the engine relies on it where the deleted Python method sat")
+METHOD(ShipClass, _set_shield_hull_box, ships::set_shield_hull_box, METH_O)
+DOC(ShipClass, _set_shield_hull_box,
+    "_set_shield_hull_box(box): cache the hull AABB the shield face rule, the bubble entry and the collision read: None, or ((cx, cy, cz), (hx, hy, hz)) in world units at GetScale() == 1 (two lists or tuples of three numbers; anything else raises TypeError and writes nothing).")
+EXTENSION(ShipClass, _set_shield_hull_box, "ours: the realize step's write of the renderer's model AABB (host_loop._cache_shield_hull_box), where the deleted owned attribute `_shield_hull_box` sat")
+METHOD(ShipClass, SetDeathScript, ships::set_death_script, METH_O)
+DOC(ShipClass, SetDeathScript, "Store a \"module.func\" death callback.")
+METHOD(ShipClass, GetDeathScript, ships::get_death_script, METH_NOARGS)
+DOC(ShipClass, GetDeathScript, "The death-script name, or None.")
+METHOD(ShipClass, RunDeathScript, ships::run_death_script, METH_NOARGS)
+DOC(ShipClass, RunDeathScript, "Call the death script with this ship; a raise is logged and swallowed.")
+METHOD(ShipClass, SetAI, ships::set_ai, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, SetAI, "SetAI(ai, *flags): install `ai`, abort an in-flight in-system warp, and retire the old tree (deactivated, ET_AI_DONE, released except what `ai` reaches).")
+METHOD(ShipClass, ClearAI, ships::clear_ai, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, ClearAI, "ClearAI(bDelete=1, pAI=None): detach the installed tree, abort an in-flight in-system warp, announce ET_AI_DONE; bDelete=0 keeps the old tree (a graft).")

@@ -38,11 +38,10 @@ namespace dauntless::host::method_getters::detail {
 // Where C can prove a step's answer it computes it in doubles instead, with
 // the same IEEE operations in the same order (file-local, -ffp-contract=off):
 //
-// * `self.GetWorldLocation()` / `self.GetWorldRotation()` reach the Task 2
-//   store getters (the type resolves the name to that fixed descriptor,
-//   found by its PyMethodDef, under object's __getattribute__, per type
-//   version; the instance dict does not shadow it): the store is read
-//   directly, no TGPoint3 / TGMatrix3 built. Else the method call.
+// * `self.GetWorldLocation()` / `self.GetWorldRotation()` are the Task 2
+//   store getters' C functions, always (C runtime phase 2 Task 13: native
+//   code never calls a patch or a subclass override, method_table.h THE
+//   RULE): the store is read directly, no TGPoint3 / TGMatrix3 built.
 // * A point's coordinates are its slots' doubles where it is an exact
 //   TGPoint3 whose class is stock (below) and whose three slots hold exact
 //   floats: `p.x` is then the slot's float. Same for TGMatrix3's m01 / m11
@@ -54,16 +53,20 @@ namespace dauntless::host::method_getters::detail {
 //   lets through) is libm's acos, as math.acos's math_1 calls it (no error
 //   possible). Elsewhere the held `math.acos` itself is called.
 //
-// "Stock" (our design, the brief's ruling) is a class fact decided per type
-// version, never per call: TGPoint3's metatype is `type`, its tp_new is
-// object's, its tp_init the one registered, its tp_getattro / tp_setattro
-// the generic ones, and `__init__`, `Length`, `x`, `y`, `z` resolve to the
-// members held at registration (math.py, right after both class bodies:
-// c_getters.register_vector_templates -> relpos_register_vectors); for
-// TGMatrix3, the generic tp_getattro and `GetCol`, `m01`, `m11`, `m21` held
-// the same way. A later patch of any of them makes the type's verdict
-// false: the generic path, which calls the patch. Without a registration
-// there is no fast path (never an error). Held, not followed (the Appc
+// "Stock" (our design, the brief's ruling) is a LAYOUT fact decided per
+// type version, never per call: TGPoint3's metatype is `type`, its tp_new
+// is object's, its tp_init the one registered, its tp_getattro /
+// tp_setattro the generic ones, and `x`, `y`, `z` resolve to the slot
+// descriptors held at registration (math.py, right after both class
+// bodies: c_getters.register_vector_templates -> relpos_register_vectors);
+// for TGMatrix3, the generic tp_getattro and `m01`, `m11`, `m21` held the
+// same way. These say where C may read the values; a later patch of any of
+// them (a property for a slot, a __getattribute__ / __setattr__) makes the
+// type's verdict false: the generic path, which reads as Python does. The
+// METHODS (`__init__`, `Length`, `GetCol`) are not consulted (Ruling OVR-1
+// option A; OVR-19, fix round 2 F4h): a patch of one is seen by Python
+// callers only, the fast path computing as the engine's own did. Without
+// a registration there is no fast path (never an error). Held, not followed (the Appc
 // contract, as Task 5's held helpers): the module globals INSIDE those
 // engine methods (math.py's `_math`, `TGPoint3`, `float`), and the body's
 // own `import math` / `_math.acos` lookup (the brief: libm's acos, as
@@ -78,12 +81,6 @@ TypeVerdicts g_matrix_verdicts{};
 void drop_vec(VecFacts& v) {
     Py_CLEAR(v.point);
     Py_CLEAR(v.matrix);
-    Py_CLEAR(v.init);
-    Py_CLEAR(v.length);
-    Py_CLEAR(v.get_col);
-    Py_CLEAR(v.n_init);
-    Py_CLEAR(v.n_length);
-    Py_CLEAR(v.n_get_col);
     for (int k = 0; k < 3; ++k) {
         Py_CLEAR(v.xyz[k]);
         Py_CLEAR(v.col1[k]);
@@ -92,25 +89,20 @@ void drop_vec(VecFacts& v) {
     }
 }
 
-// Is TGPoint3 (`x`) still as registered? Per type version.
+// Is TGPoint3's (`x`) layout still as registered? Per type version.
 bool point_type_stock(PyTypeObject* x) {
     if (!Py_IS_TYPE(x, &PyType_Type) || x->tp_new != PyBaseObject_Type.tp_new ||
         x->tp_init != g_vec.point_init || x->tp_getattro != PyObject_GenericGetAttr ||
         x->tp_setattro != PyObject_GenericSetAttr)
-        return false;
-    if (_PyType_Lookup(x, g_vec.n_init) != g_vec.init ||
-        _PyType_Lookup(x, g_vec.n_length) != g_vec.length)
         return false;
     for (int k = 0; k < 3; ++k)
         if (_PyType_Lookup(x, g_vec.n_xyz[k]) != g_vec.xyz[k]) return false;
     return true;
 }
 
-// Is TGMatrix3 (`x`) still as registered? Per type version.
+// Is TGMatrix3's (`x`) layout still as registered? Per type version.
 bool matrix_type_stock(PyTypeObject* x) {
-    if (x->tp_getattro != PyObject_GenericGetAttr ||
-        _PyType_Lookup(x, g_vec.n_get_col) != g_vec.get_col)
-        return false;
+    if (x->tp_getattro != PyObject_GenericGetAttr) return false;
     for (int k = 0; k < 3; ++k)
         if (_PyType_Lookup(x, g_vec.n_col1[k]) != g_vec.col1[k]) return false;
     return true;
@@ -210,26 +202,19 @@ PyObject* relpos_register_vectors(PyObject*, PyObject* const* args, Py_ssize_t n
                             "relpos_register_vectors: the classes' module is not loaded");
         return nullptr;
     }
-    PyObject* md = PyModule_GetDict(m);
     static const char* const kXyz[3] = {"x", "y", "z"};
     static const char* const kCol1[3] = {"m01", "m11", "m21"};
-    const char* who = "relpos_register_vectors";
     VecFacts n;
     n.point = reinterpret_cast<PyTypeObject*>(Py_NewRef(args[0]));
     n.matrix = reinterpret_cast<PyTypeObject*>(Py_NewRef(args[1]));
     n.point_init = pt->tp_init;
-    bool ok = (n.init = own_function(args[0], md, "__init__", "TGPoint3.__init__", who));
-    if (ok) ok = (n.length = own_function(args[0], md, "Length", "TGPoint3.Length", who));
-    if (ok) ok = (n.get_col = own_function(args[1], md, "GetCol", "TGMatrix3.GetCol", who));
+    bool ok = true;
     for (int k = 0; ok && k < 3; ++k) {
         ok = (n.xyz[k] = own_member(pt, kXyz[k], &n.xyz_off[k])) &&
              (n.col1[k] = own_member(mt, kCol1[k], &n.col1_off[k])) &&
              (n.n_xyz[k] = PyUnicode_InternFromString(kXyz[k])) &&
              (n.n_col1[k] = PyUnicode_InternFromString(kCol1[k]));
     }
-    if (ok) ok = (n.n_init = PyUnicode_InternFromString("__init__")) &&
-                 (n.n_length = PyUnicode_InternFromString("Length")) &&
-                 (n.n_get_col = PyUnicode_InternFromString("GetCol"));
     Py_DECREF(m);
     if (!ok) {
         drop_vec(n);
@@ -258,8 +243,6 @@ struct RelposConsts {
     PyObject* globals = nullptr;    // ships' namespace (the body's __globals__)
     PyObject* builtins = nullptr;   // the builtins its functions get
     PyObject* tgpoint3 = nullptr;   // "TGPoint3"
-    PyObject* get_world_location = nullptr;
-    PyObject* get_world_rotation = nullptr;
     PyObject* length = nullptr;     // "Length"
     PyObject* get_col = nullptr;    // "GetCol"
     PyObject* xyz[3] = {};          // "x", "y", "z"
@@ -275,8 +258,6 @@ struct RelposConsts {
         Py_CLEAR(globals);
         Py_CLEAR(builtins);
         Py_CLEAR(tgpoint3);
-        Py_CLEAR(get_world_location);
-        Py_CLEAR(get_world_rotation);
         Py_CLEAR(length);
         Py_CLEAR(get_col);
         for (PyObject*& o : xyz) Py_CLEAR(o);
@@ -295,8 +276,6 @@ struct RelposConsts {
             builtins = builtins_for(globals);
             static const char* const kXyz[3] = {"x", "y", "z"};
             (void)((tgpoint3 = PyUnicode_InternFromString("TGPoint3")) &&
-                   (get_world_location = PyUnicode_InternFromString("GetWorldLocation")) &&
-                   (get_world_rotation = PyUnicode_InternFromString("GetWorldRotation")) &&
                    (length = PyUnicode_InternFromString("Length")) &&
                    (get_col = PyUnicode_InternFromString("GetCol")) &&
                    (xyz[0] = PyUnicode_InternFromString(kXyz[0])) &&
@@ -324,7 +303,6 @@ const RelposConsts* relpos_consts() {
 TypeVerdicts g_loc_verdicts{};
 namespace {
 
-TypeVerdicts g_rot_verdicts{};
 
 // A point the body reads: its doubles where provable, else (or also) the
 // object.
@@ -345,8 +323,7 @@ struct Pt {
 // read (no object any Python can reach) leaves doubles; an object's
 // coordinates are read by the caller where the body reads them.
 int relpos_location(PyObject* self, const RelposConsts& k, Pt* out) {
-    if (reaches_fixed(g_loc_verdicts, self, k.get_world_location,
-                      "ObjectClass.GetWorldLocation")) {
+    {  // the store getter's C function, never a patch (Task 13; THE RULE)
         PyObject* x = read_xform(self);
         if (x == nullptr) return -1;
         std::uint32_t i, g;
@@ -370,8 +347,6 @@ int relpos_location(PyObject* self, const RelposConsts& k, Pt* out) {
             out->have = true;
             return 0;
         }
-    } else {
-        out->obj.reset(PyObject_CallMethodNoArgs(self, k.get_world_location));
     }
     return out->obj ? 0 : -1;
 }
@@ -379,8 +354,7 @@ int relpos_location(PyObject* self, const RelposConsts& k, Pt* out) {
 // `forward = self.GetWorldRotation().GetCol(1)`. 0, or -1 with the error.
 int relpos_forward(PyObject* self, const RelposConsts& k, Pt* out) {
     Own rot;
-    if (reaches_fixed(g_rot_verdicts, self, k.get_world_rotation,
-                      "ObjectClass.GetWorldRotation")) {
+    {  // the store getter's C function, never a patch (Task 13; THE RULE)
         PyObject* x = read_xform(self);
         if (x == nullptr) return -1;
         std::uint32_t i, g;
@@ -406,8 +380,6 @@ int relpos_forward(PyObject* self, const RelposConsts& k, Pt* out) {
             }
             rot.reset(make_matrix(m));
         }
-    } else {
-        rot.reset(PyObject_CallMethodNoArgs(self, k.get_world_rotation));
     }
     if (!rot) return -1;
     if (col1_doubles(rot.p, out->v)) {
@@ -463,9 +435,11 @@ PyObject* get_relative_position_info(PyObject* self, PyObject* target) {
     double t[3];
     if (cls.p == reinterpret_cast<PyObject*>(g_vec.point) && loc.have &&
         point_doubles(target, t)) {
-        // All doubles: point_doubles(target) proved the class stock, so
-        // loc.x, TGPoint3(...), diff.Length() and diff.x are the plain
-        // float operations below.
+        // All doubles: point_doubles(target) proved the class's layout
+        // stock, so loc.x and diff.x are the slots' floats; TGPoint3(...)
+        // and diff.Length() are the engine's own (a patch of either is not
+        // consulted: OVR-1 fix round 2 F4h), the plain float operations
+        // below.
         fast_hit(kFastRelposDoubles);
         const double d[3] = {t[0] - loc.v[0], t[1] - loc.v[1], t[2] - loc.v[2]};
         const double dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);

@@ -14,6 +14,7 @@ import pytest
 
 import App
 import _dauntless_host as _h
+from tests.helpers import once_log
 from engine.appc import (camera_shake, explosion_lights, hit_vfx,
                          native_combat, shockwaves, warp_in_flash)
 from engine.appc.math import TGPoint3
@@ -88,7 +89,7 @@ def _full_tables():
 
 def test_a_frame_of_the_vfx_tables_runs_no_python():
     _full_tables()
-    ctx = native_combat._vfx_ctx({})    # built outside the probe
+    ctx = _h.test_feed_ctx()    # built outside the probe
 
     def frame():
         for _ in range(3):
@@ -254,7 +255,7 @@ def test_the_frames_skip_is_logged_as_an_unresolved_frame(capsys,
     viewed_set()
     stray = _unresolved_set(monkeypatch)
     native_combat.reset_vfx_feed_counts()
-    native_combat._logged_once.discard(("vfx feed", "hit_vfx_frames"))
+    once_log.forget()
     hit_vfx.spawn(TGPoint3(0.0, 0.0, 0.0), pSet=stray)
     capsys.readouterr()
     assert native_combat.vfx_feed() is True

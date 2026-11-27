@@ -8,7 +8,8 @@ combat_stress plus the second Bird of Prey and realizes every ship through
 host_loop's own `realize_set_objects`, as the K2/K3 host differentials do:
 radii and shield hull boxes from the models, the Bird of Prey's per-part
 boxes DERIVED from its model and its leaf model learned (so a mount is
-attributed by `model_nearest_part`, not the box rule), K2 and K3 tracing the
+attributed by the model's nearest part, C mesh_queries::nearest_part, not
+the box rule), K2 and K3 tracing the
 real hull meshes, and a severed wing handed to the renderer with the real
 instance id.
 
@@ -51,15 +52,17 @@ except ImportError:
     _h = None
 
 pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_set_part_slot"),
+    _h is None or not hasattr(_h, "part_resolve"),
     reason="native posed-parts bindings not built")
 
 from engine.appc import articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_severance  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
+from tests.helpers import oracle_subsystem_mount as osm
 from tests.helpers.posed_fight import (CRUISE_BOP, LEAF, both,  # noqa: E402
                                        check_posed, report)
+from tests.helpers import art_members
 
 BOP_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "BirdOfPrey"
            / "BirdOfPrey.nif")
@@ -113,9 +116,7 @@ def forget_model(scene, mp):
     cached from it) forgotten, through `mp` (back when the arm closes), so
     every slot first resolves by the box rule."""
     assert articulation.leaf_model(LEAF), "realize did not learn the model"
-    mp.delitem(articulation._leaf_models, LEAF)
-    for key in [k for k in part_severance._mount_parts if k[0] == LEAF]:
-        mp.delitem(part_severance._mount_parts, key)
+    art_members.patch_forget_leaf(mp, LEAF)
     scene.stats["model_moved"] = 0
     scene.stats["model_hits_before"] = 0
 
@@ -132,11 +133,11 @@ def learn_model(scene):
         1 for e in scene.rec.events if e[0] == _App.ET_WEAPON_HIT)
     assert not articulation.leaf_model(LEAF)
     bop = scene.by_name[CRUISE_BOP]
-    before = [_hexes(ss._subsystem_world_position(s, a))
+    before = [_hexes(osm._subsystem_world_position(s, a))
               for s, a in scene.mount_subs(bop)]
     articulation.part_boxes_for(LEAF, scene.iid(bop))
     assert articulation.leaf_model(LEAF)
-    after = [_hexes(ss._subsystem_world_position(s, a))
+    after = [_hexes(osm._subsystem_world_position(s, a))
              for s, a in scene.mount_subs(bop)]
     scene.stats["model_moved"] = sum(1 for x, y in zip(before, after)
                                      if x != y)

@@ -18,6 +18,7 @@ each resting contact's inputs since native App layer Stage 9+10 Task E1
 (the oracle reports them through oracle_k2.rest_contact, its presentation
 cut; the native drain presents every rest, native/src/host/k2_present.h).
 """
+from tests.helpers import sub_members as _sm
 from engine.appc import weapon_subsystems as ws
 from tests.unit.test_native_k2_dispatch import (
     GALAXY_VORCHA, _banks_in_arc, _both, _calls, _native_ran)
@@ -26,9 +27,9 @@ _DELAY_TICKS = 40          # BEAM_ON_DELAY_S at 60 Hz (two 0.33 s thresholds)
 
 
 def _light(w, bank, target):
-    bank._target = target
-    bank._firing = True
-    bank._beam_on_countdown = ws.BEAM_ON_DELAY_S
+    _sm.put(bank, _target=target)
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _beam_on_countdown=ws.BEAM_ON_DELAY_S)
 
 
 def test_no_contact_until_the_beam_is_on(monkeypatch):

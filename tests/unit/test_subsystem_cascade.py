@@ -1,4 +1,5 @@
 """Tests for the hull-death subsystem cascade (engine/appc/subsystem_cascade.py)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import subsystem_cascade
@@ -8,12 +9,12 @@ class _Sub:
     def __init__(self, name, cond=100.0):
         self.name = name
         self._c = cond
-        self._destroyed = False
+        _sm.put(self, _destroyed=False)
 
     def GetCondition(self):   return self._c
     def SetCondition(self, v): self._c = v
-    def SetDestroyed(self, v): self._destroyed = bool(v)
-    def IsDestroyed(self):     return self._destroyed
+    def SetDestroyed(self, v): _sm.put(self, _destroyed=bool(v))
+    def IsDestroyed(self):     return _sm.get(self, '_destroyed')
 
 
 class _Ship:

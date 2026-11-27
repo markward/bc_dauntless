@@ -22,6 +22,7 @@ closes that hole statically, for every class the kernel reads natively:
 A new override fails here until its port (or its unreachability) is argued
 in ALLOWED.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import pkgutil
 
@@ -181,7 +182,7 @@ def test_step_scan_leaves_a_non_ship_out():
     others = dict(App.g_kSetManager._sets)
     App.g_kSetManager._sets.clear()
     try:
-        assert nc._enabled
+        assert nc._h.combat_live()
         pSet = SetClass_Create()
         App.g_kSetManager.AddSet(pSet, "K3NotShip")
         rock = DamageableObject()
@@ -193,7 +194,7 @@ def test_step_scan_leaves_a_non_ship_out():
         assert st.ok
         assert [id(s) for s in st.ships] == [id(ship)]
         dump = _h.combat_step_dump()
-        assert dump["taken"] and dump["ships"] == [ship.__dict__["_nslot"]]
+        assert dump["taken"] and dump["ships"] == [handle_of(ship)]
         assert dump["excluded"] == []
         assert nc.counts()["scan_excluded"]["not_ship"] == 0
     finally:

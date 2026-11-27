@@ -1,3 +1,5 @@
+from tests.helpers import main_thread
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import os
 import struct
 import pytest
@@ -346,7 +348,7 @@ def test_audio_record_owner_row_recycled_drops(audio, scene):
     s = _plain_set("A")
     App.g_kSetManager.MakeRenderedSet("A")
     old = _ship(s, "Old", (1.0, 2.0, 3.0))
-    old_slot = old.__dict__["_nslot"]
+    old_slot = handle_of(old)
     handle = audio.GetSound("Torp").Play(attach_node=old.GetNode())
     assert _dauntless_host.audio_attached() == [handle._pid]
     s.DeleteObjectFromSet("Old")
@@ -354,7 +356,7 @@ def test_audio_record_owner_row_recycled_drops(audio, scene):
     gc.collect()
     nc.drain()
     new = _ship(s, "New", (50.0, 60.0, 70.0))
-    new_slot = new.__dict__["_nslot"]
+    new_slot = handle_of(new)
     # The precondition: the new ship took the freed row's index.
     assert (new_slot & 0xFFFFFFFF) == (old_slot & 0xFFFFFFFF)
     assert new_slot != old_slot
@@ -463,37 +465,87 @@ def test_a_sound_follows_its_owner_through_reset_mission_state(audio, scene):
 
 
 # ── The counted fallbacks of a ROW record (Task P, P-24) ─────────────────────
-# audio_attach.h: a ROW record's owner with its own GetWorldLocation is
-# called by attribute (counted python_locations); the chainable stub answer
-# drops the record, as node_world_position did; the pump is a host-only door
-# that refuses inside a released compute.
+# audio_attach.h: a ROW record's owner's location is the transform store's
+# (since C runtime phase 2 Task 8 no override is called; since checkpoint A
+# sweep A6-4d the owner is routed by type and no attribute path is counted);
+# the pump is a host-only door that refuses inside a released compute.
 
-def test_an_owner_with_its_own_location_is_followed_and_counted(audio, scene):
+def test_an_owners_own_location_override_is_never_called(audio, scene):
+    """C runtime phase 2 Task 8: the pump reads every ObjectClass owner's
+    location from the transform store (frames_rows.cc calls the C function,
+    programme spec §3.2), so an instance-level GetWorldLocation -- a real
+    point, or the chainable stub that once dropped the record -- changes
+    Python callers only: the source follows the stored position and stays
+    attached."""
     s = _plain_set("A")
     App.g_kSetManager.MakeRenderedSet("A")
-    ship = _ship(s, "Own", (1.0, 2.0, 3.0))
-    ship.GetWorldLocation = lambda: _Loc(9.0, 8.0, 7.0)   # instance-level
-    handle2 = audio.GetSound("Torp").Play(attach_node=ship.GetNode())
+    own = _ship(s, "Own", (1.0, 2.0, 3.0))
+    own.GetWorldLocation = lambda: _Loc(9.0, 8.0, 7.0)    # instance-level
+    stub = _ship(s, "Stub", (4.0, 5.0, 6.0))
+    stub.GetWorldLocation = lambda: _ChainableStub()
+    handles = [audio.GetSound("Torp").Play(attach_node=o.GetNode())
+               for o in (own, stub)]
     _dauntless_host.audio.clear_command_log()
     attached_sources.pump(dt=0.016)
-    assert _set_positions() == [(9.0, 8.0, 7.0)]
-    assert _dauntless_host.audio_attach_counts()["python_locations"] == 1
-    assert _dauntless_host.audio_attach_counts()["python_nodes"] == 0
-    assert _dauntless_host.audio_attached() == [handle2._pid]
+    assert sorted(_set_positions()) == [(1.0, 2.0, 3.0), (4.0, 5.0, 6.0)]
+    assert "python_locations" not in _dauntless_host.audio_attach_counts()
+    assert sorted(_dauntless_host.audio_attached()) == sorted(
+        h._pid for h in handles)
 
 
-def test_an_owner_answering_the_chainable_stub_is_dropped(audio, scene):
+def test_a_class_level_location_patch_is_never_called(audio, scene,
+                                                      monkeypatch):
+    """ShipClass.GetWorldLocation patched on the class itself (checkpoint A
+    sweep A6-4d): the pump routes a row owner by TYPE to the transform
+    store, so the patch is neither called nor believed."""
+    asked = []
+
+    def elsewhere(self):
+        asked.append(self)
+        return _Loc(9.0, 8.0, 7.0)
+
     s = _plain_set("A")
     App.g_kSetManager.MakeRenderedSet("A")
-    ship = _ship(s, "Stub", (1.0, 2.0, 3.0))
-    ship.GetWorldLocation = lambda: _ChainableStub()
-    audio.GetSound("Torp").Play(attach_node=ship.GetNode())
-    assert len(_dauntless_host.audio_attached()) == 1
+    own = _ship(s, "Own", (1.0, 2.0, 3.0))
+    handle = audio.GetSound("Torp").Play(attach_node=own.GetNode())
+    monkeypatch.setattr(type(own), "GetWorldLocation", elsewhere)
     _dauntless_host.audio.clear_command_log()
     attached_sources.pump(dt=0.016)
+    assert _set_positions() == [(1.0, 2.0, 3.0)]
+    assert asked == []
+    assert _dauntless_host.audio_attached() == [handle._pid]
+
+
+class _NotAnObject(App.TGEventHandlerObject):
+    """A native-base class that is no ObjectClass (the layout a ship's
+    `__class__` can be set to)."""
+
+
+def test_a_row_owner_that_is_no_object_class_is_refused(audio, scene):
+    """What A6-4d changed for the pump: a row owner is routed by TYPE, not
+    by "has a record". One that is no ObjectClass has no Python path, so
+    the pump refuses by name (RuntimeError, the entry leading the message),
+    even though this one still HAS its record (before, a record sent it to
+    the store read). Nothing in the engine attaches one: here an attached
+    ship's class is swapped under the record."""
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    own = _ship(s, "Own", (1.0, 2.0, 3.0))
+    handle = audio.GetSound("Torp").Play(attach_node=own.GetNode())
+    _dauntless_host.audio.clear_command_log()
+    real = type(own)
+    own.__class__ = _NotAnObject
+    try:
+        with pytest.raises(RuntimeError) as e:
+            _dauntless_host.audio_pump(0.016, s)
+    finally:
+        own.__class__ = real
+    assert str(e.value).startswith("audio_pump:"), e.value
     assert _set_positions() == []
-    assert _dauntless_host.audio_attached() == []
-    assert _dauntless_host.audio_attach_counts()["python_locations"] == 1
+    # The control: an ObjectClass again, the same record is pumped.
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == [(1.0, 2.0, 3.0)]
+    assert _dauntless_host.audio_attached() == [handle._pid]
 
 
 def test_the_pump_refuses_inside_a_released_compute(audio, scene):
@@ -504,20 +556,18 @@ def test_the_pump_refuses_inside_a_released_compute(audio, scene):
     from tests.helpers.sdk_ai_world import world
     from tests.unit import test_stage1112_offmain_writers as ow
     ships, _target = world(n_ships=2)
-    real = nc._MAIN_IDENT
-
     def during():
-        nc._MAIN_IDENT = threading.get_ident()
+        main_thread.set_ident(threading.get_ident())
         try:
             _dauntless_host.audio_pump(0.016, None)
         except BaseException as e:      # noqa: BLE001 - asserted below
             return e
         finally:
-            nc._MAIN_IDENT = real
+            main_thread.set_ident(None)
         return None
 
     got = ow._held(lambda: _dauntless_host.combat_motion_step_rows(
-        [s.__dict__["_nslot"] for s in ships], -1, 1.0 / 60.0, 0, False),
+        [handle_of(s) for s in ships], -1, 1.0 / 60.0, 0, False),
         during, ow.MOTION_TIMER)
     assert got is not None and "audio_pump" in str(got), got
     assert "released compute" in str(got), got

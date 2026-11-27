@@ -65,8 +65,8 @@ def audio(tmp_path, monkeypatch):
                             stop=lambda: None,
                             vantage_of=lambda key: None)
     warp.configure_warp_hooks(realize=None, teardown=None)
-    from engine.appc import articulation
-    monkeypatch.setattr(articulation, "time_to_reach", lambda s, st: 0.0)
+    from tests.helpers import parts_time
+    parts_time.knob(monkeypatch, lambda s, st: 0.0)
     yield TGSoundManager.instance()
     warp.configure_warp_vfx(start=None, stop=None, enabled=None,
                             vantage_of=None)

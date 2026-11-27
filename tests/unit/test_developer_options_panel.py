@@ -3,6 +3,7 @@ Mirrors test_configuration_panel.py: covers state, dispatch (which must
 write through to engine.dev_combat_cheats), render_payload dedup, and
 keyboard input. Dev mode is forced on so the cheats getters reflect set
 values."""
+from tests.helpers import sub_members as _sm
 import json
 
 import pytest
@@ -293,13 +294,13 @@ def test_quick_repair_action_repairs_the_current_player(panel, monkeypatch):
     sensors = ship.GetSensorSubsystem()
     sensors.SetCondition(100.0)              # damaged + auto-enqueued
     effect_queue.boundary()             # the tick boundary
-    assert ship.GetRepairSubsystem()._queue
+    assert _sm.get(ship.GetRepairSubsystem(), "_queue")
 
     monkeypatch.setattr(App, "Game_GetCurrentPlayer", lambda: ship)
     assert p.dispatch_event("action:quick_repair") is True
 
     assert sensors.GetCondition() == sensors.GetMaxCondition()
-    assert ship.GetRepairSubsystem()._queue == ()     # owned: a tuple
+    assert _sm.get(ship.GetRepairSubsystem(), "_queue") == ()     # owned: a tuple
 
 
 def test_quick_repair_action_without_a_player_is_a_noop(panel, monkeypatch):

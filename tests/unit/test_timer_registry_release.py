@@ -6,6 +6,7 @@ fired, but nothing unregistered it, so every ConditionTimer, sequence step
 timer and HelmMenuHandlers.ShipIdentified timer stayed alive for the session.
 It is held weakly now, like TGEvent.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import gc
 
 from engine.appc.events import TGEventManager
@@ -29,11 +30,11 @@ def test_a_fired_timer_with_no_other_holder_is_freed():
     t = _one_shot(1.0)
     tid = mgr.AddTimer(t)
     del t
-    assert tid not in ids._registry           # never a strong entry
+    assert not obj_ids.is_strong(tid)           # never a strong entry
     assert ids.get_object_by_id(tid) is not None
     mgr.tick(2.0)                             # fires, manager drops it
     gc.collect()
-    assert tid not in ids._weak_registry
+    assert not obj_ids.is_weak(tid)
     assert ids.get_object_by_id(tid) is None
 
 

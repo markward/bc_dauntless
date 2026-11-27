@@ -5,6 +5,7 @@ store (native/src/host/debris_chunks.h), ticked by ``_h.chunks_tick(dt)``,
 which pushes each chunk's transform to its REAL render instance itself.
 What it pushes is read back through the tick's render observer
 (``_h.chunks_set_render_observer``) and ``instance_translation``."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 from engine.appc import collision_state
 import pytest
@@ -13,6 +14,7 @@ import _dauntless_host as _h
 from engine.appc.math import TGPoint3, TGMatrix3
 from tests.helpers.one_set import share_one_set
 from tests.helpers.viewed_set import viewed_set, release_viewed_set
+from tests.helpers import event_posts
 
 
 class _FakeRenderer:
@@ -45,21 +47,13 @@ def _tick(dt, seen=None):
         _h.chunks_set_render_observer(None)
 
 
-class _Parent:
-    def __init__(self):
-        self._loc = TGPoint3(10.0, 0.0, 0.0)
-        self._rot = TGMatrix3()
-        self._vel = TGPoint3(1.0, 0.0, 0.0)
-
-    def GetWorldLocation(self): return self._loc
-    # In the viewed set: a chunk's transform is pushed only in the viewed frame.
-    def GetContainingSet(self): return viewed_set()
-    def GetWorldRotation(self): return self._rot
-    def GetVelocity(self): return self._vel
-    def GetMass(self): return 120.0
-    def GetScale(self): return 1.0
-    def GetRadius(self): return 3.0
-    def GetObjID(self): return 4242
+def _parent(rot=None, pset=None):
+    """A real parent (debris_chunk.spawn is C and refuses a double: T20
+    slice 20-R1, OD-R9): at (10, 0, 0) moving +x at 1 GU/s, mass 120,
+    radius 3, in the viewed set (a chunk's transform is pushed only in the
+    viewed frame)."""
+    from tests.helpers.chunk_parent import chunk_parent
+    return chunk_parent(rot=rot, pset=pset)
 
 
 @pytest.fixture(autouse=True)
@@ -70,9 +64,9 @@ def _clean():
     release_viewed_set()
 
 
-def _spawn(dc, cells=200, centroid=(2.0, 0.0, 0.0), radius=0.5, rng=None):
-    return dc.spawn(_h.create_instance(0), _Parent(), cells, centroid, radius,
-                    parent_mass=120.0, parent_occupied_cells=1000, rng=rng)
+def _spawn(dc, cells=200, centroid=(2.0, 0.0, 0.0), radius=0.5):
+    return dc.spawn(_h.create_instance(0), _parent(), cells, centroid, radius,
+                    parent_mass=120.0, parent_occupied_cells=1000)
 
 
 def test_spawn_places_the_chunk_on_the_parent_and_pushes_it_away():
@@ -91,7 +85,7 @@ def test_spawn_places_the_chunk_on_the_parent_and_pushes_it_away():
     # parent velocity (1,0,0) + separation along centre->centroid (+x)
     assert v.x == pytest.approx(1.0 + dc.kChunkSeparationSpeed)
     assert v.y == 0.0 and v.z == 0.0
-    w = c._current_angular_velocity
+    w = TGPoint3(*_h.chunk_row(c)[3])
     assert math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z) == pytest.approx(dc.kChunkTumbleRate)
     assert c.IsImmobile() is False
     assert c.GetHull() is None
@@ -114,12 +108,42 @@ def test_the_chunk_record_is_the_pose_row_the_native_collision_step_reads():
     from engine.appc import debris_chunk as dc
     c = _spawn(dc)
     _tick(0.5)
-    row = _h.combat_test_coll_chunk(c.__dict__["_ckey"])
+    row = _h.combat_test_coll_chunk(_h.chunk_key(c))
     assert row is not None
     loc, rot, vel = row[0], row[1], row[2]
-    assert loc == (c._loc.x, c._loc.y, c._loc.z)
-    assert rot == tuple(c._rot.as_tuple())
-    assert vel == (c._vel.x, c._vel.y, c._vel.z)
+    assert loc == (c.GetWorldLocation().x, c.GetWorldLocation().y, c.GetWorldLocation().z)
+    assert rot == tuple(c.GetWorldRotation().as_tuple())
+    assert vel == (c.GetVelocity().x, c.GetVelocity().y, c.GetVelocity().z)
+
+
+#: The Python record fields the native record replaced (Stage 11+12 Task C2):
+#: a write of one would land in the chunk's __dict__ and change nothing.
+_DELETED_RECORD_NAMES = ("_loc", "_vel", "_rot", "_current_angular_velocity",
+                         "_containing_set", "_frame_hidden", "mass")
+
+
+@pytest.mark.parametrize("name", _DELETED_RECORD_NAMES)
+def test_a_write_of_a_deleted_record_field_is_refused(name):
+    """Checkpoint A sweep A3 (m12): a stale `chunk._loc = ...` raises
+    instead of landing silently in __dict__ while the record (the pose the
+    collision step reads) keeps its value."""
+    from engine.appc import debris_chunk as dc
+    c = _spawn(dc)
+    before = _h.chunk_row(c)
+    with pytest.raises(AttributeError, match=name):
+        setattr(c, name, TGPoint3(1.0, 2.0, 3.0))
+    assert name not in c.__dict__
+    assert _h.chunk_row(c) == before
+
+
+def test_the_python_object_slots_still_write():
+    """The refusal names only the deleted record fields: the Python-object
+    slots in __dict__ (`iid`, and any other name) still write."""
+    from engine.appc import debris_chunk as dc
+    c = _spawn(dc)
+    c.iid = 77
+    c.note = "kept"
+    assert c.iid == 77 and c.__dict__["note"] == "kept"
 
 
 def test_a_move_of_a_released_chunk_makes_no_orphan_row():
@@ -128,21 +152,21 @@ def test_a_move_of_a_released_chunk_makes_no_orphan_row():
     never gets an orphan row back in the store."""
     from engine.appc import debris_chunk as dc
     gone = _spawn(dc)
-    gone_key = gone.__dict__["_ckey"]
+    gone_key = _h.chunk_key(gone)
     live = [_spawn(dc) for _ in range(dc.kMaxLiveChunks)]
     _tick(0.0)                                 # the cap evicts `gone`
-    assert "_ckey" not in gone.__dict__        # released: the key goes too
+    assert _h.chunk_key(gone) is None        # released: the key goes too
     gone.SetTranslateXYZ(1.0, 2.0, 3.0)
     p = gone.GetWorldLocation()
     assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
-    assert _h.combat_test_coll_chunk(live[0].__dict__["_ckey"]) is not None
+    assert _h.combat_test_coll_chunk(_h.chunk_key(live[0])) is not None
     assert _h.combat_test_coll_chunk(gone_key) is None
 
 
 def test_tick_rotates_by_angular_velocity():
     from engine.appc import debris_chunk as dc
     c = _spawn(dc)
-    c._current_angular_velocity = TGPoint3(0.0, 0.0, math.pi / 2)   # yaw 90deg/s
+    _h.chunk_set(c, "ang", (0.0, 0.0, math.pi / 2))   # yaw 90deg/s
     before = c.GetWorldRotation().GetCol(1)
     _tick(1.0)
     after = c.GetWorldRotation().GetCol(1)
@@ -185,25 +209,30 @@ def test_chunks_are_collidable_and_take_impulses():
     # ship sits at x=0.7, not 0.8: with both radii 0.5 and
     # COLLISION_RADIUS_SCALE 0.8 the effective boundary is 0.8, and
     # dist2 >= sum_r*sum_r at exactly 0.8 is NOT an overlap.
+    # (The production stage since T20 slice 20-J: the ship in the chunk's
+    # set -- its parent's, the viewed set -- one tick_collisions frame. The
+    # chunks are the roster's tail, so the ship is the pair's A side.)
     from engine.appc.ships import ShipClass
     from engine.appc import debris_chunk as dc
-    from engine.appc.collisions import _resolve_body, _respond_pair
+    from tests.helpers import collision_stage as stage
+    from tests.helpers.viewed_set import place_in_viewed_set
     c = _spawn(dc, centroid=(0.0, 0.0, 0.0))
-    c._loc = TGPoint3(0.0, 0.0, 0.0)
-    c._vel = TGPoint3(+2.0, 0.0, 0.0)
+    c.SetTranslateXYZ(0.0, 0.0, 0.0)
+    _h.chunk_set(c, "vel", (+2.0, 0.0, 0.0))
     ship = ShipClass()
     ship.SetTranslateXYZ(0.7, 0.0, 0.0)
     ship.SetRadius(0.5)
     ship.SetMass(120.0)
     ship.SetVelocity(TGPoint3(-2.0, 0.0, 0.0))
-    hit = _respond_pair(_resolve_body(c), _resolve_body(ship))
-    assert hit is not None
+    place_in_viewed_set(ship)
+    hits = stage.frame()
+    assert [(h[0], h[1]) for h in hits] == [(ship, c)]
     assert collision_state.overlay(c) is not None   # impulse landed
 
 
 def test_iter_collidables_yields_live_chunks():
     from engine.appc import debris_chunk as dc
-    from engine.appc.collisions import iter_collidables
+    from tests.helpers.collision_diff import iter_collidables
     c = _spawn(dc)
     assert c in list(iter_collidables())
 
@@ -229,7 +258,8 @@ def test_tick_collisions_runs_end_to_end_with_a_live_chunk():
         ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
         pSet.AddObjectToSet(ship, "Ship")
         chunk = _spawn(dc)
-        assert chunk in list(collisions.iter_collidables())
+        from tests.helpers import collision_diff
+        assert chunk in list(collision_diff.iter_collidables())
         hits = collisions.tick_collisions(1.0 / 60.0, {})
         assert hits == []                     # far apart: ran, nothing hit
     finally:
@@ -238,8 +268,9 @@ def test_tick_collisions_runs_end_to_end_with_a_live_chunk():
 
 def test_spawn_rotates_the_centroid_into_world():
     from engine.appc import debris_chunk as dc
-    parent = _Parent()
-    parent._rot.MakeRotation(math.pi / 2, TGPoint3(0.0, 0.0, 1.0))   # yaw 90deg
+    rot = TGMatrix3()
+    rot.MakeRotation(math.pi / 2, TGPoint3(0.0, 0.0, 1.0))   # yaw 90deg
+    parent = _parent(rot=rot)
     c = dc.spawn(7, parent, 200, (2.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
     loc = c.GetWorldLocation()
@@ -257,8 +288,8 @@ def test_pure_yaw_tumbles_in_place_and_swings_the_mesh_origin():
     from engine.appc import debris_chunk as dc
     r = _FakeRenderer()
     c = _spawn(dc)
-    c._vel = TGPoint3(0.0, 0.0, 0.0)
-    c._current_angular_velocity = TGPoint3(0.0, 0.0, math.pi / 2)
+    _h.chunk_set(c, "vel", (0.0, 0.0, 0.0))
+    _h.chunk_set(c, "ang", (0.0, 0.0, math.pi / 2))
     _tick(0.0, r)
     m0 = list(r.transforms[c.iid])
     loc0 = c.GetWorldLocation()
@@ -287,18 +318,39 @@ def _real_parent():
     return p
 
 
+def _registered_parent():
+    """_real_parent in a set the set manager holds: the production stage's
+    roster reads registered sets only (T20 slice 20-J)."""
+    from engine.appc.ships import ShipClass
+    from tests.helpers import collision_stage as stage
+    p = ShipClass()
+    p.SetTranslateXYZ(0.0, 0.0, 0.0)
+    p.SetRadius(3.0)
+    p.SetMass(120.0)
+    p.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+    stage.register(p)
+    return p
+
+
 def test_fresh_chunk_never_grinds_its_parent(monkeypatch):
     # I2: a chunk spawns INSIDE the parent's sphere and recedes at 0.15 GU/s,
     # so without a mask the grind channel abrades the parent for ~20 s.
-    from engine.appc import debris_chunk as dc, collisions, combat
+    # (The production stage since T20 slice 20-J; its damage entries
+    # observed at native_collisions._damage_observer.)
+    from engine.appc import debris_chunk as dc, native_collisions
+    from tests.helpers import collision_stage as stage
     hits = []
-    monkeypatch.setattr(combat, "apply_hit", lambda *a, **k: hits.append(a))
-    parent = _real_parent()
+    monkeypatch.setattr(native_collisions, "_damage_observer",
+                        lambda args, kw: hits.append(args))
+    parent = _registered_parent()
     c = dc.spawn(5, parent, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
     assert parent.GetObjID() in collision_state.disabled_ids(c)
-    for _ in range(120):
-        collisions.resolve_collisions([parent, c], dt=1.0 / 60.0)
+    try:
+        for _ in range(120):
+            stage.frame(1.0 / 60.0)
+    finally:
+        stage.forget_sets()
     assert hits == []
 
 
@@ -310,26 +362,29 @@ def test_mask_clears_once_the_chunk_is_clear_of_the_parent():
     _tick(1.0 / 60.0)
     assert parent.GetObjID() in collision_state.disabled_ids(c)   # still inside
     clear_dist = (c.GetRadius() + parent.GetRadius()) * collisions.COLLISION_RADIUS_SCALE
-    c._loc = TGPoint3(clear_dist + 0.01, 0.0, 0.0)
+    c.SetTranslateXYZ(clear_dist + 0.01, 0.0, 0.0)
     _tick(0.0)
     assert collision_state.disabled_ids(c) == frozenset()
 
 
 def test_mask_clears_when_the_parent_is_gone():
     # The parent is held by weakref (a chunk outlives its parent by design).
-    # A plain fake here, not a ShipClass: the ObjID registry
-    # (engine/core/ids.py) pins every real object, so one can never be
+    # A real ship in no set (debris_chunk.spawn refuses a double: T20 slice
+    # 20-R1, OD-R9), its id released from the ObjID registry
+    # (engine/core/ids.py pins every registered object) so it can be
     # collected inside a test.
     import gc
     from engine.appc import debris_chunk as dc, collisions
-    parent = _Parent()
+    from engine.core import ids
+    parent = _parent(pset=False)
     c = dc.spawn(_h.create_instance(0), parent, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
-    assert c.origin_ship is parent            # weakref, dereferenced
+    assert c.__dict__["_origin_ref"]() is parent            # weakref, dereferenced
     assert parent.GetObjID() in collision_state.disabled_ids(c)
+    ids.unregister(parent.GetObjID())
     del parent
     gc.collect()
-    assert c.origin_ship is None
+    assert c.__dict__["_origin_ref"]() is None
     _tick(0.0)
     assert collision_state.disabled_ids(c) == frozenset()
 
@@ -337,8 +392,8 @@ def test_mask_clears_when_the_parent_is_gone():
 def _impacting_ship_and_chunk(dc):
     from engine.appc.ships import ShipClass
     c = _spawn(dc, centroid=(0.0, 0.0, 0.0))
-    c._loc = TGPoint3(0.0, 0.0, 0.0)
-    c._vel = TGPoint3(+2.0, 0.0, 0.0)
+    c.SetTranslateXYZ(0.0, 0.0, 0.0)
+    _h.chunk_set(c, "vel", (+2.0, 0.0, 0.0))
     ship = ShipClass()
     ship.SetTranslateXYZ(0.7, 0.0, 0.0)
     ship.SetRadius(0.5)
@@ -353,7 +408,12 @@ def test_a_chunk_impact_posts_no_collision_event(monkeypatch):
     # DebrisChunk casts to None, so an ET_OBJECT_COLLISION with a chunk party
     # is a traceback in every friendly-fire mission. The impact still lands
     # (impulse + damage) -- only the event is withheld.
+    # (The production stage since T20 slice 20-J. The chunks are the
+    # roster's tail, so a ship-chunk pair always has the chunk as B: the
+    # deleted Python loop's chunk-as-A order is unreachable in play.)
     from engine.appc import debris_chunk as dc, collisions
+    from tests.helpers import collision_stage as stage
+    from tests.helpers.viewed_set import place_in_viewed_set
     posted = []
     monkeypatch.setattr(collisions, "_emit_object_collision",
                         lambda *a, **k: posted.append(a))
@@ -361,21 +421,16 @@ def test_a_chunk_impact_posts_no_collision_event(monkeypatch):
     monkeypatch.setattr(collisions, "_emit_cloaked_collision",
                         lambda *a, **k: cloaked.append(a))
     ship, c = _impacting_ship_and_chunk(dc)
-    hit = collisions._respond_pair(collisions._resolve_body(c),
-                                   collisions._resolve_body(ship))
-    assert hit is not None
-    assert posted == [] and cloaked == []
-    # ...and with the chunk on the B side too
-    ship2, c2 = _impacting_ship_and_chunk(dc)
-    hit = collisions._respond_pair(collisions._resolve_body(ship2),
-                                   collisions._resolve_body(c2))
-    assert hit is not None
+    place_in_viewed_set(ship)
+    hits = stage.frame()
+    assert [(h[0], h[1]) for h in hits] == [(ship, c)]
     assert posted == [] and cloaked == []
 
 
 def test_a_ship_ship_impact_still_posts_the_collision_event(monkeypatch):
     from engine.appc.ships import ShipClass
     from engine.appc import collisions
+    from tests.helpers import collision_stage as stage
     posted = []
     monkeypatch.setattr(collisions, "_emit_object_collision",
                         lambda *a, **k: posted.append(a))
@@ -383,9 +438,10 @@ def test_a_ship_ship_impact_still_posts_the_collision_event(monkeypatch):
     a.SetMass(120.0); a.SetVelocity(TGPoint3(+2.0, 0.0, 0.0))
     b = ShipClass(); b.SetTranslateXYZ(0.7, 0.0, 0.0); b.SetRadius(0.5)
     b.SetMass(120.0); b.SetVelocity(TGPoint3(-2.0, 0.0, 0.0))
-    hit = collisions._respond_pair(collisions._resolve_body(a),
-                                   collisions._resolve_body(b))
-    assert hit is not None
+    try:
+        assert stage.collide(a, b)
+    finally:
+        stage.forget_sets()
     assert len(posted) == 1
 
 
@@ -424,20 +480,21 @@ def test_mission_swap_destroys_every_chunk_instance():
     assert seen.destroyed == [a.iid, b.iid]
 
 
-def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
-    """Stage 3e final review I1: a DebrisChunk is row-less BY DESIGN (a
-    collision body, not an ObjectClass), so the native collision step's
-    apply_hit on the chunk side runs the kept Python body -- its
-    HIT_PRESENT (impact feedback) and WEAPON_HIT are delivered, as at the
-    Stage 3e base -- counted damage_python_calls()["by_design"], never a
-    no_row refusal. combat.apply_hit is NOT stubbed: the hit goes through
-    the live mirror (native_combat.apply_hit) and native_collisions."""
+def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit(
+        monkeypatch):
+    """A DebrisChunk is row-less BY DESIGN (a collision body, not an
+    ObjectClass), so the native collision step's damage entry on the chunk
+    side reports it natively (C runtime phase 2 Task 12; before, the kept
+    Python body did, counted `by_design`) -- its HIT_PRESENT (impact
+    feedback) and ET_WEAPON_HIT are delivered -- never a no_row refusal.
+    combat.apply_hit is NOT stubbed: the hit goes through the live mirror
+    and native_collisions."""
     import App
     from engine.appc import debris_chunk as dc, collisions
     from engine.appc import effect_queue as eq, native_combat as nc
     from engine.appc import native_collisions
     from engine.appc.ships import ShipClass
-    assert nc._enabled, "the mirror is live in every test (conftest)"
+    assert nc._h.combat_live(), "the mirror is live in every test (conftest)"
     App.g_kSetManager._sets.clear()
     try:
         pSet = App.SetClass_Create()
@@ -457,32 +514,30 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         c = dc.spawn(_h.create_instance(0), parent, 200, (0.0, 0.0, 0.0),
                      0.5, parent_mass=120.0, parent_occupied_cells=1000)
         assert c.GetContainingSet() is pSet
-        assert "_nslot" not in c.__dict__       # row-less by design
-        c._loc = TGPoint3(0.0, 0.0, 0.0)
-        c._vel = TGPoint3(+2.0, 0.0, 0.0)
+        assert handle_of(c) is None       # row-less by design
+        c.SetTranslateXYZ(0.0, 0.0, 0.0)
+        _h.chunk_set(c, "vel", (+2.0, 0.0, 0.0))
         refused0 = nc.damage_refusals()["no_row"]
         keyless0 = collision_state.refusals()["keyless"]
         eq.reset()
         native_collisions.reset_counts()
         hit_on = {"HIT_PRESENT": [], "WEAPON_HIT": []}
-        deliver = eq._DELIVER
-        # HIT_PRESENT is delivered by its native body (Stage 9+10 Task D5),
-        # not _DELIVER: each delivery's ship from the presentation
-        # observer's "hit_present" (the body's inputs).
+        hits0 = nc.damage_counts()["hits"]
+        # HIT_PRESENT and WEAPON_HIT are delivered by native bodies (Stage
+        # 9+10 Task D5; C runtime phase 2 Task 12): each HIT_PRESENT's ship
+        # from the presentation observer's "hit_present" (the body's
+        # inputs), each ET_WEAPON_HIT's target from the event manager.
         _h.presentation_set_observer(
             lambda kind, *a: hit_on["HIT_PRESENT"].append(a[0]["ship"])
             if kind == "hit_present" else None)
+        event_posts.intercept(
+            monkeypatch,
+            lambda evt: hit_on["WEAPON_HIT"].append(evt.GetTarget())
+            if evt.GetEventType() == App.ET_WEAPON_HIT else None)
         try:
-            eq._DELIVER = tuple(
-                (lambda fn, k: (lambda *ops: (
-                    hit_on[eq.KIND_NAMES[k]].append(ops[0])
-                    if eq.KIND_NAMES[k] in hit_on else None,
-                    fn(*ops))))(fn, k)
-                for k, fn in enumerate(deliver))
             collisions.tick_collisions(1.0 / 60.0, {})
             eq.boundary()
         finally:
-            eq._DELIVER = deliver
             _h.presentation_set_observer(None)
         assert native_collisions.counts()["impacts"] == 1, \
             native_collisions.counts()
@@ -494,7 +549,8 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         assert c in hit_on["WEAPON_HIT"], hit_on
         assert ship in hit_on["HIT_PRESENT"], hit_on
         assert nc.damage_refusals()["no_row"] == refused0
-        assert nc.damage_python_calls()["by_design"] == 1
+        assert not any(nc.damage_python_calls().values())
+        assert nc.damage_counts()["hits"] == hits0 + 2      # both sides
     finally:
         App.g_kSetManager._sets.clear()
 
@@ -539,7 +595,7 @@ def test_a_chunk_in_a_set_outside_the_manager_is_placed_as_frames_py_places_it(h
         m = seen.transforms[c.iid]
         assert (m[3], m[7], m[11]) == want
         assert c.iid not in seen.visible
-        assert c._frame_hidden is False
+        assert _h.chunk_row(c)[4] is False
         assert _h.chunks_counts()["frames"] == 0
     finally:
         App.g_kSetManager.ClearRenderedSet()
@@ -563,3 +619,148 @@ def test_the_frames_chunk_tick_runs_without_a_window_host():
     assert "_native_host.chunks_tick(_player_dt)" in block
     assert "_native_host.frame_view_set(" in block
     assert not re.search(r"(?<![\w.])_h\.", block), block
+
+
+# ── C runtime phase 2 Task 12 slice 1: the chunk is a native object ─────────
+
+def test_the_chunk_is_a_native_object_that_owns_its_record():
+    """The DebrisChunk is a shadow of a native object (Task 12): its record
+    key and its released copy are members of the native struct, never
+    instance attributes, and the class carries no Python accessor layer
+    over the record (spec §3 anti-goal)."""
+    from engine.appc import debris_chunk as dc
+    c = _spawn(dc)
+    assert isinstance(c, _h.DebrisChunkBase)
+    for name in ("_ckey", "_crow", "component_cells"):
+        assert name not in c.__dict__, name
+    key = _h.chunk_key(c)
+    assert isinstance(key, int) and _h.combat_test_coll_chunk(key) is not None
+    for name in ("mass", "radius", "scale", "_loc", "_rot", "_vel",
+                 "_current_angular_velocity", "_containing_set",
+                 "_frame_hidden", "origin_ship"):
+        assert not hasattr(dc.DebrisChunk, name), name
+    _h.chunks_clear()
+    assert _h.chunk_key(c) is None             # released: no live key
+    assert "_crow" not in c.__dict__           # the copy is the struct's
+    assert c.GetRadius() == 0.5                # ... and still answers
+    assert _h.chunk_key(object()) is None
+
+
+def test_a_chunk_has_no_bc_method_table():
+    """A native DebrisChunk is not a BC class: it has no method-table
+    entries (T6-4); its methods are the native type's own."""
+    from engine.appc import debris_chunk as dc
+    assert _h.method_table("DebrisChunk") == ()
+    assert "debris" not in _h.method_table_families()
+    for name in ("GetWorldLocation", "GetTranslate", "SetTranslateXYZ",
+                 "GetWorldRotation", "GetVelocity", "GetRadius", "GetMass",
+                 "GetScale", "GetObjID", "GetContainingSet", "IsImmobile",
+                 "GetHull"):
+        assert name in vars(_h.DebrisChunkBase), name
+        assert name not in vars(dc.DebrisChunk), name
+
+
+def test_a_spinning_chunk_body_carries_its_record_tumble():
+    """collisions._resolve_body reads a chunk's tumble from its native
+    record (Task 12: no `_current_angular_velocity` attribute), rotated into
+    world space."""
+    from engine.appc import collisions, debris_chunk as dc
+    c = _spawn(dc)
+    _h.chunk_set(c, "ang", (0.0, 0.0, 1.5))
+    w = collisions._resolve_body(c).angular
+    assert (w.x, w.y, w.z) == (0.0, 0.0, 1.5)   # identity rotation
+
+
+def test_a_chunk_added_to_a_set_takes_it_through_its_record():
+    """The set doors write a chunk's containing set into its native record
+    (objects::set_containing_set's chunk branch), and removing it clears it."""
+    from engine.appc import debris_chunk as dc
+    from engine.appc.sets import SetClass_Create
+    c = _spawn(dc)
+    s = SetClass_Create()
+    s.AddObjectToSet(c, "chunk")
+    assert c.GetContainingSet() is s
+    assert _h.chunk_row(c)[9] == handle_of(s)
+    s.RemoveObjectFromSet("chunk")
+    assert c.GetContainingSet() is None
+
+
+# ── A chunk's row is not held across Python (checkpoint A sweep A9c) ────────
+# A live chunk's record is a node of the collision store's map: it stays
+# put until the chunk is RELEASED, which frees it (the chunk keeps a
+# released copy). Python that runs inside a native write can release it.
+
+def test_a_set_write_lands_in_the_record_the_chunk_has_after_the_old_sets_drop():
+    """Storing the new set drops the old `_cset` value, whose dealloc runs
+    Python that releases the chunk: the handle is written to the record the
+    chunk has AFTER the store (its released copy), not to the freed row."""
+    from engine.appc import debris_chunk as dc
+
+    class _Dropper:
+        armed = False
+
+        def __del__(self):
+            if _Dropper.armed:
+                _Dropper.armed = False
+                _h.chunks_clear(False)
+
+    c = _spawn(dc)
+    _h.chunk_set(c, "set", _Dropper())
+    assert _h.chunk_row(c)[9] == -1 and _h.chunk_row(c)[12] is True
+    new_set = viewed_set()
+    assert handle_of(new_set) >= 0
+    _Dropper.armed = True
+    _h.chunk_set(c, "set", new_set)
+    assert not _Dropper.armed
+    row = _h.chunk_row(c)
+    assert row[12] is False                 # released inside the write
+    assert row[9] == handle_of(new_set)
+
+
+@pytest.mark.parametrize("what, at", [("loc", 0), ("vel", 2), ("ang", 3)])
+def test_a_vector_write_converts_before_it_takes_the_record(what, at):
+    """chunk_set's (x, y, z) conversion runs Python (a component's
+    `__float__`) that releases the chunk: the vector is written to the
+    record the chunk has after the conversion."""
+    from engine.appc import debris_chunk as dc
+
+    class _Releases:
+        def __float__(self):
+            _h.chunks_clear(False)
+            return 9.0
+
+    c = _spawn(dc)
+    assert _h.chunk_row(c)[12] is True
+    _h.chunk_set(c, what, (7.0, 8.0, _Releases()))
+    row = _h.chunk_row(c)
+    assert row[12] is False
+    assert row[at] == (7.0, 8.0, 9.0)
+
+
+def test_a_release_inside_the_render_observer_still_draws_the_chunks_instance():
+    """The observer (TEST ONLY) runs before the renderer call it reports.
+    One that releases the chunk and spawns another (whose record may take
+    the freed one's memory) changes nothing about the call that follows:
+    the instance was read before the observer ran."""
+    from engine.appc import debris_chunk as dc
+    c = _spawn(dc)
+    iid = c.iid
+    before = _h.instance_translation(iid, drawn=True)
+    state = {"armed": True, "others": []}
+
+    def seen(name, got, value):
+        if name == "set_world_transform" and state["armed"]:
+            state["armed"] = False
+            state["pushed"] = (value[3], value[7], value[11])
+            _h.chunks_clear(False)
+            for _ in range(8):
+                state["others"].append(_spawn(dc))
+
+    _tick(0.5, seen)
+    assert not state["armed"] and dc.live() == state["others"]
+    after = _h.instance_translation(iid, drawn=True)
+    assert after != before
+    assert tuple(after) == pytest.approx(state["pushed"])
+    for o in state["others"]:
+        assert tuple(_h.instance_translation(o.iid, drawn=True)) != \
+            pytest.approx(state["pushed"])

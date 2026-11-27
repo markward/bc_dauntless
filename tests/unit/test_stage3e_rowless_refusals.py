@@ -10,6 +10,8 @@ not articulated, its AI tree is not walked, it does not collide, the render
 feed draws nothing new for it, and a hit or condition write on it does
 nothing.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import types
 
 import pytest
@@ -31,7 +33,7 @@ from engine.appc import native_collisions  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import native_render_feed as nrf  # noqa: E402
-from engine.appc import native_subsystems, ship_motion  # noqa: E402
+from engine.appc import native_motion, native_subsystems  # noqa: E402
 from engine.appc.ai import PlainAI  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass_Create  # noqa: E402
@@ -75,8 +77,8 @@ def _ship(name, pSet, pos):
     ship.SetSensorSubsystem(sensors)
     ies = ImpulseEngineSubsystem("Impulse Engines")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
     ies.SetMaxAngularVelocity(0.28)
@@ -104,10 +106,10 @@ class _Spy:
     def __init__(self, monkeypatch):
         self.calls = []
         # The Python motion, drift and articulation bodies are deleted
-        # (Stage 3e Task 11): nothing of them is left to reach.
+        # (Stage 3e Task 11): nothing of them is left to reach. (The Python
+        # collision loop, resolve_collisions, too: T20 slice 20-J.)
         for mod, name in (
                 (collisions, "_tick_python"),
-                (collisions, "resolve_collisions"),
                 (combat, "_apply_hit"),
                 (host_loop, "_cloak_decision_python"),
                 (host_loop, "_running_level_python"),
@@ -137,15 +139,18 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
     rock.SetTranslateXYZ(0.0, 1.0, 0.0)        # touching Gone
     rock.SetVelocity(TGPoint3(0.5, -0.25, 0.125))
     pSet.AddObjectToSet(rock, "Rock")
+    # Read while it has its record: a ship with none refuses its slot
+    # getters (C runtime phase 2 Task 13, ruling T14-1).
+    hull = gone.GetHull()
     forget_row(gone, rock)
-    assert "_nslot" not in gone.__dict__ and "_nslot" not in rock.__dict__
-    assert "_nslot" in kept.__dict__
+    assert handle_of(gone) is None and handle_of(rock) is None
+    assert handle_of(kept) is not None
     nm.reset()
     spy = _Spy(monkeypatch)
     p_gone, p_rock, p_kept = _pose(gone), _pose(rock), _pose(kept)
 
     # Motion and rock drift: the ship and the rock hold still.
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     rock_motion.tick_all(DT)
     refusals = nm.counts()["motion_refusals"]
     assert refusals["no_row"] == 2, refusals        # the ship, the rock
@@ -179,7 +184,6 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
 
     # Damage: a hit on the row-less ship and a DamageSystem through it do
     # nothing (its hull keeps its own row: a SetCondition on it is native).
-    hull = gone.GetHull()
     before = hull.GetCondition()
     combat.apply_hit(gone, 50.0, TGPoint3(0.0, 1.0, 0.0), None,
                      bypass_shields=True)
@@ -233,7 +237,7 @@ def test_a_rowless_subsystem_is_refused(monkeypatch):
     assert nc.damage_refusals() == {"no_row": 2}
     nm.reset()
     p0 = _pose(ship)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert _pose(ship) == p0
     refusals = nm.counts()["motion_refusals"]
     assert {k: n for k, n in refusals.items() if n} == {"dropped_ref": 1}
@@ -254,11 +258,11 @@ def test_a_property_max_condition_the_row_cannot_hold_holds_the_ship(
     prop.SetMaxCondition(2600.0)
     pod.SetProperty(prop)
     prop.SetMaxCondition("abc")
-    assert _h.combat_dump(prop.__dict__["_nslot"])["MaxCondition_ok"] == 0
+    assert _h.combat_dump(handle_of(prop))["MaxCondition_ok"] == 0
     spy = _Spy(monkeypatch)
     nm.reset()
     p0 = _pose(ship)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert _pose(ship) == p0
     refusals = nm.counts()["motion_refusals"]
     assert {k: n for k, n in refusals.items() if n} == {"dropped_ref": 1}
@@ -288,35 +292,43 @@ def test_refusal_counts_reset_with_the_mission():
     assert not any(any(r.values()) for r in nrf.refusals().values())
 
 
-def test_a_hit_on_a_type_rowless_by_design_runs_its_python_body(monkeypatch):
-    """Stage 3e final review I1 (ROW-LESS BY DESIGN, native_combat): a
-    Torpedo or a DebrisChunk never has an Object row, by its type, so a hit
-    on one is not a lost row: it runs combat._apply_hit, counted
-    damage_python_calls()["by_design"], never damage_refusals no_row. An
-    isinstance class fact, so a subclass counts too; a forgotten ShipClass
-    stays a no_row refusal."""
+def test_a_hit_on_a_type_rowless_by_design_is_native(monkeypatch):
+    """A Torpedo or a DebrisChunk never has an Object row, by its type, so a
+    hit on one is not a lost row: THE DAMAGE ENTRY reports it natively
+    (HIT_PRESENT, WEAPON_HIT; C runtime phase 2 Task 12 deleted the Python
+    body and its `by_design` count), never damage_refusals no_row. A class
+    fact, so a subclass counts too; a forgotten ShipClass stays a no_row
+    refusal (nothing reported)."""
+    from engine.appc import effect_queue as eq
     from engine.appc.debris_chunk import DebrisChunk
     from engine.appc.projectiles import Torpedo
+    from tests.helpers.hit_present_spy import stub_every_delivery
 
     class ModTorpedo(Torpedo):
         pass
-    bodies = []
-    monkeypatch.setattr(combat, "_apply_hit",
-                        lambda *a, **k: bodies.append(a[0]))
     torp = Torpedo.__new__(Torpedo)
     mod = ModTorpedo.__new__(ModTorpedo)
     chunk = DebrisChunk.__new__(DebrisChunk)
-    for target in (torp, mod, chunk):
-        assert "_nslot" not in target.__dict__
-        combat.apply_hit(target, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
+    reported = []
+    with monkeypatch.context() as mp:
+        stub_every_delivery(mp, lambda k, ops: reported.append(
+            (eq.KIND_NAMES[k], ops[0])))
+        for target in (torp, mod, chunk):
+            assert handle_of(target) is None
+            combat.apply_hit(target, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
+                             bypass_shields=True)
+        eq.boundary()
+        assert reported == [(k, t) for t in (torp, mod, chunk)
+                            for k in ("HIT_PRESENT", "WEAPON_HIT")]
+        assert set(nc.damage_python_calls()) == {"unrepresentable",
+                                                 "off_main"}
+        assert not any(nc.damage_python_calls().values())
+        assert nc.damage_refusals() == {"no_row": 0}
+        gone = _ship("Gone", viewed_set(), (0.0, 0.0, 0.0))
+        forget_row(gone)
+        del reported[:]
+        combat.apply_hit(gone, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
                          bypass_shields=True)
-    assert bodies == [torp, mod, chunk]
-    assert nc.damage_python_calls()["by_design"] == 3
-    assert nc.damage_refusals() == {"no_row": 0}
-    gone = _ship("Gone", viewed_set(), (0.0, 0.0, 0.0))
-    forget_row(gone)
-    combat.apply_hit(gone, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
-                     bypass_shields=True)
-    assert bodies == [torp, mod, chunk]
-    assert nc.damage_python_calls()["by_design"] == 3
+        eq.boundary()
+        assert reported == []
     assert nc.damage_refusals() == {"no_row": 1}

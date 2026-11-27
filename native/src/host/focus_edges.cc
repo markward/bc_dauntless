@@ -1,5 +1,6 @@
 // native/src/host/focus_edges.cc -- see focus_edges.h.
 #include "focus_edges.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <vector>
 
@@ -17,14 +18,11 @@ namespace ce = condition_edges;
 // PlainAI (kind 1), PreprocessingAI (kind 6).
 constexpr std::int64_t kIsaPlain = std::int64_t{1} << 0;
 constexpr std::int64_t kIsaPreprocessing = std::int64_t{1} << 5;
-constexpr std::int64_t kMethodNone = 0;  // native_combat.METHOD_NONE
+constexpr std::int64_t kMethodNone = 0;  // the method flag's NONE (ai_mutators.cc)
 
 struct Names {
     PyObject* script_instance;
-    PyObject* script_instance_keep;
     PyObject* preprocessing_instance;
-    PyObject* preprocessing_instance_keep;
-    PyObject* getattr;
     PyObject* got_focus;
     PyObject* lost_focus;
 };
@@ -34,10 +32,7 @@ const Names* names() {
     if (g != nullptr) return g;
     auto* n = new Names{
         PyUnicode_InternFromString("_script_instance"),
-        PyUnicode_InternFromString("_script_instance_keep"),
         PyUnicode_InternFromString("_preprocessing_instance"),
-        PyUnicode_InternFromString("_preprocessing_instance_keep"),
-        PyUnicode_InternFromString("__getattr__"),
         PyUnicode_InternFromString("GotFocus"),
         PyUnicode_InternFromString("LostFocus"),
     };
@@ -77,27 +72,19 @@ int verdict_state(std::int64_t h, bool on) {
     const bool plain = (r->ain_isa & kIsaPlain) != 0;
     const bool pre = (r->ain_isa & kIsaPreprocessing) != 0;
     if (!plain && !pre) return ce::kStale;  // the core never trusts such a row
-    PyTypeObject* t = Py_TYPE(o);
-    if (!ce::getattribute_is_objects(t)) return ce::kOverride;
-    // script_inst = <the owned field> or __dict__.get("_script_instance")
-    if (!plain && ce::own_dict_has(o, n->script_instance)) return ce::kOverride;
+    // The node's focus instance is its record's (Ruling OVR-1): a node
+    // class's own `__getattribute__` / `__getattr__`, a class attribute or an
+    // instance-dict entry of a focus field's name is never consulted.
     const bool script = plain && r->ain_script_inst_set != 0;
-    // return getattr(node, "_preprocessing_instance", None): only the owned
-    // field may answer
-    if (!script && !pre &&
-        (ce::class_attr(t, n->preprocessing_instance) != nullptr ||
-         ce::class_attr(t, n->getattr) != nullptr ||
-         ce::own_dict_has(o, n->preprocessing_instance)))
-        return ce::kOverride;
-    // the instance as the row names it: set, its keep unreadable -> the
+    // the instance as the row names it: set, its slot unreadable -> the
     // Python path (the queue's capture and a departure alike: B2 review N-2)
     PyObject* inst = nullptr;
-    if (script) inst = dict_item(o, n->script_instance_keep);
-    else if (pre && r->ain_pre_inst_set != 0) inst = dict_item(o, n->preprocessing_instance_keep);
+    if (script) inst = dict_item(o, n->script_instance);
+    else if (pre && r->ain_pre_inst_set != 0) inst = dict_item(o, n->preprocessing_instance);
     else return ce::kCurrent;  // no instance
     if (inst == nullptr) return ce::kOverride;
     if (on) return ce::kCurrent;
-    // a departure: the LostFocus flag of that instance
+    // a departure: the LostFocus flag of that instance (an SDK object)
     if (r->ain_focus_lost != kMethodNone) return ce::kCurrent;
     return ce::instance_method_state(inst, n->lost_focus);
 }
@@ -176,8 +163,7 @@ PyObject* capture_count_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"aitree_focus_capture_count", reinterpret_cast<PyCFunction>(
-         reinterpret_cast<void (*)(void)>(&capture_count_py)), METH_FASTCALL,
+    {"aitree_focus_capture_count", cxx_errors::meth<&capture_count_py>(), METH_FASTCALL,
      "aitree_focus_capture_count(): the focus captures held now (the pending "
      "GotFocus instances; Stage 9+10 Task B2; tests)."},
 };

@@ -10,18 +10,23 @@ empty space where the gun would be wings-down damaged it.
 The catchment centre must be what subsystems.subsystem_world_position returns
 -- the same point the SPV pins and the weapon fire origin use.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import articulation
-# Their targets are duck-typed fakes with no mirror row: since native App
-# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
-# no_row, the call does nothing), so these pin the Python body itself,
-# combat._apply_hit (kept: the class / unrepresentable / reentrant /
-# pre-configure path).
-from engine.appc.combat import _apply_hit as apply_hit
+# Their targets are duck-typed fakes with no mirror row (native App layer
+# Stage 3e Task 6: combat.apply_hit refuses those, damage_refusals no_row),
+# so these pin the Python reference itself: the deleted combat._apply_hit,
+# frozen as tests/helpers/oracle_apply_hit.py (C runtime phase 2 Task 12).
+# tests/integration/test_native_damage_differential.py holds the native
+# entry to that reference, step for step.
+from tests.helpers.oracle_apply_hit import apply_hit  # the frozen reference (Task 12)
 from engine.appc.math import TGMatrix3, TGPoint3
-from engine.appc.subsystems import subsystem_world_position
+from _dauntless_host import subsystem_world_position
 import App
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 STAR_CANNON = (1.008, 0.450, -0.670)   # BoP starboard wingtip, rest pose
 
@@ -30,35 +35,37 @@ class _Sub:
     def __init__(self, name, pos, radius):
         self.name = name
         self._pos = TGPoint3(*pos)
-        self._radius = radius
-        self._condition = 1000.0
+        _sm.put(self, _radius=radius)
+        _sm.put(self, _condition=1000.0)
 
     def GetPosition(self):      return self._pos
-    def GetRadius(self):        return self._radius
-    def GetCondition(self):     return self._condition
+    def GetRadius(self):        return _sm.get(self, '_radius')
+    def GetCondition(self):     return _sm.get(self, '_condition')
     def GetMaxCondition(self):  return 1000.0
-    def IsDamaged(self):        return self._condition < 1000.0
+    def IsDamaged(self):        return _sm.get(self, '_condition') < 1000.0
     def IsDisabled(self):       return False
     def IsDestroyed(self):      return False
 
 
-class _Ship(App.TGEventHandlerObject):
-    """A Bird of Prey with both wings at their authored cruise pose."""
+class _Ship(ArtShip):
+    """A Bird of Prey with both wings at their authored cruise pose: a real
+    ship (its pose state is its record's) carrying the test's subsystem
+    doubles for the Python oracle."""
 
     def __init__(self, subs, wings_up=True):
         super().__init__()
-        self._hull = subs[0]
+        ship_members.put(self, _hull=subs[0])
         self._subs = list(subs)
-        self._articulation_leaf = "birdofprey"
+        art_members.set_leaf(self, "birdofprey")
         from engine.appc import part_pose
-        self._articulation_poses = {
+        art_members.put(self, poses={
             p.GetName(): (p.pose_for("cruise") if wings_up
                           else part_pose.IDENTITY)
             for p in articulation.rig_for("birdofprey")
-        }
+        })
         self.damaged = []
 
-    def GetHull(self):          return self._hull
+    def GetHull(self):          return ship_members.get(self, "_hull")
     def GetSubsystems(self):    return list(self._subs)
     def GetWorldLocation(self): return TGPoint3(0.0, 0.0, 0.0)
     def GetWorldRotation(self): return TGMatrix3()

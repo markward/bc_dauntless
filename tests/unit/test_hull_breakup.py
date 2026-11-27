@@ -10,6 +10,8 @@ import pytest
 
 from engine import host_io
 from engine.appc.math import TGPoint3, TGMatrix3
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 class _Sub:
@@ -21,18 +23,12 @@ class _Sub:
     def IsDestroyed(self): return self.condition <= 0.0
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, radius=3.5, subs=()):
-        self._r = radius; self._subs = list(subs)
-        self._loc = TGPoint3(0, 0, 0); self._rot = TGMatrix3()
-        self._articulation_poses = {}
-    def GetRadius(self): return self._r
-    def GetWorldLocation(self): return self._loc
-    def GetWorldRotation(self): return self._rot
-    def GetVelocity(self): return TGPoint3(0, 0, 0)
-    def GetMass(self): return 120.0
-    def GetScale(self): return 1.0
-    def GetHull(self): return None
+        super().__init__()
+        self._subs = list(subs)
+        self.SetRadius(radius); self.SetMass(120.0)   # the record's: C reads it
+        art_members.put(self, poses={})
     def _iter_subsystems(self): return iter(self._subs)
 
 
@@ -87,7 +83,9 @@ def test_a_piece_with_no_chunk_instance_bursts_instead(monkeypatch):
     from engine.appc import hull_breakup, debris_chunk as dc
     _split(monkeypatch, [_piece(None, 3, (1, 0, 0), (0.9, -.1, -.1), (1.1, .1, .1))])
     bursts = []
-    monkeypatch.setattr(hull_breakup, "_burst", lambda ship, iid, c: bursts.append(c))
+    # The burst is C (Task 12 slice 3d): seen at the renderer facade.
+    monkeypatch.setattr(host_io, "breach_burst",
+                        lambda iid, c, scale: bursts.append(c))
     assert hull_breakup.after_wear(_Ship(radius=3.5), 11) == []
     assert bursts == [(1, 0, 0)]
     assert dc.live() == []
@@ -124,7 +122,8 @@ def test_a_spawn_failure_destroys_the_instance_the_native_side_already_made(monk
     _split(monkeypatch, [_piece(9, 500, (1, 0, 0), (0.5, -.5, -.5), (1.5, .5, .5))])
     def _boom(*a, **k):
         raise RuntimeError("spawn failed")
-    monkeypatch.setattr(dc, "spawn", _boom)
+    from tests.helpers import chunk_spawn
+    chunk_spawn.intercept(monkeypatch, _boom)
     destroyed = []
     monkeypatch.setattr(renderer, "destroy_instance", lambda iid: destroyed.append(iid))
     assert hull_breakup.after_wear(_Ship(radius=3.5), 11) == []

@@ -25,26 +25,29 @@ case was never broken -- measured, after an earlier guess said otherwise.
 Stored charge is preserved and returns with the generator; this hides, it does
 not drain.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from engine.ui.ship_display_panel import _shields_tuple
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _ship(name="NPC", face_max=1000.0):
     ship = ShipClass_Create(name)
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(2000.0)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxCondition(100.0)
     ss.SetDisabledPercentage(0.25)
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, face_max)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     return ship
 
 
@@ -156,13 +159,15 @@ def _tractor_player(npc):
     from engine.appc.weapon_subsystems import TractorBeam, TractorBeamSystem
     player = _ship("Player")
     beam = TractorBeam("Forward Tractor")
-    beam._max_charge = beam._charge_level = 5.0
-    beam._min_firing_charge = 3.0
+    _tv = 5.0; _sm.put(beam, _max_charge=_tv); _sm.put(beam, _charge_level=_tv)
+    _sm.put(beam, _min_firing_charge=3.0)
     tractors = TractorBeamSystem("Tractors")
     tractors.AddChildSubsystem(beam)
     player.SetTractorBeamSystem(tractors)
     npc.SetWorldLocation(TGPoint3(0, 50, 0))
-    player._containing_set = npc._containing_set = App.SetClass_Create()
+    _v = App.SetClass_Create()
+    obj_members.set_containing_set(player, _v)
+    obj_members.set_containing_set(npc, _v)
     return player, tractors
 
 

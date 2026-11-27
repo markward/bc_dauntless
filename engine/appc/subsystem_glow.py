@@ -24,6 +24,7 @@ import math
 
 from engine.appc.properties import read_indexed_setter_args
 from engine.core.ids import implements
+import _dauntless_host as _host
 
 _log = logging.getLogger(__name__)
 
@@ -206,7 +207,8 @@ def _power_off(sub) -> bool:
     subsystems._is_offline). `implements`, never hasattr: TGObject vends a
     truthy _Stub for an unknown name. NOT IsOn(): ImpulseEngineSubsystem is
     never turned on."""
-    if getattr(sub, "_radiation_out", False) is True:
+    from engine.appc.subsystems import radiation_outage
+    if radiation_outage(sub):
         return True
     return (implements(sub, "GetPowerPercentageWanted")
             and sub.GetPowerPercentageWanted() == 0.0)
@@ -218,7 +220,7 @@ def unpowered(sub) -> bool:
     power. Power starvation (plant, batteries) is not read."""
     if _power_off(sub):
         return True
-    parent = getattr(sub, "_parent_subsystem", None)
+    parent = _host.subsystem_parent_subsystem(sub)
     return parent is not None and _power_off(parent)
 
 
@@ -525,7 +527,8 @@ class ShipGlowController:
         # docstring): registered?, its region list.
         self._native_reg = None
         self._native_regs = None
-        # native_combat._children_gen at the last class check.
+        # The children generation (_dauntless_host.children_gen()) at the
+        # last class check.
         self._native_cgen = None
         self._registered = set()  # id() of every subsystem already walked
         # Impulse ease (start at t0 -> target), evaluated in closed form by

@@ -16,10 +16,10 @@ from engine.appc import native_combat as nc
 
 @pytest.fixture
 def native_combat_on():
-    if not nc.available():
+    if not (not nc.missing_bindings()):
         pytest.skip("native combat bindings not built")
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     yield
     nc.reset()

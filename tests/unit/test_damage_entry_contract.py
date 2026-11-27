@@ -16,6 +16,8 @@ entries kind by kind, in order, so the entries must encode natively:
 * ONE gone-object rule: an entry whose subject (its ship, a subsystem's
   ship) is gone at delivery is skipped the same way in both arms.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import App
 import pytest
 
@@ -39,6 +41,8 @@ from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import (HullSubsystem, RepairSubsystem,  # noqa: E402
                                     SensorSubsystem, ShieldSubsystem)
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 _PY_TYPES = {"D": float, "I": int, "B": bool}
 
@@ -77,11 +81,21 @@ def presented(monkeypatch):
 
 @pytest.fixture
 def weapon_hits(monkeypatch):
-    """Every combat.post_weapon_hit call's keyword arguments, in order."""
-    from engine.appc import combat
+    """Every ET_WEAPON_HIT the WEAPON_HIT delivery posts (its native body
+    since C runtime phase 2 Task 12, the deleted combat.post_weapon_hit's
+    keywords read back off the event), in order; not broadcast on."""
     log = []
-    monkeypatch.setattr(combat, "post_weapon_hit",
-                        lambda **kw: log.append(kw))
+
+    def add(evt):
+        if evt.GetEventType() != App.ET_WEAPON_HIT:
+            return
+        log.append(dict(
+            ship=evt.GetTarget(), source=evt.GetSource(),
+            damage=evt.GetDamage(), hit_point=evt.GetHitPoint(),
+            normal=evt.GetNormal(), radius=evt.GetRadius(),
+            subsystem=evt.GetSubsystem(), weapon_type=evt.GetWeaponType(),
+            is_hull_hit=evt.IsHullHit()))
+    event_posts.intercept(monkeypatch, add)
     return log
 
 
@@ -97,7 +111,7 @@ def _ship(name="Keldon"):
     sensor = SensorSubsystem("Sensor Array")
     sensor.SetMaxCondition(100.0)
     sensor.SetRadius(1.0)
-    sensor._position = TGPoint3(0.0, 10.0, 0.0)
+    _sm.put(sensor, _position=TGPoint3(0.0, 10.0, 0.0))
     ship.SetSensorSubsystem(sensor)
     ship.SetRepairSubsystem(RepairSubsystem("Engineering"))
     ss = ShieldSubsystem("Shield Generator")
@@ -106,7 +120,7 @@ def _ship(name="Keldon"):
         ss.SetMaxShields(f, 1000.0)
         ss.SetCurrentShields(f, 0.0)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 
@@ -163,8 +177,11 @@ def test_the_code_operands_are_the_native_constants():
 def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
                                                            monkeypatch):
     # PYTHON's entries: the Python damage arm -- the path a call the native
-    # chain refuses takes -- with every native entry refusing (a native
-    # entry carries mirror handles, not objects).
+    # chain refuses takes -- with the native hit and DamageSystem refusing
+    # (a native entry carries mirror handles, not objects). The condition
+    # write has no Python body since C runtime phase 2 Task 9: its entries
+    # (COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS) are the native
+    # chain's, re-posted as such.
     from tests.helpers.k1_fight import refuse_native_damage
     refuse_native_damage(monkeypatch)
     ship = _ship()
@@ -172,25 +189,33 @@ def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
     ship.SetSplashDamage(10.0, 1.0)
     _check(ship.GetHull().GetCombinedPercentageWatcher())
     _check(ship.GetSensorSubsystem().GetConditionWatcher())
-    # An int damage, int coordinates: the entries still carry doubles.
-    apply_hit(ship, 5000, TGPoint3(0, 10, 0), source=None,
-              weapon_type="torpedo", normal=TGPoint3(0, 1, 0))
-    entries = _taken()
-    kinds = {k for k, _ in entries}
+    # An int damage, int coordinates: the entries still carry doubles. By
+    # attribute: the reference arm's entry (the frozen oracle).
+    from engine.appc import combat
+    combat.apply_hit(ship, 5000, TGPoint3(0, 10, 0), source=None,
+                     weapon_type="torpedo", normal=TGPoint3(0, 1, 0))
+    taken = _h.combat_effect_take()
+    kinds = {k for k, _n, _ops in taken}
     assert kinds == {eq.COND_WATCH, eq.SUBSYS_EVENT, eq.REPAIR_ADD,
                      eq.ZERO_CROSS, eq.HIT_PRESENT, eq.WEAPON_HIT}
-    for kind, ops in entries:
+    assert {k for k, native, _ops in taken if native} == {
+        eq.COND_WATCH, eq.SUBSYS_EVENT, eq.REPAIR_ADD, eq.ZERO_CROSS}
+    for kind, native, ops in taken:
+        if native:
+            _as_native(kind, ops)
+            continue
         _assert_fits(kind, ops)
         eq.post(kind, *ops)
+    # SPLASH's delivery is native (C runtime phase 2 Task 12): the drain's
+    # TEST-ONLY body records its operands, then runs the delivery.
     taken_splash = []
-    real = eq._DELIVER[eq.SPLASH]
-    deliver = list(eq._DELIVER)
-    deliver[eq.SPLASH] = lambda *ops: (taken_splash.append(ops), real(*ops))
-    eq._DELIVER, saved = tuple(deliver), eq._DELIVER
+    _h.effect_drain_set_test_body(
+        eq.SPLASH, lambda *ops: (taken_splash.append(ops),
+                                 ship_death.deliver_splash(*ops)))
     try:
         eq.boundary()
     finally:
-        eq._DELIVER = saved
+        _h.effect_drain_set_test_body()
     assert taken_splash == [(ship,)]
     _assert_fits(eq.SPLASH, taken_splash[0])
 
@@ -252,7 +277,7 @@ def _as_native(kind, ops):
     out = []
     for letter, v in zip(layout, ops):
         if letter == "R":
-            out.append(-1 if v is None else v.__dict__["_nslot"])
+            out.append(-1 if v is None else handle_of(v))
         elif letter == "H":
             out.append(-1 if v is None else v)
         else:
@@ -319,7 +344,7 @@ def test_an_entry_whose_ship_was_deleted_is_skipped_in_both_arms(
     eq.boundary()
     assert not ship.IsDying()
     assert presented == [] and weapon_hits == []
-    assert ship.GetRepairSubsystem()._queue == ()    # owned: a tuple
+    assert _sm.get(ship.GetRepairSubsystem(), "_queue") == ()    # owned: a tuple
     assert eq.counts()["skipped_gone"] == len(entries)
     assert eq.counts()["damage"] == 0
 
@@ -347,12 +372,27 @@ def test_a_kernel_entry_whose_subjects_row_was_freed_is_skipped(monkeypatch):
     row resolves to nothing and the entry is skipped like a gone one. (The
     reference holds its subject, so the native arm must not let one be freed
     before delivery that the reference would deliver: see the contract.)"""
+    # SPLASH's body calls the death splash as C: seen through the death
+    # bodies' seam (Task 12 fix round 1; a module patch is never called).
     splashed = []
-    monkeypatch.setattr(ship_death, "deliver_splash", splashed.append)
+    _h._test_death_spy(lambda kind, *a: splashed.append(a)
+                       if kind == "splash" else NotImplemented)
     ship = _ship()
-    _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
-                                ship.__dict__["_nslot"])
-    nc.unregister_handle(ship.__dict__.pop("_nslot"))    # its row freed
-    eq.boundary()
+    try:
+        # The seam sees a live subject's SPLASH (so the empty list below is
+        # the skip, not a seam that never fires).
+        _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
+                                    handle_of(ship))
+        eq.boundary()
+        assert splashed == [(ship,)]
+        del splashed[:]
+        _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
+                                    handle_of(ship))
+        _popped = handle_of(ship)
+        native_set_handle(ship, -1)
+        nc.unregister_handle(_popped)    # its row freed
+        eq.boundary()
+    finally:
+        _h._test_death_spy(None)
     assert splashed == []
     assert eq.counts()["skipped_gone"] == 1

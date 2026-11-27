@@ -18,9 +18,11 @@ The once-per-cycle convergence latch (`_warp_consumed`, set on ARRIVAL in
 the multi-frame transit model) keeps re-calls after the warp from
 re-warping the ship even when the target switches or the boundary drifts.
 """
+from _dauntless_host import warp_flight_of
 from engine.appc.ships import ShipClass
 from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import ImpulseEngineSubsystem
+from tests.helpers import ship_members
 
 _DT = 1.0 / 60.0
 
@@ -31,13 +33,13 @@ def _make_ship(x: float, y: float, z: float) -> ShipClass:
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
-    s._impulse_engine_subsystem = ies
+    ship_members.put(s, _impulse_engine_subsystem=ies)
     return s
 
 
 def _fly_transit_to_completion(ship, max_ticks=2000):
     for _ in range(max_ticks):
-        if ship._insystem_warp_transit is None:
+        if warp_flight_of(ship) is None:
             return
         step_motion(ship, _DT)
     raise AssertionError("warp transit never completed")
@@ -48,12 +50,12 @@ def test_in_system_warp_preserves_current_speed():
     4 GU/s before the warp is still at 4 GU/s after arrival."""
     ship = _make_ship(0.0, 0.0, 0.0)
     target = _make_ship(0.0, 1000.0, 0.0)
-    ship._current_speed = 4.0
+    ship_members.put(ship, _current_speed=4.0)
     warped = ship.InSystemWarp(target, 295.0)
     assert warped == 1, "ship should have engaged — distance 1000 > 295, facing +Y"
     _fly_transit_to_completion(ship)
-    assert ship._current_speed == 4.0, (
-        f"InSystemWarp should not reset _current_speed; got {ship._current_speed}"
+    assert ship_members.get(ship, "_current_speed") == 4.0, (
+        f"InSystemWarp should not reset _current_speed; got {ship_members.get(ship, '_current_speed')}"
     )
 
 
@@ -62,10 +64,10 @@ def test_in_system_warp_no_op_within_distance():
     untouched."""
     ship = _make_ship(0.0, 0.0, 0.0)
     target = _make_ship(0.0, 100.0, 0.0)  # within 295
-    ship._current_speed = 2.0
+    ship_members.put(ship, _current_speed=2.0)
     warped = ship.InSystemWarp(target, 295.0)
     assert warped == 0
-    assert ship._current_speed == 2.0
+    assert ship_members.get(ship, "_current_speed") == 2.0
     # Position unchanged
     loc = ship.GetWorldLocation()
     assert (loc.x, loc.y, loc.z) == (0.0, 0.0, 0.0)

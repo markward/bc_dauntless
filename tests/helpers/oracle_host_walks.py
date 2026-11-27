@@ -15,6 +15,7 @@ the reference tests/unit/test_stage4c_host_walks.py compares the index reads
 against. A change to either function's behaviour changes this oracle IN THE
 SAME COMMIT, or the differential no longer proves anything.
 """
+from tests.helpers import state_probe
 
 
 def process_object_deletions() -> None:
@@ -27,15 +28,15 @@ def process_object_deletions() -> None:
     Reads the flag via __dict__ (not getattr) so a TGObject __getattr__ _Stub
     can never masquerade as a truthy flag and delete live objects."""
     import App
-    sets = getattr(App.g_kSetManager, "_sets", None)
+    sets = state_probe.read(App.g_kSetManager, "_sets", None)
     if not sets:
         return
     for pSet in list(sets.values()):
-        objs = getattr(pSet, "_objects", None)
+        objs = state_probe.read(pSet, "_objects", None)
         if not objs:
             continue
         doomed = [name for name, obj in list(objs.items())
-                  if obj.__dict__.get("_delete_me", False)]
+                  if state_probe.read(obj, "_delete_me", False)]
         for name in doomed:
             obj = objs.get(name)
             # A flagged ship can still fire before this sweep removes it
@@ -83,14 +84,15 @@ def resolve_active_set(player):
     ):
         rendered = None
     if rendered is not None and (
-        getattr(rendered, "_lights", None) or
-        getattr(rendered, "_backdrops", None)
+        state_probe.read(rendered, "_lights", None) or
+        state_probe.read(rendered, "_backdrops", None)
     ):
         return rendered
     if player is not None:
-        for s in App.g_kSetManager._sets.values():
-            if any(o is player for o in getattr(s, "_objects", {}).values()):
-                if (getattr(s, "_lights", None) or
-                    getattr(s, "_backdrops", None)):
+        for s in state_probe.read(App.g_kSetManager, "_sets").values():
+            if any(o is player
+                   for o in state_probe.read(s, "_objects", {}).values()):
+                if (state_probe.read(s, "_lights", None) or
+                    state_probe.read(s, "_backdrops", None)):
                     return s
     return None

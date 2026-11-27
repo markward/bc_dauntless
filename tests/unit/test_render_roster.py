@@ -16,6 +16,8 @@ is counted (``render_roster_unrowed``); the feed items refuse it
 ``render_roster_entries()`` is ``[(handle, value)]`` in order, the handle
 the entry's LIVE Object row (-1 for none or a freed one). Boots nothing.
 """
+from tests.helpers import main_thread
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 
 import pytest
@@ -23,6 +25,7 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
+from tests.helpers import row_read  # noqa: E402
 from engine.appc import native_render_feed as nrf
 from engine.appc.ships import ShipClass
 from engine.core import tracked_instances as ti
@@ -58,7 +61,7 @@ def _iid():
 def _ship(name="Ship"):
     s = ShipClass()
     s.SetName(name)
-    assert "_nslot" in s.__dict__
+    assert handle_of(s) is not None
     return s
 
 
@@ -67,8 +70,8 @@ def _want(m):
     each key's live Object row (-1 for none)."""
     out = []
     for k, v in dict.items(m):
-        h = nc.slot(k)
-        out.append((-1 if h is None or not nc._live(h) else h, v))
+        h = nc._h.handle_of(k)
+        out.append((-1 if h is None or not row_read.live(h) else h, v))
     return out
 
 
@@ -157,14 +160,14 @@ def test_render_roster_recycled_row_is_a_new_entry():
     a = _ship("a")
     ia = _iid()
     m = fake_instances.make({a: ia})
-    ha = a.__dict__["_nslot"]
+    ha = handle_of(a)
     assert nrf.note_path(a, "ships", True) is False
     assert nrf.note_path(a, "ships", True) is False
     # (1) a's row freed while a stays in the map (forget_rows), then a new
     # object registered: a's entry is row-less, never the new row's.
     forget_row(a)
     b = _ship("b")
-    hb = b.__dict__["_nslot"]
+    hb = handle_of(b)
     assert hb != ha
     _check(m)
     assert _h.render_roster_entries() == [(-1, ia)]
@@ -189,7 +192,7 @@ def test_a_dropped_entry_forgets_its_paths_and_native_caches(monkeypatch):
     i = _iid()
     m = fake_instances.make({s: i})
     nrf.note_path(s, "cloak", True)
-    _h.render_feed_glow_register(s.__dict__["_nslot"], i, [], False)
+    _h.render_feed_glow_register(handle_of(s), i, [], False)
     assert _h.render_feed_glow_cached() == 1
     del m[s]
     assert _h.render_feed_glow_cached() == 0
@@ -237,7 +240,7 @@ def test_the_doors_refuse_off_the_main_thread(monkeypatch):
     thread, before the map changes."""
     s = _ship("s")
     m = fake_instances.make()
-    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    main_thread.name_main(monkeypatch, -1)
     with pytest.raises(RuntimeError, match="main thread"):
         m[s] = _iid()
     assert s not in m
@@ -259,7 +262,7 @@ def test_every_roster_and_mask_door_refuses_off_the_main_thread(
     """P-2 / P-14: the writers that mutate roster state or the hide mask
     (counts and paths, the force set, the cloak feed's mask writes) check
     the thread like the map's doors."""
-    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    main_thread.name_main(monkeypatch, -1)
     with pytest.raises(RuntimeError, match="main thread"):
         call()
 
@@ -268,7 +271,9 @@ def test_a_refusal_logs_without_the_import_machinery(monkeypatch):
     """Final review W-7: a refused entry's log-once finds native_combat in
     sys.modules (sys_module.h), as the other per-frame walks' callouts do:
     no builtins.__import__ call per refused entry per item per frame. The
-    log still goes through native_combat._log_once (a patch is read)."""
+    log goes through THE ONCE TABLE, C (dev_log.h; T20 slice 20-Z), seen by
+    its TEST-ONLY observer."""
+    from tests.helpers import once_log
     import builtins
 
     class _Plain:
@@ -283,8 +288,7 @@ def test_a_refusal_logs_without_the_import_machinery(monkeypatch):
         return real_import(name, *a, **k)
 
     logged = []
-    monkeypatch.setattr(nc, "_log_once",
-                        lambda key, msg: logged.append(key))
+    once_log.observe(monkeypatch, lambda key, msg: logged.append(key))
     monkeypatch.setattr(builtins, "__import__", counting)
     try:
         nrf.cloak(None)

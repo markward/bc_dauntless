@@ -1,0 +1,24 @@
+// native/src/host/methods/set.def -- the set family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── SetClass ────────────────────────────────────────────────────────────────
+METHOD(SetClass, GetObject, set_iteration::get_object, METH_O)
+DOC(SetClass, GetObject,
+    "The member under identifier `name`, or None: `self._objects.get(name)`\n"
+    "(198 SDK call sites).")
+METHOD(SetClass, GetFirstObject, set_iteration::get_first_object, METH_NOARGS)
+DOC(SetClass, GetFirstObject,
+    "The first member in slot order, or None for an empty set.")
+METHOD(SetClass, GetNextObject, set_iteration::get_next_object, METH_O)
+DOC(SetClass, GetNextObject,
+    "The member after the FIRST entry whose object's GetObjID() is `obj_id`,\n"
+    "wrapping to the first; None for no match. LEAVING entries count (a\n"
+    "removal handler walks the entry being removed); an id-less member\n"
+    "never matches. With an exact int this is the set index's by_id lookup\n"
+    "(O(log n)); any other argument runs SetClass._get_next_object_py,\n"
+    "the Python body (MissionLib.HideCharacters' walk-until-wrap).")

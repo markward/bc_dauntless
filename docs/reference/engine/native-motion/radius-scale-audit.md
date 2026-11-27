@@ -1,4 +1,15 @@
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** no `NativeField` descriptor exists (T20 slice 20-G1); rows are pushed by C (THE PUSH, `native/src/host/row_register.h`; the deleted `native_combat._push_all`); `ships._resolve_torpedo_ammo` and `subsystems.subsystem_world_position` are deleted (C: `ships_native.cc`, THE MOUNT in `weapons_native.h`).
+
+> **Superseded in part by C runtime phase 2 Task 8 (2026-11-21):** the ObjectClass family's fields (`_radius`, `_scale`, `_hidden`, `_containing_set`, the velocity, spin, mass and death state) are members of the object's native record (`native/src/host/objects_native.h`), read and written by C methods (`methods/object.def`), with no descriptor; ObjectGroup membership is delivered by THE GROUP REGISTRY in creation order (no `_live` WeakSet, no `_by_name`). The descriptor and WeakSet references below are history.
+
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
 # Radius / scale audit: making `GetRadius()` the scaled world radius
+
+> **Superseded in part (C runtime phase 2 Task 12 slice 4).** `RockClass` and its `__class__` swap are gone: rock-ness is the object record's flag (`native/src/host/rocks_native.h`), read by `rocks.rock.is_rock`; the rock SetAI/ClearAI branches, the breakup plan and the debris specs are C. Mentions below are history.
+
+
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 13):** ShipClass's non-motion surface is C (`native/src/host/ships_native.{h,cc}`, `methods/ship.def`): SetupProperties (its passes and `_resolve_torpedo_ammo`), SetTarget and the target offsets, SetAI / ClearAI (the deleted `_retire_ai_tree` / `_deactivate_ai_tree`), the subsystem slots and `_attach_subsystem`, SetAlertLevel / ProcessEvent's alert step, GetWeaponSystemGroup, StopFiringWeapons, the identity and flags and the death script. The `engine/appc/ships.py` line numbers below for those bodies name code that no longer exists there; the behaviour is unchanged.
 
 > **Historical (before Stage 11+12):** the sites `collisions.spheres_clear` and `debris_chunk._release_parent_mask_if_clear` (and `collision_oracle`) named here no longer exist as Python: the collision walk and the debris chunk tick are native, `debris_chunk.tick` is a C call, and `combat_step_frames` is deleted. Their radius reads now come from rows and C state.
 
@@ -139,7 +150,7 @@ Every SDK `GetRadius()` call on an object wants the drawn size, which is what BC
 | `…/E2M6/E2M6.py:538` | ship | DRAWN | scale 1 |
 | `…/E5M4/E5M4.py:981` | player, into `IsLocationEmptyTG` | INERT | `SetClass.IsLocationEmptyTG` is a stub returning 1 (`engine/appc/sets.py:357-359`) |
 | `Tactical/LensFlares.py:79` | sun | NEUTRAL | scale 1 |
-| `AI/Preprocessors.py:1741, 1780, 1811, 1876` | AvoidObstacles ship / obstacles | INERT (replaced) | these SDK lines run under the SDK's own `TestCourseOverride` (the former `collision_avoidance.course_override_for` override was deleted); for a stock instance the obstacle scan inside it is native (`combat_ai_avoid_scan`, `engine/appc/ai_optimized.py:264-`), which reads the scaled `world_radius`. That these SDK lines run only under `TestCourseOverride` is **inferred** |
+| `AI/Preprocessors.py:1741, 1780, 1811, 1876` | AvoidObstacles ship / obstacles | INERT (replaced) | these SDK lines run under the SDK's own `TestCourseOverride` (the former `collision_avoidance.course_override_for` override was deleted); for a stock instance the engine's `TestCourseOverride` is a C callable (`native/src/host/host_bindings.cc`, namespace `ppentry`; C runtime phase 2 Task 18) whose obstacle scan (`avoid::scan`, also `combat_ai_avoid_scan`) reads the scaled `world_radius`. That these SDK lines run only under `TestCourseOverride` is **inferred** |
 | `AI/Compound/DockWithStarbase.py:47, 50` | docking player | DRAWN | **fixed**: gate and shrink now match BC (§2.1) |
 | `AI/Compound/DockWithStarbase.py:103` | object, into `IsLocationEmptyTG` | INERT | stub |
 | `AI/PlainAI/Intercept.py:157, 168, 180` | intercept target | DRAWN | **stand-off from a scaled target's drawn surface.** E1M2's intercept tutorial targets the scaled asteroid fragments (`E1M2.py:1815-1818`) |
@@ -300,7 +311,6 @@ Only objects with scale ≠ 1 change (§5.3). Headless, an SDK hardpoint rock ha
   - `tests/unit/test_rock_death.py:515-540`;
   - `tests/unit/test_rock_create.py`;
   - `tests/unit/test_hull_bounds.py:94-100` (the DockWithStarbase shrink);
-  - `tests/integration/test_collision_avoidance.py:680-702`;
   - `tests/unit/test_native_combat_mirror.py`;
   - `tests/unit/test_physics_object.py:119-123`.
 - **Need new cases:** K4 with `SetScale` (Python + C++); `GetRadius` = base × scale with the guard; `GetBaseRadius`; the ProximityCheck override.
@@ -381,7 +391,7 @@ re-checked here.
 | engine/appc/ships.py:1623 | `ShipClass.SetupProperties` engine-pod seeding loop (`(prop.GetRadius, pod.SetRadius)`) | EngineProperty | N/A (other class) | Unaffected. |
 | engine/appc/ships.py:1689 | `_copy_powered_subsystem_fields` | subsystem property | N/A (other class) | Unaffected. |
 | engine/appc/collisions.py:132 | **`world_radius`** (HELPER) | any collidable: ship, rock, planet, sun; DebrisChunk | DOUBLE | Today `GetRadius() * GetScale()` (guarded: scale must be > 0 and finite, read through `type(obj)`; DebrisChunk returns raw). **Becomes `float(obj.GetRadius())`** for ObjectClass, with DebrisChunk unchanged. ⚠️ Keep the guard: native twin `beam_geometry.cc:173 world_radius` = `(s>0 && finite) ? _radius*_scale : _radius`. An unguarded `_radius*_scale` GetRadius diverges from it at s <= 0 / NaN. Either GetRadius applies the same guard, or world_radius computes `GetBaseRadius() * guarded scale`. Test fakes with GetRadius but no GetScale are handled by the `getattr(type(obj),"GetScale")` path today. Keep that path, or check those fakes. K2 and K3 snapshot `collisions.world_radius` (native_combat.py:4717, :5801), so changing its body changes the stock identity the kernels compare against. Callers are listed in §2. |
-| engine/appc/collisions.py:1216 | `iter_collidables` | ShipClass / Planet in active sets | NEUTRAL (sign test) | `GetRadius() > 0.0`: unchanged for any scale > 0. A `SetScale(0)` object would drop out (today it stays). Either accessor works. Recommend `GetRadius()`. |
+| engine/appc/collisions.py:1216 | `iter_collidables` (now `tests/helpers/collision_diff.iter_collidables`) | ShipClass / Planet in active sets | NEUTRAL (sign test) | `GetRadius() > 0.0`: unchanged for any scale > 0. A `SetScale(0)` object would drop out (today it stays). Either accessor works. Recommend `GetRadius()`. |
 | engine/appc/running_lights.py:59 | `lights_for` | BlinkingLightProperty | N/A (other class) | Light size from the property. Unaffected. |
 | engine/appc/subsystem_glow.py:223 | `_radius` (helper, `hasattr` at :222) | ShipSubsystem | N/A (other class) | Unaffected. |
 | engine/appc/warp_flight.py:178 | `obstacles_for` (unmapped-set branch) | Planet / Sun (`GetClassObjectList(Planet)`) | NEUTRAL | Planets and suns are scale 1 (inferred, scale doc). The mapped-system branch uses `b.radius_gu` from the map, not GetRadius. Recommend `GetRadius()` (correct if a mod scales a planet). |
@@ -426,9 +436,6 @@ already), engine/cameras/director.py:46, projectiles.py:309 Torpedo (`_rad` prop
 | engine/appc/collisions.py:156 | `contact_radius` | world_radius | collidable | DOUBLE via helper | same |
 | engine/appc/collisions.py:293 | `_resolve_body` | world_radius | collidable | DOUBLE via helper | same (`_Body.radius`) |
 | engine/appc/collisions.py:377, :381 | `_deepest_piece_overlap` | world_radius | pair objects | DOUBLE via helper | same |
-| engine/appc/collision_avoidance.py:388 | `_avoid_objects` | world_radius | own ship | DOUBLE via helper | same |
-| engine/appc/collision_avoidance.py:487 | `_test_course_override` | world_radius | own ship | DOUBLE via helper | same |
-| engine/appc/collision_avoidance.py:846 | `_build_obstacle_snapshot` | world_radius | obstacles | DOUBLE via helper | same |
 | engine/appc/splash_damage.py:71 | `apply` | world_radius | target | DOUBLE via helper | same |
 | engine/appc/splash_damage.py:99 | `_impact_point` | world_radius | target | DOUBLE via helper | same |
 | engine/appc/projectiles.py:1019 | `update_all` (hull-sphere hit) | world_radius | ship | DOUBLE via helper | same. Native twin k3_projectiles.cc:764. |
@@ -566,7 +573,7 @@ Grep: `grep -rn 'GetRadius()' engine | grep -v '^engine/appc/'` gives **74 lines
 | engine/dev_missions/combat_stress.py:232 | `_place_on_ring` seed (headless) | ring ship | BASE (guard) | Same pattern. `GetBaseRadius()`. |
 | engine/dev_missions/combat_stress.py:255 | `Initialize` (headless) | player | BASE (guard) | Same pattern. `GetBaseRadius()`. |
 | engine/rocks/death.py:267 | `_break_up` (major-piece loop) | new RockClass piece (`RockClass_Create`, no `exact_radius`, so scale 1) | NEUTRAL (intent DRAWN) | Targetable threshold on the built radius. Scale is 1. Keep `GetRadius()`: the comment wants "the built one the player sees". |
-| engine/systems/shuttle_service.py:1024 | `_round_point` | home station (Starbase 12) | NEUTRAL (intent DRAWN) | Clearance radius for the round-the-station waypoint. Station scale is 1. Keep. |
+| engine/systems/shuttle_service.py:1024 (since moved to C: `native/src/host/shuttle_native.cc` `round_point`/`hull_radius`) | `_round_point` | home station (Starbase 12) | NEUTRAL (intent DRAWN) | Clearance radius for the round-the-station waypoint. Station scale is 1. Keep. |
 | engine/systems/shuttle_service.py:1091 (1st) | `_hull_radius` (used by `_bands`, 1106) | dry dock / station | NEUTRAL (intent DRAWN) | `max(obj.GetRadius(), hull.GetRadius())`. Keep. Note the max mixes a (now scaled) object radius with an unscaled hull-subsystem radius. They agree at scale 1. |
 | engine/systems/shuttle_service.py:1091 (2nd) | `_hull_radius` | `HullSubsystem` | N/A (other class) | subsystems.py:932. |
 | engine/rocks/rock.py:66 | `effective_radius` (**shared helper**) | rock | **DOUBLE** | `base = GetRadius(); ...; return base * GetScale()`. This would square the scale. Fix: `base = float(rock.GetBaseRadius())` and the rest unchanged (zero behaviour change). Alternatively `r = GetRadius(); if r <= 0: r = hull.GetRadius()*GetScale()`. Callers: engine/rocks/minors.py:98-100/162, engine/rocks/death.py:213, and in appc: camera_modes.py `_target_radius`, sensor_occlusion.py, ships.py. Those reach engine/cameras/zoom_fit.py:35, tracking.py:207 and director.py:257. Docstring 61-65 goes stale. |
@@ -713,9 +720,6 @@ Snapshot: `project/combat_threading` @ `2369cba41`. Read-only.
 | engine/appc/combat.py:135 | `_resolve_hit_point` (sphere fallback) |
 | engine/appc/combat.py:972 | `bubble_bound_radius` |
 | engine/appc/camera_modes.py:288 | `_target_radius` |
-| engine/appc/collision_avoidance.py:388 | `_avoid_objects` |
-| engine/appc/collision_avoidance.py:487 | `_test_course_override` |
-| engine/appc/collision_avoidance.py:846 | `_build_obstacle_snapshot` |
 | engine/appc/projectiles.py:1019, :1041 | `update_all` (hull sphere hit, ray backoff) |
 | engine/appc/splash_damage.py:71 | `apply` |
 | engine/appc/splash_damage.py:99 | `_impact_point` |
@@ -733,8 +737,8 @@ Snapshot: `project/combat_threading` @ `2369cba41`. Read-only.
 |---|---|---|---|
 | engine/appc/combat.py:313-341 | `_hull_box_for(ship)` (**HELPER**) | cached `_shield_hull_box` (centre, half) x `GetScale()` | unchanged (hull box, not radius). Callers (7 Python): combat.`shield_bubble_entry:428`, `_shield_face_from_hit_point:565`, `bubble_bound_radius:982`; collisions.`_bubble_contact:470`, `resolve_collisions:1178`; cameras/zoom_fit.`target_extent:37`; native guard lists native_combat.py:4715/5799/6251. |
 | engine/appc/hull_bounds.py:150 | `hull_spheres_world` | piece centre and piece radius x scale | unchanged (hull-piece cache, not `_radius`). Caller: `point_is_inside_hull:241`. |
-| engine/appc/hull_bounds.py:201 | `hull_spheres_near` | same, body-frame cull | unchanged. Callers: collisions.py:376/380, collision_avoidance.py:602. |
-| engine/appc/hull_bounds.py:343-369 | `bound_radius` | memoised piece reach x scale | unchanged (piece-derived, not GetRadius). Caller: collision_avoidance.`_build_obstacle_snapshot:853`. |
+| engine/appc/hull_bounds.py:201 | `hull_spheres_near` | same, body-frame cull | unchanged. Caller: collisions.py:376/380 (collision_avoidance.py, deleted 2026-11-21, was the other). |
+| engine/appc/hull_bounds.py:343-369 | `bound_radius` | memoised piece reach x scale | unchanged (piece-derived, not GetRadius). |
 | engine/host_loop.py:6616-6645 | `_ship_world_matrix(ship, natural_scale)` | render matrix scale `natural_scale * GetScale()` | unchanged. Callers host_loop.py:7098, :8403 (`BC_MODEL_SCALE`). |
 | engine/host_loop.py:6689-6706 | `_apply_live_world_transform` | render matrix `natural_scale * GetScale()` | unchanged; but the planet `natural_scale` fed in at 7175/8491 must be computed from the BASE radius (A.1). Callers 7175, 8491, 10233, 10276. |
 | engine/host_loop.py:10205-10213 | `_sync_instance_transforms` (player, interpolated) | render matrix `model_scale * GetScale()` | unchanged |

@@ -23,6 +23,7 @@
 The contract replay is tests/unit/test_collision_vectors.py (R2). Nothing
 here boots a mission.
 """
+from tests.helpers import main_thread
 import threading
 import time
 
@@ -189,7 +190,7 @@ def test_the_constants_push_refuses_off_the_main_thread(monkeypatch):
     table is unchanged."""
     before = _h.coll_constants()
     k = dict(before, COLLISION_RESTITUTION=0.9)
-    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    main_thread.name_main(monkeypatch, -1)
     with pytest.raises(RuntimeError, match="off the main thread"):
         _h.coll_push_constants(k)
     monkeypatch.undo()
@@ -200,9 +201,10 @@ def test_the_constants_push_refuses_off_the_main_thread(monkeypatch):
 
 def _segments(calls):
     """The walk's segments in a stage call: since Task C4 they are taken in
-    C (collisions_run), one per stop and the tail per run."""
+    C (collisions_run), one per stop and the tail per run. (A refused pair
+    is no stop since T20 slice 20-J: the walk goes on inside its segment.)"""
     c = native_collisions.counts()
-    return calls["collisions_run"] + c["impacts"] + c["grinds"] + c["asks"]
+    return calls["collisions_run"] + c["impacts"] + c["grinds"]
 
 
 def test_collisions_compute_released(monkeypatch):
@@ -385,20 +387,21 @@ def test_a_store_write_refuses_during_the_released_walk(door):
 
 
 # ── a queued off-main write never lands over a newer main write (C-m2) ────
-# _main_or_queue's invariant (native_combat.py): the drain never writes an
-# older value over a newer main-thread write. SetCollisionsOn /
-# EnableCollisionsWith carry their state in their arguments, so each has a
-# replay that drops a queued write a later main-thread write to the same
-# key superseded (Track C fix round 1, ruling C-2).
+# The invariant of the deleted native_combat._main_or_queue, kept by the C
+# doors (collision_doors.h; T20 slice 20-J, Ruling CPA-83): the drain never
+# writes an older value over a newer main-thread write. SetCollisionsOn /
+# EnableCollisionsWith carry their state in their arguments, so each typed
+# record carries the key's supersede count and is dropped when a later
+# main-thread write to the same key superseded it (Track C fix round 1,
+# ruling C-2).
 
 def _offmain(monkeypatch, fn):
     """`fn()` as if on another thread (its doors queue for the drain)."""
-    real = nc._MAIN_IDENT
-    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    main_thread.name_main(monkeypatch, -1)
     try:
         fn()
     finally:
-        monkeypatch.setattr(nc, "_MAIN_IDENT", real)
+        main_thread.restore()
 
 
 def test_an_offmain_set_on_superseded_by_a_main_write_never_lands(

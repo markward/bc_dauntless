@@ -82,7 +82,7 @@ decision is 1.7% of the horizon.
 **It does cost separation, for some phases — and the phase depends on object
 creation order.** Each ship's first evasion reschedule is offset by
 `ai_optimized._phase_factor`, a hash of `ship.GetObjID()`; object ids come off
-one process-wide counter (`engine.core.ids._counter`), so which phases a crowd
+one process-wide counter (THE COUNTER in `native/src/host/object_ids.h`; `engine.core.ids._counter` before C runtime phase 2 Task 8), so which phases a crowd
 lands on is set by how many objects were created before it. Measured over a
 sweep of 41 pinned counter bases (same crowd, SDK-exact `0.0` vs `0.25`):
 
@@ -217,8 +217,8 @@ an event-manager listener (the mission swap clears those):
   the threshold on its own;
 - a set's contact view changing (`set_index._push`: add, leave, remove, hide,
   reset), which covers a ship entering or leaving the player's set;
-- every cloak transition (`CloakingSubsystem._fire`, reached by the native
-  completion `native_subsystems._cloak_done` too);
+- every cloak transition (C: `native/src/host/subsystem_deliveries.cc`, the
+  deleted `CloakingSubsystem._fire`'s mark, the stage's completions included);
 - an identification commit (`sensor_identification._identify_one`) and a lost
   track (`sensor_contacts._lose_track`, `on_exited_set`), so a row's caption
   never trails the reticle;
@@ -278,12 +278,11 @@ gain stays per-frame Python (only the player warps).
 
 ## ⚠️ Cadences 3 and 4 COMPOUND — and the combination is unmeasured
 
-Avoidance now lives *inside* the sleeping AI tree: `tick_collision_avoidance`
-was removed from `GameLoop.tick` (see `engine/core/loop.py:63-71`, and
+Avoidance now lives *inside* the sleeping AI tree: the standalone
+`tick_collision_avoidance` pass was removed from `GameLoop.tick` (and its module,
+`engine/appc/collision_avoidance.py`, deleted 2026-11-21; see
 [`avoidance-duplication.md`](avoidance-duplication.md) for why running it there
-made missions pay for avoidance twice and discard the first answer). The
-standalone `tick_collision_avoidance` function still exists in
-`engine/appc/collision_avoidance.py` but is now **called only from tests**.
+made missions pay for avoidance twice and discard the first answer).
 
 So worst-case re-decision latency is **0.25 s of cadence + up to 66 ms of sleep
 skew**.
@@ -306,7 +305,8 @@ Since fire control went native only (2026-11-03,
 ruling R8), `ET_TRACTOR_BEAM_STARTED_FIRING` and
 `ET_TRACTOR_BEAM_STOPPED_FIRING` are **effect-queue entries**: the native
 tractor walk (`k1_fire_control.cc` `tractor_sync`) queues them on the firing
-edge, and `engine/appc/effect_queue.py` posts them when the queue is
+edge, and the effect queue's C delivery
+(`native/src/host/subsystem_deliveries.cc`) posts them when the queue is
 delivered, **one tick after the beam gripped or dropped**. A handler that
 reacts to the grip therefore acts a tick late. E7M2's tractor win also lands
 one tick later. That is the design, not a missed event. The `tractor_modes`
@@ -320,7 +320,7 @@ starts one TICK after the grip, as Mark ruled. The history is kept because
 the two consequences listed here still hold.
 
 The tractor force moved from the combat step (`cb.tractors`) into the motion
-stage (`ship_motion.tick_tractors`, row `motion.tractors` under `gl.motion`;
+stage (`native_motion.tick_tractors`, formerly `ship_motion.tick_tractors`; row `motion.tractors` under `gl.motion`;
 Mark's ruling, native motion phase 2 Task 7). Headless, where a frame is one
 tick, the pull starts one tick after the K1 tractor walk grips. **In the host
 it starts one frame later**: a host frame runs all N `GameLoop` ticks first,
@@ -418,8 +418,8 @@ suspected subsystem fault can no longer be A/B'd against a Python copy. Look
 instead at `native_subsystems.skip_counts()` and the stderr `native subsystems:
 ... skipped` lines. A piece the mirror cannot run (a ship with no row, a
 subsystem it cannot name) is skipped, not run, and is counted and logged once
-per (piece, reason). Under `DAUNTLESS_NATIVE_AUDIT=1` a skip is an audit
-failure. (A ship with no mirror row is an articulation refusal too since Stage
+per (piece, reason). (There is no audit mode: `DAUNTLESS_NATIVE_AUDIT` was
+deleted in C runtime phase 2 T20 slice 20-A.) (A ship with no mirror row is an articulation refusal too since Stage
 3e Task 6, counted `articulation_refusals()["no_row"]`; there is no Python
 `tick_ship` since Stage 3e Task 11.) The
 scene invariants assert zero skips; nothing records the stage; a unit test ticks

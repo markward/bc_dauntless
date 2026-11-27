@@ -212,7 +212,9 @@ def test_final_barrage_fires_near_the_end_of_the_window():
 
 def test_final_barrage_fires_once_only(monkeypatch):
     finals = []
-    monkeypatch.setattr(death_cascade, "_fire_final", finals.append)
+    # The C barrage's TEST-ONLY observer (Ruling OVR-1 slice 4d): it
+    # replaces the barrage; conftest clears it.
+    _h.death_set_final_observer(lambda ship, body: finals.append(ship))
     ship = FakeShip()
     _begin(ship, 10.0)
     for _ in range(int(12.0 * 60)):
@@ -277,11 +279,13 @@ def test_the_tier_table_is_a_dial():
 
 def test_blast_scale_sizes_the_fireball_the_light_and_the_hole(monkeypatch):
     """m scales the debris explosion and the light, and reaches the VISIBLE
-    hole through visible_damage.hole_scale. AddDamage also deals gameplay
+    hole through the hole scale (death_native.h). AddDamage also deals gameplay
     damage (combat.apply_hit), so its own arguments stay BC's."""
-    from engine.appc import visible_damage
+    import _dauntless_host as _hd
     seen = {}
-    monkeypatch.setattr(death_cascade, "roll_blast_scale", lambda rand: 2.2)
+    # m = 2.2 from the dial's table (read at use by the C roll; Task 12
+    # slice 3: the roll is C, never a patched attribute).
+    monkeypatch.setattr(death_cascade, "BLAST_SIZE_TIERS", ((1.0, 2.2, 2.2),))
     monkeypatch.setattr(death_cascade, "_debris_explosion",
                         lambda ship, pt, size, rand=None: seen.setdefault("fire", size))
     monkeypatch.setattr(death_cascade, "_light",
@@ -290,7 +294,7 @@ def test_blast_scale_sizes_the_fireball_the_light_and_the_hole(monkeypatch):
     class Ship(FakeShip):
         def AddDamage(self, pEmitPos, fRadius, fDamage):
             super().AddDamage(pEmitPos, fRadius, fDamage)
-            seen["scale"] = visible_damage.current_hole_scale()
+            seen["scale"] = _hd.death_hole_scale()
 
     ship = Ship(radius=4.0)
     death_cascade._fire_blast(ship, False, lambda n: 0)
@@ -301,7 +305,7 @@ def test_blast_scale_sizes_the_fireball_the_light_and_the_hole(monkeypatch):
     (_pt, r, s), = ship.damage_calls
     assert r == pytest.approx(4.0 * death_cascade.DAMAGE_RADIUS_FRACTION)
     assert s == pytest.approx(death_cascade.DAMAGE_STRENGTH)
-    assert visible_damage.current_hole_scale() == 1.0, "scale ends with the call"
+    assert _hd.death_hole_scale() == 1.0, "scale ends with the call"
 
 
 # ── Presentation never moves a gameplay roll (presentation RNG; map
@@ -334,9 +338,11 @@ def _hexes(p):
 
 
 def _whole_death(monkeypatch, noise=None, seed=11):
-    """One whole cascade from seeded S1 and S2: the duration, the blast plan,
-    every AddDamage (point by .hex(), radius, strength), the points the
-    damaging blasts' fireballs were drawn at, and both streams' end state."""
+    """One whole cascade from a seeded game stream (and a seeded module
+    random, which it must leave alone): the duration, the blast plan, every
+    AddDamage (point by .hex(), radius, strength), the points the damaging
+    blasts' fireballs were drawn at, and both generators' end state (the C
+    stream's ``_h.rng_state()``, the module random's)."""
     import random
     import App
     from engine.appc import presentation_rng
@@ -363,8 +369,7 @@ def _whole_death(monkeypatch, noise=None, seed=11):
     damage = [(_hexes(p), r, s) for p, r, s in ship.damage_calls]
     # A damaging blast's fireball is at its hole (Review Focus 3).
     assert all(any(p is q for q in fired_at) for p, _r, _s in ship.damage_calls)
-    return (duration, plan, damage, App.g_kSystemWrapper._rng.getstate(),
-            random.getstate())
+    return (duration, plan, damage, _h.rng_state(), random.getstate())
 
 
 def test_presentation_never_moves_a_death_cascade_roll(monkeypatch):
@@ -391,33 +396,30 @@ def test_presentation_never_moves_a_death_cascade_roll(monkeypatch):
     assert _whole_death(monkeypatch) == quiet
 
 
-def test_only_a_damaging_blast_draws_its_point_from_the_gameplay_stream(
-        monkeypatch):
-    """The damage roll comes first; a damaging blast's point is drawn from
-    the module random (three gausses headless), a non-damaging one's from P.
-    So the module random ends exactly as many points in as there were
-    holes."""
+def test_a_death_cascade_never_draws_the_module_random(monkeypatch):
+    """Every gameplay draw of the cascade, a damaging blast's point
+    included, comes from the one C game stream (C runtime phase 2 Task 4):
+    the module random ends where it was seeded."""
     import random
     seed = 11
-    damage, s2 = _whole_death(monkeypatch, seed=seed)[2::2]
-    ref = random.Random(seed)
-    for _ in range(3 * len(damage)):
-        ref.gauss(0.0, 1.0)
-    assert s2 == ref.getstate()
+    s2 = _whole_death(monkeypatch, seed=seed)[4]
+    assert s2 == random.Random(seed).getstate()
 
 
 def test_a_death_cascade_draws_exactly_its_gameplay_rolls_from_s1(monkeypatch):
-    """BC's stream (S1) ends a whole cascade exactly the gameplay rolls in:
-    the throes randrange(100), the plan's randrange(4) per blast, one
-    randrange(10) damage roll per blast, and a damaging blast's size --
-    randrange(1000) then randrange(1001), right after its damage roll -- since
-    its hole feeds hull breakup (visible_damage.hole_scale -> hull_breakup).
-    Nothing else: a non-damaging blast's size, the puffs, the sparks, the
-    sound and the final barrage draw P. And it holds under noise: every
-    sound, the LOW effect level, extra P draws."""
+    """The game stream (S1, native/src/host/game_rng.h) ends a whole cascade
+    exactly the gameplay rolls in: the throes randrange(100), the plan's
+    randrange(4) per blast, one randrange(10) damage roll per blast, and for
+    a damaging blast its point (three gausses headless) then its size --
+    randrange(1000) then randrange(1001) -- right after its damage roll,
+    since its hole feeds hull breakup (visible_damage.hole_scale ->
+    hull_breakup). Nothing else: a non-damaging blast's point and size, the
+    puffs, the sparks, the sound and the final barrage draw P. And it holds
+    under noise: every sound, the LOW effect level, extra P draws."""
     import random
     import App
     from engine.appc import presentation_rng
+    from tests.helpers import game_rng_ref
     seed = 11
     quiet = _whole_death(monkeypatch, seed=seed)
     _duration, plan, damage, s1 = quiet[:4]
@@ -430,11 +432,13 @@ def test_a_death_cascade_draws_exactly_its_gameplay_rolls_from_s1(monkeypatch):
     for _ in plan:
         if ref.randrange(10) < death_cascade.DAMAGE_CHANCE_IN_10:
             damaging += 1
+            for _axis in range(3):
+                ref.gauss(0.0, 1.0)
             ref.randrange(1000)
             ref.randrange(1001)
     assert damaging == len(damage) > 0
     assert damaging < len(plan), "some blasts must only show"
-    assert s1 == ref.getstate()
+    assert s1 == game_rng_ref.state_of(ref)
 
     def every_sound():
         _h._test_death_clear_last_sound()

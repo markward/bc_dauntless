@@ -13,6 +13,7 @@ it (the address cannot outlive its function). Our design.
 
 R4 (``test_evalfunc_verdict_vectors.py``) replays every recorded verdict.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import types
 
 import pytest
@@ -21,6 +22,7 @@ import _dauntless_host as _h
 
 from engine.appc import ai_driver
 from engine.appc.ai import ConditionalAI, TGCondition
+from tests.helpers import ai_fields
 
 US_ACTIVE = ai_driver.US_ACTIVE
 US_DORMANT = ai_driver.US_DORMANT
@@ -206,7 +208,7 @@ def test_an_attribute_error_from_code_is_a_decline():
 class _Cond(TGCondition):
     def __init__(self, status=0):
         super().__init__()
-        self._status = status
+        ai_fields.set(self, "_status", status)
 
 
 def _conditional(conds, fn):
@@ -218,7 +220,7 @@ def _conditional(conds, fn):
 
 
 def _row(ai):
-    return _h.combat_dump(ai.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(ai))
 
 
 def _refresh(ai):
@@ -254,7 +256,7 @@ def test_the_verdict_is_taken_once_per_node_and_function():
     c = _Cond(1)
     ai = _conditional([c], fn)
     for k in range(4):
-        c._status = k
+        ai_fields.set(c, "_status", k)
         _refresh(ai)
     assert log.count(("attr", "__code__")) == 1, log
     assert _row(ai)["ain_memo_verdict_fn_addr"] == id(fn)

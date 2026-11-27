@@ -1,4 +1,5 @@
 """Major rocks block line of sight (sensor continuity/occlusion spec)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -9,12 +10,12 @@ from engine.appc import sensor_occlusion, sensor_dials
 from engine.appc import sensor_detection as sd
 from tests.helpers.rocks import make_major_rock, occlusion_enabled
 from tests.helpers.native_push import setattr_pushed, setitem_pushed
-# A test marked python_sensor_rules pins a `_py_*` sensor rule with a double
-# only Python sees (a fake nebula, a patched concealment or field
-# strength): its ships reach the dispatchers row-less, as a script-made
-# object does (tests/helpers/py_sensor_rules.py). Every other test here
-# runs natively.
-from tests.helpers.py_sensor_rules import python_sensor_rules  # noqa: E402,F401
+import _dauntless_host as _h
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
+
+# Every sensor query here is answered by the native kernel, whose caches
+# these tests read through _h.sensor_occ_state().
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 # This whole module is ABOUT occlusion, so enable it for every test here --
@@ -31,8 +32,8 @@ def _ship(s, name, x, base_range=2000.0):
     ship = ShipClass_Create("Galaxy")
     ship.SetTranslateXYZ(float(x), 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     ship.SetSensorSubsystem(sensors)
     s.AddObjectToSet(ship, name)
@@ -187,39 +188,35 @@ def test_a_rock_between_two_outside_ships_still_blocks_beside_a_hugged_one():
 
 # ── final-review fix 5: the pair cache is per set ───────────────────────────
 
-@pytest.mark.usefixtures("python_sensor_rules")
-def test_pair_cache_survives_queries_alternating_between_sets(monkeypatch):
+def test_pair_cache_survives_queries_alternating_between_sets():
+    """Each set keeps its own cached pair answers within a tick: asking
+    about the other set in between does not throw them away. Seen from
+    outside: a ship moved WITHIN the tick changes no answer for its pair
+    (the cached one is repeated), in either set, however the queries
+    alternate; the next tick asks again."""
     s1, s2 = SetClass(), SetClass()
     a1, b1 = _ship(s1, "A", 0.0), _ship(s1, "B", 100.0)
     a2, b2 = _ship(s2, "A", 0.0), _ship(s2, "B", 100.0)
     make_major_rock(s1, "Rock", at=(50.0, 0.0, 0.0), radius_gu=3.0)
     make_major_rock(s2, "Rock", at=(50.0, 10.0, 0.0), radius_gu=3.0)
-    calls = []
-    real = sensor_occlusion._segment_hits
-
-    def counting(*args):
-        calls.append(args)
-        return real(*args)
-
-    monkeypatch.setattr(sensor_occlusion, "_segment_hits", counting)
     sensor_occlusion.begin_tick(1.0)
     assert sensor_occlusion.blocked(a1, b1) is True
     assert sensor_occlusion.blocked(a2, b2) is False
-    first = len(calls)
-    assert first == 2
+    assert _h.sensor_occ_state() == {"pair_sets": 2, "rock_sets": 2,
+                                     "tick_time": 1.0}
+    b1.SetTranslateXYZ(100.0, 200.0, 0.0)   # its line now misses the rock
+    b2.SetTranslateXYZ(100.0, 20.0, 0.0)    # its line now crosses the rock
     for _ in range(3):
-        assert sensor_occlusion.blocked(a1, b1) is True
-        assert sensor_occlusion.blocked(a2, b2) is False
-    assert len(calls) == first          # both sets stayed cached
+        assert sensor_occlusion.blocked(a1, b1) is True     # both sets
+        assert sensor_occlusion.blocked(a2, b2) is False    # stayed cached
+    assert _h.sensor_occ_state()["pair_sets"] == 2
     sensor_occlusion.begin_tick(2.0)    # a new tick still invalidates each set
-    assert sensor_occlusion.blocked(a1, b1) is True
-    assert sensor_occlusion.blocked(a2, b2) is False
-    assert len(calls) == first + 2
+    assert sensor_occlusion.blocked(a1, b1) is False
+    assert sensor_occlusion.blocked(a2, b2) is True
 
 
 # ── final-review fix 4: a mission swap clears the occlusion caches ─────────
 
-@pytest.mark.usefixtures("python_sensor_rules")
 def test_host_loop_reset_sensor_state_resets_occlusion():
     import engine.host_loop as host_loop
     s = SetClass()
@@ -227,9 +224,8 @@ def test_host_loop_reset_sensor_state_resets_occlusion():
     make_major_rock(s, "Rock", at=(50.0, 0.0, 0.0), radius_gu=3.0)
     sensor_occlusion.begin_tick(7.0)
     assert sensor_occlusion.blocked(a, b) is True
-    assert len(sensor_occlusion._pair_cache) == 1
-    assert len(sensor_occlusion._rock_cache) == 1
+    assert _h.sensor_occ_state() == {"pair_sets": 1, "rock_sets": 1,
+                                     "tick_time": 7.0}
     host_loop._reset_sensor_state()
-    assert len(sensor_occlusion._pair_cache) == 0
-    assert len(sensor_occlusion._rock_cache) == 0
-    assert sensor_occlusion._tick_time is None
+    assert _h.sensor_occ_state() == {"pair_sets": 0, "rock_sets": 0,
+                                     "tick_time": None}

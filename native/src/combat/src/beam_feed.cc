@@ -161,7 +161,7 @@ Vec3 target_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t target,
 // in the path (beam_block.h first_blocker, the call the damage step makes:
 // k2_beams.cc BLOCK) is nearer -- then the
 // blocker's shield bubble entry when it was met there, else its point (a
-// mesh hit, or a planet's). contact_dist is beam_blockers.contact_distance:
+// mesh hit, or a planet's). contact_dist is beam_blockers_oracle.contact_distance:
 // _dist(emitter, the target's endpoint), whose point is the damage step's
 // `bubble_entry if bubble_entry is not None else impact_point`.
 // `blocker_python`: first_blocker needed Python (NeedPython); the feed has
@@ -174,7 +174,7 @@ Vec3 beam_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t ship,
     const Vec3 end = target_endpoint(m, ctx, target, emitter_pos, aim_unit,
                                      raw_length, fallback);
     if (blocking == nullptr) return end;
-    // beam_blockers._dist(emitter, p): math.sqrt of the summed squares.
+    // beam_blockers_oracle._dist(emitter, p): math.sqrt of the summed squares.
     const double ddx = end[0] - emitter_pos[0];
     const double ddy = end[1] - emitter_pos[1];
     const double ddz = end[2] - emitter_pos[2];
@@ -216,7 +216,7 @@ std::optional<Pair> beam_pair(Mirror& m, const BeamFeedCtx& ctx, int64_t ship,
                               const Blocking* blocking, bool& blocker_python) {
     const SubsystemRow& b = sub(m, bank);
     // target = bank._target; if target is None: return []
-    const int64_t target = b._target;
+    const int64_t target = b.weapon()._target;
     if (target == -1) return std::nullopt;
     if (target < 0 || !m.object(target))
         skip(BeamSkip::TargetRow, "bank _target unnamed");
@@ -341,7 +341,7 @@ void build_one(Mirror& m, const std::vector<int64_t>& ships,
             // truthy (a patched GetWeapon / IsFiring is not honoured).
             const std::vector<int64_t> children = sub(m, sys)._children;
             for (const int64_t child : children)
-                if (sub(m, child)._firing) banks.push_back(child);
+                if (sub(m, child).weapon()._firing) banks.push_back(child);
             if (banks.empty()) return;
             // pSet = memo.set_of(ship)
             pset = set_of(m, ctx, ship);

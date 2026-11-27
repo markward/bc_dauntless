@@ -9,12 +9,13 @@ import pytest
 
 import App
 from engine import host_io
-from engine.appc import beam_blockers as bb
+from tests.helpers import beam_blockers_oracle as bb
 from engine.appc import combat
 from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ship_members
 
 EMITTER = TGPoint3(0.0, 0.0, 0.0)
 AIM = TGPoint3(0.0, 1.0, 0.0)
@@ -81,10 +82,10 @@ def _shield(ship):
     ss = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, 1000.0)
-    ship._hull = HullSubsystem("Hull")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("Hull"))
+    ship.GetHull().SetMaxCondition(1000.0)
     ship.SetShieldSubsystem(ss)
-    ship._shield_hull_box = ((0.0, 0.0, 0.0), (4.0, 4.0, 4.0))
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (4.0, 4.0, 4.0)))
 
 
 def test_ship_in_line_blocks(world):
@@ -212,10 +213,9 @@ def test_hidden_planet_never_blocks(world):
 
 
 def test_rock_blocks(world):
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import become_rock
     rk = world.add("Rock", (0.0, 50.0, 0.0))
-    rk.__class__ = RockClass
-    rk._become_rock()
+    become_rock(rk)
     world.hit(rk, 47.0)
     r = world.run()
     assert r.kind == "ship" and r.obj is rk

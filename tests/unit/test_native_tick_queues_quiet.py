@@ -12,6 +12,7 @@ import pytest
 
 import App
 import _dauntless_host as _h
+from tests.helpers import event_posts
 
 KINDS = ("alerts", "groups", "conditions")
 
@@ -49,49 +50,83 @@ def test_empty_queues_drain_without_entering_python():
 
 def test_a_queued_group_does_enter_python():
     """The probe above can see a drain's Python: a queued group's delivery
-    is the Python body ObjectGroup._post_changed."""
+    (the C body object_group_post_changed since C runtime phase 2 Task 8)
+    posts through the SDK-facing event creation, which is Python."""
     group = App.ObjectGroup()
     _h.tickq_post_group(group)
-    assert "ObjectGroup._post_changed" in _python_frames(_h.tickq_drain)
+    assert "TGEvent_Create" in _python_frames(_h.tickq_drain)
     assert _h.tickq_snapshot("groups") == []
 
 
-def test_the_drains_push_no_native_context():
+def test_the_drains_push_no_native_context(monkeypatch):
     """Controller ruling (8d.2 review I-1): the Python drains these replace
     were never Stage 4 exit DRIVERS, so what they enter must stay attributed
-    as before; "delivery" is the timers' and processes' (8a, 8b) only."""
+    as before; "delivery" is the timers' and processes' (8a, 8b) only. The
+    group drain's body is the C object_group_post_changed, called directly
+    (checkpoint A sweep A8c-3, H15): its ET_OBJECT_GROUP_CHANGED post is
+    what the post observer sees."""
     seen = []
 
     class _Ship:
         def SetAlertLevel(self, level):
             seen.append(("alert", _h.native_context()))
 
-    class _Mgr:
-        def AddEvent(self, evt):
-            seen.append(("cond", _h.native_context()))
-            raise RuntimeError("logged")
+    def cond_post(evt):
+        seen.append(("cond", _h.native_context()))
+        raise RuntimeError("logged")
+
+    def spy(evt, orig):
+        if evt.GetEventType() == App.ET_OBJECT_GROUP_CHANGED:
+            seen.append(("group", _h.native_context()))
+        return orig(evt)
 
     from engine.appc import ai
-    from engine.appc.objects import ObjectGroup
     logged = []
     real_log = ai._log_condition_event_failure
-    _h.tickq_install(lambda g: seen.append(("group", _h.native_context())),
-                     lambda e: logged.append(_h.native_context()))
+    _h.tickq_install(lambda e: logged.append(_h.native_context()))
     real_mgr = App.g_kEventManager
     try:
-        App.g_kEventManager = _Mgr()
+        event_posts.observe(monkeypatch, spy)
+        group = App.ObjectGroup()
         _h.tickq_post_alert(_Ship(), 2)
-        _h.tickq_post_group(App.ObjectGroup())
+        _h.tickq_post_group(group)
+        _h.tickq_drain()
+        # a real manager, its posts recorded in place (CPA-80, T20 slice
+        # 20-Z2: native code posts to an App event manager only)
+        App.g_kEventManager = event_posts.recording_manager(
+            monkeypatch, cond_post)
         _h.tickq_post_condition(App.TGEvent_Create())
         _h.tickq_drain()
         _h.tickq_post_condition(App.TGEvent_Create())
         _h.tickq_drain_conditions()
     finally:
         App.g_kEventManager = real_mgr
-        _h.tickq_install(ObjectGroup._post_changed, real_log)
+        _h.tickq_install(real_log)
     assert seen == [("alert", None), ("group", None), ("cond", None),
                     ("cond", None)]
     assert logged == [None, None]
+
+
+def test_the_group_drain_calls_the_c_body_not_a_python_name(monkeypatch):
+    """H15 (checkpoint A sweep A8c-3, Ruling OVR-1 option A): the drain
+    posts each group's ET_OBJECT_GROUP_CHANGED through the C body; a patch
+    of `_dauntless_host.object_group_post_changed` is not called."""
+    patched = []
+    monkeypatch.setattr(_h, "object_group_post_changed", patched.append)
+    posted = []
+
+    def spy(evt, orig):
+        if evt.GetEventType() == App.ET_OBJECT_GROUP_CHANGED:
+            posted.append(evt.GetDestination())
+        return orig(evt)
+    event_posts.observe(monkeypatch, spy)
+    a, b = App.ObjectGroup(), App.ObjectGroup()
+    _h.tickq_post_group(a)
+    _h.tickq_post_group(b)
+    _h.tickq_drain()
+    assert len(posted) == 2 and posted[0] is a and posted[1] is b
+    assert patched == []
+    assert _h.tickq_snapshot("groups") == []
 
 
 def test_snapshot_is_a_copy_and_clear_is_per_kind():

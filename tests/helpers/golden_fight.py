@@ -81,16 +81,17 @@ import App
 from engine import host_loop
 from engine.appc import native_combat as nc
 from engine.appc import sensor_contacts
-from engine.appc import ship_motion
+from engine.appc import native_motion as _native_motion
 from engine.appc import weapon_subsystems as ws
+from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
 from tests.helpers import k3_fight, oracle_motion, posed_fight
-from tests.helpers import subsystems_scene
+from tests.helpers import dynamic_event_types, subsystems_scene
 from tests.helpers import k1_fight as k1d
-from tests.helpers.attr_view import AttrView
+from tests.helpers import state_probe
 from tests.helpers.golden_rows import (  # noqa: F401  re-exported
     COMPONENTS, EVENT_FIELDS, FIELDS, describe, differences,
     first_difference, norm)
@@ -156,10 +157,11 @@ def _tractor_rows(ships, label):
         t = s.GetTractorBeamSystem()
         if t is None:
             continue
-        d = AttrView(t)
-        rows.append(["tractor", label(t), d.get("_mode"),
-                     _engage_state(d.get("_engage_state")),
-                     d.get("_was_firing"), d.get("_next_emitter_index"),
+        def d(name, t=t):
+            return state_probe.read(t, name, None)
+        rows.append(["tractor", label(t), d("_mode"),
+                     _engage_state(d("_engage_state")),
+                     d("_was_firing"), d("_next_emitter_index"),
                      t.IsEngaged()])
     return rows
 
@@ -181,11 +183,12 @@ def _tube_rows(ships, label):
             w = torps.GetWeapon(i)
             if not isinstance(w, ws.TorpedoTube):
                 continue
-            timers = getattr(w, "_reload_timers", None)
+            timers = state_probe.read(w, "_reload_timers", None)
             rows.append(["tube", label(w),
                          None if timers is None else [_hex_or(float(t))
                                                       for t in timers],
-                         _hex_or(getattr(w, "_last_fire_time", None))])
+                         _hex_or(state_probe.read(w, "_last_fire_time",
+                                                  None))])
     return rows
 
 
@@ -212,11 +215,13 @@ def _stage_rows(ships):
     power, every subsystem's condition (subsystems.iter_subsystems' order:
     the hull, then each top-level subsystem followed by its children), the
     repair queue by name in order, the cloak's state and transition elapsed,
-    and the shield generator's charge accumulator. Read as attributes, not
-    through a getter (a field the C++ row owns, Stage 3a, has no __dict__
-    entry: its read is the row's value; a missing `_` name raises rather
-    than stubs), so recording changes nothing it records. Appended after every other row of a tick, so the rows before
-    it keep their indices."""
+    and the shield generator's charge accumulator. Read through
+    tests/helpers/state_probe, not a getter (today an attribute read: a
+    field the C++ row owns, Stage 3a, has no __dict__ entry, its read is the
+    row's value; a missing `_` name raises rather than stubs), so recording
+    changes nothing it records, and a field moved into C keeps its row (the
+    task that moves it repoints the probe). Appended after every other row
+    of a tick, so the rows before it keep their indices."""
     from engine.appc import subsystems as subs
     rows = []
     for s in ships:
@@ -224,7 +229,7 @@ def _stage_rows(ships):
 
         def field(sub, attr):
             return None if sub is None else _stage_value(
-                getattr(sub, attr, None))
+                state_probe.read(sub, attr, None))
 
         power = s.GetPowerSubsystem()
         repair = s.GetRepairSubsystem()
@@ -232,11 +237,13 @@ def _stage_rows(ships):
         shields = s.GetShieldSubsystem()
         # Through the descriptor: the row owns `_condition` (Stage 3d).
         conditions = [["%s/%s" % (name, sub.GetName()),
-                       _stage_value(getattr(sub, "_condition", None))]
+                       _stage_value(state_probe.read(sub, "_condition",
+                                                     None))]
                       for sub in subs.iter_subsystems(s)]
         queue = None if repair is None else [
             # Through the descriptor: the row owns `_queue` (Stage 7b).
-            _queued_label(name, q) for q in getattr(repair, "_queue", ())]
+            _queued_label(name, q)
+            for q in state_probe.read(repair, "_queue", ())]
         rows.append(["stage", name,
                      field(power, "_main_battery_power"),
                      field(power, "_backup_battery_power"),
@@ -305,7 +312,6 @@ def _k1_take(scene, notes=()):
 
 def _check_native(scene):
     if scene.native:
-        assert scene.audit == [], scene.audit
         assert scene.counts["k1_records"] > 0, scene.counts
 
 
@@ -362,8 +368,6 @@ def _posed(mp, env, spec):
         scene.run(spec.tpf, ticks=spec.ticks)
     finally:
         scene.close()
-    if scene.native:
-        assert scene.audit == [], scene.audit
     rec = scene.rec
     n_sys, n_w = len(scene.systems), len(scene.weapons)
     n_extra = n_sys + n_w + 3 * len(scene.posed)
@@ -391,7 +395,7 @@ def _posed(mp, env, spec):
 # broadcast handler on ET_TRACTOR_BEAM_STARTED_FIRING stops the beam once
 # (E8M2's OD1 TractorHandler, E8M2.py:1010-1034), and the SDK's own
 # ConditionFiringTractorBeam watches the ship (E1M2/E2M1's intercept AI).
-# The force runs where GameLoop's motion stage sits (ship_motion.tick_tractors,
+# The force runs where GameLoop's motion stage sits (native_motion.tick_tractors,
 # after the timer bump and before the subsystem updates: Mark 2026-11-04),
 # never the whole tick_all_ship_motion, which would start integrating the
 # scene's ships too. Native only
@@ -465,7 +469,7 @@ def _bears(tractors, ship, target):
     """Whether any projector's arc holds `target` (the walk's own test)."""
     for i in range(tractors.GetNumWeapons()):
         em = tractors.GetWeapon(i)
-        if ws._emitter_in_arc(em, ship, ws._resolve_bank_aim_world(em,
+        if _owg._emitter_in_arc(em, ship, _owg._resolve_bank_aim_world(em,
                                                                     target)):
             return True
     return False
@@ -537,7 +541,8 @@ def _tractor_modes(mp, env, spec):
     target.SetVelocity(TGPoint3(0.5, 0.0, 0.0))   # HOLD damps it
     tractors = ship.GetTractorBeamSystem()
     tractors.TurnOn()
-    assert tractors.GetNumWeapons() == 4 and tractors._single_fire
+    assert (tractors.GetNumWeapons() == 4
+            and state_probe.read(tractors, "_single_fire"))
     notes = []
     tick = lambda: scene.tick                     # noqa: E731
     _TRACTOR.clear()
@@ -564,7 +569,7 @@ def _tractor_modes(mp, env, spec):
             if STARVE[0] <= t < STARVE[1]:
                 power.SetMainBatteryPower(0.0)
             App.g_kTimerManager._time += TICK_DELTA
-            ship_motion.tick_tractors(TICK_DELTA)
+            _native_motion.tick_tractors(TICK_DELTA)
             game_loop._update_ship_subsystems()
             ships = list(iter_ships())
             with host_loop._combat_effect_scope():
@@ -613,9 +618,6 @@ def _tractor_modes(mp, env, spec):
     assert {n.split()[0] for n in seen["emitters"]} == {"Aft", "Forward"}, seen
     statuses = {n[2] for n in notes if n[0] == "condition"}
     assert statuses == {0, 1}, notes
-    if scene.native:
-        nc.audit_mirror()
-        assert list(nc.audit_failures()) == []
     return _k1_take(scene, notes)
 
 
@@ -644,7 +646,6 @@ def _sdk_dumb_fire(mp, env, spec):
     nc._h.combat_k1_reset_counts()
     scene = k1d._loop_arm(mp, env, ticks=spec.ticks)
     assert scene.native
-    assert scene.audit == [], scene.audit
     logged = scene.counts["k1_logged"]
     assert logged["sdk_dumb_fire"] > 0, "the SDK never dumb-fired a tube"
     assert logged["dumb_launch"] > 0, logged
@@ -719,22 +720,21 @@ SCENES = {s.name: s for s in (
 )}
 
 # Event types the SDK takes from App's dynamic counter (App.py
-# Game_GetNextEventType, from 1200 up). The engine no longer restarts the
-# counter on a mission load (since 27a9738dd), but the per-test conftest
-# reset does, while SDK modules -- and engine caches such as dash_helm and
-# weapon_tactical_commands -- keep what they took for the process: at import
-# (AI/PlainAI/Warp.py:22-23, Conditions/ConditionPulseReady.py:17, ...) or on
-# first use (LoadBridge.py:221-223, Conditions/ConditionPowerBelow.py:18-20).
-# So the NUMBER a scene sees depends on what ran before it in the process
+# Game_GetNextEventType, from 1200 up). The counter is never reset (not by a
+# mission load since 27a9738dd, not by the per-test conftest reset since the
+# checkpoint A sweep R1), while SDK modules -- and engine caches such as
+# dash_helm and weapon_tactical_commands -- keep what they took for the
+# process: at import (AI/PlainAI/Warp.py:22-23,
+# Conditions/ConditionPulseReady.py:17, ...) or on first use
+# (LoadBridge.py:221-223, Conditions/ConditionPowerBelow.py:18-20). So the
+# NUMBER a scene sees depends on what ran before it in the process
 # (measured: the GameLoop fight's power-fraction event was 1214 after
 # another scene, 1215 as the process's first). The rows name them by first
 # sight in the scene instead ("dyn#0", ...), as objects are: which events
-# share a type is kept. The range also holds a few FIXED ints (BC's
-# ET_KEYBOARD_EVENT 0x1000; the engine's 0x1400 and 0x5E01-0x5E03), which
-# get dyn#N labels too; harmless, as labels go by first sight. BC's other
-# static ET_* values are below 1200, at 0x20003-0x60007 (21 constants, above
-# this range) or at 0x800000 and up.
-_DYNAMIC_EVENT_TYPES = range(1200, 0x10000)
+# share a type is kept. Which numbers are dynamic:
+# tests/helpers/dynamic_event_types.py (the old [1200, 0x10000) range, and
+# above it what the allocator issued, never BC's fixed ET_* values).
+_DYNAMIC_EVENT_TYPES = dynamic_event_types.DYNAMIC
 
 
 # ── Canonical rows ───────────────────────────────────────────────────────────

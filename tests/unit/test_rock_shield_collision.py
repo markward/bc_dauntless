@@ -7,11 +7,16 @@ meets the ship's shield BUBBLE -- the ellipsoid torpedoes detonate on -- and
 the ship's share of the damage cascades through the facing shield. Ship<->ship
 is unchanged: both still bypass.
 
+Each frame is the PRODUCTION stage (tests/helpers/collision_stage: the
+objects in one registered set, one collisions.tick_collisions frame; T20
+slice 20-J deleted the Python pair loop these tests drove).
+
 Fixture geometry: hull box half-extents (1, 3, 0.5), so bubble semi-axes are
 sqrt(3) x that = (1.732, 5.196, 0.866). The hull sphere is |h| = 3.2, contact
 radius 0.8 x 3.2 = 2.56 -- the bubble is FURTHER out than the hull sphere
 forward and NEARER in dorsally, so both axes discriminate.
 """
+from tests.helpers import ship_members
 import math
 from engine.appc import collision_state
 
@@ -22,7 +27,7 @@ from engine.appc import collisions
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ShieldSubsystem
-from tests.helpers.one_set import share_one_set
+from tests.helpers import collision_stage as stage
 from tests.helpers.shielded_ship import DEFAULT_HALF, make_shielded_ship as _ship
 from engine.appc import effect_queue
 
@@ -70,8 +75,7 @@ def test_rock_meets_a_shielded_ship_at_the_bubble(axis, semi, gap, collide):
     vel = [0.0, 0.0, 0.0]
     vel[axis] = -1.0
     rock = _rock(pos, vel)
-    share_one_set(ship, rock)
-    assert bool(collisions.resolve_collisions([ship, rock])) is collide
+    assert bool(stage.collide(ship, rock)) is collide
 
 
 @pytest.mark.parametrize("order", ["ship_first", "rock_first"])
@@ -80,9 +84,8 @@ def test_bubble_contact_point_normal_and_bounce(order):
     normal (+Y here), whichever body is A."""
     ship = _ship()
     rock = _rock((0.0, SEMI[1] + ROCK_R - 0.05, 0.0), (0.0, -2.0, 0.0))
-    share_one_set(ship, rock)
     objs = [ship, rock] if order == "ship_first" else [rock, ship]
-    hits = collisions.resolve_collisions(objs)
+    hits = stage.collide(*objs)
     assert len(hits) == 1
     contact = hits[0][2]
     assert contact.x == pytest.approx(0.0, abs=1e-6)
@@ -100,14 +103,13 @@ def test_bubble_follows_the_ship_rotation():
     ship = _ship()
     ship.AlignToVectors(TGPoint3(1.0, 0.0, 0.0), TGPoint3(0.0, 0.0, 1.0))
     near = _rock((SEMI[1] + ROCK_R - 1e-3, 0.0, 0.0), (-1.0, 0.0, 0.0))
-    share_one_set(ship, near)
-    assert collisions.resolve_collisions([ship, near])
+    assert stage.collide(ship, near)
+    stage.forget_sets()
     ship2 = _ship()
     ship2.AlignToVectors(TGPoint3(1.0, 0.0, 0.0), TGPoint3(0.0, 0.0, 1.0))
     # Along world Y is now the ship's (short) lateral axis: 1.732 + 1.
     far = _rock((0.0, SEMI[0] + ROCK_R + 1e-3, 0.0), (0.0, -1.0, 0.0))
-    share_one_set(ship2, far)
-    assert not collisions.resolve_collisions([ship2, far])
+    assert not stage.collide(ship2, far)
 
 
 def test_oblique_contact_normal_is_the_ellipsoid_normal():
@@ -123,8 +125,7 @@ def test_oblique_contact_normal_is_the_ellipsoid_normal():
     ny, nz = gy / gl, gz / gl
     d = ROCK_R - 0.05
     rock = _rock((0.0, py + ny * d, pz + nz * d), (0.0, -ny, -nz))
-    share_one_set(ship, rock)
-    hits = collisions.resolve_collisions([ship, rock])
+    hits = stage.collide(ship, rock)
     assert len(hits) == 1
     c = hits[0][2]
     assert c.y == pytest.approx(py, abs=1e-6)
@@ -140,8 +141,7 @@ def test_oblique_contact_normal_is_the_ellipsoid_normal():
 def test_facing_shield_absorbs_and_the_hull_is_untouched():
     ship = _ship()
     rock = _rock((0.0, SEMI[1] + ROCK_R - 0.01, 0.0), (0.0, -5.0, 0.0))
-    share_one_set(ship, rock)
-    assert collisions.resolve_collisions([ship, rock])
+    assert stage.collide(ship, rock)
     faces = _faces(ship)
     assert faces[FRONT] < 1.0e5
     assert all(f == 1.0e5 for i, f in enumerate(faces) if i != FRONT)
@@ -151,16 +151,14 @@ def test_facing_shield_absorbs_and_the_hull_is_untouched():
 def test_rock_still_takes_its_own_share():
     ship = _ship()
     rock = _rock((0.0, SEMI[1] + ROCK_R - 0.01, 0.0), (0.0, -5.0, 0.0))
-    share_one_set(ship, rock)
-    collisions.resolve_collisions([ship, rock])
+    stage.collide(ship, rock)
     assert rock.GetHull().GetCondition() < 1.0e9
 
 
 def test_dorsal_hit_drains_the_top_face():
     ship = _ship()
     rock = _rock((0.0, 0.0, SEMI[2] + ROCK_R - 0.01), (0.0, 0.0, -5.0))
-    share_one_set(ship, rock)
-    assert collisions.resolve_collisions([ship, rock])
+    assert stage.collide(ship, rock)
     faces = _faces(ship)
     assert faces[TOP] < 1.0e5
     assert all(f == 1.0e5 for i, f in enumerate(faces) if i != TOP)
@@ -169,8 +167,7 @@ def test_dorsal_hit_drains_the_top_face():
 def test_overflow_reaches_the_hull_once_the_face_is_exhausted():
     ship = _ship(face_max=10.0)
     rock = _rock((0.0, -(SEMI[1] + ROCK_R - 0.01), 0.0), (0.0, 5.0, 0.0))
-    share_one_set(ship, rock)
-    assert collisions.resolve_collisions([ship, rock])
+    assert stage.collide(ship, rock)
     assert _faces(ship)[REAR] == pytest.approx(0.0)
     mu = 1.0 / (1.0 / 1000.0 + 1.0 / 100.0)
     ke = collisions.COLLISION_DAMAGE_COEFF * 0.5 * mu * 25.0
@@ -183,8 +180,7 @@ def test_shield_bounce_posts_the_object_collision_event(monkeypatch):
                         lambda a, b, c, f, off=None: seen.append((a, b, c)))
     ship = _ship()
     rock = _rock((0.0, SEMI[1] + ROCK_R - 0.01, 0.0), (0.0, -5.0, 0.0))
-    share_one_set(ship, rock)
-    collisions.resolve_collisions([ship, rock])
+    stage.collide(ship, rock)
     assert len(seen) == 1
     assert seen[0][2].y == pytest.approx(SEMI[1], abs=1e-6)
 
@@ -196,16 +192,14 @@ def test_shields_down_contact_is_the_hull_sphere(gap, collide):
     ship = _ship(shields_up=False)
     reach = HULL_R * collisions.COLLISION_RADIUS_SCALE + ROCK_R
     rock = _rock((0.0, reach + gap, 0.0), (0.0, -1.0, 0.0))
-    share_one_set(ship, rock)
-    assert bool(collisions.resolve_collisions([ship, rock])) is collide
+    assert bool(stage.collide(ship, rock)) is collide
 
 
 def test_shields_down_damage_goes_to_the_hull():
     ship = _ship(shields_up=False)
     reach = HULL_R * collisions.COLLISION_RADIUS_SCALE + ROCK_R
     rock = _rock((0.0, reach - 0.01, 0.0), (0.0, -5.0, 0.0))
-    share_one_set(ship, rock)
-    assert collisions.resolve_collisions([ship, rock])
+    assert stage.collide(ship, rock)
     assert ship.GetHull().GetCondition() < 1.0e6
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)      # read the stored charge
     assert all(f == 1.0e5 for f in _faces(ship))
@@ -218,13 +212,12 @@ def test_shields_dropping_mid_contact_falls_back_to_the_hull():
     hull damage (bypass) as today."""
     ship = _ship()
     rock = _rock((0.0, 0.0, SEMI[2] + ROCK_R - 0.01), (0.0, 0.0, -1.0))
-    share_one_set(ship, rock)
-    assert collisions.resolve_collisions([ship, rock])
+    assert stage.collide(ship, rock)
     ship.SetAlertLevel(ShipClass.GREEN_ALERT)
     rock.SetVelocity(TGPoint3(0.0, 0.0, -1.0))
     collision_state.set_overlay(rock, TGPoint3(0.0, 0.0, 0.0))
     hull_before = ship.GetHull().GetCondition()
-    assert collisions.resolve_collisions([ship, rock])
+    assert stage.frame()
     reach = HULL_R * collisions.COLLISION_RADIUS_SCALE + ROCK_R
     assert rock.GetWorldLocation().z - ship.GetWorldLocation().z == \
         pytest.approx(reach, abs=1e-6)
@@ -238,8 +231,7 @@ def test_rock_inside_the_bubble_uses_the_hull_contact():
     ship = _ship()
     reach = HULL_R * collisions.COLLISION_RADIUS_SCALE + ROCK_R
     rock = _rock((0.0, reach - 0.01, 0.0), (0.0, -1.0, 0.0))
-    share_one_set(ship, rock)
-    assert collisions.resolve_collisions([ship, rock])
+    assert stage.collide(ship, rock)
     assert rock.GetWorldLocation().y == pytest.approx(reach, abs=1e-3)
 
 
@@ -259,8 +251,7 @@ def test_ship_ship_ramming_still_bypasses_shields(axis):
     vel[axis] = -5.0
     b.SetTranslateXYZ(*pos)
     b.SetVelocity(TGPoint3(*vel))
-    share_one_set(a, b)
-    hits = collisions.resolve_collisions([a, b])
+    hits = stage.collide(a, b)
     assert len(hits) == 1
     c = (hits[0][2].x, hits[0][2].y, hits[0][2].z)
     assert c[axis] == pytest.approx(HULL_R * collisions.COLLISION_RADIUS_SCALE,
@@ -276,8 +267,7 @@ def test_grind_against_the_bubble_drains_the_shield_not_the_hull():
     ship = _ship()
     # Resting overlap on the bubble, sliding sideways (v_rel normal = 0).
     rock = _rock((0.0, SEMI[1] + ROCK_R - 0.01, 0.0), (2.0, 0.0, 0.0))
-    share_one_set(ship, rock)
-    assert collisions.resolve_collisions([ship, rock], dt=1.0 / 60.0) == []
+    assert stage.collide(ship, rock, dt=1.0 / 60.0) == []
     faces = _faces(ship)
     assert faces[FRONT] < 1.0e5
     assert ship.GetHull().GetCondition() == 1.0e6
@@ -286,21 +276,22 @@ def test_grind_against_the_bubble_drains_the_shield_not_the_hull():
 
 # -- Broadphase ----------------------------------------------------------------
 
-def test_broadphase_finds_a_bubble_only_contact(monkeypatch):
-    """Hull box (0.2, 3, 0.2): hull sphere 3.013, forward bubble 5.196. The
-    ship sits just below a cell boundary so a hull-sphere-sized cell puts the
-    rock two cells away; the bubble-sized radius must keep the pair."""
-    monkeypatch.setattr(collisions, "_BROADPHASE", True)
+def test_a_bubble_only_contact_is_met():
+    """Hull box (0.2, 3, 0.2): hull sphere 3.013, forward bubble 5.196: the
+    rock is past the hull spheres' reach and inside the bubble's. (The
+    deleted Python broadphase grid's cell-size precondition went with it,
+    T20 slice 20-J decision J-3 (iii): the native walk meets every pair,
+    the rock cull's bound is the bubble's -- collision_step.cc
+    cull_rock_pair.)"""
     half = (0.2, 3.0, 0.2)
     ship = _ship(half=half)
     ship.SetTranslateXYZ(0.0, -1e-3, 0.0)
     rock = _rock((0.0, -1e-3 + 3.0 * S3 + ROCK_R - 0.01, 0.0), (0.0, -1.0, 0.0))
-    share_one_set(ship, rock)
-    # Precondition: hull-sphere radii alone would have dropped this pair.
-    radii = [collisions.world_radius(ship), collisions.world_radius(rock)]
-    pos = [(0.0, -1e-3, 0.0), (0.0, rock.GetWorldLocation().y, 0.0)]
-    assert collisions._candidate_pairs(pos, radii, ["S", "S"]) == []
-    assert collisions.resolve_collisions([ship, rock])
+    # Precondition: the hull spheres alone would not touch.
+    gap = rock.GetWorldLocation().y + 1e-3
+    assert gap > (collisions.world_radius(ship)
+                  * collisions.COLLISION_RADIUS_SCALE + ROCK_R)
+    assert stage.collide(ship, rock)
 
 
 def test_rock_inside_the_bubble_still_meets_raised_shields():
@@ -310,8 +301,7 @@ def test_rock_inside_the_bubble_still_meets_raised_shields():
     ship = _ship()
     reach = HULL_R * collisions.COLLISION_RADIUS_SCALE + ROCK_R
     rock = _rock((0.0, reach - 0.01, 0.0), (0.0, -5.0, 0.0))
-    share_one_set(ship, rock)
-    assert collisions.resolve_collisions([ship, rock])
+    assert stage.collide(ship, rock)
     assert _faces(ship)[FRONT] < 1.0e5
     assert ship.GetHull().GetCondition() == 1.0e6
 
@@ -320,11 +310,10 @@ def test_no_hull_box_hull_contact_but_shields_still_absorb():
     """No cached hull box = no bubble geometry: the hull sphere is the
     contact, but raised shields still take the ship's share."""
     ship = _ship()
-    del ship._shield_hull_box
+    ship_members.put(ship, _shield_hull_box=None)
     reach = HULL_R * collisions.COLLISION_RADIUS_SCALE + ROCK_R
     rock = _rock((0.0, reach - 0.01, 0.0), (0.0, -5.0, 0.0))
-    share_one_set(ship, rock)
-    hits = collisions.resolve_collisions([ship, rock])
+    hits = stage.collide(ship, rock)
     assert hits and hits[0][2].y == pytest.approx(reach - ROCK_R, abs=1e-6)
     assert _faces(ship)[FRONT] < 1.0e5
     assert ship.GetHull().GetCondition() == 1.0e6
@@ -383,9 +372,7 @@ def test_rock_impact_on_shields_flashes_at_the_rock_seed(monkeypatch):
     ship = _ship()
     calls = _capture_shield_hits(monkeypatch, ship)
     rock = _rock((0.0, SEMI[1] + ROCK_R - 0.05, 0.0), (0.0, -2.0, 0.0))
-    share_one_set(ship, rock)
-    collisions.resolve_collisions([ship, rock], ship_instances={ship: 7},
-                                  dt=1.0 / 60.0)
+    stage.collide(ship, rock, ship_instances={ship: 7}, dt=1.0 / 60.0)
     effect_queue.boundary()             # the tick boundary
     assert len(calls) == 1
     c = calls[0]
@@ -412,10 +399,9 @@ def test_rock_grind_on_shields_keeps_the_per_tick_flash(monkeypatch):
     calls = _capture_shield_hits(monkeypatch, ship)
     # Overlapping the bubble, sliding along it: no closing speed -> grind.
     rock = _rock((0.0, SEMI[1] + ROCK_R - 0.05, 0.0), (1.0, 0.0, 0.0))
-    share_one_set(ship, rock)
+    stage.register(ship, rock)
     for _ in range(3):
-        collisions.resolve_collisions([ship, rock], ship_instances={ship: 7},
-                                      dt=1.0 / 60.0)
+        stage.frame(ship_instances={ship: 7}, dt=1.0 / 60.0)
         effect_queue.boundary()             # the tick boundary
     assert len(calls) == 3
     for c in calls:
@@ -429,9 +415,10 @@ def test_torpedo_and_phaser_shield_flash_unchanged(monkeypatch):
     the phaser default radius. A beam's resting splash is the K2 drain's,
     native since Stage 9+10 Task E1 (native/src/host/k2_present.h; R11's
     "shielded" vectors hold its rows): it takes its intensity and default
-    radius from the constants native_combat sends it."""
+    radius from the constants the K2 driver sends it (C since T20 slice
+    20-I1a: kernel_drivers.h)."""
+    import _dauntless_host as _h
     from engine.appc import combat, hit_feedback
-    from engine.appc import native_combat as nc
     ship = _ship()
     calls = _capture_shield_hits(monkeypatch, ship)
     src = _ship("Src")
@@ -446,6 +433,6 @@ def test_torpedo_and_phaser_shield_flash_unchanged(monkeypatch):
     effect_queue.boundary()             # the tick boundary
     assert [(c["intensity"], c["radius"]) for c in calls] == [
         (pytest.approx(1.3), pytest.approx(0.13))]
-    intensity, radius = nc._k2_present_constants()[:2]
+    intensity, radius = _h.test_k2_present_constants()[:2]
     assert (intensity, radius) == (pytest.approx(0.325), pytest.approx(0.15))
     assert hit_feedback.SHIELD_IMPACT_INTENSITY == intensity

@@ -36,6 +36,8 @@ from engine.appc.objects import ObjectGroup
 from engine.appc.planet import Planet_Create
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -80,7 +82,7 @@ def _armed(name):
     hull.SetMaxCondition(1000.0)
     s.SetHull(hull)
     for slot in _WEAPON_SLOTS:
-        getattr(s, slot).SetMaxCondition(400.0)
+        ship_members.get(s, slot).SetMaxCondition(400.0)
     # Working sensors, so the sensor gate (when installed) sees the scene.
     sen = s.GetSensorSubsystem()
     sen.SetMaxCondition(100.0)
@@ -147,11 +149,11 @@ class _Scene:
         # station: hull and shields only.
         for s in self.ships[8:]:
             for slot in _WEAPON_SLOTS:
-                setattr(s, slot, None)
+                ship_members.put(s, **{slot: None})
         # Shields absent: the SDK's GetShields().GetShieldPercentage()
         # raises AttributeError on None, and so must the native call.
         self.shieldless = _armed("Shieldless")
-        self.shieldless._shield_subsystem = None
+        ship_members.put(self.shieldless, _shield_subsystem=None)
         self.pSet.AddObjectToSet(self.shieldless, "Shieldless")
         self.planet = Planet_Create(170.0, "")
         self.pSet.AddObjectToSet(self.planet, "Planet")
@@ -195,7 +197,7 @@ class _Scene:
             hull.SetCondition(rng.choice((1000.0, rng.uniform(0.0, 1000.0),
                                           0.0)))
             for slot in _WEAPON_SLOTS:
-                w = getattr(s, slot)
+                w = ship_members.get(s, slot)
                 if w is not None:
                     w.SetCondition(rng.choice((400.0, rng.uniform(0.0, 400.0))))
             sh = s.GetShields()
@@ -203,7 +205,7 @@ class _Scene:
                 mode = rng.random()
                 if mode < 0.15:                      # max 0: 1.0
                     sh = ShieldSubsystem("Shield Generator")
-                    s._shield_subsystem = sh
+                    ship_members.put(s, _shield_subsystem=sh)
                 else:
                     for f in range(6):
                         sh.SetMaxShields(f, 100.0)
@@ -299,7 +301,7 @@ def test_every_factor_moves_the_native_rating():
         lambda: ours.SetAngleAxisRotation(1.0, TGPoint3(0.0, 0.0, 1.0)),
         lambda: setattr(inst, "sCurrentTarget", "Them"),      # is target
         lambda: them.GetShields().SetCurrentShields(0, 10.0),  # shields
-        lambda: them._phaser_system.SetCondition(100.0),       # weapons
+        lambda: them.GetPhaserSystem().SetCondition(100.0),       # weapons
         lambda: them.GetHull().SetCondition(300.0),            # hull
         lambda: inst.dDamageReceived.__setitem__(them.GetObjID(), 0.25),
         lambda: info.__setitem__("Them", {"Priority": 2.0}),   # priority
@@ -455,10 +457,10 @@ def test_select_target_registration_keeps_driver_init_and_events():
 
         # ... and TargetEnteredSet: a new member forces a reselect.
         group.AddName("Late")
-        node._next_update_time = 99.0
+        ai_fields.set(node, "_next_update_time", 99.0)
         late = _armed("Late")
         pSet.AddObjectToSet(late, "Late")
-        assert node._next_update_time == 0.0
+        assert ai_fields.attr(node, "_next_update_time") == 0.0
     finally:
         ai_sensor_gate.uninstall_ai_sensor_gate()
 
@@ -505,18 +507,31 @@ def test_a_candidate_class_overriding_getworldlocation_is_read_from_the_store():
     assert (s["native"], s["python"]) == (1, 0), s
 
 
-def test_a_ship_in_the_set_overriding_gettarget_is_counted_by_the_index():
+class _Liar(ShipClass):
+    def GetTarget(self):
+        return None
+
+
+@pytest.mark.parametrize("added_first", [True, False],
+                         ids=["set-target-in-the-set", "added-targeting"])
+def test_a_ship_in_the_set_overriding_gettarget_is_counted_by_the_index(
+        added_first):
     """The popularity factor is the set index's count of the ships whose
     target is the candidate: a ship whose class overrides GetTarget is
-    counted by what the index holds (its `_target`), natively."""
-    class Liar(ShipClass):
-        def GetTarget(self):
-            return None
-
+    counted by what the index holds, its native record's target, natively
+    (Ruling OVR-1, Mark's option A: native code ignores the override; the
+    SDK's Python loop, a Python caller, still sees it). Both index feeds:
+    SetTarget's C index write (ships_native.cc index_target) and the add door's
+    (set_index.record_args)."""
     pSet, ours, them, inst = _pair()
-    liar = Liar()
-    pSet.AddObjectToSet(liar, "Liar")
-    liar.SetTarget(them)                       # the index counts this
+    liar = _Liar()
+    if added_first:
+        pSet.AddObjectToSet(liar, "Liar")
+        liar.SetTarget(them)                   # the index counts this
+    else:
+        liar.SetTarget(them)
+        pSet.AddObjectToSet(liar, "Liar")      # the door counts it
+    assert liar.GetTarget() is None            # a Python caller: the override
     r = inst.GetTargetRating(them)
     lied = _sdk(inst, them)
     liar.__class__ = ShipClass
@@ -545,19 +560,57 @@ def test_a_class_patched_after_a_native_call_is_not_seen(monkeypatch):
     assert (s["native"], s["python"]) == (2, 0), s
 
 
-def test_a_shield_class_overriding_getshieldpercentage_is_honoured():
-    """The shield, weapon and hull factors are the Python methods' own
-    answers, so an override is honoured on the native path itself."""
+def test_a_patched_getname_or_getcontainingset_is_not_seen(monkeypatch):
+    """The rating's GetName (the current-target and priority factors) and
+    GetContainingSet (the popularity factor) are the method table's C
+    functions (method_table.h THE RULE; 18-4): a class patch of either
+    moves the SDK body's answer, a Python caller's, and not the native
+    rating's."""
+    pSet, ours, them, inst = _pair()
+    other = _armed("Other")
+    pSet.AddObjectToSet(other, "Other")
+    other.SetTarget(them)                       # popularity: 1
+    inst.bSetShipTarget = 0
+    inst.sCurrentTarget = "Them"                # the current-target factor
+    want = inst.GetTargetRating(them)
+    assert want.hex() == _sdk(inst, them).hex()
+
+    with monkeypatch.context() as m:
+        m.setattr(ShipClass, "GetName", lambda self: "Nobody")
+        assert them.GetName() == "Nobody"       # a Python caller: the patch
+        by_name = _sdk(inst, them)
+        assert by_name != want
+        assert inst.GetTargetRating(them).hex() == want.hex()
+
+    with monkeypatch.context() as m:
+        m.setattr(ShipClass, "GetContainingSet", lambda self: None)
+        assert ours.GetContainingSet() is None
+        by_set = _sdk(inst, them)
+        assert by_set != want and by_set != by_name
+        assert inst.GetTargetRating(them).hex() == want.hex()
+
+        m.setattr(ShipClass, "GetName", lambda self: "Nobody")
+        assert _sdk(inst, them) not in (want, by_name, by_set)
+        assert inst.GetTargetRating(them).hex() == want.hex()
+    s = ai_native.stats()["select"]
+    assert (s["native"], s["python"]) == (4, 0), s
+
+
+def test_a_shield_class_overriding_getshieldpercentage_is_not_seen():
+    """The shield, weapon and hull factors are the method table's C
+    functions' answers (C runtime phase 2 Task 18; method_table.h THE
+    RULE): a shield class's Python override reaches Python callers (the SDK
+    body) only, not the native rating."""
     class Fixed(ShieldSubsystem):
         def GetShieldPercentage(self):
             return 0.125
 
     pSet, ours, them, inst = _pair()
-    them._shield_subsystem = Fixed("Shield")
+    stock = inst.GetTargetRating(them)
+    ship_members.put(them, _shield_subsystem=Fixed("Shield"))
     r = inst.GetTargetRating(them)
-    assert r.hex() == _sdk(inst, them).hex()
-    them._shield_subsystem = ShieldSubsystem("Shield")
-    assert inst.GetTargetRating(them) != r          # 1.0 vs 0.125
+    assert r.hex() == stock.hex()
+    assert _sdk(inst, them) != r                    # 0.125 vs 1.0
     s = ai_native.stats()["select"]
     assert s == dict(s, native=2, python=0), s
 

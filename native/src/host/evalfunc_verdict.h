@@ -21,7 +21,8 @@
 //
 // Where the verdict is kept (the AiNode row's ain_memo_verdict_fn_addr +
 // ain_memo_verdict, the node's own kept EvalFunc only) is aitree.cc's
-// eval_impl; native_combat.OwnedKeptCallable drops it when the EvalFunc is
+// eval_impl; ai_native_objects.cc kept_callable_write (the deleted
+// native_combat.OwnedKeptCallable's rule) drops it when the EvalFunc is
 // rebound to another object.
 #pragma once
 

@@ -280,7 +280,7 @@ TEST(StepScan, GatherRosterKeepsRosterIndicesAndLeavesOutRowLess) {
     const int64_t s = w.set();
     const int64_t a = w.ship(s, 0.0, 1.0, 1), b = w.ship(s, 1.0, 1.0, 2);
     const int64_t obj = static_cast<int64_t>(Kind::Object);
-    const int shift = 60;
+    const int shift = kHandleKindShift;
     w.scan.hold_roster({a, -1, b, s});
     ASSERT_TRUE(w.scan.roster_held);
     for (int pass = 0; pass < 2; ++pass) {

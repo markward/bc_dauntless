@@ -24,6 +24,7 @@ the released region.
   pending or failing the mirror audit.
 - apply_hits' compute is K3's: the k3.compute row counts it.
 """
+from tests.helpers import sub_members as _sm
 import random
 import threading
 
@@ -41,7 +42,7 @@ from engine.appc import effect_queue
 from engine.appc import collisions
 from engine.appc import defensive_cloak
 from engine.appc import native_combat as nc
-from engine.appc import ship_motion
+from engine.appc import native_motion
 from engine.appc import warp_state
 from engine.appc.ship_iter import iter_ships
 from engine.core import frame_profiler as fp
@@ -148,7 +149,7 @@ class _Fight:
             # released), between the AI window and the warp states.
             game_loop._proximity_pass()
             warp_state.tick_warp_states(TICK_DELTA)
-            ship_motion.tick_all_ship_motion(TICK_DELTA)
+            native_motion.tick_all_ship_motion(TICK_DELTA)
             game_loop._update_ship_subsystems()
             ships = list(iter_ships())
             with host_loop._combat_effect_scope():
@@ -179,6 +180,29 @@ def _spy_calls(mp, names):
     return calls
 
 
+#: The K3 driver's hook points (T20 slice 20-I2b: its driver is C and calls
+#: the bindings' bodies) and the binding each stands for.
+_K3_HOOKS = {"k3.next": "combat_k3_next",
+             "k3.apply_hits": "combat_k3_apply_hits"}
+
+
+def _hook_calls(mp, points):
+    """Count the C driver's calls at each hook point in `points` (a
+    driver_hooks interpose: the counter calls the binding), keyed by the
+    binding's name."""
+    from tests.helpers import driver_hooks
+    calls = {_K3_HOOKS[p]: 0 for p in points}
+    for point in points:
+        name = _K3_HOOKS[point]
+        inner = driver_hooks.current(point) or getattr(_h, name)
+
+        def spy(*a, _inner=inner, _name=name, **kw):
+            calls[_name] += 1
+            return _inner(*a, **kw)
+        driver_hooks.hook(mp, point, spy)
+    return calls
+
+
 def test_the_probe_reads_one_with_the_gil_held():
     """The negative control: PyGILState_Check() is 1 where the GIL is held,
     so a 0 inside compute is the release, not a probe that always reads 0."""
@@ -192,9 +216,23 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
             fight.tick()
         idle = _h.combat_gil_probe_take()
         assert idle["calls"] == [0] * len(SITES), idle
+        # The hook counter calls the real binding (armed before the
+        # binding spies, so their count stays the Python callers').
+        k3_hit_calls = _hook_calls(mp, ("k3.apply_hits",))
         spied = _spy_calls(mp, tuple(SITE_BINDING[n] for n in LIVE)
                            + ("combat_coll_begin",))
         k1_before = nc.counts()["k1_records"]
+        k2_before = nc.counts()["k2_records"]
+        k0_before = nc.counts()["k0_records"]["DONE"]
+        k3_before = nc.counts()["k3_records"]
+        k4_before = nc.counts()["k4_runs"]
+        tractor_calls = [0]
+        tractor_step = nc.tractor_force_step
+
+        def tractor_spy(*a, **kw):
+            tractor_calls[0] += 1
+            return tractor_step(*a, **kw)
+        mp.setattr(nc, "tractor_force_step", tractor_spy)
         from engine.appc import native_collisions
         stops_before = native_collisions.counts()
         from engine.appc import proximity_table
@@ -210,9 +248,14 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
             proximity_table.install_pass()
         got = _h.combat_gil_probe_take()
         k1_sessions = nc.counts()["k1_records"] - k1_before
+        k2_sessions = nc.counts()["k2_records"] - k2_before
+        k0_sessions = nc.counts()["k0_records"]["DONE"] - k0_before
+        k3_sessions = nc.counts()["k3_records"] - k3_before
+        k4_calls = nc.counts()["k4_runs"] - k4_before
         stops_after = native_collisions.counts()
+        # (A refused pair is no stop since T20 slice 20-J.)
         stops = sum(stops_after[k] - stops_before[k]
-                    for k in ("impacts", "grinds", "asks"))
+                    for k in ("impacts", "grinds"))
     print("GIL probe:", got, "binding calls:", spied,
           "K1 sessions:", k1_sessions)
     # Every binding call made one compute call, and each ran released. K1
@@ -223,8 +266,29 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
     # (k1_records) is K1's call count (test_native_write_apply's
     # test_kernel_records_carry_no_writes observes K1 the same way).
     assert spied["combat_k1_next"] == 0, spied
+    # K2 likewise since T20 slice 20-I1a: its driver is C
+    # (kernel_drivers.cc) and calls the binding's body, k2_next(), never
+    # the binding by name; one session, one compute, one DONE record.
+    assert spied["combat_k2_next"] == 0, spied
+    # ... and K0's and the tractor force's: their drivers' calls of the
+    # body are counted at the driver (K0: one DONE record a session; the
+    # tractor step: one compute a call of native_combat.tractor_force_step).
+    assert spied["combat_k0_next"] == 0, spied
+    assert spied["combat_tractor_force_step"] == 0, spied
+    # ... and K3's since T20 slice 20-I2b: one DONE record a session, and
+    # its apply_hits calls counted at the driver's hook point.
+    assert spied["combat_k3_next"] == 0, spied
+    assert spied["combat_k3_apply_hits"] == 0, spied
+    # ... and K4's: each of its calls counted by the kernel (k4_runs).
+    assert spied["combat_k4_eligible"] == 0, spied
     want = [spied[SITE_BINDING[n]] if n in LIVE else 0 for n in SITES]
     want[K1] = k1_sessions
+    want[K2] = k2_sessions
+    want[K0] = k0_sessions
+    want[K3] = k3_sessions
+    want[K3_HITS] = k3_hit_calls["combat_k3_apply_hits"]
+    want[K4] = k4_calls
+    want[TRACTORS] = tractor_calls[0]
     # The proximity pass: one released report per report its observer saw
     # (each pass at least one).
     want[PROX_REPORT] = len(reports)
@@ -285,8 +349,6 @@ def test_a_throw_in_compute_reacquires_and_abandons(monkeypatch, site):
         for _ in range(60):
             fight.tick()
         assert nc.counts()["k1_records"] > records
-        nc.audit_mirror()
-        assert list(nc.audit_failures()) == []
         assert _h.combat_gil_probe_take()["thrown"] == 0
 
 
@@ -297,7 +359,9 @@ def test_apply_hits_compute_is_k3_compute(monkeypatch):
     the accumulator after a tick."""
     with monkeypatch.context() as mp:
         fight = _Fight(mp)
-        spied = _spy_calls(mp, ("combat_k3_next", "combat_k3_apply_hits"))
+        # The K3 driver is C (T20 slice 20-I2b): its calls are counted at
+        # its hook points.
+        spied = _hook_calls(mp, ("k3.next", "k3.apply_hits"))
         fp.set_enabled(True, native=False)
         rows = 0
         for _ in range(240):
@@ -329,7 +393,7 @@ def test_subsystem_walk_runs_without_gil(monkeypatch):
         sensors.SetCondition(sensors.GetMaxCondition() * 0.5)
         host_loop._combat_tick_boundary()   # its REPAIR_ADD delivered
         bay = fight.scene.player.GetRepairSubsystem()
-        assert sensors in list(bay._queue)
+        assert sensors in list(_sm.get(bay, "_queue"))
         before = sensors.GetCondition()
         spied = _spy_calls(mp, ("combat_subsys_run",))
         _h.combat_gil_probe_arm(True)

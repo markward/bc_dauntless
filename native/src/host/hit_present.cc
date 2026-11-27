@@ -20,19 +20,24 @@
 #include <pybind11/stl.h>
 
 #include "app_rows.h"            // dmg_fast_handle
+#include "breakup_native.h"
+#include "cxx_errors.h"
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"  // rowobj
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/py_math.h"
+#include "dev_log.h"
 #include "effect_drain.h"
 #include "mesh_queries.h"
 #include "presentation_observer.h"
 #include "presentation_rng.h"
+#include "store_offmain.h"
 #include "vfx_bindings.h"
 #include "vfx_tables.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
+namespace breakup = dauntless::host::breakup;
 namespace mq = dauntless::host::mesh_queries;
 
 namespace dauntless::host::hit_present {
@@ -78,7 +83,7 @@ struct Callout {
 };
 
 struct Python {
-    Callout play_audio, emit_smoke, after_wear, record_hit, log_swallowed;
+    Callout play_audio, emit_smoke;
     py::object severities[3];        // hit_feedback.Severity members
     py::object weapons[kWeapons];    // effect_queue._HIT_WEAPONS
     py::object point_type;           // engine.appc.math.TGPoint3
@@ -206,7 +211,9 @@ void swallow(const char* context, F&& f) {
         // handed it over (D5 review Nit 3): the dev log shows where.
         if (e.trace() && PyException_SetTraceback(exc.ptr(), e.trace().ptr()) < 0)
             throw py::error_already_set();
-        call(st().py->log_swallowed, py::str(context), exc);
+        // The C log (dev_log.h; Ruling OVR-1 slice 4f: no callout).
+        if (dauntless::host::dev_log::log_swallowed(py::str(context).ptr(), exc.ptr()) < 0)
+            throw py::error_already_set();
     }
 }
 
@@ -215,7 +222,7 @@ void swallow(const char* context, F&& f) {
 // The ship row's fields the body reads, COPIED at its start (D5 review
 // Important 1): the mirror's Object table is a vector that a callout
 // constructing any object can reallocate, so no pointer into it is held
-// across _emit_smoke, _play_audio, after_wear or log_swallowed.
+// across _emit_smoke, _play_audio, the part check or log_swallowed.
 // `obj_eligible` is the one field read late (severance, at Python's time):
 // eligible_now() re-fetches the row by handle then.
 struct ShipRow {
@@ -393,11 +400,21 @@ double dist(const V3& a, const V3& b) {
 void after_wear(PyObject* ship, scenegraph::InstanceId iid) {
     if (ship == Py_None) return;
     swallow("hull_breakup.after_wear", [&] {
-        call(st().py->after_wear, py::handle(ship), py::cast(iid));
+        const py::object id = py::cast(iid);
+        // The part-check observer (TEST-ONLY, breakup_native.h) first.
+        PyObject* args[2] = {ship, id.ptr()};
+        const int seen = breakup::observe_after_wear(args, 2);
+        if (seen < 0) throw py::error_already_set();
+        // The C body, called directly (Ruling OVR-1 option A; checkpoint A
+        // sweep A2): a C++ exception inside it is the binding's Python error
+        // (OD-9, cxx_errors::call_raw), which swallow() logs.
+        if (seen == 0)
+            cxx_errors::call_raw(
+                [&] { return breakup::after_wear(ship, id.ptr(), Py_None, Py_None); });
     });
 }
 
-// host_io.hull_damage_add(iid, p, n, radius, wear, kind) then _after_wear.
+// host_io.hull_damage_add(iid, p, n, radius, wear, kind) then the part check.
 void send(scenegraph::InstanceId iid, const V3& p, const V3& n, double radius,
           double wear, PyObject* ship) {
     if (wear <= 0.0 || radius <= 0.0) return;
@@ -841,9 +858,20 @@ void dispatch(const Hit& h) {
         const scenegraph::InstanceId id = *iid.id;
         const auto conv =
             world_to_body(id, shifted(h.point, view_of(id)), V3{0.0, 0.0, 1.0});
-        if (conv)
-            call(st().py->record_hit, py::handle(h.ship), py::cast(id), tup(conv->first),
-                 h.hull);
+        if (conv) {
+            const py::object iid_obj = py::cast(id);
+            const py::tuple point = tup(conv->first);
+            const py::float_ absorbed(h.hull);
+            // The severance observer (TEST-ONLY, breakup_native.h) first.
+            PyObject* args[4] = {h.ship, iid_obj.ptr(), point.ptr(), absorbed.ptr()};
+            const int seen = breakup::observe_record_hit(args, 4);
+            if (seen < 0) throw py::error_already_set();
+            if (seen == 0)  // the C body, as the hull wear's (cxx_errors::call_raw)
+                cxx_errors::call_raw([&] {
+                    return breakup::record_hit(h.ship, iid_obj.ptr(), point.ptr(),
+                                               absorbed.ptr());
+                });
+        }
     }
 }
 
@@ -899,15 +927,12 @@ void check_codes(const py::tuple& severities, const py::tuple& weapons,
 void install_from(const py::tuple& callouts, const py::dict& k, const py::tuple& severities,
                   const py::tuple& weapons, const py::object& point_type,
                   const py::module_& hull_wear) {
-    if (callouts.size() != 5) throw py::value_error("five callouts expected");
+    if (callouts.size() != 2) throw py::value_error("two callouts expected");
     if (severities.size() != 3) throw py::value_error("three severities expected");
     if (weapons.size() != kWeapons) throw py::value_error("five weapon names expected");
     auto* p = new Python();
     p->play_audio = callout_of(callouts[0]);
     p->emit_smoke = callout_of(callouts[1]);
-    p->after_wear = callout_of(callouts[2]);
-    p->record_hit = callout_of(callouts[3]);
-    p->log_swallowed = callout_of(callouts[4]);
     for (int i = 0; i < 3; ++i) p->severities[i] = severities[i];
     for (int i = 0; i < kWeapons; ++i) p->weapons[i] = weapons[i];
     p->point_type = point_type;
@@ -1007,12 +1032,20 @@ void hull_impact_visual(const HullVisual& v) {
     vfx::hit_append(h);
 }
 
+// THREADS (AB-2; checkpoint A sweep A10): every writer binding below
+// refuses off the main thread FIRST (store_offmain::require_main). The
+// body itself is reached two ways, the effect drain's flush and its direct
+// delivery (effect_deliver_now / deliver_now), and both refuse off it
+// before anything is read (effect_drain.h THREADS; Ruling CPA-17 OD-T3, A10
+// fix round 1 m1): those doors cover every HIT_PRESENT write (the
+// throttles, the pending table, the wear, the decals).
 void install(py::module_& m) {
     effect_drain::set_native_body(EffectKind::HIT_PRESENT, &body);
     m.def("hit_present_install",
           [](const py::tuple& callouts, const py::dict& constants, const py::tuple& severities,
              const py::tuple& weapons, const py::object& point_type,
              const py::object& hull_wear, const py::tuple& transitions) {
+              store_offmain::require_main("hit_present_install");
               check_codes(severities, weapons, transitions);
               install_from(callouts, constants, severities, weapons, point_type,
                            hull_wear.cast<py::module_>());
@@ -1021,9 +1054,10 @@ void install(py::module_& m) {
           py::arg("weapons"), py::arg("point_type"), py::arg("hull_wear"),
           py::arg("transitions"),
           "HIT_PRESENT's Python half (hit_present.h), from engine.appc.hit_feedback at "
-          "import: callouts ((module name, attribute) of _play_audio, _emit_smoke, "
-          "hull_breakup.after_wear, part_severance.record_hit, dev_mode.log_swallowed: "
-          "each looked up at its call), the constants (each Python's own), the Severity "
+          "import: callouts ((module name, attribute) of _play_audio, _emit_smoke: each "
+          "looked up at its call; the part check and the severance are C bodies called "
+          "directly, the swallow is the C log_swallowed), the constants (each Python's own), "
+          "the Severity "
           "members, effect_queue._HIT_WEAPONS, TGPoint3, the hull_wear module (its "
           "PHASER_RATE / COLLISION_MIN_HULL_DAMAGE read at use) and effect_queue."
           "_TRANSITIONS. The Severity, weapon and transition codes the body hard-codes "
@@ -1031,6 +1065,7 @@ void install(py::module_& m) {
           "changes nothing (D5 review Nit 2).");
     m.def("hull_wear_drain",
           [](const py::object& now) {
+              store_offmain::require_main("hull_wear_drain");
               need_sent();
               drain(now.is_none() ? game_time() : now.cast<double>());
           },
@@ -1038,13 +1073,29 @@ void install(py::module_& m) {
           "hull_wear.drain(now=None): every pending phaser wear whose throttle window "
           "(hit_feedback.DECAL_EMIT_INTERVAL) has elapsed, sent, in insertion order "
           "(hit_present.h THE PENDING TABLE); `now` the game clock by default.");
-    m.def("hull_wear_reset", [] { reset_pending(); },
+    m.def("hull_wear_reset",
+          [] {
+              store_offmain::require_main("hull_wear_reset");
+              reset_pending();
+          },
           "hull_wear.reset(): drop every pending entry (and its ship reference).");
-    m.def("hit_present_reset_audio", [] { st().audio.clear(); },
+    m.def("hit_present_reset_audio",
+          [] {
+              store_offmain::require_main("hit_present_reset_audio");
+              st().audio.clear();
+          },
           "hit_feedback.reset_audio_throttle(): the audio edge's stamps cleared.");
-    m.def("hit_present_reset_decals", [] { st().decal.clear(); },
+    m.def("hit_present_reset_decals",
+          [] {
+              store_offmain::require_main("hit_present_reset_decals");
+              st().decal.clear();
+          },
           "The decal throttle's stamps cleared (the mission swap, tests).");
-    m.def("hit_present_reset_smoke", [] { st().smoke.clear(); },
+    m.def("hit_present_reset_smoke",
+          [] {
+              store_offmain::require_main("hit_present_reset_smoke");
+              st().smoke.clear();
+          },
           "hull_hit_smoke.reset(): the beam smoke throttle's stamps cleared.");
     m.def("hull_wear_pending",
           [] {

@@ -15,6 +15,7 @@ from engine.appc.planet import Planet_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
 from engine.core.loop import GameLoop
+from tests.helpers import ship_members
 
 R = 7200.0
 ATMOSPHERE_TOP = 0.06 * R          # 432 GU
@@ -41,9 +42,9 @@ def _fly_orbit(mod, start, max_speed, seconds=240):
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass(); ship.SetName("Player")
-    ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
-    ship._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ship._impulse_engine_subsystem.SetMaxSpeed(max_speed)
+    ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ship, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ship.GetImpulseEngineSubsystem().SetMaxSpeed(max_speed)
     pSet.AddObjectToSet(ship, "Player")
     planet = Planet_Create(R, "colony.nif"); planet.SetName("Giant")
     pSet.AddObjectToSet(planet, "Giant")

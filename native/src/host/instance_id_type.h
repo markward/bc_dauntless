@@ -2,8 +2,8 @@
 //
 // _dauntless_host.InstanceId: the Python face of scenegraph::InstanceId, a
 // VALUE (index, generation), immutable. Equal iff both fields are; hashed
-// alike when equal. A native callout hands Python a fresh object per call
-// (HIT_PRESENT's after_wear / record_hit), and every dict, set and `!=`
+// alike when equal. Native code hands Python a fresh object per call
+// (HIT_PRESENT's part check / severance), and every dict, set and `!=`
 // keyed by an iid (hull_breakup's split guard and part labels, the running
 // lights, ...) means the instance, not the wrapper (D5 review Minor 1).
 //

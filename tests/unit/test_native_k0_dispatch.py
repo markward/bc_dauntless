@@ -16,6 +16,9 @@ oracle (tests/helpers/oracle_k0.py) and with K0, and compared tick by tick
 by float.hex() (tests/helpers/k0_fight.py, which opens the effect scope in
 both arms).
 """
+from tests.helpers import watcher_members
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -32,7 +35,6 @@ pytestmark = pytest.mark.skipif(
 from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
-from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from tests.helpers.k0_fight import (  # noqa: E402
     DT, GALAXY_VORCHA, World, charge_toggle_type, run_both,
 )
@@ -76,7 +78,7 @@ def _fast_tubes(w):
     for ship in w.order:
         torps = ship.GetTorpedoSystem()
         for i in range(torps.GetNumWeapons()):
-            torps.GetWeapon(i)._reload_delay = RELOAD_DELAY_S
+            _sm.put(torps.GetWeapon(i), _reload_delay=RELOAD_DELAY_S)
 
 
 def _watch(w, cannon, fraction=0.6):
@@ -102,8 +104,8 @@ def test_k0_matches_python_per_tick(monkeypatch):
         cannons = w.weapons("Vorcha", PULSE)
         _watch(w, cannons[0])                       # cannons[1]: no checks
         ammo = w.ships["Vorcha"].GetTorpedoSystem().GetCurrentAmmoType()
-        ammo._unlimited = False
-        ammo._available = 3                         # runs out mid-fight
+        _sm.put(ammo, _unlimited=False)
+        _sm.put(ammo, _available=3)                         # runs out mid-fight
 
     def script(w, t):
         g, v = w.ships["Galaxy"], w.ships["Vorcha"]
@@ -153,7 +155,7 @@ def test_k0_matches_python_per_tick(monkeypatch):
     ammo = nat.ships["Vorcha"].GetTorpedoSystem().GetCurrentAmmoType()
     assert ammo.GetAvailable() <= sum(t.GetNumReady() for t in vorcha_tubes)
     assert any(t.GetNumReady() < t.GetMaxReady()
-               and max(t._reload_timers) >= t._reload_delay
+               and max(_sm.get(t, '_reload_timers')) >= _sm.get(t, '_reload_delay')
                for t in vorcha_tubes)
 
 
@@ -170,14 +172,14 @@ def test_deplete_stop_plays_loop_stop(monkeypatch):
 
         def Stop(self):
             # StopFiring reads the latch the kernel logged before the record.
-            self.log.append((self.w.n, self.bank._depleted))
+            self.log.append((self.w.n, _sm.get(self.bank, '_depleted')))
 
     def setup(w):
         bank = w.weapons("Galaxy", PHASER)[0]
         log = stops[w.native] = []
-        bank._firing = True
-        bank._beam_on_countdown = 0.0
-        bank._charge_level = 0.01
+        _sm.put(bank, _firing=True)
+        _sm.put(bank, _beam_on_countdown=0.0)
+        _sm.put(bank, _charge_level=0.01)
         bank._loop_handle = Handle(w, bank, log)
 
     ref, nat, counts = run_both(monkeypatch.context, lambda w, t: None, 6,
@@ -280,7 +282,7 @@ def _hold(w, ship_name):
     beam's engage writes it: the K0 kernel reads the pushed value). A real
     engage needs a target within 120 GU with its shields down."""
     for beam in w.weapons(ship_name, TRACTOR):
-        beam._firing = True
+        _sm.put(beam, _firing=True)
 
 
 def test_k0_holding_tractor_power_loss_stops(monkeypatch):
@@ -302,10 +304,10 @@ def test_k0_holding_tractor_power_loss_stops(monkeypatch):
             tractors.TurnOn()
             _hold(w, "Galaxy")
         elif t == 70:
-            tractors._normal_power = 600.0
-            tractors._efficiency = 0.0          # starved
+            _sm.put(tractors, _normal_power=600.0)
+            _sm.put(tractors, _efficiency=0.0)          # starved
         elif t == 80:
-            tractors._efficiency = 0.5
+            _sm.put(tractors, _efficiency=0.5)
             _hold(w, "Galaxy")
 
     ref, nat, counts = run_both(monkeypatch.context, script, 100)
@@ -360,14 +362,14 @@ def test_tractor_firing_is_mirrored(monkeypatch):
 
             def check():
                 for b in beams:
-                    row = _h.combat_dump(b.__dict__["_nslot"])
-                    assert row["_firing"] == int(b._firing), (
-                        b.GetName(), row["_firing"], b._firing)
+                    row = _h.combat_dump(handle_of(b))
+                    assert row["_firing"] == int(_sm.get(b, '_firing')), (
+                        b.GetName(), row["_firing"], _sm.get(b, '_firing'))
             w.ships["Galaxy"].GetTractorBeamSystem().TurnOn()
             _hold(w, "Galaxy")
             check()
             w.ships["Galaxy"].GetTractorBeamSystem().StopFiring()
-            assert not any(b._firing for b in beams)
+            assert not any(_sm.get(b, '_firing') for b in beams)
             check()
         finally:
             w.close()
@@ -404,132 +406,21 @@ def test_none_child_is_skipped(monkeypatch):
 
     def setup(w):
         phasers = w.ships["Galaxy"].GetPhaserSystem()
-        kids = list(phasers._children)  # owned (Stage 7b): a whole write
+        kids = list(_sm.get(phasers, '_children'))  # owned (Stage 7b): a whole write
         kids.insert(1, None)
-        phasers._children = kids
-        w.weapons("Galaxy", PHASER)[0]._charge_level = 0.5
+        _sm.put(phasers, _children=kids)
+        _sm.put(w.weapons("Galaxy", PHASER)[0], _charge_level=0.5)
 
     _ref, _nat, counts = run_both(monkeypatch.context, lambda w, t: None, 5,
                                   setup=setup)
     assert _reasons(counts).get("unrepresentable", 0) == 5, counts
 
 
-# ── The pulse watcher guard ──────────────────────────────────────────────────
-
-class _LoudWatcher(FloatRangeWatcher):
-    """A watcher whose _update K0 cannot stand in for."""
-    calls = 0
-
-    def _update(self, new_value):
-        _LoudWatcher.calls += 1
-        FloatRangeWatcher._update(self, new_value)
-
-
-def test_replaced_watcher_keeps_k0_exact(monkeypatch):
-    """A pulse cannon's `_charge_watcher` replaced after construction: K0
-    must not keep the old watcher's check count or value. A plain unowned
-    FloatRangeWatcher is adopted (its checks push `_watch_checks`, its
-    value `_watch_value`) and K0 commits it, queueing WATCH."""
-    calls = {}
-
-    def setup(w):
-        _LoudWatcher.calls = 0
-        w.ships["Vorcha"].GetPulseWeaponSystem().TurnOn()
-        cannon = w.weapons("Vorcha", PULSE)[0]
-        cannon._charge_watcher = FloatRangeWatcher()
-        _watch(w, cannon)
-
-    def script(w, t):
-        cannon = w.weapons("Vorcha", PULSE)[0]
-        if t == 0:      # its shots cross the threshold downward
-            w.ships["Vorcha"].GetPulseWeaponSystem().StartFiring(
-                w.ships["Galaxy"])
-        elif t == 50:   # and back up
-            w.ships["Vorcha"].GetPulseWeaponSystem().StopFiring()
-            cannon.SetChargeLevel(cannon.GetMaxCharge())
-        calls[w.native] = _LoudWatcher.calls
-
-    # Per-tick reference: a subclass's _update is counted call for call.
-    ref, _nat, counts = run_both(monkeypatch.context, script, 80, setup=setup)
-    assert any(e[0] == "charge_toggle" for e in ref.events), ref.events
-    assert calls[True] == calls[False] == 0
-    _no_converted_records(counts)
-    assert _logged(counts)["watch"] > 0, counts
-    assert _entries(counts)["WATCH"] == _logged(counts)["watch"]
-    assert _reasons(counts) == {}, counts
-
-
-def test_unowned_watcher_cannon_is_refused(monkeypatch):
-    """A watcher subclass runs its own `_update`, which K0 cannot stand in
-    for: the cannon is refused (`watcher`) every tick -- not charged, its
-    cooldown not run down, no `_update` called -- where the old kernel
-    handed it to Python (Stage 3b, spec 2026-11-13 §4.4)."""
-    ticks = 30
-    with monkeypatch.context() as mp:
-        w = World(mp, True, "k0_unowned_watcher")
-        try:
-            _LoudWatcher.calls = 0
-            w.ships["Vorcha"].GetPulseWeaponSystem().TurnOn()
-            cannon = w.weapons("Vorcha", PULSE)[0]
-            cannon._charge_watcher = _LoudWatcher()
-            _watch(w, cannon)
-            cannon.SetChargeLevel(cannon.GetMaxCharge() * 0.25)
-            cannon._cooldown_remaining = 0.5
-            before = cannon.GetChargeLevel()
-            for _ in range(ticks):
-                w.tick()
-            assert cannon.GetChargeLevel() == before
-            assert cannon._cooldown_remaining == 0.5
-            assert _LoudWatcher.calls == 0
-            assert _reasons(nc.counts()) == {"watcher": ticks}, nc.counts()
-        finally:
-            w.close()
-
-
-def test_replacing_a_watcher_detaches_the_old_one():
-    nc.configure({})
-    cannon = ws.PulseWeapon("c")
-    old = cannon.GetChargeWatcher()
-    cannon._charge_watcher = FloatRangeWatcher()
-    old.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH,
-                      App.TGFloatEvent_Create())
-    assert cannon._watch_checks == 0
-    cannon.GetChargeWatcher().AddRangeCheck(
-        0.5, FloatRangeWatcher.FRW_BOTH, App.TGFloatEvent_Create())
-    assert cannon._watch_checks == 1
-    assert _h.combat_dump(cannon.__dict__["_nslot"])["_watch_checks"] == 1
-    shared = ws.PulseWeapon("d")
-    shared._charge_watcher = cannon.GetChargeWatcher()   # owned by `cannon`
-    assert shared._watch_checks == -1                    # always Python
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-
-
-def test_unadopted_watcher_owned_by_the_weapon_is_released():
-    """A watcher the field does not adopt (a subclass) whose `_owner` is
-    already the weapon (FloatRangeWatcher(owner=weapon)): its `_owner` is
-    cleared, so its later AddRangeCheck / RemoveRangeCheck cannot overwrite
-    WATCH_ALWAYS (a 0 there would have K0 store `_value` and skip the
-    subclass's `_update`)."""
-    nc.configure({})
-    cannon = ws.PulseWeapon("c")
-    loud = _LoudWatcher(owner=cannon)
-    cannon._charge_watcher = loud
-    assert cannon._watch_checks == nc.WATCH_ALWAYS
-    assert loud._owner is None
-    cid = loud.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH,
-                             App.TGFloatEvent_Create())
-    loud.RemoveRangeCheck(cid)
-    assert cannon._watch_checks == nc.WATCH_ALWAYS
-    assert _h.combat_dump(cannon.__dict__["_nslot"])["_watch_checks"] \
-        == nc.WATCH_ALWAYS
-    # Owned by ANOTHER weapon: left alone (it pushes that weapon's count).
-    other = ws.PulseWeapon("d")
-    shared = _LoudWatcher(owner=other)
-    cannon._charge_watcher = shared
-    assert shared._owner is other
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+# (The pulse watcher guard left: ruling T10-2 made the cannon's watcher
+# C-made and adopted, so no engine path wrote `_watch_checks` -1, and
+# checkpoint A sweep A3 (M9) deleted the kernel's `watcher` refusal with
+# test_unowned_watcher_cannon_is_refused. test_weapons_native pins the
+# adoption.)
 
 
 # ── Delivery ───────────────────────────────────────────────────────────────
@@ -581,17 +472,15 @@ def test_a_raising_delivery_is_raised_after_the_session(monkeypatch):
         w = World(mp, True, "k0_boom_delivery")
         try:
             bank = w.weapons("Galaxy", PHASER)[0]
-            bank._firing = True
-            bank._beam_on_countdown = 0.0
-            bank._charge_level = 0.01
+            _sm.put(bank, _firing=True)
+            _sm.put(bank, _beam_on_countdown=0.0)
+            _sm.put(bank, _charge_level=0.01)
             bank._loop_handle = Handle()
             with pytest.raises(Boom):
                 w.tick()
             assert not _h.combat_k0_open()
             assert nc.counts()["k0_records"]["DONE"] == 1  # it ended
-            assert bank._depleted is True and bank._firing is False
-            nc.audit_mirror()
-            assert nc.audit_failures() == []
+            assert _sm.get(bank, '_depleted') is True and _sm.get(bank, '_firing') is False
             w.tick()
             assert nc.counts()["k0_records"]["DONE"] == 2
         finally:
@@ -599,29 +488,19 @@ def test_a_raising_delivery_is_raised_after_the_session(monkeypatch):
 
 
 def test_raise_before_the_record_abandons_the_session(monkeypatch):
-    """run_k0's own setup (the DONE kind) raises after k0_weapons opened the
-    session: the exception propagates, the session is abandoned (not left
+    """The driver's own setup (where the DONE kind was looked up; the fault
+    point "k0.after_begin" since the driver is C) raises after begin opened
+    the session: the exception propagates, the session is abandoned (not left
     open, which would make every later begin raise), and the next tick runs
     K0 natively."""
-    class Boom(Exception):
-        pass
-
-    real = nc._k0_done
-    raised = []
-
-    def kinds_once():
-        if not raised:
-            raised.append(1)
-            raise Boom()
-        return real()
-
     with monkeypatch.context() as mp:
         w = World(mp, True, "k0_setup_boom")
         try:
-            mp.setattr(nc, "_k0_done", kinds_once)
-            with pytest.raises(Boom):
+            # The C driver's setup point, where `_k0_done()` was looked up
+            # (THE FAULT SEAM, one shot; T20 slice 20-I1a).
+            _h.cxx_set_fault("k0.after_begin", "boom")
+            with pytest.raises(RuntimeError, match="boom"):
                 w.tick()
-            assert raised
             assert not _h.combat_k0_open()
             done = nc.counts()["k0_records"]["DONE"]
             w.tick()                                # the next tick runs K0
@@ -648,8 +527,7 @@ def test_counts_keys_and_reset(monkeypatch):
     # No "override" / "audit": deleted with their gates (Stage 3b).
     assert set(c["k0_refusals"]) == {
         "no_row", "not_weapon_system", "stale_row", "slot_heal",
-        "power_level", "parent", "unrepresentable", "unknown_kind",
-        "watcher"}
+        "power_level", "parent", "unrepresentable", "unknown_kind"}
     assert set(c["k0_logged"]) == {"deplete_stop", "reload", "watch",
                                    "hold_stop"}
     assert set(c["k0_entries"]) == {"LOOP_STOP", "TORPEDO_RELOAD", "WATCH"}
@@ -670,12 +548,12 @@ def test_index_beyond_int64_raises_and_keeps_the_row():
     was dropped)."""
     nc.configure({})
     system = ws.PhaserSystem("p")
-    h = system.__dict__["_nslot"]
-    level = system._power_level
+    h = handle_of(system)
+    level = _sm.get(system, '_power_level')
     with pytest.raises(TypeError):
-        system._power_level = 2 ** 64
-    assert system.__dict__["_nslot"] == h
-    assert system._power_level == level
+        _sm.put(system, _power_level=2 ** 64)
+    assert handle_of(system) == h
+    assert _sm.get(system, '_power_level') == level
     assert _h.combat_dump(h)["_power_level"] == level
 
 
@@ -734,7 +612,7 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
             # tick's line, back at 1.0, crosses upward from it.
             cannon.GetChargeWatcher()._update(0.3)
             if w.native:
-                h = cannon.__dict__["_nslot"]
+                h = handle_of(cannon)
                 assert _h.combat_dump(h)["_watch_value"] == 0.3
 
     ref, nat, counts = run_both(monkeypatch.context, script, 30,
@@ -746,23 +624,21 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
     assert _logged(counts)["watch"] > 0, counts
 
 
-def test_watcher_adoption_pushes_its_value():
-    """A plain watcher assigned to a cannon is adopted with its value."""
+def test_the_adopted_watchers_value_is_the_record():
+    """The cannon's C-made watcher (ruling T10-2) keeps no value of its
+    own: a write lands in the record and GetWatchedVariable reads it there.
+    (The dict shadow copy this pinned as ignored cannot exist since T20
+    slice 20-W: the watcher's value is its C struct's or the record's.)"""
     nc.configure({})
     cannon = ws.PulseWeapon("c")
-    fresh = FloatRangeWatcher(0.625)
-    cannon._charge_watcher = fresh
-    assert _h.combat_dump(cannon.__dict__["_nslot"])["_watch_value"] == 0.625
-    assert "_value" not in fresh.__dict__   # the row owns it (Stage 3b)
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    fresh._value = 0.125                    # a write lands in the row
-    assert _h.combat_dump(cannon.__dict__["_nslot"])["_watch_value"] == 0.125
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    fresh.__dict__["_value"] = 0.25         # a shadow copy, behind its back
-    nc.audit_mirror()
-    assert ("PulseWeapon", "_watch_value") in nc.audit_failures()
+    w = cannon.GetChargeWatcher()
+    assert not watcher_members.get(w)["has_value"]
+    w._update(0.125)                        # no check: a write, in the row
+    assert _h.combat_dump(handle_of(cannon))["_watch_value"] == 0.125
+    assert not watcher_members.get(w)["has_value"]
+    _sm.put(cannon, _watch_value=0.25)      # a kernel's write
+    assert w.GetWatchedVariable() == 0.25
+
 
 
 def test_a_k0_session_outside_the_scope_delivers_at_its_end(monkeypatch):

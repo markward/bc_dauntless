@@ -24,73 +24,33 @@ contact fires the identify event once, and a contact stays known once seen
 """
 
 import App
+import _dauntless_host as _h
 import engine.dev_mode as dev_mode
 
 
-def _identify_one(sensors, obj) -> bool:
-    """Identify a single contact to *sensors*: localize its display name, mark
-    it known, and broadcast ``ET_SENSORS_SHIP_IDENTIFIED`` once.
-
-    The single commit point for every identification path: the passive
-    per-tick dwell and both scan paths (``SensorSubsystem.IdentifyObject``,
-    ``ScanAllObjects`` via ``schedule_area_scan``), all funneled through
-    ``engine.appc.sensor_contacts``. De-dupes on ``IsObjectKnown`` so no path
-    can ever double-fire for one contact.
-
-    Returns True if *obj* was newly identified, False if it was already known,
-    None/invalid, or *sensors* is None."""
-    if sensors is None or obj is None:
-        return False
-    try:
-        if sensors.IsObjectKnown(obj):
-            return False
-    except Exception:
-        return False
-
-    # Localize the contact's display name before it gets a Hail button / target
-    # row (both read GetDisplayName). Covers objects created after the
-    # mission-load batch pass (e.g. a system set that loads on warp-in).
-    try:
-        from engine.appc import display_names
-        display_names.apply_display_name(obj)
-    except Exception as _e:
-        dev_mode.log_swallowed("identify display-name", _e)
-
-    sensors.AddKnownObject(obj)
-    # The row's caption must not trail the reticle's shows_identity.
-    from engine.appc import contact_refresh
-    contact_refresh.mark_dirty("identified")
-
-    # Before the event: Science's ShipIdentified de-dupes a newly-identified
-    # contact's Scan Object button by its REAL name (CreateScanButton's
-    # GetButtonW(pObject.GetDisplayName())), so the placeholder button must
-    # already carry that name -- rename THEN release, or the dedupe check
-    # misses the (still "Unknown N"-keyed) button and adds a duplicate
-    # (spec Sec6).
-    #
-    # Player-only: the Scan Object menu and the "Unknown N" placeholder are
-    # both the PLAYER's UI. Every public way in (dwell, scan,
-    # ForceObjectIdentified) is already player-gated, as BC's contact manager
-    # is; this guard is defence in depth so an NPC-owned sensors object can
-    # never rename/release the number the PLAYER's target list is showing.
-    try:
-        from engine.appc import science_scan_labels, unknown_labels, sensor_contacts
-        if sensors._owner_ship() is sensor_contacts.current_player():
-            science_scan_labels.rename_on_identify(obj)
-            unknown_labels.release(obj)
-    except Exception as _e:
-        dev_mode.log_swallowed("identify unknown-label rename", _e)
-
-    try:
-        evt = App.TGEvent_Create()
-        evt.SetEventType(App.ET_SENSORS_SHIP_IDENTIFIED)
-        # The SDK's ShipIdentified reads pEvent.GetDestination() as the
-        # identified object.
-        evt.SetDestination(obj)
-        App.g_kEventManager.AddEvent(evt)
-    except Exception as _e:
-        dev_mode.log_swallowed("sensor identify broadcast", _e)
-    return True
+# _identify_one(sensors, obj) -> bool: identify a single contact to *sensors*.
+# The single commit point for every identification path: the passive
+# per-tick dwell and both scan paths (SensorSubsystem.IdentifyObject,
+# ScanAllObjects via schedule_area_scan), all funneled through
+# engine.appc.sensor_contacts. De-dupes on IsObjectKnown so no path can
+# double-fire for one contact. True if *obj* was newly identified; False if
+# it was already known, None, or *sensors* is None or no sensor array.
+#
+# It is C (native/src/host/sensor_contacts_native.h identify_one has the
+# order, statement for statement): localize the display name
+# (display_names.apply_display_name, for objects created after the
+# mission-load batch pass), mark the contact known, mark the contact list
+# dirty (the row's caption must not trail the reticle's shows_identity),
+# then, ONLY on the current player's sensors, rename the Scan Object button
+# and release the "Unknown N" placeholder -- rename THEN release, before the
+# event: Science's ShipIdentified de-dupes a newly identified contact's
+# button by its REAL name, so the placeholder button must already carry it
+# (spec Sec6). The Scan Object menu and the placeholder are the PLAYER's UI;
+# every public way in is already player-gated, and this guard is defence in
+# depth so an NPC's sensors never rename the number the player's list shows.
+# Last, ET_SENSORS_SHIP_IDENTIFIED is broadcast with the contact as its
+# destination (the SDK's ShipIdentified reads GetDestination()).
+_identify_one = _h.sensor_contacts_identify_one
 
 
 def _resolve_sensors_and_set(player):

@@ -4,6 +4,7 @@ from engine.appc.objects import PhysicsObjectClass
 from engine.appc.ships import ShipClass_Create
 from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import ShipSubsystem
+from tests.helpers import ship_members
 
 
 def _galaxy():
@@ -17,9 +18,9 @@ def _galaxy():
 
 
 def _fwd(ship, speed):
-    ship._speed_setpoint = (
+    ship_members.put(ship, _speed_setpoint=(
         speed, TGPoint3(0.0, 1.0, 0.0), PhysicsObjectClass.DIRECTION_MODEL_SPACE,
-    )
+    ))
 
 
 def test_one_pod_offline_caps_speed_at_two_thirds():
@@ -28,7 +29,7 @@ def test_one_pod_offline_caps_speed_at_two_thirds():
     _fwd(ship, 6.3)
     for _ in range(60 * 20):
         step_motion(ship, 1.0 / 60)
-    assert abs(ship._current_speed - 6.3 * (2.0 / 3.0)) < 1e-2
+    assert abs(ship_members.get(ship, "_current_speed") - 6.3 * (2.0 / 3.0)) < 1e-2
 
 
 def test_two_pods_offline_caps_speed_at_one_third():
@@ -38,7 +39,7 @@ def test_two_pods_offline_caps_speed_at_one_third():
     _fwd(ship, 6.3)
     for _ in range(60 * 20):
         step_motion(ship, 1.0 / 60)
-    assert abs(ship._current_speed - 6.3 * (1.0 / 3.0)) < 1e-2
+    assert abs(ship_members.get(ship, "_current_speed") - 6.3 * (1.0 / 3.0)) < 1e-2
 
 
 def test_all_pods_offline_drifts_not_stops():

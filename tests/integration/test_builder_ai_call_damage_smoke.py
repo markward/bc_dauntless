@@ -10,6 +10,7 @@ from engine.appc.ai import BuilderAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.core.game import Game, Episode, Mission, _set_current_game
+from tests.helpers import ai_fields
 
 
 @pytest.fixture
@@ -62,11 +63,11 @@ def test_call_damage_ai_activates_without_crashing(game_context):
     assert isinstance(builder, BuilderAI)
 
     tick_ai(builder, game_time=0.01)
-    assert builder._activated is True, (
+    assert ai_fields.attr(builder, "_activated") is True, (
         f"BuilderAI activation failed: {builder._activation_error}"
     )
-    assert builder._activation_failed is False
-    assert builder._contained_ai is not None
+    assert ai_fields.attr(builder, "_activation_failed") is False
+    assert ai_fields.attr(builder, "_contained_ai") is not None
 
 
 def test_call_damage_ai_second_tick_does_not_rebuild(game_context):
@@ -78,6 +79,6 @@ def test_call_damage_ai_second_tick_does_not_rebuild(game_context):
     builder = call_damage_mod.CreateAI(ship)
     tick_ai(builder, game_time=0.01)
     # Snapshot contained AI; second tick must reuse it.
-    snapshot = builder._contained_ai
+    snapshot = ai_fields.attr(builder, "_contained_ai")
     tick_ai(builder, game_time=0.5)
-    assert builder._contained_ai is snapshot
+    assert ai_fields.attr(builder, "_contained_ai") is snapshot

@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import App
 from engine import dev_mode
-from engine.appc import native_combat
+import _dauntless_host as _h
 from engine.rocks import catalogue, density, minors, scenery_contact
 from engine.rocks import far_dials as fd
 from engine.rocks.rock import is_rock
@@ -436,28 +436,32 @@ _belt_cache: dict = {}
 
 # ── The native subsystems_hidden's inputs (native App layer Stage 5b, B9) ──
 # The tiles and the one-system belt cache are pushed to the combat library at
-# every writer (_push_sources, reset, _fill_belt): native_combat.
-# push_field_tiles / push_field_belt / clear_field. A push never raises (a
-# failure is swallowed and logged; native then finds its copy stale and asks
-# the Python). Our design.
+# every writer (_push_sources, reset, _fill_belt) through the bindings
+# combat_field_push_tiles / combat_field_push_belt (the system's Profile row
+# read by the binding from THE PROFILE TABLE, set_frames.h) /
+# combat_field_clear (T20 slice 20-I3b: the native_combat forwarders went).
+# Not mirror state: pushed whether or not the mirror is live. A push never
+# raises here (a failure -- off the main thread, the bindings refuse -- is
+# swallowed and logged; native then finds its copy stale and asks the
+# Python). Our design.
 
 def _push_native_tiles(tiles) -> None:
     try:
-        native_combat.push_field_tiles(None if tiles is _UNSET else tiles)
+        _h.combat_field_push_tiles(None if tiles is _UNSET else tiles)
     except Exception as e:
         _swallow("push native tiles", e)
 
 
 def _push_belt(system) -> None:
     try:
-        native_combat.push_field_belt(system, _belt_cache[system])
+        _h.combat_field_push_belt(system, _belt_cache[system])
     except Exception as e:
         _swallow("push native belt", e)
 
 
 def _clear_native_field() -> None:
     try:
-        native_combat.clear_field()
+        _h.combat_field_clear()
     except Exception as e:
         _swallow("clear native field", e)
 

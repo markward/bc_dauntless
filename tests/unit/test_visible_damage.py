@@ -12,10 +12,13 @@ probes miss (the record keeps the resolved point); the mesh tests aim at the
 hull. The exact rows and re-entrancy are R7's
 (tests/unit/test_damage_queue_vectors.py)."""
 import pytest
+from tests.helpers import swallow_observer
 
 from engine import host_io
 from engine.appc import internal_blast, plating_dials, visible_damage
 from engine.appc.math import TGPoint3
+from tests.helpers import obj_members
+from tests.helpers import part_check
 from tests.helpers.damage_queue_rig import rig as _rig
 
 MIN_HOLE_RADIUS_GU = visible_damage.MIN_HOLE_RADIUS_GU
@@ -186,9 +189,10 @@ def test_damageable_object_methods_route_to_visible_damage():
     assert len(visible_damage.entries()) == 1
 
     obj.SetVisibleDamageRadiusModifier(2.0)
-    assert obj._vis_dmg_radius_mod == pytest.approx(2.0)
+    assert obj_members.get(obj, "vis_dmg_radius_mod") == pytest.approx(2.0)
     obj.SetVisibleDamageStrengthModifier(3.0)
-    assert obj._vis_dmg_strength_mod == pytest.approx(3.0)
+    assert obj_members.get(obj, "vis_dmg_strength_mod") == \
+        pytest.approx(3.0)
 
     obj.DamageRefresh()          # no-op, must not raise
     obj.AddDamage(TGPoint3(1.0, 2.0, 3.0), 0.4, 600.0)
@@ -235,9 +239,9 @@ def test_a_raising_probe_is_swallowed_and_the_record_dropped_silently(
     dropped by the body, as host_io dropped it."""
     from engine import dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__)))
     ship = rig.ship()
     rig.instances[ship] = rig.models.stale()
     visible_damage.queue_world_hole(ship, TGPoint3(0.0, 0.0, 5.0), 0.6, 600.0)
@@ -281,9 +285,9 @@ def test_a_scuff_tangent_not_of_length_3_is_logged_and_dropped_in_advance(
     truncated. A good scuff behind it still lands."""
     from engine import dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__, str(exc))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__, str(exc))))
     ship = rig.ship(5.0, 0.0)
     visible_damage.queue_body_scuff(ship, 20.0, 0.0, 0.0, radius_gu=0.4,
                                     tangent_body=tangent)
@@ -376,26 +380,30 @@ def test_the_hole_cap_scales_with_strength(rig):
 
 
 def test_hole_scale_sizes_only_the_visible_entry():
-    """visible_damage.hole_scale(m) (the death cascade's blast size) scales
-    the queued visible radius and strength while it is active, never after."""
+    """The hole scale (the death cascade's blast size; C state since C
+    runtime phase 2 Task 12 slice 3, death_native.h) scales the queued
+    visible radius and strength while it is set, never after."""
+    import _dauntless_host as _hd
     ship = object()
-    with visible_damage.hole_scale(2.0):
-        assert visible_damage.current_hole_scale() == 2.0
+    prev = _hd.death_hole_scale(2.0)
+    try:
+        assert _hd.death_hole_scale() == 2.0
         visible_damage.queue_world_hole(ship, TGPoint3(1.0, 0.0, 0.0), 0.5, 600.0)
+    finally:
+        _hd.death_hole_scale(prev)
     visible_damage.queue_world_hole(ship, TGPoint3(1.0, 0.0, 0.0), 0.5, 600.0)
     scaled, plain = visible_damage.entries()
     assert (scaled["influ"], scaled["strength"]) == pytest.approx((1.0, 1200.0))
     assert (plain["influ"], plain["strength"]) == pytest.approx((0.5, 600.0))
-    assert visible_damage.current_hole_scale() == 1.0
+    assert _hd.death_hole_scale() == 1.0
 
 
 def test_add_damage_asks_for_severed_parts(rig, monkeypatch):
     """Once its Internal record is in the store, the part check runs (a dying
     ship sheds parts like a fighting one): after the add, once, with the map."""
-    from engine.appc import hull_breakup
-    monkeypatch.setattr(hull_breakup, "after_wear",
-                        lambda ship, iid, si=None: rig.calls.append(
-                            ("wear", (ship, iid, si))))
+    part_check.after_wear(
+        monkeypatch, lambda ship, iid, si=None: rig.calls.append(
+            ("wear", (ship, iid, si))))
     ship = rig.ship(10.0, 0.0)
     iid = rig.realise(ship)
     visible_damage.queue_world_hole(ship, TGPoint3(13.0, 30.0, 0.0), 0.6, 600.0)

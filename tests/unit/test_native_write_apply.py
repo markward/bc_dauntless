@@ -8,11 +8,13 @@ docs/superpowers/specs/2026-11-14-native-app-stage3d-conditions-design.md
 writes, so the write half is deleted. What stays resolves the handles a
 damage call's (or a kernel's) queue entries name into the objects the
 entries hold: the context's pins first, then native_combat's registry,
-checked by the object's `_nslot`, pinning what it finds. These tests drive
-it through a native condition write (combat_set_condition) under a context
-of their own, and check the context install, its reset, and that the
+checked by the handle the object carries, pinning what it finds. These tests drive
+it through a native damage write (combat_damage_system: 90 of the sensor's
+100, its condition 10; T20 slice 20-G5b deleted the test-only
+combat_set_condition they wrote it with) under a context of their own, and check the context install, its reset, and that the
 kernels' records carry no write.
 """
+from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import weakref
 
 import pytest
@@ -23,13 +25,14 @@ except ImportError:
     _h = None
 
 pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_set_applier"),
+    _h is None or not hasattr(_h, "combat_applier_install"),
     reason="native combat bindings not built")
 
 import App  # noqa: E402
 
 from engine.appc import effect_queue as eq  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 
 @pytest.fixture(autouse=True)
@@ -60,12 +63,13 @@ def _disable(sensor, ctx):
     """A native condition write that disables `sensor` (SUBSYS_EVENT and
     REPAIR_ADD, each naming it by handle), under `ctx`; the entries it
     queued, as (kind name, operands)."""
-    prev = _h.combat_set_applier(ctx)
+    prev = _h.combat_applier_install(ctx)
     try:
-        assert _h.combat_set_condition(sensor.__dict__["_nslot"], 10.0, -1,
-                                       -1, None) is True
+        assert _h.combat_damage_system(handle_of(sensor.GetParentShip()),
+                                       handle_of(sensor), 90.0, -1,
+                                       None) is True
     finally:
-        _h.combat_set_applier(prev)
+        _h.combat_applier_install(prev)
     return [(eq.KIND_NAMES[k], ops) for k, _native, ops
             in _h.combat_effect_take()]
 
@@ -78,10 +82,10 @@ def _subject(entries, kind):
 def test_set_context_takes_pins_and_registry_only():
     for bad in ((), ({}, None, None), ([], None), 5):
         with pytest.raises(TypeError):
-            _h.combat_set_applier(bad)
+            _h.combat_applier_install(bad)
     ctx = ({}, None)
-    assert _h.combat_set_applier(ctx) is None
-    assert _h.combat_set_applier(None) is ctx
+    assert _h.combat_applier_install(ctx) is None
+    assert _h.combat_applier_install(None) is ctx
 
 
 def test_native_combat_s_context_names_the_row_object_table():
@@ -96,28 +100,28 @@ def test_an_entry_resolves_through_the_registry_and_pins_it():
     entries = _disable(sensor, (pins, None))
     assert _subject(entries, "SUBSYS_EVENT") is sensor
     assert _subject(entries, "REPAIR_ADD") is sensor
-    assert pins == {sensor.__dict__["_nslot"]: sensor}
+    assert pins == {handle_of(sensor): sensor}
 
 
 def test_the_pins_win_over_the_registry():
     _ship, sensor = _sensor()
     stand_in = object()
-    pins = {sensor.__dict__["_nslot"]: stand_in}
+    pins = {handle_of(sensor): stand_in}
     entries = _disable(sensor, (pins, None))
     assert _subject(entries, "SUBSYS_EVENT") is stand_in
 
 
 def test_a_handle_naming_no_live_object_stays_a_handle():
-    """A registry entry whose `_nslot` is not the handle (a row freed and
+    """A registry entry whose handle is not the handle (a row freed and
     its handle reused, as the stale check reads it) names nothing: the
     entry keeps the handle (skipped at delivery if gone), nothing pinned."""
     _ship, sensor = _sensor()
-    h = sensor.__dict__["_nslot"]
+    h = handle_of(sensor)
 
-    class Other:
+    class Other(NativeBase):
         pass
     other = Other()
-    other._nslot = h + 1
+    native_set_handle(other, h + 1)
     pins = {}
     entries = _disable(sensor, (pins, {h: other}))
     assert _subject(entries, "SUBSYS_EVENT") == h
@@ -138,7 +142,7 @@ def test_a_registry_that_is_not_the_table_is_asked_through_get():
     registry = Asked(dict(nc.row_objects()))
     entries = _disable(sensor, ({}, registry))
     assert _subject(entries, "SUBSYS_EVENT") is sensor
-    assert asked == [sensor.__dict__["_nslot"]]
+    assert asked == [handle_of(sensor)]
 
 
 def test_the_damage_chain_writes_no_python_object():
@@ -177,11 +181,19 @@ def test_kernel_records_carry_no_writes(monkeypatch):
             rec = real()
             shapes.setdefault(name, set()).add(len(rec))
             return rec
-        monkeypatch.setattr(_h, name, call)
+        if name in ("combat_k0_next", "combat_k2_next"):
+            # The K0 and K2 drivers are C (T20 slice 20-I1a): their records
+            # are seen through their TEST-ONLY "k0.next" / "k2.next" hook
+            # points.
+            _driver_hook(monkeypatch, "k%s.next" % name[8], call)
+        else:
+            monkeypatch.setattr(_h, name, call)
 
+    scene = k1_fight._Scene(monkeypatch, k1_fight.ON, ships="2")
+    # Armed once the scene is built (its setup clears the in-flight seams,
+    # the driver hooks included).
     for name in ("combat_k0_next", "combat_k1_next", "combat_k2_next"):
         spy(name)
-    scene = k1_fight._Scene(monkeypatch, k1_fight.ON, ships="2")
     records = nc.counts()["k1_records"]
     scene.run(1, ("fire",) * 4, ticks=30)
     assert shapes == {"combat_k0_next": {2}, "combat_k2_next": {2}}, shapes
@@ -199,9 +211,9 @@ def _world(mp, tag):
 def test_reset_clears_a_leaked_applier_context():
     """native_combat.reset() removes an applier context a driver left
     installed (its walk's pins and registry must not outlive the reset)."""
-    _h.combat_set_applier(nc._applier_context(nc._K2Walk()))
+    _h.combat_applier_install(nc._applier_context(nc._K1Walk()))
     nc.reset()
-    assert _h.combat_set_applier(None) is None
+    assert _h.combat_applier_install(None) is None
 
 
 def test_reset_abandons_a_leaked_k2_session_and_its_queue(monkeypatch):
@@ -232,8 +244,8 @@ def test_reset_abandons_a_leaked_k2_session_and_its_queue(monkeypatch):
                     leaked.append("swallowed")
                     return None
                 return real_abandon()
-            mp.setattr(_h, "combat_k2_next", next_)
-            mp.setattr(_h, "combat_k2_abandon", abandon)
+            _driver_hook(mp, "k2.next", next_)
+            _driver_hook(mp, "k2.abandon", abandon)
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             g.GetPhaserSystem().SetSingleFire(0)
             g.GetPhaserSystem().StartFiring(v)
@@ -254,7 +266,15 @@ def test_reset_abandons_a_leaked_k2_session_and_its_queue(monkeypatch):
             # Only the new step's own contacts were presented.
             assert sum(1 for c in w.calls if c[0] == "beam_contact") \
                 - contacts == nc.counts()["k2_batched_contacts"] > 0
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
         finally:
             w.close()
+
+
+def test_the_applier_binding_is_named_off_the_generic_prefix():
+    """Decision G5-2 (T20 slice 20-G5a): exit clause 2 is a plain prefix rule
+    (no combat_get_* / combat_set_* binding), so the applier context's
+    install, which the engine still calls, is combat_applier_install; the
+    old name is gone."""
+    assert callable(_h.combat_applier_install)
+    assert not hasattr(_h, "combat_set_" + "applier")
+    assert not hasattr(nc, "combat_set_" + "applier")

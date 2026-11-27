@@ -9,6 +9,7 @@ back to Off.  Firing/grip semantics (range + shields-down) are unchanged.
 
 Construction mirrors tests/integration/test_tractor_effect.py.
 """
+from tests.helpers import sub_members as _sm
 
 import pytest
 
@@ -17,6 +18,7 @@ from unittest.mock import patch
 import App  # noqa: F401  (installs the SDK import finder via conftest)
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
+from tests.helpers import ship_members
 
 
 # One set for every ship in this file: the interim cross-set weapon guard
@@ -33,6 +35,7 @@ from engine.appc.properties import TractorBeamProperty, WeaponSystemProperty
 from engine.appc.tractor import advance_tractors
 
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
 
 # Tractors are native only (fire control native only, M4).
 pytestmark = pytest.mark.usefixtures("native_combat_on")
@@ -56,32 +59,32 @@ def _make_emitter(name):
     prop.SetRechargeRate(0.5)
     prop.SetNormalDischargeRate(1.0)
     emitter.SetProperty(prop)
-    emitter._max_charge = 5.0
-    emitter._min_firing_charge = 3.0
-    emitter._recharge_rate = 0.5
-    emitter._normal_discharge_rate = 1.0
-    emitter._charge_level = 5.0
+    _sm.put(emitter, _max_charge=5.0)
+    _sm.put(emitter, _min_firing_charge=3.0)
+    _sm.put(emitter, _recharge_rate=0.5)
+    _sm.put(emitter, _normal_discharge_rate=1.0)
+    _sm.put(emitter, _charge_level=5.0)
     return emitter
 
 
 def _source_with_tractor(mass=100.0):
     ship = ShipClass_Create("Source")
-    ship._containing_set = _SHARED_SET
+    obj_members.set_containing_set(ship, _SHARED_SET)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     ship.SetMass(mass)
     parent = TractorBeamSystem("Tractors")
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Tractors"))
     parent.SetSingleFire(1)
-    parent._parent_ship = ship
-    ship._tractor_beam_system = parent
+    _sm.put(parent, _parent_ship=ship)
+    ship_members.put(ship, _tractor_beam_system=parent)
     parent.AddChildSubsystem(_make_emitter("Aft Tractor"))
     return ship, parent
 
 
 def _target(pos, mass=100.0, *, shields_up=False):
     t = ShipClass_Create("Target")
-    t._containing_set = _SHARED_SET
+    obj_members.set_containing_set(t, _SHARED_SET)
     t.SetWorldLocation(TGPoint3(*pos))
     t.SetMass(mass)
     if shields_up:

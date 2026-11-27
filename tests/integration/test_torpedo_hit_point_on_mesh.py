@@ -7,6 +7,7 @@ The torpedo step here is the Python one -- K3's frozen oracle
 k1_fight.install_oracles; native App layer Stage 3b): these are fake ships
 the native K3 leaves out of its scan, and the native step obeys neither a
 patched trace nor a spy on apply_hit (the Appc contract)."""
+from tests.helpers import sub_members as _sm
 import pytest
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ from engine.appc.math import TGPoint3
 from engine.appc import projectiles
 from engine.appc.projectiles import Torpedo, register
 from engine.host_loop import _advance_combat
+from tests.helpers import obj_members  # noqa: E402
 
 
 SURFACE_POINT = (12.5, -3.0, 7.25)
@@ -40,11 +42,11 @@ def test_torpedo_hit_uses_mesh_trace_point(monkeypatch):
     share_one_set(src, target)   # the torpedo joins src's set on register
     t = Torpedo()
     t.SetTranslateXYZ(0, 0, 0)
-    t._velocity = TGPoint3(10, 0, 0)
-    t._ttl = 30.0
-    t._age = 0.0
-    t._source_ship = src
-    t._damage = 100.0
+    obj_members.put(t, _velocity=TGPoint3(10, 0, 0))
+    _sm.put(t, _ttl=30.0)
+    _sm.put(t, _age=0.0)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=100.0)
     register(t)
 
     monkeypatch.setattr(host_io, "ray_trace_mesh", _fake_ray_trace_mesh)

@@ -23,6 +23,7 @@ import pytest
 
 from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers.art_ship import ArtShip
 
 # BOTH wings. The K arm of the lock reads every part of the rig, so a
 # fixture that can only stage one of them cannot express "every pose is the
@@ -46,7 +47,7 @@ class _FakeSubsystem:
         return 0
 
 
-class _FakeShip:
+class _FakeShip(ArtShip):
     def GetHull(self):
         return _FakeSubsystem()
 

@@ -33,7 +33,6 @@ def _tick_list(monkeypatch):
         raise AssertionError("the tick list walked iter_ships")
     with monkeypatch.context() as mp:
         mp.setattr(ship_iter, "iter_ships", _no_python_walk)
-        mp.setattr(host_loop, "_iter_ships", _no_python_walk, raising=False)
         got = host_loop._all_ships_for_tick()
     assert type(got) is list
     # Built in C (Stage 4d Task 8): the roster's own read, objects only --

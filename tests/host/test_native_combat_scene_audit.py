@@ -1,38 +1,19 @@
 """The real host loop, on the busiest dev scene, with native combat on.
 
-With DAUNTLESS_NATIVE_AUDIT=1 every dispatched sensor query (can_detect and
-its pieces, occlusion) is answered by both the native kernel and the Python,
-and every GameLoop.tick ends by comparing the whole mirror with its Python
-objects; any difference is recorded. A clean run in which the kernel really
-answered -- and the mirror audit really ran, and K1 really walked the fight's
-weapons (phase 1b) -- proves the mirror keeps up with a whole fight: AI,
-damage, deaths, cloaks, power and every field K1 and the beams write back,
-written through the public paths the game itself uses.
+A clean run proves the native kernels really ran a whole fight through the
+host's own loop (AI, damage, deaths, cloaks, power), each walking its share
+of the fight natively and handing nothing back: K1 walked the weapons, K2
+its phaser beams with the real instances, K4 every tick's eligibility, K3
+every torpedo step, K0 every weapon's charging and reloading.
 
-K2 (the `cb.phasers` beam walk, phase 2) does NOT walk under the audit: its
-kernel's own can_detect would bypass the per-query audit, so the audited step
-is Python's (reason "audit"). The second test runs the same fight with the
-audit OFF and proves K2 really walked its phaser beams there, tracing the
-real instances, with the mirror still equal to Python at the end.
-
-Phase 3: K4 (`cb.eligibility`) and K3 (`cb.projectiles`) stand down under the
-audit for the same reason (their kernels' own can_detect would bypass it), so
-the audited run's mirror audit compares the torpedo table's rows with the
-Python torpedoes every tick while Python flies them. Without the audit both
-kernels decide every step of the fight: K4 every tick, K3 every tick with a
-torpedo in flight, with no whole step handed back to Python.
-
-Native weapon state: K0 (the weapons' charging and reloading) steps every
-weapon every tick with or without the audit (native App layer Stage 3b: the
-audit no longer stands it down, spec 2026-11-13 §4.5), refusing nothing, and
-the C-applied write logs and the one-call scalar push run.
+(The file is named for the mirror audit, deleted in T20 slice 20-A: its
+scene is the cover the audit's arm had, now asserted on the counts.)
 """
 import pytest
 
 from tests.helpers import bc_assets
 from tests.helpers.k3_fight import (check_weapon_state_paths,
-                                    posed_branches, posed_fallbacks,
-                                    weapon_state_paths)
+                                    posed_branches, posed_fallbacks)
 
 
 @pytest.fixture(autouse=True)
@@ -40,22 +21,17 @@ def _mods_scan_is_hermetic(monkeypatch, tmp_path):
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
 
 
-def _run(monkeypatch, audit):
-    """combat_stress through hl.run for 120 ticks, native on (and the audit
-    when `audit`): (counts, mirror audit failures, audits run)."""
+def _run(monkeypatch):
+    """combat_stress through hl.run for 120 ticks, native on: the counts."""
     galaxy = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy"
               / "Galaxy.nif")
     if not galaxy.is_file():
         pytest.skip("BC assets not available")
     from engine.appc import native_combat
-    if not native_combat.available():
+    if not (not native_combat.missing_bindings()):
         pytest.skip("native combat bindings not built")
     monkeypatch.setenv("OPEN_STBC_HOST_HEADLESS", "1")
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "16")
-    if audit:
-        monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
-    else:
-        monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
 
     from engine import host_loop as hl
 
@@ -66,84 +42,17 @@ def _run(monkeypatch, audit):
         return now[0]
     monkeypatch.setattr(hl, "_frame_clock", clock)
 
-    audits = [0]
-    audit_mirror = native_combat.audit_mirror
-
-    def counting_audit():
-        audits[0] += 1
-        audit_mirror()
-    monkeypatch.setattr(native_combat, "audit_mirror", counting_audit)
-
-    # Posed parts (Task 5): how many pose tables and part slots of a POSED
-    # ship the mirror audit really compared (a stale slot, or any slot of
-    # a ship at its NIF pose, is skipped by design).
-    posed = {"tables": 0, "slots": 0}
-    audit_posed = native_combat._audit_posed
-    audit_slot = native_combat._audit_slot
-
-    def counting_posed(ship, row, name, flag):
-        posed["tables"] += bool(flag)
-        audit_posed(ship, row, name, flag)
-
-    def counting_slot(sub, row, name):
-        ship = sub._climb_to_ship() if hasattr(type(sub), "_climb_to_ship") \
-            else None
-        posed["slots"] += (row["part_gen"] == native_combat.part_gen()
-                           and ship is not None
-                           and bool(native_combat._posed_flag(ship)))
-        audit_slot(sub, row, name)
-    monkeypatch.setattr(native_combat, "_audit_posed", counting_posed)
-    monkeypatch.setattr(native_combat, "_audit_slot", counting_slot)
-
     native_combat.reset()
     assert hl.run("engine.dev_missions.combat_stress", max_ticks=120) == 0
-    assert native_combat._enabled, "the mirror was not live for this run"
-    assert native_combat.audit_enabled() is audit
-    if not audit:
-        audit_mirror()      # once, at the end
+    assert native_combat._h.combat_live(), "the mirror was not live for this run"
     counts = native_combat.counts()
-    print("native-combat scene (audit %s) counts:" % audit, counts,
-          "audits:", audits[0], "posed audits:", posed,
+    print("native-combat scene counts:", counts,
           "posed branches:", posed_branches(counts))
-    return counts, list(native_combat.audit_failures()), audits[0], posed
+    return counts
 
 
-def test_combat_stress_runs_clean_under_the_native_audit(monkeypatch):
-    counts, failures, audits, posed = _run(monkeypatch, audit=True)
-    assert failures == [], failures
-    # Posed parts: the Birds of Prey swing (no target yet: cruise; then
-    # red), and the audit compared their pose tables and part slots with
-    # Python's every tick -- clean (failures above) and not vacuous.
-    assert posed["tables"] > 0 and posed["slots"] > 0, posed
-    assert set(posed_fallbacks(counts).values()) == {0}, \
-        posed_fallbacks(counts)
-    assert counts["native_calls"] > 0, counts
-    assert counts["k1_records"] > 0, counts
-    # K1 walks under the audit, with no WALK_START record (round trips
-    # Task 1).
-    assert counts["k1_logged"]["walk_start"] > 0, counts
-    # K2 runs under the audit (Stage 3b §4.5: it no longer stands down),
-    # refusing nothing.
-    assert counts["k2_records"] > 0, counts
-    assert not any(counts["k2_refusals"].values()), counts
-    # K4 and K3 run under the audit too (Stage 3b §4.5), refusing nothing
-    # and leaving no ship out of a step.
-    assert counts["k4_runs"] > 0 and counts["k3_runs"] > 0, counts
-    assert not any(counts["k4_refusals"].values()), counts
-    assert not any(counts["k3_refusals"].values()), counts
-    assert not any(counts["scan_excluded"].values()), counts
-    # K0 does NOT stand down for the audit (Stage 3b, spec 2026-11-13
-    # §4.5): it stepped every weapon every tick, refusing nothing.
-    assert counts["k0_steps"] > 0, weapon_state_paths(counts)
-    assert not any(counts["k0_refusals"].values()), counts
-    assert counts["k0_records"]["DONE"] >= 120, counts
-    # GameLoop.tick audits the whole mirror once a tick.
-    assert audits >= 120, audits
-
-
-def test_combat_stress_walks_beams_natively_without_the_audit(monkeypatch):
-    counts, failures, _audits, _posed = _run(monkeypatch, audit=False)
-    assert failures == [], failures
+def test_combat_stress_walks_beams_natively(monkeypatch):
+    counts = _run(monkeypatch)
     # Posed parts: no posed hand-back in the whole fight (posed_ship /
     # posed_target retired, part_stale 0: every slot current when read),
     # while the swinging Birds of Prey were walked natively.
@@ -189,9 +98,8 @@ def test_combat_stress_walks_beams_natively_without_the_audit(monkeypatch):
     assert not any(counts["k3_refusals"].values()), counts
     assert not any(counts["scan_excluded"].values()), counts
     # Native weapon state: K0 charged and reloaded every weapon every tick
-    # (never handed a whole step back), its records' writes and K1 / K2's
-    # were applied in C, and scalar mirror pushes went through the one-call
-    # push.
+    # (never handed a whole step back), and its records' writes and K1 /
+    # K2's were applied in C.
     check_weapon_state_paths(counts)
     assert not any(counts["k0_refusals"].values()), counts
     assert counts["k0_records"]["DONE"] >= 120, counts

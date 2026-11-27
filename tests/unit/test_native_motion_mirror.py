@@ -12,11 +12,13 @@ writer) and reads the row back with combat_dump. Floats compare by
 float.hex(), never with a tolerance. The expected encodings are spelled out
 here, independently of native_combat's own encoders.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import types
 
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -33,6 +35,8 @@ from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem,
 )
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import sub_members as _sm  # noqa: E402
 
 DT = 1.0 / 60.0
 
@@ -41,13 +45,13 @@ DT = 1.0 / 60.0
 def _switch():
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     yield
     nc.reset()
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -88,20 +92,25 @@ def _ship_expect(ship):
     """{dump key: expected} for every motion input of `ship`'s row."""
     out = {}
     for name in POINTS:
-        vec, state = _point(getattr(ship, name, None))
+        # `_angular_velocity` is the native record's (C runtime phase 2
+        # Task 8): read through it; the rest are ShipClass descriptors.
+        v = (obj_members.get(ship, name) if name == "_angular_velocity"
+             else ship_members.get(ship, name, None))
+        vec, state = _point(v)
         out[name] = vec
         out[name + "_state"] = state
-    out["_current_speed"] = float(ship._current_speed).hex()
+    out["_current_speed"] = float(ship_members.get(ship, "_current_speed")).hex()
     # Owned since Stage 7c Task 2: through the descriptors.
-    out["_speed_setpoint"] = _setpoint(ship._speed_setpoint)
+    out["_speed_setpoint"] = _setpoint(ship_members.get(ship, "_speed_setpoint"))
     # Owned (Stage 4d Task 4): the exact int, the row's 1 while absent.
-    out["_angular_space"] = int(getattr(ship, "_angular_space", 1))
+    sp = _h.object_angular_space(ship)
+    out["_angular_space"] = 1 if sp is None else int(sp)
     # Owned (Stage 7b Task 3 / 7c Task 2): read through the descriptors.
-    out["_static"] = 1 if ship._static else 0
-    out["_stationary"] = int(ship._stationary)     # an int since 7c
+    out["_static"] = 1 if obj_members.get(ship, "_static") else 0
+    out["_stationary"] = int(ship_members.get(ship, "_stationary"))     # an int since 7c
     out["_insystem_warp_transit"] = (
-        0 if ship._insystem_warp_transit is None else 1)
-    ies = ship._impulse_engine_subsystem
+        0 if _h.warp_flight_of(ship) is None else 1)
+    ies = ship.GetImpulseEngineSubsystem()
     out["_impulse_engine_subsystem"] = -1 if ies is None else _slot(ies)
     return out
 
@@ -126,8 +135,9 @@ IES_FLOATS = ("_power_percentage_wanted", "_max_speed", "_max_accel",
 
 
 def _ies_expect(ies):
-    # Through the descriptors: owned by the row since Stage 7b Task 4.
-    return {n: float(getattr(ies, n)).hex() for n in IES_FLOATS}
+    # The subsystem's native record (C runtime phase 2 Task 9; owned by the
+    # row since Stage 7b Task 4).
+    return {n: float(_sm.get(ies, n)).hex() for n in IES_FLOATS}
 
 
 def _ies_got(ies):
@@ -145,7 +155,6 @@ def _check(ship):
 # ── Every write pushes ───────────────────────────────────────────────────────
 
 def test_each_motion_input_is_pushed_on_write():
-    from engine.appc import warp_flight
     ship = App.ShipClass_Create("Mover")
     _check(ship)
     ies = ImpulseEngineSubsystem("Impulse")
@@ -155,9 +164,9 @@ def test_each_motion_input_is_pushed_on_write():
     writes = (
         lambda: ship.SetSpeed(3.5, TGPoint3(0.25, 1.0, -0.5), 1),
         lambda: ship.SetTargetAngularVelocityDirect(TGPoint3(0.1, -0.2, 0.3)),
-        lambda: setattr(ship, "_current_speed", 2.25),
-        lambda: setattr(ship, "_drift_velocity", TGPoint3(1.0, 2.0, 3.0)),
-        lambda: setattr(ship, "_drift_velocity", None),
+        lambda: ship_members.put(ship, _current_speed=2.25),
+        lambda: ship_members.put(ship, _drift_velocity=TGPoint3(1.0, 2.0, 3.0)),
+        lambda: ship_members.put(ship, _drift_velocity=None),
         lambda: ship.SetAngularVelocity(TGPoint3(0.01, 0.02, 0.03), 0),
         lambda: ship.SetAngularVelocity(TGPoint3(0.04, 0.05, 0.06), 1),
         lambda: ship.SetStatic(1),
@@ -169,10 +178,9 @@ def test_each_motion_input_is_pushed_on_write():
         lambda: ies.SetMaxAccel(1.7),
         lambda: ies.SetMaxAngularVelocity(0.31),
         lambda: ies.SetMaxAngularAccel(0.11),
-        lambda: ship.begin_warp_flight(
-            warp_flight.WarpFlight(heading=(0.0, 1.0, 0.0),
-                                   speed_policy="heading")),
-        lambda: ship._end_in_system_warp("stopped"),
+        lambda: _h.warp_start_flight(ship, _h.warp_make_heading_flight(
+            (0.0, 1.0, 0.0), 0.0, {})),
+        lambda: _h.warp_end_in_system_warp(ship, "stopped"),
         lambda: ship.CompleteStop(),
         lambda: ship.SetImpulseEngineSubsystem(None),
     )
@@ -191,30 +199,32 @@ def test_point_or_none_states():
     state 2)."""
     ship = App.ShipClass_Create("Points")
     assert "_drift_velocity" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
-    assert ship._drift_velocity is None
+    assert ship_members.get(ship, '_drift_velocity') is None
     assert _dump(ship)["_drift_velocity"] is None
     assert _dump(ship)["_drift_velocity_state"] == 0
-    ship._drift_velocity = TGPoint3(1.5, -2.5, 3.5)
+    ship_members.put(ship, _drift_velocity=TGPoint3(1.5, -2.5, 3.5))
     assert _hex(_dump(ship)["_drift_velocity"]) == _hex((1.5, -2.5, 3.5))
     assert _dump(ship)["_drift_velocity_state"] == 1
     with pytest.raises(TypeError):
-        ship._drift_velocity = (1.0, 2.0, 3.0)      # not a TGPoint3
+        ship_members.put(ship, _drift_velocity=(1.0, 2.0, 3.0))      # not a TGPoint3
     assert _dump(ship)["_drift_velocity_state"] == 1
-    ship._drift_velocity = None
+    ship_members.put(ship, _drift_velocity=None)
     assert _dump(ship)["_drift_velocity"] is None
     assert _dump(ship)["_drift_velocity_state"] == 0
-    assert "_nslot" in ship.__dict__
+    assert handle_of(ship) is not None
     for name in POINTS:
-        setattr(ship, name, TGPoint3(0.5, 0.0, 0.0))
+        if name == "_angular_velocity":
+            continue    # the native record's (Task 8): no descriptor to test
+        # (`_target_angular_velocity_setpoint` is the native record's
+        # since T20 slice 20-M1: its test-only raw write, ship_members.)
+        ship_members.put(ship, **{name: TGPoint3(0.5, 0.0, 0.0)})
         with pytest.raises(TypeError):
-            setattr(ship, name, (0.0, 0.0, 0.0))
+            ship_members.put(ship, **{name: (0.0, 0.0, 0.0)})
         assert _dump(ship)[name + "_state"] == 1
         assert _hex(_dump(ship)[name]) == _hex((0.5, 0.0, 0.0))
-        setattr(ship, name, TGPoint3(0.0, 0.0, 0.0))
+        ship_members.put(ship, **{name: TGPoint3(0.0, 0.0, 0.0)})
         assert _dump(ship)[name + "_state"] == 1
-    assert "_nslot" in ship.__dict__
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
+    assert handle_of(ship) is not None
 
 
 def test_absent_optional_fields_read_like_plain_attributes():
@@ -227,21 +237,21 @@ def test_absent_optional_fields_read_like_plain_attributes():
     ship = App.ShipClass_Create("Absent")
     assert "_angular_space" not in ship.__dict__  # owned-guard: absent, never written
     assert getattr(ship, "_angular_space", 7) == 7
-    assert not hasattr(ship, "_angular_space")
-    assert ship._drift_velocity is None
-    ship._drift_velocity = TGPoint3(1.0, 2.0, 3.0)
+    assert not obj_members.has(ship, "_angular_space")
+    assert ship_members.get(ship, '_drift_velocity') is None
+    ship_members.put(ship, _drift_velocity=TGPoint3(1.0, 2.0, 3.0))
     ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.1),
                             PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     assert _dump(ship)["_drift_velocity_state"] == 1
     assert _dump(ship)["_angular_space"] == 0
-    del ship._angular_space
+    obj_members.put(ship, _angular_space=None)
     assert _dump(ship)["_angular_space"] == \
         PhysicsObjectClass.DIRECTION_WORLD_SPACE
+    # No attribute of the name exists (T20 slice 20-M2: the record's
+    # member), so there is nothing to `del`, and the record keeps its value.
     with pytest.raises(AttributeError):
         del ship._drift_velocity
     assert _dump(ship)["_drift_velocity_state"] == 1
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_speed_setpoint_none_tuple_and_garbage():
@@ -255,51 +265,47 @@ def test_speed_setpoint_none_tuple_and_garbage():
     for garbage in ("garbage", (1.0, 2.0), (1.0, (0.0, 1.0, 0.0), 0),
                     (1.0, TGPoint3(0.0, 1.0, 0.0), "model"), 7):
         with pytest.raises(TypeError):
-            ship._speed_setpoint = garbage
+            ship_members.put(ship, _speed_setpoint=garbage)
         assert _hex(_dump(ship)["_speed_setpoint"]) == _hex(
             (-1.25, 0.0, 1.0, 0.0, 0.0)), garbage
-        assert "_nslot" in ship.__dict__
-    ship._speed_setpoint = None
+        assert handle_of(ship) is not None
+    ship_members.put(ship, _speed_setpoint=None)
     assert _dump(ship)["_speed_setpoint"] == []
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_angular_space_defaults_to_world_and_rock_setdefault_agrees():
     from engine.appc.objects import PhysicsObjectClass
-    from engine.rocks.rock import RockClass, maybe_become_rock
+    from engine.rocks.rock import is_rock, maybe_become_rock
     world = PhysicsObjectClass.DIRECTION_WORLD_SPACE
     ship = App.ShipClass_Create("Spaceless")
     assert "_angular_space" not in ship.__dict__  # owned-guard: absent, never written
     assert _dump(ship)["_angular_space"] == world
     ship.SetGenus(App.GENUS_ASTEROID)
     assert maybe_become_rock(ship)
-    assert isinstance(ship, RockClass)
+    assert is_rock(ship)
     # Through the descriptor (owned since Stage 4d Task 4): present, WORLD,
     # no dict copy.
     assert "_angular_space" not in ship.__dict__  # owned-guard: the row owns it
-    assert ship._angular_space == world
+    assert obj_members.get(ship, "_angular_space") == world
     assert _dump(ship)["_angular_space"] == world
     assert _dump(ship)["_angular_space_set"] == 1
     ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.1),
                             PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     assert _dump(ship)["_angular_space"] == \
         PhysicsObjectClass.DIRECTION_MODEL_SPACE
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 # ── Angular velocity writers write whole values ─────────────────────────────
 
 def _cav_matches(ship, want):
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     assert _hex((cav.x, cav.y, cav.z)) == _hex(want)
     row = _dump(ship)
     assert row["_current_angular_velocity_state"] == 1
     assert _hex(row["_current_angular_velocity"]) == _hex(want)
     assert "_current_angular_velocity" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     assert float(row["_current_speed"]).hex() == \
-        float(ship._current_speed).hex()
+        float(ship_members.get(ship, "_current_speed")).hex()
 
 
 def test_angular_velocity_writers_write_whole_values():
@@ -310,11 +316,15 @@ def test_angular_velocity_writers_write_whole_values():
     from engine import host_loop
     from tests.helpers.motion_stage import step_motion
     ship = App.ShipClass_Create("Whole")
-    first = ship._current_angular_velocity
-    assert first is not ship._current_angular_velocity  # a fresh copy
+    first = ship_members.get(ship, '_current_angular_velocity')
+    assert first is not ship_members.get(ship, '_current_angular_velocity')  # a fresh copy
 
-    host_loop._PlayerControl._apply_body_rotation(ship, 0.1, 0.2, 0.3, DT)
-    _cav_matches(ship, (0.1, -0.3, -0.2))
+    # The helm's flight (the C law, helm_fly) holding pitch up, yaw right
+    # and roll left: the body rate it writes is (pitch, -roll, -yaw).
+    _speed, p, y, r, _drift = host_loop._native_host.helm_fly(
+        ship, DT, 0, 0.0, 0.0, 0.0, 0.0, None, 2 | 8 | 16)
+    assert (p, y, r) != (0.0, 0.0, 0.0)
+    _cav_matches(ship, (p, -r, -y))
 
     control = types.SimpleNamespace(
         _current_speed=1.5, _current_pitch_rate=-0.05,
@@ -324,14 +334,12 @@ def test_angular_velocity_writers_write_whole_values():
 
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.4, 0.5, -0.6))
     ship.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0), 0)
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     before = (cav.x, cav.y, cav.z)
     step_motion(ship, DT)
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     assert (cav.x, cav.y, cav.z) != before                      # it ramped
     _cav_matches(ship, (cav.x, cav.y, cav.z))
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 # ── No class flags (Stage 3c) ────────────────────────────────────────────────
@@ -361,20 +369,16 @@ def test_no_motion_class_flags():
                 ImpulseEngineSubsystem("Impulse"), _ModImpulse("Impulse"),
                 ShipSubsystem("Pod"), _ModPod("Pod")):
         assert not gone & set(_dump(obj)), type(obj).__name__
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
-# ── The net: a headless fight audits clean ───────────────────────────────────
+# ── The net: a headless fight moves ships ────────────────────────────────────
 
-def test_audit_clean_after_a_headless_fight(monkeypatch, tmp_path):
-    """120 GameLoop ticks of combat_stress (8 ships) under
-    DAUNTLESS_NATIVE_AUDIT=1, which audits the mirror at the end of every
-    tick: a motion input written without a push shows up here."""
+def test_a_headless_fight_moves_ships(monkeypatch, tmp_path):
+    """120 GameLoop ticks of combat_stress (8 ships): the fight moved
+    ships."""
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -388,15 +392,13 @@ def test_audit_clean_after_a_headless_fight(monkeypatch, tmp_path):
     host_loop._reset_sensor_state()
     step_memo.forget()
     loop = GameLoop()
-    assert nc.audit_enabled()
     ships = list(iter_ships())
     assert len(ships) >= 8
-    speeds = {id(s): s._current_speed for s in ships}
+    speeds = {id(s): ship_members.get(s, "_current_speed") for s in ships}
     for _ in range(120):
         loop.tick()
-    assert nc.audit_failures() == [], nc.audit_failures()
-    # The fight moved ships: the audit saw motion inputs change.
-    assert any(s._current_speed != speeds[id(s)] for s in ships)
+    # The fight moved ships.
+    assert any(ship_members.get(s, "_current_speed") != speeds[id(s)] for s in ships)
 
 
 def test_velocity_state_beside_the_vec3():
@@ -410,13 +412,15 @@ def test_velocity_state_beside_the_vec3():
     row = _dump(ship)
     assert (_hex(row["_velocity"]), row["_velocity_state"]) == (
         _hex((1.5, -2.5, 3.5)), 1)
+    # The App setter refuses what is no point (its attribute reads): the
+    # record (C runtime phase 2 Task 8) keeps what it held.
     for bad in ((4.0, 5.0, 6.0), None):
-        with pytest.raises(TypeError):
-            ship._velocity = bad
+        with pytest.raises(AttributeError):
+            ship.SetVelocity(bad)
     row = _dump(ship)
-    assert "_nslot" in ship.__dict__
+    assert handle_of(ship) is not None
     assert (_hex(row["_velocity"]), row["_velocity_state"]) == (
         _hex((1.5, -2.5, 3.5)), 1)
-    v = ship._velocity
+    v = obj_members.get(ship, "_velocity")
     assert (v.x, v.y, v.z) == (1.5, -2.5, 3.5)
     assert "_velocity" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)

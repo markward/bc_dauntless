@@ -84,7 +84,7 @@ struct World {
         m.set_i(s, Field::weapon_kind, kind);
         m.set_i(s, Field::_is_on, 1);
         m.set_f(s, Field::_power_factor, 1.0);
-        m.set_i(s, Field::_power_level, 2);
+        if (kind == 1) m.set_i(s, Field::_power_level, 2);
         m.set_f(s, Field::_max_condition, 100.0);
         m.set_f(s, Field::_condition, 100.0);
         if (ship_h != -1) {
@@ -106,15 +106,20 @@ struct World {
         m.set_ref(b, Field::_parent_subsystem, sys);
         m.set_f(b, Field::_max_condition, 100.0);
         m.set_f(b, Field::_condition, 100.0);
-        m.set_f(b, Field::_charge_level, 5.0);
-        m.set_f(b, Field::_max_charge, 5.0);
-        m.set_f(b, Field::_recharge_rate, 0.3);
-        m.set_f(b, Field::_normal_discharge_rate, 1.0);
-        m.set_i(b, Field::_num_ready, 1);
-        m.set_i(b, Field::_max_ready, 1);
-        m.set_f(b, Field::_reload_delay, 4.0);
-        m.set_floats(b, Field::_reload_timers, {-1.0});
-        m.set_floats(b, Field::_reload_advanced_at, {0.0});
+        // Its kind's fields only (a row is one kind: C runtime phase 2
+        // Task 11's weapon kind records).
+        if (sk + 4 != 8) {
+            m.set_f(b, Field::_charge_level, 5.0);
+            m.set_f(b, Field::_max_charge, 5.0);
+            m.set_f(b, Field::_recharge_rate, 0.3);
+            m.set_f(b, Field::_normal_discharge_rate, 1.0);
+        } else {
+            m.set_i(b, Field::_num_ready, 1);
+            m.set_i(b, Field::_max_ready, 1);
+            m.set_f(b, Field::_reload_delay, 4.0);
+            m.set_floats(b, Field::_reload_timers, {-1.0});
+            m.set_floats(b, Field::_reload_advanced_at, {0.0});
+        }
         auto kids = m.get_ids(sys, Field::_children);
         kids.push_back(b);
         m.set_ids(sys, Field::_children, kids);
@@ -548,25 +553,8 @@ TEST(K0Charging, PulseDepleteStopsThenWatcherLine) {
     EXPECT_TRUE(q.w.entries(r).empty());
     EXPECT_EQ(q.w.m.get_i(q.p, Field::_firing), 0);
     EXPECT_EQ(q.w.m.get_ref(q.p, Field::_target), -1);
-    EXPECT_FALSE(q.w.m.subsystem(q.p)->target_offset_set);
+    EXPECT_FALSE(q.w.m.subsystem(q.p)->weapon().target_offset_set);
     q.w.k.end();
-}
-
-TEST(K0Charging, PulseWatcherNotOwnedIsRefused) {
-    // `_watch_checks` WATCH_ALWAYS (-1): a watcher the weapon does not own
-    // (a subclass, another weapon's) runs its own `_update` -- the whole
-    // weapon is refused, decided before any write.
-    Pulse q(0.5);
-    q.w.m.set_i(q.p, Field::_watch_checks, -1);
-    const K0Step s = step_pulse(q.w.m, q.p, kDt);
-    ASSERT_TRUE(s.refusal);
-    EXPECT_EQ(*s.refusal, K0Reason::Watcher);
-    EXPECT_TRUE(s.writes.empty());
-    q.w.k.begin({q.ship}, kDt, kNow);
-    EXPECT_EQ(q.w.run(), (V{"DONE"}));
-    EXPECT_EQ(q.w.refusals(), (V{"watcher 1"}));
-    EXPECT_EQ(q.w.m.get_f(q.p, Field::_cooldown_remaining), 0.5);
-    EXPECT_STREQ(k0_reason_name(K0Reason::Watcher), "watcher");
 }
 
 TEST(K0Charging, AnIdenticalWatcherValueIsNotLogged) {
@@ -888,18 +876,18 @@ TEST(K0Charging, EachRefusalReasonIsReportedOnce) {
     // DONE's refused_new: the reasons counted for the first time since
     // reset_counts, one bit each (the driver logs one line per reason).
     Pulse q(0.5);
-    q.w.m.set_i(q.p, Field::_watch_checks, -1);  // watcher
-    q.w.k.begin({-1, q.ship}, kDt, kNow);         // no_row
+    q.w.m.set_ref(q.p, Field::_parent_subsystem, kRefUnrepresentable);  // parent
+    q.w.k.begin({-1, q.ship}, kDt, kNow);                                 // no_row
     K0Record r = q.w.k.next();
     EXPECT_EQ(r.refused_new,
               (1u << static_cast<int>(K0Reason::NoRow)) |
-                  (1u << static_cast<int>(K0Reason::Watcher)));
+                  (1u << static_cast<int>(K0Reason::Parent)));
     q.w.k.end();
     q.w.k.begin({-1, q.ship}, kDt, kNow);
     r = q.w.k.next();
     EXPECT_EQ(r.refused_new, 0u);  // already reported
     q.w.k.end();
-    EXPECT_EQ(q.w.refusals(), (V{"no_row 2", "watcher 2"}));
+    EXPECT_EQ(q.w.refusals(), (V{"no_row 2", "parent 2"}));
     q.w.k.reset_counts();
     q.w.k.begin({-1}, kDt, kNow);
     EXPECT_EQ(q.w.k.next().refused_new,
@@ -1313,7 +1301,7 @@ TEST(K0Charging, Protocol) {
     EXPECT_FALSE(w.k.open());
     EXPECT_STREQ(k0_kind_name(K0Kind::HOLD_STOP), "HOLD_STOP");
     EXPECT_EQ(static_cast<int>(K0Kind::kCount), 5);  // no RUN_PYTHON
-    EXPECT_EQ(static_cast<int>(K0Reason::kCount), 9);  // no override, audit
+    EXPECT_EQ(static_cast<int>(K0Reason::kCount), 8);  // no override, audit, watcher
     EXPECT_STREQ(k0_reason_name(K0Reason::NotWeaponSystem), "not_weapon_system");
     EXPECT_STREQ(k0_reason_name(K0Reason::SlotHeal), "slot_heal");
 }
@@ -1339,8 +1327,8 @@ TEST(K0Charging, UndoRestoresAPulseStopsRefAndOffset) {
     EXPECT_EQ(q.w.m.get_i(q.p, Field::_depleted), 0);
     EXPECT_EQ(q.w.m.get_ref(q.p, Field::_target), q.ship);
     const SubsystemRow& r = *q.w.m.subsystem(q.p);
-    EXPECT_TRUE(r.target_offset_set);
-    EXPECT_EQ(r._target_offset, (Vec3{1.0, 2.0, 3.0}));
+    EXPECT_TRUE(r.weapon().target_offset_set);
+    EXPECT_EQ(r.weapon()._target_offset, (Vec3{1.0, 2.0, 3.0}));
     EXPECT_EQ(q.w.m.get_f(q.p, Field::_charge_level), 0.001);
     q.w.k.abandon();
 }

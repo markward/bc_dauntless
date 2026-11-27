@@ -1,5 +1,6 @@
 // native/src/host/set_members.cc -- see set_members.h.
 #include "set_members.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 namespace dauntless::host::set_members {
 
@@ -34,9 +35,9 @@ int init(PyObject* /*self*/, PyObject* args, PyObject* kwargs) {
     return 0;
 }
 
-#define DAUNTLESS_REFUSE(name)                                                   \
-    {name, reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&refuse)), \
-     METH_VARARGS | METH_KEYWORDS, "Refused: SetMembers is read-only."}
+#define DAUNTLESS_REFUSE(name)                                    \
+    {name, cxx_errors::meth<&refuse>(), METH_VARARGS | METH_KEYWORDS, \
+     "Refused: SetMembers is read-only."}
 
 PyMethodDef g_methods[] = {
     DAUNTLESS_REFUSE("pop"),
@@ -54,12 +55,12 @@ PyMethodDef g_methods[] = {
 PyMappingMethods g_mapping = {
     nullptr,     // mp_length: dict's (inherited)
     nullptr,     // mp_subscript: dict's (inherited)
-    refuse_ass,  // mp_ass_subscript: __setitem__ / __delitem__
+    cxx_errors::guarded<&refuse_ass>,  // mp_ass_subscript: __setitem__ / __delitem__
 };
 
 PyNumberMethods g_number = [] {
     PyNumberMethods n{};
-    n.nb_inplace_or = refuse_ior;  // nb_or (m | x, a plain dict) inherited
+    n.nb_inplace_or = cxx_errors::guarded<&refuse_ior>;  // nb_or (m | x, a plain dict) inherited
     return n;
 }();
 
@@ -93,7 +94,7 @@ PyObject* copy_fn(PyObject* /*module*/, PyObject* args) {
 }
 
 PyMethodDef g_copy_def = {
-    "_set_members_copy", &copy_fn, METH_VARARGS,
+    "_set_members_copy", cxx_errors::meth<&copy_fn>(), METH_VARARGS,
     "_set_members_copy(members, cls): a new cls (SetMembers or a subclass) "
     "holding members' items in order. Test-only."};
 
@@ -120,7 +121,7 @@ PyTypeObject* type() {
         t.tp_methods = g_methods;
         t.tp_as_mapping = &g_mapping;
         t.tp_as_number = &g_number;
-        t.tp_init = init;
+        t.tp_init = cxx_errors::guarded<&init>;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
     }

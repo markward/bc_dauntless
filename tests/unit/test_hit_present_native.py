@@ -9,8 +9,10 @@ real headless hulls. This file pins what R9 cannot see:
 * QUIET: a HIT_PRESENT that opens none of its callouts' gates enters no
   Python frame (the drain's delivery included); one that opens a gate
   enters exactly that callout;
-* THE CALLOUTS are looked up on their modules at the call (a patch is
-  called), and nothing else of the deleted Python is (a patched
+* THE CALLOUTS (_play_audio, _emit_smoke) are looked up on their modules
+  at the call (a patch is called); the part check and the severance are
+  their C bodies, called directly (a module patch is not called; checkpoint
+  A sweep A2); nothing else of the deleted Python is (a patched
   hit_vfx.spawn / host_io.world_to_body is not);
 * THE SWALLOW keeps hit_feedback.present's scope: a row instance that is
   not an InstanceId raises TypeError where the deleted Python's first
@@ -30,12 +32,10 @@ real headless hulls. This file pins what R9 cannot see:
 Real ships (tests/helpers/sdk_ai_world) and real headless hull instances
 (tests/helpers/headless_models.py), through the R9 corpus' World.
 """
-import contextlib
+from tests.helpers import swallow_observer
 import sys
 
 import pytest
-
-import App
 
 try:
     import _dauntless_host as _h
@@ -49,38 +49,18 @@ pytestmark = pytest.mark.skipif(
 from engine import dev_mode  # noqa: E402
 from engine.appc import effect_queue as eq  # noqa: E402
 from engine.appc import (hit_feedback, hull_breakup, hull_hit_smoke,  # noqa: E402
-                         hull_wear, part_severance)
+                         hull_wear)
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers import contract_vectors as cv  # noqa: E402
 from tests.helpers import game_clock  # noqa: E402
+from tests.helpers import part_check  # noqa: E402
 from tests.helpers import hit_present_corpus as corpus  # noqa: E402
 from tests.helpers import presentation_observer  # noqa: E402
 
 
-@contextlib.contextmanager
-def _world(mp):
-    """The R9 corpus' World (real ships, real hulls), the player P, the
-    eligible ships marked, the clock pinned at 0; nothing spied."""
-    from engine.core.game import Game, _set_current_game
-    from tests.helpers.headless_models import Models
-    corpus._reset()
-    App.g_kSetManager._sets.clear()
-    try:
-        with Models(mp) as models:
-            w = corpus.World(mp, models)
-            w.raise_after_wear = False
-            game = Game()
-            game.SetPlayer(w.ships["P"])
-            _set_current_game(game)
-            corpus.set_eligible(
-                w, [lb for lb, v in corpus.SHIPS.items() if v[2]])
-            game_clock.pin(mp, 0.0)
-            yield w
-    finally:
-        corpus._reset()
-        _set_current_game(None)
-        App.g_kSetManager._sets.clear()
+#: The R9 corpus' World, nothing spied (hit_present_corpus.world).
+_world = corpus.world
 
 
 def _hit(w, ship, shape, weapon, **kw):
@@ -88,8 +68,7 @@ def _hit(w, ship, shape, weapon, **kw):
 
 
 def _deliver(inputs):
-    eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(**inputs))
-    eq.boundary()
+    corpus.deliver(None, inputs)
 
 
 def _python_calls(fn):
@@ -156,8 +135,10 @@ def test_the_drain_api_and_the_python_body_are_gone():
 
 # ── The callouts ─────────────────────────────────────────────────────────────
 
-def test_each_callout_is_looked_up_at_its_call(monkeypatch):
-    """A patch made after hit_feedback's import is the one called; the
+def test_audio_is_looked_up_and_the_part_check_is_c(monkeypatch):
+    """An audio patch made after hit_feedback's import is the one called;
+    the part check and the severance are C bodies, seen at their TEST-ONLY
+    observers (tests/helpers/part_check.py; checkpoint A sweep A2); the
     deleted Python internals are not called (a patched hit_vfx.spawn /
     host_io.world_to_body is not obeyed: presentation internals are no mod
     surface)."""
@@ -168,12 +149,12 @@ def test_each_callout_is_looked_up_at_its_call(monkeypatch):
         monkeypatch.setattr(hit_feedback, "_play_audio",
                             lambda s, p, wt=None: seen.append(
                                 ("audio", int(s), (p.x, p.y, p.z), wt)))
-        monkeypatch.setattr(hull_breakup, "after_wear",
-                            lambda ship, iid: seen.append(
-                                ("wear", w.labels.get(ship))))
-        monkeypatch.setattr(part_severance, "record_hit",
-                            lambda ship, iid, bp, a: seen.append(
-                                ("sever", w.labels.get(ship), a)))
+        part_check.after_wear(
+            monkeypatch, lambda ship, iid: seen.append(
+                ("wear", w.labels.get(ship))))
+        part_check.record_hit(
+            monkeypatch, lambda ship, iid, bp, a: seen.append(
+                ("sever", w.labels.get(ship), a)))
         monkeypatch.setattr(hit_vfx, "spawn",
                             lambda *a, **k: seen.append("spawn"))
         monkeypatch.setattr(host_io, "world_to_body",
@@ -182,6 +163,56 @@ def test_each_callout_is_looked_up_at_its_call(monkeypatch):
         _deliver(_hit(w, "E", "hull_big", "torpedo"))
     assert seen == [("audio", 1, (21.0, -1.0, 0.5), "torpedo"),
                     ("wear", "E"), ("sever", "E", 120.0)], seen
+
+
+def test_the_part_check_is_the_c_body_not_the_module_patch(monkeypatch):
+    """Option A (Ruling OVR-1; checkpoint A sweep A2): a structural hull
+    hit's part check is hull_breakup.after_wear's C body, called directly,
+    so a patch of the module's ``after_wear`` is not called by HIT_PRESENT;
+    the C body ran (its first by-name ask, damage_geometry.
+    breakables_allowed_for, saw the ship); a Python caller reaches the
+    patch."""
+    from engine.appc import damage_geometry
+    patched, asked = [], []
+    with _world(monkeypatch) as w:
+        monkeypatch.setattr(hull_breakup, "after_wear",
+                            lambda *a, **k: patched.append(a))
+        monkeypatch.setattr(damage_geometry, "breakables_allowed_for",
+                            lambda ship: asked.append(ship) or False)
+        ship = w.ships["E"]
+        game_clock.set_time(2.0)
+        _deliver(_hit(w, "E", "hull_big", "torpedo"))
+        assert patched == []
+        assert asked == [ship]
+        hull_breakup.after_wear(ship, None)
+        assert patched == [(ship, None)]
+
+
+def test_severance_is_the_c_record_hit_not_the_module_patch(monkeypatch):
+    """Option A (checkpoint A sweep A2): HIT_PRESENT's severance is
+    part_severance.record_hit's C body, called directly: E rigged as a Bird
+    of Prey and struck on its starboard wing (+x), the patch is not called
+    and the wing's part damage grows by the absorbed hull; a Python caller
+    reaches the patch. The starboard wing's NIF node is "left wing01": a 3ds
+    Max clone suffix, not anatomy (its geometry spans X +12.4..+102.6;
+    engine/appc/articulation.py)."""
+    from engine.appc import part_severance
+    from tests.helpers import art_members
+    patched = []
+    with _world(monkeypatch) as w:
+        ship = w.ships["E"]
+        art_members.set_leaf(ship, "birdofprey")
+        art_members.put(ship, poses={})
+        monkeypatch.setattr(part_severance, "record_hit",
+                            lambda *a, **k: patched.append(a))
+        before = part_severance.damage_on(ship, "left wing01")
+        game_clock.set_time(2.0)
+        _deliver(_hit(w, "E", "hull_big", "torpedo", point=(0.8, 0.0, -0.4)))
+        assert patched == []
+        assert part_severance.damage_on(ship, "left wing01") == (
+            pytest.approx(before + 120.0))
+        part_severance.record_hit(ship, None, (80.0, 0.0, -40.0), 1.0)
+        assert patched == [(ship, None, (80.0, 0.0, -40.0), 1.0)]
 
 
 def test_a_bad_instance_keeps_the_old_swallow_scope(monkeypatch):
@@ -195,15 +226,14 @@ def test_a_bad_instance_keeps_the_old_swallow_scope(monkeypatch):
     logged = []
     events = []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(dev_mode, "log_swallowed",
-                            lambda ctx, exc: logged.append(
-                                (ctx, type(exc).__name__)))
+        swallow_observer.intercept(monkeypatch,
+                                   lambda ctx, exc: logged.append(
+                                       (ctx, type(exc).__name__)))
         monkeypatch.setattr(hit_feedback, "_play_audio",
                             lambda *a: events.append("audio"))
         presentation_observer.add(monkeypatch,
                                   lambda kind, *a: events.append(kind))
-        fid = nc._fid("obj_iid")
-        _h.combat_set_i(nc.slot(w.ships["P"]), fid, -2)
+        _h.object_set_iid(w.ships["P"], -2)
         _deliver(_hit(w, "P", "hull", "torpedo"))
         assert logged == [("hit_feedback.dispatch", "TypeError")]
         assert events == ["hit_present", "hit_present_done"], events
@@ -228,9 +258,15 @@ def test_a_raising_callout_ends_the_body_but_not_the_drain(monkeypatch):
     from engine.appc import camera_shake
     logged, events = [], []
     with _world(monkeypatch) as w:
+        swallow_observer.intercept(monkeypatch,
+                                   lambda ctx, exc: logged.append(
+                                       (ctx, type(exc).__name__)))
+
+        # Option A (Ruling OVR-1 slice 4f): the body's swallow is the C
+        # log, never a patch of the Python name.
+        patched = []
         monkeypatch.setattr(dev_mode, "log_swallowed",
-                            lambda ctx, exc: logged.append(
-                                (ctx, type(exc).__name__)))
+                            lambda *a, **k: patched.append(a))
 
         def boom(*a):
             raise ValueError("audio")
@@ -239,6 +275,7 @@ def test_a_raising_callout_ends_the_body_but_not_the_drain(monkeypatch):
                                   lambda kind, *a: events.append(kind))
         _deliver(_hit(w, "P", "hull", "collision"))
         assert logged == [("hit_feedback.dispatch", "ValueError")]
+        assert patched == []
         assert "hit_vfx" in events and events[-1] == "hit_present_done"
         assert "damage_decal_add" not in events
         assert camera_shake.get_energy() == 0.0
@@ -286,8 +323,8 @@ def test_the_view_point_is_shifted_by_the_instances_own_view_offset(
 def test_the_pending_table_holds_its_ship_until_sent(monkeypatch):
     sent = []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(hull_breakup, "after_wear",
-                            lambda ship, iid: sent.append(w.labels.get(ship)))
+        part_check.after_wear(
+            monkeypatch, lambda ship, iid: sent.append(w.labels.get(ship)))
         ship = w.ships["F"]
         game_clock.set_time(1.0)
         _deliver(_hit(w, "F", "hull", "phaser"))   # emitted: flushed at once
@@ -317,8 +354,8 @@ def test_the_pending_table_holds_its_ship_until_sent(monkeypatch):
 def test_drain_keeps_insertion_order(monkeypatch):
     sent = []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(hull_breakup, "after_wear",
-                            lambda ship, iid: sent.append(w.labels.get(ship)))
+        part_check.after_wear(
+            monkeypatch, lambda ship, iid: sent.append(w.labels.get(ship)))
         for label, t in (("R", 1.0), ("E", 1.01), ("F", 1.02)):
             game_clock.set_time(t)
             _deliver(_hit(w, label, "hull", "phaser"))
@@ -489,17 +526,20 @@ def test_an_empty_flush_after_a_reset_in_a_delivery_drops_the_errors(
     """Python's flush on an empty queue after a reset() inside a delivery
     was a new outermost flush: the outer batch's collected error was
     dropped, so (strict, under pytest) nothing raised."""
-    table = list(eq._DELIVER)
+    # FIRE_SOUND and LOOP_STOP are delivered natively (C runtime phase 2
+    # Task 11): the drain's TEST-ONLY stub stands in for them, as the
+    # `_DELIVER` entries did.
+    from tests.helpers.hit_present_spy import stub_every_delivery
 
-    def boom(*ops):
-        raise ValueError("first")
-
-    def swap(*ops):
-        eq.reset()
-        eq.flush()
-    table[eq.FIRE_SOUND] = boom
-    table[eq.LOOP_STOP] = swap
-    monkeypatch.setattr(eq, "_DELIVER", tuple(table))
+    def stub(kind, ops):
+        if kind == eq.FIRE_SOUND:
+            raise ValueError("first")
+        if kind == eq.LOOP_STOP:
+            eq.reset()
+            eq.flush()
+            return None
+        return NotImplemented
+    stub_every_delivery(monkeypatch, stub)
     eq.post(eq.FIRE_SOUND, None)
     eq.post(eq.LOOP_STOP, None)
     eq.flush()                          # no stale error raised
@@ -536,7 +576,7 @@ def test_drain_sends_the_live_entry_a_callout_grew(monkeypatch):
             if w.labels.get(ship) == "R":
                 game_clock.set_time(1.12)            # not emitted: merged
                 _deliver(_hit(w, "E", "hull", "phaser"))
-        monkeypatch.setattr(hull_breakup, "after_wear", after_wear)
+        part_check.after_wear(monkeypatch, after_wear)
         hull_wear.drain(5.0)
         sent = [a[4] for kind, a in rows if kind == "hull_damage_add_body"]
         assert len(sent) == 2, rows
@@ -555,8 +595,8 @@ def test_drain_raises_keyerror_when_a_callout_took_a_later_entry(
         base = sys.getrefcount(ship_e)
         _two_held(w)
         assert sys.getrefcount(ship_e) == base + 1        # the table's
-        monkeypatch.setattr(
-            hull_breakup, "after_wear",
+        part_check.after_wear(
+            monkeypatch,
             lambda ship, iid: hull_wear.reset()
             if w.labels.get(ship) == "R" else None)
         with pytest.raises(KeyError):
@@ -577,7 +617,7 @@ def test_severance_reads_eligibility_after_a_callout_that_grows_the_table(
     the callout, at the deleted Python's time (is_eligible there), through
     the row's handle: no record_hit once flipped, one without (the
     control)."""
-    from engine.appc import damage_eligibility, part_severance
+    from engine.appc import damage_eligibility
     from engine.appc.objects import ObjectClass
     born, hits = [], []
     with _world(monkeypatch) as w:
@@ -585,10 +625,10 @@ def test_severance_reads_eligibility_after_a_callout_that_grows_the_table(
             born.extend(ObjectClass() for _ in range(5000))
             if flip:
                 damage_eligibility.reset()
-                nc._k4_mark([])
+                _h.test_k4_mark([])
         monkeypatch.setattr(hit_feedback, "_play_audio", audio)
-        monkeypatch.setattr(part_severance, "record_hit",
-                            lambda ship, *a: hits.append(w.labels.get(ship)))
+        part_check.record_hit(
+            monkeypatch, lambda ship, *a: hits.append(w.labels.get(ship)))
         game_clock.set_time(1.0)
         _deliver(_hit(w, "E", "hull", "torpedo"))
     assert len(born) == 5000
@@ -617,13 +657,10 @@ def test_the_callouts_iid_equals_the_session_maps(monkeypatch):
     """HIT_PRESENT hands after_wear and record_hit a fresh InstanceId object
     per call; it equals (and hashes as) the session map's own object, as
     the deleted Python's same object did, for every call."""
-    from engine.appc import part_severance
     got = []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(hull_breakup, "after_wear",
-                            lambda ship, iid: got.append(iid))
-        monkeypatch.setattr(part_severance, "record_hit",
-                            lambda ship, iid, *a: got.append(iid))
+        part_check.after_wear(monkeypatch, lambda ship, iid: got.append(iid))
+        part_check.record_hit(monkeypatch, lambda ship, iid, *a: got.append(iid))
         for t in (1.0, 1.5):
             game_clock.set_time(t)
             _deliver(_hit(w, "E", "hull", "torpedo"))
@@ -644,18 +681,21 @@ def test_the_split_guard_holds_across_equal_instance_ids(monkeypatch):
             "total_voxels": 9, "centroid": (0.0, 0.0, 0.0),
             "bounds_min": (-1.0, -1.0, -1.0), "bounds_max": (1.0, 1.0, 1.0),
             "radius_gu": 1.0}
-    spawned = []
+    # The split is C (Task 12 slice 3d): a sub-floor piece (no instance)
+    # bursts once per spawn, seen at the renderer facade; the checks are
+    # a window apart, so both run.
+    bursts = []
     monkeypatch.setattr(host_io, "hull_split_parts", lambda iid: [dict(part)])
-    monkeypatch.setattr(hull_breakup, "_spawn_components",
-                        lambda ship, iid, comps, *a: spawned.append(
-                            [sorted(c["parts"]) for c in comps]))
+    monkeypatch.setattr(host_io, "breach_burst",
+                        lambda iid, c, scale: bursts.append(c))
     ship = ShipClass()
+    ship.SetRadius(10.0)                          # above the Galor gate
     try:
-        hull_breakup._split(ship, _h.InstanceId())
-        hull_breakup._split(ship, _h.InstanceId())   # equal, not the same
+        hull_breakup.after_wear(ship, _h.InstanceId(), now=0.0)
+        hull_breakup.after_wear(ship, _h.InstanceId(), now=1.0)  # equal iid
     finally:
         hull_breakup.reset()
-    assert spawned == [[[7]]]
+    assert bursts == [(0.0, 0.0, 0.0)]
 
 
 # ── Install checks and the swallow's traceback (D5 review Nits 2, 3) ─────────
@@ -666,8 +706,8 @@ def test_the_swallowed_error_keeps_its_traceback(monkeypatch):
     exc_info renders where it was raised)."""
     got = []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(dev_mode, "log_swallowed",
-                            lambda ctx, exc: got.append((ctx, exc)))
+        swallow_observer.intercept(monkeypatch,
+                                   lambda ctx, exc: got.append((ctx, exc)))
 
         def boom(*a):
             raise ValueError("audio")

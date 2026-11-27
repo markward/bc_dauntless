@@ -27,6 +27,7 @@ import pytest
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers import ship_members
 
 FRONT = 0
 
@@ -35,7 +36,7 @@ def _ship_at_yellow(face_max=1000.0):
     ship = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(20000.0)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxCondition(100.0)
     for f in range(ShieldSubsystem.NUM_SHIELDS):

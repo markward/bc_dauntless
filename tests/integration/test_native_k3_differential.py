@@ -49,6 +49,7 @@ can_detect latch, the incoming-torpedo table) and the full call and event
 logs; they must be equal. The native arm's kernel records are tallied, and
 every branch spec §7 lists must have happened IN THE KERNEL.
 """
+from tests.helpers import ship_members
 import random
 import time
 
@@ -75,12 +76,14 @@ from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from engine.systems import frames
 from tests.helpers import bc_assets, headless_mission, oracle_k4
+from tests.helpers import driver_hooks  # noqa: E402
 from tests.helpers.k1_fight import (ORACLE, install_oracles,
                                     native_damage_done)
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     check_no_refusals,
                                     check_native_attributions,
+                                    check_registered,
                                     check_weapon_state_paths, compare, face,
                                     fire, nebula_around, presented,
                                     round_trips, seed_every_rng, subsystems,
@@ -189,7 +192,6 @@ def _move_to(ship, pSet, at):
 
 class _Scene:
     def __init__(self, mp, env, odd_hull_box):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
         nc.reset()
         App.g_kTimerManager._time = 0.0
@@ -223,10 +225,10 @@ class _Scene:
         for s in self.ships:
             s.SetRadius(RADIUS)
             if s.GetName() in BOXED:
-                s._shield_hull_box = HULL_BOX
+                ship_members.put(s, _shield_hull_box=HULL_BOX)
         self.by_name = {s.GetName(): s for s in self.ships}
         # Its box centre's length is one where `** 0.5` and sqrt differ.
-        self.by_name["SB-2"]._shield_hull_box = odd_hull_box
+        ship_members.put(self.by_name["SB-2"], _shield_hull_box=odd_hull_box)
         for s in self.ships:
             if s.GetContainingSet() is self.qb:
                 face(s, self.foe(random.Random(SEED + 2), s))
@@ -235,7 +237,7 @@ class _Scene:
                    "max_count", MAX_ELIGIBLE)
         step_memo.forget()
         nc.configure(env)
-        assert nc._enabled
+        assert nc._h.combat_live()
         self.native = env is ON
         if env is ORACLE:
             install_oracles(mp)
@@ -247,8 +249,11 @@ class _Scene:
         self.rec = Recorder(mp, self.ships, self.by_name["Enemy-4"],
                             native=self.native)
         if self.native:
-            self.rec.tally = K3Tally(_h.combat_k3_next)
-            mp.setattr(_h, "combat_k3_next", self.rec.tally)
+            # The K3 driver is C (T20 slice 20-I2b): the tally wraps the
+            # driver's "k3.next" hook point (tests/helpers/driver_hooks.py).
+            self.rec.tally = K3Tally(driver_hooks.current("k3.next")
+                                     or _h.combat_k3_next)
+            driver_hooks.hook(mp, "k3.next", self.rec.tally)
 
     def close(self):
         for name in ("Ona1", "Ona2", "Starbase12"):
@@ -468,10 +473,7 @@ class _Scene:
                     self.op(rng)
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        self.audit = []
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert not _h.combat_k3_open()
         self.counts = nc.counts()
         end = nc.damage_counts()
@@ -493,7 +495,6 @@ def _both(monkeypatch, odd_hull_box, ticks_per_frame, ticks=TICKS,
                 projectiles._active.clear()
     ref, nat = runs
     compare(ref.rec, nat.rec)
-    assert nat.audit == [], nat.audit
     assert ref.counts.get("k3_runs", 0) == 0, ref.counts
     assert ref.counts.get("k4_runs", 0) == 0, ref.counts
     # The reference's damage was Python's: the native chain did nothing
@@ -542,8 +543,11 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
     # walked the ships' tubes with no WALK_START record (Task 1). A torpedo
     # fight: no beam sustains or batched contacts (measured 0).
     check_native_attributions(nat.counts, nat.rec.tally)
-    # K0 charged and reloaded every weapon, writes were C-applied and
-    # scalar pushes made in one call (native weapon state).
+    # Every torpedo was numbered at its registration, the tubes' too
+    # (the launch's observer; checkpoint A sweep A8a).
+    check_registered(ref.rec)
+    check_registered(nat.rec)
+    # K0 charged and reloaded every weapon (native weapon state).
     check_weapon_state_paths(nat.counts)
     assert nat.counts["k1_logged"]["walk_start"] > 0, round_trips(
         nat.counts)

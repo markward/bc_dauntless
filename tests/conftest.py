@@ -846,6 +846,11 @@ def pytest_configure(config):
         "(tests/helpers/gate_tiers.is_ordered)")
     config.addinivalue_line(
         "markers",
+        "expects_sensor_refusal: a sensor query the native kernel does not "
+        "answer is this test's subject (tests/helpers/sensor_refusals.py "
+        "no_sensor_refusals lets it through, and fails if none happened)")
+    config.addinivalue_line(
+        "markers",
         "deep: runs only in the full gate (scripts/gate_full.sh); set from "
         "the GENERATED tests/gate_tiers/deep_pytest.txt, never by hand. The "
         "merge gate (scripts/gate_merge.sh) runs -m 'not deep'")
@@ -997,9 +1002,33 @@ def pytest_collection_modifyitems(config, items):
 # forward-leakable state. It deliberately does NOT clear g_kSetManager._sets or
 # the model-property templates: module-scoped fixtures (e.g.
 # test_galaxy_hardpoint_emitters.galaxy_ship) build a ship once and rely on
-# those persisting across the file's tests. Because it runs before
-# explicitly-requested fixtures, it cleans the *previous* test's leaks without
-# clobbering the current test's own setup.
+# those persisting across the file's tests (the sets a function-scoped test
+# made are deleted at its own teardown: THE SETS A TEST MADE, below). Because
+# it runs before explicitly-requested fixtures, it cleans the *previous*
+# test's leaks without clobbering the current test's own setup.
+#
+# THE SETS A TEST MADE (T20 slice 20-Xa P2) are told apart by WHEN they
+# appeared: every higher-scoped fixture is set up before any function-scoped
+# one, so the sets present when _isolate_engine_globals runs are the session /
+# module / class fixtures' (and older); one present at the test's teardown
+# that was not is the test's own (its body or a function-scoped fixture), and
+# _guard_engine_classes's teardown DELETES it through the engine's own set
+# delete (SetManager.delete_sets: the objects released and their AI trees
+# torn down, as a mission load's DeleteAllSets does; a bare `del` would root
+# the SDK's module tables -- ConditionIncomingTorps.g_dInternalInstances --
+# for the rest of the process). When any set dict was written
+# in the test's window (the proximity epoch moved: every _SetDict write, on
+# any manager, is a proximity door; a test's own fixture that made and
+# cleared its sets leaves no other trace), or between two tests (a module
+# fixture's teardown), its objects may be cyclic garbage: collected there,
+# after the reset unpinned them. Otherwise a LATER test's allocations
+# collect them inside that test's window (their frees land in its
+# pending-free count), and a set left in place keeps its ships past the next
+# forget_rows (a later step scan meets row-less ships: `scan_excluded
+# no_row`). Pinned by tests/unit/test_conftest_drops_function_scoped_sets.py.
+# (No opt-out: the one test that seemed to need one, test_ai_walk_vectors_
+# launch's k1 case, replays byte-identical once the drop is the engine's
+# delete; T20 slice 20-Xa fix round 1.)
 _last_roster_count = [None]
 
 
@@ -1037,12 +1066,18 @@ def _reset_leakable_engine_globals():
     import _dauntless_host
     from engine.core import ids as _ids_scan
     from engine.appc.ships import ShipClass as _ShipClass
-    # A ship's `_ai` by attribute: the row owns it since Stage 7c Task 3 (a
-    # `__dict__` read would see nothing); only ShipClass (rocks included)
-    # declares it.
+    # A ship's AI root read from its native record by C (C runtime phase 2
+    # Task 13), never through GetAI: a test may leave an instance override
+    # behind. A ship whose row a test freed behind it (a stale handle: its
+    # record refuses to answer) counts as none.
+    def _has_ai(o):
+        try:
+            return _dauntless_host.ship_members(o, "_ai") is not None
+        except (RuntimeError, ValueError):
+            return False
     had_ai_ship = any(
-        isinstance(o, _ShipClass) and getattr(o, "_ai", None) is not None
-        for o in list(_ids_scan._registry.values()))
+        isinstance(o, _ShipClass) and _has_ai(o)
+        for o in _ids_scan.registered_objects())
     dropped = _dauntless_host.aitree_release_walk_state()
     rosters = _dauntless_host.aitree_roster_count()
     rostered = rosters != _last_roster_count[0]
@@ -1102,6 +1137,14 @@ def _reset_leakable_engine_globals_body():
     # reset that raises must fail loudly, or the leak returns silently.
     import engine.host_loop as _hl_mission
     _hl_mission.reset_mission_state(None)
+    # Named waypoints (engine.appc.placement._waypoint_registry): the mission
+    # swap clears them in reset_sdk_globals, which no test reset runs. A
+    # waypoint holds its containing set (the object record's keep, phase 2
+    # Task 8), so a leaked one pinned that set's ships and their AI trees
+    # into every later test (Task 17 fix round 1;
+    # test_conftest_leak_resets g8/h8). NOT swallowed.
+    from engine.appc import placement as _placement
+    _placement._waypoint_registry.clear()
     # SDK MissionLib.CallFunctionWhenConditionChanges keeps (trigger, module,
     # function) per mission id until the SDK's MissionDeleted handler sees the
     # mission object deleted -- which a test's mission never is, so the
@@ -1110,6 +1153,16 @@ def _reset_leakable_engine_globals_body():
     _ml = sys.modules.get("MissionLib")
     if _ml is not None and isinstance(getattr(_ml, "g_dConditionEventTriggers", None), dict):
         _ml.g_dConditionEventTriggers.clear()
+    # The shuttle service takes every shuttle still out (stop its warp, clear
+    # its AI, out of its sets) BEFORE the rows below go, as the game's swap
+    # does before its rows are freed (checkpoint A sweep R1, Ruling CPA-20
+    # (3)): after forget_rows, each shuttle out logged "taking SB12 Shuttle
+    # N out on reset failed ... no native record".
+    try:
+        from engine.systems import shuttle_service as _shuttle_service
+        _shuttle_service.reset()
+    except Exception:
+        pass
     # Native combat mirror: reset, and every C++ row dropped
     # (process-lifetime state). Objects a previous test left alive would keep
     # a stale handle; forget_rows() drops them all at once (one at a time is
@@ -1331,11 +1384,6 @@ def _reset_leakable_engine_globals_body():
     except Exception:
         pass
     try:
-        from engine.systems import shuttle_service as _shuttle_service
-        _shuttle_service.reset()
-    except Exception:
-        pass
-    try:
         from engine.systems import station_hostility as _station_hostility
         _station_hostility.reset()
     except Exception:
@@ -1406,10 +1454,12 @@ def _reset_leakable_engine_globals_body():
         register_input_handlers(ev)
     except Exception:
         pass
-    try:
-        App._next_event_type_id = 1200
-    except Exception:
-        pass
+    # App._next_event_type_id is NOT reset (checkpoint A sweep R1, Ruling
+    # CPA-20 (2)), as reset_mission_state / reset_sdk_globals never reset it:
+    # SDK modules stay imported for the process and keep the numbers they
+    # took (AI/PlainAI/Warp.py:22-23 at import), so restarting the counter
+    # handed a later test's Quick Battle Warp's ET_AI_EXITED_WARP as its
+    # ET_PRELOAD_DONE. The allocator skips BC's fixed ET_* values instead.
     # Undefined-event-type ledger: module-global and reported from an atexit
     # hook, so without this every pytest run ends with a summary block naming
     # the deliberately-undefined ET_* names the hardening tests register.
@@ -1747,19 +1797,18 @@ def _reset_leakable_engine_globals_body():
             _m.reset_for_tests()
     except Exception:
         pass
-    # Global TGObject id -> object registry (engine.core.ids._registry). Every
+    # Global TGObject id -> object registry (THE STRONG TABLE, native/src/host/
+    # object_ids.h; engine.core.ids._registry before Task 8 fix round 1). Every
     # TGObject.__init__ inserts itself and nothing removes it, so the table grows
     # for the whole session. Some SDK object lookups (ObjectClass_GetObject ->
     # get_object_by_id) and the character get-or-create idiom assume an id is
     # *absent* until vivified; a leaked object squatting that id makes a fresh
     # test see a stale/foreign object (auto-vivify returns non-None of the wrong
-    # class). Clearing between tests restores per-test isolation. The _counter is
-    # left monotonic so ids never repeat within a run.
-    try:
-        from engine.core import ids as _ids
-        _ids._registry.clear()
-    except Exception:
-        pass
+    # class). Clearing between tests restores per-test isolation. The counter is
+    # left monotonic so ids never repeat within a run. Unguarded: a failed
+    # clear would leak every object into the next test silently.
+    import _dauntless_host as _ids_host
+    _ids_host.ids_strong_clear()
     # implements() answers from a process-lifetime {class: {name: bool}} cache
     # (engine.core.ids._IMPLEMENTS_CACHE). Its staleness argument is "classes do
     # not gain or lose methods while the game runs" — true in production, false
@@ -1786,34 +1835,17 @@ def _reset_leakable_engine_globals_body():
         _ai_driver._DISPATCH_BY_TYPE.clear()
     except Exception:
         pass
-    # The AI / condition row plans (Stage 9+10 Task A3), Python's and the C
-    # init's, key their class strongly too (native_combat.reset clears them
-    # as well; spec §4.2 A3 names this place).
-    try:
-        from engine.appc import native_combat as _nc_plans
-        _nc_plans.clear_row_plans()
-    except ImportError:
-        pass
     try:
         import _dauntless_host as _h_kind
         if hasattr(_h_kind, "aitree_kind_cache_clear"):
             _h_kind.aitree_kind_cache_clear()
     except ImportError:
         pass
-    # The AI walk's TEST-ONLY phase-key hook (Stage 5a Task 5,
-    # aitree_set_phase_key_fn): k1_fight._deterministic_loop sets it and its
-    # MonkeyPatch clears it; a test that set it by hand must not hand it on.
-    try:
-        import _dauntless_host as _h_phase
-        if hasattr(_h_phase, "aitree_set_phase_key_fn"):
-            _h_phase.aitree_set_phase_key_fn(None)
-        # The walk's TEST-ONLY observer (Stage 5c plan P6,
-        # aitree_set_walk_observer): the walk differential's native side sets
-        # it and clears it; a test that set it by hand must not hand it on.
-        if hasattr(_h_phase, "aitree_set_walk_observer"):
-            _h_phase.aitree_set_walk_observer(None)
-    except ImportError:
-        pass
+    # Every TEST-ONLY seam (an observer, a stand-in body, the fault seam, a
+    # forced flag, a scripted stream) went off above, with the in-flight
+    # tables: tests/helpers/in_flight.py TEST_SEAMS / HELPER_SEAMS, through
+    # IN_FLIGHT_RESETS' clear_test_seams (checkpoint A sweep A8b END-1a;
+    # Rulings CPA-3 D4, CPA-8 OD8; tests/unit/test_seam_clear_drift.py).
     # Pending timers on the game-time and wall-clock timer managers. A test that
     # loads a mission and plays a TGSequence (e.g. E1M2's ScanComplete dialogue,
     # which schedules deferred EnableScanMenu / clear-flag actions) leaves live
@@ -1927,18 +1959,14 @@ def _reset_leakable_engine_globals_body():
         pass
     # The presentation generator (engine/appc/presentation_rng.py): reseeded
     # at every mission load in play, so per test here, for the same reason.
-    # Its TEST-ONLY hooks too (Stage 9+10 D1 review): a script or a draw log
-    # a test left set would answer, or log, every later test's draws.
     try:
         from engine.appc import presentation_rng
         presentation_rng.reset()
-        import _dauntless_host as _presrng_h
-        _presrng_h.presrng_script(None)
-        _presrng_h.presrng_set_log(None)
+        # Its TEST-ONLY hooks (presrng_script, presrng_set_log) are
+        # in_flight.TEST_SEAMS'.
     except Exception:
         pass
-    # Defensive-cloak controller: per-ship DEFENSIVE mode set (mirrors
-    # collision_avoidance's per-tick reconciliation) leaks between tests
+    # Defensive-cloak controller: per-ship DEFENSIVE mode set leaks between tests
     # since nothing else clears it. A ship id surviving from a prior test
     # would suppress tick_all_ai for an unrelated test's ship.
     try:
@@ -2019,14 +2047,8 @@ def _reset_leakable_engine_globals_body():
         unknown_labels.reset()
     except Exception:
         pass
-    # Contact manager: weak-keyed module globals (bands, pending identifications,
-    # the tracked player), so a test that ticks it would otherwise leave bands
-    # and a scheduled identification armed for the next, unrelated test.
-    try:
-        from engine.appc import sensor_contacts
-        sensor_contacts.reset()
-    except Exception:
-        pass
+    # (The contact manager is reset by reset_mission_state above: the ONE
+    # list the mission swap shares.)
     # Mission re-identification guards: the E5M2 Outpost first-identification
     # latch is module-level state, so a test that identifies the Outpost
     # would otherwise leave later tests' Outpost identifications silently
@@ -2045,9 +2067,11 @@ def _reset_leakable_engine_globals_body():
         damage_geometry.reset()
     except Exception:
         pass
-    # ObjectGroup._live: a class-level WeakSet of every live group, used by
-    # ObjectGroup.broadcast_membership to find groups watching an object's
-    # name on every AddObjectToSet/RemoveObjectFromSet. A stale group left
+    # THE GROUP REGISTRY (objects_native.h): every live group, which
+    # ObjectGroup.broadcast_membership walks (the listed ones) to find groups
+    # watching an object's name on every AddObjectToSet/RemoveObjectFromSet.
+    # Every group is unlisted here (the deleted ObjectGroup._live.clear()).
+    # A stale group left
     # over from a prior test (something still holding a strong ref to it)
     # can carry an SDK instance handler that dereferences
     # App.Game_GetCurrentGame() -- None once that test's Game singleton is
@@ -2055,16 +2079,16 @@ def _reset_leakable_engine_globals_body():
     # handler. Clearing here ensures a prior test's groups can never receive
     # membership events again.
     try:
-        from engine.appc.objects import ObjectGroup
-        ObjectGroup._live.clear()
+        import _dauntless_host as _host_groups
+        _host_groups.object_groups_unlist()
     except Exception:
         pass
-    # Bird of Prey articulated-part snapshot: production populates
-    # articulated_part._BY_LEAF["birdofprey"] via sdk_overrides.on_sdk_module_exec,
-    # fired only when a real ship goes through the SDK loader (loadspacehelper
-    # .CreateShip). Every test double in the part-articulation suite sets
-    # `_articulation_leaf = "birdofprey"` directly and never goes through that
-    # loader, so it is seeded here.
+    # Bird of Prey articulated-part snapshot: production populates the rig
+    # store's "birdofprey" entry via sdk_overrides.on_sdk_module_exec, fired
+    # only when a real ship goes through the SDK loader (loadspacehelper
+    # .CreateShip). Every test double in the part-articulation suite sets its
+    # leaf to "birdofprey" directly (tests/helpers/art_members.set_leaf) and
+    # never goes through that loader, so it is seeded here.
     #
     # Seeded from a FROZEN FIXTURE (bop_fixture_rig), never from the real
     # engine/appc/hardpoint_overrides.py. That file is AUTHORED DATA -- the
@@ -2078,7 +2102,7 @@ def _reset_leakable_engine_globals_body():
     # ran first decide what every later test saw, including a test that loads
     # a real BoP through the SDK loader and snapshots the real file.
     #
-    # Every other leaf is dropped first: _BY_LEAF is process-wide, one entry
+    # Every other leaf is dropped first: the store is process-wide, one entry
     # per hardpoint file, so a leaf a previous test seeded (or a junk value
     # it wrote) would otherwise reach every later test. Test-only: the game
     # never clears it on a mission swap (articulated_part.reset's docstring
@@ -2086,41 +2110,35 @@ def _reset_leakable_engine_globals_body():
     from engine.appc import articulated_part as _articulated_part
     _articulated_part.reset()
     try:
-        _articulated_part._BY_LEAF["birdofprey"] = bop_fixture_rig()
+        from tests.helpers import art_members as _art_members
+        _art_members.set_rig("birdofprey", bop_fixture_rig())
     except Exception:
         pass
-    # Bird of Prey per-part boxes: `articulation.part_boxes_for` now derives
-    # these from `host_io.model_nodes(iid)`, which needs a REAL renderer
-    # instance -- something no unit test can create. This seeds
-    # articulation._derived_boxes["birdofprey"] with the exact geometry the
+    # Bird of Prey per-part boxes: `articulation.part_boxes_for` derives
+    # these from the realized model (renderer::model_parts), which needs a
+    # REAL renderer instance -- something no unit test can create. This seeds
+    # the attribution table's "birdofprey" boxes with the exact geometry the
     # old hand-authored PART_BOXES constant used to carry (measured off
     # BirdOfPrey.nif — see docs/superpowers/specs/
     # 2026-09-23-ship-part-articulation-design.md section 2.4), so every part
     # -attribution test still exercises the real `part_for_point` /
-    # `part_boxes_for` code path, just against a pre-populated cache instead
-    # of a live model_nodes() call. Same self-healing membership check as the
-    # snapshot above: this dict is process-lifetime and never reset by
-    # production code (the geometry never changes), so this only ever does
-    # real work once.
+    # `part_boxes_for` code path, just against a pre-populated table instead
+    # of a live model. Seeded only when absent: the table is process-lifetime
+    # and never reset by production code (the geometry never changes).
     # Authored-point part answers (part_severance.part_for_mount) and the
-    # leaf -> model handles they query: both process-lifetime caches, so a
-    # test's fake geometry would otherwise answer for every later test.
+    # leaf -> model handles they query are both process-lifetime too, so a
+    # test's fake geometry would otherwise answer for every later test: they
+    # are forgotten every test (articulation_native.h THE ATTRIBUTION TABLE).
     try:
-        from engine.appc import articulation as _articulation_models
-        from engine.appc import part_severance as _part_severance_mod
-        _articulation_models._leaf_models.clear()
-        _part_severance_mod._mount_parts.clear()
-    except Exception:
-        pass
-    try:
-        from engine.appc import articulation as _articulation_mod
-        if "birdofprey" not in _articulation_mod._derived_boxes:
-            _articulation_mod._derived_boxes["birdofprey"] = {
+        import _dauntless_host as _art_host
+        _art_host.art_attribution_forget(models=True, mounts=True)
+        if not _art_host.art_part_boxes_for("birdofprey"):
+            _art_host.art_set_leaf_boxes("birdofprey", {
                 "head": ((-0.1010, 0.1377, -0.0885), (0.1010, 0.9044, 0.0747)),
                 "left wing": ((-1.0258, -0.6777, -0.7125), (-0.1236, 0.5344, 0.1862)),
                 "left wing01": ((0.1236, -0.6777, -0.7125), (1.0258, 0.5344, 0.1862)),
                 "birdofprey": ((-0.3112, -0.7044, -0.1331), (0.3137, 0.2922, 0.2125)),
-            }
+            })
     except Exception:
         pass
     # Rock catalogue: the Developer Options "Catalogue Rocks" toggle and the
@@ -2259,7 +2277,7 @@ def _reset_leakable_engine_globals_body():
     # C++ `dauntless::transform_store()` singleton and every slot it holds
     # survive the process regardless, so the reset bought nothing. On the
     # Python backend it was actively harmful: `ObjectClass.__init__`
-    # (engine/appc/objects.py) captured `_store` once for its finalizer (pre-Stage 7e; now a RowToken + drain) while
+    # (engine/appc/objects.py) captured `_store` once for its finalizer (pre-Stage 7e; now the native base + drain) while
     # every accessor calls `get_store()` fresh, so any object that outlived a
     # reset would raise StaleHandleError the next time it was read. The real
     # fix is the rule the conformance suite already states and follows:
@@ -2322,9 +2340,57 @@ def bop_fixture_rig():
     return tuple(rig)
 
 
+_SETS_AT_SETUP = []
+_SNAPSHOT_TAKEN = [False]  # this test's setup snapshot ran
+_SET_EPOCH = [None]       # the proximity epoch after the last reset
+
+
+def _set_epoch():
+    import _dauntless_host
+    return _dauntless_host.proximity_epoch()
+
+
+def _snapshot_sets():
+    """The sets present at the test's setup (see THE SETS A TEST MADE):
+    held, so an id cannot be reused by a set the test makes."""
+    import App as _App
+    _SETS_AT_SETUP[:] = list(_App.g_kSetManager._sets.values())
+    _SNAPSHOT_TAKEN[0] = True
+
+
+def _drop_the_test_s_sets():
+    """Delete every set the test made (THE SETS A TEST MADE) through the
+    engine's own set delete (SetManager.delete_sets, the mission load's
+    DeleteAllSets path: its objects are released and their AI trees torn
+    down, so the SDK's module tables let go of them). True when a set dict
+    was written since the last reset: objects may be garbage. With no
+    snapshot this test (a setup error before it ran), nothing is dropped:
+    every set would look like the test's own."""
+    import App as _App
+    kept = _SETS_AT_SETUP[:]
+    del _SETS_AT_SETUP[:]
+    taken = _SNAPSHOT_TAKEN[0]
+    _SNAPSHOT_TAKEN[0] = False
+    manager = _App.g_kSetManager
+    mine = [(name, s) for name, s in list(manager._sets.items())
+            if not any(s is k for k in kept)]
+    changed = _set_epoch() != _SET_EPOCH[0]
+    if not taken:
+        return changed
+    if mine:
+        manager.delete_sets([name for name, _s in mine], spare_in_transit=False)
+        changed = True
+    return changed
+
+
 @pytest.fixture(autouse=True)
 def _isolate_engine_globals():
+    moved = _set_epoch() != _SET_EPOCH[0]   # a module fixture's teardown
     _reset_leakable_engine_globals()
+    if moved:
+        gc.collect()
+    _SET_EPOCH[0] = _set_epoch()
+    _snapshot_sets()
     yield
 
 
@@ -2354,13 +2420,39 @@ _ENGINE_CLASS_GUARD = _EngineClassGuard()
 def _guard_engine_classes(request):
     _ENGINE_CLASS_GUARD.sync()
     yield
+    changed_sets = _drop_the_test_s_sets()
     if request.node.get_closest_marker("mutates_engine_classes") is None:
         # The engine's own boot hooks (ai_sensor_gate wraps
         # ObjectGroup.GetActiveObjectTupleInSet, ...) are uninstalled by the
         # reset, which otherwise only runs at the NEXT test's setup: run it
         # now, so only a change the reset does not undo counts as a leak.
         _reset_leakable_engine_globals()
+        if changed_sets:
+            gc.collect()
+        _SET_EPOCH[0] = _set_epoch()
         _fail_on_mutations(_ENGINE_CLASS_GUARD.check())
+    # (A `mutates_engine_classes` test runs no reset here, so its objects
+    # are still pinned by the registries: the epoch is NOT stamped, and the
+    # next setup collects after ITS reset -- 20-Xa review Y m-5 / X m-4.)
+
+
+# ── Fail the test whose native call swallowed a row-growth failure ───────────
+#
+# tests/helpers/row_growth.py moves a mirror row from inside a callout, and
+# the native code under test often swallows what the callout raises (a
+# GetObjID, a __del__, a display hook): the helper's own AssertionError then
+# shows up only as "moved False", or not at all. The helper keeps each
+# failure; one no test took fails that test here, with its reason (fix slice
+# D1, Ruling CPA-62). Only when a test has imported the helper.
+@pytest.fixture(autouse=True)
+def _no_swallowed_row_growth_failure():
+    helper = sys.modules.get("tests.helpers.row_growth")
+    if helper is not None:
+        helper.take_failures()      # a failed test's own are not the next's
+    yield
+    helper = sys.modules.get("tests.helpers.row_growth")
+    if helper is not None:
+        helper.check_no_swallowed_failure()
 
 
 @pytest.fixture(scope="session", autouse=True)
