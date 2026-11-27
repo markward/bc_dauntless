@@ -301,3 +301,32 @@ def test_the_scan_path_runs_no_import(scene, monkeypatch):
     mine = {"engine.appc.torpedo_scan", "engine.appc.native_combat",
             "engine.appc.projectiles"}
     assert [n for n in seen if n in mine] == []
+
+
+def test_an_unconfigured_rebuild_puts_no_row():
+    """The torpedo table's rebuild door reads THE LIVE FLAG (20-Z): with the
+    mirror down (_unconfigure) a torpedo in the list handed to
+    torpedo_table_rebuild gets no K3 row and the table stays empty (review
+    X I-1 / Y m-2: B1's C1 is constructible; the flag forced live would put
+    a row in a mirror that is not live)."""
+    import App
+    from engine.appc import native_combat as nc
+    from engine.appc import projectiles
+    from engine.appc.projectiles import Torpedo
+    nc.reset()
+    projectiles.reset()
+    nc._unconfigure()
+    pset = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pset, "C1Set")
+    try:
+        t = Torpedo()
+        t.SetTranslateXYZ(0.0, 100.0, 0.0)
+        projectiles.register(t, pset)
+        assert t in projectiles._active
+        assert _h.torpedo_table_rebuild(projectiles._active, True) == 0
+        assert "_k3_row" not in t.__dict__
+        assert _h.torpedo_registry_probe()["k3_rows"] == {}
+    finally:
+        projectiles.reset()
+        App.g_kSetManager.DeleteSet("C1Set")
+        nc.configure({})
