@@ -139,6 +139,11 @@ ALLOW = {
     (_H + "host_bindings.cc", "tractor_start", "PyObject_IsInstance",
      'offset, point_cls.p'):
         (1, "a tractor offset's x / y / z: attribute reads and Python calls only"),
+    # THE SDK ROUTES (k1_sdk_routes.h; T20 slice 20-Z2 A4): the deleted
+    # k1_fire's isinstance(offset, TGPoint3), as tractor_start's.
+    (_H + "host_bindings.cc", "sdk_fire", "PyObject_IsInstance",
+     'offset, point_cls.p'):
+        (1, "a Fire offset's x / y / z: attribute reads and Python calls only"),
     (_H + "host_bindings.cc", "weapon_too_dangerous", "PyObject_IsInstance",
      'name.ptr(), reinterpret_cast<PyObject*>(&PyUnicode_Type)'):
         (1, "the SDK loader's isinstance(n, str) before import_module(n): a CPython "
@@ -195,10 +200,6 @@ ALLOW = {
      'local.p, point_cls.p'):
         (1, "the deleted _part_slot's isinstance(local, TGPoint3): a TGPoint3 (engine "
             "Python) is read by its x / y / z attributes, no record"),
-    (_H + "rock_ghosts.cc", "offset_between", "PyObject_IsInstance",
-     's.ptr(), set_cls.ptr()'):
-        (1, "frames.py's isinstance(s, SetClass), a Python class: the set's row is by "
-            "frames_rows::handle_of, which answers 'no row'"),
     # THE CLASS FACTS (class_facts.cc; T20 slice 20-G5a, decision G5-1): the
     # deleted `_flags`' isinstance facts, asked of Python as it asked them
     # (the same order; tests/helpers/oracle_class_facts.py). Each answer IS
