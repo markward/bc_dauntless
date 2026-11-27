@@ -17,9 +17,10 @@ Every callable `_dauntless_host` exports is in exactly one of three lists:
 * UNCHECKED: writers of runtime state no probe saw refuse off the main
   thread (no check, or no argument shape here reached one), outside the fix
   wave's list. Not allowlisted: a SHRINK-ONLY debt list (Ruling T20-46),
-  floored at its merge size. A new binding is proven (REFUSES) or
-  allowlisted, never added here; the hygiene phase checks each entry (it
-  moves to REFUSES) or classifies it (it moves to ALLOWLIST).
+  frozen at its merge names (_UNCHECKED_AT_MERGE, T20-48). A new binding
+  is proven (REFUSES) or allowlisted, never added here; the hygiene phase
+  checks each entry (it moves to REFUSES) or classifies it (it moves to
+  ALLOWLIST).
 
 A new binding in none of the three fails the first test; a REFUSES entry
 whose check is removed fails the second. The shapes and the lists were
@@ -67,6 +68,7 @@ REFUSES = {
     'aitree_activate_builder': (),
     'aitree_builder_install': (),
     'aitree_deactivate_tree': (S,),
+    'aitree_tick_all': (0.0, {}),
     'ammo_set_members': (S,),
     'art_clear_preview': (),
     'art_force_part_pose': (S, 0, 0),
@@ -132,6 +134,7 @@ REFUSES = {
     'combat_k1_sdk_dumb_fire': (S,),
     'combat_k1_sdk_fire': (S, 0, 0),
     'combat_k1_session_entry': (S,),
+    'combat_k1_session_run': (0.0,),
     'combat_k1_session_system': (S, 0),
     'combat_k2_next': (),
     'combat_k2_phasers': (S, 0, 0),
@@ -403,8 +406,14 @@ REFUSES = {
     'torpedo_expire': (S,),
     'torpedo_forget': (S,),
     'torpedo_row_push_visual': (S,),
+    'torpedo_scan_add': (0, 0, 0, 0.0, 0.0, 0.0, False, 0, 0),
+    'torpedo_scan_clear': (),
     'torpedo_scan_mark_dirty': (),
     'torpedo_scan_rebuild': (),
+    'torpedo_scan_remove': (0,),
+    'torpedo_scan_set_group': (0, 0),
+    'torpedo_scan_set_source': (0, False, 0),
+    'torpedo_scan_set_velocity': (0, 0.0, 0.0, 0.0),
     'torpedo_table_clear': (),
     'torpedo_table_current': (),
     'torpedo_table_feed_prepare': (),
@@ -450,7 +459,7 @@ SEAM = (
     'a TEST-ONLY observer, hook, fault or probe setter (final review, Tier C)')
 
 ALLOWLIST = {
-    # READ (513)
+    # READ (514)
     'DamageableObject_Cast': READ,
     'DamageableObject_GetObjectByID': READ,
     'ObjectClass_Cast': READ,
@@ -539,6 +548,7 @@ ALLOWLIST = {
     'chunks_counts': READ,
     'chunks_live': READ,
     'cloak_last_push': READ,
+    'cloak_ships_current': READ,
     'coll_constants': READ,
     'coll_keyless_refusals': READ,
     'collisions_counts': READ,
@@ -1026,7 +1036,7 @@ ALLOWLIST = {
     'point_make': PURE,
     'rock_debris_specs': PURE,
     'rock_strip_inward': PURE,
-    # RENDER (420)
+    # RENDER (419)
     '_debug_bridge_node_anim_active_count': RENDER,
     '_test_only_breach_events': RENDER,
     '_test_only_damage_decals': RENDER,
@@ -1102,7 +1112,6 @@ ALLOWLIST = {
     'clear_viewscreen_bars': RENDER,
     'clear_viewscreen_comm_source': RENDER,
     'clear_viewscreen_scene_source': RENDER,
-    'cloak_ships_current': RENDER,
     'compute_capsule_region': RENDER,
     'consume_mouse_delta': RENDER,
     'consume_scroll_y': RENDER,
@@ -1474,7 +1483,7 @@ ALLOWLIST = {
     # ANYTHREAD (2)
     'combat_log_once': ANYTHREAD,
     'dev_log_swallowed': ANYTHREAD,
-    # TIERC (143)
+    # TIERC (136)
     'ai_ensure_select_target_initialized': TIERC,
     'ai_fire_ai_done': TIERC,
     'ai_id_init': TIERC,
@@ -1497,7 +1506,6 @@ ALLOWLIST = {
     'aitree_set_children': TIERC,
     'aitree_set_phase_key_fn': TIERC,
     'aitree_tick': TIERC,
-    'aitree_tick_all': TIERC,
     'aitree_walk_min_due_reset': TIERC,
     'ammo_init': TIERC,
     'combat_ai_avoid_scan': TIERC,
@@ -1609,12 +1617,6 @@ ALLOWLIST = {
     'tickq_post_group': TIERC,
     'torpedo_install': TIERC,
     'torpedo_reset': TIERC,
-    'torpedo_scan_add': TIERC,
-    'torpedo_scan_clear': TIERC,
-    'torpedo_scan_remove': TIERC,
-    'torpedo_scan_set_group': TIERC,
-    'torpedo_scan_set_source': TIERC,
-    'torpedo_scan_set_velocity': TIERC,
     'torpedo_set_next_id': TIERC,
     'warp_make_heading_flight': TIERC,
     'warp_make_set_course_flight': TIERC,
@@ -1701,7 +1703,6 @@ UNCHECKED = (
     'combat_k1_begin_tractor',
     'combat_k1_end',
     'combat_k1_reset_counts',
-    'combat_k1_session_run',
     'combat_k1_session_tractor',
     'combat_k2_abandon',
     'combat_k2_begin',
@@ -1795,6 +1796,139 @@ UNCHECKED = (
     'weapon_tractor_sync',
 )
 
+# UNCHECKED's names at the merge (Ruling T20-46 / T20-48): a leaver's slot is
+# never taken by a new binding (membership, not only the count).
+_UNCHECKED_AT_MERGE = frozenset({
+    'art_attribution_forget',
+    'art_set_mount_part',
+    'chunk_spawn',
+    'chunk_spawn_from_parent',
+    'collisions_reset_stop_counts',
+    'combat_coll_add_overlay',
+    'combat_coll_clear',
+    'combat_coll_end',
+    'combat_coll_forget',
+    'combat_coll_reset_frame_skips',
+    'combat_coll_roster',
+    'combat_coll_set_disabled',
+    'combat_coll_set_on',
+    'combat_coll_set_overlay',
+    'combat_coll_set_pieces',
+    'combat_compute_take',
+    'combat_dmg_damage_system',
+    'combat_dmg_set_condition',
+    'combat_dmg_set_max_condition',
+    'combat_effect_clear',
+    'combat_effect_post',
+    'combat_effect_post_native',
+    'combat_effect_post_typed',
+    'combat_effect_take',
+    'combat_field_reset_counts',
+    'combat_k0_abandon',
+    'combat_k0_begin',
+    'combat_k0_end',
+    'combat_k0_reset_counts',
+    'combat_k1_abandon',
+    'combat_k1_begin_dumb',
+    'combat_k1_begin_fire',
+    'combat_k1_begin_pump',
+    'combat_k1_begin_system',
+    'combat_k1_begin_tractor',
+    'combat_k1_end',
+    'combat_k1_reset_counts',
+    'combat_k1_session_tractor',
+    'combat_k2_abandon',
+    'combat_k2_begin',
+    'combat_k2_drain',
+    'combat_k2_end',
+    'combat_k2_present_constants',
+    'combat_k2_reset_counts',
+    'combat_k2_take_hits',
+    'combat_k3_abandon',
+    'combat_k3_end',
+    'combat_k3_reset_counts',
+    'combat_k4_reset_counts',
+    'combat_memo_clear',
+    'combat_motion_publish',
+    'combat_motion_published_clear',
+    'combat_motion_published_close',
+    'combat_motion_published_open',
+    'combat_register',
+    'combat_row_bind',
+    'combat_sensor_reset_skip_counts',
+    'combat_step_reset_counts',
+    'combat_subsys_roster',
+    'combat_subsys_skip_counts_reset',
+    'combat_torp_add',
+    'combat_torp_clear',
+    'combat_torp_drop',
+    'combat_torp_reorder',
+    'combat_torp_set_visual',
+    'combat_unregister',
+    'combat_unregister_handle',
+    'contacts_refresh',
+    'contacts_refresh_reset_counts',
+    'dash_start_set_course',
+    'death_begin',
+    'dev_reset_swallowed',
+    'dq_vd_queue_scuff',
+    'fire_sync_target_subsystem',
+    'ghosts_add',
+    'ghosts_advance',
+    'ghosts_clear',
+    'helm_fly',
+    'helm_seed_ship',
+    'lifetime_advance',
+    'lifetime_register',
+    'lifetime_reset',
+    'native_own_xform',
+    'native_release',
+    'native_set_handle',
+    'object_delete_me',
+    'object_forget_deleted_all',
+    'object_forget_deleted_with_sets',
+    'presrng_reset',
+    'presrng_scope_enter',
+    'presrng_scope_exit',
+    'presrng_set_log',
+    'presrng_test_hooks',
+    'property_set_slot0',
+    'proximity_touch',
+    'rng_choice_index',
+    'rng_gauss',
+    'rng_get_random_number',
+    'rng_randrange',
+    'rng_seed',
+    'rng_setstate',
+    'rng_uniform',
+    'rock_death_advance',
+    'rock_death_begin',
+    'sensor_kernel_can_detect',
+    'sensor_kernel_latch_restore',
+    'sensor_kernel_occ_blocked',
+    'sensor_kernel_set_latched',
+    'set_index_forget_set',
+    'set_index_reset',
+    'set_index_set_delete_me',
+    'set_index_write_contacts',
+    'ship_maybe_become_rock',
+    'subsys_cascade_advance',
+    'subsys_cascade_reset',
+    'subsys_cascade_schedule',
+    'tickq_clear',
+    'tickq_drain_conditions',
+    'torpedo_init',
+    'torpedo_park',
+    'torpedo_register',
+    'torpedo_set_members',
+    'torpedo_unpark',
+    'warp_set_system_bodies',
+    'warp_silence_ship_weapons',
+    'watcher_set_members',
+    'weapon_kind_of_class',
+    'weapon_tractor_sync',
+})
+
 
 def _callables():
     return {n for n in dir(_h) if not n.startswith("__") and callable(getattr(_h, n))}
@@ -1807,7 +1941,10 @@ def test_every_binding_is_proven_allowlisted_or_unchecked():
     every = _callables()
     refuses, allow, unchecked = set(REFUSES), set(ALLOWLIST), set(UNCHECKED)
     assert len(unchecked) == len(UNCHECKED)
-    assert len(UNCHECKED) <= 129, (
+    assert set(UNCHECKED) <= _UNCHECKED_AT_MERGE, (
+        "UNCHECKED only shrinks (Ruling T20-46 / T20-48): not on the merge's "
+        "list", sorted(set(UNCHECKED) - _UNCHECKED_AT_MERGE))
+    assert len(UNCHECKED) <= 128, (
         "UNCHECKED only shrinks (Ruling T20-46): a new binding is proven "
         "(REFUSES) or allowlisted, never added to UNCHECKED; the hygiene "
         "phase checks or classifies each entry")

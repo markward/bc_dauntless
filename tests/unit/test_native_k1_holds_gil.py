@@ -160,8 +160,9 @@ def _bindings(source):
     slice 20-I1a: the native drivers call the body, kernel_drivers.h), or
     a lambda that checks the main thread and then calls that body alone
     (the final review's m2: the check is the binding's, the drivers check
-    first themselves), reads as that body, so the binding's code is still
-    the code it runs after the check."""
+    first themselves; nothing after the call, Ruling T20-48 M4), reads as
+    that body, so the binding's code is still the code it runs after the
+    check."""
     text, code = source
     out = {}
     for m in re.finditer(r'm\.def\("((?:combat|sensor_kernel)_\w+)"', text):
@@ -169,7 +170,7 @@ def _bindings(source):
         k = (re.search(r"&dauntless::host::kbind::(\w+)\b", code[s:e]) or
              re.search(r"\{\s*dauntless::host::store_offmain::require_main\("
                        r'"[^"]*"\);\s*(?:return\s+)?dauntless::host::kbind::'
-                       r"(\w+)\(", code[s:e]))
+                       r"(\w+)\([^;{}]*\);\s*\}", code[s:e]))
         out[m.group(1)] = (_kbind_body(source, k.group(1)) if k
                            else (code[s:e], text[s:e]))
     return out
@@ -596,3 +597,69 @@ def test_sites_enum_matches_timer_rows(source):
     for site, k, row in SITE_TIMERS:
         assert rows[k] == row, (site, k, rows[k], row)
     assert sorted(set(cases.values())) == list(range(kernels))
+
+
+# THE MAIN-THREAD RULE's place (CPA-53; final review m2, Ruling T20-48 M1):
+# each binding that runs a released compute (or opens the K3 session one
+# runs), the K1 session's raw entries and the incoming-torpedo table's
+# writers check the main thread as their FIRST statement. A source-order
+# check, as this file's release checks are: their off-main pins
+# (test_kernel_drivers_native.py OFF_MAIN) cannot arm a write for every
+# stage (an empty roster writes nothing either way).
+_MAIN_FIRST_LAMBDAS = (
+    "combat_k0_next", "combat_k1_next", "combat_k2_next", "combat_k3_begin",
+    "combat_k3_next", "combat_k3_apply_hits", "combat_k4_eligible",
+    "combat_tractor_force_step", "combat_coll_begin", "combat_coll_next",
+    "combat_motion_step", "combat_motion_step_rows", "combat_rock_drift_step",
+    "combat_defensive_cloak_step", "combat_warp_states_step",
+    "combat_subsys_run", "combat_nebula_step", "combat_radiation_step",
+    "torpedo_scan_add", "torpedo_scan_remove", "torpedo_scan_set_velocity",
+    "torpedo_scan_set_source", "torpedo_scan_set_group", "torpedo_scan_clear")
+# raw function -> (its file, the statements allowed before the check, the
+# check's normalised text)
+_MAIN_FIRST_FUNCTIONS = {
+    "system_fn": ("host_bindings.cc", (),
+                  'if (!main_first("combat_k1_session_system")) return nullptr;'),
+    "run_fn": ("host_bindings.cc", (),
+               'if (!main_first("combat_k1_session_run")) return nullptr;'),
+    "run": ("collision_stops.cc", (),
+            'store_offmain::require_main("collisions_run");'),
+    "pass_fn": ("proximity_pass.cc",
+                ('DAUNTLESS_REQUIRE_GIL("proximity_pass");',),
+                'dauntless::host::store_offmain::require_main("proximity_pass");'),
+}
+
+
+def _first_statements(text, code, brace, n):
+    """The first `n` statements after the body's "{" at `brace`: raw text,
+    whitespace collapsed (comments are blanked in `code`; an `if (...)
+    return x;` is one statement)."""
+    out, i = [], brace + 1
+    for _ in range(n):
+        j = code.index(";", i)
+        raw = re.sub(r"//[^\n]*", "", text[i:j + 1])   # the comments
+        out.append(re.sub(r"\s+", " ", raw).strip())
+        i = j + 1
+    return out
+
+
+@pytest.mark.parametrize("name", _MAIN_FIRST_LAMBDAS)
+def test_the_binding_checks_its_own_main_thread_first(source, name):
+    text, code = source
+    at = [m.start() for m in re.finditer(r'm\.def\("%s"' % name, text)]
+    assert len(at) == 1, (name, len(at))
+    first = _first_statements(text, code, code.index("{", at[0]), 1)[0]
+    assert first == ('dauntless::host::store_offmain::require_main("%s");'
+                     % name), (name, first)
+
+
+@pytest.mark.parametrize("fn", sorted(_MAIN_FIRST_FUNCTIONS))
+def test_the_raw_entry_checks_the_main_thread_first(fn):
+    file, before, check = _MAIN_FIRST_FUNCTIONS[fn]
+    text = (BINDINGS.parent / file).read_text()
+    code = _strip(text)
+    found = [m for m in re.finditer(r"\b%s\([^;{]*\) \{" % re.escape(fn), code)
+             if not code[:m.start()].rstrip().endswith((".", "->", "::"))]
+    assert len(found) == 1, (fn, len(found))
+    got = _first_statements(text, code, found[0].end() - 1, len(before) + 1)
+    assert got == list(before) + [check], (fn, got)

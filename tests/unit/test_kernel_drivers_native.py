@@ -294,7 +294,26 @@ OFF_MAIN = [
     ("combat_radiation_step",
      lambda: _h.combat_radiation_step(_armed_profiles.set, _DT, 1.0)),
     ("proximity_pass", lambda: _h.proximity_pass()),
+    # (Ruling T20-48, the fix wave's re-review I-1 / I-2) the incoming-
+    # torpedo table's writers (the released K3 walk writes it) and the K1
+    # session's run (a released compute): the armed scan row and the open
+    # K1 session below show a write.
+    ("torpedo_scan_add",
+     lambda: _h.torpedo_scan_add(_ARMED_TORP + 1, 0, 0, 0.0, 0.0, 0.0,
+                                 False, 0, 0)),
+    ("torpedo_scan_remove", lambda: _h.torpedo_scan_remove(_ARMED_TORP)),
+    ("torpedo_scan_set_velocity",
+     lambda: _h.torpedo_scan_set_velocity(_ARMED_TORP, 7.0, 8.0, 9.0)),
+    ("torpedo_scan_set_source",
+     lambda: _h.torpedo_scan_set_source(_ARMED_TORP, True, 99)),
+    ("torpedo_scan_set_group",
+     lambda: _h.torpedo_scan_set_group(_ARMED_TORP, 98)),
+    ("torpedo_scan_clear", lambda: _h.torpedo_scan_clear()),
+    ("combat_k1_session_run", lambda: _h.combat_k1_session_run(0.0)),
 ]
+
+# The armed incoming-torpedo row's id (_armed_writers), its source and group.
+_ARMED_TORP, _ARMED_TORP_SOURCE, _ARMED_TORP_GROUP = 770001, 41, 42
 
 
 def _armed_writers():
@@ -329,7 +348,15 @@ def _armed_writers():
     _h.combat_compute_take(_h.TIMER_TRACTORS)  # drained: one call below
     _h.combat_tractor_force_step([], _DT)
     _h.combat_k1_begin_pump([], 0.0, 0.0, False, 0.0)
+    # (Ruling T20-48) one incoming-torpedo row on the armed ship's slot,
+    # moving (1, 2, 3), its source and group armed: incoming() at its own
+    # position, matching both, answers it; every scan writer would change
+    # the size, the velocity or that answer.
+    _h.torpedo_scan_add(_ARMED_TORP, xf[0], xf[1], 1.0, 2.0, 3.0, True,
+                        _ARMED_TORP_SOURCE, _ARMED_TORP_GROUP)
     got = _writers_read()
+    assert got["torp"][1] == (1.0, 2.0, 3.0)
+    assert got["torp"][2] == [_ARMED_TORP]
     assert got["pending_xform"] == 1 and got["k1_depth"] == 1
     assert got["groups"] == [_armed_writers.group]
     assert got["occ"]["tick_time"] == 12.5 and got["latch"] == [a]
@@ -352,7 +379,20 @@ def _writers_read():
             "k3_open": _h.combat_k3_open(),
             "epoch": _h.combat_epoch(),
             "part_gen": _h.combat_part_gen(),
-            "handles": _h.set_index_handles(_unscanned_player.set)}
+            "handles": _h.set_index_handles(_unscanned_player.set),
+            "torp": _torp_read()}
+
+
+def _torp_read():
+    """The incoming-torpedo table as the armed row shows it: its size, the
+    row's velocity, and incoming() at the row's own position for its source
+    and group."""
+    xf = _h.native_xform_of(_armed_parts.ship)
+    at = list(_h.transform_get_position(xf[0], xf[1]))
+    return (_h.torpedo_scan_size(), _h.torpedo_scan_velocity(_ARMED_TORP),
+            _h.torpedo_scan_incoming(at, [0.0, 0.0, 0.0], 1.0, True,
+                                     _ARMED_TORP_SOURCE,
+                                     [(_ARMED_TORP_GROUP, 0.0, 0.0, 0.0)]))
 
 
 def _armed_once_observer(key, message):
@@ -767,6 +807,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _h.offmain_queue_clear()
     _armed_drain.owner = None
     _h.tickq_clear("groups")
+    _h.torpedo_scan_remove(_ARMED_TORP)
     _h.transform_offmain_clear()
     _h.sensor_kernel_set_latched(*_armed_writers.latch, False)
     _armed_writers.group = _armed_writers.latch = None
