@@ -249,7 +249,9 @@ def test_unusual_attribute_reads_match(cls, fallback):
     session reads its target list from the record whatever the class (C
     runtime phase 2 Task 11: a weapon's `_target_list` is a C member, no
     attribute for a __getattribute__ to see), so session_target_list is
-    counted for a non-subsystem stand-in only."""
+    never counted: since 297c8fe1d a non-subsystem's target-list read is
+    require_subsystem's TypeError, and the key stays an always-0 counter
+    (CC-6)."""
     def swap(w, mp):
         ph = w.galaxy.GetPhaserSystem()
         on = _sm.get(ph, '_is_on')      # owned by the row (Stage 7b): the descriptor
