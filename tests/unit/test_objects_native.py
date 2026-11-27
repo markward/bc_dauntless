@@ -689,6 +689,49 @@ def test_park_reads_the_moved_row_after_a_keep_store():
     assert ship.__dict__.get("_target_subsystem_keep") is sub
 
 
+def test_park_keeps_its_stores_in_the_dict_it_read_when_a_keep_drop_replaces_it():
+    """ships park_refs: storing the target's keep drops the old keep's last
+    reference, and its dealloc REPLACES the ship's instance dict (the old
+    one's last owner gone). The park holds the dict it read, so its later
+    reads and stores (the target subsystem's keep, the consumers' keep and
+    side list) meet a live dict: no crash, the keeps copied before the
+    replacement read as before, and the unpark puts every reference and
+    consumer back on the row (20-M M3, FN-1). (The side list the park
+    writes lands in the dict it read, which the ship no longer has, so the
+    PARKED consumers read is not pinned here; the unpark takes them from
+    their keep.)
+
+    NOT mutation-provable: without the hold those reads and stores meet a
+    freed dict, undefined behaviour that may or may not crash here (like
+    20-Xa's launches_stale, 89c731e99). The test pins the shape the hold
+    makes safe, not the hold."""
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import SensorSubsystem, ShipSubsystem
+    ship, target = ShipClass(), ShipClass()
+    aimed, consumer = ShipSubsystem("Aimed"), SensorSubsystem("Consumer")
+    h = _h.handle_of(ship)
+    state = {}
+
+    def hook():
+        state["old"] = id(ship.__dict__)
+        ship.__dict__ = dict(ship.__dict__)
+    ship_members.put(ship, _target=target, _target_subsystem=aimed,
+                     _powered_consumers=(consumer,))
+    ship.__dict__["_target_keep"] = _DyingHook(hook)
+    native_combat._take_back_rows([h])
+    native_combat.drain()
+    assert _h.handle_of(ship) is None
+    assert "old" in state and id(ship.__dict__) != state["old"]
+    assert ship.__dict__["_target_keep"] is target
+    assert ship.__dict__["_target_subsystem_keep"] is aimed
+    assert ship.GetTarget() is target
+    _row_unpushed(ship)
+    row = _h.combat_dump(_h.handle_of(ship))
+    assert row["ship_target"] == _h.handle_of(target)
+    assert row["_target_subsystem"] == _h.handle_of(aimed)
+    assert row["_powered_consumers"] == [_h.handle_of(consumer)]
+
+
 def test_unpark_reads_the_moved_row_after_the_ship_references():
     """objects unpark: unpark_refs' side-list store drops an old entry's
     last reference; its dealloc moves the row and writes its set handle,

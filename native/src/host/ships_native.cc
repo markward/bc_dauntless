@@ -852,6 +852,12 @@ namespace {
 
 void park_refs_body(PyObject* o, const Row& live, Row& parked) {
     PyObject* d = exact_dict(o);
+    // `d` held: a keep's store below may drop the last reference to its
+    // old value, whose dealloc may run Python that replaces `o.__dict__`
+    // (the old dict's last owner gone). Held, the later stores land in the
+    // dict this park read, never a freed one (checkpoint A sweep A6-1's I2
+    // shape; CPA borrowed-across-Python; 20-M M3).
+    Ref dhold(Py_XNewRef(d));
     // A keep's store below replaces its old value: dropping the last
     // reference to it may run Python (a dealloc) that grows the object
     // table and moves the row (OD-R7), so the row is fetched again after
