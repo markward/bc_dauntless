@@ -154,6 +154,11 @@ _ALLOWED = {
     # The deleted subsystems._subsystem_world_position, verbatim (T20 slice
     # 20-Xb X-1b): its climb probe (guards a method call).
     ("oracle_subsystem_mount.py", "hasattr(sub, '_climb_to_ship')"),
+    # The deleted native_combat SDK fire routes, verbatim (T20 slice 20-Z2
+    # A4): _weapon_ship's climb probe (guards a method call) and k1_fire's
+    # keep write (the deleted body's liveness keep, never a field read).
+    ("oracle_sdk_routes.py", "hasattr(weapon, '_climb_to_ship')"),
+    ("oracle_sdk_routes.py", "weapon.__dict__"),
     # The deleted native_subsystems._resync, verbatim in the articulation
     # oracle's own globals (T20 slice 20-Xb X-5, CC-2): its probe for the
     # bay's queue reader (a method, called).
