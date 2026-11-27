@@ -8478,7 +8478,8 @@ enum class Key : int {
     prescan_target_row, prescan_sets,
     prescan_kind, prescan_gate_row, hidden_target_row,
     hidden_frame_row, hidden_view, hidden_belt_miss, hidden_source_stale,
-    session_target_list, kCount
+    session_target_list,  // always 0 since T20 slice 20-Z2 B3 (the key kept: CC-6)
+    kCount
 };
 
 constexpr const char* kNames[] = {
@@ -8632,18 +8633,16 @@ void set_held_offset(PyObject* sys, PyObject* value) {
 }
 
 // The target list's members (a list), read as WeaponSystem's C function
-// reads them (its tidy made).
+// reads them (its tidy made). `sys` a ShipSubsystem (require_subsystem
+// first: the caller's).
 struct ListRead {
-    bool ok = false;
     Ref members;
 };
 
 ListRead read_list(PyObject* sys) {
     ListRead r;
-    if (!dauntless::host::subsystems::is_subsystem(sys)) return r;
     PyObject* out = nullptr;
     check(dauntless::host::weapons::shared::target_members(sys, &out));
-    r.ok = true;
     r.members = Ref(out);
     return r;
 }
@@ -8770,18 +8769,17 @@ bool subsystem_row(Host& h, PyObject* sys, std::int64_t* out) {
 // has a side effect: a list a kernel cleared is tidied (_tidy pops
 // `<name>_unnamed` when the row holds no -2 entry and `<name>_keep` when it
 // is empty). The read is made here, at that point: owned::read_list,
-// WeaponSystem's C read of the record (its tidy made), else (an object that
-// is no ShipSubsystem) the Python read itself, counted (firefb
-// session_target_list, B13). Returns the members (owned), the read's side
-// effects made.
+// WeaponSystem's C read of the record (its tidy made). Returns the members
+// (owned), the read's side effects made. Only a ShipSubsystem record carries
+// a Subsystem row (row_register.cc refuses the kind for anything else: T20
+// slice 20-Z2 B3's census, Ruling T20-41b), so a system that is no
+// ShipSubsystem is require_subsystem's TypeError: the Python read it once
+// made (counted session_target_list, B13) is gone, its counter kept at 0
+// (CC-6: the fire-fallback key set is unchanged).
 Ref target_members(Host&, PyObject* sys) {
+    owned::require_subsystem(sys);
     owned::ListRead r = owned::read_list(sys);
-    if (r.ok) return std::move(r.members);
-    firefb::count(firefb::Key::session_target_list);
-    // The attribute's name, interned once here (Host's own is kernel_session.
-    // cc's since T20 slice 20-I1a; the source guard resolves this file's).
-    static PyObject* const s_target_list = pyhelp::intern("_target_list");
-    return own(PyObject_GetAttr(sys, s_target_list));   // the Python read
+    return std::move(r.members);
 }
 
 // The ships a system session's walk may read part slots of: the parent
