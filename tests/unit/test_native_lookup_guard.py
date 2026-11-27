@@ -1775,11 +1775,9 @@ _KERNEL_SITE_FLOORS = {
     # THE ONCE TABLE, dev_log.h, are read in C.) (T20 slice 20-Z2 A3:
     # native_collisions._counts by name left: THE WALK COUNTS are C.)
     "native/src/host/collision_stops.cc": (36, 0),
-    # THE SDK COLLISION DOORS (T20 slice 20-J, collision_doors.h): the
-    # keyless refusal, engine.appc.collision_state._refuse by name
-    # (callout.h). (objects_native.cc's two collision_state.set_collisions_on
-    # / set_collision_with callouts left with it: the methods call this C.)
-    "native/src/host/collision_doors.cc": (1, 0),
+    # (THE SDK COLLISION DOORS, collision_doors.cc, lost their entry at (0, 0)
+    # in T20 slice 20-Z2 B2: the keyless refusal is C, no longer
+    # engine.appc.collision_state._refuse by name.)
 }
 
 

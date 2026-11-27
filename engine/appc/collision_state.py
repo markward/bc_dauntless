@@ -26,7 +26,6 @@ from engine.appc import native_combat as _nc
 _OBJECT = 0
 _CHUNK = 1
 _EMPTY = frozenset()
-_refusals = {"keyless": 0}
 
 
 def _h():
@@ -34,17 +33,14 @@ def _h():
 
 
 def refusals() -> dict:
-    """Writes refused for an object with no key, since the last clear()."""
-    return dict(_refusals)
+    """Writes refused for an object with no key, since the last clear():
+    the C count (native/src/host/collision_doors.h THE KEYLESS REFUSAL)."""
+    return {"keyless": _h().coll_keyless_refusals()}
 
 
 def _refuse(obj, what: str) -> None:
-    # Also the C doors' keyless refusal, called by name (collision_doors.h).
-    _refusals["keyless"] += 1
-    _nc._log_once(("collision_state", "keyless"),
-                  "collision state: a %s write on a %s, which has neither a "
-                  "mirror row nor a chunk key -- refused, nothing changes "
-                  "(refusals keyless)" % (what, type(obj).__name__))
+    """THE KEYLESS REFUSAL, C (collision_doors.h; T20 slice 20-Z2 B2)."""
+    _h().coll_refuse_keyless(obj, what)
 
 
 def key_of(obj):
@@ -104,7 +100,7 @@ def collisions_on(obj) -> bool:
 # of THE OFF-MAIN QUEUE (native/src/host/offmain_queue.h CollOn / CollWith),
 # applied by the main thread's drain unless a main-thread write to the same
 # key came since -- never an older value over a newer main write. A write
-# on an object with no key is refused through _refuse above. These two names
+# on an object with no key is THE KEYLESS REFUSAL, C (collision_doors.h). These two names
 # are the doors (CC-1 aliases); the DamageableObject methods call the C
 # directly.
 set_collisions_on = _nc._h.coll_set_collisions_on
@@ -130,7 +126,7 @@ def set_disabled_ids(obj, ids) -> None:
 def clear() -> None:
     """The collision state and the refusal count. The debris chunks'
     records are the chunk table's (``_dauntless_host.chunks_clear``)."""
-    _refusals["keyless"] = 0
     h = _h()
+    h.coll_reset_keyless()
     if h is not None and hasattr(h, "combat_coll_clear"):
         h.combat_coll_clear()

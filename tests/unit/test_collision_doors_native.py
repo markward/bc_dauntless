@@ -230,10 +230,10 @@ def test_records_apply_in_recorded_order_across_kinds(monkeypatch):
 
     def call(owner, arg):
         order.append(arg)
-    _offmain(monkeypatch, lambda: _h.test_offmain_enqueue(a, call, "c1",
+    _offmain(monkeypatch, lambda: _h.offmain_defer_call(a, call, "c1",
                                                           "call"))
     _offmain(monkeypatch, lambda: a.EnableCollisionsWith(b, 0))
-    _offmain(monkeypatch, lambda: _h.test_offmain_enqueue(a, call, "c2",
+    _offmain(monkeypatch, lambda: _h.offmain_defer_call(a, call, "c2",
                                                           "call"))
     _offmain(monkeypatch, lambda: a.SetCollisionsOn(0))
     nc.drain()
@@ -477,3 +477,32 @@ def test_the_observer_door_checks_the_thread_before_configure(monkeypatch):
                                                "off the main thread"):
             _h.offmain_set_apply_observer(None)
     assert _h.offmain_set_apply_observer(None) is armed
+
+
+def test_the_keyless_refusal_is_c_and_says_its_line_once(monkeypatch):
+    """THE KEYLESS REFUSAL is C (collision_doors.h; T20 slice 20-Z2 B2: the
+    deleted collision_state._refuse, no longer called by name from the C
+    doors): counted (refusals()["keyless"] reads the C count), said once
+    under ("collision_state", "keyless") with the deleted body's text and
+    the object's type name, and the engine's own store writers reach the
+    same C (set_overlay's refusal counts there too)."""
+    from tests.helpers import once_log
+
+    class _Keyless:
+        pass
+    assert not hasattr(collision_state, "_refusals")
+    once_log.forget()
+    seen = []
+    once_log.observe(monkeypatch, lambda k, m: seen.append((k, m)))
+    before = collision_state.refusals()["keyless"]
+    collision_state.set_collisions_on(_Keyless(), 0)
+    collision_state.set_overlay(_Keyless(), None)
+    assert collision_state.refusals() == {"keyless": before + 2}
+    assert nc._h.coll_keyless_refusals() == before + 2
+    assert seen[0] == (("collision_state", "keyless"),
+                       "collision state: a SetCollisionsOn write on a "
+                       "_Keyless, which has neither a mirror row nor a chunk "
+                       "key -- refused, nothing changes (refusals keyless)")
+    assert ("collision_state", "keyless") in once_log.keys()
+    collision_state.clear()
+    assert collision_state.refusals() == {"keyless": 0}

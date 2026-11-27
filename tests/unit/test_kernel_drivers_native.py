@@ -223,6 +223,11 @@ OFF_MAIN = [
     ("combat_k1_no_fire", lambda: _h.combat_k1_no_fire("no_row", "door")),
     # (T20 slice 20-Z2 A3) THE WALK COUNTS' reset (collision_stops.h).
     ("collisions_reset_counts", lambda: _h.collisions_reset_counts()),
+    # (T20 slice 20-Z2 B2) THE KEYLESS REFUSALS' writer and reset
+    # (collision_doors.h).
+    ("coll_refuse_keyless",
+     lambda: _h.coll_refuse_keyless(object(), "door")),
+    ("coll_reset_keyless", lambda: _h.coll_reset_keyless()),
 ]
 
 
@@ -458,6 +463,11 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # every body: a native frame; the reset door would zero it; 20-Z2 A3).
     walk = _h.collisions_counts()
     assert walk["native_frames"] >= 1
+    # THE KEYLESS REFUSALS armed: one counted (each door would count again
+    # or zero it; 20-Z2 B2).
+    _h.coll_refuse_keyless(object(), "armed")
+    keyless = _h.coll_keyless_refusals()
+    assert keyless >= 1
     # THE APPLY OBSERVER armed (its door would replace it).
     _h.offmain_set_apply_observer(_armed_observer)
     armed = {"cache_version": 3, "k2_sent": 1, "k3_sent": None,
@@ -520,7 +530,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # (the discard would drop both), and the bound at 1000 (the setter's
     # door writes 0, which would log the next free).
     _armed_drain.owner = _Owner()
-    _h.test_offmain_enqueue(_armed_drain.owner, lambda o, a: None, None,
+    _h.offmain_defer_call(_armed_drain.owner, lambda o, a: None, None,
                             "armed")
     _h.test_set_pending_frees_warn(1000)
     nc.defer_free()
@@ -597,6 +607,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _facts_read() == facts
     assert _h.combat_coll_refusals() == refusals
     assert _h.collisions_counts() == walk
+    assert _h.coll_keyless_refusals() == keyless
     _h.combat_coll_reset_refusals()
     _h.collisions_reset_counts()
     assert _h.offmain_set_apply_observer(None) is _armed_observer

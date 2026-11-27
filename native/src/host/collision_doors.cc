@@ -8,8 +8,8 @@
 #include <optional>
 #include <vector>
 
-#include "callout.h"
 #include "cxx_errors.h"
+#include "dev_log.h"  // THE ONCE TABLE (the keyless refusal's line)
 #include "debris_chunks.h"
 #include "native_base.h"
 #include "offmain_queue.h"
@@ -67,15 +67,28 @@ int tripwire(const char* door) {
     }
 }
 
-// collision_state._refuse(obj, what), by name: 0 / -1.
+// THE KEYLESS REFUSALS (collision_doors.h): the count.
+std::int64_t g_keyless = 0;
+
+// THE KEYLESS REFUSAL (the deleted collision_state._refuse, statement for
+// statement): counted, then said once through THE ONCE TABLE. 0 / -1.
 int refuse_keyless(PyObject* obj, const char* what) {
-    PyObject* w = PyUnicode_FromString(what);
-    if (w == nullptr) return -1;
-    PyObject* r = callout::call_mod("engine.appc.collision_state", "_refuse", {obj, w});
-    Py_DECREF(w);
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
+    g_keyless += 1;
+    PyObject* tname = PyType_GetName(Py_TYPE(obj));   // type(obj).__name__
+    if (tname == nullptr) return -1;
+    PyObject* key = Py_BuildValue("(ss)", "collision_state", "keyless");
+    PyObject* msg =
+        key == nullptr
+            ? nullptr
+            : PyUnicode_FromFormat(
+                  "collision state: a %s write on a %U, which has neither a mirror row nor "
+                  "a chunk key -- refused, nothing changes (refusals keyless)",
+                  what, tname);
+    Py_DECREF(tname);
+    const int rc = msg == nullptr ? -1 : dauntless::host::dev_log::log_once(key, msg);
+    Py_XDECREF(key);
+    Py_XDECREF(msg);
+    return rc < 0 ? -1 : 0;
 }
 
 // The peer id as an int64: 0, or -1 with the conversion's error.
@@ -214,6 +227,28 @@ void install(py::module_& m) {
           py::arg("obj"), py::arg("on"),
           "SetCollisionsOn's body (collision_doors.h): off the main thread a typed "
           "record for the drain, queued first; on it, the flag.");
+    // THE KEYLESS REFUSALS' doors (T20 slice 20-Z2 B2): the refusal for the
+    // engine's own store writers (collision_state.set_overlay / add_overlay
+    // / set_disabled_ids), the count's read and its reset; each writer
+    // checks the main thread first.
+    m.def("coll_refuse_keyless",
+          [](py::handle obj, const std::string& what) {
+              store_offmain::require_main("coll_refuse_keyless");
+              if (refuse_keyless(obj.ptr(), what.c_str()) < 0) throw py::error_already_set();
+          },
+          py::arg("obj"), py::arg("what"),
+          "THE KEYLESS REFUSAL (collision_doors.h): counted and said once. The main "
+          "thread only.");
+    m.def("coll_keyless_refusals", [] { return g_keyless; },
+          "Writes refused for an object with no store key, since the last "
+          "coll_reset_keyless.");
+    m.def("coll_reset_keyless",
+          [] {
+              store_offmain::require_main("coll_reset_keyless");
+              g_keyless = 0;
+          },
+          "Zero the keyless refusal count (collision_state.clear). The main thread "
+          "only.");
     m.def("coll_set_collision_with",
           [](py::handle obj, py::handle peer_id, py::handle enabled) {
               if (set_collision_with(obj.ptr(), peer_id.ptr(), enabled.ptr()) < 0)

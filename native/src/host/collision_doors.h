@@ -44,9 +44,12 @@
 //      with this peer id: only an object with a store key keeps one), then
 //      the write: the flag, or the peer id discarded (true) / added and the
 //      sorted ids written.
-// THE KEYLESS REFUSAL is engine.appc.collision_state._refuse(obj, what),
-// called by name (its counter, refusals()["keyless"], and its log line stay
-// Python, as the other store writers' do).
+// THE KEYLESS REFUSAL (T20 slice 20-Z2 B2: the deleted
+// engine.appc.collision_state._refuse, no longer called by name): counted
+// (THE KEYLESS REFUSALS, a C int: coll_keyless_refusals, zeroed by
+// coll_reset_keyless) and said once through THE ONCE TABLE under
+// ("collision_state", "keyless"). The engine's own store writers reach it
+// through coll_refuse_keyless.
 //
 // THE SUPERSEDE COUNT (never an older value over a newer main write: the
 // invariant of the deleted `_main_or_queue`, ruling C-2): per store key and
