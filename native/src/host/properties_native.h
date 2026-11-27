@@ -54,11 +54,11 @@
 //   TGModelProperty became a TGObject).
 //
 // SDK-forced and engine Python called out (each a call by name, as the
-// deleted bodies made it): SetTorpedoScript(0, ...) calls
-// native_combat.push_slot0_launch(prop) (it imports the SDK projectile
-// module, then writes the record's slot-0 launch); SetName and
-// SetPhysicalParent call native_combat.bump_part_gen() (articulation's
-// part-slot generation, Python until its track); the dev colour tracker's
+// deleted bodies made it): SetTorpedoScript(0, ...) calls launch_cache.h's
+// push_slot0(prop) (the deleted native_combat.push_slot0_launch: it imports
+// the SDK projectile module, then writes the record's slot-0 launch); SetName and
+// SetPhysicalParent bump articulation's part-slot generation (the C
+// part_slots::bump_c, part_slots.h; T20 slice 20-I3a); the dev colour tracker's
 // record() when property_color_tracking is on.
 //
 // THREADS. A write of a kernel-read value, and a record's allocation, refuse

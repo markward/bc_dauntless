@@ -11,8 +11,12 @@
 // first-refusal order. `_dauntless_host.setter_refusals()` reads it as a
 // fresh dict (native_combat.setter_refusals is that binding);
 // `setter_refusals_clear()` empties it (native_combat.reset() and the
-// per-test reset). Written on the main thread only: every setter that
-// refuses has passed its main-thread check first.
+// per-test reset), THE MAIN-THREAD RULE first. A count is written with the
+// GIL held, by a setter's refusal; no released compute reads the counter.
+// Whether a refusing setter checks the main thread before its value check
+// is that setter's own order (77 call sites, not audited one by one: the
+// T21 review's M2 softening; tests/unit/test_offmain_ratchet.py proves the
+// bindings that refuse off the main thread).
 //
 // The text is the deleted Python's, `"%s cannot hold %r: %s" % (name,
 // type(value).__name__, why)`: the type's __name__ QUOTED, as %r printed

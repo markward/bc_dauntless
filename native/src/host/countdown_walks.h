@@ -36,21 +36,23 @@
 // `object_lifetime._expire` had no other caller; the R6 harness observes
 // the expiry's splash at the C death bodies' seam (death_native.h).
 //
-// THE LIFETIME STEP (the deleted body, statement for statement): `life =
-// getattr(obj, "_life_time", None)` (the C getters' owned-scalar replica:
-// the row, else the dict, else PyObject_GetAttr; an AttributeError reads
-// None) -> None drops the object; `life -= dt` (a float in C, any other
-// number by PyNumber_InPlaceSubtract); `obj._life_time = life`: the stock
-// OwnedScalar(float)'s store made in C for a float (the row on the main
-// thread, the instance dict for a row-less object), else PyObject_SetAttr
-// (the descriptor runs); `life > 0.0` (C for a float, else the rich
-// compare) keeps it, else the C expiry (death_native.h expire).
+// THE LIFETIME STEP (the deleted body, statement for statement): a
+// DamageableObject's life time is its record's member (C runtime phase 2
+// Task 8, objects_native.h; the deleted OwnedScalar(float)): the main thread
+// checked first (objects::main_only, as SetLifeTime), then `life -= dt` on
+// the record; any other object's `getattr(obj, "_life_time", None)` (an
+// AttributeError reads None) -> None drops the object, `life -= dt`
+// (PyNumber_InPlaceSubtract), `obj._life_time = life` (PyObject_SetAttr:
+// an attribute of its own); `life > 0.0` keeps it, else the C expiry
+// (death_native.h expire).
 //
 // THE ROCK SKIP: `rock.GetContainingSet() is None or rock.IsDead()` read as
-// the state those C getters read (spec §6.2: `_containing_set`, an OwnedRef
-// since 7d; `_dead`, an OwnedScalar), through the C getters' replicas (the
-// row, else the dict, else PyObject_GetAttr): a patch of GetContainingSet
-// or IsDead is not seen (the patch rule: a state read; spec §5.4).
+// the state those C getters read (spec §6.2: `_containing_set` and `_dead`,
+// record members since C runtime phase 2; an OwnedRef and an OwnedScalar
+// before, both deleted): objects::containing_set_of, then the record's
+// `_dead` (a rock with no record raises ValueError): a patch of
+// GetContainingSet or IsDead is not seen (the patch rule: a state read;
+// spec §5.4).
 //
 // NO NATIVE CONTEXT is pushed around any C call above (Stage 8 ruling: these
 // walks were never Stage 4 exit drivers; spec §6.2). Their profiler scopes

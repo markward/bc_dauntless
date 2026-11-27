@@ -119,7 +119,8 @@ int32_t state_for(const Mirror& m, int64_t h, const ObjectRow& o) {
                                              : ArtState::Cruise);
 }
 
-// native_combat._posed_flag / _push_pose_table, from the state.
+// The posed flag and the pose table from the state (part_slots.h; the
+// deleted native_combat._posed_flag / _push_pose_table).
 void derive_table(const ArtShipState& s, const Rig& rig,
                   const std::vector<std::string>& detached, bool* flag,
                   std::vector<PartPose>* table) {

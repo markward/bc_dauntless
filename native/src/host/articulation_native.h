@@ -41,9 +41,9 @@
 //   GetScript is not consulted), its GetShipStats called through
 //   engine.appc.override_routing.hardpoint_leaf_for_script (SDK script
 //   code); an object no App class declares GetScript on (a test double)
-//   through override_routing.hardpoint_leaf_for_ship. A write calls
-//   native_combat._art_leaf_written (the part-slot resolution's
-//   bookkeeping, the bridge's: Task 20).
+//   through override_routing.hardpoint_leaf_for_ship. A write notes the
+//   leaf written in THE PART STATE (part_slots.h, C since T20 slice 20-I3a;
+//   the deleted native_combat._art_leaf_written).
 //
 //   THE QUERIES (the deleted articulation.py bodies): posed_part_names,
 //   pose_for_part, transitions_of, time_to_reach, detachable_for,

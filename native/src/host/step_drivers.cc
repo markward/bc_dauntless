@@ -177,7 +177,11 @@ Ref tick_ships_now() {
 }
 
 // The torpedo table made current (_k3_table_current: torpedo_table_current's
-// body, its own main-thread check included).
+// body, its own main-thread check included). A raw C-API body called
+// directly, outside its cxx_errors::meth trampoline: its C++ exceptions reach
+// the nearest boundary, the calling binding's pybind11 m.def, whose
+// translator is the one the trampoline would use (as k3_walk's
+// py_rows_objects / expire_torpedo below).
 void table_current() {
     own(dauntless::host::torpedoes::reg::py_table_current(nullptr, nullptr));
 }
@@ -791,8 +795,8 @@ void install(py::module_& m) {
               g_k3_view_skips = 0;
           },
           "native_combat.reset's statements for the step drivers: the step's scan and the "
-          "tick's roster read dropped, the K3 driver's view offset skips zeroed (the native "
-          "step state is reset()'s own call).");
+          "tick's roster read dropped, the K4 driver's refusals and the K3 driver's view "
+          "offset skips zeroed (the native step state is reset()'s own call).");
     m.def("combat_k3_run",
           [](double dt, py::handle /*all_ships*/, py::handle si) {
               require_main("combat_k3_run");

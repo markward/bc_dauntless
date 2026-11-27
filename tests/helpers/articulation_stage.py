@@ -16,7 +16,8 @@ step drives the native one here instead:
 * ``step_articulation(ship, dt)`` runs the native subsystem stage over that
   one ship (tests/helpers/subsystem_stage.py ``tick_subsystems``): its
   articulation piece last, then what the stage does after the walk for a
-  ship whose parts moved (``nc.art_after_step``, ``pose_sink.notify``).
+  ship whose parts moved (part_slots.h's after-step, ``pose_sink.notify``;
+  the deleted ``nc.art_after_step``).
 
 The state a part heads for is the native ``state_for``: the dev override
 when one is set, else warp, the player's alert level, an NPC's has-target

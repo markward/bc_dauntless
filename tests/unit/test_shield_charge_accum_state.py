@@ -9,13 +9,12 @@ carry instead of preserving it. Per CLAUDE.md 39 SDK classes round-trip through
 `__getstate__`/`__setstate__`, so "invisible to a state walk" is a live
 property, not a stylistic one.
 
-Native App layer Stage 3a (our design): while the combat mirror is on, the
-C++ row OWNS `_charge_accum` (native_combat.OwnedField): it is read back
-from the row and has no `__dict__` entry, and a dropped row hands it back
-into `__dict__` (native_combat.hand_back_owned). No save code walks a
-subsystem's `__dict__` today (spec 2026-11-13 §3.1 recon). With no row --
-an instance built before the first configure() (Stage 7a D1) -- it is the
-plain instance attribute these tests pin.
+Since C runtime phase 2 the subsystem's native record owns `_charge_accum`
+(a record member, read through tests/helpers/sub_members): it has no
+`__dict__` entry, row or no row (a row-less subsystem's record parks
+itself; nothing is handed back to a `__dict__`; the native_combat
+OwnedField / hand_back_owned of Stage 3a are deleted). No save code walks a
+subsystem's `__dict__` today (spec 2026-11-13 §3.1 recon).
 """
 from tests.helpers import sub_members as _sm
 import pytest

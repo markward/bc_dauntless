@@ -148,8 +148,8 @@ class _K0Scene(k1d._Scene):
         combat fire events Task 3), nor K0's reloads and watcher crossings
         (K0 queues them natively since Task 4): no Python call to spy, and a
         spy on TorpedoTube._broadcast_reload or FloatRangeWatcher._update
-        would be a class patch K0's override guard obeys by handing the
-        weapons back."""
+        would see nothing: K0 calls neither, and a class patch is not
+        obeyed (option A; K0's override guard is gone since phase 6 A2)."""
         # WEAPON_FIRED's producer is a native delivery since C runtime
         # phase 2 Task 11 (weapons_native.h): the drain's TEST-ONLY stub
         # sees it, queued or direct, and lets it be delivered.

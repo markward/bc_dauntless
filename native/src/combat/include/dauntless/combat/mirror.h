@@ -121,7 +121,7 @@ enum class Field : int32_t {
     _sensor_subsystem, _cloaking_subsystem, _hull,
     _fbm, _seed, spheres,
     // Object: weapon-fire inputs (phase 1b K1). has_posed_parts is 1 while
-    // a part's current pose is off identity (native_combat._posed_flag);
+    // a part's current pose is off identity (part_slots.h's posed flag);
     // is_damageable is isinstance(obj, DamageableObject): 0 makes a target
     // read dead (`hasattr(x, "IsDead") and x.IsDead()` on a class with no
     // IsDead is TGObject's truthy stub: a Planet or a Sun target);
@@ -251,15 +251,17 @@ enum class Field : int32_t {
     _efficiency, _normal_power,
     // The SDK weapon routes (fire control native only, M8.2): a torpedo
     // system property's slot-0 script's launch, as an ammo type's
-    // (Property; native_combat.push_slot0_launch): the script a tube with no
+    // (Property; launch_cache.h push_slot0, the deleted
+    // native_combat.push_slot0_launch): the script a tube with no
     // ammo type launches (_spawn_torpedo's `GetTorpedoScript(0)` fallback),
     // 0 not cached yet, 1 cached, 2 no module (or no script); its speed.
     slot0_launch_state, slot0_launch_speed,
     // Kernel M's inputs (native motion phase 2, Task 2). Those kernel M
-    // also writes are OWNED by the row since Stage 3c (Python reads them
-    // here; native_combat.OwnedField / OwnedPoint): _current_speed,
-    // _current_angular_velocity, _drift_velocity,
-    // _target_angular_velocity_setpoint; the rest are pushed by Python.
+    // also writes are the row's own since Stage 3c, record members since C
+    // runtime phase 2 (the Stage 3c native_combat.OwnedField / OwnedPoint
+    // descriptors are deleted): _current_speed, _current_angular_velocity,
+    // _drift_velocity, _target_angular_velocity_setpoint; the rest are
+    // written by the ship's C methods.
     // Object: ShipClass._current_speed;
     // four TGPoint3-or-None vectors (ShipClass._current_angular_velocity,
     // _drift_velocity, _target_angular_velocity_setpoint and
@@ -404,8 +406,9 @@ enum class Field : int32_t {
     // cleared by any other write of the setpoint and by a new goal.
     turn_goal_owns_setpoint,
     // Stage 3c Task 9 (spec 5.1). Object: ShipClass._ai_next_walk_due, the
-    // AI roster's due stamp (an absolute game time), OWNED by the row: only
-    // aitree.cc and native_combat.OwnedField touch it. NaN = no stamp yet
+    // AI roster's due stamp (an absolute game time), a record member: only
+    // aitree.cc and the record's own reads and writes touch it (the deleted
+    // native_combat.OwnedField did). NaN = no stamp yet
     // (the ship is walked: `game_time < NaN` is false, exactly the old
     // "no stamp" outcome). An integer written from Python reads back a float.
     ai_next_walk_due,
@@ -1076,8 +1079,9 @@ struct PropertyRecord {
     // GetGroups, int64; a wide value reads 0 with groups_ok 0.
     int64_t _groups = 0;
     // The slot-0 script's launch (0 not cached, 1 cached, 2 no script / no
-    // module): native_combat.push_slot0_launch writes it, the callout of
-    // SetTorpedoScript(0) (it imports the SDK projectile module).
+    // module): launch_cache.h push_slot0 writes it (the deleted
+    // native_combat.push_slot0_launch), the callout of SetTorpedoScript(0)
+    // (it imports the SDK projectile module).
     int64_t slot0_launch_state = 0;
     double slot0_launch_speed = 0.0;
     // The five PowerProperty values as `float(value or 0.0)`, power_props_ok

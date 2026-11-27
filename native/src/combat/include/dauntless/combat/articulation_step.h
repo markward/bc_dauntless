@@ -41,8 +41,9 @@
 //     1e-6); at u >= 1 the pose snaps to the target and the transition is
 //     dropped, else the pose is interpolate(pose0, target, anchor, u);
 //   * a ship whose pose moved gets its has_posed_parts flag and pose table
-//     (ObjectRow::part_poses) re-derived as native_combat._posed_flag /
-//     _push_pose_table derived them: the flag is 1 iff some pose is off
+//     (ObjectRow::part_poses) re-derived as part_slots.h derives them (the
+//     deleted native_combat._posed_flag / _push_pose_table did): the flag is
+//     1 iff some pose is off
 //     is_identity; the table, empty at 0, is one entry per rig part (rig
 //     order) and then every other posed name (sorted), each with its
 //     identity and detached (art_detached) bits.

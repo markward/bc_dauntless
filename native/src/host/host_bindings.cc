@@ -7735,12 +7735,12 @@ bool read_position(PyObject* o, double out[3]) {
 }
 
 // PhysicsObjectClass.GetVelocityTG: TGPoint3(v.x, v.y, v.z) of `_velocity`.
-// `_velocity` is owned by the object's mirror row since Stage 3c (an
-// OwnedPoint, spec 2026-11-14 section 4.1; our design). It is read exactly
-// as the descriptor's __get__ reads it, with the C getters' owned-read
-// helper (method_getters::read_velocity_field; spec 4b §2.2): the row while
-// the object has one, else the dict (no mirror flag, Stage 7a D1), with no
-// Python code run on the fast path. A read that raises
+// `_velocity` is an ObjectClass's record member (C runtime phase 2 Task 8;
+// an OwnedPoint, deleted, since Stage 3c, spec 2026-11-14 section 4.1; our
+// design), a torpedo's its torpedo record's. It is read with the C
+// getters' helper (method_getters::read_velocity_field): the record's value
+// while the object has a row or a set velocity, else the `_velocity`
+// attribute, with no Python code run on the fast path. A read that raises
 // (0 unset: AttributeError; 2 unrepresentable: TypeError) declines; a value
 // that is not a row's is read through its x / y / z attributes.
 bool read_velocity(PyObject* o, double out[3]) {
@@ -8770,8 +8770,8 @@ bool subsystem_row(Host& h, PyObject* sys, std::int64_t* out) {
 
 // THE TARGET-LIST READ (spec §7.2, "§2 Task 2 premise corrected"). Python's k1_system and
 // k1_tractor_start evaluated _k1_system_ships(system) BEFORE _k1_entry,
-// every session, and its `system._target_list` read (OwnedRefList.__get__)
-// has a side effect: a list a kernel cleared is tidied (_tidy pops
+// every session, and its `system._target_list` read (the deleted
+// OwnedRefList.__get__) had a side effect: a list a kernel cleared is tidied (_tidy pops
 // `<name>_unnamed` when the row holds no -2 entry and `<name>_keep` when it
 // is empty). The read is made here, at that point: owned::read_list,
 // WeaponSystem's C read of the record (its tidy made). Returns the members
@@ -14448,22 +14448,26 @@ PyMethodDef make_course_def = {
 }  // namespace
 
 // ── An object's containing set, from its Object row (Stage 7d Task 5) ──────
-// ObjectClass._containing_set is an OwnedRef("Set") (native App layer Stage
-// 7d Task 5, spec 2026-11-18-native-app-stage7d-set-membership-design.md
-// §2.5; our design): while the object has a row, the row holds the only
+// ObjectClass._containing_set is the object's record member (C runtime
+// phase 2; native App layer Stage 7d Task 5 made it an OwnedRef("Set"), a
+// descriptor since deleted; spec
+// 2026-11-18-native-app-stage7d-set-membership-design.md §2.5; our
+// design): while the object has a row, the row holds the only
 // copy -- the Set's handle, -1 for None, -2 for a referent the mirror cannot
 // name, read back from the NON-owned `_containing_set_keep` -- and the
-// instance dict has no copy. cset::read is the descriptor's ROW path
-// (OwnedRef._get_slow; owned_descr.cc's kRef), with no Python: the row's
+// instance dict has no copy. cset::read is the record's ROW read (what the
+// deleted OwnedRef._get_slow / owned_descr.cc kRef path did), with no
+// Python: the row's
 // handle through Mirror::get_ref (a freed row reads -1), its live object
 // through THE ROW OBJECT TABLE (Stage 7e), a -2 through the keep. Every case
 // that path does not answer -- no built exact dict holding only str keys, no
 // Object row handle (native_base.h), a stale handle, a live handle whose object is
 // gone, a -2 with no keep -- is 0,
-// and each caller says what it does then. No class is checked: a class that
-// hides the field gets no Object row (native_combat._hidden_fields; Torpedo
-// is row-less by design), so an object with one reads it through ObjectClass's
-// own descriptor.
+// and each caller says what it does then. No class is checked: under option
+// A native reads the record, and a class that shadows the member name is not
+// consulted (the deleted native_combat._hidden_fields refusal gave a hiding
+// class no row; since T20 slice 20-G1 it gets one; Torpedo is row-less by
+// design).
 namespace {
 namespace cset {
 
@@ -15125,8 +15129,9 @@ std::optional<Key> field_strength(Host& h, const Target& t, double* out) {
             // A handle naming no Profile row says nothing about the frame:
             // checked before the compare, so it is never read as another
             // frame. (Not reachable through the mirror today: freeing a
-            // Profile row sets the sets naming it to -1, and combat_set_frame
-            // refuses a dead handle.)
+            // Profile row sets the sets naming it to -1, and set_frames.cc's
+            // mirror write refuses a dead handle; combat_set_frame is
+            // deleted.)
             if (m.profile(row->profile) == nullptr) return Key::hidden_frame_row;
             if (row->profile != frame->profile) {
                 *out = 0.0;

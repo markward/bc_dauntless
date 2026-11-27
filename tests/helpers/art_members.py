@@ -28,7 +28,8 @@ def _need_object(obj, what) -> None:
 def set_leaf(obj, leaf) -> None:
     """The ship's hardpoint leaf (None: not resolved; "" resolved with no
     rig), as the deleted `_articulation_leaf` write: the part-slot
-    bookkeeping runs (native_combat._art_leaf_written)."""
+    bookkeeping runs (part_slots.h's leaf-written note, C since T20 slice
+    20-I3a; the deleted native_combat._art_leaf_written)."""
     _need_object(obj, "set_leaf")
     _h.art_set_leaf(obj, leaf)
 

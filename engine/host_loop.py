@@ -1192,6 +1192,7 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
             damage_eligibility.update(ships_list)
 
         # K3 applies its own hits after its expiries (native damage Task 4;
+        # the K3 driver's k3_apply_hits, step_drivers.cc; the deleted
         # native_combat._k3_apply_hits).
         with frame_profiler.scope("cb.projectiles"):
             projectiles.update_all(

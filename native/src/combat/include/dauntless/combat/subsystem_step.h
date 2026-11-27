@@ -87,9 +87,10 @@
 // THE OWNED FIELDS (native App layer Stage 3a; our design). A native piece
 // writes the mirror and nothing else: every field it writes (the ones the
 // former Python piece, deleted in phase 6 Task 8, wrote) is OWNED by the
-// row -- Python reads it back from the row (engine/appc/native_combat.py
-// OwnedField, OwnedFloatList, OwnedRampField, or the subsystem's native
-// record, an adopted watcher's `_value` included), with no copy back. Since Stage 3d the row
+// row -- Python reads it back from the subsystem's native record (an
+// adopted watcher's value included; the native_combat OwnedField /
+// OwnedFloatList / OwnedRampField descriptors are deleted, C runtime phase
+// 2), with no copy back. Since Stage 3d the row
 // owns the repair piece's `_condition`, `_threshold_state` and condition
 // watcher values too: nothing is copied back.
 //

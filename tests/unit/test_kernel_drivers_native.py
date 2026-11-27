@@ -975,7 +975,7 @@ def test_a_skip_names_read_is_the_record_before_any_python_runs(
 def test_the_beam_feed_requires_configure_before_any_callout(monkeypatch):
     """THE FEED CONTEXT (render_feeds.h): before configure() the beam feed
     raises naming configure() before its first by-name callout (the part
-    resolve) and before it imports host_loop's knobs."""
+    resolve)."""
     called = []
     driver_hooks.hook(monkeypatch, "parts.resolve_stale",
                       lambda ships: called.append(ships))

@@ -3,7 +3,8 @@
 native_combat.resolve_stale_part_slots runs at every K1, K2, step and beam
 feed boundary, several times a tick. It visits -- calls resolve_part_slots
 for -- only the ships of the tick's list whose part slots may be stale, found
-by one native pass over the list (combat_part_stale_ships). Through the
+by one native pass over the list (THE PART STATE's sweep, part_slots.h; the
+deleted combat_part_stale_ships). Through the
 host's own frame entry (tests/helpers/host_frame_fight; combat_stress, 8 AI
 ships and the player, a real fight):
 
