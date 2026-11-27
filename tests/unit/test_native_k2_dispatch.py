@@ -525,9 +525,10 @@ def test_shields_drop_mid_volley(monkeypatch):
     def setup(w, mp):
         ship_members.put(w.ships["Vorcha"], _shield_hull_box=((0.0, 0.5, 0.0),
                                               (1.2, 2.5, 0.6)))
-        # The --developer flag (the mirror's dev_mode global reads the C
-        # flag, Ruling OVR-1 slice 4f; the cheat's dev_mode.is_enabled()
-        # reads the same attribute).
+        # The --developer flag: the cheat K2 reads is gated by it (the
+        # Python disable_npc_shields_active(), dev_mode.is_enabled()). The
+        # mirror's dev_mode global reads the same C flag (Ruling OVR-1
+        # slice 4f), which this scene does not depend on.
         mp.setattr(_h, "developer_mode", True, raising=False)
         mp.setattr(cheats, "_disable_npc_shields", False)
         nc.push_globals()       # the mirror's dev_mode global follows it

@@ -205,8 +205,9 @@ def reset() -> None:
 # ── Forced poses (the SPV's event edges) ─────────────────────────────────────
 # WHY THESE EXIST, AND WHY THEY ARE EVENT-EDGE CALLS. The ship's pose state
 # is the ONE source every reader of a live pose consults -- the render sweep
-# (`host_loop._sync_ship_articulation`), every mount
-# (`subsystems.subsystem_world_position` via `part_transform_point`), the
+# (`host_loop._sync_ship_articulation`), every mount (THE MOUNT,
+# `_dauntless_host.subsystem_world_position`, through the C
+# `part_transform_point`), the
 # derived-box queries (`part_severance.part_for_live_point`) and the SPV
 # overlays. The native articulation step normally owns it. But the Ship
 # Property Viewer FREEZES THE SIM, so the step never runs while it is open.

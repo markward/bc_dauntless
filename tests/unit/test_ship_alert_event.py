@@ -47,8 +47,9 @@ def _green_player():
 def _bridge_with_xo(monkeypatch):
     """A "bridge" set with an XO in it, for MissionLib.RedAlert's
     CharacterClass_GetObject(GetSet("bridge"), "XO"). Owned by the test:
-    sets persist across tests on purpose (tests/conftest.py), and a
-    "bridge" set an earlier test left behind with no XO made the lookup
+    a set a test makes is deleted at its teardown (THE SETS A TEST MADE,
+    tests/conftest.py), but a session, module or class fixture's sets
+    persist, and a "bridge" set left behind with no XO made the lookup
     return None (BC-faithful for a real set), so the XO said nothing."""
     from engine.appc.characters import CharacterClass
     bridge = SetClass()

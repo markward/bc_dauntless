@@ -1002,9 +1002,10 @@ def pytest_collection_modifyitems(config, items):
 # forward-leakable state. It deliberately does NOT clear g_kSetManager._sets or
 # the model-property templates: module-scoped fixtures (e.g.
 # test_galaxy_hardpoint_emitters.galaxy_ship) build a ship once and rely on
-# those persisting across the file's tests. Because it runs before
-# explicitly-requested fixtures, it cleans the *previous* test's leaks without
-# clobbering the current test's own setup.
+# those persisting across the file's tests (the sets a function-scoped test
+# made are deleted at its own teardown: THE SETS A TEST MADE, below). Because
+# it runs before explicitly-requested fixtures, it cleans the *previous*
+# test's leaks without clobbering the current test's own setup.
 #
 # THE SETS A TEST MADE (T20 slice 20-Xa P2) are told apart by WHEN they
 # appeared: every higher-scoped fixture is set up before any function-scoped

@@ -94,9 +94,10 @@ class RowlessObject(_real_object_class()):
     row's registration asks articulation for its leaf, which asks the
     object's native record: Ruling CPA-17 OD-A2) but that the test registers
     ITSELF: it is built like any ObjectClass and the row a live mirror gave
-    it is dropped at once, nothing handed back to its `__dict__`, so it
-    starts exactly as the bare native-base double it replaces did: no row,
-    no owned value written. Adds nothing else to ObjectClass."""
+    it is dropped at once (its record parked, nothing written to its
+    `__dict__`), so it starts with no row, as the bare native-base double it
+    replaces did, though it keeps the record ObjectClass's init made. Adds
+    nothing else to ObjectClass."""
 
     def __init__(self):
         super().__init__()
@@ -104,8 +105,8 @@ class RowlessObject(_real_object_class()):
 
 
 def drop_row(obj):
-    """`obj`'s mirror row forgotten and freed (its record parked), its
-    owned descriptors' values NOT handed back. A no-op with no row."""
+    """`obj`'s mirror row forgotten and freed (its record parked; nothing
+    is written to its `__dict__`). A no-op with no row."""
     import _dauntless_host as _h
     from engine.appc import native_combat as nc
     h = _h.handle_of(obj)

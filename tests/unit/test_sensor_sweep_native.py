@@ -914,7 +914,8 @@ def test_an_error_of_the_dirty_mark_or_of_a_post_leaves(monkeypatch):
 def test_what_is_no_sensor_array_is_a_counted_refusal(monkeypatch):
     """Ruling CPA-54: a `sensors` that is no SensorSubsystem has no record.
     The sweep reads every band as empty and the known set as empty; the
-    lost track's forget is the logged swallow it was for a raise."""
+    lost track's forget is a counted refusal, not logged (lose_track's
+    no-record arm)."""
     w = _c_world(monkeypatch)
     bird = w.ship("bird", 500.0)
     before = _h.sensor_counts()["python_rowless"]

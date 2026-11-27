@@ -904,10 +904,10 @@ def _engine_frames(fn):
 
 
 def test_a_random_draw_enters_no_engine_python_frame():
-    """Final review M1: the draw's `ai._current_child = child` is the
-    OwnedRef's main-thread store made in C (Stage 7c Task 3, spec §7: the
-    shared ref_store -- the row, the name popped, the keep), so a draw runs
-    no descriptor `__set__` / `_write` frame. One child, already active and
+    """Final review M1: the draw's `ai._current_child = child` is the node
+    record's main-thread store made in C (Stage 7c Task 3, spec §7: the row,
+    the name popped, the keep; the shared ref_store and the OwnedRef until
+    T20 slices 20-B2 / 20-G1), so a draw runs no engine Python frame. One child, already active and
     settled, finished: the second tick's re-draw is the only arm with work
     (no activation edge, no step, no GotFocus), so the only engine frame is
     the `tick_ai` forwarder the test calls."""

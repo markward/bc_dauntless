@@ -4,7 +4,9 @@ In a 64-ship fight a weapon mount's world position was rebuilt ~100 times a
 tick, each time re-reading the ship's pose and walking the articulation
 lookup: a firing phaser bank asks for it ~4 times a tick (strip emit point,
 arc test, aim, beam), the held-weapon pump again. Inside an
-engine.core.step_memo block (the combat step) each mount is computed once;
+engine.core.step_memo block (the combat step) each mount the twin answers is
+computed once (THE PORT -- a row-less bank or ship, a stale part slot, the
+published-pose window -- has no memo and recomputes, to the same answer);
 step_memo.forget() -- every hit, deaths, subsystem damage, tractors moving
 ships -- drops the answers. Every call still returns its own TGPoint3.
 

@@ -656,8 +656,9 @@ def test_the_parked_record_keeps_the_kind_record():
 # ── A6-2 (9f-L2, OD-R8): the warp engine's `_placement`. The parked record
 # carries the row's handle raw (copy_family's kind record), and a reset
 # gives that number to another object; nothing reads it there. The value
-# that answers is the owned field's: handed back to the instance before the
-# row goes, pushed again over the unparked record at the next registration.
+# that answers is the kind record's `_placement_keep` (the referent, kept
+# with the parked record), from which the next registration's unpark
+# re-derives the handle (subsystems_native.cc; T20 slice 20-WE).
 
 def _warp_with_a_placement():
     from engine.appc.subsystems import WarpEngineSubsystem

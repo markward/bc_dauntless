@@ -34,9 +34,10 @@ HOST = PROJECT_ROOT / "native" / "src" / "host"
 #: C runtime phase 2 Task 13 (ships_native.h): the ship's row-backed state.
 _SHIPS_ROW = ("ShipClass's C methods read and write the Object row's field "
               "itself; the literal is the test-only ship_members name it "
-              "matches, the dict key of its `<name>_keep` (the deleted Owned* "
-              "write's side effects) or the AttributeError of a missing "
-              "Python-object slot")
+              "matches, the dict key of its `<name>_keep` (the referent the "
+              "record holds), a C method's own label or refusal name (an "
+              "rrow method label, a cannot_hold TypeError's member name) or "
+              "the AttributeError of a missing Python-object slot")
 
 #: T20 slice 20-M1 (ship_motion_native.h member_get / member_set).
 _MOTION_ROW = ("the test-only ship_members name of a motion record member "

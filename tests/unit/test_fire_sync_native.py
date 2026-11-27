@@ -17,8 +17,9 @@ The C body reads, as the Python did: the FireScript markers; ``pCodeAI``'s
 and the 12 ``GetSubsystems`` slots for a ``ShipClass`` (any other ship has
 its methods called); the ``_parent_ship`` / ``_parent_subsystem`` climb;
 ``subsystems_hidden`` natively (Task 6); and writes ``_target_subsystem``
-only on change, as the OwnedRef's main-thread store (Stage 7c Task 2:
-owned::ref_store -- the row, the name popped, the keep; B5 before it).
+only on change, as the ship record's main-thread C write (ships_native.cc:
+the row, the name popped, the keep; Stage 7c Task 2's owned::ref_store until
+T20 slice 20-B2, B5 before it).
 
 A TEST of our design throughout; the frozen Python body is the reference.
 """
@@ -464,7 +465,7 @@ def test_sync_enters_no_python_frame_on_a_stock_ship():
         nc.counts()["fire_fallbacks"], 0)
 
 
-# ── The store: owned::ref_store (Stage 7c Task 2, spec §7) ─────────────────
+# ── The store: the ship record's C write (Stage 7c Task 2, spec §7) ────────
 
 def _scene(mp):
     """The "chosen" scene, on the engine side only: (world, shield)."""

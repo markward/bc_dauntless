@@ -17,8 +17,9 @@ back and re-registration; the `_ais` version and the rebind STASH (spec
 §5.4): a rebind inside a bridge op while a loop is open stashes once, the
 diverged loop reads the old list from it, and its members live until the
 pin is released, while a rebind with no loop open stashes nothing; the
-RandomAI draw's `_current_child` store is the C ref_store only for the stock
-descriptor. Boots nothing."""
+RandomAI draw's `_current_child` store is the node record's C write (the
+descriptor and the shared ref_store are deleted, T20 slices 20-G1 / 20-B2).
+Boots nothing."""
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import pickle

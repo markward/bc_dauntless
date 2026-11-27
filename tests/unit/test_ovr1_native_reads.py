@@ -7,10 +7,10 @@ Covered here:
   * AUD-3: native_render_feed._glow_predicates_native no longer refuses a
     region subsystem whose class overrides (or whose base is patched in)
     IsDisabled / IsDestroyed / GetConditionPercentage / GetMaxCondition.
-  * m1 (task-13-rereview): ai_teardown.tear_down's GetAI,
-    native_subsystems._resync's four slot getters and
-    the arriving flag's GetWarpEngineSubsystem read the ship's
-    C getters, never an override.
+  * m1 (task-13-rereview): ai_teardown.tear_down's GetAI and the arriving
+    flag's GetWarpEngineSubsystem read the ship's C getters, never an
+    override (native_subsystems._resync, whose four slot getters this also
+    covered, is deleted: T20 slice 20-Xb X-5, note below).
   * GetObjID: every native reader reads the one C function
     (object_ids.h obj_id: an App object's `_obj_id`, the SLOT getter's
     body), never an override.

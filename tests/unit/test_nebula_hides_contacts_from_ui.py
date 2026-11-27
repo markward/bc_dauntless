@@ -17,9 +17,10 @@ not "what broke?".
 
 NOT VACUOUS BY CONSTRUCTION: the contacts below are real `ShipClass` instances
 added through `AddObjectToSet` — the only door into `contact_index`'s buckets.
-`test_nebula_concealment`'s own `_Ship` fake is not a `ShipClass` and would
-never be bucketed, so `perceived_by` would read an empty tuple and every
-"not perceivable" assertion would pass for the wrong reason.
+(`test_nebula_concealment`'s `_Ship` is a `ShipClass` factory now too; a fake
+that is no `ShipClass` would never be bucketed, so `perceived_by` would read
+an empty tuple and every "not perceivable" assertion would pass for the
+wrong reason.)
 `test_the_contacts_are_really_indexed` pins that they are.
 """
 from tests.helpers import sub_members as _sm

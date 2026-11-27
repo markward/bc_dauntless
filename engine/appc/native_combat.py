@@ -1467,7 +1467,8 @@ def k1_tractor_start(system, target, offset) -> None:
     """TractorBeamSystem.StartFiring after its gates (fire control native
     only, M4; k1_fire_control.h, THE TRACTOR WALK): the engage intent is
     recorded first (`_add_target`, `_fire_held`, `_held_target`,
-    `_held_offset`, each by its own descriptor), before the engage-range
+    `_held_offset`, each the weapon system record's C write, which refuses
+    a non-subsystem), before the engage-range
     check -- so the pump re-acquires when the geometry allows -- and the
     engage itself is a native system session: the range check, the engage
     at `offset`, the firing edge's event (an effect-queue entry, ruling

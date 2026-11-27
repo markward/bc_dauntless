@@ -3,8 +3,9 @@ close-design.md §4; our design): `native_combat._drop` and its hand-back
 machinery are deleted. Nothing in the engine takes a live object's row
 away any more (a bad value raises TypeError at the setter, a stale handle
 raises ValueError, Property rows refuse with ok flags), so nothing is
-handed back to Python one object at a time. `hand_back_owned` stays: a
-test's `forget_rows` uses it.
+handed back to Python one object at a time. (`hand_back_owned` went with
+the descriptors in T20 slice 20-G1: a test's `forget_rows` parks each
+record, objects_native.h THE PARKED RECORD; asserted below.)
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
