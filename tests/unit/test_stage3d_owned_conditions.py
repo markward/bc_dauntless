@@ -221,7 +221,6 @@ def test_adopted_condition_watcher_value_is_row_owned(slot):
     assert not watcher_members.get(w)["has_value"]           # the record holds it
     assert _watch_row(sub, which) == (0, 0.75)
     assert w.GetWatchedVariable() == 0.75
-    assert w.GetWatchedVariable() == 0.75
     w._update(0.25)
     assert not watcher_members.get(w)["has_value"]
     assert _watch_row(sub, which)[1] == 0.25

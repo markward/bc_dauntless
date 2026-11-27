@@ -42,7 +42,7 @@ from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
 from tests.unit.test_stage4b_row_getters import (
-    _MODES, _build, _outcome, _python_calls, _same, _stale_handle)
+    _MODES, _build, _outcome, _python_calls, _same)
 from tests.helpers import obj_members  # noqa: E402
 
 _NAMES = tuple(oracle.DEATH_GETTERS)

@@ -17,7 +17,6 @@ import threading
 
 import pytest
 
-import App
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc

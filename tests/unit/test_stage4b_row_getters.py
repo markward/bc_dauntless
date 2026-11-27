@@ -233,10 +233,6 @@ def test_a_bare_object_has_no_velocity():
     assert out[:3] == ("raise", AttributeError, "_velocity"), out
 
 
-def _stale_handle():
-    return (nc._kind("Object") << nc._KIND_SHIFT) | (1 << 40)
-
-
 # A malformed handle cannot exist since the handle is the native base's
 # int64 (C runtime phase 2 Task 5): -1 (none) is the one other value.
 @pytest.mark.parametrize("nslot", [-1])

@@ -31,7 +31,7 @@ import App
 from engine.appc import native_combat as nc
 from engine.appc import projectiles
 from engine.appc.math import TGPoint3
-from engine.appc.nebula import DEFAULT_FBM_DIALS, MetaNebula
+from engine.appc.nebula import DEFAULT_FBM_DIALS
 from engine.appc.nebula_density import seed_for
 from engine.appc.projectiles import Torpedo
 from tests.helpers import obj_members

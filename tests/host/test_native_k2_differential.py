@@ -238,8 +238,7 @@ def _k1_stop() -> bool:
     while f is not None:
         if f.f_code.co_name in ("_pump_held_weapons", "update_weapons",
                                 "run_k1", "_phaser_step_ship",
-                                "_phaser_step_bank", "run_k2",
-                                "_advance_weapons"):
+                                "_phaser_step_bank", "_advance_weapons"):
             return True
         f = f.f_back
     return False

@@ -35,7 +35,7 @@ from engine.appc import native_combat as nc
 from engine.appc import native_subsystems, sensor_contacts
 from engine.appc.subsystems import (
     PSM_BACKUP_ONLY, PSM_MAIN_FIRST, CloakingSubsystem,
-    ImpulseEngineSubsystem, PoweredSubsystem, RepairSubsystem,
+    ImpulseEngineSubsystem, RepairSubsystem,
     SensorSubsystem, ShieldSubsystem, ShipSubsystem, repair_ship_fully)
 from engine.appc.weapon_subsystems import (
     PhaserSystem, PulseWeapon, TorpedoAmmoType, TorpedoSystem, TorpedoTube,

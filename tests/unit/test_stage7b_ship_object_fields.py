@@ -342,7 +342,7 @@ def test_the_hull_box_refuses_anything_else_counted(bad):
     assert ship_members.get(ship, '_shield_hull_box') == ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
 
 
-def test_deleting_the_hull_box_reads_none():
+def test_none_over_a_hull_box_reads_none_again_without_raising():
     ship = App.ShipClass_Create()
     ship_members.put(ship, _shield_hull_box=((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
     ship_members.put(ship, _shield_hull_box=None)
