@@ -8,10 +8,8 @@ Manual Aim phaser aim -- turned it into a world point with no articulation,
 so a torpedo locked on a raised Bird of Prey wingtip flew at where the tip
 would be wings-DOWN, ~0.9 ship units off.
 
-`target_offset_world` (C: weapon_geometry.cc; the frozen Python copy,
-tests/helpers/oracle_subsystem_mount.py, is what these fakes exercise)
-articulates an offset that IS a mount on
-the way to world. A torpedo in flight steering at a locked wing mount is the
+`target_offset_world` (C: weapon_geometry.cc) articulates an offset that
+IS a mount on the way to world. A torpedo in flight steering at a locked wing mount is the
 kernel's: tests/unit/test_torpedo_picked_offset.py
 (test_a_subsystem_lock_still_follows_the_wing) and
 tests/unit/test_native_k3_dispatch.py (test_posed_target_steer_point_native). Anything else -- a Manual Aim pick, stored as the posed
@@ -79,13 +77,49 @@ def test_the_fixture_actually_moves_the_cannon():
 
 
 def test_a_torpedo_tube_aims_at_the_DRAWN_cannon():
-    """The tube's aim point at a stored offset that IS a mount: the shared
-    target_offset_world (its frozen Python copy; the tube's own aim is the
-    kernel's since fire control went native only, M3, checked against it by
-    tests/helpers/posed_fight.py)."""
-    from tests.helpers.oracle_subsystem_mount import target_offset_world
-    aim = target_offset_world(_BoP(), TGPoint3(*STAR_CANNON))
-    assert _xyz(aim) == pytest.approx(_drawn(_BoP()))
+    """The tube's aim point at a stored offset that IS a mount: C's shared
+    target_offset_world (weapon_geometry.cc; the tube's own aim is the
+    kernel's since fire control went native only, M3, held by the posed
+    fight's recorded vectors). On a real Bird of Prey at its cruise pose
+    (hygiene slice 2.9: the fake above went through the deleted Python
+    transform): its starboard wing cannon's lock aims where the cannon is
+    drawn."""
+    import importlib
+    import sys
+    import App
+    import _dauntless_host as _h
+    from _dauntless_host import handle_of
+    from engine.appc import native_combat, physical_parents
+    bop = App.ShipClass_Create("BoP1")
+    bop.SetScript("ships.BirdOfPrey")
+    mod_name = "ships.Hardpoints.birdofprey"
+    App.g_kModelPropertyManager.ClearLocalTemplates()
+    try:
+        if mod_name in sys.modules:
+            importlib.reload(sys.modules[mod_name])
+        else:
+            importlib.import_module(mod_name)
+        sys.modules[mod_name].LoadPropertySet(bop.GetPropertySet())
+        bop.SetupProperties()
+        place(bop, TARGET_POS)
+        articulation.force_pose(bop, "cruise")
+        native_combat.resolve_stale_part_slots([bop])
+        cannons = bop.GetPulseWeaponSystem()
+        cannon = next(c for c in (cannons.GetWeapon(i) for i in range(
+            cannons.GetNumChildSubsystems())) if c.GetName() == "Star Cannon")
+        p = cannon.GetPosition()
+        rest = (p.x, p.y, p.z)
+        drawn = tuple(t + v for t, v in zip(TARGET_POS, articulation.
+                      part_transform_point(bop, rest, prop=physical_parents.
+                                           property_of(cannon))))
+        # Not vacuous: the cruise pose moves the cannon off its rest point.
+        assert math.dist(drawn, tuple(t + v for t, v in
+                                      zip(TARGET_POS, rest))) > 0.5
+        aim = _h.combat_test_target_offset_world(handle_of(bop), rest,
+                                                 handle_of(cannon))
+        assert tuple(aim) == pytest.approx(drawn)
+    finally:
+        App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
 # ── Manual Aim: picked off the POSED hull, stored as hit, lands there ───────

@@ -1299,7 +1299,7 @@ def test_picked_spot_steers_at_body_point_natively(monkeypatch):
             got = _h.combat_test_steer_point(handle_of(bop), p, -1,
                                              (0.0, 0.0, 0.0))
             seen.setdefault("plain", []).append(
-                _hx(TGPoint3(*got)) == _hx(ma.body(bop, p)))
+                _hx(TGPoint3(*got)) == _hx(ma.body(bop)))
 
     nat, counts = _replay(monkeypatch, script, 130,
                           ships=BOP_IN_THE_PATH)

@@ -35,7 +35,8 @@ tests/helpers/subsystem_stage.py. Per set:
    batch after the walk (spec §3.4). Each ship's last piece is
    ARTICULATION, native since Stage 3c Task 12 (articulation_step.h, the
    port of the Python ``articulation.tick_ship``, deleted in Stage 3e Task
-   11 and frozen in tests/helpers/oracle_articulation.py; spec
+   11; its recorded fights are tests/fixtures/
+   fight_articulation_vectors.json.gz; spec
    docs/superpowers/specs/2026-11-14-native-app-stage3c-motion-design.md
    §6): it steps every rigged ship's parts and derives its has_posed_parts
    and pose table. The pose state is the ship's native record's

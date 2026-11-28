@@ -11,8 +11,9 @@
 //
 // A port of the Python articulation.tick_ship (with its state_for), bit for
 // bit: the engine copy is gone (native App layer Stage 3e Task 11), the
-// frozen oracle is tests/helpers/oracle_articulation.py, the differential
-// tests/integration/test_native_articulation_differential.py. Run by the
+// differential tests/integration/test_native_articulation_differential.py
+// holds it to the frozen oracle's recorded fight
+// (tests/fixtures/fight_articulation_vectors.json.gz). Run by the
 // subsystem stage as the last piece of each ship, in roster order
 // (subsystem_step.h THE ARTICULATION PIECE), where Python ran tick_ship
 // before: no other piece reads a part pose.

@@ -463,4 +463,6 @@ def run(mp, env, ticks):
     print("[motion_branches] Ramp at cap from tick %d, negative from %d"
           % (seen["cap"], seen["neg"]))
     assert 1 in posts and 0 in posts, posts     # ET_IN_SYSTEM_WARP both ways
+    # The scene fires no owned watcher (effect_split.Queued.assert_observed).
+    queued.assert_observed(owned=False)
     return state, events, queued.rows

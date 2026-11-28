@@ -303,6 +303,8 @@ def _k1_state(scene):
 
 def _k1_take(scene, notes=()):
     assert len(scene.log) == len(scene.golden_extra)
+    # The K1 scenes fire no owned watcher (effect_split.Queued.assert_observed).
+    scene.queued.assert_observed(owned=False)
     return _Take(_k1_state(scene), scene.events, scene.queued.rows,
                  scene.calls, list(notes))
 
@@ -378,6 +380,7 @@ def _posed(mp, env, spec):
         state.append([[kinds[i] if i < len(kinds) else "posed"] + list(r)
                       for i, r in enumerate(row)] + extra)
     assert len(rec.log) == len(rec.golden_extra)
+    rec.queued.assert_observed(owned=False)     # (as the K1 scenes)
     return _Take(state, rec.events, rec.queued.rows, rec.calls, [])
 
 

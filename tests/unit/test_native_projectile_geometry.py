@@ -794,7 +794,7 @@ def test_posed_target_picked_spot_steers_at_body_point(world):
             hinge = part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0),
                                          deg)
             articulation.force_part_pose(target, "TestPart", hinge)
-            want = ma.body(target, pick)
+            want = ma.body(target)
             got = _h.combat_test_steer_point(
                 _slot(target), pick, -1, (0.0, 0.0, 0.0))
             assert _hx(got) == _hx(want), deg

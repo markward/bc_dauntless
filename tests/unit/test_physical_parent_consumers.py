@@ -8,7 +8,6 @@ from engine.appc import articulation, part_pose, part_severance, physical_parent
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import TGModelProperty
 from engine.appc.running_lights import RunningLightSpec
-from tests.helpers.oracle_subsystem_mount import target_offset_world
 from _dauntless_host import subsystem_world_position
 from tests.helpers import art_members
 from tests.helpers.art_ship import ArtShip
@@ -112,13 +111,53 @@ def test_set_mount_follows_named_wing():
     assert _xyz(subsystem_world_position(sub, ship)) == pytest.approx(expected)
 
 
+def _real_bop():
+    """A real Bird of Prey (hardpoints loaded, its leaf known), at the
+    origin with identity rotation and scale 1, its wings at cruise."""
+    import importlib
+    import sys
+    import App
+    ship = App.ShipClass_Create("BoP1")
+    ship.SetScript("ships.BirdOfPrey")
+    mod_name = "ships.Hardpoints.birdofprey"
+    App.g_kModelPropertyManager.ClearLocalTemplates()
+    if mod_name in sys.modules:
+        importlib.reload(sys.modules[mod_name])
+    else:
+        importlib.import_module(mod_name)
+    sys.modules[mod_name].LoadPropertySet(ship.GetPropertySet())
+    ship.SetupProperties()
+    assert articulation.leaf_for(ship) == LEAF
+    articulation.force_pose(ship, "cruise")
+    return ship
+
+
 def test_target_offset_uses_locked_subsystems_parent():
-    ship = _Ship()
-    sub = _Sub("Warp Core", LIGHT, "left wing")
-    ship._subs = [sub]
-    expected = part_pose.apply(_pose_of(ship, "left wing"), LIGHT)
-    got = target_offset_world(ship, sub.GetPosition())
-    assert _xyz(got) == pytest.approx(expected)
+    """A subsystem lock's offset (the subsystem's authored mount) on a real
+    Bird of Prey follows the part its property names: C's target-offset
+    transform (weapon_geometry.cc target_offset_world, the lock's mount
+    slot resolved at the step boundary). Was a fake ship and subsystem
+    through the deleted Python transform (hygiene slice 2.9); the real
+    warp core is SetPhysicalParent'd onto the port wing here."""
+    import App
+    import _dauntless_host as _h
+    from _dauntless_host import handle_of
+    from engine.appc import native_combat
+    ship = _real_bop()
+    try:
+        core = ship.GetPowerSubsystem()
+        physical_parents.property_of(core).SetPhysicalParent("left wing")
+        native_combat.resolve_stale_part_slots([ship])
+        p = core.GetPosition()
+        mount = (p.x, p.y, p.z)
+        expected = part_pose.apply(
+            articulation.pose_for_part(ship, "left wing"), mount)
+        assert expected != pytest.approx(mount)
+        got = _h.combat_test_target_offset_world(handle_of(ship), mount,
+                                                 handle_of(core))
+        assert tuple(got) == pytest.approx(expected)
+    finally:
+        App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
 def test_severing_wing_spares_set_body_systems():

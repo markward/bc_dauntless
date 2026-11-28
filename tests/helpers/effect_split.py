@@ -101,6 +101,23 @@ class Queued:
         _h.watcher_set_fire_observer(fire_spy)
         state_probe.restore_on_undo(mp, None, _h.watcher_set_fire_observer)
 
+    def assert_observed(self, owned: bool) -> None:
+        """The lost-observer guard (20-Xb review X m-12; minors triage E10,
+        closed in hygiene slice 2.9), for a scene recorded as a vector:
+        `owned` True, the scene's owned watchers fire, so the observer must
+        have seen some (an observer lost to a clear drops their events
+        silently: owned_fires stays 0); False, the scene fires none
+        (measured), so there is nothing to lose, and a change that makes
+        it fire one fails here until its user asserts True."""
+        if owned:
+            assert self.owned_fires > 0, (
+                "no owned watcher fire seen: the fire observer was lost "
+                "(a Queued built before a clear_in_flight?)")
+        else:
+            assert self.owned_fires == 0, (
+                "%d owned watcher fires in a scene measured to fire none: "
+                "assert_observed(True) there" % self.owned_fires)
+
     def takes(self, evt) -> bool:
         """Whether `evt` is a queued kind (see the module docstring)."""
         if self._watching[0]:

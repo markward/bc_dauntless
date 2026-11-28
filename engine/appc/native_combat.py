@@ -1094,8 +1094,9 @@ bump_part_gen = _h.part_bump_gen
 # `_leaf_learned`, `_repush_leaf_table`, `_leaf_known`, `_pose_names`,
 # `_pose_table`, `_push_pose_table`, `_slot_subsystems`, `_part_slot`,
 # `resolve_part_slots`, `_mount_order`, `push_mount_order` and
-# `art_after_step`, statement for statement (the four read by tests frozen
-# in tests/helpers/oracle_part_slots.py). What stays Python is called BY
+# `art_after_step`, statement for statement (the pose table's answers are
+# recorded vectors: tests/fixtures/part_pose_vectors.json.gz). What stays
+# Python is called BY
 # NAME at the call (Ruling T20-13 I3-1): physical_parents.property_of and
 # hull_bounds.sync_native_pieces. These names stay bound to the C bodies
 # (CC-1).
@@ -1142,8 +1143,7 @@ push_arriving = _h.warp_push_arriving
 # severed parts and the player, a set's contact ids and frames, an ammo's
 # launch), the references re-derived from their keeps and a pulse cannon's
 # launch parameters -- is C since T20 slice 20-Z (native/src/host/
-# row_register.h; the deleted _push_all / _push_extras / _ai_kinds, frozen
-# in tests/helpers/oracle_push_all.py).
+# row_register.h; the deleted _push_all / _push_extras / _ai_kinds).
 
 
 # ── Sets, profiles and globals ───────────────────────────────────────────────

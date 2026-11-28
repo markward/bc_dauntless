@@ -41,7 +41,6 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import articulated_part, articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import part_pose  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers import art_members
 from tests.helpers import beam_vectors as bv  # noqa: E402
@@ -96,32 +95,17 @@ def _hx(values):
     return tuple(float(v).hex() for v in values)
 
 
-def _expected_part(part):
-    """What the rig push must carry for `part`, read from the template the
-    way tick_ship read it, in float.hex: the frozen Python (C runtime phase
-    2 Task 16: the push is C's, tests/helpers/oracle_articulation.py the
-    deleted bodies). Called only at record time (_hold_rig)."""
-    from tests.helpers import oracle_articulation as oracle
-    poses = {}
-    for state in STATES:
-        R, t = oracle.pose_for(part, state)
-        poses[state] = (_hx(R[i][j] for i in range(3) for j in range(3)),
-                        _hx(t))
-    anchor = part.anchor
-    return (part.GetName(),
-            None if anchor is None else _hx(anchor),
-            float(part.transition_seconds).hex(),
-            poses,
-            _hx(oracle._swing_spreads(part)))
-
-
 def _hold_rig(parts):
-    """The rig C++ holds for LEAF must be what the frozen Python read from
-    `parts`' templates: its answer recorded (tests/fixtures/
-    articulation_vectors.json.gz, hygiene slice 2.9), one case per call."""
-    bv.answers("articulation", bv.case_name(), [_pushed(LEAF)],
-               [[_expected_part(p) for p in parts]]
-               if bv.recording("articulation") else None)
+    """The rig C++ holds for LEAF must be what the deleted Python
+    (tick_ship's pose_for and _swing_spreads; its frozen copy,
+    oracle_articulation.py, deleted in hygiene slice 2.9) read from
+    `parts`' templates: name, anchor, transition seconds, the four state
+    poses and the spreads, in float.hex, recorded at bb7b0bd9b
+    (tests/fixtures/articulation_vectors.json.gz), one case per call. The
+    parts are the rig's, in order."""
+    pushed = _pushed(LEAF)
+    assert [r[0] for r in pushed] == [p.GetName() for p in parts]
+    bv.answers("articulation", bv.case_name(), [pushed])
 
 
 def _pushed(leaf):

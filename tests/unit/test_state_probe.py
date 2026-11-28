@@ -94,8 +94,6 @@ NOT_ON_A_K1_WORLD = frozenset((
     "_parts_hold", "_held",
     # A spin set in a frame (motion_fight's Drifter / DrifterW).
     "_angular_space",
-    # An articulated part's authored poses (posed_fight's Bird of Prey).
-    "_poses", "_angles", "_pivot", "_axis",
     # A preprocessor node's SDK script instance (the AI tree's leaves).
     "pCodeAI",
     # A ConditionalAI's conditions (the trees' inner nodes; the phase 2 AI
@@ -138,18 +136,11 @@ _ALLOWED = {
     ("cloak_warp_oracle.py", "getattr(App, event_attr)"),
     ("cloak_warp_oracle.py", "getattr(ship, getter, None)"),
     ("cloak_warp_oracle.py", "hasattr(cloak, '_climb_to_ship')"),
-    # The deleted subsystems._subsystem_world_position, verbatim (T20 slice
-    # 20-Xb X-1b): its climb probe (guards a method call).
-    ("oracle_subsystem_mount.py", "hasattr(sub, '_climb_to_ship')"),
     # The deleted native_combat SDK fire routes, verbatim (T20 slice 20-Z2
     # A4): _weapon_ship's climb probe (guards a method call) and k1_fire's
     # keep write (the deleted body's liveness keep, never a field read).
     ("oracle_sdk_routes.py", "hasattr(weapon, '_climb_to_ship')"),
     ("oracle_sdk_routes.py", "weapon.__dict__"),
-    # The deleted native_subsystems._resync, verbatim in the articulation
-    # oracle's own globals (T20 slice 20-Xb X-5, CC-2): its probe for the
-    # bay's queue reader (a method, called).
-    ("oracle_articulation.py", "getattr(bay, '_repair_queue', None)"),
     # The frozen copy of the deleted Python torpedo visual record, verbatim
     # (T20 slice 20-I2a; Ruling T20-15): its colour probe and the torpedo's
     # model fields, read by attribute as the deleted body read them (the
@@ -176,13 +167,6 @@ _ALLOWED = {
     ("oracle_torpedo_visual.py", "t._is_disruptor"),
     ("oracle_torpedo_visual.py", "t._bolt_width"),
     ("oracle_torpedo_visual.py", "t.__dict__"),
-    # The frozen copy of the deleted Python pose table and part-slot walk,
-    # verbatim (T20 slice 20-I3a): a ship's severed-part set (an instance
-    # attribute part_severance keeps, no record member) and a test
-    # stand-in's children (no ShipSubsystem: its own dict).
-    ("oracle_part_slots.py", "getattr(ship, '_parts_detached', None)"),
-    ("oracle_part_slots.py", "sub.__dict__"),
-    ("oracle_part_slots.py", "sub.__dict__.get('_children')"),
     # The frozen copy of the deleted Python globals table, verbatim (T20
     # slice 20-I3b): the current game's player field (the Appc contract:
     # never GetPlayer) and module constants read by name (no object field).

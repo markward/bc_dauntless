@@ -999,9 +999,9 @@ STOOD_IN = [
     ("engine.appc.combat", "_body_frame_delta"),
     ("engine.appc.collisions", "world_radius"),
     # (host_loop's `cb.phasers` loop body and its imports went with the
-    # Python step, Stage 3b: tests/helpers/oracle_k2.py; and
-    # subsystems.target_offset_world left engine/ in hygiene slice 2.0:
-    # tests/helpers/oracle_subsystem_mount.py.)
+    # Python step, Stage 3b; and subsystems.target_offset_world left
+    # engine/ in hygiene slice 2.0, its frozen copy recorded and deleted in
+    # slice 2.9.)
     ("engine.systems.frames", "view_offset"),
     ("engine.systems.frames", "shifted"),
     ("engine.systems.frames", "containing_set"),

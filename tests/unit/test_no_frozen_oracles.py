@@ -27,7 +27,9 @@ _NAMED_ORACLES = frozenset()
 #: and k1_reference.py; 31 after slice 2.7 deleted the damage oracles,
 #: oracle_apply_hit.py and oracle_death.py; 28 after slice 2.8 deleted the
 #: motion oracles, oracle_motion.py, ship_motion_oracle.py and
-#: impulse_oracle.py).
+#: impulse_oracle.py; 23 after slice 2.9 deleted the articulation and
+#: posed-part oracles, oracle_articulation.py, oracle_push_all.py,
+#: oracle_part_pose.py, oracle_part_slots.py and oracle_subsystem_mount.py).
 #: Shrink only.
 _ORACLES_LEFT = frozenset({
     "tests/helpers/cloak_warp_oracle.py",
@@ -35,15 +37,11 @@ _ORACLES_LEFT = frozenset({
     "tests/helpers/method_flag_oracle.py",
     "tests/helpers/nebula_radiation_oracle.py",
     "tests/helpers/oracle_app_getters.py",
-    "tests/helpers/oracle_articulation.py",
     "tests/helpers/oracle_class_facts.py",
     "tests/helpers/oracle_collisions.py",
     "tests/helpers/oracle_globals.py",
     "tests/helpers/oracle_host_walks.py",
-    "tests/helpers/oracle_part_pose.py",
-    "tests/helpers/oracle_part_slots.py",
     "tests/helpers/oracle_perception.py",
-    "tests/helpers/oracle_push_all.py",
     "tests/helpers/oracle_rocks.py",
     "tests/helpers/oracle_sdk_routes.py",
     "tests/helpers/oracle_sensor_bands.py",
@@ -51,7 +49,6 @@ _ORACLES_LEFT = frozenset({
     "tests/helpers/oracle_sensor_detection.py",
     "tests/helpers/oracle_sensor_occlusion.py",
     "tests/helpers/oracle_slot_getters.py",
-    "tests/helpers/oracle_subsystem_mount.py",
     "tests/helpers/oracle_torpedo_visual.py",
     "tests/helpers/proximity_oracle.py",
     "tests/helpers/rock_breakup_oracle.py",
@@ -89,7 +86,7 @@ def test_no_stale_entry():
 
 
 #: The list's ceiling: it only goes down (a retiring slice lowers it).
-_CEILING = 28
+_CEILING = 23
 
 
 def test_the_list_only_shrinks():
@@ -99,8 +96,8 @@ def test_the_list_only_shrinks():
 
 
 #: Python copies of moved logic that left engine/ (slice 2.0: the mount
-#: transform, now only tests/helpers/oracle_subsystem_mount.py and C
-#: weapon_geometry.cc; the avoid phase, A41, now only aitree.cc): no module
+#: transform, now only C weapon_geometry.cc, its frozen copy recorded and
+#: deleted in slice 2.9; the avoid phase, A41, now only aitree.cc): no module
 #: under engine/ may define them again.
 _ENGINE_COPIES = frozenset({"target_offset_world", "body_point_world",
                             "_is_own_mount", "_phase_key", "_phase_factor"})

@@ -24,7 +24,7 @@ Abbreviations (as `remaining-fallbacks-map.md`): **NC** `engine/appc/native_comb
 2. **`conftest` turns the switch off before every test** (`tests/conftest.py:955-962` → `nc.reset()` sets `_enabled = False`, NC:187-190). Today about 30 test files fire weapons without any `configure()` and so run the Python copy (§5.2). After D3 there is no Python fire control for them to run. D1 ("on unless `=0`") changes nothing for them unless `_enabled` stops being a per-test reset value (§7 R1).
 3. **Three routes into Python fire-control decisions are outside K1 and not counted by any K1 counter:** the SDK's `pTube.FireDumb(0, 1)` (SDK `AI/Preprocessors.py:458`, routine at AI `Difficulty 0.0`), the SDK's `pBank.CanFire()` (SDK `AI/PlainAI/PhaserSweep.py:175`, `Conditions/ConditionInPhaserFiringArc.py:175`), and the tractor's own `TractorBeamSystem.StartFiring`/`update_weapons`/`_engage_beam` → `emitter.Fire` (WS:2724-2883). See §2.6.
 4. **Tractors never reach K1's kernel today**, and no K1 test covers them: the K1 differential drops the tractor system from its firing set (`tests/integration/test_native_k1_differential.py:174-175`). The tractor force is not a spring-damper (CLAUDE.md's OQ-2.3 line is inaccurate): it is a mass-capped kinematic displacement written straight into the transform store (`SetTranslateXYZ`) from `cb.tractors` on the Python thread (TR:80-110, HL:1448-1456). See §3.
-5. **The aim simplification is not K1-only.** The box rule sits in the Python `oracle_subsystem_mount.target_offset_world`, `projectiles._bake_offset` (PR:1110-1124) and Manual Aim's pull-back (`engine/manual_aim.py:198-204`). K2 and K3 keep their Python copies this phase, so those Python functions have to change with the native ones, or the K2/K3 differentials stop matching. See §4.6.
+5. **The aim simplification is not K1-only.** The box rule sits in the Python `target_offset_world` (deleted since; C: `weapon_geometry.cc`), `projectiles._bake_offset` (PR:1110-1124) and Manual Aim's pull-back (`engine/manual_aim.py:198-204`). K2 and K3 keep their Python copies this phase, so those Python functions have to change with the native ones, or the K2/K3 differentials stop matching. See §4.6.
 
 ---
 
@@ -317,7 +317,7 @@ The speed is `clamp(5.0 * 100 / mass, 0, 20)` GU/s (TR:67-77). Non-`ShipClass` o
 | `_enc_baked`, `"_baked_offset"` in `_TORP_FIELDS`, its push | NC:3021-3034, 3050, 3114, 3124 | K3 table encoding | **DELETE** |
 | `_launch_reads`' bake | WS:713-717 | Python launch's bake | goes with Python launches |
 | SPAWN's `baked xyz` operands | EQ:41-47, `_defer_spawn` WS:741-746 | | **DELETE** the operand (and `K1Spawn::baked`, K1H:335) |
-| `oracle_subsystem_mount.target_offset_world` with no mount on a posed target | (`authored=mount_sub is not None` → `part_transform_point(authored=False)` → box rule ART:780-830, PS:76-110) | the box rule in AIMING | **CHANGE**: no mount → `body_point_world(target, point)` |
+| `target_offset_world` (Python, deleted) with no mount on a posed target | (`authored=mount_sub is not None` → `part_transform_point(authored=False)` → box rule ART:780-830, PS:76-110) | the box rule in AIMING | **CHANGE**: no mount → `body_point_world(target, point)` |
 | Manual Aim pull-back | `engine/manual_aim.py:198-204` (`rest_point_for_live_point`, PS:229-247, via `part_for_live_point`) | pick on the posed hull stored rest-frame | **CHANGE**: store the posed body point as it is. Otherwise a pick on a raised wing aims at the rest-pose point, now that no forward pose is applied. `rest_point_for_live_point` has no other caller (grep) → **DELETE** |
 | `ART.part_transform_point(authored=False)` / `_live_part(..., authored=False)` | ART:724-779, 780-830 | | the `authored=False` path loses its aiming callers. `hull_bounds.py:113` and severance use `part_for_point` directly; **KEEP** the box rule for hits and severance (`record_hit` PS:291-348, `_emit_pos_on_part` PS:421-447, `hull_bounds`) |
 
@@ -356,7 +356,7 @@ Fire gates read the aim too: the torpedo cone and the pulse lead (WG:311-372). A
 
 ### 4.5 The Python copies of K2/K3 must change too
 
-K2 (`_phaser_aim_point` HL:1096-1115 → `target_offset_world`) and K3 (`_steer_point` PR:1127-1174, `_bake_offset`) keep their Python copies this phase. Their differentials compare Python and native. D5 has to land in `oracle_subsystem_mount.target_offset_world`, `projectiles`, and `manual_aim` at the same time as in WG/BG/PG, or the K2/K3/posed differentials diverge on posed scenes.
+K2 (`_phaser_aim_point` HL:1096-1115 → `target_offset_world`) and K3 (`_steer_point` PR:1127-1174, `_bake_offset`) keep their Python copies this phase. Their differentials compare Python and native. D5 has to land in the Python `target_offset_world` (deleted since), `projectiles`, and `manual_aim` at the same time as in WG/BG/PG, or the K2/K3/posed differentials diverge on posed scenes.
 
 ---
 

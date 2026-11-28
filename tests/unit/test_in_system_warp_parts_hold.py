@@ -239,8 +239,12 @@ def test_npc_parts_reach_their_warp_pose_before_it_leaves(rig_store):
             left_at = art_members.poses(ship)["wing"]
     assert first_state == "warp"
     assert left_at is not None
-    from tests.helpers import oracle_articulation
-    assert oracle_articulation._poses_equal(left_at, warp_pose)
+    # Settled at the warp pose: equal within the native step's 1e-9 (its
+    # poses_equal), every matrix entry and translation component.
+    (R, t), (Rw, tw) = left_at, warp_pose
+    assert all(abs(R[i][j] - Rw[i][j]) <= 1e-9
+               for i in range(3) for j in range(3))
+    assert all(abs(t[i] - tw[i]) <= 1e-9 for i in range(3))
     # Arrived: the next native step heads the part back to cruise.
     step_articulation(ship, _DT)
     assert articulation.transitions_of(ship)["wing"][1] == "cruise"

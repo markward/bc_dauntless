@@ -540,6 +540,9 @@ def _compare(ref, st):
         assert x == y, "event %d differs:\n alone   %r\n churned %r" % (
             i, x, y)
     assert len(ref.events) == len(st.events)
+    # The scene fires no owned watcher (effect_split.Queued.assert_observed).
+    ref.queued.assert_observed(owned=False)
+    st.queued.assert_observed(owned=False)
     effect_split.compare(ref.queued, st.queued)
     compare_calls(ref.calls, st.calls)
 

@@ -1,4 +1,5 @@
-"""The native articulation step, bit-exact against its frozen oracle (native
+"""The native articulation step, bit-exact against its frozen oracle's
+recorded fight (native
 App layer Stage 3c, Task 12; spec docs/superpowers/specs/
 2026-11-14-native-app-stage3c-motion-design.md sections 6.1, 6.5, 6.6).
 
@@ -36,7 +37,7 @@ import App
 from engine.appc import articulated_part, articulation
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
-from tests.helpers import bc_assets, oracle_articulation
+from tests.helpers import bc_assets
 from tests.helpers import fight_vectors as fv
 from tests.helpers.k3_fight import trace as k3_trace
 from tests.helpers.posed_fight import ON, PosedFight
@@ -82,6 +83,21 @@ def _player_part():
     return part
 
 
+#: The player rule of the native step's state_for (articulation_step.cc):
+#: its alert level (the player never warps in this scene).
+_PLAYER_STATES = {"RED_ALERT": "red", "YELLOW_ALERT": "yellow"}
+
+
+def _player_state(player):
+    """The state the native step picks for the player (the rule the
+    recorded stats were taken with: the deleted Python state_for)."""
+    level = player.GetAlertLevel()
+    for name, state in _PLAYER_STATES.items():
+        if level == getattr(App.ShipClass, name):
+            return state
+    return "cruise"
+
+
 def _hex_pose(pose):
     R, t = pose
     return (tuple(float(c).hex() for row in R for c in row),
@@ -123,8 +139,7 @@ def _table(ship):
 
 
 class _Arm:
-    def __init__(self, env):
-        self.env = env
+    def __init__(self):
         self.rows = []
         self.stats = {"player_states": set(), "override_ticks": 0,
                       "player_moving": 0}
@@ -150,13 +165,13 @@ class _Arm:
             is not None
         self.stats["player_states"].add(
             articulation.dev_override()
-            or oracle_articulation.state_for(scene.player))
+            or _player_state(scene.player))
         self.stats["player_moving"] += bool(
             articulation.transitions_of(scene.player))
         row = []
         for ship in scene.ships:
             state = _python_state(ship)
-            if self.env is ON and handle_of(ship) is not None:
+            if handle_of(ship) is not None:
                 # Getter consistency only: the row owns the state (Stage 3c
                 # Task 13), so the Python reads ARE the row's values. What
                 # pins the native step is the arm-against-oracle compare
@@ -167,10 +182,10 @@ class _Arm:
         self.rows.append(row)
 
 
-def _run(monkeypatch, env):
-    arm = _Arm(env)
+def _run(monkeypatch):
+    arm = _Arm()
     with monkeypatch.context() as mp:
-        scene = PosedFight(mp, env, SEED, setup=arm.setup)
+        scene = PosedFight(mp, ON, SEED, setup=arm.setup)
         arm.rigged = sum(1 for s in scene.ships if articulation.rig_for(
             articulation.leaf_for(s)))
         try:
@@ -198,7 +213,7 @@ def test_articulation_bit_exact(monkeypatch):
     got = {}
 
     def live():
-        got["nat"] = _run(monkeypatch, ON)
+        got["nat"] = _run(monkeypatch)
         return _trace(got["nat"])
 
     # tests/fixtures/fight_articulation_vectors.json.gz: the reference

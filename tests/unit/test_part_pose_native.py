@@ -1,11 +1,11 @@
 """The pose math is C (C runtime phase 2 Task 16): engine/appc/part_pose.py
 binds every function to its C body (native/src/host/articulation_native.cc
 THE POSE MATH), which must be the deleted Python bit for bit. The deleted
-Python's answers (its frozen copy, tests/helpers/oracle_part_pose.py) are
-recorded in tests/fixtures/part_pose_vectors.json.gz (hygiene slice 2.9;
-tests/helpers/beam_vectors.py): these hold the C to them on the same seeded
-inputs (60 seeds, each its own case), every float by its hex, and the
-exceptions by type name.
+Python's answers (its frozen copy, oracle_part_pose.py, deleted in hygiene
+slice 2.9) are recorded in tests/fixtures/part_pose_vectors.json.gz (at
+bb7b0bd9b; tests/helpers/beam_vectors.py): these hold the C to them on the
+same seeded inputs (60 seeds, each its own case, 14 outcomes a seed), every
+float by its hex, and the exceptions by type name.
 """
 import math
 import random
@@ -16,7 +16,6 @@ import _dauntless_host as _h
 
 from engine.appc import part_pose
 from tests.helpers import beam_vectors as bv
-from tests.helpers import oracle_part_pose as oracle
 
 _NAMES = ("euler_to_matrix", "matrix_to_euler", "pose_from6", "pose_to6",
           "apply", "apply_vector", "inverse_apply", "is_identity",
@@ -38,11 +37,10 @@ def _outcome(fn, *args):
         return ("raise", type(e).__name__)
 
 
-def _hold(got, want):
-    """Hold the C outcomes `got` to this test's recorded case; `want` (the
-    frozen Python's outcomes on the same inputs) only at record time."""
-    bv.answers("part_pose", bv.case_name(), got,
-               want() if bv.recording("part_pose") else None)
+def _hold(got):
+    """Hold the C outcomes `got` to this test's recorded case (the deleted
+    Python's outcomes on the same inputs)."""
+    bv.answers("part_pose", bv.case_name(), got)
 
 
 def _rng_pose(rng):
@@ -92,10 +90,8 @@ def test_every_function_is_the_c_body():
 
 @pytest.mark.parametrize("seed", range(60))
 def test_the_c_math_is_the_python_bit_for_bit(seed):
-    cases = _cases(seed)
-    _hold([_outcome(getattr(part_pose, name), *args) for name, args in cases],
-          lambda: [_outcome(getattr(oracle, name), *args)
-                   for name, args in cases])
+    _hold([_outcome(getattr(part_pose, name), *args)
+           for name, args in _cases(seed)])
 
 
 @pytest.mark.parametrize("name,args", [
@@ -106,14 +102,11 @@ def test_the_c_math_is_the_python_bit_for_bit(seed):
     ("euler_to_matrix", ("10", 0.0, "-5.5")),
 ])
 def test_the_raising_inputs_raise_alike(name, args):
-    _hold([_outcome(getattr(part_pose, name), *args)],
-          lambda: [_outcome(getattr(oracle, name), *args)])
+    _hold([_outcome(getattr(part_pose, name), *args)])
 
 
 def test_gimbal_lock_and_nan_follow_python():
     rots = [part_pose.euler_to_matrix(12.0, ry, -33.0) for ry in (90.0, -90.0)]
     nan_pose = ((part_pose.IDENTITY[0]), (math.nan, 0.0, 0.0))
     _hold([_hex(part_pose.matrix_to_euler(R)) for R in rots]
-          + [part_pose.is_identity(nan_pose)],
-          lambda: [_hex(oracle.matrix_to_euler(R)) for R in rots]
-          + [oracle.is_identity(nan_pose)])
+          + [part_pose.is_identity(nan_pose)])

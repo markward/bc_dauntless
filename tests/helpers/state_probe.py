@@ -484,8 +484,9 @@ REGISTRY["_transition_remaining"] = _remaining
 # Articulation (Task 16): a ship's poses and transitions -- its native
 # record's members since Task 16 (native/src/host/articulation_native.h), a
 # fresh read-only mapping as the deleted OwnedPoseMap read gave, absent
-# (AttributeError) when unset -- and a part's authored poses, angles and
-# hinge, its native template record's (art_part_members).
+# (AttributeError) when unset. (A part's authored poses, angles and hinge
+# were read here for the frozen articulation oracle's pose_for, deleted in
+# hygiene slice 2.9: no reader is left.)
 def _art_state(name, read):
     def entry(obj):
         from types import MappingProxyType
@@ -494,16 +495,6 @@ def _art_state(name, read):
             raise AttributeError(name)
         return MappingProxyType(v)
     entry.__name__ = "art" + name
-    return entry
-
-
-def _art_part(name, key):
-    def entry(obj):
-        from _dauntless_host import ArticulatedPartBase, art_part_members
-        if not isinstance(obj, ArticulatedPartBase):
-            return getattr(obj, name)
-        return art_part_members(obj)[key]
-    entry.__name__ = "artpart" + name
     return entry
 
 
@@ -528,10 +519,6 @@ REGISTRY["_articulation_poses"] = _art_state("_articulation_poses",
                                              _art_poses)
 REGISTRY["_articulation_transitions"] = _art_state(
     "_articulation_transitions", _art_transitions)
-for _n, _k in (("_poses", "poses"), ("_angles", "angles"),
-               ("_pivot", "pivot"), ("_axis", "axis")):
-    REGISTRY[_n] = _art_part(_n, _k)
-del _n, _k
 # A ship's saved sensor range inside a nebula (Task 16; the phase 2
 # nebula contract, tests/helpers/p2_parts_scenes.py): the ship's native
 # record members since Task 16 (native/src/host/nebula_sensor.h), read from

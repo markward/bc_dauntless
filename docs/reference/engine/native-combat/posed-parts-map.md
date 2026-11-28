@@ -57,7 +57,7 @@ A ship is **posed** when `native_combat._posed_flag(ship)` is 1 (NC:1056-1081). 
 There is one primitive. `articulation.part_transform_point(ship, point, part=None, *, authored=True, prop=None)` (ART:718-756) returns `point` itself unless `_live_part` (ART:774-809) names a posable, non-detached part whose current pose is not identity. In that case it returns `part_pose.apply(pose, point)` (PP:72-75). It is reached through two transforms only:
 
 - **Mount** — `subsystems._subsystem_world_position(sub, ship)` (SS:62-88): `ship_pos + R_ship·part_transform_point(ship, local, prop=property_of(sub))`. No scale.
-- **Target offset** — `oracle_subsystem_mount.target_offset_world(target, offset, mount_sub=_RESOLVE)`: `pos + R_target·(scale · part_transform_point(target, offset, authored=mount_sub is not None, prop=property_of(mount_sub)))`. `mount_sub` is `part_severance.authored_mount_subsystem(target, offset)` (PS:502-514) when not given.
+- **Target offset** — `target_offset_world(target, offset, mount_sub=_RESOLVE)` (the deleted Python, once `subsystems.py`; C since: `weapon_geometry.cc` target_offset_world): `pos + R_target·(scale · part_transform_point(target, offset, authored=mount_sub is not None, prop=property_of(mount_sub)))`. `mount_sub` is `part_severance.authored_mount_subsystem(target, offset)` (PS:502-514) when not given.
 
 ### 1.1 K1 fire control (`cb.held_weapons`, and StartFiring's system sessions)
 

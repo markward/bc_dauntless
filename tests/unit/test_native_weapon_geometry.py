@@ -65,7 +65,7 @@ _WANTS = []
 _REFS = []
 
 # ── the deleted Python mount, recorded (hygiene slice 2.9) ────────────────
-# Each `ma.world(sub, ship)` / `ma.offset(target, offset)` is the deleted
+# Each `ma.world(sub, ship)` / `ma.offset(target)` is the deleted
 # subsystems.subsystem_world_position's / target_offset_world's answer: the
 # next one this test's case of tests/fixtures/subsystem_mount_vectors.json.gz
 # holds (a third stream: tests/helpers/mount_answers.py); the C answer is
@@ -538,7 +538,7 @@ def test_target_offset_world_matches(world):
             offset = sub.GetPosition()
         else:
             offset = _rand_vec(rng, 5.0)
-        want = ma.offset(w.warbird, offset)
+        want = ma.offset(w.warbird)
         got = _h.combat_test_target_offset_world(
             _slot(w.warbird), (offset.x, offset.y, offset.z))
         assert _hx(got) == _hx(want)
@@ -717,7 +717,7 @@ def test_posed_ship_throws(world):
                 _slot(w.phasers[1]), _slot(w.galaxy), True)
         # An offset no mount claims on a posed target is a plain body
         # point, not a throw (fire control native only, M5).
-        want = ma.offset(w.warbird, TGPoint3(1.0, 2.0, 3.0))
+        want = ma.offset(w.warbird)
         got = _h.combat_test_target_offset_world(_slot(w.warbird),
                                                  (1.0, 2.0, 3.0))
         assert _hx(got) == _hx(want)
@@ -906,7 +906,7 @@ def test_a_patched_range_helper_reaches_python_callers_only(world,
 # row-less bank or ship, a posed ship whose part slot is not current, the
 # published-pose READ WINDOW open: ruling T11-R4, the live store). No Python
 # function answers it; test_mount_fallbacks() counts the path each answer
-# took. The deleted Python is the frozen oracle (oracle_subsystem_mount).
+# took. The deleted Python's answers are recorded (mount_answers).
 # Stock code never calls CanHit inside the window: its one SDK caller,
 # ConditionInPhaserFiringArc.PeriodicCheck, is a timer process.
 

@@ -159,7 +159,7 @@ def test_torpedo_at_pick_steers_to_body_point_all_flight(ships):
     bop.SetScale(2.5)
     assert _hx(_steer(t, bop)) == _hx(_body_world(bop, p))
     # The one transform: target_offset_world gives the same point.
-    assert _hx(_steer(t, bop)) == _hx(ma.offset(bop, p))
+    assert _hx(_steer(t, bop)) == _hx(ma.offset(bop))
     assert "_baked_offset" not in vars(Torpedo)      # no bake to keep
 
 
@@ -174,7 +174,7 @@ def test_a_subsystem_lock_still_follows_the_wing(ships):
     got = _steer(t, bop)
     assert part_severance.authored_mount_subsystem(
         bop, (off.x, off.y, off.z)) is cannon
-    assert _hx(got) == _hx(ma.offset(bop, (off.x, off.y, off.z), cannon))
+    assert _hx(got) == _hx(ma.offset(bop, cannon))
     assert _hx(got) != _hx(at_launch)       # it followed the wing
 
 
@@ -206,5 +206,5 @@ def test_an_unposed_target_is_byte_identical(ships):
         t = _launch(g, off)
         shift = rng.choice((None, (0.0, 0.0, 0.0), (100.0, -5.0, 0.25)))
         got = _steer(t, g, shift)
-        want = frames.shifted(ma.offset(g, off, None), shift)
+        want = frames.shifted(ma.offset(g, None), shift)
         assert _hx(got) == _hx(want), (i, o)

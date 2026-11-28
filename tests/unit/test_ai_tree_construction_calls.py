@@ -90,8 +90,6 @@ from engine.appc import ai
 from engine.appc import ai_driver
 from engine.appc.ai import PlainAI, TGCondition
 from engine.appc import native_combat as nc
-from tests.helpers import oracle_push_all
-import _dauntless_host as _host  # the real one (`nc._h` is recorded)
 from tests.helpers import oracle_class_facts
 from tests.helpers import sdk_ai_world
 from tests.helpers import ai_fields
@@ -413,11 +411,19 @@ def _build_fed_attack(monkeypatch):
     # `nc._h`. Each one that makes a row is logged as one entry, where it
     # starts (the constructors call `native_combat.register` by name).
     real_register = nc.register
+    real = rec._real
+    # THE PUSH's TEST-ONLY observer (row_register.h): C's own push of each
+    # row, seen so the deleted Python's calls are put back only where C
+    # really pushed.
+    pushed = []
+    previous = real.register_set_push_observer(
+        lambda obj, h: pushed.append(h))
 
     def register(obj, kind):
         entry = ["native_register", (obj, kind), None]
         rowless = handle_of(obj) is None
         rec.calls.append(entry)
+        before = len(pushed)
         try:
             return real_register(obj, kind)
         finally:
@@ -436,16 +442,24 @@ def _build_fed_attack(monkeypatch):
                 # THE PUSH is C since T20 slice 20-Z (row_register.h): its
                 # calls no longer pass through `_h`. The deleted Python's
                 # calls are put back where it made them, right after the
-                # registration: its frozen copy (tests/helpers/
-                # oracle_push_all.py) re-pushed through the recorder (every
-                # push is idempotent on a pushed row:
-                # test_subsystem_stage_events re-push pin).
-                frozen_h = oracle_push_all._h
-                oracle_push_all._h = rec
-                try:
-                    oracle_push_all._push_all(obj, handle_of(obj))
-                finally:
-                    oracle_push_all._h = frozen_h
+                # registration, as the recorder logged them when its frozen
+                # copy (oracle_push_all.py, deleted in hygiene slice 2.9)
+                # re-pushed through it: for an Object row (every row this
+                # world registers through here), the class facts, the
+                # severed names, the containing-set and the ship's
+                # reference refreshes, each answering None, the facts and
+                # the names as C wrote them (read after C's own push, which
+                # the observer saw: exactly one, of this row).
+                h = handle_of(obj)
+                assert kind == "Object", kind
+                assert pushed[before:] == [h], (pushed[before:], h)
+                row = real.combat_dump(h)
+                rec.calls.extend([
+                    ("class_facts_write", (obj, h), (None, row)),
+                    ("part_push_art_detached", (obj,),
+                     (None, tuple(row["art_detached"]))),
+                    ("object_refresh_containing_set", (obj,), None),
+                    ("ship_refresh_refs", (obj,), None)])
     monkeypatch.setattr(nc, "register", register)
     gc.collect()
     gc.disable()        # no finaliser of an older object runs in the window
@@ -455,6 +469,7 @@ def _build_fed_attack(monkeypatch):
         ai_driver._activate_builder(builder)
     finally:
         gc.enable()
+        real.register_set_push_observer(previous)
     assert ai_fields.attr(builder, "_activated") and not ai_fields.attr(builder, "_activation_failed")
     seq = _normalise(rec.calls)
     # The log holds every node, and available() stored the recorder: drop

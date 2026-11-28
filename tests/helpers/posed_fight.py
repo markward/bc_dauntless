@@ -77,8 +77,6 @@ from engine.appc import part_severance
 from engine.appc import physical_parents
 from engine.appc import projectiles
 from engine.appc import sensor_contacts
-from engine.appc import subsystems as ss
-from tests.helpers import oracle_subsystem_mount as osm
 from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.ship_iter import iter_ships
@@ -87,7 +85,6 @@ from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import headless_mission
 from tests.helpers import driver_hooks  # noqa: E402
-from tests.helpers import oracle_articulation
 from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
@@ -147,6 +144,23 @@ def _hexes(p):
     return tuple(float(c).hex() for c in (p.x, p.y, p.z))
 
 
+def mount_of(sub, ship=None):
+    """`sub`'s world mount (on `ship`, None: its own), THE MOUNT's production
+    binding (weapons_native.h: the kernels' twin where it answers, else THE
+    PORT). The deleted Python mount it replaced here (hygiene slice 2.9) is
+    held to the same bits by the recorded fights (tests/fixtures/
+    fight_posed_vectors.json.gz and its kin)."""
+    return _h.subsystem_world_position(sub, ship)
+
+
+def npc_state(ship):
+    """The articulation state the native step picks for an NPC that is not
+    warping (articulation_step.cc state_for; no ship of this scene warps):
+    "red" while it has a target, else "cruise". The rule the scene's
+    recorded rows were taken with (the deleted Python state_for)."""
+    return "red" if ship.GetTarget() else "cruise"
+
+
 def walk(ship):
     """Every subsystem of `ship`: top-level (hull included), then children."""
     out, seen = [], set()
@@ -200,21 +214,21 @@ def SeverHandler(_dest, evt):
     on_wing = [s for s, p in part_severance._mounted_subsystems(bop)
                if physical_parents.part_for_property(
                    leaf, physical_parents.property_of(s), p) == wing]
-    before = {id(s): _hexes(osm._subsystem_world_position(s, None))
+    before = {id(s): _hexes(mount_of(s, None))
               for s in on_wing}
     _SEVER.update(tick=scene.tick, wing=wing, on_wing=len(on_wing),
                   step_open=step_memo.active())
     part_severance.sever(bop, scene.iid(bop), wing)
     rest = moved = checked = 0
     for s in on_wing:
-        want = osm._subsystem_world_position(s, None)
+        want = mount_of(s, None)
         unposed = scene.unposed_mount(s)
         assert _hexes(want) == _hexes(unposed), s.GetName()
         rest += 1
         moved += _hexes(want) != before[id(s)]
     if scene.native:
         for sub, ship_arg in scene.mount_subs(bop):
-            want = osm._subsystem_world_position(sub, ship_arg)
+            want = mount_of(sub, ship_arg)
             got = _h.combat_test_mount_position(
                 state_probe.read(sub, "handle"),
                 -1 if ship_arg is None else state_probe.read(ship_arg,
@@ -282,12 +296,12 @@ class PosedFight:
         articulation.force_pose(cruise, "cruise")
         cruise.SetTarget(None)
         swing.SetTarget(self.foe(face_rng, swing))
-        # The frozen rule, as the scene's recorded rows below use: a golden
+        # The NPC rule, as the scene's recorded rows below use: a golden
         # scene (tools/golden_ab.py compares it with the base) stays as it
         # was. The native row is checked after the setup below (the mirror
         # is live from the configure above, so this SetTarget already
         # pushed has_target).
-        assert oracle_articulation.state_for(swing) == "red"
+        assert npc_state(swing) == "red"
         # A Galaxy whose phaser banks ride parts forced by name (the SPV's
         # force_state_poses + SetPhysicalParent; module docstring): K2
         # walks a posed ship's banks, and enemies aim at a posed Federation
@@ -623,9 +637,9 @@ class PosedFight:
                 now = physical_parents.part_for_property(
                     LEAF, prop, (p.x, p.y, p.z))
                 assert now in WINGS, now
-                before = _hexes(osm._subsystem_world_position(w, None))
+                before = _hexes(mount_of(w, None))
                 prop.SetPhysicalParent(WINGS[1 - WINGS.index(now)])
-                after = _hexes(osm._subsystem_world_position(w, None))
+                after = _hexes(mount_of(w, None))
                 self.stats["parent_moved"] += before != after
             else:
                 prop.SetPhysicalParent(None)
@@ -640,10 +654,10 @@ class PosedFight:
             now = physical_parents.part_for_property(
                 LEAF, prop, (p.x, p.y, p.z))
             assert now in WINGS, now
-            before = _hexes(osm._subsystem_world_position(w, None))
+            before = _hexes(mount_of(w, None))
             physical_parents.set_preview(
                 LEAF, {prop.GetName(): WINGS[1 - WINGS.index(now)]})
-            after = _hexes(osm._subsystem_world_position(w, None))
+            after = _hexes(mount_of(w, None))
             self.stats["preview_moved"] += before != after
             self.check_stale()
         elif t == PREVIEW_TO:
@@ -721,10 +735,10 @@ class PosedFight:
         for bop in self.posed:
             # The getters: the owned state (Stage 3c Task 13).
             poses = state_probe.read(bop, "_articulation_poses", None) or {}
-            # The frozen rule's state, not the native transition record: a
+            # The NPC rule's state, not the native transition record: a
             # golden scene's row (tools/golden_ab.py compares it with the
             # base), and a settled part has no record to read.
-            rows.append((bop.GetName(), oracle_articulation.state_for(bop),
+            rows.append((bop.GetName(), npc_state(bop),
                          sorted(articulation.transitions_of(bop)),
                          sorted(part_severance.detached_parts(bop)),
                          [(n, tuple(hx(c) for row in poses[n][0]
@@ -735,7 +749,7 @@ class PosedFight:
             rows.append((bop.GetName() + " emitters", self.emitters(bop)))
         self.stats["swing_moving"] += bool(
             articulation.transitions_of(swing))
-        self.stats["cruise_ticks"] += oracle_articulation.state_for(cruise) \
+        self.stats["cruise_ticks"] += npc_state(cruise) \
             == "cruise" and _h.part_posed_flag(cruise) == 1
         self.stats["detached_ticks"] += bool(
             part_severance.detached_parts(cruise))
@@ -746,7 +760,7 @@ class PosedFight:
         kernel's own answer must be the same bits."""
         out = []
         for sub, ship_arg in self.mount_subs(bop):
-            want = osm._subsystem_world_position(sub, ship_arg)
+            want = mount_of(sub, ship_arg)
             out.append(_hexes(want))
             self.stats["mounts_posed"] += _hexes(want) != _hexes(
                 self.unposed_mount(sub, ship_arg))
@@ -786,7 +800,7 @@ class PosedFight:
                 h = state_probe.read(w, "handle")
                 fwd = tuple(v.hex() for v in
                             _h.combat_test_emitter_forward_world(h, sh))
-                c = xyz(osm._subsystem_world_position(w, None))
+                c = xyz(mount_of(w, None))
                 aims = []
                 for f in foes:
                     d = [f[i] - c[i] for i in range(3)]

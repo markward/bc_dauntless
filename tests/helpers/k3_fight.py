@@ -1046,8 +1046,10 @@ def compare(ref, nat):
 def trace(rec):
     """What compare compares of one arm's Recorder, as a
     fight_vectors.Trace: the per-tick rows, the calls (compare_calls'
-    view), the event log and the queued rows."""
+    view), the event log and the queued rows. Its scenes fire no owned
+    watcher (effect_split.Queued.assert_observed)."""
     from tests.helpers import fight_vectors as fv
+    rec.queued.assert_observed(owned=False)
     tr = fv.Trace()
     tr.per_tick("row", rec.log)
     tr.calls(rec.calls)

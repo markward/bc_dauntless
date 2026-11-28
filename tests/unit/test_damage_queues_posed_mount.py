@@ -4,14 +4,14 @@ docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §6.2 C3).
 
 `cb::subsystem_world_position` cannot answer a mount on a ship with posed
 parts while the mount's part slot is stamped behind the part generation: it
-throws PartStale ("part_stale"). Every earlier native caller then lets
-Python answer; the queues' `mount()` does the same, calling
-`engine.appc.subsystems.subsystem_world_position(sub, ship)` by name -- the
-function the deleted Python bodies called, which always answered. So the
-breach's detonation, a growing wound's records and an internal blast lay
-exactly the records they lay with the slot current (where the native mount
-IS the Python's, tests/unit/test_native_part_pose_geometry.py), at the
-Python's mount.
+throws PartStale ("part_stale"). The queues' `mount()` then takes THE
+MOUNT's port (weapons_native.h: the deleted Python
+subsystems.subsystem_world_position statement for statement, which always
+answered). So the breach's detonation, a growing wound's records and an
+internal blast lay exactly the records they lay with the slot current
+(where the native mount IS the Python's, tests/unit/
+test_native_part_pose_geometry.py), at the Python's mount (its answer
+recorded: tests/helpers/mount_answers.py).
 
 The ship: a Bird of Prey (rigged: both wings) swung for cruise, its warp
 core and the blasting subsystem moved onto a wing (SetPhysicalParent), so
@@ -29,7 +29,6 @@ import _dauntless_host as _h
 from engine.appc import articulation, internal_blast, part_severance
 from engine.appc import physical_parents, warp_core_breach
 from engine.appc import native_combat as nc
-from engine.appc import subsystems as ss
 from engine.appc.math import TGPoint3
 from tests.helpers.damage_queue_rig import rig as _rig
 from tests.helpers import mount_answers as ma
@@ -153,7 +152,6 @@ def _breach_run(rig, ship, stale_ticks):
 @pytest.fixture
 def swallowed(monkeypatch):
     out = []
-    from engine import dev_mode
     swallow_observer.intercept(monkeypatch,
                                lambda ctx, e: out.append((ctx, e)))
     return out

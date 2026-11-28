@@ -9,8 +9,8 @@ rotation for a mount, before the scale for a target offset. Compared BY
 float.hex() against the deleted Python mount and target-offset transform
 (`_subsystem_world_position`, `target_offset_world`, `body_point_world`),
 whose answers on these inputs are recorded (hygiene slice 2.9:
-tests/fixtures/subsystem_mount_vectors.json.gz, one case per test; the
-frozen copy was tests/helpers/oracle_subsystem_mount.py), seeded
+tests/fixtures/subsystem_mount_vectors.json.gz, at bb7b0bd9b, one case
+per test: tests/helpers/mount_answers.py), seeded
 random.Random(20261101), 2,000 cases each: no tolerance anywhere.
 """
 from tests.helpers import sub_members as _sm
@@ -304,7 +304,7 @@ def test_target_offset_matches_python(scene):
             nc.resolve_stale_part_slots([bop])
             sub, point = rng.choice(on_wing if rng.random() < 0.7
                                     else mounts)
-            want = ma.offset(bop, point, sub)
+            want = ma.offset(bop, sub)
             got = _h.combat_test_target_offset_world(
                 _slot(bop), point, _slot(sub))
             unmoved = _unposed_offset(bop, point)
@@ -325,7 +325,7 @@ def test_target_offset_matches_python(scene):
             else:
                 sub, point = None, tuple(rng.uniform(-3.0, 3.0)
                                          for _ in range(3))
-            want = ma.offset(target, point, sub)
+            want = ma.offset(target, sub)
             got = _h.combat_test_target_offset_world(
                 _slot(target), point, _slot(sub) if sub else None)
             unposed += 1
@@ -352,7 +352,7 @@ def test_scaled_posed_target_poses_before_scale(scene):
     nc.resolve_stale_part_slots([bop])
     sub, point = next((s, p) for s, p in _mounted(bop)
                       if _row(s)["part_slot"] >= 0)
-    want = ma.offset(bop, point, sub)
+    want = ma.offset(bop, sub)
     # Pose after the scale would differ: the pose's t is unscaled.
     R, t = articulation.pose_for_part(bop, WINGS[_row(sub)["part_slot"]])
     wrong = part_pose.apply((R, t), tuple(c * 3.0 for c in point))
@@ -389,15 +389,15 @@ def test_non_mount_offset_on_posed_target_is_body_point(scene):
         # The box rule would have moved it: the test is not vacuous.
         assert tuple(articulation.part_transform_point(
             bop, p, authored=False)) != p
-        want = ma.body(bop, p)
+        want = ma.body(bop)
         for mount in (ma.RESOLVE, None):
-            assert _hx(ma.offset(bop, p, mount)) == _hx(want), (p, mount)
+            assert _hx(ma.offset(bop, mount)) == _hx(want), (p, mount)
         got = _h.combat_test_target_offset_world(_slot(bop), p, None)
         assert _hx(got) == _hx(want), p
     # An authored mount handed in as no mount is a plain point too.
     for _sub, point in _mounted(bop):
-        want = ma.body(bop, point)
-        assert _hx(ma.offset(bop, point, None)) == _hx(want)
+        want = ma.body(bop)
+        assert _hx(ma.offset(bop, None)) == _hx(want)
         got = _h.combat_test_target_offset_world(_slot(bop), point, None)
         assert _hx(got) == _hx(want)
     bop.SetScale(1.0)
@@ -416,10 +416,10 @@ def test_mount_on_posed_part_still_follows_pose(scene):
     for sub, point in on_wing:
         posed = articulation.part_transform_point(
             bop, point, prop=physical_parents.property_of(sub))
-        want = ma.body(bop, tuple(posed))
+        want = ma.body(bop)
         moved += tuple(posed) != tuple(point)
         for mount in (ma.RESOLVE, sub):
-            assert _hx(ma.offset(bop, point, mount)) == _hx(want), (
+            assert _hx(ma.offset(bop, mount)) == _hx(want), (
                 sub.GetName(), mount)
         got = _h.combat_test_target_offset_world(_slot(bop), point,
                                                  _slot(sub))
@@ -437,18 +437,18 @@ def test_near_mount_offset_is_plain_point(scene):
                       if _row(s)["part_slot"] >= 0)
     near = (point[0] + 1e-6, point[1], point[2])
     assert part_severance.authored_mount_subsystem(bop, near) is sub
-    want = ma.body(bop, near)
+    want = ma.body(bop)
     # The mount's own point is posed, so a plain point is a real change.
-    assert _hx(ma.offset(bop, point, sub)) \
-        != _hx(ma.body(bop, point))
+    assert _hx(ma.offset(bop, sub)) \
+        != _hx(ma.body(bop))
     for mount in (ma.RESOLVE, sub):
-        assert _hx(ma.offset(bop, near, mount)) == _hx(want), mount
+        assert _hx(ma.offset(bop, mount)) == _hx(want), mount
     got = _h.combat_test_target_offset_world(_slot(bop), near, _slot(sub))
     assert _hx(got) == _hx(want)
     # A NaN never matches a mount: a plain point (NaN through) too.
     nan = (math.nan, point[1], point[2])
     got = _h.combat_test_target_offset_world(_slot(bop), nan, _slot(sub))
-    assert _hx(got) == _hx(ma.body(bop, nan))
+    assert _hx(got) == _hx(ma.body(bop))
 
 
 # ── Stale slots ──────────────────────────────────────────────────────────────
@@ -528,7 +528,7 @@ def test_unposed_path_unchanged(scene):
         msub, point = rng.choice(mounts)
         target = msub._climb_to_ship() or ship
         given = msub if rng.random() < 0.5 else None
-        want = ma.offset(target, point, given)
+        want = ma.offset(target, given)
         got = _h.combat_test_target_offset_world(
             _slot(target), point, _slot(given) if given else None)
         assert _hx(got) == _hx(want), case
@@ -568,7 +568,7 @@ def test_the_production_mount_is_the_deleted_pythons(scene):
         rot = TGMatrix3()
         rot.set_from_tuple(tuple(c for row in _rand_rot(rng) for c in row))
         assert _hx(_h.subsystem_world_position_at(sub, bop, loc, rot)) == _hx(
-            ma.at_pose(sub, bop, loc, rot)), case
+            ma.at_pose(sub, bop)), case
     grew = {k: v - before.get(k, 0) for k, v in _paths().items()
             if v != before.get(k, 0)}
     assert grew.get("native", 0) > 100 and grew.get("stale_slot", 0) > 100, grew
@@ -584,7 +584,7 @@ def test_the_at_pose_mount_of_a_mountless_object_is_the_given_location(scene):
         pass
     loc = TGPoint3(3.5, -2.25, 9.0)
     got = _h.subsystem_world_position_at(_NoMount(), bop, loc, object())
-    assert _hx(got) == _hx(ma.at_pose(_NoMount(), bop, loc, object())) \
+    assert _hx(got) == _hx(ma.at_pose(_NoMount(), bop)) \
         == _hx(loc)
 
 

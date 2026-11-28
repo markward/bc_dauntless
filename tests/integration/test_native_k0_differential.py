@@ -408,7 +408,7 @@ def _check_native_ran(nat, ticks=TICKS):
     assert effect_split.stops(nat.queued) > 0, nat.queued.rows[:20]
     # The owned watchers fired under the observer (it was not lost to a
     # clear: effect_split.Queued owned_fires; T20 slice 20-Xb).
-    assert nat.queued.owned_fires > 0, nat.queued.owned_fires
+    nat.queued.assert_observed(owned=True)
     assert c["k0_records"]["DONE"] == ticks, c["k0_records"]
     # K0 returns only DONE (Stage 3b; combat fire events Task 4): the
     # stops, reloads and watcher lines are logged with their entries, and

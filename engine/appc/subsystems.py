@@ -28,8 +28,9 @@ from engine.appc import effect_queue as _effect_queue
 # position(sub, ship=None) / subsystem_world_position_at(sub, ship, loc, rot)
 # (native/src/host/weapons_native.h THE MOUNT), and so is the target-offset
 # transform (native/src/combat weapon_geometry.cc target_offset_world /
-# body_point_world). The deleted Python bodies are frozen in
-# tests/helpers/oracle_subsystem_mount.py.
+# body_point_world). The deleted Python bodies' answers are recorded
+# vectors (tests/fixtures/subsystem_mount_vectors.json.gz, hygiene slice
+# 2.9).
 
 
 def radiation_outage(sub) -> bool:

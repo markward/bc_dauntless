@@ -911,7 +911,9 @@ OPS = (("fire",) * 8 + ("lock_other",) * 3 + ("light",) * 3
 def _trace(scene):
     """What the comparison compared of one arm, as a fight_vectors.Trace:
     the per-tick record, the calls (compare_calls' view), the event log,
-    the queued rows."""
+    the queued rows. The scene fires no owned watcher
+    (effect_split.Queued.assert_observed)."""
+    scene.queued.assert_observed(owned=False)
     tr = fv.Trace()
     tr.per_tick("row", scene.log)
     tr.calls(scene.calls)

@@ -929,8 +929,6 @@ def _edge_frames(ts):
     from engine.appc.ships import ShipClass
     from engine.appc.ship_iter import iter_ships
     from engine.appc import part_severance, physical_parents
-    from engine.appc import subsystems as ss
-    from tests.helpers import oracle_subsystem_mount as osm
     sc = ts.scene
     shooter = next(s for s in ts.ships if s is not ts.player
                    and s.GetTractorBeamSystem() is not None
@@ -1009,8 +1007,9 @@ def _edge_frames(ts):
                 "premise: the firer's phasers are lit at the posed ship"
             assert poser.GetTargetSubsystem() is locked
             assert part in articulation.posed_part_names(posed)
-            # The drawn aim point is the POSED mount, not the rest point.
-            at = osm._subsystem_world_position(locked, None)
+            # The drawn aim point is the POSED mount, not the rest point
+            # (THE MOUNT's production binding).
+            at = _h.subsystem_world_position(locked, None)
             rest = TorpedoScene._rest_mount(posed, mount)
             assert (at.x, at.y, at.z) != rest, \
                 "premise: the pose moves the locked mount"

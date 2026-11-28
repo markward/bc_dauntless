@@ -593,7 +593,7 @@ def test_a_pose_table_reads_the_poses_once_before_any_name():
     walked, as the Python did (`poses = art_poses(ship) or {}`): Python
     that runs during the walk (here the names' own iterator, rewriting the
     poses after its first name) does not reach the answer, which is the
-    frozen Python's under the same walk (its answers recorded:
+    frozen Python's under the same walk (its answers recorded at bb7b0bd9b:
     tests/fixtures/part_pose_vectors.json.gz, hygiene slice 2.9). No C table
     is held across it (the poses are a fresh dict; CPA-66)."""
     from tests.helpers import beam_vectors as bv
@@ -609,14 +609,8 @@ def test_a_pose_table_reads_the_poses_once_before_any_name():
                     "left wing": _wing_pose(40.0),
                     "left wing01": _wing_pose(5.0)})
 
-    def frozen():
-        from tests.helpers import oracle_part_slots as oracle
-        art_members.put(ship, poses={"left wing": _wing_pose(10.0)})
-        return [oracle._pose_table(ship, names),
-                oracle._pose_table(ship, walk())]
-
-    was, want = bv.reference("part_pose", bv.case_name(),
-                             frozen if bv.recording("part_pose") else None)
+    # The deleted Python's table of the names, and of the rewriting walk.
+    was, want = bv.reference("part_pose", bv.case_name())
     assert want == was
     art_members.put(ship, poses={"left wing": _wing_pose(10.0)})
     got = _h.test_part_pose_table(ship, walk())
@@ -983,7 +977,7 @@ def test_the_pose_table_reads_each_row_once_per_entry():
     """_pose_table's `float(R[i][j]) for i ... for j ...` reads R[i] once per
     ENTRY (nine reads, row-major), then t[0..2] (fix round 1, review X
     m-1): the C reads them alike, in that order, and the identity test's
-    reads after them (the frozen Python's reads recorded:
+    reads after them (the frozen Python's reads recorded at bb7b0bd9b:
     tests/fixtures/part_pose_vectors.json.gz, hygiene slice 2.9)."""
     from tests.helpers import beam_vectors as bv
     ship, _ = _rigged("Rows")
@@ -1006,17 +1000,7 @@ def test_the_pose_table_reads_each_row_once_per_entry():
     from engine.appc import part_pose
     import pytest as _pt
 
-    def frozen():
-        from tests.helpers import oracle_part_slots as oracle
-        with _pt.MonkeyPatch.context() as mp:
-            mp.setattr(part_pose, "IDENTITY", pose())
-            oracle._pose_table(ship, ("no pose",))
-        out = list(reads)
-        del reads[:]
-        return out
-
-    want = bv.reference("part_pose", bv.case_name(),
-                        frozen if bv.recording("part_pose") else None)
+    want = bv.reference("part_pose", bv.case_name())  # the Python's reads
     with _pt.MonkeyPatch.context() as mp:
         mp.setattr(part_pose, "IDENTITY", pose())
         _h.test_part_pose_table(ship, ("no pose",))

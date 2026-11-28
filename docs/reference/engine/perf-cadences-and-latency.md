@@ -446,7 +446,7 @@ articulation are C++-owned; no switch.** Our design, not SDK-forced.
 `DAUNTLESS_NATIVE_MOTION` is gone, so a suspected motion fault can no longer
 be A/B'd against a Python copy; compare against the motion stage's recorded
 vectors, `tests/fixtures/motion_kernel_vectors.json.gz` (and
-`oracle_articulation.py`; the torpedo kernel against its recorded
+`fight_articulation_vectors.json.gz`; the torpedo kernel against its recorded
 vectors, `tests/fixtures/k3_kernel_vectors.json.gz`). Rocks drift inside kernel M
 (profiler scope `motion.drift`, with `motion.kernel@gl.rock_motion` inside
 it, under `gl.rock_motion`). Articulation is a native

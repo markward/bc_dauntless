@@ -100,19 +100,80 @@ def _arriving_ship():
     return ship
 
 
+#: The engine ObjectClass subclasses `_stock_objects` cannot build with no
+#: arguments, or that register no Object row when built, each with why its
+#: facts are covered anyway (20-G5a review X M-4; hygiene slice 2.9 closed
+#: it, minors C36). A new subclass that is neither built nor named here
+#: fails test_every_engine_object_class_is_covered.
+_OBJECT_EXCLUSIONS = {
+    # Constructors with required arguments; every fact of theirs is the
+    # base ObjectClass's (no MetaNebula, Damageable or Ship base), which
+    # the built ObjectClass and PlacementObject cover.
+    "engine.appc.backdrops.Backdrop": "takes a name",
+    "engine.appc.lights.Light": "takes six light parameters",
+    "engine.appc.target_menu.STSubsystemMenu": "takes its subsystem",
+    # Built bare it registers no row (measured): no Object facts to
+    # compare here.
+    "engine.appc.projectiles.Torpedo": "registers no Object row",
+}
+
+
+def _engine_object_classes():
+    from tests.unit.test_native_combat_mirror import (_all_subclasses,
+                                                      _registered_bases)
+    from engine.appc.objects import ObjectClass
+    _registered_bases()                     # imports every engine module
+    return sorted((c for c in _all_subclasses(ObjectClass)
+                   if c.__module__.startswith("engine.")),
+                  key=lambda c: (c.__module__, c.__qualname__))
+
+
+def _qualname(cls):
+    return "%s.%s" % (cls.__module__, cls.__qualname__)
+
+
 def _stock_objects():
+    """Every engine class that registers an Object row: the eight whose
+    state a fact reads, built through their factories (a ship, a rock, a
+    planet, a sun, a nebula ...), then one of every other engine ObjectClass
+    subclass built with no arguments (derived, not a hand list: 20-G5a
+    review X M-4), less `_OBJECT_EXCLUSIONS`."""
     from engine.appc.ai import ProximityCheck_Create
     from engine.appc.nebula import MetaNebula_Create
     from engine.appc.objects import DamageableObject
     from engine.appc.placement import Waypoint_Create
     from engine.appc.planet import Planet_Create, Sun_Create
     from engine.rocks.rock import RockClass_Create
-    return [App.ShipClass_Create("Facts Ship"),
+    made = [App.ShipClass_Create("Facts Ship"),
             RockClass_Create(2.0, seed="facts", name="Facts Rock"),
             DamageableObject(), Planet_Create(100.0, ""),
             Sun_Create(500.0, 50.0, 10.0), MetaNebula_Create(),
             Waypoint_Create("Facts Waypoint", "nowhere"),
             ProximityCheck_Create()]
+    have = {type(o) for o in made}
+    for cls in _engine_object_classes():
+        if cls in have or _qualname(cls) in _OBJECT_EXCLUSIONS:
+            continue
+        made.append(cls())
+    return made
+
+
+def _covered_and_excluded():
+    """(the classes `_stock_objects` built with a row, the excluded ones
+    that really cannot be built with no arguments or register no row)."""
+    built = {type(o) for o in _stock_objects() if handle_of(o) is not None}
+    excluded = set()
+    for cls in _engine_object_classes():
+        if _qualname(cls) not in _OBJECT_EXCLUSIONS:
+            continue
+        try:
+            obj = cls()
+        except TypeError:
+            excluded.add(cls)
+            continue
+        if handle_of(obj) is None:
+            excluded.add(cls)
+    return built, excluded
 
 
 def _engine_subsystem_classes():
@@ -133,6 +194,22 @@ def _engine_subsystems():
         except TypeError:
             continue                        # a class with another signature
     return out
+
+
+# ── The Object side covers every engine class (C36) ────────────────────────
+
+def test_every_engine_object_class_is_covered():
+    """Every engine ObjectClass subclass is built by `_stock_objects` with
+    an Object row, or named in `_OBJECT_EXCLUSIONS` and really unbuildable
+    with no arguments or row-less (the reason it names holds)."""
+    built, excluded = _covered_and_excluded()
+    for cls in _engine_object_classes():
+        name = _qualname(cls)
+        if name in _OBJECT_EXCLUSIONS:
+            assert cls in excluded, (name, _OBJECT_EXCLUSIONS[name])
+        else:
+            assert cls in built, name
+    assert {_qualname(c) for c in excluded} == set(_OBJECT_EXCLUSIONS)
 
 
 # ── The Python is gone ──────────────────────────────────────────────────────

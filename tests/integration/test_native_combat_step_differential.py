@@ -276,6 +276,8 @@ def _queued_tick(row):
 
 def _trace(run):
     log, events, queued = run
+    # The scene fires no owned watcher (effect_split.Queued.assert_observed).
+    queued.assert_observed(owned=False)
     tr = fv.Trace()
     tr.per_tick("row", log)
     tr.stream("events", events, 2)

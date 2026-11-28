@@ -469,10 +469,13 @@ def _sqrt_edge(w):
     with the catchment's edge r_sub + r_hit exactly at the larger: under one
     the sensors overlap, under the other they do not."""
     import math
-    from tests.helpers.oracle_subsystem_mount import subsystem_world_position
+    import _dauntless_host
     ship = w.ships["Delta"]
     sensor = _sub(w, "Delta", "Sensors")
-    hw = subsystem_world_position(sensor, ship)
+    # The sensors' world mount: THE MOUNT's production binding (the deleted
+    # Python mount until hygiene slice 2.9; the recorded vectors hold the
+    # scene to the same bits).
+    hw = _dauntless_host.subsystem_world_position(sensor, ship)
     r_sub = sensor.GetRadius()
     rng = random.Random(5)
     while True:
