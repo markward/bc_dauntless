@@ -38,7 +38,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
-from tests.helpers.k0_fight import World, run_both  # noqa: E402
+from tests.helpers.k0_fight import World, run  # noqa: E402
 
 PHASER, PULSE, TRACTOR, TORPEDO = range(4)
 
@@ -52,7 +52,7 @@ def _switch():
 
 
 def _built_as(name, cls):
-    """A build context (run_both's `build`): every `name` the engine
+    """A build context (k0_fight.run's `build`): every `name` the engine
     constructs from engine.appc.<module> is `cls`, constructed directly (T20
     slice 20-Xb X-6: no class change exists in the engine; reclassify, the
     deleted swap's re-push, is gone)."""
@@ -214,7 +214,7 @@ FROZEN = {
     "magazine_get_available": _magazine_get_available,
 }
 
-def _run(monkeypatch, patch_setup, reference_calls=True):
+def _run(monkeypatch, case, patch_setup, reference_calls=True):
     calls = {}
 
     def setup(w):
@@ -235,13 +235,15 @@ def _run(monkeypatch, patch_setup, reference_calls=True):
         w.close = close
 
     try:
-        _ref, _nat, counts = run_both(monkeypatch.context,
-                                      lambda w, t: None, 60, setup=setup,
-                                      build=getattr(patch_setup, "build", None))
+        _nat, counts = run(monkeypatch.context, case, lambda w, t: None, 60,
+                           setup=setup,
+                           build=getattr(patch_setup, "build", None))
     finally:
         _LOG.clear()
-    if reference_calls:
-        assert calls[False], "the Python reference never called the patch"
+    if False in calls:
+        # The reference arm ran (a recording run): it called the patch, or
+        # (a frozen method) did not.
+        assert bool(calls[False]) == reference_calls, calls[False][:5]
     assert "override" not in counts["k0_refusals"], counts
     assert not any(counts["k0_refusals"].values()), counts
     assert counts["k0_steps"] > 0, counts
@@ -252,7 +254,7 @@ def _run(monkeypatch, patch_setup, reference_calls=True):
 def test_a_patched_k0_method_is_not_honoured(monkeypatch, patch):
     """The Python reference calls the patch; K0 never does (no override
     hand-back); a delegating patch leaves both arms bit-identical."""
-    calls = _run(monkeypatch, PATCHES[patch])
+    calls = _run(monkeypatch, "patched/" + patch, PATCHES[patch])
     assert calls[True] == [], calls[True][:5]
 
 
@@ -260,8 +262,9 @@ def test_a_patched_k0_method_is_not_honoured(monkeypatch, patch):
 def test_a_patched_frozen_method_is_seen_by_neither_arm(monkeypatch, patch):
     """The oracle runs its frozen copy and K0 its C step: neither calls the
     class's patched UpdateCharge / StopFiring, and both arms agree."""
-    calls = _run(monkeypatch, FROZEN[patch], reference_calls=False)
-    assert calls[False] == [] and calls[True] == [], calls
+    calls = _run(monkeypatch, "frozen/" + patch, FROZEN[patch],
+                 reference_calls=False)
+    assert calls[True] == [], calls
 
 
 def test_the_reload_broadcast_is_a_native_delivery():

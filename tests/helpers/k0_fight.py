@@ -178,44 +178,64 @@ class World:
         self.record()
 
 
-def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None,
-             build=None):
-    """`script(world, tick)` before each of `ticks` ticks, the oracle arm
-    then the native arm; every tick's state and the event log must be
-    equal. Returns (reference world, native world, native counts).
-
-    The reference arm is K0's frozen oracle (oracle_k0.install: every weapon
-    stepped every tick, the per-tick model K0 reproduces call for call),
-    with the mirror live in both arms."""
-    from tests.helpers import oracle_k0
-    worlds = []
+def _arm(mp_factory, script, ticks, ships, setup, build, native):
+    """One run of a scene: `script(world, tick)` before each of `ticks`
+    ticks. Returns (world, counts); counts (nc.counts()) of the C arm only.
+    `native` False is the reference arm: K0's frozen oracle
+    (oracle_k0.install: every weapon stepped every tick, the per-tick model
+    K0 reproduces call for call), with the mirror live."""
     counts = None
-    for native in (False, True):
-        with mp_factory() as mp:
-            # `build()`: a context each arm's world is built inside (T20
-            # slice 20-Xb X-6: an object of a subclass constructed as it,
-            # tests/helpers/built_as.py).
-            with (build() if build is not None else contextlib.nullcontext()):
-                w = World(mp, True, "k0_%d" % native, ships)
-            w.native = native       # the arm: False is the oracle's
-            if not native:
-                oracle_k0.install(mp)
-            try:
-                if setup is not None:
-                    setup(w)
-                for t in range(ticks):
-                    w.tick(before=lambda w, t=t: script(w, t))
-                if native:
-                    counts = nc.counts()
-                    assert not nc._h.combat_k0_open()
-            finally:
-                w.close()
-            worlds.append(w)
-    ref, nat = worlds
-    assert len(ref.log) == len(nat.log) == ticks
-    for i, (a, b) in enumerate(zip(ref.log, nat.log), start=1):
-        for x, y in zip(a, b):
-            assert x == y, "tick %d differs:\n python %r\n native %r" % (
-                i, x, y)
-    assert nat.events == ref.events
-    return ref, nat, counts
+    with mp_factory() as mp:
+        # `build()`: a context the world is built inside (T20 slice 20-Xb
+        # X-6: an object of a subclass constructed as it,
+        # tests/helpers/built_as.py).
+        with (build() if build is not None else contextlib.nullcontext()):
+            w = World(mp, True, "k0_%d" % native, ships)
+        w.native = native       # the arm: False is the oracle's
+        if not native:
+            from tests.helpers import oracle_k0
+            oracle_k0.install(mp)
+        try:
+            if setup is not None:
+                setup(w)
+            for t in range(ticks):
+                w.tick(before=lambda w, t=t: script(w, t))
+            if native:
+                counts = nc.counts()
+                assert not nc._h.combat_k0_open()
+        finally:
+            w.close()
+    assert len(w.log) == ticks
+    return w, counts
+
+
+def run(mp_factory, case, script, ticks, ships=GALAXY_VORCHA, setup=None,
+        build=None, also=None):
+    """`script(world, tick)` before each of `ticks` ticks, through the C K0
+    step; every tick's state and the event log are held to case `case` of
+    tests/fixtures/k0_kernel_vectors.json.gz (tests/helpers/k0_vectors.py),
+    with ``also(world)`` (a value the scene's own handlers logged, compared
+    across arms before) when given. Returns (world, counts). A recording
+    run (DAUNTLESS_CONTRACT_RECORD naming the file) runs the reference arm
+    first and records it only if the C run equals it."""
+    from tests.helpers import k0_vectors
+    box = {}
+
+    def traced(w):
+        tr = k0_vectors.trace(w.log, w.events)
+        if also is not None:
+            tr.at_end("also", also(w))
+        return tr
+
+    def live():
+        box["w"], box["counts"] = _arm(mp_factory, script, ticks, ships,
+                                       setup, build, True)
+        return traced(box["w"])
+
+    def reference():
+        box["ref"], _ = _arm(mp_factory, script, ticks, ships, setup, build,
+                             False)
+        return traced(box["ref"])
+
+    k0_vectors.hold(case, live, reference)
+    return box["w"], box["counts"]

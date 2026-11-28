@@ -172,7 +172,16 @@ def hold(family: str, case: str, live, reference=None) -> None:
     full traces is a :class:`contract_vectors.VectorStop` naming its first
     place, before any digest). Replay: the native trace, digested if the
     family is (:data:`DIGESTS`), must equal the stored case."""
-    shape = digest if family in DIGESTS else (lambda d: d)
+    hold_at(path(family), fmt(family), case, live, reference,
+            digested=family in DIGESTS)
+
+
+def hold_at(target, fmt_: str, case: str, live, reference=None,
+            digested: bool = False) -> None:
+    """:func:`hold` into any per-case file `target` of format `fmt_` (a
+    file laid out by :class:`Trace` that is not a fight family's), each
+    case stored through :func:`digest` when `digested`."""
+    shape = digest if digested else (lambda d: d)
     full = {}
 
     def frozen():
@@ -187,9 +196,9 @@ def hold(family: str, case: str, live, reference=None) -> None:
             raise cv.VectorStop(
                 "%s case %s: the reference arm and today's C disagree at "
                 "%s:\n  reference: %s\n  C:         %s"
-                % (path(family).name, case, where, repr(a)[:3000],
+                % (target.name, case, where, repr(a)[:3000],
                    repr(b)[:3000]))
         return shape(doc)
 
-    cv.oracle_case(path(family), case, fmt(family), native,
+    cv.oracle_case(target, case, fmt_, native,
                    None if reference is None else frozen)

@@ -173,35 +173,42 @@ def _drain(bank):
 
 @pytest.mark.parametrize("kind", [PHASER, PULSE, TRACTOR])
 def test_update_charge_equals_the_frozen_oracle(monkeypatch, kind):
+    """Thirty UpdateCharge calls on every weapon of one group: the charge,
+    firing and depleted flags after each, and the event log, held to the
+    frozen oracle's recorded run (case ``update_charge/<group>`` of
+    tests/fixtures/k0_kernel_vectors.json.gz)."""
+    from tests.helpers import k0_vectors
     ship = "Vorcha" if kind == PULSE else "Galaxy"
 
     def run(native):
-        w = k0_fight.World(monkeypatch, True, "uc_%s" % native, DUEL)
-        try:
-            pulse = w.ships[ship].GetPulseWeaponSystem()
-            if pulse is not None:
-                pulse.TurnOn()
-            out = []
-            for i, wp in enumerate(w.weapons(ship, kind)):
-                if i == 0:
-                    wp.SetChargeLevel(0.0)
-                elif kind != PULSE:
-                    _drain(wp)
-            for _t in range(30):
-                with effect_queue.scope():
-                    for wp in w.weapons(ship, kind):
-                        if native:
-                            wp.UpdateCharge(1.0 / 60.0)
-                        else:
-                            oracle_k0.update_charge(wp, 1.0 / 60.0)
-                out.append([(float(wp.GetChargeLevel()).hex(),
-                             wp.IsFiring(), _sm.get(wp, "_depleted"))
-                            for wp in w.weapons(ship, kind)])
-            return out, list(w.events)
-        finally:
-            w.close()
+        with monkeypatch.context() as mp:
+            w = k0_fight.World(mp, True, "uc_%s" % native, DUEL)
+            try:
+                pulse = w.ships[ship].GetPulseWeaponSystem()
+                if pulse is not None:
+                    pulse.TurnOn()
+                out = []
+                for i, wp in enumerate(w.weapons(ship, kind)):
+                    if i == 0:
+                        wp.SetChargeLevel(0.0)
+                    elif kind != PULSE:
+                        _drain(wp)
+                for _t in range(30):
+                    with effect_queue.scope():
+                        for wp in w.weapons(ship, kind):
+                            if native:
+                                wp.UpdateCharge(1.0 / 60.0)
+                            else:
+                                oracle_k0.update_charge(wp, 1.0 / 60.0)
+                    out.append([(float(wp.GetChargeLevel()).hex(),
+                                 wp.IsFiring(), _sm.get(wp, "_depleted"))
+                                for wp in w.weapons(ship, kind)])
+                return k0_vectors.trace(out, list(w.events))
+            finally:
+                w.close()
 
-    assert run(True) == run(False)
+    k0_vectors.hold("update_charge/%s" % ("phaser", "pulse", "tractor")[kind],
+                    lambda: run(True), lambda: run(False))
 
 
 class _NoTruth:

@@ -36,7 +36,7 @@ from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from tests.helpers.k0_fight import (  # noqa: E402
-    DT, GALAXY_VORCHA, World, charge_toggle_type, run_both,
+    DT, GALAXY_VORCHA, World, charge_toggle_type, run,
 )
 from tests.helpers.rowless import forget_row  # noqa: E402
 
@@ -137,8 +137,9 @@ def test_k0_matches_python_per_tick(monkeypatch):
             for cannon in w.weapons("Vorcha", PULSE):
                 cannon.SetChargeLevel(0.0)
 
-    ref, nat, counts = run_both(monkeypatch.context, script, 420, setup=setup)
-    kinds = {e[0] for e in ref.events}
+    nat, counts = run(monkeypatch.context, "dispatch/per_tick", script, 420,
+                      setup=setup)
+    kinds = {e[0] for e in nat.events}
     assert {"reload", "charge_toggle", "fired", "torpedo_fired"} <= kinds, kinds
     assert counts["k0_steps"] > 0, counts
     logged = _logged(counts)
@@ -182,9 +183,10 @@ def test_deplete_stop_plays_loop_stop(monkeypatch):
         _sm.put(bank, _charge_level=0.01)
         bank._loop_handle = Handle(w, bank, log)
 
-    ref, nat, counts = run_both(monkeypatch.context, lambda w, t: None, 6,
-                                setup=setup)
-    assert stops[False] == stops[True] == [(1, True)], stops
+    nat, counts = run(monkeypatch.context, "dispatch/deplete_stop",
+                      lambda w, t: None, 6, setup=setup,
+                      also=lambda w: stops[w.native])
+    assert stops[True] == [(1, True)], stops
     assert nat.weapons("Galaxy", PHASER)[0]._loop_handle is None
     assert _logged(counts)["deplete_stop"] == 1, counts
     assert _entries(counts)["LOOP_STOP"] == 1, counts
@@ -224,11 +226,12 @@ def test_reloaded_handler_starts_firing_same_ship(monkeypatch):
             log.append([w.state(x) for x in w.leaves])
         w.hooks.append(hook)
 
-    ref, nat, counts = run_both(monkeypatch.context, lambda w, t: None, 90,
-                                setup=setup)
-    assert seen[False] and seen[True] == seen[False]
+    nat, counts = run(monkeypatch.context, "dispatch/reloaded_handler",
+                      lambda w, t: None, 90, setup=setup,
+                      also=lambda w: seen[w.native])
+    assert seen[True]
     # A torpedo launched between two reloads of the same tick.
-    ev = [(e[0], e[3]) for e in ref.events
+    ev = [(e[0], e[3]) for e in nat.events
           if e[0] in ("reload", "torpedo_fired")]
     assert any(a == ("reload", n) and b[0] == "torpedo_fired" and b[1] == n
                and c == ("reload", n)
@@ -262,9 +265,10 @@ def test_handler_sets_later_weapon_charge(monkeypatch):
             ticks.append(w.n)
         w.hooks.append(hook)
 
-    ref, nat, counts = run_both(monkeypatch.context, lambda w, t: None, 60,
-                                setup=setup)
-    assert set_at[False] and set_at[True] == set_at[False]
+    nat, counts = run(monkeypatch.context, "dispatch/handler_sets_charge",
+                      lambda w, t: None, 60, setup=setup,
+                      also=lambda w: set_at[w.native])
+    assert set_at[True]
     bank = nat.weapons("Vorcha", PHASER)[0]
     i = nat.leaves.index(bank)
     quarter = ("float", (bank.GetMaxCharge() * 0.25).hex())
@@ -310,7 +314,8 @@ def test_k0_holding_tractor_power_loss_stops(monkeypatch):
             _sm.put(tractors, _efficiency=0.5)
             _hold(w, "Galaxy")
 
-    ref, nat, counts = run_both(monkeypatch.context, script, 100)
+    nat, counts = run(monkeypatch.context, "dispatch/tractor_power_loss",
+                      script, 100)
     beams = [nat.leaves.index(b) for b in nat.weapons("Galaxy", TRACTOR)]
     i = beams[0]
     assert nat.log[39][i][2] == ("bool", True)
@@ -342,7 +347,8 @@ def test_idle_tractors_step_natively(monkeypatch):
         elif t == 40:
             w.ships["Galaxy"].GetTractorBeamSystem().StopFiring()
 
-    ref, nat, counts = run_both(monkeypatch.context, script, 70, setup=setup)
+    nat, counts = run(monkeypatch.context, "dispatch/idle_tractors", script,
+                      70, setup=setup)
     beams = [nat.leaves.index(b) for b in nat.weapons("Galaxy", TRACTOR)]
     # Idle ticks recharged them; the hold kept the charge; idle again after.
     i = beams[0]
@@ -411,8 +417,8 @@ def test_none_child_is_skipped(monkeypatch):
         _sm.put(phasers, _children=kids)
         _sm.put(w.weapons("Galaxy", PHASER)[0], _charge_level=0.5)
 
-    _ref, _nat, counts = run_both(monkeypatch.context, lambda w, t: None, 5,
-                                  setup=setup)
+    _nat, counts = run(monkeypatch.context, "dispatch/none_child",
+                       lambda w, t: None, 5, setup=setup)
     assert _reasons(counts).get("unrepresentable", 0) == 5, counts
 
 
@@ -615,12 +621,12 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
                 h = handle_of(cannon)
                 assert _h.combat_dump(h)["_watch_value"] == 0.3
 
-    ref, nat, counts = run_both(monkeypatch.context, script, 30,
-                                setup=setup)
-    toggles = [e[3] for e in ref.events if e[0] == "charge_toggle"]
+    nat, counts = run(monkeypatch.context, "dispatch/watcher_value", script,
+                      30, setup=setup)
+    toggles = [e[3] for e in nat.events if e[0] == "charge_toggle"]
     # Up at 1 (the watcher starts at 0.0), then down (by hand) and up again
     # (the line, from the value Python committed) at 6 and at 21.
-    assert toggles == [1, 6, 6, 21, 21], ref.events
+    assert toggles == [1, 6, 6, 21, 21], nat.events
     assert _logged(counts)["watch"] > 0, counts
 
 
