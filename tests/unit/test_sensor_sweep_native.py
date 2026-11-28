@@ -36,6 +36,7 @@ from engine.appc.subsystems import SensorSubsystem
 from engine.core import game as game_mod
 from engine.core.game import Game, _set_current_game
 from engine.rocks import far_tier
+from tests.helpers import beam_vectors as bv
 from tests.helpers import event_posts, oracle_sensor_contacts as oracle, row_growth
 from tests.helpers import sub_members as _sm
 from tests.helpers import swallow_observer
@@ -236,14 +237,25 @@ def _arm(arm, scene, **world):
 
 
 def _both(scene, **world):
-    """The scene through the frozen Python manager, then through the C: the
-    C's trace, equal to the Python's step for step."""
-    ref = _arm("py", scene, **world)
+    """The scene through the C, its trace held step for step to this
+    test's case of tests/fixtures/sensor_vectors.json.gz (the frozen Python
+    manager's trace, recorded while the two agreed: the Python runs first,
+    at record time only). Returns the C's trace."""
+    ref = _arm("py", scene, **world) if bv.recording("sensor") else None
     got = _arm("c", scene, **world)
-    for step, (g, r) in enumerate(zip(got, ref)):
-        assert g == r, "step %d: the C did %r, the Python %r" % (step, g, r)
-    assert len(got) == len(ref)
+    if ref is not None:
+        for step, (g, r) in enumerate(zip(got, ref)):
+            assert g == r, "step %d: the C did %r, the Python %r" % (step, g, r)
+        assert len(got) == len(ref)
+    bv.answers("sensor", bv.case_name(), _named(got),
+               None if ref is None else _named(ref))
     return got
+
+
+def _named(trace):
+    """`trace` as it is recorded: a post's event type by its App name."""
+    return [(t[0], bv.event_name(t[1])) + tuple(t[2:]) if t[0] == "post" else t
+            for t in trace]
 
 
 def _posts(trace, source=None):

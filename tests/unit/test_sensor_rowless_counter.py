@@ -32,6 +32,7 @@ from engine.appc import sensor_detection as sd
 from engine.appc import sensor_occlusion as occ
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
+from tests.helpers import beam_vectors as bv
 from tests.helpers import oracle_sensor_detection as oracle
 from tests.helpers import sub_members as _sm
 from tests.helpers.rocks import make_major_rock
@@ -106,6 +107,27 @@ def _arm(query, a, b):
     from tests.helpers.sensor_scene import set_local_density
     if query == "concealment_at" and _h.handle_of(b) is not None:
         set_local_density(b, 0.125)
+
+
+def _recording():
+    return bv.recording("sensor")
+
+
+def _hold(got, want):
+    """Hold the C answers `got` (a list) to this test's case of
+    tests/fixtures/sensor_vectors.json.gz; `want()` (the frozen oracle's
+    answers to the same questions) only at record time."""
+    bv.answers("sensor", bv.case_name(), got,
+               want() if _recording() else None)
+
+
+def _raised(call):
+    """``(type name, message)`` of what `call` raised."""
+    try:
+        call()
+    except Exception as e:  # noqa: BLE001  the exception IS the answer
+        return (type(e).__name__, str(e))
+    raise AssertionError("no exception")
 
 
 def _only(key, n=1):
@@ -262,22 +284,24 @@ def test_a_kernel_refusal_is_logged_once_per_reason(monkeypatch):
 def test_non_finite_nebula_noise_raises_as_the_python_did(bad, error):
     """Not a refusal: Python's math.floor raised on a non-finite value in
     the noise (ruling R5), and so does the entry, with the same type and
-    message as the frozen oracle."""
+    message as the frozen oracle (recorded)."""
     s, a, b = _pair()
     neb = App.MetaNebula_Create(0.5, 0.5, 0.7, 145.0, 1.0, "i.tga", "e.tga")
     neb.SetupDamage(0.0, 0.0)
     neb.AddNebulaSphere(100.0, 0.0, 0.0, 200.0)
     neb.SetFbmDials(bad, 3.0, 0.0)
     s.AddObjectToSet(neb, "neb")
-    with pytest.raises(error) as want:
-        oracle.concealment_at(b)
-    with pytest.raises(error) as got:
+    want_raised = (_raised(lambda: oracle.concealment_at(b))
+                   if _recording() else None)
+    with pytest.raises(error) as got_raised:
         sd.concealment_at(b)
-    assert str(got.value) == str(want.value)
+    raised = (type(got_raised.value).__name__, str(got_raised.value))
     with pytest.raises(error):
         sd.can_detect(a, b)
     neb.SetFbmDials(0.02, 3.0, 0.0)                 # finite again: answered
-    assert sd.concealment_at(b) == oracle.concealment_at(b) > 0.0
+    got = sd.concealment_at(b)
+    assert got > 0.0
+    _hold([raised, got], lambda: [want_raised, oracle.concealment_at(b)])
 
 
 # ── can_detect's optional arguments ─────────────────────────────────────────
@@ -306,10 +330,11 @@ def test_dist_sq_compares_as_python_compares(dist):
     b.SetTranslateXYZ(1.0e7, 0.0, 0.0)          # only dist_sq_gu can say yes
     r = sd.effective_sensor_range(a)
     want = bool(dist <= r * r)
-    assert oracle.can_detect(a, b, dist_sq_gu=dist) is want
     sd.reset_counts()
-    assert sd.can_detect(a, b, dist_sq_gu=dist) is want
+    got = sd.can_detect(a, b, dist_sq_gu=dist)
+    assert got is want
     assert sd.counts() == _only("native")
+    _hold([got], lambda: [oracle.can_detect(a, b, dist_sq_gu=dist)])
 
 
 def test_an_int_no_double_holds_is_not_rounded_onto_the_range():
@@ -328,20 +353,25 @@ def test_an_int_no_double_holds_is_not_rounded_onto_the_range():
         pytest.fail("no range whose square has an unrepresentable successor")
     assert (n <= r * r) is False
     assert sd.can_detect(a, b, dist_sq_gu=n - 1) is True     # the twin
-    assert sd.can_detect(a, b, dist_sq_gu=n) is False
-    assert oracle.can_detect(a, b, dist_sq_gu=n) is False
+    got = sd.can_detect(a, b, dist_sq_gu=n)
+    assert got is False
+    _hold([got], lambda: [oracle.can_detect(a, b, dist_sq_gu=n)])
 
 
 @pytest.mark.parametrize("conceal", (0, 1, True, False, 0.1, 0.27, 0.5))
 def test_concealment_argument_matches_the_oracle(conceal):
     _s, a, b = _pair()
-    want = oracle.can_detect(a, b, concealment=conceal)
-    oracle.reset()
-    assert sd.can_detect(a, b, concealment=conceal) is want
+    want = []
+    if _recording():
+        want.append(oracle.can_detect(a, b, concealment=conceal))
+        oracle.reset()
+    got = [sd.can_detect(a, b, concealment=conceal)]
     b.SetTranslateXYZ(1900.0, 0.0, 0.0)             # the range scaling bites
-    want = oracle.can_detect(a, b, concealment=conceal)
+    if _recording():
+        want.append(oracle.can_detect(a, b, concealment=conceal))
     sd.reset_concealment_state()
-    assert sd.can_detect(a, b, concealment=conceal) is want
+    got.append(sd.can_detect(a, b, concealment=conceal))
+    _hold(got, lambda: want)
 
 
 # ── the latch names ─────────────────────────────────────────────────────────

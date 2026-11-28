@@ -35,6 +35,7 @@ from engine.appc import sensor_occlusion as occ  # noqa: E402
 from engine.appc.ships import ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem  # noqa: E402
 from engine.core import step_memo  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers import oracle_sensor_detection as oracle  # noqa: E402
 from tests.helpers.rocks import make_major_rock  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
@@ -89,15 +90,27 @@ def _fresh(env):
         oracle.stand_in(_ARM_PATCH)
 
 
-def _both(scenario, envs=(PY, ON)):
-    """Run `scenario` once per arm; return the traces (all must be equal)."""
-    traces = []
-    for env in envs:
-        _fresh(env)
-        traces.append(scenario())
-    for trace in traces[1:]:
-        assert trace == traces[0]
-    return traces[0]
+def _both(scenario):
+    """Run `scenario` natively and hold its trace to this test's case of
+    tests/fixtures/sensor_vectors.json.gz (the frozen oracle arm's trace,
+    recorded while the two agreed: the oracle arm runs first, at record
+    time only). Returns the native trace."""
+    want = None
+    if bv.recording("sensor"):
+        _fresh(PY)
+        want = scenario()
+    _fresh(ON)
+    got = scenario()
+    bv.answers("sensor", bv.case_name(), got, want)
+    return got
+
+
+def _outcome(call):
+    """``("ok", answer)`` or ``("raise", type name, message)``."""
+    try:
+        return ("ok", call())
+    except Exception as e:  # noqa: BLE001  the exception IS the answer
+        return ("raise", type(e).__name__, str(e))
 
 
 def _latch(observer, target) -> bool:
@@ -276,8 +289,11 @@ def test_can_detect_feeds_the_kernel_both_clocks(monkeypatch):
     assert _h.sensor_clocks() == (float("inf"), 42.5)
     with pytest.raises(OverflowError):
         sd.can_detect(a, b)
-    with pytest.raises(OverflowError):
-        oracle.can_detect(a, b)
+    # The frozen Python raised the same (its type and message, recorded).
+    bv.answers("sensor", bv.case_name("overflow"),
+               [_outcome(lambda: sd.can_detect(a, b))],
+               [_outcome(lambda: oracle.can_detect(a, b))]
+               if bv.recording("sensor") else None)
     # The OCCLUSION clock is the Utopia time, never the drift clock: a
     # block cached at the Utopia time is still can_detect's answer while the
     # drift clock reads another finite time (fed the drift clock, the cache
@@ -417,7 +433,10 @@ def test_an_unregistered_pair_is_refused(answered):
     real = _ship(s, "real", 0.0)
     fake = _Fake(s, 500.0)
     assert nc._h.handle_of(fake) is None
-    assert oracle.can_detect(real, fake) is True        # what Python said
+    # What the frozen Python rule said (recorded): True.
+    said = bv.reference("sensor", bv.case_name("python_said"),
+                        (lambda: oracle.can_detect(real, fake))
+                        if bv.recording("sensor") else None)
     assert sd.can_detect(real, _ship(s, "twin", 500.0)) is True
     got = [sd.can_detect(real, fake), sd.can_detect(fake, real),
            _hex(sd.concealment_at(fake)),
@@ -427,6 +446,7 @@ def test_an_unregistered_pair_is_refused(answered):
            occ.blocked(real, fake)]
     assert got == [False, False, _hex(0.0), _hex(0.0), _hex(0.0), False,
                    False, False]
+    assert got[0] is not said                  # a refusal, not Python's answer
     assert sd.counts() == {"native": 1, "python_rowless": 8, "refused": 0}
     assert answered["sensor_kernel_can_detect"] == 1           # the twin's only
     assert answered["sensor_kernel_jammed"] == 0
@@ -448,7 +468,10 @@ def test_a_torpedo_is_refused(answered):
     s.AddObjectToSet(torp, "torp")
     try:
         assert torp.GetContainingSet() is s
-        assert oracle.concealment_at(torp) > 0.0        # what Python said
+        # What the frozen Python rule said (recorded): a concealment > 0.
+        said = bv.reference("sensor", bv.case_name("python_said"),
+                            (lambda: _hex(oracle.concealment_at(torp)))
+                            if bv.recording("sensor") else None)
         got = [_hex(sd.concealment_at(torp)), sd.can_detect(obs, torp),
                sd.can_detect(torp, obs),
                _hex(sd.effective_sensor_range(torp)),
@@ -456,6 +479,7 @@ def test_a_torpedo_is_refused(answered):
     finally:
         projectiles.expire(torp)
     assert got == [_hex(0.0), False, False, _hex(0.0), False, False]
+    assert float.fromhex(got[0]) < float.fromhex(said)   # refused, not Python's
     assert sd.counts() == {"native": 0, "python_rowless": 6, "refused": 0}
     assert answered["sensor_kernel_can_detect"] == 0
     assert answered["sensor_kernel_jammed"] == 0

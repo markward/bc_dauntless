@@ -28,6 +28,7 @@ from engine.appc.sets import SetClass
 from engine.appc.objects import DamageableObject
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
+from tests.helpers import beam_vectors as bv
 from tests.helpers import row_growth, swallow_observer
 from tests.helpers import sub_members as _sm
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
@@ -318,11 +319,20 @@ def _spent(before, after):
 
 
 def test_the_c_answers_as_the_frozen_python_did():
-    """Random scenes (two sets, probes in either, sensors on and off, the
-    dial moved): every band answer and the sensor-query counts it cost."""
+    """Random scenes (12 scenes of seed 4219: two sets, probes in either,
+    sensors on and off, the dial moved): every band answer and the
+    sensor-query counts it cost, held to the frozen Python's (recorded in
+    tests/fixtures/sensor_vectors.json.gz, a stream of 744 answers)."""
     from tests.helpers import oracle_sensor_bands as oracle
+    wants = bv.Wants("sensor")
+
+    def asked(call):
+        """The frozen Python's answer and the counts it cost."""
+        c1 = _costs()
+        want = call()
+        return [want, _spent(c1, _costs())]
     rng = random.Random(4219)
-    ones = asked = 0
+    ones = asked_n = 0
     for scene in range(12):
         s, player, sensors = _player_in_set(rng.choice((0.0, 900.0, 2000.0)))
         other = SetClass()
@@ -340,20 +350,25 @@ def test_the_c_answers_as_the_frozen_python_did():
                                     rng.uniform(-5000.0, 5000.0),
                                     rng.uniform(-900.0, 900.0),
                                     rng.uniform(-900.0, 900.0)))
-        for sen in (sensors, _sensor(2000.0)):   # the second has no owner
-            assert sen.GetSensorRange() == oracle.GetSensorRange(sen)
-            for t in targets:
+        for k, sen in enumerate((sensors, _sensor(2000.0))):   # the second
+            # has no owner
+            assert sen.GetSensorRange() == wants(
+                "GetSensorRange s%d/%d" % (scene, k),
+                lambda: oracle.GetSensorRange(sen))
+            for i, t in enumerate(targets):
                 for name in ("IsObjectNear", "IsObjectFar", "IsObjectVisible"):
                     c0 = _costs()
                     got = getattr(sen, name)(t)
-                    c1 = _costs()
-                    want = getattr(oracle, name)(sen, t)
-                    c2 = _costs()
+                    spent = _spent(c0, _costs())
+                    want, want_spent = wants(
+                        "%s s%d/%d t%d" % (name, scene, k, i),
+                        lambda: asked(lambda: getattr(oracle, name)(sen, t)))
                     assert (got, type(got)) == (want, int), (scene, name)
-                    assert _spent(c0, c1) == _spent(c1, c2), (scene, name)
+                    assert tuple(spent) == want_spent, (scene, name)
                     ones += got
-                    asked += sum(_spent(c0, c1))
-    assert ones > 40 and asked > 400             # not all zero, not free
+                    asked_n += sum(spent)
+    wants.close()
+    assert ones > 40 and asked_n > 400           # not all zero, not free
 
 
 # ── a position read that raises ─────────────────────────────────────────────

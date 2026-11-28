@@ -45,7 +45,8 @@ from engine.appc import sensor_occlusion as occ
 from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
-from tests.helpers import bc_assets, headless_mission
+from tests.helpers import bc_assets, beam_vectors as bv, headless_mission
+from tests.helpers import fight_vectors as fv
 from tests.helpers import oracle_sensor_detection as oracle
 
 pytestmark = pytest.mark.skipif(
@@ -150,26 +151,31 @@ def _tick_clock(player=None) -> None:
 
 
 def _run_arms(monkeypatch, scenario):
-    """(trace per arm, counts per arm); asserts the traces are equal and
-    the native arm really answered natively."""
+    """The native trace, held step by step to this test's case of
+    tests/fixtures/sensor_vectors.json.gz (the Python reference arm's,
+    recorded while the two agreed; the reference arm runs first, at record
+    time only), and the native arm's counts; asserts it really answered
+    natively."""
     traces, counts = {}, {}
-    for name, env in ARMS:
+
+    def arm(name, env):
         with monkeypatch.context() as mp:
             traces[name] = scenario(mp, env)
             counts[name] = nc.counts()
-    ref = traces["off"]
-    assert len(ref) > 0
-    for name in ("on",):
-        trace = traces[name]
-        assert len(trace) == len(ref), name
-        for step, (row, ref_row) in enumerate(zip(trace, ref)):
-            assert row == ref_row, "%s differs from the Python at step %d" % (
-                name, step)
-    assert counts["off"]["native_calls"] == 0, counts
+        trace = fv.Trace()
+        trace.per_tick("row", traces[name], first=0)
+        return trace
+
+    bv.hold("sensor", bv.case_name(), lambda: arm("on", ON),
+            (lambda: arm("off", PY)) if bv.recording("sensor") else None)
+    got = traces["on"]
+    assert len(got) > 0
+    if "off" in counts:
+        assert counts["off"]["native_calls"] == 0, counts
     assert counts["on"]["native_calls"] > 0, counts
     assert counts["on"]["fallbacks"] == 0, counts
     print("native-can-detect counts:", counts)
-    return ref, counts
+    return got, counts
 
 
 def _flat(trace):

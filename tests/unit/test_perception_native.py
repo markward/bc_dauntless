@@ -31,6 +31,7 @@ from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem
 from engine.core import ids
 from engine.rocks import far_tier
+from tests.helpers import beam_vectors as bv
 from tests.helpers import oracle_perception as oracle, row_growth
 from tests.helpers import sub_members as _sm
 from tests.helpers.native_push import setattr_pushed
@@ -143,10 +144,16 @@ def _arm(P, scene, **world):
 
 
 def _both(scene, **world):
-    py = _arm(oracle, scene, **world)
+    """The scene through the C, its answers and query counts held to this
+    test's case of tests/fixtures/sensor_vectors.json.gz (the frozen
+    Python's, recorded while the two agreed: the Python runs first, at
+    record time only). Returns the C's answers."""
+    py = _arm(oracle, scene, **world) if bv.recording("sensor") else None
     c = _arm(perception, scene, **world)
-    assert c[0] == py[0]
-    assert c[1] == py[1] and c[2] == py[2]
+    if py is not None:
+        assert c[0] == py[0]
+        assert c[1] == py[1] and c[2] == py[2]
+    bv.answers("sensor", bv.case_name(), c, py)
     return c[0]
 
 

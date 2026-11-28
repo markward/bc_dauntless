@@ -57,6 +57,14 @@ oracle_subsystem_mount.py):
 * ``subsystem_mount``: ``subsystem_mount_vectors.json.gz`` (the mount's and
   the target-offset transform's answers).
 
+Slice 2.10 adds the sensor oracles' family (the sensor rule and occlusion:
+oracle_sensor_detection.py, oracle_sensor_occlusion.py; SensorSubsystem's
+band methods: oracle_sensor_bands.py; the player's contact manager:
+oracle_sensor_contacts.py; the perception verdicts: oracle_perception.py):
+
+* ``sensor``: ``sensor_vectors.json.gz`` (the differentials' traces, the
+  mission sweeps' and the scenes', and the rule's answers).
+
 Two kinds of case:
 
 * a SCENE (:func:`hold`): a scene stepped tick by tick, laid out as the
@@ -84,7 +92,7 @@ FAMILIES = ("k2_kernel", "beam_blocker", "weapon_geometry", "k3_kernel",
             "k4_eligibility", "incoming_torpedo", "k1_reference",
             "apply_hit", "motion_kernel", "impulse",
             "golden_motion_branches", "articulation", "part_pose",
-            "subsystem_mount")
+            "subsystem_mount", "sensor")
 
 
 def path(family: str):

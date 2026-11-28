@@ -269,6 +269,7 @@ def test_a_split_distance_refresh_is_the_deleted_pythons():
     from engine.appc.ships import ShipClass_Create
     from engine.appc.subsystems import SensorSubsystem
     from engine.core.game import Game, _set_current_game
+    from tests.helpers import beam_vectors as bv
     from tests.helpers import oracle_perception
     from tests.helpers import sub_members as _sm
     contact_index.reset()
@@ -300,7 +301,10 @@ def test_a_split_distance_refresh_is_the_deleted_pythons():
         alpha.SetTranslateXYZ(*pt)
         host_loop._pump_contacts(menu, player)
         got = menu.surface_gu_to(alpha, player)
-        want = oracle_perception._surface_gu(d2, alpha)
-        assert float(got).hex() == want.hex()
+        # Held to the frozen Python's _surface_gu (recorded in
+        # tests/fixtures/sensor_vectors.json.gz).
+        bv.answers("sensor", bv.case_name(), [float(got).hex()],
+                   [oracle_perception._surface_gu(d2, alpha).hex()]
+                   if bv.recording("sensor") else None)
     finally:
         _set_current_game(None)
