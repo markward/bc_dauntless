@@ -3,12 +3,12 @@
 `tests/helpers/event_bus_oracle.py` is the frozen Python event bus;
 `tests/helpers/event_bus_diff.py` drives seeded re-entrant op sequences and
 the named cases below against any implementation in ``event_bus_diff.IMPLS``
-and returns a comparable trace. Here the oracle is compared with ``live``
-(whatever engine/appc/events.py runs today); later tasks make ``live`` the C
-bus, and this file stays the authority (spec §2.1).
+and returns a comparable trace. The oracle's traces are recorded vectors
+(tests/helpers/event_bus_vectors.py, C runtime phase 2 hygiene slice 2.2):
+``live`` (the C bus) is held to them, and a recording run
+(``DAUNTLESS_CONTRACT_RECORD=event_bus_vectors.json.gz``) runs both arms.
 
-Seed count: ``DAUNTLESS_EVENT_BUS_SEEDS`` (default 300, the exit bar is
-10,000), first seed ``DAUNTLESS_EVENT_BUS_SEED0`` (default 0).
+Seeds: the 300 of ``event_bus_vectors.SEEDS`` (fixed, recorded).
 """
 from __future__ import annotations
 
@@ -20,12 +20,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers import contract_vectors as cv
 from tests.helpers import event_bus_diff as diff
 from tests.helpers import event_bus_oracle as oracle
+from tests.helpers import event_bus_vectors as ebv
 
 
-_SEEDS = int(os.environ.get("DAUNTLESS_EVENT_BUS_SEEDS", "300"))
-_SEED0 = int(os.environ.get("DAUNTLESS_EVENT_BUS_SEED0", "0"))
+_SEED0 = ebv.SEEDS[0]
 
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -248,9 +249,9 @@ def test_fuzz_is_deterministic_per_impl():
 
 
 def test_fuzz_oracle_matches_live():
-    for seed in range(_SEED0, _SEED0 + _SEEDS):
-        _assert_same(diff.run(seed, "oracle"), diff.run(seed, "live"),
-                     "seed %d" % seed)
+    """Each recorded seed's trace (the oracle's) is today's C trace."""
+    for seed in ebv.SEEDS:
+        ebv.hold_seed(seed, reference=lambda s=seed: diff.run(s, "oracle"))
 
 
 def test_oracle_matches_live_under_a_forced_tag_failure():
@@ -262,20 +263,19 @@ def test_oracle_matches_live_under_a_forced_tag_failure():
     _h._type_tag_force_fail(True)
     try:
         assert _h.type_tag_probe() is False
-        for seed in range(_SEED0, _SEED0 + min(_SEEDS, 100)):
-            _assert_same(diff.run(seed, "oracle"), diff.run(seed, "live"),
-                         "forced tag failure, seed %d" % seed)
+        for seed in ebv.TAG_FAIL_SEEDS:
+            ebv.hold_seed(seed,
+                          reference=lambda s=seed: diff.run(s, "oracle"))
         for name in sorted(set(diff.CASES) - set(_DEEP_CASES)):
-            _assert_same(diff.run_case(name, "oracle"),
-                         diff.run_case(name, "live"),
-                         "forced tag failure, %s" % name)
+            ebv.hold_case(name, reference=lambda n=name:
+                          diff.run_case(n, "oracle"))
     finally:
         _h._type_tag_force_fail(False)
     assert _h.type_tag_probe() is True
 
 
 #: Seeds the reach floors below are measured over (fixed, so the floors
-#: keep their meaning whatever DAUNTLESS_EVENT_BUS_SEEDS is).
+#: keep their meaning).
 _REACH_SEEDS = range(0, 300)
 
 #: Minimum counts over _REACH_SEEDS. Measured 2026-11-15 (fix round 1); each
@@ -380,17 +380,23 @@ def test_every_marked_branch_is_reached_by_fuzz_or_a_named_case():
 
 @pytest.mark.parametrize("name", sorted(set(diff.CASES) - set(_DEEP_CASES)))
 def test_named_case_oracle_matches_live(name):
-    _assert_same(diff.run_case(name, "oracle"), diff.run_case(name, "live"),
-                 name)
+    ebv.hold_case(name, reference=lambda: diff.run_case(name, "oracle"))
 
 
 @pytest.mark.parametrize("name", _DEEP_CASES)
 def test_deep_case_oracle_matches_live_in_a_subprocess(name):
+    """The deep case's recorded trace is the C's, held in a child
+    interpreter (which records it too, in a recording run: the record
+    variable is inherited)."""
     out = _in_subprocess("""
         from tests.helpers import event_bus_diff as diff
-        where = diff.first_difference(diff.run_case(%r, "oracle"),
-                                      diff.run_case(%r, "live"))
-        print("OK" if where is None else repr(where))
+        from tests.helpers import event_bus_vectors as ebv
+        try:
+            ebv.hold_case(%r, reference=lambda: diff.run_case(%r, "oracle"))
+        except AssertionError as e:
+            print(repr(str(e)[:3000]).replace("\\n", " "))
+        else:
+            print("OK")
     """ % (name, name))
     assert out == "OK", out
 
@@ -551,7 +557,11 @@ def test_rf5_recursion_depth_class(unresolvable):
         print(diff.max_chain_depth("oracle", unresolvable=%r),
               diff.max_chain_depth("live", unresolvable=%r))
     """ % (unresolvable, unresolvable))
-    ref, got = (float(x) for x in out.split())
+    frozen, got = (float(x) for x in out.split())
+    kind = ebv.CHAIN_KINDS[int(unresolvable)]
+    # The oracle's depth is the recorded vector's (rule (b)).
+    ref = ebv.oracle_value(ebv.chain_case(kind),
+                           reference=lambda: int(frozen))
     assert ref / 2 <= got <= ref * 2, (ref, got)
 
 
@@ -582,6 +592,9 @@ def test_nested_add_event_depth_matches_the_oracle_at_the_default_limit():
     limit, ref, got = out.split()
     assert limit == "1000", limit           # the interpreter default
     assert ref != "inf" and got == ref, (ref, got)
+    # The oracle's depth is the recorded vector's, and the C's equals it.
+    ebv.hold_value(ebv.NESTED_POST, int(got),
+                   reference=lambda: int(ref))
 
 
 #: A traceback reaching a frame of the C bus (keep_locals_with_traceback)
@@ -898,3 +911,12 @@ def test_no_state_left_behind():
     assert (stub_telemetry.ENABLED, dict(stub_telemetry._attr_hits)) == telemetry
     assert diff.MOD1 not in sys.modules and diff.MOD2 not in sys.modules
     assert events._SWEEP_SMALL == 64 and events._PRUNE_FLOOR == 32
+
+
+def test_the_recorded_cases_are_the_cases_run():
+    """The vector file holds exactly the cases this file replays: every
+    seed of ebv.SEEDS, every named case, the depths (a case recorded and
+    never replayed, or replayed and never recorded, fails here)."""
+    doc = cv.load_cases(ebv.EVENT_BUS)
+    assert doc["format"] == ebv.FMT
+    assert set(doc["cases"]) == ebv.case_names()
