@@ -399,7 +399,7 @@ OFF_MAIN = [
     # (Slice 1.2) THE COUNTER RESETS: K0-K4's counts (_RESET_ARMS counts
     # one run of the door's kernel; K1's are the test's armed no-fire and
     # logged counts). Not armed (the source-order guard): the stages'
-    # counts and the step memo's clear.
+    # counts.
     ("combat_k0_reset_counts", lambda: _h.combat_k0_reset_counts()),
     ("combat_k1_reset_counts", lambda: _h.combat_k1_reset_counts()),
     ("combat_k2_reset_counts", lambda: _h.combat_k2_reset_counts()),
@@ -411,7 +411,6 @@ OFF_MAIN = [
     ("combat_step_reset_counts", lambda: _h.combat_step_reset_counts()),
     ("combat_subsys_skip_counts_reset",
      lambda: _h.combat_subsys_skip_counts_reset()),
-    ("combat_memo_clear", lambda: _h.combat_memo_clear()),
     # (Slice 1.2) K2's presentation constants (k2_present.cc; not armed:
     # the source-order guard).
     ("combat_k2_present_constants",

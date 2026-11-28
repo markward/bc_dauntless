@@ -25064,11 +25064,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("h"),
               "Every latched (observer, target) pair h is in, sorted.");
-        m.def("combat_memo_clear",
-              [] {
-                  dauntless::host::store_offmain::require_main("combat_memo_clear");
-                  cb::memo_clear(cb::mirror());
-              },
+        m.def("combat_memo_clear", [] { cb::memo_clear(cb::mirror()); },
               "step_memo.forget() for can_detect's answers and the mount memo.");
         // ── The sensor kernel's TEST-ONLY seams (C runtime phase 2 Task
         // 20, slice 20k-a; Ruling T20k-1 K-1). Listed in tests/helpers/

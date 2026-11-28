@@ -640,7 +640,7 @@ _MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
     "combat_effect_take", "combat_k0_reset_counts", "combat_k1_reset_counts",
     "combat_k2_reset_counts", "combat_k3_reset_counts", "combat_k4_reset_counts",
     "combat_sensor_reset_skip_counts", "combat_step_reset_counts",
-    "combat_subsys_skip_counts_reset", "combat_memo_clear",
+    "combat_subsys_skip_counts_reset",
     "combat_motion_publish", "combat_motion_published_clear",
     "combat_motion_published_close", "combat_register", "combat_unregister",
     "combat_row_bind", "combat_subsys_roster", "combat_torp_add",
