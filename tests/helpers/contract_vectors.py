@@ -11,6 +11,11 @@ records today's run again and compares the DECOMPRESSED TEXT with the file
 (:func:`compare`): while a recorder's Python source exists that is also the
 drift test. A moved vector is BLOCKED after Task 0 (diagnose, then Mark
 rules); never re-record it.
+
+A frozen oracle retires through :func:`oracle_case` (C runtime phase 2
+hygiene, Task 2): its answers are recorded as the cases of one per-family
+file while it still agrees with the C, then it is deleted and the file is
+replay only.
 """
 from __future__ import annotations
 
@@ -124,8 +129,10 @@ def record_case(target: Path, name: str, live_case, fmt) -> None:
 def compare(target: Path, live_doc) -> None:
     """Hold `live_doc` (today's run) to the file: the decompressed text
     must be identical; on a difference, raise naming the first place."""
-    stored_text = read_text(target)
-    live_text = dumps(live_doc)
+    _compare_text(target.name, read_text(target), dumps(live_doc))
+
+
+def _compare_text(what: str, stored_text: str, live_text: str) -> None:
     if stored_text == live_text:
         return
     stored = json.loads(stored_text)
@@ -134,7 +141,85 @@ def compare(target: Path, live_doc) -> None:
     shown_a, shown_b = repr(a), repr(b)
     raise AssertionError(
         "%s moved at %s:\n  vector: %s\n  run:    %s"
-        % (target.name, where, shown_a[:3000], shown_b[:3000]))
+        % (what, where, shown_a[:3000], shown_b[:3000]))
+
+
+# ── THE ORACLE-RETIREMENT ENTRY POINT (hygiene Task 2) ──────────────────────
+#
+# A frozen oracle's answers become cases of one per-family file,
+# ``tests/fixtures/<family>_vectors.json.gz`` = ``{"format": "<family>/1",
+# "cases": {<case>: <canonical trace>}}`` (record_case's document), and the
+# oracle is deleted. While it exists, a recording run runs BOTH arms and
+# writes the oracle's trace only if today's C agrees; after, the recorder is
+# replay only.
+
+
+class VectorStop(AssertionError):
+    """At record time the frozen oracle and today's C disagree: a behaviour
+    difference, never recorded. STOP: it goes to Mark."""
+
+
+#: str(target) -> its document, read once per process.
+_CASES: dict = {}
+
+
+def load_cases(target: Path) -> dict:
+    """`target`'s ``{"format", "cases"}`` document, read once per process.
+    A missing file raises (never skips)."""
+    key = str(target)
+    doc = _CASES.get(key)
+    if doc is None:
+        doc = load(target)
+        if (not isinstance(doc, dict) or not isinstance(doc.get("cases"), dict)
+                or "format" not in doc):
+            raise AssertionError("%s is not a per-case vector file "
+                                 "({\"format\", \"cases\"})" % target.name)
+        _CASES[key] = doc
+    return doc
+
+
+def oracle_case(target: Path, name: str, fmt: str, live,
+                reference=None) -> None:
+    """Hold today's run of case `name` to its recorded trace.
+
+    `live()`: today's C run, canonical (built with :func:`norm` /
+    :func:`hexify`). `reference()`: the frozen oracle's run of the same case,
+    passed only while the oracle exists.
+
+    Recording (:data:`RECORD_ENV` names `target`): both run; a canonical
+    difference raises :class:`VectorStop` naming the first place, and
+    nothing is written; else the REFERENCE's trace is recorded
+    (:func:`record_case`). Recording with no `reference` raises: replay only.
+
+    Replay: the stored case's text must equal ``dumps(canon(live()))``; a
+    missing file or case, or another `fmt`, FAILS (never skips). The
+    reference is never called."""
+    if recording(target):
+        if reference is None:
+            raise AssertionError(
+                "REPLAY ONLY: a re-record needs Mark's consent (%s, case %s)"
+                % (target.name, name))
+        ref = canon(reference())
+        got = canon(live())
+        if dumps(ref) != dumps(got):
+            where, a, b = first_difference(ref, got) or ("<text>", "?", "?")
+            raise VectorStop(
+                "%s case %s: the frozen oracle and today's C disagree at %s:"
+                "\n  oracle: %s\n  C:      %s"
+                % (target.name, name, where, repr(a)[:3000], repr(b)[:3000]))
+        record_case(target, name, ref, fmt)
+        _CASES.pop(str(target), None)
+        return
+    doc = load_cases(target)
+    if doc["format"] != fmt:
+        raise AssertionError("%s holds format %r, not %r"
+                             % (target.name, doc["format"], fmt))
+    cases = doc["cases"]
+    if name not in cases:
+        raise AssertionError("%s has no case %r: record it with its "
+                             "recorder's --record" % (target.name, name))
+    _compare_text("%s case %s" % (target.name, name), dumps(cases[name]),
+                  dumps(canon(live())))
 
 
 def hexf(x) -> str:
