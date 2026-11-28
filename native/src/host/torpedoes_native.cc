@@ -2213,8 +2213,9 @@ PyObject* py_incoming_ids(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 // torpedo_is_incoming(observer, torp, danger_threshold, firing_object_id,
 // match_source): App.AIScriptAssist_TorpIsIncoming's body, the deleted
-// projectiles.is_incoming (_matches_source, then _closing_time; frozen in
-// tests/helpers/oracle_incoming.py), statement for statement: a non-Torpedo
+// projectiles.is_incoming (_matches_source, then _closing_time; its frozen
+// copy's answers are tests/fixtures/incoming_torpedo_vectors.json.gz),
+// statement for statement: a non-Torpedo
 // is never incoming; an armed source filter passes only a torpedo whose
 // firing ship's GetObjID() == firing_object_id; the torpedo is read in the
 // observer's set-local coordinates (frames.local_in by name: None, another

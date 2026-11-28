@@ -1737,8 +1737,9 @@ clear_step = _h.combat_clear_step
 # native/src/combat/include/dauntless/combat/k4_eligibility.h is the contract.
 # damage_eligibility.update resolves the player as it always has, then calls
 # k4_update, which always decides (Stage 3b spec 2026-11-13 §4.4): the kernel
-# returns the indices of the ships the selection (tests/helpers/oracle_k4.py,
-# select_eligible, the frozen oracle) would add after the player, and this
+# returns the indices of the ships the selection (select_eligible, the frozen
+# oracle's verdicts recorded as tests/fixtures/k4_eligibility_vectors.json.gz)
+# would add after the player, and this
 # builds the same id set. What it cannot decide -- a player with no mirror row
 # (`player`), a non-finite radius, position or score, a set with no frame or an
 # unnameable one -- is a counted refusal (counts()["k4_refusals"], logged once)

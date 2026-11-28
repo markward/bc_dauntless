@@ -54,10 +54,8 @@ from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
 from engine.appc.sets import SetClass  # noqa: E402
 from engine.core import step_memo  # noqa: E402
-from engine.systems import frames, region_hooks, resolve  # noqa: E402
+from engine.systems import region_hooks, resolve  # noqa: E402
 from tests.helpers import beam_vectors as bv  # noqa: E402
-from tests.helpers import oracle_k3  # noqa: E402
-from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers.unresolved_frame import unresolve_frame  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import art_members
@@ -77,9 +75,9 @@ SET_NAMES = ("K3GeoA1", "K3GeoA2", "K3GeoB", "K3GeoPlain")
 GUIDE_FIELDS = ("_last_seen_target_pos", "_last_target_vel", "_velocity")
 
 # ── K3's frozen oracle's answers, recorded (hygiene slice 2.6) ─────────────
-# Each `_want("<name>", ...)` is the frozen oracle's answer
-# (tests/helpers/oracle_k3.py) to that call: recorded from it while it
-# lived, the next one this test's case of
+# Each `_want("<name>")` is the deleted frozen oracle's answer (oracle_k3.py)
+# to that call, recorded (c70b36b90, at fa2dd0039): the next one this
+# test's case of
 # tests/fixtures/k3_kernel_vectors.json.gz holds
 # (tests/helpers/beam_vectors.py Wants); the C answer is held to it by the
 # test's own assertion.
@@ -225,13 +223,6 @@ def _attribute(t, target):
         target, (o.x, o.y, o.z))))
 
 
-def _mount_place(target, mount):
-    """`mount`'s place among `target`'s mounted subsystems, or None."""
-    if mount is None:
-        return None
-    return [_slot(s) for s in _mounted(target)].index(_slot(mount))
-
-
 def _rand_vec(rng, scale=1.0):
     return TGPoint3(*(rng.uniform(-scale, scale) for _ in range(3)))
 
@@ -249,7 +240,8 @@ def _rand_rot(rng):
 
 
 def _reset_sensors():
-    """Both arms start from the same can_detect latch and memo."""
+    """The native call starts from the can_detect latch and memo the
+    recorded Python started from."""
     _h.sensor_kernel_latch_reset()
     step_memo.forget()
 
@@ -260,10 +252,9 @@ def _clocks():
 
 def _native_guide(t, dt, use_memo=False):
     """The native guide of `t`, an ASK for the steer point answered by
-    Python's _steer_point (the `_mount_key` it writes is put back after,
-    so the Python arm starts from the same torpedo). Returns (status, writes as
-    [(field, hex xyz)], latch or None, asked, the mount attributed natively
-    (a handle, -1 None) or None)."""
+    Python's _steer_point, recorded (the `_mount_key` is put back after).
+    Returns (status, writes as [(field, hex xyz)], latch or None, asked,
+    the mount attributed natively (a handle, -1 None) or None)."""
     drift, occ = _clocks()
     r = _h.combat_test_guide_torpedo(_row(t), dt, use_memo, drift, occ)
     attributed = r[2] if r[0] == "done" else None
@@ -273,11 +264,8 @@ def _native_guide(t, dt, use_memo=False):
         target_h, speed, torp_pos = r[1]
         target = _sm.get(t, '_target_ship')
         assert target_h == _slot(target)
-        off = frames.offset_between(frames.containing_set(t),
-                                    frames.containing_set(target))
         saved_key = _sm.get(t, '_mount_key')
-        p = _want("_steer_point",
-                  lambda: oracle_k3._steer_point(t, target, off))
+        p = _want("_steer_point")
         r = _h.combat_test_guide_torpedo_resume(
             _row(t), dt, target_h, speed, torp_pos, _xyz(p))
         _sm.put(t, _mount_key=saved_key)
@@ -296,50 +284,20 @@ def _latch(t):
 
 
 def _python_guide(t, dt):
-    """The frozen `_guide`'s answer for `t` from its starting state:
-    (writes as [(field, hex xyz)], the latch it left, whether it changed
-    `_mount_key`, the mount it attributed by place or None)."""
-
-    def run():
-        # The guide fields are the torpedo record's (C runtime phase 2 Task
-        # 11c): every read is a fresh point, so a write is seen at the
-        # oracle's one writer (sub_members.put), not by identity.
-        written = set()
-        orig = _sm.put
-        key = _sm.get(t, '_mount_key')
-
-        def spy(obj, **members):
-            if obj is t:
-                written.update(members)
-            return orig(obj, **members)
-
-        _sm.put = spy
-        try:
-            oracle_k3._guide(t, dt)
-        finally:
-            _sm.put = orig
-        writes = [(n, _hx(_sm.get(t, n))) for n in GUIDE_FIELDS
-                  if n in written]
-        new = _sm.get(t, '_mount_key')
-        place = None
-        if new is not None and new != key:
-            assert new[0] is _sm.get(t, '_target_ship')
-            place = _mount_place(new[0], new[4])
-        return writes, _latch(t), new != key, place
-
-    wants = _WANTS[-1]
-    writes, latch, changed, place = wants("_guide", run)
-    if not wants.recording:
-        # The recorded writes, made as the frozen `_guide` made them (a
-        # later case of the same test starts from them).
-        for name, xyz in writes:
-            _sm.put(t, **{name: None if xyz is None else TGPoint3(
-                *(float.fromhex(c) for c in xyz))})
-        if changed:
-            target = _sm.get(t, '_target_ship')
-            o = _sm.get(t, '_target_offset')
-            _sm.put(t, _mount_key=(target, o.x, o.y, o.z, None if place is None
-                                   else _mounted(target)[place]))
+    """The frozen `_guide`'s answer for `t` from its starting state, as
+    recorded: (writes as [(field, hex xyz)], the latch it left, whether it
+    changed `_mount_key`, the mount it attributed by place or None). Its
+    writes are made as it made them (a later case of the same test starts
+    from them)."""
+    writes, latch, changed, place = _want("_guide")
+    for name, xyz in writes:
+        _sm.put(t, **{name: None if xyz is None else TGPoint3(
+            *(float.fromhex(c) for c in xyz))})
+    if changed:
+        target = _sm.get(t, '_target_ship')
+        o = _sm.get(t, '_target_offset')
+        _sm.put(t, _mount_key=(target, o.x, o.y, o.z, None if place is None
+                               else _mounted(target)[place]))
     return [tuple(w) for w in writes], latch, changed, place
 
 
@@ -518,8 +476,7 @@ def test_steer_point_matches(world):
         # The first steer attributes the mount (writes _mount_key); the
         # native function answers for an attributed shot.
         _attribute(t, target)
-        want = _want("_steer_point",
-                     lambda: oracle_k3._steer_point(t, target, off))
+        want = _want("_steer_point")
         offset = _sm.get(t, '_target_offset')
         mount = _sm.get(t, '_mount_key')[4] if _sm.get(t, '_mount_key') is not None else None
         got = _h.combat_test_steer_point(
@@ -571,8 +528,7 @@ def test_steer_point_posed_pick_matches(world):
         _sm.put(t, _target_ship=target)
         t.SetTargetOffset(TGPoint3(*off))
         _sm.put(t, _mount_key=(target,) + off + (None,))
-        want = _want("_steer_point",
-                     lambda: oracle_k3._steer_point(t, target, shift))
+        want = _want("_steer_point")
         got = _h.combat_test_steer_point(_slot(target), off, -1, shift)
         assert _hx(got) == _hx(want), (i, off)
         posed += i % 2
@@ -836,8 +792,7 @@ def test_posed_target_picked_spot_steers_at_body_point(world):
             got = _h.combat_test_steer_point(
                 _slot(target), pick, -1, (0.0, 0.0, 0.0))
             assert _hx(got) == _hx(want), deg
-            assert _hx(_want("_steer_point", lambda: oracle_k3._steer_point(
-                t, target, (0.0, 0.0, 0.0)))) == _hx(want), deg
+            assert _hx(_want("_steer_point")) == _hx(want), deg
             _reset_sensors()
             r = _h.combat_test_guide_torpedo(_row(t), 1.0 / 60.0, False,
                                              drift, occ)

@@ -127,12 +127,10 @@ class World:
     is delivered (a stand-in for an ET_WEAPON_HIT handler, at the tick
     boundary as handlers are since native damage M2)."""
 
-    def __init__(self, mp, ships, tag, oracles=()):
+    def __init__(self, mp, ships, tag):
         nc.reset()
         nc.configure({})
         assert nc._h.combat_live()
-        for oracle in oracles:      # a recording's reference arm
-            oracle.install(mp)
         isolate_fight_audio(mp)
         # The game clock itself (plan P2, B3): the K1 session reads it in C.
         self.clock = game_clock.pin(mp, 100.0)
@@ -1503,32 +1501,21 @@ def test_a_non_ship_target_with_an_offset_steers_at_its_body_point(
             w.fire(w.ships["Galaxy"], (-0.5, 4.0, 0.0), (-3.0, 59.5, 1.0),
                    target=w.ships["Hulk"], offset=TGPoint3(0.5, 0.25, 0.0))
 
-    def run(oracles):
-        with monkeypatch.context() as mp:
-            w = World(mp, GALAXY_VORCHA, "k3_hulk", oracles=oracles)
-            try:
-                setup(w, mp)
-                for t in range(20):
-                    w.tick(before=lambda w, t=t: script(w, t))
-                log = [[r[:7] for r in row if r[0] == "T1"] for row in w.log]
-                key = _sm.get(w.torps[0], '_mount_key')
-                counts = nc.counts()
-            finally:
-                w.close()
-        return log, key, counts
-
-    want = None
-    if bv.recording("k3_kernel"):
-        # The reference arm: K3's and K4's frozen oracles with the frozen
-        # damage path; only it writes `_mount_key`.
-        from tests.helpers import oracle_apply_hit, oracle_k3, oracle_k4
-        want, key, _counts = run((oracle_k3, oracle_k4, oracle_apply_hit))
-        assert key is not None and key[4] is None, key
-    log, key, counts = run(())
+    with monkeypatch.context() as mp:
+        w = World(mp, GALAXY_VORCHA, "k3_hulk")
+        try:
+            setup(w, mp)
+            for t in range(20):
+                w.tick(before=lambda w, t=t: script(w, t))
+            log = [[r[:7] for r in row if r[0] == "T1"] for row in w.log]
+            key = _sm.get(w.torps[0], '_mount_key')
+            counts = nc.counts()
+        finally:
+            w.close()
     assert key is None, key
     # In flight, the recorded reference's (tests/fixtures/
-    # k3_kernel_vectors.json.gz).
-    bv.answers("k3_kernel", bv.case_name(), log, want)
+    # k3_kernel_vectors.json.gz, recorded in 3fecd8ae2 at c70b36b90).
+    bv.answers("k3_kernel", bv.case_name(), log)
     assert log[-1][0][3] != _hx(TGPoint3(-3.0, 59.5, 1.0))  # turned
     assert _refusals(counts) == {}, counts["k3_refusals"]
     assert counts["k3_native_attributions"] == 0, counts

@@ -49,10 +49,10 @@ retire with this module:
 Their models on real ships through the native entry: tests/integration/
 test_splash_attribution_galaxy.py (splash attribution and the full-damage
 offer on a Galaxy, the LIGHT phaser, the articulated splash on a Bird of
-Prey). The differentials that hold the native hit to this oracle
+Prey). The differentials that held the native hit to this oracle
 (test_native_damage_differential, test_native_k2_dispatch,
-test_native_k3_dispatch, and k1_fight's reference arm) are not pins, and
-keep it alive while they need it.
+test_native_k3_dispatch, and k1_fight's reference arm) are recorded
+vectors since hygiene slices 2.3, 2.5 and 2.6.
 """
 from tests.helpers import sub_members as _sm
 from tests.helpers.oracle_death import _splash_weight

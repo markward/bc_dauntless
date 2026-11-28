@@ -201,6 +201,24 @@ def test_zero_absorption_does_not_flash(monkeypatch):
 
 
 # ── the torpedo meets the bubble, not the bounding sphere ──────────────────
+
+def _k3_step(dt, ships):
+    """One C torpedo step (K3) over `ships`, in one REGISTERED set with the
+    torpedoes (the step scan reads the Ships roster), and the hits it
+    applied (tests/helpers/k3_fight.step_hits)."""
+    import App
+    from tests.helpers.k3_fight import step_hits
+    pSet = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pSet, "TorpBubbleStep")
+    for s in ships:
+        pSet.AddObjectToSet(s, s.GetName())
+    for t in projectiles._active:
+        obj_members.set_containing_set(t, pSet)
+    try:
+        return step_hits(dt, ships)
+    finally:
+        App.g_kSetManager._sets.pop("TorpBubbleStep", None)
+
 #
 # Collision tested ship.GetRadius() -- an isotropic bounding sphere, 4.03 GU on
 # a Galaxy -- against a bubble whose semi-axes are 4.02 / 5.58 / 1.22. It
@@ -214,7 +232,6 @@ def test_zero_absorption_does_not_flash(monkeypatch):
 # (stbc_reference spec/ShieldFacingDamage.md §3.1, §2.3).
 
 def test_torpedo_detonates_on_the_bubble_not_the_bounding_sphere():
-    from tests.helpers.oracle_k3 import update_all
     src, tgt = _shooter(), _target()
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
@@ -225,7 +242,7 @@ def test_torpedo_detonates_on_the_bubble_not_the_bounding_sphere():
     t.SetTranslateXYZ(0.0, bubble_y + 0.5 * step, 0.0)
     assert t.GetTranslate().y > obj_members.get(tgt, "_radius"), "premise: outside the bounding sphere"
 
-    hits = update_all(dt, [src, tgt])
+    hits = _k3_step(dt, [src, tgt])
 
     assert len(hits) == 1, "the segment crossed the bubble — that is the hit"
     assert t.GetTranslate().y == pytest.approx(bubble_y, abs=1e-3), \
@@ -233,7 +250,6 @@ def test_torpedo_detonates_on_the_bubble_not_the_bounding_sphere():
 
 
 def test_torpedo_with_shields_down_still_uses_the_hull_path():
-    from tests.helpers.oracle_k3 import update_all
     src, tgt = _shooter(), _target()
     tgt.GetShields().TurnOff()
     t = _torpedo_inbound(src, tgt)
@@ -242,17 +258,16 @@ def test_torpedo_with_shields_down_still_uses_the_hull_path():
     bubble_y = GALAXY_HALF[1] * SQRT3
     t.SetTranslateXYZ(0.0, bubble_y + 0.5 * step, 0.0)
 
-    assert update_all(dt, [src, tgt]) == [], "no bubble to stop it out here"
+    assert _k3_step(dt, [src, tgt]) == [], "no bubble to stop it out here"
 
     # It carries on and detonates at the bounding sphere, as before.
     t.SetTranslateXYZ(0.0, obj_members.get(tgt, "_radius") + 0.5 * step, 0.0)
-    assert len(update_all(dt, [src, tgt])) == 1
+    assert len(_k3_step(dt, [src, tgt])) == 1
 
 
 def test_dorsal_torpedo_reaches_the_thin_axis_of_the_bubble():
     """The dorsal bubble semi-axis (1.22 GU) is far inside the bounding sphere
     (4.03), so the old rule detonated the torpedo 2.81 GU short of the shield."""
-    from tests.helpers.oracle_k3 import update_all
     src, tgt = _shooter(), _target()
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
@@ -262,7 +277,7 @@ def test_dorsal_torpedo_reaches_the_thin_axis_of_the_bubble():
     bubble_z = GALAXY_HALF[2] * SQRT3
     t.SetTranslateXYZ(0.0, 0.0, bubble_z + 0.5 * step)
 
-    hits = update_all(dt, [src, tgt])
+    hits = _k3_step(dt, [src, tgt])
 
     assert len(hits) == 1
     assert t.GetTranslate().z == pytest.approx(bubble_z, abs=1e-3)

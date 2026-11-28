@@ -37,7 +37,8 @@ _HELPERS = os.path.join(_ROOT, "tests", "helpers")
 #: read. "handle" is the native handle (NATIVE_READS).
 DICT_READS = frozenset((
     "_doing_in_system_warp", "_delete_me",
-    "_loop_handle", "_condition_watcher", "_combined_watcher", "pCodeAI"))
+    "_loop_handle", "_condition_watcher", "_combined_watcher", "pCodeAI",
+    "_k3_row"))
 
 #: The names read from the object's native base, not its attributes: the
 #: row handle (C runtime phase 2 Task 5: `_dauntless_host.handle_of`), and a

@@ -93,8 +93,9 @@ private:
 // The process-wide table, over transform_store().
 TorpedoScan& torpedo_scan();
 
-// projectiles._closing_time's arithmetic, operation for operation (the
-// frozen oracle tests/helpers/oracle_incoming.py), in two halves so a
+// projectiles._closing_time's arithmetic, operation for operation (its
+// frozen copy's answers: tests/fixtures/incoming_torpedo_vectors.json.gz),
+// in two halves so a
 // caller reads the velocities only where the Python did: `closing_distance`
 // is `d = p - obs` and its Length (d[] filled); `closing_eta` the rest, for
 // dist >= 1e-6: nullopt when not approaching (closing <= 1e-6). Shared by

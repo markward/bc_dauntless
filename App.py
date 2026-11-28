@@ -879,7 +879,8 @@ class FuzzyLogic:
 #
 # Parameter MEANINGS and the closing-time metric are derived from the SDK
 # call sites; the derivation (and what is inference vs. grounded) lives with
-# the frozen oracle tests/helpers/oracle_incoming.py. `bMatchFiringObject` is
+# the C (native/src/host/torpedoes_native.cc torpedo_is_incoming;
+# native/src/transforms torpedo_scan.h). `bMatchFiringObject` is
 # the SDK's `(self.sFiringObject is not None)` -- whether the source filter is
 # armed -- so it is truthiness-tested, not int-coerced.
 

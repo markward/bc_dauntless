@@ -371,20 +371,19 @@ def spy_hits(mp, calls, tick, label, hexer=None, after=None):
 
 
 def spy_k3_hits(mp, row):
-    """The native K3 step's hits and the K3 oracle's, each through
-    `row(torpedo, ship, point, normal)` -- the row an update_all spy logs
-    for Python's returned hits. Native: read off the DONE record as
+    """The native K3 step's hits, each through `row(torpedo, ship, point,
+    normal)` -- the row an update_all spy logged for Python's returned
+    hits. Read off the DONE record as
     combat_k3_next returns it (torpedoes resolved before any expire drops
     their rows; a bubble hit's point is the bubble, the fallback tier's
     hit_is_bubble) and logged when the C driver applies the step's hits,
     after the expiries (the TEST-ONLY driver hooks "k3.next" and
     "k3.apply_hits", tests/helpers/driver_hooks.py: the driver is C since T20
     slice 20-I2b and calls the bindings' bodies, never the bindings by
-    name). The oracle: as its install hands them to oracle_k3.apply_hits.
-    The shield point a hit is presented with is the HIT_PRESENT row's
+    name). (Until hygiene slice 2.6, K3's frozen oracle's hits too, as its
+    install handed them to its apply_hits.) The shield point a hit is presented with is the HIT_PRESENT row's
     (spy_hits; Stage 3c: no `_bubble_entry`)."""
     from tests.helpers import driver_hooks
-    from tests.helpers import oracle_k3
     pending = []
     real_next = driver_hooks.current("k3.next") or _h.combat_k3_next
 
@@ -409,14 +408,6 @@ def spy_k3_hits(mp, row):
         return _orig(pulse)
 
     driver_hooks.hook(mp, "k3.apply_hits", apply_spy)
-    oracle_apply = oracle_k3.apply_hits
-
-    def oracle_spy(hits, ship_instances, _orig=oracle_apply):
-        for t, ship, point, normal in hits:
-            row(t, ship, point, normal)
-        return _orig(hits, ship_instances)
-
-    mp.setattr(oracle_k3, "apply_hits", oracle_spy)
 
 
 def step_hits(dt, ships, ship_instances=None):
@@ -442,17 +433,17 @@ def guide(t, dt):
     guide_torpedo, through combat_test_guide_torpedo), its writes made in
     the kernel's write order; registered first if it is not in the torpedo
     table. Returns the fields written."""
-    if "_k3_row" not in t.__dict__:
+    if state_probe.read(t, "_k3_row", None) is None:
         at = t.GetContainingSet()
         projectiles.register(t)
         if at is not None:
             from tests.helpers import obj_members
             obj_members.set_containing_set(t, at)
-    if "_k3_row" not in t.__dict__:
+    if state_probe.read(t, "_k3_row", None) is None:
         nc.torpedo_table_rebuild(projectiles._active)
     drift, occ = _h.sensor_clocks()
-    r = _h.combat_test_guide_torpedo(t.__dict__["_k3_row"], dt, False,
-                                     drift, occ)
+    r = _h.combat_test_guide_torpedo(state_probe.read(t, "_k3_row"), dt,
+                                     False, drift, occ)
     assert r[0] == "done", r
     for name, v in r[1]:
         _sm.put(t, **{name: TGPoint3(*v)})

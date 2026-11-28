@@ -6,9 +6,10 @@ to the player and ship size (spec §4). The selection result is stored as a
 module-level set of object ids that engine.appc.hit_feedback reads before
 attributing a hit to a part (part_severance).
 
-The selection is the native K4 kernel's (native_combat.k4_update; its
-frozen Python oracle is tests/helpers/oracle_k4.py, select_eligible, since
-native App layer Stage 3b); update() is the impure glue that resolves the
+The selection is the native K4 kernel's (native_combat.k4_update since
+native App layer Stage 3b; its frozen Python oracle, select_eligible, is
+recorded as tests/fixtures/k4_eligibility_vectors.json.gz and deleted in
+C runtime phase 2 hygiene slice 2.6); update() is the impure glue that resolves the
 current player via App and refreshes the stored set once per combat tick
 (called from engine.host_loop._advance_combat). K4 reads the cap and the
 weights below at each call.

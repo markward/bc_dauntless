@@ -2,24 +2,32 @@
 Homing: when target_ship is set and age < guidance_lifetime, velocity
 turns toward the target up to max_angular_accel × dt.
 Collision: sphere_hit against any ship except source; first hit wins.
+
+The step is the kernel's (projectiles.update_all: K3, which applies its hits
+itself; tests/helpers/k3_fight.step_hits reads them), on real ships in one
+registered set; K3's frozen Python update_all and `_guide` until hygiene
+slice 2.6. A patched mesh trace is not obeyed natively: the mesh tier is
+tests/host/test_native_k3_differential.py's (real instances), the patch
+test_native_k3_dispatch.py's
+test_a_patched_stood_in_function_is_not_honoured[engine.host_io.ray_trace_mesh].
 """
 from tests.helpers import sub_members as _sm
 import pytest
 
-from tests.helpers.one_set import InSet, one_set_for, share_one_set
+import App
+from tests.helpers.one_set import share_one_set
 from tests.helpers.art_ship import art_ship
-from engine.appc.math import TGPoint3, TGMatrix3
+from engine.appc.math import TGPoint3
 from engine.appc.projectiles import Torpedo, register, _active
-from tests.helpers.oracle_k3 import _guide, update_all
+from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ShipSubsystem
+from tests.helpers.k3_fight import guide, step_hits
 from tests.helpers import obj_members  # noqa: E402
 
 
-class _RotShip(InSet):
-    def __init__(self, loc, rot):
-        self._loc, self._rot = loc, rot
-    def GetWorldLocation(self): return self._loc
-    def GetWorldRotation(self): return self._rot
+def update_all(dt, all_ships):
+    """One C torpedo step and the hits it applied (k3_fight.step_hits)."""
+    return step_hits(dt, all_ships)
 
 
 def test_guide_homes_on_center_mass_ignoring_subsystem_lock():
@@ -27,8 +35,8 @@ def test_guide_homes_on_center_mass_ignoring_subsystem_lock():
     the fire-time subsystem aim offset is dead weight in flight (BC never
     re-reads it during guidance). A subsystem attached to the ship must NOT
     pull the steer toward its own position."""
-    R = TGMatrix3(); R.MakeIdentity()
-    ship = _RotShip(TGPoint3(0.0, 0.0, 0.0), R)
+    ship = ShipClass()
+    ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     sub = ShipSubsystem("Port Nacelle")
     _sm.put(sub, _position=TGPoint3(0.0, 50.0, 0.0))   # +50 in ship local Y
     sub.SetParentShip(ship)
@@ -42,7 +50,7 @@ def test_guide_homes_on_center_mass_ignoring_subsystem_lock():
     _sm.put(t, _target_ship=ship)
     share_one_set(t, ship)                     # homing is same-set only
 
-    _guide(t, dt=0.05)
+    guide(t, 0.05)
     speed = _sm.get(t, '_velocity').Length()
     dir_y = _sm.get(t, '_velocity').y / speed
     # Bearing to hull centre from (100,-50,0): (-100,50,0) normalized -> y ~= 0.4472
@@ -52,9 +60,25 @@ def test_guide_homes_on_center_mass_ignoring_subsystem_lock():
 
 @pytest.fixture(autouse=True)
 def clear_registry():
+    others = dict(App.g_kSetManager._sets)
+    App.g_kSetManager._sets.clear()
     _active.clear()
     yield
     _active.clear()
+    App.g_kSetManager._sets.clear()
+    App.g_kSetManager._sets.update(others)
+
+
+_SPACE = []
+
+
+def _space():
+    """The test's one REGISTERED set (the step scan reads the Ships
+    roster)."""
+    if not _SPACE or App.g_kSetManager.GetSet("TorpAdvance") is not _SPACE[0]:
+        _SPACE[:] = [App.SetClass_Create()]
+        App.g_kSetManager.AddSet(_SPACE[0], "TorpAdvance")
+    return _SPACE[0]
 
 
 def _torp_at(x, y, z, vx, vy, vz, ttl=30.0, age=0.0, src=None):
@@ -69,26 +93,20 @@ def _torp_at(x, y, z, vx, vy, vz, ttl=30.0, age=0.0, src=None):
     return t
 
 
-class _FakeShip(InSet):
-    def __init__(self, x, y, z, radius=10.0, dead=False):
-        self._loc = TGPoint3(x, y, z)
-        self._r = radius
-        self._dead = dead
-        self._hull = None
-        _sm.put(self, _children=[])
-        self._shields = None
+_N = [0]
 
-    def GetWorldLocation(self): return self._loc
-    def GetRadius(self): return self._r
-    def IsDead(self): return 1 if self._dead else 0
-    def GetHull(self): return self._hull
-    def GetShields(self): return self._shields
-    def GetNumChildSubsystems(self): return len(_sm.get(self, '_children'))
-    def GetChildSubsystem(self, i): return _sm.get(self, '_children')[i]
-    # combat damage attribution (reached via _advance_combat ->
-    # pump) walks ship.GetSubsystems()/GetObjID(); mirror ShipClass.
-    def GetSubsystems(self): return list(_sm.get(self, '_children'))
-    def GetObjID(self): return id(self)
+
+def _FakeShip(x, y, z, radius=10.0, dead=False):
+    """A real ship at (x, y, z) with `radius`, in the test's set."""
+    _N[0] += 1
+    s = ShipClass()
+    s.SetName("Advance%d" % _N[0])
+    s.SetTranslateXYZ(x, y, z)
+    s.SetRadius(radius)
+    if dead:
+        obj_members.put(s, _dead=True)
+    _space().AddObjectToSet(s, s.GetName())
+    return s
 
 
 def test_torpedo_position_advances_by_velocity_dt():
@@ -181,39 +199,3 @@ def test_homing_past_guidance_lifetime_stops_steering():
     initial_vx = _sm.get(t, '_velocity').x
     update_all(dt=0.1, all_ships=[src, target])
     assert _sm.get(t, '_velocity').x == initial_vx
-
-
-def test_torpedo_uses_host_ray_trace_mesh_when_supplied(monkeypatch):
-    """When ship_instances is supplied, hit_point comes from the mesh trace
-    (host_io.ray_trace_mesh), not the post-advance position."""
-    from engine import host_io
-    src = _FakeShip(-100, 0, 0)
-    target = _FakeShip(5, 0, 0, radius=10.0)
-    t = _torp_at(0, 0, 0, 10, 0, 0, src=src)
-
-    monkeypatch.setattr(
-        host_io, "ray_trace_mesh",
-        lambda iid, origin, direction, max_dist: ((7.0, 7.0, 7.0), (0.0, 0.0, -1.0), 1.0))
-
-    instance_sentinel = object()
-    hits = update_all(
-        dt=0.1, all_ships=[src, target],
-        ship_instances={target: instance_sentinel},
-    )
-    assert len(hits) == 1
-    _, ship, hit_point, hit_normal = hits[0]
-    assert ship is target
-    assert hit_point.x == pytest.approx(7.0)
-    assert hit_point.y == pytest.approx(7.0)
-    assert hit_point.z == pytest.approx(7.0)
-    # Mesh trace also carries the surface normal through to the hit tuple.
-    assert hit_normal.x == pytest.approx(0.0)
-    assert hit_normal.y == pytest.approx(0.0)
-    assert hit_normal.z == pytest.approx(-1.0)
-
-
-@pytest.fixture(autouse=True)
-def _doubles_share_one_set(monkeypatch):
-    """A torpedo only meets ships in its own FRAME (engine.systems.frames);
-    the doubles all stand in one set, and a torpedo joins its shooter's."""
-    one_set_for(_FakeShip, monkeypatch=monkeypatch)

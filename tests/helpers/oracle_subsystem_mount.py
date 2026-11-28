@@ -8,8 +8,9 @@ offset transform (_RESOLVE / target_offset_world / _is_own_mount /
 body_point_world), moved verbatim from there in C runtime phase 2 hygiene
 slice 2.0 (base f0759a835; final review triage, with minors row A41): its
 C is weapon_geometry.cc target_offset_world / body_point_world
-(_dauntless_host.combat_test_target_offset_world), and the frozen K1, K2 and
-K3 references (k1_reference, oracle_k2, oracle_k3) call this copy. The mount is C:
+(_dauntless_host.combat_test_target_offset_world); the frozen K1, K2 and K3
+references that called this copy are recorded and deleted (hygiene slices
+2.5, 2.6). The mount is C:
 THE MOUNT (native/src/host/weapons_native.h: the kernels' twin
 weapon_geometry.cc subsystem_world_position where it answers, else THE
 PORT, this body statement for statement), the production bindings
@@ -122,10 +123,10 @@ def target_offset_world(target, offset, mount_sub=_RESOLVE):
     within `authored_mount_subsystem`'s 1e-5 of a mount but not on it: M8.5)
     is a plain body-frame xyz, `body_point_world(target, offset)`.
 
-    The Python copy of this transform: the frozen K2 and K3 oracles'
-    `_phaser_aim_point` and `_steer_point` (tests/helpers/oracle_k2.py,
-    oracle_k3.py) call it -- the engine's own steering and aim are native
-    since Stage 3b, as a tube's aim was. Its native twin is
+    The Python copy of this transform (the frozen K2 and K3 oracles'
+    `_phaser_aim_point` and `_steer_point` called it until hygiene slices
+    2.5 and 2.6 recorded and deleted them) -- the engine's own steering and
+    aim are native since Stage 3b, as a tube's aim was. Its native twin is
     `weapon_geometry.cc` target_offset_world: CHANGE BOTH.
 
     `mount_sub`: the caller's own `authored_mount_subsystem(target, offset)`

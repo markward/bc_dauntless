@@ -310,10 +310,13 @@ _register(("_reload_timers", "_last_fire_time", "_reload_advanced_at"),
 # weapon's, `_damage_radius_factor` and `_max_angular_accel` a
 # subsystem's: Tasks 8-9, 11). `_is_disruptor` stays a Python-object slot.
 _register(("_source_ship", "_target_ship", "_damage", "_ttl", "_age",
-           "_guidance_lifetime", "_guidance_initial", "_mount_key",
+           "_guidance_lifetime", "_mount_key",
            "_last_seen_target_pos", "_last_target_vel"))
 _register(("_damage_radius_factor", "_max_angular_accel"), _sub)
 _register(("_is_disruptor",))
+# A registered torpedo's torpedo-table row (projectiles.register's instance
+# attribute; k3_fight.guide hands it to the C guidance).
+_register(("_k3_row",), _dict)
 
 
 def _torp(name, then):
@@ -329,7 +332,7 @@ def _torp(name, then):
 
 
 for _n in ("_source_ship", "_target_ship", "_damage", "_ttl", "_age",
-           "_guidance_lifetime", "_guidance_initial", "_mount_key",
+           "_guidance_lifetime", "_mount_key",
            "_last_seen_target_pos", "_last_target_vel",
            "_damage_radius_factor", "_max_angular_accel", "_velocity",
            "_target_offset"):

@@ -11,12 +11,14 @@ would be wings-DOWN, ~0.9 ship units off.
 `target_offset_world` (C: weapon_geometry.cc; the frozen Python copy,
 tests/helpers/oracle_subsystem_mount.py, is what these fakes exercise)
 articulates an offset that IS a mount on
-the way to world. Anything else -- a Manual Aim pick, stored as the posed
+the way to world. A torpedo in flight steering at a locked wing mount is the
+kernel's: tests/unit/test_torpedo_picked_offset.py
+(test_a_subsystem_lock_still_follows_the_wing) and
+tests/unit/test_native_k3_dispatch.py (test_posed_target_steer_point_native). Anything else -- a Manual Aim pick, stored as the posed
 body point it hit -- is a plain body point (fire control native only, M5,
 R5), so a pick lands on the picked point without any round trip.
 """
 import math
-import types
 
 import pytest
 
@@ -78,32 +80,12 @@ def test_the_fixture_actually_moves_the_cannon():
 
 def test_a_torpedo_tube_aims_at_the_DRAWN_cannon():
     """The tube's aim point at a stored offset that IS a mount: the shared
-    target_offset_world (K2's and K3's Python copies; the tube's own aim is
-    the kernel's since fire control went native only, M3, checked against
-    it by tests/helpers/posed_fight.py)."""
+    target_offset_world (its frozen Python copy; the tube's own aim is the
+    kernel's since fire control went native only, M3, checked against it by
+    tests/helpers/posed_fight.py)."""
     from tests.helpers.oracle_subsystem_mount import target_offset_world
     aim = target_offset_world(_BoP(), TGPoint3(*STAR_CANNON))
     assert _xyz(aim) == pytest.approx(_drawn(_BoP()))
-
-
-def test_a_torpedo_in_flight_steers_at_the_DRAWN_cannon():
-    from tests.helpers.oracle_k3 import _steer_point
-    torp = types.SimpleNamespace(_target_offset=TGPoint3(*STAR_CANNON))
-    assert _xyz(_steer_point(torp, _BoP())) == pytest.approx(_drawn(_BoP()))
-
-
-def test_wings_down_the_offset_resolves_exactly_as_before():
-    from tests.helpers.oracle_k3 import _steer_point
-    torp = types.SimpleNamespace(_target_offset=TGPoint3(*STAR_CANNON))
-    got = _xyz(_steer_point(torp, _BoP(wings_up=False)))
-    assert got == pytest.approx(tuple(t + v for t, v in zip(TARGET_POS, STAR_CANNON)))
-
-
-def test_an_unrigged_target_is_unchanged():
-    from tests.helpers.oracle_k3 import _steer_point
-    torp = types.SimpleNamespace(_target_offset=TGPoint3(*STAR_CANNON))
-    got = _xyz(_steer_point(torp, _BoP(leaf="galaxy")))
-    assert got == pytest.approx(tuple(t + v for t, v in zip(TARGET_POS, STAR_CANNON)))
 
 
 # ── Manual Aim: picked off the POSED hull, stored as hit, lands there ───────

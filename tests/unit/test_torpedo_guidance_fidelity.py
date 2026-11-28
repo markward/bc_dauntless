@@ -1,21 +1,39 @@
+"""Torpedo guidance (BC's Torpedo::Guide, audited §5.5): lead pursuit, the
+decaying turn budget, a dead target, the cloak cache, constant speed. The
+guidance is the kernel's (projectile_geometry.cc guide_torpedo, through
+tests/helpers/k3_fight.guide), on real ships; K3's frozen Python `_guide`
+until hygiene slice 2.6.
+"""
+import pytest
+
 from tests.helpers import sub_members as _sm
+from engine.appc import projectiles
 from engine.appc.projectiles import Torpedo
 from engine.appc.math import TGPoint3
+from engine.appc.ships import ShipClass
 from tests.helpers.cloak_geometry import inside_gu, outside_gu
-from tests.helpers.one_set import InSet, share_one_set
+from tests.helpers.one_set import share_one_set
 
-from tests.helpers import oracle_k3
+from tests.helpers.k3_fight import guide
 from tests.helpers.native_push import setattr_pushed
 from tests.helpers import obj_members  # noqa: E402
 
 
-class FakeShip(InSet):
-    def __init__(self, pos, vel=(0, 0, 0), dead=False, detectable=True):
-        self._pos = TGPoint3(*pos); self._vel = TGPoint3(*vel)
-        self._dead = dead; self.detectable = detectable
-    def GetWorldLocation(self): return self._pos
-    def GetVelocityTG(self): return self._vel
-    def IsDead(self): return self._dead
+@pytest.fixture(autouse=True)
+def _clear_registry():
+    projectiles._active.clear()
+    yield
+    projectiles._active.clear()
+
+
+def FakeShip(pos, vel=(0, 0, 0), dead=False):
+    """A real target at `pos` moving at `vel` (dead: IsDead() true)."""
+    s = ShipClass()
+    s.SetTranslateXYZ(*pos)
+    s.SetVelocity(TGPoint3(*vel))
+    if dead:
+        obj_members.put(s, _dead=True)
+    return s
 
 
 def _torp(pos=(0, 0, 0), vel=(0, 10, 0), target=None):
@@ -40,7 +58,7 @@ def test_defaults_match_bc_ctor():
 def test_lead_pursuit_steers_ahead_of_crossing_target():
     target = FakeShip(pos=(100, 100, 0), vel=(50, 0, 0))   # crossing +x
     t = _torp(target=target)
-    oracle_k3._guide(t, 0.016)
+    guide(t, 0.016)
     # Pure pursuit would rotate toward (100,100); lead must rotate FURTHER
     # toward +x than the pure-pursuit bearing.
     import math
@@ -50,7 +68,7 @@ def test_lead_pursuit_steers_ahead_of_crossing_target():
     # With max_step = 0.125*0.016 the turn is budget-clamped; assert the
     # DESIRED direction by widening the budget:
     t2 = _torp(target=target); t2.SetMaxAngularAccel(1000.0)
-    oracle_k3._guide(t2, 0.016)
+    guide(t2, 0.016)
     got2 = math.atan2(_sm.get(t2, '_velocity').x, _sm.get(t2, '_velocity').y)
     assert got2 > pure - 1e-6            # at least as far starboard as pure
 
@@ -59,7 +77,8 @@ def test_turn_budget_decays_linearly_to_zero():
     target = FakeShip(pos=(1000, 0, 0))
     early = _torp(target=target); _sm.put(early, _age=0.0)
     late = _torp(target=target); _sm.put(late, _age=3.9)
-    oracle_k3._guide(early, 0.1); oracle_k3._guide(late, 0.1)
+    guide(early, 0.1)
+    guide(late, 0.1)
     import math
     turn_early = abs(math.atan2(_sm.get(early, '_velocity').x, _sm.get(early, '_velocity').y))
     turn_late = abs(math.atan2(_sm.get(late, '_velocity').x, _sm.get(late, '_velocity').y))
@@ -72,21 +91,15 @@ def test_dead_target_goes_ballistic_no_cache():
     target = FakeShip(pos=(100, 0, 0), dead=True)
     t = _torp(target=target)
     before = (_sm.get(t, '_velocity').x, _sm.get(t, '_velocity').y, _sm.get(t, '_velocity').z)
-    oracle_k3._guide(t, 0.1)
+    guide(t, 0.1)
     assert (_sm.get(t, '_velocity').x, _sm.get(t, '_velocity').y, _sm.get(t, '_velocity').z) == before
 
 
-def test_cloaked_target_steers_to_frozen_last_seen(monkeypatch):
-    target = FakeShip(pos=(100, 100, 0))
-    t = _torp(target=target)
-    monkeypatch.setattr(oracle_k3, "_target_visible", lambda torp, tgt: True)
-    oracle_k3._guide(t, 0.016)                    # caches (100,100,0)
-    assert _sm.get(t, '_last_seen_target_pos') is not None
-    target._pos = TGPoint3(-500, 100, 0)            # moves while cloaked
-    monkeypatch.setattr(oracle_k3, "_target_visible", lambda torp, tgt: False)
-    t2_vel_before_x = _sm.get(t, '_velocity').x
-    oracle_k3._guide(t, 0.016)
-    assert _sm.get(t, '_velocity').x >= t2_vel_before_x         # still steering +x-ward
+def _target_visible(src, tgt):
+    """What the guidance asks: does the FIRING ship detect the target
+    (sensor_detection.can_detect; the kernel's sensor query)."""
+    from engine.appc.sensor_detection import can_detect
+    return bool(can_detect(src, tgt))
 
 
 def _cloak_scene(target_x):
@@ -94,9 +107,8 @@ def _cloak_scene(target_x):
     target at (target_x, 0, 0). Pass target_x from
     tests.helpers.cloak_geometry so a cloak retune needs no edit here.
 
-    Real engine objects, not fakes: _target_visible swallows every exception and
-    returns True, so a fake missing a method would make these tests pass for the
-    wrong reason. Mirrors tests/unit/test_cloak_detection_contest.py::_observer.
+    Real engine objects, not fakes: a fake would make these tests pass for the
+    wrong reason (a target the sensor query cannot read). Mirrors tests/unit/test_cloak_detection_contest.py::_observer.
     """
     from engine.appc.ships import ShipClass, ShipClass_Create
     from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem
@@ -145,8 +157,8 @@ def test_torpedo_keeps_homing_when_target_cloaks_inside_the_bubble():
     src, tgt = _cloak_scene(inside_gu())
     t = _torp_with_stale_cache(src, tgt)
 
-    assert oracle_k3._target_visible(t, tgt) is True
-    oracle_k3._guide(t, 0.016)
+    assert _target_visible(src, tgt) is True
+    guide(t, 0.016)
 
     # Cache refreshed to the LIVE position, and steering +x toward it.
     assert (_sm.get(t, '_last_seen_target_pos').x,
@@ -163,8 +175,8 @@ def test_torpedo_coasts_on_last_seen_when_target_cloaks_outside_the_bubble():
     src, tgt = _cloak_scene(outside_gu())
     t = _torp_with_stale_cache(src, tgt)
 
-    assert oracle_k3._target_visible(t, tgt) is False
-    oracle_k3._guide(t, 0.016)
+    assert _target_visible(src, tgt) is False
+    guide(t, 0.016)
 
     assert (_sm.get(t, '_last_seen_target_pos').x,
             _sm.get(t, '_last_seen_target_pos').y,
@@ -181,8 +193,8 @@ def test_torpedo_cloak_cache_is_absolute_with_the_contest_off(monkeypatch):
     src, tgt = _cloak_scene(inside_gu())
     t = _torp_with_stale_cache(src, tgt)
 
-    assert oracle_k3._target_visible(t, tgt) is False
-    oracle_k3._guide(t, 0.016)
+    assert _target_visible(src, tgt) is False
+    guide(t, 0.016)
 
     assert (_sm.get(t, '_last_seen_target_pos').x,
             _sm.get(t, '_last_seen_target_pos').y,
@@ -194,5 +206,5 @@ def test_speed_constant_under_guidance():
     target = FakeShip(pos=(100, 100, 0), vel=(50, 0, 0))
     t = _torp(target=target)
     for _ in range(20):
-        oracle_k3._guide(t, 0.05)
+        guide(t, 0.05)
     assert abs(_sm.get(t, '_velocity').Length() - 10.0) < 1e-6
