@@ -528,8 +528,21 @@ def _armed_writers(door=None):
     door would push a Set row's handle), the tractor compute timer at one
     call (the site take zeroes it; a tractor step would count another),
     an open K1 session (the mirror clear's first write empties the
-    sessions; combat_k1_next would step it). Returns the readback."""
+    sessions; combat_k1_next would step it). Returns the readback.
+
+    (The hygiene phase, Ruling H-7) Each armed value is asserted against
+    what it was just before the arming, never against a global zero or an
+    empty table: an earlier test may leave entries in the process-wide
+    tables (a mission's pending deletes in the set index, say). The door's
+    write still shows: the test compares the whole readback after the door
+    with this one."""
     from engine.appc.objects import ObjectGroup
+    # What the process-wide tables held before the arming.
+    pre = {"pending_xform": _h.transform_offmain_pending(),
+           "k1_depth": _h.combat_k1_depth(),
+           "groups": list(_h.tickq_snapshot("groups")),
+           "torps": list(_h.combat_torp_handles()),
+           "delete_me": _h.set_index_delete_me_pending()}
     _armed_writers.group = ObjectGroup()      # released at the test's end
     _h.tickq_post_group(_armed_writers.group)
     _h.proximity_pass()
@@ -603,9 +616,10 @@ def _armed_writers(door=None):
     assert got["k3_open"] is (door in ("combat_k3_end", "combat_k3_abandon"))
     assert got["rng"] != _armed_writers.rng_other
     assert got["torp"][1] == (1.0, 2.0, 3.0)
-    assert got["torp"][2] == [_ARMED_TORP]
-    assert got["pending_xform"] == 1 and got["k1_depth"] == 1
-    assert got["groups"] == [_armed_writers.group]
+    assert _ARMED_TORP in got["torp"][2]
+    assert got["pending_xform"] == pre["pending_xform"] + 1
+    assert got["k1_depth"] == pre["k1_depth"] + 1
+    assert got["groups"] == pre["groups"] + [_armed_writers.group]
     assert got["occ"]["tick_time"] == 12.5 and got["latch"] == [a]
     assert got["view"] == -1 and got["fire"]["system_session"] >= 1
     assert got["coll"] == ((True, 1.0, 2.0, 3.0, False, (5, 6)),
@@ -614,10 +628,10 @@ def _armed_writers(door=None):
     assert got["effects"] >= 1
     assert got["published"] == (77, 1, True)
     assert got["row"] == (True, None)
-    assert got["torps"] == [_armed_writers.torp]
+    assert got["torps"] == pre["torps"] + [_armed_writers.torp]
     assert got["dmg"] == (1.0, 1.0)
     assert got["set_index"][0]["sets"] >= 1 and got["set_index"][1]
-    assert got["set_index"][2] == 0
+    assert got["set_index"][2] == pre["delete_me"]   # nothing armed adds one
     assert got["mount_memo"] >= 1
     return got
 
@@ -1011,8 +1025,9 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # LIVE FLAG up (the setter's door writes False).
     _h.combat_log_once(("armed once",), "an armed once-line")
     # THE K1 COMPUTE STACK armed: one open entry (the forget would empty it).
+    k1c = len(_h.test_k1_compute_stack())
     _h.test_k1_compute(True)
-    assert len(_h.test_k1_compute_stack()) == 1
+    assert len(_h.test_k1_compute_stack()) == k1c + 1
     # The two observers armed (each door would replace one), and the
     # driver-side no-fire counted once (its door would count again).
     _h.log_once_set_observer(_armed_once_observer)
@@ -1074,8 +1089,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _h.vfx_take_explosion_skips() == {"explosion_frames": 1}
     assert ("armed once",) in _h.combat_logged_once()
     assert _h.combat_live() is True
-    assert len(_h.test_k1_compute_stack()) == 1
-    assert _h.test_k1_compute_stack()[0][1:] == (0.0, 0)
+    assert len(_h.test_k1_compute_stack()) == k1c + 1
+    assert _h.test_k1_compute_stack()[k1c][1:] == (0.0, 0)
     assert _h.log_once_set_observer(None) is _armed_once_observer
     assert _h.register_set_push_observer(None) is _armed_push_observer
     assert nc.counts()["k1_no_fire"]["no_row"] == no_row
