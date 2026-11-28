@@ -546,11 +546,11 @@ def test_an_unnameable_lock_is_the_descriptors_keep(monkeypatch):
 
 def test_an_off_main_sync_is_refused_and_writes_nothing(monkeypatch):
     """Off the main thread the sync is refused and nothing is queued or
-    written. The first door it reaches is its subsystems_hidden step,
-    which checks the thread first, before its target is looked at or
-    anything is counted (Ruling CPA-53), and before the lock's own C writer
-    would refuse (C runtime phase 2 Task 13). The door's name is pinned,
-    never the message's prose."""
+    written. The binding checks the thread first, before its target is
+    looked at or anything is counted (Ruling CPA-53; the hygiene phase's
+    slice 1.2): before its subsystems_hidden step's own check and the
+    lock's own C writer's (C runtime phase 2 Task 13). The door's name is
+    pinned, never the message's prose."""
     import threading
     w, shield = _scene(monkeypatch)
     try:
@@ -565,7 +565,7 @@ def test_an_off_main_sync_is_refused_and_writes_nothing(monkeypatch):
         th.start()
         th.join()
         assert len(err) == 1 and type(err[0]) is RuntimeError, err
-        assert str(err[0]).startswith("combat_subsystems_hidden:"), err
+        assert str(err[0]).startswith("fire_sync_target_subsystem:"), err
         nc.drain()
         assert _ship_row_ref(w.galaxy) == nc.REF_NONE
         assert w.galaxy.GetTargetSubsystem() is None

@@ -624,7 +624,33 @@ _MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
     "combat_k1_begin_dumb", "combat_k1_begin_fire", "combat_k1_end",
     "combat_k1_abandon", "combat_k2_begin", "combat_k2_end", "combat_k2_abandon",
     "combat_k2_drain", "combat_k2_take_hits", "combat_k3_end",
-    "combat_k3_abandon"))
+    "combat_k3_abandon",
+    # (The hygiene phase's slice 1.2, CPA-53) the writers of state a
+    # released compute, a kernel or a roster reads, and the runtime's
+    # counters: the collision store and the held roster, the compute
+    # timers, the effect queue, the kernels' and stages' counts, the
+    # published poses, the mirror's registration and row table, the
+    # stage's roster cursor, the torpedo table, the sensor kernel's latch
+    # and caches, and the set index.
+    "combat_coll_add_overlay", "combat_coll_clear", "combat_coll_end",
+    "combat_coll_forget", "combat_coll_reset_frame_skips", "combat_coll_roster",
+    "combat_coll_set_disabled", "combat_coll_set_on", "combat_coll_set_overlay",
+    "combat_coll_set_pieces", "combat_compute_take", "combat_effect_clear",
+    "combat_effect_post", "combat_effect_post_native", "combat_effect_post_typed",
+    "combat_effect_take", "combat_k0_reset_counts", "combat_k1_reset_counts",
+    "combat_k2_reset_counts", "combat_k3_reset_counts", "combat_k4_reset_counts",
+    "combat_sensor_reset_skip_counts", "combat_step_reset_counts",
+    "combat_subsys_skip_counts_reset", "combat_memo_clear",
+    "combat_motion_publish", "combat_motion_published_clear",
+    "combat_motion_published_close", "combat_register", "combat_unregister",
+    "combat_row_bind", "combat_subsys_roster", "combat_torp_add",
+    "combat_torp_clear", "combat_torp_drop", "combat_torp_reorder",
+    "combat_torp_set_visual", "sensor_kernel_can_detect",
+    "sensor_kernel_latch_restore", "sensor_kernel_occ_blocked",
+    "sensor_kernel_set_latched", "set_index_forget_set", "set_index_reset",
+    "set_index_set_delete_me", "set_index_write_contacts")) + (
+    # (Slice 1.2) the drain's presentation constants (k2_present.cc).
+    ("k2_present.cc", "combat_k2_present_constants"),)
 # (its file, raw function) -> (the statements allowed before the check, the
 # check's normalised text)
 _MAIN_FIRST_FUNCTIONS = {
@@ -655,6 +681,18 @@ _MAIN_FIRST_FUNCTIONS.update({
 # P's reseed (presentation_rng.h): before the seed's conversion.
 _MAIN_FIRST_FUNCTIONS[("presentation_rng.cc", "reset_fn")] = (
     (), 'if (!main_first("presrng_reset")) return nullptr;')
+# (The hygiene phase's slice 1.2, CPA-53) host_bindings.cc's raw writers:
+# the three fast damage entries (before their arity check and any
+# conversion), the field counts' reset and the FireScript sync.
+_MAIN_FIRST_FUNCTIONS.update({
+    ("host_bindings.cc", fn): (
+        (), 'if (!main_first("%s")) return nullptr;' % door)
+    for fn, door in (
+        ("combat_dmg_set_condition", "combat_dmg_set_condition"),
+        ("combat_dmg_damage_system", "combat_dmg_damage_system"),
+        ("combat_dmg_set_max_condition", "combat_dmg_set_max_condition"),
+        ("reset_counts_fn", "combat_field_reset_counts"),
+        ("sync_fn", "fire_sync_target_subsystem"))})
 
 
 def _first_statements(text, code, brace, n):

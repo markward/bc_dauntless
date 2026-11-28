@@ -352,6 +352,115 @@ OFF_MAIN = [
     ("combat_k2_take_hits", lambda: _h.combat_k2_take_hits()),
     ("combat_k3_end", lambda: _h.combat_k3_end()),
     ("combat_k3_abandon", lambda: _h.combat_k3_abandon()),
+    # (The hygiene phase's slice 1.2, CPA-53) THE COLLISION STORE's writers
+    # (the armed key's state and pieces) and the held roster (none held:
+    # the roster door would hold one). Not armed, so held by the
+    # source-order guard (test_native_k1_holds_gil.py) and the door-named
+    # refusal alone: the frame skips' reset and the step's end.
+    ("combat_coll_set_overlay",
+     lambda: _h.combat_coll_set_overlay(0, _ARMED_COLL, False, 0.0, 0.0, 0.0)),
+    ("combat_coll_add_overlay",
+     lambda: _h.combat_coll_add_overlay(0, _ARMED_COLL, 1.0, 1.0, 1.0)),
+    ("combat_coll_set_on", lambda: _h.combat_coll_set_on(0, _ARMED_COLL, True)),
+    ("combat_coll_set_disabled",
+     lambda: _h.combat_coll_set_disabled(0, _ARMED_COLL, [])),
+    ("combat_coll_forget", lambda: _h.combat_coll_forget(0, _ARMED_COLL)),
+    ("combat_coll_clear", lambda: _h.combat_coll_clear()),
+    ("combat_coll_set_pieces",
+     lambda: _h.combat_coll_set_pieces(_ARMED_COLL, [], False)),
+    ("combat_coll_reset_frame_skips",
+     lambda: _h.combat_coll_reset_frame_skips()),
+    ("combat_coll_roster", lambda: _h.combat_coll_roster()),
+    ("combat_coll_end", lambda: _h.combat_coll_end()),
+    # (Slice 1.2) the compute timers' take (the armed tractor timer's one
+    # call), and the fast damage entries (the armed subsystem's condition
+    # and max).
+    ("combat_compute_take",
+     lambda: _h.combat_compute_take(_h.TIMER_TRACTORS)),
+    ("combat_dmg_set_condition",
+     lambda: _h.combat_dmg_set_condition(
+         _armed_facts.sub, 0.5, None, _armed_facts.ship, nc._dmg_context())),
+    ("combat_dmg_damage_system",
+     lambda: _h.combat_dmg_damage_system(
+         _armed_facts.ship, _armed_facts.sub, 0.25, None, nc._dmg_context(),
+         _ship_subsystem())),
+    ("combat_dmg_set_max_condition",
+     lambda: _h.combat_dmg_set_max_condition(_armed_facts.sub, 2.0,
+                                             nc._dmg_context())),
+    # (Slice 1.2) THE EFFECT QUEUE (one armed entry).
+    ("combat_effect_post",
+     lambda: _h.combat_effect_post(_fire_sound(), object())),
+    ("combat_effect_post_native",
+     lambda: _h.combat_effect_post_native(_fire_sound(), object())),
+    ("combat_effect_post_typed",
+     lambda: _h.combat_effect_post_typed(_fire_sound(), "H", object())),
+    ("combat_effect_take", lambda: _h.combat_effect_take()),
+    ("combat_effect_clear", lambda: _h.combat_effect_clear()),
+    # (Slice 1.2) THE COUNTER RESETS: K0-K4's counts (_RESET_ARMS counts
+    # one run of the door's kernel; K1's are the test's armed no-fire and
+    # logged counts). Not armed (the source-order guard): the stages'
+    # counts and the step memo's clear.
+    ("combat_k0_reset_counts", lambda: _h.combat_k0_reset_counts()),
+    ("combat_k1_reset_counts", lambda: _h.combat_k1_reset_counts()),
+    ("combat_k2_reset_counts", lambda: _h.combat_k2_reset_counts()),
+    ("combat_k3_reset_counts", lambda: _h.combat_k3_reset_counts()),
+    ("combat_k4_reset_counts", lambda: _h.combat_k4_reset_counts()),
+    ("combat_field_reset_counts", lambda: _h.combat_field_reset_counts()),
+    ("combat_sensor_reset_skip_counts",
+     lambda: _h.combat_sensor_reset_skip_counts()),
+    ("combat_step_reset_counts", lambda: _h.combat_step_reset_counts()),
+    ("combat_subsys_skip_counts_reset",
+     lambda: _h.combat_subsys_skip_counts_reset()),
+    ("combat_memo_clear", lambda: _h.combat_memo_clear()),
+    # (Slice 1.2) K2's presentation constants (k2_present.cc; not armed:
+    # the source-order guard).
+    ("combat_k2_present_constants",
+     lambda: _h.combat_k2_present_constants(0.0, 0.0, (0.0, 0.0, 0.0), 1)),
+    # (Slice 1.2) THE PUBLISHED POSES (armed: tick 77, the window open).
+    ("combat_motion_publish", lambda: _h.combat_motion_publish(None, 0)),
+    ("combat_motion_published_clear",
+     lambda: _h.combat_motion_published_clear()),
+    ("combat_motion_published_close",
+     lambda: _h.combat_motion_published_close()),
+    # (Slice 1.2) THE MIRROR's registration (the epoch) and row table (the
+    # armed row: live, no object); the subsystem stage's roster cursor (not
+    # armed: the source-order guard).
+    ("combat_register", lambda: _h.combat_register(nc._kind("Object"))),
+    ("combat_unregister", lambda: _h.combat_unregister(_armed_writers.row)),
+    ("combat_row_bind",
+     lambda: _h.combat_row_bind(_armed_writers.row, _armed_writers.bind_obj)),
+    ("combat_subsys_roster", lambda: _h.combat_subsys_roster(0)),
+    # (Slice 1.2) THE TORPEDO TABLE (one armed row; its visual not armed:
+    # the source-order guard).
+    ("combat_torp_add",
+     lambda: _h.combat_torp_add(*_h.native_xform_of(_armed_parts.ship)[:2])),
+    ("combat_torp_drop", lambda: _h.combat_torp_drop(_armed_writers.torp)),
+    ("combat_torp_clear", lambda: _h.combat_torp_clear()),
+    ("combat_torp_reorder", lambda: _h.combat_torp_reorder([])),
+    ("combat_torp_set_visual",
+     lambda: _h.combat_torp_set_visual(_armed_writers.torp, None)),
+    # (Slice 1.2) THE FIRESCRIPT SYNC (not armed: the source-order guard).
+    ("fire_sync_target_subsystem",
+     lambda: _h.fire_sync_target_subsystem(None)),
+    # (Slice 1.2) THE SENSOR KERNEL: the armed latch, and the queries a
+    # can_detect or a blocked counts.
+    ("sensor_kernel_set_latched",
+     lambda: _h.sensor_kernel_set_latched(*_armed_writers.latch, False)),
+    ("sensor_kernel_latch_restore",
+     lambda: _h.sensor_kernel_latch_restore(_armed_writers.latch[1], [])),
+    ("sensor_kernel_can_detect",
+     lambda: _h.sensor_kernel_can_detect(*_armed_writers.latch, 12.5, True)),
+    ("sensor_kernel_occ_blocked",
+     lambda: _h.sensor_kernel_occ_blocked(*_armed_writers.latch, 12.5)),
+    # (Slice 1.2) THE SET INDEX (the unscanned player's set, tracked; a
+    # contact write moves the epoch).
+    ("set_index_forget_set",
+     lambda: _h.set_index_forget_set(_unscanned_player.set)),
+    ("set_index_reset", lambda: _h.set_index_reset()),
+    ("set_index_set_delete_me",
+     lambda: _h.set_index_set_delete_me(_unscanned_player.player, True)),
+    ("set_index_write_contacts",
+     lambda: _h.set_index_write_contacts(_unscanned_player.set)),
 ]
 
 
@@ -380,8 +489,29 @@ _SESSION_ARMS = {
     "combat_k3_end": _k3_done, "combat_k3_abandon": _k3_done,
 }
 
+# (Slice 1.2) door -> its kernel run once, on the main thread, by
+# _armed_writers: the counts the reset door zeroes (the session closed).
+_RESET_ARMS = {
+    "combat_k0_reset_counts": lambda: (_k0_done(), _h.combat_k0_abandon()),
+    "combat_k2_reset_counts": lambda: (_k2_done(), _h.combat_k2_abandon()),
+    "combat_k3_reset_counts": lambda: (_k3_done(), _h.combat_k3_abandon()),
+    "combat_k4_reset_counts":
+        lambda: _h.combat_k4_eligible(-1, 0, 0.0, 0.0),
+}
+
 # The armed incoming-torpedo row's id (_armed_writers), its source and group.
 _ARMED_TORP, _ARMED_TORP_SOURCE, _ARMED_TORP_GROUP = 770001, 41, 42
+# (Slice 1.2) the collision store's armed key: an Object key no row has.
+_ARMED_COLL = 9000001
+
+
+def _fire_sound():
+    return _h.combat_effect_kinds()["FIRE_SOUND"]
+
+
+def _ship_subsystem():
+    from engine.appc.subsystems import ShipSubsystem
+    return ShipSubsystem
 
 
 def _armed_writers(door=None):
@@ -433,8 +563,31 @@ def _armed_writers(door=None):
     _h.presrng_reset()
     _armed_writers.presrng_seeded = _h.presrng_state()
     _h.presrng_rand(10)
+    # (Slice 1.2) the counts the door would zero, before its own session.
+    _RESET_ARMS.get(door, lambda: None)()
     # (Slice 1.1) the door's own session.
     _SESSION_ARMS.get(door, lambda: None)()
+    # (Slice 1.2) THE COLLISION STORE: a state and pieces under the armed
+    # key (each writer changes or drops one); no roster held (the roster
+    # door would hold one).
+    _h.combat_coll_set_overlay(0, _ARMED_COLL, True, 1.0, 2.0, 3.0)
+    _h.combat_coll_set_on(0, _ARMED_COLL, False)
+    _h.combat_coll_set_disabled(0, _ARMED_COLL, [5, 6])
+    _h.combat_coll_set_pieces(_ARMED_COLL, [(0.0, 0.0, 0.0, 1.0, -1)], True)
+    # THE EFFECT QUEUE: one entry (a post adds one, a take or clear drops it).
+    _armed_writers.effect_obj = object()
+    _h.combat_effect_post(_fire_sound(), _armed_writers.effect_obj)
+    # THE PUBLISHED POSES: tick 77, the window open (a publish retags it, the
+    # clear and the close close it).
+    _h.combat_motion_publish([_h.handle_of(_armed_facts.ship)], 77)
+    # THE MIRROR: a live row with no object (the unregister frees it, the
+    # bind gives it `bind_obj`).
+    _armed_writers.row = _h.combat_register(nc._kind("Object"))
+    from engine.appc.objects import ObjectGroup
+    _armed_writers.bind_obj = ObjectGroup()
+    # THE TORPEDO TABLE: one row (an add appends one; a drop, a clear or an
+    # empty reorder drops it).
+    _armed_writers.torp = _h.combat_torp_add(*xf[:2])
     got = _writers_read()
     assert got["presrng"] != _armed_writers.presrng_seeded
     assert got["tractor"] == (False, 0)
@@ -449,7 +602,26 @@ def _armed_writers(door=None):
     assert got["groups"] == [_armed_writers.group]
     assert got["occ"]["tick_time"] == 12.5 and got["latch"] == [a]
     assert got["view"] == -1 and got["fire"]["system_session"] >= 1
+    assert got["coll"] == ((True, 1.0, 2.0, 3.0, False, (5, 6)),
+                           [(0.0, 0.0, 0.0, 1.0, -1)])
+    assert got["coll_roster"] is None
+    assert got["effects"] >= 1
+    assert got["published"] == (77, 1, True)
+    assert got["row"] == (True, None)
+    assert got["torps"] == [_armed_writers.torp]
+    assert got["dmg"] == (1.0, 1.0)
+    assert got["set_index"][0]["sets"] >= 1 and got["set_index"][1]
+    assert got["set_index"][2] == 0
     return got
+
+
+def _row_read():
+    """The armed row: (live, its object)."""
+    try:
+        _h.combat_dump(_armed_writers.row)
+    except ValueError:
+        return False, _h.combat_row_object(_armed_writers.row)
+    return True, _h.combat_row_object(_armed_writers.row)
 
 
 def _writers_read():
@@ -473,7 +645,27 @@ def _writers_read():
             "presrng": _h.presrng_state(),
             "k0_open": _h.combat_k0_open(),
             "k2_open": _h.combat_k2_open(),
-            "tractor": _tractor_read()}
+            "tractor": _tractor_read(),
+            # (Slice 1.2)
+            "coll": (_h.combat_coll_get(0, _ARMED_COLL),
+                     _h.combat_test_coll_pieces(_ARMED_COLL)),
+            "coll_roster": _h.combat_coll_roster_held(),
+            "effects": _h.combat_effect_size(),
+            "published": _published_read(),
+            "row": _row_read(),
+            "torps": _h.combat_torp_handles(),
+            "dmg": (_armed_facts.sub.GetCondition(),
+                    _armed_facts.sub.GetMaxCondition()),
+            "sensor_counts": (_h.sensor_query_counts(), _h.sensor_counts()),
+            "set_index": (_h.set_index_tracked(),
+                          _h.set_index_handles(_unscanned_player.set),
+                          _h.set_index_delete_me_pending())}
+
+
+def _published_read():
+    """THE PUBLISHED POSES: (tick, rows, the window open)."""
+    tick, rows = _h.combat_motion_published()
+    return tick, len(rows), _h.combat_motion_published_open()
 
 
 def _tractor_read():
@@ -845,6 +1037,14 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
         _h.test_set_main_ident(None)
     after_writers = _writers_read()
     tractor_calls = _h.combat_compute_take(_h.TIMER_TRACTORS)[1]
+    # (Slice 1.2) the window closed, the armed effect entry, row, torpedo
+    # row and collision key dropped.
+    _h.combat_motion_published_clear()
+    _h.combat_effect_take()
+    _h.combat_torp_drop(_armed_writers.torp)
+    _h.combat_unregister(_armed_writers.row)
+    _h.combat_coll_forget(0, _ARMED_COLL)
+    _h.combat_coll_set_pieces(_ARMED_COLL, [], False)
     while _h.combat_k1_depth():
         _h.combat_k1_abandon()
     for is_open, abandon in ((_h.combat_k0_open, _h.combat_k0_abandon),
@@ -922,6 +1122,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _h.transform_offmain_clear()
     _h.sensor_kernel_set_latched(*_armed_writers.latch, False)
     _armed_writers.group = _armed_writers.latch = None
+    _armed_writers.effect_obj = _armed_writers.bind_obj = None
     _armed_facts.sub = _armed_facts.ship = _armed_facts.bank = None
     _armed_facts.tractor = None
 

@@ -4538,7 +4538,9 @@ private:
 //       would leave a row-less window), and THE COMPUTE TRIPWIRE (mirror.h compute_depth,
 //       counted by released_compute) makes register_row, unregister_row
 //       and combat_unregister throw std::logic_error while a compute is
-//       released, whoever calls them;
+//       released, whoever calls them; the bindings combat_register,
+//       combat_unregister and combat_row_bind RAISE off the main thread
+//       first (store_offmain::require_main; the hygiene phase's slice 1.2);
 //   [x] the frames table on the Set row (Stage 11+12 Task A3,
 //       frames_rows.h): combat_set_system_frame is push_set_frame's write
 //       (queued off the main thread, above); the viewed-set scalar (frame_view_set)
@@ -4569,8 +4571,10 @@ private:
 //       combat_coll_begin, main-thread steps of the driver; the collision
 //       store's writers (combat_coll_set_overlay, _add_overlay, _set_on,
 //       _set_disabled, _forget, _clear, _set_pieces; the chunk records'
-//       own doors already, debris_chunks.h) refuse inside a released
-//       compute (THE COMPUTE TRIPWIRE), and the SDK doors with a real
+//       own doors already, debris_chunks.h) RAISE off the main thread
+//       first (store_offmain::require_main; slice 1.2, with the held
+//       roster's combat_coll_roster and combat_coll_end) and refuse inside
+//       a released compute (THE COMPUTE TRIPWIRE), and the SDK doors with a real
 //       off-main caller (a mod thread's SetCollisionsOn /
 //       EnableCollisionsWith) are C (collision_doors.h; T20 slice 20-J):
 //       off the main thread they queue a typed record for THE DRAIN
@@ -4587,7 +4591,9 @@ private:
 //       RAISE (store_offmain::require_main; ruling AB-2);
 //   [x] the effect queue's object append is NOT a mirror mutator and no
 //       released compute reads its entries: accepted during a compute,
-//       GIL-serialised (ruling AB-1; combat_effect_queue.cc);
+//       GIL-serialised (ruling AB-1; combat_effect_queue.cc); its bindings
+//       (combat_effect_post, _post_native, _post_typed, _take, _clear) are
+//       main-thread doors: off it they RAISE first (slice 1.2);
 //   [ ] off-main READS of rows a released compute writes are unsupported,
 //       whole-vector re-assigns included (RepairSubsystem.
 //       _cannot_complete_notified, the part poses): a reader could see a
@@ -4784,6 +4790,21 @@ std::optional<dauntless::combat::CollRecord> coll_next_step() {
 }  // namespace dauntless::host::collision_stops
 
 namespace {
+
+// THE MAIN-THREAD RULE for a raw binding (CPA-53; Ruling T20-48): the
+// first statement, before its arity check and any conversion. False with
+// RuntimeError "<door>: off the main thread (the main thread)" off it.
+// This file's checked raw bindings call it: the K1 session's, the fast
+// damage entries, the field counts' reset and the FireScript sync.
+bool main_first(const char* door) {
+    const int main = dauntless::host::store_offmain::on_main_thread();
+    if (main < 0) return false;
+    if (main == 0) {
+        PyErr_Format(PyExc_RuntimeError, "%s: off the main thread (the main thread)", door);
+        return false;
+    }
+    return true;
+}
 
 // The module each row's launch resolved to (launch deferral, M1): an OWNED
 // reference per row handle -- an Ammo row's (native_combat.push_ammo_launch,
@@ -5475,10 +5496,16 @@ bool dmg_fast_ctx_ok(PyObject* ctx) {
            dauntless::host::write_applier().context() != ctx;
 }
 
+// THE MAIN-THREAD RULE for the three entries below (CPA-53; the hygiene
+// phase's slice 1.2): main_first (above), the first statement, before the
+// arity check and any conversion. native_combat's callers defer an
+// off-main call before they reach the binding (OFF THE MAIN THREAD), so
+// only a direct off-main call is refused.
 // combat_dmg_set_condition(sub, value, killer, ship, ctx):
 // native_combat.set_condition(sub, value, killer, ship).
 PyObject* combat_dmg_set_condition(PyObject*, PyObject* const* args,
                                    Py_ssize_t nargs) {
+    if (!main_first("combat_dmg_set_condition")) return nullptr;
     namespace cb = dauntless::combat;
     if (nargs != 5) {
         PyErr_Format(PyExc_SystemError,
@@ -5524,6 +5551,7 @@ PyMethodDef g_dmg_set_condition_def = {
 // native_combat.damage_system(ship, sub, amount, source).
 PyObject* combat_dmg_damage_system(PyObject*, PyObject* const* args,
                                    Py_ssize_t nargs) {
+    if (!main_first("combat_dmg_damage_system")) return nullptr;
     namespace cb = dauntless::combat;
     if (nargs != 6) {
         PyErr_Format(PyExc_SystemError,
@@ -5581,6 +5609,7 @@ PyMethodDef g_dmg_damage_system_def = {
 // SetMaxCondition's body natively (Stage 3d spec §3.4).
 PyObject* combat_dmg_set_max_condition(PyObject*, PyObject* const* args,
                                        Py_ssize_t nargs) {
+    if (!main_first("combat_dmg_set_max_condition")) return nullptr;
     namespace cb = dauntless::combat;
     if (nargs != 3) {
         PyErr_Format(PyExc_SystemError,
@@ -9227,19 +9256,6 @@ PyObject* sdk_can_fire_fn(PyObject*, PyObject* weapon) {
 }
 
 // ── The bindings ──────────────────────────────────────────────────────────
-
-// THE MAIN-THREAD RULE for a raw binding (CPA-53; Ruling T20-48): the
-// first statement, before its arity check and any conversion. False with
-// RuntimeError "<door>: off the main thread (the main thread)" off it.
-bool main_first(const char* door) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) return false;
-    if (main == 0) {
-        PyErr_Format(PyExc_RuntimeError, "%s: off the main thread (the main thread)", door);
-        return false;
-    }
-    return true;
-}
 
 bool arity(const char* name, Py_ssize_t nargs, Py_ssize_t want) {
     if (nargs == want) return true;
@@ -15317,6 +15333,7 @@ PyObject* counts_fn(PyObject*, PyObject*) {
 }
 
 PyObject* reset_counts_fn(PyObject*, PyObject*) {
+    if (!main_first("combat_field_reset_counts")) return nullptr;
     state().belt_fills = 0;
     Py_RETURN_NONE;
 }
@@ -15675,6 +15692,7 @@ PyMethodDef sync_body_def = {"fire_sync_body", cxx_errors::meth<&sync_body_fn>()
                              "The FireScript sync's C body (the observer's second argument)."};
 
 PyObject* sync_fn(PyObject*, PyObject* inst) {
+    if (!main_first("fire_sync_target_subsystem")) return nullptr;
     if (dauntless::host::fire_sync::sync_target_subsystem(inst) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -23167,6 +23185,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Does `set` hold obj under any entry, LEAVING included?");
     m.def("set_index_set_delete_me",
           [](py::handle obj, bool delete_me) {
+              dauntless::host::store_offmain::require_main("set_index_set_delete_me");
               if (dauntless::host::set_index::set_delete_me(obj.ptr(), delete_me) < 0)
                   throw py::error_already_set();
           },
@@ -23579,19 +23598,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "already empty, flags). Their Set rows are written on the main "
           "thread; off it flags is set_index.DEFERRED and none is written.");
     m.def("set_index_write_contacts",
-          [](py::handle set) { si::write_contacts(si::host(), set); },
+          [](py::handle set) {
+              dauntless::host::store_offmain::require_main("set_index_write_contacts");
+              si::write_contacts(si::host(), set);
+          },
           py::arg("set"),
           "Write the set's Set row `ships` / `nebulae` ids from the index "
           "(a Set's registration: row_register.h THE PUSH). Nothing for a "
           "set with no Set row; a stale one raises ValueError.");
     m.def("set_index_forget_set",
           [](py::handle set) {
+              dauntless::host::store_offmain::require_main("set_index_forget_set");
               std::vector<py::object> dead;
               si::forget(si::host(), si::key_of(set), dead);
           },
           "Drop a set (a set deleted by a carry-over mission change).");
     m.def("set_index_reset",
           [] {
+              dauntless::host::store_offmain::require_main("set_index_reset");
               auto& h = si::host();
               std::vector<py::object> dead;
               for (si::Key s : h.ix.sets()) si::forget(h, s, dead);
@@ -23636,6 +23660,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_register",
               [](int kind, std::int64_t xi, std::int64_t xg, std::int64_t id,
                  std::uint64_t py_id) {
+                  dauntless::host::store_offmain::require_main("combat_register");
                   if (kind < 0 || kind >= static_cast<int>(cb::Kind::kCount))
                       throw std::invalid_argument("combat mirror: bad kind");
                   return cb::mirror().register_row(static_cast<cb::Kind>(kind),
@@ -23652,6 +23677,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         dauntless::host::native_base::install(m);
         m.def("combat_row_bind",
               [](std::int64_t h, py::object obj) {
+                  dauntless::host::store_offmain::require_main("combat_row_bind");
                   if (dauntless::host::rowobj::bind(h, obj.ptr()) < 0)
                       throw py::error_already_set();
               },
@@ -23693,7 +23719,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               "Empty the row object table and set every live object's handle "
               "back to -1, row-less from here (native_combat.forget_rows).");
-        m.def("combat_unregister", &dauntless::host::combat_drain::unregister_row,
+        m.def("combat_unregister",
+              [](std::int64_t h) {
+                  dauntless::host::store_offmain::require_main("combat_unregister");
+                  dauntless::host::combat_drain::unregister_row(h);
+              },
               py::arg("handle"),
               "Free row `handle` now, with its launch module, collision, "
               "render-feed and row object entries (the drain's free calls the "
@@ -23986,6 +24016,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
             m.def("combat_torp_add",
                   [](std::int64_t xi, std::int64_t xg,
                      std::optional<std::int64_t> scan_id) {
+                      dauntless::host::store_offmain::require_main("combat_torp_add");
                       return cb::mirror().torpedoes().add(xi, xg, scan_id);
                   },
                   py::arg("xform_index"), py::arg("xform_gen"),
@@ -23994,10 +24025,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   "incoming-torpedo scan id, GetObjID, or None); returns "
                   "its handle.");
             m.def("combat_torp_drop", [](std::int64_t h) {
+                dauntless::host::store_offmain::require_main("combat_torp_drop");
                 return cb::mirror().torpedoes().drop(h);
             });
             m.def("combat_torp_clear",
-                  [] { cb::mirror().torpedoes().clear(); });
+                  [] {
+                      dauntless::host::store_offmain::require_main("combat_torp_clear");
+                      cb::mirror().torpedoes().clear();
+                  });
             m.def("combat_torp_size",
                   [] { return cb::mirror().torpedoes().size(); });
             m.def("combat_torp_handles",
@@ -24025,6 +24060,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
             // handle.
             m.def("combat_torp_reorder",
                   [](const std::vector<std::int64_t>& handles) {
+                      dauntless::host::store_offmain::require_main("combat_torp_reorder");
                       cb::mirror().torpedoes().reorder(handles);
                   },
                   py::arg("handles"));
@@ -24037,6 +24073,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
             // `t` None: the row keeps no record (clear_visual).
             m.def("combat_torp_set_visual",
                   [](std::int64_t h, py::object o) {
+                      dauntless::host::store_offmain::require_main("combat_torp_set_visual");
                       if (dauntless::host::torpedoes::set_visual(h, o.ptr()) < 0)
                           throw py::error_already_set();
                   });
@@ -24492,6 +24529,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // holds nothing.
         m.def("combat_coll_roster",
               []() {
+                  dauntless::host::store_offmain::require_main("combat_coll_roster");
                   py::list objects, refused;
                   std::vector<std::int64_t> handles;
                   collidable_members(objects, handles, refused);
@@ -24838,6 +24876,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_motion_publish",
               [](const std::optional<std::vector<std::int64_t>>& handles,
                  std::int64_t tick) {
+                  dauntless::host::store_offmain::require_main("combat_motion_publish");
                   const std::vector<std::int64_t> rows =
                       handles ? *handles
                               : roster::handles_of(
@@ -24868,11 +24907,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "(tick, [(handle, pos3, rot9, vel3), ...]): the published "
               "buffer (tests).");
         m.def("combat_motion_published_clear",
-              [] { cb::published_poses().clear(); });
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_motion_published_clear");
+                  cb::published_poses().clear();
+              });
         // The read window (published_poses.h): publish opens it, this
         // closes it (native_motion.close_published).
         m.def("combat_motion_published_close",
-              [] { cb::published_poses().close(); });
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_motion_published_close");
+                  cb::published_poses().close();
+              });
         m.def("combat_motion_published_open",
               [] { return cb::published_poses().is_open(); });
         m.def("combat_pose_read",
@@ -24909,12 +24954,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return d;
         });
         m.def("combat_sensor_reset_skip_counts",
-              [] { cb::sensor_skips() = cb::SensorSkips{}; });
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_sensor_reset_skip_counts");
+                  cb::sensor_skips() = cb::SensorSkips{};
+              });
         m.def("sensor_kernel_can_detect",
               [](std::int64_t obs, std::int64_t tgt, double now, bool use_memo,
                  std::optional<double> dist_sq, bool apply_concealment,
                  std::optional<double> concealment,
                  std::optional<double> occ_now) {
+                  dauntless::host::store_offmain::require_main("sensor_kernel_can_detect");
                   return cb::can_detect(cb::mirror(), obs, tgt, now, use_memo,
                                         dist_sq, apply_concealment,
                                         concealment, occ_now);
@@ -24956,6 +25005,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("obs"), py::arg("tgt"), "sensor_detection.jammed.");
         m.def("sensor_kernel_occ_blocked",
               [](std::int64_t obs, std::int64_t tgt, double now) {
+                  dauntless::host::store_offmain::require_main("sensor_kernel_occ_blocked");
                   return cb::occ_blocked(cb::mirror(), obs, tgt, now);
               },
               py::arg("obs"), py::arg("tgt"), py::arg("now"),
@@ -24989,6 +25039,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "The latch for two Object row handles (ValueError on a stale one).");
         m.def("sensor_kernel_set_latched",
               [](std::int64_t obs, std::int64_t tgt, bool broken) {
+                  dauntless::host::store_offmain::require_main("sensor_kernel_set_latched");
                   cb::set_latched(cb::mirror(), obs, tgt, broken);
               },
               py::arg("obs"), py::arg("tgt"), py::arg("broken"),
@@ -25002,6 +25053,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "Observers latched against tgt, sorted (the audit's snapshot).");
         m.def("sensor_kernel_latch_restore",
               [](std::int64_t tgt, const std::vector<std::int64_t>& obs) {
+                  dauntless::host::store_offmain::require_main("sensor_kernel_latch_restore");
                   cb::latch_restore(cb::mirror(), tgt, obs);
               },
               py::arg("tgt"), py::arg("observers"),
@@ -25012,7 +25064,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("h"),
               "Every latched (observer, target) pair h is in, sorted.");
-        m.def("combat_memo_clear", [] { cb::memo_clear(cb::mirror()); },
+        m.def("combat_memo_clear",
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_memo_clear");
+                  cb::memo_clear(cb::mirror());
+              },
               "step_memo.forget() for can_detect's answers and the mount memo.");
         // ── The sensor kernel's TEST-ONLY seams (C runtime phase 2 Task
         // 20, slice 20k-a; Ruling T20k-1 K-1). Listed in tests/helpers/
@@ -25680,6 +25736,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return d;
         });
         m.def("combat_k1_reset_counts", [] {
+            dauntless::host::store_offmain::require_main("combat_k1_reset_counts");
             cb::k1_kernel().reset_counts();
             dauntless::host::kernel_session::k1_py_no_fire_reset();
         });
@@ -25810,6 +25867,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // over, nothing held). END drops a walk a raise left behind.
         m.def("combat_subsys_roster",
               [](int mode) -> py::object {
+                  dauntless::host::store_offmain::require_main("combat_subsys_roster");
                   roster::Cursor& w = roster::subsys_walk();
                   if (mode == kMotionWalkEnd) {
                       w.clear();
@@ -25937,7 +25995,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         }, "THE SKIPS, process-wide: {(piece, reason): count}, the non-zero "
            "ones, since the last combat_subsys_skip_counts_reset().");
         m.def("combat_subsys_skip_counts_reset",
-              [] { cb::subsystems::reset_skip_counts(); },
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_subsys_skip_counts_reset");
+                  cb::subsystems::reset_skip_counts();
+              },
               "Zero THE SKIPS' process-wide counts.");
         // ── The nebula tracker (nebula_track.h; native App layer Stage 4d
         // Task 1) ──────────────────────────────────────────────────────────
@@ -26163,15 +26224,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("kind"), py::arg("key"),
               "(overlay_set, ox, oy, oz, on, disabled ids) -- the default "
               "when nothing is stored.");
-        // Every writer below refuses while a compute is released (THE
-        // COMPUTE TRIPWIRE, mirror.h; Stage 11+12 Task C1, ruling AB-2): the
-        // released collision walk reads the store. The engine writes it on
-        // the main thread, never inside a compute, so a hit is another
-        // thread's call; the SDK doors (SetCollisionsOn, EnableCollisionsWith)
-        // queue an off-main call for the drain (collision_state.py) instead.
+        // Every writer below checks the main thread first (CPA-53; the
+        // hygiene phase's slice 1.2), then refuses while a compute is
+        // released (THE COMPUTE TRIPWIRE, mirror.h; Stage 11+12 Task C1,
+        // ruling AB-2): the released collision walk reads the store. The
+        // engine writes it on the main thread, never inside a compute; the
+        // SDK doors (SetCollisionsOn, EnableCollisionsWith) queue an
+        // off-main call for the drain (collision_state.py) instead.
         m.def("combat_coll_set_overlay",
               [](int kind, std::int64_t key, bool set, double x, double y,
                  double z) {
+                  dauntless::host::store_offmain::require_main("combat_coll_set_overlay");
                   cb::refuse_during_compute("combat_coll_set_overlay");
                   cb::CollisionState& s = cb::collision_store().state(kind, key);
                   s.overlay_set = set;
@@ -26180,6 +26243,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_coll_add_overlay",
               [](int kind, std::int64_t key, double dx, double dy, double dz) {
+                  dauntless::host::store_offmain::require_main("combat_coll_add_overlay");
                   cb::refuse_during_compute("combat_coll_add_overlay");
                   cb::CollisionState& s = cb::collision_store().state(kind, key);
                   if (!s.overlay_set) {
@@ -26192,11 +26256,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_coll_set_on",
               [](int kind, std::int64_t key, bool on) {
+                  dauntless::host::store_offmain::require_main("combat_coll_set_on");
                   cb::refuse_during_compute("combat_coll_set_on");
                   cb::collision_store().state(kind, key).on = on;
               });
         m.def("combat_coll_set_disabled",
               [](int kind, std::int64_t key, std::vector<std::int64_t> ids) {
+                  dauntless::host::store_offmain::require_main("combat_coll_set_disabled");
                   cb::refuse_during_compute("combat_coll_set_disabled");
                   std::sort(ids.begin(), ids.end());
                   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -26205,10 +26271,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_coll_forget",
               [](int kind, std::int64_t key) {
+                  dauntless::host::store_offmain::require_main("combat_coll_forget");
                   cb::refuse_during_compute("combat_coll_forget");
                   cb::collision_store().forget(kind, key);
               });
         m.def("combat_coll_clear", [] {
+            dauntless::host::store_offmain::require_main("combat_coll_clear");
             cb::refuse_during_compute("combat_coll_clear");
             cb::collision_store().clear();
         });
@@ -26218,11 +26286,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "door), summed over every combat_coll_begin since the last "
               "reset (Track A+B fix round 1, ruling AB-3).");
         m.def("combat_coll_reset_frame_skips",
-              [] { g_coll_frame_skips = 0; },
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_coll_reset_frame_skips");
+                  g_coll_frame_skips = 0;
+              },
               "Zero combat_coll_frame_skips (native_collisions.reset_counts).");
         m.def("combat_coll_set_pieces",
               [](std::int64_t h, const std::vector<std::tuple<double, double,
                      double, double, std::int64_t>>& in, bool has_bounds) {
+                  dauntless::host::store_offmain::require_main("combat_coll_set_pieces");
                   cb::refuse_during_compute("combat_coll_set_pieces");
                   std::vector<cb::HullPiece> out;
                   out.reserve(in.size());
@@ -26582,7 +26654,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               "The next stop of the collision step (a dict), or None "
               "(tests; the stage's loop is collisions_run).");
-        m.def("combat_coll_end", [] { cb::collision_step().end(); },
+        m.def("combat_coll_end",
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_coll_end");
+                  cb::collision_step().end();
+              },
               "Abandon the collision step's session.");
         cb::set_snapshot_probe(
             &dauntless::host::collision_stops::coll_snapshot_probe);
@@ -26609,7 +26685,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "Zero combat_coll_refusals (native_collisions.reset_counts); "
               "main thread first, never inside a released compute.");
         m.def("combat_k0_reset_counts",
-              [] { cb::k0_session().reset_counts(); });
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k0_reset_counts");
+                  cb::k0_session().reset_counts();
+              });
 
         // ── The K2 beam kernel (k2_beams.h) ──────────────────────────────
         // One session over the mirror: the `cb.phasers` loop. next() runs
@@ -27862,6 +27941,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                          &g_dmg_set_max_condition_def, nullptr,
                          m.attr("__name__").ptr())));
         m.def("combat_k2_reset_counts", [] {
+            dauntless::host::store_offmain::require_main("combat_k2_reset_counts");
             cb::k2_kernel().reset_counts();
             dauntless::host::k2_present::counts() = {};
         });
@@ -27904,6 +27984,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
             });
             m.def("combat_effect_post",
                   [kind_of](long kind, py::args objs) {
+                      dauntless::host::store_offmain::require_main("combat_effect_post");
                       const hq::EffectKind k = kind_of(kind);
                       if (objs.size() > hq::EffectEntry::kMaxOperands)
                           throw py::value_error(
@@ -27930,6 +28011,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   "(the queue holds a reference to each until delivery).");
             m.def("combat_effect_post_native",
                   [kind_of](long kind, py::args ops) {
+                      dauntless::host::store_offmain::require_main("combat_effect_post_native");
                       const hq::EffectKind k = kind_of(kind);
                       if (ops.size() > hq::EffectEntry::kMaxOperands)
                           throw py::value_error(
@@ -28040,6 +28122,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
             m.def("combat_effect_post_typed",
                   [kind_of](long kind, const std::string& types,
                             py::args ops) {
+                      dauntless::host::store_offmain::require_main("combat_effect_post_typed");
                       const hq::EffectKind k = kind_of(kind);
                       if (ops.size() > hq::EffectEntry::kMaxOperands ||
                           ops.size() != types.size())
@@ -28099,6 +28182,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   "letter per operand as effect_kind_operands spells them "
                   "(R handle, H object or -1, D double, I int, B bool).");
             m.def("combat_effect_take", [] {
+                dauntless::host::store_offmain::require_main("combat_effect_take");
                 std::vector<hq::EffectEntry> taken = hq::effect_queue().take();
                 // Every object reference moves into the result, even if
                 // building it fails part-way (steal each exactly once).
@@ -28139,7 +28223,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
             }, "Every queued entry, in emission order, as (kind, native, "
                "operands); the queue is empty after.");
             m.def("combat_effect_clear",
-                  [] { hq::effect_queue().clear(); },
+                  [] {
+                      dauntless::host::store_offmain::require_main("combat_effect_clear");
+                      hq::effect_queue().clear();
+                  },
                   "Drop every entry (native_combat.reset).");
             m.def("combat_effect_size",
                   [] { return hq::effect_queue().size(); });
@@ -28218,6 +28305,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_k3_open", &dauntless::host::kbind::k3_open);
         m.def("combat_k3_counts", &dauntless::host::kbind::k3_counts);
         m.def("combat_k3_reset_counts", [] {
+            dauntless::host::store_offmain::require_main("combat_k3_reset_counts");
             cb::k3_kernel().reset_counts();
         });
 
@@ -28249,7 +28337,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return d;
         });
         m.def("combat_step_reset_counts",
-              [] { cb::step_scan().reset_counts(); });
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_step_reset_counts");
+                  cb::step_scan().reset_counts();
+              });
         m.def("combat_step_dump", [] {
             const auto& s = cb::step_scan();
             // The scan's sets' frames, from their rows (frames_table.h;
@@ -28298,6 +28389,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "time, else None).");
         m.def("combat_compute_take",
               [](int kernel) {
+                  dauntless::host::store_offmain::require_main("combat_compute_take");
                   if (kernel < 0 || kernel >= kComputeKernels)
                       throw py::value_error(
                           "combat_compute_take: kernel 0-13 (K0-K4, M, "
@@ -28397,6 +28489,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return d;
         });
         m.def("combat_k4_reset_counts",
-              [] { cb::k4_counts() = cb::K4Counts{}; });
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k4_reset_counts");
+                  cb::k4_counts() = cb::K4Counts{};
+              });
     }
 }
