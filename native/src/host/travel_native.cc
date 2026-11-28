@@ -1885,12 +1885,17 @@ std::vector<py::object>& flythrough() {
 
 // A ShipClass by its REAL type (F3; checkpoint A sweep A9d): the callers
 // read the ship's record next, and an object whose `__class__` only claims
-// ShipClass (a Mock(spec=ShipClass)) has none. Never isinstance.
+// ShipClass (a Mock(spec=ShipClass)) has none. Never isinstance. The class
+// is the one ships.def's rows are installed on (resolve_fixed, keyed by the
+// class object: sensor_contacts_native.cc's is_ship), never the module
+// attribute `engine.appc.ships.ShipClass`: a capture of that attribute at
+// the first call froze whatever it held then, and a test building a ship as
+// a subclass (tests/helpers/built_as.py rebinds the attribute) left every
+// later real ShipClass no ship here (hygiene slice 2.4 fix round 1).
 bool is_ship(py::handle obj) {
-    static PyObject* cls =
-        py::object(py::module_::import("engine.appc.ships").attr("ShipClass")).release().ptr();
-    return PyType_Check(cls) && dauntless::host::native_base::check(obj.ptr()) &&
-           PyObject_TypeCheck(obj.ptr(), reinterpret_cast<PyTypeObject*>(cls));
+    return dauntless::host::native_base::check(obj.ptr()) &&
+           dauntless::host::method_table::resolve_fixed(obj.ptr(), "GetSensorSubsystem") !=
+               nullptr;
 }
 
 // warp._align_duration constants (_T_ALIGN_MIN, _T_ALIGN_MAX,
