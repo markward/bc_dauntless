@@ -151,6 +151,39 @@ def test_the_scope_depth_is_per_thread_in_c():
     assert seen["depth"] == 0
 
 
+def test_get_random_number_and_set_random_seed_refuse_off_the_main_thread():
+    """CPA-53 (the hygiene phase, Ruling H-1): a mod's thread calling the
+    SDK's GetRandomNumber or SetRandomSeed raises before it draws or seeds
+    (an off-main draw would silently shift the seeded game stream); the
+    main thread still draws."""
+    App.g_kSystemWrapper.SetRandomSeed(5)
+    before = _h.rng_state()
+    out = {}
+
+    def other():
+        for name, call in (
+                ("GetRandomNumber",
+                 lambda: App.g_kSystemWrapper.GetRandomNumber(10)),
+                ("SetRandomSeed",
+                 lambda: App.g_kSystemWrapper.SetRandomSeed(9))):
+            try:
+                call()
+                out[name] = None
+            except RuntimeError as e:
+                out[name] = str(e)
+
+    t = threading.Thread(target=other)
+    t.start()
+    t.join(5.0)
+    assert out == {
+        "GetRandomNumber":
+            "rng_get_random_number: off the main thread (the main thread)",
+        "SetRandomSeed": "rng_seed: off the main thread (the main thread)"}
+    assert _h.rng_state() == before
+    App.g_kSystemWrapper.GetRandomNumber(10)
+    assert _h.rng_state() != before
+
+
 def test_randrange_and_choice_refuse_an_empty_range_like_python():
     with pytest.raises(ValueError):
         _h.rng_randrange(0)

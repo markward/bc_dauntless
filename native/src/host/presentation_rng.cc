@@ -171,9 +171,25 @@ int require_main() {
     return 0;
 }
 
+// THE MAIN-THREAD RULE for a writer of P's state (CPA-53; the hygiene
+// phase's slice 1.1): the first statement, before its arity check and any
+// conversion. False with RuntimeError "<door>: off the main thread (the
+// main thread)" off it. (The scope's enter / exit need none: the depth is
+// this thread's own, t_scope_depth.)
+bool main_first(const char* door) {
+    const int main = dauntless::host::store_offmain::on_main_thread();
+    if (main < 0) return false;
+    if (main == 0) {
+        PyErr_Format(PyExc_RuntimeError, "%s: off the main thread (the main thread)", door);
+        return false;
+    }
+    return true;
+}
+
 // ── The bindings ────────────────────────────────────────────────────────────
 
 PyObject* reset_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (!main_first("presrng_reset")) return nullptr;
     if (nargs > 1) return check_nargs("presrng_reset", nargs, 1), nullptr;
     std::uint64_t seed = Generator::kDefaultSeed;
     if (nargs == 1) {

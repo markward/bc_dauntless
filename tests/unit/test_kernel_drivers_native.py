@@ -310,13 +310,81 @@ OFF_MAIN = [
      lambda: _h.torpedo_scan_set_group(_ARMED_TORP, 98)),
     ("torpedo_scan_clear", lambda: _h.torpedo_scan_clear()),
     ("combat_k1_session_run", lambda: _h.combat_k1_session_run(0.0)),
+    # (The hygiene phase's slice 1.1, CPA-53) THE GAME RNG's doors
+    # (game_rng.h; GetRandomNumber and SetRandomSeed are App.py's): the
+    # armed stream (_armed_writers) shows a draw, a seed or a restore.
+    ("rng_get_random_number", lambda: _h.rng_get_random_number(10)),
+    ("rng_seed", lambda: _h.rng_seed(7)),
+    ("rng_setstate", lambda: _h.rng_setstate(_armed_writers.rng_other)),
+    ("rng_randrange", lambda: _h.rng_randrange(10)),
+    ("rng_uniform", lambda: _h.rng_uniform(0.0, 1.0)),
+    ("rng_gauss", lambda: _h.rng_gauss(0.0, 1.0)),
+    ("rng_choice_index", lambda: _h.rng_choice_index(10)),
+    # (Slice 1.1) P's reseed (presentation_rng.h): P armed off its seed.
+    ("presrng_reset", lambda: _h.presrng_reset()),
+    # (Slice 1.1) THE KERNEL SESSIONS' doors: a begin would open (K0, K2)
+    # or push (K1) a session; an end or abandon would close the one
+    # _SESSION_ARMS opens and runs to DONE (K1's: the armed pump session);
+    # the tractor door's first write is the armed tractor's intent.
+    ("combat_k0_begin", lambda: _h.combat_k0_begin([], _DT, 0.0)),
+    ("combat_k0_end", lambda: _h.combat_k0_end()),
+    ("combat_k0_abandon", lambda: _h.combat_k0_abandon()),
+    ("combat_k1_begin_pump",
+     lambda: _h.combat_k1_begin_pump([], 0.0, 0.0, False, 0.0)),
+    ("combat_k1_begin_system",
+     lambda: _h.combat_k1_begin_system(-1, 0.0, 0.0, False, 0.0)),
+    ("combat_k1_begin_tractor",
+     lambda: _h.combat_k1_begin_tractor(-1, -1, None, 0.0, False, 0.0)),
+    ("combat_k1_begin_dumb",
+     lambda: _h.combat_k1_begin_dumb(-1, 0.0, False, 0.0)),
+    ("combat_k1_begin_fire",
+     lambda: _h.combat_k1_begin_fire(-1, -1, None, None, 0.0, False, 0.0)),
+    ("combat_k1_end", lambda: _h.combat_k1_end()),
+    ("combat_k1_abandon", lambda: _h.combat_k1_abandon()),
+    ("combat_k1_session_tractor",
+     lambda: _h.combat_k1_session_tractor(_armed_facts.tractor,
+                                          _armed_facts.ship, None)),
+    ("combat_k2_begin",
+     lambda: _h.combat_k2_begin([], _DT, 0.0, False, 0.0, {"trace": False})),
+    ("combat_k2_end", lambda: _h.combat_k2_end()),
+    ("combat_k2_abandon", lambda: _h.combat_k2_abandon()),
+    ("combat_k2_drain", lambda: _h.combat_k2_drain()),
+    ("combat_k2_take_hits", lambda: _h.combat_k2_take_hits()),
+    ("combat_k3_end", lambda: _h.combat_k3_end()),
+    ("combat_k3_abandon", lambda: _h.combat_k3_abandon()),
 ]
+
+
+def _k0_done():
+    _h.combat_k0_begin([], _DT, 0.0)
+    assert _h.combat_k0_next()[0] == _h.combat_k0_kinds()["DONE"]
+
+
+def _k2_done():
+    _h.combat_k2_begin([], _DT, 0.0, False, 0.0, {"trace": False})
+    assert _h.combat_k2_next()[0] == _h.combat_k2_kinds()["DONE"]
+
+
+def _k3_done():
+    _h.combat_k3_begin(_DT, (0.0, 0.0), False, {"n_active": 0})
+    assert _h.combat_k3_next()[0] == _h.combat_k3_kinds()["DONE"]
+
+
+# (Slice 1.1) door -> the session it closes, opened and run to DONE on the
+# main thread by _armed_writers (an end refuses a session not DONE).
+_SESSION_ARMS = {
+    "combat_k0_end": _k0_done, "combat_k0_abandon": _k0_done,
+    "combat_k1_end": lambda: _h.combat_k1_next(),
+    "combat_k2_end": _k2_done, "combat_k2_abandon": _k2_done,
+    "combat_k2_drain": _k2_done,
+    "combat_k3_end": _k3_done, "combat_k3_abandon": _k3_done,
+}
 
 # The armed incoming-torpedo row's id (_armed_writers), its source and group.
 _ARMED_TORP, _ARMED_TORP_SOURCE, _ARMED_TORP_GROUP = 770001, 41, 42
 
 
-def _armed_writers():
+def _armed_writers(door=None):
     """The final review I1 writers' state armed so each door's write would
     show (CPA-53; the brief's armed, distinct pre-values): a row-less
     system's session counted (fire_native_counts' system_session: the
@@ -354,7 +422,27 @@ def _armed_writers():
     # the size, the velocity or that answer.
     _h.torpedo_scan_add(_ARMED_TORP, xf[0], xf[1], 1.0, 2.0, 3.0, True,
                         _ARMED_TORP_SOURCE, _ARMED_TORP_GROUP)
+    # (Slice 1.1) THE GAME RNG seeded and drawn once: no seed's state (7's
+    # included) and not `rng_other`, the snapshot before the draw, which
+    # the restore door would put back; every draw moves it.
+    _armed_writers.rng_saved = _h.rng_state()  # restored at the test's end
+    _h.rng_seed(4242)
+    _armed_writers.rng_other = _h.rng_state()
+    _h.rng_randrange(10)
+    # P drawn once: no reseed leaves it there (conftest reseeds it per test).
+    _h.presrng_reset()
+    _armed_writers.presrng_seeded = _h.presrng_state()
+    _h.presrng_rand(10)
+    # (Slice 1.1) the door's own session.
+    _SESSION_ARMS.get(door, lambda: None)()
     got = _writers_read()
+    assert got["presrng"] != _armed_writers.presrng_seeded
+    assert got["tractor"] == (False, 0)
+    assert got["k0_open"] is (door in ("combat_k0_end", "combat_k0_abandon"))
+    assert got["k2_open"] is (door in ("combat_k2_end", "combat_k2_abandon",
+                                       "combat_k2_drain"))
+    assert got["k3_open"] is (door in ("combat_k3_end", "combat_k3_abandon"))
+    assert got["rng"] != _armed_writers.rng_other
     assert got["torp"][1] == (1.0, 2.0, 3.0)
     assert got["torp"][2] == [_ARMED_TORP]
     assert got["pending_xform"] == 1 and got["k1_depth"] == 1
@@ -380,7 +468,19 @@ def _writers_read():
             "epoch": _h.combat_epoch(),
             "part_gen": _h.combat_part_gen(),
             "handles": _h.set_index_handles(_unscanned_player.set),
-            "torp": _torp_read()}
+            "torp": _torp_read(),
+            "rng": _h.rng_state(),
+            "presrng": _h.presrng_state(),
+            "k0_open": _h.combat_k0_open(),
+            "k2_open": _h.combat_k2_open(),
+            "tractor": _tractor_read()}
+
+
+def _tractor_read():
+    """The armed tractor's engage intent: (_fire_held, its target count)."""
+    from tests.helpers import sub_members
+    t = _armed_facts.tractor
+    return sub_members.get(t, "_fire_held"), t.GetNumTargets()
 
 
 def _torp_read():
@@ -452,6 +552,10 @@ def _armed_facts():
     bank = PhaserBank("Armed latch")
     sub_members.put(bank, _depleted=True)
     _armed_facts.bank = bank          # released at the test's end
+    # (Slice 1.1) a bare tractor system, no intent recorded (the session
+    # door's first write records one; _writers_read reads it).
+    from engine.appc.weapon_subsystems import TractorBeamSystem
+    _armed_facts.tractor = TractorBeamSystem("Armed tractor")
     return _facts_read()
 
 
@@ -647,9 +751,6 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _unscanned_player()
     # K4's marks held (a mark no door may clear): a live row of the scene's.
     marked = _armed_marks()
-    counts = nc.counts()
-    before = (counts["k2_records"], counts["k0_records"]["DONE"],
-              counts["k3_runs"], counts["k4_runs"])
     _count_a_skip()
     feeds = _feed_counts()
     resolved = _h.test_part_resolve_sites()
@@ -730,7 +831,11 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _h.combat_live() is True
     # The final review I1 writers armed last (the K1 session open, the
     # tractor timer at one call).
-    writers = _armed_writers()
+    writers = _armed_writers(door)
+    # (After the door's own session ran to DONE: slice 1.1.)
+    counts = nc.counts()
+    before = (counts["k2_records"], counts["k0_records"]["DONE"],
+              counts["k3_runs"], counts["k4_runs"])
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
@@ -740,8 +845,13 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
         _h.test_set_main_ident(None)
     after_writers = _writers_read()
     tractor_calls = _h.combat_compute_take(_h.TIMER_TRACTORS)[1]
-    if _h.combat_k1_depth():
+    while _h.combat_k1_depth():
         _h.combat_k1_abandon()
+    for is_open, abandon in ((_h.combat_k0_open, _h.combat_k0_abandon),
+                             (_h.combat_k2_open, _h.combat_k2_abandon),
+                             (_h.combat_k3_open, _h.combat_k3_abandon)):
+        if is_open():
+            abandon()
     assert after_writers == writers
     assert tractor_calls == 1
     # The torpedo feed's lights still held (combat_torpedo_feed's and
@@ -808,10 +918,12 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _armed_drain.owner = None
     _h.tickq_clear("groups")
     _h.torpedo_scan_remove(_ARMED_TORP)
+    _h.rng_setstate(_armed_writers.rng_saved)
     _h.transform_offmain_clear()
     _h.sensor_kernel_set_latched(*_armed_writers.latch, False)
     _armed_writers.group = _armed_writers.latch = None
     _armed_facts.sub = _armed_facts.ship = _armed_facts.bank = None
+    _armed_facts.tractor = None
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 12),

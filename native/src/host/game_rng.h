@@ -32,7 +32,12 @@
 // (presentation_rng.h) stays separate: inside a presentation scope (its
 // depth is per thread, in C) get_random_number answers from P.
 //
-// Python bindings (install):
+// Python bindings (install). Every one but rng_state refuses off the main
+// thread FIRST, before its argument's conversion: RuntimeError "<binding>:
+// off the main thread (the main thread)" (CPA-53; the hygiene phase's slice
+// 1.1): GetRandomNumber and SetRandomSeed are App.py's, so a mod's thread
+// reaches them, and an off-main draw would shift the seeded stream. The C
+// callers below keep no check of their own.
 //   rng_get_random_number(n)  GetRandomNumber (App._SystemWrapper's method
 //                             IS this builtin): in a P scope P's rand(n);
 //                             n <= 0 -> 0 (no draw); else randrange(int(n))
@@ -212,15 +217,15 @@ Stream& game_stream();
 // (a private stream seeded as an unseeded random.Random is: shuttle_native).
 void seed_from_entropy(Stream& s);
 
-// GetRandomNumber for native callers (the native FireScript pick): exactly
-// the binding rng_get_random_number(n). A new reference, or null with a
-// Python error.
+// GetRandomNumber for native callers (the native FireScript pick): the
+// binding rng_get_random_number(n) without its main-thread check. A new
+// reference, or null with a Python error.
 PyObject* get_random_number(PyObject* n);
 
 // rng_randrange(n) and rng_gauss(mu, sigma) for native callers
 // (ObjectClass.GetRandomPointOnModel; checkpoint A sweep A8c-3, H4): the
-// bindings' bodies, argument rules and errors included. A new reference,
-// or null with a Python error.
+// bindings' bodies, argument rules and errors included (not their
+// main-thread check). A new reference, or null with a Python error.
 PyObject* randrange_object(PyObject* n);
 PyObject* gauss_object(PyObject* const* args, Py_ssize_t nargs);
 

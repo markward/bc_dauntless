@@ -230,6 +230,36 @@ def test_draw_off_main_raises():
     assert seen == ["rand"]
 
 
+def test_reset_off_main_raises():
+    """CPA-53 (the hygiene phase's slice 1.1): P's reseed is a write of the
+    state the main-thread draws read, so off the main thread it raises
+    before the seed's conversion; P does not move. The presentation scope
+    is per thread (test_the_scope_depth_is_per_thread_in_c): its enter and
+    exit stay callable on any thread."""
+    import threading
+    prng.rand(10)                           # P away from any seed's state
+    moved = prng.state()
+    out = {}
+
+    def other():
+        for args in ((), (5,), ("not an int",)):
+            try:
+                prng.reset(*args)
+                out[args] = None
+            except Exception as e:          # noqa: BLE001 (which one)
+                out[args] = "%s: %s" % (type(e).__name__, e)
+
+    t = threading.Thread(target=other)
+    t.start()
+    t.join(5.0)
+    assert out == {args: "RuntimeError: presrng_reset: off the main thread "
+                         "(the main thread)"
+                   for args in ((), (5,), ("not an int",))}
+    assert prng.state() == moved
+    prng.reset()                            # the main thread still reseeds
+    assert prng.state() != moved
+
+
 # ── The test-only script ────────────────────────────────────────────────────
 
 def _calls():

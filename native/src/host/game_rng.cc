@@ -7,6 +7,7 @@
 
 #include "gil_guard.h"
 #include "presentation_rng.h"
+#include "store_offmain.h"  // the main-thread test
 
 namespace dauntless::rng {
 
@@ -160,11 +161,31 @@ PyObject* randrange_int(PyObject* i) {
     return PyLong_FromUnsignedLongLong(game_stream().randbelow(n));
 }
 
-PyObject* get_random_number_fn(PyObject*, PyObject* n) { return get_random_number(n); }
+// THE MAIN-THREAD RULE for a door (CPA-53; the hygiene phase's slice 1.1):
+// the first statement, before its arity check and any conversion. False
+// with RuntimeError "<door>: off the main thread (the main thread)" off it.
+// GetRandomNumber and SetRandomSeed are bound into App.py, so a mod's
+// thread reaches them: an off-main draw would silently shift the seeded
+// game stream. The C callers (randrange_object, gauss_object,
+// get_random_number) are not doors and keep no check of their own.
+bool main_first(const char* door) {
+    const int main = ::dauntless::host::store_offmain::on_main_thread();
+    if (main < 0) return false;
+    if (main == 0) {
+        PyErr_Format(PyExc_RuntimeError, "%s: off the main thread (the main thread)", door);
+        return false;
+    }
+    return true;
+}
+
+PyObject* get_random_number_fn(PyObject*, PyObject* n) {
+    if (!main_first("rng_get_random_number")) return nullptr;
+    return get_random_number(n);
+}
 
 // randrange(n), Python 3.11's argument rules for one argument: index, else
 // int() with its deprecation warning (or ValueError for a non-integral).
-PyObject* randrange_fn(PyObject*, PyObject* n) {
+PyObject* randrange_draw(PyObject* n) {
     if (intern() < 0) return nullptr;
     PyObject* i = PyNumber_Index(n);
     if (i == nullptr) {
@@ -195,7 +216,13 @@ PyObject* randrange_fn(PyObject*, PyObject* n) {
     return randrange_int(i);
 }
 
+PyObject* randrange_fn(PyObject*, PyObject* n) {
+    if (!main_first("rng_randrange")) return nullptr;
+    return randrange_draw(n);
+}
+
 PyObject* choice_index_fn(PyObject*, PyObject* n) {
+    if (!main_first("rng_choice_index")) return nullptr;
     const Py_ssize_t len = PyNumber_AsSsize_t(n, PyExc_OverflowError);
     if (len == -1 && PyErr_Occurred()) return nullptr;
     if (len <= 0) {
@@ -219,20 +246,27 @@ int two_doubles(const char* name, PyObject* const* args, Py_ssize_t nargs, doubl
 }
 
 PyObject* uniform_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (!main_first("rng_uniform")) return nullptr;
     double a, b;
     if (two_doubles("rng_uniform", args, nargs, &a, &b) < 0) return nullptr;
     return PyFloat_FromDouble(game_stream().uniform(a, b));
 }
 
-PyObject* gauss_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+PyObject* gauss_draw(PyObject* const* args, Py_ssize_t nargs) {
     double mu, sigma;
     if (two_doubles("rng_gauss", args, nargs, &mu, &sigma) < 0) return nullptr;
     return PyFloat_FromDouble(game_stream().gauss(mu, sigma));
 }
 
+PyObject* gauss_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (!main_first("rng_gauss")) return nullptr;
+    return gauss_draw(args, nargs);
+}
+
 // seed(None | int): random_seed's int path -- abs(seed) split into 32-bit
 // words from the right, at least one word.
 PyObject* seed_fn(PyObject*, PyObject* seed) {
+    if (!main_first("rng_seed")) return nullptr;
     if (seed == Py_None) {
         seed_from_entropy(game_stream());
         Py_RETURN_NONE;
@@ -269,6 +303,7 @@ PyObject* state_fn(PyObject*, PyObject*) {
 }
 
 PyObject* setstate_fn(PyObject*, PyObject* b) {
+    if (!main_first("rng_setstate")) return nullptr;
     if (!PyBytes_Check(b)) {
         PyErr_SetString(PyExc_TypeError, "rng_setstate(state): state must be bytes");
         return nullptr;
@@ -313,10 +348,10 @@ Stream& game_stream() {
     return *s;
 }
 
-PyObject* randrange_object(PyObject* n) { return randrange_fn(nullptr, n); }
+PyObject* randrange_object(PyObject* n) { return randrange_draw(n); }
 
 PyObject* gauss_object(PyObject* const* args, Py_ssize_t nargs) {
-    return gauss_fn(nullptr, args, nargs);
+    return gauss_draw(args, nargs);
 }
 
 PyObject* get_random_number(PyObject* n) {

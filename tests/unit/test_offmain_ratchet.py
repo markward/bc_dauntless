@@ -11,7 +11,8 @@ Every callable `_dauntless_host` exports is in exactly one of three lists:
 * ALLOWLIST: name -> the one-line reason it needs no check (a read, a
   constant table, a class, the thread helpers, a pure function, the drawn
   frame's renderer state, a write queued off the main thread by design, a C
-  container no released compute reads, a TEST-ONLY seam). A writer of the
+  container no released compute reads, a TEST-ONLY seam, the calling
+  thread's own thread_local state). A writer of the
   runtime state CPA-53 covers (what a released compute, a kernel or a
   roster reads; the runtime's counters and once tables) is never on it.
 * UNCHECKED: writers of runtime state no probe saw refuse off the main
@@ -125,9 +126,19 @@ REFUSES = {
     'combat_iids_stage': (0, 0),
     'combat_iids_table': (S,),
     'combat_iids_unsend': (0,),
+    'combat_k0_abandon': (),
+    'combat_k0_begin': ([], 0.0, 0.0),
+    'combat_k0_end': (),
     'combat_k0_next': (),
     'combat_k0_weapons': (S, 0),
+    'combat_k1_abandon': (),
+    'combat_k1_begin_dumb': (0, 0.0, False, 0.0),
+    'combat_k1_begin_fire': (0, 0, None, None, 0.0, False, 0.0),
+    'combat_k1_begin_pump': ([], 0.0, 0.0, False, 0.0),
+    'combat_k1_begin_system': (0, 0.0, 0.0, False, 0.0),
+    'combat_k1_begin_tractor': (0, 0, None, 0.0, False, 0.0),
     'combat_k1_clear_depleted': (0,),
+    'combat_k1_end': (),
     'combat_k1_next': (),
     'combat_k1_no_fire': (S, 0),
     'combat_k1_sdk_can_fire': (S,),
@@ -136,11 +147,19 @@ REFUSES = {
     'combat_k1_session_entry': (S,),
     'combat_k1_session_run': (0.0,),
     'combat_k1_session_system': (S, 0),
+    'combat_k1_session_tractor': (SUB, S, None),
+    'combat_k2_abandon': (),
+    'combat_k2_begin': ([], 0.0, 0.0, False, 0.0, {}),
+    'combat_k2_drain': (),
+    'combat_k2_end': (),
     'combat_k2_next': (),
     'combat_k2_phasers': (S, 0, 0),
     'combat_k2_present_forget': (),
+    'combat_k2_take_hits': (),
+    'combat_k3_abandon': (),
     'combat_k3_apply_hits': ({},),
     'combat_k3_begin': (0.0, [0.0, 0.0], False, {}),
+    'combat_k3_end': (),
     'combat_k3_next': (),
     'combat_k3_run': (0.0, [], None),
     'combat_k4_clear_marks': (),
@@ -302,6 +321,7 @@ REFUSES = {
     'presrng_rand': (S,),
     'presrng_random': (),
     'presrng_randrange': (),
+    'presrng_reset': (),
     'presrng_uniform': (),
     'property_torpedo_script': (S, 0),
     'proximity_offmain_drain': (),
@@ -319,6 +339,13 @@ REFUSES = {
     'render_roster_reset': (),
     'render_roster_reset_counts': (0,),
     'render_roster_set': (S, S, 0, 0),
+    'rng_choice_index': (10,),
+    'rng_gauss': (0.0, 1.0),
+    'rng_get_random_number': (10,),
+    'rng_randrange': (10,),
+    'rng_seed': (7,),
+    'rng_setstate': (b'',),
+    'rng_uniform': (0.0, 1.0),
     'rock_death_begin_entry': (S,),
     'rock_death_break_up': (S, 0, 0),
     'rock_death_break_up_body': (S, 0, 0),
@@ -457,9 +484,11 @@ TIERC = (
     'a C container or Python object no released compute reads: ids, AI and condition tables, installs, factories, queues drained on the main thread (final review, Tier C)')
 SEAM = (
     'a TEST-ONLY observer, hook, fault or probe setter (final review, Tier C)')
+THREADLOCAL = (
+    "the calling thread's own state (C thread_local): no other thread's is read or written, so no released compute's either (the hygiene phase, slice 1.1)")
 
 ALLOWLIST = {
-    # READ (514)
+    # READ (515)
     'DamageableObject_Cast': READ,
     'DamageableObject_GetObjectByID': READ,
     'ObjectClass_Cast': READ,
@@ -786,6 +815,9 @@ ALLOWLIST = {
     'presrng_scope_depth': READ,
     'presrng_script': READ,
     'presrng_state': READ,
+    # presentation_rng.cc:323 test_hooks_fn: builds (log, script) and writes
+    # nothing (test_seam_clear_drift.py: a readback).
+    'presrng_test_hooks': READ,
     'property_color_tracking': READ,
     'property_indexed_args': READ,
     'prox_near': READ,
@@ -1620,7 +1652,7 @@ ALLOWLIST = {
     'torpedo_set_next_id': TIERC,
     'warp_make_heading_flight': TIERC,
     'warp_make_set_course_flight': TIERC,
-    # SEAM (42)
+    # SEAM (43)
     '_test_death_clear_last_sound': SEAM,
     '_test_death_spy': SEAM,
     '_test_death_stream': SEAM,
@@ -1654,6 +1686,9 @@ ALLOWLIST = {
     'method_table_set_call_observer': SEAM,
     'presentation_observer': SEAM,
     'presentation_set_observer': SEAM,
+    # presentation_rng.cc:314 set_log_fn: the TEST-ONLY draw log; no caller in
+    # engine/, App.py or tools/ (rg); cleared per test (in_flight.py TEST_SEAMS).
+    'presrng_set_log': SEAM,
     'rock_death_set_breakup_observer': SEAM,
     'rock_death_set_ghost_observer': SEAM,
     'rock_death_set_plan_observer': SEAM,
@@ -1663,6 +1698,16 @@ ALLOWLIST = {
     'spawn_set_register_observer': SEAM,
     'travel_set_parts_time_observer': SEAM,
     'watcher_set_fire_observer': SEAM,
+    # THREADLOCAL (2)
+    # presentation_rng.cc:34 `thread_local int t_scope_depth`; scope_enter_fn
+    # :338 / scope_exit_fn :343 touch only it. Its C readers (game_rng.cc:363,
+    # objects_native.cc:1381, collision_stops.cc:257) read their own thread's.
+    # Per thread on purpose: test_game_rng.py
+    # test_the_scope_depth_is_per_thread_in_c, test_presentation_rng.py
+    # test_the_scope_is_thread_local (a scope entered on another thread).
+    'presrng_scope_enter': THREADLOCAL,
+    # presentation_rng.cc:343: this thread's t_scope_depth only (as above).
+    'presrng_scope_exit': THREADLOCAL,
 }
 
 UNCHECKED = (
@@ -1691,28 +1736,10 @@ UNCHECKED = (
     'combat_effect_post_typed',
     'combat_effect_take',
     'combat_field_reset_counts',
-    'combat_k0_abandon',
-    'combat_k0_begin',
-    'combat_k0_end',
     'combat_k0_reset_counts',
-    'combat_k1_abandon',
-    'combat_k1_begin_dumb',
-    'combat_k1_begin_fire',
-    'combat_k1_begin_pump',
-    'combat_k1_begin_system',
-    'combat_k1_begin_tractor',
-    'combat_k1_end',
     'combat_k1_reset_counts',
-    'combat_k1_session_tractor',
-    'combat_k2_abandon',
-    'combat_k2_begin',
-    'combat_k2_drain',
-    'combat_k2_end',
     'combat_k2_present_constants',
     'combat_k2_reset_counts',
-    'combat_k2_take_hits',
-    'combat_k3_abandon',
-    'combat_k3_end',
     'combat_k3_reset_counts',
     'combat_k4_reset_counts',
     'combat_memo_clear',
@@ -1754,20 +1781,8 @@ UNCHECKED = (
     'object_delete_me',
     'object_forget_deleted_all',
     'object_forget_deleted_with_sets',
-    'presrng_reset',
-    'presrng_scope_enter',
-    'presrng_scope_exit',
-    'presrng_set_log',
-    'presrng_test_hooks',
     'property_set_slot0',
     'proximity_touch',
-    'rng_choice_index',
-    'rng_gauss',
-    'rng_get_random_number',
-    'rng_randrange',
-    'rng_seed',
-    'rng_setstate',
-    'rng_uniform',
     'rock_death_advance',
     'rock_death_begin',
     'sensor_kernel_can_detect',
@@ -1944,7 +1959,7 @@ def test_every_binding_is_proven_allowlisted_or_unchecked():
     assert set(UNCHECKED) <= _UNCHECKED_AT_MERGE, (
         "UNCHECKED only shrinks (Ruling T20-46 / T20-48): not on the merge's "
         "list", sorted(set(UNCHECKED) - _UNCHECKED_AT_MERGE))
-    assert len(UNCHECKED) <= 128, (
+    assert len(UNCHECKED) <= 98, (
         "UNCHECKED only shrinks (Ruling T20-46): a new binding is proven "
         "(REFUSES) or allowlisted, never added to UNCHECKED; the hygiene "
         "phase checks or classifies each entry")
@@ -1952,7 +1967,8 @@ def test_every_binding_is_proven_allowlisted_or_unchecked():
     listed = refuses | allow | unchecked
     assert sorted(every - listed) == [], "a binding in no list: prove it or allowlist it"
     assert sorted(listed - every) == [], "a stale entry"
-    reasons = {READ, TYPE, THREAD, PURE, RENDER, QUEUED, QUIET, ANYTHREAD, TIERC, SEAM}
+    reasons = {READ, TYPE, THREAD, PURE, RENDER, QUEUED, QUIET, ANYTHREAD, TIERC, SEAM,
+               THREADLOCAL}
     assert set(ALLOWLIST.values()) <= reasons
 
 

@@ -9257,6 +9257,9 @@ PyObject* system_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* tractor_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // THE MAIN-THREAD RULE first (CPA-53; the hygiene phase's slice 1.1):
+    // before the arity check and the engage intent's writes.
+    if (!main_first("combat_k1_session_tractor")) return nullptr;
     if (!arity("combat_k1_session_tractor", nargs, 3)) return nullptr;
     return boundary([&]() -> PyObject* {
         tractor_start(args[0], args[1], args[2]);
@@ -25453,9 +25456,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 d[cb::k1_kind_name(static_cast<cb::K1Kind>(i))] = i;
             return d;
         });
+        // THE MAIN-THREAD RULE first in every session door (CPA-53; the
+        // hygiene phase's slice 1.1): each begin pushes a session a
+        // released compute runs, an end or abandon pops one.
         m.def("combat_k1_begin_pump",
               [](std::vector<std::int64_t> ships, double dt, double now,
                  bool use_memo, double drift_now) {
+                  dauntless::host::store_offmain::require_main("combat_k1_begin_pump");
                   cb::k1_kernel().begin_pump(std::move(ships), dt, now,
                                              use_memo, drift_now);
               },
@@ -25467,6 +25474,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_k1_begin_system",
               [](std::int64_t system, double dt, double now, bool use_memo,
                  double drift_now) {
+                  dauntless::host::store_offmain::require_main("combat_k1_begin_system");
                   cb::k1_kernel().begin_system(system, dt, now, use_memo,
                                                drift_now);
               },
@@ -25477,6 +25485,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](std::int64_t system, std::int64_t target,
                  std::optional<std::array<double, 3>> offset, double now,
                  bool use_memo, double drift_now) {
+                  dauntless::host::store_offmain::require_main("combat_k1_begin_tractor");
                   cb::k1_kernel().begin_tractor(system, target, offset, now,
                                                 use_memo, drift_now);
               },
@@ -25495,6 +25504,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_k1_begin_dumb",
               [](std::int64_t tube, double now, bool use_memo,
                  double drift_now) {
+                  dauntless::host::store_offmain::require_main("combat_k1_begin_dumb");
                   cb::k1_kernel().begin_dumb(tube, now, use_memo, drift_now);
               },
               py::arg("tube"), py::arg("now"), py::arg("use_memo"),
@@ -25505,6 +25515,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                  std::optional<std::array<double, 3>> offset,
                  std::optional<std::int64_t> ship_target, double now,
                  bool use_memo, double drift_now) {
+                  dauntless::host::store_offmain::require_main("combat_k1_begin_fire");
                   cb::k1_kernel().begin_fire(weapon, target, offset,
                                              ship_target, now, use_memo,
                                              drift_now);
@@ -25588,9 +25599,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("system"),
               "The walk offset K1 computes for `system` (its "
               "_live_held_offset() from the mirror): (x, y, z) or None.");
-        m.def("combat_k1_end", [] { cb::k1_kernel().end(); },
+        m.def("combat_k1_end", [] {
+                  dauntless::host::store_offmain::require_main("combat_k1_end");
+                  cb::k1_kernel().end();
+              },
               "Pop the top session (it must have returned DONE).");
         m.def("combat_k1_abandon", [] {
+                  dauntless::host::store_offmain::require_main("combat_k1_abandon");
                   cb::k1_kernel().abandon();
                   // The exception path: whatever Python made of the
                   // session's record, trust no offset source.
@@ -25693,8 +25708,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 d[cb::k0_kind_name(static_cast<cb::K0Kind>(i))] = i;
             return d;
         });
+        // THE MAIN-THREAD RULE first (CPA-53; the hygiene phase's slice
+        // 1.1): the session doors below check, then call the body alone.
         m.def("combat_k0_begin",
-              &dauntless::host::kbind::k0_begin,
+              [](py::handle ships, double dt, double now) {
+                  dauntless::host::store_offmain::require_main("combat_k0_begin");
+                  dauntless::host::kbind::k0_begin(ships, dt, now);
+              },
               py::arg("ships"), py::arg("dt"), py::arg("now"),
               "Begin _advance_weapons(ships, dt) for one tick: `ships` the "
               "Python ship list (each one's Object handle read from its "
@@ -25712,9 +25732,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               "The session's record, the whole walk: (DONE, refused_new) (see "
            "combat_k0_kinds).");
-        m.def("combat_k0_end", &dauntless::host::kbind::k0_end,
+        m.def("combat_k0_end",
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k0_end");
+                  dauntless::host::kbind::k0_end();
+              },
               "Close the session (it must have returned DONE).");
-        m.def("combat_k0_abandon", &dauntless::host::kbind::k0_abandon,
+        m.def("combat_k0_abandon",
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k0_abandon");
+                  dauntless::host::kbind::k0_abandon();
+              },
               "Close the session whatever its state (exception path).");
         m.def("combat_k0_open", &dauntless::host::kbind::k0_open);
         m.def("combat_k0_counts", &dauntless::host::kbind::k0_counts);
@@ -26633,8 +26661,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 d[cb::k2_kind_name(static_cast<cb::K2Kind>(i))] = i;
             return d;
         });
+        // THE MAIN-THREAD RULE first (CPA-53; the hygiene phase's slice
+        // 1.1): the session doors check, then call the body alone.
         m.def("combat_k2_begin",
-              &dauntless::host::kbind::k2_begin,
+              [](std::vector<std::int64_t> ships, double dt, double now,
+                 bool use_memo, double drift_now, const py::dict& ctx) {
+                  dauntless::host::store_offmain::require_main("combat_k2_begin");
+                  dauntless::host::kbind::k2_begin(std::move(ships), dt, now,
+                                                   use_memo, drift_now, ctx);
+              },
               py::arg("ship_handles"), py::arg("dt"), py::arg("now"),
               py::arg("use_memo"), py::arg("drift_now"), py::arg("ctx"),
               "The cb.phasers loop over Object handles (-1: no row). `now` "
@@ -27751,7 +27786,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               "The session's walk: (DONE, refused_new) (see above).");
         m.def("combat_k2_drain",
-              &dauntless::host::kbind::k2_drain,
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k2_drain");
+                  return dauntless::host::kbind::k2_drain();
+              },
               "Present the resting contacts queued for the drain, taken "
               "(the queue is left empty): after DONE, before combat_k2_end "
               "(k2_beams.h, RESTING CONTACTS; k2_present.h). Needs the "
@@ -27781,10 +27819,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "`flush_dwell`, then what the kernel took at contact time "
               "(k2_beams.h, K2Rest): level, iid (an InstanceId) or None.");
         m.def("combat_k2_end",
-              &dauntless::host::kbind::k2_end,
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k2_end");
+                  dauntless::host::kbind::k2_end();
+              },
               "End the session (it must have returned DONE).");
         m.def("combat_k2_abandon",
-              &dauntless::host::kbind::k2_abandon,
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k2_abandon");
+                  dauntless::host::kbind::k2_abandon();
+              },
               "End the session whatever its state (exception path).");
         m.def("combat_k2_open", &dauntless::host::kbind::k2_open);
         m.def("combat_k2_counts", &dauntless::host::kbind::k2_counts);
@@ -27798,7 +27842,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "[(bank, target, bubble, tier), ...]: the damage pulses the "
               "last DONE record carried (THE DAMAGE PULSE; for the "
               "differentials' tallies).");
-        m.def("combat_k2_take_hits", &dauntless::host::kbind::k2_take_hits,
+        m.def("combat_k2_take_hits",
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k2_take_hits");
+                  return dauntless::host::kbind::k2_take_hits();
+              },
               "The damage pulses the records returned since the last call "
               "carried (THE DAMAGE PULSE).");
         m.add_object("combat_dmg_set_condition",
@@ -28147,7 +28195,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("trace") = false,
               "The session's walk: (DONE, writes, expired, hits, refused_new); "
               "writes is None unless `trace` (the tests' seam).");
-        m.def("combat_k3_end", &dauntless::host::kbind::k3_end,
+        m.def("combat_k3_end",
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k3_end");
+                  dauntless::host::kbind::k3_end();
+              },
               "End the session (it must have returned DONE).");
         m.def("combat_k3_apply_hits",
               [](const py::dict& pulse) {
@@ -28157,7 +28209,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("pulse"),
               "Apply the last DONE's hits (THE HITS): (hits applied, "
               "[refusal name counted for the first time, ...]).");
-        m.def("combat_k3_abandon", &dauntless::host::kbind::k3_abandon,
+        m.def("combat_k3_abandon",
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k3_abandon");
+                  dauntless::host::kbind::k3_abandon();
+              },
               "End the session whatever its state (exception path).");
         m.def("combat_k3_open", &dauntless::host::kbind::k3_open);
         m.def("combat_k3_counts", &dauntless::host::kbind::k3_counts);
