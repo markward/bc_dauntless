@@ -391,11 +391,11 @@ def test_a_nan_hull_box_half_extent_picks_the_references_face(monkeypatch):
     """_hull_box_for rejects only a half-extent <= 0, so a NaN one keeps
     the box (its deltas NaN: the last face); the native face choice reads
     it the same way (final review M-1). The reference: the Python damage
-    path, every native entry refusing (k1_fight.refuse_native_damage)."""
-    from tests.helpers.k1_fight import refuse_native_damage
+    path, every native entry refusing (tests/helpers/oracle_apply_hit.py)."""
+    from tests.helpers import oracle_apply_hit
     box = ((0.0, 0.0, 0.0), (float("nan"), 1.0, 1.0))
     with monkeypatch.context() as mp:
-        refuse_native_damage(mp)
+        oracle_apply_hit.install(mp)
         off = _faces_after_one_hit(box)
     on = _faces_after_one_hit(box)
     assert nc.damage_counts()["hits"] == 1

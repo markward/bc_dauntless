@@ -547,10 +547,10 @@ def test_damage_held_across_a_sessions_end_keeps_its_order(arm, delivered,
     refused call takes) and native damage, whose entries name objects by
     mirror handle."""
     from engine.appc import native_combat as nc
-    from tests.helpers.k1_fight import refuse_native_damage
+    from tests.helpers import oracle_apply_hit
     nc.configure({})
     if arm == "python":
-        refuse_native_damage(monkeypatch)
+        oracle_apply_hit.install(monkeypatch)
     before = nc.damage_counts()["hits"]
     ship = _ship()
     ship.SetSplashDamage(100.0, 5.0)
@@ -600,12 +600,12 @@ def test_the_tick_boundary_is_timed_as_sim_effects_in_both_damage_arms(
     """Ruling I2: a tick's hits report under "sim.effects" once per tick,
     the scope's exit flush (the boundary after it is then empty), whether
     the hit took the Python damage path (the frozen reference,
-    k1_fight.refuse_native_damage) or the native one -- so "sim.combat" is
+    tests/helpers/oracle_apply_hit.py) or the native one -- so "sim.combat" is
     like for like. WEAPON_HIT's delivery is native (C runtime phase 2 Task
     12): its ET_WEAPON_HIT post samples the scope stack."""
     from engine import host_loop
     from engine.appc import native_combat as nc
-    from tests.helpers.k1_fight import refuse_native_damage
+    from tests.helpers import oracle_apply_hit
     fp = profiler
     stacks = []
 
@@ -617,7 +617,7 @@ def test_the_tick_boundary_is_timed_as_sim_effects_in_both_damage_arms(
     nc.reset()
     nc.configure({})
     if not native:
-        refuse_native_damage(monkeypatch)
+        oracle_apply_hit.install(monkeypatch)
     try:
         ship = _ship()
         fp.begin_frame()

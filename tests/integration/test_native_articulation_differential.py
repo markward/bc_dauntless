@@ -2,11 +2,12 @@
 App layer Stage 3c, Task 12; spec docs/superpowers/specs/
 2026-11-14-native-app-stage3c-motion-design.md sections 6.1, 6.5, 6.6).
 
-Two fresh loads of the posed fight (tests/helpers/posed_fight.py): the
-reference arm (posed_fight.ORACLE) runs
-``tests/helpers/oracle_articulation.py`` (the Python ``tick_ship`` as it
-stood, installed in place of the native piece), the native arm runs the
-articulation piece at the end of ``subsystems::run``. The scene carries:
+A fresh load of the posed fight (tests/helpers/posed_fight.py), the native
+arm running the articulation piece at the end of ``subsystems::run``, is
+held to the recorded fight of the reference arm, which ran the frozen
+Python ``tick_ship`` in its place (hygiene slice 2.3:
+tests/fixtures/fight_articulation_vectors.json.gz, recorded at 2f384da93).
+The scene carries:
 
 * a Bird of Prey whose target is taken away and given back every
   ``TOGGLE_EVERY`` ticks (its wings always on the way somewhere), and one
@@ -16,12 +17,11 @@ articulation piece at the end of ``subsystems::run``. The scene carries:
   stepped red -> yellow -> green -> red, so the player rule picks every state;
 * the dev override applied mid-run ("warp") and released.
 
-After every tick, every ship's articulation state must be the same bits in
-both arms: each part's current pose and its transition (pose0, state, u,
-duration), read from the Python dicts in the reference arm and from the C++
-state in the native arm (whose Python dicts, the temporary read-back until
-Task 13, must equal it too), and the mirror's derived ``has_posed_parts``
-and pose table. Everything posed_fight records is compared as well.
+After every tick, every ship's articulation state must be the recorded
+bits: each part's current pose and its transition (pose0, state, u,
+duration), read through the Python getters (which the native arm checks
+against the C++ state), and the mirror's derived ``has_posed_parts`` and
+pose table. Everything posed_fight records is held as well.
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
@@ -39,7 +39,7 @@ from engine.appc import native_subsystems
 from tests.helpers import bc_assets, oracle_articulation
 from tests.helpers import fight_vectors as fv
 from tests.helpers.k3_fight import trace as k3_trace
-from tests.helpers.posed_fight import ON, ORACLE, PosedFight
+from tests.helpers.posed_fight import ON, PosedFight
 from tests.helpers import art_members
 
 pytestmark = pytest.mark.skipif(
@@ -136,7 +136,6 @@ class _Arm:
         articulated_part.restore({**articulated_part.snapshot(),
                                   leaf: (_player_part(),)})
         player.SetAlertLevel(App.ShipClass.GREEN_ALERT)
-        # posed_fight's ORACLE arm installs oracle_articulation itself.
 
     def before_tick(self, scene):
         tick = scene.tick
@@ -202,19 +201,11 @@ def test_articulation_bit_exact(monkeypatch):
         got["nat"] = _run(monkeypatch, ON)
         return _trace(got["nat"])
 
-    def reference():
-        ref = _run(monkeypatch, ORACLE)
-        # The oracle's own tick_ship ran in the reference: no articulation
-        # count (its oracle stepped), nothing refused.
-        assert ref.counts["articulation"] == 0, ref.counts
-        assert not any(ref.refusals.values()), ref.refusals
-        return _trace(ref)
-
     # tests/fixtures/fight_articulation_vectors.json.gz: the reference
-    # arm's fight (posed_fight.ORACLE, the articulation step's frozen
-    # oracle among them) recorded while the two agreed
-    # (tests/helpers/fight_vectors.py).
-    fv.hold("articulation", "bit_exact", live, reference)
+    # arm's fight (the articulation step's frozen oracle among the
+    # reference's) recorded at 2f384da93 while the two agreed
+    # (tests/helpers/fight_vectors.py; replay only).
+    fv.hold("articulation", "bit_exact", live)
     nat = got["nat"]
     nat_counts, nat_refusals = nat.counts, nat.refusals
     assert len(nat.rows) == TICKS

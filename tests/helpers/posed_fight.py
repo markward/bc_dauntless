@@ -48,13 +48,15 @@ certain:
   exactly Python's value -- the severed wing's mounts their REST point
   (Review Focus 2) -- without any re-resolution.
 
-Per tick both arms record everything tests/helpers/k3_fight.py's Recorder
+Per tick the fight records everything tests/helpers/k3_fight.py's Recorder
 records (torpedoes, ships, eligibility, latches, incoming table, the call
 and event logs), and through its `extra` hook: every weapon system's and
 weapon's fire-control state, every posed ship's articulation state, part
 poses and detached parts, and the world mount position of every subsystem
 of every posed ship (Python's, by .hex() -- the native arm also asks the kernel's own
-`mount_position` for each and requires the same bits).
+`mount_position` for each and requires the same bits). The native fight is
+held to the reference arm's recorded one (:func:`native`; hygiene slice
+2.3, recorded at 2f384da93).
 """
 from tests.helpers import sub_members as _sm
 import math
@@ -89,7 +91,6 @@ from tests.helpers import driver_hooks  # noqa: E402
 from tests.helpers import oracle_articulation
 from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
-from tests.helpers.k1_fight import install_oracles, native_damage_done
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     check_no_refusals, face, fire, hx,
                                     posed_branches, posed_fallbacks,
@@ -100,15 +101,11 @@ from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
 from tests.helpers import art_members
 
 TICKS = 660
-#: The arms, told apart by identity (distinct empty environments: there is
-#: no switch since Stage 3b). ON: every kernel native.
+#: The native arm's configure() environment (an empty one: there is no
+#: switch since Stage 3b): every kernel native. (The reference arm, ORACLE,
+#: is deleted in hygiene slice 2.3: its fights are recorded vectors,
+#: :func:`native`.)
 ON = {}
-#: The reference arm (Stage 3b, Task 5): K0, K2, K3 and K4 run by their
-#: frozen oracles (tests/helpers/oracle_k*.py) and the engine's live Python
-#: damage path in place of the native chain (k1_fight.ORACLE,
-#: install_oracles), and the articulation step by its frozen oracle
-#: (tests/helpers/oracle_articulation.py; Stage 3c Task 12).
-ORACLE = {}
 RADIUS = 4.0            # combat_stress's nominal hull (headless only)
 
 CRUISE_BOP, SWING_BOP = "Enemy-B", "Enemy-4"
@@ -349,11 +346,6 @@ class PosedFight:
         # arms; no row records it.
         assert _h.combat_dump(
             state_probe.read(swing, "handle"))["has_target"] == 1
-        if env is ORACLE:
-            install_oracles(mp)
-            # The articulation step's frozen oracle too (Stage 3c Task 12):
-            # the reference arm steps every ship's parts in Python.
-            oracle_articulation.install(mp)
         self.systems = [g for s in self.ships for g in groups(s)]
         self.weapons = [g.GetWeapon(i) for g in self.systems
                         for i in range(g.GetNumWeapons())]
@@ -837,9 +829,7 @@ class PosedFight:
         p_op = 0.08 * ticks_per_frame
         # The fight's damage only: since Stage 7a the mirror is live through
         # the load (configure before the load, as production), so the load's
-        # and the realize's own condition writes count natively in both
-        # arms. The oracle arm's claim ("the native chain did nothing") is
-        # about the fight, after install_oracles.
+        # and the realize's own condition writes count natively.
         dmg_base = nc.damage_counts()
         while self.tick < ticks:
             if rng.random() < p_op:
@@ -884,7 +874,8 @@ def ws_weapons(system):
 
 
 #: The scene stats only the native arm counts (its checks of the kernel's
-#: own answers): 0 in the reference arm, so never part of a trace.
+#: own answers): they were 0 in the reference arm, so never part of a
+#: trace.
 NATIVE_STATS = ("stale_seen", "record_resolves", "mount_checks",
                 "emitter_checks")
 
@@ -904,8 +895,8 @@ def trace(scene):
 
 def fight(monkeypatch, env, ticks_per_frame, seed, r=None, ticks=TICKS,
           setup=None, before_tick=None):
-    """One arm's posed fight, closed. `setup(scene, mp)` runs before the
-    native switch is set, `before_tick(scene)` after each tick's beats."""
+    """One posed fight, closed. `setup(scene, mp)` runs before the step
+    memo is forgotten, `before_tick(scene)` after each tick's beats."""
     with monkeypatch.context() as mp:
         scene = PosedFight(mp, env, seed, r=r, setup=setup)
         try:
@@ -915,26 +906,14 @@ def fight(monkeypatch, env, ticks_per_frame, seed, r=None, ticks=TICKS,
             scene.close()
 
 
-def check_reference(ref):
-    """What the reference arm showed of itself: fire control native in
-    both arms (fire control native only, M9), K2 and K3 the frozen
-    oracles', the damage the frozen Python path's (k1_fight.
-    install_oracles), its native-only stats 0."""
-    assert ref.counts.get("k3_runs", 0) == 0, ref.counts
-    assert ref.counts["k1_records"] > 0, ref.counts
-    assert ref.counts["k2_records"] == 0, ref.counts
-    assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
-    assert {k: ref.stats[k] for k in NATIVE_STATS} == dict.fromkeys(
-        NATIVE_STATS, 0), ref.stats
-
-
 def native(monkeypatch, case, ticks_per_frame, seed, r=None, ticks=TICKS,
            setup=None, before_tick=None, family="posed", traced=trace):
     """The native posed fight, held to `case` of
     tests/fixtures/fight_<family>_vectors.json.gz: the reference arm's
-    fight (ORACLE) recorded while the two agreed
-    (tests/helpers/fight_vectors.py). `traced(scene)`: the arm's
-    fight_vectors.Trace (default :func:`trace`)."""
+    fight (the kernels' and the articulation step's frozen oracles, the
+    frozen Python damage path) recorded at 2f384da93 while the two agreed
+    (tests/helpers/fight_vectors.py; replay only). `traced(scene)`: the
+    arm's fight_vectors.Trace (default :func:`trace`)."""
     from tests.helpers import fight_vectors as fv
     got = {}
 
@@ -943,13 +922,7 @@ def native(monkeypatch, case, ticks_per_frame, seed, r=None, ticks=TICKS,
                            ticks=ticks, setup=setup, before_tick=before_tick)
         return traced(got["nat"])
 
-    def reference():
-        ref = fight(monkeypatch, ORACLE, ticks_per_frame, seed, r=r,
-                    ticks=ticks, setup=setup, before_tick=before_tick)
-        check_reference(ref)
-        return traced(ref)
-
-    fv.hold(family, case, live, reference)
+    fv.hold(family, case, live)
     return got["nat"]
 
 
@@ -1008,7 +981,7 @@ def check_posed(nat):
     # ... and their presentation was compared (per tick, compare_calls).
     assert presented(nat.rec.calls) > 0
     # The scene was what it claims (the reference arm's alike: the stats
-    # but the native arm's own checks are in the trace).
+    # but the native arm's own checks are in the recorded trace).
     s = nat.stats
     assert s["cruise_ticks"] > 0.5 * TICKS, s       # settled in cruise
     assert s["swing_moving"] > 0.3 * TICKS, s       # always swinging

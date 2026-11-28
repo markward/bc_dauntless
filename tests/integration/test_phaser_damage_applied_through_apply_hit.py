@@ -94,12 +94,15 @@ def test_phaser_hit_point_comes_from_host_ray_trace_mesh(galaxy_red, monkeypatch
 
     The Python loop body's, now K2's frozen oracle (tests/helpers/
     oracle_k2.py, installed with the other oracles and the Python damage
-    path: k1_fight.install_oracles): the native kernel obeys neither a
+    path, oracle_apply_hit): the native kernel obeys neither a
     patched trace nor a spy on apply_hit (the Appc contract, Stage 3b §4.2;
     test_native_k2_refusals)."""
     from engine import host_io
-    from tests.helpers.k1_fight import install_oracles
-    install_oracles(monkeypatch)
+    from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k2,
+                               oracle_k3, oracle_k4)
+    for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+                   oracle_apply_hit):
+        oracle.install(monkeypatch)
     ship = galaxy_red
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):

@@ -182,8 +182,8 @@ def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
     # write has no Python body since C runtime phase 2 Task 9: its entries
     # (COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS) are the native
     # chain's, re-posted as such.
-    from tests.helpers.k1_fight import refuse_native_damage
-    refuse_native_damage(monkeypatch)
+    from tests.helpers import oracle_apply_hit
+    oracle_apply_hit.install(monkeypatch)
     ship = _ship()
     scratch_set.AddObjectToSet(ship, "Keldon")
     ship.SetSplashDamage(10.0, 1.0)

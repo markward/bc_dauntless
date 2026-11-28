@@ -733,7 +733,6 @@ def test_the_vfx_feed_reads_the_view_then_the_origin(monkeypatch):
 # (tests/helpers/render_golden.py): UPDATE_RENDER_GOLDEN=1 fails.
 
 from tests.helpers import render_golden  # noqa: E402
-from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from tests.host.test_native_beam_feed import (  # noqa: E402
     _record_or_check, golden_beam_frame)
 from tests.helpers import obj_members  # noqa: E402
@@ -882,9 +881,9 @@ KNOBS = {"TORPEDO_BRIGHTNESS": 0.7, "_TORPEDO_LIGHT_RADIUS_SCALE": 20.0,
 #
 # Task 1 recorded these frames from the Python builders, while the native
 # feeds of the day handed exactly those frames back to Python. They now
-# answer every case natively: no frame differs, with the kernels, with their
-# frozen oracles (tests/helpers/oracle_k*.py: K0, K2, K3 and K4 run in
-# Python, the feeds stay native; Stage 3b, Task 5).
+# answer every case natively: no frame differs. (Until hygiene slice 2.3 a
+# second run drew them with the kernels' frozen oracles in the kernels'
+# place, Stage 3b Task 5; that arm is deleted.)
 
 NON_SHIP = range(10, 30)
 LATE_BUMP = 40
@@ -894,15 +893,12 @@ EDGE_FRAMES = 60
 BOP, BOP_FIRER = "Enemy-4", "Friend-1"
 
 
-def _edge_fixture(monkeypatch, host, oracles=False):
-    """The edge scene, with the kernels' oracles in place when `oracles`,
-    BEFORE any of the scene's projectiles exist or a shot is fired."""
+def _edge_fixture(monkeypatch, host):
+    """The edge scene."""
     _first_torpedo_id(monkeypatch)
     scene = _Scene(monkeypatch, host, ON)
     ts = None
     try:
-        if oracles:
-            install_oracles(monkeypatch)
         ts = TorpedoScene(scene)
         ts._open_fire()
         for _ in range(30):
@@ -917,11 +913,6 @@ def _edge_fixture(monkeypatch, host, oracles=False):
 @pytest.fixture
 def edge_scene(monkeypatch, host):
     yield from _edge_fixture(monkeypatch, host)
-
-
-@pytest.fixture
-def edge_scene_oracles(monkeypatch, host):
-    yield from _edge_fixture(monkeypatch, host, oracles=True)
 
 
 def _lit_at(system, target):
@@ -1050,11 +1041,3 @@ def _check_edge_frames(ts):
 
 def test_edge_cases_match_the_golden(edge_scene):
     _check_edge_frames(edge_scene)
-
-
-def test_feeds_draw_natively_with_the_kernels_oracles(edge_scene_oracles):
-    from tests.helpers import oracle_k2
-    assert nc.k2_phasers.__module__ == oracle_k2.__name__
-    _check_edge_frames(edge_scene_oracles)
-
-

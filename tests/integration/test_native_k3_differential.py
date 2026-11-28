@@ -2,13 +2,14 @@
 frozen Python oracles in a real torpedo fight (native combat phase 3,
 Task 6; spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md
 §7; plan docs/superpowers/plans/2026-11-01-native-combat-k3-k4.md; native
-App layer Stage 3b, Task 5: the reference arm is the oracles').
+App layer Stage 3b, Task 5: the reference arm is the oracles'; hygiene
+slice 2.3: the reference arm's fights are recorded vectors,
+tests/fixtures/fight_k3_vectors.json.gz, recorded at 2f384da93).
 
-Two fresh loads of combat_stress -- the reference (the oracle arm,
-``k1_fight.ORACLE``: native combat on, with K0, K2, K3 and K4 run by their
-frozen oracles, tests/helpers/oracle_k*.py, where the engine runs the
-kernels) and native (K4 decides ``cb.eligibility``, K3 ``cb.projectiles``)
--- each with K1 and native can_detect under them, grown into a three-frame
+A fresh load of combat_stress, native (K4 decides ``cb.eligibility``, K3
+``cb.projectiles``, with K1 and native can_detect under them), is held to
+the recorded fight of the reference (K0, K2, K3 and K4 run by their frozen
+oracles where the engine runs the kernels), grown into a three-frame
 fight:
 
 * QuickBattleRegion: the player and 8 AI ships on combat_stress's ring
@@ -43,10 +44,11 @@ K4: max_count is raised to 11 (player + the 8 ring ships + 2: the engine's
 falls inside the cross-frame ships -- all prox 0, all the same
 size: an exact tie every tick, which only the ``id()`` tie-break decides.
 
-Per tick both arms record everything tests/helpers/k3_fight.py lists (every
-torpedo by .hex(), every ship, ``damage_eligibility._current``, every
-can_detect latch, the incoming-torpedo table) and the full call and event
-logs; they must be equal. The native arm's kernel records are tallied, and
+Per tick the native arm records everything tests/helpers/k3_fight.py lists
+(every torpedo by .hex(), every ship, ``damage_eligibility._current``,
+every can_detect latch, the incoming-torpedo table) and the full call and
+event logs; they must equal the recorded reference (k3_fight.trace). The
+native arm's kernel records are tallied, and
 every branch spec §7 lists must have happened IN THE KERNEL.
 """
 from tests.helpers import ship_members
@@ -77,8 +79,6 @@ from engine.core.loop import TICK_DELTA
 from engine.systems import frames
 from tests.helpers import bc_assets, headless_mission, oracle_k4
 from tests.helpers import driver_hooks  # noqa: E402
-from tests.helpers.k1_fight import (ORACLE, install_oracles,
-                                    native_damage_done)
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     check_no_refusals,
@@ -241,8 +241,6 @@ class _Scene:
         nc.configure(env)
         assert nc._h.combat_live()
         self.native = env is ON
-        if env is ORACLE:
-            install_oracles(mp)
         self.torpedo_systems = [s.GetTorpedoSystem() for s in self.ships
                                 if s.GetTorpedoSystem() is not None]
         self.cloakers = [s for s in self.ships
@@ -444,7 +442,7 @@ class _Scene:
     def run(self, ticks_per_frame, ticks=TICKS, before_tick=None):
         # The fight's damage only (as k1_fight.Scene.run, Stage 7a: the
         # mirror is live through the load, so the load's own condition
-        # writes count natively in both arms).
+        # writes count natively).
         dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         beat_rng = random.Random(SEED + 1)
@@ -496,11 +494,11 @@ def _fight(monkeypatch, env, odd_hull_box, ticks_per_frame, ticks,
 
 
 def _native(monkeypatch, case, odd_hull_box, ticks_per_frame, ticks=TICKS,
-            before_tick=None, registered=False):
+            before_tick=None):
     """The native fight, held to `case` of
-    tests/fixtures/fight_k3_vectors.json.gz: the reference arm's fight
-    (k1_fight.ORACLE) recorded while the two agreed
-    (tests/helpers/fight_vectors.py)."""
+    tests/fixtures/fight_k3_vectors.json.gz: the reference arm's fight (the
+    kernels' frozen oracles) recorded at 2f384da93 while the two agreed
+    (tests/helpers/fight_vectors.py; replay only)."""
     got = {}
 
     def live():
@@ -508,19 +506,7 @@ def _native(monkeypatch, case, odd_hull_box, ticks_per_frame, ticks=TICKS,
                             ticks, before_tick)
         return k3_trace(got["nat"].rec)
 
-    def reference():
-        ref = _fight(monkeypatch, ORACLE, odd_hull_box, ticks_per_frame,
-                     ticks, before_tick)
-        assert ref.counts.get("k3_runs", 0) == 0, ref.counts
-        assert ref.counts.get("k4_runs", 0) == 0, ref.counts
-        # The reference's damage was Python's: the native chain did
-        # nothing there (install_oracles makes its entries refuse).
-        assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
-        if registered:
-            check_registered(ref.rec)
-        return k3_trace(ref.rec)
-
-    fv.hold("k3", case, live, reference)
+    fv.hold("k3", case, live)
     return got["nat"]
 
 
@@ -545,7 +531,7 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
     t0 = time.perf_counter()
     nat = _native(monkeypatch, odd_hull_box=odd_hull_box,
                   case="headless/tpf%d" % ticks_per_frame,
-                  ticks_per_frame=ticks_per_frame, registered=True)
+                  ticks_per_frame=ticks_per_frame)
     elapsed = time.perf_counter() - t0
     n = nat.rec.tally.n
     k3_why, k4_why = _refusals(nat.counts)
@@ -602,7 +588,8 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
 def test_two_hits_on_one_ship_same_tick(monkeypatch, odd_hull_box):
     """Two shots reach one ship in the same tick, from either side: both are
     hits (the world is static for the walk: the second is decided before the
-    first is applied), applied in list order, in both arms. A third shot,
+    first is applied), applied in list order, as the reference arm did
+    (recorded). A third shot,
     launched FIRST, reaches its TTL in that same tick: it leaves flight
     before both hits (update_all's `expired` holds the TTL expiries, in list
     order, ahead of the hits)."""

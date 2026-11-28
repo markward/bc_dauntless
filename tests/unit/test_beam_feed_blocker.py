@@ -5,7 +5,8 @@ case 11).
 The scene is Task 2's (tests/integration/test_beam_blocking_python.py):
 shooter at the origin, blocker 50 GU up +Y, target 100 GU up +Y, in the
 viewed set. The Python phaser step runs -- K2's frozen oracle
-(tests/helpers/oracle_k2.py, installed by k1_fight.install_oracles) -- and
+(tests/helpers/oracle_k2.py, installed with the other kernels' oracles and
+the frozen Python damage path) -- and
 its `_phaser_contact` (spied) receives the contact it lands; then
 the native beam feed (native_combat.beam_feed, no Python copy) draws the
 same bank. Headless the native mesh trace never hits, so the blocker is a
@@ -33,7 +34,6 @@ from engine.systems import frames
 from tests.helpers import native_render_feeds
 from tests.helpers import oracle_k2
 from tests.helpers.beams import prime_lit_banks
-from tests.helpers.k1_fight import install_oracles
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers.native_render_feeds import beam_dict, f32
 from tests.helpers.viewed_set import viewed  # noqa: F401  (fixture)
@@ -77,9 +77,13 @@ class Scene:
 @pytest.fixture
 def scene(viewed, monkeypatch):
     # The Python phaser step, K2's frozen oracle with the other oracles and
-    # the Python damage path (k1_fight.install_oracles; the mirror stays
+    # the frozen Python damage path (oracle_apply_hit; the mirror stays
     # live: the feed reads it).
-    install_oracles(monkeypatch)
+    from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k3,
+                               oracle_k4)
+    for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+                   oracle_apply_hit):
+        oracle.install(monkeypatch)
     frames.reset_render_origin()
     s = Scene()
     s.set = viewed

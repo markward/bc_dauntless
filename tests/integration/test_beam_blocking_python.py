@@ -3,9 +3,9 @@
 Spec: docs/superpowers/specs/2026-11-11-beam-blocking-design.md section 5.
 Shooter at the origin, blocker 50 GU up +Y, target 100 GU up +Y. The Python
 phaser step runs -- K2's frozen oracle (tests/helpers/oracle_k2.py),
-installed with the other oracles and the Python damage path by
-k1_fight.install_oracles, there being no switch since native App layer
-Stage 3b; the mesh trace is faked (``host_io.ray_trace_mesh``) so each test
+installed with the other oracles and the frozen Python damage path by the
+scene fixture, there being no switch since native App layer Stage 3b; the
+mesh trace is faked (``host_io.ray_trace_mesh``) so each test
 says what is hit.
 """
 from tests.helpers import sub_members as _sm
@@ -20,8 +20,8 @@ from engine.appc.planet import Planet
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, PhaserBank, PhaserSystem
 from tests.helpers.beams import prime_lit_banks
-from tests.helpers import oracle_k2
-from tests.helpers.k1_fight import install_oracles
+from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k2,
+                           oracle_k3, oracle_k4)
 from tests.helpers import ship_members
 
 DT = 1.0 / 60.0
@@ -55,7 +55,9 @@ class Scene:
 
 @pytest.fixture
 def scene(monkeypatch):
-    install_oracles(monkeypatch)
+    for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+                   oracle_apply_hit):
+        oracle.install(monkeypatch)
     _events.clear()
     s = Scene()
     s.set = App.SetClass_Create()

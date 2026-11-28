@@ -16,15 +16,12 @@ A headless GameLoop tick is the boundary the death check runs at
 (engine/appc/death_check.py), and where a write's events reach their
 handlers (native damage M2).
 
-Every beat runs twice, final review M-3: as the Python reference and with
-the native hit and condition chain. The reference (native App layer Stage
-3b, Task 5: no longer ``DAUNTLESS_NATIVE_COMBAT=0``) runs the kernels' frozen
-oracles (tests/helpers/oracle_k*.py) in place of K0, K2, K3 and K4, and the
-engine's live Python damage path in place of the native chain: its entries
-(``native_combat.apply_hit``, ``damage_system``) refuse every call, so the
-body a refused call takes answers it (spec
-2026-11-13-native-app-stage3b-weapons-design.md §4.5); a condition write has
-no Python body since C runtime phase 2 Task 9 and is native in both arms.
+Every beat runs with the native hit and condition chain. (It ran twice
+until hygiene slice 2.3, final review M-3: also as the Python reference,
+the kernels' frozen oracles and the frozen Python damage path. That arm
+tested the frozen copies against the same beats; it is deleted with the
+two-arm fights' reference arm, and the native arm here makes the same
+assertions on the engine.)
 """
 import sys
 
@@ -35,7 +32,6 @@ from engine.appc import combat
 from engine.appc import native_combat as nc
 from engine.appc.math import TGPoint3
 from tests.helpers import headless_mission
-from tests.helpers.k1_fight import install_oracles, native_damage_done
 
 E3M1 = "Maelstrom.Episode3.E3M1.E3M1"
 E3M5 = "Maelstrom.Episode3.E3M5.E3M5"
@@ -44,38 +40,31 @@ E7M2 = "Maelstrom.Episode7.E7M2.E7M2"
 E8M2 = "Maelstrom.Episode8.E8M2.E8M2"
 
 
-@pytest.fixture(autouse=True, params=("python", "native"))
-def arm(request, monkeypatch):
-    """The Python reference (the oracles and the Python damage path, for
-    the life of the test) and native. _load's nc.configure() runs AFTER the
-    mission's own creation-time script writes (they happen inside
+@pytest.fixture(autouse=True, params=("native",))
+def arm(request):
+    """The native hit and condition chain. _load's nc.configure() runs AFTER
+    the mission's own creation-time script writes (they happen inside
     headless_mission.load, with native still off), so those are never
     counted; a beat that wants the native chain counted must write after
     _load. Repairs run in the native subsystem stage and are deliberately
-    not counted either. Native, the native chain must have done some of the
-    work; the reference, none."""
-    native = request.param == "native"
+    not counted either. The native chain must have done some of the
+    work."""
     if not (not nc.missing_bindings()):
         pytest.skip("native combat bindings not built")
     nc.reset()
-    if not native:
-        install_oracles(monkeypatch)    # the damage entries refuse too
     yield request.param
     counts = nc.damage_counts()
-    done = native_damage_done(counts)
-    if native:
-        # A condition write is the native chain's in both arms (C runtime
-        # phase 2 Task 9): a beat of scripted condition writes alone counts.
-        assert done + counts["conditions"] > 0, counts
-    else:
-        assert done == 0, counts
+    # A condition write is the native chain's (C runtime phase 2 Task 9): a
+    # beat of scripted condition writes alone counts.
+    done = counts["hits"] + counts["damage_systems"] + counts["conditions"]
+    assert done > 0, counts
     nc.reset()
 
 
 def _load(name):
     """headless_mission.load on a fresh import of the mission module: its
-    globals (E7M1's bStarbaseCollision) would otherwise carry one arm's
-    beat into the other's."""
+    globals (E7M1's bStarbaseCollision) would otherwise carry one test's
+    beat into the next's."""
     sys.modules.pop(name, None)
     loaded = headless_mission.load(name)
     nc.configure()
@@ -244,10 +233,9 @@ def test_e3m1_a_knocked_out_ship_is_repaired_and_nobody_dies():
     assert _alive(geronimo) and geronimo.IsInvincible()
 
 
-# The native arm only (T20 slice 20-J): the collision stage's damage entries
-# are C in every arm (collision_stops.h THE DAMAGE ENTRY; no Python body), so
-# a Python-reference arm cannot take them. Before, the deleted Python pair
-# loop called combat.apply_hit, which the reference arm's oracles answered.
+# The collision stage's damage entries are C (T20 slice 20-J:
+# collision_stops.h THE DAMAGE ENTRY; no Python body). Before, the deleted
+# Python pair loop called combat.apply_hit.
 @pytest.mark.parametrize("arm", ["native"], indirect=True)
 def test_e3m1_a_collision_damages_the_invincible_player():
     """StartSimulation makes the player invincible and installs

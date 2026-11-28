@@ -297,7 +297,7 @@ class _K0Scene(k1d._Scene):
         import random
         # The fight's damage only (as k1_fight.Scene.run, Stage 7a: the
         # mirror is live through the load, so the load's own condition
-        # writes count natively in both arms).
+        # writes count natively).
         dmg_base = nc.damage_counts()
         rng = random.Random(k1d.SEED)
         while self.tick < ticks:
@@ -363,10 +363,10 @@ def _typed(scene, rows):
 
 
 def _trace(scene):
-    """K1's record, every event, the presentation (k1_fight.trace's
-    streams, ET_CHARGE_TOGGLE by name: _typed), and K0's own: per tick the
-    clock and every weapon's state, the K0 events and the launches with
-    their ships' state."""
+    """K1's record, every event (ET_CHARGE_TOGGLE by name: _typed), the
+    queued rows, the presentation calls (k3_fight.compare_calls' view), and
+    K0's own: per tick the clock and every weapon's state, the K0 events and
+    the launches with their ships' state."""
     tr = fv.Trace()
     tr.per_tick("row", scene.log)
     tr.stream("events", _typed(scene, scene.events), 3)
@@ -383,7 +383,7 @@ def _native(monkeypatch, case, ticks_per_frame, seed, ops=OPS,
     """The native fight, held to `case` of
     tests/fixtures/fight_k0_vectors.json.gz: the reference arm's fight (K0's
     frozen oracle and the other kernels') recorded at 11fc54a23 while the
-    two agreed (tests/helpers/fight_vectors.py)."""
+    two agreed (tests/helpers/fight_vectors.py; replay only)."""
     got = {}
 
     def live():
@@ -391,28 +391,10 @@ def _native(monkeypatch, case, ticks_per_frame, seed, ops=OPS,
                             mid_ops, ticks)
         return _trace(got["nat"])
 
-    def reference():
-        ref = _fight(monkeypatch, k1d.ORACLE, ticks_per_frame, seed, ops,
-                     mid_ops, ticks)
-        _check_reference_arm(ref, ticks)
-        return _trace(ref)
-
-    fv.hold("k0", case, live, reference)
+    fv.hold("k0", case, live)
     nat = got["nat"]
     k1d.check_arm(nat)
     return nat
-
-
-def _check_reference_arm(ref, ticks):
-    """What the reference arm showed of itself: K0's oracle stood in (no
-    K0 step), the damage was Python's, its scopes opened and delivered."""
-    assert ref.counts["k0_steps"] == 0, ref.counts
-    assert k1d.native_damage_done(ref.damage_counts) == 0, ref.damage_counts
-    assert ref.queued.owned_fires > 0, ref.queued.owned_fires
-    e = ref.effects
-    assert e["delivered"] > e["damage"], e
-    assert e["skipped_gone"] == e["failed"] == 0, e
-    assert ref.scopes.opened == ticks, ref.scopes.opened
 
 
 def _check_native_ran(nat, ticks=TICKS):

@@ -61,9 +61,9 @@ from engine.appc import articulation  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from tests.helpers import oracle_k0  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
-from tests.helpers.k1_fight import install_oracles  # noqa: E402
+from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k2,  # noqa: E402
+                           oracle_k3, oracle_k4)
 from tests.helpers import game_clock  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
@@ -159,8 +159,10 @@ class World:
         assert nc._h.combat_live()
         if not native:
             # The reference arm (Stage 3b): the kernels' frozen oracles and
-            # the engine's Python damage path (k1_fight.install_oracles).
-            install_oracles(mp)
+            # the frozen Python damage path (oracle_apply_hit).
+            for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+                           oracle_apply_hit):
+                oracle.install(mp)
         self.native = native
         # The game clock itself (plan P2, B3): the K1 session reads it in C.
         self.clock = game_clock.pin(mp, 100.0)

@@ -1,9 +1,9 @@
-"""K2 beams are bit-identical to the frozen Python `cb.phasers` step
-(tests/helpers/oracle_k2.py) in a fight with REAL render instances (native
-combat phase 2, Task 6; plan
+"""K2 beams are bit-identical to the frozen Python `cb.phasers` step in a
+fight with REAL render instances (native combat phase 2, Task 6; plan
 docs/superpowers/plans/2026-10-31-native-combat-k2-beams.md; spec §7; map
 §8.3.1; native App layer Stage 3b, Task 5: the reference arm is the
-oracles').
+oracles'; hygiene slice 2.3: its fights are recorded vectors,
+tests/fixtures/fight_k2_vectors.json.gz, recorded at 2f384da93).
 
 The 1a/1b differentials are headless: `ship_instances` is None, so every
 beam lands on its aim point (no hull trace, no sphere tier), and no hull box
@@ -17,10 +17,10 @@ instance, seeds its radius from the model and caches its shield hull box
 TrackedInstances, so K2 traces natively through the renderer's own compiled
 trace.
 
-Two fresh loads -- the reference (the oracle arm, ``k1_fight.ORACLE``:
-native combat on, with K0, K2, K3 and K4 run by their frozen oracles,
-tests/helpers/oracle_k*.py, where the engine runs the kernels) and native --
-get the same seeded stream of public operations: fire, re-target,
+A fresh load, native, is held to the recorded fight of the reference (K0,
+K2, K3 and K4 run by their frozen oracles where the engine runs the
+kernels), which had the same seeded stream of public operations: fire,
+re-target,
 stop, single fire, systems off and on, damaged banks, ships moved and
 turned, shields off and on, cloaks started and stopped, a subsystem locked on
 a ship OTHER than the one fired at, Manual Aim on, moved and off, banks lit
@@ -35,22 +35,23 @@ beat (a lock astern, mid-beam: the partial pulse); a phaser system off for a
 stretch.
 
 RENDER SYNC. The trace reads `g_world` as last synced, not the sim pose
-(map §1.4, §8.3.9). Both arms sync at the same point of the same frame
+(map §1.4, §8.3.9). Every arm synced at the same point of the same frame
 sequence: at the top of each frame every realized ship's instance is set to
 host_loop's own `_ship_world_matrix` (what the realize path pushes); the
 ops that follow in that frame (moves, turns) are seen by the sim at once but
 by the trace only at the next frame's sync, so the trace runs on a stale
 pose for the rest of the frame, as it does live in a catch-up frame.
 
-After every tick the two arms compare (floats by .hex(), every other value
-with its type): every phaser bank's `_dwell`, `_firing`, `_target` and
+After every tick the native arm is held to the recorded reference (floats
+by .hex(), every other value with its type; the trace is _trace's): every phaser bank's `_dwell`, `_firing`, `_target` and
 `_beam_on_countdown`; every phaser system's held-fire state; every ship's
 death flag, hull condition and six shield faces; the ordered call log of
 every bank and phaser-system StopFiring that runs with a bank firing (an
 idle one is logged writes, round trips Tasks 2-3), every resting
 contact's inputs (the deleted hit_feedback.beam_contact's arguments, and
-the shields_block it acted on, from the oracle's rest_contact hook and the
-native drain's "k2_rest" report: k3_fight.spy_rest_contacts; a shielded one
+the shields_block it acted on, from the native drain's "k2_rest" report
+(the recording's from the oracle's rest_contact hook):
+k3_fight.spy_rest_contacts; a shielded one
 stands out of the compare), every hit VFX spawn and shield hit the hits
 make (the presentation, round trips Task 5; per tick as a multiset, since
 K2 presents resting contacts after the step's last record -- spec
@@ -111,8 +112,6 @@ from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers import effect_split, headless_mission  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
-from tests.helpers.k1_fight import (  # noqa: E402
-    ORACLE, install_oracles, native_damage_done)
 from tests.helpers.k3_fight import (  # noqa: E402
     capture_native_shield_hits, compare_calls, contact_row, presented,
     spy_hits, spy_presentation, spy_rest_contacts)
@@ -380,8 +379,6 @@ class _Scene:
         step_memo.forget()
         nc.configure(env)
         self.native = env is ON
-        if env is ORACLE:
-            install_oracles(mp)
         self.systems = [s.GetPhaserSystem() for s in self.ships
                         if s.GetPhaserSystem() is not None]
         self.banks = [g.GetWeapon(i) for g in self.systems
@@ -856,9 +853,7 @@ class _Scene:
 
     def run(self, ops, ticks_per_frame, ticks=TICKS, before_tick=None):
         # The fight's damage only (Stage 7a: reset() keeps the mirror live,
-        # so the load's and realize's own condition writes count natively
-        # in both arms; the oracle arm's "native chain did nothing" is the
-        # fight's, as tests/helpers/k1_fight.py counts it).
+        # so the load's and realize's own condition writes count natively).
         dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         instances = self.session.ship_instances
@@ -926,9 +921,7 @@ def _trace(scene):
 
 
 def _check_arm(arm):
-    """Each arm delivered its weapon events at the tick boundary: native
-    combat is on in both, the oracles' steps inside the tick's scope as
-    the kernels are."""
+    """The arm delivered its weapon events at the tick boundary."""
     e = arm.effects
     assert e["delivered"] > e["damage"], e
     assert e["skipped_gone"] == e["failed"] == 0, e
@@ -951,35 +944,21 @@ def _fight(monkeypatch, r, env, ticks_per_frame, ops, ticks, before_tick,
 def _native(monkeypatch, r, case, ticks_per_frame, ops=OPS, ticks=TICKS,
             before_tick=None, setup=None, extra=None):
     """The native fight, held to `case` of
-    tests/fixtures/fight_k2_vectors.json.gz: the reference arm's fight
-    (k1_fight.ORACLE) recorded while the two agreed
-    (tests/helpers/fight_vectors.py). `extra(scene)`: more values the
-    case holds, read after the fight."""
+    tests/fixtures/fight_k2_vectors.json.gz: the reference arm's fight (the
+    kernels' frozen oracles) recorded at 2f384da93 while the two agreed
+    (tests/helpers/fight_vectors.py; replay only). `extra(scene)`: more
+    values the case holds, read after the fight."""
     got = {}
-
-    def traced(scene):
-        tr = _trace(scene)
-        if extra is not None:
-            tr.at_end("extra", extra(scene))
-        return tr
 
     def live():
         got["nat"] = _fight(monkeypatch, r, ON, ticks_per_frame, ops, ticks,
                             before_tick, setup)
-        return traced(got["nat"])
+        tr = _trace(got["nat"])
+        if extra is not None:
+            tr.at_end("extra", extra(got["nat"]))
+        return tr
 
-    def reference():
-        ref = _fight(monkeypatch, r, ORACLE, ticks_per_frame, ops, ticks,
-                     before_tick, setup)
-        _check_arm(ref)
-        assert ref.counts.get("k2_records", 0) == 0, ref.counts
-        # The reference's damage was Python's: the native hit and
-        # DamageSystem did nothing there (install_oracles makes their
-        # entries refuse).
-        assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
-        return traced(ref)
-
-    fv.hold("k2", case, live, reference)
+    fv.hold("k2", case, live)
     nat = got["nat"]
     _check_arm(nat)
     assert nat.counts["k2_records"] > 0, nat.counts

@@ -68,8 +68,8 @@ from engine.appc.ships import ShipClass  # noqa: E402
 from engine.core import ids  # noqa: E402
 from engine.systems import frames  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
-from tests.helpers import oracle_k3  # noqa: E402
-from tests.helpers.k1_fight import install_oracles  # noqa: E402
+from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k2,  # noqa: E402
+                           oracle_k3, oracle_k4)
 from tests.helpers import game_clock  # noqa: E402
 from tests.helpers.k3_fight import spy_hits, spy_k3_hits  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
@@ -131,8 +131,10 @@ class World:
         assert nc._h.combat_live()
         if not native:
             # The reference arm (Stage 3b): the kernels' frozen oracles and
-            # the engine's Python damage path (k1_fight.install_oracles).
-            install_oracles(mp)
+            # the frozen Python damage path (oracle_apply_hit).
+            for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+                           oracle_apply_hit):
+                oracle.install(mp)
         self.native = native
         isolate_fight_audio(mp)
         # The game clock itself (plan P2, B3): the K1 session reads it in C.

@@ -4,9 +4,10 @@ former K1 differential, tests/integration/test_native_k1_differential.py,
 whose Python reference arm is deleted with fire control's Python copy, M3).
 
 They are the golden fights' scenes 1-3 (tests/helpers/golden_fight.py:
-k1_ops_tpf1/tpf6, k1_gameloop_ai, k1_midwalk_handler) and the other kernels'
-differentials' (K0, the off-lock stress, the presentation RNG), which keep
-both arms of THEIR switch with fire control native in both (M9).
+k1_ops_tpf1/tpf6, k1_gameloop_ai, k1_midwalk_handler) and the other kernel
+tests' (K0, the off-lock stress, the presentation RNG). The K0 fight's
+reference arm is a recorded vector since hygiene slice 2.3
+(tests/fixtures/fight_k0_vectors.json.gz).
 
 A fresh load of combat_stress gets a seeded stream of operations, all
 through public calls: StartFiring / StopFiring / re-target without a stop,
@@ -61,72 +62,17 @@ from tests.helpers import event_posts
 from tests.helpers import bc_assets, effect_split, headless_mission
 from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
-from tests.helpers.k3_fight import (compare_calls, presented,
-                                   spy_hits, spy_presentation)
+from tests.helpers.k3_fight import presented, spy_hits, spy_presentation
 
 TICKS = 600
 SEED = 20261031
 
-#: The arms, told apart by identity (each a distinct empty environment for
-#: configure(): there is no switch since Stage 3b, spec 2026-11-13 §4.5).
-#: ON: every kernel native, as in the game.
+#: The native arm's configure() environment (an empty one: there is no
+#: switch since Stage 3b, spec 2026-11-13 §4.5): every kernel native, as in
+#: the game. (The reference arm, ORACLE, is deleted with its plumbing in
+#: hygiene slice 2.3: its fights are recorded vectors,
+#: tests/helpers/fight_vectors.py.)
 ON = {}
-#: The oracle arm (Stage 3b, Task 5): K0, K2, K3 and K4 run by their frozen
-#: Python oracles (tests/helpers/oracle_k*.py) where the engine runs the
-#: kernels, and the damage reference arm in place of the native hit
-#: (install_oracles: the frozen oracle of the deleted combat._apply_hit,
-#: DamageSystem refusing into its C refusal branch); fire control and
-#: everything else as in ON.
-ORACLE = {}
-
-#: The native hit and condition chain's entries, which the oracle arm makes
-#: refuse every call.
-# The native damage entries a reference arm stands aside: the hit (its
-# reference the frozen oracle of the deleted combat._apply_hit, Task 12) and
-# the DamageSystem (DamageableObject.DamageSystem's refusal branch, its
-# condition write: C since Task 12 slice 3). The condition
-# write and SetMaxCondition have none since C runtime phase 2 Task 9 (the
-# condition-setter fallbacks are deleted): every arm writes a condition
-# through the one native chain.
-#: The native damage entries a reference arm stands aside (refuse_native_
-#: damage: the hit through the frozen oracle, DamageSystem refusing).
-NATIVE_DAMAGE_ENTRIES = ("apply_hit", "damage_system")
-
-
-def install_oracles(mp):
-    """The Python reference, for the life of `mp` (a pytest monkeypatch):
-    the four kernels' frozen oracles in place of the kernels, and the
-    damage reference arm (refuse_native_damage): every hit through the
-    frozen oracle of the deleted combat._apply_hit, every DamageSystem
-    through DamageableObject.DamageSystem's refusal branch (C since C
-    runtime phase 2 Task 12) -- the kernel differentials keep comparing
-    native damage against it (spec 2026-11-13-native-app-stage3b-weapons-
-    design.md §5)."""
-    from tests.helpers import oracle_k0, oracle_k2, oracle_k3, oracle_k4
-    for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4):
-        oracle.install(mp)
-    refuse_native_damage(mp)
-
-
-def refuse_native_damage(mp):
-    """The Python damage arm, for the life of `mp`: every hit takes the
-    frozen oracle of the deleted combat._apply_hit (tests/helpers/
-    oracle_apply_hit.py; C runtime phase 2 Task 12 deleted it from engine/)
-    and every DamageSystem DamageableObject.DamageSystem's refusal branch
-    (native_combat.damage_system refusing; the branch is C since Task 12
-    slice 3: its one condition write).
-    The condition write is the one native chain's in both arms (Task 9).
-    The Python damage arm a test once got from DAUNTLESS_NATIVE_COMBAT=0."""
-    from tests.helpers import oracle_apply_hit
-    oracle_apply_hit.install(mp)
-
-
-def native_damage_done(counts) -> int:
-    """The native damage entries' work in `counts` (nc.damage_counts()) that
-    a reference arm refuses: hits and DamageSystem calls. 0 in an oracle
-    arm. (Its condition writes are the one native chain's since C runtime
-    phase 2 Task 9: no Python body is left to take them.)"""
-    return counts["hits"] + counts["damage_systems"]
 
 # Weapon kinds (_dauntless_host.weapon_kind_of_class; class_facts.h): systems,
 # then their leaves.
@@ -176,9 +122,8 @@ def _seed_every_rng(seed):
 
 
 class _Scene:
-    """combat_stress, loaded fresh, with the mirror made live after the
-    load (and the oracles installed in the ORACLE arm); the op stream, the
-    per-tick record and the full event log."""
+    """combat_stress, loaded fresh, with the mirror live through the load;
+    the op stream, the per-tick record and the full event log."""
 
     def _fire_count(self, key):
         """fire_native_counts()[key] since _loop_setup took its baseline."""
@@ -222,9 +167,6 @@ class _Scene:
         step_memo.forget()
         assert nc._h.combat_live()
         self.native = env is ON
-        self.oracle = env is ORACLE
-        if self.oracle:
-            install_oracles(mp)
         self.firing = [g for s in self.ships for g in _groups(s)
                        if g is not s.GetTractorBeamSystem()]
         self.systems = [g for s in self.ships for g in _groups(s)]
@@ -567,8 +509,7 @@ class _Scene:
         combat and boundary. Off: the batched order (every tick's subsystem
         update, then the between-batch ops, then every combat tick)."""
         # The fight's damage only (Stage 7a: the mirror is live through the
-        # load, so the load's own condition writes count natively in both
-        # arms; the oracle arm's "native chain did nothing" is the fight's).
+        # load, so the load's own condition writes count natively).
         dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
 
@@ -642,45 +583,9 @@ OPS = (("fire",) * 10 + ("fire_pulse",) * 3 + ("reload",) * 2
           "move", "turn", "face", "manual_on", "manual_move", "manual_off"))
 
 
-def _compare(ref, nat):
-    """Two runs of a scene, tick by tick: every recorded row, the event log,
-    the queued rows, the presentation calls (compare_calls). Fire control
-    is native in both (M9): both ran K1."""
-    assert len(ref.log) == len(nat.log)
-    for tick, (a, b) in enumerate(zip(ref.log, nat.log), start=1):
-        assert len(a) == len(b)
-        for x, y in zip(a, b):
-            assert x == y, "tick %d differs:\n ref %r\n native %r" % (
-                tick, x, y)
-    for i, (x, y) in enumerate(zip(ref.events, nat.events)):
-        assert x == y, "event %d differs:\n ref %r\n native %r" % (i, x, y)
-    assert len(ref.events) == len(nat.events)
-    effect_split.compare(ref.queued, nat.queued)
-    compare_calls(ref.calls, nat.calls)
-    for arm in (ref, nat):
-        assert arm.counts["k1_records"] > 0, arm.counts
-        assert arm.counts["k1_logged"]["walk_start"] > 0, arm.counts
-    # The reference's damage was Python's (native damage is compared with
-    # it): the native chain did nothing there.
-    assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
-
-
-def trace(scene):
-    """What _compare compares of one arm, as a fight_vectors.Trace: the
-    per-tick record, the event log, the queued rows, the presentation
-    calls (compare_calls' view)."""
-    from tests.helpers import fight_vectors as fv
-    tr = fv.Trace()
-    tr.per_tick("row", scene.log)
-    tr.stream("events", scene.events, 3)
-    tr.stream("queued", scene.queued.rows, 3)
-    tr.calls(scene.calls)
-    return tr
-
-
 def check_arm(scene):
-    """What _compare asserts of each arm on its own: K1 ran (records, and
-    walks started natively)."""
+    """K1 ran in the scene's fight (records, and walks started
+    natively)."""
     assert scene.counts["k1_records"] > 0, scene.counts
     assert scene.counts["k1_logged"]["walk_start"] > 0, scene.counts
 

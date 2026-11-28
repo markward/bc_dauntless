@@ -17,13 +17,15 @@ Review Focus 1 in the fight: the Bird of Prey's leaf model is forgotten
 before it (every slot then resolves by the box rule) and learned again at
 MODEL_AT, before the first shot -- the model-learned trigger bumps the
 part-map generation, every slot reads stale until the next step boundary
-re-resolves it by the model, and the arms stay equal from there.
+re-resolves it by the model, and the fight stays the recorded reference's
+from there (tests/fixtures/fight_posed_vectors.json.gz, hygiene slice
+2.3).
 
 RENDER SYNC as the K2/K3 host files: at the top of each frame every realized
 ship's instance is set to host_loop's `_ship_world_matrix`.
 
 Everything the headless file asserts holds here too (posed_fight's record,
-compared per tick; no posed hand-back; every posed branch run natively),
+held per tick; no posed hand-back; every posed branch run natively),
 plus the real-instance branches: the mesh tier and the shield bubble.
 
 The forced-part Galaxy (Friend-3: banks on "probe part" / "probe flat",

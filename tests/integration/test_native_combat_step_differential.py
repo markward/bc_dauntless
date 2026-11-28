@@ -1,21 +1,21 @@
 """The native combat step is bit-identical to the kernels' frozen Python
 oracles (native combat phase 1a, Task 7; spec
 docs/superpowers/specs/2026-10-30-native-combat-step-design.md §3.2, §5;
-native App layer Stage 3b, Task 5: the reference arm is the oracles').
+native App layer Stage 3b, Task 5: the reference arm is the oracles';
+hygiene slice 2.3: its fights are recorded vectors,
+tests/fixtures/fight_combat_step_vectors.json.gz, recorded at 2f384da93).
 
-Two fresh loads of combat_stress -- the reference (the oracle arm: native
-combat on, with K0, K2, K3 and K4 run by their frozen oracles,
-tests/helpers/oracle_k*.py, where the engine runs the kernels, and the
-engine's live Python damage path: k1_fight.install_oracles) and native --
-get the same seeded
-stream of operations, all through public SDK calls: sensors TurnOff / TurnOn / SetCondition /
+A fresh load of combat_stress, native, is held to the recorded fight of
+the reference (K0, K2, K3 and K4 run by their frozen oracles where the
+engine runs the kernels, and the frozen Python damage path), which had the
+same seeded stream of operations, all through public SDK calls: sensors TurnOff / TurnOn / SetCondition /
 SetPowerPercentageWanted (fractional, so a sensor range is a product of
 inexact factors and its operand order shows), StartCloaking / StopCloaking,
 StartFiring / StopFiring. Every tick each
 weapon's and weapon system's (IsFiring, target is None), every ship pair's
 lock-break latch, every ship's hull condition and shield faces (by
-``.hex()``), and the fired / torpedo-fired / hit events in order are
-compared with ``==``. The native arm answers every dispatched query natively
+``.hex()``), and the fired / torpedo-fired / hit events in order are held
+to the recording. The native arm answers every dispatched query natively
 (no fallback), and its held-weapon
 pumps and StartFiring taps run through K1 (phase 1b).
 
@@ -50,7 +50,6 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, effect_split, headless_mission
-from tests.helpers.k1_fight import install_oracles, native_damage_done
 from tests.helpers import event_posts
 from tests.helpers import fight_vectors as fv
 
@@ -62,9 +61,7 @@ SHIPS = "6"
 TICKS = 600
 SEED = 20261031
 
-ORACLE = {}        # native combat on; the kernels' oracles installed
 ON = {}
-ARMS = (("oracle", ORACLE), ("on", ON))
 
 
 @pytest.fixture(autouse=True)
@@ -94,8 +91,6 @@ class _Scene:
         step_memo.forget()
         # After the load: constructing a GameLoop re-reads the environment.
         nc.configure(env)
-        if env is ORACLE:
-            install_oracles(mp)
         self.player = App.Game_GetCurrentPlayer()
         self.ships = list(iter_ships())
         assert len(self.ships) == int(SHIPS) + 1
@@ -217,9 +212,7 @@ class _Scene:
 
     def run(self, ticks_per_frame):
         # The fight's damage only (Stage 7a: reset() keeps the mirror live,
-        # so the load's and realize's own condition writes count natively
-        # in both arms; the oracle arm's "native chain did nothing" is the
-        # fight's, as tests/helpers/k1_fight.py counts it).
+        # so the load's and realize's own condition writes count natively).
         self.dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         while self.tick < TICKS:
@@ -306,9 +299,7 @@ def _arm(monkeypatch, env, ticks_per_frame):
 
 
 def _check_delivered(effects, scopes):
-    """The arm delivered its weapon events at the tick boundary: native
-    combat is on in both arms, the oracles' steps inside the tick's scope
-    as the kernels are."""
+    """The arm delivered its weapon events at the tick boundary."""
     assert scopes.opened > 0, scopes.opened
     assert effects["delivered"] > effects["damage"], effects
     assert effects["skipped_gone"] == effects["failed"] == 0
@@ -322,24 +313,10 @@ def test_combat_step_matches_the_oracles(monkeypatch, ticks_per_frame):
         got["on"] = _arm(monkeypatch, ON, ticks_per_frame)
         return _trace(got["on"][0])
 
-    def reference():
-        run, c, damage, effects, scopes = _arm(monkeypatch, ORACLE,
-                                               ticks_per_frame)
-        _check_delivered(effects, scopes)
-        # The oracles stood in for K0, K2, K3 and K4 in the reference: none
-        # of the four kernels ran there; fire control did (M9: native K1).
-        assert c["k0_records"]["DONE"] == 0, c
-        # ... and its damage was Python's: the native chain did nothing.
-        assert native_damage_done(damage) == 0, damage
-        assert c["k2_native_pulses"] == c["k2_batched_contacts"] == 0, c
-        assert c["k3_runs"] == c["k4_runs"] == 0, c
-        assert c["k1_records"] > 0, c
-        return _trace(run)
-
     # tests/fixtures/fight_combat_step_vectors.json.gz: the reference arm's
-    # fight (the kernels' oracles) recorded while the two agreed
-    # (tests/helpers/fight_vectors.py).
-    fv.hold("combat_step", "tpf%d" % ticks_per_frame, live, reference)
+    # fight (the kernels' oracles) recorded at 2f384da93 while the two
+    # agreed (tests/helpers/fight_vectors.py; replay only).
+    fv.hold("combat_step", "tpf%d" % ticks_per_frame, live)
     (log, events, queued), c, _damage, effects, scopes = got["on"]
     assert len(log) == TICKS
     # Torpedoes flew, so the per-tick torpedo rows compared something.

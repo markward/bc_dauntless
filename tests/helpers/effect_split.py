@@ -128,8 +128,8 @@ class Scopes:
     """Counts the tick's effect scopes an arm opened (`opened`).
 
     The tick's scope (host_loop._combat_effect_scope) opens in every arm
-    since Stage 3b deleted the switch (the oracle arm's too: k1_fight.
-    ORACLE), so this counts the native host loop's scopes, not an arm."""
+    since Stage 3b deleted the switch, so this counts the native host
+    loop's scopes, not an arm."""
 
     def __init__(self, mp):
         from engine.appc import effect_queue

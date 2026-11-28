@@ -4,8 +4,8 @@ Task 12 deleted it from engine/: THE DAMAGE ENTRY is native, damage.h).
 The differentials that pinned the native hit to this Python reference keep
 running against it (spec §3: "a frozen oracle may live in tests/helpers/
 while a differential needs it"): tests/integration/
-test_native_damage_differential.py and the reference arms that took the
-Python body through k1_fight.refuse_native_damage. Copied from engine/appc/
+test_native_damage_differential.py's recording (its vectors since hygiene
+slice 2.3) and the reference arms that install it. Copied from engine/appc/
 combat.py at a413d4e67, statement for statement, with two substitutions:
 
 * ShieldSubsystem.ApplyDamage (deleted with it; its C body at a413d4e67,
