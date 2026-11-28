@@ -99,16 +99,40 @@ class Queued:
         from tests.helpers import hit_present_spy
         hit_present_spy.stub_every_delivery(mp, sound_spy)
         _h.watcher_set_fire_observer(fire_spy)
-        state_probe.restore_on_undo(mp, None, _h.watcher_set_fire_observer)
+        # Whether the observer stayed attached (E10's lost-observer guard;
+        # hygiene slice 2.9 fix round 1): the C seam holds the ONLY strong
+        # reference to `fire_spy`, so anything that drops it (a clear_in_
+        # flight, another observer set) frees it, and the weak reference's
+        # callback marks this Queued `lost` -- unless it is this Queued's
+        # own undo, which says so first.
+        import weakref
+        self.lost = False
+        self._undone = False
+
+        def dropped(_ref):
+            if not self._undone:
+                self.lost = True
+        self._spy = weakref.ref(fire_spy, dropped)
+        del fire_spy
+
+        def undo(old):
+            self._undone = True
+            _h.watcher_set_fire_observer(old)
+        state_probe.restore_on_undo(mp, None, undo)
 
     def assert_observed(self, owned: bool) -> None:
         """The lost-observer guard (20-Xb review X m-12; minors triage E10,
-        closed in hygiene slice 2.9), for a scene recorded as a vector:
+        closed in hygiene slice 2.9 and its fix round 1), for a scene
+        recorded as a vector. Either way the fire observer must never have
+        been dropped before this Queued's own undo (`lost`: a Queued built
+        before a scene build that runs clear_in_flight). Then the count:
         `owned` True, the scene's owned watchers fire, so the observer must
-        have seen some (an observer lost to a clear drops their events
-        silently: owned_fires stays 0); False, the scene fires none
-        (measured), so there is nothing to lose, and a change that makes
-        it fire one fails here until its user asserts True."""
+        have seen some; False, the scene fires none (measured), and a
+        change that makes it fire one fails here until its user asserts
+        True."""
+        assert not self.lost, (
+            "the fire observer was dropped while this Queued watched (a "
+            "clear_in_flight or another observer after it was built)")
         if owned:
             assert self.owned_fires > 0, (
                 "no owned watcher fire seen: the fire observer was lost "

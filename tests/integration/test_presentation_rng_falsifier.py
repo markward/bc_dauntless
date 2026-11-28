@@ -185,6 +185,10 @@ def test_cosmetic_noise_never_changes_the_fight(monkeypatch):
     for i, (x, y) in enumerate(zip(ref.events, noisy.events)):
         assert x == y, "event %d differs:\n quiet %r\n noisy %r" % (i, x, y)
     assert len(ref.events) == len(noisy.events)
+    # Both arms' K1 scene fires no owned watcher, and neither lost its
+    # fire observer (effect_split.Queued.assert_observed; E10).
+    ref.queued.assert_observed(owned=False)
+    noisy.queued.assert_observed(owned=False)
     assert ref.queued.rows == noisy.queued.rows
     compare_calls(ref.calls, noisy.calls)
     assert ref.streams[0] == noisy.streams[0], "S1 ends elsewhere"

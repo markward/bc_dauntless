@@ -611,10 +611,12 @@ def test_a_pose_table_reads_the_poses_once_before_any_name():
 
     # The deleted Python's table of the names, and of the rewriting walk.
     was, want = bv.reference("part_pose", bv.case_name())
-    assert want == was
     art_members.put(ship, poses={"left wing": _wing_pose(10.0)})
-    got = _h.test_part_pose_table(ship, walk())
-    assert fv_canonical(got) == want
+    before = fv_canonical(_h.test_part_pose_table(ship, names))
+    assert before == was                    # C's table, unrewritten
+    got = fv_canonical(_h.test_part_pose_table(ship, walk()))
+    assert got == want                      # C's, under the rewriting walk
+    assert got == before                    # the rewrite never reached it
     assert fv_canonical(_h.test_part_pose_table(ship, names)) != was
 
 

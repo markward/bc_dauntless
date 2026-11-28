@@ -389,17 +389,17 @@ def test_non_mount_offset_on_posed_target_is_body_point(scene):
         # The box rule would have moved it: the test is not vacuous.
         assert tuple(articulation.part_transform_point(
             bop, p, authored=False)) != p
-        want = ma.body(bop)
-        for mount in (ma.RESOLVE, None):
-            assert _hx(ma.offset(bop, mount)) == _hx(want), (p, mount)
+        # Each recorded Python answer (the body point, and the target
+        # offset resolving its own mount or given none) is held to C's.
         got = _h.combat_test_target_offset_world(_slot(bop), p, None)
-        assert _hx(got) == _hx(want), p
+        assert _hx(got) == _hx(ma.body(bop)), p
+        for mount in (ma.RESOLVE, None):
+            assert _hx(ma.offset(bop, mount)) == _hx(got), (p, mount)
     # An authored mount handed in as no mount is a plain point too.
     for _sub, point in _mounted(bop):
-        want = ma.body(bop)
-        assert _hx(ma.offset(bop, None)) == _hx(want)
         got = _h.combat_test_target_offset_world(_slot(bop), point, None)
-        assert _hx(got) == _hx(want)
+        assert _hx(got) == _hx(ma.body(bop))
+        assert _hx(ma.offset(bop, None)) == _hx(got)
     bop.SetScale(1.0)
 
 
@@ -416,14 +416,16 @@ def test_mount_on_posed_part_still_follows_pose(scene):
     for sub, point in on_wing:
         posed = articulation.part_transform_point(
             bop, point, prop=physical_parents.property_of(sub))
-        want = ma.body(bop)
         moved += tuple(posed) != tuple(point)
-        for mount in (ma.RESOLVE, sub):
-            assert _hx(ma.offset(bop, mount)) == _hx(want), (
-                sub.GetName(), mount)
+        # The recorded Python answers (the posed point's body point, the
+        # target offset by its own resolution and by the mount given), each
+        # held to C's target offset with the mount.
         got = _h.combat_test_target_offset_world(_slot(bop), point,
                                                  _slot(sub))
-        assert _hx(got) == _hx(want), sub.GetName()
+        assert _hx(got) == _hx(ma.body(bop)), sub.GetName()
+        for mount in (ma.RESOLVE, sub):
+            assert _hx(ma.offset(bop, mount)) == _hx(got), (
+                sub.GetName(), mount)
     assert moved > 0
 
 
@@ -437,14 +439,19 @@ def test_near_mount_offset_is_plain_point(scene):
                       if _row(s)["part_slot"] >= 0)
     near = (point[0] + 1e-6, point[1], point[2])
     assert part_severance.authored_mount_subsystem(bop, near) is sub
-    want = ma.body(bop)
-    # The mount's own point is posed, so a plain point is a real change.
-    assert _hx(ma.offset(bop, sub)) \
-        != _hx(ma.body(bop))
-    for mount in (ma.RESOLVE, sub):
-        assert _hx(ma.offset(bop, mount)) == _hx(want), mount
     got = _h.combat_test_target_offset_world(_slot(bop), near, _slot(sub))
-    assert _hx(got) == _hx(want)
+    assert _hx(got) == _hx(ma.body(bop))          # the Python's plain point
+    # The mount's own point is posed, so a plain point is a real change:
+    # C's posed mount and C's plain point differ, each the recorded
+    # Python's.
+    at_mount = _h.combat_test_target_offset_world(_slot(bop), point,
+                                                  _slot(sub))
+    plain = _h.combat_test_target_offset_world(_slot(bop), point, None)
+    assert _hx(at_mount) != _hx(plain)
+    assert _hx(ma.offset(bop, sub)) == _hx(at_mount)
+    assert _hx(ma.body(bop)) == _hx(plain)
+    for mount in (ma.RESOLVE, sub):
+        assert _hx(ma.offset(bop, mount)) == _hx(got), mount
     # A NaN never matches a mount: a plain point (NaN through) too.
     nan = (math.nan, point[1], point[2])
     got = _h.combat_test_target_offset_world(_slot(bop), nan, _slot(sub))

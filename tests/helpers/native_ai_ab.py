@@ -341,6 +341,9 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
                 assert rng_draws[0] == 0 and rng_draws[1] > 0, rng_draws
             else:
                 assert rng_draws[1] == 0 and rng_draws[0] > 0, rng_draws
+        # The K1 scene fires no owned watcher, and its fire observer was
+        # never dropped (effect_split.Queued.assert_observed; E10).
+        scene.queued.assert_observed(owned=False)
         take = golden_fight._Take(_PackedTicks(scene, packed), scene.events,
                                   scene.queued.rows, scene.calls, [])
     # A generator: test_child writes the rows out one tick at a time.
