@@ -666,6 +666,7 @@ def test_drawn_phaser_ends_where_the_damage_step_lands(beam_scene):
     where the Python reference puts the damage contact, the blocker's when
     a ship is in the way."""
     from engine.appc.ship_iter import iter_ships
+    from tests.helpers import beam_vectors as bv
     from tests.host.test_native_k2_differential import OPS
     bs = beam_scene
     sc = bs.scene
@@ -673,11 +674,25 @@ def test_drawn_phaser_ends_where_the_damage_step_lands(beam_scene):
     manual = random.Random(MANUAL_SEED)
     blocked = {}
     checked = [0]
+    # Each frame's ends are the Python reference's, recorded from it (K2's
+    # frozen oracle and the frozen blockers) as this test's case of
+    # tests/fixtures/k2_kernel_vectors.json.gz (tests/helpers/
+    # beam_vectors.py); a replay reads them back.
+    case = bv.case_name()
+    recording = bv.recording("k2_kernel")
+    log = []
+    stored = None if recording else list(bv.unhex(
+        bv.reference("k2_kernel", case)))
 
     def frame(scene):
         _manual_aim_beat(scene, scene.tick - start, manual)
         ships = list(iter_ships())
-        ends, tiers = _python_drawn_ends(ships, bs.ship_instances)
+        if recording:
+            ends, tiers = _python_drawn_ends(ships, bs.ship_instances)
+            log.append([ends, tiers])
+        else:
+            ends, tiers = stored[len(log)]
+            log.append(None)
         assert nc.beam_feed(ships, bs.ship_instances) is True
         drawn = [beam_dict(r) for r in _h.phaser_beams_debug()]
         assert len(drawn) == 2 * len(ends)
@@ -692,6 +707,10 @@ def test_drawn_phaser_ends_where_the_damage_step_lands(beam_scene):
 
     nc.reset_beam_feed_counts()
     sc.run(OPS, 1, ticks=start + 300, before_tick=frame)
+    if recording:
+        bv.reference("k2_kernel", case, lambda: log)
+    else:
+        assert len(log) == len(stored)
     assert checked[0] > 0
     # Seeded: blockers met at a shield bubble AND on a real hull mesh.
     assert blocked.get("mesh", 0) > 0 and blocked.get("bubble", 0) > 0, \

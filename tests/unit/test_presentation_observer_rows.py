@@ -49,6 +49,7 @@ from engine.systems import frames  # noqa: E402
 from tests.helpers import k2_rest_scenes as scenes  # noqa: E402
 from tests.helpers import k1_fight  # noqa: E402
 from tests.helpers import oracle_k2  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers.headless_models import Models  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
     BEAM_CONTACT_KW, HIT_VFX_KW, RestRow, ShieldedContact, hx, split_calls,
@@ -129,6 +130,57 @@ def _anchor(instances, e, objs):
                                  (normal.x, normal.y, normal.z))
 
 
+#: The deleted host_loop._phaser_damage_for_tick's answers to the inputs a
+#: test meets, by input: ((max_damage, max_damage_distance, dist, dt) by
+#: hex) -> the answer by hex. Each test's table is its case of
+#: tests/fixtures/k2_kernel_vectors.json.gz, recorded from K2's frozen
+#: oracle (tests/helpers/beam_vectors.py).
+_TABLE = {}
+
+
+@pytest.fixture(autouse=True)
+def _damage_table():
+    _TABLE.clear()
+    case = bv.case_name("damage_for_tick")
+    target = bv.path("k2_kernel")
+    _TABLE["recording"] = bv.cv.recording(target)
+    if not _TABLE["recording"]:
+        doc = bv.cv.load_cases(target)
+        stored = doc["cases"].get(case)
+        _TABLE["stored"] = {_key_of(k): v for k, v in (stored or [])}
+    _TABLE["seen"] = {}
+    yield
+    seen = sorted(_TABLE["seen"].items())
+    if _TABLE["recording"]:
+        if seen:
+            bv.answers("k2_kernel", case, seen, seen)
+    elif seen:
+        # Every answer the test used is in its case (and nothing else).
+        bv.answers("k2_kernel", case, seen)
+
+
+def _key_of(k):
+    return tuple(tuple(x) if isinstance(x, list) else x for x in k)
+
+
+def _damage_for_tick(max_damage, max_damage_distance, dist, dt):
+    """The phaser falloff's answer (plateau within MaxDamageDistance, then
+    R/d), from this test's recorded case: the C drain's tick damage is held
+    to it."""
+    key = tuple(["f", float(v).hex()] for v in (
+        max_damage, max_damage_distance, dist, dt))
+    key = _key_of(key)
+    if _TABLE["recording"]:
+        got = ["f", float(oracle_k2._phaser_damage_for_tick(
+            max_damage=max_damage, max_damage_distance=max_damage_distance,
+            dist=dist, dt=dt)).hex()]
+    else:
+        got = _TABLE["stored"].get(key)
+        assert got is not None, ("no recorded falloff answer for %r" % (key,))
+    _TABLE["seen"][key] = got
+    return float.fromhex(got[1])
+
+
 def _rest_values(e, objs):
     """(point, normal, bubble, tick_damage, radius) of a queued rest, as the
     deleted Python worked them out (host_loop._phaser_contact)."""
@@ -137,10 +189,9 @@ def _rest_values(e, objs):
     bank = objs[0]
     point = _point(impact, tier, emitter, target_pos, bubble)
     if -3 <= level < 3:
-        tick_damage = oracle_k2._phaser_damage_for_tick(
-            max_damage=bank.GetMaxDamage(),
-            max_damage_distance=bank.GetMaxDamageDistance(),
-            dist=dist, dt=DT) * host_loop.PHASER_INTENSITY_SCALE[level]
+        tick_damage = _damage_for_tick(
+            bank.GetMaxDamage(), bank.GetMaxDamageDistance(), dist,
+            DT) * host_loop.PHASER_INTENSITY_SCALE[level]
     else:
         tick_damage = None      # Python raised IndexError: unpresentable
     radius = combat.weapon_splash_radius(bank, None)
@@ -336,9 +387,8 @@ def test_bank_values_are_read_from_the_row(monkeypatch):
         bank = objs[0]
         dist, level = e[6], e[14]
         md, mdd = _sm.get(bank, '_max_damage'), _sm.get(bank, '_max_damage_distance')
-        want = oracle_k2._phaser_damage_for_tick(
-            max_damage=md, max_damage_distance=mdd, dist=dist,
-            dt=DT) * host_loop.PHASER_INTENSITY_SCALE[level]
+        want = _damage_for_tick(md, mdd, dist,
+                                DT) * host_loop.PHASER_INTENSITY_SCALE[level]
         drf = _sm.get(bank, '_damage_radius_factor')
         radius = drf if drf > 0.0 else combat.PHASER_DEFAULT_DAMAGE_RADIUS
         assert contact[7] == hx(want) and contact[9] == hx(float(radius))

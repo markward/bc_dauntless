@@ -48,6 +48,7 @@ from tests.helpers.k3_fight import (  # noqa: E402
 from tests.unit.test_native_k2_dispatch import (  # noqa: E402
     GALAXY_VORCHA, World, _banks_in_arc, _light)
 from tests.helpers.driver_hooks import hook as _driver_hook
+from tests.helpers import beam_vectors as bv  # noqa: E402
 
 # The Vor'cha's render instance, far from the origin (a float32 would round
 # it: the relative point must be formed in double).
@@ -185,9 +186,10 @@ class Arm:
                 in self.captured]
 
 
-def _expected_hits(ref, nat, iid, view):
-    """The splash the deleted beam_contact pushed for each of the oracle
-    arm's contacts (its inputs: the World's beam_contact rows), worked out
+def _expected_hits(nat, iid, view):
+    """The splash the deleted beam_contact pushed for each of the
+    contacts (its inputs: the World's beam_contact rows, the oracle arm's
+    held by the case), worked out
     here: the bubble entry, else the point, shifted by the INSTANCE's view
     offset at the drain (`view`: its sim_view_offset, as HIT_PRESENT does;
     ruling 13), minus the native arm's instance translation at
@@ -195,7 +197,7 @@ def _expected_hits(ref, nat, iid, view):
     bank's splash radius (combat.weapon_splash_radius)."""
     t = nat.translation.get("Vorcha")
     out = []
-    for c in ref.contacts():
+    for c in nat.contacts():
         anchor = c[6] if c[6] is not None else c[4]
         p = tuple(float.fromhex(x) for x in anchor)
         if view is not None:
@@ -208,12 +210,35 @@ def _expected_hits(ref, nat, iid, view):
     return out
 
 
-def _both(monkeypatch, **kw):
-    arms = []
-    for native in (False, True):
+def _held(arm):
+    """What a case holds of one arm: its contacts (the beam_contact rows,
+    in order, ShieldedContact or not), its lit banks' count and its Python
+    shield_hit calls."""
+    return {"contacts": [[isinstance(c, ShieldedContact), tuple(c)]
+                         for c in arm.contacts()],
+            "lit": len(arm.w.lit), "hits": arm.hits}
+
+
+def _replay(monkeypatch, **kw):
+    """The native step, its contacts held to this test's case of
+    tests/fixtures/k2_kernel_vectors.json.gz (tests/helpers/
+    beam_vectors.py); a recording run steps the oracle arm first."""
+    got = {}
+
+    def live():
         with monkeypatch.context() as mp:
-            arms.append(Arm(mp, native, **kw))
-    return arms
+            got["nat"] = Arm(mp, True, **kw)
+        return _held(got["nat"])
+
+    def reference():
+        with monkeypatch.context() as mp:
+            return _held(Arm(mp, False, **kw))
+
+    case = bv.case_name()
+    want = ([reference()] if bv.cv.recording(bv.path("k2_kernel"))
+            else None)
+    bv.answers("k2_kernel", case, [live()], want)
+    return got["nat"]
 
 
 def _native_ran(counts):
@@ -229,23 +254,21 @@ def test_shielded_rest_presents_natively_bit_exact(monkeypatch, instance,
     captured splash is exactly the one beam_contact pushed (instance, view
     point, rgba, intensity, radius, by .hex()), its relative point exactly
     host_io._instance_relative's; the contacts are the oracle's."""
-    ref, nat = _both(monkeypatch, iids={"Vorcha": instance}, view=view,
-                     hull_box=hull_box)
+    nat = _replay(monkeypatch, iids={"Vorcha": instance}, view=view,
+                  hull_box=hull_box)
     _native_ran(nat.counts)
-    n = len(ref.contacts())
-    assert n == len(ref.w.lit) == len(nat.contacts()), ref.w.calls
+    n = len(nat.contacts())
+    assert n == len(nat.w.lit), nat.w.calls
     assert all(isinstance(c, ShieldedContact) for c in nat.contacts())
-    assert [tuple(c) for c in nat.contacts()] == \
-        [tuple(c) for c in ref.contacts()]
-    bubbles = [c[6] is not None for c in ref.contacts()]
+    bubbles = [c[6] is not None for c in nat.contacts()]
     assert all(bubbles) if hull_box else not any(bubbles), bubbles
     assert nat.as_hits() == _expected_hits(
-        ref, nat, instance, None if view is None else INST_SHIFT)
+        nat, instance, None if view is None else INST_SHIFT)
     assert all(h[2] is not None for h in nat.as_hits())  # a live instance
     assert [(b, t) for b, t, *_ in nat.captured] == [
         (handle_of(bank), nc._h.handle_of(nat.w.ships["Vorcha"]))
         for bank in nat.w.lit]
-    assert ref.hits == nat.hits == []           # no Python shield_hit
+    assert nat.hits == []           # no Python shield_hit
     c = nat.counts
     assert (c["k2_present_native"], c["k2_present_python"]) == (n, 0), c
     assert c["k2_batched_contacts"] == n, c
@@ -261,13 +284,13 @@ def test_unshielded_and_unknown_go_to_python(monkeypatch, instance):
     def shields_off(w, mp):
         w.ships["Vorcha"].GetShields().TurnOff()
 
-    ref, nat = _both(monkeypatch, iids={"Vorcha": instance},
-                     setup=shields_off)
+    nat = _replay(monkeypatch, iids={"Vorcha": instance},
+                  setup=shields_off)
     _native_ran(nat.counts)
-    assert ref.contacts() and nat.contacts() == ref.contacts()
+    assert nat.contacts()
     assert all(c[11] == ("bool", False) for c in nat.contacts())
     assert [e[12] for e in nat.drained] == [False] * len(nat.contacts())
-    assert nat.captured == [] and ref.hits == nat.hits == []
+    assert nat.captured == [] and nat.hits == []
     c = nat.counts
     assert (c["k2_present_native"], c["k2_present_python"]) == (
         len(nat.contacts()), 0), c
@@ -309,8 +332,9 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
         ship_members.put(v, _shield_subsystem=Shields())
         w.point_blank = bank
 
-    ref, nat = _both(monkeypatch, iids={"Vorcha": instance}, setup=setup,
-                     hull_box=False)
+    with monkeypatch.context() as mp:
+        nat = Arm(mp, True, iids={"Vorcha": instance}, setup=setup,
+                  hull_box=False)
     assert nat.counts["k2_records"] > 0, nat.counts
     refused = {k: n for k, n in nat.counts["k2_refusals"].items() if n}
     assert refused == {"shields_block": len(nat.w.lit) - 1}, refused
@@ -318,10 +342,6 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
     assert [e[0] for e in nat.drained] == [bank], nat.drained
     assert [e[12] for e in nat.drained] == [None]
     assert nat.hits == [] and nat.captured == [] and nat.contacts() == []
-    # The oracle answers the unreadable shields in Python, so every lit
-    # bank, the point-blank one included, rests there.
-    assert len(ref.contacts()) == len(ref.w.lit), ref.contacts()
-    assert {c[3] for c in ref.contacts()} == {"Galaxy"}, ref.contacts()
     c = nat.counts
     assert (c["k2_present_unpresentable"], c["k2_present_native"]) == (
         1, 0), c
@@ -344,9 +364,16 @@ def test_missing_iid_or_view_offset_goes_to_python(monkeypatch, instance,
         kw = {"iids": {"Galaxy": instance}}
     else:
         kw = {"iids": {"Vorcha": instance}, "view": "unknown"}
-    ref, nat = _both(monkeypatch, **kw)
-    n = len(ref.contacts())
-    assert n == len(ref.w.lit), ref.w.calls
+    if missing == "view_offset":
+        # No case: the oracle arm could trace without the entry (its rests
+        # were the n lit banks'); natively the contact is refused.
+        with monkeypatch.context() as mp:
+            nat = Arm(mp, True, **kw)
+        n = len(nat.w.lit)
+    else:
+        nat = _replay(monkeypatch, **kw)
+        n = len(nat.contacts())
+        assert n == len(nat.w.lit), nat.w.calls
     assert nat.captured == []
     if missing == "view_offset":
         assert nat.counts["k2_records"] > 0, nat.counts
@@ -357,8 +384,7 @@ def test_missing_iid_or_view_offset_goes_to_python(monkeypatch, instance,
     _native_ran(nat.counts)
     assert len(nat.drained) == n and all(e[12] is True for e in nat.drained)
     assert all(e[15] is None for e in nat.drained)
-    assert ref.hits == nat.hits == []
-    assert nat.contacts() == ref.contacts()
+    assert nat.hits == []
     c = nat.counts
     assert (c["k2_present_native"], c["k2_present_python"]) == (n, 0), c
 
@@ -371,11 +397,11 @@ def test_headless_drops_but_captures(monkeypatch):
     stale = _h.create_instance(0)
     _h.destroy_instance(stale)
     assert _h.instance_translation(stale) is None
-    ref, nat = _both(monkeypatch, iids={"Vorcha": stale})
+    nat = _replay(monkeypatch, iids={"Vorcha": stale})
     _native_ran(nat.counts)
-    n = len(ref.contacts())
-    assert n == len(ref.w.lit)
-    assert nat.as_hits() == _expected_hits(ref, nat, stale, None)
+    n = len(nat.contacts())
+    assert n == len(nat.w.lit)
+    assert nat.as_hits() == _expected_hits(nat, stale, None)
     assert all(item[4] is None for item in nat.captured)
     assert nat.hits == []
     assert nat.counts["k2_present_native"] == n

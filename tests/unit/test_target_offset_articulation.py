@@ -142,9 +142,13 @@ def test_a_manual_pick_on_a_raised_wing_is_STORED_as_the_point_hit():
 def test_a_manual_pick_on_a_raised_wing_is_AIMED_where_it_was_picked():
     """Phasers under Manual Aim go through the same helper: the stored pick
     is a plain body point, so it lands where it was picked."""
-    from tests.helpers.oracle_k2 import _phaser_aim_point
+    import _dauntless_host as _h
+    from _dauntless_host import handle_of
     target = _BoP()
     picked = _drawn(target)
     player = _pick(target, picked)
-    aim, _sub = _phaser_aim_point(player, target)
+    # K2's aim point, the C answer (the kernel's combat_test_phaser_aim_point).
+    aim, _sub = _h.combat_test_phaser_aim_point(
+        handle_of(player), handle_of(target), False)
+    aim = TGPoint3(*aim)
     assert _xyz(aim) == pytest.approx(picked)

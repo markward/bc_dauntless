@@ -24,12 +24,36 @@ from engine.appc.properties import PhaserProperty
 from engine.appc.subsystems import PhaserBank
 from tests.helpers.oracle_weapon_geometry import _resolve_aim_world
 import _dauntless_host as _h
+import pytest
 
 # The production answer (T20 slice 20-Xb X-1a: the deleted
 # weapon_subsystems._resolve_bank_aim_world is C, weapons_native.cc
 # geom::bank_aim_world).
 _resolve_bank_aim_world = _h.weapon_bank_aim_world
 from tests.helpers.art_ship import ArtShip
+
+# ── The frozen oracle's answers, recorded (hygiene slice 2.5) ──────────────
+# Each `_want("<name>", lambda: <oracle call>)` is that answer: the frozen
+# oracle's when recording, else the next one this test's case of
+# tests/fixtures/weapon_geometry_vectors.json.gz holds (tests/helpers/beam_vectors.py
+# Wants); the C answer is held to it by the test's own assertion.
+
+_WANTS = []
+
+
+@pytest.fixture(autouse=True)
+def _oracle_answers():
+    from tests.helpers import beam_vectors as bv
+    _WANTS.append(bv.Wants("weapon_geometry"))
+    try:
+        yield
+    finally:
+        _WANTS.pop().close()
+
+
+def _want(label, fn=None):
+    return _WANTS[-1](label, fn)
+
 
 
 class _StubTarget:
@@ -84,7 +108,8 @@ def test_aim_origin_for_distant_target_approaches_ship_aim():
     bank = _galaxy_dorsal1_bank()
     target = _StubTarget(-10000.0, 0.0, 0.0)  # very far port
     bank_aim = _resolve_bank_aim_world(bank, target)
-    ship_aim = _resolve_aim_world(_sm.get(bank, '_parent_ship'), target)
+    ship_aim = _want("_resolve_aim_world", lambda: _resolve_aim_world(
+        _sm.get(bank, '_parent_ship'), target))
     # Within milli-radians.
     assert abs(bank_aim.x - ship_aim.x) < 1e-3
     assert abs(bank_aim.y - ship_aim.y) < 1e-3
@@ -153,17 +178,17 @@ def test_the_production_aim_is_the_deleted_pythons_bit_for_bit():
             tuple(rng.uniform(-50, 50) for _ in range(3)), rot)
         target = _StubTarget(*(rng.uniform(-80, 80) for _ in range(3)))
         assert _hx(_resolve_bank_aim_world(bank, target)) == _hx(
-            owg._resolve_bank_aim_world(bank, target)), i
+            _want("_resolve_bank_aim_world", lambda: owg._resolve_bank_aim_world(bank, target))), i
         mount = bank._emitter_world_position()
         coincide = _StubTarget(mount.x, mount.y, mount.z)
         assert _hx(_resolve_bank_aim_world(bank, coincide)) == _hx(
-            owg._resolve_bank_aim_world(bank, coincide)), i
+            _want("_resolve_bank_aim_world", lambda: owg._resolve_bank_aim_world(bank, coincide))), i
     bank, _ship = _placed_bank((1.5, 2.5, -3.5))
     for target in (None, object()):
         assert _hx(_resolve_bank_aim_world(bank, target)) == _hx(
-            owg._resolve_bank_aim_world(bank, target))
+            _want("_resolve_bank_aim_world", lambda: owg._resolve_bank_aim_world(bank, target)))
     assert _hx(_resolve_bank_aim_world(None, _StubTarget(1, 2, 3))) == _hx(
-        owg._resolve_bank_aim_world(None, _StubTarget(1, 2, 3)))
+        _want("_resolve_bank_aim_world", lambda: owg._resolve_bank_aim_world(None, _StubTarget(1, 2, 3))))
 
 
 def test_a_bank_with_no_native_row_is_answered_as_the_python_answered():
@@ -188,7 +213,7 @@ def test_a_bank_with_no_native_row_is_answered_as_the_python_answered():
         assert _hh.handle_of(bank) is None
         target = _StubTarget(*(rng.uniform(-80, 80) for _ in range(3)))
         assert _hx(_resolve_bank_aim_world(bank, target)) == _hx(
-            owg._resolve_bank_aim_world(bank, target)), i
+            _want("_resolve_bank_aim_world", lambda: owg._resolve_bank_aim_world(bank, target))), i
     after = dict(_hh.test_mount_fallbacks())
     assert after.get("rowless_sub", 0) - before.get("rowless_sub", 0) == 20
 
@@ -240,5 +265,5 @@ def test_the_aim_length_is_the_pythons_power_not_a_sqrt():
     bank, _ship = _placed_bank((0.0, 0.0, 0.0))
     target = _StubTarget(-76.38993151110583, -6.128754192037462,
                          -53.11225937495287)
-    want = owg._resolve_bank_aim_world(bank, target)
+    want = _want("_resolve_bank_aim_world", lambda: owg._resolve_bank_aim_world(bank, target))
     assert _hx(_resolve_bank_aim_world(bank, target)) == _hx(want)

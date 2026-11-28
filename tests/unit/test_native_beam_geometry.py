@@ -35,6 +35,7 @@ from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import oracle_k2  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
 
 SEED = 20261031
 CASES = 2000
@@ -96,6 +97,21 @@ def world():
 
 def _slot(obj):
     return handle_of(obj) if obj is not None else -1
+
+
+def _sub_label(w, handle):
+    """A subsystem handle as a scene label ("<ship>#<i>": its place in the
+    ship's own walk), never the handle itself (process history)."""
+    if handle == -1:
+        return None
+    labels = getattr(w, "sub_labels", None)
+    if labels is None:
+        from engine.appc.subsystems import iter_subsystems
+        labels = w.sub_labels = {}
+        for ship in (w.galaxy, w.vorcha, w.warbird):
+            for i, sub in enumerate(iter_subsystems(ship)):
+                labels[handle_of(sub)] = "%s#%d" % (ship.GetName(), i)
+    return labels[handle]
 
 
 def _hx(p):
@@ -299,6 +315,7 @@ def _aim_case(rng, w, ship, target, sub_pool):
 def test_aim_point_matches(world):
     """The lock is on the target's own ship, or none, or Manual Aim."""
     w, rng = world, random.Random(SEED + 3)
+    got, want = [], []
     for _ in range(CASES):
         target = rng.choice((w.vorcha, w.warbird))
         pool = list(_sm.get(target.GetPhaserSystem(), '_children'))
@@ -308,12 +325,16 @@ def test_aim_point_matches(world):
             _slot(w.galaxy), _slot(target), False)
         assert _hx(got_p) == _hx(want_p)
         assert got_sub == _slot(want_sub)
+        got.append((_hx(got_p), _sub_label(w, got_sub)))
+        want.append((_hx(want_p), _sub_label(w, _slot(want_sub))))
+    bv.answers("k2_kernel", bv.case_name(), got, want)
 
 
 def test_lock_on_other_ship_aim_matches(world):
     """Map 1.2: the lock is ship-wide and never checked against the bank's
     target -- the aim point is the lock's OWN ship's mount."""
     w, rng = world, random.Random(SEED + 4)
+    got, want = [], []
     for _ in range(CASES):
         target = rng.choice((w.vorcha, w.warbird))
         other = w.warbird if target is w.vorcha else w.vorcha
@@ -338,13 +359,17 @@ def test_lock_on_other_ship_aim_matches(world):
             assert want_sub is sub
             assert _hx(got_p) == _hx(want_p)
             assert got_sub == _slot(sub)
+            got.append(_hx(got_p))
+            want.append(_hx(want_p))
         finally:
             if saved is not None:
                 _tv = saved; _sm.put(sub, _parent_ship=_tv[0]); _sm.put(sub, _parent_subsystem=_tv[1])
+    bv.answers("k2_kernel", bv.case_name(), got, want)
 
 
 def test_manual_aim_point_matches(world):
     w, rng = world, random.Random(SEED + 5)
+    got, want = [], []
     for i in range(CASES):
         target = rng.choice((w.vorcha, w.warbird))
         _place(rng, w.galaxy)
@@ -358,6 +383,9 @@ def test_manual_aim_point_matches(world):
             _slot(w.galaxy), _slot(target), False)
         assert want_sub is None and got_sub == -1
         assert _hx(got_p) == _hx(want_p)
+        got.append(_hx(got_p))
+        want.append(_hx(want_p))
+    bv.answers("k2_kernel", bv.case_name(), got, want)
 
 
 def test_aim_point_memo_matches_python_staleness(world):
@@ -391,6 +419,7 @@ def test_resolve_bank_aim_world_at_matches(world):
     """The arc gate's aim with a world POINT target (the lock's mount)."""
     from tests.helpers import oracle_weapon_geometry as _owg
     w, rng = world, random.Random(SEED + 7)
+    got_all, want_all = [], []
     for i in range(CASES):
         _place(rng, w.galaxy)
         _place(rng, w.vorcha)
@@ -410,6 +439,9 @@ def test_resolve_bank_aim_world_at_matches(world):
         got = _h.combat_test_resolve_bank_aim_world_at(
             _slot(bank), point, False)
         assert _hx(got) == _hx(want), mode
+        got_all.append(_hx(got))
+        want_all.append(_hx(want))
+    bv.answers("weapon_geometry", bv.case_name(), got_all, want_all)
 
 
 def test_posed_lock_ship_throws(world):
@@ -433,16 +465,21 @@ def test_posed_lock_ship_throws(world):
     # another ship, or for the hull-centre aim.
     w.galaxy.SetTargetSubsystem(w.vorcha_banks[0])
     articulation.force_part_pose(w.warbird, "TestPart", hinge)
+    got, want = [], []
     try:
         want_p, _ = oracle_k2._phaser_aim_point(w.galaxy, w.warbird)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(w.warbird), False)
         assert _hx(got_p) == _hx(want_p)
+        got.append(_hx(got_p))
+        want.append(_hx(want_p))
         w.galaxy.SetTargetSubsystem(None)
         want_p, _ = oracle_k2._phaser_aim_point(w.galaxy, w.warbird)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(w.warbird), False)
         assert _hx(got_p) == _hx(want_p) and got_sub == -1
+        got.append(_hx(got_p))
+        want.append(_hx(want_p))
         # Manual Aim on a posed target: a pick no mount claims is a plain
         # body point, answered natively (fire control native only, M5).
         w.galaxy.set_manual_target_offset(TGPoint3(1.0, 2.0, 3.0))
@@ -450,8 +487,11 @@ def test_posed_lock_ship_throws(world):
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(w.warbird), False)
         assert _hx(got_p) == _hx(want_p) and got_sub == -1
+        got.append(_hx(got_p))
+        want.append(_hx(want_p))
     finally:
         articulation.force_pose(w.warbird, None)
+    bv.answers("k2_kernel", bv.case_name(), got, want)
 
 
 def test_aim_point_falls_back_for_a_non_ship_firer(world):

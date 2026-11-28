@@ -23,6 +23,29 @@ from tests.unit.test_native_beam_geometry import (  # noqa: F401 (fixtures)
 
 CASES = 1500
 
+# ── The frozen oracle's answers, recorded (hygiene slice 2.5) ──────────────
+# Each `_want("<name>", lambda: <oracle call>)` is that answer: the frozen
+# oracle's when recording, else the next one this test's case of
+# tests/fixtures/weapon_geometry_vectors.json.gz holds (tests/helpers/beam_vectors.py
+# Wants); the C answer is held to it by the test's own assertion.
+
+_WANTS = []
+
+
+@pytest.fixture(autouse=True)
+def _oracle_answers():
+    from tests.helpers import beam_vectors as bv
+    _WANTS.append(bv.Wants("weapon_geometry"))
+    try:
+        yield
+    finally:
+        _WANTS.pop().close()
+
+
+def _want(label, fn=None):
+    return _WANTS[-1](label, fn)
+
+
 
 def _cases(w, rng):
     banks = w.phasers + w.vorcha_banks + w.warbird_banks
@@ -43,7 +66,7 @@ def _cases(w, rng):
             lo, hi = -math.pi, math.pi
         _sm.put(bank, _arc_width_lo=lo)
         _sm.put(bank, _arc_width_hi=hi)
-        centre = oracle._emitter_world_position(bank)
+        centre = _want("_emitter_world_position", lambda: oracle._emitter_world_position(bank))
         tw = TGPoint3(*(rng.uniform(-2000.0, 2000.0) for _ in range(3)))
         if mode == 7:                    # exactly the centre
             tw = TGPoint3(centre.x, centre.y, centre.z)
@@ -63,9 +86,9 @@ def test_the_strip_and_the_mount_are_the_frozen_python(world):
             _sm.put(bank, _parent_subsystem=None)
         try:
             got = bank._strip_emit_position(tw)
-            want = oracle._strip_emit_position(bank, tw)
+            want = _want("_strip_emit_position", lambda: oracle._strip_emit_position(bank, tw))
             got_mount = bank._emitter_world_position()
-            want_mount = oracle._emitter_world_position(bank)
+            want_mount = _want("_emitter_world_position", lambda: oracle._emitter_world_position(bank))
         finally:
             if mode == 9:
                 _sm.put(bank, _parent_ship=parent)
@@ -108,6 +131,6 @@ def test_a_zero_length_strip_answers_the_mount_itself(world):
     for length in (0.0, -0.0):
         _sm.put(bank, _length=length)
         got = bank._strip_emit_position(tw)
-        want = oracle._strip_emit_position(bank, tw)
+        want = _want("_strip_emit_position", lambda: oracle._strip_emit_position(bank, tw))
         assert _hx(got) == _hx(want), length
         assert "-" in _hx(got)[0], _hx(got)       # the -0.0 kept

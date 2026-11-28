@@ -62,11 +62,10 @@ def _load_hardpoint(ship, name):
 
 
 def _banks_in_arc(ship, target):
-    from tests.helpers import oracle_weapon_geometry as _owg
+    from tests.helpers.beams import in_arc
     sys_ = ship.GetPhaserSystem()
     banks = [sys_.GetWeapon(i) for i in range(sys_.GetNumWeapons())]
-    return [b for b in banks if _owg._emitter_in_arc(
-        b, ship, _owg._resolve_bank_aim_world(b, target))]
+    return [b for b in banks if in_arc(b, ship, target)]
 
 
 def _hx(v):

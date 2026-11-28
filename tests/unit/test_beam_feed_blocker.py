@@ -33,6 +33,8 @@ from engine.appc.subsystems import (
 from engine.systems import frames
 from tests.helpers import native_render_feeds
 from tests.helpers import oracle_k2
+from tests.helpers import beam_vectors as bv
+from engine.appc.math import TGPoint3
 from tests.helpers.beams import prime_lit_banks
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers.native_render_feeds import beam_dict, f32
@@ -76,27 +78,45 @@ class Scene:
 
 @pytest.fixture
 def scene(viewed, monkeypatch):
-    # The Python phaser step, K2's frozen oracle with the other oracles and
-    # the frozen Python damage path (oracle_apply_hit; the mirror stays
-    # live: the feed reads it).
-    from tests.helpers import (oracle_apply_hit, oracle_k3,
-                               oracle_k4)
-    for oracle in (oracle_k2, oracle_k3, oracle_k4,
-                   oracle_apply_hit):
-        oracle.install(monkeypatch)
+    # The phaser step natively; a recording run steps K2's frozen oracle
+    # with the other oracles and the frozen Python damage path
+    # (oracle_apply_hit; the mirror stays live: the feed reads it), and the
+    # pulse it lands is recorded (tests/helpers/beam_vectors.py).
+    if bv.recording("k2_kernel") or bv.recording("beam_blocker"):
+        from tests.helpers import (oracle_apply_hit, oracle_k3,
+                                   oracle_k4)
+        for oracle in (oracle_k2, oracle_k3, oracle_k4,
+                       oracle_apply_hit):
+            oracle.install(monkeypatch)
     frames.reset_render_origin()
     s = Scene()
     s.set = viewed
     s.contacts = []
-    real = oracle_k2._phaser_contact
+    from tests.helpers import presentation_observer
 
-    def spy(*a, **k):
-        # (ship, sys_, bank, target, dist, dt, flush_dwell, level,
-        #  impact_point, impact_normal, bubble_entry, ship_instances)
-        s.contacts.append((a[2], a[3], a[8], a[10]))
-        return real(*a, **k)
+    def present_spy(kind, *a):
+        # Each pulse's HIT_PRESENT (delivered natively in both: Stage 9+10
+        # Task D5): (target name, point, shield point) by .hex().
+        if kind != "hit_present":
+            return
+        kw, sp_is_point = a
+        sp = kw["point"] if sp_is_point else kw["shield_point"]
+        s.contacts.append((kw["ship"].GetName(), _hex3(kw["point"]),
+                           _hex3(sp)))
 
-    monkeypatch.setattr(oracle_k2, "_phaser_contact", spy)
+    presentation_observer.add(monkeypatch, present_spy)
+
+    def contact():
+        """The last pulse, held to this test's case of
+        k2_kernel_vectors.json.gz: the oracle's when recording."""
+        assert s.contacts, "the step landed no pulse"
+        got = [s.contacts[-1]]
+        bv.answers("k2_kernel", bv.case_name(), got,
+                   got if bv.recording("k2_kernel") else None)
+        name, impact, bubble = s.contacts[-1]
+        return name, _point(impact), _point(bubble)
+
+    s.contact = contact
 
     def add(name, at, shielded=False, box=4.0, cls=None):
         ship = (ShipClass_Create(name) if cls is None
@@ -157,6 +177,14 @@ def scene(viewed, monkeypatch):
         native_render_feeds.clear()
 
 
+def _hex3(p):
+    return None if p is None else tuple(float(c).hex() for c in p)
+
+
+def _point(h):
+    return None if h is None else TGPoint3(*(float.fromhex(c) for c in h))
+
+
 def _render(p):
     """A set-local point in render space (the viewed set is the scene's)."""
     o = frames.render_origin()
@@ -173,10 +201,8 @@ def _assert_ends_at(beams, want):
 def test_feed_end_matches_damage_contact(scene):
     scene.fire()
     scene.step()
-    assert scene.contacts, "the Python step landed no contact"
-    bank, target, impact, bubble = scene.contacts[-1]
-    assert bank is scene.bank
-    assert target is scene.blocker, "premise: the blocker took the contact"
+    target, impact, bubble = scene.contact()
+    assert target == "Blocker", "premise: the blocker took the contact"
     assert bubble is not None, "premise: met at the blocker's bubble"
     assert scene.bank.IsFiring()
     beams = scene.feed()
@@ -195,20 +221,30 @@ def test_feed_ends_on_planet_where_the_step_stopped(scene, monkeypatch):
     planet.SetRadius(10.0)
     scene.set.AddObjectToSet(planet, "Rock")
     stops = []
-    real = beam_blockers.first_blocker
+    if bv.recording("beam_blocker"):
+        real = beam_blockers.first_blocker
 
-    def spy(*a, **k):
-        b = real(*a, **k)
-        stops.append(b)
-        return b
+        def spy(*a, **k):
+            b = real(*a, **k)
+            stops.append(b)
+            return b
 
-    monkeypatch.setattr(beam_blockers, "first_blocker", spy)
+        monkeypatch.setattr(beam_blockers, "first_blocker", spy)
     scene.fire()
     scene.step()
-    assert stops and stops[-1] is not None and stops[-1].kind == "planet"
+
+    def oracle_stop():
+        # The blocker the frozen first_blocker answered: a planet, where.
+        assert stops and stops[-1] is not None
+        b = stops[-1]
+        return [b.kind, (b.point.x, b.point.y, b.point.z)]
+
+    kind, point = bv.unhex(bv.reference("beam_blocker", bv.case_name(),
+                                        oracle_stop))
+    assert kind == "planet"
     assert not scene.contacts
     beams = scene.feed()
-    _assert_ends_at(beams, _render(stops[-1].point))
+    _assert_ends_at(beams, _render(TGPoint3(*point)))
 
 
 def test_feed_passes_through_a_hidden_planet(scene):
@@ -222,9 +258,8 @@ def test_feed_passes_through_a_hidden_planet(scene):
     scene.set.AddObjectToSet(planet, "Rock")
     scene.fire()
     scene.step()
-    assert scene.contacts, "the Python step landed no contact"
-    _bank_, target, impact, bubble = scene.contacts[-1]
-    assert target is scene.blocker, "premise: the hidden planet let it by"
+    target, impact, bubble = scene.contact()
+    assert target == "Blocker", "premise: the hidden planet let it by"
     beams = scene.feed()
     _assert_ends_at(beams, _render(bubble if bubble is not None else impact))
     assert nc.beam_feed_counts()["skips"]["blocker"] == 0
