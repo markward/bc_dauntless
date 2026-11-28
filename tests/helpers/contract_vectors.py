@@ -189,7 +189,9 @@ def oracle_case(target: Path, name: str, fmt: str, live,
     Recording (:data:`RECORD_ENV` names `target`): both run; a canonical
     difference raises :class:`VectorStop` naming the first place, and
     nothing is written; else the REFERENCE's trace is recorded
-    (:func:`record_case`). Recording with no `reference` raises: replay only.
+    (:func:`record_case`). A record into an existing file of another
+    format, or of a trace holding a raw float (:func:`raw_floats`), fails
+    and writes nothing. Recording with no `reference` raises: replay only.
 
     Replay: the stored case's text must equal ``dumps(canon(live()))``; a
     missing file or case, or another `fmt`, FAILS (never skips). The
@@ -199,8 +201,20 @@ def oracle_case(target: Path, name: str, fmt: str, live,
             raise AssertionError(
                 "REPLAY ONLY: a re-record needs Mark's consent (%s, case %s)"
                 % (target.name, name))
+        if target.is_file():
+            held = load_cases(target)["format"]
+            if held != fmt:
+                raise AssertionError(
+                    "%s holds format %r: a case of format %r is never "
+                    "recorded into it" % (target.name, held, fmt))
         ref = canon(reference())
         got = canon(live())
+        raw = raw_floats(ref)
+        if raw:
+            raise AssertionError(
+                "%s case %s: a raw float at %s (a canonical trace holds "
+                "floats by hex: hexify / norm)" % (target.name, name,
+                                                   ", ".join(raw[:5])))
         if dumps(ref) != dumps(got):
             where, a, b = first_difference(ref, got) or ("<text>", "?", "?")
             raise VectorStop(

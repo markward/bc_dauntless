@@ -35,7 +35,6 @@ from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import oracle_subsystem_mount as osm  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
-from tests.helpers import oracle_subsystem_mount as osm  # the frozen mount (T20 slice 20-Xb)
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import k1_reference as ref  # noqa: E402

@@ -138,3 +138,32 @@ def test_load_cases_is_cached_per_process(monkeypatch, target):
     _record(monkeypatch, target, "two", lambda: _case(0.5),
             lambda: _case(0.5))
     assert sorted(cv.load_cases(target)["cases"]) == ["one", "two"]
+
+
+def test_recording_into_a_file_of_another_format_fails(monkeypatch, target):
+    """Review m-4 (slice 2.0): a record never re-labels a file. A case
+    recorded into an existing file of another format FAILS, naming both
+    formats, and the file is left as it was."""
+    _record(monkeypatch, target, "one", lambda: _case(0.1),
+            lambda: _case(0.1))
+    before = target.read_bytes()
+    monkeypatch.setenv(cv.RECORD_ENV, target.name)
+    with pytest.raises(AssertionError) as e:
+        cv.oracle_case(target, "two", "selftest/2", lambda: _case(0.2),
+                       lambda: _case(0.2))
+    monkeypatch.delenv(cv.RECORD_ENV)
+    assert "selftest/2" in str(e.value) and FMT in str(e.value)
+    assert not isinstance(e.value, cv.VectorStop)
+    assert target.read_bytes() == before
+
+
+def test_recording_a_trace_with_a_raw_float_fails(monkeypatch, target):
+    """Review m-4: a canonical trace holds floats by hex only. A trace with
+    a raw float FAILS at record time, naming where it is, and nothing is
+    written."""
+    raw = {"rows": [0.5], "label": "S0"}
+    with pytest.raises(AssertionError) as e:
+        _record(monkeypatch, target, "one", lambda: raw, lambda: raw)
+    assert not isinstance(e.value, cv.VectorStop)
+    assert "/rows[0]" in str(e.value) and "raw float" in str(e.value)
+    assert not target.exists()

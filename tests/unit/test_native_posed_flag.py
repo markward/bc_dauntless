@@ -42,7 +42,6 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import articulated_part, articulation, part_pose  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import oracle_subsystem_mount as osm  # noqa: E402
-from tests.helpers import oracle_subsystem_mount as osm
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 from tests.helpers import art_members
