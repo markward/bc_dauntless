@@ -4,12 +4,12 @@ StartFiring is ONE C body with four kinds -- WeaponSystem (base),
 _HeldFireWeaponSystem (held), TorpedoSystem (torpedo), TractorBeamSystem
 (tractor) -- each class's ``StartFiring`` a C method descriptor.
 
-Every test runs a scene twice through the effect differential
-(tests/helpers/fire_diff.py): once on the live engine, once with the frozen
-Python bodies installed (tests/helpers/start_firing_oracle.py; the base
-kind's oracle is the frozen Python body, never a call into native, PF1),
-and compares EFFECTS -- rows, ``__dict__``s, events in delivery order,
-counters, both RNG streams, the can_detect latch.
+Every comparison is of a scene's EFFECTS (tests/helpers/fire_diff.py) --
+rows, ``__dict__``s, events in delivery order, counters, both RNG streams,
+the can_detect latch -- held to the frozen Python bodies' effects, recorded
+as cases of tests/fixtures/fire_effect_vectors.json.gz while they still
+agreed with the C (C runtime phase 2 hygiene Task 2 slice 2.1;
+tests/helpers/fire_vectors.py).
 
 With rows the gates are answered from the mirror (no Python gate is
 called); when the rows cannot answer, the prescan falls back to the old
@@ -31,7 +31,7 @@ from engine.appc import native_combat as nc
 from engine.appc import sensor_detection
 from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGPoint3
-from tests.helpers import fire_diff, rowless
+from tests.helpers import fire_diff, fire_vectors, rowless
 from tests.helpers.fire_diff import writes as _writes
 
 #: kind -> (firer and target kinds, the firer's weapon-system getter).
@@ -116,13 +116,12 @@ def _act(kind, call=None, seen=None):
     return act
 
 
-def _pair(build, act_of, seen=None):
-    """The engine run and the oracle run of one scene, asserted equal; the
-    engine run's effects."""
-    want = fire_diff.run("oracle", build, act_of(None))
-    got = fire_diff.run("engine", build, act_of(seen))
-    assert got == want, fire_diff.first_difference(got, want)
-    return got
+def _pair(name, build, act_of, seen=None):
+    """The engine run of one scene held to its recorded case `name` of
+    tests/fixtures/fire_effect_vectors.json.gz; the engine run's effects."""
+    return fire_vectors.run_case(
+        fire_vectors.FIRE_EFFECT, name, build, act_of(seen),
+        reference=fire_vectors.oracle_run(build, act_of(None)))
 
 
 def _gates_called(seen):
@@ -135,7 +134,9 @@ def _gates_called(seen):
 @pytest.mark.parametrize("scenario", sorted(fire_diff.SCENARIOS))
 def test_kind_and_gate_match_the_oracle(kind, scenario):
     seen = _Seen()
-    _pair(_build(kind, fire_diff.SCENARIOS[scenario]),
+    # The scenario table's case (tests/unit/test_stage5b_oracles.py's too).
+    _pair("start_firing/%s/%s" % (kind, scenario),
+          _build(kind, fire_diff.SCENARIOS[scenario]),
           lambda s: _act(kind, seen=s), seen)
     assert set(seen.counts) == _FALLBACK_KEYS
     if scenario in _STOCK_SCENARIOS:
@@ -246,7 +247,8 @@ _FALLBACK_SCENES = {
 def test_fallback_scenes_match_and_are_counted(kind, scene):
     setup, key = _FALLBACK_SCENES[scene]
     seen = _Seen()
-    _pair(_build(kind, setup(kind)), lambda s: _act(kind, seen=s), seen)
+    _pair("kinds/fallback/%s/%s" % (kind, scene), _build(kind, setup(kind)),
+          lambda s: _act(kind, seen=s), seen)
     assert seen.counts[key] == 1, seen.counts
     assert {k: n for k, n in seen.counts.items() if k != key} == \
         {k: 0 for k in _FALLBACK_KEYS - {key}}, seen.counts
@@ -276,7 +278,8 @@ def test_a_pending_row_free_takes_no_fallback(kind):
             return inner(w, mp)
         return act
     seen = _Seen()
-    _pair(_build(kind, collected), act_of, seen)
+    _pair("kinds/pending_free/%s" % kind, _build(kind, collected), act_of,
+          seen)
     assert pending[-1] > 0, "no row free was pending"
     assert not any(seen.counts.values()), seen.counts
     assert _gates_called(seen) == [], seen.frames
@@ -382,7 +385,9 @@ def test_torpedo_empty_finite_ammo_posts_cant_fire_and_writes_nothing(rows):
             return out
         return act
     seen = _Seen()
-    run = _pair(_build("torpedo", *setup), act_of, seen)
+    run = _pair("kinds/empty_finite_ammo/%s"
+                % ("rows" if rows else "rowless"),
+                _build("torpedo", *setup), act_of, seen)
     (event,) = _cant_fire_events(run)
     assert event[1:] == (("sub", "Galaxy", "TorpedoSystem", "Torpedoes"),
                          "Galaxy"), event
@@ -451,7 +456,8 @@ def test_descriptor_call_shapes_match_the_oracle(kind, shape):
                 return ("raise", type(exc).__name__, shape,
                         bool(str(exc)))
         return act
-    run = _pair(_build(kind), act_of)
+    run = _pair("kinds/call_shape/%s/%s" % (kind, shape), _build(kind),
+                act_of)
     raising = {"unbound_no_self", "too_many", "unknown_keyword",
                "duplicate_target"}
     assert (run["outcome"][1][0] == ("str", "raise")) == (shape in raising)
@@ -534,7 +540,8 @@ _ODD_TARGET_FALLBACK = {"placement": None, "damageable": None,
 @pytest.mark.parametrize("target", sorted(_ODD_TARGETS))
 def test_non_ship_and_setless_targets_match(kind, target):
     seen = _Seen()
-    _pair(_build(kind, _ODD_TARGETS[target]),
+    _pair("kinds/odd_target/%s/%s" % (kind, target),
+          _build(kind, _ODD_TARGETS[target]),
           lambda s: _act(kind, seen=s), seen)
     want = dict.fromkeys(_FALLBACK_KEYS, 0)
     if _ODD_TARGET_FALLBACK[target] is not None:
@@ -590,15 +597,16 @@ def test_owned_writes_equal_python_descriptor_writes(kind, order):
                 out.append((st["rows"], st["dicts"], st["owned"]))
             return out
         return act
-    _pair(_build(kind, _rowless_extra), act_of)
+    _pair("kinds/owned_writes/%s/%s" % (kind, order),
+          _build(kind, _rowless_extra), act_of)
 
 
 def test_owned_writes_off_the_main_thread_are_refused_first():
     """The main thread named another thread: a weapon record is written on the main
     thread only (C runtime phase 2 Task 11; before it the descriptors
     queued the push), so StartFiring's first write (`_add_target`) is
-    refused, the thread check first and nothing written, as the oracle's
-    record writes are."""
+    refused, the thread check first and nothing written, as the frozen
+    Python body's record writes were (its recorded case)."""
     def off_main(w, mp):
         main_thread.name_main(mp, threading.get_ident() + 1)
         # The world's teardown deletes its set, which writes the objects'
@@ -619,7 +627,7 @@ def test_owned_writes_off_the_main_thread_are_refused_first():
                     w, _writes(_system(w, "phaser")))
         return act
     seen = _Seen()
-    run = _pair(_build("phaser", off_main), act_of, seen)
+    run = _pair("kinds/off_main", _build("phaser", off_main), act_of, seen)
     assert before["after"] == before["w"]       # nothing written
     kind, exc, msg = run["outcome"]
     assert (kind, exc) == ("raise", "RuntimeError"), run["outcome"]

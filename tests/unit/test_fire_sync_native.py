@@ -5,10 +5,13 @@ design.md B8, B4, B5, B9; plan P6).
 ``ai_driver._sync_fire_script_target_subsystem`` IS the host's
 ``fire_sync_target_subsystem`` (host_bindings.cc, namespace firesync): the
 walk loads the module global by name (5a R8 ii), so it enters C with no
-aitree edit. The Python ``def`` and ``_subsystem_belongs_to`` are frozen in
-tests/helpers/fire_glue_oracle.py, and every comparison here is by EFFECT
-(tests/helpers/fire_diff.py): the ships' rows and ``__dict__``s, the owned
-``_target_subsystem`` / ``_target``, events, counters, the RNG streams.
+aitree edit. Every comparison here is by EFFECT (tests/helpers/
+fire_diff.py): the ships' rows and ``__dict__``s, the owned
+``_target_subsystem`` / ``_target``, events, counters, the RNG streams, held
+to the deleted Python ``def``'s (with ``_subsystem_belongs_to``), recorded
+as cases of tests/fixtures/fire_glue_vectors.json.gz while its frozen copy
+still agreed with the C (C runtime phase 2 hygiene Task 2 slice 2.1;
+tests/helpers/fire_vectors.py).
 
 The C body reads, as the Python did: the FireScript markers; ``pCodeAI``'s
 ``_ship`` for an ``ArtificialIntelligence`` (any other object has
@@ -21,7 +24,8 @@ only on change, as the ship record's main-thread C write (ships_native.cc:
 the row, the name popped, the keep; Stage 7c Task 2's owned::ref_store until
 T20 slice 20-B2, B5 before it).
 
-A TEST of our design throughout; the frozen Python body is the reference.
+A TEST of our design throughout; the frozen Python body's recorded effects
+are the reference.
 """
 from __future__ import annotations
 from tests.helpers import sub_members as _sm
@@ -40,7 +44,7 @@ from engine.appc import native_combat as nc
 from engine.appc.subsystems import CloakingSubsystem
 from engine.core import ids
 from engine.rocks import density, far_tier
-from tests.helpers import fire_diff, fire_glue_oracle, rowless
+from tests.helpers import fire_diff, fire_glue_oracle, fire_vectors, rowless
 from tests.helpers.attr_view import AttrView
 from tests.helpers import ai_fields
 from tests.helpers import ship_members
@@ -250,10 +254,12 @@ def _sync_act(w, mp):
             w.galaxy.__dict__.get("_target_subsystem_keep") is _NO_WRITE)
 
 
-def _both(build, act, mutations=None):
-    engine = fire_diff.run("engine", build, act)
-    oracle = fire_diff.run("oracle", build, act, mutations=mutations)
-    return engine, oracle
+def _case(name, build, act):
+    """The engine run held to its recorded case ``sync/<name>`` of
+    tests/fixtures/fire_glue_vectors.json.gz; the engine run."""
+    return fire_vectors.run_case(
+        fire_vectors.FIRE_GLUE, "sync/" + name, build, act,
+        reference=fire_vectors.oracle_run(build, act))
 
 
 SCENES = ["chosen", "stale_id", "dead_id", "never_registered_id",
@@ -270,8 +276,7 @@ _WANT = {"chosen": "shield", "no_back_link": "shield", "no_change": "shield",
 
 @pytest.mark.parametrize("scene", SCENES)
 def test_sync_effects_match_the_oracle(scene):
-    engine, oracle = _both(_build(scene), _sync_act)
-    assert engine == oracle, fire_diff.first_difference(engine, oracle)
+    engine = _case(scene, _build(scene), _sync_act)
     want = _WANT.get(scene)
     lock = engine["outcome"][1][0]
     if want is None:
@@ -289,8 +294,7 @@ def test_sync_effects_match_the_oracle(scene):
 
 
 def test_the_dead_weak_entry_is_popped_like_python():
-    engine, oracle = _both(_build("dead_id"), _sync_act)
-    assert engine["outcome"] == oracle["outcome"]
+    engine = _case("dead_id", _build("dead_id"), _sync_act)
     assert engine["outcome"][1][2] == ("bool", False)    # popped
 
 
@@ -328,8 +332,7 @@ def _missing_link(case):
 def test_sync_with_missing_code_ai_or_freed_id_matches(case):
     """Review Focus 5: a missing pCodeAI or ship returns before any write;
     a freed id clears the lock (its dead weak entry popped)."""
-    engine, oracle = _both(_missing_link(case), _sync_act)
-    assert engine == oracle, fire_diff.first_difference(engine, oracle)
+    engine = _case("missing/" + case, _missing_link(case), _sync_act)
     lock = engine["outcome"][1][0]
     if case in ("no_code_ai", "ship_gone"):
         assert lock[0] == "sub", lock               # untouched
@@ -403,8 +406,7 @@ def test_foreign_code_ai_and_ship_have_their_methods_called(target_kind):
         ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
         return list(w.log), w.ship.current
 
-    engine, oracle = _both(build, act)
-    assert engine == oracle, fire_diff.first_difference(engine, oracle)
+    engine = _case("foreign/" + target_kind, build, act)
     calls, current = engine["outcome"][1]
     assert calls[0] == ("str", "GetShip")
     assert current[0] == "sub"
@@ -428,7 +430,9 @@ def test_the_differential_catches_a_mutated_sync():
          "        ship.SetTargetSubsystem(chosen)\n",
          "    if ship.GetTargetSubsystem() is not chosen:\n"
          "        ship.SetTargetSubsystem(None)\n")]}
-    engine, oracle = _both(_build("chosen"), _sync_act, mutations=mutation)
+    engine = fire_diff.run("engine", _build("chosen"), _sync_act)
+    oracle = fire_diff.run("oracle", _build("chosen"), _sync_act,
+                           mutations=mutation)
     assert engine != oracle
 
 
