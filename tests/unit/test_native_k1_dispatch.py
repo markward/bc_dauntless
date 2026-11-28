@@ -46,7 +46,6 @@ pytestmark = pytest.mark.skipif(
 from engine import host_loop  # noqa: E402
 from engine.appc import articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from tests.helpers import oracle_k0  # noqa: E402
 from tests.helpers import game_clock  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
@@ -333,9 +332,9 @@ class World:
         if before is not None:
             before(self)
         for s in self.order:
-            # Both arms charge and reload with K0's frozen oracle walk
-            # (the walk this differential always ran; K1 is what differs).
-            oracle_k0.step_every_weapon(s, DT)
+            # Charged and reloaded by the C K0 step, ship by ship (the walk
+            # this recording always ran; K1 is what it pins).
+            nc.k0_weapons([s], DT)
         with step_memo.combat_step():
             host_loop._pump_held_weapons(list(self.order), DT)
         self.record()

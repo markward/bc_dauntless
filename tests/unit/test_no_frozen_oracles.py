@@ -20,7 +20,8 @@ _NAMED_ORACLES = frozenset({"tests/helpers/k1_reference.py"})
 
 #: Every frozen oracle still on disk (49 at slice 2.0's HEAD f0759a835: 32
 #: ``oracle_*.py``, 16 ``*_oracle.py`` and k1_reference.py; 44 after slice
-#: 2.1 deleted the text oracles; 43 after slice 2.2 deleted the event bus's).
+#: 2.1 deleted the text oracles; 43 after slice 2.2 deleted the event bus's;
+#: 42 after slice 2.4 deleted K0's).
 #: Shrink only.
 _ORACLES_LEFT = frozenset({
     "tests/helpers/beam_blockers_oracle.py",
@@ -39,7 +40,6 @@ _ORACLES_LEFT = frozenset({
     "tests/helpers/oracle_globals.py",
     "tests/helpers/oracle_host_walks.py",
     "tests/helpers/oracle_incoming.py",
-    "tests/helpers/oracle_k0.py",
     "tests/helpers/oracle_k2.py",
     "tests/helpers/oracle_k3.py",
     "tests/helpers/oracle_k4.py",
@@ -97,7 +97,7 @@ def test_no_stale_entry():
 
 
 #: The list's ceiling: it only goes down (a retiring slice lowers it).
-_CEILING = 43
+_CEILING = 42
 
 
 def test_the_list_only_shrinks():

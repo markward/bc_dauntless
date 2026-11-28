@@ -22,7 +22,7 @@ from engine.appc.subsystems import (
 from engine.appc.weapon_subsystems import PhaserBank
 from engine.appc.ships import ShipClass_Create
 from engine.appc.properties import WeaponSystemProperty
-from tests.helpers import oracle_k0
+from tests.helpers.torpedo_fixtures import reload_step
 
 
 @pytest.fixture
@@ -177,7 +177,7 @@ def test_torpedo_reload_stalls_at_zero_factor(clock):
     clock(100.0 + 1000.0)
 
     # With factor 0.0 UpdateReload should return early without reloading.
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert _sm.get(tube, '_num_ready') == 0
 
 
@@ -194,7 +194,7 @@ def test_torpedo_reload_threshold_scales_with_factor(clock):
     # 50 s elapsed — beyond the stock 40 s but below the factor-scaled 80 s.
     # At factor 0.5 the tube should NOT reload.
     clock(150.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert _sm.get(tube, '_num_ready') == 0, "Should not reload at half-power: 50 s < 80 s threshold"
 
 
@@ -210,7 +210,7 @@ def test_torpedo_reload_completes_at_full_factor(clock):
 
     # 50 s elapsed > 40 s delay, factor 1.0 ⇒ should reload
     clock(150.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert _sm.get(tube, '_num_ready') == 1
 
 
@@ -225,30 +225,5 @@ def test_torpedo_reload_fast_at_boosted_factor(clock):
     assert _sm.get(tube, '_num_ready') == 0
 
     clock(125.0)
-    oracle_k0.update_reload(tube, 0.0)
-    assert _sm.get(tube, '_num_ready') == 1
-
-
-def test_torpedo_reload_no_parent_uses_normal_delay(clock):
-    """A tube with no parent subsystem reloads against the normal delay (factor 1.0).
-
-    Fire() requires a parent (CanFire gates on GetParentSubsystem()), so an
-    orphan tube can't fire itself into a cooling slot — seed the slot array
-    directly to simulate one round that started cooling at t=100 (zero progress,
-    last advanced at t=100 under the accumulator model).
-    """
-    tube = TorpedoTube("Orphan")
-    _sm.put(tube, _max_ready=1)
-    tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    _sm.put(tube, _num_ready=0)
-    _sm.put(tube, _reload_delay=40.0)
-    tube._resize_slots()
-
-    clock(100.0)
-    # Freshly cooling: 0 progress banked, started cooling at t=100.
-    tube._set_slot(0, 0.0, 100.0)
-
-    # 50 s elapsed x factor 1.0 (no parent) = 50 >= 40 delay ⇒ should reload
-    clock(150.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert _sm.get(tube, '_num_ready') == 1

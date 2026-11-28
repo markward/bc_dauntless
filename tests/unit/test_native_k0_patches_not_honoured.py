@@ -7,10 +7,12 @@ K0 steps every weapon from the mirror. A test, tool or mod that replaces
 one of the charging walk's methods -- on the class, on an instance, on a
 base reached through super(), FloatRangeWatcher._update, a weapon system's
 IsOn, a ship's group getter, a magazine's GetAvailable -- is NOT called by
-the native stage: the Python reference (K0's frozen oracle,
-tests/helpers/oracle_k0.py) calls it, K0 does not, and with a patch that only delegates the two arms still agree
-bit for bit. A patch that changes what the method answers is simply not
-seen by K0 (the native arm matches the unpatched native arm).
+the native stage, and with a patch that only delegates the run equals, bit
+for bit, the run of K0's frozen Python oracle (which did call it) recorded
+in tests/fixtures/k0_kernel_vectors.json.gz (cases ``patched/<patch>``,
+``frozen/<patch>``; C runtime phase 2 hygiene slice 2.4, the oracle since
+deleted). A patch that changes what the method answers is simply not seen
+by K0 (the native run matches the unpatched native run).
 
 This file replaces test_native_k0_override_guard.py, whose tests asserted
 the opposite (the guard's hand-backs, its class-verdict and object caches).
@@ -61,8 +63,8 @@ def _built_as(name, cls):
     return lambda: built_as.constructing(module, name, cls)
 
 
-# Each spy records (tick, label) into the arm's own log and delegates, so
-# the two arms must still agree; only the call counts differ.
+# Each spy records (tick, label) into the run's own log and delegates, so
+# the run must still equal the recorded one.
 _LOG = []
 
 
@@ -200,21 +202,21 @@ PATCHES = {
     "ship_class_getter": _ship_class_getter,
 }
 
-# The weapon methods whose Python bodies the oracle holds FROZEN (C runtime
+# The weapon methods whose Python bodies the oracle held FROZEN (C runtime
 # phase 2 Task 11: UpdateCharge and the StopFiring it reaches are the C K0
-# step since, so the reference no longer calls the class's method either):
-# a patch of them is seen by neither arm.
+# step since, so the recorded reference never called the class's method
+# either): a patch of them is not seen.
 FROZEN = {
     "class_update_charge": _class_update_charge,
     "instance_update_charge": _instance_update_charge,
     "class_stop_firing": _class_stop_firing,
     # C runtime phase 2 Task 11c: TorpedoAmmoType.GetAvailable is a C method
-    # (ammo_native.h), so the reload gate (weapons_native.cc reload_denied,
-    # both arms' path) calls the C function, not a subclass's override.
+    # (ammo_native.h), so the reload gate (weapons_native.cc reload_denied)
+    # calls the C function, not a subclass's override.
     "magazine_get_available": _magazine_get_available,
 }
 
-def _run(monkeypatch, case, patch_setup, reference_calls=True):
+def _run(monkeypatch, case, patch_setup):
     calls = {}
 
     def setup(w):
@@ -225,8 +227,8 @@ def _run(monkeypatch, case, patch_setup, reference_calls=True):
         # teardown: World.close deletes the set, which releases each ship's
         # subsystem ids through iter_subsystems -- every group getter, the
         # spied GetPhaserSystem among them (objects._release_own_ids, since
-        # Stage 4c fixes Task 4). That is the set deletion's own read, in
-        # both arms, not K0's; later spy calls land in a discarded list.
+        # Stage 4c fixes Task 4). That is the set deletion's own read, not
+        # K0's; later spy calls land in a discarded list.
         real_close = w.close
 
         def close():
@@ -240,10 +242,6 @@ def _run(monkeypatch, case, patch_setup, reference_calls=True):
                            build=getattr(patch_setup, "build", None))
     finally:
         _LOG.clear()
-    if False in calls:
-        # The reference arm ran (a recording run): it called the patch, or
-        # (a frozen method) did not.
-        assert bool(calls[False]) == reference_calls, calls[False][:5]
     assert "override" not in counts["k0_refusals"], counts
     assert not any(counts["k0_refusals"].values()), counts
     assert counts["k0_steps"] > 0, counts
@@ -252,18 +250,17 @@ def _run(monkeypatch, case, patch_setup, reference_calls=True):
 
 @pytest.mark.parametrize("patch", sorted(PATCHES))
 def test_a_patched_k0_method_is_not_honoured(monkeypatch, patch):
-    """The Python reference calls the patch; K0 never does (no override
-    hand-back); a delegating patch leaves both arms bit-identical."""
+    """K0 never calls the patch (no override hand-back); a delegating
+    patch leaves the run bit-identical to the recorded one."""
     calls = _run(monkeypatch, "patched/" + patch, PATCHES[patch])
     assert calls[True] == [], calls[True][:5]
 
 
 @pytest.mark.parametrize("patch", sorted(FROZEN))
 def test_a_patched_frozen_method_is_seen_by_neither_arm(monkeypatch, patch):
-    """The oracle runs its frozen copy and K0 its C step: neither calls the
-    class's patched UpdateCharge / StopFiring, and both arms agree."""
-    calls = _run(monkeypatch, "frozen/" + patch, FROZEN[patch],
-                 reference_calls=False)
+    """K0 runs its C step: it never calls the class's patched UpdateCharge
+    / StopFiring, and the run equals the recorded one."""
+    calls = _run(monkeypatch, "frozen/" + patch, FROZEN[patch])
     assert calls[True] == [], calls
 
 
@@ -298,8 +295,8 @@ def _native_log(mp_factory, setup, script, ticks, build=None):
 
 def test_a_patch_that_changes_an_answer_is_not_seen(monkeypatch):
     """A phaser SYSTEM class whose IsOn always answers 1, the system turned
-    off: Python recharges the banks (it obeys the patch); K0 reads the
-    mirror's `_is_on` and does not -- the native run equals the unpatched
+    off: K0 reads the mirror's `_is_on` and does not recharge the banks
+    (a Python step obeying the patch would) -- the native run equals the unpatched
     native run, tick for tick."""
 
     def script(w, t):

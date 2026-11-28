@@ -11,10 +11,11 @@ or ship is not charged or reloaded this tick, and nothing is handed to
 Python. A depleted bank's stop, a reload and a pulse watcher's line are logged writes
 plus combat effect queue entries -- LOOP_STOP, TORPEDO_RELOAD, WATCH --
 delivered at the scope's end (combat fire events Task 4, spec
-2026-11-02-combat-fire-events §4.3). Every scenario is run with K0's frozen
-oracle (tests/helpers/oracle_k0.py) and with K0, and compared tick by tick
-by float.hex() (tests/helpers/k0_fight.py, which opens the effect scope in
-both arms).
+2026-11-02-combat-fire-events §4.3). Every scenario is run with K0 and held
+tick by tick, by float.hex(), to K0's frozen Python oracle's run of it,
+recorded while it agreed (tests/fixtures/k0_kernel_vectors.json.gz, cases
+``dispatch/*``; tests/helpers/k0_fight.py ``run``, which opens the effect
+scope; C runtime phase 2 hygiene slice 2.4, the oracle since deleted).
 """
 from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
@@ -96,8 +97,8 @@ def test_k0_matches_python_per_tick(monkeypatch):
     recharge (power level 0 discharge, a TurnOff, damage), one pulse cannon
     with watcher checks and one without, tubes reloading with a finite
     magazine that runs out. K0 must equal its frozen Python oracle's
-    per-tick walk every tick, events included, and must have run each
-    native path."""
+    recorded per-tick walk every tick, events included, and must have run
+    each native path."""
 
     def setup(w):
         _fast_tubes(w)
@@ -163,8 +164,9 @@ def test_k0_matches_python_per_tick(monkeypatch):
 def test_deplete_stop_plays_loop_stop(monkeypatch):
     """A firing bank drained to 0 by K0: its StopFiring is logged writes
     plus a LOOP_STOP entry, so the looped fire sound is stopped (and
-    dropped) exactly once, at the scope's end, in both arms, with
-    `_depleted` latched before it and no record returned."""
+    dropped) exactly once, at the scope's end, as in the recorded
+    reference, with `_depleted` latched before it and no record
+    returned."""
     stops = {}
 
     class Handle:
@@ -202,12 +204,12 @@ def _galaxy_tubes_reload_together(w):
 def test_reloaded_handler_starts_firing_same_ship(monkeypatch):
     """Review Focus 2, re-aimed (ruling F4: the reload is a queued
     TORPEDO_RELOAD since combat fire events Task 4, so its handler runs at
-    the scope's end, not mid-walk, in both arms). Each ET_TORPEDO_RELOAD of
+    the scope's end, not mid-walk). Each ET_TORPEDO_RELOAD of
     a Galaxy tube runs a handler that StartFirings the same ship's
     torpedoes and phasers (K1 system sessions inside the delivery, each
     delivering its own entries at its end). The tubes reloading on the same
-    tick fire one by one, between the reloads, exactly as the Python
-    reference with the same scope."""
+    tick fire one by one, between the reloads, exactly as the recorded
+    Python reference with the same scope."""
     seen = {}
 
     def setup(w):
@@ -246,8 +248,8 @@ def test_handler_sets_later_weapon_charge(monkeypatch):
     """Review Focus 3, re-aimed (ruling F4). A Galaxy reload's handler,
     delivered at the scope's end, sets a Vor'cha phaser bank to a quarter
     charge with the SDK's SetChargeLevel. That bank must be stepped NEXT
-    tick from the new value (the wake and the mirror push), as the Python
-    reference with the same scope does."""
+    tick from the new value (the wake and the mirror push), as the recorded
+    Python reference with the same scope did."""
     set_at = {}
 
     def setup(w):
@@ -408,7 +410,8 @@ def test_rowless_ship_is_refused(monkeypatch):
 def test_none_child_is_skipped(monkeypatch):
     """A None in a weapon system's children: the mirror names it -2 and K0
     refuses it (`unrepresentable`), the outcome the Python walk has for a
-    None (`if emitter is None: continue`): the two arms agree."""
+    None (`if emitter is None: continue`): the run equals the recorded
+    one."""
 
     def setup(w):
         phasers = w.ships["Galaxy"].GetPhaserSystem()

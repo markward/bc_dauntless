@@ -48,7 +48,7 @@ from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
 from tests.helpers.beams import prime_lit_banks  # noqa: E402
-from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k2,  # noqa: E402
+from tests.helpers import (oracle_apply_hit, oracle_k2,  # noqa: E402
                            oracle_k3, oracle_k4)
 
 DT = 1.0 / 60.0
@@ -240,8 +240,9 @@ def _both(build, ticks=TICKS):
             s = Scene(native, "k2_blocker_%s" % ("nat" if native else "py"))
             if not native:
                 # The Python reference (Stage 3b): the kernels' frozen
-                # oracles and the engine's Python damage path.
-                for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+                # oracles and the engine's Python damage path (K0 is the C
+                # step in both arms: hygiene slice 2.4).
+                for oracle in (oracle_k2, oracle_k3, oracle_k4,
                                oracle_apply_hit):
                     oracle.install(mp)
             try:

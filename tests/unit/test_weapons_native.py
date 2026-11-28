@@ -4,10 +4,10 @@ weapons_native.h, methods/weapon.def; spec docs/superpowers/specs/
 
 Pins: every weapon App method is a C method over the weapon's record; the
 weapon state is the record's kind records (a row is one kind); UpdateCharge
-is the C K0 step (the frozen oracle agrees); the weapon effect kinds are
-delivered natively; the launch (SPAWN) stops and calls out in today's order
-and survives an ET_TORPEDO_ENTERED_SET handler that deletes the torpedo
-mid-launch; a patch of a weapon method reaches Python callers only; an
+is the C K0 step (held to the frozen oracle's recorded run); the weapon
+effect kinds are delivered natively; the launch (SPAWN) stops and calls
+out in today's order and survives an ET_TORPEDO_ENTERED_SET handler that
+deletes the torpedo mid-launch; a patch of a weapon method reaches Python callers only; an
 off-main record write is refused, nothing written.
 """
 import gc
@@ -26,7 +26,6 @@ from engine.appc import effect_queue
 from engine.appc import native_combat as nc
 from engine.appc import weapon_subsystems as ws
 from tests.helpers import k0_fight
-from tests.helpers import oracle_k0
 from tests.helpers import sub_members as _sm
 from tests.helpers import watcher_members
 from tests.helpers.p2_weapon_scenes import CLOSE, DUEL
@@ -176,13 +175,13 @@ def test_update_charge_equals_the_frozen_oracle(monkeypatch, kind):
     """Thirty UpdateCharge calls on every weapon of one group: the charge,
     firing and depleted flags after each, and the event log, held to the
     frozen oracle's recorded run (case ``update_charge/<group>`` of
-    tests/fixtures/k0_kernel_vectors.json.gz)."""
+    tests/fixtures/k0_kernel_vectors.json.gz; the oracle since deleted)."""
     from tests.helpers import k0_vectors
     ship = "Vorcha" if kind == PULSE else "Galaxy"
 
-    def run(native):
+    def run():
         with monkeypatch.context() as mp:
-            w = k0_fight.World(mp, True, "uc_%s" % native, DUEL)
+            w = k0_fight.World(mp, True, "uc_True", DUEL)
             try:
                 pulse = w.ships[ship].GetPulseWeaponSystem()
                 if pulse is not None:
@@ -196,10 +195,7 @@ def test_update_charge_equals_the_frozen_oracle(monkeypatch, kind):
                 for _t in range(30):
                     with effect_queue.scope():
                         for wp in w.weapons(ship, kind):
-                            if native:
-                                wp.UpdateCharge(1.0 / 60.0)
-                            else:
-                                oracle_k0.update_charge(wp, 1.0 / 60.0)
+                            wp.UpdateCharge(1.0 / 60.0)
                     out.append([(float(wp.GetChargeLevel()).hex(),
                                  wp.IsFiring(), _sm.get(wp, "_depleted"))
                                 for wp in w.weapons(ship, kind)])
@@ -208,7 +204,7 @@ def test_update_charge_equals_the_frozen_oracle(monkeypatch, kind):
                 w.close()
 
     k0_vectors.hold("update_charge/%s" % ("phaser", "pulse", "tractor")[kind],
-                    lambda: run(True), lambda: run(False))
+                    run)
 
 
 class _NoTruth:

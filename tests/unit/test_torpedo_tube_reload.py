@@ -21,7 +21,7 @@ import pytest
 
 import App
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
-from tests.helpers import oracle_k0
+from tests.helpers.torpedo_fixtures import reload_step
 
 
 @pytest.fixture
@@ -87,11 +87,11 @@ def test_reload_completes_after_reload_delay_of_game_time(clock):
     assert tube.GetNumReady() == 0
 
     clock(139.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 0           # 39s -- not yet
 
     clock(140.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1           # 40s -- reloaded
 
 
@@ -113,7 +113,7 @@ def test_pause_does_not_advance_reload(clock):
     tube.Fire()
 
     for _ in range(3000):                    # >40s worth of dt at 1/60s/frame
-        oracle_k0.update_reload(tube, 1.0 / 60.0)        # clock frozen throughout (paused)
+        reload_step(tube, 1.0 / 60.0)        # clock frozen throughout (paused)
     assert tube.GetNumReady() == 0
 
 
@@ -128,15 +128,15 @@ def test_max_ready_two_reloads_slots_independently(clock):
     assert tube.GetNumReady() == 0
 
     clock(140.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1           # A done (40s), B has 10s to go
 
     clock(149.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1           # B still not done
 
     clock(150.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 2           # B done
 
 
@@ -144,7 +144,7 @@ def test_reload_never_exceeds_max_ready(clock):
     tube = _tube(max_ready=1)
     clock(1000.0)
     for _ in range(5):
-        oracle_k0.update_reload(tube, 0.0)
+        reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1
 
 
@@ -176,7 +176,7 @@ def test_reloads_correctly_when_max_ready_set_without_resize_slots(clock):
     assert tube.GetNumReady() == 0
 
     clock(140.0)                             # 40s of game time elapsed
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1           # self-healed and reloaded
 
 
@@ -192,7 +192,7 @@ def test_set_num_ready_zero_keeps_tube_reloadable(clock):
     assert tube.GetNumReady() == 0
 
     clock(140.0)                             # 40s of game time elapsed
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1           # slot was put into cooldown, now reloaded
 
 
@@ -205,5 +205,5 @@ def test_dec_num_ready_keeps_tube_reloadable(clock):
     assert tube.GetNumReady() == 1
 
     clock(140.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 2           # the decremented slot reloaded

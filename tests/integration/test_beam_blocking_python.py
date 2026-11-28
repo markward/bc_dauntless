@@ -20,7 +20,7 @@ from engine.appc.planet import Planet
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, PhaserBank, PhaserSystem
 from tests.helpers.beams import prime_lit_banks
-from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k2,
+from tests.helpers import (oracle_apply_hit, oracle_k2,
                            oracle_k3, oracle_k4)
 from tests.helpers import ship_members
 
@@ -55,7 +55,7 @@ class Scene:
 
 @pytest.fixture
 def scene(monkeypatch):
-    for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+    for oracle in (oracle_k2, oracle_k3, oracle_k4,
                    oracle_apply_hit):
         oracle.install(monkeypatch)
     _events.clear()

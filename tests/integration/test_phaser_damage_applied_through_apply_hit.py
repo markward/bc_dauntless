@@ -98,9 +98,9 @@ def test_phaser_hit_point_comes_from_host_ray_trace_mesh(galaxy_red, monkeypatch
     patched trace nor a spy on apply_hit (the Appc contract, Stage 3b §4.2;
     test_native_k2_refusals)."""
     from engine import host_io
-    from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k2,
+    from tests.helpers import (oracle_apply_hit, oracle_k2,
                                oracle_k3, oracle_k4)
-    for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+    for oracle in (oracle_k2, oracle_k3, oracle_k4,
                    oracle_apply_hit):
         oracle.install(monkeypatch)
     ship = galaxy_red

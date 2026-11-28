@@ -62,7 +62,7 @@ from engine.appc import combat  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
-from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k2,  # noqa: E402
+from tests.helpers import (oracle_apply_hit, oracle_k2,  # noqa: E402
                            oracle_k3, oracle_k4)
 from tests.helpers import game_clock  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
@@ -159,8 +159,10 @@ class World:
         assert nc._h.combat_live()
         if not native:
             # The reference arm (Stage 3b): the kernels' frozen oracles and
-            # the frozen Python damage path (oracle_apply_hit).
-            for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+            # the frozen Python damage path (oracle_apply_hit). K0 is the C
+            # step in both arms (its oracle is recorded and deleted: hygiene
+            # slice 2.4).
+            for oracle in (oracle_k2, oracle_k3, oracle_k4,
                            oracle_apply_hit):
                 oracle.install(mp)
         self.native = native
@@ -367,9 +369,9 @@ class World:
             with effect_queue.scope():
                 before(self)
         for s in self.order:
-            # Both arms charge with K0's frozen oracle walk (K2 is what
+            # Both arms charge with the C K0 step, ship by ship (K2 is what
             # differs).
-            oracle_k0.step_every_weapon(s, DT)
+            nc.k0_weapons([s], DT)
         with effect_queue.scope():
             host_loop._advance_combat(list(self.order), DT,
                                       ship_instances=self.instances,

@@ -301,8 +301,8 @@ _register(("_target", "_target_offset", "_fire_timer", "_depleted",
           _sub)
 _register(("_loop_handle",), _dict)
 # Torpedo tubes.
-_register(("_reload_timers", "_last_fire_time", "_num_ready", "_max_ready",
-           "_reload_advanced_at", "_reload_delay"), _sub)
+_register(("_reload_timers", "_last_fire_time", "_reload_advanced_at"),
+          _sub)
 # Torpedoes.
 # Their record's since Task 11c (torpedoes_native.h): a Torpedo's member
 # through the C read (`torpedo_member`), any other object's as its entry
@@ -358,11 +358,6 @@ def _ship(name, then=None):
 
 _register(("_ai", "_shield_subsystem", "_hull", "_cloaking_subsystem",
            "_powered_consumers"), _ship)
-# The weapon slots, also of a ship with no native record (oracle_k0's walk
-# of a test's forget_row'd ship, whose C getters refuse: ruling T14-1): the
-# record's raw read.
-_register(("_phaser_system", "_pulse_weapon_system", "_tractor_beam_system",
-           "_torpedo_system"), _ship)
 # `_target`: a ship's record's; a weapon's its own record member (Task 11).
 REGISTRY["_target"] = _ship("_target", REGISTRY["_target"])
 # Ship motion (Task 14). The speed record, the setpoints, the turn goal and

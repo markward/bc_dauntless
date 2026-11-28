@@ -13,7 +13,9 @@ the drain handed them back to Python: ``native_combat._k2_present_batch``
 (:data:`CASES`), built directly from objects, no mission: a Galaxy and a
 Vor'cha (stock hardpoints) and, in one case, a rock, in one registered set;
 banks lit by hand at their target every tick (beams on, no dwell: every
-contact rests), weapons charged by ``oracle_k0.step_every_weapon``, and one
+contact rests), weapons charged by K0's frozen walk
+(``oracle_k0.step_every_weapon``; the C K0 step, ship by ship, since
+hygiene slice 2.4 deleted that oracle: the vectors did not move), and one
 whole combat step a tick (``host_loop._advance_combat`` in the effect
 queue's scope). The render instances are REAL (review C2 / I6): the
 renderer comes up headless and the stock hulls are placed
@@ -168,13 +170,13 @@ class World:
     def tick(self):
         from engine import host_loop
         from engine.appc import effect_queue
-        from tests.helpers import oracle_k0
+        from engine.appc import native_combat as nc
         self.n += 1
         self.clock[0] += DT
         with effect_queue.scope():
             self.light()
         for s in self.order:
-            oracle_k0.step_every_weapon(s, DT)
+            nc.k0_weapons([s], DT)
         with effect_queue.scope():
             host_loop._advance_combat(list(self.order), DT,
                                       ship_instances=self.instances,

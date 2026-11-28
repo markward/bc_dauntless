@@ -129,3 +129,18 @@ def arm(system, ship=None, script="Tactical.Projectiles.PhotonTorpedo"):
     _sm.put(system, _parent_ship=ship)
     ship_members.put(ship, _torpedo_system=system)
     return ship
+
+
+def reload_step(tube, dt: float = 0.0) -> None:
+    """One reload step of `tube`: the C K0 step of its ship
+    (native_combat.k0_weapons, host_loop._advance_weapons' own call; the
+    Python UpdateReload it ports was K0's frozen oracle, recorded in
+    tests/fixtures/k0_kernel_vectors.json.gz). It steps every weapon of
+    that ship, and must refuse nothing: a refused step would make a "no
+    reload" assertion pass for the wrong reason."""
+    from engine.appc import native_combat as nc
+    ship = tube.GetParentSubsystem().GetParentShip()
+    before = dict(nc.counts()["k0_refusals"])
+    nc.k0_weapons([ship], dt)
+    after = nc.counts()["k0_refusals"]
+    assert after == before, ("K0 refused the tube's ship", before, after)

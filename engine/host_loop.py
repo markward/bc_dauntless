@@ -1042,8 +1042,8 @@ def _advance_weapons(ships, dt: float) -> None:
     spec 2026-11-02-native-weapon-state-design.md §4.3), with no Python
     mid-kernel: a weapon or ship it cannot represent is a counted refusal,
     not charged that tick (k0_refusals; Stage 3b spec 2026-11-13 §4.4).
-    There is no Python walk in the engine (its frozen oracle is
-    tests/helpers/oracle_k0.py).
+    There is no Python walk in the engine (its frozen oracle's runs are
+    recorded in tests/fixtures/k0_kernel_vectors.json.gz).
     """
     _native_combat.k0_weapons(ships, dt)
 

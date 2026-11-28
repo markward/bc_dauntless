@@ -79,9 +79,9 @@ def scene(viewed, monkeypatch):
     # The Python phaser step, K2's frozen oracle with the other oracles and
     # the frozen Python damage path (oracle_apply_hit; the mirror stays
     # live: the feed reads it).
-    from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k3,
+    from tests.helpers import (oracle_apply_hit, oracle_k3,
                                oracle_k4)
-    for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+    for oracle in (oracle_k2, oracle_k3, oracle_k4,
                    oracle_apply_hit):
         oracle.install(monkeypatch)
     frames.reset_render_origin()

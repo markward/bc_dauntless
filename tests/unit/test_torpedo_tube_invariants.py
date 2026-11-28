@@ -13,7 +13,7 @@ import pytest
 import App
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
 from engine.core.ids import _Stub
-from tests.helpers import oracle_k0
+from tests.helpers.torpedo_fixtures import reload_step
 
 
 @pytest.fixture
@@ -87,7 +87,7 @@ def test_overshoot_cannot_conjure_torpedoes_or_brick_the_tube(clock):
 
     # And it must still reload — the old code deadlocked on num_ready >= max_ready.
     clock(141.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1
 
 
@@ -106,6 +106,12 @@ def test_stub_semantics_that_caused_the_inversion():
 
 
 def test_non_numeric_power_factor_blocks_reload_instead_of_instant_reload(clock):
+    """The reload step is the C K0 step, which reads the parent's power
+    factor from its record (a double) and never calls a Python override
+    (no override guard, phase 6 A2): the subclass's _Stub answer cannot
+    reach it, so the tube does not reload instantly. A NaN factor, the C
+    analogue of an unusable one, stalls the reload: gtest
+    K0Charging.TubeNaNFactorStalls."""
     class _StubPowerParent(TorpedoSystem):
         def GetNormalPowerPercentage(self):
             return _Stub("GetNormalPowerPercentage", "TorpedoSystem")
@@ -128,7 +134,7 @@ def test_non_numeric_power_factor_blocks_reload_instead_of_instant_reload(clock)
     assert tube.GetNumReady() == 0
 
     clock(100.5)                    # only 0.5s — nowhere near the 40s ReloadDelay
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 0, "an unusable power factor must NOT reload instantly"
 
 

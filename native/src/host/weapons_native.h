@@ -27,8 +27,8 @@
 //   effects -- a depleted bank's LOOP_STOP, a pulse cannon's WATCH -- are
 //   appended to the effect queue while it defers, else delivered at once
 //   (effect_drain::deliver_now), as the deleted Python's StopFiring and
-//   watcher line did. The Python bodies are frozen in tests/helpers/
-//   oracle_k0.py (the K0 differentials' reference).
+//   watcher line did. The Python bodies' runs are recorded in
+//   tests/fixtures/k0_kernel_vectors.json.gz (their frozen oracle deleted).
 //
 //   THE DELIVERIES. The weapon effect kinds' bodies are C here (FIRE_SOUND,
 //   LOOP_STOP, WEAPON_FIRED, WEAPON_FIRE_FAILED, TORPEDO_FIRED,

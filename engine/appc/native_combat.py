@@ -1537,8 +1537,8 @@ tractor_force_step = _h.combat_tractor_force
 # through _log_once by name), the abandon -- is ONE native call since T20
 # slice 20-I1a (native/src/host/kernel_drivers.h, THE K0 STEP; Ruling
 # T20-6 D-IF-1). The name stays bound here (CC-1): host_loop calls it by
-# this attribute and the K0 differential's oracle (tests/helpers/
-# oracle_k0.py) installs over it.
+# this attribute (K0's frozen oracle, which installed over it, is recorded
+# in tests/fixtures/k0_kernel_vectors.json.gz and deleted).
 k0_weapons = _h.combat_k0_weapons
 
 

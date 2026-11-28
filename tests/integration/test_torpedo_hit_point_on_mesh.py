@@ -50,9 +50,9 @@ def test_torpedo_hit_uses_mesh_trace_point(monkeypatch):
     register(t)
 
     monkeypatch.setattr(host_io, "ray_trace_mesh", _fake_ray_trace_mesh)
-    from tests.helpers import (oracle_apply_hit, oracle_k0, oracle_k2,
+    from tests.helpers import (oracle_apply_hit, oracle_k2,
                                oracle_k3, oracle_k4)
-    for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4,
+    for oracle in (oracle_k2, oracle_k3, oracle_k4,
                    oracle_apply_hit):
         oracle.install(monkeypatch)
 

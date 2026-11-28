@@ -32,7 +32,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.projectiles import Torpedo
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.subsystems import PulseWeapon, TorpedoSystem, TorpedoTube
-from tests.helpers import oracle_k0
+from tests.helpers.torpedo_fixtures import reload_step
 from tests.helpers import ship_members
 
 
@@ -190,7 +190,7 @@ def test_reload_event_has_no_source(clock, captured):
     captured.clear()
 
     clock(140.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
 
     reloads = [e for e in captured if e.GetEventType() == App.ET_TORPEDO_RELOAD]
     assert len(reloads) == 1
