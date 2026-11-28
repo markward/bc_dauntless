@@ -200,7 +200,7 @@ def update(*, player, tcw, ship_instances, is_exterior: bool,
     # The pick is on the POSED hull and is stored as the body point it hit
     # (fire control native only, R5): aim points do not follow articulated
     # parts, so a pick on a raised wing aims at where the wing was when
-    # picked (subsystems.target_offset_world).
+    # picked (weapon_geometry.cc target_offset_world).
     player.set_manual_target_offset(TGPoint3(dx / scale, dy / scale,
                                              dz / scale))
     return True

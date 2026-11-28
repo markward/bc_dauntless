@@ -32,7 +32,7 @@ pytestmark = pytest.mark.skipif(
     reason="native weapon geometry bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import subsystems as ss  # noqa: E402
+from tests.helpers import oracle_subsystem_mount as osm  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from tests.helpers import oracle_subsystem_mount as osm  # the frozen mount (T20 slice 20-Xb)
@@ -462,7 +462,7 @@ def test_target_offset_world_matches(world):
             offset = sub.GetPosition()
         else:
             offset = _rand_vec(rng, 5.0)
-        want = ss.target_offset_world(w.warbird, offset)
+        want = osm.target_offset_world(w.warbird, offset)
         got = _h.combat_test_target_offset_world(
             _slot(w.warbird), (offset.x, offset.y, offset.z))
         assert _hx(got) == _hx(want)
@@ -644,7 +644,7 @@ def test_posed_ship_throws(world):
                 _slot(w.phasers[1]), _slot(w.galaxy), True)
         # An offset no mount claims on a posed target is a plain body
         # point, not a throw (fire control native only, M5).
-        want = ss.target_offset_world(w.warbird, TGPoint3(1.0, 2.0, 3.0))
+        want = osm.target_offset_world(w.warbird, TGPoint3(1.0, 2.0, 3.0))
         got = _h.combat_test_target_offset_world(_slot(w.warbird),
                                                  (1.0, 2.0, 3.0))
         assert _hx(got) == _hx(want)

@@ -8,7 +8,9 @@ Manual Aim phaser aim -- turned it into a world point with no articulation,
 so a torpedo locked on a raised Bird of Prey wingtip flew at where the tip
 would be wings-DOWN, ~0.9 ship units off.
 
-`subsystems.target_offset_world` articulates an offset that IS a mount on
+`target_offset_world` (C: weapon_geometry.cc; the frozen Python copy,
+tests/helpers/oracle_subsystem_mount.py, is what these fakes exercise)
+articulates an offset that IS a mount on
 the way to world. Anything else -- a Manual Aim pick, stored as the posed
 body point it hit -- is a plain body point (fire control native only, M5,
 R5), so a pick lands on the picked point without any round trip.
@@ -79,7 +81,7 @@ def test_a_torpedo_tube_aims_at_the_DRAWN_cannon():
     target_offset_world (K2's and K3's Python copies; the tube's own aim is
     the kernel's since fire control went native only, M3, checked against
     it by tests/helpers/posed_fight.py)."""
-    from engine.appc.subsystems import target_offset_world
+    from tests.helpers.oracle_subsystem_mount import target_offset_world
     aim = target_offset_world(_BoP(), TGPoint3(*STAR_CANNON))
     assert _xyz(aim) == pytest.approx(_drawn(_BoP()))
 

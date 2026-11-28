@@ -6,8 +6,8 @@ map docs/reference/engine/native-combat/posed-parts-map.md §4 P1-P4).
 Python resolves WHICH part a mount sits on and pushes the slot (Task 1);
 native/src/combat/src/part_pose.cc applies the pose: before the ship
 rotation for a mount, before the scale for a target offset. Compared BY
-float.hex() against `subsystems._subsystem_world_position` and
-`subsystems.target_offset_world`, seeded random.Random(20261101), 2,000
+float.hex() against the frozen `_subsystem_world_position` and
+`target_offset_world` (tests/helpers/oracle_subsystem_mount.py), seeded random.Random(20261101), 2,000
 cases each: no tolerance anywhere.
 """
 from tests.helpers import sub_members as _sm
@@ -33,7 +33,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import articulation, part_pose  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_severance, physical_parents  # noqa: E402
-from engine.appc import subsystems as ss  # noqa: E402
+from tests.helpers import oracle_subsystem_mount as osm  # noqa: E402
 from tests.helpers import oracle_subsystem_mount as osm
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
@@ -301,7 +301,7 @@ def test_target_offset_matches_python(scene):
             sub, point = rng.choice(on_wing if rng.random() < 0.7
                                     else mounts)
             off = TGPoint3(*point)
-            want = ss.target_offset_world(bop, off, sub)
+            want = osm.target_offset_world(bop, off, sub)
             got = _h.combat_test_target_offset_world(
                 _slot(bop), point, _slot(sub))
             unmoved = _unposed_offset(bop, point)
@@ -322,7 +322,7 @@ def test_target_offset_matches_python(scene):
             else:
                 sub, point = None, tuple(rng.uniform(-3.0, 3.0)
                                          for _ in range(3))
-            want = ss.target_offset_world(target, TGPoint3(*point), sub)
+            want = osm.target_offset_world(target, TGPoint3(*point), sub)
             got = _h.combat_test_target_offset_world(
                 _slot(target), point, _slot(sub) if sub else None)
             unposed += 1
@@ -349,7 +349,7 @@ def test_scaled_posed_target_poses_before_scale(scene):
     nc.resolve_stale_part_slots([bop])
     sub, point = next((s, p) for s, p in _mounted(bop)
                       if _row(s)["part_slot"] >= 0)
-    want = ss.target_offset_world(bop, TGPoint3(*point), sub)
+    want = osm.target_offset_world(bop, TGPoint3(*point), sub)
     # Pose after the scale would differ: the pose's t is unscaled.
     R, t = articulation.pose_for_part(bop, WINGS[_row(sub)["part_slot"]])
     wrong = part_pose.apply((R, t), tuple(c * 3.0 for c in point))
@@ -386,16 +386,16 @@ def test_non_mount_offset_on_posed_target_is_body_point(scene):
         # The box rule would have moved it: the test is not vacuous.
         assert tuple(articulation.part_transform_point(
             bop, p, authored=False)) != p
-        want = ss.body_point_world(bop, p)
-        for mount in (ss._RESOLVE, None):
-            assert _hx(ss.target_offset_world(bop, TGPoint3(*p), mount)) \
+        want = osm.body_point_world(bop, p)
+        for mount in (osm._RESOLVE, None):
+            assert _hx(osm.target_offset_world(bop, TGPoint3(*p), mount)) \
                 == _hx(want), (p, mount)
         got = _h.combat_test_target_offset_world(_slot(bop), p, None)
         assert _hx(got) == _hx(want), p
     # An authored mount handed in as no mount is a plain point too.
     for _sub, point in _mounted(bop):
-        want = ss.body_point_world(bop, point)
-        assert _hx(ss.target_offset_world(bop, TGPoint3(*point), None)) \
+        want = osm.body_point_world(bop, point)
+        assert _hx(osm.target_offset_world(bop, TGPoint3(*point), None)) \
             == _hx(want)
         got = _h.combat_test_target_offset_world(_slot(bop), point, None)
         assert _hx(got) == _hx(want)
@@ -415,10 +415,10 @@ def test_mount_on_posed_part_still_follows_pose(scene):
     for sub, point in on_wing:
         posed = articulation.part_transform_point(
             bop, point, prop=physical_parents.property_of(sub))
-        want = ss.body_point_world(bop, tuple(posed))
+        want = osm.body_point_world(bop, tuple(posed))
         moved += tuple(posed) != tuple(point)
-        for mount in (ss._RESOLVE, sub):
-            assert _hx(ss.target_offset_world(bop, TGPoint3(*point), mount)) \
+        for mount in (osm._RESOLVE, sub):
+            assert _hx(osm.target_offset_world(bop, TGPoint3(*point), mount)) \
                 == _hx(want), (sub.GetName(), mount)
         got = _h.combat_test_target_offset_world(_slot(bop), point,
                                                  _slot(sub))
@@ -436,19 +436,19 @@ def test_near_mount_offset_is_plain_point(scene):
                       if _row(s)["part_slot"] >= 0)
     near = (point[0] + 1e-6, point[1], point[2])
     assert part_severance.authored_mount_subsystem(bop, near) is sub
-    want = ss.body_point_world(bop, near)
+    want = osm.body_point_world(bop, near)
     # The mount's own point is posed, so a plain point is a real change.
-    assert _hx(ss.target_offset_world(bop, TGPoint3(*point), sub)) \
-        != _hx(ss.body_point_world(bop, point))
-    for mount in (ss._RESOLVE, sub):
-        assert _hx(ss.target_offset_world(bop, TGPoint3(*near), mount)) \
+    assert _hx(osm.target_offset_world(bop, TGPoint3(*point), sub)) \
+        != _hx(osm.body_point_world(bop, point))
+    for mount in (osm._RESOLVE, sub):
+        assert _hx(osm.target_offset_world(bop, TGPoint3(*near), mount)) \
             == _hx(want), mount
     got = _h.combat_test_target_offset_world(_slot(bop), near, _slot(sub))
     assert _hx(got) == _hx(want)
     # A NaN never matches a mount: a plain point (NaN through) too.
     nan = (math.nan, point[1], point[2])
     got = _h.combat_test_target_offset_world(_slot(bop), nan, _slot(sub))
-    assert _hx(got) == _hx(ss.body_point_world(bop, nan))
+    assert _hx(got) == _hx(osm.body_point_world(bop, nan))
 
 
 # ── Stale slots ──────────────────────────────────────────────────────────────
@@ -528,7 +528,7 @@ def test_unposed_path_unchanged(scene):
         msub, point = rng.choice(mounts)
         target = msub._climb_to_ship() or ship
         given = msub if rng.random() < 0.5 else None
-        want = ss.target_offset_world(target, TGPoint3(*point), given)
+        want = osm.target_offset_world(target, TGPoint3(*point), given)
         got = _h.combat_test_target_offset_world(
             _slot(target), point, _slot(given) if given else None)
         assert _hx(got) == _hx(want), case

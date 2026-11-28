@@ -57,7 +57,7 @@ A ship is **posed** when `native_combat._posed_flag(ship)` is 1 (NC:1056-1081). 
 There is one primitive. `articulation.part_transform_point(ship, point, part=None, *, authored=True, prop=None)` (ART:718-756) returns `point` itself unless `_live_part` (ART:774-809) names a posable, non-detached part whose current pose is not identity. In that case it returns `part_pose.apply(pose, point)` (PP:72-75). It is reached through two transforms only:
 
 - **Mount** — `subsystems._subsystem_world_position(sub, ship)` (SS:62-88): `ship_pos + R_ship·part_transform_point(ship, local, prop=property_of(sub))`. No scale.
-- **Target offset** — `subsystems.target_offset_world(target, offset, mount_sub=_RESOLVE)` (SS:94-136): `pos + R_target·(scale · part_transform_point(target, offset, authored=mount_sub is not None, prop=property_of(mount_sub)))`. `mount_sub` is `part_severance.authored_mount_subsystem(target, offset)` (PS:502-514) when not given.
+- **Target offset** — `oracle_subsystem_mount.target_offset_world(target, offset, mount_sub=_RESOLVE)`: `pos + R_target·(scale · part_transform_point(target, offset, authored=mount_sub is not None, prop=property_of(mount_sub)))`. `mount_sub` is `part_severance.authored_mount_subsystem(target, offset)` (PS:502-514) when not given.
 
 ### 1.1 K1 fire control (`cb.held_weapons`, and StartFiring's system sessions)
 
@@ -225,7 +225,7 @@ result = (ship_pos.x + offset.x, ship_pos.y + offset.y, ship_pos.z + offset.z)
 
 The pose applies BEFORE the ship rotation. There is no scale. `TGPoint3(px, py, pz)` calls `float()` on floats (exact). In the step it is memoised by `(id(sub), id(ship_arg))` (SS:48-54); the native twin is `SensorState::mounts` (WG:104-111).
 
-**P4. Target offset** (`target_offset_world`, SS:119-136):
+**P4. Target offset** (`target_offset_world`):
 
 ```
 (px,py,pz) = P1/P2(offset)                # in the TARGET's rest frame, unscaled

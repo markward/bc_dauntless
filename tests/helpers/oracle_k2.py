@@ -99,7 +99,7 @@ def _phaser_aim_point(ship, target):
     so they can never disagree about where the beam lands."""
     probe = getattr(type(ship), "is_using_target_offset", None)
     if callable(probe) and ship.is_using_target_offset():
-        from engine.appc.subsystems import target_offset_world
+        from tests.helpers.oracle_subsystem_mount import target_offset_world
         return target_offset_world(target, ship.GetTargetOffsetTG()), None
     target_sub = ship.GetTargetSubsystem() if hasattr(ship, "GetTargetSubsystem") else None
     if target_sub is not None and hasattr(target_sub, "GetWorldLocation"):

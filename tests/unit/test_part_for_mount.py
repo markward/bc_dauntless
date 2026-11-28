@@ -201,7 +201,7 @@ class _Target(_Ship):
 
 def _world(target, point):
     from engine.appc.math import TGPoint3
-    from engine.appc.subsystems import target_offset_world
+    from tests.helpers.oracle_subsystem_mount import target_offset_world
     w = target_offset_world(target, TGPoint3(*point))
     return (w.x, w.y, w.z)
 

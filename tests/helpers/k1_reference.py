@@ -122,7 +122,7 @@ def _resolve_torpedo_aim_point(tube, target):
     if not isinstance(offset, TGPoint3):
         pos = target.GetWorldLocation()
         return TGPoint3(pos.x, pos.y, pos.z)
-    from engine.appc.subsystems import target_offset_world
+    from tests.helpers.oracle_subsystem_mount import target_offset_world
     return target_offset_world(target, offset)
 
 

@@ -13,8 +13,9 @@ What they call stays live in the engine (our design): the in-flight
 registry and its bookkeeping (``projectiles._active``, ``expire``), the
 frames (``engine.systems.frames``), the hit tests and hit point
 (``combat``), the sweep (``TransformStore.sweep_candidates``), the sensor
-gate (``can_detect``) and the mount transform
-(``subsystems.target_offset_world``).
+gate (``can_detect``); the mount transform is the frozen copy
+(``oracle_subsystem_mount.target_offset_world``, moved out of engine/ in
+hygiene slice 2.0).
 
 FROZEN (our design): nothing here is maintained alongside the engine. It is
 the reference the K3 differentials compare the native kernel against.
@@ -367,7 +368,7 @@ def _steer_point(torpedo, target, off=None):
     a steering target: the firing tube's own copy is only a fire-cone gate,
     so this is where it has to be read while the shot is in flight.
 
-    The tube's gate's transform, `subsystems.target_offset_world`, read
+    The tube's gate's transform, `oracle_subsystem_mount.target_offset_world`, read
     every tick: a subsystem lock (an offset that IS a mount) is carried with
     its articulated part, so a shot locked on a wing keeps tracking it while
     it moves; any other offset (a picked spot) is a plain body-frame point
@@ -387,7 +388,7 @@ def _steer_point(torpedo, target, off=None):
     if not isinstance(offset, TGPoint3):
         pos = target.GetWorldLocation()
         return _shifted(TGPoint3(pos.x, pos.y, pos.z), off)
-    from engine.appc.subsystems import target_offset_world
+    from tests.helpers.oracle_subsystem_mount import target_offset_world
     key = state_probe.read(torpedo, "_mount_key", None)
     if (key is None or key[0] is not target or key[1] != offset.x
             or key[2] != offset.y or key[3] != offset.z):

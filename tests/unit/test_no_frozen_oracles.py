@@ -108,3 +108,40 @@ def test_the_list_only_shrinks():
     assert len(_ORACLES_LEFT) <= _CEILING, (
         "_ORACLES_LEFT grew past its ceiling: an oracle is never added")
     assert _NAMED_ORACLES <= _ORACLES_LEFT
+
+
+#: Python copies of moved logic that left engine/ (slice 2.0: the mount
+#: transform, now only tests/helpers/oracle_subsystem_mount.py and C
+#: weapon_geometry.cc; the avoid phase, A41, now only aitree.cc): no module
+#: under engine/ may define them again.
+_ENGINE_COPIES = frozenset({"target_offset_world", "body_point_world",
+                            "_is_own_mount", "_phase_key", "_phase_factor"})
+
+
+def _defined_names(tree):
+    import ast
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef)):
+            yield node.lineno, node.name
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = (node.targets if isinstance(node, ast.Assign)
+                       else [node.target])
+            for t in targets:
+                for n in ast.walk(t):
+                    if isinstance(n, ast.Name):
+                        yield node.lineno, n.id
+        elif isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                yield node.lineno, a.asname or a.name
+
+
+def test_engine_defines_no_moved_python_copy():
+    import ast
+    bad = []
+    for path in sorted((ROOT / "engine").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+        for line, name in _defined_names(tree):
+            if name in _ENGINE_COPIES:
+                bad.append("%s:%d %s" % (path.relative_to(ROOT), line, name))
+    assert not bad, "a Python copy of moved logic in engine/:\n" + "\n".join(bad)

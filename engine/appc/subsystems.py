@@ -16,7 +16,6 @@ expected method surface rather than a NamedStub.
 
 from engine.appc.events import TGEventHandlerObject
 from engine.appc.float_range_watcher import FloatRangeWatcher
-from engine.appc.math import TGPoint3, TGMatrix3
 from engine.core.ids import implements
 import engine.dev_mode as dev_mode
 from engine.appc import ship_death as _ship_death
@@ -27,77 +26,10 @@ from engine.appc import effect_queue as _effect_queue
 
 # THE MOUNT is C (T20 slice 20-Xb X-1b): _dauntless_host.subsystem_world_
 # position(sub, ship=None) / subsystem_world_position_at(sub, ship, loc, rot)
-# (native/src/host/weapons_native.h THE MOUNT). The deleted Python bodies are
-# frozen in tests/helpers/oracle_subsystem_mount.py.
-
-
-_RESOLVE = object()
-
-
-def target_offset_world(target, offset, mount_sub=_RESOLVE):
-    """World point for a target-local aim `offset` on `target` -- 0x005852A0:
-    target world pos + R·(offset·scale), a subsystem mount's offset first
-    carried by the articulated part the mount sits on.
-
-    `offset` is target-local and unscaled: what a subsystem lock hands over
-    (`GetPositionTG()`, and the SDK's own
-    `SetTargetOffset(pSubsystem.GetPosition())`), or a Manual Aim pick (the
-    body point the ray hit on the posed hull, stored as it is).
-
-    Aim points do not follow articulated parts (fire control native only,
-    M5; Mark: "we dont need torpedoes to track articulated parts moving mid
-    flight"). Only an offset that IS a subsystem's authored mount -- bit for
-    bit its `GetPosition()` -- is posed, so a torpedo locked on a raised
-    Bird of Prey wingtip flies at where the tip is drawn. Anything else (a
-    pick, a stale pick, an NPC offset kept across a re-target, an offset
-    within `authored_mount_subsystem`'s 1e-5 of a mount but not on it: M8.5)
-    is a plain body-frame xyz, `body_point_world(target, offset)`.
-
-    The Python copy of this transform: the frozen K2 and K3 oracles'
-    `_phaser_aim_point` and `_steer_point` (tests/helpers/oracle_k2.py,
-    oracle_k3.py) call it -- the engine's own steering and aim are native
-    since Stage 3b, as a tube's aim was. Its native twin is
-    `weapon_geometry.cc` target_offset_world: CHANGE BOTH.
-
-    `mount_sub`: the caller's own `authored_mount_subsystem(target, offset)`
-    answer, when it has one (None: no mount) -- in-flight steering asks
-    every tick for an offset that never changes, and the attribution scans
-    every subsystem.
-    """
-    from engine.appc.part_severance import authored_mount_subsystem
-    point = (offset.x, offset.y, offset.z)
-    if mount_sub is _RESOLVE:
-        mount_sub = authored_mount_subsystem(target, point)
-    if mount_sub is None or not _is_own_mount(mount_sub, point):
-        return body_point_world(target, point)
-    from engine.appc.articulation import part_transform_point
-    from engine.appc import physical_parents
-    return body_point_world(target, part_transform_point(
-        target, point, prop=physical_parents.property_of(mount_sub)))
-
-
-def _is_own_mount(sub, point) -> bool:
-    """Is `point` `sub`'s own authored mount, `==` per axis (-0.0 matches
-    0.0, a NaN never matches)? M8.5: a point merely within 1e-5 of it is a
-    plain point."""
-    mount = sub.GetPosition()
-    return (mount.GetX() == point[0] and mount.GetY() == point[1]
-            and mount.GetZ() == point[2])
-
-
-def body_point_world(target, point):
-    """World point for a body-frame `point` (x, y, z) already carried by its
-    part: target world pos + R·(point·scale), 0x005852A0's tail. No part
-    pose is applied here -- `target_offset_world` posed a mount first; any
-    other offset is this point as it is."""
-    pos = target.GetWorldLocation()
-    px, py, pz = point
-    scale = float(target.GetScale()) if hasattr(target, "GetScale") else 1.0
-    o = TGPoint3(px * scale, py * scale, pz * scale)
-    rot = target.GetWorldRotation() if hasattr(target, "GetWorldRotation") else None
-    if isinstance(rot, TGMatrix3):
-        o.MultMatrixLeft(rot)
-    return TGPoint3(pos.x + o.x, pos.y + o.y, pos.z + o.z)
+# (native/src/host/weapons_native.h THE MOUNT), and so is the target-offset
+# transform (native/src/combat weapon_geometry.cc target_offset_world /
+# body_point_world). The deleted Python bodies are frozen in
+# tests/helpers/oracle_subsystem_mount.py.
 
 
 def radiation_outage(sub) -> bool:

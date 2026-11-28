@@ -823,23 +823,23 @@ def _deterministic_loop(mp):
     are the _Scene's: tests/helpers/fight_audio). Both arms get the same
     stand-in, so the comparison stays a native-vs-Python one:
 
-    * ai_optimized._phase_key keys the avoidance preprocessor's first-reschedule
+    * the native AI walk keys the avoidance preprocessor's first-reschedule
       phase on ship.GetObjID(), a process-wide counter (a second load's ships
-      get other ids, so other phases): keyed on the ship's name instead. The
-      Python patch is what the oracle arm (and any Python caller) sees; the
-      native walk computes the factor in C and sees only its TEST-ONLY hook
-      (aitree_set_phase_key_fn, Stage 5a Task 5), so both are set, and the
-      MonkeyPatch's undo clears the hook (_PhaseKeyHook)."""
+      get other ids, so other phases): keyed on the ship's name instead
+      (name_phase_key), through the walk's TEST-ONLY hook
+      (aitree_set_phase_key_fn, Stage 5a Task 5); the MonkeyPatch's undo
+      clears the hook (_PhaseKeyHook). (The Python copy of the phase,
+      ai_optimized._phase_key, left engine/ in hygiene slice 2.0.)"""
+    mp.setattr(PHASE_KEY_HOOK, "fn", name_phase_key)
+
+
+def name_phase_key(node):
+    """_deterministic_loop's phase key: the ship's name, not its
+    process-wide ObjID."""
     import zlib
-    from engine.appc import ai_optimized
-
-    def phase_key(node):
-        ai = state_probe.read(node, "pCodeAI", None)
-        ship = ai.GetShip() if ai is not None else None
-        return zlib.crc32(ship.GetName().encode()) if ship is not None else 0
-
-    mp.setattr(ai_optimized, "_phase_key", phase_key)
-    mp.setattr(PHASE_KEY_HOOK, "fn", phase_key)
+    ai = state_probe.read(node, "pCodeAI", None)
+    ship = ai.GetShip() if ai is not None else None
+    return zlib.crc32(ship.GetName().encode()) if ship is not None else 0
 
 
 class _PhaseKeyHook:

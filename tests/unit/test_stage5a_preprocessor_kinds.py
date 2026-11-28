@@ -16,10 +16,14 @@ has no ``Update`` / ``GetNextUpdateTime`` of its own:
 * ``ManagePower`` (ours, flagged ``_dauntless_walk_kind = "manage_power"``):
   PS_NORMAL on a 3.0 s cadence with no Python call at all.
 
-The native phase factor is pinned against ``ai_optimized._phase_factor``
-over a seeded sweep (the 5a plan, Task 5), fallback counter included.
+The native phase factor was pinned against ``ai_optimized._phase_factor``
+over a seeded sweep (the 5a plan, Task 5), fallback counter included; that
+Python copy left engine/ in C runtime phase 2 hygiene slice 2.0 (minors row
+A41) after its answers were recorded as tests/fixtures/ai_phase_vectors.json.gz
+(tests/helpers/ai_phase_vectors.py, recorded at b28bdcd1d), which the walk
+is now held to. Claims that read a process-wide ObjID compare the walk with
+itself on a test-double ship of that id (``_c_first``).
 """
-import random
 import sys
 
 import pytest
@@ -36,6 +40,8 @@ from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.core import frame_profiler
 from tests.helpers import ai_fields
+from tests.helpers import ai_phase_vectors as apv
+from tests.helpers import contract_vectors as cv
 from tests.helpers import ship_members
 
 PS_DONE = App.PreprocessingAI.PS_DONE
@@ -141,6 +147,10 @@ def test_the_wrappers_carry_the_walk_flags():
     cls = ai_optimized._phased_avoidance_class(sdk)
     assert cls.__dict__["_dauntless_avoid_base"] is sdk
     assert cls.__dict__["_dauntless_avoid_next"] is sdk.__dict__["GetNextUpdateTime"]
+    # No Python copy of the phase (hygiene slice 2.0, A41): the walk alone.
+    assert "GetNextUpdateTime" not in cls.__dict__
+    assert not hasattr(ai_optimized, "_phase_factor")
+    assert not hasattr(ai_optimized, "_phase_key")
     assert ai_optimized.ManagePower.__dict__["_dauntless_walk_kind"] == "manage_power"
 
 
@@ -156,9 +166,6 @@ def test_phased_avoidance_runs_the_sdk_update_with_no_wrapper_frame():
     assert _codes(sdk, "Update") in seen
     assert _codes(sdk, "GetNextUpdateTime") in seen
     for code in (_codes(phased, "Update"), _codes(non_lethal, "Update"),
-                 _codes(phased, "GetNextUpdateTime"),
-                 ai_optimized._phase_factor.__code__,
-                 ai_optimized._phase_key.__code__,
                  frame_profiler.scope.__wrapped__.__code__):
         assert code not in seen, code.co_qualname
 
@@ -295,14 +302,6 @@ class _CodeAI:
         return self.ship
 
 
-class _Twin:
-    """A plain object with only the `__dict__` `_phase_key` reads."""
-
-    def __init__(self, pcodeai):
-        if pcodeai is not _NO_KEY:
-            self.pCodeAI = pcodeai
-
-
 _NO_KEY = object()
 
 
@@ -326,34 +325,40 @@ def _first_interval(node, wrapped, pcodeai):
     return ai_fields.attr(node, "_next_update_time")
 
 
+def _c_first(obj_id, delay=0.25):
+    """The walk's first interval for a fresh phased instance whose ship has
+    ObjID `obj_id` (asked by attribute: a test double)."""
+    node, wrapped = _phased(delay=delay)
+    return _first_interval(node, wrapped, _CodeAI(_Ship(obj_id)))
+
+
 @pytest.mark.parametrize("obj_id", [0, 1, 7, 37, 2**31 - 1, 2**31, 2**40, -5])
 def test_the_native_phase_factor_matches_python(obj_id):
+    """The walk's first interval, held to the frozen Python factor's
+    (ai_phase_vectors case ``factor/<id>``)."""
     node, wrapped = _phased()
     pcodeai = _CodeAI(_Ship(obj_id))
-    got = _first_interval(node, wrapped, pcodeai)
-    want = 0.25 * ai_optimized._phase_factor(_Twin(pcodeai))
-    assert got.hex() == want.hex()
+    apv.case("factor/%d" % obj_id,
+             lambda: cv.hexify(_first_interval(node, wrapped, pcodeai)))
 
 
 def test_a_seeded_sweep_of_ten_thousand_ids_matches_python():
     """5a plan, Task 5 (phase factor): the native hash against the Python one over a seeded
     sweep, small and strided ids, negatives, and ids wider than 64 bits (the
     mask)."""
-    rng = random.Random(0x5A5)
-    ids = [rng.randrange(0, 1 << 20) for _ in range(4000)]
-    ids += [rng.randrange(-(1 << 40), 1 << 40) for _ in range(3000)]
-    ids += [rng.randrange(0, 1 << 90) for _ in range(2000)]
-    ids += [k * 37 for k in range(1000)]
+    ids = apv.sweep_ids()
     assert len(ids) >= 10_000
     node, wrapped = _phased(delay=1.0)
     ship = _Ship(0)
     pcodeai = _CodeAI(ship)
-    twin = _Twin(pcodeai)
-    for obj_id in ids:
-        ship.obj_id = obj_id
-        got = _first_interval(node, wrapped, pcodeai)
-        want = ai_optimized._phase_factor(twin)
-        assert got.hex() == want.hex(), obj_id
+
+    def walk():
+        out = []
+        for obj_id in ids:
+            ship.obj_id = obj_id
+            out.append(_first_interval(node, wrapped, pcodeai))
+        return cv.hexify(out)
+    apv.case("seeded_sweep", walk)
 
 
 class _RaisingCodeAI:
@@ -383,16 +388,19 @@ class _NotCallable:
     object(),                      # no GetShip at all
 ], ids=["absent", "none", "shipless", "bool", "float", "none_id", "getship_raises",
         "getobjid_raises", "not_callable", "no_getship"])
-def test_the_fallback_counter_advances_like_python(monkeypatch, pcodeai):
+def test_the_fallback_counter_advances_like_python(monkeypatch, request, pcodeai):
+    """No key: the walk draws the next fallback ordinal (41 -> 42), held to
+    the frozen Python's (ai_phase_vectors case ``fallback/<kind>``)."""
     counter = [41]
     monkeypatch.setattr(ai_optimized, "_PHASE_FALLBACK", counter)   # read at call time
     node, wrapped = _phased()
-    got = _first_interval(node, wrapped, pcodeai)
+
+    def walk():
+        counter[0] = 41
+        first = _first_interval(node, wrapped, pcodeai)
+        return {"first": cv.hexify(first), "counter": list(counter)}
+    apv.case("fallback/" + request.node.callspec.id, walk)
     assert counter == [42]
-    counter[0] = 41
-    want = 0.25 * ai_optimized._phase_factor(_Twin(pcodeai))
-    assert counter == [42]
-    assert got.hex() == want.hex()
 
 
 def test_an_int_subclass_id_is_a_key(monkeypatch):
@@ -402,9 +410,9 @@ def test_an_int_subclass_id_is_a_key(monkeypatch):
     monkeypatch.setattr(ai_optimized, "_PHASE_FALLBACK", counter)
     node, wrapped = _phased()
     pcodeai = _CodeAI(_Ship(_Id(-123456789)))
-    got = _first_interval(node, wrapped, pcodeai)
+    apv.case("int_subclass",
+             lambda: cv.hexify(_first_interval(node, wrapped, pcodeai)))
     assert counter == [0]
-    assert got.hex() == (0.25 * ai_optimized._phase_factor(_Twin(pcodeai))).hex()
 
 
 def test_a_base_exception_from_get_ship_propagates():
@@ -425,7 +433,8 @@ def test_only_the_first_reschedule_is_phased():
     wrapped.__dict__["pCodeAI"] = pcodeai
     tick_ai(node, 0.0)
     first = ai_fields.attr(node, "_next_update_time")
-    assert first == 0.25 * ai_optimized._phase_factor(_Twin(pcodeai))
+    apv.case("only_first", lambda: cv.hexify(first))
+    assert first == _c_first(12345)
     assert wrapped.__dict__["_avoid_phase_applied"] is True
     tick_ai(node, first)
     assert ai_fields.attr(node, "_next_update_time") == first + 0.25
@@ -594,29 +603,29 @@ def _named_phased(name, obj_id):
     return node, wrapped
 
 
-def _python_first_interval(name, obj_id):
-    """What the Python wrapper gives a fresh twin."""
-    _node2, twin = _named_phased(name, obj_id)
-    return twin.GetNextUpdateTime()
-
-
 def test_the_phase_key_hook_keys_the_native_walk_like_the_patched_python(monkeypatch):
+    """With the hook set, the walk keys the phase on the hook's answer:
+    held, by name and by ObjID, to the vector recorded from the frozen
+    Python with ``_phase_key`` patched to the same key (ai_phase_vectors
+    case ``hook/<name>``)."""
     import _dauntless_host as h
     ships = (("Friend-1", 101), ("Enemy-2", 7340))
-    by_id = {n: 0.25 * ai_optimized._phase_factor(_Twin(_CodeAI(_Ship(i))))
-             for n, i in ships}
-    monkeypatch.setattr(ai_optimized, "_phase_key", _name_key)
-    h.aitree_set_phase_key_fn(_name_key)
-    try:
-        for name, obj_id in ships:
-            node, _wrapped = _named_phased(name, obj_id)
-            tick_ai(node, 0.0)
-            want = _python_first_interval(name, obj_id)
-            assert ai_fields.attr(node, "_next_update_time").hex() == want.hex(), name
-    finally:
-        h.aitree_set_phase_key_fn(None)
+    got = {}
+    for name, obj_id in ships:
+        def walk(name=name, obj_id=obj_id):
+            by_id = _c_first(obj_id)
+            h.aitree_set_phase_key_fn(_name_key)
+            try:
+                node, _wrapped = _named_phased(name, obj_id)
+                tick_ai(node, 0.0)
+                by_name = ai_fields.attr(node, "_next_update_time")
+            finally:
+                h.aitree_set_phase_key_fn(None)
+            got[name] = (by_id, by_name)
+            return {"by_id": cv.hexify(by_id), "by_name": cv.hexify(by_name)}
+        apv.case("hook/" + name, walk)
     # The name key really is another key than the ObjID one for these ships.
-    assert any(by_id[n] != _python_first_interval(n, i) for n, i in ships)
+    assert any(by_id != by_name for by_id, by_name in got.values())
 
 
 def test_without_the_hook_a_patched_phase_key_is_not_seen(monkeypatch):
@@ -635,14 +644,14 @@ def test_without_the_hook_a_patched_phase_key_is_not_seen(monkeypatch):
     real = ShipClass.GetObjID(ship)
 
     def factor(obj_id):
-        return 0.25 * ai_optimized._phase_factor(_Twin(_CodeAI(_Ship(obj_id))))
+        return _c_first(obj_id)
     # a patched id whose phase differs from the real one's (the factor is
     # bucketed: an id in the real one's bucket would prove nothing)
     fake = next(i for i in range(10**12, 10**12 + 256)
                 if factor(i).hex() != factor(real).hex())
     ship.GetObjID = lambda: fake
     assert ship.GetObjID() == fake                       # a Python caller
-    monkeypatch.setattr(ai_optimized, "_phase_key", patched)
+    monkeypatch.setattr(ai_optimized, "_phase_key", patched, raising=False)
     tick_ai(node, 0.0)
     assert calls == []
     monkeypatch.undo()
@@ -667,7 +676,8 @@ def test_the_phase_key_reads_the_ai_nodes_c_get_ship(monkeypatch):
     ai_fields.set(node, "_next_update_time", 0.0)
     tick_ai(node, 0.0)
     assert counter == [41]
-    want = 0.25 * ai_optimized._phase_factor(_Twin(_CodeAI(_Ship(real))))
+    want = _c_first(real)
+    assert counter == [41]
     assert ai_fields.attr(node, "_next_update_time").hex() == want.hex()
 
 
@@ -686,7 +696,7 @@ def test_k1_fights_deterministic_loop_sets_the_hook_and_its_undo_clears_it():
     with pytest.MonkeyPatch.context() as mp:
         k1_fight._deterministic_loop(mp)
         fn = h.aitree_phase_key_fn()
-        assert fn is not None and fn is ai_optimized._phase_key
+        assert fn is not None and fn is k1_fight.name_phase_key
     assert h.aitree_phase_key_fn() is None
 
 

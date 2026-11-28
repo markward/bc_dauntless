@@ -169,7 +169,7 @@ for ship in ships_list:                                                # list or
 ```
 probe = getattr(type(ship), "is_using_target_offset", None)              # always ShipClass's (SH:1783)
 if callable(probe) and ship.is_using_target_offset():                     # bool(_use_target_offset and _manual_target_offset is not None)
-    return target_offset_world(target, ship.GetTargetOffsetTG()), None    # SS:94 (F11 in K1 map); GetTargetOffsetTG copies the manual offset (SH:1746)
+    return target_offset_world(target, ship.GetTargetOffsetTG()), None    # (F11 in K1 map); GetTargetOffsetTG copies the manual offset (SH:1746)
 target_sub = ship.GetTargetSubsystem() if hasattr(ship, "GetTargetSubsystem") else None   # SH:1743 → _target_subsystem
 if target_sub is not None and hasattr(target_sub, "GetWorldLocation"):
     return target_sub.GetWorldLocation(), target_sub                      # SS:935 (below)
@@ -465,7 +465,7 @@ ship_pos + R·part_transform_point(local)
   - locked subsystem: `(sub, its ship)` (SS:946);
   - `_resolve_bank_aim_world` origin: `(bank, None)`.
 
-**F4. Manual-aim point** (`target_offset_world`, SS:94-136):
+**F4. Manual-aim point** (`target_offset_world`):
 
 ```
 o = TGPoint3(px * scale, py * scale, pz * scale)

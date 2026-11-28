@@ -59,6 +59,7 @@ from engine.appc import physical_parents  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc import sensor_detection  # noqa: E402
 from engine.appc import subsystems  # noqa: E402
+from tests.helpers import oracle_subsystem_mount as osm  # noqa: E402
 from engine.appc import torpedo_scan  # noqa: E402
 from engine.appc.events import WeaponHitEvent  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
@@ -525,7 +526,9 @@ def _patched_fn(module, name):
 # Every function (and constant) K3 stands in for (map §A8.3.9): a patch of
 # one leaves the step native (Part A, phase 6 A3). (projectiles' own
 # _guide, _steer_point, _target_visible, _broadphase and _shifted went with
-# the Python step, Stage 3b: tests/helpers/oracle_k3.py.)
+# the Python step, Stage 3b: tests/helpers/oracle_k3.py; and
+# subsystems.target_offset_world left engine/ in hygiene slice 2.0, so it
+# has no engine name to patch: tests/helpers/oracle_subsystem_mount.py.)
 _SNAPSHOT_FUNCTIONS = (
     (combat, "sphere_hit"), (combat, "_resolve_hit_point"),
     (combat, "shield_bubble_entry"), (combat, "shields_block"),
@@ -533,8 +536,7 @@ _SNAPSHOT_FUNCTIONS = (
     (combat, "cloak_shields_suspended"), (combat, "_hull_box_for"),
     (combat, "_body_frame_delta"), (collisions, "world_radius"),
     (frames, "offset_between"), (frames, "containing_set"),
-    (frames, "shifted"), (subsystems, "target_offset_world"),
-    (subsystems, "_is_offline"),
+    (frames, "shifted"), (subsystems, "_is_offline"),
     (part_severance, "authored_mount_subsystem"),
     (part_severance, "_mounted_subsystems"),
     (sensor_detection, "can_detect"), (host_io, "ray_trace_mesh"),
@@ -1283,7 +1285,7 @@ def test_picked_spot_steers_at_body_point_natively(monkeypatch):
             p = seen["p"]
             got = oracle_k3._steer_point(w.torps[0], bop)
             seen.setdefault("plain", []).append(
-                _hx(got) == _hx(subsystems.body_point_world(bop, p)))
+                _hx(got) == _hx(osm.body_point_world(bop, p)))
 
     ref, _nat, counts = _both(monkeypatch, script, 130,
                               ships=BOP_IN_THE_PATH)

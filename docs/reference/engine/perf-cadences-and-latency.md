@@ -81,7 +81,7 @@ decision is 1.7% of the horizon.
 
 **It does cost separation, for some phases — and the phase depends on object
 creation order.** Each ship's first evasion reschedule is offset by
-`ai_optimized._phase_factor`, a hash of `ship.GetObjID()`; object ids come off
+the AI walk's phase factor (`phase_factor` in `native/src/host/aitree.cc`), a hash of `ship.GetObjID()`; object ids come off
 one process-wide counter (THE COUNTER in `native/src/host/object_ids.h`; `engine.core.ids._counter` before C runtime phase 2 Task 8), so which phases a crowd
 lands on is set by how many objects were created before it. Measured over a
 sweep of 41 pinned counter bases (same crowd, SDK-exact `0.0` vs `0.25`):
@@ -155,7 +155,7 @@ cadenced closest ≥ worst SDK-exact closest over the sweep).
 
 ### ⚠️ Until 2026-08-28 this described a configuration nobody ran
 
-The cadence, and the `_phase_factor` herd-breaker beside it, were applied only
+The cadence, and the phase-factor herd-breaker beside it, were applied only
 to the opt-in *engine* avoidance scan (`DAUNTLESS_ENGINE_AVOIDANCE=1`, off by
 default). The default SDK path got neither.
 

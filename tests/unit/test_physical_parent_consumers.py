@@ -8,7 +8,7 @@ from engine.appc import articulation, part_pose, part_severance, physical_parent
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import TGModelProperty
 from engine.appc.running_lights import RunningLightSpec
-from engine.appc.subsystems import target_offset_world
+from tests.helpers.oracle_subsystem_mount import target_offset_world
 from _dauntless_host import subsystem_world_position
 from tests.helpers import art_members
 from tests.helpers.art_ship import ArtShip

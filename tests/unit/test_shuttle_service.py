@@ -46,7 +46,7 @@ def _place_player(set_name):
 @pytest.fixture
 def world(monkeypatch):
     # Object ids come off a process-wide counter, and the AI's update phase
-    # is derived from them (ai_optimized._phase_factor), so without a fixed
+    # is derived from them (aitree.cc phase_factor), so without a fixed
     # start the result depends on how many objects earlier tests made.
     from engine.core import ids as _ids
     monkeypatch.setattr(obj_ids.COUNTER, "next", 900_000_000)

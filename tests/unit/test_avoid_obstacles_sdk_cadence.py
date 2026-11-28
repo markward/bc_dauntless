@@ -3,7 +3,9 @@
 `AVOID_EVADING_UPDATE_DELAY_S` restores BC's own commented-out alternative --
 `AI/Preprocessors.py:1624` literally reads `self.fMinimumUpdateDelay = 0.0 #
 0.25` -- so an evading ship re-decides at 4 Hz instead of every tick. Same for
-`_phase_factor`, which breaks the lock-step herd on the first reschedule.
+the first-reschedule phase factor, which breaks the lock-step herd (the
+native AI walk's alone since C runtime phase 2 hygiene slice 2.0, minors row
+A41: the phase claims below read the intervals the walk schedules).
 
 Both were once applied only in the opt-in ENGINE scan (since removed). So on
 the path everything actually runs, an
@@ -22,7 +24,9 @@ import pytest
 
 from engine.appc import ai_optimized
 from engine.appc.ai import PreprocessingAI_Create
+from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
+from tests.helpers import ai_fields
 
 
 @pytest.fixture(autouse=True)
@@ -83,6 +87,20 @@ def _bind(inst):
     return node
 
 
+def _intervals(node, n):
+    """The first `n` intervals the native walk schedules for `node` (each
+    due step at its due time)."""
+    out = []
+    t = 0.0
+    ai_fields.set(node, "_next_update_time", t)
+    for _ in range(n):
+        tick_ai(node, t)
+        nxt = ai_fields.attr(node, "_next_update_time")
+        out.append(nxt - t)
+        t = nxt
+    return out
+
+
 def test_the_default_wrapper_applies_the_evading_cadence():
     inst = AvoidObstacles()
     wrapped = ai_optimized.optimized_version_of(inst)
@@ -117,18 +135,17 @@ def test_the_first_reschedule_is_phase_shifted_then_the_rate_is_bc_s():
     The offset only ever SHORTENS the first interval, so no re-decision is
     pushed past BC's own fMaximumUpdateDelay."""
     node = _bind(AvoidObstacles())
-    inst = node._preprocessing_instance
 
-    first = inst.GetNextUpdateTime()
+    first, after = _intervals(node, 2)
     assert 0.0 < first <= 0.25
-    assert inst.GetNextUpdateTime() == 0.25          # and every one after
+    assert after == 0.25                             # and every one after
 
 
 def test_ships_bound_together_do_not_all_scan_on_the_same_tick():
     phases = set()
     for _ in range(8):
         node = _bind(AvoidObstacles())
-        phases.add(round(node._preprocessing_instance.GetNextUpdateTime(), 6))
+        phases.add(round(_intervals(node, 1)[0], 6))
     assert len(phases) > 1, (
         "every AvoidObstacles node took the same first interval, so the whole "
         "crowd re-scans on the same tick forever -- the herd this offset exists "

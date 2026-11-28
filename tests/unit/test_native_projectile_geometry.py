@@ -46,7 +46,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc import sensor_detection  # noqa: E402
 from engine.appc import sensor_occlusion  # noqa: E402
-from engine.appc import subsystems  # noqa: E402
+from tests.helpers import oracle_subsystem_mount as osm  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
 from engine.appc.sets import SetClass  # noqa: E402
@@ -751,7 +751,7 @@ def test_posed_target_picked_spot_steers_at_body_point(world):
             hinge = part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0),
                                          deg)
             articulation.force_part_pose(target, "TestPart", hinge)
-            want = subsystems.body_point_world(target, pick)
+            want = osm.body_point_world(target, pick)
             got = _h.combat_test_steer_point(
                 _slot(target), pick, -1, (0.0, 0.0, 0.0))
             assert _hx(got) == _hx(want), deg

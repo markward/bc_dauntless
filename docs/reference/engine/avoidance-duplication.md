@@ -166,7 +166,8 @@ was `[8,0,0,…,0,8,0,…]` — the mean dropped 15x but the **per-tick peak did
 move**, so the frame spike the cadence exists to flatten survived.
 
 Fixed by a one-off offset on the node's **first** reschedule
-(`ai_optimized._phase_factor`): deterministic (derived from the ship's object id
+(today the native AI walk's `phase_factor` in `native/src/host/aitree.cc`; the
+Python `ai_optimized._phase_factor` left engine/ in hygiene slice 2.0): deterministic (derived from the ship's object id
 — no `random` in sim code), and always a *fraction* of the interval, so it can
 only bring a re-scan forward, never past BC's own `fMaximumUpdateDelay`. Same
 scene after: **peak 8 → 2**, mean unchanged.

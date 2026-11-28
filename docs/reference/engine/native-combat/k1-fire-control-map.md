@@ -601,7 +601,7 @@ return TGPoint3(ship_pos.x + offset.x, ship_pos.y + offset.y, ship_pos.z + offse
 ```
 - No scale is applied. With no ship it returns `(0,0,0)`; with no TGPoint3 local it returns `ship_pos`.
 
-**F11 torpedo aim point** (WS:2911) and `target_offset_world` (SS:92-134):
+**F11 torpedo aim point** (WS:2911) and `target_offset_world`:
 ```
 offset = getattr(tube, "_target_offset", None)          # the TUBE's stored offset
 if not isinstance(offset, TGPoint3): pos = target.GetWorldLocation(); return copy

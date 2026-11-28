@@ -26,10 +26,10 @@ import App
 
 from engine.appc import articulation
 from engine.appc import part_severance
-from engine.appc import subsystems
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.projectiles import Torpedo
 from tests.helpers import oracle_k3
+from tests.helpers import oracle_subsystem_mount as osm
 from tests.helpers import art_members
 
 
@@ -130,7 +130,7 @@ def test_torpedo_at_pick_steers_to_body_point_all_flight(ships):
     bop.SetScale(2.5)
     assert _hx(_steer(t, bop)) == _hx(_body_world(bop, p))
     # The one transform: target_offset_world gives the same point.
-    assert _hx(_steer(t, bop)) == _hx(subsystems.target_offset_world(
+    assert _hx(_steer(t, bop)) == _hx(osm.target_offset_world(
         bop, TGPoint3(*p)))
     assert "_baked_offset" not in vars(Torpedo)      # no bake to keep
 
@@ -145,7 +145,7 @@ def test_a_subsystem_lock_still_follows_the_wing(ships):
     articulation.force_pose(bop, None)
     got = _steer(t, bop)
     assert _sm.get(t, '_mount_key')[4] is cannon
-    assert _hx(got) == _hx(subsystems.target_offset_world(
+    assert _hx(got) == _hx(osm.target_offset_world(
         bop, TGPoint3(off.x, off.y, off.z), cannon))
     assert _hx(got) != _hx(at_launch)       # it followed the wing
 
@@ -179,5 +179,5 @@ def test_an_unposed_target_is_byte_identical(ships):
         shift = rng.choice((None, (0.0, 0.0, 0.0), (100.0, -5.0, 0.25)))
         got = oracle_k3._steer_point(t, g, shift)
         want = oracle_k3._shifted(
-            subsystems.target_offset_world(g, off, None), shift)
+            osm.target_offset_world(g, off, None), shift)
         assert _hx(got) == _hx(want), (i, o)

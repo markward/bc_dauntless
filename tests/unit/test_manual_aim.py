@@ -332,7 +332,7 @@ def test_manual_pick_stored_as_hit_point():
     import App
     from engine import manual_aim
     from engine.appc import articulation, combat, part_severance
-    from engine.appc.subsystems import body_point_world
+    from _dauntless_host import combat_test_target_offset_world, handle_of
     manual_aim.reset()
     bop = App.ShipClass_Create("BoP")
     bop.SetScript("ships.BirdOfPrey")
@@ -350,7 +350,10 @@ def test_manual_pick_stored_as_hit_point():
         articulation.force_pose(bop, "cruise")
         lo, hi = articulation.part_boxes_for("birdofprey")["left wing"]
         pick = tuple(0.5 * (a + b) for a, b in zip(lo, hi))
-        hit = body_point_world(bop, pick)
+        # The pick's world point, a plain body point (no mount): C's
+        # target_offset_world (weapon_geometry.cc body_point_world).
+        hit = TGPoint3(*combat_test_target_offset_world(
+            handle_of(bop), pick, None))
         # The wing is posed, so a pull-back to rest would move the pick.
         assert part_severance.part_for_point("birdofprey", pick) \
             == "left wing"
