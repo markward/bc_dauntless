@@ -72,6 +72,7 @@ from engine.appc.subsystems import (HullSubsystem, ImpulseEngineSubsystem,
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.subsystem_stage import tick_subsystem, tick_subsystems
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_effect_post_typed"),
@@ -632,37 +633,61 @@ def _arm(monkeypatch, env):
         return w
 
 
+def _trace(w):
+    """What the comparison compared of one arm, as a fight_vectors.Trace
+    by step (a step is a tick): its name and record, and the damage-kind
+    entries delivered in it, in order."""
+    index = {name: i + 1 for i, (name, _row) in enumerate(w.rows)}
+    tr = fv.Trace()
+    tr.per_tick("row", w.rows)
+    tr.stream("entries", w.entries, lambda e: index[e[0]])
+    tr.at_end("blasts", _blasts(w))
+    return tr
+
+
+def _blasts(w):
+    """The deaths' blasts swallowed (a ship with no ShipProperty makes the
+    SDK's GetDeathExplosionSound raise, which the cascade swallows)."""
+    return {k: n for k, n in w.swallowed.items()
+            if k[0] == "death cascade blast"}
+
+
 def test_native_damage_matches_python_for_every_non_kernel_caller(
         monkeypatch):
-    ref = _arm(monkeypatch, PYTHON_DAMAGE)
-    nat = _arm(monkeypatch, ON)
-    assert [n for n, _ in ref.rows] == [n for n, _ in nat.rows]
-    for (name, a), (_n, b) in zip(ref.rows, nat.rows):
-        assert a == b, "state differs after step %r" % name
-    for name, _ in ref.rows:
-        a = [e for e in ref.entries if e[0] == name]
-        b = [e for e in nat.entries if e[0] == name]
-        assert a == b, "delivered entries differ in step %r" % name
+    got = {}
+
+    def live():
+        got["nat"] = _arm(monkeypatch, ON)
+        return _trace(got["nat"])
+
+    def reference():
+        ref = _arm(monkeypatch, PYTHON_DAMAGE)
+        # The reference never reached the native hit or DamageSystem (its
+        # condition writes are the native chain's: C runtime phase 2 Task
+        # 9).
+        counts = ref.damage_counts
+        for key in ("hits", "damage_systems"):
+            assert counts.get(key, 0) == 0, counts
+        assert counts.get("conditions", 0) > 0, counts
+        assert not _blasts(ref), _blasts(ref)
+        return _trace(ref)
+
+    # tests/fixtures/fight_damage_vectors.json.gz: the Python damage arm's
+    # run (the frozen oracle of the deleted combat._apply_hit) recorded
+    # while the two agreed (tests/helpers/fight_vectors.py).
+    fv.hold("damage", "every_non_kernel_caller", live, reference)
+    nat = got["nat"]
+    assert [n for n, _ in nat.rows] == [n for n, _ in STEPS]
     # The script reached what it claims to.
-    kinds = {k for _s, k, _o in ref.entries}
+    kinds = {k for _s, k, _o in nat.entries}
     assert kinds == set(eq.KIND_NAMES[k] for k in eq.DAMAGE_KINDS), kinds
-    deaths = [o for s, k, o in ref.entries if k == "SPLASH"]
+    deaths = [o for s, k, o in nat.entries if k == "SPLASH"]
     assert len(deaths) >= 2, "the splash chain killed a second ship"
-    # The reference never reached the native hit or DamageSystem (its
-    # condition writes are the native chain's: C runtime phase 2 Task 9).
-    counts = ref.damage_counts
-    for key in ("hits", "damage_systems"):
-        assert counts.get(key, 0) == 0, counts
-    assert counts.get("conditions", 0) > 0, counts
     # The native chain ran, for every caller, and never handed back.
     counts = nat.damage_counts
     assert counts.get("hits", 0) > 0, counts
     assert counts.get("conditions", 0) > 0, counts
     assert counts.get("damage_systems", 0) > 0, counts
     assert counts.get("fallbacks", 0) == 0, counts
-    # The deaths' blasts ran to the end. A ship with no ShipProperty makes
-    # the SDK's GetDeathExplosionSound raise, which the cascade swallows.
-    for arm in (ref, nat):
-        blasts = {k: n for k, n in arm.swallowed.items()
-                  if k[0] == "death cascade blast"}
-        assert not blasts, blasts
+    # The deaths' blasts ran to the end.
+    assert not _blasts(nat), _blasts(nat)

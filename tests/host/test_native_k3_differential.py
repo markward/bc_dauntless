@@ -79,6 +79,8 @@ from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,  # noqa: E4
                                     fire, nebula_around, presented,
                                     round_trips, seed_every_rng,
                                     subsystems, xyz)
+from tests.helpers.k3_fight import trace as k3_trace  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 
 GALAXY_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy"
               / "Galaxy.nif")
@@ -328,30 +330,46 @@ class _Scene:
         return self
 
 
-def _both(monkeypatch, r, ticks_per_frame, ticks=TICKS):
-    runs = []
-    for env in (ORACLE, ON):
-        with monkeypatch.context() as mp:
-            scene = _Scene(mp, r, env)
-            try:
-                runs.append(scene.run(ticks_per_frame, ticks=ticks))
-            finally:
-                scene.close()
-    ref, nat = runs
-    compare(ref.rec, nat.rec)
-    assert ref.counts.get("k3_runs", 0) == 0, ref.counts
-    assert ref.counts.get("k4_runs", 0) == 0, ref.counts
-    # The reference's damage was Python's: the native chain did nothing
-    # there (install_oracles makes its entries refuse).
-    assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
-    return ref, nat
+def _fight(monkeypatch, r, env, ticks_per_frame, ticks):
+    with monkeypatch.context() as mp:
+        scene = _Scene(mp, r, env)
+        try:
+            return scene.run(ticks_per_frame, ticks=ticks)
+        finally:
+            scene.close()
+
+
+def _native(monkeypatch, r, case, ticks_per_frame, ticks=TICKS):
+    """The native fight, held to `case` of
+    tests/fixtures/fight_k3_vectors.json.gz: the reference arm's fight
+    (k1_fight.ORACLE) recorded while the two agreed
+    (tests/helpers/fight_vectors.py)."""
+    got = {}
+
+    def live():
+        got["nat"] = _fight(monkeypatch, r, ON, ticks_per_frame, ticks)
+        return k3_trace(got["nat"].rec)
+
+    def reference():
+        ref = _fight(monkeypatch, r, ORACLE, ticks_per_frame, ticks)
+        assert ref.counts.get("k3_runs", 0) == 0, ref.counts
+        assert ref.counts.get("k4_runs", 0) == 0, ref.counts
+        # The reference's damage was Python's: the native chain did
+        # nothing there (install_oracles makes its entries refuse).
+        assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
+        check_registered(ref.rec)
+        return k3_trace(ref.rec)
+
+    fv.hold("k3", case, live, reference)
+    return got["nat"]
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
 def test_k3_matches_the_oracle_with_real_instances(monkeypatch, host,
                                                    ticks_per_frame):
     t0 = time.perf_counter()
-    ref, nat = _both(monkeypatch, host, ticks_per_frame)
+    nat = _native(monkeypatch, host, "host/tpf%d" % ticks_per_frame,
+                  ticks_per_frame)
     elapsed = time.perf_counter() - t0
     n = nat.rec.tally.n
     k3_why = {k: v for k, v in nat.counts["k3_refusals"].items() if v}
@@ -364,19 +382,18 @@ def test_k3_matches_the_oracle_with_real_instances(monkeypatch, host,
              nat.counts["k3_runs"],
              nat.counts["k3_guide_reasons"], nat.counts["k4_runs"],
              nat.rec.k4, k3_why, k4_why,
-             len([c for c in ref.rec.calls if c[0] == "hit"]),
-             len([c for c in ref.rec.calls if c[0] == "hit_present"]),
-             len(ref.rec.events)))
+             len([c for c in nat.rec.calls if c[0] == "hit"]),
+             len([c for c in nat.rec.calls if c[0] == "hit_present"]),
+             len(nat.rec.events)))
     print("  latched (pair x tick) %d" % nat.rec.latched)
     print("  round trips %r, presentation calls %d"
-          % (round_trips(nat.counts), presented(ref.rec.calls)))
+          % (round_trips(nat.counts), presented(nat.rec.calls)))
     # Round trips Task 4: the mounts were attributed natively; and K1
     # walked the ships' tubes with no WALK_START record (Task 1). A torpedo
     # fight: no beam sustains or batched contacts (measured 0).
     check_native_attributions(nat.counts, nat.rec.tally)
     # Every torpedo was numbered at its registration, the tubes' too
     # (the launch's observer; checkpoint A sweep A8a).
-    check_registered(ref.rec)
     check_registered(nat.rec)
     # K0 charged and reloaded every weapon (native weapon state).
     check_weapon_state_paths(nat.counts)
@@ -401,10 +418,10 @@ def test_k3_matches_the_oracle_with_real_instances(monkeypatch, host,
     # off each hit's HIT_PRESENT row (k3_fight.spy_hits: [6] the normal, a
     # mesh hit's; [9] the shield point): Stage 3c deleted `_bubble_entry`,
     # so the "hit" rows no longer carry it.
-    hits = [c for c in ref.rec.calls if c[0] == "hit_present"]
+    hits = [c for c in nat.rec.calls if c[0] == "hit_present"]
     assert any(c[6] is not None and c[9] is not None for c in hits), \
         "no mesh hit behind a bubble entry"
     assert any(c[6] is not None and c[9] is None for c in hits), \
         "no bare-hull mesh hit"
-    events = [e for e in ref.rec.events if e[0] == App.ET_WEAPON_HIT]
+    events = [e for e in nat.rec.events if e[0] == App.ET_WEAPON_HIT]
     assert events and all(e[4] is not None for e in events)

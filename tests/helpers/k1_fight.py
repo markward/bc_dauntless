@@ -665,6 +665,26 @@ def _compare(ref, nat):
     assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
 
 
+def trace(scene):
+    """What _compare compares of one arm, as a fight_vectors.Trace: the
+    per-tick record, the event log, the queued rows, the presentation
+    calls (compare_calls' view)."""
+    from tests.helpers import fight_vectors as fv
+    tr = fv.Trace()
+    tr.per_tick("row", scene.log)
+    tr.stream("events", scene.events, 3)
+    tr.stream("queued", scene.queued.rows, 3)
+    tr.calls(scene.calls)
+    return tr
+
+
+def check_arm(scene):
+    """What _compare asserts of each arm on its own: K1 ran (records, and
+    walks started natively)."""
+    assert scene.counts["k1_records"] > 0, scene.counts
+    assert scene.counts["k1_logged"]["walk_start"] > 0, scene.counts
+
+
 def round_trips_ran(nat):
     """Every round trip the plan removed ran in the native arm: walks
     started natively (Task 1), lit beams sustained and idle banks stopped as

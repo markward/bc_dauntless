@@ -1009,6 +1009,19 @@ def compare(ref, nat):
     effect_split.compare(ref.queued, nat.queued)
 
 
+def trace(rec):
+    """What compare compares of one arm's Recorder, as a
+    fight_vectors.Trace: the per-tick rows, the calls (compare_calls'
+    view), the event log and the queued rows."""
+    from tests.helpers import fight_vectors as fv
+    tr = fv.Trace()
+    tr.per_tick("row", rec.log)
+    tr.calls(rec.calls)
+    tr.stream("events", rec.events, 3)
+    tr.stream("queued", rec.queued.rows, 3)
+    return tr
+
+
 def check_registered(rec):
     """Every torpedo the arm saw was numbered at its registration (the
     spy's count is the torpedoes labelled), and tube launches were among

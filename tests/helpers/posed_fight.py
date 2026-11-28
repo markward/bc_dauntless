@@ -883,43 +883,79 @@ def ws_weapons(system):
     return [system.GetWeapon(i) for i in range(system.GetNumWeapons())]
 
 
-def both(monkeypatch, ticks_per_frame, seed, r=None, ticks=TICKS,
-         setup=None, before_tick=None):
-    """The oracle arm, then the native arm; each closed before the next.
-    `setup(scene, mp)` runs before the native switch is set, `before_tick(
-    scene)` after each tick's beats."""
-    from tests.helpers.k3_fight import compare
-    runs = []
-    for env in (ORACLE, ON):
-        with monkeypatch.context() as mp:
-            scene = PosedFight(mp, env, seed, r=r, setup=setup)
-            try:
-                runs.append(scene.run(ticks_per_frame, ticks=ticks,
-                                      before_tick=before_tick))
-            finally:
-                scene.close()
-    ref, nat = runs
-    compare(ref.rec, nat.rec)
+#: The scene stats only the native arm counts (its checks of the kernel's
+#: own answers): 0 in the reference arm, so never part of a trace.
+NATIVE_STATS = ("stale_seen", "record_resolves", "mount_checks",
+                "emitter_checks")
+
+
+def trace(scene):
+    """What the comparison compared of one arm, as a fight_vectors.Trace:
+    k3_fight's record (the posed rows ride in it), the scene's stats less
+    the native arm's own checks, and the sever less its native check."""
+    from tests.helpers.k3_fight import trace as k3_trace
+    tr = k3_trace(scene.rec)
+    tr.at_end("stats", {k: v for k, v in scene.stats.items()
+                        if k not in NATIVE_STATS})
+    tr.at_end("sever", {k: v for k, v in scene.sever.items()
+                        if k != "checked"})
+    return tr
+
+
+def fight(monkeypatch, env, ticks_per_frame, seed, r=None, ticks=TICKS,
+          setup=None, before_tick=None):
+    """One arm's posed fight, closed. `setup(scene, mp)` runs before the
+    native switch is set, `before_tick(scene)` after each tick's beats."""
+    with monkeypatch.context() as mp:
+        scene = PosedFight(mp, env, seed, r=r, setup=setup)
+        try:
+            return scene.run(ticks_per_frame, ticks=ticks,
+                             before_tick=before_tick)
+        finally:
+            scene.close()
+
+
+def check_reference(ref):
+    """What the reference arm showed of itself: fire control native in
+    both arms (fire control native only, M9), K2 and K3 the frozen
+    oracles', the damage the frozen Python path's (k1_fight.
+    install_oracles), its native-only stats 0."""
     assert ref.counts.get("k3_runs", 0) == 0, ref.counts
-    # Fire control is native in both arms (fire control native only, M9):
-    # the reference runs the frozen oracles of K0, K2, K3 and K4 and the
-    # engine's live Python damage path (k1_fight.install_oracles).
     assert ref.counts["k1_records"] > 0, ref.counts
     assert ref.counts["k2_records"] == 0, ref.counts
-    # The reference's damage was Python's: the native chain did nothing
-    # there (install_oracles makes its entries refuse).
     assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
-
-    # The sever happened alike (the native arm also checked its mounts).
-    same = [{k: v for k, v in d.items() if k != "checked"}
-            for d in (ref.sever, nat.sever)]
-    assert same[0] == same[1], (ref.sever, nat.sever)
-    return ref, nat
+    assert {k: ref.stats[k] for k in NATIVE_STATS} == dict.fromkeys(
+        NATIVE_STATS, 0), ref.stats
 
 
-def report(label, ticks_per_frame, elapsed, ref, nat):
+def native(monkeypatch, case, ticks_per_frame, seed, r=None, ticks=TICKS,
+           setup=None, before_tick=None, family="posed", traced=trace):
+    """The native posed fight, held to `case` of
+    tests/fixtures/fight_<family>_vectors.json.gz: the reference arm's
+    fight (ORACLE) recorded while the two agreed
+    (tests/helpers/fight_vectors.py). `traced(scene)`: the arm's
+    fight_vectors.Trace (default :func:`trace`)."""
+    from tests.helpers import fight_vectors as fv
+    got = {}
+
+    def live():
+        got["nat"] = fight(monkeypatch, ON, ticks_per_frame, seed, r=r,
+                           ticks=ticks, setup=setup, before_tick=before_tick)
+        return traced(got["nat"])
+
+    def reference():
+        ref = fight(monkeypatch, ORACLE, ticks_per_frame, seed, r=r,
+                    ticks=ticks, setup=setup, before_tick=before_tick)
+        check_reference(ref)
+        return traced(ref)
+
+    fv.hold(family, case, live, reference)
+    return got["nat"]
+
+
+def report(label, ticks_per_frame, elapsed, nat):
     c = nat.counts
-    print("\n%s (tpf=%d): %.1f s for 2 x %d ticks\n  posed branches %r\n"
+    print("\n%s (tpf=%d): %.1f s for %d ticks\n  posed branches %r\n"
           "  posed fallbacks %r\n  scene %r\n"
           "  sever %r\n  k1 no-fire %r\n  k2 refusals %r\n"
           "  k3 steer reasons %r\n  k3 refusals %r\n  kernel records %r\n"
@@ -934,12 +970,12 @@ def report(label, ticks_per_frame, elapsed, ref, nat):
              {k: v for k, v in c["k3_refusals"].items() if v},
              dict(sorted(nat.rec.tally.n.items())),
              round_trips(c),
-             len([x for x in ref.rec.calls if x[0] == "hit"]),
-             len([x for x in ref.rec.calls if x[0] == "hit_present"]),
-             len(ref.rec.events), presented(ref.rec.calls)))
+             len([x for x in nat.rec.calls if x[0] == "hit"]),
+             len([x for x in nat.rec.calls if x[0] == "hit_present"]),
+             len(nat.rec.events), presented(nat.rec.calls)))
 
 
-def check_posed(ref, nat):
+def check_posed(nat):
     """What both posed differentials assert of the native arm."""
     c = nat.counts
     # No posed hand-back: every slot was current when a kernel read it.
@@ -970,13 +1006,10 @@ def check_posed(ref, nat):
     # K0 charged and reloaded every weapon (native weapon state).
     check_weapon_state_paths(c)
     # ... and their presentation was compared (per tick, compare_calls).
-    assert presented(ref.rec.calls) > 0
-    # The scene was what it claims, in both arms alike.
+    assert presented(nat.rec.calls) > 0
+    # The scene was what it claims (the reference arm's alike: the stats
+    # but the native arm's own checks are in the trace).
     s = nat.stats
-    assert ref.stats == {k: (0 if k in ("stale_seen", "record_resolves",
-                                        "mount_checks", "emitter_checks")
-                             else v)
-                         for k, v in s.items()}, (ref.stats, s)
     assert s["cruise_ticks"] > 0.5 * TICKS, s       # settled in cruise
     assert s["swing_moving"] > 0.3 * TICKS, s       # always swinging
     assert s["mounts_posed"] > 0, s                  # mounts really moved
@@ -1002,10 +1035,10 @@ def check_posed(ref, nat):
     assert s["detached_ticks"] > 0, s
     # The fight happened: hits with their payload, phasers, cannons and
     # tubes all fired at and by the Birds of Prey.
-    hits = [e for e in ref.rec.events if e[0] == App.ET_WEAPON_HIT]
+    hits = [e for e in nat.rec.events if e[0] == App.ET_WEAPON_HIT]
     assert hits and all(e[4] is not None for e in hits)
     targets = {e[4][7] for e in hits}
     assert {"Enemy-B", "Enemy-4"} <= targets, targets
-    fired = {e[1].split("/")[0] for e in ref.rec.queued.rows
+    fired = {e[1].split("/")[0] for e in nat.rec.queued.rows
              if e[0] in (App.ET_WEAPON_FIRED, App.ET_TORPEDO_FIRED)}
     assert {"Enemy-B", "Enemy-4", "Player"} <= fired, fired

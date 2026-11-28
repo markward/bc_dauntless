@@ -41,6 +41,7 @@ from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
 from tests.helpers import headless_mission, oracle_k0
 from tests.helpers import event_posts
+from tests.helpers import fight_vectors as fv
 
 SHIPS = "6"
 TICKS = 360
@@ -216,37 +217,58 @@ ALL_OPS = ("fire", "fire", "stop", "charge", "drain", "recharge_all",
            "off", "on")
 
 
-def _both(monkeypatch, seed, ticks_per_frame, kinds):
-    with monkeypatch.context() as mp:
-        reference = _Scene(mp, oracle=True).run(seed, ticks_per_frame, kinds)
-    with monkeypatch.context() as mp:
-        native = _Scene(mp, oracle=False).run(seed, ticks_per_frame, kinds)
-    return reference, native
+def _trace(run):
+    log, events, _k0 = run
+    tr = fv.Trace()
+    tr.per_tick("row", log)
+    tr.stream("events", events, 2)
+    return tr
 
 
-def _assert_identical(reference, native):
-    ref_log, ref_events, ref_k0 = reference
+def _native(monkeypatch, case, seed, ticks_per_frame, kinds):
+    """The native walk's run, held to `case` of
+    tests/fixtures/fight_passive_vectors.json.gz: the oracle walk's run
+    (oracle_k0) recorded while the two agreed
+    (tests/helpers/fight_vectors.py). Returns (log, events, K0 steps)."""
+    got = {}
+
+    def live():
+        with monkeypatch.context() as mp:
+            got["nat"] = _Scene(mp, oracle=False).run(seed, ticks_per_frame,
+                                                      kinds)
+        return _trace(got["nat"])
+
+    def reference():
+        with monkeypatch.context() as mp:
+            ref = _Scene(mp, oracle=True).run(seed, ticks_per_frame, kinds)
+        # K0 never stepped in the oracle's load.
+        assert ref[2] == 0, ref[2]
+        return _trace(ref)
+
+    fv.hold("passive", case, live, reference)
+    return got["nat"]
+
+
+def _assert_native_ran(native):
     log, events, k0 = native
-    assert len(log) == len(ref_log) == TICKS
-    for tick, (row, ref_row) in enumerate(zip(log, ref_log), start=1):
-        assert row == ref_row, "weapon state differs at tick %d" % tick
-    assert events == ref_events
-    # K0 stepped every tick in the native load, never in the oracle's.
-    assert (ref_k0, k0) == (0, TICKS)
+    assert len(log) == TICKS
+    # K0 stepped every tick.
+    assert k0 == TICKS
     assert not any(native_combat.counts()["k0_refusals"].values())
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 6))
 @pytest.mark.parametrize("seed", range(6))
 def test_k0_matches_the_oracle_walk(monkeypatch, seed, ticks_per_frame):
-    reference, native = _both(monkeypatch, seed, ticks_per_frame, ALL_OPS)
-    assert reference[1], "the op stream produced no events to compare"
-    _assert_identical(reference, native)
+    native = _native(monkeypatch, "walk/seed%d/tpf%d" % (seed, ticks_per_frame),
+                     seed, ticks_per_frame, ALL_OPS)
+    assert native[1], "the op stream produced no events to compare"
+    _assert_native_ran(native)
 
 
 def test_script_recharge_all_matches_the_oracle(monkeypatch):
     """A mission refilling every bank (a same-value write on the full ones);
     a drained bank recharges on the same ticks as the oracle's walk."""
     kinds = ("drain", "drain", "drain", "recharge_all")
-    reference, native = _both(monkeypatch, 7, 6, kinds)
-    _assert_identical(reference, native)
+    native = _native(monkeypatch, "recharge_all", 7, 6, kinds)
+    _assert_native_ran(native)

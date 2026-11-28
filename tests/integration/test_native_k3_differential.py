@@ -88,6 +88,8 @@ from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     fire, nebula_around, presented,
                                     round_trips, seed_every_rng, subsystems,
                                     xyz)
+from tests.helpers.k3_fight import trace as k3_trace
+from tests.helpers import fight_vectors as fv
 from tests.helpers.mapped_regions import load_region
 
 pytestmark = pytest.mark.skipif(
@@ -481,26 +483,45 @@ class _Scene:
         return self
 
 
-def _both(monkeypatch, odd_hull_box, ticks_per_frame, ticks=TICKS,
-          before_tick=None):
-    runs = []
-    for env in (ORACLE, ON):
-        with monkeypatch.context() as mp:
-            scene = _Scene(mp, env, odd_hull_box)
-            try:
-                runs.append(scene.run(ticks_per_frame, ticks=ticks,
-                                      before_tick=before_tick))
-            finally:
-                scene.close()
-                projectiles._active.clear()
-    ref, nat = runs
-    compare(ref.rec, nat.rec)
-    assert ref.counts.get("k3_runs", 0) == 0, ref.counts
-    assert ref.counts.get("k4_runs", 0) == 0, ref.counts
-    # The reference's damage was Python's: the native chain did nothing
-    # there (install_oracles makes its entries refuse).
-    assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
-    return ref, nat
+def _fight(monkeypatch, env, odd_hull_box, ticks_per_frame, ticks,
+           before_tick):
+    with monkeypatch.context() as mp:
+        scene = _Scene(mp, env, odd_hull_box)
+        try:
+            return scene.run(ticks_per_frame, ticks=ticks,
+                             before_tick=before_tick)
+        finally:
+            scene.close()
+            projectiles._active.clear()
+
+
+def _native(monkeypatch, case, odd_hull_box, ticks_per_frame, ticks=TICKS,
+            before_tick=None, registered=False):
+    """The native fight, held to `case` of
+    tests/fixtures/fight_k3_vectors.json.gz: the reference arm's fight
+    (k1_fight.ORACLE) recorded while the two agreed
+    (tests/helpers/fight_vectors.py)."""
+    got = {}
+
+    def live():
+        got["nat"] = _fight(monkeypatch, ON, odd_hull_box, ticks_per_frame,
+                            ticks, before_tick)
+        return k3_trace(got["nat"].rec)
+
+    def reference():
+        ref = _fight(monkeypatch, ORACLE, odd_hull_box, ticks_per_frame,
+                     ticks, before_tick)
+        assert ref.counts.get("k3_runs", 0) == 0, ref.counts
+        assert ref.counts.get("k4_runs", 0) == 0, ref.counts
+        # The reference's damage was Python's: the native chain did
+        # nothing there (install_oracles makes its entries refuse).
+        assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
+        if registered:
+            check_registered(ref.rec)
+        return k3_trace(ref.rec)
+
+    fv.hold("k3", case, live, reference)
+    return got["nat"]
 
 
 def _refusals(counts):
@@ -522,7 +543,9 @@ BRANCHES = (
 def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
                                                ticks_per_frame):
     t0 = time.perf_counter()
-    ref, nat = _both(monkeypatch, odd_hull_box, ticks_per_frame)
+    nat = _native(monkeypatch, odd_hull_box=odd_hull_box,
+                  case="headless/tpf%d" % ticks_per_frame,
+                  ticks_per_frame=ticks_per_frame, registered=True)
     elapsed = time.perf_counter() - t0
     n = nat.rec.tally.n
     k3_why, k4_why = _refusals(nat.counts)
@@ -533,19 +556,18 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
           % (ticks_per_frame, elapsed, TICKS, dict(sorted(n.items())),
              nat.rec.k4, nat.counts["k3_runs"],
              nat.counts["k3_guide_reasons"], nat.counts["k4_runs"], k3_why,
-             k4_why, len([c for c in ref.rec.calls if c[0] == "hit"]),
-             len([c for c in ref.rec.calls if c[0] == "hit_present"]),
-             len(ref.rec.events)))
+             k4_why, len([c for c in nat.rec.calls if c[0] == "hit"]),
+             len([c for c in nat.rec.calls if c[0] == "hit_present"]),
+             len(nat.rec.events)))
     print("  latched (pair x tick) %d" % nat.rec.latched)
     print("  round trips %r, presentation calls %d"
-          % (round_trips(nat.counts), presented(ref.rec.calls)))
+          % (round_trips(nat.counts), presented(nat.rec.calls)))
     # Round trips Task 4: the mounts were attributed natively; and K1
     # walked the ships' tubes with no WALK_START record (Task 1). A torpedo
     # fight: no beam sustains or batched contacts (measured 0).
     check_native_attributions(nat.counts, nat.rec.tally)
     # Every torpedo was numbered at its registration, the tubes' too
     # (the launch's observer; checkpoint A sweep A8a).
-    check_registered(ref.rec)
     check_registered(nat.rec)
     # K0 charged and reloaded every weapon (native weapon state).
     check_weapon_state_paths(nat.counts)
@@ -567,14 +589,14 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
         nat.rec.k4
     # The effects reached the world: hits, their presentation, weapon-hit events
     # with their payload, shots leaving flight.
-    calls = ref.rec.calls
+    calls = nat.rec.calls
     assert any(c[0] == "hit" for c in calls)
     assert any(c[0] == "hit_present" and c[10] for c in calls), \
         "no hit with shield_point IS the hit point"
-    hits = [e for e in ref.rec.events if e[0] == App.ET_WEAPON_HIT]
+    hits = [e for e in nat.rec.events if e[0] == App.ET_WEAPON_HIT]
     assert hits and all(e[4] is not None for e in hits)
-    assert any(e[0] == App.ET_TORPEDO_EXITED_SET for e in ref.rec.events)
-    assert ref.rec.scan_rows > 0 and nat.rec.scan_rows > 0
+    assert any(e[0] == App.ET_TORPEDO_EXITED_SET for e in nat.rec.events)
+    assert nat.rec.scan_rows > 0
 
 
 def test_two_hits_on_one_ship_same_tick(monkeypatch, odd_hull_box):
@@ -602,17 +624,17 @@ def test_two_hits_on_one_ship_same_tick(monkeypatch, odd_hull_box):
                     scene.ship("Friend-%d" % (k + 1)), start,
                     (-sign * 30.0, 0.0, 0.0), ttl=5.0))
 
-    ref, nat = _both(monkeypatch, odd_hull_box, 1, ticks=100,
-                     before_tick=before_tick)
+    nat = _native(monkeypatch, "two_hits_same_tick", odd_hull_box, 1,
+                  ticks=100, before_tick=before_tick)
     n = nat.rec.tally.n
     assert n.get("same_ship_hits", 0) > 0, n
     assert n.get("ttl_and_hit_same_tick", 0) > 0, n
-    ttl_shot, *hit_shots = [ref.rec.label(t) for t in seen[False]]
-    hits = [c for c in ref.rec.calls if c[0] == "hit" and c[2] in hit_shots]
+    ttl_shot, *hit_shots = [nat.rec.label(t) for t in seen[True]]
+    hits = [c for c in nat.rec.calls if c[0] == "hit" and c[2] in hit_shots]
     assert len(hits) == 2 and hits[0][1] == hits[1][1] == 89, hits
     assert hits[0][3] == hits[1][3] == "Enemy-2", hits
     assert [c[2] for c in hits] == hit_shots, hits
-    exits = [e[1] for e in ref.rec.events
+    exits = [e[1] for e in nat.rec.events
              if e[0] == App.ET_TORPEDO_EXITED_SET and e[3] == 89]
     assert exits[:1] == [ttl_shot] and set(exits[1:3]) == set(hit_shots), \
         exits

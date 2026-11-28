@@ -60,7 +60,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_severance  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from tests.helpers import oracle_subsystem_mount as osm
-from tests.helpers.posed_fight import (CRUISE_BOP, LEAF, both,  # noqa: E402
+from tests.helpers.posed_fight import (CRUISE_BOP, LEAF, native,  # noqa: E402
                                        check_posed, report)
 from tests.helpers import art_members
 
@@ -148,11 +148,12 @@ def learn_model(scene):
 def test_posed_fight_matches_python_with_real_instances(
         monkeypatch, host, ticks_per_frame):
     t0 = time.perf_counter()
-    ref, nat = both(monkeypatch, ticks_per_frame, SEED, r=host,
-                    setup=forget_model, before_tick=learn_model)
+    nat = native(monkeypatch, "host/tpf%d" % ticks_per_frame,
+                 ticks_per_frame, SEED, r=host, setup=forget_model,
+                 before_tick=learn_model)
     report("posed host differential", ticks_per_frame,
-           time.perf_counter() - t0, ref, nat)
-    check_posed(ref, nat)
+           time.perf_counter() - t0, nat)
+    check_posed(nat)
     # Review Focus 1: the model was learned before any hit, the bump made
     # the slots stale (stale_seen counts it with the generation beats), and
     # no kernel read a slot resolved before it (posed fallbacks 0, above).
@@ -167,5 +168,5 @@ def test_posed_fight_matches_python_with_real_instances(
     n = nat.rec.tally.n
     for key in ("tier:mesh", "bubble", "normal", "steer_point:posed"):
         assert n.get(key, 0) > 0, (key, n)
-    hits = [e for e in ref.rec.events if e[0] == App.ET_WEAPON_HIT]
+    hits = [e for e in nat.rec.events if e[0] == App.ET_WEAPON_HIT]
     assert hits and all(e[4] is not None for e in hits)

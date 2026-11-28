@@ -52,6 +52,7 @@ from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, effect_split, headless_mission
 from tests.helpers.k1_fight import install_oracles, native_damage_done
 from tests.helpers import event_posts
+from tests.helpers import fight_vectors as fv
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "sensor_kernel_can_detect"),
@@ -274,89 +275,115 @@ def _vec(p):
     return repr(p)
 
 
+def _queued_tick(row):
+    """A queued row's tick: an event row's (kind, name, tick), a sound
+    row's ("sound", kind, bank, tick)."""
+    return row[3] if row[0] == "sound" else row[2]
+
+
+def _trace(run):
+    log, events, queued = run
+    tr = fv.Trace()
+    tr.per_tick("row", log)
+    tr.stream("events", events, 2)
+    tr.stream("queued", queued.rows, _queued_tick)
+    return tr
+
+
+def _arm(monkeypatch, env, ticks_per_frame):
+    """One fight: (log, events, queued), its counts, damage, effects and
+    scopes."""
+    with monkeypatch.context() as mp:
+        scopes = effect_split.Scopes(mp)
+        scene = _Scene(mp, env)
+        run = scene.run(ticks_per_frame)
+        counts = nc.counts()
+        end = nc.damage_counts()
+        base = scene.dmg_base
+        damage = {k: end[k] - base.get(k, 0) for k in end}
+        effects = effect_queue.counts()
+    return run, counts, damage, effects, scopes
+
+
+def _check_delivered(effects, scopes):
+    """The arm delivered its weapon events at the tick boundary: native
+    combat is on in both arms, the oracles' steps inside the tick's scope
+    as the kernels are."""
+    assert scopes.opened > 0, scopes.opened
+    assert effects["delivered"] > effects["damage"], effects
+    assert effects["skipped_gone"] == effects["failed"] == 0
+
+
 @pytest.mark.parametrize("ticks_per_frame", (1, 6))
 def test_combat_step_matches_the_oracles(monkeypatch, ticks_per_frame):
-    runs, counts, effects, scopes, damage = {}, {}, {}, {}, {}
-    for name, env in ARMS:
-        with monkeypatch.context() as mp:
-            scopes[name] = effect_split.Scopes(mp)
-            scene = _Scene(mp, env)
-            runs[name] = scene.run(ticks_per_frame)
-            counts[name] = nc.counts()
-            end = nc.damage_counts()
-            base = scene.dmg_base
-            damage[name] = {k: end[k] - base.get(k, 0) for k in end}
-            effects[name] = effect_queue.counts()
-    ref_log, ref_events, ref_queued = runs["oracle"]
+    got = {}
+
+    def live():
+        got["on"] = _arm(monkeypatch, ON, ticks_per_frame)
+        return _trace(got["on"][0])
+
+    def reference():
+        run, c, damage, effects, scopes = _arm(monkeypatch, ORACLE,
+                                               ticks_per_frame)
+        _check_delivered(effects, scopes)
+        # The oracles stood in for K0, K2, K3 and K4 in the reference: none
+        # of the four kernels ran there; fire control did (M9: native K1).
+        assert c["k0_records"]["DONE"] == 0, c
+        # ... and its damage was Python's: the native chain did nothing.
+        assert native_damage_done(damage) == 0, damage
+        assert c["k2_native_pulses"] == c["k2_batched_contacts"] == 0, c
+        assert c["k3_runs"] == c["k4_runs"] == 0, c
+        assert c["k1_records"] > 0, c
+        return _trace(run)
+
+    # tests/fixtures/fight_combat_step_vectors.json.gz: the reference arm's
+    # fight (the kernels' oracles) recorded while the two agreed
+    # (tests/helpers/fight_vectors.py).
+    fv.hold("combat_step", "tpf%d" % ticks_per_frame, live, reference)
+    (log, events, queued), c, _damage, effects, scopes = got["on"]
+    assert len(log) == TICKS
     # Torpedoes flew, so the per-tick torpedo rows compared something.
-    assert any(isinstance(c, tuple) and str(c[0]).startswith("Torpedo@")
-               for row in ref_log for c in row), "no torpedo in flight"
-    kinds = {e[0] for e in ref_events + ref_queued.rows}
+    assert any(isinstance(r, tuple) and str(r[0]).startswith("Torpedo@")
+               for row in log for r in row), "no torpedo in flight"
+    kinds = {e[0] for e in events + queued.rows}
     assert {"fired", "hit"} <= kinds, kinds
-    assert any(r[0] == "fired" for r in ref_queued.rows)
-    for name in ("on",):
-        log, events, queued = runs[name]
-        assert len(log) == len(ref_log) == TICKS
-        for tick, (row, ref_row) in enumerate(zip(log, ref_log), start=1):
-            assert row == ref_row, "%s: state differs at tick %d" % (name, tick)
-        assert events == ref_events, name
-        effect_split.compare(ref_queued, queued, name)
+    assert any(r[0] == "fired" for r in queued.rows)
     # Firing banks were stopped, and their loop stops compared.
-    assert effect_split.stops(ref_queued) > 0, ref_queued.rows[:20]
-    # Every arm delivered its weapon events at the tick boundary: native
-    # combat is on in both, the oracles' steps inside the tick's scope as
-    # the kernels are.
-    for name in ("oracle", "on"):
-        assert scopes[name].opened > 0, (name, scopes[name].opened)
-        assert effects[name]["delivered"] > effects[name]["damage"], effects
-        assert effects[name]["skipped_gone"] == effects[name]["failed"] == 0
-    # The oracles stood in for K0, K2, K3 and K4 in the reference: none of
-    # the four kernels ran there; fire control did (M9: native K1).
-    c = counts["oracle"]
-    assert c["k0_records"]["DONE"] == 0, c
-    # ... and its damage was Python's: the native chain did nothing there.
-    assert native_damage_done(damage["oracle"]) == 0, damage
-    assert c["k2_native_pulses"] == c["k2_batched_contacts"] == 0, c
-    assert c["k3_runs"] == c["k4_runs"] == 0, c
+    assert effect_split.stops(queued) > 0, queued.rows[:20]
+    _check_delivered(effects, scopes)
+    assert c["native_calls"] > 0, c
+    assert c["fallbacks"] == 0, c
     assert c["k1_records"] > 0, c
-    for name in ("on",):
-        assert counts[name]["native_calls"] > 0, counts
-        assert counts[name]["fallbacks"] == 0, counts
-        assert counts[name]["k1_records"] > 0, counts
-        # K1's round trips (plan 2026-11-01-native-combat-round-trips,
-        # Tasks 1-2) ran in the native arm.
-        for key in ("walk_start", "beam_sustain", "idle_bank_stop"):
-            assert counts[name]["k1_logged"][key] > 0, (name, key, counts)
-        # Combat fire events Task 3: beam edges are K1's queue entries
-        # (FIRE_SOUND, WEAPON_FIRED), never FIRE records, and the
-        # boundary delivered them.
-        logged, entries = counts[name]["k1_logged"], counts[name]["k1_entries"]
-        assert logged["beam_edge"] > 0, (name, counts)
-        # ... and a tube's launch (launch deferral) is writes plus SPAWN,
-        # WEAPON_FIRED and AMMO_CONSUMED entries, never a FIRE record; a
-        # cannon's (Task 3) writes plus a SPAWN, whose delivery posts its
-        # ET_WEAPON_FIRED once the bolt exists.
-        launches = logged["tube_launch"] + logged["dumb_launch"]
-        # The equalities below would hold at 0 == 0: tubes really launched.
-        assert logged["tube_launch"] > 0, (name, counts)
-        assert entries["FIRE_SOUND"] == logged["beam_edge"], (name, counts)
-        assert entries["WEAPON_FIRED"] == logged["beam_edge"] + launches, (
-            name, counts)
-        assert entries["AMMO_CONSUMED"] == launches, (name, counts)
-        assert entries["SPAWN"] == launches + logged["pulse_launch"], (
-            name, counts)
+    # K1's round trips (plan 2026-11-01-native-combat-round-trips,
+    # Tasks 1-2) ran.
+    for key in ("walk_start", "beam_sustain", "idle_bank_stop"):
+        assert c["k1_logged"][key] > 0, (key, c)
+    # Combat fire events Task 3: beam edges are K1's queue entries
+    # (FIRE_SOUND, WEAPON_FIRED), never FIRE records, and the boundary
+    # delivered them.
+    logged, entries = c["k1_logged"], c["k1_entries"]
+    assert logged["beam_edge"] > 0, c
+    # ... and a tube's launch (launch deferral) is writes plus SPAWN,
+    # WEAPON_FIRED and AMMO_CONSUMED entries, never a FIRE record; a
+    # cannon's (Task 3) writes plus a SPAWN, whose delivery posts its
+    # ET_WEAPON_FIRED once the bolt exists.
+    launches = logged["tube_launch"] + logged["dumb_launch"]
+    # The equalities below would hold at 0 == 0: tubes really launched.
+    assert logged["tube_launch"] > 0, c
+    assert entries["FIRE_SOUND"] == logged["beam_edge"], c
+    assert entries["WEAPON_FIRED"] == logged["beam_edge"] + launches, c
+    assert entries["AMMO_CONSUMED"] == launches, c
+    assert entries["SPAWN"] == launches + logged["pulse_launch"], c
     # K2's resting contacts were queued for the drain and every one
     # presented by the drain itself (Stage 9+10 Task E1; headless no ship
     # has an instance, so each is the hull flash with no anchor). No phaser
     # system is switched off here (k2_logged_system_stop measured 0).
-    for name in ("on",):
-        assert counts[name]["k2_batched_contacts"] > 0, (name, counts)
-        # Native damage Task 4: every damage pulse applied in the walk,
-        # none refused (Stage 3b: the pulse_* refusals).
-        assert counts[name]["k2_native_pulses"] > 0, (name, counts)
-        assert not any(counts[name]["k2_refusals"].values()), (name, counts)
-        assert counts[name]["k2_present_python"] == 0, (name, counts)
-        assert counts[name]["k2_present_native"] == \
-            counts[name]["k2_batched_contacts"], (name, counts)
-    print("native-combat-step counts (tpf=%d):" % ticks_per_frame, counts,
-          "events:", len(ref_events), "queued:", len(ref_queued.rows))
+    assert c["k2_batched_contacts"] > 0, c
+    # Native damage Task 4: every damage pulse applied in the walk, none
+    # refused (Stage 3b: the pulse_* refusals).
+    assert c["k2_native_pulses"] > 0, c
+    assert not any(c["k2_refusals"].values()), c
+    assert c["k2_present_python"] == 0, c
+    assert c["k2_present_native"] == c["k2_batched_contacts"], c
+    print("native-combat-step counts (tpf=%d):" % ticks_per_frame, c,
+          "events:", len(events), "queued:", len(queued.rows))

@@ -37,7 +37,8 @@ from engine.appc import articulated_part, articulation
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
 from tests.helpers import bc_assets, oracle_articulation
-from tests.helpers.k3_fight import compare
+from tests.helpers import fight_vectors as fv
+from tests.helpers.k3_fight import trace as k3_trace
 from tests.helpers.posed_fight import ON, ORACLE, PosedFight
 from tests.helpers import art_members
 
@@ -179,37 +180,55 @@ def _run(monkeypatch, env):
             scene.close()
             articulation.set_dev_override(None)
     arm.scene = scene
+    arm.counts = native_subsystems.counts()
+    arm.refusals = native_subsystems.articulation_refusals()
     return arm
 
 
+def _trace(arm):
+    """What the comparison compared of one arm, as a fight_vectors.Trace:
+    k3_fight's record of the posed fight, every ship's articulation state
+    per tick, the scene's stats."""
+    tr = k3_trace(arm.scene.rec)
+    tr.per_tick("articulation", arm.rows)
+    tr.at_end("stats", arm.stats)
+    return tr
+
+
 def test_articulation_bit_exact(monkeypatch):
-    ref = _run(monkeypatch, ORACLE)
-    counts = native_subsystems.counts()
-    refusals = native_subsystems.articulation_refusals()
-    nat = _run(monkeypatch, ON)
-    nat_counts = native_subsystems.counts()
-    nat_refusals = native_subsystems.articulation_refusals()
-    assert len(ref.rows) == len(nat.rows) == TICKS
-    for tick, (a, b) in enumerate(zip(ref.rows, nat.rows), start=1):
-        assert a == b, "tick %d differs:\n oracle %r\n native %r" % (
-            tick, a, b)
-    compare(ref.scene.rec, nat.scene.rec)
-    # The oracle's own tick_ship ran in the reference, the native piece in
-    # the native arm (no row-less ship; the engine has no Python step since
-    # Stage 3e Task 11).
+    got = {}
+
+    def live():
+        got["nat"] = _run(monkeypatch, ON)
+        return _trace(got["nat"])
+
+    def reference():
+        ref = _run(monkeypatch, ORACLE)
+        # The oracle's own tick_ship ran in the reference: no articulation
+        # count (its oracle stepped), nothing refused.
+        assert ref.counts["articulation"] == 0, ref.counts
+        assert not any(ref.refusals.values()), ref.refusals
+        return _trace(ref)
+
+    # tests/fixtures/fight_articulation_vectors.json.gz: the reference
+    # arm's fight (posed_fight.ORACLE, the articulation step's frozen
+    # oracle among them) recorded while the two agreed
+    # (tests/helpers/fight_vectors.py).
+    fv.hold("articulation", "bit_exact", live, reference)
+    nat = got["nat"]
+    nat_counts, nat_refusals = nat.counts, nat.refusals
+    assert len(nat.rows) == TICKS
+    # The native piece ran (no row-less ship; the engine has no Python
+    # step since Stage 3e Task 11).
     assert "articulation_python_ticks" not in nat_counts, nat_counts
     assert not any(nat_refusals.values()), nat_refusals
-    assert not any(refusals.values()), refusals
-    # The articulation count is the native step's: none in the reference
-    # (its oracle stepped); in the native arm every rigged ship (both Birds
-    # of Prey, the player and every other ship on the player's leaf) every
-    # tick.
-    assert counts["articulation"] == 0, counts
+    # The articulation count is the native step's: every rigged ship (both
+    # Birds of Prey, the player and every other ship on the player's leaf)
+    # every tick.
     assert nat.rigged >= 3, nat.rigged
     assert nat_counts["articulation"] == nat.rigged * TICKS, \
         (nat_counts, nat.rigged)
-    # The scene was what it claims, alike in both arms.
-    assert ref.stats == nat.stats, (ref.stats, nat.stats)
+    # The scene was what it claims.
     s = nat.stats
     assert s["player_states"] == {"cruise", "yellow", "red", "warp"}, s
     assert s["override_ticks"] == OVERRIDE_TO - OVERRIDE_AT, s

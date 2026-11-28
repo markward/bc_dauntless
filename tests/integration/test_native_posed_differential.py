@@ -49,7 +49,7 @@ except ImportError:
 
 from engine.appc import native_combat as nc
 from tests.helpers import bc_assets
-from tests.helpers.posed_fight import both, check_posed, report
+from tests.helpers.posed_fight import check_posed, native, report
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "part_resolve"),
@@ -74,7 +74,8 @@ def _needs_assets_and_hermetic_mods(monkeypatch, tmp_path):
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
 def test_posed_fight_matches_python(monkeypatch, ticks_per_frame):
     t0 = time.perf_counter()
-    ref, nat = both(monkeypatch, ticks_per_frame, SEED)
+    nat = native(monkeypatch, "headless/tpf%d" % ticks_per_frame,
+                 ticks_per_frame, SEED)
     report("posed headless differential", ticks_per_frame,
-           time.perf_counter() - t0, ref, nat)
-    check_posed(ref, nat)
+           time.perf_counter() - t0, nat)
+    check_posed(nat)

@@ -22,6 +22,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import articulation  # noqa: E402
 from tests.helpers import oracle_part_slots as oracle  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 from tests.helpers.posed_fight import ON, PosedFight  # noqa: E402
 
 SEED = 20261126
@@ -33,40 +34,89 @@ def _bits(entries):
             for r9, t3, ident, det in entries]
 
 
-def test_the_c_pose_tables_and_slots_are_the_frozen_python(monkeypatch):
-    seen = {"tables": 0, "posed_entries": 0, "slots": 0, "no_part": 0,
-            "detached": 0}
+def _answers(scene, ship, tables, slot_subsystems, part_slot):
+    """One posed ship's answers this tick, by the given readers: its pose
+    table for each name order (the posed names, reversed, and with an
+    unknown one), the subsystems a slot is read for (by label), and each
+    one's part slot."""
+    from tests.helpers.k3_fight import _place_in_ship
+    leaf = _h.test_part_leaf_known(ship)
+    names = articulation.posed_part_names(ship)
+    out = [_bits(tables(ship, ns)) for ns in
+           (names, tuple(reversed(names)), names + ("no such part",))]
+    subs = slot_subsystems(ship)
+    labels = ["%s/%s" % (ship.GetName(), _place_in_ship(ship, sub))
+              for sub in subs]
+    slots = (None if leaf is None
+             else [part_slot(leaf, names, sub) for sub in subs])
+    return (ship.GetName(), out, labels, slots)
 
-    def compare(scene):
-        for ship in scene.posed:
-            leaf = _h.test_part_leaf_known(ship)
-            names = articulation.posed_part_names(ship)
-            for ns in (names, tuple(reversed(names)), names + ("no such part",)):
-                want = oracle._pose_table(ship, ns)
-                got = _h.test_part_pose_table(ship, ns)
-                assert _bits(got) == _bits(want), (scene.tick, ship.GetName(), ns)
-                seen["tables"] += 1
-                seen["posed_entries"] += sum(1 for e in want if not e[2])
-                seen["detached"] += sum(1 for e in want if e[3])
-            subs = oracle._slot_subsystems(ship)
-            assert _h.test_slot_subsystems(ship) == subs, (scene.tick, ship.GetName())
-            if leaf is None:
-                continue
-            for sub in subs:
-                want = oracle._part_slot(leaf, names, sub)
-                got = _h.test_part_slot(leaf, names, sub)
-                assert got == want, (scene.tick, ship.GetName(), sub.GetName())
-                seen["slots"] += 1
-                seen["no_part"] += want == -1
+
+def _c(scene, ship):
+    return _answers(scene, ship, _h.test_part_pose_table,
+                    _h.test_slot_subsystems, _h.test_part_slot)
+
+
+def _python(scene, ship):
+    return _answers(scene, ship, oracle._pose_table, oracle._slot_subsystems,
+                    oracle._part_slot)
+
+
+def _fight(monkeypatch, frozen=False):
+    """The posed fight (the native arm), every posed ship's C answers per
+    tick, and with `frozen` the oracle's in the same state."""
+    rows = {"c": [], "python": []}
+
+    def record(scene):
+        rows["c"].append([_c(scene, ship) for ship in scene.posed])
+        if frozen:
+            rows["python"].append([_python(scene, ship)
+                                   for ship in scene.posed])
 
     with monkeypatch.context() as mp:
         scene = PosedFight(mp, ON, SEED)
         try:
-            scene.run(1, ticks=TICKS, before_tick=compare)
+            scene.run(1, ticks=TICKS, before_tick=record)
         finally:
             scene.close()
+    return rows
+
+
+def _trace(rows):
+    tr = fv.Trace()
+    tr.per_tick("ships", rows)
+    return tr
+
+
+def test_the_c_pose_tables_and_slots_are_the_frozen_python(monkeypatch):
+    got = {}
+
+    def reference():
+        got["rows"] = _fight(monkeypatch, frozen=True)
+        return _trace(got["rows"]["python"])
+
+    def live():
+        if "rows" not in got:
+            got["rows"] = _fight(monkeypatch)
+        return _trace(got["rows"]["c"])
+
+    # tests/fixtures/fight_part_slots_vectors.json.gz: the frozen Python's
+    # answers, recorded in the same state as the C's while they agreed
+    # (tests/helpers/fight_vectors.py).
+    fv.hold("part_slots", "posed_fight", live, reference)
     # Every branch the C has was compared: posed entries, detached ones (the
     # severed wing), slots on a part and on none.
+    seen = {"tables": 0, "posed_entries": 0, "slots": 0, "no_part": 0,
+            "detached": 0}
+    for tick in got["rows"]["c"]:
+        for _name, tables, _labels, slots in tick:
+            for table in tables:
+                seen["tables"] += 1
+                seen["posed_entries"] += sum(1 for e in table if not e[2])
+                seen["detached"] += sum(1 for e in table if e[3])
+            for slot in slots or ():
+                seen["slots"] += 1
+                seen["no_part"] += slot == -1
     assert seen["tables"] > 0 and seen["posed_entries"] > 0, seen
     assert seen["detached"] > 0, seen
     assert seen["slots"] > 0 and seen["no_part"] > 0, seen
