@@ -191,6 +191,27 @@ def _magazine_get_available(w):
     assert type(torps.GetCurrentAmmoType()) is _SpyAmmo
 
 
+# Each patch's REACHABILITY PROBE: one direct Python call of the patched
+# method (the reference arm used to prove the spy was reached; a
+# mis-installed spy would make "K0 never called it" vacuous). Each call
+# leaves the state as it found it: a read, or a step / stop of the idle
+# second bank (charge 0, not firing) with nothing to change.
+_watcher_update.probe = lambda w: [
+    c.GetChargeWatcher()._update(c.GetChargeWatcher().GetWatchedVariable())
+    for c in w.weapons("Vorcha", PULSE)]
+_system_instance_is_on.probe = (
+    lambda w: w.ships["Galaxy"].GetPhaserSystem().IsOn())
+_ship_class_getter.probe = lambda w: w.ships["Galaxy"].GetPhaserSystem()
+_class_update_charge.probe = (
+    lambda w: w.weapons("Galaxy", PHASER)[1].UpdateCharge(0.0))
+_instance_update_charge.probe = (
+    lambda w: w.weapons("Galaxy", PHASER)[1].UpdateCharge(0.0))
+_class_stop_firing.probe = (
+    lambda w: w.weapons("Galaxy", PHASER)[1].StopFiring())
+_magazine_get_available.probe = (
+    lambda w: w.ships["Vorcha"].GetTorpedoSystem().GetCurrentAmmoType()
+    .GetAvailable())
+
 _class_update_charge.build = _built_as("PhaserBank", _SpyBank)
 _ship_class_getter.build = _built_as("ShipClass", _SpyShip)
 _magazine_get_available.build = _built_as("TorpedoAmmoType", _SpyAmmo)
@@ -223,6 +244,12 @@ def _run(monkeypatch, case, patch_setup):
         _LOG.append([])
         calls[w.native] = _LOG[-1]
         patch_setup(w)
+        # The spy is reachable: a direct Python call is logged (then the
+        # log is emptied, so it holds K0's calls only).
+        patch_setup.probe(w)
+        assert _LOG[-1], "the spy of %s is not reached by a Python call" % (
+            patch_setup.__name__)
+        del _LOG[-1][:]
         # The log covers the run (setup and every tick), not the world's
         # teardown: World.close deletes the set, which releases each ship's
         # subsystem ids through iter_subsystems -- every group getter, the

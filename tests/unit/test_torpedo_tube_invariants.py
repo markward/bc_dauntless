@@ -112,8 +112,11 @@ def test_non_numeric_power_factor_blocks_reload_instead_of_instant_reload(clock)
     reach it, so the tube does not reload instantly. A NaN factor, the C
     analogue of an unusable one, stalls the reload: gtest
     K0Charging.TubeNaNFactorStalls."""
+    calls = []
+
     class _StubPowerParent(TorpedoSystem):
         def GetNormalPowerPercentage(self):
+            calls.append(1)
             return _Stub("GetNormalPowerPercentage", "TorpedoSystem")
 
     parent = _StubPowerParent("Torpedoes")
@@ -136,6 +139,10 @@ def test_non_numeric_power_factor_blocks_reload_instead_of_instant_reload(clock)
     clock(100.5)                    # only 0.5s — nowhere near the 40s ReloadDelay
     reload_step(tube, 0.0)
     assert tube.GetNumReady() == 0, "an unusable power factor must NOT reload instantly"
+    # The override never reached K0: the slot advanced by the record's
+    # factor (1.0) x the 0.5 s since it began cooling.
+    assert calls == [], "K0 called the Python override"
+    assert tuple(_sm.get(tube, "_reload_timers")) == (0.5,)
 
 
 # ── 3. FireDumb: "not ready" no-ops; "not implemented" still shouts ─────────
