@@ -6,9 +6,9 @@
 // means; that module keeps the `Contact` dataclass and binds its functions
 // to the entries installed here: perceived_by, _identity_verdict,
 // target_verdict, _surface_gu, measure_surface_gu_to, contacts_for
-// (refresh_distances is contacts_refresh.h). The Python they replaced is
-// frozen in tests/helpers/oracle_perception.py, the reference arm of
-// tests/unit/test_perception_native.py's differential.
+// (refresh_distances is contacts_refresh.h). The answers of the Python they
+// replaced are recorded in tests/fixtures/sensor_vectors.json.gz, the
+// reference of tests/unit/test_perception_native.py's differential.
 //
 // perceived_by(observer), statement for statement:
 //   no observer: (); the observer's set (GetContainingSet's C function)

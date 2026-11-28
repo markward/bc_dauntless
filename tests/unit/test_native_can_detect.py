@@ -1,19 +1,20 @@
 """Every sensor-detection caller dispatches to the native kernel (Task 6).
 
-Each differential test builds the SAME world twice from real engine objects,
-once on the Python reference (``PY``: the frozen oracle answers every public
-sensor name, the lock-break latch included;
-tests/helpers/oracle_sensor_detection.py ``stand_in``) and once natively
-(``ON``), and compares the answers, the lock-break latch and the floats (by ``float.hex()``, never a
-tolerance) step by step. World state changes only through real setters and
-public APIs, so the mirror sees every change the way it would in the game.
+Each differential test builds a world from real engine objects, runs it
+natively and holds the answers, the lock-break latch and the floats (by
+``float.hex()``, never a tolerance) to the frozen Python rule's, step by
+step: the deleted reference arm's traces (the frozen oracle answering every
+public sensor name, the lock-break latch included), recorded in
+tests/fixtures/sensor_vectors.json.gz (hygiene slice 2.10;
+tests/helpers/beam_vectors.py family ``sensor``) while the two agreed.
+World state changes only through real setters and public APIs, so the
+mirror sees every change the way it would in the game.
 
 The native arm also counts the kernel's ANSWERS (a refusal is not one), so a
 test can never pass because the native arm quietly answered nothing.
 """
 from tests.helpers import sub_members as _sm
 import math
-from collections import Counter
 
 import pytest
 
@@ -36,24 +37,14 @@ from engine.appc.ships import ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import beam_vectors as bv  # noqa: E402
-from tests.helpers import oracle_sensor_detection as oracle  # noqa: E402
 from tests.helpers.rocks import make_major_rock  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
-#: The arms (configure() environments, told apart by identity). PY: the
-#: frozen Python oracle answers every public sensor name; ON: native.
-PY = {}
-ON = {}
-#: The PY arm's patches (undone by the next _fresh and after each test).
-_ARM_PATCH = pytest.MonkeyPatch()
-_ARM = [None]
 
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
     yield
-    _ARM_PATCH.undo()
-    _ARM[0] = None
     nc.reset()
 
 
@@ -62,8 +53,7 @@ def answered():
     """The kernel's ANSWERS per query since the test began, read when
     indexed (``_h.sensor_query_counts``: a refusal is not one; a query the
     kernel asks itself -- can_detect's own range, concealment sample and
-    occlusion test, a probe's can_detect -- is counted too). The oracle arm
-    never reaches the kernel, so these are the native arm's."""
+    occlusion test, a probe's can_detect -- is counted too)."""
     start = _h.sensor_query_counts()
 
     class _Answered:
@@ -74,34 +64,25 @@ def answered():
     return _Answered()
 
 
-def _fresh(env):
-    """A clean engine for one arm: the arm, the latch, the occlusion
-    caches, the memo and the game clock."""
-    _ARM_PATCH.undo()
+def _fresh():
+    """A clean engine: the latch, the occlusion caches, the memo and the
+    game clock."""
     nc.reset()
     sd.reset_concealment_state()
     occ.reset()
     step_memo.forget()
     App.g_kTimerManager._time = 0.0
-    nc.configure(env)
+    nc.configure({})
     assert nc._h.combat_live()
-    _ARM[0] = env
-    if env is PY:
-        oracle.stand_in(_ARM_PATCH)
 
 
 def _both(scenario):
-    """Run `scenario` natively and hold its trace to this test's case of
-    tests/fixtures/sensor_vectors.json.gz (the frozen oracle arm's trace,
-    recorded while the two agreed: the oracle arm runs first, at record
-    time only). Returns the native trace."""
-    want = None
-    if bv.recording("sensor"):
-        _fresh(PY)
-        want = scenario()
-    _fresh(ON)
+    """Run `scenario` natively on a clean engine and hold its trace to this
+    test's case of tests/fixtures/sensor_vectors.json.gz (the frozen
+    Python reference arm's trace). Returns the native trace."""
+    _fresh()
     got = scenario()
-    bv.answers("sensor", bv.case_name(), got, want)
+    bv.answers("sensor", bv.case_name(), got)
     return got
 
 
@@ -114,11 +95,8 @@ def _outcome(call):
 
 
 def _latch(observer, target) -> bool:
-    """The pair's latch from its owner: the oracle's in the PY arm, else
-    the native one."""
-    if _ARM[0] is not PY:
-        return _h.sensor_kernel_latched(nc._h.handle_of(observer), nc._h.handle_of(target))
-    return oracle._latched(observer, target)
+    """The pair's lock-break latch (the kernel's)."""
+    return _h.sensor_kernel_latched(nc._h.handle_of(observer), nc._h.handle_of(target))
 
 
 def _hex(x) -> str:
@@ -277,7 +255,7 @@ def test_can_detect_feeds_the_kernel_both_clocks(monkeypatch):
     wiring is pinned by a drift clock the noise cannot take: only the
     DRIFT clock may reach the noise (an infinity there raises, as the
     Python's math.floor did), and only the occlusion clock is finite."""
-    _fresh(ON)
+    _fresh()
     s = _set()
     _dense_nebula(s)
     a, b = _ship(s, "A", 0.0, 0.0, 1000.0), _bare(s, "B", 0.0)
@@ -291,9 +269,7 @@ def test_can_detect_feeds_the_kernel_both_clocks(monkeypatch):
         sd.can_detect(a, b)
     # The frozen Python raised the same (its type and message, recorded).
     bv.answers("sensor", bv.case_name("overflow"),
-               [_outcome(lambda: sd.can_detect(a, b))],
-               [_outcome(lambda: oracle.can_detect(a, b))]
-               if bv.recording("sensor") else None)
+               [_outcome(lambda: sd.can_detect(a, b))])
     # The OCCLUSION clock is the Utopia time, never the drift clock: a
     # block cached at the Utopia time is still can_detect's answer while the
     # drift clock reads another finite time (fed the drift clock, the cache
@@ -428,15 +404,13 @@ def test_an_unregistered_pair_is_refused(answered):
     (False / 0.0), where the frozen Python rule would have answered it
     (Ruling T20-1 / T20k-1 K-4: a refusal, never a Python rule). The kernel
     is not asked."""
-    _fresh(ON)
+    _fresh()
     s = _set()
     real = _ship(s, "real", 0.0)
     fake = _Fake(s, 500.0)
     assert nc._h.handle_of(fake) is None
     # What the frozen Python rule said (recorded): True.
-    said = bv.reference("sensor", bv.case_name("python_said"),
-                        (lambda: oracle.can_detect(real, fake))
-                        if bv.recording("sensor") else None)
+    said = bv.reference("sensor", bv.case_name("python_said"))
     assert sd.can_detect(real, _ship(s, "twin", 500.0)) is True
     got = [sd.can_detect(real, fake), sd.can_detect(fake, real),
            _hex(sd.concealment_at(fake)),
@@ -460,7 +434,7 @@ def test_a_torpedo_is_refused(answered):
     torpedo (T20 slice 20k-a's measurement)."""
     from engine.appc import projectiles
     from engine.appc.projectiles import Torpedo
-    _fresh(ON)
+    _fresh()
     s = _set()
     _dense_nebula(s)
     obs = _ship(s, "obs", 0.0, 0.0, 1000.0)
@@ -469,9 +443,7 @@ def test_a_torpedo_is_refused(answered):
     try:
         assert torp.GetContainingSet() is s
         # What the frozen Python rule said (recorded): a concealment > 0.
-        said = bv.reference("sensor", bv.case_name("python_said"),
-                            (lambda: _hex(oracle.concealment_at(torp)))
-                            if bv.recording("sensor") else None)
+        said = bv.reference("sensor", bv.case_name("python_said"))
         got = [_hex(sd.concealment_at(torp)), sd.can_detect(obs, torp),
                sd.can_detect(torp, obs),
                _hex(sd.effective_sensor_range(torp)),
@@ -566,7 +538,7 @@ def test_a_python_probe_walk_stays_python(answered):
 
 
 def test_reset_concealment_state_clears_native_latch():
-    _fresh(ON)
+    _fresh()
     s = _set()
     _dense_nebula(s)
     obs = _ship(s, "obs", 0.0, 0.0, 1000.0)
@@ -580,7 +552,7 @@ def test_reset_concealment_state_clears_native_latch():
 def test_python_latch_writes_reach_the_native_latch():
     """_latched/_set_latched ARE the native latch (one latch exists); a
     pair without rows has none."""
-    _fresh(ON)
+    _fresh()
     s = _set()
     a, b = _ship(s, "A", 0.0), _bare(s, "B", 10.0)
     sd._set_latched(a, b, True)
@@ -595,7 +567,7 @@ def test_python_latch_writes_reach_the_native_latch():
 
 
 def test_occlusion_begin_tick_and_reset_reach_native():
-    _fresh(ON)
+    _fresh()
     s = _set()
     a, b = _ship(s, "A", 0.0), _ship(s, "B", 100.0)
     rock = make_major_rock(s, "Rock", at=(50.0, 0.0, 0.0), radius_gu=3.0)
@@ -649,16 +621,12 @@ def _sensor_counts():
 
 def test_counts_native_answers_and_fallbacks():
     """`counts()` names the sensor queries the kernel ANSWERED and the ones
-    it refused; `reset()` zeroes both, and the oracle arm (PY) counts
-    nothing."""
-    _fresh(PY)
+    it refused; `reset()` zeroes both."""
+    _fresh()
     s = _set()
     obs = _ship(s, "obs", 0.0)
     tgt = _ship(s, "tgt", 100.0)
-    sd.can_detect(obs, tgt)
     assert _sensor_counts() == {"native_calls": 0, "fallbacks": 0}
-
-    _fresh(ON)
     sd.can_detect(obs, tgt)
     sd.concealment_at(tgt)
     sd.effective_sensor_range(obs)

@@ -4,15 +4,16 @@ the continuity clock, the lost track and the Science label sync.
 
 Two kinds of test:
 
-  * THE DIFFERENTIAL: each scene runs twice on fresh real objects, once
-    through the frozen Python manager (tests/helpers/oracle_sensor_contacts.py,
-    bound under the engine module's names) and once through the C, and what
-    each DID must be equal step for step: every event posted (type, source,
-    destination, flag) in order, every contact-list dirty mark, the
-    lost-track callout, every swallowed error's context, every ask for
-    Science's submenu, every Scan button rename, and after each tick the
-    manager's whole state, the known set and the placeholder labels.
-    Both arms ask the same native sensor kernel.
+  * THE DIFFERENTIAL: each scene runs on fresh real objects through the
+    C, and what it DID must equal, step for step, what the frozen Python
+    manager did (the deleted reference arm, bound under the engine module's
+    names, asking the same native sensor kernel; its traces recorded in
+    tests/fixtures/sensor_vectors.json.gz, hygiene slice 2.10): every event
+    posted (type by its App name, source, destination, flag) in order,
+    every contact-list dirty mark, the lost-track callout, every swallowed
+    error's context, every ask for Science's submenu, every Scan button
+    rename, and after each tick the manager's whole state, the known set
+    and the placeholder labels.
   * PINS on the C alone: what the move could have lost (the thread check, the
     by-name callouts read at each call, the C functions called directly).
 """
@@ -24,7 +25,7 @@ import pytest
 
 import App
 import _dauntless_host as _h
-from engine.appc import (contact_refresh, native_combat as nc, sensor_contacts as sc,
+from engine.appc import (contact_refresh, sensor_contacts as sc,
                          sensor_detection as sd, sensor_dials, sensor_identification as si,
                          sensor_media, sensor_occlusion as occ, target_menu,
                          unknown_labels)
@@ -37,7 +38,7 @@ from engine.core import game as game_mod
 from engine.core.game import Game, _set_current_game
 from engine.rocks import far_tier
 from tests.helpers import beam_vectors as bv
-from tests.helpers import event_posts, oracle_sensor_contacts as oracle, row_growth
+from tests.helpers import event_posts, row_growth
 from tests.helpers import sub_members as _sm
 from tests.helpers import swallow_observer
 from tests.helpers.rocks import make_major_rock, occlusion_enabled  # noqa: F401
@@ -86,17 +87,15 @@ class _Menu:
 
 
 class _World:
-    """One arm's scene: a set, the player with sensors, and the record of
+    """One scene: a set, the player with sensors, and the record of
     everything the manager does."""
 
-    def __init__(self, mp, arm, base_range=2000.0, with_sensors=True):
+    def __init__(self, mp, base_range=2000.0, with_sensors=True):
         self.mp = mp
-        self.arm = arm
         self.trace = []
         self.names = {}
         self.contacts = []
         self.on_post = None
-        self._state = oracle.state if arm == "py" else _h.sensor_contacts_state
         self.set = SetClass()
         self.player = ShipClass_Create("Galaxy")
         self.names[id(self.player)] = "player"
@@ -119,10 +118,9 @@ class _World:
         swallow_observer.observe(
             mp, lambda context, exc: self.trace.append(
                 ("swallow", context, type(exc).__name__)))
-        for module in (sc, oracle):
-            mp.setattr(module, "_helm_exited_set",
-                       lambda obj: self.trace.append(("helm", self.name(obj))))
-            mp.setattr(module, "_scan_menu", self._scan_menu)
+        mp.setattr(sc, "_helm_exited_set",
+                   lambda obj: self.trace.append(("helm", self.name(obj))))
+        mp.setattr(sc, "_scan_menu", self._scan_menu)
 
     def _sensors(self, ship, base_range):
         sensors = SensorSubsystem("Sensors")
@@ -188,7 +186,7 @@ class _World:
 
     def snap(self, sensors=None):
         sensors = self.sensors if sensors is None else sensors
-        st = self._state()
+        st = _h.sensor_contacts_state()
         n = self.name
         self.trace.append(("state", {
             "pending": [(n(o), due, scan) for o, due, scan in st["pending"]],
@@ -216,7 +214,6 @@ class _World:
 
 def _fresh():
     sc.reset()
-    oracle.reset()
     unknown_labels.reset()
     sd.reset_concealment_state()
     occ.reset()
@@ -224,12 +221,10 @@ def _fresh():
     App.g_kTimerManager._time = 0.0
 
 
-def _arm(arm, scene, **world):
+def _run(scene, **world):
     with pytest.MonkeyPatch.context() as mp:
         _fresh()
-        if arm == "py":
-            oracle.stand_in(mp)
-        w = _World(mp, arm, **world)
+        w = _World(mp, **world)
         scene(w)
         trace = w.trace
     _fresh()
@@ -239,16 +234,9 @@ def _arm(arm, scene, **world):
 def _both(scene, **world):
     """The scene through the C, its trace held step for step to this
     test's case of tests/fixtures/sensor_vectors.json.gz (the frozen Python
-    manager's trace, recorded while the two agreed: the Python runs first,
-    at record time only). Returns the C's trace."""
-    ref = _arm("py", scene, **world) if bv.recording("sensor") else None
-    got = _arm("c", scene, **world)
-    if ref is not None:
-        for step, (g, r) in enumerate(zip(got, ref)):
-            assert g == r, "step %d: the C did %r, the Python %r" % (step, g, r)
-        assert len(got) == len(ref)
-    bv.answers("sensor", bv.case_name(), _named(got),
-               None if ref is None else _named(ref))
+    manager's trace). Returns the C's trace."""
+    got = _run(scene, **world)
+    bv.answers("sensor", bv.case_name(), _named(got))
     return got
 
 
@@ -429,7 +417,7 @@ def test_a_dwell_that_ends_in_a_medium_or_behind_a_rock_identifies_nothing():
     AGAIN when the dwell ends."""
     def scene(w):
         hazy = w.ship("hazy", 500.0)
-        hidden = w.ship("hidden", 500.0, y=400.0)
+        w.ship("hidden", 500.0, y=400.0)
         w.ship("clear", -500.0)
         w.tick(0.0)                          # all three armed
         w.field(hazy, 1.0)
@@ -634,8 +622,7 @@ def test_a_failing_helm_callout_is_logged_and_the_track_is_still_lost():
 
         def helm(obj):
             raise KeyError("no menu")
-        for module in (sc, oracle):
-            w.mp.setattr(module, "_helm_exited_set", helm)
+        w.mp.setattr(sc, "_helm_exited_set", helm)
         w.tick(0.0, 5.0)
 
     trace = _both(scene)
@@ -693,7 +680,7 @@ def test_the_two_sdk_callouts_stay_python():
 
 def _c_world(mp, **kw):
     _fresh()
-    return _World(mp, "c", **kw)
+    return _World(mp, **kw)
 
 
 def _lost_track_scene(w, built=lambda: None):

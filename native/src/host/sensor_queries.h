@@ -9,8 +9,8 @@
 // `reset`, `reset_concealment_state`, `counts`, `reset_counts`, `_latched`,
 // `_set_latched`) are bound to the functions installed here. There is ONE
 // rule, the kernel's (native/src/combat sensor_detect.h); the Python copies
-// are deleted (frozen for the differentials in tests/helpers/
-// oracle_sensor_detection.py and oracle_sensor_occlusion.py).
+// are deleted (their answers recorded for the differentials in
+// tests/fixtures/sensor_vectors.json.gz).
 //
 // Each entry resolves its objects itself, by REAL TYPE: the Object row
 // handle a NativeBase carries (native_base::handle_of(obj, Kind::Object)).

@@ -33,7 +33,6 @@ from engine.appc import sensor_occlusion as occ
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from tests.helpers import beam_vectors as bv
-from tests.helpers import oracle_sensor_detection as oracle
 from tests.helpers import sub_members as _sm
 from tests.helpers.rocks import make_major_rock
 from tests.helpers.rowless import forget_row
@@ -109,25 +108,11 @@ def _arm(query, a, b):
         set_local_density(b, 0.125)
 
 
-def _recording():
-    return bv.recording("sensor")
-
-
-def _hold(got, want):
+def _hold(got):
     """Hold the C answers `got` (a list) to this test's case of
-    tests/fixtures/sensor_vectors.json.gz; `want()` (the frozen oracle's
-    answers to the same questions) only at record time."""
-    bv.answers("sensor", bv.case_name(), got,
-               want() if _recording() else None)
-
-
-def _raised(call):
-    """``(type name, message)`` of what `call` raised."""
-    try:
-        call()
-    except Exception as e:  # noqa: BLE001  the exception IS the answer
-        return (type(e).__name__, str(e))
-    raise AssertionError("no exception")
+    tests/fixtures/sensor_vectors.json.gz (the frozen Python rule's answers
+    to the same questions, recorded in hygiene slice 2.10)."""
+    bv.answers("sensor", bv.case_name(), got)
 
 
 def _only(key, n=1):
@@ -291,8 +276,6 @@ def test_non_finite_nebula_noise_raises_as_the_python_did(bad, error):
     neb.AddNebulaSphere(100.0, 0.0, 0.0, 200.0)
     neb.SetFbmDials(bad, 3.0, 0.0)
     s.AddObjectToSet(neb, "neb")
-    want_raised = (_raised(lambda: oracle.concealment_at(b))
-                   if _recording() else None)
     with pytest.raises(error) as got_raised:
         sd.concealment_at(b)
     raised = (type(got_raised.value).__name__, str(got_raised.value))
@@ -301,7 +284,7 @@ def test_non_finite_nebula_noise_raises_as_the_python_did(bad, error):
     neb.SetFbmDials(0.02, 3.0, 0.0)                 # finite again: answered
     got = sd.concealment_at(b)
     assert got > 0.0
-    _hold([raised, got], lambda: [want_raised, oracle.concealment_at(b)])
+    _hold([raised, got])
 
 
 # ── can_detect's optional arguments ─────────────────────────────────────────
@@ -325,7 +308,7 @@ def test_the_optional_arguments_are_keyword_only():
                          ids=repr)
 def test_dist_sq_compares_as_python_compares(dist):
     """An int (a bool) is compared with r*r exactly as Python compares an
-    int with a float; the frozen oracle is the reference."""
+    int with a float; the frozen Python rule's answer is recorded too."""
     _s, a, b = _pair()
     b.SetTranslateXYZ(1.0e7, 0.0, 0.0)          # only dist_sq_gu can say yes
     r = sd.effective_sensor_range(a)
@@ -334,7 +317,7 @@ def test_dist_sq_compares_as_python_compares(dist):
     got = sd.can_detect(a, b, dist_sq_gu=dist)
     assert got is want
     assert sd.counts() == _only("native")
-    _hold([got], lambda: [oracle.can_detect(a, b, dist_sq_gu=dist)])
+    _hold([got])
 
 
 def test_an_int_no_double_holds_is_not_rounded_onto_the_range():
@@ -355,23 +338,17 @@ def test_an_int_no_double_holds_is_not_rounded_onto_the_range():
     assert sd.can_detect(a, b, dist_sq_gu=n - 1) is True     # the twin
     got = sd.can_detect(a, b, dist_sq_gu=n)
     assert got is False
-    _hold([got], lambda: [oracle.can_detect(a, b, dist_sq_gu=n)])
+    _hold([got])
 
 
 @pytest.mark.parametrize("conceal", (0, 1, True, False, 0.1, 0.27, 0.5))
 def test_concealment_argument_matches_the_oracle(conceal):
     _s, a, b = _pair()
-    want = []
-    if _recording():
-        want.append(oracle.can_detect(a, b, concealment=conceal))
-        oracle.reset()
     got = [sd.can_detect(a, b, concealment=conceal)]
     b.SetTranslateXYZ(1900.0, 0.0, 0.0)             # the range scaling bites
-    if _recording():
-        want.append(oracle.can_detect(a, b, concealment=conceal))
     sd.reset_concealment_state()
     got.append(sd.can_detect(a, b, concealment=conceal))
-    _hold(got, lambda: want)
+    _hold(got)
 
 
 # ── the latch names ─────────────────────────────────────────────────────────
@@ -627,8 +604,9 @@ _PY_RULE = re.compile(
 def test_no_python_sensor_rule_is_named_in_the_engine_or_native_code():
     """The deleted `_py_*` rules must not be called from anywhere: a call
     site left behind would raise AttributeError inside a gate's `except
-    Exception` and read "detectable". The frozen oracle
-    (tests/helpers/oracle_sensor_*.py) is the only copy."""
+    Exception` and read "detectable". The deleted rule's answers are
+    recorded (tests/fixtures/sensor_vectors.json.gz); no Python copy is
+    left."""
     found = []
     scanned = 0
     for base, pattern in (("engine", "*.py"), ("native/src", "*.cc"),

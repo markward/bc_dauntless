@@ -29,7 +29,10 @@ _NAMED_ORACLES = frozenset()
 #: motion oracles, oracle_motion.py, ship_motion_oracle.py and
 #: impulse_oracle.py; 23 after slice 2.9 deleted the articulation and
 #: posed-part oracles, oracle_articulation.py, oracle_push_all.py,
-#: oracle_part_pose.py, oracle_part_slots.py and oracle_subsystem_mount.py).
+#: oracle_part_pose.py, oracle_part_slots.py and oracle_subsystem_mount.py;
+#: 18 after slice 2.10 deleted the sensor oracles, oracle_sensor_detection.py,
+#: oracle_sensor_occlusion.py, oracle_sensor_bands.py,
+#: oracle_sensor_contacts.py and oracle_perception.py).
 #: Shrink only.
 _ORACLES_LEFT = frozenset({
     "tests/helpers/cloak_warp_oracle.py",
@@ -41,13 +44,8 @@ _ORACLES_LEFT = frozenset({
     "tests/helpers/oracle_collisions.py",
     "tests/helpers/oracle_globals.py",
     "tests/helpers/oracle_host_walks.py",
-    "tests/helpers/oracle_perception.py",
     "tests/helpers/oracle_rocks.py",
     "tests/helpers/oracle_sdk_routes.py",
-    "tests/helpers/oracle_sensor_bands.py",
-    "tests/helpers/oracle_sensor_contacts.py",
-    "tests/helpers/oracle_sensor_detection.py",
-    "tests/helpers/oracle_sensor_occlusion.py",
     "tests/helpers/oracle_slot_getters.py",
     "tests/helpers/oracle_torpedo_visual.py",
     "tests/helpers/proximity_oracle.py",
@@ -86,7 +84,7 @@ def test_no_stale_entry():
 
 
 #: The list's ceiling: it only goes down (a retiring slice lowers it).
-_CEILING = 23
+_CEILING = 18
 
 
 def test_the_list_only_shrinks():

@@ -4,12 +4,12 @@ target_verdict, _surface_gu, measure_surface_gu_to, contacts_for.
 
 Two kinds of test:
 
-  * THE DIFFERENTIAL: each scene is built twice on fresh real objects and
-    asked once through the frozen Python (tests/helpers/oracle_perception.py)
-    and once through the C; every record (ship, surface distance bit for
-    bit, the four flags and their types), every verdict, every distance and
-    the sensor queries each arm made must be equal. Both arms ask the same
-    native sensor kernel.
+  * THE DIFFERENTIAL: each scene is built on fresh real objects and asked
+    through the C; every record (ship, surface distance bit for bit, the
+    four flags and their types), every verdict, every distance and the
+    sensor queries it made must equal the frozen Python's (the deleted
+    reference arm, asking the same native sensor kernel; recorded in
+    tests/fixtures/sensor_vectors.json.gz, hygiene slice 2.10).
   * PINS on the C alone: what the move could have lost (the C functions
     called directly, the by-name callouts read at each call, the thread
     check, the refusal of what has no record, no row held across Python).
@@ -32,7 +32,7 @@ from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem
 from engine.core import ids
 from engine.rocks import far_tier
 from tests.helpers import beam_vectors as bv
-from tests.helpers import oracle_perception as oracle, row_growth
+from tests.helpers import row_growth
 from tests.helpers import sub_members as _sm
 from tests.helpers.native_push import setattr_pushed
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
@@ -132,12 +132,14 @@ def _everything(w, P):
     return out
 
 
-def _arm(P, scene, **world):
-    """One arm: the scene's answers, and the sensor queries it made."""
+def _run(scene, **world):
+    """The scene through the C: its answers, and the sensor queries it
+    made."""
     w = _World(**world)
     ask = scene(w)
     nc.push_globals()
     queries, counts = _h.sensor_query_counts(), _h.sensor_counts()
+    P = perception
     answers = ask(w, P) if ask is not None else _everything(w, P)
     q, c = _h.sensor_query_counts(), _h.sensor_counts()
     return (answers, {k: q[k] - queries[k] for k in q}, {k: c[k] - counts[k] for k in c})
@@ -146,14 +148,9 @@ def _arm(P, scene, **world):
 def _both(scene, **world):
     """The scene through the C, its answers and query counts held to this
     test's case of tests/fixtures/sensor_vectors.json.gz (the frozen
-    Python's, recorded while the two agreed: the Python runs first, at
-    record time only). Returns the C's answers."""
-    py = _arm(oracle, scene, **world) if bv.recording("sensor") else None
-    c = _arm(perception, scene, **world)
-    if py is not None:
-        assert c[0] == py[0]
-        assert c[1] == py[1] and c[2] == py[2]
-    bv.answers("sensor", bv.case_name(), c, py)
+    Python's). Returns the C's answers."""
+    c = _run(scene, **world)
+    bv.answers("sensor", bv.case_name(), c)
     return c[0]
 
 
@@ -417,6 +414,22 @@ def test_concealment_is_sampled_once_per_contact():
     after = _h.sensor_query_counts()
     assert after["concealment_at"] - before["concealment_at"] == 2
     assert after["can_detect"] - before["can_detect"] == 2
+
+
+def test_with_the_contest_off_a_known_contact_is_still_sampled_once(monkeypatch):
+    """The switch off, only a KNOWN contact's display answer reads the
+    sample (the nebula gate is off): one sample for the known contact in
+    clear space, handed to both its display answer and its medium rule
+    (sampled per reader, it would be two), none for the stranger."""
+    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", False)
+    w = _World()
+    w.ship("known", (11.0, 2.0, 3.0), known=True)
+    w.ship("stranger", (21.0, 2.0, 3.0))
+    before = _h.sensor_query_counts()
+    got = perception.perceived_by(w.player)
+    after = _h.sensor_query_counts()
+    assert [c.identified for c in got] == [True, False]
+    assert after["concealment_at"] - before["concealment_at"] == 1
 
 
 def _off_main(monkeypatch):

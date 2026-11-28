@@ -305,7 +305,7 @@ def test_the_band_distance_is_pythons_to_the_bit():
         assert sensors.IsObjectFar(tgt) == 0, d
 
 
-# ── against the frozen Python ───────────────────────────────────────────────
+# ── against the frozen Python's recorded answers ────────────────────────────
 
 def _costs():
     """Every sensor-query tally: the kernel's per query, the entries'."""
@@ -322,15 +322,9 @@ def test_the_c_answers_as_the_frozen_python_did():
     """Random scenes (12 scenes of seed 4219: two sets, probes in either,
     sensors on and off, the dial moved): every band answer and the
     sensor-query counts it cost, held to the frozen Python's (recorded in
-    tests/fixtures/sensor_vectors.json.gz, a stream of 744 answers)."""
-    from tests.helpers import oracle_sensor_bands as oracle
+    tests/fixtures/sensor_vectors.json.gz in hygiene slice 2.10: a stream
+    of 744 labelled answers, each the answer and what it cost)."""
     wants = bv.Wants("sensor")
-
-    def asked(call):
-        """The frozen Python's answer and the counts it cost."""
-        c1 = _costs()
-        want = call()
-        return [want, _spent(c1, _costs())]
     rng = random.Random(4219)
     ones = asked_n = 0
     for scene in range(12):
@@ -353,16 +347,14 @@ def test_the_c_answers_as_the_frozen_python_did():
         for k, sen in enumerate((sensors, _sensor(2000.0))):   # the second
             # has no owner
             assert sen.GetSensorRange() == wants(
-                "GetSensorRange s%d/%d" % (scene, k),
-                lambda: oracle.GetSensorRange(sen))
+                "GetSensorRange s%d/%d" % (scene, k))
             for i, t in enumerate(targets):
                 for name in ("IsObjectNear", "IsObjectFar", "IsObjectVisible"):
                     c0 = _costs()
                     got = getattr(sen, name)(t)
                     spent = _spent(c0, _costs())
                     want, want_spent = wants(
-                        "%s s%d/%d t%d" % (name, scene, k, i),
-                        lambda: asked(lambda: getattr(oracle, name)(sen, t)))
+                        "%s s%d/%d t%d" % (name, scene, k, i))
                     assert (got, type(got)) == (want, int), (scene, name)
                     assert tuple(spent) == want_spent, (scene, name)
                     ones += got

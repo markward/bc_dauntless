@@ -35,7 +35,7 @@ import pytest
 
 import App
 from engine.appc import native_combat as nc
-from engine.appc import sensor_dials
+from engine.appc import sensor_dials, sensor_media
 from engine.appc.subsystems import CloakingSubsystem
 from engine.core import game
 from engine.rocks import density, far_tier
@@ -282,10 +282,12 @@ def _scene(name, sets, mp):
     raise AssertionError(name)
 
 
-@pytest.mark.parametrize("scene", [
-    "no_field", "sphere_inside", "sphere_ramp", "sphere_outside", "belt",
-    "other_set_with_offset", "other_set_no_offset", "cutscene_view",
-    "cloaked_target", "dial_min", "dial_max"])
+_SCENES = ("no_field", "sphere_inside", "sphere_ramp", "sphere_outside", "belt",
+           "other_set_with_offset", "other_set_no_offset", "cutscene_view",
+           "cloaked_target", "dial_min", "dial_max")
+
+
+@pytest.mark.parametrize("scene", _SCENES)
 def test_native_equals_the_oracle(scene, sets, monkeypatch):
     targets, want = _scene(scene, sets, monkeypatch)
     before = _fallbacks()
@@ -299,6 +301,25 @@ def test_native_equals_the_oracle(scene, sets, monkeypatch):
     assert _h.combat_subsystems_hidden_native(targets[0]) is want
     # Stock inputs: no fallback (B13).
     assert _fallbacks() == before == dict.fromkeys(_HIDDEN_KEYS, 0)
+
+
+@pytest.mark.parametrize("scene", _SCENES)
+def test_native_equals_the_live_python(scene, sets, monkeypatch):
+    """The C answer is the LIVE Python's (hygiene 2.1 m-5): the player's
+    path still runs engine/appc/sensor_media.py's ``subsystems_hidden``
+    (perception's C calls it by name for every known contact), the AI's
+    target-subsystem sync runs the native one. They are twins: an edit of
+    either (``medium_unknown``, ``far_tier.field_strength_at``, the
+    thresholds) must change both. Each scene's targets, Python first (its
+    belt fill is far_tier's own), then the C."""
+    targets, want = _scene(scene, sets, monkeypatch)
+    answers = []
+    for t in targets:
+        py = sensor_media.subsystems_hidden(t)
+        assert type(py) is bool
+        assert _h.combat_subsystems_hidden(t) is py, t.GetName()
+        answers.append(py)
+    assert answers[0] is want                   # the scene is what it says
 
 
 def test_other_set_offset_reaches_the_tile(sets, monkeypatch):
@@ -359,8 +380,9 @@ def _edge_point(rng, src):
     return tuple(float(c) for c in p)
 
 
-@pytest.mark.parametrize("seed", range(128))
-def test_seeded_points_match_bit_for_bit(seed, sets):
+def _seeded(seed, sets):
+    """Seed `seed`'s scene: its target (a ship in its home set, tiles
+    pushed) and the points it is put at, in order."""
     rng = random.Random(seed * 7907 + 11)
     layout = rng.choice(("plain", "vesuvi", "vesuvi_other"))
     if layout == "plain":
@@ -398,6 +420,12 @@ def test_seeded_points_match_bit_for_bit(seed, sets):
         e = _edge_point(rng, rng.choice(spheres))
         points.append(tuple(c - o for c, o in zip(e, view_off)))
     target = sets.ship(home, "T%d" % seed, base)
+    return target, points
+
+
+@pytest.mark.parametrize("seed", range(128))
+def test_seeded_points_match_bit_for_bit(seed, sets):
+    target, points = _seeded(seed, sets)
     answers = []
     for p in points:
         target.SetTranslateXYZ(*p)
@@ -407,6 +435,17 @@ def test_seeded_points_match_bit_for_bit(seed, sets):
     # Floats by hex: bit for bit.
     _case("seeded/%d" % seed, answers)
     assert _fallbacks() == dict.fromkeys(_HIDDEN_KEYS, 0)
+
+
+@pytest.mark.parametrize("seed", range(128))
+def test_seeded_points_native_equals_the_live_python(seed, sets):
+    """The seeded sweep's points, the C answer against the LIVE Python's
+    (as test_native_equals_the_live_python; hygiene 2.1 m-5)."""
+    target, points = _seeded(seed, sets)
+    for p in points:
+        target.SetTranslateXYZ(*p)
+        py = sensor_media.subsystems_hidden(target)
+        assert _h.combat_subsystems_hidden(target) is py, (seed, p)
 
 
 # ── The fallbacks (B13): counted by name, answered by the Python ────────────

@@ -2,17 +2,18 @@
 (native combat phase 1a, Task 7; spec
 docs/superpowers/specs/2026-10-30-native-combat-step-design.md §3.2, §5).
 
-Each sweep loads a real SDK mission headless twice -- the Python
-reference ("off": the frozen oracle answers every public sensor name, latch
-included; tests/helpers/oracle_sensor_detection.py ``stand_in``) and native
--- moves ships through it with
+Each sweep loads a real SDK mission headless, moves ships through it with
 public SDK calls only (``SetTranslateXYZ``, ``StartCloaking``,
 ``SetCondition``, ``RemoveObjectFromSet`` / ``AddObjectToSet``), and at every
 step records, for the moving ship against every other ship in its set, in
 both directions: can_detect, the lock-break latch, concealment_at,
 effective_sensor_range (floats by ``float.hex()``), in_reach, jammed,
-is_hidden_by_cloak and occlusion. The two traces must be equal with
-``==``; the native arm must have answered natively with no fallback.
+is_hidden_by_cloak and occlusion. The native trace must equal, step by
+step, the Python reference's (the deleted "off" arm: the frozen oracle
+answering every public sensor name, latch included), recorded in
+tests/fixtures/sensor_vectors.json.gz (hygiene slice 2.10;
+tests/helpers/beam_vectors.py family ``sensor``) while the two agreed; the
+native arm must have answered natively with no fallback.
 
 Determinism: no GameLoop tick (AI draws on the unseeded module ``random``);
 the game clock and module ``random`` reset before each load; the mirror is
@@ -47,17 +48,10 @@ from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, beam_vectors as bv, headless_mission
 from tests.helpers import fight_vectors as fv
-from tests.helpers import oracle_sensor_detection as oracle
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "sensor_kernel_can_detect"),
     reason="native combat bindings not built")
-
-#: The arms, told apart by identity. PY ("off"): the Python reference;
-#: ON: native.
-PY = {}
-ON = {}
-ARMS = (("off", PY), ("on", ON))
 
 STEPS = 500
 
@@ -83,19 +77,16 @@ def _hex(v) -> str:
     return float(v).hex()
 
 
-def _load(mp, mission, env):
-    """A fresh load of `mission`, the mirror configured per `env` after it
-    (and, for PY, the frozen oracle standing in for the public names)."""
+def _load(mission):
+    """A fresh load of `mission`, the mirror configured after it."""
     nc.reset()
     App.g_kTimerManager._time = 0.0
     random.seed(0)
     headless_mission.load(mission)
     host_loop._reset_sensor_state()      # the mission-swap sensor resets
     step_memo.forget()
-    nc.configure(env)
+    nc.configure({})
     assert nc._h.combat_live()
-    if env is PY:
-        oracle.stand_in(mp)
 
 
 def _move_to_set(obj, dest):
@@ -150,30 +141,24 @@ def _tick_clock(player=None) -> None:
         sensor_contacts.tick(player, App.g_kUtopiaModule.GetGameTime())
 
 
-def _run_arms(monkeypatch, scenario):
+def _run(scenario):
     """The native trace, held step by step to this test's case of
-    tests/fixtures/sensor_vectors.json.gz (the Python reference arm's,
-    recorded while the two agreed; the reference arm runs first, at record
-    time only), and the native arm's counts; asserts it really answered
-    natively."""
-    traces, counts = {}, {}
+    tests/fixtures/sensor_vectors.json.gz (the Python reference arm's), and
+    the native counts; asserts it really answered natively."""
+    run = {}
 
-    def arm(name, env):
-        with monkeypatch.context() as mp:
-            traces[name] = scenario(mp, env)
-            counts[name] = nc.counts()
+    def native():
+        run["trace"] = scenario()
+        run["counts"] = nc.counts()
         trace = fv.Trace()
-        trace.per_tick("row", traces[name], first=0)
+        trace.per_tick("row", run["trace"], first=0)
         return trace
 
-    bv.hold("sensor", bv.case_name(), lambda: arm("on", ON),
-            (lambda: arm("off", PY)) if bv.recording("sensor") else None)
-    got = traces["on"]
+    bv.hold("sensor", bv.case_name(), native)
+    got, counts = run["trace"], run["counts"]
     assert len(got) > 0
-    if "off" in counts:
-        assert counts["off"]["native_calls"] == 0, counts
-    assert counts["on"]["native_calls"] > 0, counts
-    assert counts["on"]["fallbacks"] == 0, counts
+    assert counts["native_calls"] > 0, counts
+    assert counts["fallbacks"] == 0, counts
     print("native-can-detect counts:", counts)
     return got, counts
 
@@ -186,17 +171,17 @@ def _flat(trace):
 
 # ── Profile bands (CDM §4.6) ─────────────────────────────────────────────────
 
-def _vesuvi_scene(mp, env):
-    _load(mp, E3M2, env)
+def _vesuvi_scene():
+    _load(E3M2)
     pSet = App.g_kSetManager.GetSet("Vesuvi4")
     return pSet, 122000.0, VESUVI_BAND
 
 
-def _belaruz_scene(mp, env):
+def _belaruz_scene():
     # No SDK mission has ships in Belaruz 1 at load (E8M1 builds the set but
     # starts in Starbase 12), so the set is built by its own SDK module inside
     # E3M2's world and given three ships through loadspacehelper.
-    _load(mp, E3M2, env)
+    _load(E3M2)
     import Systems.Belaruz.Belaruz1 as belaruz1
     belaruz1.Initialize()
     pSet = belaruz1.GetSet()
@@ -217,11 +202,11 @@ def _band_steps(anchor_y, band):
 
 
 @pytest.mark.parametrize("scene", ("vesuvi", "belaruz"))
-def test_profile_band_sweep(monkeypatch, scene):
+def test_profile_band_sweep(scene):
     build = {"vesuvi": _vesuvi_scene, "belaruz": _belaruz_scene}[scene]
 
-    def scenario(mp, env):
-        pSet, anchor_y, band = build(mp, env)
+    def scenario():
+        pSet, anchor_y, band = build()
         player = App.Game_GetCurrentPlayer()
         _move_to_set(player, pSet)
         trace = []
@@ -233,7 +218,7 @@ def test_profile_band_sweep(monkeypatch, scene):
             trace.append(_row(player, _others(player)))
         return trace
 
-    trace, _ = _run_arms(monkeypatch, scenario)
+    trace, _ = _run(scenario)
     # The sweep reached the band: the player's concealment took many values
     # (the profile term is interpolated, not a constant row).
     player_conceal = {row[1][2] for row in trace}
@@ -246,13 +231,13 @@ def test_profile_band_sweep(monkeypatch, scene):
 
 # ── A MetaNebula set (Multi5) ────────────────────────────────────────────────
 
-def test_metanebula_sweep(monkeypatch):
+def test_metanebula_sweep():
     """Systems/Multi5: four MetaNebulae. The player crosses them on two
     lines; watchers sit outside, inside and beyond them, two of them far
     enough that the shrunk range decides. The latch must take both values
     (the hysteresis band is crossed)."""
-    def scenario(mp, env):
-        _load(mp, E1M2, env)
+    def scenario():
+        _load(E1M2)
         import Systems.Multi5.Multi5 as multi5
         multi5.Initialize()
         pSet = multi5.GetSet()
@@ -277,7 +262,7 @@ def test_metanebula_sweep(monkeypatch):
             trace.append(_row(player, _others(player)))
         return trace
 
-    trace, _ = _run_arms(monkeypatch, scenario)
+    trace, _ = _run(scenario)
     pairs = list(_flat(trace))
     assert {p[1] for p in pairs} == {False, True}
     assert {p[0] for p in pairs} == {False, True}
@@ -287,13 +272,13 @@ def test_metanebula_sweep(monkeypatch):
 
 # ── SetScale rocks (E1M2) ────────────────────────────────────────────────────
 
-def test_rock_field_sweep(monkeypatch):
+def test_rock_field_sweep():
     """E1M2's Vesuvi 6: six SetScale(3) debris rocks, four of them major
     occluders, beside the Facility. The player flies lines out from the
     Facility through each major rock and beyond, weaving across it, so its
     line of sight to the Facility and the rocks goes in and out of shadow."""
-    def scenario(mp, env):
-        _load(mp, E1M2, env)
+    def scenario():
+        _load(E1M2)
         player = App.Game_GetCurrentPlayer()
         pSet = player.GetContainingSet()
         facility = App.ShipClass_GetObject(pSet, "Facility")
@@ -317,7 +302,7 @@ def test_rock_field_sweep(monkeypatch):
                 trace.append(_row(player, _others(player)))
         return trace
 
-    trace, _ = _run_arms(monkeypatch, scenario)
+    trace, _ = _run(scenario)
     blocked = {p[7] for p in _flat(trace)}
     assert blocked == {False, True}
 
@@ -339,12 +324,12 @@ def _unit(v):
 
 # ── The cloak bubble ─────────────────────────────────────────────────────────
 
-def test_cloak_bubble_sweep(monkeypatch):
+def test_cloak_bubble_sweep():
     """E3M2's two Warbirds in deep space. Chairo cloaks (recorded through
     the transition), T'Awsun sweeps out across the bubble, again with its
     sensors at 37% condition (a smaller bubble), then Chairo decloaks."""
-    def scenario(mp, env):
-        _load(mp, E3M2, env)
+    def scenario():
+        _load(E3M2)
         pSet = App.g_kSetManager.GetSet("DeepSpace")
         chairo = App.ShipClass_GetObject(pSet, "Chairo")
         tawsun = App.ShipClass_GetObject(pSet, "T'Awsun")
@@ -386,6 +371,6 @@ def test_cloak_bubble_sweep(monkeypatch):
                 break
         return trace
 
-    trace, _ = _run_arms(monkeypatch, scenario)
+    trace, _ = _run(scenario)
     cloaked_answers = {row[0][0] for row in trace if row[-2]}
     assert cloaked_answers == {False, True}     # the sweep crossed the bubble

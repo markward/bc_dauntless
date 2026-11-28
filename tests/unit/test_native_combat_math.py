@@ -11,8 +11,9 @@ picks a branch:
   * density / fbm are engine.appc.nebula_density's;
   * the profile's sensors column is engine.systems.profile.evaluate's, on
     every checked-in system map;
-  * segment_hits / contains are the frozen occlusion oracle's
-    (tests/helpers/oracle_sensor_occlusion.py).
+  * segment_hits / contains are the deleted Python occlusion rule's, its
+    answers recorded in tests/fixtures/sensor_vectors.json.gz (hygiene
+    slice 2.10; the frozen copy, oracle_sensor_occlusion.py, is deleted).
 
 Floats are compared by float.hex(): no tolerance, ever.
 """
@@ -23,7 +24,6 @@ import pytest
 
 from engine.appc import nebula_density as nd
 from tests.helpers import beam_vectors as bv
-from tests.helpers import oracle_sensor_occlusion as occ_oracle
 from engine.systems import map as system_map
 from engine.systems import profile, resolve
 
@@ -276,8 +276,5 @@ def test_occlusion_primitives_match():
     cases = _occlusion_cases(random.Random(SEED))
     got = _occlusion_answers(_h.combat_test_segment_hits,
                              _h.combat_test_contains, cases)
-    bv.answers("sensor", bv.case_name(), got,
-               _occlusion_answers(occ_oracle._segment_hits,
-                                  occ_oracle._contains, cases)
-               if bv.recording("sensor") else None)
+    bv.answers("sensor", bv.case_name(), got)
     assert sum(row[0] for row in got) > 100
