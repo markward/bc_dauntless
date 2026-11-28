@@ -260,12 +260,22 @@ def test_a_pending_row_free_takes_no_fallback(kind):
     """R-T3a (amends B2): a row free waiting for the drain -- an unrelated
     object collected mid-tick, as a cyclic GC does at any time -- leaves no
     row the prescan reads behind: the rows answer, nothing is counted, and
-    the effects equal the Python body's."""
-    pending = []
+    the effects equal the Python body's.
+
+    The scene pends its OWN free: the loose subsystem's id is unregistered
+    (the engine's destroy of a TGObject, ids.unregister), so its last
+    reference goes and the row's free is recorded, whatever ran before
+    (held by the id table, it never died: the free the act once saw was an
+    earlier run's world). The act must find that very handle pending."""
+    from engine.core import ids
+    pending, loose_handles = [], []
 
     def collected(w, mp):
         loose = ws.ShipSubsystem("FireDiffLoose")
-        assert handle_of(loose) is not None
+        h = handle_of(loose)
+        assert h is not None
+        loose_handles.append(h)
+        ids.unregister(loose.GetObjID())
         del loose
         gc.collect()
 
@@ -273,13 +283,13 @@ def test_a_pending_row_free_takes_no_fallback(kind):
         inner = _act(kind, seen=seen)
 
         def act(w, mp):
-            pending.append(len(nc.pending_frees()))
+            pending.append([e[0] for e in nc.pending_frees()])
             return inner(w, mp)
         return act
     seen = _Seen()
     _pair("kinds/pending_free/%s" % kind, _build(kind, collected), act_of,
           seen)
-    assert pending[-1] > 0, "no row free was pending"
+    assert loose_handles[-1] in pending[-1], "no row free was pending"
     assert not any(seen.counts.values()), seen.counts
     assert _gates_called(seen) == [], seen.frames
 
