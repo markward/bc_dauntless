@@ -1,6 +1,6 @@
 """THE OFF-MAIN RATCHET (CPA-53; final review I1, the fix wave's part 1).
 
-Every callable `_dauntless_host` exports is in exactly one of three lists:
+Every callable `_dauntless_host` exports is in exactly one of two lists:
 
 * REFUSES: proven to refuse off the main thread. The test below calls each
   one with the main thread named elsewhere (test_set_main_ident) and the
@@ -14,19 +14,17 @@ Every callable `_dauntless_host` exports is in exactly one of three lists:
   constant table, a class, the thread helpers, a pure function, the drawn
   frame's renderer state, a write queued off the main thread by design, a C
   container no released compute reads, a TEST-ONLY seam, the calling
-  thread's own thread_local state). A writer of the
-  runtime state CPA-53 covers (what a released compute, a kernel or a
-  roster reads; the runtime's counters and once tables) is never on it.
-* UNCHECKED: writers of runtime state no probe saw refuse off the main
-  thread (no check, or no argument shape here reached one), outside the fix
-  wave's list. Not allowlisted: a SHRINK-ONLY debt list (Ruling T20-46),
-  frozen at its merge names (_UNCHECKED_AT_MERGE, T20-48). A new binding
-  is proven (REFUSES) or allowlisted, never added here; the hygiene phase
-  checked each entry (it moved to REFUSES) or classified it (it moved to
-  ALLOWLIST). One is left: proximity_touch, whose off-main callers are
-  legitimate (its comment), a STOP for the controller.
+  thread's own thread_local state, a door any thread holding the GIL may
+  call). A writer of the runtime state CPA-53 covers (what a released
+  compute, a kernel or a roster reads; the runtime's counters and once
+  tables) is never on it.
 
-A new binding in none of the three fails the first test; a REFUSES entry
+There is no third list: the merge's UNCHECKED debt list (Ruling T20-46)
+was emptied by the hygiene phase (each entry checked, or classified with
+its evidence) and deleted. A new binding is proven (REFUSES) or
+allowlisted.
+
+A new binding in neither list fails the first test; a REFUSES entry
 whose check is removed fails the second. The shapes and the lists were
 built by the fix wave's off-main probes (every callable called off the main
 thread in a forked child, with candidate shapes and its pybind11 signature).
@@ -69,6 +67,7 @@ REFUSES = {
     'ai_teardown_release_tree': (S,),
     'ai_teardown_silence': (S,),
     'ai_teardown_tear_down': (S,),
+    'ai_random_draw': (None,),
     'aitree_activate_builder': (),
     'aitree_builder_install': (),
     'aitree_deactivate_tree': (S,),
@@ -581,6 +580,8 @@ SEAM = (
     'a TEST-ONLY observer, hook, fault or probe setter (final review, Tier C)')
 THREADLOCAL = (
     "the calling thread's own state (C thread_local): no other thread's is read or written, so no released compute's either (the hygiene phase, slice 1.1)")
+GIL = (
+    "callable on any thread holding the GIL (a finalizer's, the SDK's ProximityCheck writers); no released compute reads what it writes (the hygiene phase, Ruling H-5)")
 
 ALLOWLIST = {
     # READ (522)
@@ -1639,7 +1640,7 @@ ALLOWLIST = {
     # the GIL (dev_log.h: 'Main thread or not'); no C reader, no released
     # compute.
     'dev_reset_swallowed': ANYTHREAD,
-    # TIERC (136)
+    # TIERC (135)
     'ai_ensure_select_target_initialized': TIERC,
     'ai_fire_ai_done': TIERC,
     'ai_id_init': TIERC,
@@ -1649,7 +1650,6 @@ ALLOWLIST = {
     'ai_node_release': TIERC,
     'ai_node_set_field': TIERC,
     'ai_objects_install': TIERC,
-    'ai_random_draw': TIERC,
     'ai_rebuild': TIERC,
     'ai_stock_remember': TIERC,
     'ai_stock_tag': TIERC,
@@ -1842,179 +1842,38 @@ ALLOWLIST = {
     'presrng_scope_enter': THREADLOCAL,
     # presentation_rng.cc:343: this thread's t_scope_depth only (as above).
     'presrng_scope_exit': THREADLOCAL,
+    # GIL (1)
+    # (Ruling H-5) proximity_pass.cc:1079-1082 touch(): `++g_epoch;
+    # release_held();`. The released report reads only the body arrays of
+    # the table the pass holds through its own reference (:757 `const Ref
+    # table(g_held)`), which touch never writes; its release only drops a
+    # reference. g_epoch is read with the GIL held only: run_pass's epoch()
+    # between Python runs (:805), the build (:603), reusable() (:685) and
+    # the proximity_epoch binding (:987); proximity_pass.h's epoch() has no
+    # caller outside the file. Its off-main callers are legitimate:
+    # ConditionInRange.__del__ -> ProximityCheck.RemoveAndDelete (a
+    # finalizer runs on whatever thread collects) and the SDK's
+    # ProximityCheck writers, which touch after their Python write.
+    'proximity_touch': GIL,
 }
-
-UNCHECKED = (
-    # (The hygiene phase's slice 1.3) a STOP, left for the controller: it
-    # has legitimate off-main callers. ConditionInRange.__del__ (SDK
-    # Conditions/ConditionInRange.py) -> ProximityCheck.RemoveAndDelete
-    # (engine/appc/ai.py) touches the epoch from a finalizer, which runs on
-    # whatever thread a collection happens on; and the SDK's
-    # ProximityCheck writers (SetRadius, AddObjectToCheckList, ...) touch
-    # after their Python write, where SetTriggerType's retrigger defers off
-    # the main thread by design (AB-2). A check would raise after the
-    # write, half done.
-    'proximity_touch',
-)
-
-# UNCHECKED's names at the merge (Ruling T20-46 / T20-48): a leaver's slot is
-# never taken by a new binding (membership, not only the count).
-_UNCHECKED_AT_MERGE = frozenset({
-    'art_attribution_forget',
-    'art_set_mount_part',
-    'chunk_spawn',
-    'chunk_spawn_from_parent',
-    'collisions_reset_stop_counts',
-    'combat_coll_add_overlay',
-    'combat_coll_clear',
-    'combat_coll_end',
-    'combat_coll_forget',
-    'combat_coll_reset_frame_skips',
-    'combat_coll_roster',
-    'combat_coll_set_disabled',
-    'combat_coll_set_on',
-    'combat_coll_set_overlay',
-    'combat_coll_set_pieces',
-    'combat_compute_take',
-    'combat_dmg_damage_system',
-    'combat_dmg_set_condition',
-    'combat_dmg_set_max_condition',
-    'combat_effect_clear',
-    'combat_effect_post',
-    'combat_effect_post_native',
-    'combat_effect_post_typed',
-    'combat_effect_take',
-    'combat_field_reset_counts',
-    'combat_k0_abandon',
-    'combat_k0_begin',
-    'combat_k0_end',
-    'combat_k0_reset_counts',
-    'combat_k1_abandon',
-    'combat_k1_begin_dumb',
-    'combat_k1_begin_fire',
-    'combat_k1_begin_pump',
-    'combat_k1_begin_system',
-    'combat_k1_begin_tractor',
-    'combat_k1_end',
-    'combat_k1_reset_counts',
-    'combat_k1_session_tractor',
-    'combat_k2_abandon',
-    'combat_k2_begin',
-    'combat_k2_drain',
-    'combat_k2_end',
-    'combat_k2_present_constants',
-    'combat_k2_reset_counts',
-    'combat_k2_take_hits',
-    'combat_k3_abandon',
-    'combat_k3_end',
-    'combat_k3_reset_counts',
-    'combat_k4_reset_counts',
-    'combat_memo_clear',
-    'combat_motion_publish',
-    'combat_motion_published_clear',
-    'combat_motion_published_close',
-    'combat_motion_published_open',
-    'combat_register',
-    'combat_row_bind',
-    'combat_sensor_reset_skip_counts',
-    'combat_step_reset_counts',
-    'combat_subsys_roster',
-    'combat_subsys_skip_counts_reset',
-    'combat_torp_add',
-    'combat_torp_clear',
-    'combat_torp_drop',
-    'combat_torp_reorder',
-    'combat_torp_set_visual',
-    'combat_unregister',
-    'combat_unregister_handle',
-    'contacts_refresh',
-    'contacts_refresh_reset_counts',
-    'dash_start_set_course',
-    'death_begin',
-    'dev_reset_swallowed',
-    'dq_vd_queue_scuff',
-    'fire_sync_target_subsystem',
-    'ghosts_add',
-    'ghosts_advance',
-    'ghosts_clear',
-    'helm_fly',
-    'helm_seed_ship',
-    'lifetime_advance',
-    'lifetime_register',
-    'lifetime_reset',
-    'native_own_xform',
-    'native_release',
-    'native_set_handle',
-    'object_delete_me',
-    'object_forget_deleted_all',
-    'object_forget_deleted_with_sets',
-    'presrng_reset',
-    'presrng_scope_enter',
-    'presrng_scope_exit',
-    'presrng_set_log',
-    'presrng_test_hooks',
-    'property_set_slot0',
-    'proximity_touch',
-    'rng_choice_index',
-    'rng_gauss',
-    'rng_get_random_number',
-    'rng_randrange',
-    'rng_seed',
-    'rng_setstate',
-    'rng_uniform',
-    'rock_death_advance',
-    'rock_death_begin',
-    'sensor_kernel_can_detect',
-    'sensor_kernel_latch_restore',
-    'sensor_kernel_occ_blocked',
-    'sensor_kernel_set_latched',
-    'set_index_forget_set',
-    'set_index_reset',
-    'set_index_set_delete_me',
-    'set_index_write_contacts',
-    'ship_maybe_become_rock',
-    'subsys_cascade_advance',
-    'subsys_cascade_reset',
-    'subsys_cascade_schedule',
-    'tickq_clear',
-    'tickq_drain_conditions',
-    'torpedo_init',
-    'torpedo_park',
-    'torpedo_register',
-    'torpedo_set_members',
-    'torpedo_unpark',
-    'warp_set_system_bodies',
-    'warp_silence_ship_weapons',
-    'watcher_set_members',
-    'weapon_kind_of_class',
-    'weapon_tractor_sync',
-})
 
 
 def _callables():
     return {n for n in dir(_h) if not n.startswith("__") and callable(getattr(_h, n))}
 
 
-def test_every_binding_is_proven_allowlisted_or_unchecked():
-    """A binding in no list fails (the ratchet); one in two, or a stale
-    entry, fails too. ALLOWLIST holds no name REFUSES proves (a writer's
-    refusal is never traded for a reason)."""
+def test_every_binding_is_in_refuses_or_allowlist():
+    """A binding in neither list fails (the ratchet); one in both, or a
+    stale entry, fails too. ALLOWLIST holds no name REFUSES proves (a
+    writer's refusal is never traded for a reason)."""
     every = _callables()
-    refuses, allow, unchecked = set(REFUSES), set(ALLOWLIST), set(UNCHECKED)
-    assert len(unchecked) == len(UNCHECKED)
-    assert set(UNCHECKED) <= _UNCHECKED_AT_MERGE, (
-        "UNCHECKED only shrinks (Ruling T20-46 / T20-48): not on the merge's "
-        "list", sorted(set(UNCHECKED) - _UNCHECKED_AT_MERGE))
-    assert len(UNCHECKED) <= 1, (
-        "UNCHECKED only shrinks (Ruling T20-46): a new binding is proven "
-        "(REFUSES) or allowlisted, never added to UNCHECKED; the hygiene "
-        "phase checks or classifies each entry")
-    assert not refuses & allow and not refuses & unchecked and not allow & unchecked
-    listed = refuses | allow | unchecked
+    refuses, allow = set(REFUSES), set(ALLOWLIST)
+    assert not refuses & allow
+    listed = refuses | allow
     assert sorted(every - listed) == [], "a binding in no list: prove it or allowlist it"
     assert sorted(listed - every) == [], "a stale entry"
     reasons = {READ, TYPE, THREAD, PURE, RENDER, QUEUED, QUIET, ANYTHREAD, TIERC, SEAM,
-               THREADLOCAL}
+               THREADLOCAL, GIL}
     assert set(ALLOWLIST.values()) <= reasons
 
 

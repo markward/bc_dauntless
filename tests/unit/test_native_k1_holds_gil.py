@@ -784,6 +784,9 @@ _MAIN_FIRST_FUNCTIONS.update({
         (), 'if (only_main("watcher_set_members") < 0) return nullptr;'),
     ("weapons_native.cc", "py_tractor_sync"): (
         (), _CHECK % "weapon_tractor_sync"),
+    # (Ruling H-5) a RandomAI's TEST-ONLY draw: the C game stream.
+    ("ai_native_objects.cc", "py_random_draw"): (
+        (), _CHECK % "ai_random_draw"),
     # The re-review's mislabel: the walk's thread check before its arity.
     ("aitree.cc", "tick_all"): (
         (), "if (require_main_walk() < 0) return nullptr;"),

@@ -411,3 +411,35 @@ def test_the_watcher_raw_write_refuses_off_the_main_thread_first(monkeypatch):
     with _off_main(monkeypatch):
         with pytest.raises(RuntimeError, match="main thread"):
             _h.watcher_set_members()              # no argument: the thread
+
+
+# ── the tractor sync's argument (weapons_native.cc) ─────────────────────────
+
+def test_the_tractor_sync_refuses_what_is_no_tractor_system():
+    """On the main thread, after the thread check: None or any object that
+    is no TractorBeamSystem is a TypeError (it used to be read as one: None
+    crashed the process); a tractor system syncs."""
+    from engine.appc.weapon_subsystems import PhaserSystem, TractorBeamSystem
+    for bad in (None, object(), PhaserSystem("NoTractor")):
+        with pytest.raises(TypeError, match="^weapon_tractor_sync: "):
+            _h.weapon_tractor_sync(bad)
+    assert _h.weapon_tractor_sync(TractorBeamSystem("Tractor")) is None
+
+
+# ── a RandomAI's draw (ai_native_objects.cc) ────────────────────────────────
+
+def test_the_random_ai_draw_refuses_off_the_main_thread_first(monkeypatch):
+    """ai_random_draw (TEST ONLY) draws the C game stream: off the main
+    thread nothing is drawn (rng_state) and the untried list is as it was."""
+    from engine.appc.ships import ShipClass_Create
+    ship = ShipClass_Create("OffMainRandom")
+    rnd = App.RandomAI_Create(ship, "Rnd")
+    for n in ("A", "B", "C"):
+        rnd.AddAI(App.PlainAI_Create(ship, n))
+    saved = _h.rng_state()
+    try:
+        _h.rng_seed(31)
+        _refused(monkeypatch, "ai_random_draw",
+                 lambda: _h.ai_random_draw(rnd), _h.rng_state)
+    finally:
+        _h.rng_setstate(saved)

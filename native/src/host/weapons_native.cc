@@ -15,6 +15,7 @@
 #include "torpedoes_native.h"
 #include "ammo_native.h"
 #include "callout.h"
+#include "class_facts.h"  // weapon_kind_of (the tractor sync's argument)
 
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
@@ -3287,6 +3288,15 @@ PyObject* py_tractor_sync(PyObject*, PyObject* sys) {
     // THE MAIN-THREAD RULE first (slice 1.3): the sync reads the children
     // and posts the edge before its record write refuses.
     if (dauntless::host::store_offmain::check_main("weapon_tractor_sync") < 0) return nullptr;
+    // Then the argument (Ruling H-5): the sync reads a tractor system's
+    // children and record (anything else was read as one: None crashed).
+    const int kind = dauntless::host::class_facts::weapon_kind_of(sys);
+    if (kind < 0) return nullptr;
+    if (kind != 3) {
+        PyErr_Format(PyExc_TypeError, "weapon_tractor_sync: a TractorBeamSystem, not %.200s",
+                     Py_TYPE(sys)->tp_name);
+        return nullptr;
+    }
     return tractor_sync(sys) < 0 ? nullptr : none();
 }
 
