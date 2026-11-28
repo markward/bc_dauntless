@@ -32,7 +32,6 @@ import _dauntless_host as _h
 from engine.appc import native_combat as nc
 from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
-from tests.helpers.rowless import forget_row
 from tests.helpers import obj_members  # noqa: E402
 
 MODEL = PhysicsObjectClass.DIRECTION_MODEL_SPACE
@@ -129,8 +128,8 @@ def test_a_native_write_is_what_python_reads():
 def test_kernel_m_reads_the_exact_int_as_pythons_test():
     """A setpointless drifter spinning with `_angular_space` 5 (Python's
     `5 == MODEL_SPACE` is False: world) turns exactly as one set with
-    WORLD; one with 0 as MODEL (kernel M's drift, native)."""
-    from tests.helpers import oracle_motion
+    WORLD; one with 0 as MODEL (kernel M's drift, native; held to the
+    recorded Python step, tests/fixtures/motion_kernel_vectors.json.gz)."""
     from tests.unit.test_native_motion_kernel import (
         _differential, _rotate)
     for space in (MODEL, WORLD, 5, -3):
@@ -139,8 +138,7 @@ def test_kernel_m_reads_the_exact_int_as_pythons_test():
         ship.SetVelocity(TGPoint3(0.4, -0.3, 0.2))
         ship.SetAngularVelocity(TGPoint3(1.1, -0.6, 0.45), space)
         assert obj_members.get(ship, "_angular_space") == space
-        _differential([ship], ticks=3, dt=0.7,
-                      python=oracle_motion._step_ship_motion)
+        _differential([ship], ticks=3, dt=0.7)
 
 
 # ── hand-back, pre-configure, go-live ───────────────────────────────────────

@@ -1,4 +1,4 @@
-> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** `engine/appc/ship_motion.py` is deleted: the law is C (`native/src/combat/src/motion_step.cc`), frozen in `tests/helpers/ship_motion_oracle.py` (its `FALLBACK_MAX_ACCEL` and the branches cited below live there now).
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** `engine/appc/ship_motion.py` is deleted: the law is C (`native/src/combat/src/motion_step.cc`), frozen in `tests/helpers/ship_motion_oracle.py` (its `FALLBACK_MAX_ACCEL` and the branches cited below lived there), recorded as `tests/fixtures/motion_kernel_vectors.json.gz` and deleted by hygiene slice 2.8 with the golden harness's `python_motion` arm, whose `motion_branches` rows are `tests/fixtures/golden_motion_branches_vectors.json.gz`.
 
 # Golden fights for the motion and whole-tick phases
 

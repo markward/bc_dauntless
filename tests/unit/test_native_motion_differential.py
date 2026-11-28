@@ -19,12 +19,16 @@ origin (where a mis-ordered product in the translate survives the add) and
 thousands of GU out; rates are large and small, and the stage's dt is long or
 short, tick by tick, all in the same scene.
 
-Each seed runs fresh with kernel M, then with the frozen oracle installed
-(tests/helpers/oracle_motion.py, native App layer Stage 3c: the stage all in
-Python); the per-tick golden_fight._pose_rows + motion_fight.motion_rows,
-plus each ship's `_motion_vel`, commanded `_acceleration`, angular setpoint
-and whether its turn goal still owns it, must be equal, and the native arm
-hands no row to Python and refuses none.
+Each seed runs fresh with kernel M; the per-tick golden_fight._pose_rows +
+motion_fight.motion_rows, plus each ship's `_motion_vel`, commanded
+`_acceleration`, angular setpoint and whether its turn goal still owns it,
+are held to the same scene's run with the stage all in Python, recorded
+from the frozen oracle (the deleted tests/helpers/oracle_motion.py, native
+App layer Stage 3c) as one case per seed of
+tests/fixtures/motion_kernel_vectors.json.gz (C runtime phase 2 hygiene,
+slice 2.8: per-tick digests, full rows at the first, last and every 60th
+tick); and the kernel hands no row to Python and refuses none. The seeds
+are the fixed 40 above.
 """
 import gc
 import random
@@ -53,7 +57,6 @@ from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers import golden_fight, motion_fight  # noqa: E402
-from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers import fight_vectors as fv  # noqa: E402
 from tests.helpers import sub_members as _sm
@@ -248,26 +251,23 @@ def _drop_scene(refs):
     assert nc.pending_frees() == []
 
 
-def _run(seed, oracle):
-    with pytest.MonkeyPatch.context() as mp:
-        if oracle:
-            oracle_motion.install(mp)
-        App.g_kSetManager._sets.clear()
-        _set_current_game(None)
-        rng = random.Random(seed)
-        ships = _build(rng)
-        nm.reset()
-        nan_left = [True]
-        rows = []
-        for _t in range(TICKS):
-            for _ in range(rng.randrange(4)):
-                _beat(rng, ships, nan_left)
-            native_motion.tick_all_ship_motion(rng.choice(DTS))
-            rows.append(golden_fight._pose_rows(ships)
-                        + motion_fight.motion_rows(ships) + _law_rows(ships))
-        counts = nm.counts()
-        refs = [weakref.ref(s) for s in ships]
-        del ships
+def _run(seed):
+    App.g_kSetManager._sets.clear()
+    _set_current_game(None)
+    rng = random.Random(seed)
+    ships = _build(rng)
+    nm.reset()
+    nan_left = [True]
+    rows = []
+    for _t in range(TICKS):
+        for _ in range(rng.randrange(4)):
+            _beat(rng, ships, nan_left)
+        native_motion.tick_all_ship_motion(rng.choice(DTS))
+        rows.append(golden_fight._pose_rows(ships)
+                    + motion_fight.motion_rows(ships) + _law_rows(ships))
+    counts = nm.counts()
+    refs = [weakref.ref(s) for s in ships]
+    del ships
     _drop_scene(refs)
     return rows, counts
 
@@ -305,25 +305,18 @@ def _trace(rows):
     return trace
 
 
-def _hold(case, native, python):
+def _hold(case, native):
     """Hold the native run's rows to the recorded Python stage's (case
     `case` of tests/fixtures/motion_kernel_vectors.json.gz, per-tick
-    digests); `python` (the oracle arm's rows) only at record time."""
-    bv.hold("motion_kernel", case, lambda: _trace(native),
-            None if python is None else (lambda: _trace(python)),
-            digested=True)
+    digests)."""
+    bv.hold("motion_kernel", case, lambda: _trace(native), digested=True)
 
 
 def test_native_equals_python_on_random_scripted_ships():
     totals = {"native_calls": 0, "motion_warp_rows": 0, "steered": 0}
-    recording = bv.recording("motion_kernel")
     for seed in SEEDS:
-        native, counts = _run(seed, False)
-        python = None
-        if recording:
-            python, p_counts = _run(seed, True)
-            assert p_counts["native_calls"] == 0
-        _hold(bv.case_name("seed%d" % seed), native, python)
+        native, counts = _run(seed)
+        _hold(bv.case_name("seed%d" % seed), native)
         assert not any(counts["motion_refusals"].values()), (seed, counts)
         # One call a tick: nothing stopped the walk.
         assert counts["native_calls"] == TICKS, (seed, counts)
@@ -392,51 +385,48 @@ class _warp_step:
     target = None
 
 
-def _run_warp(oracle):
-    with pytest.MonkeyPatch.context() as mp:
-        if oracle:
-            oracle_motion.install(mp)
-        App.g_kSetManager._sets.clear()
-        _set_current_game(None)
-        rng = random.Random(WARP_SEED)
-        pSet = App.SetClass_Create()
-        pSet.SetName("Warp")
-        App.g_kSetManager._sets["Warp"] = pSet
-        ships = []
-        for i in range(4):
-            ship = _galaxy("W%d" % i)
-            p = _position(rng, i)
-            ship.SetTranslateXYZ(p.x, p.y, p.z)
-            pSet.AddObjectToSet(ship, "W%d" % i)
-            ship.SetSpeed(_speed(rng, [False]), _vec(rng, 2.0), MODEL)
-            ship.SetTargetAngularVelocityDirect(_rate(rng))
-            ships.append(ship)
-        _warp_step.calls = 0
-        _warp_step.ships = ships
-        _warp_step.target = App.ShipClass_Create("Mark")
-        App.g_kEventManager.AddBroadcastPythonFuncHandler(
+def _run_warp():
+    App.g_kSetManager._sets.clear()
+    _set_current_game(None)
+    rng = random.Random(WARP_SEED)
+    pSet = App.SetClass_Create()
+    pSet.SetName("Warp")
+    App.g_kSetManager._sets["Warp"] = pSet
+    ships = []
+    for i in range(4):
+        ship = _galaxy("W%d" % i)
+        p = _position(rng, i)
+        ship.SetTranslateXYZ(p.x, p.y, p.z)
+        pSet.AddObjectToSet(ship, "W%d" % i)
+        ship.SetSpeed(_speed(rng, [False]), _vec(rng, 2.0), MODEL)
+        ship.SetTargetAngularVelocityDirect(_rate(rng))
+        ships.append(ship)
+    _warp_step.calls = 0
+    _warp_step.ships = ships
+    _warp_step.target = App.ShipClass_Create("Mark")
+    App.g_kEventManager.AddBroadcastPythonFuncHandler(
+        App.ET_IN_SYSTEM_WARP, App.g_kEventManager, _WARP_HANDLER)
+    try:
+        _retarget(ships[1])
+        nm.reset()
+        nan_left = [False]
+        rows = []
+        for _t in range(WARP_TICKS):
+            for _ in range(rng.randrange(3)):
+                _beat(rng, [ships[0], ships[2], ships[3]], nan_left)
+            native_motion.tick_all_ship_motion(rng.choice(DTS))
+            rows.append(golden_fight._pose_rows(ships)
+                        + motion_fight.motion_rows(ships) + _law_rows(ships))
+    finally:
+        App.g_kEventManager.RemoveBroadcastHandler(
             App.ET_IN_SYSTEM_WARP, App.g_kEventManager, _WARP_HANDLER)
-        try:
-            _retarget(ships[1])
-            nm.reset()
-            nan_left = [False]
-            rows = []
-            for _t in range(WARP_TICKS):
-                for _ in range(rng.randrange(3)):
-                    _beat(rng, [ships[0], ships[2], ships[3]], nan_left)
-                native_motion.tick_all_ship_motion(rng.choice(DTS))
-                rows.append(golden_fight._pose_rows(ships)
-                            + motion_fight.motion_rows(ships) + _law_rows(ships))
-        finally:
-            App.g_kEventManager.RemoveBroadcastHandler(
-                App.ET_IN_SYSTEM_WARP, App.g_kEventManager, _WARP_HANDLER)
-        counts = nm.counts()
-        refs = [weakref.ref(s) for s in ships]
-        # This test's own holds on the scene: the handler's list, its
-        # target and the build loop's locals.
-        _warp_step.ships = None
-        _warp_step.target = None
-        del ships, ship, pSet
+    counts = nm.counts()
+    refs = [weakref.ref(s) for s in ships]
+    # This test's own holds on the scene: the handler's list, its
+    # target and the build loop's locals.
+    _warp_step.ships = None
+    _warp_step.target = None
+    del ships, ship, pSet
     _drop_scene(refs)
     return rows, counts
 
@@ -447,13 +437,10 @@ def test_warp_row_mid_set():
     handler writing the next ship, taking the last one out and back, and
     retargeting the warping ship; the walk then resumes on a re-read of the
     set's tail, so ships 3 and 4 (and every other field) are bit-equal to
-    the oracle arm's (which flies the same native flight), every tick."""
-    native, counts = _run_warp(False)
-    python = None
-    if bv.recording("motion_kernel"):
-        python, p_counts = _run_warp(True)
-        assert p_counts["native_calls"] == 0
-    _hold(bv.case_name(), native, python)
+    the recorded oracle arm's (which flew the same native flight), every
+    tick."""
+    native, counts = _run_warp()
+    _hold(bv.case_name(), native)
     assert counts["motion_warp_rows"] == WARP_TICKS, counts
     assert counts["native_calls"] == 2 * WARP_TICKS, counts
     assert not any(counts["motion_refusals"].values()), counts

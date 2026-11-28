@@ -87,6 +87,21 @@ TEST(ImpulseFractions, DisabledPodForfeitsShare) {
     EXPECT_EQ(f.output, 0.5);  // (1.0 + nothing from b) / 2
 }
 
+// The threshold itself is disabled (IsDisabled's `<=`, as
+// subsystems_native.cc's): a pod at exactly half of its maximum, disabled
+// at half, forfeits its share. No recorded vector reaches the boundary
+// (C runtime phase 2 hygiene slice 2.8's mutant of the `<=`).
+TEST(ImpulseFractions, APodAtItsThresholdIsDisabled) {
+    World w;
+    int64_t a = w.pod(100.0), b = w.pod(100.0);
+    w.m.set_f(b, Field::_disabled_percentage, 0.5);
+    w.m.set_f(b, Field::_condition, 50.0);  // disabled: <= 50
+    w.kids({a, b});
+    const ImpulseFractions f = impulse_fractions(w.m, w.ies);
+    EXPECT_EQ(f.online, 0.5);
+    EXPECT_EQ(f.output, 0.5);
+}
+
 TEST(ImpulseFractions, SwitchedOffKeepsOnline) {
     World w;
     w.kids({w.pod(), w.pod()});

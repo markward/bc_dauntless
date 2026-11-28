@@ -15,8 +15,8 @@ the motion law's ``step_vector_velocity`` keeps the world velocity in
   re-seeded along the nose and a turning ship's sideways velocity vanished.
   The helm now resumes the vector's own speed.
 
-Stage scenes run with kernel M and with the frozen oracle installed
-(tests/helpers/oracle_motion.py, the Python reference).
+Stage scenes run with kernel M (their Python-stage arm, the frozen oracle
+installed, went with the oracle: C runtime phase 2 hygiene slice 2.8).
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, warp_flight_of  # noqa: E402 (the native base's handle)
@@ -45,29 +45,19 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem,
 )
 from engine.core.game import Game, _set_current_game  # noqa: E402
-from tests.helpers import oracle_motion  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL = 0
-#: The arms: kernel M, and the frozen oracle installed (the Python stage).
-ON, OFF = "native", "python"
-ARMS = pytest.mark.parametrize("env", [ON, OFF], ids=["native", "python"])
 MAX_ACCEL = 1.5
 
 
-#: The test's monkeypatch, for _arm's oracle install (undone at teardown).
-_MP = []
-
-
 @pytest.fixture(autouse=True)
-def _clean(monkeypatch):
+def _clean():
     _set_current_game(None)
     App.g_kSetManager._sets.clear()
     nc.reset()
     nc.configure({})
-    _MP[:] = [monkeypatch]
     yield
-    del _MP[:]
     App.g_kSetManager._sets.clear()
     nc.reset()
     _set_current_game(None)
@@ -108,11 +98,9 @@ def _ship(name, pSet, pos=(0.0, 0.0, 0.0), engine=True):
     return ship
 
 
-def _arm(env):
-    """Counts zeroed; OFF: the frozen oracle flies the motion stage."""
+def _arm():
+    """Counts zeroed."""
     nm.reset()
-    if env == OFF:
-        oracle_motion.install(_MP[0])
 
 
 def _vec(p):
@@ -148,15 +136,14 @@ def _cruise(ship, seconds=8.0):
 
 # ── Finding 1: drop-outs re-seed the vector along the nose ──────────────────
 
-@ARMS
-def test_in_system_warp_drop_out_follows_the_drop_out_heading(env):
+def test_in_system_warp_drop_out_follows_the_drop_out_heading():
     """An AI in-system warp ends on a new heading (the target moved off the
     nose while the flight tracked it): the next tick's velocity follows the
     nose, not the pre-warp vector."""
     pSet = _set()
     ship = _ship("Galaxy", pSet)
     target = _ship("Target", pSet, pos=(0.0, 3000.0, 0.0), engine=False)
-    _arm(env)
+    _arm()
     _cruise(ship)
     assert ship.InSystemWarp(target, 295.0) == 1
     # The target moves off the nose; the flight turns the ship onto it.
@@ -176,15 +163,14 @@ def test_in_system_warp_drop_out_follows_the_drop_out_heading(env):
         "the law resumed the pre-warp vector: velocity %r, nose %r" % (v, nose))
 
 
-@ARMS
-def test_set_to_set_arrival_follows_the_placement_heading(env):
+def test_set_to_set_arrival_follows_the_placement_heading():
     """A set-to-set warp places the ship on the placement's heading at zero
     velocity: the next tick's velocity follows the new nose."""
     from engine.appc.warp import _PlacePlayerAction
     src = _set("Src")
     ship = _ship("Galaxy", src)
     _set("Dest")
-    _arm(env)
+    _arm()
     _cruise(ship)
     R = TGMatrix3()
     R.MakeZRotation(-math.pi / 2.0)         # nose +Y -> +X
@@ -232,21 +218,20 @@ class _Reader:
         return False
 
 
-def _player(env):
+def _player():
     from engine.host_loop import _PlayerControl
     _set_current_game(Game())
     player = _ship("Player", _set())
     App.Game_SetCurrentPlayer(player)
-    _arm(env)
+    _arm()
     return player, _PlayerControl(), _Reader()
 
 
-@ARMS
-def test_taking_the_helm_mid_turn_keeps_the_velocity_vector(env):
+def test_taking_the_helm_mid_turn_keeps_the_velocity_vector():
     """The AI turns the player at full impulse, so the course lags the nose;
     the AI lets go and the helm resumes: one helm tick moves the velocity by
     no more than one law step (MaxAccel x dt) -- no snap onto the nose."""
-    player, pc, reader = _player(env)
+    player, pc, reader = _player()
     player.SetAI(object())
     pc.apply(player, dt=DT, h=reader)            # the AI has the conn
     assert pc._ai_owned
@@ -267,13 +252,12 @@ def test_taking_the_helm_mid_turn_keeps_the_velocity_vector(env):
         % (dv, MAX_ACCEL * DT, v0, v1))
 
 
-@ARMS
-def test_cancelled_dash_does_not_resume_the_pre_dash_vector(env, monkeypatch):
+def test_cancelled_dash_does_not_resume_the_pre_dash_vector(monkeypatch):
     """A dash holds the ship at rest while it swings onto the path (its
     align); cancelled there, the helm resumes from rest along the new nose,
     not from the vector the helm flew before the dash."""
     from engine.appc import dash
-    player, pc, reader = _player(env)
+    player, pc, reader = _player()
     reader.pressed_once.add(reader.keys.KEY_9)
     for _ in range(8 * 60):
         pc.apply(player, dt=DT, h=reader)
@@ -297,7 +281,7 @@ def test_warp_burst_drops_the_helm_vector():
     """The set-to-set warp burst (WarpVFX's speed override) flies the player
     without the law: the vector is dropped, in the mirror too, so a burst
     that ends at the cruise speed cannot resume the pre-warp course."""
-    player, pc, reader = _player(ON)
+    player, pc, reader = _player()
     reader.pressed_once.add(reader.keys.KEY_9)
     for _ in range(8 * 60):
         pc.apply(player, dt=DT, h=reader)

@@ -9,9 +9,8 @@ their AI and parked far away), then a cast of scripted ships is added with
 way: the beats, ``GameLoop.tick()``, ``host_loop._combat_tick_boundary()``,
 the record. No weapons, no combat, no tractor.
 
-The branches of the motion step (kernel M; its frozen Python copy
-``oracle_motion._step_ship_motion``) and who takes
-each (the cast is in set order, which decides the kernel's segments):
+The branches of the motion step (kernel M) and who takes each (the cast is
+in set order, which decides the kernel's segments):
 
 * immobile anchor                  -> ``Anchor``
 * in-system warp flight            -> ``Warper`` (flies), ``WarperBoP``
@@ -30,7 +29,12 @@ each (the cast is in set order, which decides the kernel's segments):
 
 ``run`` returns ``(state, events, queued)``: per tick ``pose`` rows
 (golden_fight._pose_rows) then ``motion`` rows (``motion_rows``), then every
-AddEvent row (all but the queued kinds), as golden_fight's scenes do.
+AddEvent row (all but the queued kinds), as golden_fight's scenes do. A
+motion row's impulse fractions and live limits are the C's (impulse.cc's
+walk, ``_dauntless_host.combat_impulse_fractions``; the motion law's
+limits, ``_dauntless_host.motion_limits``), the values the frozen Python
+walks gave when the scene's Python rows were recorded (C runtime phase 2
+hygiene, slice 2.8).
 """
 from tests.helpers import event_posts
 from tests.helpers import sub_members as _sm
@@ -44,8 +48,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.placement import PlacementObject
 from engine.appc.ship_iter import iter_ships
-from tests.helpers.impulse_oracle import impulse_fractions
-from tests.helpers.ship_motion_oracle import _effective_motion
+from tests.helpers.motion_limits import effective_motion as _effective_motion
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import ImpulseEngineSubsystem
 from engine.core import loop as game_loop
@@ -83,6 +86,15 @@ RAD_IES = (600, 650)        # ZeroLimits: its IES _radiation_out is set
 
 
 # ── the record ───────────────────────────────────────────────────────────────
+
+def impulse_fractions(ies):
+    """(online, output) of impulse.cc's walk for `ies` (None: no impulse
+    engine, handle -1)."""
+    import _dauntless_host as _h
+    handle = -1 if ies is None else _h.handle_of(ies)
+    assert handle is not None, "%r has no row" % (ies,)
+    return tuple(_h.combat_impulse_fractions(handle))
+
 
 def _f(v):
     return float(v).hex()

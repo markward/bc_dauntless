@@ -116,8 +116,8 @@ class ShipClass(DamageableObject):
     # TurnTowardOrientation / Direction / Location / Difference are C method
     # descriptors (methods/ship.def; native/src/host/ship_motion_native.h):
     # the turns steer on kernel M's own law. Their Python is frozen in the
-    # p2_ship_motion_api contract and, for the steer, in
-    # tests/helpers/oracle_motion.py.
+    # p2_ship_motion_api contract and, for the steer, in the recorded
+    # motion vectors (tests/fixtures/motion_kernel_vectors.json.gz).
 
     # GetAngularVelocity / GetAngularVelocityTG are C method descriptors too
     # (T20 slice 20-M2): the ship's ACTUAL angular velocity, the motion

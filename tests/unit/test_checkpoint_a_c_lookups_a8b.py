@@ -134,14 +134,14 @@ def test_a_cxx_exception_in_time_to_reach_fails_the_hold_open(
 # ImpulseEngineSubsystem's GetMaxSpeed / GetMaxAccel / GetMaxAngularVelocity
 # / GetMaxAngularAccel are the authored limit x impulse.cc's output fraction
 # (cb::impulse_fractions, the walk the motion API and kernel M read), never a
-# Python name (Ruling CPA-4). The oracle is the frozen verbatim Python
-# (tests/helpers/impulse_oracle.py impulse_output_fraction).
+# Python name (Ruling CPA-4). The frozen verbatim Python's output fractions
+# (the deleted tests/helpers/impulse_oracle.py impulse_output_fraction) are
+# recorded in tests/fixtures/impulse_vectors.json.gz.
 
 import App  # noqa: E402
 from engine.appc import subsystems  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem)
-from tests.helpers import impulse_oracle  # noqa: E402
 from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import sub_members as _sm  # noqa: E402
@@ -187,7 +187,7 @@ _CASES = {
 
 
 # Each case's own output fraction: a case whose setup stopped applying
-# reads the healthy 1.0 on both the C walk and the oracle, and fails here.
+# reads the healthy 1.0 on the C walk, and fails here.
 _EXPECTED = {
     "healthy": 1.0,
     "one pod disabled": 2.0 / 3.0,
@@ -212,9 +212,7 @@ def test_the_live_limits_are_the_c_walk_not_the_python_name(case):
     assert not hasattr(subsystems, "_impulse_output_fraction_unnamed")
     # The frozen walk's output fraction, recorded (tests/fixtures/
     # impulse_vectors.json.gz).
-    f = bv.unhex(bv.reference(
-        "impulse", bv.case_name(),
-        lambda: impulse_oracle.impulse_output_fraction(ies)))
+    f = bv.unhex(bv.reference("impulse", bv.case_name()))
     assert f == pytest.approx(_EXPECTED[case], abs=1e-12), case
     for getter, authored in _LIMITS:
         assert getattr(ies, getter)().hex() == (authored * f).hex(), getter
@@ -229,7 +227,7 @@ def test_the_cases_move_the_fraction():
     for case in _CASES:
         ship, ies = _galaxy()
         _CASES[case](ship, ies)
-        seen.add(impulse_oracle.impulse_output_fraction(ies))
+        seen.add(_h.combat_impulse_fractions(_h.handle_of(ies))[1])
     assert len(seen) >= 4
     assert sorted(_EXPECTED) == sorted(_CASES)
 

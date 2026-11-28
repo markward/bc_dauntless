@@ -25,12 +25,13 @@ _NAMED_ORACLES = frozenset()
 #: blockers' and the strip and weapon geometry's; 33 after slice 2.6
 #: deleted K3's, K4's, the incoming torpedo test's, the target-dead rule
 #: and k1_reference.py; 31 after slice 2.7 deleted the damage oracles,
-#: oracle_apply_hit.py and oracle_death.py).
+#: oracle_apply_hit.py and oracle_death.py; 28 after slice 2.8 deleted the
+#: motion oracles, oracle_motion.py, ship_motion_oracle.py and
+#: impulse_oracle.py).
 #: Shrink only.
 _ORACLES_LEFT = frozenset({
     "tests/helpers/cloak_warp_oracle.py",
     "tests/helpers/debris_spawn_oracle.py",
-    "tests/helpers/impulse_oracle.py",
     "tests/helpers/method_flag_oracle.py",
     "tests/helpers/nebula_radiation_oracle.py",
     "tests/helpers/oracle_app_getters.py",
@@ -39,7 +40,6 @@ _ORACLES_LEFT = frozenset({
     "tests/helpers/oracle_collisions.py",
     "tests/helpers/oracle_globals.py",
     "tests/helpers/oracle_host_walks.py",
-    "tests/helpers/oracle_motion.py",
     "tests/helpers/oracle_part_pose.py",
     "tests/helpers/oracle_part_slots.py",
     "tests/helpers/oracle_perception.py",
@@ -56,7 +56,6 @@ _ORACLES_LEFT = frozenset({
     "tests/helpers/proximity_oracle.py",
     "tests/helpers/rock_breakup_oracle.py",
     "tests/helpers/rock_death_oracle.py",
-    "tests/helpers/ship_motion_oracle.py",
     "tests/helpers/transform_buffer_oracle.py",
     "tests/helpers/warp_path_oracle.py",
 })
@@ -90,7 +89,7 @@ def test_no_stale_entry():
 
 
 #: The list's ceiling: it only goes down (a retiring slice lowers it).
-_CEILING = 31
+_CEILING = 28
 
 
 def test_the_list_only_shrinks():

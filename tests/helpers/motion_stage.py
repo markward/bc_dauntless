@@ -2,8 +2,9 @@
 App layer Stage 3e, Task 11).
 
 The Python per-ship motion step (``ship_motion._step_ship_motion``) is
-deleted: the game flies every ship by kernel M (motion_step.cc), and its
-frozen Python copy is tests/helpers/oracle_motion.py. A unit test that drove
+deleted: the game flies every ship by kernel M (motion_step.cc), held to
+the Python step's recorded answers (tests/fixtures/
+motion_kernel_vectors.json.gz). A unit test that drove
 the Python step for one ship drives the kernel here instead, exactly as the
 motion stage (``native_motion.step_all``) runs that ship's row:
 

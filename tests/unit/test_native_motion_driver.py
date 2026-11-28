@@ -10,10 +10,12 @@ SDK handlers there), and the kernel resumes at the next row, so every ship sees 
 the Python loop does. A row the kernel cannot answer is a counted REFUSAL:
 the ship does not move that tick (section 4.3); since native App layer
 Stage 3e Task 6 so is a ROW-LESS ship (no_row) and one whose impulse engine
-or pod has no row (dropped_ref). Each test that compares runs
-one scene twice, fresh: native, and with the frozen oracle installed
-(tests/helpers/oracle_motion.py: the stage all in Python), and compares
-every state by ``float.hex()``.
+or pod has no row (dropped_ref). Each test that compares runs its scene
+with kernel M and holds every state, by ``float.hex()``, to the same
+scene's run with the stage all in Python, recorded from the frozen oracle
+(the deleted tests/helpers/oracle_motion.py) as the test's case of
+tests/fixtures/motion_kernel_vectors.json.gz (C runtime phase 2 hygiene,
+slice 2.8).
 
 Review Focus:
   1. (Appc contract) a subclass, instance attribute or patch of the motion
@@ -56,7 +58,6 @@ from engine.appc.subsystems import (  # noqa: E402
 )
 from engine.core.game import _set_current_game  # noqa: E402
 from engine.core.loop import TICK_DELTA  # noqa: E402
-from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
@@ -182,24 +183,20 @@ def _refusals(counts) -> dict:
     return {k: n for k, n in counts["motion_refusals"].items() if n}
 
 
-def _run(build, ticks, oracle, beat=None, dt=DT):
-    """Build a scene fresh, run `ticks` motion stages (kernel M, or the
-    frozen oracle installed), and return (every tick's states of every ship
-    built, the counts)."""
-    with pytest.MonkeyPatch.context() as mp:
-        if oracle:
-            oracle_motion.install(mp)
-        App.g_kSetManager._sets.clear()
-        _set_current_game(None)
-        ships = build()
-        nm.reset()
-        rows = []
-        for t in range(ticks):
-            if beat is not None:
-                beat(t, ships)
-            native_motion.tick_all_ship_motion(dt)
-            rows.append([_state(s) for s in ships])
-        return rows, nm.counts()
+def _run(build, ticks, beat=None, dt=DT):
+    """Build a scene fresh, run `ticks` motion stages (kernel M), and return
+    (every tick's states of every ship built, the counts)."""
+    App.g_kSetManager._sets.clear()
+    _set_current_game(None)
+    ships = build()
+    nm.reset()
+    rows = []
+    for t in range(ticks):
+        if beat is not None:
+            beat(t, ships)
+        native_motion.tick_all_ship_motion(dt)
+        rows.append([_state(s) for s in ships])
+    return rows, nm.counts()
 
 
 def _trace(rows):
@@ -209,28 +206,20 @@ def _trace(rows):
     return trace
 
 
-def _hold(native, python, case=None):
+def _hold(native):
     """Hold the native run's states to the recorded oracle stage's (this
-    test's case of tests/fixtures/motion_kernel_vectors.json.gz); `python`
-    (the oracle arm's) only at record time."""
-    bv.hold("motion_kernel", bv.case_name() if case is None else case,
-            lambda: _trace(native),
-            None if python is None else (lambda: _trace(python)),
+    test's case of tests/fixtures/motion_kernel_vectors.json.gz, per-tick
+    digests)."""
+    bv.hold("motion_kernel", bv.case_name(), lambda: _trace(native),
             digested=True)
 
 
 def _both(build, ticks=5, beat=None, dt=DT):
     """Run the scene with kernel M and hold its states to the recorded
-    oracle stage's; recording, the oracle arm also runs (fresh) and must
-    equal it tick by tick."""
-    native, n_counts = _run(build, ticks, False, beat, dt)
-    python = None
-    if bv.recording("motion_kernel"):
-        python, p_counts = _run(build, ticks, True, beat, dt)
-        assert p_counts["native_calls"] == 0
-        for t, (a, b) in enumerate(zip(native, python)):
-            assert a == b, "tick %d" % t
-    _hold(native, python)
+    oracle stage's (the name is the old two-arm one: the oracle arm is the
+    recording now); returns the counts."""
+    native, n_counts = _run(build, ticks, beat, dt)
+    _hold(native)
     return n_counts
 
 
@@ -292,12 +281,9 @@ def test_warp_row_sees_earlier_rows_moved_and_later_not(_warp_handler):
         return ships
 
     counts = _both(build, ticks=1)
-    native_seen = seen[0]
-    python_seen = None
-    if bv.recording("motion_kernel"):
-        assert seen[1] == native_seen
-        python_seen = [seen[1]]
-    bv.answers("motion_kernel", bv.case_name(), [native_seen], python_seen)
+    # What the handler saw, held to what it saw in the oracle arm.
+    (native_seen,) = seen
+    bv.answers("motion_kernel", bv.case_name(), [native_seen])
     name, a_pose, c_pose = native_seen
     assert name == "W"
     assert a_pose != starts[0][0]       # A, earlier: already moved
@@ -322,12 +308,10 @@ def test_warp_step_false_runs_the_row_natively_from_arriving(monkeypatch):
     assert counts["motion_warp_rows"] == 6
     assert counts["native_calls"] == 12
     assert _no_row(counts) == NO_ROW
-    # W is still holding (1 s of parts > 6 ticks; the oracle arm's too,
-    # recording): the knob is live, so the walk ran the hold, not a
-    # warp-speed flight.
-    assert len(built) == (2 if bv.recording("motion_kernel") else 1)
-    for ships in built:
-        assert _h.warp_flight_of(ships[1])._parts_hold == 1.0 + TICK_DELTA
+    # W is still holding (1 s of parts > 6 ticks): the knob is live, so
+    # the walk ran the hold, not a warp-speed flight.
+    (ships,) = built
+    assert _h.warp_flight_of(ships[1])._parts_hold == 1.0 + TICK_DELTA
 
 
 # ── Review Focus 1: overrides and patches are ignored (Appc contract) ────────
@@ -412,7 +396,7 @@ def test_overrides_and_patches_are_not_called(monkeypatch, case):
     stage's result is the stock scene's, bit for bit; no row goes to
     Python."""
     kwargs, patch = _OVERRIDES[case]
-    stock, _c = _run(_surface_scene, 4, False)
+    stock, _c = _run(_surface_scene, 4)
     with monkeypatch.context() as mp:
         App.g_kSetManager._sets.clear()
         ships = _surface_scene(**kwargs)
@@ -622,7 +606,7 @@ def test_nan_speed_flies_natively_with_pythons_bits():
     assert _refusals(counts) == {}
 
 
-# ── The oracle, the audit ────────────────────────────────────────────────────
+# ── The mixed scene, the audit ───────────────────────────────────────────────
 
 def _mixed_scene():
     pSet = _set("S")
@@ -639,8 +623,10 @@ def _mixed_scene():
 
 
 def test_the_oracle_runs_the_stage_in_python(monkeypatch):
-    """oracle_motion.install: kernel M is never called, and the oracle's
-    stage equals kernel M's, bit for bit, on the mixed scene (30 ticks)."""
+    """The mixed scene (30 ticks): kernel M runs the stage, one kernel call
+    a tick, and equals, bit for bit, the stage all in Python (the frozen
+    oracle's run, recorded; the name is the oracle's own test's, whose
+    case it replays)."""
     calls = []
     real = _h.combat_motion_step
 
@@ -649,14 +635,9 @@ def test_the_oracle_runs_the_stage_in_python(monkeypatch):
         return real(*a, **kw)
 
     monkeypatch.setattr(_h, "combat_motion_step", spy)
-    python = None
-    if bv.recording("motion_kernel"):
-        python, counts = _run(_mixed_scene, 30, True)
-        assert not calls
-        assert counts["native_calls"] == 0
-    native, _n = _run(_mixed_scene, 30, False)
+    native, _n = _run(_mixed_scene, 30)
     assert len(calls) == 30
-    _hold(native, python)
+    _hold(native)
 
 
 def test_native_motion_flies_combat_stress(monkeypatch, tmp_path):
@@ -794,7 +775,7 @@ def test_roster_matches_python_order():
 def test_motion_walk_follows_the_native_roster(monkeypatch):
     """The motion stage's rows are the non-rock roster's, in its order:
     every ship of the roster scene stepped (a ship listed twice, twice),
-    the rocks never, bit-equal to the oracle's stage."""
+    the rocks never, bit-equal to the oracle's stage (recorded)."""
     def build():
         ships = list(_roster_scene()[:4])
         for i, s in enumerate(ships):
@@ -889,8 +870,8 @@ def test_row_less_ship_holds_still():
 
 
 def test_fallback_refused():
-    """Where Python's row would raise (a spin whose squares underflow to a
-    zero rate; an infinite spin under a turn goal: math.cos(inf)), the
+    """Where the deleted Python row raised (a spin whose squares underflow
+    to a zero rate; an infinite spin under a turn goal: math.cos(inf)), the
     kernel refuses the row (spec §8 item 1): counted under
     motion_refusals["fall_back"], the ship's pose and fields unchanged that
     tick, and the stage goes on."""
@@ -913,11 +894,6 @@ def test_fallback_refused():
     counts = nm.counts()
     assert counts["motion_refusals"]["fall_back"] == 2, counts
     assert _no_row(counts) == NO_ROW, counts
-    # Python's reference row raises on each (what the refusal stands for).
-    with pytest.raises(ZeroDivisionError):
-        oracle_motion._step_ship_motion(drifter, DT)
-    with pytest.raises(ValueError):
-        oracle_motion._step_ship_motion(spinner, DT)
 
 
 def test_patched_motion_method_ignored(monkeypatch):
@@ -1001,7 +977,7 @@ def test_row_less_ship_mid_set():
     """A row-less ship between two native rows: refused (no_row), and the
     walk goes on past it in the same kernel call, so the ship after it is
     stepped natively exactly once that tick, bit-equal to the oracle's
-    stage over the other ships."""
+    stage over the other ships (recorded)."""
     def build():
         ships = _odd_scene(lambda s: None)()
         forget_row(ships[1])        # row-less via forget_rows (3e Task 6)
@@ -1019,21 +995,8 @@ def test_row_less_ship_mid_set():
     assert counts["native_calls"] == 5, counts          # one segment a tick
     assert _state(ships[1]) == gone
     # The oracle over the same scene, the row-less ship left out (what the
-    # refusal stands for: it holds still), recorded.
-    python = None
-    if bv.recording("motion_kernel"):
-        App.g_kSetManager._sets.clear()
-        nc.reset()
-        nc.configure({})
-        ships = build()
-        python = []
-        for t in range(5):
-            for k, s in enumerate(ships):
-                if k != 1:
-                    oracle_motion._step_ship_motion(s, DT)
-            python.append([_state(s) for k, s in enumerate(ships) if k != 1])
-            assert python[t] == native[t], "tick %d" % t
-    _hold(native, python)
+    # refusal stands for: it holds still): recorded.
+    _hold(native)
     # One tick: one kernel call, no stop.
     seen = []
     real = _h.combat_motion_step

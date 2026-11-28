@@ -1,6 +1,7 @@
 // The native impulse fractions -- see impulse.h. A port of the deleted
-// Python subsystems.impulse_fractions (frozen in tests/helpers/
-// impulse_oracle.py), each step naming the Python it stands for.
+// Python subsystems.impulse_fractions (its answers recorded in
+// tests/fixtures/impulse_vectors.json.gz), each step naming the Python it
+// stands for.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

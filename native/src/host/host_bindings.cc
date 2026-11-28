@@ -24159,8 +24159,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
             });
         }
 
-        // impulse.cc's walk (impulse.h; the frozen oracle is tests/helpers/
-        // impulse_oracle.py impulse_fractions). Used by tests and by nothing
+        // impulse.cc's walk (impulse.h; the Python walk's answers are
+        // tests/fixtures/impulse_vectors.json.gz). Used by tests and by nothing
         // in play (kernel M, the motion API and the live limits call the
         // C++ directly). ValueError: the mirror cannot answer.
         m.def("combat_impulse_fractions",
@@ -24186,8 +24186,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                         cb::kBcImpulseTau);
               },
               "(kFallbackMaxAccel, kBcImpulseTau): motion_step.h's twins of "
-              "the frozen oracle's FALLBACK_MAX_ACCEL and BC_IMPULSE_TAU "
-              "(tests/helpers/ship_motion_oracle.py; pinned equal by "
+              "the Python law's FALLBACK_MAX_ACCEL and BC_IMPULSE_TAU "
+              "(pinned equal to their recorded values by "
               "tests/unit/test_native_motion_kernel.py).");
         // THE MOTION WALK (native App layer Stage 3c, Task 7; spec
         // 2026-11-14 section 4.5): the stage's rows from the native roster

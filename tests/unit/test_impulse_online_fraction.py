@@ -4,14 +4,14 @@ degradation.
 The engine's walk is impulse.cc's (the motion stage, the ShipClass motion
 API and ``_dauntless_host.combat_impulse_fractions`` all call it). Each
 case here reads the C value and checks it against the expected ratio; the
-Python body (tests/helpers/impulse_oracle.py, the frozen oracle; checkpoint
-A sweep, AUD-1) must agree with it bit for bit, so neither is checked
-against itself (OD-R9)."""
+Python body's answer (recorded from its frozen copy, the deleted
+tests/helpers/impulse_oracle.py, in tests/fixtures/impulse_vectors.json.gz;
+checkpoint A sweep, AUD-1) must agree with it bit for bit, so neither is
+checked against itself (OD-R9)."""
 import _dauntless_host as _h
 
 from engine.appc.subsystems import ImpulseEngineSubsystem, ShipSubsystem
 from tests.helpers import beam_vectors as bv
-from tests.helpers import impulse_oracle
 
 
 def impulse_online_fraction(ies):
@@ -21,10 +21,7 @@ def impulse_online_fraction(ies):
     handle = -1 if ies is None else _h.handle_of(ies)
     assert handle is not None
     online = _h.combat_impulse_fractions(handle)[0]
-    want = None
-    if bv.recording("impulse"):
-        want = [impulse_oracle.impulse_online_fraction(ies)]
-    bv.answers("impulse", bv.case_name(), [online], want)
+    bv.answers("impulse", bv.case_name(), [online])
     return online
 
 
