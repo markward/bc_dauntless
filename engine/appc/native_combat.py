@@ -1413,16 +1413,18 @@ def run_k1(dt, system=None) -> int:
     k1session; spec 2026-11-16-native-app-stage5b-fire-design.md B4): the
     compute timers (THE K1 COMPUTE STACK), the deferral and the run in one
     call, the
-    module state read in place, Python called only when there is work. Its
-    frozen Python is tests/helpers/start_firing_oracle.py."""
+    module state read in place, Python called only when there is work. The
+    deleted Python's effects are recorded in tests/fixtures/
+    fire_glue_vectors.json.gz (k1/*)."""
     return _h.combat_k1_session_run(dt, system)
 
 
 def _run_k1(system) -> int:
     """run_k1's body (C since Stage 5b Task 2): the session run whole for
     `system`, opening its own compute row and deferral as run_k1 does.
-    Nothing in the engine calls it any more; kept as the name the frozen
-    oracle (tests/helpers/start_firing_oracle.py) installs over."""
+    Nothing in the engine calls it any more (the frozen oracle that
+    installed over it is deleted: C runtime phase 2 hygiene Task 2 slice
+    2.1)."""
     return _h.combat_k1_session_run(0.0, system)
 
 

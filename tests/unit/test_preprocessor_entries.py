@@ -36,9 +36,7 @@ from engine.appc import math as appc_math
 from engine.appc.planet import Planet_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ShieldSubsystem
-from tests.helpers import contract_vectors as cv
 from tests.helpers import fire_vectors
-from tests.helpers import preprocessor_glue_oracle as oracle
 from tests.unit import test_native_avoid_scan as avoid_scenes
 from tests.unit import test_native_target_rating as rating_scenes
 
@@ -73,26 +71,12 @@ def _avoid_cls():
     return ai_optimized._phased_avoidance_class(pp.AvoidObstacles)
 
 
-def _oracle_rating():
-    return oracle.target_rating(pp.SelectTarget)
-
-
-def _oracle_course():
-    return oracle.course_override(
-        ai_optimized._non_lethal_class(pp.AvoidObstacles))
-
-
-def _recording() -> bool:
-    """RECORD TIME ONLY: the frozen glue's answers are collected inline."""
-    return cv.recording(fire_vectors.FIRE_GLUE)
-
-
-def _case(name, got, ref):
+def _case(name, got):
     """`got` (the C's answers) held to case ``preproc/<name>`` of
-    tests/fixtures/fire_glue_vectors.json.gz (recorded from `ref`, the
-    frozen glue's)."""
+    tests/fixtures/fire_glue_vectors.json.gz (recorded from the frozen
+    Python glue's answers)."""
     fire_vectors.case(fire_vectors.FIRE_GLUE, "preproc/" + name,
-                      lambda: got, reference=lambda: ref)
+                      lambda: got)
 
 
 def _stats_delta(before, after):
@@ -153,11 +137,11 @@ def test_the_callables_bind_like_functions(cls_of, name):
 
 
 def test_the_python_bodies_left_the_engine():
-    """No Python copy of the moved glue is left in engine/ (the frozen
-    oracle lives in tests/helpers)."""
+    """No Python copy of the moved glue is left in engine/ (its frozen
+    copy's answers are recorded: tests/fixtures/fire_glue_vectors.json.gz)."""
     for name in ("_native_test_course_override", "_bindings", "_BINDINGS"):
         assert not hasattr(ai_optimized, name), name
-    # The direct bindings stay (tests and the oracle call them).
+    # The direct bindings stay (tests/helpers/ai_memo_child.py calls them).
     assert callable(_h.combat_ai_avoid_scan)
     assert callable(_h.combat_ai_target_rating)
 
@@ -177,13 +161,13 @@ def test_the_factories_want_classes():
         _h.make_test_course_override(pp.AvoidObstacles, object())
 
 
-# ── GetTargetRating against the frozen oracle ───────────────────────────────
+# ── GetTargetRating against its recorded answers ────────────────────────────
 
 def test_target_rating_equals_the_oracle_on_random_scenes(memos):
     rng = random.Random(20261122)
     scene = rating_scenes._Scene(rng)
     native = 0
-    answers, ref = [], []
+    answers = []
     for pair in range(300):
         if pair % 10 == 0:
             scene.shuffle()
@@ -191,22 +175,18 @@ def test_target_rating_equals_the_oracle_on_random_scenes(memos):
         inst = scene.inst_for(rater, rng.choice(scene.groups))
         scene.tune(inst)
         cand = rng.choice(scene.candidates)
-        if _recording():
-            ref.append(_counted(lambda: _oracle_rating()(inst, cand)))
         got = _counted(lambda: inst.GetTargetRating(cand))
         answers.append(got)
         native += got[1]["select"][0]
-    _case("rating_random/" + memos, answers, ref)
+    _case("rating_random/" + memos, answers)
     assert native > 200, native
 
 
 def test_no_ship_returns_the_sdks_int_uncounted():
     pSet, ours, them, inst = rating_scenes._pair()
     inst.pCodeAI = type("NoShip", (), {"GetShip": lambda self: None})()
-    ref = _counted(lambda: _oracle_rating()(inst, them)) if _recording() \
-        else None
     got = _counted(lambda: inst.GetTargetRating(them))
-    _case("rating_no_ship", got, ref)
+    _case("rating_no_ship", got)
     assert got[0] == ("ok", "int", "-1")
 
 
@@ -281,11 +261,9 @@ def test_target_rating_mod_path_runs_the_sdk(variant, monkeypatch):
             calls.append(1)
             return real(inst, pTarget)
         inst.__dict__["GetTargetRating"] = own
-    ref = _counted(lambda: _oracle_rating()(inst, them)) if _recording() \
-        else None
     before = len(calls)
     got = _counted(lambda: type(inst).GetTargetRating(inst, them))
-    _case("rating_mod_path/" + variant, got, ref)
+    _case("rating_mod_path/" + variant, got)
     assert got[1]["select"][:3] == (0, 1, {"not_stock": 1})
     # A class patch runs; an instance attribute is the mod's own and is not
     # what `base.GetTargetRating` (the SDK class's) calls.
@@ -298,14 +276,12 @@ def test_target_rating_no_mirror_runs_the_sdk_body():
     the SDK body answers, counted python/no_mirror, on both sides."""
     pSet, ours, them, inst = rating_scenes._pair()
     inst.fDistanceFactor = 1 << 60
-    ref = _counted(lambda: _oracle_rating()(inst, them)) if _recording() \
-        else None
     got = _counted(lambda: inst.GetTargetRating(them))
-    _case("rating_no_mirror", got, ref)
+    _case("rating_no_mirror", got)
     assert got[1]["select"][:3] == (0, 1, {"no_mirror": 1})
 
 
-# ── TestCourseOverride against the frozen oracle ────────────────────────────
+# ── TestCourseOverride against its recorded answers ─────────────────────────
 
 def _crowd(rng):
     pset = App.SetClass_Create()
@@ -350,31 +326,24 @@ def _course_calls(inst, call):
             fire_vectors.sha(appc_math._unit_vector_rng.getstate()))
 
 
-def _both_courses(inst, wrapper):
-    """The engine's TestCourseOverride, and (record time only) the frozen
-    glue's from the same unit-vector RNG state before it: (got, ref)."""
-    ref = None
-    if _recording():
-        state = appc_math._unit_vector_rng.getstate()
-        ref = _course_calls(inst, lambda: wrapper()(inst))
-        appc_math._unit_vector_rng.setstate(state)
-    return _course_calls(inst, lambda: inst.TestCourseOverride()), ref
+def _engine_course(inst):
+    """The engine's TestCourseOverride (_course_calls)."""
+    return _course_calls(inst, lambda: inst.TestCourseOverride())
 
 
 def test_test_course_override_equals_the_oracle_on_crowded_scenes(memos):
     rng = random.Random(20261122)
     ship, others = _crowd(rng)
     fired = native = 0
-    answers, ref = [], []
+    answers = []
     for trial in range(60):
         _shuffle_crowd(ship, others, rng)
         inst = avoid_scenes._inst(ship)
-        got, want = _both_courses(inst, _oracle_course)
+        got = _engine_course(inst)
         answers.append(got)
-        ref.append(want)
         native += got[1]["avoid"][0]
         fired += got[0][1][0] is not None
-    _case("course_crowded/" + memos, answers, ref)
+    _case("course_crowded/" + memos, answers)
     assert fired > 15, fired
     assert native == 60, native
 
@@ -384,8 +353,8 @@ def test_test_course_override_early_returns_match_the_oracle():
     for which, ship in (("no_ship", None),
                         ("no_set", avoid_scenes._ship(1.0))):
         inst = avoid_scenes._inst(ship)
-        got, want = _both_courses(inst, _oracle_course)
-        _case("course_early/" + which, got, want)
+        got = _engine_course(inst)
+        _case("course_early/" + which, got)
         assert got[0] == ("ok", (None, None))
         assert got[1]["avoid"] == (0, 0, {}, {})
 
@@ -401,17 +370,16 @@ def test_test_course_override_no_mirror_runs_the_sdk_loop():
     rng = random.Random(3)
     ship, others = _crowd(rng)
     fired = 0
-    answers, ref = [], []
+    answers = []
     for trial in range(30):
         _shuffle_crowd(ship, others, rng)
         inst = avoid_scenes._inst(ship)
         inst.fPredictionTime = _Seconds(inst.fPredictionTime)
-        got, want = _both_courses(inst, _oracle_course)
+        got = _engine_course(inst)
         answers.append(got)
-        ref.append(want)
         assert got[1]["avoid"][:3] == (0, 1, {"no_mirror": 1})
         fired += got[0][1][0] is not None
-    _case("course_no_mirror", answers, ref)
+    _case("course_no_mirror", answers)
     assert fired > 5, fired
 
 
@@ -435,19 +403,10 @@ def test_test_course_override_mod_path_runs_the_sdk(variant, monkeypatch):
             calls.append(1)
             return real(inst, *a)
         inst.__dict__["NeedToAvoid"] = own
-    if _recording():
-        # The frozen glue's own NeedToAvoid calls (recorded with its run).
-        state = appc_math._unit_vector_rng.getstate()
-        n = len(calls)
-        ref = (_course_calls(inst, lambda: _oracle_course()(inst)),
-               len(calls) - n)
-        appc_math._unit_vector_rng.setstate(state)
-    else:
-        ref = None
     n = len(calls)
-    got = _course_calls(inst, lambda: inst.TestCourseOverride())
+    got = _engine_course(inst)
     # The C's NeedToAvoid calls are the frozen glue's, in number.
-    _case("course_mod_path/" + variant, (got, len(calls) - n), ref)
+    _case("course_mod_path/" + variant, (got, len(calls) - n))
     assert got[1]["avoid"][:3] == (0, 1, {"not_stock": 1})
     if variant != "force_python":
         assert len(calls) > n

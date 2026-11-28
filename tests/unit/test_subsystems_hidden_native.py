@@ -40,9 +40,7 @@ from engine.appc.subsystems import CloakingSubsystem
 from engine.core import game
 from engine.rocks import density, far_tier
 from engine.systems import region_hooks
-from tests.helpers import contract_vectors as cv
-from tests.helpers import fire_diff, fire_glue_oracle, oracle_bodies, rowless
-from tests.helpers import fire_vectors
+from tests.helpers import fire_diff, fire_vectors, rowless
 from tests.helpers.native_push import setitem_pushed
 from tests.helpers import ship_members
 
@@ -104,37 +102,11 @@ def _belt_fills():
     return _h.combat_field_counts()["hidden_belt_fill"]
 
 
-#: far_tier.field_strength_at's chain, frozen (fire_glue_oracle).
-_FIELD_KEYS = ("far_tier.field_strength_at", "far_tier.source_strength",
-               "density.evaluate", "density.table_a")
-_FIELD_BUILT = {}
-
-
-def _oracle_field(obj):
-    """far_tier.field_strength_at(obj) as the frozen chain answers it."""
-    if not _FIELD_BUILT:
-        _FIELD_BUILT.update({k: fire_glue_oracle.build(k) for k in _FIELD_KEYS})
-    binder = oracle_bodies.Binder()
-    try:
-        for key in _FIELD_KEYS:
-            e = fire_glue_oracle._BY_KEY[key]
-            binder.bind(e.owner(), e.attr, _FIELD_BUILT[key])
-        return far_tier.field_strength_at(obj)
-    finally:
-        binder.restore()
-
-
-def _recording() -> bool:
-    """RECORD TIME ONLY: the frozen chain's answers are collected inline."""
-    return cv.recording(fire_vectors.FIRE_GLUE)
-
-
-def _case(name, got, ref):
+def _case(name, got):
     """`got` (the C's answers) held to case ``hidden/<name>`` of
-    tests/fixtures/fire_glue_vectors.json.gz (recorded from `ref`, the
-    frozen chain's)."""
-    fire_vectors.case(fire_vectors.FIRE_GLUE, "hidden/" + name,
-                      lambda: got, reference=lambda: ref)
+    tests/fixtures/fire_glue_vectors.json.gz (recorded from the frozen
+    Python chain's answers)."""
+    fire_vectors.case(fire_vectors.FIRE_GLUE, "hidden/" + name, lambda: got)
 
 
 class _Sets:
@@ -226,7 +198,7 @@ def test_pushed_belt_equals_the_cache_after_every_fill(sets):
     assert dump() == (None, nc.REF_NONE, None)
 
 
-# ── The answer equals the frozen oracle, scene by scene ─────────────────────
+# ── The answer equals the recorded Python answer, scene by scene ───────────
 
 def _scene(name, sets, mp):
     """Build `name`; returns (targets, expected answer for targets[0] or
@@ -317,15 +289,13 @@ def _scene(name, sets, mp):
 def test_native_equals_the_oracle(scene, sets, monkeypatch):
     targets, want = _scene(scene, sets, monkeypatch)
     before = _fallbacks()
-    answers, ref = [], []
+    answers = []
     for t in targets:
         got = _h.combat_subsystems_hidden_native(t)
         assert got is not None
-        if _recording():
-            ref.append(fire_glue_oracle.subsystems_hidden_py(t))
         answers.append(got)
         assert _h.combat_subsystems_hidden(t) is got
-    _case("scene/" + scene, answers, ref)
+    _case("scene/" + scene, answers)
     assert _h.combat_subsystems_hidden_native(targets[0]) is want
     # Stock inputs: no fallback (B13).
     assert _fallbacks() == before == dict.fromkeys(_HIDDEN_KEYS, 0)
@@ -337,8 +307,7 @@ def test_other_set_offset_reaches_the_tile(sets, monkeypatch):
     targets, _want = _scene("other_set_with_offset", sets, monkeypatch)
     got = _h.combat_field_strength_native(targets[0])
     assert got == 1.0
-    _case("other_set_field", got,
-          _oracle_field(targets[0]) if _recording() else None)
+    _case("other_set_field", got)
 
 
 def test_the_belt_fill_is_one_python_call_not_a_fallback(sets):
@@ -429,17 +398,14 @@ def test_seeded_points_match_bit_for_bit(seed, sets):
         e = _edge_point(rng, rng.choice(spheres))
         points.append(tuple(c - o for c, o in zip(e, view_off)))
     target = sets.ship(home, "T%d" % seed, base)
-    answers, ref = [], []
+    answers = []
     for p in points:
         target.SetTranslateXYZ(*p)
         got = _h.combat_field_strength_native(target)
         assert got is not None
-        if _recording():
-            ref.append((_oracle_field(target),
-                        fire_glue_oracle.subsystems_hidden_py(target)))
         answers.append((got, _h.combat_subsystems_hidden_native(target)))
     # Floats by hex: bit for bit.
-    _case("seeded/%d" % seed, answers, ref)
+    _case("seeded/%d" % seed, answers)
     assert _fallbacks() == dict.fromkeys(_HIDDEN_KEYS, 0)
 
 
@@ -491,13 +457,12 @@ def _fallback_scene(why, sets, mp):
 def test_each_fallback_is_counted_and_answers_like_python(why, sets,
                                                           monkeypatch):
     t = _fallback_scene(why, sets, monkeypatch)
-    ref = fire_glue_oracle.subsystems_hidden_py(t) if _recording() else None
     before = _fallbacks()
     assert _h.combat_subsystems_hidden_native(t) is None
     assert _fallbacks() == before
     got = _h.combat_subsystems_hidden(t)
     assert got is True           # the field hides it: native's [] would not
-    _case("fallback/" + why, got, ref)
+    _case("fallback/" + why, got)
     after = _fallbacks()
     assert after[why] == before[why] + 1
     assert {k: after[k] - before[k] for k in _HIDDEN_KEYS if k != why} == \
@@ -519,8 +484,6 @@ def test_a_belt_that_raises_is_swallowed_like_python(sets, monkeypatch):
     sets.view("Vesuvi5")
     target = sets.ship(v5, "Target", (0.0, 0.0, _V5_Z + 10.0))
     key = ("far_tier field_strength_at", "ZeroDivisionError")
-    ref = fire_glue_oracle.subsystems_hidden_py(target) if _recording() \
-        else None
     dev_mode.reset_swallowed()
     # The Python fold (far_tier's own, which fills the belt): swallowed.
     assert far_tier.field_strength_at(target) == 0.0
@@ -530,7 +493,7 @@ def test_a_belt_that_raises_is_swallowed_like_python(sets, monkeypatch):
     assert dev_mode.swallowed_counts().get(key) == 2
     got = _h.combat_subsystems_hidden(target)
     assert dev_mode.swallowed_counts().get(key) == 3
-    _case("belt_raises", got, ref)
+    _case("belt_raises", got)
     assert _fallbacks() == dict.fromkeys(_HIDDEN_KEYS, 0)
 
 
@@ -578,12 +541,11 @@ def test_tiles_changed_without_a_push_are_stale(change, sets, monkeypatch):
         pushed[0] = inside
     else:
         monkeypatch.setattr(far_tier, "_tiles", far_tier._UNSET)
-    ref = fire_glue_oracle.subsystems_hidden_py(t) if _recording() else None
     assert _h.combat_subsystems_hidden_native(t) is None
     before = _fallbacks()["hidden_source_stale"]
     got = _h.combat_subsystems_hidden(t)
     assert got is (change != "unset")
-    _case("stale/" + change, got, ref)
+    _case("stale/" + change, got)
     assert _fallbacks()["hidden_source_stale"] == before + 1
 
 
@@ -597,8 +559,7 @@ def test_a_source_field_that_is_not_a_number_is_stale(sets):
     assert _h.combat_field_dump()["tiles_ok"] is False
     before = _fallbacks()["hidden_source_stale"]
     got = _h.combat_subsystems_hidden(t)
-    _case("not_a_number", got,
-          fire_glue_oracle.subsystems_hidden_py(t) if _recording() else None)
+    _case("not_a_number", got)
     assert _fallbacks()["hidden_source_stale"] == before + 1
 
 

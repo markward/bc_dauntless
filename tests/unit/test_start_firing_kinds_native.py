@@ -119,9 +119,8 @@ def _act(kind, call=None, seen=None):
 def _pair(name, build, act_of, seen=None):
     """The engine run of one scene held to its recorded case `name` of
     tests/fixtures/fire_effect_vectors.json.gz; the engine run's effects."""
-    return fire_vectors.run_case(
-        fire_vectors.FIRE_EFFECT, name, build, act_of(seen),
-        reference=fire_vectors.oracle_run(build, act_of(None)))
+    return fire_vectors.run_case(fire_vectors.FIRE_EFFECT, name, build,
+                                 act_of(seen))
 
 
 def _gates_called(seen):
@@ -297,8 +296,8 @@ def test_the_prescan_never_reads_the_mirror_flag():
     def flag_off(w, mp):
         from tests.helpers.live_flag import LIVE
         mp.setattr(LIVE, "live", False)
-    fire_diff.run("engine", _build("phaser", flag_off),
-                  _act("phaser", seen=seen))
+    fire_diff.run(_build("phaser", flag_off),
+        _act("phaser", seen=seen))
     assert not any(seen.counts.values()), seen.counts
     assert _gates_called(seen) == [], seen.frames
 
@@ -307,8 +306,8 @@ def test_the_prescan_never_reads_the_mirror_flag():
 def test_stock_scenes_count_no_fallback(kind):
     for scenario in _STOCK_SCENARIOS:
         seen = _Seen()
-        fire_diff.run("engine", _build(kind, fire_diff.SCENARIOS[scenario]),
-                      _act(kind, seen=seen))
+        fire_diff.run(_build(kind, fire_diff.SCENARIOS[scenario]),
+            _act(kind, seen=seen))
         assert not any(seen.counts.values()), (scenario, seen.counts)
 
 
@@ -322,7 +321,7 @@ def test_the_seeded_fire_scene_counts_no_fallback(seed):
     def act(w, mp):
         steps(w, mp)
         counts.append(dict(nc.counts()["fire_fallbacks"]))
-    fire_diff.run("engine", fire_diff.fire_scene(seed), act, seed=seed)
+    fire_diff.run(fire_diff.fire_scene(seed), act, seed=seed)
     assert set(counts[0]) == _FALLBACK_KEYS
     assert not any(counts[0].values()), counts[0]
 
@@ -348,7 +347,7 @@ def test_a_patched_is_on_is_not_seen_by_the_tractor_fallback():
     def act(w, mp):
         _act("tractor", seen=seen)(w, mp)
         out["writes"] = _writes(_system(w, "tractor"))
-    fire_diff.run("engine", _build("tractor", patched), act)
+    fire_diff.run(_build("tractor", patched), act)
     assert seen.counts["prescan_target_row"] == 1, seen.counts
     assert hits == []
     assert out["writes"][0] is True, out          # _fire_held: it engaged
@@ -407,8 +406,8 @@ def test_a_patched_post_cant_fire_is_not_seen():
         mp.setattr(ws.TorpedoSystem, "_post_cant_fire",
                    lambda self: calls.append(self))
     for setup in ([], [_rowless_target]):
-        run = fire_diff.run("engine", _build(
-            "torpedo", _empty_finite_ammo, *setup, patched), _act("torpedo"))
+        run = fire_diff.run(_build(
+  "torpedo", _empty_finite_ammo, *setup, patched), _act("torpedo"))
         assert calls == []
         assert len(_cant_fire_events(run)) == 1, run["events"]
 
@@ -478,7 +477,7 @@ def test_descriptor_type_errors_name_the_function_as_python_does():
                 out.append(str(exc))
         w_args.append(out)
         return None
-    fire_diff.run("engine", _build("phaser"), act)
+    fire_diff.run(_build("phaser"), act)
     assert w_args[0] == [
         "_HeldFireWeaponSystem.StartFiring() takes from 1 to 3 positional "
         "arguments but 4 were given",

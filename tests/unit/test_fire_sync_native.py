@@ -44,14 +44,12 @@ from engine.appc import native_combat as nc
 from engine.appc.subsystems import CloakingSubsystem
 from engine.core import ids
 from engine.rocks import density, far_tier
-from tests.helpers import fire_diff, fire_glue_oracle, fire_vectors, rowless
+from tests.helpers import fire_diff, fire_vectors, rowless
 from tests.helpers.attr_view import AttrView
 from tests.helpers import ai_fields
 from tests.helpers import ship_members
 
 _h = importlib.import_module("_dauntless_host")
-
-SYNC_KEY = "ai_driver._sync_fire_script_target_subsystem"
 
 
 @pytest.fixture(autouse=True)
@@ -257,9 +255,8 @@ def _sync_act(w, mp):
 def _case(name, build, act):
     """The engine run held to its recorded case ``sync/<name>`` of
     tests/fixtures/fire_glue_vectors.json.gz; the engine run."""
-    return fire_vectors.run_case(
-        fire_vectors.FIRE_GLUE, "sync/" + name, build, act,
-        reference=fire_vectors.oracle_run(build, act))
+    return fire_vectors.run_case(fire_vectors.FIRE_GLUE, "sync/" + name,
+                                 build, act)
 
 
 SCENES = ["chosen", "stale_id", "dead_id", "never_registered_id",
@@ -418,22 +415,7 @@ def test_sync_is_a_builtin_under_its_name():
     assert ai_driver._sync_fire_script_target_subsystem is \
         _h.fire_sync_target_subsystem
     assert not hasattr(ai_driver, "_subsystem_belongs_to")
-    assert SYNC_KEY in fire_glue_oracle.PORTED
-    assert "ai_driver._subsystem_belongs_to" in fire_glue_oracle.PORTED
     assert "fire_sync_target_subsystem" in nc._REQUIRED_BINDINGS
-
-
-def test_the_differential_catches_a_mutated_sync():
-    """The oracle side runs the frozen body: a wrong one is seen."""
-    mutation = {SYNC_KEY: [
-        ("    if ship.GetTargetSubsystem() is not chosen:\n"
-         "        ship.SetTargetSubsystem(chosen)\n",
-         "    if ship.GetTargetSubsystem() is not chosen:\n"
-         "        ship.SetTargetSubsystem(None)\n")]}
-    engine = fire_diff.run("engine", _build("chosen"), _sync_act)
-    oracle = fire_diff.run("oracle", _build("chosen"), _sync_act,
-                           mutations=mutation)
-    assert engine != oracle
 
 
 def test_sync_enters_no_python_frame_on_a_stock_ship():
@@ -460,7 +442,7 @@ def test_sync_enters_no_python_frame_on_a_stock_ship():
         return (first, AttrView(w.galaxy).get("_target_subsystem"),
                 [_h.native_context()])
 
-    run = fire_diff.run("engine", _build("chosen"), act)
+    run = fire_diff.run(_build("chosen"), act)
     first, after, contexts = run["outcome"][1]
     assert first[0] == "sub" and after == ("NoneType", None)
     assert seen == []
@@ -599,7 +581,7 @@ def test_the_sync_pushes_the_engine_context():
         ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
         return list(w.contexts)
 
-    run = fire_diff.run("engine", build, act)
+    run = fire_diff.run(build, act)
     assert run["outcome"][1] == [("str", "engine")]
 
 
@@ -608,8 +590,8 @@ def test_the_fire_scene_takes_no_hidden_fallback():
     so the sync's native subsystems_hidden answers every call (B13; Task 6
     review, j0)."""
     for seed in range(6):
-        fire_diff.run("engine", fire_diff.fire_scene(seed),
-                      fire_diff.fire_scene_steps(4))
+        fire_diff.run(fire_diff.fire_scene(seed),
+            fire_diff.fire_scene_steps(4))
         fallbacks = nc.counts()["fire_fallbacks"]
         hidden = {k: n for k, n in fallbacks.items() if k.startswith("hidden_")}
         assert hidden == dict.fromkeys(hidden, 0), (seed, hidden)

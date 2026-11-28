@@ -156,7 +156,7 @@ def test_the_fire_binding_left_the_table():
     since C runtime phase 2 Task 18 GetTargetRating and TestCourseOverride,
     are the host's own callables (ai_optimized's _BINDINGS table is gone).
     The bindings stay for direct callers (tests/helpers/ai_memo_child.py
-    calls combat_ai_fire_update; the frozen oracles the other two)."""
+    calls them)."""
     assert not hasattr(ai_optimized, "_bindings")
     assert not hasattr(ai_optimized, "_BINDINGS")
     assert not hasattr(ai_optimized, "_fire_update")
@@ -224,8 +224,7 @@ def _both(name, build, act, seed):
     """The engine run held to its recorded case ``fire_update/<name>`` of
     tests/fixtures/fire_glue_vectors.json.gz; the engine run."""
     return fire_vectors.run_case(
-        fire_vectors.FIRE_GLUE, "fire_update/" + name, build, act, seed=seed,
-        reference=fire_vectors.oracle_run(build, act, seed))
+        fire_vectors.FIRE_GLUE, "fire_update/" + name, build, act, seed=seed)
 
 
 @pytest.mark.parametrize("shape", _SHAPES)

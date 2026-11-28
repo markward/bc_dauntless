@@ -57,31 +57,6 @@ def test_the_launch_names_are_the_c_doors():
     assert isinstance(ws._projectile_modules, dict)
 
 
-def test_the_frozen_k1_entry_calls_the_c_refresh():
-    """CC-2: the frozen K1 oracle's `_k1_entry` (tests/helpers/
-    start_firing_oracle.py) reads `_refresh_stale_launches`, a name the
-    port deleted, from its own globals -- the launch cache's C refresh --
-    and every other name from native_combat's live globals, at call time."""
-    from tests.helpers import start_firing_oracle as sfo
-    fn = sfo.build("native_combat._k1_entry")
-    g = fn.__globals__
-    assert g["_refresh_stale_launches"] is _h.launch_refresh_stale_launches
-    assert "_refresh_stale_launches" in dict.keys(g)
-    assert g["drain"] is nc.drain
-    # (bound in the overlay to THE DRAIN's C: T20 slice 20-F2, CC-2)
-    assert g["drain"] is _h.combat_drain
-    assert "drain" in dict.keys(g)
-    assert g["resolve_stale_part_slots"] is nc.resolve_stale_part_slots
-    # (bound in the overlay to the C sweep: T20 slice 20-I3a, CC-2)
-    assert g["resolve_stale_part_slots"] is _h.part_resolve_stale
-    assert "resolve_stale_part_slots" in dict.keys(g)
-    # The overlay reads the live name at the call, a patch included.
-    with pytest.MonkeyPatch.context() as mp:
-        mark = object()
-        mp.setattr(nc, "_require_live", mark)
-        assert g["_require_live"] is mark
-
-
 # ── tube_launch_params: the C port (I2-2) ──────────────────────────────────
 
 def _tube_launch_params_py(mod):

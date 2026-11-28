@@ -59,17 +59,17 @@ def scenario_case(scenario, kind):
     build, act = _scenario(scenario, kind)
     return fire_vectors.run_case(
         fire_vectors.FIRE_EFFECT, "start_firing/%s/%s" % (kind, scenario),
-        build, act, reference=fire_vectors.oracle_run(build, act))
+        build, act)
 
 
 def _scenario_run(scenario, kind):
     build, act = _scenario(scenario, kind)
-    return fire_diff.run("engine", build, act)
+    return fire_diff.run(build, act)
 
 
 def _scene_run(seed):
-    return fire_diff.run("engine", fire_diff.fire_scene(seed),
-                         fire_diff.fire_scene_steps(40), seed=seed)
+    return fire_diff.run(fire_diff.fire_scene(seed),
+               fire_diff.fire_scene_steps(40), seed=seed)
 
 
 # ── The runs equal their recorded cases ─────────────────────────────────────
@@ -91,7 +91,7 @@ def test_seeded_fire_scene_oracle_equals_live(seed):
     act = fire_diff.fire_scene_steps(40)
     fire_vectors.run_case(
         fire_vectors.FIRE_EFFECT, "fire_scene/%d" % seed, build, act,
-        seed=seed, reference=fire_vectors.oracle_run(build, act, seed))
+        seed=seed)
 
 
 def test_the_recorded_fire_scenes_are_the_seeds_run():
@@ -115,7 +115,7 @@ def test_the_harness_is_deterministic():
 
 def test_only_fire_fallbacks_is_left_out_of_the_counters():
     """fire_fallbacks (B13: which path a native body took, never counted by
-    the oracle's Python bodies) is no effect. Every other counter is
+    the frozen Python bodies) is no effect. Every other counter is
     compared. (The scalar push's counter, fast_pushes, went with the
     descriptors: T20 slice 20-G1.)"""
     counts = _scenario_run("nothing", "phaser")["effects"]["nc"]

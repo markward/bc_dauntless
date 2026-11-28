@@ -352,10 +352,10 @@ _MEMO_KEY_TYPES = (bool, int, float, str, type(None))
 # It is C (native App layer Stage 5b, Task 7; spec 2026-11-16-native-app-
 # stage5b-fire-design.md B8): host_bindings.cc, namespace firesync, which
 # documents what it reads in place. The name stays: the native walk loads
-# this global and calls it (5a R8 ii), and tests patch it. The Python body
-# and _subsystem_belongs_to are frozen in tests/helpers/fire_glue_oracle.py,
-# the reference the effect differential (tests/unit/test_fire_sync_native.py)
-# holds it to. It prints nothing: a per-transition dev log here buried every
+# this global and calls it (5a R8 ii), and tests patch it. The deleted Python
+# body's (and _subsystem_belongs_to's) effects are recorded in
+# tests/fixtures/fire_glue_vectors.json.gz (sync/*), which
+# tests/unit/test_fire_sync_native.py holds it to. It prints nothing: a per-transition dev log here buried every
 # other diagnostic (test_ai_driver_subsystem_target_sync.py); the AI
 # Inspector reports target_subsystem per ship on demand. Bound through
 # _aitree, the module's one stale-binding helper (defined here, above its

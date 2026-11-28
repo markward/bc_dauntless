@@ -23,7 +23,6 @@ that a session ran and that it ran in C.
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import ast
-import contextlib
 import inspect
 import io
 import sys
@@ -42,15 +41,14 @@ from engine.appc.math import TGPoint3
 from engine.core import frame_profiler as fp
 from tests.helpers import fire_diff, fire_vectors, game_clock
 from tests.helpers import hit_present_spy
-from tests.helpers import oracle_k1_glue as _glue
 
 
 def _k1_stack():
-    """THE K1 COMPUTE STACK on either side: the C one (the engine's,
-    kernel_session.h; T20 slice 20-Z) and the frozen Python list the
-    oracle's bodies keep (one of the two is always empty)."""
-    return [list(e) for e in _h.test_k1_compute_stack()] + \
-        [list(e) for e in _glue._k1_compute]
+    """THE K1 COMPUTE STACK: the C one (kernel_session.h; T20 slice 20-Z).
+    (The frozen Python bodies the vectors were recorded from kept a Python
+    list; their entries were counted here too, so the recorded lengths are
+    the same.)"""
+    return [list(e) for e in _h.test_k1_compute_stack()]
 
 #: The bindings this task adds (native_combat._REQUIRED_BINDINGS).
 _BINDINGS = ("combat_k1_session_system", "combat_k1_session_tractor",
@@ -58,17 +56,13 @@ _BINDINGS = ("combat_k1_session_system", "combat_k1_session_tractor",
 
 
 def _replaced_codes() -> dict:
-    """{code: name} of the Python the C session stands in for."""
-    # (T20 slice 20-Z: the deleted Python's frozen copies, which only the
-    # oracle side's bodies call: tests/helpers/oracle_k1_glue.py.)
+    """{code: name} of the Python the C session stands in for (the K1
+    compute stack and the clocks' Python is deleted: T20 slice 20-Z)."""
     codes = {
-        _glue._k1_compute_enter.__code__: "_k1_compute_enter",
-        _glue._k1_compute_exit.__code__: "_k1_compute_exit",
-        _glue._k1_clocks.__code__: "_k1_clocks",
         effect_queue.session.__wrapped__.__code__: "effect_queue.session",
     }
     # The live session_ended is the C drain's since Stage 9+10 Task D4 (no
-    # code object, never a Python frame); the oracle's, when installed, is.
+    # code object, never a Python frame).
     ended = getattr(effect_queue.session_ended, "__code__", None)
     if ended is not None:
         codes[ended] = "effect_queue.session_ended"
@@ -109,8 +103,7 @@ def _pair(name, build, act, *, session=True, seed=0):
     on_engine, records = set(), []
     want = fire_vectors.run_case(
         fire_vectors.FIRE_GLUE, "k1/" + name, build,
-        _watched(act, on_engine, records), seed=seed,
-        reference=fire_vectors.oracle_run(build, _watched(act, set()), seed))
+        _watched(act, on_engine, records), seed=seed)
     assert on_engine == set(), on_engine
     if session:
         assert records[-1] > 0, records         # a K1 session ran
@@ -446,45 +439,35 @@ def test_no_row_system_is_a_logged_no_fire():
     assert text[1].count("no_fire no_row") == 1, text
 
 
-@pytest.mark.parametrize("side", ["engine", "oracle"])
-def test_a_session_before_configure_raises(side):
+def test_a_session_before_configure_raises():
     """Stage 7a (spec §2.4; our design): configure() runs in setup_sdk,
     before the first load, so the session no longer makes the mirror live
     itself. Before configure() each of its three entries raises, naming
     configure(), and the mirror stays unconfigured; the tractor's engage
     intent is written first, as before."""
-    from tests.helpers import start_firing_oracle
     nc._unconfigure()
     phasers = ws.PhaserSystem("Phasers")
     tractor = ws.TractorBeamSystem("Tractors")
     target = object()
-    with contextlib.ExitStack() as stack:
-        if side == "oracle":
-            stack.enter_context(start_firing_oracle.installed())
-        for call in (lambda: nc.k1_system(phasers, 0.0),
-                     lambda: nc.k1_tractor_start(tractor, target, None),
-                     lambda: nc._k1_entry([])):
-            with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
-                call()
+    for call in (lambda: nc.k1_system(phasers, 0.0),
+                 lambda: nc.k1_tractor_start(tractor, target, None),
+                 lambda: nc._k1_entry([])):
+        with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+            call()
     assert nc._h.combat_live() is False
     assert _sm.get(tractor, '_fire_held') is True and _sm.get(tractor, '_held_target') is target
 
 
-@pytest.mark.parametrize("side", ["engine", "oracle"])
-def test_the_flag_down_is_not_configured_on_either_side(side):
-    """Both sides test the flag the same way (Stage 7a Task 5, review L1):
-    THE LIVE FLAG (row_register.h; T20 slice 20-Z) is the C session's
-    require_configured and the oracle's `_require_live` alike, so with it
-    down both raise instead of running the session on one side only (a C
-    bool holds no truthy stand-in: tests/unit/test_native_enabled_is_true.py)."""
-    from tests.helpers import start_firing_oracle
+def test_the_flag_down_is_not_configured_on_either_side():
+    """THE LIVE FLAG (row_register.h; T20 slice 20-Z) is the C session's
+    require_configured (Stage 7a Task 5, review L1: the frozen Python
+    body's `_require_live` tested it the same way): with it down the
+    session raises instead of running (a C bool holds no truthy stand-in:
+    tests/unit/test_native_enabled_is_true.py)."""
     nc._unconfigure()
     phasers = ws.PhaserSystem("Phasers")
-    with contextlib.ExitStack() as stack:
-        if side == "oracle":
-            stack.enter_context(start_firing_oracle.installed())
-        with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
-            nc.k1_system(phasers, 0.0)
+    with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+        nc.k1_system(phasers, 0.0)
 
 
 def test_tractor_start_writes_intent_before_the_session():

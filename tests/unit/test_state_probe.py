@@ -118,11 +118,6 @@ _SCENE_FILES = ("golden_fight.py", "motion_fight.py", "k1_fight.py",
                 "p2_world.py", "p2_motion_scenes.py", "p2_travel_scenes.py",
                 "p2_parts_scenes.py", "p2_ai_scenes.py",
                 "p2_object_scenes.py", "p2_small_scenes.py")
-#: tests/helpers/start_firing_oracle.py is left out on purpose: its bodies
-#: are TEXT that oracle_bodies recompiles with the live engine module's
-#: globals (and compares with the live text), so they cannot name the probe;
-#: its evolution rule says a port that deletes a field they read replaces
-#: the body in the port's commit.
 _ORACLE_FILES = tuple(sorted(
     os.path.basename(p) for p in glob.glob(os.path.join(_HELPERS,
                                                         "oracle_*.py")))
@@ -207,10 +202,7 @@ _ALLOWED = {
     ("golden_fight.py", "scene_like.__dict__"),
     # A module's private (the native bindings), not an object's field.
     ("host_frame_fight.py", "gf.nc._h"),
-    # Modules' and the compile namespace's dicts, a module's class.
-    ("oracle_bodies.py", "getattr(mod, self.cls)"),
-    ("oracle_bodies.py", "self.owner_module().__dict__"),
-    ("oracle_bodies.py", "ns['__oracle_holder__'].__dict__"),
+    # A module's dict.
     ("oracle_slot_getters.py", "app_module.__dict__"),
     # (effect_split's sound spies wrapped the deleted `_play_fire_sfx` /
     # `_stop_loop_sound`: the drain's delivery stub since C runtime phase 2

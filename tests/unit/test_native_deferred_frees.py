@@ -39,7 +39,6 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from tests.helpers.oracle_k1_glue import _k1_clocks as _glue_clocks
 from tests.helpers import obj_members  # noqa: E402
 
 _INDEX_MASK = 0xFFFFFFFF
@@ -151,9 +150,10 @@ def test_a_pending_handle_is_not_reused_before_the_drain():
 
 def test_no_drain_while_a_kernel_session_is_open():
     nc.configure({})
+    # The K1 entry's clocks (its drain has nothing to do yet).
+    t, use_memo, drift = _h.combat_k1_session_entry([])
     obj = _object()
     h = handle_of(obj)
-    t, use_memo, drift = _glue_clocks()
     _h.combat_k1_begin_pump([], 1.0 / 60.0, t, use_memo, drift)
     try:
         assert _h.combat_k1_depth() == 1
@@ -648,9 +648,10 @@ def test_a_drain_skipped_at_the_tick_boundary_by_an_open_session_is_logged(
     a drain skipped there says so, once."""
     from engine import host_loop
     nc.configure({})
+    # The K1 entry's clocks (its drain has nothing to do yet).
+    t, use_memo, drift = _h.combat_k1_session_entry([])
     obj = _object()
     h = handle_of(obj)
-    t, use_memo, drift = _glue_clocks()
     _h.combat_k1_begin_pump([], 1.0 / 60.0, t, use_memo, drift)
     try:
         _forget(obj)

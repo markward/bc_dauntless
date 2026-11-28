@@ -239,8 +239,8 @@ _PHASE_FALLBACK = [0]
 # instance the SDK would run unchanged (ai_native.preprocessor_is_stock on
 # the three methods below) whose NeedToAvoid's module still holds the
 # engine's App and the stock math [SDK-forced]; anything else runs the SDK
-# method itself. The deleted Python wrapper and body are frozen in
-# tests/helpers/preprocessor_glue_oracle.py.
+# method itself. The deleted Python wrapper and body's answers are recorded
+# in tests/fixtures/fire_glue_vectors.json.gz (preproc/*).
 
 #: The preprocessor methods the native path replaces or calls.
 _AVOID_METHODS = ("TestCourseOverride", "NeedToAvoid", "AvoidObjects")
@@ -725,7 +725,8 @@ def _wrap_non_lethal(instance):
 # -- the candidate step, the sensor gate's wrapper and its fallback, which
 # all call self.GetTargetRating -- stays the SDK's. Anything the native call
 # cannot answer exactly runs the SDK body for that call. The deleted Python
-# wrapper is frozen in tests/helpers/preprocessor_glue_oracle.py.
+# wrapper's answers are recorded in tests/fixtures/fire_glue_vectors.json.gz
+# (preproc/*).
 
 #: The preprocessor methods the native path replaces or calls.
 _SELECT_METHODS = ("GetTargetRating",)

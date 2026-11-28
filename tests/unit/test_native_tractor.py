@@ -526,10 +526,10 @@ def test_the_kernel_and_driver_tractor_row_no_fires_sum_and_say_their_why(
     N3, N4): counts()["k1_no_fire"] is the kernel's count PLUS the driver's
     for the one why both count (tractor_row), never either alone; the
     kernel's why is logged once under the key ("k1_no_fire", why) with its
-    text (the deleted _K1_NO_FIRE_TEXT, frozen in oracle_k1_glue) and the
-    driver's later one says nothing (the key is logged)."""
+    text (kernel_session.cc's table, the deleted Python _K1_NO_FIRE_TEXT's)
+    and the driver's later one says nothing (the key is logged)."""
     import _dauntless_host as _h
-    from tests.helpers import once_log, oracle_k1_glue
+    from tests.helpers import once_log
     g, v = world.ships["Galaxy"], world.ships["Vorcha"]
     tractors = g.GetTractorBeamSystem()
     tractors.StartFiring(v)
@@ -543,7 +543,6 @@ def test_the_kernel_and_driver_tractor_row_no_fires_sum_and_say_their_why(
     _h.combat_k1_no_fire("tractor_row", "a driver-side tractor no-fire")
     assert nc.counts()["k1_no_fire"]["tractor_row"] == before + 2
     lines = [m for k, m in seen if k == ("k1_no_fire", "tractor_row")]
-    text = oracle_k1_glue._K1_NO_FIRE_TEXT["tractor_row"]
-    assert lines[0] == ("fire control: %s -- does not fire (no_fire "
-                        "tractor_row)" % text), lines
+    assert lines[0] == ("fire control: a tractor walk the mirror cannot "
+                        "read -- does not fire (no_fire tractor_row)"), lines
     assert ("k1_no_fire", "tractor_row") in once_log.keys()

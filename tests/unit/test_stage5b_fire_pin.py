@@ -225,7 +225,7 @@ _GONE = frozenset({
     (_NC, "_k1_compute_enter"),
     (_NC, "_k1_compute_exit"),
     # (20-Z) the SDK routes' clocks are the C entry's replicas; the Python
-    # copy is frozen in tests/helpers/oracle_k1_glue.py.
+    # copy is deleted.
     (_NC, "_k1_clocks"),
     (_NC, "now"),
 })

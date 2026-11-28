@@ -8714,8 +8714,9 @@ PyMethodDef g_row_object_def = {
 // ── The K1 session, natively (engine/appc/native_combat.py; Stage 5b B4) ────
 // native_combat's k1_system, k1_tractor_start, _k1_entry, run_k1 and _run_k1
 // with effect_queue.session / session_ended around the run, statement for
-// statement (frozen in tests/helpers/start_firing_oracle.py; the Python
-// names are one-statement forwarders to the bindings below). Python is
+// statement (the deleted Python's effects are recorded in tests/fixtures/
+// fire_glue_vectors.json.gz, k1/*; the Python names are one-statement
+// forwarders to the bindings below). Python is
 // called only when there is work:
 //   * the entry: RuntimeError unless `_enabled` is exactly True (configured,
 //     Stage 7a: nothing makes the mirror live lazily any more);
@@ -9314,8 +9315,9 @@ PyObject* entry_fn(PyObject*, PyObject* ships) {
 PyMethodDef system_def = {
     "combat_k1_session_system",
     cxx_errors::meth<&system_fn>(), METH_FASTCALL,
-    "combat_k1_session_system(system, dt): native_combat.k1_system's body (frozen in "
-    "tests/helpers/start_firing_oracle.py): StartFiring's immediate update as one session."};
+    "combat_k1_session_system(system, dt): native_combat.k1_system's body (its deleted "
+    "Python's effects: tests/fixtures/fire_glue_vectors.json.gz): StartFiring's immediate "
+    "update as one session."};
 PyMethodDef tractor_def = {
     "combat_k1_session_tractor",
     cxx_errors::meth<&tractor_fn>(), METH_FASTCALL,
@@ -9366,8 +9368,8 @@ PyObject* can_fire(PyObject* weapon) { return k1session::sdk_can_fire_fn(nullptr
 // "tractor"). Python callers reach it through the MRO as before -- an
 // unbound `WeaponSystem.StartFiring(phasers, t)` runs the base kind -- and
 // see a class or instance patch of StartFiring as Python does. All four run
-// ONE body, start_firing(sys, target, offset, kind) (the frozen Python
-// bodies: tests/helpers/start_firing_oracle.py), which pushes
+// ONE body, start_firing(sys, target, offset, kind) (the deleted Python
+// bodies' effects: tests/fixtures/fire_effect_vectors.json.gz), which pushes
 // nativectx::kEngine:
 //   * the held kind's `target is None` bail; the tractor's `not self.IsOn()
 //     or target is None` bail, in that order (IsOn as `_is_on`);
@@ -9899,8 +9901,8 @@ PyObject* descriptor_fn(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 
 #define DAUNTLESS_STARTFIRING_DOC(what)                                              \
     "StartFiring($self, /, target=None, offset=None)\n--\n\n" what                     \
-    " (one C body: host_bindings.cc, namespace startfire; frozen in "                  \
-    "tests/helpers/start_firing_oracle.py)."
+    " (one C body: host_bindings.cc, namespace startfire; the deleted Python "         \
+    "bodies' effects: tests/fixtures/fire_effect_vectors.json.gz)."
 
 PyMethodDef descriptor_defs[kKinds] = {
     {"StartFiring",
@@ -13395,8 +13397,8 @@ PyMethodDef kDefs[] = {
 // _dauntless_host.make_fire_update(base) is the `Update` the engine's
 // FireScript class (ai_optimized._non_lethal_class(FireScript),
 // "FireScript_NonLethal") holds. It is the deleted Python wrapper and its
-// _fire_update (ai_optimized.py, frozen in tests/helpers/fire_glue_oracle.py)
-// statement for statement:
+// _fire_update (ai_optimized.py; their effects are recorded in tests/fixtures/
+// fire_glue_vectors.json.gz, fire_update/*) statement for statement:
 //   1. the call shape: one argument after self, or exactly dEndTime=; any
 //      other runs base.Update(self, *args, **kwargs) (its TypeError), noted
 //      ("fire", "python", "no_mirror");
@@ -13804,7 +13806,8 @@ bool ready() {
     t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_HAVE_VECTORCALL |
                  Py_TPFLAGS_METHOD_DESCRIPTOR;
     t.tp_doc = "FireScript's Update for the engine's FireScript class (host_bindings.cc, "
-               "namespace fireupd; frozen in tests/helpers/fire_glue_oracle.py).";
+               "namespace fireupd; the deleted Python's effects: "
+               "tests/fixtures/fire_glue_vectors.json.gz).";
     t.tp_vectorcall_offset = offsetof(FireUpdate, vectorcall);
     t.tp_call = PyVectorcall_Call;
     t.tp_descr_get = cxx_errors::guarded<&descr_get>;
@@ -13868,8 +13871,9 @@ PyMethodDef rng_draws_def = {
 // the `TestCourseOverride` of its AvoidObstacles class
 // (ai_optimized._phased_avoidance_class, "PhasedAvoidObstacles"). Each is
 // the deleted Python wrapper (and, for the avoidance, the deleted
-// _native_test_course_override body), frozen in tests/helpers/
-// preprocessor_glue_oracle.py, statement for statement, as fireupd is
+// _native_test_course_override body; their answers are recorded in tests/
+// fixtures/fire_glue_vectors.json.gz, preproc/*), statement for statement,
+// as fireupd is
 // FireScript's:
 //   1. the call binds as the Python def did: `(self, pTarget)` /
 //      `(self)`, positional or keyword, CPython 3.11's checks in its order
@@ -14412,13 +14416,13 @@ bool ready() {
     if (done) return true;
     if (!ready_one(RatingType, "_dauntless_host.TargetRating",
                    "SelectTarget's GetTargetRating for the engine's SelectTarget class "
-                   "(host_bindings.cc, namespace ppentry; frozen in "
-                   "tests/helpers/preprocessor_glue_oracle.py)."))
+                   "(host_bindings.cc, namespace ppentry; the deleted Python's answers: "
+                   "tests/fixtures/fire_glue_vectors.json.gz)."))
         return false;
     if (!ready_one(CourseType, "_dauntless_host.CourseOverride",
                    "AvoidObstacles' TestCourseOverride for the engine's AvoidObstacles class "
-                   "(host_bindings.cc, namespace ppentry; frozen in "
-                   "tests/helpers/preprocessor_glue_oracle.py)."))
+                   "(host_bindings.cc, namespace ppentry; the deleted Python's answers: "
+                   "tests/fixtures/fire_glue_vectors.json.gz)."))
         return false;
     done = true;
     return true;
@@ -14547,7 +14551,8 @@ int read(PyObject* obj, PyObject** out, std::int64_t* row) {
 
 // ── subsystems_hidden native (Stage 5b, spec B9 and its §7.2 amendment) ─────
 // combat_subsystems_hidden(obj) answers sensor_media.subsystems_hidden(obj)
-// (the frozen copy is tests/helpers/fire_glue_oracle.py) for the AI's
+// (its frozen copy's answers are recorded in tests/fixtures/
+// fire_glue_vectors.json.gz, hidden/*) for the AI's
 // target-subsystem sync, in its order:
 //   1. sensor_detection.is_hidden_by_cloak: the kernel's (sensor_detect.h),
 //      its counters bumped where the Python bumps them;
@@ -15443,8 +15448,9 @@ PyMethodDef field_native_def = {
 // ai_driver._sync_fire_script_target_subsystem IS fire_sync_target_subsystem
 // (the module binds the name to it, for Python callers); the AI walk calls
 // its C function directly (host_bindings.h fire_sync; OVR-1 slice 3e).
-// The body is the frozen Python one (tests/helpers/fire_glue_oracle.py),
-// statement for statement, with its reads made in place:
+// The body is the deleted Python one (its effects are recorded in tests/
+// fixtures/fire_glue_vectors.json.gz, sync/*), statement for statement, with
+// its reads made in place:
 //   * the FireScript gate (`lWeapons`, `idTargetedSubsystem` in __dict__),
 //     kept for direct callers;
 //   * pCodeAI -> ship: the record's `_ship` (ai_get_ship, the C GetShip)

@@ -4,7 +4,8 @@ slice 2.1; plan docs/superpowers/plans/2026-11-27-c-runtime-p2-hygiene.md).
 The Stage 5b fire chain's frozen oracles (StartFiring and the K1 session,
 the FireScript glue, the preprocessor glue) were recorded here while they
 still agreed with the C (tests/helpers/contract_vectors.py
-``oracle_case``), and then deleted. Two files, one format each:
+``oracle_case``; recorded at dd8869fda, the recording commit 9b5cc0210),
+and then deleted. Two files, one format each:
 
 * ``tests/fixtures/fire_effect_vectors.json.gz`` (``fire_effect/1``): the
   start-firing world's effect traces (tests/helpers/fire_diff.py: the
@@ -29,8 +30,8 @@ fire_diff run, reduced by :func:`digest` to keep each file near 1 MB:
 * everything else (the outcome, events, owned fields, latch, counters, PS
   codes, the sync's lock) is stored in full.
 
-Once the oracles are deleted the files are replay only: a recording run
-with no reference raises (a re-record needs Mark's consent). A TEST helper;
+REPLAY ONLY: with the oracles deleted there is no reference, so a
+recording run raises (a re-record needs Mark's consent). A TEST helper;
 our design throughout.
 """
 from __future__ import annotations
@@ -113,17 +114,17 @@ def digest(run) -> dict:
 
 def run_case(target, name, build, act, *, seed=0, reference=None,
              also=None):
-    """Today's engine run of one fire_diff scene (``fire_diff.run("engine",
-    build, act, seed=seed)``) held to case `name` of `target` by its
+    """Today's engine run of one fire_diff scene (``fire_diff.run(build,
+    act, seed=seed)``) held to case `name` of `target` by its
     :func:`digest`; returns the raw run for the caller's own assertions.
-    `reference` (record time only): the frozen oracle's raw run. `also`:
-    ``(live, reference)`` thunks read after each side's run, whose values
-    are held with it (the case is then ``{"run": ..., "also": ...}``; the
-    reference thunk is None after the oracles)."""
+    `reference` (record time only, so None now): the frozen oracle's raw
+    run. `also`: ``(live, reference)`` thunks read after each side's run,
+    whose values are held with it (the case is then ``{"run": ...,
+    "also": ...}``; the reference thunk is None now)."""
     box = []
 
     def live():
-        box.append(fire_diff.run("engine", build, act, seed=seed))
+        box.append(fire_diff.run(build, act, seed=seed))
         if also is None:
             return digest(box[-1])
         return {"run": digest(box[-1]), "also": canonical(also[0]())}
@@ -154,8 +155,3 @@ def stored(target, name):
         raise AssertionError("%s has no case %r" % (target.name, name))
     return cases[name]
 
-
-def oracle_run(build, act, seed=0):
-    """RECORD TIME ONLY: the frozen oracles' run of a fire_diff scene, as a
-    `reference` thunk (deleted with the oracles)."""
-    return lambda: fire_diff.run("oracle", build, act, seed=seed)

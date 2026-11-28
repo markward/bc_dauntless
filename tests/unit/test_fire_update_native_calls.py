@@ -38,7 +38,8 @@ from engine.appc.ai import PreprocessingAI_Create
 from tests.helpers import fire_diff, rowless
 from tests.helpers import sub_members as _sm
 
-#: Steps of the seeded fire scene (0.2 s each), as the oracle tests run it.
+#: Steps of the seeded fire scene (0.2 s each), as the fire Update vector
+#: tests run it.
 _STEPS = 40
 
 _GATES = ("installed", "not_installed", "foreign_wrapper")
@@ -115,12 +116,12 @@ def _without_ai_native(run):
 @pytest.mark.parametrize("seed", range(8))
 def test_seeded_update_effects_match(gate, seed):
     sdk_seen, nat_seen = {}, {}
-    want = fire_diff.run("engine", _gated_scene(seed, gate, True),
-                         _steps_watching_target_visible(_STEPS, sdk_seen),
-                         seed=seed)
-    got = fire_diff.run("engine", _gated_scene(seed, gate, False),
-                        _steps_watching_target_visible(_STEPS, nat_seen),
-                        seed=seed)
+    want = fire_diff.run(_gated_scene(seed, gate, True),
+               _steps_watching_target_visible(_STEPS, sdk_seen),
+               seed=seed)
+    got = fire_diff.run(_gated_scene(seed, gate, False),
+              _steps_watching_target_visible(_STEPS, nat_seen),
+              seed=seed)
     fallbacks = dict(nc.counts()["fire_fallbacks"])
     a, b = _without_ai_native(want), _without_ai_native(got)
     assert b == a, fire_diff.first_difference(b, a)
@@ -609,7 +610,7 @@ def test_update_enters_no_engine_frame_on_a_stock_fight(seed, variant):
 
     _h.ai_memo_force_off(variant == "stub_memos_off")
     try:
-        run = fire_diff.run("engine", build, act, seed=seed)
+        run = fire_diff.run(build, act, seed=seed)
     finally:
         _h.ai_memo_force_off(False)
     assert run["outcome"][0] == "ok", run["outcome"]
