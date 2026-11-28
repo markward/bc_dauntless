@@ -3486,6 +3486,8 @@ int forget_deleted_all(PyObject* objs) {
 }
 
 PyObject* py_forget_deleted_all(PyObject*, PyObject* objs) {
+    // THE MAIN-THREAD RULE first (slice 1.3): nothing marked, nothing read.
+    if (dauntless::host::store_offmain::check_main("object_forget_deleted_all") < 0) return nullptr;
     if (forget_deleted_all(objs) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -3569,6 +3571,9 @@ PyObject* py_release_attached_ids(PyObject*, PyObject* objs) {
 // (no notice), sparing a ship a playing WarpSequence holds when asked; then
 // each set's own id.
 PyObject* py_forget_with_sets(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // THE MAIN-THREAD RULE first (slice 1.3): no set read, nothing released.
+    if (dauntless::host::store_offmain::check_main("object_forget_deleted_with_sets") < 0)
+        return nullptr;
     if (!nargs_is("forget_deleted_with_sets", nargs + 1, 3, 3)) return nullptr;
     PyObject* sets = args[0];
     const int spare = PyObject_IsTrue(args[1]);

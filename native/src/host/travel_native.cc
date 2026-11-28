@@ -1823,6 +1823,8 @@ void install_dash(py::module_& m) {
     m.def("dash_start_set_course",
           [writes](py::object player, py::object dest_set, py::object placement_name,
                    py::object queues, py::object button, py::object course) {
+              // The thread first (slice 1.3): `writes` checks a player only.
+              dauntless::host::store_offmain::require_main("dash_start_set_course");
               writes(player, "dash_start_set_course");
               return dash_start_set_course(player, dest_set, placement_name, queues, button,
                                            course);
@@ -2743,7 +2745,10 @@ void install(py::module_& m) {
 
     m.def(
         "warp_set_system_bodies",
-        [](std::int64_t sys, py::object bodies) { set_system_bodies(sys, bodies.ptr()); },
+        [](std::int64_t sys, py::object bodies) {
+            dauntless::host::store_offmain::require_main("warp_set_system_bodies");
+            set_system_bodies(sys, bodies.ptr());
+        },
         py::arg("system_id"), py::arg("bodies"),
         "A mapped system's bodies, [(name, (x, y, z), radius)] in map order, by its interned "
         "id (set_frames.h's frame push: resolve.map_of(system).bodies): the flights' "
@@ -2887,6 +2892,7 @@ void install(py::module_& m) {
           "engine's slide began or ended); None: nothing. Main thread only.");
     m.def("warp_silence_ship_weapons",
           [](py::object ship) {
+              dauntless::host::store_offmain::require_main("warp_silence_ship_weapons");
               if (silence_ship_weapons(ship.ptr()) < 0) throw py::error_already_set();
           },
           py::arg("ship"),

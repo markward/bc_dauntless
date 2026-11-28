@@ -4506,6 +4506,9 @@ struct TickOps {
 };
 
 PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // The walk's thread first, before the arity check (the hygiene phase,
+    // slice 1.3: the re-review's order).
+    if (require_main_walk() < 0) return nullptr;
     if (nargs != 2 || !PyDict_Check(args[1])) {
         PyErr_SetString(PyExc_TypeError, "aitree_tick_all(game_time, globals: dict)");
         return nullptr;
@@ -4513,7 +4516,6 @@ PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     const TickOps tick_ops;
     // Before the roster, which has touched no walk state yet.
     if (require_configured() < 0) return nullptr;
-    if (require_main_walk() < 0) return nullptr;
     PyObject* r;
     try {
         r = tick_all_impl(args[0], args[1]);

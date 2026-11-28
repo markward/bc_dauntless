@@ -231,10 +231,11 @@ def test_a_non_float_life_is_subtracted_written_and_compared_in_python(
 
 
 def test_off_the_main_thread_the_walk_is_refused_every_time():
-    """C2 review m2, since C runtime phase 2 Task 8 fix round 1: off the
-    main thread the walk's record write is refused (THE MAIN-THREAD RULE,
-    objects_native.h, as SetLifeTime), before the first write, every time;
-    the entry is kept. On the main thread the same advance lands."""
+    """C2 review m2; since the hygiene phase's slice 1.3 (CPA-53) the walk's
+    binding checks the main thread first (it used to refuse at the record
+    write, SetLifeTime's THE MAIN-THREAD RULE): before anything is read or
+    written, every time; the entry is kept. On the main thread the same
+    advance lands."""
     import threading
 
     a = DamageableObject()
@@ -255,7 +256,8 @@ def test_off_the_main_thread_the_walk_is_refused_every_time():
     for _ in range(3):
         err = off_main()
         assert len(err) == 1 and isinstance(err[0], RuntimeError), err
-        assert "SetLifeTime" in str(err[0]) and "main thread" in str(err[0])
+        assert str(err[0]).startswith(
+            "lifetime_advance: off the main thread"), err
         assert a.GetLifeTime() == 4.0
         assert object_lifetime.entries() == [a]
     object_lifetime.advance(0.25)

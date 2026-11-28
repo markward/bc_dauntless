@@ -7,6 +7,7 @@
 // -ffp-contract=off). The turn math and the law are kernel M's own
 // (motion_step.h motion_law), not a copy.
 #include "ship_motion_native.h"
+#include "store_offmain.h"  // THE main-thread test (CPA-53)
 
 #include "app_rows.h"          // make_point_nothrow
 #include "callout.h"
@@ -690,6 +691,9 @@ int publish(PyObject* self, const Vec3& v) {
 // yaw_left, yaw_right, roll_left, roll_right.
 PyObject* py_helm_fly(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     static const char* const kWhat = "helm_fly";
+    // THE MAIN-THREAD RULE before the arity check and every conversion (the
+    // hygiene phase, slice 1.3; may_write's own check stays).
+    if (objects::main_only(nargs > 0 ? args[0] : Py_None, kWhat) < 0) return nullptr;
     if (nargs != 9) {
         PyErr_SetString(PyExc_TypeError,
                         "helm_fly(player, dt, impulse_level, speed, pitch, yaw, roll, drift, keys)");
@@ -906,6 +910,7 @@ PyObject* py_motion_no_thrust(PyObject*, PyObject* const* args, Py_ssize_t nargs
 // unset rate is skipped, an unrepresentable one raises TypeError).
 PyObject* py_helm_seed_ship(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     static const char* const kWhat = "helm_seed_ship";
+    if (objects::main_only(nargs > 0 ? args[0] : Py_None, kWhat) < 0) return nullptr;
     if (nargs != 5) {
         PyErr_SetString(PyExc_TypeError, "helm_seed_ship(player, speed, pitch, yaw, roll)");
         return nullptr;

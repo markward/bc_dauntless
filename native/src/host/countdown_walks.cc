@@ -8,6 +8,7 @@
 #endif
 
 #include "objects_native.h"
+#include "store_offmain.h"  // THE main-thread test (CPA-53)
 #include "countdown_walks.h"
 #include "rocks_native.h"
 #include "cxx_errors.h"
@@ -179,6 +180,7 @@ void install(py::module_& m) {
     m.def(
         "lifetime_register",
         [](py::object obj) {
+            dauntless::host::store_offmain::require_main("lifetime_register");
             if (obj.is_none()) return;
             cw::lifetime_register(lifetimes(), std::move(obj), same);
         },
@@ -186,6 +188,7 @@ void install(py::module_& m) {
     m.def(
         "lifetime_advance",
         [](py::object dt) {
+            dauntless::host::store_offmain::require_main("lifetime_advance");
             const double step = as_float(dt);
             PyObject* dt_obj = PyFloat_FromDouble(step);
             if (dt_obj == nullptr) throw py::error_already_set();
@@ -195,7 +198,11 @@ void install(py::module_& m) {
         },
         py::arg("dt"), "object_lifetime.advance(dt): the lifetime walk (countdown_walks.h).");
     m.def(
-        "lifetime_reset", [] { cw::lifetime_reset(lifetimes()); },
+        "lifetime_reset",
+        [] {
+            dauntless::host::store_offmain::require_main("lifetime_reset");
+            cw::lifetime_reset(lifetimes());
+        },
         "Empty the lifetime table.");
     m.def(
         "lifetime_entries",
@@ -211,6 +218,7 @@ void install(py::module_& m) {
     m.def(
         "subsys_cascade_schedule",
         [](py::object ship) {
+            dauntless::host::store_offmain::require_main("subsys_cascade_schedule");
             // The gate (subsystem_deliveries.h): None and an opted-out ship
             // (SetDestroyBrokenSystems(0)) are ignored.
             if (cascade_schedule(ship.ptr()) < 0) throw py::error_already_set();
@@ -221,13 +229,18 @@ void install(py::module_& m) {
     m.def(
         "subsys_cascade_advance",
         [](py::object dt) {
+            dauntless::host::store_offmain::require_main("subsys_cascade_advance");
             const double step = as_float(dt);
             CascadeHooks h;
             if (cw::cascade_advance(cascades(), step, h) < 0) throw py::error_already_set();
         },
         py::arg("dt"), "subsystem_cascade.advance(dt): the cascade walk.");
     m.def(
-        "subsys_cascade_reset", [] { cw::cascade_reset(cascades()); },
+        "subsys_cascade_reset",
+        [] {
+            dauntless::host::store_offmain::require_main("subsys_cascade_reset");
+            cw::cascade_reset(cascades());
+        },
         "Empty the subsystem cascade table.");
     m.def(
         "subsys_cascade_entries",
@@ -248,6 +261,7 @@ void install(py::module_& m) {
     m.def(
         "rock_death_begin",
         [](py::object rock, py::object life) {
+            dauntless::host::store_offmain::require_main("rock_death_begin");
             const double t = as_float(life);
             cw::rock_begin(rocks(), std::move(rock), t);
         },
@@ -260,6 +274,7 @@ void install(py::module_& m) {
     m.def(
         "rock_death_advance",
         [](py::object dt) {
+            dauntless::host::store_offmain::require_main("rock_death_advance");
             const double step = as_float(dt);
             RockHooks h;
             if (cw::rock_advance(rocks(), step, h) < 0) throw py::error_already_set();

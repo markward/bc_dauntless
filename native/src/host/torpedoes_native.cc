@@ -967,6 +967,8 @@ PyObject* visual_record(PyObject* t) {
 // slots (the scan's generation, the id, the visual fields and the default
 // visual record).
 PyObject* py_init(PyObject*, PyObject* t) {
+    // THE MAIN-THREAD RULE before the type test (the hygiene phase, slice 1.3).
+    if (objects::main_only(t, "Torpedo.__init__") < 0) return nullptr;
     Rec rec;
     if (wrec_of(t, &rec, "Torpedo.__init__") < 0) return nullptr;
     if (rec.h >= 0) {
@@ -1040,6 +1042,9 @@ PyObject* py_member(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // follow-up beyond the scan's), each checked before it is written, in the
 // order given. `_containing_set` is the set doors' write.
 PyObject* py_set_members(PyObject*, PyObject* args, PyObject* kw) {
+    if (objects::main_only(PyTuple_GET_SIZE(args) > 0 ? PyTuple_GET_ITEM(args, 0) : Py_None,
+                           "torpedo_set_members") < 0)
+        return nullptr;
     PyObject* t;
     if (!PyArg_ParseTuple(args, "O:torpedo_set_members", &t)) return nullptr;
     Rec rec;
@@ -1084,6 +1089,7 @@ int handle_arg(PyObject* const* args, Py_ssize_t nargs, const char* what, std::i
 }
 
 PyObject* py_park(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (objects::main_only(nargs > 0 ? args[0] : Py_None, "torpedo_park") < 0) return nullptr;
     std::int64_t h;
     if (handle_arg(args, nargs, "torpedo_park", &h) < 0) return nullptr;
     if (!is_torpedo(args[0])) return not_torpedo(args[0], "torpedo_park"), nullptr;
@@ -1092,6 +1098,7 @@ PyObject* py_park(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* py_unpark(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (objects::main_only(nargs > 0 ? args[0] : Py_None, "torpedo_unpark") < 0) return nullptr;
     std::int64_t h;
     if (handle_arg(args, nargs, "torpedo_unpark", &h) < 0) return nullptr;
     if (!is_torpedo(args[0])) return not_torpedo(args[0], "torpedo_unpark"), nullptr;
@@ -1101,6 +1108,9 @@ PyObject* py_unpark(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* py_register(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // Before the arity check (slice 1.3; register_torpedo's own check stays
+    // for SPAWN's direct call).
+    if (objects::main_only(nargs > 0 ? args[0] : Py_None, "register") < 0) return nullptr;
     if (nargs < 1 || nargs > 2) {
         PyErr_SetString(PyExc_TypeError, "register(torpedo, kset=LIVE_SET)");
         return nullptr;

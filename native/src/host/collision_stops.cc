@@ -614,7 +614,10 @@ void install(py::module_& m) {
           "{'python_entry': n, 'python_view': n}: damage entries run as "
           "native_combat.apply_hit's Python, view offsets read through "
           "frames.py, since the last collisions_reset_stop_counts.");
-    m.def("collisions_reset_stop_counts", [] { g_counts = Counts{}; });
+    m.def("collisions_reset_stop_counts", [] {
+        dauntless::host::store_offmain::require_main("collisions_reset_stop_counts");
+        g_counts = Counts{};
+    });
     m.def("collisions_counts",
           [] {
               // Every counter copied before anything is built (CPA-66): a

@@ -7,6 +7,7 @@
 // A record pointer is never held across a call into Python (any Python may
 // register a row and grow the tables): every write takes its record afresh.
 #include "weapons_native.h"
+#include "store_offmain.h"  // THE main-thread test (CPA-53)
 #include "launch_cache.h"
 #include "k1_sdk_routes.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
@@ -3283,6 +3284,9 @@ PyObject* py_weapon_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // weapon_tractor_sync(system): TractorBeamSystem's firing-edge sync (the
 // tests' and K1's Python-side callers).
 PyObject* py_tractor_sync(PyObject*, PyObject* sys) {
+    // THE MAIN-THREAD RULE first (slice 1.3): the sync reads the children
+    // and posts the edge before its record write refuses.
+    if (dauntless::host::store_offmain::check_main("weapon_tractor_sync") < 0) return nullptr;
     return tractor_sync(sys) < 0 ? nullptr : none();
 }
 

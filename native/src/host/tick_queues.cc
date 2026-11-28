@@ -282,12 +282,15 @@ PyObject* drain(PyObject*, PyObject*) {
 
 PyObject* drain_conditions_fn(PyObject*, PyObject*) {
     DAUNTLESS_REQUIRE_GIL("tick_queues drain_conditions_fn");
+    // THE MAIN-THREAD RULE first (slice 1.3): tickq_drain's own rule.
+    if (dauntless::host::store_offmain::check_main("tickq_drain_conditions") < 0) return nullptr;
     if (drain_conditions() < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* clear(PyObject*, PyObject* arg) {
     DAUNTLESS_REQUIRE_GIL("tick_queues clear");
+    if (dauntless::host::store_offmain::check_main("tickq_clear") < 0) return nullptr;
     Kind kind;
     if (parse_kind(arg, &kind) < 0) return nullptr;
     Store& s = store();

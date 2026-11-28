@@ -458,8 +458,8 @@ def test_silence_refuses_off_main_before_anything(fault):
 
 class _Timed:
     """Not a DamageableObject: the countdown reads its own `_life_time`
-    attribute and writes no record, so its step has no thread check and the
-    expiry is reached off the main thread."""
+    attribute and writes no record (its expiry has its own thread check;
+    the walk's binding checks first since the hygiene phase's slice 1.3)."""
 
     def __init__(self, life):
         self._life_time = life
@@ -471,10 +471,13 @@ def test_an_expiry_refuses_off_main_before_its_fault_point(fault, monkeypatch):
     obj = _Timed(0.25)
     object_lifetime.register(obj)
     fault("death.expire")
-    assert _off_main(lambda: object_lifetime.advance(0.25)) is None
-    assert [c for c, _ in seen] == ["expire lifetime object"]
-    assert seen[0][1] is RuntimeError
+    # Off the main thread the walk refuses at its door: the expiry, its
+    # fault point and the swallow are never reached; the entry is kept.
+    err = _off_main(lambda: object_lifetime.advance(0.25))
+    assert isinstance(err, RuntimeError), err
+    assert str(err).startswith("lifetime_advance: off the main thread"), err
+    assert seen == [] and obj._life_time == 0.25
     obj2 = _Timed(0.25)
     object_lifetime.register(obj2)
     object_lifetime.advance(0.25)        # still armed: on the main thread
-    assert seen[1:] == [("expire lifetime object", MemoryError)]
+    assert seen == [("expire lifetime object", MemoryError)]

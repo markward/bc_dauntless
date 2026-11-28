@@ -932,7 +932,12 @@ class SetManager:
         """Engine-internal (not SWIG surface): delete the named sets in one
         batch -- one id-registry scan for all their objects. A campaign
         mission change passes spare_in_transit=False (mission_change: it
-        stops every warp but the player's, in the kept "warp" set)."""
+        stops every warp but the player's, in the kept "warp" set). Off
+        the main thread it refuses first, before any set is dropped (the
+        release, objects.forget_deleted_with_sets, is the main thread's)."""
+        if not _h.is_main_thread():
+            raise RuntimeError(
+                "SetManager.delete_sets: off the main thread (the main thread)")
         gone = []
         for name in names:
             pSet = self._sets.pop(name, None)

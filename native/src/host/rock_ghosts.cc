@@ -348,6 +348,7 @@ void unmask(PyObject* a, PyObject* b) {
 
 // THE WALK (rock_ghosts.h).
 void advance(double dt) {
+    dauntless::host::store_offmain::require_main("ghosts_advance");
     cb::refuse_during_compute("ghosts_advance");
     if (table().empty()) return;
     const std::vector<EntryPtr> snapshot = table();
@@ -388,6 +389,8 @@ void advance(double dt) {
 }
 
 void add(py::sequence objs) {
+    // THE MAIN-THREAD RULE first (slice 1.3; ghost_body checked already).
+    dauntless::host::store_offmain::require_main("ghosts_add");
     cb::refuse_during_compute("ghosts_add");
     const double t = ws::as_float(module_attr("engine.rocks.breakup", "kGhostMaxTime"));
     const std::vector<py::object> items(objs.begin(), objs.end());
@@ -438,6 +441,7 @@ void mask(const std::vector<py::object>& objs) {
 }
 
 void clear_table() {
+    dauntless::host::store_offmain::require_main("ghosts_clear");
     cb::refuse_during_compute("ghosts_clear");
     std::vector<EntryPtr> old;
     old.swap(table());
@@ -475,7 +479,12 @@ void install(py::module_& m) {
           "rocks.death._ghost's table half: every pair i < j of `objs`, in "
           "order, time_left = breakup.kGhostMaxTime (rock_ghosts.h).");
     m.def(
-        "ghosts_advance", [](py::handle dt) { advance(ws::as_float(dt)); }, py::arg("dt"),
+        "ghosts_advance",
+        [](py::handle dt) {
+            // The thread before dt's conversion (slice 1.3).
+            dauntless::host::store_offmain::require_main("ghosts_advance");
+            advance(ws::as_float(dt));
+        }, py::arg("dt"),
         "The ghost pairs' walk (rock_ghosts.h THE WALK): rocks.death.advance "
         "calls it before the dying countdown.");
     m.def(

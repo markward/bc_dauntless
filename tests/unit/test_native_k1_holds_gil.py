@@ -653,7 +653,30 @@ _MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
     # and write its maps with the GIL released.
     "combat_memo_clear")) + (
     # (Slice 1.2) the drain's presentation constants (k2_present.cc).
-    ("k2_present.cc", "combat_k2_present_constants"),)
+    ("k2_present.cc", "combat_k2_present_constants"),) + (
+    # (The hygiene phase's slice 1.3, CPA-53) the last UNCHECKED writers'
+    # pybind lambdas, outside host_bindings.cc (`store_offmain::` resolves
+    # to the same function inside namespace dauntless::host).
+    ("collision_stops.cc", "collisions_reset_stop_counts"),
+    ("contacts_refresh.cc", "contacts_refresh_reset_counts"),
+    ("countdown_walks.cc", "lifetime_register"),
+    ("countdown_walks.cc", "lifetime_advance"),
+    ("countdown_walks.cc", "lifetime_reset"),
+    ("countdown_walks.cc", "subsys_cascade_schedule"),
+    ("countdown_walks.cc", "subsys_cascade_advance"),
+    ("countdown_walks.cc", "subsys_cascade_reset"),
+    ("countdown_walks.cc", "rock_death_begin"),
+    ("countdown_walks.cc", "rock_death_advance"),
+    ("damage_queues.cc", "dq_vd_queue_scuff"),
+    ("death_walk.cc", "death_begin"),
+    ("native_base.cc", "native_set_handle"),
+    ("native_base.cc", "native_own_xform"),
+    ("native_base.cc", "native_release"),
+    ("rock_ghosts.cc", "ghosts_advance"),
+    ("travel_native.cc", "dash_start_set_course"),
+    ("travel_native.cc", "warp_set_system_bodies"),
+    ("travel_native.cc", "warp_silence_ship_weapons"),
+    )
 # (its file, raw function) -> (the statements allowed before the check, the
 # check's normalised text)
 _MAIN_FIRST_FUNCTIONS = {
@@ -706,6 +729,66 @@ _MAIN_FIRST_FUNCTIONS.update({
     for fn, meth in (("get_random_point_on_model", "GetRandomPointOnModel"),
                      ("random_orientation", "RandomOrientation"))})
 
+# (The hygiene phase's slice 1.3, CPA-53) the last UNCHECKED writers' raw
+# entries and pybind function bodies: the check before any arity check or
+# conversion (a GIL assertion may come first: it reads nothing).
+_CHECK = 'if (dauntless::host::store_offmain::check_main("%s") < 0) return nullptr;'
+_REQUIRE = 'store_offmain::require_main("%s");'
+_FIRST = ('if (objects::main_only(nargs > 0 ? args[0] : Py_None, %s) < 0) '
+          'return nullptr;')
+_MAIN_FIRST_FUNCTIONS.update({
+    ("articulation_native.cc", "py_set_mount_part"): (
+        (), 'if (main_only_door("art_set_mount_part") < 0) return nullptr;'),
+    ("articulation_native.cc", "py_attribution_forget"): (
+        (), 'if (main_only_door("art_attribution_forget") < 0) return nullptr;'),
+    ("debris_chunks.cc", "spawn"): ((), _REQUIRE % "chunk_spawn"),
+    ("debris_chunks.cc", "spawn_from_parent_body"): (
+        (), _REQUIRE % "debris_chunk.spawn"),
+    ("contacts_refresh.cc", "refresh"): (
+        (), "dauntless::host::" + _REQUIRE % "contacts_refresh"),
+    ("rock_ghosts.cc", "add"): (
+        (), "dauntless::host::" + _REQUIRE % "ghosts_add"),
+    ("rock_ghosts.cc", "clear_table"): (
+        (), "dauntless::host::" + _REQUIRE % "ghosts_clear"),
+    ("objects_native.cc", "py_forget_deleted_all"): (
+        (), _CHECK % "object_forget_deleted_all"),
+    ("objects_native.cc", "py_forget_with_sets"): (
+        (), _CHECK % "object_forget_deleted_with_sets"),
+    ("properties_native.cc", "property_set_slot0"): (
+        (), _CHECK % "property_set_slot0"),
+    ("rocks_native.cc", "py_maybe_become"): (
+        (), 'if (refuse_off_main("ship_maybe_become_rock") < 0) return nullptr;'),
+    # (The helm and the torpedo record keep the record's own message: THE
+    # MAIN-THREAD RULE of objects_native.h, on the first argument.)
+    ("ship_motion_native.cc", "py_helm_fly"): (
+        ('static const char* const kWhat = "helm_fly";',), _FIRST % "kWhat"),
+    ("ship_motion_native.cc", "py_helm_seed_ship"): (
+        ('static const char* const kWhat = "helm_seed_ship";',),
+        _FIRST % "kWhat"),
+    ("tick_queues.cc", "clear"): (
+        ('DAUNTLESS_REQUIRE_GIL("tick_queues clear");',),
+        _CHECK % "tickq_clear"),
+    ("tick_queues.cc", "drain_conditions_fn"): (
+        ('DAUNTLESS_REQUIRE_GIL("tick_queues drain_conditions_fn");',),
+        _CHECK % "tickq_drain_conditions"),
+    ("torpedoes_native.cc", "py_init"): (
+        (), 'if (objects::main_only(t, "Torpedo.__init__") < 0) return nullptr;'),
+    ("torpedoes_native.cc", "py_park"): ((), _FIRST % '"torpedo_park"'),
+    ("torpedoes_native.cc", "py_unpark"): ((), _FIRST % '"torpedo_unpark"'),
+    ("torpedoes_native.cc", "py_register"): ((), _FIRST % '"register"'),
+    ("torpedoes_native.cc", "py_set_members"): (
+        (), 'if (objects::main_only(PyTuple_GET_SIZE(args) > 0 ? '
+            'PyTuple_GET_ITEM(args, 0) : Py_None, "torpedo_set_members") < 0) '
+            'return nullptr;'),
+    ("watcher_native.cc", "py_set_members"): (
+        (), 'if (only_main("watcher_set_members") < 0) return nullptr;'),
+    ("weapons_native.cc", "py_tractor_sync"): (
+        (), _CHECK % "weapon_tractor_sync"),
+    # The re-review's mislabel: the walk's thread check before its arity.
+    ("aitree.cc", "tick_all"): (
+        (), "if (require_main_walk() < 0) return nullptr;"),
+})
+
 
 def _first_statements(text, code, brace, n):
     """The first `n` statements after the body's "{" at `brace`: raw text,
@@ -735,11 +818,11 @@ def _source_of(file):
                          ids=[n for _f, n in _MAIN_FIRST_LAMBDAS])
 def test_the_binding_checks_its_own_main_thread_first(file, name):
     text, code = _source_of(file)
-    at = [m.start() for m in re.finditer(r'm\.def\("%s"' % name, text)]
+    at = [m.start() for m in re.finditer(r'm\.def\(\s*"%s"' % name, text)]
     assert len(at) == 1, (name, len(at))
     first = _first_statements(text, code, code.index("{", at[0]), 1)[0]
-    assert first == ('dauntless::host::store_offmain::require_main("%s");'
-                     % name), (name, first)
+    assert re.fullmatch(r'(?:dauntless::host::)?store_offmain::require_main'
+                        r'\("%s"\);' % re.escape(name), first), (name, first)
 
 
 @pytest.mark.parametrize("file, fn", sorted(_MAIN_FIRST_FUNCTIONS),
