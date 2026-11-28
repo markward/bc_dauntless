@@ -32,6 +32,18 @@ oracle_death.py):
 * ``apply_hit``: ``apply_hit_vectors.json.gz`` (the throes' answers, the
   hit's shield faces and HIT_PRESENT / WEAPON_HIT entries).
 
+Slice 2.8 adds the motion oracles' families (kernel M's per-ship step and
+the motion stage: oracle_motion.py; the motion law: ship_motion_oracle.py;
+the impulse pod walks: impulse_oracle.py; the golden harness's
+``python_motion`` arm):
+
+* ``motion_kernel``: ``motion_kernel_vectors.json.gz`` (the motion
+  differentials' scenes, tick by tick, and the kernel's answers);
+* ``impulse``: ``impulse_vectors.json.gz`` (the pod walks' answers);
+* ``golden_motion_branches``: ``golden_motion_branches_vectors.json.gz``
+  (the ``python_motion`` arm's rows of the golden ``motion_branches``
+  scene; a vector, not a golden).
+
 Two kinds of case:
 
 * a SCENE (:func:`hold`): a scene stepped tick by tick, laid out as the
@@ -57,7 +69,8 @@ from tests.helpers import fight_vectors as fv
 
 FAMILIES = ("k2_kernel", "beam_blocker", "weapon_geometry", "k3_kernel",
             "k4_eligibility", "incoming_torpedo", "k1_reference",
-            "apply_hit")
+            "apply_hit", "motion_kernel", "impulse",
+            "golden_motion_branches")
 
 
 def path(family: str):

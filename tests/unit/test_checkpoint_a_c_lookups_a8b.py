@@ -142,6 +142,7 @@ from engine.appc import subsystems  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem)
 from tests.helpers import impulse_oracle  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import sub_members as _sm  # noqa: E402
 
@@ -209,7 +210,11 @@ def test_the_live_limits_are_the_c_walk_not_the_python_name(case):
     # The Python names are gone (OD-7b): nothing in engine/ answers.
     assert not hasattr(subsystems, "impulse_output_fraction")
     assert not hasattr(subsystems, "_impulse_output_fraction_unnamed")
-    f = impulse_oracle.impulse_output_fraction(ies)
+    # The frozen walk's output fraction, recorded (tests/fixtures/
+    # impulse_vectors.json.gz).
+    f = bv.unhex(bv.reference(
+        "impulse", bv.case_name(),
+        lambda: impulse_oracle.impulse_output_fraction(ies)))
     assert f == pytest.approx(_EXPECTED[case], abs=1e-12), case
     for getter, authored in _LIMITS:
         assert getattr(ies, getter)().hex() == (authored * f).hex(), getter

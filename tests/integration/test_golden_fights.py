@@ -30,6 +30,7 @@ except ImportError:
 from engine.appc import native_combat as nc
 from engine.appc import native_motion, native_subsystems
 from tests.helpers import bc_assets
+from tests.helpers import beam_vectors, fight_vectors
 from tests.helpers import golden_fight, golden_rows
 
 pytestmark = pytest.mark.skipif(
@@ -141,16 +142,31 @@ def test_motion_branches():
     assert not any(counts["motion_refusals"].values()), counts
 
 
+def _rows_trace(rows):
+    """A scene's canonical per-tick rows as a vector trace (tick 0 first)."""
+    trace = fight_vectors.Trace()
+    trace.per_tick("row", rows, first=0)
+    return trace
+
+
 def test_motion_branches_python_motion_arm():
-    """The same scene with the motion stage in Python (the frozen oracle,
-    tests/helpers/oracle_motion.py) against the native motion arm, live in
-    one process: kernel M is bit-exact with the Python reference (native
-    motion phase 2, Task 5; native App layer Stage 3c)."""
+    """The native motion arm held to the recorded rows of the same scene
+    with the motion stage in Python (tests/fixtures/
+    golden_motion_branches_vectors.json.gz, per-tick digests): kernel M is
+    bit-exact with the Python reference (native motion phase 2, Task 5;
+    native App layer Stage 3c). Recording (the frozen oracle live), the
+    python_motion arm runs too and must equal the native arm row for row."""
     nat = golden_fight.run_scene("motion_branches", "native")
-    py = golden_fight.run_scene("motion_branches", "python_motion")
-    assert native_motion.counts()["native_calls"] == 0
-    assert len(nat) == len(py)
-    for t in range(len(nat)):
-        msg = golden_rows.row_difference(t, nat[t], py[t])
-        assert msg is None, msg
     _no_subsystem_skips()
+    reference = None
+    if beam_vectors.recording("golden_motion_branches"):
+        py = golden_fight.run_scene("motion_branches", "python_motion")
+        assert native_motion.counts()["native_calls"] == 0
+        assert len(nat) == len(py)
+        for t in range(len(nat)):
+            msg = golden_rows.row_difference(t, nat[t], py[t])
+            assert msg is None, msg
+        _no_subsystem_skips()
+        reference = lambda: _rows_trace(py)  # noqa: E731
+    beam_vectors.hold("golden_motion_branches", "motion_branches",
+                      lambda: _rows_trace(nat), reference, digested=True)

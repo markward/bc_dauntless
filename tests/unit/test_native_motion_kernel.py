@@ -53,6 +53,8 @@ from engine.appc.subsystems import (  # noqa: E402
 )
 from engine.core.game import Game, _set_current_game  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -263,28 +265,45 @@ def _assert_mirror(ship):
         ship_members.get(ship, "_turn_goal"))]
 
 
+def _trace(log):
+    """A differential's per-tick states as a vector trace."""
+    trace = fv.Trace()
+    trace.per_tick("states", log)
+    return trace
+
+
 def _differential(ships, ticks=1, player=None, dt=DT, begin=0, resume=False,
                   python=None):
-    """Run the kernel and the Python step from the same snapshot for
-    `ticks` ticks (continuing from the Python result, which equals the
-    kernel's) and compare. Returns the kernel's states per tick (one list
-    of _state per tick)."""
-    python = python or oracle_motion._step_ship_motion
-    log = []
+    """Run the kernel for `ticks` ticks and hold its states, tick by tick,
+    to the recorded Python step's (tests/fixtures/
+    motion_kernel_vectors.json.gz, this test's case). Returns the kernel's
+    states per tick (one list of _state per tick).
+
+    Recording (the oracle live): each tick the Python step also runs from
+    the same snapshot (continuing from its result, which equals the
+    kernel's), and its states are recorded."""
+    recording = bv.recording("motion_kernel")
+    if recording:
+        python = python or oracle_motion._step_ship_motion
+    case = bv.case_name()
+    log, want = [], []
     for t in range(ticks):
-        snaps = [_Snap(s) for s in ships]
+        snaps = [_Snap(s) for s in ships] if recording else None
         got = _native(ships, player, dt, begin, resume)
         assert got == (nm.DONE, len(ships), []), t
         got = [_state(s) for s in ships]
         for s in ships:
             _assert_mirror(s)
-        for sn in reversed(snaps):
-            sn.restore()
-        for s in ships[begin:]:
-            python(s, dt)
-        want = [_state(s) for s in ships]
-        assert got == want, "tick %d" % t
+        if recording:
+            for sn in reversed(snaps):
+                sn.restore()
+            for s in ships[begin:]:
+                python(s, dt)
+            want.append([_state(s) for s in ships])
+            assert got == want[-1], "tick %d" % t
         log.append(got)
+    bv.hold("motion_kernel", case, lambda: _trace(log),
+            (lambda: _trace(want)) if recording else None, digested=True)
     return log
 
 
@@ -806,11 +825,14 @@ def test_a_refused_row_is_passed_over_and_the_walk_goes_on():
     got = [_state(a), _state(c)]
     assert got[0] != snap_a.state and got[1] != snap_c.state  # committed
     assert _row_dump(b) == row_b
-    snap_a.restore()
-    snap_c.restore()
-    oracle_motion._step_ship_motion(a, DT)
-    oracle_motion._step_ship_motion(c, DT)
-    assert got == [_state(a), _state(c)]
+    want = None
+    if bv.recording("motion_kernel"):
+        snap_a.restore()
+        snap_c.restore()
+        oracle_motion._step_ship_motion(a, DT)
+        oracle_motion._step_ship_motion(c, DT)
+        want = [_state(a), _state(c)]
+    bv.answers("motion_kernel", bv.case_name(), got, want)
 
 
 def test_a_no_row_ship_is_refused_and_the_walk_goes_on():
@@ -1099,5 +1121,9 @@ def test_twin_constants_equal_pythons():
     """motion_step.h's kFallbackMaxAccel / kBcImpulseTau are twins of
     the frozen law's FALLBACK_MAX_ACCEL / BC_IMPULSE_TAU: pinned by value."""
     fallback, tau = _h.combat_motion_constants()
-    assert _hx(fallback) == _hx(ship_motion_oracle.FALLBACK_MAX_ACCEL)
-    assert _hx(tau) == _hx(ship_motion_oracle.BC_IMPULSE_TAU)
+    want = None
+    if bv.recording("motion_kernel"):
+        want = [_hx(ship_motion_oracle.FALLBACK_MAX_ACCEL),
+                _hx(ship_motion_oracle.BC_IMPULSE_TAU)]
+    bv.answers("motion_kernel", bv.case_name(), [_hx(fallback), _hx(tau)],
+               want)

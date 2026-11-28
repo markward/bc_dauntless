@@ -31,6 +31,7 @@ from engine.appc.subsystems import (  # noqa: E402
 from tests.helpers.impulse_oracle import (  # noqa: E402
     impulse_fractions, impulse_online_fraction)
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -95,12 +96,18 @@ def _engine(rng):
 
 
 def test_native_matches_the_fused_walk_on_random_engines():
+    """500 seeded random engines (a fixed set: one seed), each walk held to
+    the recorded fused walk's answer (tests/fixtures/
+    impulse_vectors.json.gz)."""
+    recording = bv.recording("impulse")
     rng = random.Random(20261104)
+    got, want = [], []
     for case in range(500):
         ship, ies = _engine(rng)
-        want = _hexes(impulse_fractions(ies))
-        got = _hexes(_h.combat_impulse_fractions(_slot(ies)))
-        assert got == want, "case %d" % case
+        if recording:
+            want.append(_hexes(impulse_fractions(ies)))
+        got.append(_hexes(_h.combat_impulse_fractions(_slot(ies))))
+    bv.answers("impulse", bv.case_name(), got, want if recording else None)
 
 
 def test_no_ies_is_one_one():
@@ -121,8 +128,11 @@ def test_pod_radiation_out_follows_the_fused_walk():
     a = _pod(ies, 100.0, 100.0, 0.25)
     _pod(ies, 100.0, 100.0, 0.25)
     _sm.put(a, _radiation_out=True)
-    fused = impulse_fractions(ies)
-    assert fused[0] != impulse_online_fraction(ies)
+    wants = bv.Wants("impulse")
+    fused = wants("fused", lambda: impulse_fractions(ies))
+    separate = wants("separate_online", lambda: impulse_online_fraction(ies))
+    wants.close()
+    assert fused[0] != separate
     assert _hexes(_h.combat_impulse_fractions(_slot(ies))) == _hexes(fused)
 
 

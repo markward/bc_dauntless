@@ -54,6 +54,8 @@ from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers import golden_fight, motion_fight  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 from tests.helpers import sub_members as _sm
 
 SEEDS = range(20261104, 20261104 + 40)
@@ -296,22 +298,32 @@ def _law_rows(ships):
     return rows
 
 
-def _first_difference(a, b):
-    for t, (x, y) in enumerate(zip(a, b)):
-        if x != y:
-            for i, (r, s) in enumerate(zip(x, y)):
-                if r != s:
-                    return t, r, s
-    return None
+def _trace(rows):
+    """A run's per-tick rows as a vector trace."""
+    trace = fv.Trace()
+    trace.per_tick("rows", rows)
+    return trace
+
+
+def _hold(case, native, python):
+    """Hold the native run's rows to the recorded Python stage's (case
+    `case` of tests/fixtures/motion_kernel_vectors.json.gz, per-tick
+    digests); `python` (the oracle arm's rows) only at record time."""
+    bv.hold("motion_kernel", case, lambda: _trace(native),
+            None if python is None else (lambda: _trace(python)),
+            digested=True)
 
 
 def test_native_equals_python_on_random_scripted_ships():
     totals = {"native_calls": 0, "motion_warp_rows": 0, "steered": 0}
+    recording = bv.recording("motion_kernel")
     for seed in SEEDS:
         native, counts = _run(seed, False)
-        python, p_counts = _run(seed, True)
-        assert p_counts["native_calls"] == 0
-        assert native == python, (seed, _first_difference(native, python))
+        python = None
+        if recording:
+            python, p_counts = _run(seed, True)
+            assert p_counts["native_calls"] == 0
+        _hold(bv.case_name("seed%d" % seed), native, python)
         assert not any(counts["motion_refusals"].values()), (seed, counts)
         # One call a tick: nothing stopped the walk.
         assert counts["native_calls"] == TICKS, (seed, counts)
@@ -437,9 +449,11 @@ def test_warp_row_mid_set():
     set's tail, so ships 3 and 4 (and every other field) are bit-equal to
     the oracle arm's (which flies the same native flight), every tick."""
     native, counts = _run_warp(False)
-    python, p_counts = _run_warp(True)
-    assert p_counts["native_calls"] == 0
-    assert native == python, _first_difference(native, python)
+    python = None
+    if bv.recording("motion_kernel"):
+        python, p_counts = _run_warp(True)
+        assert p_counts["native_calls"] == 0
+    _hold(bv.case_name(), native, python)
     assert counts["motion_warp_rows"] == WARP_TICKS, counts
     assert counts["native_calls"] == 2 * WARP_TICKS, counts
     assert not any(counts["motion_refusals"].values()), counts

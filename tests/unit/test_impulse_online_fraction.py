@@ -10,16 +10,21 @@ against itself (OD-R9)."""
 import _dauntless_host as _h
 
 from engine.appc.subsystems import ImpulseEngineSubsystem, ShipSubsystem
+from tests.helpers import beam_vectors as bv
 from tests.helpers import impulse_oracle
 
 
 def impulse_online_fraction(ies):
     """The C walk's online fraction for `ies` (None: a ship with no impulse
-    engines, handle -1), the frozen oracle agreeing."""
+    engines, handle -1), the frozen walk's recorded answer agreeing
+    (tests/fixtures/impulse_vectors.json.gz)."""
     handle = -1 if ies is None else _h.handle_of(ies)
     assert handle is not None
     online = _h.combat_impulse_fractions(handle)[0]
-    assert online.hex() == impulse_oracle.impulse_online_fraction(ies).hex()
+    want = None
+    if bv.recording("impulse"):
+        want = [impulse_oracle.impulse_online_fraction(ies)]
+    bv.answers("impulse", bv.case_name(), [online], want)
     return online
 
 

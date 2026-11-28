@@ -60,6 +60,8 @@ from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -200,12 +202,35 @@ def _run(build, ticks, oracle, beat=None, dt=DT):
         return rows, nm.counts()
 
 
+def _trace(rows):
+    """A run's per-tick states as a vector trace."""
+    trace = fv.Trace()
+    trace.per_tick("states", rows)
+    return trace
+
+
+def _hold(native, python, case=None):
+    """Hold the native run's states to the recorded oracle stage's (this
+    test's case of tests/fixtures/motion_kernel_vectors.json.gz); `python`
+    (the oracle arm's) only at record time."""
+    bv.hold("motion_kernel", bv.case_name() if case is None else case,
+            lambda: _trace(native),
+            None if python is None else (lambda: _trace(python)),
+            digested=True)
+
+
 def _both(build, ticks=5, beat=None, dt=DT):
+    """Run the scene with kernel M and hold its states to the recorded
+    oracle stage's; recording, the oracle arm also runs (fresh) and must
+    equal it tick by tick."""
     native, n_counts = _run(build, ticks, False, beat, dt)
-    python, p_counts = _run(build, ticks, True, beat, dt)
-    assert p_counts["native_calls"] == 0
-    for t, (a, b) in enumerate(zip(native, python)):
-        assert a == b, "tick %d" % t
+    python = None
+    if bv.recording("motion_kernel"):
+        python, p_counts = _run(build, ticks, True, beat, dt)
+        assert p_counts["native_calls"] == 0
+        for t, (a, b) in enumerate(zip(native, python)):
+            assert a == b, "tick %d" % t
+    _hold(native, python)
     return n_counts
 
 
@@ -267,8 +292,12 @@ def test_warp_row_sees_earlier_rows_moved_and_later_not(_warp_handler):
         return ships
 
     counts = _both(build, ticks=1)
-    native_seen, python_seen = seen
-    assert native_seen == python_seen
+    native_seen = seen[0]
+    python_seen = None
+    if bv.recording("motion_kernel"):
+        assert seen[1] == native_seen
+        python_seen = [seen[1]]
+    bv.answers("motion_kernel", bv.case_name(), [native_seen], python_seen)
     name, a_pose, c_pose = native_seen
     assert name == "W"
     assert a_pose != starts[0][0]       # A, earlier: already moved
@@ -293,9 +322,10 @@ def test_warp_step_false_runs_the_row_natively_from_arriving(monkeypatch):
     assert counts["motion_warp_rows"] == 6
     assert counts["native_calls"] == 12
     assert _no_row(counts) == NO_ROW
-    # Both arms' W is still holding (1 s of parts > 6 ticks): the knob is
-    # live, so the walk ran the hold, not a warp-speed flight.
-    assert len(built) == 2
+    # W is still holding (1 s of parts > 6 ticks; the oracle arm's too,
+    # recording): the knob is live, so the walk ran the hold, not a
+    # warp-speed flight.
+    assert len(built) == (2 if bv.recording("motion_kernel") else 1)
     for ships in built:
         assert _h.warp_flight_of(ships[1])._parts_hold == 1.0 + TICK_DELTA
 
@@ -619,12 +649,14 @@ def test_the_oracle_runs_the_stage_in_python(monkeypatch):
         return real(*a, **kw)
 
     monkeypatch.setattr(_h, "combat_motion_step", spy)
-    python, counts = _run(_mixed_scene, 30, True)
-    assert not calls
-    assert counts["native_calls"] == 0
+    python = None
+    if bv.recording("motion_kernel"):
+        python, counts = _run(_mixed_scene, 30, True)
+        assert not calls
+        assert counts["native_calls"] == 0
     native, _n = _run(_mixed_scene, 30, False)
     assert len(calls) == 30
-    assert native == python
+    _hold(native, python)
 
 
 def test_native_motion_flies_combat_stress(monkeypatch, tmp_path):
@@ -987,17 +1019,21 @@ def test_row_less_ship_mid_set():
     assert counts["native_calls"] == 5, counts          # one segment a tick
     assert _state(ships[1]) == gone
     # The oracle over the same scene, the row-less ship left out (what the
-    # refusal stands for: it holds still).
-    App.g_kSetManager._sets.clear()
-    nc.reset()
-    nc.configure({})
-    ships = build()
-    for t in range(5):
-        for k, s in enumerate(ships):
-            if k != 1:
-                oracle_motion._step_ship_motion(s, DT)
-        assert [_state(s) for k, s in enumerate(ships) if k != 1] == \
-            native[t], "tick %d" % t
+    # refusal stands for: it holds still), recorded.
+    python = None
+    if bv.recording("motion_kernel"):
+        App.g_kSetManager._sets.clear()
+        nc.reset()
+        nc.configure({})
+        ships = build()
+        python = []
+        for t in range(5):
+            for k, s in enumerate(ships):
+                if k != 1:
+                    oracle_motion._step_ship_motion(s, DT)
+            python.append([_state(s) for k, s in enumerate(ships) if k != 1])
+            assert python[t] == native[t], "tick %d" % t
+    _hold(native, python)
     # One tick: one kernel call, no stop.
     seen = []
     real = _h.combat_motion_step

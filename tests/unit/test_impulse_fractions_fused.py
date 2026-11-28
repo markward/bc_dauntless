@@ -4,14 +4,31 @@ The online and output fractions use genuinely different predicates — online
 counts pods that are not _is_offline (disabled OR destroyed OR parent out of
 action), output weights by condition and treats only IsDisabled as forfeiting
 the whole share. Fusing the iteration is safe; fusing the rules would not be.
-These pin that the fused result equals calling both separately.
+These pin that the fused walk (impulse.cc's, ``_dauntless_host.
+combat_impulse_fractions``) equals calling both separately: each case is a
+real engine built through its real setters, and the C walk's answer is held
+to the recorded answer of the two separate Python walks
+(tests/fixtures/impulse_vectors.json.gz).
 """
 from tests.helpers import sub_members as _sm
 import pytest
 
-from tests.helpers.impulse_oracle import (impulse_fractions,
-                                          impulse_online_fraction,
+import _dauntless_host as _h
+
+import App
+from engine.appc import native_combat as nc
+from engine.appc.subsystems import ImpulseEngineSubsystem, ShipSubsystem
+from tests.helpers import beam_vectors as bv
+from tests.helpers.impulse_oracle import (impulse_online_fraction,
                                           impulse_output_fraction)
+
+
+@pytest.fixture(autouse=True)
+def _live():
+    nc.reset()
+    nc.configure({})
+    yield
+    nc.reset()
 
 
 class _Pod:
@@ -35,18 +52,8 @@ class _Ship:
 
 
 class _IES:
-    """Impulse engine set.
-
-    MUST define GetParentShip. impulse_fractions gates its fused fast path on
-    `implements(ies, "GetParentShip")`, and every real IES defines it
-    (subsystems.py) -- so on a live ship the fast path is what runs. A double
-    without it sends all cases down the fallback instead, and the branch that
-    actually ships is never executed: deleting the IsDestroyed() test from it
-    left the entire 5788-test suite green.
-
-    _IESNoShip below keeps the fallback branch covered too, so the coverage
-    is widened rather than merely moved.
-    """
+    """The case as the separate Python walks read it, at record time only
+    (an engine set with a parent ship, as every real one has)."""
     def __init__(self, pods=(), on=True, disabled=False, destroyed=False,
                  power=1.0, ship=None):
         self._pods = list(pods)
@@ -65,49 +72,104 @@ class _IES:
     def GetParentShip(self):              return self._ship
 
 
-class _IESNoShip(_IES):
-    """An IES that does NOT implement GetParentShip, so impulse_fractions
-    takes the _is_offline fallback. Keeps that branch exercised now that the
-    default double drives the fast path."""
-    GetParentShip = None                  # implements() -> False
-
-    def __init__(self, *a, **kw):
-        super().__init__(*a, **kw)
-
-
 def _both(ies):
     return impulse_online_fraction(ies), impulse_output_fraction(ies)
 
 
-CASES = {
+#: label -> (pods as (disabled, destroyed, condition), the master's on,
+#: disabled, destroyed and slider).
+SPECS = {
     "none":               None,
-    "no pods":            _IES(),
-    "all healthy":        _IES([_Pod(), _Pod(), _Pod()]),
-    "one disabled":       _IES([_Pod(), _Pod(disabled=True), _Pod()]),
-    "one destroyed":      _IES([_Pod(), _Pod(destroyed=True), _Pod()]),
-    "partial damage":     _IES([_Pod(condition=0.5), _Pod(condition=0.25)]),
-    "all disabled":       _IES([_Pod(disabled=True), _Pod(disabled=True)]),
-    "master off":         _IES([_Pod(), _Pod()], on=False),
-    "master disabled":    _IES([_Pod(), _Pod()], disabled=True),
-    "master destroyed":   _IES([_Pod(), _Pod()], destroyed=True),
-    "overdriven slider":  _IES([_Pod(), _Pod()], power=1.25),
-    "starved slider":     _IES([_Pod(), _Pod()], power=0.0),
-    "disabled+damaged":   _IES([_Pod(disabled=True), _Pod(condition=0.5)]),
+    "no pods":            ((), True, False, False, 1.0),
+    "all healthy":        (((False, False, 1.0),) * 3, True, False, False,
+                           1.0),
+    "one disabled":       (((False, False, 1.0), (True, False, 1.0),
+                            (False, False, 1.0)), True, False, False, 1.0),
+    "one destroyed":      (((False, False, 1.0), (False, True, 1.0),
+                            (False, False, 1.0)), True, False, False, 1.0),
+    "partial damage":     (((False, False, 0.5), (False, False, 0.25)), True,
+                           False, False, 1.0),
+    "all disabled":       (((True, False, 1.0),) * 2, True, False, False,
+                           1.0),
+    "master off":         (((False, False, 1.0),) * 2, False, False, False,
+                           1.0),
+    "master disabled":    (((False, False, 1.0),) * 2, True, True, False,
+                           1.0),
+    "master destroyed":   (((False, False, 1.0),) * 2, True, False, True,
+                           1.0),
+    "overdriven slider":  (((False, False, 1.0),) * 2, True, False, False,
+                           1.25),
+    "starved slider":     (((False, False, 1.0),) * 2, True, False, False,
+                           0.0),
+    "disabled+damaged":   (((True, False, 1.0), (False, False, 0.5)), True,
+                           False, False, 1.0),
 }
 
 
-@pytest.mark.parametrize("label", sorted(CASES))
+def _fake(spec):
+    if spec is None:
+        return None
+    pods, on, disabled, destroyed, power = spec
+    return _IES([_Pod(d, x, c) for d, x, c in pods], on=on,
+                disabled=disabled, destroyed=destroyed, power=power)
+
+
+def _subsystem(cls, name, disabled, destroyed, condition):
+    """A real subsystem of max condition 100 at `condition` (a fraction):
+    disabled by a threshold above its condition (1.1), destroyed by its
+    flag (so a destroyed one need not be disabled)."""
+    sub = cls(name)
+    _sm.put(sub, _max_condition=100.0)
+    _sm.put(sub, _condition=100.0 * condition)
+    _sm.put(sub, _disabled_percentage=1.1 if disabled else 0.0)
+    _sm.put(sub, _destroyed=destroyed)
+    return sub
+
+
+def _real(spec):
+    """The case as a real engine on a real ship: its handle (-1: none)."""
+    if spec is None:
+        return -1
+    pods, on, disabled, destroyed, power = spec
+    ship = App.ShipClass_Create("Galaxy")
+    ies = _subsystem(ImpulseEngineSubsystem, "Impulse", disabled, destroyed,
+                     1.0)
+    ship.SetImpulseEngineSubsystem(ies)
+    if on:
+        ies.TurnOn()
+    else:
+        ies.TurnOff()
+    ies.SetPowerPercentageWanted(power)
+    for i, (d, x, c) in enumerate(pods):
+        ies.AddChildSubsystem(_subsystem(ShipSubsystem, "pod%d" % i, d, x, c))
+    _real.held.append(ship)
+    return _h.handle_of(ies)
+
+
+_real.held = []
+
+
+def _fused(spec):
+    try:
+        return tuple(_h.combat_impulse_fractions(_real(spec)))
+    finally:
+        del _real.held[:]
+
+
+@pytest.mark.parametrize("label", sorted(SPECS))
 def test_fused_matches_calling_both(label):
-    ies = CASES[label]
-    assert impulse_fractions(ies) == _both(ies), label
+    want = None
+    if bv.recording("impulse"):
+        want = list(_both(_fake(SPECS[label])))
+    bv.answers("impulse", bv.case_name(), list(_fused(SPECS[label])), want)
 
 
 def test_the_two_predicates_really_do_differ():
     """A destroyed-but-not-disabled pod counts against ONLINE but not against
     OUTPUT. If this ever stops holding, fusing the walks would be fusing the
     rules and the parametrised equality above would be vacuous."""
-    ies = _IES([_Pod(), _Pod(destroyed=True)])
-    online, output = impulse_fractions(ies)
+    online, output = _fused((((False, False, 1.0), (False, True, 1.0)), True,
+                             False, False, 1.0))
     assert online == pytest.approx(0.5)
     assert output == pytest.approx(1.0)
 
@@ -115,7 +177,7 @@ def test_the_two_predicates_really_do_differ():
 def test_a_switched_off_master_still_reports_online_pods():
     """Output is zero when the master is off, but the pods are still there —
     the short-circuit in the separate output call must not leak into online."""
-    ies = _IES([_Pod(), _Pod()], on=False)
-    online, output = impulse_fractions(ies)
+    online, output = _fused((((False, False, 1.0),) * 2, False, False, False,
+                             1.0))
     assert online == pytest.approx(1.0)
     assert output == 0.0

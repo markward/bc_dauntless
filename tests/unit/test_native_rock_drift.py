@@ -32,6 +32,8 @@ from engine.rocks import motion as rock_motion  # noqa: E402
 from engine.rocks.rock import RockClass_Create  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -100,14 +102,26 @@ def test_rock_drift_native():
     assert not any(counts["motion_refusals"].values()), counts
     assert counts["native_calls"] == 120    # two sets' segments, 60 ticks
 
-    App.g_kSetManager._sets.clear()
-    nc.reset()
-    nc.configure({})
-    rocks = _scene()
-    for t in range(60):
-        for r in rocks:
-            oracle_motion.drift_step(r, DT)
-        assert [_pose(r) for r in rocks] == native[t], "tick %d" % t
+    python = None
+    if bv.recording("motion_kernel"):
+        App.g_kSetManager._sets.clear()
+        nc.reset()
+        nc.configure({})
+        rocks = _scene()
+        python = []
+        for t in range(60):
+            for r in rocks:
+                oracle_motion.drift_step(r, DT)
+            python.append([_pose(r) for r in rocks])
+            assert python[t] == native[t], "tick %d" % t
+
+    def trace(rows):
+        t = fv.Trace()
+        t.per_tick("poses", rows)
+        return t
+    bv.hold("motion_kernel", bv.case_name(), lambda: trace(native),
+            None if python is None else (lambda: trace(python)),
+            digested=True)
     assert native[-1] != native[0]
 
 
