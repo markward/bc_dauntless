@@ -41,13 +41,19 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import articulated_part, articulation, part_pose  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from tests.helpers import oracle_subsystem_mount as osm  # noqa: E402
+from tests.helpers import mount_answers as ma  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 from tests.helpers import art_members
 
 DT = 1.0 / 60.0
 SEED = 20261031
+
+# The deleted Python mount's answers, recorded (hygiene slice 2.9): each
+# `ma.*` question is the next answer of this test's case of
+# tests/fixtures/subsystem_mount_vectors.json.gz
+# (tests/helpers/mount_answers.py).
+_mount_answers = pytest.fixture(autouse=True)(ma.answers)
 
 
 @pytest.fixture(autouse=True)
@@ -183,7 +189,7 @@ def test_identity_mounts_are_exact(scene):
         assert articulation.part_transform_point(
             bop, point, prop=None) is point
         arg = rng.choice((None, bop))
-        want = osm.subsystem_world_position(sub, arg)
+        want = ma.world(sub, arg)
         got = _h.combat_test_subsystem_world_position(
             _slot(sub), _slot(arg), False)
         assert _hx(got) == _hx(want)
@@ -213,7 +219,7 @@ def test_identity_target_offset_is_exact(scene):
             offset = TGPoint3(*(rng.uniform(-2.0, 2.0) for _ in range(3)))
         else:
             offset = TGPoint3(-0.0, rng.uniform(-1.0, 1.0), -0.0)
-        want = osm.target_offset_world(bop, offset)
+        want = ma.offset(bop, offset)
         got = _h.combat_test_target_offset_world(
             _slot(bop), (offset.x, offset.y, offset.z))
         assert _hx(got) == _hx(want)

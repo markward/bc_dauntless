@@ -44,6 +44,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers import art_members
+from tests.helpers import beam_vectors as bv  # noqa: E402
 
 LEAF = "birdofprey"
 STATES = ("cruise", "yellow", "red", "warp")
@@ -99,7 +100,7 @@ def _expected_part(part):
     """What the rig push must carry for `part`, read from the template the
     way tick_ship read it, in float.hex: the frozen Python (C runtime phase
     2 Task 16: the push is C's, tests/helpers/oracle_articulation.py the
-    deleted bodies)."""
+    deleted bodies). Called only at record time (_hold_rig)."""
     from tests.helpers import oracle_articulation as oracle
     poses = {}
     for state in STATES:
@@ -112,6 +113,15 @@ def _expected_part(part):
             float(part.transition_seconds).hex(),
             poses,
             _hx(oracle._swing_spreads(part)))
+
+
+def _hold_rig(parts):
+    """The rig C++ holds for LEAF must be what the frozen Python read from
+    `parts`' templates: its answer recorded (tests/fixtures/
+    articulation_vectors.json.gz, hygiene slice 2.9), one case per call."""
+    bv.answers("articulation", bv.case_name(), [_pushed(LEAF)],
+               [[_expected_part(p) for p in parts]]
+               if bv.recording("articulation") else None)
 
 
 def _pushed(leaf):
@@ -135,7 +145,7 @@ def test_the_bop_rig_reaches_cpp_equal_to_its_templates(scene):
     bop, _galaxy = scene
     parts = articulation.parts_for_ship(bop)
     assert [p.GetName() for p in parts] == ["left wing", "left wing01"]
-    assert _pushed(LEAF) == [_expected_part(p) for p in parts]
+    _hold_rig(parts)
     # Unset red is the NIF pose: identity, pushed as such.
     red = _pushed(LEAF)[0][3]["red"]
     assert red == (_hx((1, 0, 0, 0, 1, 0, 0, 0, 1)), _hx((0, 0, 0)))
@@ -149,10 +159,10 @@ def test_a_template_setter_after_the_snapshot_repushes_the_rig(scene):
     wing.SetStatePose("red", 0.25, 0.0, 0.0, 10.0, 0.0, 0.0)
     wing.SetAnchor(1.0, 2.0, 3.0)
     parts = articulation.parts_for_ship(bop)
-    assert _pushed(LEAF) == [_expected_part(p) for p in parts]
+    _hold_rig(parts)
     # A legacy hinge setter shapes the pose too.
     wing.SetStateAngle("yellow", 30.0)
-    assert _pushed(LEAF) == [_expected_part(p) for p in parts]
+    _hold_rig(parts)
 
 
 def test_every_writer_of_the_snapshot_store_pushes():
@@ -162,11 +172,11 @@ def test_every_writer_of_the_snapshot_store_pushes():
     articulated_part.reset()
     assert _h.art_rig_pushed(LEAF) is None
     articulated_part.restore(snap)
-    assert _pushed(LEAF) == [_expected_part(p) for p in snap[LEAF]]
+    _hold_rig(snap[LEAF])
     art_members.drop_rig(LEAF)
     assert _h.art_rig_pushed(LEAF) is None
     art_members.set_rig(LEAF, snap[LEAF])
-    assert _pushed(LEAF) == [_expected_part(p) for p in snap[LEAF]]
+    _hold_rig(snap[LEAF])
 
 
 @pytest.mark.parametrize("leaf", [LEAF, "no_such_leaf"],
@@ -194,8 +204,7 @@ def test_rigs_are_pushed_when_the_mirror_goes_live():
     _h.combat_clear()
     assert _h.art_rig_pushed(LEAF) is None
     nc.configure({})
-    assert _pushed(LEAF) == [_expected_part(p)
-                             for p in articulated_part.parts_for_leaf(LEAF)]
+    _hold_rig(articulated_part.parts_for_leaf(LEAF))
 
 
 # ── State inputs on the row ──────────────────────────────────────────────────

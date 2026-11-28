@@ -44,6 +44,19 @@ the impulse pod walks: impulse_oracle.py; the golden harness's
   (the ``python_motion`` arm's rows of the golden ``motion_branches``
   scene; a vector, not a golden).
 
+Slice 2.9 adds the articulation and posed-part oracles' families (the
+articulation step's helpers and the deleted push: oracle_articulation.py,
+oracle_push_all.py; the pose math and the pose table: oracle_part_pose.py,
+oracle_part_slots.py; the mount and the target-offset transform:
+oracle_subsystem_mount.py):
+
+* ``articulation``: ``articulation_vectors.json.gz`` (the rig each leaf's
+  templates must push);
+* ``part_pose``: ``part_pose_vectors.json.gz`` (the pose math's answers and
+  the pose table's);
+* ``subsystem_mount``: ``subsystem_mount_vectors.json.gz`` (the mount's and
+  the target-offset transform's answers).
+
 Two kinds of case:
 
 * a SCENE (:func:`hold`): a scene stepped tick by tick, laid out as the
@@ -70,7 +83,8 @@ from tests.helpers import fight_vectors as fv
 FAMILIES = ("k2_kernel", "beam_blocker", "weapon_geometry", "k3_kernel",
             "k4_eligibility", "incoming_torpedo", "k1_reference",
             "apply_hit", "motion_kernel", "impulse",
-            "golden_motion_branches")
+            "golden_motion_branches", "articulation", "part_pose",
+            "subsystem_mount")
 
 
 def path(family: str):

@@ -1,8 +1,11 @@
 """The pose math is C (C runtime phase 2 Task 16): engine/appc/part_pose.py
 binds every function to its C body (native/src/host/articulation_native.cc
-THE POSE MATH), which must be the deleted Python bit for bit. The frozen
-copy is tests/helpers/oracle_part_pose.py; these compare the two on seeded
-inputs, every float by its hex, and the exceptions by type.
+THE POSE MATH), which must be the deleted Python bit for bit. The deleted
+Python's answers (its frozen copy, tests/helpers/oracle_part_pose.py) are
+recorded in tests/fixtures/part_pose_vectors.json.gz (hygiene slice 2.9;
+tests/helpers/beam_vectors.py): these hold the C to them on the same seeded
+inputs (60 seeds, each its own case), every float by its hex, and the
+exceptions by type name.
 """
 import math
 import random
@@ -12,6 +15,7 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import part_pose
+from tests.helpers import beam_vectors as bv
 from tests.helpers import oracle_part_pose as oracle
 
 _NAMES = ("euler_to_matrix", "matrix_to_euler", "pose_from6", "pose_to6",
@@ -31,11 +35,18 @@ def _outcome(fn, *args):
     try:
         return ("ok", _hex(fn(*args)))
     except Exception as e:  # noqa: BLE001  the exception IS the answer
-        return ("raise", type(e))
+        return ("raise", type(e).__name__)
+
+
+def _hold(got, want):
+    """Hold the C outcomes `got` to this test's recorded case; `want` (the
+    frozen Python's outcomes on the same inputs) only at record time."""
+    bv.answers("part_pose", bv.case_name(), got,
+               want() if bv.recording("part_pose") else None)
 
 
 def _rng_pose(rng):
-    return oracle.pose_from6(tuple(rng.uniform(-2.0, 2.0) for _ in range(3))
+    return part_pose.pose_from6(tuple(rng.uniform(-2.0, 2.0) for _ in range(3))
                              + tuple(rng.uniform(-180.0, 180.0)
                                      for _ in range(3)))
 
@@ -55,14 +66,14 @@ def _cases(seed):
     u = rng.choice((rng.uniform(-0.5, 1.5), 0.0, 1.0, 0.5))
     return [
         ("euler_to_matrix", angles),
-        ("matrix_to_euler", (oracle.euler_to_matrix(*angles),)),
+        ("matrix_to_euler", (part_pose.euler_to_matrix(*angles),)),
         ("pose_from6", (x + angles,)),
         ("pose_to6", (p0,)),
         ("apply", (p0, x)),
         ("apply_vector", (p0, x)),
         ("inverse_apply", (p0, x)),
         ("is_identity", (p0,)),
-        ("is_identity", (oracle.IDENTITY,)),
+        ("is_identity", (part_pose.IDENTITY,)),
         ("is_identity", (((p0[0]), (1e-10, 0.0, -1e-10)), 1e-9)),
         ("hinge_pose", (x, axis, angles[0])),
         ("interpolate", (p0, p1, x, u)),
@@ -81,28 +92,28 @@ def test_every_function_is_the_c_body():
 
 @pytest.mark.parametrize("seed", range(60))
 def test_the_c_math_is_the_python_bit_for_bit(seed):
-    for name, args in _cases(seed):
-        want = _outcome(getattr(oracle, name), *args)
-        got = _outcome(getattr(part_pose, name), *args)
-        assert got == want, (seed, name, args)
+    cases = _cases(seed)
+    _hold([_outcome(getattr(part_pose, name), *args) for name, args in cases],
+          lambda: [_outcome(getattr(oracle, name), *args)
+                   for name, args in cases])
 
 
 @pytest.mark.parametrize("name,args", [
     ("euler_to_matrix", (math.inf, 0.0, 0.0)),
     ("pose_from6", ((0.0, 0.0, 0.0, 0.0, -math.inf, 0.0),)),
     ("hinge_pose", ((0.0, 0.0, 0.0), (0.0, 1.0, 0.0), math.inf)),
-    ("matrix4_model", (oracle.IDENTITY, 0.0)),
+    ("matrix4_model", (part_pose.IDENTITY, 0.0)),
     ("euler_to_matrix", ("10", 0.0, "-5.5")),
 ])
 def test_the_raising_inputs_raise_alike(name, args):
-    assert _outcome(getattr(part_pose, name), *args) == \
-        _outcome(getattr(oracle, name), *args)
+    _hold([_outcome(getattr(part_pose, name), *args)],
+          lambda: [_outcome(getattr(oracle, name), *args)])
 
 
 def test_gimbal_lock_and_nan_follow_python():
-    for ry in (90.0, -90.0):
-        R = oracle.euler_to_matrix(12.0, ry, -33.0)
-        assert _hex(part_pose.matrix_to_euler(R)) == \
-            _hex(oracle.matrix_to_euler(R))
-    nan_pose = ((oracle.IDENTITY[0]), (math.nan, 0.0, 0.0))
-    assert part_pose.is_identity(nan_pose) is oracle.is_identity(nan_pose)
+    rots = [part_pose.euler_to_matrix(12.0, ry, -33.0) for ry in (90.0, -90.0)]
+    nan_pose = ((part_pose.IDENTITY[0]), (math.nan, 0.0, 0.0))
+    _hold([_hex(part_pose.matrix_to_euler(R)) for R in rots]
+          + [part_pose.is_identity(nan_pose)],
+          lambda: [_hex(oracle.matrix_to_euler(R)) for R in rots]
+          + [oracle.is_identity(nan_pose)])

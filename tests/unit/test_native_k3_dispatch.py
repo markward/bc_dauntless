@@ -61,7 +61,7 @@ from engine.appc import physical_parents  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc import sensor_detection  # noqa: E402
 from engine.appc import subsystems  # noqa: E402
-from tests.helpers import oracle_subsystem_mount as osm  # noqa: E402
+from tests.helpers import mount_answers as ma  # noqa: E402
 from engine.appc import torpedo_scan  # noqa: E402
 from engine.appc.events import WeaponHitEvent  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
@@ -80,6 +80,12 @@ from tests.helpers import event_posts  # noqa: E402
 from tests.helpers import driver_hooks  # noqa: E402
 
 DT = 1.0 / 60.0
+
+# The deleted Python mount's answers, recorded (hygiene slice 2.9): each
+# `ma.*` question is the next answer of this test's case of
+# tests/fixtures/subsystem_mount_vectors.json.gz
+# (tests/helpers/mount_answers.py).
+_mount_answers = pytest.fixture(autouse=True)(ma.answers)
 
 
 @pytest.fixture(autouse=True)
@@ -537,8 +543,8 @@ def _patched_fn(module, name):
 # one leaves the step native (Part A, phase 6 A3). (projectiles' own
 # _guide, _steer_point, _target_visible, _broadphase and _shifted went with
 # the Python step, Stage 3b; and subsystems.target_offset_world left
-# engine/ in hygiene slice 2.0, so it has no engine name to patch:
-# tests/helpers/oracle_subsystem_mount.py.)
+# engine/ in hygiene slice 2.0, so it has no engine name to patch; its
+# answers are recorded vectors since slice 2.9.)
 _SNAPSHOT_FUNCTIONS = (
     (combat, "sphere_hit"), (combat, "_resolve_hit_point"),
     (combat, "shield_bubble_entry"), (combat, "shields_block"),
@@ -1293,7 +1299,7 @@ def test_picked_spot_steers_at_body_point_natively(monkeypatch):
             got = _h.combat_test_steer_point(handle_of(bop), p, -1,
                                              (0.0, 0.0, 0.0))
             seen.setdefault("plain", []).append(
-                _hx(TGPoint3(*got)) == _hx(osm.body_point_world(bop, p)))
+                _hx(TGPoint3(*got)) == _hx(ma.body(bop, p)))
 
     nat, counts = _replay(monkeypatch, script, 130,
                           ships=BOP_IN_THE_PATH)
