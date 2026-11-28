@@ -2545,15 +2545,19 @@ def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     assert "phaser" not in seen, seen[:5]
 
 
+def _never_called(*_a):
+    raise AssertionError("a patch the native hit stands in for was called")
+
+
 def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
     """Spec Part A (phase 6 follow-up 3: no per-tick patch scan): the
     Vor'cha shadows IsImmuneToDamage (a ShipClass method the hit stands in
     for) on its instance, and its shield generator ApplyDamage (a
     ShieldSubsystem one: the shielded hit drains a face through it).
     Neither is obeyed natively: every pulse lands in the walk (no
-    hand-back) and neither is called (the reference arm called both).
-    Both spies return the stock answer, so the run agrees with its
-    recording."""
+    hand-back) and neither is called (a Python caller reaches both: the
+    setup's identity check). IsImmuneToDamage's spy returns the stock
+    answer, so the run agrees with its recording."""
     seen = []
 
     def setup(w, mp):
@@ -2563,18 +2567,16 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
         for obj, name in ((ship, "IsImmuneToDamage"),
                           (shields, "ApplyDamage")):
             # ApplyDamage went with combat._apply_hit (C runtime phase 2
-            # Task 12): its stock answer is the frozen reference's ramp,
-            # which the reference arm calls the instance patch in place of.
-            from tests.helpers import oracle_apply_hit
-            stock = (getattr(type(obj), name, None)
-                     or oracle_apply_hit.shield_apply_damage)
+            # Task 12): the generator has no stock method left, so its spy
+            # has nothing to return to (and is never called).
+            stock = getattr(type(obj), name, None) or _never_called
 
             def patched(*a, _o=obj, _stock=stock, _w=w, _n=name):
                 seen.append(_n)
                 return _stock(_o, *a)
             mp.setattr(obj, name, patched, raising=False)
-            # A Python caller reaches the patch (what the reference arm's
-            # calls showed); IsImmuneToDamage, a pure read, is called once.
+            # A Python caller reaches the patch; IsImmuneToDamage, a pure
+            # read, is called once.
             assert getattr(obj, name) is patched, name
         ship.IsImmuneToDamage()
         assert seen.pop() == "IsImmuneToDamage", seen

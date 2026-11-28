@@ -3,7 +3,7 @@ slice 2.3; plan docs/superpowers/plans/2026-11-27-c-runtime-p2-hygiene.md).
 
 The kernel differentials fought each scene twice, the reference arm (the
 kernels' frozen oracles, tests/helpers/oracle_k*.py, and the frozen Python
-damage path, tests/helpers/oracle_apply_hit.py; posed scenes the frozen
+damage path, oracle_apply_hit.py: both deleted since; posed scenes the frozen
 articulation step too) and the native arm, and compared them tick by tick.
 The reference arm's fights were recorded here while it still agreed with
 the C (tests/helpers/contract_vectors.py ``oracle_case``), so each test now

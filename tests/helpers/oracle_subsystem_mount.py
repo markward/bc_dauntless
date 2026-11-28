@@ -15,9 +15,10 @@ THE MOUNT (native/src/host/weapons_native.h: the kernels' twin
 weapon_geometry.cc subsystem_world_position where it answers, else THE
 PORT, this body statement for statement), the production bindings
 _dauntless_host.subsystem_world_position / subsystem_world_position_at.
-This copy is the REFERENCE the differentials, the frozen oracles
-(oracle_apply_hit, oracle_k2) and the harnesses (posed_fight, golden_fight)
-compare the C with or build their expectations from. Never edit it to
+This copy is the REFERENCE the differentials and the harnesses
+(posed_fight, golden_fight) compare the C with or build their expectations
+from (the frozen oracles oracle_apply_hit and oracle_k2 read it too until
+hygiene slices 2.7 and 2.5 retired them). Never edit it to
 match the C; the C changes to match this.
 """
 from engine.appc.math import TGPoint3, TGMatrix3

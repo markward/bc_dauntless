@@ -1,36 +1,57 @@
-"""_subsystem_state_flags + _diff_state.
+"""The hit's subsystem transition (HIT_PRESENT's sub_transition; damage.cc
+diff_state, the deleted combat._subsystem_state_flags + _diff_state's rule).
 
 Worst-new-flag priority: destroyed > disabled > None.
 A flag transitioning False→True counts; True→True does not.
-IsDamaged transitions are excluded from _diff_state — see combat.py for WHY.
+IsDamaged transitions are excluded: IsDamaged flips on every subsystem's
+first damage, which would promote every first hit to CRITICAL.
+
+Each case is one hit through combat.apply_hit, THE DAMAGE ENTRY (native),
+on a real subsystem (tests/helpers/hit_ship.py: max 100, disabled at half)
+brought to the `before` flags, the hit taking it to the `after` flags (an
+invincible subsystem when they are the same and the subsystem undamaged).
+Hygiene slice 2.7 retired the frozen helpers these used to pin
+(tests/helpers/oracle_apply_hit.py).
 """
 import pytest
 
-# The deleted combat helpers, frozen with the hit they served (C runtime
-# phase 2 Task 12): tests/helpers/oracle_apply_hit.py; the native hit's
-# transition is held to them by tests/integration/test_native_damage_differential.py.
-from tests.helpers.oracle_apply_hit import _subsystem_state_flags, _diff_state
+from engine.appc import effect_queue
+from engine.appc.combat import apply_hit
+from engine.appc.math import TGPoint3
+from tests.helpers import hit_ship
+
+#: (IsDamaged, IsDisabled, IsDestroyed) -> a condition of 100 with them.
+_CONDITION = {
+    (False, False, False): 100.0,
+    (True, False, False): 80.0,
+    (True, True, False): 40.0,
+    (True, True, True): 0.0,
+}
 
 
-class _Sub:
-    """Configurable subsystem stub."""
-    def __init__(self, damaged=False, disabled=False, destroyed=False):
-        self._d = damaged
-        self._x = disabled
-        self._z = destroyed
-    def IsDamaged(self):   return self._d
-    def IsDisabled(self):  return self._x
-    def IsDestroyed(self): return self._z
-
-
-def test_flags_reads_all_three_methods():
-    sub = _Sub(damaged=True, disabled=False, destroyed=True)
-    assert _subsystem_state_flags(sub) == (True, False, True)
-
-
-def test_flags_missing_methods_default_false():
-    class Bare: pass
-    assert _subsystem_state_flags(Bare()) == (False, False, False)
+def _transition(monkeypatch, before, after):
+    from tests.helpers.hit_present_spy import observe
+    ship, _hull, (sub,) = hit_ship.ship([("Sensors", (0.0, 1.0, 0.0), 1.0,
+                                          100.0)])
+    sub.SetDisabledPercentage(0.5)
+    sub.SetCondition(_CONDITION[before])
+    effect_queue.boundary()             # the scripted write's entries
+    damage = _CONDITION[before] - _CONDITION[after]
+    if damage == 0.0:
+        damage = 10.0
+        if before == after and _CONDITION[before] > 0.0:
+            sub.SetInvincible(1)        # struck, its condition kept
+    # Each state's flags, as the subsystem reads them (IsDamaged reads 0 at
+    # zero condition; the rule never reads it).
+    flags = (bool(sub.IsDisabled()), bool(sub.IsDestroyed()))
+    assert flags == before[1:]
+    calls = observe(monkeypatch)
+    apply_hit(ship, damage, TGPoint3(0.0, 1.0, 0.0), source=None)
+    effect_queue.boundary()             # the tick boundary
+    assert (bool(sub.IsDisabled()), bool(sub.IsDestroyed())) == after[1:]
+    [kw] = calls.hits
+    assert kw["subsystem"] is sub
+    return kw["sub_transition"]
 
 
 @pytest.mark.parametrize(
@@ -54,5 +75,5 @@ def test_flags_missing_methods_default_false():
         ((True,  True,  True),  (True,  True,  True),  None),
     ],
 )
-def test_diff_state_priority(before, after, expected):
-    assert _diff_state(before, after) == expected
+def test_diff_state_priority(monkeypatch, before, after, expected):
+    assert _transition(monkeypatch, before, after) == expected

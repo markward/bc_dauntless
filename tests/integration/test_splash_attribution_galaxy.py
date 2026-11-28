@@ -9,11 +9,13 @@ asserts both hull and sensors took damage.
 
 Every hit goes through combat.apply_hit, THE DAMAGE ENTRY (native,
 damage.h). Checkpoint A sweep A3 (M7) added the real-ship pins for what the
-unit files pin only on the frozen oracle (tests/helpers/oracle_apply_hit.py,
-their targets being row-less fakes): the attribution of one hit across
-every subsystem it reaches (partial weights included), the LIGHT phaser
-(damage_hull=False) and the articulated splash (a real Bird of Prey, the
-only stock ship with a rig, its wings in their cruise pose).
+unit files pinned only on the frozen oracle (oracle_apply_hit.py, deleted
+in hygiene slice 2.7; their targets were row-less fakes): the attribution
+of one hit across every subsystem it reaches (partial weights included),
+the LIGHT phaser (damage_hull=False) and the articulated splash (a real
+Bird of Prey, the only stock ship with a rig, its wings in their cruise
+pose; since slice 2.7 the only pin of the articulated splash, for
+test_apply_hit_articulated_splash.py went with the oracle).
 
 No ``headless_app`` fixture exists in this project; tests own their
 own App state via the standard ``_isolate`` pattern (App.SetClass_Create

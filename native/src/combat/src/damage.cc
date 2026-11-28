@@ -422,8 +422,9 @@ bool dmg_target_unnamed_shields_only(const Mirror& m, int64_t ship) {
 // THE AUTHORITY for the face choice (CLAUDE.md "Shield face + impact
 // splash"). The Python combat._shield_face_from_hit_point this ports was
 // deleted from engine/ by C runtime phase 2 Task 12 fix round 1; its frozen
-// copy is tests/helpers/oracle_apply_hit.py, the damage differential's
-// reference. Read through the binding combat_test_shield_face (tests).
+// copy's answers are the recorded vectors (tests/fixtures/
+// fight_damage_vectors.json.gz, apply_hit_vectors.json.gz). Read through
+// the binding combat_test_shield_face (tests).
 //
 // Hull-box dominant-axis selection in the body frame. Face indices follow
 // the ShieldSubsystem class constants: FRONT/REAR <-> +/-body-Y, TOP/BOTTOM

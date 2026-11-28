@@ -24,7 +24,8 @@ _NAMED_ORACLES = frozenset()
 #: 42 after slice 2.4 deleted K0's; 38 after slice 2.5 deleted K2's, the
 #: blockers' and the strip and weapon geometry's; 33 after slice 2.6
 #: deleted K3's, K4's, the incoming torpedo test's, the target-dead rule
-#: and k1_reference.py).
+#: and k1_reference.py; 31 after slice 2.7 deleted the damage oracles,
+#: oracle_apply_hit.py and oracle_death.py).
 #: Shrink only.
 _ORACLES_LEFT = frozenset({
     "tests/helpers/cloak_warp_oracle.py",
@@ -33,11 +34,9 @@ _ORACLES_LEFT = frozenset({
     "tests/helpers/method_flag_oracle.py",
     "tests/helpers/nebula_radiation_oracle.py",
     "tests/helpers/oracle_app_getters.py",
-    "tests/helpers/oracle_apply_hit.py",
     "tests/helpers/oracle_articulation.py",
     "tests/helpers/oracle_class_facts.py",
     "tests/helpers/oracle_collisions.py",
-    "tests/helpers/oracle_death.py",
     "tests/helpers/oracle_globals.py",
     "tests/helpers/oracle_host_walks.py",
     "tests/helpers/oracle_motion.py",
@@ -91,7 +90,7 @@ def test_no_stale_entry():
 
 
 #: The list's ceiling: it only goes down (a retiring slice lowers it).
-_CEILING = 33
+_CEILING = 31
 
 
 def test_the_list_only_shrinks():

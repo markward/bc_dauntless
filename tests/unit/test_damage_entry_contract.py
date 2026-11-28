@@ -217,12 +217,11 @@ def test_the_code_operands_are_the_native_constants():
 
 # ── Python's entries fit the layout exactly (types included) ─────────────────
 
-def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
-                                                           monkeypatch):
+def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set):
     # The hit's own entries (HIT_PRESENT, WEAPON_HIT) as PYTHON's: the
-    # Python damage arm's (the frozen oracle of the deleted combat.
-    # _apply_hit, tests/helpers/oracle_apply_hit.py, with the native hit and
-    # DamageSystem refusing), recorded (hygiene slice 2.7: tests/fixtures/
+    # Python damage arm's (the deleted frozen oracle of combat._apply_hit,
+    # oracle_apply_hit.py, with the native hit and DamageSystem refusing),
+    # recorded (565eebbce, at 21b02c99b: tests/fixtures/
     # apply_hit_vectors.json.gz, this test's case; objects by label). The C
     # hit's entries must equal them, a None reference delivered as None.
     # The condition write has no Python body since C runtime phase 2 Task
@@ -238,23 +237,11 @@ def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
         _check(ship.GetHull().GetCombinedPercentageWatcher())
         _check(ship.GetSensorSubsystem().GetConditionWatcher())
         # An int damage, int coordinates: the entries still carry doubles.
-        # By attribute: the arm's entry.
         combat.apply_hit(ship, 5000, TGPoint3(0, 10, 0), source=None,
                          weapon_type="torpedo", normal=TGPoint3(0, 1, 0))
         return ship, _h.combat_effect_take()
 
-    def reference():
-        from tests.helpers import oracle_apply_hit
-        with monkeypatch.context() as mp:
-            oracle_apply_hit.install(mp)
-            ship, taken = hit()
-        scratch_set.DeleteObjectFromSet("Keldon")
-        eq.reset()
-        assert {k for k, native, _ops in taken if native} == {
-            eq.COND_WATCH, eq.SUBSYS_EVENT, eq.REPAIR_ADD, eq.ZERO_CROSS}
-        return [_labelled(ship, kind, ops) for kind, native, ops in taken
-                if kind in (eq.HIT_PRESENT, eq.WEAPON_HIT) and not native]
-    want = bv.reference("apply_hit", bv.case_name(), reference)
+    want = bv.reference("apply_hit", bv.case_name())
     ship, taken = hit()
     kinds = {k for k, _n, _ops in taken}
     assert kinds == {eq.COND_WATCH, eq.SUBSYS_EVENT, eq.REPAIR_ADD,

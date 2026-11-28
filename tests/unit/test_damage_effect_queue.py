@@ -536,27 +536,22 @@ class _Tube:
         pass
 
 
-@pytest.mark.parametrize("arm", ["python", "native"])
-def test_damage_held_across_a_sessions_end_keeps_its_order(arm, delivered,
-                                                          events,
-                                                          monkeypatch):
+def test_damage_held_across_a_sessions_end_keeps_its_order(delivered,
+                                                          events):
     """Review M1: a whole killing hit is held across a native session's end
     and delivered at the boundary in emission order -- its death (ZERO_CROSS,
-    ET_OBJECT_EXPLODING) before its ET_WEAPON_HIT (R2). Both damage arms:
-    the Python producer (every native damage entry refusing: the path a
-    refused call takes) and native damage, whose entries name objects by
-    mirror handle."""
+    ET_OBJECT_EXPLODING) before its ET_WEAPON_HIT (R2). Native damage, whose
+    entries name objects by mirror handle (the Python producer's arm went
+    with its frozen reference, tests/helpers/oracle_apply_hit.py, in hygiene
+    slice 2.7)."""
     from engine.appc import native_combat as nc
-    from tests.helpers import oracle_apply_hit
     nc.configure({})
-    if arm == "python":
-        oracle_apply_hit.install(monkeypatch)
     before = nc.damage_counts()["hits"]
     ship = _ship()
     ship.SetSplashDamage(100.0, 5.0)
-    from engine.appc import combat     # by attribute: the arm's entry
+    from engine.appc import combat
     combat.apply_hit(ship, 5000.0, _AT, source=None)  # outside the scope: held
-    assert nc.damage_counts()["hits"] - before == (arm == "native")
+    assert nc.damage_counts()["hits"] - before == 1
     emitted = [k for k, _ in _peek()]
     assert emitted.index("ZERO_CROSS") < emitted.index("WEAPON_HIT")
     with eq.session():
@@ -593,19 +588,17 @@ def profiler():
     fp.reset()
 
 
-@pytest.mark.parametrize("native", [False, True],
-                         ids=("python_damage", "native_damage"))
 def test_the_tick_boundary_is_timed_as_sim_effects_in_both_damage_arms(
-        native, profiler, monkeypatch):
+        profiler, monkeypatch):
     """Ruling I2: a tick's hits report under "sim.effects" once per tick,
-    the scope's exit flush (the boundary after it is then empty), whether
-    the hit took the Python damage path (the frozen reference,
-    tests/helpers/oracle_apply_hit.py) or the native one -- so "sim.combat" is
-    like for like. WEAPON_HIT's delivery is native (C runtime phase 2 Task
-    12): its ET_WEAPON_HIT post samples the scope stack."""
+    the scope's exit flush (the boundary after it is then empty) -- so
+    "sim.combat" is like for like. The hit is native (its Python damage
+    path's arm went with the frozen reference, tests/helpers/
+    oracle_apply_hit.py, in hygiene slice 2.7). WEAPON_HIT's delivery is
+    native (C runtime phase 2 Task 12): its ET_WEAPON_HIT post samples the
+    scope stack."""
     from engine import host_loop
     from engine.appc import native_combat as nc
-    from tests.helpers import oracle_apply_hit
     fp = profiler
     stacks = []
 
@@ -616,15 +609,13 @@ def test_the_tick_boundary_is_timed_as_sim_effects_in_both_damage_arms(
     event_posts.observe(monkeypatch, add)
     nc.reset()
     nc.configure({})
-    if not native:
-        oracle_apply_hit.install(monkeypatch)
     try:
         ship = _ship()
         fp.begin_frame()
         with fp.scope("sim"):
             with host_loop._combat_effect_scope():
                 with fp.scope("sim.combat"):
-                    from engine.appc import combat   # the arm's entry
+                    from engine.appc import combat
                     combat.apply_hit(ship, 100.0, _AT, source=None)
             host_loop._combat_tick_boundary()
         fp.end_frame()
