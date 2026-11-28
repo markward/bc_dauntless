@@ -3,13 +3,13 @@ headless fight (native weapon state, Task 6; spec
 docs/superpowers/specs/2026-11-02-native-weapon-state-design.md §5, plan
 docs/superpowers/plans/2026-11-02-native-weapon-state.md Review Focus 4).
 
-Two fresh loads of combat_stress -- the Python reference (the oracle arm,
-``k1_fight.ORACLE``: native combat on, with K0's frozen oracle,
-tests/helpers/oracle_k0.py, stepping every weapon where the engine runs K0,
-and K2 / K3 / K4's oracles theirs; native App layer Stage 3b, Task 5) and
-native (K0 steps every weapon from the mirror; K1 / K2 / K3 run the fight
-around it) -- get the same seeded
-stream of operations through public calls: the K1 differential's fight
+A fresh load of combat_stress, native (K0 steps every weapon from the
+mirror; K1 / K2 / K3 run the fight around it), is held to the recorded
+fight of the Python reference (the reference arm, K0's frozen oracle
+stepping every weapon where the engine runs K0 and K2 / K3 / K4's oracles
+theirs, recorded at 11fc54a23 while the two agreed:
+tests/fixtures/fight_k0_vectors.json.gz, hygiene slice 2.3). It gets a
+seeded stream of operations through public calls: the K1 differential's fight
 (tests/helpers/k1_fight.py, whose scene this
 extends) plus the writes K0's inputs see: charges set (NaN and -0.0
 included), banks refilled, tractors drained, tubes fired, unloaded and
@@ -19,7 +19,7 @@ shortened and every pulse cannon's watcher carries a range check (as
 Conditions/ConditionPulseReady registers one), so tubes reload and watchers
 post ET_CHARGE_TOGGLE inside the run.
 
-After every tick, every weapon's charging and reload state is compared by
+After every tick, every weapon's charging and reload state is held by
 .hex() with its type (`_charge_level`, `_firing`, `_depleted`,
 `_beam_on_countdown`, `_cooldown_remaining`, `_num_ready`, both slot lists,
 the watcher's value) and by IDENTITY (whether each slot list and the
@@ -353,11 +353,25 @@ def _fight(monkeypatch, env, ticks_per_frame, seed, ops, mid_ops, ticks):
         return scene.run(ticks_per_frame, ops, mid_ops, ticks=ticks)
 
 
+def _typed(scene, rows):
+    """Event rows with ET_CHARGE_TOGGLE by name: its number is allocated at
+    Conditions.ConditionPulseReady's import (App.Game_GetNextEventType), so
+    it depends on what the process imported first. Every other type in the
+    fight is an App constant, kept by value."""
+    return [("ET_CHARGE_TOGGLE",) + tuple(r[1:]) if r[0] == scene.toggle
+            else r for r in rows]
+
+
 def _trace(scene):
-    """K1's record, every event, the presentation (k1_fight.trace), and
-    K0's own: per tick the clock and every weapon's state, the K0 events
-    and the launches with their ships' state."""
-    tr = k1d.trace(scene)
+    """K1's record, every event, the presentation (k1_fight.trace's
+    streams, ET_CHARGE_TOGGLE by name: _typed), and K0's own: per tick the
+    clock and every weapon's state, the K0 events and the launches with
+    their ships' state."""
+    tr = fv.Trace()
+    tr.per_tick("row", scene.log)
+    tr.stream("events", _typed(scene, scene.events), 3)
+    tr.stream("queued", _typed(scene, scene.queued.rows), 3)
+    tr.calls(scene.calls)
     tr.per_tick("k0", scene.k0_log)
     tr.stream("k0_events", scene.k0_events, 3)
     tr.stream("k0_produced", scene.k0_produced, 2)
@@ -367,9 +381,9 @@ def _trace(scene):
 def _native(monkeypatch, case, ticks_per_frame, seed, ops=OPS,
             mid_ops=MID_OPS, ticks=TICKS):
     """The native fight, held to `case` of
-    tests/fixtures/fight_k0_vectors.json.gz: the reference arm's fight
-    (k1_fight.ORACLE: K0's frozen oracle and the others') recorded while
-    the two agreed (tests/helpers/fight_vectors.py)."""
+    tests/fixtures/fight_k0_vectors.json.gz: the reference arm's fight (K0's
+    frozen oracle and the other kernels') recorded at 11fc54a23 while the
+    two agreed (tests/helpers/fight_vectors.py)."""
     got = {}
 
     def live():
