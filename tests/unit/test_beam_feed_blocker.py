@@ -2,12 +2,13 @@
 docs/superpowers/specs/2026-11-11-beam-blocking-design.md §2 goal 3, §7
 case 11).
 
-The scene is Task 2's (tests/integration/test_beam_blocking_python.py):
+The scene is Task 2's (the deleted tests/integration/
+test_beam_blocking_python.py's):
 shooter at the origin, blocker 50 GU up +Y, target 100 GU up +Y, in the
-viewed set. The Python phaser step runs -- K2's frozen oracle
-(tests/helpers/oracle_k2.py, installed with the other kernels' oracles and
-the frozen Python damage path) -- and
-its `_phaser_contact` (spied) receives the contact it lands; then
+viewed set. The phaser step runs natively; the pulse it lands (its
+HIT_PRESENT) is held to the test's case of
+tests/fixtures/k2_kernel_vectors.json.gz, the Python step's (K2's frozen
+oracle, deleted by hygiene slice 2.5), recorded while the two agreed; then
 the native beam feed (native_combat.beam_feed, no Python copy) draws the
 same bank. Headless the native mesh trace never hits, so the blocker is a
 shielded ship with a seeded hull box: it blocks at its shield bubble, as in
@@ -24,7 +25,6 @@ from tests.helpers import built_as
 
 import App  # noqa: F401
 from engine import host_loop
-from tests.helpers import beam_blockers_oracle as beam_blockers
 from engine.appc import native_combat as nc
 from engine.appc.planet import Planet
 from engine.appc.ships import ShipClass, ShipClass_Create
@@ -32,7 +32,6 @@ from engine.appc.subsystems import (
     HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
 from engine.systems import frames
 from tests.helpers import native_render_feeds
-from tests.helpers import oracle_k2
 from tests.helpers import beam_vectors as bv
 from engine.appc.math import TGPoint3
 from tests.helpers.beams import prime_lit_banks
@@ -78,16 +77,8 @@ class Scene:
 
 @pytest.fixture
 def scene(viewed, monkeypatch):
-    # The phaser step natively; a recording run steps K2's frozen oracle
-    # with the other oracles and the frozen Python damage path
-    # (oracle_apply_hit; the mirror stays live: the feed reads it), and the
-    # pulse it lands is recorded (tests/helpers/beam_vectors.py).
-    if bv.recording("k2_kernel") or bv.recording("beam_blocker"):
-        from tests.helpers import (oracle_apply_hit, oracle_k3,
-                                   oracle_k4)
-        for oracle in (oracle_k2, oracle_k3, oracle_k4,
-                       oracle_apply_hit):
-            oracle.install(monkeypatch)
+    # The phaser step natively; the pulse it lands is held to the Python
+    # step's recording (tests/helpers/beam_vectors.py; replay only).
     frames.reset_render_origin()
     s = Scene()
     s.set = viewed
@@ -108,11 +99,9 @@ def scene(viewed, monkeypatch):
 
     def contact():
         """The last pulse, held to this test's case of
-        k2_kernel_vectors.json.gz: the oracle's when recording."""
+        k2_kernel_vectors.json.gz (the Python step's, recorded)."""
         assert s.contacts, "the step landed no pulse"
-        got = [s.contacts[-1]]
-        bv.answers("k2_kernel", bv.case_name(), got,
-                   got if bv.recording("k2_kernel") else None)
+        bv.answers("k2_kernel", bv.case_name(), [s.contacts[-1]])
         name, impact, bubble = s.contacts[-1]
         return name, _point(impact), _point(bubble)
 
@@ -173,7 +162,6 @@ def scene(viewed, monkeypatch):
     try:
         yield s
     finally:
-        beam_blockers.end_step()
         native_render_feeds.clear()
 
 
@@ -213,34 +201,17 @@ def test_feed_end_matches_damage_contact(scene):
 
 
 def test_feed_ends_on_planet_where_the_step_stopped(scene, monkeypatch):
-    """A planet (no renderer instance: its sphere) between: the Python step
-    stops the bank there with no contact; the drawn beam ends on the point
-    first_blocker returned."""
+    """A planet (no renderer instance: its sphere) between: the step stops
+    the bank there with no contact; the drawn beam ends on the point the
+    Python step's first_blocker returned (this test's case of
+    tests/fixtures/beam_blocker_vectors.json.gz, recorded)."""
     planet = Planet()
     planet.SetTranslateXYZ(0.0, 30.0, 0.0)
     planet.SetRadius(10.0)
     scene.set.AddObjectToSet(planet, "Rock")
-    stops = []
-    if bv.recording("beam_blocker"):
-        real = beam_blockers.first_blocker
-
-        def spy(*a, **k):
-            b = real(*a, **k)
-            stops.append(b)
-            return b
-
-        monkeypatch.setattr(beam_blockers, "first_blocker", spy)
     scene.fire()
     scene.step()
-
-    def oracle_stop():
-        # The blocker the frozen first_blocker answered: a planet, where.
-        assert stops and stops[-1] is not None
-        b = stops[-1]
-        return [b.kind, (b.point.x, b.point.y, b.point.z)]
-
-    kind, point = bv.unhex(bv.reference("beam_blocker", bv.case_name(),
-                                        oracle_stop))
+    kind, point = bv.unhex(bv.reference("beam_blocker", bv.case_name()))
     assert kind == "planet"
     assert not scene.contacts
     beams = scene.feed()

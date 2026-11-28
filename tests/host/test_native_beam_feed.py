@@ -606,60 +606,6 @@ def test_beam_scene_matches_the_golden(beam_scene):
     _record_or_check("beam_scene", frames)
 
 
-def _python_drawn_ends(ships, ship_instances):
-    """Each firing phaser bank's end as the damage step's Python reference
-    picks its contact (the former host_loop._phaser_step_bank, now K2's
-    frozen oracle tests/helpers/oracle_k2.py; beam_blockers): the target's
-    bubble entry or hull point, unless beam_blockers.first_blocker finds
-    something nearer -- then its bubble entry, else its point. In the
-    feed's order (ship, firing bank), RENDER space; and how many were
-    blocked, by tier. Every ship in one set (the scene's premise)."""
-    from engine.appc import combat
-    from tests.helpers import beam_blockers_oracle as beam_blockers
-    from tests.helpers import oracle_k2
-    from engine.appc.math import TGPoint3
-    from engine.systems import frames
-    view = frames.viewing_set()
-    ends, tiers = [], {}
-    for ship in ships:
-        sys_ = ship.GetPhaserSystem()
-        if sys_ is None:
-            continue
-        for bank in _firing(sys_):
-            target = _sm.get(bank, '_target')
-            if target is None:
-                continue
-            assert frames.containing_set(target) is \
-                frames.containing_set(ship), "premise: one set"
-            target_pos, _sub = oracle_k2._phaser_aim_point(ship, target)
-            emitter = bank._strip_emit_position(target_pos)
-            dx = target_pos.x - emitter.x
-            dy = target_pos.y - emitter.y
-            dz = target_pos.z - emitter.z
-            dist = (dx * dx + dy * dy + dz * dz) ** 0.5
-            assert dist > 1e-6
-            aim = TGPoint3(dx / dist, dy / dist, dz / dist)
-            impact, _n = combat._resolve_hit_point(
-                ship_instances=ship_instances, ship=target,
-                ray_origin=emitter, ray_direction=aim, max_dist=dist * 1.5,
-                fallback_point=target_pos)
-            bubble = (combat.shield_bubble_entry(target, emitter, aim,
-                                                 dist * 1.5)
-                      if combat.shields_block(target) else None)
-            b = beam_blockers.first_blocker(
-                ship, target, emitter, aim,
-                beam_blockers.contact_distance(emitter, impact, bubble),
-                ships, {}, ship_instances)
-            if b is None:
-                end = bubble if bubble is not None else impact
-            else:
-                end = b.bubble if b.bubble is not None else b.point
-                tiers[b.tier] = tiers.get(b.tier, 0) + 1
-            ends.append(frames.to_render(view, frames.containing_set(target),
-                                         end.x, end.y, end.z))
-    return ends, tiers
-
-
 def test_drawn_phaser_ends_where_the_damage_step_lands(beam_scene):
     """Spec 2026-11-11-beam-blocking §7 case 11, on REAL hull meshes: every
     frame of the golden scene, each drawn phaser pair (outer and inner) ends
@@ -674,25 +620,22 @@ def test_drawn_phaser_ends_where_the_damage_step_lands(beam_scene):
     manual = random.Random(MANUAL_SEED)
     blocked = {}
     checked = [0]
-    # Each frame's ends are the Python reference's, recorded from it (K2's
-    # frozen oracle and the frozen blockers) as this test's case of
+    # Each frame's ends (render space) and blocks by tier are the Python
+    # reference's (the former host_loop._phaser_step_bank's contact: the
+    # target's bubble entry or hull point, unless beam_blockers.first_blocker
+    # found something nearer -- then its bubble entry, else its point),
+    # recorded from K2's frozen oracle and the frozen blockers in 92038ae6f
+    # at 31ce25623 as this test's case of
     # tests/fixtures/k2_kernel_vectors.json.gz (tests/helpers/
-    # beam_vectors.py); a replay reads them back.
-    case = bv.case_name()
-    recording = bv.recording("k2_kernel")
+    # beam_vectors.py; the oracles are deleted: replay only).
+    stored = list(bv.unhex(bv.reference("k2_kernel", bv.case_name())))
     log = []
-    stored = None if recording else list(bv.unhex(
-        bv.reference("k2_kernel", case)))
 
     def frame(scene):
         _manual_aim_beat(scene, scene.tick - start, manual)
         ships = list(iter_ships())
-        if recording:
-            ends, tiers = _python_drawn_ends(ships, bs.ship_instances)
-            log.append([ends, tiers])
-        else:
-            ends, tiers = stored[len(log)]
-            log.append(None)
+        ends, tiers = stored[len(log)]
+        log.append(None)
         assert nc.beam_feed(ships, bs.ship_instances) is True
         drawn = [beam_dict(r) for r in _h.phaser_beams_debug()]
         assert len(drawn) == 2 * len(ends)
@@ -707,10 +650,7 @@ def test_drawn_phaser_ends_where_the_damage_step_lands(beam_scene):
 
     nc.reset_beam_feed_counts()
     sc.run(OPS, 1, ticks=start + 300, before_tick=frame)
-    if recording:
-        bv.reference("k2_kernel", case, lambda: log)
-    else:
-        assert len(log) == len(stored)
+    assert len(log) == len(stored)
     assert checked[0] > 0
     # Seeded: blockers met at a shield bubble AND on a real hull mesh.
     assert blocked.get("mesh", 0) > 0 and blocked.get("bubble", 0) > 0, \

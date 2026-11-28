@@ -494,8 +494,8 @@ PyObject* w_fire_dumb(PyObject* self, PyObject* const*, Py_ssize_t nargs, PyObje
 // frames.containing_set) and compute through weapon_geometry.h's one
 // implementation, which the kernels' twins call too. The deleted helpers
 // (weapon_subsystems._emitter_world_direction / _emitter_in_arc /
-// _target_within_range_gu / _same_set) are frozen in
-// tests/helpers/oracle_weapon_geometry.py; the names are bound to the
+// _target_within_range_gu / _same_set) are recorded in
+// tests/fixtures/weapon_geometry_vectors.json.gz; the names are bound to the
 // module functions below.
 // CanHit's mount is the kernels' twin too (geom::mount, fix round 2).
 namespace geom {
@@ -659,7 +659,7 @@ int ship_forward(PyObject* ship, cb::Vec3* out) {
 }
 
 // The deleted weapon_subsystems._resolve_bank_aim_world(bank, target)
-// (frozen in tests/helpers/oracle_weapon_geometry.py; T20 slice 20-Xb
+// (recorded in tests/fixtures/weapon_geometry_vectors.json.gz; T20 slice 20-Xb
 // X-1a): the unit vector from the bank's world mount (geom::mount with no
 // ship: the climbed one) to target.GetWorldLocation(); ship-forward when
 // the two coincide; +Y for a None side or a target with no
@@ -918,7 +918,7 @@ int mount_world(PyObject* sub, PyObject* ship_in, bool allow_memo, double out[3]
 // ── THE STRIP (T20 slice 20-Z2 A6; weapons_native.h) ─────────────────────
 // ShipSubsystem._emitter_world_position / _strip_emit_position, the deleted
 // Python (engine/appc/subsystems.py) statement for statement over THE
-// MOUNT, frozen in tests/helpers/oracle_strip_geometry.py. The App methods
+// MOUNT, recorded in tests/fixtures/weapon_geometry_vectors.json.gz. The App methods
 // the body called (GetLength, _climb_to_ship, the ship's GetWorldRotation,
 // GetDirection, GetUp, GetArcWidthAngles) are the method table's C
 // functions as native code calls them (Option A; an attribute only for an

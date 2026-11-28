@@ -1545,8 +1545,8 @@ k0_weapons = _h.combat_k0_weapons
 # ── K2: the native beam kernel's driver (phase 2) ───────────────────────────
 #
 # native/src/combat/include/dauntless/combat/k2_beams.h is the contract. The
-# kernel walks the `cb.phasers` loop (its frozen Python oracle:
-# tests/helpers/oracle_k2.py, _phaser_step_ship) over the mirror in ONE
+# kernel walks the `cb.phasers` loop (its frozen Python oracle's runs:
+# tests/fixtures/k2_kernel_vectors.json.gz, _phaser_step_ship) over the mirror in ONE
 # combat_k2_next() call, which returns DONE (native App layer Stage 3b: no
 # Python mid-kernel). Its writes (`_dwell`, the stops) are made in the rows
 # only, which own them; the binding applies every damage pulse's writes in one
@@ -1587,7 +1587,8 @@ k0_weapons = _h.combat_k0_weapons
 # The K2 driver (k2_phasers) is ONE native call since T20 slice 20-I1a:
 # native/src/host/kernel_drivers.h, THE K2 STEP (its order, its by-name
 # calls and its refusal lines), on the session pieces of kernel_session.h.
-# Its frozen Python is tests/helpers/oracle_k2.py's (the loop body); the
+# Its frozen Python (the loop body) is recorded in tests/fixtures/
+# k2_kernel_vectors.json.gz and deleted (hygiene slice 2.5); the
 # driver Python it replaced (run_k2, _run_k2, _K2PhaserContext, _K2Walk,
 # _k2_player_handle, the refusal texts, the presentation constants' send,
 # k2_snapshot_stock and the _K2_ROLES table) is gone. The static override
@@ -1613,8 +1614,8 @@ k0_weapons = _h.combat_k0_weapons
 #: host_loop's `cb.phasers` step through K2 (always True: every ship stepped,
 #: or refused, counts()["k2_refusals"]): ONE native call since T20 slice
 #: 20-I1a (native/src/host/kernel_drivers.h, THE K2 STEP). The name stays
-#: bound here (CC-1) -- host_loop calls it by this attribute, and the K2
-#: differential's oracle (tests/helpers/oracle_k2.py) installs over it.
+#: bound here (CC-1) -- host_loop calls it by this attribute (the K2
+#: differential's deleted oracle installed over it).
 k2_phasers = _h.combat_k2_phasers
 
 

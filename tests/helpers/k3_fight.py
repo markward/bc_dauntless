@@ -238,11 +238,10 @@ class RestRow(tuple):
     k2_present.h), reported by the presentation observer. By value it IS
     the row the deleted Python spies logged (hit_vfx.spawn / the drain's
     shield capture), so the golden rows keep it (split_calls). compare_calls
-    leaves it out: the K2 oracle no longer presents a rest (its presentation
-    is cut, spec 2026-11-19 §8.2; R11's vectors hold it), so a differential
-    compares a rest by its inputs only -- the "beam_contact" row, made from
-    oracle_k2.rest_contact in the reference arm and from the observer's
-    "k2_rest" in the native arm (spy_rest_contacts)."""
+    leaves it out: the K2 oracle presented no rest (its presentation was
+    cut, spec 2026-11-19 §8.2; R11's vectors hold it), so a recorded fight
+    holds a rest by its inputs only -- the "beam_contact" row, made from the
+    observer's "k2_rest" (spy_rest_contacts)."""
 
     __slots__ = ()
 
@@ -269,14 +268,15 @@ def spy_rest_contacts(mp, fn, ship_instances=_OWN):
     """Every K2 resting contact, as the kwargs hit_feedback.beam_contact
     took (deleted by Stage 9+10 Task E1): ``fn(**kw)`` with ship (the
     target), source, point, normal, shield_point (TGPoint3s or None),
-    tick_damage, ship_instances, weapon_type "phaser", radius and -- the
-    native arm only, as K2 passed it -- shields_block. Both arms: the
-    reference's frozen oracle calls oracle_k2.rest_contact (its rest
-    presentation cut), the native drain reports "k2_rest" to the
-    presentation observer. `ship_instances` is the map the native kwargs
-    carry (the arm's own, for an identity compare); not given: a one-entry
-    dict {target: iid} when the rest had an instance id, else {}."""
-    from tests.helpers import oracle_k2, presentation_observer
+    tick_damage, ship_instances, weapon_type "phaser", radius and
+    shields_block, as K2 passed it: the native drain reports "k2_rest" to
+    the presentation observer. (The reference arm's frozen oracle,
+    tests/helpers/oracle_k2.py, reported its rests through its own hook; it
+    is deleted by hygiene slice 2.5.) `ship_instances` is the map the
+    kwargs carry (the world's own, for an identity compare); not given: a
+    one-entry dict {target: iid} when the rest had an instance id, else
+    {}."""
+    from tests.helpers import presentation_observer
 
     def on(kind, *a):
         if kind != "k2_rest":
@@ -291,13 +291,6 @@ def spy_rest_contacts(mp, fn, ship_instances=_OWN):
            tick_damage=tick_damage, ship_instances=si, weapon_type="phaser",
            radius=radius, shields_block=shields)
 
-    prev = oracle_k2.rest_contact
-
-    def oracle_rest(**kw):
-        prev(**kw)          # the spies installed before this one (chained)
-        fn(**kw)
-
-    mp.setattr(oracle_k2, "rest_contact", oracle_rest)
     presentation_observer.add(mp, on)
 
 

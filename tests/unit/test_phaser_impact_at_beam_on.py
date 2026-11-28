@@ -12,11 +12,12 @@ after a travel time. A firing that ends inside the delay shows no impact.
 Dauntless ran the resting contact (hit_feedback.beam_contact: the shield
 splash, the hull glow and the sparks) on every tick a bank was lit,
 including the delay: a shield lit up for a beam that had not reached it, and
-for one whose target left the arc before it ever did. Both paths, the Python
-loop and the native K2 kernel, are checked by the K2 dispatch harness: by
-each resting contact's inputs since native App layer Stage 9+10 Task E1
-(the oracle reports them through oracle_k2.rest_contact, its presentation
-cut; the native drain presents every rest, native/src/host/k2_present.h).
+for one whose target left the arc before it ever did. The native K2 kernel
+is checked by the K2 dispatch harness, its run held to the Python loop's
+recorded run (tests/fixtures/k2_kernel_vectors.json.gz; the frozen oracle is
+deleted by hygiene slice 2.5): by each resting contact's inputs since native
+App layer Stage 9+10 Task E1 (the native drain presents every rest,
+native/src/host/k2_present.h).
 """
 from tests.helpers import sub_members as _sm
 from engine.appc import weapon_subsystems as ws

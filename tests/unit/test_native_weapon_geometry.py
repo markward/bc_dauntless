@@ -8,7 +8,10 @@ name BY float.hex(): no tolerance anywhere. K1M section 3 (F2, F7, F9-F13) is
 the specification. The functions only fire control used (the torpedo aim and
 cone, the pulse lead, the emitter forward) were deleted with its Python copy
 (fire control native only, M3): they are compared with the frozen reference
-of them, tests/helpers/k1_reference.py.
+of them, tests/helpers/k1_reference.py. The weapon geometry's frozen
+Python (oracle_weapon_geometry.py) is deleted (hygiene slice 2.5): its
+answers to these seeded inputs are this file's cases of
+tests/fixtures/weapon_geometry_vectors.json.gz (the `_want` calls).
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
@@ -34,7 +37,6 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import oracle_subsystem_mount as osm  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
-from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import k1_reference as ref  # noqa: E402
@@ -45,8 +47,8 @@ CASES = 2000
 NAN = float("nan")
 
 # ── The frozen oracle's answers, recorded (hygiene slice 2.5) ──────────────
-# Each `_want("<name>", lambda: <oracle call>)` is that answer: the frozen
-# oracle's when recording, else the next one this test's case of
+# Each `_want("<name>")` is the deleted frozen oracle's answer to that call,
+# recorded (d92e47d5f, at 31ce25623): the next one this test's case of
 # tests/fixtures/weapon_geometry_vectors.json.gz holds (tests/helpers/beam_vectors.py
 # Wants); the C answer is held to it by the test's own assertion.
 
@@ -282,18 +284,18 @@ def test_bank_aim_world_matches(world):
             target.SetTranslateXYZ(o.x, o.y, o.z)
         elif mode == 4:
             target.SetTranslateXYZ(NAN, 1.0, 2.0)
-        want = _want("_resolve_bank_aim_world", lambda: _owg._resolve_bank_aim_world(bank, target))
+        want = _want("_resolve_bank_aim_world")
         got = _h.combat_test_resolve_bank_aim_world(
             _slot(bank), _slot(target), False)
         assert _hx(got) == _hx(want), mode
         # The ship-centre form, with and without a target.
         assert _hx(_h.combat_test_resolve_aim_world(
             _slot(w.galaxy), _slot(target))) == _hx(
-                _want("_resolve_aim_world", lambda: _owg._resolve_aim_world(w.galaxy, target)))
+                _want("_resolve_aim_world"))
         assert _hx(_h.combat_test_resolve_aim_world(
-            _slot(w.galaxy), -1)) == _hx(_want("_resolve_aim_world", lambda: _owg._resolve_aim_world(w.galaxy, None)))
+            _slot(w.galaxy), -1)) == _hx(_want("_resolve_aim_world"))
     assert _hx(_h.combat_test_resolve_aim_world(-1, -1)) == _hx(
-        _want("_resolve_aim_world", lambda: _owg._resolve_aim_world(None, None)))
+        _want("_resolve_aim_world"))
 
 
 def test_bank_aim_world_none_arguments(world):
@@ -301,10 +303,10 @@ def test_bank_aim_world_none_arguments(world):
     bank = w.phasers[0]
     assert _hx(_h.combat_test_resolve_bank_aim_world(-1, _slot(w.warbird),
                                                      False)) == _hx(
-        _want("_resolve_bank_aim_world", lambda: _owg._resolve_bank_aim_world(None, w.warbird)))
+        _want("_resolve_bank_aim_world"))
     assert _hx(_h.combat_test_resolve_bank_aim_world(_slot(bank), -1,
                                                      False)) == _hx(
-        _want("_resolve_bank_aim_world", lambda: _owg._resolve_bank_aim_world(bank, None)))
+        _want("_resolve_bank_aim_world"))
 
 
 def test_emitter_forward_world_matches(world):
@@ -357,7 +359,7 @@ def test_emitter_in_arc_matches(world):
         _tv = c, d; _sm.put(em, _arc_height_lo=_tv[0]); _sm.put(em, _arc_height_hi=_tv[1])
         ship = w.galaxy if i % 13 else None
         aim = _aim(rng, i)
-        want = _want("_emitter_in_arc", lambda: _owg._emitter_in_arc(em, ship, aim))
+        want = _want("_emitter_in_arc")
         got = _h.combat_test_emitter_in_arc(
             _slot(em), _slot(ship), (aim.x, aim.y, aim.z))
         assert got is want, (i, _sm.get(em, '_arc_set'))
@@ -366,7 +368,7 @@ def test_emitter_in_arc_matches(world):
         assert ws._emitter_in_arc(em, ship, aim) is want, i
         if ship is not None:
             got_dir = _hx(ws._emitter_world_direction(em, ship))
-            assert got_dir == _hx(_want("_emitter_world_direction", lambda: _owg._emitter_world_direction(em, ship))), i
+            assert got_dir == _hx(_want("_emitter_world_direction")), i
         seen[want] += 1
     assert seen[True] > 100 and seen[False] > 100
 
@@ -384,7 +386,7 @@ def test_emitter_in_arc_nan_up_dot_reads_pitch_half_pi(world):
     for lo, hi in ((0.0, math.pi / 2), (0.0, 1.0), (math.pi, 0.0)):
         _tv = lo, hi; _sm.put(em, _arc_height_lo=_tv[0]); _sm.put(em, _arc_height_hi=_tv[1])
         aim = TGPoint3(0.0, 1.0, 0.0)
-        want = _want("_emitter_in_arc", lambda: _owg._emitter_in_arc(em, w.galaxy, aim))
+        want = _want("_emitter_in_arc")
         got = _h.combat_test_emitter_in_arc(
             _slot(em), _slot(w.galaxy), (0.0, 1.0, 0.0))
         assert got is want
@@ -406,7 +408,7 @@ def test_emitter_in_arc_pitch_at_the_pole(world):
     _sm.put(em, _arc_height_lo=1.55)
     _sm.put(em, _arc_height_hi=1.6)
     aim = TGPoint3(0.0, 0.0, 1.0)
-    want = _want("_emitter_in_arc", lambda: _owg._emitter_in_arc(em, w.galaxy, aim))
+    want = _want("_emitter_in_arc")
     got = _h.combat_test_emitter_in_arc(
         _slot(em), _slot(w.galaxy), (0.0, 0.0, 1.0))
     assert want is True and got is want
@@ -645,7 +647,7 @@ def test_range_gate_matches(world):
             target.SetTranslateXYZ(p.x + limit, p.y, p.z)
         if i % 53 == 0 and target is not None:
             target.SetTranslateXYZ(NAN, 0.0, 0.0)
-        want = _want("_target_within_range_gu", lambda: _owg._target_within_range_gu(ship, target, limit))
+        want = _want("_target_within_range_gu")
         got = _h.combat_test_target_within_range_gu(
             _slot(ship), _slot(target), limit)
         assert got is want, i
@@ -658,7 +660,7 @@ def test_range_gate_cross_set_and_setless(world):
     w = world
     w.galaxy.SetTranslateXYZ(0.0, 0.0, 0.0)
     w.far.SetTranslateXYZ(0.0, 1.0, 0.0)      # close, but in another set
-    assert _want("_target_within_range_gu", lambda: _owg._target_within_range_gu(w.galaxy, w.far, 700.0)) is False
+    assert _want("_target_within_range_gu") is False
     assert ws._target_within_range_gu(w.galaxy, w.far, 700.0) is False
     assert w.galaxy.GetPhaserSystem()._can_engage(w.galaxy, w.far) is False
     assert _h.combat_test_target_within_range_gu(
@@ -782,7 +784,7 @@ def test_bank_aim_world_with_memo_matches(world):
             _place(rng, w.galaxy)
             _place(rng, w.warbird)
             bank = rng.choice(w.phasers)
-            want = _want("_resolve_bank_aim_world", lambda: _owg._resolve_bank_aim_world(bank, w.warbird))
+            want = _want("_resolve_bank_aim_world")
             got = _h.combat_test_resolve_bank_aim_world(
                 _slot(bank), _slot(w.warbird), True)
             assert _hx(got) == _hx(want), i
@@ -795,7 +797,8 @@ def test_bank_aim_world_with_memo_matches(world):
 # CalculateRoughDirection, PhaserBank.CanHit and PhaserSystem._can_engage
 # compute through weapon_geometry.h's one implementation (the kernels'),
 # reading the emitter's record and GetWorldRotation / GetWorldLocation as
-# the deleted Python helpers did: each against the frozen oracle.
+# the deleted Python helpers did: each against the frozen oracle's
+# recorded answers.
 
 def test_calculate_rough_direction_matches_the_oracle(world):
     w, rng = world, random.Random(SEED + 41)
@@ -803,7 +806,7 @@ def test_calculate_rough_direction_matches_the_oracle(world):
         _place(rng, w.galaxy)
         em = rng.choice(w.phasers + w.tubes + w.tractors)
         _mount_random(rng, em)
-        want = _hx(_want("_emitter_world_direction", lambda: _owg._emitter_world_direction(em, w.galaxy)))
+        want = _hx(_want("_emitter_world_direction"))
         assert _hx(em.CalculateRoughDirection()) == want, i
 
 
@@ -820,7 +823,7 @@ def test_phaser_bank_can_hit_matches_the_oracle(world):
         reach = 1.2 * (bank.GetProperty().GetMaxDamageDistance() or 100.0)
         if i % 2:
             # Along the bank's world direction, jittered: in its arc often.
-            f = _want("_emitter_world_direction", lambda: _owg._emitter_world_direction(bank, w.galaxy))
+            f = _want("_emitter_world_direction")
             k = rng.uniform(0.05, 1.2) * reach
             j = 0.3 * k
             p = TGPoint3(o.x + f.x * k + rng.uniform(-j, j),
@@ -834,9 +837,7 @@ def test_phaser_bank_can_hit_matches_the_oracle(world):
         dist = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
         rng_max = bank.GetProperty().GetMaxDamageDistance()
         want = int(dist > 0.0 and not (rng_max > 0.0 and dist > rng_max)
-                   and _want("_emitter_in_arc", lambda: _owg._emitter_in_arc(
-                       bank, w.galaxy,
-                       TGPoint3(d.x / dist, d.y / dist, d.z / dist))))
+                   and _want("_emitter_in_arc"))
         got = bank.CanHit(p)
         assert got == want, i
         seen[got] += 1
@@ -851,8 +852,7 @@ def test_phaser_can_engage_matches_the_oracle(world):
         target = rng.choice((w.vorcha, w.warbird, w.far, w.setless, None))
         if target is not None:
             _place(rng, target, spread=800.0)
-        want = _want("_target_within_range_gu", lambda: _owg._target_within_range_gu(w.galaxy, target,
-                                            ws.PHASER_MAX_RANGE_GU))
+        want = _want("_target_within_range_gu")
         assert ph._can_engage(w.galaxy, target) is want, i
         seen[want] += 1
     assert seen[True] > 20 and seen[False] > 20
@@ -904,14 +904,13 @@ def _can_hit_want(bank, ship, o, p):
     dist = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
     rng_max = bank.GetProperty().GetMaxDamageDistance()
     return int(dist > 0.0 and not (rng_max > 0.0 and dist > rng_max)
-               and _want("_emitter_in_arc", lambda: _owg._emitter_in_arc(
-                   bank, ship, TGPoint3(d.x / dist, d.y / dist, d.z / dist))))
+               and _want("_emitter_in_arc"))
 
 
 def _ahead(rng, bank, ship, o, frac):
     """A point `frac` of the bank's reach along its world direction from
     `o`, jittered by `rng` (None: exact)."""
-    f = _want("_emitter_world_direction", lambda: _owg._emitter_world_direction(bank, ship))
+    f = _want("_emitter_world_direction")
     k = frac * bank.GetProperty().GetMaxDamageDistance()
     j = 0.0 if rng is None else 0.3 * k
     jit = (lambda: rng.uniform(-j, j)) if rng is not None else (lambda: 0.0)

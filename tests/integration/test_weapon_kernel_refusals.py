@@ -24,7 +24,6 @@ except ImportError:
     _h = None
 
 from engine import host_loop
-from tests.helpers import beam_blockers_oracle as beam_blockers
 from engine.appc import native_combat as nc
 from engine.appc import object_lifetime, ship_death
 from engine.appc.ships import ShipClass_Create
@@ -65,7 +64,6 @@ def _hermetic(monkeypatch, tmp_path):
         _h.combat_k3_abandon()
     if _h.combat_k2_open():
         _h.combat_k2_abandon()
-    beam_blockers.end_step()
     nc.reset()
 
 

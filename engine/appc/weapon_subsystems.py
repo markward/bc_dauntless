@@ -80,8 +80,8 @@ def _game_time() -> float:
 # methods' C front-ends (weapons_native.cc: CalculateRoughDirection,
 # PhaserBank.CanHit, PhaserSystem._can_engage) share. These names are bound
 # to the front-ends for engine callers (the weapons display's arc light);
-# the deleted Python bodies are frozen in tests/helpers/
-# oracle_weapon_geometry.py.
+# the deleted Python bodies' answers are recorded in tests/fixtures/
+# weapon_geometry_vectors.json.gz.
 #   _emitter_world_direction(emitter, ship): BC's Weapon::
 #     CalculateRoughDirection, the mount direction rotated into WORLD space
 #     (AI/Preprocessors.py:447-456; GetDirection() stays MODEL space).

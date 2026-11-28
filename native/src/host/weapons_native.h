@@ -63,7 +63,7 @@
 // emitter_in_arc / within_range, which the kernels' twins call), reading
 // the emitter's record and the ship's GetWorldRotation / the objects'
 // GetWorldLocation as the deleted Python helpers did (weapons_native.cc
-// geom; frozen oracle tests/helpers/oracle_weapon_geometry.py). The module
+// geom; recorded in tests/fixtures/weapon_geometry_vectors.json.gz). The module
 // functions weapon_emitter_world_direction / weapon_emitter_in_arc /
 // weapon_target_within_range_gu are those front-ends, bound to
 // weapon_subsystems' names for engine callers.
@@ -156,8 +156,8 @@ PyObject* ew_can_fire(PyObject* self, PyObject*);
 // THE STRIP (T20 slice 20-Z2 A6): ShipSubsystem._emitter_world_position()
 // (THE MOUNT with no ship) and _strip_emit_position(target_world) (the
 // phaser strip's closest point to the target in yaw), the deleted Python of
-// engine/appc/subsystems.py statement for statement, frozen in
-// tests/helpers/oracle_strip_geometry.py. Each a fresh TGPoint3.
+// engine/appc/subsystems.py statement for statement, recorded in
+// tests/fixtures/weapon_geometry_vectors.json.gz. Each a fresh TGPoint3.
 PyObject* ss_emitter_world_position(PyObject* self, PyObject*);
 PyObject* ss_strip_emit_position(PyObject* self, PyObject* target_world);
 PyObject* ew_fire(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames);

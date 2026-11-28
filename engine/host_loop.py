@@ -1088,7 +1088,8 @@ PHASER_INTENSITY_SCALE = (0.25, 0.5, 0.5)
 # probe q09) is native: the K2 kernel's pulse and the rest presentation
 # (k2_beams.cc, k2_present.cc). Its Python form, _phaser_damage_for_tick,
 # left with Stage 9+10 Task D6 (E1 review M5: no engine caller remained);
-# tests/helpers/oracle_k2.py keeps its text as the oracle's.
+# its runs are recorded in tests/fixtures/k2_kernel_vectors.json.gz
+# (the frozen oracle that kept its text is deleted: hygiene slice 2.5).
 
 
 def _pump_held_weapons(ships_list, dt: float) -> None:
@@ -1109,8 +1110,8 @@ def _pump_held_weapons(ships_list, dt: float) -> None:
 # Continuous phaser damage tick (`cb.phasers`): the native K2 kernel
 # (engine.appc.native_combat.k2_phasers) walks every ship's phaser banks over
 # the mirror and hands nothing back mid-walk (Stage 3b: what it cannot answer
-# is a refusal). Its frozen Python oracle, the former loop body, is
-# tests/helpers/oracle_k2.py. After its walk the drain presents every resting
+# is a refusal). Its frozen Python oracle, the former loop body, is recorded
+# as tests/fixtures/k2_kernel_vectors.json.gz (deleted). After its walk the drain presents every resting
 # contact natively (native/src/host/k2_present.h; Stage 9+10 Task E1: the
 # Python _phaser_contact went), and the kernel applies the damage pulses
 # natively (the oracle keeps its own damage branch).

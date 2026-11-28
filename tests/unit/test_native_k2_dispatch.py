@@ -2,10 +2,12 @@
 native combat is on (native combat phase 2, Task 5; plan
 docs/superpowers/plans/2026-10-31-native-combat-k2-beams.md).
 
-Each scenario runs twice on fresh real ships -- the reference arm (the frozen
-oracle's Python loop body, tests/helpers/oracle_k2.py) and the native arm (K2
-decides; there is no Python mid-kernel) -- through the whole combat
-step (host_loop._advance_combat), and compares after every tick:
+Each scenario runs natively on fresh real ships (K2 decides; there is no
+Python mid-kernel) through the whole combat step (host_loop._advance_combat)
+and holds the run to its case of tests/fixtures/k2_kernel_vectors.json.gz:
+the reference arm's run (the frozen oracle's Python loop body, tests/helpers/
+oracle_k2.py, deleted by hygiene slice 2.5), recorded while the two agreed
+(tests/helpers/beam_vectors.py). After every tick it holds:
 
 - every phaser bank's (`_dwell.hex()`, `_firing`, `_target is None`,
   `_beam_on_countdown`) and every phaser system's held-fire state (what an
@@ -13,20 +15,18 @@ step (host_loop._advance_combat), and compares after every tick:
 - the call log of every StopFiring (bank and system) that runs with a bank
   firing (an idle one is logged writes, round trips Tasks 2-3) and every
   hit's presentation, HIT_PRESENT as hit_feedback.present delivers it at
-  the tick boundary in both arms (k3_fight.spy_hits: since Stage 3b a spy
+  the tick boundary (k3_fight.spy_hits: since Stage 3b a spy
   on combat.apply_hit is not obeyed, and the kernel's pulses never call
   it), in order; and every resting contact's inputs, the arguments the
   deleted hit_feedback.beam_contact took (by .hex(), and the shields_block
-  it acted on: the kwarg when given, else its own evaluation), from the
-  oracle's rest_contact hook and the native drain's "k2_rest" report
-  (k3_fight.spy_rest_contacts; Stage 9+10 Task E1 cut the oracle's rest
-  presentation: R11's vectors hold what a rest presents) -- compared per
-  tick as a multiset (ruling Q1, spec 2026-11-02 §5: K2 presents resting
+  it acted on), from the native drain's "k2_rest" report
+  (k3_fight.spy_rest_contacts; R11's vectors hold what a rest presents) --
+  held per tick as a multiset (ruling Q1, spec 2026-11-02 §5: K2 presents resting
   contacts after the step's last record);
 - the event log (every AddEvent: type, source, destination, tick, order; a
   weapon hit's damage, point and normal by .hex()).
 
-The native arm must also show that K2 really walked (its record count:
+The run must also show that K2 really walked (its record count:
 one DONE a session since Stage 3b, no Python mid-kernel; what the mirror
 cannot represent is a counted refusal, counts()["k2_refusals"]).
 """
@@ -62,8 +62,6 @@ from engine.appc import combat  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
-from tests.helpers import (oracle_apply_hit, oracle_k2,  # noqa: E402
-                           oracle_k3, oracle_k4)
 from tests.helpers import game_clock  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
@@ -146,28 +144,18 @@ def _k1_stop() -> bool:
 class World:
     """Real ships in one set, a pinned weapon clock, the logs.
 
-    `ships` is ((name, hardpoint, (x, y, z), yaw[, script]), ...). Built the
-    same way in both arms, so labels (ship name / subsystem name) line up.
-    The spies call the real function; `after_hit` hooks run after each hit's
-    presentation (hit_feedback.present, delivered at the tick boundary in
-    both arms: a stand-in for a damage pulse's handler, which since Stage
+    `ships` is ((name, hardpoint, (x, y, z), yaw[, script]), ...). Labels
+    are ship name / subsystem name. The spies call the real function;
+    `after_hit` hooks run after each hit's presentation
+    (hit_feedback.present, delivered at the tick boundary: a stand-in for a damage pulse's handler, which since Stage
     3b never runs inside the kernel's walk). There is no such hook after a
     beam_contact: a resting contact is presentation only, and K2 presents
     it at the drain after the step's DONE (spec 2026-11-02 §4.3)."""
 
-    def __init__(self, mp, native, ships, tag, instances=None):
+    def __init__(self, mp, ships, tag, instances=None):
         nc.reset()
         nc.configure({})
         assert nc._h.combat_live()
-        if not native:
-            # The reference arm (Stage 3b): the kernels' frozen oracles and
-            # the frozen Python damage path (oracle_apply_hit). K0 is the C
-            # step in both arms (its oracle is recorded and deleted: hygiene
-            # slice 2.4).
-            for oracle in (oracle_k2, oracle_k3, oracle_k4,
-                           oracle_apply_hit):
-                oracle.install(mp)
-        self.native = native
         # The game clock itself (plan P2, B3): the K1 session reads it in C.
         self.clock = game_clock.pin(mp, 100.0)
         self.set = App.SetClass_Create()
@@ -362,9 +350,9 @@ class World:
     def tick(self, before=None):
         """One host tick: the weapons' own update, then the whole combat
         step (K1's pump, then `cb.phasers`) inside the effect queue's scope,
-        opened in BOTH arms, as is the script before it (its StartFiring):
-        the queued weapon events and sounds are then delivered at the end
-        in both, so the one event log compares (a K1 session outside any
+        as is the script before it (its StartFiring): the queued weapon
+        events and sounds are then delivered at the end, so the event log
+        holds them (a K1 session outside any
         scope defers its own to its end, ruling F3)."""
         self.n += 1
         self.clock[0] += DT
@@ -372,8 +360,7 @@ class World:
             with effect_queue.scope():
                 before(self)
         for s in self.order:
-            # Both arms charge with the C K0 step, ship by ship (K2 is what
-            # differs).
+            # The C K0 step charges, ship by ship.
             nc.k0_weapons([s], DT)
         with effect_queue.scope():
             host_loop._advance_combat(list(self.order), DT,
@@ -388,7 +375,7 @@ _ALSO = ("cheat_at", "popped", "restored", "dropped", "killed", "started")
 
 
 def _trace(w, also=None):
-    """What the comparison compared of one arm, as a fight_vectors.Trace:
+    """What the deleted comparison compared, as a fight_vectors.Trace:
     the per-tick record, the calls (compare_calls' view: game-state calls in
     order, each tick's presentation as a multiset), the event log, and at
     the end the handler ticks (`_ALSO`) and `also(w)`."""
@@ -403,17 +390,16 @@ def _trace(w, also=None):
     return tr
 
 
-def _arm(monkeypatch, native, ships, script, ticks, instances, setup):
+def _arm(monkeypatch, ships, script, ticks, instances, setup):
     with monkeypatch.context() as mp:
-        w = World(mp, native, ships, "k2_%d" % native, instances=instances)
+        w = World(mp, ships, "k2", instances=instances)
         try:
             if setup is not None:
                 setup(w, mp)
             for t in range(ticks):
                 w.tick(before=lambda w, t=t: script(w, t))
-            if native:
-                w.counts = nc.counts()
-                assert not _h.combat_k2_open()
+            w.counts = nc.counts()
+            assert not _h.combat_k2_open()
         finally:
             w.close()
     assert len(w.log) == ticks
@@ -421,28 +407,21 @@ def _arm(monkeypatch, native, ships, script, ticks, instances, setup):
 
 
 def _replay(monkeypatch, ships, script, ticks, instances=None, setup=None,
-            also=None, reference_check=None):
+            also=None):
     """Run `script(world, tick)` before each of `ticks` ticks natively and
     hold the run to this test's case of
-    tests/fixtures/k2_kernel_vectors.json.gz (tests/helpers/
-    beam_vectors.py). A recording run fights the reference arm first (K2's
-    frozen oracle, with K3's, K4's and the frozen damage path), and
-    `reference_check(ref)` sees it. Returns (native world, its counts)."""
+    tests/fixtures/k2_kernel_vectors.json.gz: the reference arm's run (K2's
+    frozen oracle, with K3's, K4's and the frozen damage path), recorded in
+    92038ae6f at 31ce25623 (tests/helpers/beam_vectors.py; replay only).
+    Returns (the world, its counts)."""
     got = {}
 
     def live():
-        got["nat"] = _arm(monkeypatch, True, ships, script, ticks,
-                          instances, setup)
+        got["nat"] = _arm(monkeypatch, ships, script, ticks, instances,
+                          setup)
         return _trace(got["nat"], also)
 
-    def reference():
-        ref = _arm(monkeypatch, False, ships, script, ticks, instances,
-                   setup)
-        if reference_check is not None:
-            reference_check(ref)
-        return _trace(ref, also)
-
-    bv.hold("k2_kernel", bv.case_name(), live, reference)
+    bv.hold("k2_kernel", bv.case_name(), live)
     nat = got["nat"]
     return nat, nat.counts
 
@@ -621,29 +600,14 @@ def test_off_system_stops_every_tick(monkeypatch):
             for i in range(g.GetPhaserSystem().GetNumWeapons()):
                 g.GetPhaserSystem().GetWeapon(i).SetCondition(0.0)
 
-    seen = {}
-
-    def reference_check(ref):
-        # The reference arm's StopFiring ran on every one of those ticks
-        # (sys_stops: every stop, firing banks or not).
-        stops = {n for n, label in ref.sys_stops
-                 if label.startswith("Galaxy/")}
-        assert set(range(32, 60)) <= stops, sorted(stops)
-        assert set(range(92, 121)) <= stops, sorted(stops)
-        seen["stops"] = stops
-
-    nat, counts = _replay(monkeypatch, GALAXY_VORCHA, script, 120,
-                          reference_check=reference_check)
-    # Natively a stop whose banks are all idle is logged writes (round
-    # trips Task 3), whose effect the per-tick record holds.
-    native_stops = {n for n, label in nat.sys_stops
-                    if label.startswith("Galaxy/")}
-    # K1's pump logs its stop too (combat fire events Task 3).
+    # The reference arm's StopFiring ran on every one of those ticks (it
+    # showed 32-59 and 92-120 at record time); natively a stop whose banks
+    # are all idle is logged writes (round trips Task 3), whose effect the
+    # per-tick record holds. K1's pump logs its stop too (combat fire
+    # events Task 3).
+    nat, counts = _replay(monkeypatch, GALAXY_VORCHA, script, 120)
     logged = counts["k2_logged_system_stop"] + \
         counts["k1_logged"]["system_stop"]
-    if "stops" in seen:
-        assert logged >= len(seen["stops"] - native_stops) > 0, (
-            counts, sorted(native_stops))
     assert logged > 0, counts
     _native_ran(counts)
 
@@ -665,7 +629,7 @@ def _native_only(monkeypatch, ships, script, ticks, instances=None,
     constructed as it, tests/helpers/built_as.py). Returns (world, counts)."""
     with monkeypatch.context() as mp:
         with (build(mp) if build is not None else contextlib.nullcontext()):
-            w = World(mp, True, ships, "k2_native_only", instances=instances)
+            w = World(mp, ships, "k2_native_only", instances=instances)
         try:
             if setup is not None:
                 setup(w, mp)
@@ -790,7 +754,7 @@ def test_iids_sent_only_when_their_key_changes(monkeypatch):
         return begin(handles, dt, now, use_memo, drift, ctx)
 
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k2_iids", instances=_tracked)
+        w = World(mp, GALAXY_VORCHA, "k2_iids", instances=_tracked)
         _driver_hook(mp, "k2.begin", begin_spy)
         try:
             vorcha = w.ships["Vorcha"]
@@ -950,9 +914,7 @@ def test_stub_targets_answered_natively(monkeypatch):
     _native_ran(counts)
     assert not _refusals(counts), counts
     stub_telemetry.reset()
-    # The native arm's run (the last); a recording run's reference arm ran
-    # first and called no stub either.
-    assert all(h == {} for h in hits), hits
+    assert hits == [{}], hits
 
 
 def test_unviewed_set_traced_natively(monkeypatch):
@@ -1103,7 +1065,7 @@ def _one_native_step(monkeypatch, patch, build=None):
     built inside (T20 slice 20-Xb X-6, tests/helpers/built_as.py)."""
     with monkeypatch.context() as mp:
         with (build(mp) if build is not None else contextlib.nullcontext()):
-            w = World(mp, True, GALAXY_VORCHA, "k2_watch",
+            w = World(mp, GALAXY_VORCHA, "k2_watch",
                       instances=lambda w: TrackedInstances())
         try:
             w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
@@ -1173,7 +1135,7 @@ def test_a_patched_stood_in_method_is_not_honoured(monkeypatch, cls, name):
 def _scan_world(mp, tag):
     """Both ships firing at each other, one tick run (the stock snapshot is
     taken, every bank's target set)."""
-    w = World(mp, True, GALAXY_VORCHA, tag)
+    w = World(mp, GALAXY_VORCHA, tag)
     g, v = w.ships["Galaxy"], w.ships["Vorcha"]
     g.GetPhaserSystem().StartFiring(v)
     v.GetPhaserSystem().StartFiring(g)
@@ -1276,7 +1238,7 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
         ("Swapped", "galaxy", (0.0, 2400.0, 0.0), 0.0),
         ("Stock", "galaxy", (0.0, 2800.0, 0.0), 0.0))
     with monkeypatch.context() as mp:
-        w = World(mp, True, fleet, "k2_scan_rows")
+        w = World(mp, fleet, "k2_scan_rows")
         try:
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             g.GetPhaserSystem().StartFiring(v)
@@ -1900,7 +1862,7 @@ def _mark_contacts(w, mp, log):
     drain, so before its DRAIN row), so a test sees where the
     presentations ran among the records."""
     def mark(kind, *a):
-        if kind == "k2_rest" and w.native:
+        if kind == "k2_rest":
             log.append(("beam_contact", w.n))
     presentation_observer.add(mp, mark)
 
@@ -2161,7 +2123,7 @@ def test_abandoned_step_presents_nothing_next_step(monkeypatch):
         pass
 
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k2_abandon")
+        w = World(mp, GALAXY_VORCHA, "k2_abandon")
         try:
             _lit_setup(w, mp)
             raised = []
@@ -2213,18 +2175,18 @@ def test_firing_bank_on_offline_system_is_logged_with_loop_stop(
     def script(w, t):
         g = w.ships["Galaxy"].GetPhaserSystem()
         if t == 0:
-            stops[w.native] = w.stops = []
+            w.stops = []
             g.TurnOff()
         if t in (10, 25):
             bank = _banks_in_arc(w.ships["Galaxy"], w.ships["Vorcha"])[0]
             _light(bank, w.ships["Vorcha"])
-            bank._loop_handle = _Loop(stops[w.native], (w.n, w.label(bank)))
+            bank._loop_handle = _Loop(w.stops, (w.n, w.label(bank)))
 
     # The loop stops are held in the case (the reference arm's, equal).
     nat, counts = _replay(monkeypatch, GALAXY_VORCHA, script, 40,
                           also=lambda w: {"stops": w.stops})
-    assert stops[True] == [(11, stops[True][0][1]),
-                           (26, stops[True][0][1])], stops
+    stops = nat.stops
+    assert stops == [(11, stops[0][1]), (26, stops[0][1])], stops
     # The spy saw the walk (a positive control for the zero: T20 slice
     # 20-Xa, 20-I1a review Y M1; with the hook disarmed this passed).
     assert any(r[0] == "DONE" for r in log), log
@@ -2239,59 +2201,50 @@ def test_firing_bank_on_offline_system_is_logged_with_loop_stop(
 def test_a_patched_stop_firing_is_not_honoured(monkeypatch, where):
     """The StopFiring an offline stop stands in for -- the phaser system's
     and each bank's -- patched on the class or on an instance is not
-    obeyed: K2's native stop logs its writes and never calls it, while the
-    Python reference arm does. The class guard was K1's (k1_overridden),
+    obeyed: K2's native stop logs its writes and never calls it (the
+    Python reference arm called the system's). The class guard was K1's (k1_overridden),
     deleted with fire control's Python copy (fire control native only,
     M8.7); the instance scan K2's (spec Part A, phase 6 follow-up 3, Task
     2: K2's ship scan reads no instance dict)."""
-    calls = {}
+    calls = []
 
-    def counting(real, key):
+    def counting(real):
         def f(self, *args):
-            calls[key].append(self.GetName())
+            calls.append(self.GetName())
             return real(self, *args)
         return f
 
     def script(w, t):
         g = w.ships["Galaxy"].GetPhaserSystem()
         if t == 0:
-            key = w.native
-            calls[key] = []
             g.TurnOff()
             bank = g.GetWeapon(0)
             if where == "system_class":
-                patch = counting(ws.PhaserSystem.StopFiring, key)
+                patch = counting(ws.PhaserSystem.StopFiring)
                 monkeypatch.setattr(ws.PhaserSystem, "StopFiring", patch)
                 reached = ws.PhaserSystem.StopFiring
             elif where == "system_instance":
-                f = counting(ws.PhaserSystem.StopFiring, key)
+                f = counting(ws.PhaserSystem.StopFiring)
                 patch = lambda *a: f(g, *a)  # noqa: E731
                 monkeypatch.setattr(g, "StopFiring", patch, raising=False)
                 reached = g.StopFiring
             elif where == "bank_class":
-                patch = counting(ws.PhaserBank.StopFiring, key)
+                patch = counting(ws.PhaserBank.StopFiring)
                 monkeypatch.setattr(ws.PhaserBank, "StopFiring", patch)
                 reached = ws.PhaserBank.StopFiring
             else:
-                f = counting(ws.PhaserBank.StopFiring, key)
+                f = counting(ws.PhaserBank.StopFiring)
                 patch = lambda: f(bank)  # noqa: E731
                 monkeypatch.setattr(bank, "StopFiring", patch, raising=False)
                 reached = bank.StopFiring
             # A Python caller reaches the patch (what the reference arm's
-            # calls showed), so the native arm's [] below is meaningful.
+            # calls showed), so the [] below is meaningful.
             assert reached is patch, (where, reached)
         if t == 29:
             monkeypatch.undo()
 
     _replay(monkeypatch, GALAXY_VORCHA, script, 30)
-    if False in calls:      # a recording run: the reference arm
-        if where.startswith("bank"):
-            # C runtime phase 2 Task 11: the system's StopFiring is C and
-            # calls each bank's C function, in the reference arm too.
-            assert calls[False] == [], calls
-        else:
-            assert len(calls[False]) >= 25, calls
-    assert calls[True] == [], calls          # not obeyed
+    assert calls == [], calls          # not obeyed
 
 
 def test_raise_in_the_drain_stops_it_then_the_fight_goes_on(monkeypatch):
@@ -2307,7 +2260,7 @@ def test_raise_in_the_drain_stops_it_then_the_fight_goes_on(monkeypatch):
         pass
 
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k2_raise")
+        w = World(mp, GALAXY_VORCHA, "k2_raise")
         try:
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             g.GetPhaserSystem().SetSingleFire(0)
@@ -2363,7 +2316,7 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
     natively."""
     seen = []
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k2_reenter")
+        w = World(mp, GALAXY_VORCHA, "k2_reenter")
         try:
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             v.GetShields().TurnOff()        # the pulses reach the hull
@@ -2471,48 +2424,44 @@ def test_lit_by_k1_and_stopped_by_k2_in_one_scope_plays_then_stops(
     banks (K1 natively: FIRE_SOUND queued), the trigger is let go with the
     banks lit, its target dies, and the phaser step stops every lit bank (K2 natively: logged writes and LOOP_STOP
     queued, no BANK_STOP record). At the scope's end each loop plays, then
-    stops -- none left playing -- exactly as the Python reference with the
-    same scope."""
+    stops -- none left playing -- exactly as the Python reference did with
+    the same scope (its sound log, recorded)."""
     from engine.appc import effect_queue as eq
-    logs, counts = {}, None
-    # The native run, its sound log held to this test's case of
-    # k2_kernel_vectors.json.gz; a recording run runs the Python reference
-    # first.
-    for native in ((False, True) if bv.recording("k2_kernel") else (True,)):
-        with monkeypatch.context() as mp:
-            w = World(mp, native, GALAXY_VORCHA, "k2_rf1_%d" % native)
-            try:
-                log = logs[native] = []
-                _sound_log(mp, log, w)
-                g, v = w.ships["Galaxy"], w.ships["Vorcha"]
-                g.GetPhaserSystem().SetSingleFire(0)
-                with eq.scope():
-                    g.GetPhaserSystem().StartFiring(v)
-                    phasers = g.GetPhaserSystem()
-                    banks = [phasers.GetWeapon(i)
-                             for i in range(phasers.GetNumWeapons())]
-                    lit = [b for b in banks if _sm.get(b, '_firing', None)]
-                    assert lit, "nothing lit"
-                    # The trigger released (the pump leaves the system to
-                    # `cb.phasers`), the banks still lit; the target dies.
-                    _sm.put(phasers, _fire_held=False)
-                    v.SetDead(1)
-                    host_loop._advance_combat(list(w.order), DT,
-                                              ship_instances=w.instances,
-                                              push_render_data=False)
-                    assert log == []        # nothing delivered mid-scope
-                assert not any(_sm.get(b, '_firing', None) for b in lit)
-                assert all(b.__dict__.get("_loop_handle") is None
-                           for b in banks)
-                if native:
-                    counts = nc.counts()
-            finally:
-                w.close()
-    bv.answers("k2_kernel", bv.case_name(), logs[True], logs.get(False))
-    plays = [x for x in logs[True] if x[0] == "play"]
-    assert plays and len(logs[True]) == 2 * len(plays)
+    # The sound log is held to this test's case of k2_kernel_vectors.json.gz
+    # (the Python reference's, recorded).
+    with monkeypatch.context() as mp:
+        w = World(mp, GALAXY_VORCHA, "k2_rf1")
+        try:
+            log = []
+            _sound_log(mp, log, w)
+            g, v = w.ships["Galaxy"], w.ships["Vorcha"]
+            g.GetPhaserSystem().SetSingleFire(0)
+            with eq.scope():
+                g.GetPhaserSystem().StartFiring(v)
+                phasers = g.GetPhaserSystem()
+                banks = [phasers.GetWeapon(i)
+                         for i in range(phasers.GetNumWeapons())]
+                lit = [b for b in banks if _sm.get(b, '_firing', None)]
+                assert lit, "nothing lit"
+                # The trigger released (the pump leaves the system to
+                # `cb.phasers`), the banks still lit; the target dies.
+                _sm.put(phasers, _fire_held=False)
+                v.SetDead(1)
+                host_loop._advance_combat(list(w.order), DT,
+                                          ship_instances=w.instances,
+                                          push_render_data=False)
+                assert log == []        # nothing delivered mid-scope
+            assert not any(_sm.get(b, '_firing', None) for b in lit)
+            assert all(b.__dict__.get("_loop_handle") is None
+                       for b in banks)
+            counts = nc.counts()
+        finally:
+            w.close()
+    bv.answers("k2_kernel", bv.case_name(), log)
+    plays = [x for x in log if x[0] == "play"]
+    assert plays and len(log) == 2 * len(plays)
     for name in {lbl for _k, lbl in plays}:
-        assert [k for k, lbl in logs[True] if lbl == name] == ["play", "stop"]
+        assert [k for k, lbl in log if lbl == name] == ["play", "stop"]
     assert counts["k2_logged_bank_stop"] >= len(plays), counts
     assert counts["k2_entries"]["LOOP_STOP"] >= len(plays), counts
     assert counts["k1_entries"]["FIRE_SOUND"] == len(plays), counts
@@ -2524,7 +2473,7 @@ def test_a_k2_session_outside_the_scope_delivers_at_its_end(monkeypatch):
     when the K2 session ends -- nothing left queued for a later tick."""
     from engine.appc import effect_queue as eq
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k2_outside")
+        w = World(mp, GALAXY_VORCHA, "k2_outside")
         try:
             log = []
             _sound_log(mp, log, w)
@@ -2575,14 +2524,14 @@ def test_pulses_land_in_the_walk(monkeypatch):
 def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     """A spy on combat.apply_hit is no longer obeyed (Stage 3b §4.2, the
     Appc contract): every pulse lands natively and the spy never sees a
-    phaser hit in the native arm (the reference arm's Python calls it)."""
+    phaser hit (the reference arm's Python called it)."""
     seen = []
 
     def setup(w, mp):
         real = combat.apply_hit
 
         def spy(*a, _w=w, **kw):
-            seen.append((_w.native, kw.get("weapon_type")))
+            seen.append(kw.get("weapon_type"))
             return real(*a, **kw)
         mp.setattr(combat, "apply_hit", spy)
         # A Python caller of combat.apply_hit reaches the spy (what the
@@ -2593,9 +2542,7 @@ def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
                                setup=setup)
     assert counts["k2_native_pulses"] > 0, counts
     assert not _refusals(counts), counts
-    if any(not native for native, _k in seen):     # a recording run
-        assert (False, "phaser") in seen, seen[:5]
-    assert (True, "phaser") not in seen, seen[:5]
+    assert "phaser" not in seen, seen[:5]
 
 
 def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
@@ -2604,9 +2551,9 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
     for) on its instance, and its shield generator ApplyDamage (a
     ShieldSubsystem one: the shielded hit drains a face through it).
     Neither is obeyed natively: every pulse lands in the walk (no
-    hand-back) and the native arm never calls either; the reference arm
-    calls both. Both spies return the stock answer, so the arms still
-    agree."""
+    hand-back) and neither is called (the reference arm called both).
+    Both spies return the stock answer, so the run agrees with its
+    recording."""
     seen = []
 
     def setup(w, mp):
@@ -2623,23 +2570,20 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
                      or oracle_apply_hit.shield_apply_damage)
 
             def patched(*a, _o=obj, _stock=stock, _w=w, _n=name):
-                seen.append((_n, _w.native))
+                seen.append(_n)
                 return _stock(_o, *a)
             mp.setattr(obj, name, patched, raising=False)
             # A Python caller reaches the patch (what the reference arm's
             # calls showed); IsImmuneToDamage, a pure read, is called once.
             assert getattr(obj, name) is patched, name
         ship.IsImmuneToDamage()
-        assert seen.pop() == ("IsImmuneToDamage", w.native), seen
+        assert seen.pop() == "IsImmuneToDamage", seen
 
     _nat, counts = _replay(monkeypatch, GALAXY_VORCHA, _volley, 240,
                                setup=setup)
     assert not _refusals(counts), counts
     assert counts["k2_native_pulses"] > 0, counts
-    if seen:                                       # a recording run
-        assert ("IsImmuneToDamage", False) in seen, seen  # the reference's
-        assert ("ApplyDamage", False) in seen, seen
-    assert all(not native for _n, native in seen), seen
+    assert seen == [], seen
 
 
 def test_a_patched_bank_method_is_not_honoured(monkeypatch):
@@ -2648,10 +2592,8 @@ def test_a_patched_bank_method_is_not_honoured(monkeypatch):
     bank that fires. The Galaxy is walked natively (no RUN_PYTHON) and
     every pulse applied natively, with the mirrored maximum (none comes back
     as a CONTACT record for _phaser_contact's damage branch, the only damage
-    reader of the patch); the reference arm calls the patch. (The native
-    arm may still call it: a resting contact the drain returns is presented
-    by Python's beam_contact, whose spark size reads GetMaxDamage.) The spy
-    returns the stock answer, so the arms still agree."""
+    reader of the patch; the reference arm called the patch). The spy
+    returns the stock answer, so the run agrees with its recording."""
     seen = []
 
     def setup(w, mp):
@@ -2659,29 +2601,27 @@ def test_a_patched_bank_method_is_not_honoured(monkeypatch):
         for bank in _banks_in_arc(w.ships["Galaxy"], w.ships["Vorcha"]):
             stock = type(bank).GetMaxDamage
 
-            def patched(_b=bank, _w=w):
-                seen.append(_w.native)
+            def patched(_b=bank):
+                seen.append(_b.GetName())
                 return stock(_b)
             mp.setattr(bank, "GetMaxDamage", patched, raising=False)
             # A Python caller reaches the patch (what the reference arm's
             # calls showed): one call of the pure read.
             bank.GetMaxDamage()
-            assert seen.pop() == w.native, seen
+            assert seen.pop() == bank.GetName(), seen
 
     _nat, counts = _replay(monkeypatch, GALAXY_VORCHA, _volley, 240,
                                setup=setup)
     _native_ran(counts)
     assert not _refusals(counts), counts
     assert counts["k2_native_pulses"] > 0, counts
-    if seen:                                       # a recording run
-        assert False in seen, seen                  # the reference's
 
 
 def test_a_patched_ship_method_is_not_honoured(monkeypatch):
     """... and the same on the ship: GetTargetSubsystem shadowed on the
     Galaxy's instance. The Galaxy is walked natively (no RUN_PYTHON) and
-    its pulses applied natively; the native arm never calls the patch, the
-    reference arm does."""
+    its pulses applied natively; the patch is never called (the reference
+    arm called it)."""
     seen = []
 
     def setup(w, mp):
@@ -2689,20 +2629,18 @@ def test_a_patched_ship_method_is_not_honoured(monkeypatch):
         ship = w.ships["Galaxy"]
         stock = type(ship).GetTargetSubsystem
 
-        def patched(_s=ship, _w=w):
-            seen.append(_w.native)
+        def patched(_s=ship):
+            seen.append(_s.GetName())
             return stock(_s)
         mp.setattr(ship, "GetTargetSubsystem", patched, raising=False)
         # A Python caller reaches the patch (what the reference arm's calls
         # showed): one call of the pure read.
         ship.GetTargetSubsystem()
-        assert seen.pop() == w.native, seen
+        assert seen.pop() == ship.GetName(), seen
 
     _nat, counts = _replay(monkeypatch, GALAXY_VORCHA, _volley, 240,
                                setup=setup)
     _native_ran(counts)
     assert not _refusals(counts), counts
     assert counts["k2_native_pulses"] > 0, counts
-    if seen:                                       # a recording run
-        assert False in seen, seen                  # the reference's
-    assert True not in seen, seen
+    assert seen == [], seen

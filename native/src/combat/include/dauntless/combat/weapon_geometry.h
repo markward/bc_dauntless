@@ -80,8 +80,8 @@ bool _emitter_in_arc(const Mirror& m, int64_t emitter, int64_t ship,
 // read the emitter's record and the ship's GetWorldRotation / the objects'
 // GetWorldLocation and call the same. The deleted Python copies
 // (weapon_subsystems._emitter_world_direction / _emitter_in_arc /
-// _target_within_range_gu / _same_set) are frozen in
-// tests/helpers/oracle_weapon_geometry.py. `rot` is a row-major 3x3, or
+// _target_within_range_gu / _same_set) are recorded in
+// tests/fixtures/weapon_geometry_vectors.json.gz. `rot` is a row-major 3x3, or
 // nullptr for no ship (the body direction un-rotated). No throw.
 Vec3 emitter_world_direction(const SubsystemRow& e, const double* rot);
 bool emitter_in_arc(const SubsystemRow& e, const double* rot, const Vec3& aim);

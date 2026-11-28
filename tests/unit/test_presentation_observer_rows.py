@@ -8,8 +8,9 @@ spy (tests/helpers/k3_fight.spy_presentation) now rebuilds its rows from
 the TEST-ONLY presentation observer (native/src/host/presentation_
 observer.h); these tests hold those rows to the ones the deleted Python
 spies logged on a scripted contact, each value worked out here from the
-Python that is left (oracle_k2._phaser_damage_for_tick, the deleted
-host_loop function's text, combat.
+Python that is left (the deleted host_loop._phaser_damage_for_tick's
+answers, recorded from K2's frozen oracle as this file's cases of
+tests/fixtures/k2_kernel_vectors.json.gz; combat.
 weapon_splash_radius, hit_feedback.spark_params, host_io.world_to_body):
 the base helpers' row formulas, kept below as the oracle. They also pin
 what the drain does that no vector records: a rest naming an object gone
@@ -48,7 +49,6 @@ from engine.appc.math import TGPoint3  # noqa: E402
 from engine.systems import frames  # noqa: E402
 from tests.helpers import k2_rest_scenes as scenes  # noqa: E402
 from tests.helpers import k1_fight  # noqa: E402
-from tests.helpers import oracle_k2  # noqa: E402
 from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers.headless_models import Models  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
@@ -134,7 +134,8 @@ def _anchor(instances, e, objs):
 #: test meets, by input: ((max_damage, max_damage_distance, dist, dt) by
 #: hex) -> the answer by hex. Each test's table is its case of
 #: tests/fixtures/k2_kernel_vectors.json.gz, recorded from K2's frozen
-#: oracle (tests/helpers/beam_vectors.py).
+#: oracle in 92038ae6f at 31ce25623 (tests/helpers/beam_vectors.py; the
+#: oracle is deleted: replay only).
 _TABLE = {}
 
 
@@ -151,10 +152,7 @@ def _damage_table():
     _TABLE["seen"] = {}
     yield
     seen = sorted(_TABLE["seen"].items())
-    if _TABLE["recording"]:
-        if seen:
-            bv.answers("k2_kernel", case, seen, seen)
-    elif seen:
+    if seen:
         # Every answer the test used is in its case (and nothing else).
         bv.answers("k2_kernel", case, seen)
 
@@ -171,12 +169,10 @@ def _damage_for_tick(max_damage, max_damage_distance, dist, dt):
         max_damage, max_damage_distance, dist, dt))
     key = _key_of(key)
     if _TABLE["recording"]:
-        got = ["f", float(oracle_k2._phaser_damage_for_tick(
-            max_damage=max_damage, max_damage_distance=max_damage_distance,
-            dist=dist, dt=dt)).hex()]
-    else:
-        got = _TABLE["stored"].get(key)
-        assert got is not None, ("no recorded falloff answer for %r" % (key,))
+        raise AssertionError("REPLAY ONLY: a re-record needs Mark's consent "
+                             "(k2_kernel_vectors.json.gz, the falloff)")
+    got = _TABLE["stored"].get(key)
+    assert got is not None, ("no recorded falloff answer for %r" % (key,))
     _TABLE["seen"][key] = got
     return float.fromhex(got[1])
 

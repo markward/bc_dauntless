@@ -205,7 +205,7 @@ def test_kernel_records_carry_no_writes(monkeypatch):
 
 def _world(mp, tag):
     from tests.unit.test_native_k2_dispatch import GALAXY_VORCHA, World
-    return World(mp, True, GALAXY_VORCHA, tag)
+    return World(mp, GALAXY_VORCHA, tag)
 
 
 def test_reset_clears_a_leaked_applier_context():

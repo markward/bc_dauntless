@@ -161,7 +161,7 @@ Vec3 target_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t target,
 // in the path (beam_block.h first_blocker, the call the damage step makes:
 // k2_beams.cc BLOCK) is nearer -- then the
 // blocker's shield bubble entry when it was met there, else its point (a
-// mesh hit, or a planet's). contact_dist is beam_blockers_oracle.contact_distance:
+// mesh hit, or a planet's). contact_dist is beam_blockers.contact_distance:
 // _dist(emitter, the target's endpoint), whose point is the damage step's
 // `bubble_entry if bubble_entry is not None else impact_point`.
 // `blocker_python`: first_blocker needed Python (NeedPython); the feed has
@@ -174,7 +174,7 @@ Vec3 beam_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t ship,
     const Vec3 end = target_endpoint(m, ctx, target, emitter_pos, aim_unit,
                                      raw_length, fallback);
     if (blocking == nullptr) return end;
-    // beam_blockers_oracle._dist(emitter, p): math.sqrt of the summed squares.
+    // beam_blockers._dist(emitter, p): math.sqrt of the summed squares.
     const double ddx = end[0] - emitter_pos[0];
     const double ddy = end[1] - emitter_pos[1];
     const double ddz = end[2] - emitter_pos[2];

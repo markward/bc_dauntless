@@ -1,11 +1,15 @@
-"""K2 phasers stop on the first object in their path: native equals Python.
+"""K2 phasers stop on the first object in their path: native equals the
+recorded Python.
 
 Spec docs/superpowers/specs/2026-11-11-beam-blocking-design.md §5 (the K2
-kernel's BLOCK state; k2_beams.h, THE BLOCKER). Each test builds the same
-seeded scene twice -- native combat on (the K2 kernel walks `cb.phasers`;
-since Stage 3b a blocker question the mirror cannot answer is the refusal
-`blocker`, unblocked, never Python) and off (host_loop's Python step) --
-runs the whole combat step for a number of ticks, and compares with `==`:
+kernel's BLOCK state; k2_beams.h, THE BLOCKER). Each test builds a seeded
+scene natively (the K2 kernel walks `cb.phasers`; since Stage 3b a blocker
+question the mirror cannot answer is the refusal `blocker`, unblocked, never
+Python), runs the whole combat step for a number of ticks, and holds the run
+to its case of tests/fixtures/beam_blocker_vectors.json.gz: the Python
+step's run (K2's frozen oracle with the frozen blockers, tests/helpers/
+beam_blockers_oracle.py; both deleted by hygiene slice 2.5), recorded while
+the two agreed (tests/helpers/beam_vectors.py). It holds:
 
 - the ordered (destination, firing object, damage.hex()) of every captured
   ET_WEAPON_HIT, and every hit's presentation (hit_feedback.present: its
@@ -37,7 +41,6 @@ pytestmark = pytest.mark.skipif(
     reason="native K2 bindings not built")
 
 from engine import host_loop  # noqa: E402
-from tests.helpers import beam_blockers_oracle as beam_blockers  # noqa: E402
 from engine.appc import hit_feedback  # noqa: E402,F401
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
@@ -48,8 +51,6 @@ from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
 from tests.helpers.beams import prime_lit_banks  # noqa: E402
-from tests.helpers import (oracle_apply_hit, oracle_k2,  # noqa: E402
-                           oracle_k3, oracle_k4)
 from tests.helpers import beam_vectors as bv  # noqa: E402
 
 DT = 1.0 / 60.0
@@ -94,7 +95,6 @@ def _switch(monkeypatch):
     yield
     if _h.combat_k2_open():
         _h.combat_k2_abandon()
-    beam_blockers.end_step()
     nc.reset()
 
 
@@ -135,11 +135,10 @@ class _CloakedByScript(ShipClass):
 class Scene:
     """One set, ships added in step order, ET_WEAPON_HIT captured."""
 
-    def __init__(self, native, tag):
+    def __init__(self, tag):
         nc.reset()
         nc.configure({})
         assert nc._h.combat_live()
-        self.native = native
         self.tag = tag
         self.set = App.SetClass_Create()
         App.g_kSetManager.AddSet(self.set, tag)
@@ -225,7 +224,7 @@ class Scene:
 
 
 def _fresh_arm():
-    """The same start for each arm: both RNGs seeded (App.g_kSystemWrapper's
+    """The same start for each scene: both RNGs seeded (App.g_kSystemWrapper's
     own, which the death cascade's blasts draw, and the module `random`) and
     no dying ship or timed object left over from an earlier arm or test."""
     App.g_kSystemWrapper.SetRandomSeed(0)
@@ -234,17 +233,11 @@ def _fresh_arm():
     object_lifetime.reset()
 
 
-def _arm(native, build, ticks):
-    """(events, totals, counts) of one arm of the scene `build(scene)`
-    makes: native, or the Python reference (the kernels' frozen oracles and
-    the frozen Python damage path; K0 is the C step: hygiene slice 2.4)."""
+def _arm(build, ticks):
+    """(events, totals, counts) of the scene `build(scene)` makes."""
     _fresh_arm()
-    with pytest.MonkeyPatch.context() as mp:
-        s = Scene(native, "k2_blocker_%s" % ("nat" if native else "py"))
-        if not native:
-            for oracle in (oracle_k2, oracle_k3, oracle_k4,
-                           oracle_apply_hit):
-                oracle.install(mp)
+    with pytest.MonkeyPatch.context():
+        s = Scene("k2_blocker")
         try:
             build(s)
             events, totals = s.run(ticks)
@@ -254,24 +247,18 @@ def _arm(native, build, ticks):
 
 
 def _replay(build, ticks=TICKS):
-    """(native events, native totals, native counts) for the scene
-    `build(scene)` makes, the events and totals held to this test's case of
-    tests/fixtures/beam_blocker_vectors.json.gz (tests/helpers/
-    beam_vectors.py): a recording run fights the Python reference first and
-    records it while the two agree."""
-    want = None
-    if bv.recording("beam_blocker"):
-        pe, pt, _pc = _arm(False, build, ticks)
-        want = [pe, pt]
-    ne, nt, counts = _arm(True, build, ticks)
-    bv.answers("beam_blocker", bv.case_name(), [ne, nt], want)
+    """(events, totals, counts) for the scene `build(scene)` makes, the
+    events and totals held to this test's case of
+    tests/fixtures/beam_blocker_vectors.json.gz (the Python reference's,
+    recorded in 92038ae6f at 31ce25623; replay only)."""
+    ne, nt, counts = _arm(build, ticks)
+    bv.answers("beam_blocker", bv.case_name(), [ne, nt])
     return ne, nt, counts
 
 
 def _native(build, ticks=TICKS):
-    """The native arm alone (a scene where the Python reference decides
-    otherwise: no case)."""
-    return _arm(True, build, ticks)
+    """The scene alone, no case (the Python reference decided otherwise)."""
+    return _arm(build, ticks)
 
 
 def _native_ran(counts):
@@ -373,7 +360,7 @@ def test_a_blocker_the_mirror_cannot_decide_is_unblocked():
     first_blocker cannot answer from the mirror (NeedPython), so the kernel
     refuses the question (`blocker`) and the beam is unblocked: the target
     takes the hits natively (Stage 3b §4.4: today's drawn-feed rule), where
-    the Python reference blocks at the shielded ship."""
+    the Python reference blocked at the shielded ship."""
     def build(s):
         _shooter_blocker_target(s)
         prop = _ShieldedProp()
@@ -391,7 +378,7 @@ def test_a_blocker_the_mirror_cannot_decide_is_unblocked():
 
 def test_an_overridden_is_hidden_is_not_honoured():
     """A shielded ship in the line whose class says IsHidden() while its
-    mirrored `_hidden` is False: the Python skips it; the kernel reads the
+    mirrored `_hidden` is False: the Python skipped it; the kernel reads the
     mirror (the Appc contract) and the ship takes the hits. No refusal."""
     def build(s):
         # Built as the mod's class directly (T20 slice 20-Xb X-6).
@@ -419,10 +406,10 @@ def test_no_blocker_records_unchanged():
 
 def test_unshielded_pair_native_equals_python():
     """No shields, so every pulse reaches the hull and the subsystems and
-    the death cascade draws App.g_kSystemWrapper's RNG: the two arms agree
-    only because _arm seeds the RNGs and clears the death registries
-    before each (an unseeded harness drew different numbers in the native
-    arm, the old "native 20 vs Python 9" reading)."""
+    the death cascade draws App.g_kSystemWrapper's RNG: the run agrees with
+    the recorded Python only because _arm seeds the RNGs and clears the
+    death registries first (an unseeded harness drew different numbers
+    natively, the old "native 20 vs Python 9" reading)."""
     def build(s):
         shooter = s.add("Shooter", (0.0, 0.0, 0.0), hull=100000.0,
                         shield=0.0)

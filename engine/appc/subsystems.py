@@ -183,8 +183,8 @@ class ShipSubsystem(TGEventHandlerObject):
 
     # _emitter_world_position / _strip_emit_position (THE STRIP) are the
     # method table's C functions since T20 slice 20-Z2 A6 (methods/
-    # subsystem.def; native/src/host/weapons_native.h), frozen in
-    # tests/helpers/oracle_strip_geometry.py.
+    # subsystem.def; native/src/host/weapons_native.h), recorded in
+    # tests/fixtures/weapon_geometry_vectors.json.gz.
 
 
 _c_getters.install(ShipSubsystem)

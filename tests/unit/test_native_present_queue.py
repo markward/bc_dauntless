@@ -12,12 +12,13 @@ shield_hit binding's own body conversion and push. Otherwise the hull flash
 comes back to Python.
 
 Each scenario lights the Galaxy's in-arc banks at the Vor'cha by hand (beams
-on, no dwell: every contact rests) and runs ONE combat step twice: the
-oracle arm (its rest presentation is cut by Task E1: it reports each rest's
-inputs through oracle_k2.rest_contact, the World's beam_contact rows) and
-native on (the presentation observer's "shield_hit" records what the drain
-pushes, or would push headless; capture_native_shield_hits). Each splash is
-checked bit-exact against the formula worked out here from the oracle's
+on, no dwell: every contact rests) and runs ONE combat step natively (the
+presentation observer's "shield_hit" records what the drain pushes, or would
+push headless; capture_native_shield_hits). Its contacts are held to the
+test's case of tests/fixtures/k2_kernel_vectors.json.gz: the oracle arm's
+(the World's beam_contact rows from oracle_k2.rest_contact; the oracle is
+deleted by hygiene slice 2.5), recorded while the two agreed. Each splash
+is checked bit-exact against the formula worked out here from those
 contact inputs. Unit tests have no renderer: the shield pass is absent, so
 the drain pushes nothing and only the capture shows it (Review Focus 5).
 """
@@ -93,17 +94,13 @@ def _id(iid):
 
 
 class Arm:
-    """One step of the lit volley, oracle or native. `iids` maps ship name
-    -> InstanceId; `view` is the Vor'cha set's view offset (None: none) or
-    "unknown" (the native arm's kernel is handed no entry for the set; the
-    oracle arm cannot tell, and needs none); `setup(world, mp)` runs before
-    the step."""
+    """One native step of the lit volley. `iids` maps ship name ->
+    InstanceId; `view` is the Vor'cha set's view offset (None: none) or
+    "unknown" (the kernel is handed no entry for the set); `setup(world,
+    mp)` runs before the step."""
 
-    def __init__(self, mp, native, *, iids, view=None, hull_box=True,
-                 setup=None):
-        self.native = native
-        tag = "present_%d" % native
-        self.w = w = World(mp, native, GALAXY_VORCHA, tag,
+    def __init__(self, mp, *, iids, view=None, hull_box=True, setup=None):
+        self.w = w = World(mp, GALAXY_VORCHA, "present",
                            instances=lambda w: TrackedInstances(
                                {w.ships[n]: i for n, i in iids.items()}))
         self.hits = []          # what host_io.shield_hit received (Python)
@@ -114,7 +111,7 @@ class Arm:
             v = w.ships["Vorcha"]
             if hull_box:
                 ship_members.put(v, _shield_hull_box=HULL_BOX)
-            if native and isinstance(view, tuple):
+            if isinstance(view, tuple):
                 # The instance's own sim view offset (no transform slot:
                 # index -1 leaves its drawn pose alone): what the drain reads.
                 for i in iids.values():
@@ -152,8 +149,6 @@ class Arm:
             return real_hit(iid, point, rgba, intensity, radius)
         mp.setattr(host_io, "shield_hit", hit_spy)
 
-        if not self.native:
-            return
         real_begin = _h.combat_k2_begin
 
         def begin(handles, dt, t, use_memo, drift, ctx):
@@ -211,7 +206,7 @@ def _expected_hits(nat, iid, view):
 
 
 def _held(arm):
-    """What a case holds of one arm: its contacts (the beam_contact rows,
+    """What a case holds of the step: its contacts (the beam_contact rows,
     in order, ShieldedContact or not), its lit banks' count and its Python
     shield_hit calls."""
     return {"contacts": [[isinstance(c, ShieldedContact), tuple(c)]
@@ -221,24 +216,12 @@ def _held(arm):
 
 def _replay(monkeypatch, **kw):
     """The native step, its contacts held to this test's case of
-    tests/fixtures/k2_kernel_vectors.json.gz (tests/helpers/
-    beam_vectors.py); a recording run steps the oracle arm first."""
-    got = {}
-
-    def live():
-        with monkeypatch.context() as mp:
-            got["nat"] = Arm(mp, True, **kw)
-        return _held(got["nat"])
-
-    def reference():
-        with monkeypatch.context() as mp:
-            return _held(Arm(mp, False, **kw))
-
-    case = bv.case_name()
-    want = ([reference()] if bv.cv.recording(bv.path("k2_kernel"))
-            else None)
-    bv.answers("k2_kernel", case, [live()], want)
-    return got["nat"]
+    tests/fixtures/k2_kernel_vectors.json.gz (the oracle arm's, recorded in
+    92038ae6f at 31ce25623; tests/helpers/beam_vectors.py, replay only)."""
+    with monkeypatch.context() as mp:
+        nat = Arm(mp, **kw)
+    bv.answers("k2_kernel", bv.case_name(), [_held(nat)])
+    return nat
 
 
 def _native_ran(counts):
@@ -333,7 +316,7 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
         w.point_blank = bank
 
     with monkeypatch.context() as mp:
-        nat = Arm(mp, True, iids={"Vorcha": instance}, setup=setup,
+        nat = Arm(mp, iids={"Vorcha": instance}, setup=setup,
                   hull_box=False)
     assert nat.counts["k2_records"] > 0, nat.counts
     refused = {k: n for k, n in nat.counts["k2_refusals"].items() if n}
@@ -368,7 +351,7 @@ def test_missing_iid_or_view_offset_goes_to_python(monkeypatch, instance,
         # No case: the oracle arm could trace without the entry (its rests
         # were the n lit banks'); natively the contact is refused.
         with monkeypatch.context() as mp:
-            nat = Arm(mp, True, **kw)
+            nat = Arm(mp, **kw)
         n = len(nat.w.lit)
     else:
         nat = _replay(monkeypatch, **kw)
@@ -421,7 +404,7 @@ def test_patched_radius_factor_is_not_seen(monkeypatch, instance):
             mp.setattr(b, "GetDamageRadiusFactor", lambda: 0.375)
 
     with monkeypatch.context() as mp:
-        nat = Arm(mp, True, iids={"Vorcha": instance}, setup=setup)
+        nat = Arm(mp, iids={"Vorcha": instance}, setup=setup)
     _native_ran(nat.counts)
     radii = [item[7] for item in nat.captured]
     want = []
@@ -457,7 +440,7 @@ def test_raising_radius_factor(monkeypatch, instance, exc):
             mp.setattr(b, "GetDamageRadiusFactor", factor)
 
     with monkeypatch.context() as mp:
-        nat = Arm(mp, True, iids={"Vorcha": instance}, setup=setup)
+        nat = Arm(mp, iids={"Vorcha": instance}, setup=setup)
     _native_ran(nat.counts)
     assert calls == []
     assert len(nat.captured) == len(nat.w.lit)
