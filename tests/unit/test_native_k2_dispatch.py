@@ -75,8 +75,8 @@ from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 from tests.helpers import presentation_observer  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
-    RestRow, ShieldedContact, capture_native_shield_hits, compare_calls,
-    contact_row, spy_hits, spy_rest_contacts)
+    RestRow, ShieldedContact, capture_native_shield_hits, contact_row,
+    spy_hits, spy_rest_contacts)
 from tests.helpers import art_members
 from tests.helpers import event_posts  # noqa: E402
 from tests.helpers.driver_hooks import hook as _driver_hook

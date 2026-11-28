@@ -26,7 +26,7 @@ CASES = 1500
 
 # ── The frozen oracle's answers, recorded (hygiene slice 2.5) ──────────────
 # Each `_want("<name>")` is the deleted frozen oracle's answer to that call,
-# recorded (d92e47d5f, at 31ce25623): the next one this test's case of
+# recorded (92038ae6f, at 31ce25623): the next one this test's case of
 # tests/fixtures/weapon_geometry_vectors.json.gz holds (tests/helpers/beam_vectors.py
 # Wants); the C answer is held to it by the test's own assertion.
 
@@ -34,13 +34,18 @@ _WANTS = []
 
 
 @pytest.fixture(autouse=True)
-def _oracle_answers():
+def _oracle_answers(request):
     from tests.helpers import beam_vectors as bv
     _WANTS.append(bv.Wants("weapon_geometry"))
+    failed = request.session.testsfailed
     try:
         yield
     finally:
-        _WANTS.pop().close()
+        wants = _WANTS.pop()
+        # A test that failed already said why: its stream is not checked
+        # again at teardown (one report, not a FAILED and an ERROR).
+        if request.session.testsfailed == failed:
+            wants.close()
 
 
 def _want(label, fn=None):

@@ -236,14 +236,13 @@ def _fresh_arm():
 def _arm(build, ticks):
     """(events, totals, counts) of the scene `build(scene)` makes."""
     _fresh_arm()
-    with pytest.MonkeyPatch.context():
-        s = Scene("k2_blocker")
-        try:
-            build(s)
-            events, totals = s.run(ticks)
-            return events, totals, s.counts
-        finally:
-            s.close()
+    s = Scene("k2_blocker")
+    try:
+        build(s)
+        events, totals = s.run(ticks)
+        return events, totals, s.counts
+    finally:
+        s.close()
 
 
 def _replay(build, ticks=TICKS):
@@ -336,6 +335,47 @@ def test_line_clears_next_pulse_hits_target():
     assert names == sorted(names), ne          # every Blocker hit first
     _native_ran(counts)
     assert counts["k2_refusals"]["blocker"] == 0, counts
+    assert counts["k2_blocked"]["ship"] > 0, counts
+
+
+def test_friendly_fire_on_a_blocker_counts_pulses_not_frames(monkeypatch):
+    """A friendly ship in the line takes each pulse, and each pulse is
+    friendly fire: the total equals the hits' damage, and there are fewer
+    hits than frames (the deleted tests/integration/
+    test_beam_blocking_python.py's test of the same claim, natively; no
+    case: the reference never ran this scene)."""
+    import MissionLib
+    from engine.core.game import Mission
+    util = App.g_kUtopiaModule
+    prev_tolerance = util.GetFriendlyFireTolerance()
+    reports = []
+
+    def build(s):
+        shooter, blocker, _target = _shooter_blocker_target(s)
+        mission = Mission()
+        mission.GetFriendlyGroup().AddName(blocker.GetName())
+        monkeypatch.setattr(MissionLib, "GetMission", lambda: mission)
+        monkeypatch.setattr(MissionLib, "GetPlayer", lambda: shooter)
+        util.SetFriendlyFireWarningPoints(50.0)
+        # A huge tolerance, so friendly fire never trips the game-over path.
+        util.SetMaxFriendlyFire(1.0e9)
+        monkeypatch.setattr(MissionLib, "FriendlyFireWarningHandler",
+                            lambda o, e: reports.append(e), raising=False)
+        MissionLib.SetupFriendlyFire()
+
+    before = util.GetCurrentFriendlyFire()
+    try:
+        ne, _nt, counts = _native(build, ticks=60)
+    finally:
+        MissionLib.ShutdownFriendlyFire()
+        util.SetMaxFriendlyFire(prev_tolerance)
+    pulses = [e for e in ne if float.fromhex(e[2]) > 0.0]
+    assert pulses and all(e[0] == "Blocker" for e in ne), ne
+    assert 1 <= len(pulses) < 60, len(pulses)
+    assert reports, "ET_FRIENDLY_FIRE_REPORT was never dispatched"
+    assert util.GetCurrentFriendlyFire() - before == pytest.approx(
+        sum(float.fromhex(e[2]) for e in ne))
+    _native_ran(counts)
     assert counts["k2_blocked"]["ship"] > 0, counts
 
 

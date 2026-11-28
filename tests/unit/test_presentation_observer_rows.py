@@ -140,7 +140,7 @@ _TABLE = {}
 
 
 @pytest.fixture(autouse=True)
-def _damage_table():
+def _damage_table(request):
     _TABLE.clear()
     case = bv.case_name("damage_for_tick")
     target = bv.path("k2_kernel")
@@ -150,9 +150,11 @@ def _damage_table():
         stored = doc["cases"].get(case)
         _TABLE["stored"] = {_key_of(k): v for k, v in (stored or [])}
     _TABLE["seen"] = {}
+    failed = request.session.testsfailed
     yield
     seen = sorted(_TABLE["seen"].items())
-    if seen:
+    # A test that failed already said why: one report, not a teardown error.
+    if seen and request.session.testsfailed == failed:
         # Every answer the test used is in its case (and nothing else).
         bv.answers("k2_kernel", case, seen)
 
