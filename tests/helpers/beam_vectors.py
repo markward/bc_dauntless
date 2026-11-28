@@ -25,6 +25,13 @@ k1_reference.py):
 * ``incoming_torpedo``: ``incoming_torpedo_vectors.json.gz``;
 * ``k1_reference``: ``k1_reference_vectors.json.gz``.
 
+Slice 2.7 adds the damage oracles' family (the deleted combat._apply_hit:
+oracle_apply_hit.py; the death throes' rolls, plan and splash:
+oracle_death.py):
+
+* ``apply_hit``: ``apply_hit_vectors.json.gz`` (the throes' answers, the
+  hit's shield faces and HIT_PRESENT / WEAPON_HIT entries).
+
 Two kinds of case:
 
 * a SCENE (:func:`hold`): a scene stepped tick by tick, laid out as the
@@ -49,7 +56,8 @@ from tests.helpers import contract_vectors as cv
 from tests.helpers import fight_vectors as fv
 
 FAMILIES = ("k2_kernel", "beam_blocker", "weapon_geometry", "k3_kernel",
-            "k4_eligibility", "incoming_torpedo", "k1_reference")
+            "k4_eligibility", "incoming_torpedo", "k1_reference",
+            "apply_hit")
 
 
 def path(family: str):

@@ -5,7 +5,10 @@ weight, visible_damage's appends and DamageableObject.AddDamage.
 
 Pins: the names are the C bindings (no Python body left in engine/); the
 rolls, the plan and the splash are held DRAW FOR DRAW and bit for bit to
-the frozen Python (tests/helpers/oracle_death.py); on REAL ships, a death
+the frozen Python's answers (tests/helpers/oracle_death.py), recorded
+(hygiene slice 2.7: tests/fixtures/apply_hit_vectors.json.gz, each test's
+case its stream of answers, tests/helpers/beam_vectors.py Wants); on REAL
+ships, a death
 begins once with BC's window, posts ET_OBJECT_EXPLODING with the killer and
 splashes its neighbours at the boundary; a blast damages first and draws
 its point from P when it only shows; AddDamage queues the hole under the
@@ -22,7 +25,31 @@ from engine.appc.math import TGPoint3
 from engine.appc.objects import DamageableObject
 from engine.appc.subsystems import HullSubsystem
 from tests.helpers import oracle_death
+from tests.helpers import beam_vectors as bv
 from tests.helpers import event_posts
+
+_WANTS = []
+
+
+@pytest.fixture(autouse=True)
+def _oracle_answers(request):
+    """This test's stream of the frozen Python's answers (rule (b): the
+    want from the vector, the got from C, compared by the test's own
+    assertion)."""
+    _WANTS.append(bv.Wants("apply_hit"))
+    failed = request.session.testsfailed
+    try:
+        yield
+    finally:
+        wants = _WANTS.pop()
+        # A test that failed already said why (one report, not two).
+        if request.session.testsfailed == failed:
+            wants.close()
+
+
+def _want(label, fn=None):
+    """The frozen Python's next answer (recorded)."""
+    return _WANTS[-1](label, fn)
 
 
 @pytest.fixture(autouse=True)
@@ -94,16 +121,20 @@ def test_the_names_are_the_c_bindings():
 def test_the_plan_matches_the_python(duration, values):
     a, b = _Script(values), _Script(values)
     got = death_cascade.plan(duration, a)
-    want = oracle_death.plan(duration, b)
+    want, calls = _want("plan", lambda: (oracle_death.plan(duration, b),
+                                         b.calls))
     assert [t.hex() for t in got] == [t.hex() for t in want]
-    assert a.calls == b.calls
+    assert tuple(a.calls) == tuple(calls)
 
 
 def test_the_plan_on_bc_stream_draws_as_the_python():
     App.g_kSystemWrapper.SetRandomSeed(7)
     got = death_cascade.plan(12.5)
-    App.g_kSystemWrapper.SetRandomSeed(7)
-    want = oracle_death.plan(12.5)
+
+    def reference():
+        App.g_kSystemWrapper.SetRandomSeed(7)
+        return oracle_death.plan(12.5)
+    want = _want("plan", reference)
     assert [t.hex() for t in got] == [t.hex() for t in want]
 
 
@@ -111,17 +142,21 @@ def test_the_plan_on_bc_stream_draws_as_the_python():
                                     [900, 1], [999, 1000]])
 def test_the_blast_scale_matches_the_python(values):
     a, b = _Script(values), _Script(values)
-    assert death_cascade.roll_blast_scale(a).hex() == \
-        oracle_death.roll_blast_scale(b).hex()
-    assert a.calls == b.calls == [1000, 1001]
+    got = death_cascade.roll_blast_scale(a)
+    want, calls = _want("roll_blast_scale",
+                        lambda: (oracle_death.roll_blast_scale(b), b.calls))
+    assert got.hex() == want.hex()
+    assert tuple(a.calls) == tuple(calls) == (1000, 1001)
 
 
 def test_the_blast_scale_reads_the_dial_at_use():
     try:
         death_cascade.set_big_tier_chance(0.4)
         for v in ([0, 3], [650, 900], [999, 2]):
-            assert death_cascade.roll_blast_scale(_Script(v)).hex() == \
-                oracle_death.roll_blast_scale(_Script(v)).hex()
+            got = death_cascade.roll_blast_scale(_Script(v))
+            want = _want("roll_blast_scale", lambda v=v:
+                         oracle_death.roll_blast_scale(_Script(v)))
+            assert got.hex() == want.hex()
     finally:
         death_cascade.reset_blast_size_tiers()
 
@@ -132,22 +167,24 @@ def test_the_duration_matches_the_python(life):
     if life is not None:
         ship.SetLifeTime(life)
     a, b = _Script([37]), _Script([37])
-    assert death_cascade.roll_duration(ship, a).hex() == \
-        oracle_death.roll_duration(ship, b).hex()
-    assert a.calls == b.calls
+    got = death_cascade.roll_duration(ship, a)
+    want, calls = _want("roll_duration", lambda: (
+        oracle_death.roll_duration(ship, b), b.calls))
+    assert got.hex() == want.hex()
+    assert tuple(a.calls) == tuple(calls)
 
 
 @pytest.mark.parametrize("args", [(0.3, 0.15, 0.0), (0.3, 0.15, 0.375),
                                   (0.3, 0.15, 0.45), (0.0, 0.2, 0.1),
                                   (0.5, 0.0, 0.1), (1.7, 3.3, 2.9)])
 def test_the_splash_weight_matches_the_python(args):
-    assert _h.death_splash_weight(*args).hex() == \
-        oracle_death._splash_weight(*args).hex()
+    want = _want("splash_weight", lambda: oracle_death._splash_weight(*args))
+    assert _h.death_splash_weight(*args).hex() == want.hex()
 
 
 def test_the_splash_matches_the_python(monkeypatch):
-    """Both arms hit through combat.apply_hit (by name): the hits recorded
-    with every argument by .hex()."""
+    """The C splash hits through combat.apply_hit (by name), held to the
+    frozen Python's hits (recorded) with every argument by .hex()."""
     src = _ship("Source", 0.0)
     src.SetSplashDamage(400.0, 6.0)
     near = _ship("Near", 2.5)
@@ -167,9 +204,13 @@ def test_the_splash_matches_the_python(monkeypatch):
     monkeypatch.setattr(combat, "apply_hit", spy)
     splash_damage.apply(src)
     got = list(hits)
-    del hits[:]
-    oracle_death.apply(src)
-    assert got == hits and [h[0] for h in got] == ["Near", "Edge"]
+
+    def reference():
+        del hits[:]
+        oracle_death.apply(src)
+        return list(hits)
+    want = _want("splash_hits", reference)
+    assert tuple(got) == want and [h[0] for h in got] == ["Near", "Edge"]
 
 
 @pytest.mark.parametrize("x", [3.0000112999999815, 3.0000497999999185],
@@ -202,10 +243,14 @@ def test_a_split_distance_splash_matches_the_python(monkeypatch, x):
     monkeypatch.setattr(combat, "apply_hit", spy)
     splash_damage.apply(src)
     got = list(hits)
-    del hits[:]
-    oracle_death.apply(src)
+
+    def reference():
+        del hits[:]
+        oracle_death.apply(src)
+        return list(hits)
+    want = _want("splash_hits", reference)
     assert [h[0] for h in got] == ["Split"]
-    assert got == hits
+    assert tuple(got) == want
 
 
 # ── Real ships ──────────────────────────────────────────────────────────────
