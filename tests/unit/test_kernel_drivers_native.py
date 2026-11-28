@@ -460,6 +460,9 @@ OFF_MAIN = [
      lambda: _h.set_index_set_delete_me(_unscanned_player.player, True)),
     ("set_index_write_contacts",
      lambda: _h.set_index_write_contacts(_unscanned_player.set)),
+    # (Slice 1.3, Ruling H-4) THE STEP MEMO's native clear: the armed mount
+    # answer (the clear would drop it).
+    ("combat_memo_clear", lambda: _h.combat_memo_clear()),
 ]
 
 
@@ -587,6 +590,10 @@ def _armed_writers(door=None):
     # THE TORPEDO TABLE: one row (an add appends one; a drop, a clear or an
     # empty reorder drops it).
     _armed_writers.torp = _h.combat_torp_add(*xf[:2])
+    # (Slice 1.3) THE STEP MEMO: one mount answer (combat_memo_clear's write
+    # empties it).
+    _h.combat_test_subsystem_world_position(
+        _h.handle_of(_armed_facts.bank), -1, True)
     got = _writers_read()
     assert got["presrng"] != _armed_writers.presrng_seeded
     assert got["tractor"] == (False, 0)
@@ -611,6 +618,7 @@ def _armed_writers(door=None):
     assert got["dmg"] == (1.0, 1.0)
     assert got["set_index"][0]["sets"] >= 1 and got["set_index"][1]
     assert got["set_index"][2] == 0
+    assert got["mount_memo"] >= 1
     return got
 
 
@@ -658,7 +666,9 @@ def _writers_read():
             "sensor_counts": (_h.sensor_query_counts(), _h.sensor_counts()),
             "set_index": (_h.set_index_tracked(),
                           _h.set_index_handles(_unscanned_player.set),
-                          _h.set_index_delete_me_pending())}
+                          _h.set_index_delete_me_pending()),
+            # (Slice 1.3)
+            "mount_memo": _h.combat_test_mount_memo_size()}
 
 
 def _published_read():
@@ -1044,6 +1054,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _h.combat_unregister(_armed_writers.row)
     _h.combat_coll_forget(0, _ARMED_COLL)
     _h.combat_coll_set_pieces(_ARMED_COLL, [], False)
+    _h.combat_memo_clear()
     while _h.combat_k1_depth():
         _h.combat_k1_abandon()
     for is_open, abandon in ((_h.combat_k0_open, _h.combat_k0_abandon),

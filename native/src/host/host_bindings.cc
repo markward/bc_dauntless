@@ -25064,8 +25064,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("h"),
               "Every latched (observer, target) pair h is in, sorted.");
-        m.def("combat_memo_clear", [] { cb::memo_clear(cb::mirror()); },
-              "step_memo.forget() for can_detect's answers and the mount memo.");
+        m.def("combat_memo_clear",
+              [] {
+                  // The thread first (the hygiene phase's slice 1.3, Ruling
+                  // H-4): K1 and K2 read and write both maps with the GIL
+                  // released; combat.apply_hit forgets on the main thread
+                  // only (an off-main hit forgets at the drain's replay).
+                  dauntless::host::store_offmain::require_main("combat_memo_clear");
+                  cb::memo_clear(cb::mirror());
+              },
+              "step_memo.forget() for can_detect's answers and the mount memo. "
+              "Main thread only, checked first.");
         // ── The sensor kernel's TEST-ONLY seams (C runtime phase 2 Task
         // 20, slice 20k-a; Ruling T20k-1 K-1). Listed in tests/helpers/
         // in_flight.py TEST_SEAMS (sensor_test_clear).

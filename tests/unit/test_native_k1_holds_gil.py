@@ -648,7 +648,10 @@ _MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
     "combat_torp_set_visual", "sensor_kernel_can_detect",
     "sensor_kernel_latch_restore", "sensor_kernel_occ_blocked",
     "sensor_kernel_set_latched", "set_index_forget_set", "set_index_reset",
-    "set_index_set_delete_me", "set_index_write_contacts")) + (
+    "set_index_set_delete_me", "set_index_write_contacts",
+    # (Slice 1.3, Ruling H-4) the step memo's native clear: K1 and K2 read
+    # and write its maps with the GIL released.
+    "combat_memo_clear")) + (
     # (Slice 1.2) the drain's presentation constants (k2_present.cc).
     ("k2_present.cc", "combat_k2_present_constants"),)
 # (its file, raw function) -> (the statements allowed before the check, the

@@ -345,6 +345,30 @@ def test_off_main_damage_call_is_deferred_to_the_drain(monkeypatch, name):
     assert reasons == _moved("off_main")
 
 
+def test_an_off_main_hit_forgets_the_step_memo_only_on_the_main_thread(
+        monkeypatch):
+    """combat.apply_hit off the main thread defers the hit whole and forgets
+    nothing there (the hygiene phase's Ruling H-4): the step memo's forget
+    hooks (the native memo's clear among them, a writer of state K1 and K2
+    read with the GIL released) run only at the drain's replay, on the
+    main thread, on the way in and on the way out."""
+    import threading
+    from engine.core import step_memo
+    main = threading.main_thread().ident
+    calls = []
+
+    def spy():
+        calls.append("main" if threading.get_ident() == main else "off")
+    step_memo.on_forget(spy)
+    try:
+        before, held, _state, _e, _r = _off_main_arm(
+            monkeypatch, OFF_MAIN_CALLS["apply_hit"], on_thread=True)
+    finally:
+        step_memo._forget_hooks.remove(spy)
+    assert held == before
+    assert calls == ["main", "main"]
+
+
 # ── A fresh context answering "in use" (T20 slice 20-Xb X-8, R-t9-3) ────────
 
 @pytest.mark.parametrize("entry", ["set_condition", "damage_system",

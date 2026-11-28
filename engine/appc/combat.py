@@ -434,7 +434,10 @@ def apply_hit(ship, damage: float, hit_point, source, **kwargs) -> None:
 
     Damage can change what a sensor sees (a sensor's condition, a cloak) or
     detach a part a mount sits on, so the combat step's memoised answers are
-    dropped on the way in and on the way out (engine.core.step_memo).
+    dropped on the way in and on the way out (engine.core.step_memo). Off
+    the main thread the hit is deferred whole and nothing is dropped there:
+    the drain's replay runs this function on the main thread, which drops
+    them both times (the native memo's clear is a main-thread writer).
 
     A POSED SHIP'S PART SLOTS must be current: a hit on a ship posed in the
     same step, before the step boundary has resolved its part slots again
@@ -449,10 +452,13 @@ def apply_hit(ship, damage: float, hit_point, source, **kwargs) -> None:
     engine.appc.presentation_rng.check_gameplay)."""
     from engine.appc import presentation_rng
     presentation_rng.check_gameplay("combat.apply_hit")
+    from engine.appc import native_combat
+    if not _host.is_main_thread():
+        native_combat.apply_hit(ship, damage, hit_point, source, **kwargs)
+        return
     from engine.core import step_memo
     step_memo.forget()
     try:
-        from engine.appc import native_combat
         native_combat.apply_hit(ship, damage, hit_point, source, **kwargs)
     finally:
         step_memo.forget()
