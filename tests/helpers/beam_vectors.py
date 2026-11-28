@@ -15,6 +15,16 @@ the C and holds it to the recording. One file per oracle family:
 * ``weapon_geometry``: ``weapon_geometry_vectors.json.gz`` (the strip and
   the weapon geometry).
 
+Slice 2.6 adds the torpedo kernel's, the eligibility kernel's and their
+references' families (K3: oracle_k3.py; K4: oracle_k4.py; the incoming
+torpedo test: oracle_incoming.py; fire control's geometry twins:
+k1_reference.py):
+
+* ``k3_kernel``: ``k3_kernel_vectors.json.gz`` (K3's scenes and answers);
+* ``k4_eligibility``: ``k4_eligibility_vectors.json.gz`` (K4's verdicts);
+* ``incoming_torpedo``: ``incoming_torpedo_vectors.json.gz``;
+* ``k1_reference``: ``k1_reference_vectors.json.gz``.
+
 Two kinds of case:
 
 * a SCENE (:func:`hold`): a scene stepped tick by tick, laid out as the
@@ -38,7 +48,8 @@ import os
 from tests.helpers import contract_vectors as cv
 from tests.helpers import fight_vectors as fv
 
-FAMILIES = ("k2_kernel", "beam_blocker", "weapon_geometry")
+FAMILIES = ("k2_kernel", "beam_blocker", "weapon_geometry", "k3_kernel",
+            "k4_eligibility", "incoming_torpedo", "k1_reference")
 
 
 def path(family: str):

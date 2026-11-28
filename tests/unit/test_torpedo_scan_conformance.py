@@ -26,6 +26,7 @@ from engine.appc.subsystems import HullSubsystem
 from engine.appc.transform_store import NativeTransformStore
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import ship_members
+from tests.helpers import beam_vectors as bv
 from tests.helpers import oracle_incoming
 
 try:
@@ -36,6 +37,34 @@ except ImportError:
 _HAS_NATIVE = _h is not None and hasattr(_h, "torpedo_scan_add")
 
 SET = 7
+
+# ── The deleted Python's answers, recorded (hygiene slice 2.6) ─────────────
+# Each `_want("<name>", ...)` is the frozen reference's answer
+# (tests/helpers/oracle_incoming.py) to that call: recorded from it while it
+# lived, the next one this test's case of
+# tests/fixtures/incoming_torpedo_vectors.json.gz holds
+# (tests/helpers/beam_vectors.py Wants); the C answer is held to it by the
+# test's own assertion. A torpedo is stored by its place in
+# projectiles._active, never its ObjID (process history).
+
+_WANTS = []
+
+
+@pytest.fixture(autouse=True)
+def _oracle_answers(request):
+    _WANTS.append(bv.Wants("incoming_torpedo"))
+    failed = request.session.testsfailed
+    try:
+        yield
+    finally:
+        wants = _WANTS.pop()
+        # A test that failed already said why (one report, not two).
+        if request.session.testsfailed == failed:
+            wants.close()
+
+
+def _want(label, fn=None):
+    return _WANTS[-1](label, fn)
 
 
 def _native_scan():
@@ -178,8 +207,15 @@ def _torp(space, pos, vel, source=None):
 
 
 def _reference(observer, threshold, firing, match):
-    return [t.GetObjID() for t in projectiles._active
-            if oracle_incoming.is_incoming(observer, t, threshold, firing, match)]
+    """The reference walk's answer: the ids of the torpedoes in flight the
+    deleted Python called incoming, in list order (recorded as places in
+    the list)."""
+    active = list(projectiles._active)
+    at = _want("incoming_ids", lambda: [
+        i for i, t in enumerate(active)
+        if oracle_incoming.is_incoming(observer, t, threshold, firing,
+                                       match)])
+    return [active[i].GetObjID() for i in at]
 
 
 @pytest.mark.parametrize("seed", range(12))
@@ -210,7 +246,8 @@ def test_borderline_thresholds_agree_to_the_bit(space):
                    tuple(rng.uniform(-60, 60) for _ in range(3)))
              for _ in range(400)]
     for t in torps:
-        eta = oracle_incoming._closing_time(observer, t)
+        eta = _want("_closing_time",
+                    lambda: oracle_incoming._closing_time(observer, t))
         if eta is None:
             continue
         for threshold in (eta, math.nextafter(eta, -math.inf),
@@ -244,8 +281,9 @@ def test_the_one_torpedo_test_answers_what_the_deleted_python_answered(space, se
             for threshold in (0.5, 3.0, 18.0, 3600.0):
                 for firing, match in ((App.NULL_ID, False),
                                       (ships[0].GetObjID(), True)):
-                    want = 1 if oracle_incoming.is_incoming(
-                        observer, t, threshold, firing, match) else 0
+                    want = 1 if _want(
+                        "is_incoming", lambda: oracle_incoming.is_incoming(
+                            observer, t, threshold, firing, match)) else 0
                     got = App.AIScriptAssist_TorpIsIncoming(
                         observer, t, threshold, firing, match)
                     assert got == want
@@ -261,14 +299,16 @@ def test_the_one_torpedo_test_is_the_python_on_the_boundary(space):
              for _ in range(200)]
     hits = 0
     for t in torps:
-        eta = oracle_incoming._closing_time(observer, t)
+        eta = _want("_closing_time",
+                    lambda: oracle_incoming._closing_time(observer, t))
         if eta is None:
             assert _one(observer, t, 1e300, App.NULL_ID, False) == 0
             continue
         for threshold in (eta, math.nextafter(eta, -math.inf),
                           math.nextafter(eta, math.inf)):
-            want = 1 if oracle_incoming.is_incoming(
-                observer, t, threshold, App.NULL_ID, False) else 0
+            want = 1 if _want(
+                "is_incoming", lambda: oracle_incoming.is_incoming(
+                    observer, t, threshold, App.NULL_ID, False)) else 0
             assert _one(observer, t, threshold, App.NULL_ID, False) == want
             hits += want
     assert hits
@@ -282,7 +322,8 @@ def test_the_one_torpedo_test_takes_a_torpedo_not_in_flight(space):
     obj_members.put(t, _velocity=TGPoint3(0, -50, 0))
     space.AddObjectToSet(t, "Loose%d" % id(t))
     assert t not in projectiles._active
-    assert oracle_incoming.is_incoming(observer, t, 18.0, App.NULL_ID, False)
+    assert _want("is_incoming", lambda: oracle_incoming.is_incoming(
+        observer, t, 18.0, App.NULL_ID, False))
     assert _one(observer, t, 18.0, App.NULL_ID, False) == 1
     assert _one(observer, t, 1.5, App.NULL_ID, False) == 0
     assert _one(observer, observer, 18.0, App.NULL_ID, False) == 0
@@ -379,8 +420,8 @@ def test_the_backend_follows_the_transform_store():
 # the frozen oracle, so the branch's mutant fails. ──────────────────────────
 
 def _both(observer, t, threshold):
-    want = 1 if oracle_incoming.is_incoming(observer, t, threshold,
-                                            App.NULL_ID, False) else 0
+    want = 1 if _want("is_incoming", lambda: oracle_incoming.is_incoming(
+        observer, t, threshold, App.NULL_ID, False)) else 0
     return want, _one(observer, t, threshold, App.NULL_ID, False)
 
 
@@ -435,7 +476,8 @@ def test_the_distance_is_a_sqrt_not_a_power(space):
     observer = _ship(space, 0, 0, 0)
     t = _torp(space, p, (3.5146384335942176, -5.626624848900213,
                          -18.33944831854285))
-    eta = oracle_incoming._closing_time(observer, t)
+    eta = _want("_closing_time",
+                lambda: oracle_incoming._closing_time(observer, t))
     assert eta.hex() == "0x1.3ffffffffffffp+3"
     assert _both(observer, t, eta) == (1, 1)
 

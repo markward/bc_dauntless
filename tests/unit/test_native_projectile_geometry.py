@@ -4,16 +4,19 @@ K3, Task 3; native/src/combat/src/projectile_geometry.cc).
 Each test builds real ships and torpedoes with native combat on, randomises
 poses, velocities, guidance fields, sets and frames (seeded
 random.Random(20261101), 2,000 cases each) and compares the `combat_test_*`
-binding with the Python function it ports -- K3's frozen oracle
-(tests/helpers/oracle_k3.py: `_guide`, `_steer_point`; the engine's copies
-went in native App layer Stage 3b) -- BY float.hex(): no tolerance
-anywhere. docs/reference/engine/native-combat/k3-k4-map.md sections A1.1-A1.3
+binding with the answer of the Python function it ports -- K3's frozen
+oracle's `_guide` and `_steer_point` (the engine's copies went in native App
+layer Stage 3b), recorded (hygiene slice 2.6) as this file's cases of
+tests/fixtures/k3_kernel_vectors.json.gz (the `_want` calls) -- BY
+float.hex(): no tolerance anywhere. docs/reference/engine/native-combat/k3-k4-map.md sections A1.1-A1.3
 and A3 (B1, G1-G12, A1-A8) are the specification.
 
 Guidance is compared write by write: the native answer lists the fields
-`_guide` writes, in its write order; the Python's writes are read back by
-identity (every write binds a fresh TGPoint3). Both arms start from the same
-can_detect latch and memo, and the latch each leaves must agree.
+`_guide` writes, in its write order; the Python's writes were read back at
+its one writer. Both started from the same can_detect latch and memo, and
+the latch each left must agree; a mount the kernel attributes is the one
+the Python wrote into `_mount_key` (its place among the target's mounted
+subsystems).
 
 Frames are real: mapped sets get their system frame through
 `frames.frame_of` (region_hooks' flag + resolve's anchor/system lookups,
@@ -52,6 +55,7 @@ from engine.appc.projectiles import Torpedo  # noqa: E402
 from engine.appc.sets import SetClass  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from engine.systems import frames, region_hooks, resolve  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers import oracle_k3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers.unresolved_frame import unresolve_frame  # noqa: E402
@@ -71,6 +75,33 @@ ANCHORS = {
 }
 SET_NAMES = ("K3GeoA1", "K3GeoA2", "K3GeoB", "K3GeoPlain")
 GUIDE_FIELDS = ("_last_seen_target_pos", "_last_target_vel", "_velocity")
+
+# ── K3's frozen oracle's answers, recorded (hygiene slice 2.6) ─────────────
+# Each `_want("<name>", ...)` is the frozen oracle's answer
+# (tests/helpers/oracle_k3.py) to that call: recorded from it while it
+# lived, the next one this test's case of
+# tests/fixtures/k3_kernel_vectors.json.gz holds
+# (tests/helpers/beam_vectors.py Wants); the C answer is held to it by the
+# test's own assertion.
+
+_WANTS = []
+
+
+@pytest.fixture(autouse=True)
+def _oracle_answers(request):
+    _WANTS.append(bv.Wants("k3_kernel"))
+    failed = request.session.testsfailed
+    try:
+        yield
+    finally:
+        wants = _WANTS.pop()
+        # A test that failed already said why (one report, not two).
+        if request.session.testsfailed == failed:
+            wants.close()
+
+
+def _want(label, fn=None):
+    return _WANTS[-1](label, fn)
 
 
 @pytest.fixture(autouse=True)
@@ -181,6 +212,26 @@ def _mounted(ship):
     return subs
 
 
+def _attribute(t, target):
+    """Attribute the shot's aim offset to its mount, as the first steer of
+    a (target, offset) does (`_mount_key` = (target, x, y, z, the mount
+    part_severance.authored_mount_subsystem finds there)); an offset that
+    is no point attributes nothing."""
+    from engine.appc.part_severance import authored_mount_subsystem
+    o = _sm.get(t, '_target_offset', None)
+    if not isinstance(o, TGPoint3):
+        return
+    _sm.put(t, _mount_key=(target, o.x, o.y, o.z, authored_mount_subsystem(
+        target, (o.x, o.y, o.z))))
+
+
+def _mount_place(target, mount):
+    """`mount`'s place among `target`'s mounted subsystems, or None."""
+    if mount is None:
+        return None
+    return [_slot(s) for s in _mounted(target)].index(_slot(mount))
+
+
 def _rand_vec(rng, scale=1.0):
     return TGPoint3(*(rng.uniform(-scale, scale) for _ in range(3)))
 
@@ -225,7 +276,8 @@ def _native_guide(t, dt, use_memo=False):
         off = frames.offset_between(frames.containing_set(t),
                                     frames.containing_set(target))
         saved_key = _sm.get(t, '_mount_key')
-        p = oracle_k3._steer_point(t, target, off)
+        p = _want("_steer_point",
+                  lambda: oracle_k3._steer_point(t, target, off))
         r = _h.combat_test_guide_torpedo_resume(
             _row(t), dt, target_h, speed, torp_pos, _xyz(p))
         _sm.put(t, _mount_key=saved_key)
@@ -244,24 +296,51 @@ def _latch(t):
 
 
 def _python_guide(t, dt):
-    # The guide fields are the torpedo record's (C runtime phase 2 Task
-    # 11c): every read is a fresh point, so a write is seen at the oracle's
-    # one writer (sub_members.put), not by identity.
-    written = set()
-    orig = _sm.put
+    """The frozen `_guide`'s answer for `t` from its starting state:
+    (writes as [(field, hex xyz)], the latch it left, whether it changed
+    `_mount_key`, the mount it attributed by place or None)."""
 
-    def spy(obj, **members):
-        if obj is t:
-            written.update(members)
-        return orig(obj, **members)
+    def run():
+        # The guide fields are the torpedo record's (C runtime phase 2 Task
+        # 11c): every read is a fresh point, so a write is seen at the
+        # oracle's one writer (sub_members.put), not by identity.
+        written = set()
+        orig = _sm.put
+        key = _sm.get(t, '_mount_key')
 
-    _sm.put = spy
-    try:
-        oracle_k3._guide(t, dt)
-    finally:
-        _sm.put = orig
-    writes = [(n, _hx(_sm.get(t, n))) for n in GUIDE_FIELDS if n in written]
-    return writes, _latch(t)
+        def spy(obj, **members):
+            if obj is t:
+                written.update(members)
+            return orig(obj, **members)
+
+        _sm.put = spy
+        try:
+            oracle_k3._guide(t, dt)
+        finally:
+            _sm.put = orig
+        writes = [(n, _hx(_sm.get(t, n))) for n in GUIDE_FIELDS
+                  if n in written]
+        new = _sm.get(t, '_mount_key')
+        place = None
+        if new is not None and new != key:
+            assert new[0] is _sm.get(t, '_target_ship')
+            place = _mount_place(new[0], new[4])
+        return writes, _latch(t), new != key, place
+
+    wants = _WANTS[-1]
+    writes, latch, changed, place = wants("_guide", run)
+    if not wants.recording:
+        # The recorded writes, made as the frozen `_guide` made them (a
+        # later case of the same test starts from them).
+        for name, xyz in writes:
+            _sm.put(t, **{name: None if xyz is None else TGPoint3(
+                *(float.fromhex(c) for c in xyz))})
+        if changed:
+            target = _sm.get(t, '_target_ship')
+            o = _sm.get(t, '_target_offset')
+            _sm.put(t, _mount_key=(target, o.x, o.y, o.z, None if place is None
+                                   else _mounted(target)[place]))
+    return [tuple(w) for w in writes], latch, changed, place
 
 
 def _compare_guide(t, dt, use_memo=False):
@@ -271,18 +350,18 @@ def _compare_guide(t, dt, use_memo=False):
     asked for the steer point). `_compare_guide.attributed` counts the
     native attributions."""
     _reset_sensors()
-    key = _sm.get(t, '_mount_key')
     status, writes, latch, asked, mount = _native_guide(t, dt, use_memo)
     assert status == "done", (status, writes)
     _reset_sensors()
-    py_writes, py_latch = _python_guide(t, dt)
+    py_writes, py_latch, changed, place = _python_guide(t, dt)
     assert writes == py_writes
     assert latch == py_latch
     if mount is not None:
         _compare_guide.attributed += 1
-        new = _sm.get(t, '_mount_key')      # owned (Stage 3c): a fresh tuple each read
-        assert new != key and new[0] is _sm.get(t, '_target_ship')
-        assert _slot(new[4]) == mount
+        assert changed
+        target = _sm.get(t, '_target_ship')
+        assert place == (None if mount == -1 else [
+            _slot(s) for s in _mounted(target)].index(mount))
     return writes, asked
 
 
@@ -436,10 +515,11 @@ def test_steer_point_matches(world):
             t.SetTargetOffset(rng.choice(subs).GetPositionTG())
         else:
             t.SetTargetOffset(_rand_vec(rng, 3.0))
-        # The first call attributes the mount (writes _mount_key); the
+        # The first steer attributes the mount (writes _mount_key); the
         # native function answers for an attributed shot.
-        oracle_k3._steer_point(t, target, off)
-        want = oracle_k3._steer_point(t, target, off)
+        _attribute(t, target)
+        want = _want("_steer_point",
+                     lambda: oracle_k3._steer_point(t, target, off))
         offset = _sm.get(t, '_target_offset')
         mount = _sm.get(t, '_mount_key')[4] if _sm.get(t, '_mount_key') is not None else None
         got = _h.combat_test_steer_point(
@@ -491,7 +571,8 @@ def test_steer_point_posed_pick_matches(world):
         _sm.put(t, _target_ship=target)
         t.SetTargetOffset(TGPoint3(*off))
         _sm.put(t, _mount_key=(target,) + off + (None,))
-        want = oracle_k3._steer_point(t, target, shift)
+        want = _want("_steer_point",
+                     lambda: oracle_k3._steer_point(t, target, shift))
         got = _h.combat_test_steer_point(_slot(target), off, -1, shift)
         assert _hx(got) == _hx(want), (i, off)
         posed += i % 2
@@ -538,7 +619,7 @@ def _setup_guide_case(w, rng, i):
                           if rng.random() < 0.5 else _rand_vec(rng, 3.0))
         obj_members.put(target, _scale=rng.choice((1.0, rng.uniform(0.2, 4.0))))
         if mode == 1:                     # already attributed
-            oracle_k3._steer_point(t, target, (0.0, 0.0, 0.0))
+            _attribute(t, target)
     elif mode == 3 or mode == 4:          # cloaked: the last-seen point
         target = w.wb_a1
         w.cloak.InstantCloak()
@@ -743,7 +824,7 @@ def test_posed_target_picked_spot_steers_at_body_point(world):
     obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     pick = (0.5, 1.0, -0.25)
     t.SetTargetOffset(TGPoint3(*pick))
-    oracle_k3._steer_point(t, target, (0.0, 0.0, 0.0))     # attributed
+    _attribute(t, target)                                  # attributed
     assert _sm.get(t, '_mount_key')[4] is None
     try:
         drift, occ = _clocks()
@@ -755,8 +836,8 @@ def test_posed_target_picked_spot_steers_at_body_point(world):
             got = _h.combat_test_steer_point(
                 _slot(target), pick, -1, (0.0, 0.0, 0.0))
             assert _hx(got) == _hx(want), deg
-            assert _hx(oracle_k3._steer_point(
-                t, target, (0.0, 0.0, 0.0))) == _hx(want), deg
+            assert _hx(_want("_steer_point", lambda: oracle_k3._steer_point(
+                t, target, (0.0, 0.0, 0.0)))) == _hx(want), deg
             _reset_sensors()
             r = _h.combat_test_guide_torpedo(_row(t), 1.0 / 60.0, False,
                                              drift, occ)

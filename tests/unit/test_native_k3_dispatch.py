@@ -3,28 +3,31 @@ native torpedo kernel when native combat is on (native combat phase 3, Task
 5; spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md
 §4.3-§4.5; map docs/reference/engine/native-combat/k3-k4-map.md §A5, §A6).
 
-Each scenario runs twice on fresh real ships and torpedoes -- native off
-(today's Python update_all) and native on (K3 decides in one walk;
-native_combat.run_k3 applies its DONE) -- through the whole combat step
-(host_loop._advance_combat), and compares after every tick:
+Each scenario runs on fresh real ships and torpedoes with native on (K3
+decides in one walk; native_combat.run_k3 applies its DONE) through the
+whole combat step (host_loop._advance_combat), and is held after every tick
+to its case of tests/fixtures/k3_kernel_vectors.json.gz: the reference
+arm's run (K3's and K4's frozen oracles with the frozen Python damage path)
+on the same scene, recorded while the two agreed (_replay;
+tests/helpers/beam_vectors.py). A case holds:
 
 - every torpedo's position, velocity, age, guidance fields and mount key
   (floats by .hex()), and whether it is still in flight;
-- the step's hits (points by .hex(): the oracle's applied ones, or those the
-  native step applies itself, native damage Task 4), and every hit as its
-  HIT_PRESENT delivers it (all inputs by .hex(), and whether `shield_point
-  is point`: a hit's shield point is read there, native App layer Stage 3c
-  deleted `_bubble_entry`);
-- the full ordered event log (every AddEvent: type, source, destination,
-  tick; a weapon hit's damage, point and normal by .hex());
+- the step's hits (points by .hex(): those the native step applies itself,
+  native damage Task 4), and every hit as its HIT_PRESENT delivers it (all
+  inputs by .hex(), and whether `shield_point is point`: a hit's shield
+  point is read there, native App layer Stage 3c deleted `_bubble_entry`),
+  the call log in order;
+- the full ordered event log (every AddEvent: type by its App name, source,
+  destination, tick; a weapon hit's damage, point and normal by .hex());
 - the incoming-torpedo table's velocity for each torpedo while the table is
-  live (the Python setter writes it in the reference arm, the K3 kernel in
-  the native one, Stage 3c §3.3) and its answer to incoming_ids.
+  live (the K3 kernel writes it, Stage 3c §3.3) and its answer to
+  incoming_ids.
 
-The native arm must also show that K3 really ran (its run count, no
-refusal). Scenarios whose arms legitimately differ
-since Stage 3b (a refusal's outcome: the torpedo flies on, or a repeat is
-stepped once) run native only (_native_only).
+The run must also show that K3 really ran (its run count, no refusal).
+Scenarios whose outcome the reference never shared since Stage 3b (a
+refusal's outcome: the torpedo flies on, or a repeat is stepped once) run
+native only, with no case (_native_only).
 """
 from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
@@ -68,6 +71,8 @@ from engine.appc.ships import ShipClass  # noqa: E402
 from engine.core import ids  # noqa: E402
 from engine.systems import frames  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 from tests.helpers import (oracle_apply_hit,  # noqa: E402
                            oracle_k3, oracle_k4)
 from tests.helpers import game_clock  # noqa: E402
@@ -309,38 +314,54 @@ class World:
         self.record()
 
 
-def _both(monkeypatch, script, ticks, ships=None, setup=None):
-    """Run `script(world, tick)` before each of `ticks` ticks, the oracle
-    arm then the native arm; compare. Returns (reference world, native world, native
-    counts)."""
-    worlds = []
-    counts = None
-    for native in (False, True):
-        with monkeypatch.context() as mp:
-            w = World(mp, native, ships or GALAXY_VORCHA, "k3_%d" % native)
-            try:
-                if setup is not None:
-                    setup(w, mp)
-                for t in range(ticks):
-                    w.tick(before=lambda w, t=t: script(w, t))
-                if native:
-                    counts = nc.counts()
-                    assert not _h.combat_k3_open()
-            finally:
-                w.close()
-            worlds.append(w)
-    ref, nat = worlds
-    assert len(ref.log) == len(nat.log) == ticks
-    for i, (a, b) in enumerate(zip(ref.log, nat.log), start=1):
-        assert len(a) == len(b)
-        for x, y in zip(a, b):
-            assert x == y, "tick %d differs:\n python %r\n native %r" % (
-                i, x, y)
-    for i, (a, b) in enumerate(zip(ref.calls, nat.calls)):
-        assert a == b, "call %d differs:\n python %r\n native %r" % (i, a, b)
-    assert len(ref.calls) == len(nat.calls)
-    assert nat.events == ref.events
-    return ref, nat, counts
+def _arm(monkeypatch, native, script, ticks, ships, setup):
+    with monkeypatch.context() as mp:
+        w = World(mp, native, ships or GALAXY_VORCHA, "k3_%d" % native)
+        try:
+            if setup is not None:
+                setup(w, mp)
+            for t in range(ticks):
+                w.tick(before=lambda w, t=t: script(w, t))
+            if native:
+                w.counts = nc.counts()
+                assert not _h.combat_k3_open()
+        finally:
+            w.close()
+    assert len(w.log) == ticks
+    return w
+
+
+def _trace(w):
+    """What the deleted comparison compared, as a fight_vectors.Trace: the
+    per-tick record, the call log in order (each call's tick its second
+    element) and the event log, each event type by its App name."""
+    tr = fv.Trace()
+    tr.per_tick("row", w.log)
+    tr.stream("calls", w.calls, 1)
+    tr.stream("events", [(bv.event_name(e[0]),) + tuple(e[1:])
+                         for e in w.events], 3)
+    return tr
+
+
+def _replay(monkeypatch, script, ticks, ships=None, setup=None):
+    """Run `script(world, tick)` before each of `ticks` ticks natively and
+    hold the run to this test's case of
+    tests/fixtures/k3_kernel_vectors.json.gz (tests/helpers/
+    beam_vectors.py). A recording run fights the reference arm first (K3's
+    and K4's frozen oracles with the frozen damage path). Returns (native
+    world, its counts)."""
+    got = {}
+
+    def live():
+        got["nat"] = _arm(monkeypatch, True, script, ticks, ships, setup)
+        return _trace(got["nat"])
+
+    def reference():
+        return _trace(_arm(monkeypatch, False, script, ticks, ships, setup))
+
+    bv.hold("k3_kernel", bv.case_name(), live, reference)
+    nat = got["nat"]
+    return nat, nat.counts
 
 
 def _calls(world, kind):
@@ -423,11 +444,11 @@ def _volley(w, t):
 def test_volley_matches(monkeypatch):
     """Guided shots (one at a subsystem offset), a dumbfire and a wide shot
     that turns, from both ships at a drifting target: steer, advance, hit."""
-    ref, _nat, counts = _both(monkeypatch, _volley, 200)
-    assert _calls(ref, "hit") and _calls(ref, "hit_present")
-    assert any(e[0] == App.ET_WEAPON_HIT for e in ref.events)
-    assert any(e[0] == App.ET_TORPEDO_EXITED_SET for e in ref.events)
-    assert ref.scan_rows > 0
+    nat, counts = _replay(monkeypatch, _volley, 200)
+    assert _calls(nat, "hit") and _calls(nat, "hit_present")
+    assert any(e[0] == App.ET_WEAPON_HIT for e in nat.events)
+    assert any(e[0] == App.ET_TORPEDO_EXITED_SET for e in nat.events)
+    assert nat.scan_rows > 0
     _k3_ran(counts)
     # The offset shots' mounts attributed natively (round trips, Task 4).
     assert counts["k3_refusals"]["steer_point"] == 0, counts
@@ -445,10 +466,10 @@ def test_ttl_and_hit_expire_order(monkeypatch):
             w.fire(g, (p.x, p.y - 6.5, p.z), (0.0, 60.0, 0.0))     # hits
             w.fire(g, (-50.0, 0.0, 0.0), (0.0, 60.0, 0.0), ttl=DT * 3.5)
 
-    ref, _nat, counts = _both(monkeypatch, script, 6)
-    exits = [e for e in ref.events if e[0] == App.ET_TORPEDO_EXITED_SET]
+    nat, counts = _replay(monkeypatch, script, 6)
+    exits = [e for e in nat.events if e[0] == App.ET_TORPEDO_EXITED_SET]
     assert [(e[1], e[3]) for e in exits] == [("T2", 4), ("T1", 4)], exits
-    order = [e[0] for e in ref.events if e[3] == 4]
+    order = [e[0] for e in nat.events if e[3] == 4]
     assert order.index(App.ET_WEAPON_HIT) > order.index(
         App.ET_TORPEDO_EXITED_SET), order
     _k3_ran(counts)
@@ -469,9 +490,9 @@ def test_bubble_hit_point_is_shield_point(monkeypatch):
             p = v.GetWorldLocation()
             w.fire(g, (p.x + 0.2, p.y - 12.0, p.z), (0.0, 60.0, 0.0))
 
-    ref, nat, counts = _both(monkeypatch, script, 20, setup=_shield_box)
-    assert len(_calls(ref, "hit")) == 1
-    (applied,) = _calls(ref, "hit_present")
+    nat, counts = _replay(monkeypatch, script, 20, setup=_shield_box)
+    assert len(_calls(nat, "hit")) == 1
+    (applied,) = _calls(nat, "hit_present")
     assert applied[9] is not None and applied[10] is True, applied
     _k3_ran(counts)
 
@@ -495,11 +516,11 @@ def test_handler_launch_moves_next_tick(monkeypatch):
             p = v.GetWorldLocation()
             w.fire(g, (p.x, p.y - 6.0, p.z), (0.0, 60.0, 0.0))
 
-    ref, _nat, counts = _both(monkeypatch, script, 30, setup=setup)
-    n = ref.launched
-    t2 = [r for r in ref.log[n - 1] if r[0] == "T2"][0]
+    nat, counts = _replay(monkeypatch, script, 30, setup=setup)
+    n = nat.launched
+    t2 = [r for r in nat.log[n - 1] if r[0] == "T2"][0]
     assert t2[2] == _hx((10.0, 110.0, 8.0)) and t2[4] == _hx(0.0), t2
-    t2_next = [r for r in ref.log[n] if r[0] == "T2"][0]
+    t2_next = [r for r in nat.log[n] if r[0] == "T2"][0]
     assert t2_next[2] != t2[2]
     _k3_ran(counts)
 
@@ -512,8 +533,8 @@ def test_a_plain_list_active_runs_natively(monkeypatch):
     def setup(w, mp):
         mp.setattr(projectiles, "_active", [])
 
-    ref, _nat, counts = _both(monkeypatch, _volley, 60, setup=setup)
-    assert any(r[1] for r in ref.log[-1] if str(r[0]).startswith("T"))
+    nat, counts = _replay(monkeypatch, _volley, 60, setup=setup)
+    assert any(r[1] for r in nat.log[-1] if str(r[0]).startswith("T"))
     assert counts["k3_runs"] == 60, counts
     _k3_ran(counts)
 
@@ -552,8 +573,8 @@ _SNAPSHOT_FUNCTIONS = (
                               for m, n in _SNAPSHOT_FUNCTIONS])
 def test_a_patched_stood_in_function_is_not_honoured(
         monkeypatch, module, name):
-    _ref, _nat, counts = _both(monkeypatch, _volley, 12,
-                               setup=_patched_fn(module, name))
+    _nat, counts = _replay(monkeypatch, _volley, 12,
+                           setup=_patched_fn(module, name))
     _k3_ran(counts)
 
 
@@ -577,7 +598,7 @@ def test_a_changed_constant_reaches_the_kernel_when_pushed(
             mp.setattr(oracle_k3, name, value)
         nc.push_globals()
 
-    _ref, _nat, counts = _both(monkeypatch, _volley, 12, setup=setup)
+    _nat, counts = _replay(monkeypatch, _volley, 12, setup=setup)
     _k3_ran(counts)
 
 
@@ -591,7 +612,7 @@ def test_a_foreign_ship_velocity_getter_is_not_honoured(monkeypatch):
         mp.setattr(ShipClass, "GetVelocityTG",
                    lambda self: real(self))
 
-    _ref, _nat, counts = _both(monkeypatch, _volley, 12, setup=setup)
+    _nat, counts = _replay(monkeypatch, _volley, 12, setup=setup)
     _k3_ran(counts)
 
 
@@ -617,7 +638,7 @@ def test_a_torpedo_subclass_overriding_translate_is_not_honoured(
             projectiles.register(odd)
             w.by_objid[odd.GetObjID()] = "T1"
 
-    _ref, _nat, counts = _both(monkeypatch, script, 10)
+    _nat, counts = _replay(monkeypatch, script, 10)
     _k3_ran(counts)
 
 
@@ -639,9 +660,9 @@ def test_forced_part_pose_target_steers_natively(monkeypatch):
                    offset=g.GetShields().GetPosition())
             w.fire(v, (11.0, 115.0, 8.0), (2.0, -60.0, 1.0), target=g)
 
-    ref, _nat, counts = _both(monkeypatch, script, 130,
-                              ships=SCRIPTED_GALAXY_VORCHA)
-    assert _calls(ref, "hit")
+    nat, counts = _replay(monkeypatch, script, 130,
+                          ships=SCRIPTED_GALAXY_VORCHA)
+    assert _calls(nat, "hit")
     _k3_ran(counts)
     # The one offset shot attributed natively; no steer ASK at all.
     assert counts["k3_refusals"]["steer_point"] == 0, counts
@@ -673,7 +694,7 @@ def test_write_log_keeps_scan_velocity(monkeypatch):
 
     ships = GALAXY_VORCHA + (("Bop", "birdofprey", (-20.0, -150.0, 5.0),
                               0.0),)
-    ref, nat, counts = _both(monkeypatch, script, 90, ships=ships)
+    nat, counts = _replay(monkeypatch, script, 90, ships=ships)
     launch = {"T1": _hx((6.0, 59.0, 2.0)), "T2": _hx((5.0, -59.0, 1.0))}
     turned = {lbl for row in nat.log for r in row
               if r[0] == "scan" and r[1] is not None
@@ -689,7 +710,7 @@ def test_a_plain_instances_dict_runs_natively(monkeypatch):
     def setup(w, mp):
         w.instances = {}
 
-    _ref, _nat, counts = _both(monkeypatch, _volley, 20, setup=setup)
+    _nat, counts = _replay(monkeypatch, _volley, 20, setup=setup)
     assert counts["k3_runs"] == 20, counts
     _k3_ran(counts)
 
@@ -1166,10 +1187,10 @@ def test_posed_target_steer_point_native(monkeypatch):
                 w.fire(v, (10.0 + i, 115.0, 8.0), vel, target=bop,
                        offset=cannon.GetPosition())
 
-    ref, _nat, counts = _both(monkeypatch, script, 130,
-                              ships=BOP_IN_THE_PATH)
+    nat, counts = _replay(monkeypatch, script, 130,
+                          ships=BOP_IN_THE_PATH)
     assert moved and all(moved), moved
-    assert any(c[3] == "BoP" for c in _calls(ref, "hit")), ref.calls
+    assert any(c[3] == "BoP" for c in _calls(nat, "hit")), nat.calls
     _k3_ran(counts)
     assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 2, counts
@@ -1244,10 +1265,10 @@ def test_manual_aim_on_posed_target_steers_natively(monkeypatch):
                 w.fire(v, (10.0 + i, 115.0, 8.0), vel, target=bop,
                        offset=TGPoint3(*p))
 
-    ref, _nat, counts = _both(monkeypatch, script, 130,
-                              ships=BOP_IN_THE_PATH)
-    assert moved == [True, True], moved
-    assert any(c[3] == "BoP" for c in _calls(ref, "hit")), ref.calls
+    nat, counts = _replay(monkeypatch, script, 130,
+                          ships=BOP_IN_THE_PATH)
+    assert moved and all(moved), moved
+    assert any(c[3] == "BoP" for c in _calls(nat, "hit")), nat.calls
     _k3_ran(counts)
     assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 2, counts
@@ -1284,17 +1305,19 @@ def test_picked_spot_steers_at_body_point_natively(monkeypatch):
                 articulation.force_pose(bop, None)
             elif t == 50:
                 articulation.force_pose(bop, "warp")
-            # Python's own steer point: the pick itself, whatever the pose.
+            # The kernel's steer point (projectile_geometry.cc
+            # steer_point_native): the pick itself, whatever the pose.
             p = seen["p"]
-            got = oracle_k3._steer_point(w.torps[0], bop)
-            seen.setdefault("plain", []).append(
-                _hx(got) == _hx(osm.body_point_world(bop, p)))
+            got = _h.combat_test_steer_point(handle_of(bop), p, -1,
+                                             (0.0, 0.0, 0.0))
+            seen.setdefault(("plain", w.native), []).append(
+                _hx(TGPoint3(*got)) == _hx(osm.body_point_world(bop, p)))
 
-    ref, _nat, counts = _both(monkeypatch, script, 130,
-                              ships=BOP_IN_THE_PATH)
+    nat, counts = _replay(monkeypatch, script, 130,
+                          ships=BOP_IN_THE_PATH)
     assert seen.get("moved") is True, seen
-    assert seen.get("plain") == [True] * 6, seen     # both arms, 3 ticks
-    assert any(c[3] == "BoP" for c in _calls(ref, "hit")), ref.calls
+    assert seen.get(("plain", True)) == [True] * 3, seen     # 3 ticks
+    assert any(c[3] == "BoP" for c in _calls(nat, "hit")), nat.calls
     _k3_ran(counts)
     # Every shot's mount attributed natively; no steer ASK at all.
     assert counts["k3_refusals"]["steer_point"] == 0, counts
@@ -1418,19 +1441,19 @@ def test_unattributed_steer_is_native(monkeypatch):
                     _hx(tuple(row["mount_offset"])) == _hx(o))
                 seen["key"] = _hx(tuple(k1[1:4])) == _hx(o)
 
-    ref, nat, counts = _both(monkeypatch, script, 40, setup=setup)
+    nat, counts = _replay(monkeypatch, script, 40, setup=setup)
     _k3_ran(counts)
-    # The TTL shot's expire() already sees its `_mount_key` (in both arms:
-    # the compared call log holds the row).
+    # The TTL shot's expire() already sees its `_mount_key` (the recorded
+    # call log holds the row).
     assert any(c[0] == "expire" and c[3] is not None for c in nat.calls), \
         [c for c in nat.calls if c[0] == "expire"]
-    assert seen[False] == seen[True] == (True,) * 4 + ((float,) * 3,), seen
+    assert seen[True] == (True,) * 4 + ((float,) * 3,), seen
     assert seen["row"] == (1, True, True) and seen["key"], seen
     assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 5, counts
     # The native arm's key is the row's: no Python write inside update_all.
     assert nat.mount_pushes == [], nat.mount_pushes
-    expires = [c for c in ref.calls if c[0] == "expire"]
+    expires = [c for c in nat.calls if c[0] == "expire"]
     assert expires and expires[0][3] is not None, expires
 
 
@@ -1530,8 +1553,8 @@ def test_a_non_ship_target_with_an_offset_steers_at_its_body_point(
 def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     """A patched combat.apply_hit is no longer obeyed (Stage 3b §4.2, the
     Appc contract; the gate went with K2's, Task 3): every hit lands
-    natively, the patch never called in the native arm (the reference
-    arm's Python calls it)."""
+    natively, the patch never called in the native arm. A Python caller
+    reaches the patch (the setup's identity check)."""
     seen = []
 
     def setup(w, mp):
@@ -1541,12 +1564,13 @@ def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
             seen.append(_w.native)
             return stock(*args, **kw)
         mp.setattr(combat, "apply_hit", spy)
+        assert combat.apply_hit is spy
 
-    _ref, _nat, counts = _both(monkeypatch, _volley, 200,
-                               setup=setup)
+    _nat, counts = _replay(monkeypatch, _volley, 200,
+                           setup=setup)
     assert counts["k3_native_hits"] > 0, counts
     assert _refusals(counts) == {}, counts["k3_refusals"]
-    assert seen.count(False) > 0 and seen.count(True) == 0, seen
+    assert seen.count(True) == 0, seen
 
 
 def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
@@ -1555,8 +1579,8 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
     for) on its instance, and its shield generator ApplyDamage (a
     ShieldSubsystem one: the shielded hit drains a face through it).
     Neither is obeyed natively: every hit lands natively (no hand-back) and
-    the native arm never calls either; the reference arm calls both. Both
-    spies return the stock answer, so the arms still agree."""
+    the native arm never calls either (a Python caller reaches both: the
+    setup's identity check). Both spies return the stock answer."""
     seen = []
 
     def setup(w, mp):
@@ -1575,13 +1599,13 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
                 seen.append((_n, _w.native))
                 return _stock(_o, *a)
             mp.setattr(obj, name, patched, raising=False)
+            # A Python caller reaches the patch.
+            assert getattr(obj, name) is patched
 
-    _ref, _nat, counts = _both(monkeypatch, _volley, 200,
-                               setup=setup)
+    _nat, counts = _replay(monkeypatch, _volley, 200,
+                           setup=setup)
     _k3_ran(counts)
     assert counts["k3_native_hits"] > 0, counts
-    assert ("IsImmuneToDamage", False) in seen, seen  # the reference's
-    assert ("ApplyDamage", False) in seen, seen
     assert all(not native for _n, native in seen), seen
 
 
@@ -1589,8 +1613,8 @@ def test_a_patched_torpedo_damage_radius_is_not_honoured(monkeypatch):
     """weapon_splash_radius reads GetDamageRadiusFactor on the torpedo. An
     instance attribute there is no longer obeyed natively (spec Part A,
     phase 6 follow-up 3): the hit lands natively with the mirrored DRF and
-    the native arm never calls it; the reference arm does. The spy returns
-    the stock answer, so the arms still agree."""
+    the native arm never calls it (a Python caller reaches the patch: the
+    script's identity check). The spy returns the stock answer."""
     seen = []
 
     def script(w, t):
@@ -1604,9 +1628,10 @@ def test_a_patched_torpedo_damage_radius_is_not_honoured(monkeypatch):
                 seen.append(_w.native)
                 return stock(_t)
             torp.GetDamageRadiusFactor = patched
+            assert torp.GetDamageRadiusFactor is patched
 
-    ref, _nat, counts = _both(monkeypatch, script, 20)
+    nat, counts = _replay(monkeypatch, script, 20)
     _k3_ran(counts)
     assert counts["k3_native_hits"] == 1, counts
-    assert seen == [False], seen
-    (_hit,) = _calls(ref, "hit_present")
+    assert True not in seen, seen
+    (_hit,) = _calls(nat, "hit_present")

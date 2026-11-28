@@ -39,8 +39,8 @@ shield hull box, so shots meet
 the bubble (the fallback tier: the hit point and the hit's shield_point ONE
 object, as its HIT_PRESENT delivers them).
 
-K4: max_count is raised to 11 (player + the 8 ring ships + 2: the engine's
-``select_eligible`` default, which K4 reads, and the oracle's), so its cut
+K4: max_count is raised to 11 (player + the 8 ring ships + 2:
+``damage_eligibility.DEFAULT_MAX_ELIGIBLE``, which K4 reads), so its cut
 falls inside the cross-frame ships -- all prox 0, all the same
 size: an exact tie every tick, which only the ``id()`` tie-break decides.
 
@@ -77,7 +77,7 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from engine.systems import frames
-from tests.helpers import bc_assets, headless_mission, oracle_k4
+from tests.helpers import bc_assets, headless_mission
 from tests.helpers import driver_hooks  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
@@ -235,8 +235,6 @@ class _Scene:
             if s.GetContainingSet() is self.qb:
                 face(s, self.foe(random.Random(SEED + 2), s))
         mp.setattr(damage_eligibility, "DEFAULT_MAX_ELIGIBLE", MAX_ELIGIBLE)
-        mp.setitem(oracle_k4.select_eligible.__kwdefaults__,
-                   "max_count", MAX_ELIGIBLE)
         step_memo.forget()
         nc.configure(env)
         assert nc._h.combat_live()

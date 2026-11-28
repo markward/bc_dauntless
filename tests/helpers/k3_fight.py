@@ -17,9 +17,11 @@ multiset, compare_calls); the
 incoming-torpedo table's velocity per torpedo (while the table is live)
 and its incoming_ids answer -- plus what the phase adds: every ship's death, hull and
 shield faces, ``damage_eligibility._current`` (see eligibility_view: ids
-differ between the arms, so ties are named by rank) together with whether it
-equals K4's frozen oracle (tests/helpers/oracle_k4.py) on the same objects,
-and every ship pair's can_detect lock-break latch; and the whole ordered event log with each weapon hit's
+differ between the arms, so ties are named by rank) together with whether
+every ship it holds is the player or one of the step's listed ships (until
+hygiene slice 2.6, whether it equalled K4's frozen oracle on the same
+objects: the recorded view now holds the oracle's verdict), and every ship
+pair's can_detect lock-break latch; and the whole ordered event log with each weapon hit's
 payload -- less the queued kinds (weapon events, bank sounds), which go to a
 per-tick ordered list of their own (``Recorder.queued``,
 tests/helpers/effect_split.py): with native on, the tick's effect scope
@@ -66,7 +68,7 @@ from engine.appc.projectiles import Torpedo
 from engine.appc.sets import SetClass
 from engine.appc.subsystems import ShipSubsystem
 from engine.systems import frames
-from tests.helpers import effect_split, oracle_k4
+from tests.helpers import effect_split
 from tests.helpers import register_spy
 from tests.helpers import state_probe
 
@@ -166,21 +168,26 @@ def xyz(p):
     return (p.x, p.y, p.z)
 
 
+def _radius(ship) -> float:
+    return float(ship.GetRadius()) if hasattr(ship, "GetRadius") else 0.0
+
+
 def _k4_scores(player, ships):
-    """{id(ship): score} for every listed ship but the player: K4's frozen
-    oracle's own arithmetic (tests/helpers/oracle_k4.py, read-only), or None
-    without a player."""
-    de = oracle_k4
+    """{id(ship): score} for every listed ship but the player, or None
+    without a player: K4's score (damage_eligibility's weights, the
+    proximity by frame, the radius over the list's largest), which the view
+    names ties by. Only a label: the view a fight records is held to its
+    vector, so a change here shows as a moved fight."""
     if player is None:
         return None
-    max_r = max((_sm.get(de, '_radius')(s) for s in ships), default=0.0) or 1.0
+    max_r = max((_radius(s) for s in ships), default=0.0) or 1.0
     out = {}
     for s in ships:
         if id(s) == id(player):
             continue
         prox = 1.0 / (1.0 + frames.system_distance(s, player))
-        out[id(s)] = (de.PROX_WEIGHT * prox
-                      + de.SIZE_WEIGHT * (_sm.get(de, '_radius')(s) / max_r))
+        out[id(s)] = (damage_eligibility.PROX_WEIGHT * prox
+                      + damage_eligibility.SIZE_WEIGHT * (_radius(s) / max_r))
     return out
 
 
@@ -193,7 +200,6 @@ def eligibility_view(player, ships, eligible, label):
     names another rank. Returns (sorted names, tie_at_cut, cross_frame):
     whether the cut fell inside an exact tie (only the tie-break decides who
     is in) and how many listed ships score no proximity (another frame)."""
-    de = oracle_k4
     ships = list(ships)
     scores = _k4_scores(player, ships)
     if scores is None:
@@ -211,7 +217,7 @@ def eligibility_view(player, ships, eligible, label):
             names[id(s)] = "tie%s#%d" % (score.hex(), rank)
     names[id(player)] = label(player)
     view = sorted(names.get(i, "?") for i in eligible)
-    max_count = de.DEFAULT_MAX_ELIGIBLE
+    max_count = damage_eligibility.DEFAULT_MAX_ELIGIBLE
     ordered = sorted(scores.values(), reverse=True)
     cut = max_count - 1         # the player's slot first
     tie = 0 < cut < len(ordered) and ordered[cut - 1] == ordered[cut]
@@ -411,6 +417,46 @@ def spy_k3_hits(mp, row):
         return _orig(hits, ship_instances)
 
     mp.setattr(oracle_k3, "apply_hits", oracle_spy)
+
+
+def step_hits(dt, ships, ship_instances=None):
+    """One C torpedo step (projectiles.update_all: K3, which applies its
+    hits itself and returns none) and the hits it applied, as (torpedo,
+    ship, point, normal) rows in the order it applied them
+    (spy_k3_hits)."""
+    import pytest
+    hits = []
+    mp = pytest.MonkeyPatch()
+    try:
+        spy_k3_hits(mp, lambda t, ship, point, normal: hits.append(
+            (t, ship, point, normal)))
+        assert projectiles.update_all(dt, ships,
+                                      ship_instances=ship_instances) == []
+    finally:
+        mp.undo()
+    return hits
+
+
+def guide(t, dt):
+    """One C guidance step of torpedo `t` (projectile_geometry.cc
+    guide_torpedo, through combat_test_guide_torpedo), its writes made in
+    the kernel's write order; registered first if it is not in the torpedo
+    table. Returns the fields written."""
+    if "_k3_row" not in t.__dict__:
+        at = t.GetContainingSet()
+        projectiles.register(t)
+        if at is not None:
+            from tests.helpers import obj_members
+            obj_members.set_containing_set(t, at)
+    if "_k3_row" not in t.__dict__:
+        nc.torpedo_table_rebuild(projectiles._active)
+    drift, occ = _h.sensor_clocks()
+    r = _h.combat_test_guide_torpedo(t.__dict__["_k3_row"], dt, False,
+                                     drift, occ)
+    assert r[0] == "done", r
+    for name, v in r[1]:
+        _sm.put(t, **{name: TGPoint3(*v)})
+    return [name for name, _v in r[1]]
 
 
 #: sorted(kw) of the presentation calls the base spies wrapped, as each
@@ -752,9 +798,13 @@ class Recorder:
             current = damage_eligibility._current
             view, tie, cross = eligibility_view(player, ships, current,
                                                 self.label)
-            # The reference on the SAME objects (so the same ids): what
-            # K4's frozen oracle makes of this step's list.
-            same = current == oracle_k4.select_eligible(player, ships)
+            # Every ship K4 stored is the player or one of this step's
+            # listed ships (the scan reads the roster, not the list). The
+            # oracle's verdict on the same objects is the recorded view.
+            listed = {id(s) for s in ships}
+            if player is not None:
+                listed.add(id(player))
+            same = current <= listed
             self.eligible = (view, same)
             if tie:
                 self.k4["tie_at_cut"] += 1

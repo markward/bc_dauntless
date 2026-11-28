@@ -51,6 +51,7 @@ from engine.appc.sets import SetClass  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.core import ids  # noqa: E402
 from engine.systems import frames, region_hooks, resolve  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers import oracle_k4  # noqa: E402
 
 # set name -> (system, anchor_gu); a set in this table is mapped.
@@ -162,11 +163,94 @@ def _kw():
     return _Cut()
 
 
+# ── K4's frozen oracle's verdicts, recorded (hygiene slice 2.6) ───────────
+# Each `_want` is the frozen oracle's verdict (tests/helpers/oracle_k4.py,
+# select_eligible at the max_count the kernel reads) on the list asked
+# about: recorded from it while it lived, the next one this test's case of
+# tests/fixtures/k4_eligibility_vectors.json.gz holds
+# (tests/helpers/beam_vectors.py Wants). An id() is process history, so a
+# verdict is stored by places in the list: "P" the player, an index a ship
+# whose score no other listed ship shares, and ("tie", indices, rank) a
+# ship of an exact score tie by its rank in id() order inside it (the
+# oracle breaks a tie by id(), the lower first, so the ranks a verdict
+# holds are the same in every process).
+
+_WANTS = []
+
+
+@pytest.fixture(autouse=True)
+def _oracle_answers(request):
+    _WANTS.append(bv.Wants("k4_eligibility"))
+    failed = request.session.testsfailed
+    try:
+        yield
+    finally:
+        wants = _WANTS.pop()
+        # A test that failed already said why (one report, not two).
+        if request.session.testsfailed == failed:
+            wants.close()
+
+
+def _oracle_encoded(player, ships):
+    """The oracle's verdict on `ships`, stored by places (record time)."""
+    import json
+    want = oracle_k4.select_eligible(player, ships,
+                                     max_count=_kw()["max_count"])
+    first = {}
+    for i, s in enumerate(ships):
+        first.setdefault(id(s), i)
+    distinct = [ships[i] for i in sorted(first.values())]
+    others = [s for s in distinct if player is None or id(s) != id(player)]
+    max_r = max((oracle_k4._radius(s) for s in ships), default=0.0) or 1.0
+
+    def score(s):
+        size = oracle_k4._radius(s) / max_r
+        if player is None:
+            return oracle_k4.SIZE_WEIGHT * size
+        prox = 1.0 / (1.0 + frames.system_distance(s, player))
+        return oracle_k4.PROX_WEIGHT * prox + oracle_k4.SIZE_WEIGHT * size
+
+    groups = {}
+    for s in others:
+        groups.setdefault(score(s), []).append(s)
+    by_id = {id(s): s for s in others}
+    out = []
+    for x in want:
+        if player is not None and x == id(player):
+            out.append("P")
+            continue
+        s = by_id[x]
+        group = groups[score(s)]
+        if len(group) == 1:
+            out.append(first[x])
+        else:
+            out.append(["tie", sorted(first[id(m)] for m in group),
+                        sorted(group, key=id).index(s)])
+    out.sort(key=json.dumps)
+    assert _decoded(player, ships, out) == want
+    return out
+
+
+def _decoded(player, ships, places):
+    out = set()
+    for e in places:
+        if e == "P":
+            out.add(id(player))
+        elif isinstance(e, int):
+            out.add(id(ships[e]))
+        else:
+            _tie, at, rank = e
+            out.add(id(sorted((ships[i] for i in at), key=id)[rank]))
+    return frozenset(out)
+
+
 def _want(player, ships):
     """The reference: K4's frozen oracle at the max_count the kernel
-    reads."""
-    return oracle_k4.select_eligible(player, ships,
-                                     max_count=_kw()["max_count"])
+    reads, recorded."""
+    ships = list(ships)
+    places = _WANTS[-1]("select_eligible",
+                        lambda: _oracle_encoded(player, ships))
+    return _decoded(player, ships, places)
 
 
 def _scanned():

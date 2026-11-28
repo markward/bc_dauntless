@@ -54,24 +54,40 @@ NAN = float("nan")
 
 _WANTS = []
 
+# ── fire control's frozen geometry twins, recorded (hygiene slice 2.6) ─────
+# Each `_ref("<name>", ...)` is the frozen reference's answer
+# (tests/helpers/k1_reference.py) to that call: recorded from it while it
+# lived, the next one this test's case of
+# tests/fixtures/k1_reference_vectors.json.gz holds (a second Wants stream);
+# the C answer is held to it by the test's own assertion.
+
+_REFS = []
+
 
 @pytest.fixture(autouse=True)
 def _oracle_answers(request):
     from tests.helpers import beam_vectors as bv
     _WANTS.append(bv.Wants("weapon_geometry"))
+    _REFS.append(bv.Wants("k1_reference"))
     failed = request.session.testsfailed
     try:
         yield
     finally:
         wants = _WANTS.pop()
+        refs = _REFS.pop()
         # A test that failed already said why: its stream is not checked
         # again at teardown (one report, not a FAILED and an ERROR).
         if request.session.testsfailed == failed:
             wants.close()
+            refs.close()
 
 
 def _want(label, fn=None):
     return _WANTS[-1](label, fn)
+
+
+def _ref(label, fn=None):
+    return _REFS[-1](label, fn)
 
 
 
@@ -323,8 +339,9 @@ def test_emitter_forward_world_matches(world):
         _mount_random(rng, em)
         ship = rng.choice((w.galaxy, None))
         assert _hx(_h.combat_test_emitter_forward_world(
-            _slot(em), _slot(ship))) == _hx(
-                ref._emitter_forward_world(em, ship))
+            _slot(em), _slot(ship))) == _hx(_ref(
+                "_emitter_forward_world",
+                lambda: ref._emitter_forward_world(em, ship)))
 
 
 # ── Arc gate ─────────────────────────────────────────────────────────────────
@@ -442,7 +459,8 @@ def test_torpedo_cone_matches(world):
             aim = TGPoint3(NAN, 0.0, 1.0)
         else:
             aim = _rand_vec(rng, 800.0)
-        want = ref._in_torpedo_cone(tube, ship, aim)
+        want = _ref("_in_torpedo_cone",
+                    lambda: ref._in_torpedo_cone(tube, ship, aim))
         got = _h.combat_test_in_torpedo_cone(
             _slot(tube), _slot(ship), (aim.x, aim.y, aim.z), False)
         assert got is want, i
@@ -468,7 +486,8 @@ def test_torpedo_cone_boundary_at_exactly_the_literal(world):
                 xx = math.nextafter(xx, math.inf if step > 0 else -math.inf)
             aim = TGPoint3(xx, 1.0, 0.0) if axis == "yaw" else TGPoint3(
                 0.0, 1.0, xx)
-            want = ref._in_torpedo_cone(tube, w.galaxy, aim)
+            want = _ref("_in_torpedo_cone",
+                        lambda: ref._in_torpedo_cone(tube, w.galaxy, aim))
             got = _h.combat_test_in_torpedo_cone(
                 _slot(tube), _slot(w.galaxy), (aim.x, aim.y, aim.z), False)
             assert got is want, (axis, step)
@@ -496,7 +515,8 @@ def test_torpedo_aim_point_matches(world):
             w.warbird.SetDead()
         else:
             obj_members.put(w.warbird, _dead=False)
-        want = ref._resolve_torpedo_aim_point(tube, target)
+        want = _ref("_resolve_torpedo_aim_point",
+                    lambda: ref._resolve_torpedo_aim_point(tube, target))
         got = _h.combat_test_resolve_torpedo_aim_point(
             _slot(tube), _slot(target))
         assert _hx(got) == _hx(want), i
@@ -570,7 +590,9 @@ def test_pulse_launch_matches(world):
             m = osm.subsystem_world_position(cannon)
             w.warbird.SetTranslateXYZ(m.x, m.y, m.z)
             _sm.put(cannon, _target_offset=None)
-        want = ref._solve_pulse_launch_direction(cannon, w.vorcha, w.warbird, mod)
+        want = _ref("_solve_pulse_launch_direction",
+                    lambda: ref._solve_pulse_launch_direction(
+                        cannon, w.vorcha, w.warbird, mod))
         got = _h.combat_test_solve_pulse_launch_direction(
             _slot(cannon), _slot(w.vorcha), _slot(w.warbird), False)
         assert _hx(got) == _hx(want), i
@@ -606,8 +628,10 @@ def test_pulse_launch_edges(world):
     for speed, lifetime, vy in cases:
         w.warbird.SetVelocity(TGPoint3(0.0, vy, 0.0))
         _launch(cannon, 1, speed, lifetime)
-        want = ref._solve_pulse_launch_direction(
-            cannon, w.vorcha, w.warbird, _fake_mod(speed, lifetime))
+        want = _ref("_solve_pulse_launch_direction",
+                    lambda: ref._solve_pulse_launch_direction(
+                        cannon, w.vorcha, w.warbird,
+                        _fake_mod(speed, lifetime)))
         got = _h.combat_test_solve_pulse_launch_direction(
             _slot(cannon), _slot(w.vorcha), _slot(w.warbird), False)
         assert _hx(got) == _hx(want), (speed, lifetime, vy)
@@ -745,7 +769,9 @@ def test_pulse_launch_with_no_ship_uses_zero_velocity(world):
         w.warbird.SetVelocity(_rand_vec(rng, 3.0))
         _sm.put(cannon, _target_offset=None)
         mod = _fake_mod(7.0, 50.0)
-        want = ref._solve_pulse_launch_direction(cannon, None, w.warbird, mod)
+        want = _ref("_solve_pulse_launch_direction",
+                    lambda: ref._solve_pulse_launch_direction(
+                        cannon, None, w.warbird, mod))
         got = _h.combat_test_solve_pulse_launch_direction(
             _slot(cannon), -1, _slot(w.warbird), False)
         assert _hx(got) == _hx(want)
@@ -771,8 +797,10 @@ def test_pulse_launch_n_below_epsilon_is_none(world):
     for speed, vy in ((0.0, -10.0), (0.0, -20.0), (5.0, -10.0), (10.0, -1.0)):
         w.warbird.SetVelocity(TGPoint3(0.0, vy, 0.0))
         _launch(cannon, 1, speed, 100.0)
-        want = ref._solve_pulse_launch_direction(
-            cannon, w.vorcha, w.warbird, _fake_mod(speed, 100.0))
+        want = _ref("_solve_pulse_launch_direction",
+                    lambda: ref._solve_pulse_launch_direction(
+                        cannon, w.vorcha, w.warbird,
+                        _fake_mod(speed, 100.0)))
         got = _h.combat_test_solve_pulse_launch_direction(
             _slot(cannon), _slot(w.vorcha), _slot(w.warbird), False)
         assert _hx(got) == _hx(want), (speed, vy)

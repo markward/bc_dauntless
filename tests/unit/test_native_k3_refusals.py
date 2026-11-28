@@ -46,7 +46,7 @@ from engine.systems import frames, region_hooks, resolve  # noqa: E402
 from tests.helpers import k3_fight  # noqa: E402
 from tests.helpers import driver_hooks  # noqa: E402
 from tests.unit.test_native_k3_dispatch import (  # noqa: E402
-    DT, GALAXY_VORCHA, World, _Unnamed, _both, _calls, _hx)
+    DT, GALAXY_VORCHA, World, _Unnamed, _calls, _hx, _replay)
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 #: Every K3 refusal reason (k3_projectiles.h K3Refusal), zeros included.
@@ -195,7 +195,9 @@ def _two_regions(w, mp):
 def test_torpedo_homes_on_a_target_in_another_region_set(monkeypatch):
     """Review Focus 4. Shots from the Galaxy at the Vor'cha in another
     region set of the same system (not the viewing set; it has a render
-    instance) home and hit exactly as Python's update_all: the hit is
+    instance) home and hit exactly as Python's update_all did (its case
+    of tests/fixtures/k3_kernel_vectors.json.gz, recorded from K3's frozen
+    oracle: test_native_k3_dispatch._replay): the hit is
     resolved natively with that set's view offset (no resolve_hit refusal).
     A shot at the Bird of Prey, outside ships_list, is guided from its row
     (no guide refusal). No refusal at all."""
@@ -208,9 +210,9 @@ def test_torpedo_homes_on_a_target_in_another_region_set(monkeypatch):
             w.fire(g, (0.0, 4.0, -0.5), (-25.0, 50.0, 2.0), target=b)
 
     ships = GALAXY_VORCHA + (BOP,)
-    ref, _nat, counts = _both(monkeypatch, script, 120, ships=ships,
-                              setup=_two_regions)
-    assert any(c[3] == "Vorcha" for c in _calls(ref, "hit")), ref.calls
+    nat, counts = _replay(monkeypatch, script, 120, ships=ships,
+                          setup=_two_regions)
+    assert any(c[3] == "Vorcha" for c in _calls(nat, "hit")), nat.calls
     assert counts["k3_runs"] > 0, counts
     assert _refusals(counts) == {}, counts["k3_refusals"]
     assert _nonzero(counts["scan_excluded"]) == {}, counts
