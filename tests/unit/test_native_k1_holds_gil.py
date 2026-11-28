@@ -697,6 +697,15 @@ _MAIN_FIRST_FUNCTIONS.update({
         ("reset_counts_fn", "combat_field_reset_counts"),
         ("sync_fn", "fire_sync_target_subsystem"))})
 
+# (The hygiene phase's slice 1.3, Ruling H-3) the two ObjectClass methods
+# that draw the C game stream: the check before the presentation-scope
+# test and any draw.
+_MAIN_FIRST_FUNCTIONS.update({
+    ("objects_native.cc", fn): (
+        (), 'if (refuse_off_main(self, "%s") < 0) return nullptr;' % meth)
+    for fn, meth in (("get_random_point_on_model", "GetRandomPointOnModel"),
+                     ("random_orientation", "RandomOrientation"))})
+
 
 def _first_statements(text, code, brace, n):
     """The first `n` statements after the body's "{" at `brace`: raw text,

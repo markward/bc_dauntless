@@ -1051,6 +1051,10 @@ class _SystemWrapper:
     GetRandomNumber = _h.rng_get_random_number
 
     def SetRandomSeed(self, seed) -> None:
+        # The thread before the seed's conversion, which can run the seed's
+        # own Python (a str subclass's encode): rng_seed's own refusal.
+        if not _h.is_main_thread():
+            raise RuntimeError("rng_seed: off the main thread (the main thread)")
         _h.rng_seed(_random_seed_key(seed))
 
     def GetTimeSinceFrameStart(self) -> float:

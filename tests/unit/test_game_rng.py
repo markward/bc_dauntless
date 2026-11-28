@@ -184,6 +184,41 @@ def test_get_random_number_and_set_random_seed_refuse_off_the_main_thread():
     assert _h.rng_state() != before
 
 
+def test_set_random_seed_checks_the_thread_before_its_seed_conversion():
+    """The hygiene phase's slice 1.3 (s1.1 review m-5): SetRandomSeed's
+    conversion (App._random_seed_key) can run the seed's own Python (a str
+    subclass's encode), so off the main thread the check comes first: the
+    same RuntimeError for any seed, an unsupported one included, and the
+    seed's code never runs there."""
+    ran = []
+
+    class Seed(str):
+        def encode(self, *a, **k):
+            ran.append(threading.get_ident())
+            return str.encode(self, *a, **k)
+    App.g_kSystemWrapper.SetRandomSeed(5)
+    before = _h.rng_state()
+    out = []
+
+    def other():
+        for seed in (Seed("x"), [1, 2]):
+            try:
+                App.g_kSystemWrapper.SetRandomSeed(seed)
+                out.append(None)
+            except BaseException as e:          # noqa: BLE001
+                out.append((type(e).__name__, str(e)))
+
+    t = threading.Thread(target=other)
+    t.start()
+    t.join(5.0)
+    assert out == [("RuntimeError",
+                    "rng_seed: off the main thread (the main thread)")] * 2
+    assert ran == []
+    assert _h.rng_state() == before
+    App.g_kSystemWrapper.SetRandomSeed(Seed("x"))   # main: converted, seeded
+    assert ran == [threading.get_ident()]
+
+
 def test_randrange_and_choice_refuse_an_empty_range_like_python():
     with pytest.raises(ValueError):
         _h.rng_randrange(0)

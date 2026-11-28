@@ -343,6 +343,40 @@ def test_the_same_write_on_the_main_thread_lands(meth, args, read):
     assert read(o) != before
 
 
+#: (The hygiene phase's slice 1.3, Ruling H-3) the two ObjectClass methods
+#: that draw the C game stream (game_rng.h) outside a presentation scope:
+#: (method, the readback beside the stream's state).
+_DRAWS = (
+    ("GetRandomPointOnModel", lambda o: None),
+    ("RandomOrientation", lambda o: (_h.transform_offmain_pending(),
+                                     o.GetWorldRotation().GetCol(1).y)),
+)
+
+
+@pytest.mark.parametrize("meth,read", _DRAWS, ids=[d[0] for d in _DRAWS])
+def test_an_off_main_draw_is_refused_and_the_stream_never_moves(meth, read):
+    """CPA-53 (Ruling H-3): off the main thread each refuses FIRST, naming
+    the class and method: the game stream is not drawn (rng_state) and
+    nothing is queued or written; the main thread still draws."""
+    o = _ship()
+    o.SetRadius(10.0)
+    saved = _h.rng_state()
+    try:
+        _h.rng_seed(31)
+        before, state = read(o), _h.rng_state()
+        for _ in range(3):
+            how, err = _in_thread(lambda: getattr(o, meth)())
+            assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+            assert "ShipClass.%s" % meth in str(err), err
+            assert "main thread" in str(err), err
+            assert _h.rng_state() == state
+            assert read(o) == before
+        getattr(o, meth)()                      # the main-thread control
+        assert _h.rng_state() != state
+    finally:
+        _h.rng_setstate(saved)
+
+
 def test_the_raw_record_writers_are_refused_off_main():
     """object_set_containing_set, object_set_members, object_mark_deleted
     and object_refresh_containing_set write the record too."""

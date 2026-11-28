@@ -1373,6 +1373,10 @@ PyObject* set_world_location(PyObject* self, PyObject* pos) {
 }
 
 PyObject* get_random_point_on_model(PyObject* self, PyObject*) {
+    // THE MAIN-THREAD RULE first (the hygiene phase's slice 1.3, Ruling
+    // H-3): off it the game stream is never drawn (inside a presentation
+    // scope P's draws refused there already).
+    if (refuse_off_main(self, "GetRandomPointOnModel") < 0) return nullptr;
     // The draw: the presentation generator inside a presentation scope (a
     // death script's debris), else the C game stream (game_rng.h). The
     // bindings' C bodies, called directly (checkpoint A sweep A8c-3, H4: a
@@ -1493,6 +1497,8 @@ PyObject* set_matrix_rotation(PyObject* self, PyObject* matrix) {
 }
 
 PyObject* random_orientation(PyObject* self, PyObject*) {
+    // THE MAIN-THREAD RULE first (slice 1.3, Ruling H-3): no draw, no write.
+    if (refuse_off_main(self, "RandomOrientation") < 0) return nullptr;
     // Shoemake's quaternion method from three GetRandomNumber(1 << 24) draws
     // (the C game stream), the deleted body's maths in its order.
     // GetRandomNumber's C function (game_rng.h; checkpoint A sweep A8c-3,

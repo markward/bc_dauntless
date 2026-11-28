@@ -867,7 +867,6 @@ ALLOWLIST = {
     'perception_surface_gu': READ,
     'player_current': READ,
     'presrng_scope_depth': READ,
-    'presrng_script': READ,
     'presrng_state': READ,
     # presentation_rng.cc:323 test_hooks_fn: builds (log, script) and writes
     # nothing (test_seam_clear_drift.py: a readback).
@@ -1743,6 +1742,13 @@ ALLOWLIST = {
     # presentation_rng.cc:314 set_log_fn: the TEST-ONLY draw log; no caller in
     # engine/, App.py or tools/ (rg); cleared per test (in_flight.py TEST_SEAMS).
     'presrng_set_log': SEAM,
+    # (Slice 1.3, s1.1 review m-2: was READ) presentation_rng.cc script_fn
+    # ends in gen().set_script(...) / clear_script(): it WRITES P's script,
+    # a TEST-ONLY seam (its docstring; tests/helpers/in_flight.py
+    # TEST_SEAMS; callers only in tests/, rg). P draws on the main thread
+    # only (rand_fn / randrange_fn refuse off it), and no released compute
+    # reads P.
+    'presrng_script': SEAM,
     'rock_death_set_breakup_observer': SEAM,
     'rock_death_set_ghost_observer': SEAM,
     'rock_death_set_plan_observer': SEAM,
