@@ -4,9 +4,10 @@
 and returns its TRACE; ``run_case(name, impl)`` does the same for a named,
 deterministic case (:data:`CASES`). ``impl`` names an entry of :data:`IMPLS`
 (a context manager factory): ``"live"`` is whatever engine/appc/events.py
-runs (Python today, the C bus from Task 2 on) and ``"oracle"`` installs the
-frozen Python bus (tests/helpers/event_bus_oracle.py) over it. Two traces are
-compared with :func:`first_difference`.
+runs (the C bus). The frozen Python bus the traces were once compared with
+is gone (C runtime phase 2 hygiene slice 2.2): its traces are recorded
+vectors (tests/helpers/event_bus_vectors.py) the live trace is held to.
+Two traces are compared with :func:`first_difference`.
 
 The trace (spec §2.1), as plain values, never the objects themselves:
 
@@ -45,12 +46,10 @@ only by :func:`reset_tables`, saved/restored by :func:`_save_tables` /
 ``outside_*`` functions (the shapes engine code uses: mission_change /
 ai_teardown filters, warp_button's engine-step insert). Mark's ruling
 (2026-11-15, spec R1): the tables are C++'s (Task 5). Each of these functions
-works in BOTH modes: under the oracle (``event_bus_oracle.active()``) it reads
-and mutates the oracle's own private Python tables exactly as engine code
-mutated the old ones in place; live, it goes through the public calls
-(GetBroadcastHandlers, RemoveBroadcastHandlersIf,
-AddOldestPythonFuncHandlerForInstance ...), so the fuzz proves each call
-against the in-place shape it replaced.
+goes through the public calls (GetBroadcastHandlers,
+RemoveBroadcastHandlersIf, AddOldestPythonFuncHandlerForInstance ...); the
+recorded traces were the frozen bus's, which mutated its own Python tables in
+place, so the vectors hold each call to the in-place shape it replaced.
 
 Every run leaves nothing behind: tables, ``_freed_*``, the sweep/prune
 constants, the undefined-event-type records, stub telemetry, gc state, the
@@ -68,16 +67,11 @@ import sys
 import types
 import weakref
 
-from tests.helpers import event_bus_oracle as _oracle
-
 _MISSING = object()
 
 #: Implementations a trace can be taken under: name -> context manager factory.
-#: Later tasks may add more (e.g. a forced-native mode); the comparison is
-#: always against "oracle".
 IMPLS = {
     "live": contextlib.nullcontext,
-    "oracle": _oracle.installed,
 }
 
 #: The handler modules (late-bound: resolved at every dispatch, spec R4).
@@ -452,18 +446,11 @@ def _dedupe_view(d, tok, tok_id):
 
 def _raw_tables(objects):
     """(func table, method table, {type: dedupe index}, [(obj, instance
-    table, dispatch depth, wrapper method table or None)]): the oracle's
-    private tables as they are, or copies through the live public calls."""
+    table, dispatch depth, wrapper method table or None)]): copies through
+    the public calls."""
     events = _events()
     mgr = _mgr()
     wrapper_cls = events.TGPythonInstanceWrapper
-    if _oracle.active():
-        func, method = mgr._broadcast_handlers, mgr._method_handlers
-        index = {t: getattr(lst, "_dedupe", None) for t, lst in method.items()}
-        inst = [(o, o._handlers, len(o._dispatch_stack),
-                 o._method_handlers if isinstance(o, wrapper_cls) else None)
-                for o in objects]
-        return func, method, index, inst
     method = mgr.GetBroadcastMethodHandlers()
     index = {t: mgr.GetBroadcastMethodIndex(t) for t in method}
     inst = [(o, o.GetAllInstanceHandlers(), o.GetDispatchDepth(),
@@ -510,15 +497,10 @@ def table_objects():
 
 
 def reset_tables():
-    """Empty the manager's handler tables: the oracle's private ones made
-    fresh; live, the manager's C++ handle dropped (the class default None:
-    no tables), so a saved handle can be put back whole."""
-    mgr = _mgr()
-    if _oracle.active():
-        mgr._broadcast_handlers = {}
-        mgr._method_handlers = {}
-    else:
-        vars(mgr).pop("_event_tables", None)
+    """Empty the manager's handler tables: its C++ handle dropped (the
+    class default None: no tables), so a saved handle can be put back
+    whole."""
+    vars(_mgr()).pop("_event_tables", None)
 
 
 def _save_tables():
@@ -536,30 +518,17 @@ def _restore_tables(saved):
 
 def outside_drop(obj):
     """mission_change._drop_event_handlers / ai_teardown's shape: drop every
-    broadcast entry naming `obj`, filtering each list in place (live:
-    RemoveBroadcastHandlersIf, which does exactly that)."""
-    mgr = _mgr()
-    if not _oracle.active():
-        mgr.RemoveBroadcastHandlersIf(funcs=lambda d, _n: d is obj,
-                                      methods=lambda w, _m: w is obj)
-        return
-    for handlers in mgr._broadcast_handlers.values():
-        handlers[:] = [h for h in handlers if h[0] is not obj]
-    for handlers in list(mgr._method_handlers.values()):
-        handlers[:] = [h for h in handlers if h[0] is not obj]
+    broadcast entry naming `obj`, filtering each list in place
+    (RemoveBroadcastHandlersIf, which does exactly that)."""
+    _mgr().RemoveBroadcastHandlersIf(funcs=lambda d, _n: d is obj,
+                                     methods=lambda w, _m: w is obj)
 
 
 def outside_insert_first(obj, et, name):
     """warp_button.ensure_engine_step's shape: make `name` the OLDEST
-    instance handler of `et` on `obj` (live:
-    AddOldestPythonFuncHandlerForInstance)."""
-    if not _oracle.active():
-        obj.AddOldestPythonFuncHandlerForInstance(et, name)
-        return
-    chain = obj._handlers.setdefault(et, [])
-    if name in chain:
-        chain.remove(name)
-    chain.insert(0, name)
+    instance handler of `et` on `obj`
+    (AddOldestPythonFuncHandlerForInstance)."""
+    obj.AddOldestPythonFuncHandlerForInstance(et, name)
 
 
 # -- isolation ----------------------------------------------------------------
@@ -571,19 +540,24 @@ _DATA = ("_freed_types", "_freed_carry", "_SWEEP_SMALL", "_PRUNE_FLOOR",
          "_undefined_atexit_registered")
 
 
+#: The manager's bus methods (the frozen bus's TGEventManager bodies).
+_MANAGER_BUS_METHODS = (
+    "AddBroadcastPythonFuncHandler", "AddBroadcastPythonMethodHandler",
+    "RemoveBroadcastHandler", "AddEvent", "_dispatch", "_sweep_freed_owners",
+    "_drop_dead_method_handlers", "_log_broadcast_failure",
+)
+
+
 def shadowed_manager_methods():
     """Names of the manager's bus methods that its INSTANCE dict shadows.
 
-    An instance attribute wins over the class's method, so it would hide
-    whatever ``oracle.installed()`` puts on the class: the "oracle" run
-    would then run the live bus and the differential would compare it with
-    itself. ``monkeypatch.setattr(App.g_kEventManager, "AddEvent", f)``
-    leaves exactly that behind (its undo sets the saved BOUND method back
-    on the instance); tests/conftest.py's per-test reset drops it."""
-    mgr = _mgr()
-    return sorted(n for n in vars(mgr)
-                  if any(n == a for o, a, _k in _oracle.INSTALL_PLAN
-                         if o == "TGEventManager"))
+    An instance attribute wins over the class's method, so a run would call
+    it instead of the class's C method, and a replay would hold that to the
+    recorded vectors in the C bus's name.
+    ``monkeypatch.setattr(App.g_kEventManager, "AddEvent", f)`` leaves
+    exactly that behind (its undo sets the saved BOUND method back on the
+    instance); tests/conftest.py's per-test reset drops it."""
+    return sorted(n for n in vars(_mgr()) if n in _MANAGER_BUS_METHODS)
 
 
 @contextlib.contextmanager
@@ -593,7 +567,7 @@ def _isolated():
     shadowed = shadowed_manager_methods()
     assert not shadowed, (
         "the event manager instance shadows its class's %s (a test's "
-        "instance-level patch left behind): the oracle cannot be installed"
+        "instance-level patch left behind): a run would not be the C bus's"
         % shadowed)
     gc_was = gc.isenabled()
     limit = sys.getrecursionlimit()
@@ -665,8 +639,6 @@ def _isolated():
 
 
 def _impl_context(impl):
-    if callable(impl):
-        return impl()
     return IMPLS[impl]()
 
 
@@ -694,15 +666,15 @@ def validation_view():
 
 
 def normalise_stderr(text):
-    """Bus failure output with the bus's own traceback frames (events.py,
-    the oracle, an oracle mutant) and memory addresses taken out."""
-    bus_files = {_events().__file__, _oracle.__file__}
+    """Bus failure output with the bus's own traceback frames (events.py)
+    and memory addresses taken out."""
+    bus_files = {_events().__file__}
     out = []
     skip = False
     for line in text.splitlines():
         if line.startswith('  File "'):
             path = line[len('  File "'):].split('"', 1)[0]
-            skip = path in bus_files or path.startswith("<event-bus-oracle")
+            skip = path in bus_files
             if not skip:
                 out.append(_ADDR.sub("0x?", line))
             continue
@@ -1396,7 +1368,7 @@ class World:
         _W = None
 
 
-def run(seed, impl, n_ops=_DEFAULT_OPS):
+def run(seed, impl="live", n_ops=_DEFAULT_OPS):
     """The trace of fuzz sequence `seed` under `impl`."""
     with _isolated() as err:
         with _impl_context(impl):
@@ -1418,7 +1390,7 @@ def _case(fn):
     return fn
 
 
-def run_case(name, impl):
+def run_case(name, impl="live"):
     """The trace of named case `name` under `impl`."""
     with _isolated() as err:
         with _impl_context(impl):
@@ -1667,8 +1639,8 @@ def case_rf5_deep_call_next_chain(w):
 
 @_case
 def case_rf5_deep_unresolvable_chain(w):
-    """3000 names the chain skips: the oracle recurses once per skip, so this
-    raises RecursionError; a C skip must neither overflow the C stack nor
+    """3000 names the chain skips: the frozen Python bus recursed once per
+    skip, so this raises RecursionError; a C skip must neither overflow the C stack nor
     loop past the limit."""
     O = w.O[0]
     _fill_chain(w, O, T, 5, unresolvable=True)
@@ -2339,7 +2311,7 @@ def max_chain_depth(impl, headroom=300, unresolvable=False):
     """The longest instance chain that completes with `headroom` frames of
     recursion limit above the caller: every handler calls CallNextHandler,
     or (`unresolvable`) every hop is a skipped name. ``inf`` if even
-    4 x headroom hops complete (no recursion limit at all: never the oracle)."""
+    4 x headroom hops complete (no recursion limit at all)."""
     lo, hi = 1, 4 * headroom
     assert _chain_completes(impl, lo, headroom, unresolvable)
     if _chain_completes(impl, hi, headroom, unresolvable):
@@ -2394,7 +2366,7 @@ def _nested_posts_complete(impl, n):
 def max_nested_post_depth(impl, cap=4000):
     """The most AddEvents that nest (each posted by a broadcast handler of
     the one before) under the interpreter's own recursion limit; ``inf``
-    if `cap` nest (no limit reached: never the oracle). Run it in a child
+    if `cap` nest (no limit reached). Run it in a child
     interpreter: a C bus that overflowed its stack would kill the caller."""
     lo, hi = 1, cap
     assert _nested_posts_complete(impl, lo)
@@ -2423,204 +2395,3 @@ def first_difference(a, b):
         return ("lengths %d vs %d; first extra row: %r"
                 % (len(a), len(b), (a[n:] or b[n:])[0]))
     return None
-
-
-#: One-line wrong implementations of the bus (oracle text edits): the
-#: differential must catch each, or it proves nothing.
-MUTANTS = {
-    "dispatch_iterates_live_func_list": {"TGEventManager._dispatch": [(
-        "for bd, name, target in list(\n"
-        "            self._broadcast_handlers.get(_app_event_call(event, "
-        "\"GetEventType\"), [])",
-        "for bd, name, target in (\n"
-        "            self._broadcast_handlers.get(_app_event_call(event, "
-        "\"GetEventType\"), [])")]},
-    "destination_read_once": {"TGEventManager._dispatch": [(
-        "and _app_event_call(event, \"GetDestination\") is not target):",
-        "and dest is not target):")]},
-    "destination_step_skipped": {"TGEventManager._dispatch": [(
-        "if dest is not None and isinstance(dest, TGEventHandlerObject):",
-        "if dest is not None and isinstance(dest, TGEventHandlerObject) "
-        "and False:")]},
-    "chain_runs_oldest_first": {"TGEventHandlerObject.ProcessEvent": [(
-        "frame = [list(reversed(names)), 0, event, False]",
-        "frame = [list(names), 0, event, False]")]},
-    "wrapper_walks_a_snapshot": {"TGPythonInstanceWrapper.ProcessEvent": [(
-        "for name in names:", "for name in list(names):")]},
-    "remove_compares_dest_by_equality": {
-        "TGEventManager.RemoveBroadcastHandler": [(
-            "if d is dest_or_wrapper and q == qualified_name_or_method:",
-            "if d == dest_or_wrapper and q == qualified_name_or_method:")]},
-    "unresolvable_stops_the_chain": {"TGEventHandlerObject._invoke_next_handler": [(
-        "            self._invoke_next_handler(frame)\n            return",
-        "            return")]},
-    "failure_logged_without_traceback": {
-        "TGEventManager._log_broadcast_failure": [(
-            "traceback.print_exc(file=sys.stderr)", "pass")]},
-    "no_prune_on_registration": {
-        "TGEventManager.AddBroadcastPythonMethodHandler": [(
-            "if stale or len(handlers) >= max(2 * dedupe[2], _PRUNE_FLOOR):",
-            "if False:")]},
-    "sweep_never_carries": {"TGEventManager._sweep_freed_owners": [(
-        "if len(handlers) <= _SWEEP_SMALL or 2 * deaths >= len(handlers):",
-        "if True:")]},
-    "release_only_when_raised": {"TGEventManager.AddEvent": [(
-        "            if obj_id is not None:\n",
-        "            if obj_id is not None and sys.exc_info()[0] is not None:\n")]},
-    "validation_where_misspelled": {
-        "TGEventManager.AddBroadcastPythonFuncHandler": [(
-            '"AddBroadcastPythonFuncHandler(%s)"',
-            '"AddBroadcastPythonFuncHandlr(%s)"')]},
-    # The honours T20 slice 20-L retired (Ruling T20-25, L-3 (a)), each put
-    # back: a subclass's getter or wrapper method called again.
-    "event_getters_override_called": {"_app_event_call": [(
-        "        if mid is not None:\n",
-        "        if False:\n")]},
-    "get_py_wrapper_override_called": {"TGEventManager._dispatch": [(
-        "py = (_stock_get_py_wrapper(wrapper)\n"
-        "                  if issubclass(type(wrapper), TGPythonInstanceWrapper)\n"
-        "                  else wrapper.GetPyWrapper())",
-        "py = wrapper.GetPyWrapper()")]},
-    "wrapper_get_py_wrapper_override_called": {
-        "TGPythonInstanceWrapper.ProcessEvent": [(
-            "py = _stock_get_py_wrapper(self)",
-            "py = self.GetPyWrapper()")]},
-    "owner_gone_override_called": {"_owner_gone": [(
-        "    if issubclass(type(wrapper), TGPythonInstanceWrapper):\n"
-        "        return _stock_owner_gone(wrapper)\n",
-        "")]},
-    # Fix round 1 (Ruling T20-33): a patch of the App class's OWN method
-    # honoured (the class attribute called) -- caught by case
-    # app_class_patches_ignored.
-    "event_getters_class_patch_called": {"_app_event_call": [(
-        "            return getattr(event, info[\"reads\"])",
-        "            return vars(klass)[name](event)")]},
-    "get_py_wrapper_class_patch_called": {"TGEventManager._dispatch": [(
-        "py = (_stock_get_py_wrapper(wrapper)",
-        "py = (TGPythonInstanceWrapper.GetPyWrapper(wrapper)")]},
-    "owner_gone_class_patch_called": {"_owner_gone": [(
-        "        return _stock_owner_gone(wrapper)",
-        "        return TGPythonInstanceWrapper._owner_gone(wrapper)")]},
-    # A duck event read as an App event (its _event_type / _destination,
-    # not its own getters) -- caught by case duck_event_routes.
-    "duck_event_read_as_app_event": {"_app_event_call": [(
-        "    return getattr(event, name)()",
-        "    return getattr(event, {\"GetEventType\": \"_event_type\",\n"
-        "                           \"GetDestination\": \"_destination\"}[name])")]},
-    "unresolvable_skipped_iteratively": {
-        "TGEventHandlerObject._invoke_next_handler": [(
-            "        fn = _resolve_handler(chain[index])\n        if fn is None:",
-            "        fn = _resolve_handler(chain[index])\n"
-            "        while fn is None and frame[1] < len(chain):\n"
-            "            fn = _resolve_handler(chain[frame[1]])\n"
-            "            frame[1] += 1\n"
-            "        if fn is None:")]},
-}
-
-
-def mutant_is_caught(name, seeds):
-    """True if a trace under mutant `name` differs from the oracle's in a
-    named case or one of `seeds`. Only a trace difference counts: a run
-    the mutant makes raise out of the harness is skipped."""
-    def mutant():
-        return _oracle.installed(MUTANTS[name])
-    for case in sorted(CASES):
-        try:
-            got = run_case(case, mutant)
-        except Exception:
-            continue                # a harness failure is not a catch
-        if first_difference(run_case(case, "oracle"), got) is not None:
-            return True
-    for seed in seeds:
-        try:
-            got = run(seed, mutant)
-        except Exception:
-            continue
-        if first_difference(run(seed, "oracle"), got) is not None:
-            return True
-    return False
-
-
-# -- reach: which oracle branches a set of runs executes ---------------------
-
-#: Branches of the bus the fuzz must reach, as (oracle body, a substring of
-#: the line). Counted by tracing the ORACLE (frozen), so the count means the
-#: same before and after the C ports.
-ORACLE_MARKERS = {
-    "chain_skip_unresolvable": ("TGEventHandlerObject._invoke_next_handler",
-                                "self._invoke_next_handler(frame)"),
-    "chain_ran_to_end": ("TGEventHandlerObject._invoke_next_handler",
-                         "frame[3] = True"),
-    "func_prune_dead_filter": ("TGEventManager._dispatch",
-                               "funcs[:] = [h for h in funcs"),
-    "method_prune": ("TGEventManager._dispatch",
-                     "self._drop_dead_method_handlers("),
-    "func_failure_logged": ("TGEventManager._dispatch",
-                            "self._log_broadcast_failure(name, event)"),
-    "method_failure_logged": ("TGEventManager._dispatch",
-                              '"%s.%s" % (type(py).__name__'),
-    "registration_prune": ("TGEventManager.AddBroadcastPythonMethodHandler",
-                           "handlers[:] = [h for h in handlers"),
-    "stale_dedupe": ("TGEventManager.AddBroadcastPythonMethodHandler",
-                     "stale = True"),
-    "remove_keeps_index": ("TGEventManager.RemoveBroadcastHandler",
-                           "del dedupe[1][key]"),
-    "sweep_drop": ("TGEventManager._sweep_freed_owners",
-                   "self._drop_dead_method_handlers(et)"),
-    "sweep_carry": ("TGEventManager._sweep_freed_owners",
-                    "_freed_carry[et] = deaths"),
-    "sweep_no_list": ("TGEventManager._sweep_freed_owners", "continue"),
-    "freed_recorded": ("_owner_freed_callback",
-                       "pending[et] = pending.get(et, 0) + 1"),
-    "freed_wrapper_gone": ("_owner_freed_callback", "# gone too"),
-    "handler_key_dead_filter": ("_handler_key", "return None"),
-    "weak_filter_strong": ("_weak_filter", "not weakly referenceable"),
-    "owner_not_weakrefable": ("TGPythonInstanceWrapper.SetPyWrapper",
-                              "# not weakly referenceable"),
-}
-
-
-def _marker_lines():
-    import inspect
-    lines = {}
-    for name, (key, text) in ORACLE_MARKERS.items():
-        obj = _oracle._source_object(key)
-        fn = obj.__func__ if isinstance(obj, staticmethod) else obj
-        src, start = inspect.getsourcelines(fn)
-        hits = [start + i for i, ln in enumerate(src) if text in ln]
-        assert hits, "marker %r: %r not in %s" % (name, text, key)
-        for ln in hits:
-            lines[ln] = name
-    return lines
-
-
-def oracle_reach(seeds=(), cases=()):
-    """{marker: times executed} over fuzz `seeds` and named `cases`, run
-    under the oracle with a line tracer on the oracle file only."""
-    lines = _marker_lines()
-    counts = dict.fromkeys(ORACLE_MARKERS, 0)
-    fname = _oracle.__file__
-
-    def local(frame, event, arg):
-        if event == "line":
-            name = lines.get(frame.f_lineno)
-            if name is not None:
-                counts[name] += 1
-        return local
-
-    def tracer(frame, event, arg):
-        return local if frame.f_code.co_filename == fname else None
-
-    # Armed per run: a RecursionError inside the tracer (the rf5 cases)
-    # makes CPython switch tracing off.
-    old = sys.gettrace()
-    try:
-        for seed in seeds:
-            sys.settrace(tracer)
-            run(seed, "oracle")
-        for case in cases:
-            sys.settrace(tracer)
-            run_case(case, "oracle")
-    finally:
-        sys.settrace(old)
-    return counts

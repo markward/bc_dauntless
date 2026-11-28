@@ -5,9 +5,9 @@
 // The handler bodies stay SDK Python; this is the machinery that walks to
 // them. Task 2: the instance handler chain; Task 3: AddEvent and its
 // dispatch; Task 4: handler registration and removal. The frozen Python
-// bodies it replaces are
-// tests/helpers/event_bus_oracle.py's, and the differential
-// (tests/helpers/event_bus_diff.py) proves these against them.
+// bodies it replaced are recorded vectors
+// (tests/fixtures/event_bus_vectors.json.gz), and the differential
+// (tests/unit/test_event_bus_differential.py) holds these to them.
 //
 // Each function below is a method body installed on its class as a C method
 // descriptor through the generated method table (its entry in

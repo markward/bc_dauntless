@@ -3,9 +3,10 @@ slice 2.2; plan docs/superpowers/plans/2026-11-27-c-runtime-p2-hygiene.md).
 
 The Stage 4d differential (tests/unit/test_event_bus_differential.py)
 compared the frozen Python bus (tests/helpers/event_bus_oracle.py) with the
-C bus on the traces tests/helpers/event_bus_diff.py takes. Its answers are
-recorded here while they still agree with the C
-(tests/helpers/contract_vectors.py ``oracle_case``), in ONE file,
+C bus on the traces tests/helpers/event_bus_diff.py takes. Its answers were
+recorded here while they still agreed with the C
+(tests/helpers/contract_vectors.py ``oracle_case``; recorded at 7d710b349,
+the recording commit 83bc0a548), and then it was deleted. ONE file,
 ``tests/fixtures/event_bus_vectors.json.gz`` (``event_bus/1``):
 
 * ``fuzz/<seed>``: the trace of fuzz seed `seed`, for the 300 seeds of
@@ -27,7 +28,9 @@ project root>", in <fn>``, so a vector holds no checkout path and no
 line number of the harness (both arms ran the same harness file, so the
 differential never compared them as the bus's).
 
-A TEST helper; our design throughout.
+REPLAY ONLY: with the oracle deleted there is no reference, so a recording
+run raises (a re-record needs Mark's consent). A TEST helper; our design
+throughout.
 """
 from __future__ import annotations
 

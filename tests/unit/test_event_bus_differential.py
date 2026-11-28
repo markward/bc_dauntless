@@ -1,12 +1,11 @@
 """The event-bus differential (native App layer Stage 4d, Task 1).
 
-`tests/helpers/event_bus_oracle.py` is the frozen Python event bus;
 `tests/helpers/event_bus_diff.py` drives seeded re-entrant op sequences and
-the named cases below against any implementation in ``event_bus_diff.IMPLS``
-and returns a comparable trace. The oracle's traces are recorded vectors
-(tests/helpers/event_bus_vectors.py, C runtime phase 2 hygiene slice 2.2):
-``live`` (the C bus) is held to them, and a recording run
-(``DAUNTLESS_CONTRACT_RECORD=event_bus_vectors.json.gz``) runs both arms.
+the named cases below through the bus and returns a comparable trace. The
+frozen Python bus's traces are recorded vectors
+(tests/helpers/event_bus_vectors.py; C runtime phase 2 hygiene slice 2.2,
+which deleted it): ``live`` (the C bus) is held to them. REPLAY ONLY: a
+recording run raises (a re-record needs Mark's consent).
 
 Seeds: the 300 of ``event_bus_vectors.SEEDS`` (fixed, recorded).
 """
@@ -22,7 +21,6 @@ import pytest
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import event_bus_diff as diff
-from tests.helpers import event_bus_oracle as oracle
 from tests.helpers import event_bus_vectors as ebv
 
 
@@ -60,21 +58,9 @@ def _in_subprocess(code):
     return lines[-1]
 
 
-# -- the oracle is the Python bus, verbatim -------------------------------
+# -- the bus is C ------------------------------------------------------------
 
-def test_oracle_bodies_match_the_python_still_in_events():
-    """Every oracle body whose name events.py still defines in PYTHON is
-    statement-for-statement the same (AST, docstrings included). A body
-    replaced by C is skipped; a Python body changed without the oracle is a
-    failure (the evolution rule in the oracle's docstring)."""
-    checked, mismatched = oracle.compare_with_events()
-    assert not mismatched, mismatched
-    # Every body not yet in C is checked; the ported ones are PORTED.
-    assert oracle.PORTED == set(_IN_C)
-    assert checked == len(oracle.INSTALL_PLAN) - len(_IN_C)
-
-
-#: INSTALL_PLAN entries whose events.py body is now C ("Owner.attr" ->
+#: The frozen bus's bodies whose events.py body is now C ("Owner.attr" ->
 #: what method_getter_target reports for the descriptor, or None for a
 #: body deleted outright). Task 2: the instance chain; Task 3: AddEvent;
 #: Task 4: registration; Task 5: the tables.
@@ -122,7 +108,7 @@ _IN_C = {
     "events._reindex": None,
     "events._handler_key": None,
     "events._filter_target": None,
-    # T20 slice 20-L: the C bus's rule for an event's getters (the oracle's
+    # T20 slice 20-L: the C bus's rule for an event's getters (the frozen bus's
     # _app_event_call), never a body of events.py.
     "events._app_event_call": None,
     # Fix round 1 (Ruling T20-33): the stock wrapper bodies, inline.
@@ -132,9 +118,9 @@ _IN_C = {
 
 
 def test_live_bus_runs_the_ported_bodies_in_c():
-    """`live` is the C bus for every ported body (so the differential below
-    compares C with the oracle): a C method descriptor bound to its fixed
-    function on its own class, or (a helper) gone from events.py."""
+    """`live` is the C bus for every ported body (so the vectors below hold
+    the C): a C method descriptor bound to its fixed function on its own
+    class, or (a helper) gone from events.py."""
     import _dauntless_host as _h
     from engine.appc import events
     for key, reads in _IN_C.items():
@@ -149,8 +135,8 @@ def test_live_bus_runs_the_ported_bodies_in_c():
 
 def test_an_instance_shadow_of_a_manager_method_is_refused():
     """A bound AddEvent left on the manager INSTANCE (what an instance-level
-    monkeypatch's undo leaves) would hide the oracle's class-level AddEvent,
-    so the differential would compare the live bus with itself: refused."""
+    monkeypatch's undo leaves) would win over the class's C AddEvent, so a
+    replay would hold it, not the C bus, to the vectors: refused."""
     import App
     mgr = App.g_kEventManager
     # Nothing left behind by an earlier test (tests/conftest.py drops it).
@@ -159,21 +145,10 @@ def test_an_instance_shadow_of_a_manager_method_is_refused():
     try:
         assert diff.shadowed_manager_methods() == ["AddEvent"]
         with pytest.raises(AssertionError, match="shadows"):
-            diff.run(_SEED0, "oracle")
+            diff.run(_SEED0, "live")
     finally:
         del vars(mgr)["AddEvent"]
     assert diff.shadowed_manager_methods() == []
-
-
-def test_install_swaps_and_restores_exactly():
-    from engine.appc import events
-    before = oracle.snapshot_bindings()
-    with oracle.installed():
-        during = oracle.snapshot_bindings()
-        assert events.TGEventManager.__dict__["_dispatch"] is not \
-            before["TGEventManager._dispatch"]
-        assert during["TGEventManager._dispatch"].__globals__ is events.__dict__
-    assert oracle.snapshot_bindings() == before
 
 
 #: The engine's ProcessEvent overrides (recon "events.py today"): ordinary
@@ -241,34 +216,32 @@ def test_an_override_is_called_and_reaches_the_c_chain_through_super():
 # -- the fuzz differential --------------------------------------------------
 
 def test_fuzz_is_deterministic_per_impl():
-    """Two runs of one seed under one implementation agree: a difference
-    between implementations is never harness noise."""
+    """Two runs of one seed agree: a difference from a vector is never
+    harness noise."""
     for seed in range(_SEED0, _SEED0 + 20):
-        _assert_same(diff.run(seed, "oracle"), diff.run(seed, "oracle"),
-                     "oracle vs oracle, seed %d" % seed)
+        _assert_same(diff.run(seed, "live"), diff.run(seed, "live"),
+                     "live vs live, seed %d" % seed)
 
 
 def test_fuzz_oracle_matches_live():
-    """Each recorded seed's trace (the oracle's) is today's C trace."""
+    """Each recorded seed's trace (the frozen bus's) is today's C trace."""
     for seed in ebv.SEEDS:
-        ebv.hold_seed(seed, reference=lambda s=seed: diff.run(s, "oracle"))
+        ebv.hold_seed(seed)
 
 
 def test_oracle_matches_live_under_a_forced_tag_failure():
     """With every type version tag 0 (instance_dict.h's probe-failure path,
     forced: TEST ONLY) the bus's per-type memo (the event getters' C
     functions) never hits and decides afresh on every call; the answers
-    stay the oracle's (Stage 4d Task 6)."""
+    stay the recorded ones (Stage 4d Task 6)."""
     _h = pytest.importorskip("_dauntless_host")
     _h._type_tag_force_fail(True)
     try:
         assert _h.type_tag_probe() is False
         for seed in ebv.TAG_FAIL_SEEDS:
-            ebv.hold_seed(seed,
-                          reference=lambda s=seed: diff.run(s, "oracle"))
+            ebv.hold_seed(seed)
         for name in sorted(set(diff.CASES) - set(_DEEP_CASES)):
-            ebv.hold_case(name, reference=lambda n=name:
-                          diff.run_case(n, "oracle"))
+            ebv.hold_case(name)
     finally:
         _h._type_tag_force_fail(False)
     assert _h.type_tag_probe() is True
@@ -298,24 +271,6 @@ _TRACE_FLOORS = {
     "states with _freed_types": 3,
     "stderr logged": 50,
     "id reuse reborn": 100,
-}
-_ORACLE_FLOORS = {
-    "stale_dedupe": 70,
-    "registration_prune": 700,
-    "remove_keeps_index": 100,
-    "func_prune_dead_filter": 150,
-    "method_prune": 70,
-    "sweep_drop": 12,
-    "sweep_carry": 2,
-    "sweep_no_list": 1,
-    "handler_key_dead_filter": 1,
-    "freed_recorded": 180,
-    "chain_skip_unresolvable": 15,
-    "chain_ran_to_end": 40,
-    "func_failure_logged": 20,
-    "method_failure_logged": 25,
-    "weak_filter_strong": 30,
-    "owner_not_weakrefable": 300,
 }
 
 
@@ -360,44 +315,26 @@ def test_fuzz_reach():
     assert silent <= len(_REACH_SEEDS) // 20, silent
 
 
-def test_fuzz_reaches_the_bus_branches():
-    """Branch reach, counted by tracing the ORACLE's lines (frozen, so the
-    counts mean the same after the C ports)."""
-    counts = diff.oracle_reach(seeds=_REACH_SEEDS)
-    low = {k: (counts[k], floor) for k, floor in _ORACLE_FLOORS.items()
-           if counts[k] < floor}
-    assert not low, low
-
-
-def test_every_marked_branch_is_reached_by_fuzz_or_a_named_case():
-    fuzz = diff.oracle_reach(seeds=range(0, 60))
-    cases = diff.oracle_reach(cases=sorted(diff.CASES))
-    missed = [k for k in diff.ORACLE_MARKERS if not fuzz[k] and not cases[k]]
-    assert not missed, missed
-
-
 # -- named cases ----------------------------------------------------------
 
 @pytest.mark.parametrize("name", sorted(set(diff.CASES) - set(_DEEP_CASES)))
 def test_named_case_oracle_matches_live(name):
-    ebv.hold_case(name, reference=lambda: diff.run_case(name, "oracle"))
+    ebv.hold_case(name)
 
 
 @pytest.mark.parametrize("name", _DEEP_CASES)
 def test_deep_case_oracle_matches_live_in_a_subprocess(name):
     """The deep case's recorded trace is the C's, held in a child
-    interpreter (which records it too, in a recording run: the record
-    variable is inherited)."""
+    interpreter."""
     out = _in_subprocess("""
-        from tests.helpers import event_bus_diff as diff
         from tests.helpers import event_bus_vectors as ebv
         try:
-            ebv.hold_case(%r, reference=lambda: diff.run_case(%r, "oracle"))
+            ebv.hold_case(%r)
         except AssertionError as e:
             print(repr(str(e)[:3000]).replace("\\n", " "))
         else:
             print("OK")
-    """ % (name, name))
+    """ % name)
     assert out == "OK", out
 
 
@@ -419,7 +356,7 @@ def _calls_of(trace, label):
 
 
 def test_rf1_set_destination_mid_dispatch_is_seen_by_later_filters():
-    trace = diff.run_case("rf1_set_destination_mid_dispatch", "oracle")
+    trace = diff.run_case("rf1_set_destination_mid_dispatch", "live")
     calls = _calls_of(trace, "AddEvent")
     # f0 retargets the event from X to Y; the X-filtered entry after it is
     # skipped, the Y-filtered ones (func and method) run.
@@ -435,7 +372,7 @@ def test_rf1_set_destination_mid_dispatch_is_seen_by_later_filters():
 
 
 def test_rf1_bridge_handlers_shape():
-    trace = diff.run_case("rf1_bridge_handlers_shape", "oracle")
+    trace = diff.run_case("rf1_bridge_handlers_shape", "live")
     calls = _calls(trace)
     # The destination's handler retargets and forwards to the other object;
     # the broadcasts then see the new destination.
@@ -443,18 +380,18 @@ def test_rf1_bridge_handlers_shape():
 
 
 def test_rf2_removed_mid_dispatch_still_runs_unless_owner_died():
-    calls = _calls_of(diff.run_case("rf2_remove_mid_dispatch", "oracle"),
+    calls = _calls_of(diff.run_case("rf2_remove_mid_dispatch", "live"),
                       "AddEvent")
     # f1 and m1 were removed by a handler of their own list's walk (they
     # run: snapshot); m2 was removed by f0, before the method list was
     # snapshotted (it does not).
     assert calls == ["_fz_bus_h.f0", "_fz_bus_h.f1", "Owner.m0", "Owner.m1"]
-    calls = _calls(diff.run_case("rf2_removed_and_owner_died", "oracle"))
+    calls = _calls(diff.run_case("rf2_removed_and_owner_died", "live"))
     assert calls == ["Owner.m0"]
 
 
 def test_added_mid_dispatch_does_not_see_the_current_event():
-    trace = diff.run_case("added_mid_dispatch", "oracle")
+    trace = diff.run_case("added_mid_dispatch", "live")
     # f0 adds f1 and m0 on the first post. The func list was snapshotted
     # before f0 ran, so f1 waits; the method list is snapshotted only after
     # the func walk, so m0 already runs.
@@ -464,14 +401,14 @@ def test_added_mid_dispatch_does_not_see_the_current_event():
 
 
 def test_rf3_destination_raise_propagates_and_skips_broadcasts():
-    trace = diff.run_case("rf3_destination_raises", "oracle")
+    trace = diff.run_case("rf3_destination_raises", "live")
     assert _calls(trace) == ["_fz_bus_h.f0"]
     assert ("result", "AddEvent", "raise", "ValueError", "dest") in trace
     assert ("released", True) in trace
 
 
 def test_rf3_broadcast_raise_is_logged_and_walk_continues():
-    trace = diff.run_case("rf3_broadcast_raises", "oracle")
+    trace = diff.run_case("rf3_broadcast_raises", "live")
     assert _calls(trace) == ["_fz_bus_h.f0", "_fz_bus_h.f1",
                              "Owner.m0", "Owner.m1"]
     err = "".join(r[1] for r in trace if r[0] == "stderr")
@@ -483,7 +420,7 @@ def test_rf3_broadcast_raise_is_logged_and_walk_continues():
 
 
 def test_rf4_owner_freed_mid_walk_is_skipped_and_pruned():
-    trace = diff.run_case("rf4_owner_freed_mid_walk", "oracle")
+    trace = diff.run_case("rf4_owner_freed_mid_walk", "live")
     assert _calls_of(trace, "AddEvent") == ["Owner.m0"]
     states = [r for r in trace if r[0] == "state"]
     # Pruned once during the walk: the dead owner's entry is gone.
@@ -495,18 +432,18 @@ def test_rf4_owner_kept_alive_by_the_walk_until_it_moves_on():
     """The walk's own references (the owner and its bound method) keep an
     owner alive until the next entry is fetched: its second entry still
     runs after its first dropped the last outside reference."""
-    trace = diff.run_case("rf4_owner_dropped_by_its_own_handler", "oracle")
+    trace = diff.run_case("rf4_owner_dropped_by_its_own_handler", "live")
     assert _calls_of(trace, "AddEvent") == ["Owner.m0", "Owner.m1",
                                             "Owner.m2"]
     assert _calls_of(trace, "AddEvent:after") == ["Owner.m2"]
 
 
 def test_walk_locals_live_with_a_propagating_exception():
-    """The oracle keeps a dispatch's locals alive with a propagating
-    exception's traceback (its frame object holds them), so the bus's C
-    walk must too (fuzz seed 7124 found the difference)."""
+    """The frozen Python bus kept a dispatch's locals alive with a
+    propagating exception's traceback (its frame object held them), so the
+    bus's C walk must too (fuzz seed 7124 found the difference)."""
     trace = diff.run_case("walk_locals_live_with_a_propagating_exception",
-                          "oracle")
+                          "live")
     assert ("result", "AddEvent", "raise", "_Abort", "m0") in trace
     states = [r for r in trace if r[0] == "state"]
     entries = [dict(s[1]["method"])[1001]["entries"] for s in states]
@@ -521,21 +458,20 @@ _DEEP_RESULTS = """
 """
 
 
-@pytest.mark.parametrize("impl", ["oracle", "live"])
-def test_rf5_deep_chain_raises_recursion_error_never_crashes(impl):
+def test_rf5_deep_chain_raises_recursion_error_never_crashes():
     results = _in_subprocess(_DEEP_RESULTS % ("rf5_deep_call_next_chain",
-                                              impl))
+                                              "live"))
     assert "('result', 'ProcessEvent:short', 'ok', None)" in results
     assert ("('result', 'ProcessEvent:deep', 'raise', 'RecursionError', "
             "None)") in results
 
 
-@pytest.mark.parametrize("impl", ["oracle", "live"])
-def test_rf5_deep_unresolvable_chain_raises_recursion_error(impl):
-    """3000 skipped names: the oracle recurses once per skip (no handler
-    frame), so the C skip must hit the limit too, never the C stack."""
+def test_rf5_deep_unresolvable_chain_raises_recursion_error():
+    """3000 skipped names: the frozen Python bus recursed once per skip (no
+    handler frame), so the C skip must hit the limit too, never the C
+    stack."""
     results = _in_subprocess(_DEEP_RESULTS % ("rf5_deep_unresolvable_chain",
-                                              impl))
+                                              "live"))
     assert "('result', 'ProcessEvent:short', 'ok', None)" in results
     assert ("('result', 'ProcessEvent:deep', 'raise', 'RecursionError', "
             "None)") in results
@@ -545,8 +481,8 @@ def test_rf5_deep_unresolvable_chain_raises_recursion_error(impl):
                          ids=["call-next", "unresolvable"])
 def test_rf5_recursion_depth_class(unresolvable):
     """The longest chain that completes under a fixed recursion limit is
-    within a factor of two of the oracle's (our reading of the plan's
-    'same depth class', Review Focus 5); Python today is exact. Probed in a
+    within a factor of two of the frozen Python bus's, recorded (our
+    reading of the plan's 'same depth class', Review Focus 5). Probed in a
     child interpreter (`_in_subprocess`).
 
     Platform: on CPython 3.11 Py_EnterRecursiveCall shares the Python
@@ -554,14 +490,12 @@ def test_rf5_recursion_depth_class(unresolvable):
     C recursion has its own limit, and this ratio reads differently."""
     out = _in_subprocess("""
         from tests.helpers import event_bus_diff as diff
-        print(diff.max_chain_depth("oracle", unresolvable=%r),
-              diff.max_chain_depth("live", unresolvable=%r))
-    """ % (unresolvable, unresolvable))
-    frozen, got = (float(x) for x in out.split())
+        print(diff.max_chain_depth("live", unresolvable=%r))
+    """ % unresolvable)
+    got = float(out)
     kind = ebv.CHAIN_KINDS[int(unresolvable)]
-    # The oracle's depth is the recorded vector's (rule (b)).
-    ref = ebv.oracle_value(ebv.chain_case(kind),
-                           reference=lambda: int(frozen))
+    # The frozen bus's depth, as recorded (rule (b)).
+    ref = ebv.oracle_value(ebv.chain_case(kind))
     assert ref / 2 <= got <= ref * 2, (ref, got)
 
 
@@ -573,11 +507,11 @@ def test_rf5_recursion_depth_class(unresolvable):
            "still bounds it)")
 def test_nested_add_event_depth_matches_the_oracle_at_the_default_limit():
     """AddEvent nested in AddEvent (a broadcast handler posting the next
-    event) reaches the same depth as the oracle under the interpreter's own
-    default recursion limit (Task 3 review M4). Each nested post costs the
-    C bus one AddEvent descriptor call and one _dispatch Depth, the oracle
-    its two frames, and the handler's frame is the same Python frame, so on
-    CPython 3.11 the counts agree exactly (measured 199/199 at the default
+    event) reaches the same depth as the frozen Python bus did (recorded)
+    under the interpreter's own default recursion limit (Task 3 review M4).
+    Each nested post costs the C bus one AddEvent descriptor call and one
+    _dispatch Depth, the Python bus its two frames, and the handler's frame
+    is the same Python frame, so on CPython 3.11 the counts agree exactly (measured 199/199 at the default
     limit of 1000). Probed in a child interpreter (rf5 style, faulthandler
     on): a C stack overflow fails this test instead of killing the runner.
 
@@ -586,15 +520,13 @@ def test_nested_add_event_depth_matches_the_oracle_at_the_default_limit():
     out = _in_subprocess("""
         import sys
         from tests.helpers import event_bus_diff as diff
-        print(sys.getrecursionlimit(), diff.max_nested_post_depth("oracle"),
-              diff.max_nested_post_depth("live"))
+        print(sys.getrecursionlimit(), diff.max_nested_post_depth("live"))
     """)
-    limit, ref, got = out.split()
+    limit, got = out.split()
     assert limit == "1000", limit           # the interpreter default
-    assert ref != "inf" and got == ref, (ref, got)
-    # The oracle's depth is the recorded vector's, and the C's equals it.
-    ebv.hold_value(ebv.NESTED_POST, int(got),
-                   reference=lambda: int(ref))
+    assert got != "inf", got
+    # The frozen bus's depth is the recorded vector's; the C's equals it.
+    ebv.hold_value(ebv.NESTED_POST, int(got))
 
 
 #: A traceback reaching a frame of the C bus (keep_locals_with_traceback)
@@ -742,7 +674,7 @@ def test_c_argument_binding_reads_as_cpython(name, args, kwargs):
 
 
 def test_getattr_suppresses_only_attribute_error():
-    trace = diff.run_case("getattr_only_attribute_error", "oracle")
+    trace = diff.run_case("getattr_only_attribute_error", "live")
     assert ("result", "AddEvent:attr", "ok", None) in trace
     assert ("result", "AddEvent:key", "raise", "KeyError", "'key_prop'") in trace
     assert ("result", "ProcessEvent:key", "raise", "KeyError",
@@ -750,7 +682,7 @@ def test_getattr_suppresses_only_attribute_error():
 
 
 def test_outside_drop_mid_dispatch_respects_the_snapshots():
-    trace = diff.run_case("outside_drop_mid_dispatch", "oracle")
+    trace = diff.run_case("outside_drop_mid_dispatch", "live")
     # Dropped by f0: f1 still runs (func snapshot), m1 does not (the method
     # list is snapshotted after the func walk).
     assert _calls_of(trace, "AddEvent") == ["_fz_bus_h.f0", "_fz_bus_h.f1",
@@ -760,7 +692,7 @@ def test_outside_drop_mid_dispatch_respects_the_snapshots():
 
 
 def test_dead_filter_left_out_of_a_rebuilt_index():
-    trace = diff.run_case("handler_key_dead_filter_reindex", "oracle")
+    trace = diff.run_case("handler_key_dead_filter_reindex", "live")
     final = trace[-1]
     method = dict(final[1]["method"])
     # The unfiltered (W0, m0) was appended once (the second deduped); the
@@ -770,14 +702,13 @@ def test_dead_filter_left_out_of_a_rebuilt_index():
     assert _calls(trace) == ["Owner.m0"]
 
 
-@pytest.mark.parametrize("impl", ["oracle", "live"])
-def test_wrapper_overrides_are_not_called(impl):
+def test_wrapper_overrides_are_not_called():
     """A TGPythonInstanceWrapper subclass's GetPyWrapper / _owner_gone are
     never called by the bus: the stock bodies run (T20 slice 20-L, Ruling
     T20-25 L-3 (a)). W5's events go to the owner it was given, P3, never
     to its override's PA -- through the broadcast and through its own
     ProcessEvent."""
-    trace = diff.run_case("wrapper_overrides", impl)
+    trace = diff.run_case("wrapper_overrides", "live")
     assert not [r for r in trace if r[0] in ("GetPyWrapper", "_owner_gone")]
     calls = [r[:3] for r in trace if r[0] == "call"]
     assert ("call", "Owner.m0", "P3") in calls
@@ -785,15 +716,14 @@ def test_wrapper_overrides_are_not_called(impl):
     assert not [c for c in calls if c[2] == "PA"]
 
 
-@pytest.mark.parametrize("impl", ["oracle", "live"])
-def test_event_getter_overrides_are_not_called(impl):
+def test_event_getter_overrides_are_not_called():
     """A TGEvent subclass's Python GetDestination / GetEventType are never
     called by the bus: it reads TGEvent's C getters (T20 slice 20-L, Ruling
     T20-25 L-3 (a)); the handlers still run as for a plain event. The only
     reads left are a Python caller's: the broadcast-failure log
     (TGEventManager._log_broadcast_failure, Python) reads the type right
     after the handler that raised."""
-    trace = diff.run_case("spy_reads", impl)
+    trace = diff.run_case("spy_reads", "live")
     spies = [i for i, r in enumerate(trace) if r[0] == "spy"]
     assert len(spies) == 2, spies              # one failure per bus call
     for i in spies:
@@ -802,36 +732,33 @@ def test_event_getter_overrides_are_not_called(impl):
     assert calls.count("_fz_bus_h.f2") == 2 and calls.count("Owner.m0") == 2
 
 
-@pytest.mark.parametrize("impl", ["oracle", "live"])
-def test_a_duck_event_is_dispatched_by_its_own_getters(impl):
+def test_a_duck_event_is_dispatched_by_its_own_getters():
     """A duck event (no App class on its MRO; fix round 1, Ruling T20-33,
     Y I-1): the bus asks its own GetEventType and GetDestination by
     attribute -- dispatched under 1001 (its getter), not 1002 (its
     `_event_type`), routed by X1 (its getter), not X0 (its `_destination`)."""
-    trace = diff.run_case("duck_event_routes", impl)
+    trace = diff.run_case("duck_event_routes", "live")
     reads = {r[1] for r in trace if r[0] == "duck"}
     assert reads == {"gt", "gd"}
     assert _calls(trace) == ["_fz_bus_h.f0", "_fz_bus_h.f1", "Owner.m0"]
 
 
-@pytest.mark.parametrize("impl", ["oracle", "live"])
-def test_instance_attribute_getters_are_not_asked(impl):
+def test_instance_attribute_getters_are_not_asked():
     """A TGEvent's instance-level GetEventType / GetDestination (fix round 1,
     X Minor 2): never asked; the event goes by `_event_type` 1001 and
     `_destination` X0."""
-    trace = diff.run_case("instance_attribute_getters_ignored", impl)
+    trace = diff.run_case("instance_attribute_getters_ignored", "live")
     assert not [r for r in trace if r[0] == "instance"]
     assert _calls(trace) == ["_fz_bus_h.f0"]
 
 
-@pytest.mark.parametrize("impl", ["oracle", "live"])
-def test_patches_of_the_app_classes_own_methods_are_not_called(impl):
+def test_patches_of_the_app_classes_own_methods_are_not_called():
     """Patches of TGEvent.GetEventType / GetDestination and of
     TGPythonInstanceWrapper.GetPyWrapper / _owner_gone themselves (fix round
     1, Ruling T20-33, Y I-2): never called by the bus. The events go by type
     1001 and destination X0 (not 1002 / X1), W0's events reach its owner P0
     (not PA2), and no entry is pruned as dead."""
-    trace = diff.run_case("app_class_patches_ignored", impl)
+    trace = diff.run_case("app_class_patches_ignored", "live")
     assert not [r for r in trace if r[0] == "patched"]
     calls = [r[:3] for r in trace if r[0] == "call"]
     assert [c[1] for c in calls] == [
@@ -843,12 +770,11 @@ def test_patches_of_the_app_classes_own_methods_are_not_called(impl):
         ("W0", "m0"), ("W1", "m1"), ("W4", "m3")]
 
 
-@pytest.mark.parametrize("impl", ["oracle", "live"])
-def test_the_method_walks_prunes_read_a_spy_events_type_natively(impl):
+def test_the_method_walks_prunes_read_a_spy_events_type_natively():
     """The walk's two prunes (a dead filter, an owner gone mid-walk) on a
     spy event (fix round 1, Y M-3): both prune, and the spy's getters are
     never asked."""
-    trace = diff.run_case("spy_event_prunes_dead_entries", impl)
+    trace = diff.run_case("spy_event_prunes_dead_entries", "live")
     assert not [r for r in trace if r[0] == "spy"]
     states = [dict(r[1]["method"]) for r in trace if r[0] == "state"]
     assert [[(e[0], e[1]) for e in s[1001]["entries"]] for s in states] == [
@@ -857,7 +783,7 @@ def test_the_method_walks_prunes_read_a_spy_events_type_natively(impl):
 
 
 def test_normal_post_releases_the_event_and_validation_is_compared():
-    trace = diff.run_case("non_int_stub_key", "oracle")
+    trace = diff.run_case("non_int_stub_key", "live")
     states = [r for r in trace if r[0] == "state"]
     assert all(s[5] is True for s in states)        # released by AddEvent
     warned, undefined, hits = states[0][6]
@@ -868,22 +794,13 @@ def test_normal_post_releases_the_event_and_validation_is_compared():
 
 
 def test_top_window_is_skipped_as_a_destination():
-    trace = diff.run_case("top_window_skip", "oracle")
+    trace = diff.run_case("top_window_skip", "live")
     assert _calls(trace) == ["_fz_bus_h.f0"]
 
 
 def test_wrapper_walks_its_live_list():
-    trace = diff.run_case("wrapper_live_list_walk", "oracle")
+    trace = diff.run_case("wrapper_live_list_walk", "live")
     assert _calls(trace) == ["Owner.m0", "Owner.m1"]
-
-
-# -- the harness has teeth --------------------------------------------------
-
-@pytest.mark.parametrize("mutant", sorted(diff.MUTANTS))
-def test_differential_catches_mutant(mutant):
-    """Each mutant (a one-line change to the oracle) is caught by the named
-    cases or the first seeds: the differential is not vacuous."""
-    assert diff.mutant_is_caught(mutant, seeds=range(_SEED0, _SEED0 + 60))
 
 
 def test_no_state_left_behind():
@@ -898,7 +815,9 @@ def test_no_state_left_behind():
     warned = set(events._warned_event_types)
     telemetry = (stub_telemetry.ENABLED, dict(stub_telemetry._attr_hits))
     diff.run(_SEED0, "live")
-    diff.run_case("rf5_deep_call_next_chain", "oracle")
+    # The recursion limit a chain sets and puts back (rf5's, shallow: the
+    # deep cases run live only in a child interpreter).
+    assert diff._chain_completes("live", 10, 300)
     diff.run_case("non_int_stub_key", "live")
     assert sys.getrecursionlimit() == limit
     assert gc.isenabled() == gc_on

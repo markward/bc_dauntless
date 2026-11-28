@@ -605,8 +605,8 @@ class TGEventHandlerObject(TGObject):
     # GetInstanceHandlers, GetAllInstanceHandlers, GetDispatchDepth),
     # ProcessEvent and CallNextHandler: all C method descriptors (their
     # entries and docstrings are in native/src/host/methods/event.def).
-    # The frozen Python bodies are
-    # tests/helpers/event_bus_oracle.py's.
+    # The frozen Python bodies' answers are recorded vectors
+    # (tests/fixtures/event_bus_vectors.json.gz).
     _event_tables = None
 
 
@@ -777,8 +777,8 @@ class TGEventManager(TGObject):
     # GetBroadcastMethodIndex, and AddEvent (the
     # dispatch, the freed-owner sweep and the dead-handler drop): all C
     # method descriptors (their entries and docstrings are in
-    # native/src/host/methods/event.def). The frozen Python bodies are
-    # tests/helpers/event_bus_oracle.py's.
+    # native/src/host/methods/event.def). The frozen Python bodies' answers
+    # are recorded vectors (tests/fixtures/event_bus_vectors.json.gz).
     _event_tables = None
 
     @staticmethod

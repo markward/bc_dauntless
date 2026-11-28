@@ -1444,8 +1444,7 @@ def _reset_leakable_engine_globals_body():
         # An instance-level patch of a manager method (monkeypatch.setattr
         # or `mgr.AddEvent = mgr.AddEvent` on the instance) leaves a bound
         # method in the instance dict after its undo, shadowing the class's
-        # method -- and anything installed there later (the event-bus
-        # oracle). Drop those leftovers.
+        # (C) method. Drop those leftovers.
         for _name in [n for n in vars(ev)
                       if callable(vars(ev)[n]) and hasattr(type(ev), n)]:
             del vars(ev)[_name]

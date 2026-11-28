@@ -9,8 +9,8 @@ event_bus.cc and are reached only through public calls. Each call here is
 pinned against the in-place mutation of the old Python tables it replaces
 (the engine's own shapes: mission_change, ai_teardown, warp_button,
 bridge_officers, host_loop, station_hostility); the differential
-(tests/unit/test_event_bus_differential.py) proves the same calls against the
-frozen oracle in the fuzz.
+(tests/unit/test_event_bus_differential.py) holds the same calls to the
+frozen oracle's recorded fuzz traces.
 """
 from __future__ import annotations
 
