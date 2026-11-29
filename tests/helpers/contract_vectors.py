@@ -188,22 +188,34 @@ class VectorStop(AssertionError):
     difference, never recorded. STOP: it goes to Mark."""
 
 
-#: str(target) -> its document, read once per process.
+#: How many per-case documents :func:`load_cases` keeps parsed: the files
+#: read most recently. A parsed file is up to ~230 MB (fight_passive) and
+#: the full gate runs pytest in one process under an RSS budget, so the
+#: cache never holds them all (final review I-1). Four covers a test file
+#: that interleaves three families (test_native_weapon_geometry).
+CASES_KEPT = 4
+
+#: str(target) -> its document, least recently read first. Nothing is
+#: pending in it: a record writes its file at once and drops the entry.
 _CASES: dict = {}
 
 
 def load_cases(target: Path) -> dict:
-    """`target`'s ``{"format", "cases"}`` document, read once per process.
-    A missing file raises (never skips)."""
+    """`target`'s ``{"format", "cases"}`` document, parsed once while it is
+    among the :data:`CASES_KEPT` files read most recently (a dropped file
+    is parsed again, to the same document). A missing file raises (never
+    skips)."""
     key = str(target)
-    doc = _CASES.get(key)
+    doc = _CASES.pop(key, None)
     if doc is None:
         doc = load(target)
         if (not isinstance(doc, dict) or not isinstance(doc.get("cases"), dict)
                 or "format" not in doc):
             raise AssertionError("%s is not a per-case vector file "
                                  "({\"format\", \"cases\"})" % target.name)
-        _CASES[key] = doc
+        while len(_CASES) >= CASES_KEPT:
+            del _CASES[next(iter(_CASES))]
+    _CASES[key] = doc
     return doc
 
 

@@ -140,6 +140,31 @@ def test_load_cases_is_cached_per_process(monkeypatch, target):
     assert sorted(cv.load_cases(target)["cases"]) == ["one", "two"]
 
 
+def test_load_cases_keeps_only_the_last_few_files(monkeypatch, tmp_path):
+    """Final review I-1: the cache is bounded. The vector files are up to
+    ~230 MB parsed (fight_passive), so a process reading them all must not
+    hold them all: only the :data:`CASES_KEPT` files read most recently stay
+    parsed, and a file read again after it was dropped reads back the same
+    document."""
+    kept = cv.CASES_KEPT
+    files = []
+    for k in range(kept + 1):
+        t = tmp_path / str(k) / "selftest_vectors.json.gz"
+        _record(monkeypatch, t, "one", lambda k=k: _case(float(k)),
+                lambda k=k: _case(float(k)))
+        files.append(t)
+    docs = [cv.load_cases(t) for t in files]
+    assert len(cv._CASES) <= kept
+    assert str(files[0]) not in cv._CASES             # the oldest dropped
+    assert all(str(t) in cv._CASES for t in files[1:])
+    # A hit makes a file the most recent: the next read drops another one.
+    assert cv.load_cases(files[1]) is docs[1]
+    again = cv.load_cases(files[0])
+    assert again is not docs[0] and again == docs[0]
+    assert str(files[1]) in cv._CASES and str(files[2]) not in cv._CASES
+    assert len(cv._CASES) <= kept
+
+
 def test_recording_into_a_file_of_another_format_fails(monkeypatch, target):
     """Review m-4 (slice 2.0): a record never re-labels a file. A case
     recorded into an existing file of another format FAILS, naming both
