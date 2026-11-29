@@ -102,8 +102,8 @@ vector. Our design, three parts:
   trusted vector and speed 0, which the law would re-seed at rest anyway.
 - The engine's own velocity publishes never go through it. That covers the
   helm, warp flights and their ends, dashes, the set-to-set arrival, the
-  warp-in hold, rock pieces and promotions, and the frozen oracle's drift
-  and law publishes. They use `PhysicsObjectClass._publish_velocity`, which
+  warp-in hold, rock pieces and promotions (and the deleted frozen
+  oracle's drift and law publishes, while it existed). They use `PhysicsObjectClass._publish_velocity`, which
   writes `_velocity` only, as kernel M does natively. Those paths keep or
   drop the law's state on purpose.
 
@@ -124,7 +124,8 @@ value:
 
 What is pinned, and where:
 
-- Both frame orders, on kernel M and on the frozen oracle: the hard stop
+- Both frame orders, on kernel M (until hygiene slice 2.8 on the frozen
+  oracle too): the hard stop
   is applied after `SetAI`, both before and after the helm's next
   `apply()`.
 - The push on a moving hand-flown player.
@@ -141,7 +142,7 @@ with every pod out (open).
 **Every impulse pod out (SDK-forced).** A ship with every pod out flies
 its frozen drift snapshot (`_drift_velocity`), not the law. `SetVelocity`
 replaces a standing snapshot with the written vector, in the record (its C
-method), so kernel M and the oracle both drift on it. E2M1's tractor
+method), so kernel M drifts on it (as the deleted oracle did). E2M1's tractor
 push on the disabled-engines Karoon is one case. A snapshot is never
 CREATED by `SetVelocity`: a powered ship's next step would read it as
 "engines back" and re-seed its speed from it. Gap: a push in the same

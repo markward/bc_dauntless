@@ -557,8 +557,8 @@ All focused; none were run for this map.
 | `tests/unit/test_torpedo_subsystem_homing.py` (6) | steer to the aimed subsystem, centre without offset, target frame, scale, mount attributed once per shot, re-attributed on a new offset/target |
 | `tests/unit/test_target_offset_articulation.py` (7) | `target_offset_world` on posed targets; wings-down exactness |
 | `tests/unit/test_projectile_broadphase.py` (8) | `bubble_bound_radius` is conservative (sphere, ellipsoid, off-centre, no box, unreadable radius → inf), inf never culls, idle scene builds no cache |
-| `tests/unit/test_torpedo_broadphase.py` (2), `tests/unit/test_transform_sweep_candidates.py` (6) | the native sweep and update_all's use of it |
-| `tests/unit/test_projectiles_hit_point_shape.py`, `tests/integration/test_torpedo_hit_point_on_mesh.py`, `tests/unit/test_torpedo_decal_emission.py` (2) | hit tuple shape; hit point from the mesh trace; normal forwarded to apply_hit |
+| `tests/unit/test_torpedo_broadphase.py` (2; deleted since), `tests/unit/test_transform_sweep_candidates.py` (6) | the native sweep and update_all's use of it |
+| `tests/unit/test_projectiles_hit_point_shape.py`, `tests/integration/test_torpedo_hit_point_on_mesh.py`, `tests/unit/test_torpedo_decal_emission.py` (2) (all three deleted since) | hit tuple shape; hit point from the mesh trace; normal forwarded to apply_hit |
 | `tests/unit/test_torpedo_shield_impact_vfx.py` (7), `tests/unit/test_shield_bubble_entry.py`, `tests/unit/test_shield_facing_from_bubble_entry.py`, `tests/unit/test_rock_shield_collision.py` | bubble detonation and the shield flash through `_advance_combat` |
 | `tests/unit/test_torpedo_set_membership.py` (18) | ENTERED/EXITED_SET events, set membership, single post on double expire |
 | `tests/unit/test_cross_set_interaction_gate.py` (22), `tests/integration/test_frame_tripwire.py` (9) | cross-frame never interacts; cross-region hit/homing in system coordinates |

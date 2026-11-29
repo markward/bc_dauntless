@@ -473,8 +473,9 @@ lags is only the events (the subsystem events, the watchers' range checks,
 the repair queueing, the hit presentation): they are delivered after the
 walk, the same tick. Our design, not SDK-forced. Death timing is unchanged
 (it is at the tick boundary, since native damage). There is no switch or
-Python copy to A/B against; the frozen oracles
-`tests/helpers/oracle_k{0,2,3,4}.py` are what the differentials compare to.
+Python copy to A/B against; the differentials compare to the recorded runs
+of the deleted frozen oracles (`tests/fixtures/k{0,2,3}_kernel_vectors.json.gz`,
+`k4_eligibility_vectors.json.gz` and the fight vectors).
 A case a kernel cannot decide is a counted refusal (`k0_refusals`,
 `k1_no_fire`, `k2_refusals`, `k3_refusals`, `k4_refusals`, logged once per
 reason), never a hand-back to Python.

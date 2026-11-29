@@ -354,7 +354,7 @@ All `forget()` call sites (7):
 - Weapon walking helper `_walk(ships)` at test_passive_weapons_differential.py:43. Enemy selection by name prefix `"Enemy"`.
 - Parametrised over `seed` and `ticks_per_frame` (1 and 6), plus a no-audit "production shape" case.
 - `_assert_identical` also asserts the mechanism ran (`counts["program_ticks"] > 0`, `["thawed"] > 0`) and `audit_failures() == []`. A "reference never used the optimised path" assert is present: `passive_power.counts()["program_ticks"] == 0` after the reference run.
-- A new combat differential can copy `_Scene`/`_both`/`_hex`/`record`, swapping the switch for `DAUNTLESS_NATIVE_COMBAT`. The reference arm is `{"DAUNTLESS_NATIVE_COMBAT": "0"}`.
+- Since C runtime phase 2 hygiene slice 2.3 the file runs one arm (`_both` and `_assert_identical` are gone): its fights are recorded vectors (`tests/helpers/fight_vectors.py`, `tests/fixtures/fight_passive_vectors.json.gz`), and there is no `DAUNTLESS_NATIVE_COMBAT` reference arm. A new combat differential holds its one native run to a recorded vector the same way.
 - Other helpers worth reusing: `tests/helpers/fresh_world.py`, `tests/helpers/torpedo_fixtures.py`, `tests/helpers/shielded_ship.py`, `tests/helpers/beams.py`, `tests/helpers/one_set.py`, `tests/helpers/cloak_geometry.py`, `tests/helpers/sensor_time.py`.
 - Torpedo differentials: `tests/unit/test_torpedo_scan_conformance.py` is the template (randomised fights, borderline thresholds).
 
