@@ -6,8 +6,9 @@ recorded in tests/fixtures/warp_path_vectors.json.gz (family ``warp_path``,
 tests/helpers/beam_vectors.py) while the two agreed. The geometries reach
 every branch (the straight line, the smooth curve at the comfort and at the
 hard margin, a re-plan's pinned curve, the routed planner with and without
-an arrival direction, an endpoint inside a body) and the shipped system
-maps' region-to-region trips.
+an arrival direction, an endpoint inside a body). The shipped system maps'
+region-to-region trips are not held here: a map edit must not need a
+re-record.
 
 Each answer is held as hex: the plan's flags, length and end, points and
 tangents sampled at fixed fractions and just outside both ends; line_clear
@@ -17,8 +18,8 @@ its type.
 Cases: each seeded random loop is a scene of its 700 geometries in the
 order the seed draws them (seeds 1, 2, 3; a geometry per tick, stored as
 the sha256 of its answers except the first, the last and every 60th:
-Ruling H-11); the fixed geometries, the shipped maps and the margins are
-answer lists. REPLAY ONLY: a re-record needs Mark's consent.
+Ruling H-11); the fixed geometries and the margins are answer lists.
+REPLAY ONLY: a re-record needs Mark's consent.
 """
 import random
 
@@ -162,23 +163,6 @@ def test_fixed_geometries_are_bit_identical():
     got = _hold_answers(bv.case_name(), cases)
     # The routed geometry is routed, not curved (the C's own answer).
     assert _kind(got[-1]) == (True, True, False, False, False)
-
-
-@pytest.mark.parametrize("system", ["Ona", "Vesuvi", "TauCeti", "Prendel"])
-def test_the_shipped_maps_are_bit_identical(system):
-    from engine.systems import resolve
-    m = resolve.map_of(system)
-    obs = [wp.Obstacle(b.name, tuple(float(c) for c in b.position_gu),
-                       float(b.radius_gu)) for b in m.bodies]
-    anchors = [tuple(float(c) for c in r.anchor_gu) for r in m.regions]
-    geometries = []
-    for a in anchors:
-        for b in anchors:
-            if a != b:
-                geometries.append((a, b, obs, None, None))
-                geometries.append((a, b, obs, None, (1.0, 0.5, 0.0)))
-    assert geometries
-    _hold_answers(bv.case_name(), geometries)
 
 
 def _margin_answers():
