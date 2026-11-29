@@ -85,6 +85,20 @@ def _switch():
 # rule as those: a re-record goes only in a commit naming the
 # behaviour change it records.
 
+
+# Renamed tests replay the recordings stored under their old names (no
+# re-record): _recording_key reads the node id through contract_vectors.
+from tests.helpers import contract_vectors as _cv  # noqa: E402
+_cv.replays_old_names({
+    "test_native_k1_dispatch.py::"
+    "test_unloaded_pulse_module_is_reimported_as_recorded":
+        "test_native_k1_dispatch.py::"
+        "test_unloaded_pulse_module_reimports_like_python",
+    "test_native_k1_dispatch.py::test_last_round_debits_as_recorded":
+        "test_native_k1_dispatch.py::test_last_round_debits_like_python",
+    "test_native_k1_dispatch.py::test_native_dumb_fire_holds_its_recording":
+        "test_native_k1_dispatch.py::test_native_dumb_fire_matches_python",
+})
 RECORDINGS = Path(__file__).resolve().parents[1] / "fixtures" / "k1_dispatch"
 UPDATE_ENV = "UPDATE_K1_DISPATCH"
 _CALLS = {}     # call kind -> the next call index, this test
@@ -132,8 +146,11 @@ def _norm(v):
 
 
 def _recording_key():
-    path, rest = os.environ["PYTEST_CURRENT_TEST"].split("::", 1)
-    return Path(path).stem + "__" + rest.rsplit(" (", 1)[0]
+    """``<module stem>__<test>[...]``: the running test's node id, a renamed
+    test's old one (contract_vectors.replays_old_names)."""
+    from tests.helpers import contract_vectors as cv
+    path, rest = cv.node_id().split("::", 1)
+    return Path(path).stem + "__" + rest
 
 
 def _recording():
