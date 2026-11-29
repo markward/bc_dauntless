@@ -1,7 +1,10 @@
 """The rock break-up and its ghosting are C (T20 slice 20-R3a;
 native/src/host/rocks_native.h THE BREAK-UP, rock_ghosts.h THE GHOSTING):
 the deleted Python (tests/helpers/rock_breakup_oracle.py, frozen) is the
-specification, diffed scene for scene on everything the break-up made.
+specification: its scenes, everything the break-up made, were recorded as
+tests/fixtures/rock_plan_vectors.json.gz (one stream per test,
+tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12), and
+the C break-up is held to them scene for scene.
 """
 import math
 
@@ -13,11 +16,17 @@ import App
 from engine.appc import collision_state
 from engine.appc.math import TGMatrix3, TGPoint3
 from tests.helpers import rock_breakup_oracle as oracle
+from tests.helpers import answer_stream as ans
 from tests.helpers import rock_members
 from tests.helpers import swallow_observer
 from tests.unit.test_rock_class import _make
 
 _SET = "RockBreakNative"
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "rock_plan", "break-up")
 
 
 @pytest.fixture(autouse=True)
@@ -196,11 +205,13 @@ _SCENES = {
 @pytest.mark.parametrize("scene", sorted(_SCENES))
 def test_break_up_is_the_deleted_python_scene_for_scene(monkeypatch, scene):
     from engine.rocks import death
-    want = _trace(monkeypatch, oracle._break_up, _SCENES[scene])
-    death.reset()
-    _drop_set()
+    want = None
+    if ans.recording():
+        want = _trace(monkeypatch, oracle._break_up, _SCENES[scene])
+        death.reset()
+        _drop_set()
     got = _trace(monkeypatch, _h.rock_death_break_up, _SCENES[scene])
-    assert got == want
+    ans.hold("trace", got, lambda: want)
 
 
 def _ghost_trace(ghost, make):
@@ -224,11 +235,13 @@ def _ghost_objs():
 
 def test_the_ghosting_is_the_deleted_python():
     from engine.rocks import death
-    want = _ghost_trace(oracle._ghost, _ghost_objs)
-    death.reset()
-    _drop_set()
+    want = None
+    if ans.recording():
+        want = _ghost_trace(oracle._ghost, _ghost_objs)
+        death.reset()
+        _drop_set()
     got = _ghost_trace(death._ghost, _ghost_objs)
-    assert got == want
+    ans.hold("trace", got, lambda: want)
 
 
 def test_the_names_are_the_c_entries():

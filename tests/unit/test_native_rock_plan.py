@@ -1,7 +1,9 @@
 """THE PLAN and THE DEBRIS are C (C runtime phase 2 Task 12 slice 4b;
 native/src/host/rocks_native.h): the deleted Python breakup plan and debris
-specs, with their crc32-seeded private generators, diffed bit for bit
-against the frozen oracle tests/helpers/oracle_rocks.py."""
+specs, with their crc32-seeded private generators, held bit for bit to the
+answers of the frozen oracle tests/helpers/oracle_rocks.py, recorded as
+tests/fixtures/rock_plan_vectors.json.gz (one stream per test,
+tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12)."""
 import pytest
 
 import _dauntless_host as _h
@@ -9,6 +11,12 @@ import _dauntless_host as _h
 from engine.rocks import breakup, death
 from engine.rocks import minor_dials as md
 from tests.helpers import oracle_rocks as oracle
+from tests.helpers import answer_stream as ans
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "rock_plan", "plan")
 
 _NAMES = ["Asteroid %d" % i for i in range(60)] + [
     "", "Rock", "Asteroid 9 - Remnant", "Field Rock 00A1", "Größe",
@@ -47,19 +55,20 @@ def test_the_plan_is_the_deleted_pythons(generation):
     n = 0
     for name in _NAMES:
         for r in _RADII:
-            want = [_enc_piece(p) for p in oracle.plan(name, r, generation)]
             got = [_enc_piece(p) for p in breakup.plan(name, r, generation)]
-            assert got == want, (name, r, generation)
+            ans.hold("plan", got, lambda: [_enc_piece(p) for p in
+                                           oracle.plan(name, r, generation)],
+                     where=(name, r, generation))
             n += len(got)
     assert n > 1000
 
 
 def test_the_plan_takes_its_arguments_as_python_did():
     a = breakup.plan(parent_name="Rock", parent_radius_gu=5.0, generation=1)
-    assert [_enc_piece(p) for p in a] == [
-        _enc_piece(p) for p in oracle.plan("Rock", 5.0, generation=1)]
-    assert [_enc_piece(p) for p in breakup.plan(7, 2)] == [
-        _enc_piece(p) for p in oracle.plan(7, 2)]
+    ans.hold("plan by keyword", [_enc_piece(p) for p in a], lambda: [
+        _enc_piece(p) for p in oracle.plan("Rock", 5.0, generation=1)])
+    ans.hold("plan of ints", [_enc_piece(p) for p in breakup.plan(7, 2)],
+             lambda: [_enc_piece(p) for p in oracle.plan(7, 2)])
     with pytest.raises(TypeError):
         breakup.plan("Rock")
     with pytest.raises(TypeError):
@@ -70,26 +79,29 @@ def test_the_plan_takes_its_arguments_as_python_did():
 def test_the_debris_is_the_deleted_pythons(centre):
     for name in _NAMES[::3]:
         for r in (0.6, 2.0, 7.44, 12.0):
-            pieces = oracle.plan(name, r, 1)
+            pieces = breakup.plan(name, r, 1)
             at = [(0.1 * i, -0.2 * i, 0.05) for i in range(len(pieces))]
             vels = [(0.8, 0.1 * i, -0.3) for i in range(len(pieces))]
             args = (name, pieces, at, (0.5, 1.0, -1.0), (0.2, 0.0, 0.1), vels, r)
-            want = oracle.debris_specs(*args, centre=centre)
             got = death.debris_specs(*args, centre=centre)
             assert type(got) is tuple
-            assert _enc_debris(got) == _enc_debris(want), (name, r)
+            ans.hold("debris", _enc_debris(got), lambda: _enc_debris(
+                oracle.debris_specs(*args, centre=centre)), where=(name, r))
 
 
 def test_the_debris_reads_its_dials_at_use(monkeypatch):
-    pieces = oracle.plan("Rock", 7.44, 1)
+    pieces = breakup.plan("Rock", 7.44, 1)
     at = [(0.0, 0.0, 0.0)] * len(pieces)
     args = ("Rock", pieces, at, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), at, 7.44)
+    stock = _enc_debris(death.debris_specs(*args))
     for dial, v in (("debris_gravel_per_gu", 2.5), ("max_debris_per_death", 3),
                     ("max_debris_per_death", -2), ("debris_gravel_r_min_gu", 0.2),
                     ("debris_gravel_r_max_gu", 0.25)):
         monkeypatch.setitem(md._dials, dial, v)
-        assert _enc_debris(death.debris_specs(*args)) == _enc_debris(
-            oracle.debris_specs(*args)), dial
+        got = _enc_debris(death.debris_specs(*args))
+        ans.hold("debris, %s = %r" % (dial, v), got,
+                 lambda: _enc_debris(oracle.debris_specs(*args)), where=dial)
+        assert got != stock, dial        # the dial is read at this call
 
 
 def test_the_debris_leaves_the_builtins_module_alone():
@@ -102,7 +114,7 @@ def test_the_debris_leaves_the_builtins_module_alone():
     had = "__builtins__" in ns
     saved = ns.pop("__builtins__", None)
     try:
-        pieces = oracle.plan("Rock", 7.44, 1)
+        pieces = breakup.plan("Rock", 7.44, 1)
         at = [(0.0, 0.0, 0.0)] * len(pieces)
         out = death.debris_specs("Rock", pieces, at, (0.0, 0.0, 0.0),
                                  (0.0, 0.0, 0.0), at, 7.44)
@@ -127,6 +139,9 @@ def test_strip_inward_is_the_deleted_pythons():
               (-34.36, -21.007, 1.161))]
     for vel, at, centre in cases:
         got = death._strip_inward(vel, at, centre)
-        want = oracle._strip_inward(vel, at, centre)
-        assert (got is vel) == (want is vel)
-        assert [x.hex() for x in got] == [x.hex() for x in want]
+
+        def want(vel=vel, at=at, centre=centre):
+            w = oracle._strip_inward(vel, at, centre)
+            return (w is vel, [x.hex() for x in w])
+        ans.hold("strip inward", (got is vel, [x.hex() for x in got]), want,
+                 where=(vel, at, centre))

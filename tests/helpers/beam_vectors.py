@@ -81,6 +81,23 @@ each a stream of outcomes per test (tests/helpers/answer_stream.py):
 * ``torpedo_visual``: ``torpedo_visual_vectors.json.gz`` (the visual
   record).
 
+Slice 2.12 adds the world singletons' families (the collision pair
+geometry: oracle_collisions.py; the rock plan, debris specs, break-up and
+death: oracle_rocks.py, rock_breakup_oracle.py, rock_death_oracle.py; the
+chunk spawn: debris_spawn_oracle.py; the proximity queries:
+proximity_oracle.py; the render interpolation buffer and lerp:
+transform_buffer_oracle.py; the defensive cloak, the warp-state walk, the
+nebula tracker and the radiation driver: cloak_warp_oracle.py,
+nebula_radiation_oracle.py):
+
+* ``collision_geometry``: ``collision_geometry_vectors.json.gz``;
+* ``rock_plan``: ``rock_plan_vectors.json.gz``;
+* ``debris_spawn``: ``debris_spawn_vectors.json.gz``;
+* ``proximity_candidates``: ``proximity_candidates_vectors.json.gz``;
+* ``transform_buffer``: ``transform_buffer_vectors.json.gz``;
+* ``environment_step``: ``environment_step_vectors.json.gz`` (cloak, warp
+  states, nebula, radiation).
+
 Two kinds of case:
 
 * a SCENE (:func:`hold`): a scene stepped tick by tick, laid out as the
@@ -109,7 +126,9 @@ FAMILIES = ("k2_kernel", "beam_blocker", "weapon_geometry", "k3_kernel",
             "apply_hit", "motion_kernel", "impulse",
             "golden_motion_branches", "articulation", "part_pose",
             "subsystem_mount", "sensor", "getter", "class_fact",
-            "sdk_route", "torpedo_visual")
+            "sdk_route", "torpedo_visual", "collision_geometry",
+            "rock_plan", "debris_spawn", "proximity_candidates",
+            "transform_buffer", "environment_step")
 
 
 def path(family: str):

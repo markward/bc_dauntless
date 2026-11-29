@@ -1,12 +1,15 @@
 """The native contact geometry (native App layer, Stage 1, Task 4) is
-bit-exact with the per-pair Python helpers: the ones engine/appc/
-collisions.py keeps (the snapshot body, the bubble, the ellipsoid, the
-radii) and the frozen copies of the deleted pair geometry in
-tests/helpers/oracle_collisions.py (the piece narrow phase, the hull and
-shield contacts; T20 slice 20-J).
+bit-exact with the per-pair Python helpers engine/appc/collisions.py keeps
+(the snapshot body, the bubble, the ellipsoid, the radii), and with the
+recorded answers of the deleted pair geometry (the piece narrow phase, the
+hull and shield contacts; T20 slice 20-J): the frozen copies,
+tests/helpers/oracle_collisions.py, were recorded as
+tests/fixtures/collision_geometry_vectors.json.gz, one stream per test
+(tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12),
+over the same seeded cases.
 
 Each test builds real objects, then compares the native twin
-(`combat_test_coll_*`) with the Python function over seeded random cases,
+(`combat_test_coll_*`) with the Python function or the recorded answer,
 bitwise: floats by their bytes (so -0.0 != 0.0), NaN as NaN on both sides.
 A mismatch means the C++ operand order differs from the Python; never
 loosen a comparison here.
@@ -27,6 +30,7 @@ import _dauntless_host as _h
 from engine.appc import collision_state
 from engine.appc import collisions as C
 from tests.helpers import oracle_collisions as O
+from tests.helpers import answer_stream as ans
 from engine.appc import hull_bounds as hb
 from engine.appc import native_collisions
 from engine.appc import native_combat as nc
@@ -42,6 +46,11 @@ from tests.helpers import art_members
 N = 500
 NAN = float("nan")
 ZERO = (0.0, 0.0, 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "collision_geometry", "geometry")
 
 
 @pytest.fixture(autouse=True)
@@ -294,11 +303,19 @@ def _piece_answer(ans):
     return (_p(ca), ra, _p(cb), rb)
 
 
+def _kind(got):
+    """A narrow-phase answer's kind (none, miss, hit)."""
+    return "none" if got is None else "miss" if got == () else "hit"
+
+
 def _check_overlap(a, b, off, tag):
-    want = _piece_answer(O._deepest_piece_overlap(a, b, off))
+    """The C narrow phase held to the deleted Python's recorded answer;
+    returns the C answer."""
+    want = ans.plain(ans.want("piece overlap", lambda: _piece_answer(
+        O._deepest_piece_overlap(a, b, off))))
     got = _h.combat_test_coll_piece_overlap(*_key(a), *_key(b), off, _k())
     assert _same(want, got), (tag, want, got)
-    return want
+    return got
 
 
 def test_piece_overlap_matches():
@@ -311,9 +328,8 @@ def test_piece_overlap_matches():
             _pieces(rng, a)
         if rng.random() < 0.9:
             _pieces(rng, b)
-        want = _check_overlap(a, b, _offset(rng), i)
-        outcomes.add("none" if want is None else "miss" if want == ()
-                     else "hit")
+        got = _check_overlap(a, b, _offset(rng), i)
+        outcomes.add(_kind(got))
     assert outcomes == {"none", "miss", "hit"}
 
 
@@ -332,14 +348,14 @@ def test_piece_overlap_exact_ties_and_cull_boundary():
     # A's only piece sits exactly world_radius(B) + r from B's centre.
     a = _plain_ship((0.0, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     b = _plain_ship((3.0, 0.0, 0.0), 2.0, [(-1.5, 0.0, 0.0, 1.0)])
-    want = _check_overlap(a, b, ZERO, "boundary")
-    assert want and want[0] == (0.0, 0.0, 0.0)
+    got = _check_overlap(a, b, ZERO, "boundary")
+    assert got and got[0] == (0.0, 0.0, 0.0)
     # Two A pieces equally deep against B's one.
     a = _plain_ship((0.0, 0.0, 0.0), 3.0,
                     [(0.0, 1.0, 0.0, 1.0), (0.0, -1.0, 0.0, 1.0)])
     b = _plain_ship((1.0, 0.0, 0.0), 3.0, [(0.0, 0.0, 0.0, 1.0)])
-    want = _check_overlap(a, b, ZERO, "tie")
-    assert want and want[0] == (0.0, 1.0, 0.0)
+    got = _check_overlap(a, b, ZERO, "tie")
+    assert got and got[0] == (0.0, 1.0, 0.0)
 
 
 def _rigged(rng):
@@ -369,8 +385,8 @@ def test_piece_overlap_posed_and_detached():
             other = _ship(rng, pos=_r3(rng, -1.2, 1.2))
             _pieces(rng, other, n=rng.randint(1, 3))
             for a, b in ((ship, other), (other, ship)):
-                want = _check_overlap(a, b, _offset(rng), (tag, i))
-                hits += bool(want)
+                got = _check_overlap(a, b, _offset(rng), (tag, i))
+                hits += bool(got)
         return hits
 
     # The posed wing piece really is off its rest centre.
@@ -385,12 +401,12 @@ def test_piece_overlap_posed_and_detached():
     assert _probe("detached") > 0
 
 
-def _bubble_answer(ans):
-    if ans is None:
+def _bubble_answer(a):
+    if a is None:
         return None
-    if ans is C._BUBBLE_MISS:
+    if a is C._BUBBLE_MISS:
         return "miss"
-    point, nw, pen = ans
+    point, nw, pen = a
     return (_p(point), tuple(nw), pen)
 
 
@@ -433,10 +449,10 @@ def test_bubble_contact_matches_all_branches():
     assert seen == {"hull", "miss", "hit"}
 
 
-def _hull_answer(ans):
-    if ans is None:
+def _hull_answer(a):
+    if a is None:
         return None
-    n, pen, r_small, ba, bb, reach = ans
+    n, pen, r_small, ba, bb, reach = a
     return (tuple(n), pen, r_small, _p(ba), _p(bb), reach)
 
 
@@ -454,17 +470,25 @@ def _any_body(rng, pos):
     return _chunk(rng, pos=pos)
 
 
-def test_hull_contact_matches(monkeypatch):
+def _narrowed(ba, bb, a, b, off):
+    """The kind of the C narrow phase the hull contact of (ba, bb) asks,
+    or None when it returns before it (the broad phase misses, or the
+    bodies are concentric): the deleted _hull_contact's own gates."""
+    dx = bb.center.x - ba.center.x
+    dy = bb.center.y - ba.center.y
+    dz = bb.center.z - ba.center.z
+    dist2 = dx * dx + dy * dy + dz * dz
+    sum_r = ba.contact + bb.contact
+    if dist2 >= sum_r * sum_r or math.sqrt(dist2) < 1e-9:
+        return None
+    return _kind(_h.combat_test_coll_piece_overlap(*_key(a), *_key(b), off,
+                                                   _k()))
+
+
+def test_hull_contact_matches():
     rng = random.Random(1234)
     seen = set()
     narrowed = {"none": 0, "miss": 0, "hit": 0}
-    real = O._deepest_piece_overlap
-
-    def _counted(*args):
-        r = real(*args)
-        narrowed["none" if r is None else "miss" if r == () else "hit"] += 1
-        return r
-    monkeypatch.setattr(O, "_deepest_piece_overlap", _counted)
     for i in range(N):
         a = _any_body(rng, _r3(rng, -2.0, 2.0))
         u = rng.random()
@@ -483,10 +507,14 @@ def test_hull_contact_matches(monkeypatch):
                 hb.cache_hull_bound_spheres(a, _nif([(0.0, 0.0, 0.0, 1.0)]))
         off = _offset(rng)
         ba, bb = _bodies(a, b, off)
-        want = _hull_answer(O._hull_contact(ba, bb, off))
+        want = ans.plain(ans.want("hull contact", lambda: _hull_answer(
+            O._hull_contact(ba, bb, off))))
         got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), off, _k())
         assert _same(want, got), (i, want, got)
-        seen.add(want is None)
+        seen.add(got is None)
+        kind = _narrowed(ba, bb, a, b, off)
+        if kind is not None:
+            narrowed[kind] += 1
     assert seen == {True, False}
     assert all(narrowed.values()), narrowed
 
@@ -496,13 +524,13 @@ def test_hull_contact_coincident_piece_centres():
     distance, but their deepest pieces share one centre."""
     a = _plain_ship((0.0, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     b = _plain_ship((0.5, 0.0, 0.0), 2.0, [(-0.5, 0.0, 0.0, 1.0)])
-    over = O._deepest_piece_overlap(a, b, ZERO)
-    assert over and _p(over[0]) == _p(over[2])     # coincident centres
-    _check_overlap(a, b, ZERO, "coincident")
+    over = _check_overlap(a, b, ZERO, "coincident")
+    assert over and over[0] == over[2]             # coincident centres
     ba, bb = _bodies(a, b, ZERO)
-    want = _hull_answer(O._hull_contact(ba, bb, ZERO))
-    assert want is None
+    want = ans.plain(ans.want("hull contact", lambda: _hull_answer(
+        O._hull_contact(ba, bb, ZERO))))
     got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), ZERO, _k())
+    assert got is None
     assert _same(want, got), got
 
 
@@ -521,22 +549,22 @@ def test_all_pieces_severed_is_a_miss_not_broad_phase():
     assert hb.has_hull_bounds(ship)
     other = _plain_ship((0.5, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     for a, b in ((ship, other), (other, ship)):
-        assert O._deepest_piece_overlap(a, b, ZERO) == ()
-        _check_overlap(a, b, ZERO, "severed")
+        assert _check_overlap(a, b, ZERO, "severed") == ()
         ba, bb = _bodies(a, b, ZERO)
-        want = _hull_answer(O._hull_contact(ba, bb, ZERO))
-        assert want is None
+        want = ans.plain(ans.want("hull contact", lambda: _hull_answer(
+            O._hull_contact(ba, bb, ZERO))))
         got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), ZERO,
                                                _k())
+        assert got is None
         assert _same(want, got), got
 
 
-def _shield_answer(ans):
-    if ans is None or isinstance(ans, bool):
-        return ans
-    if ans is C._BUBBLE_MISS:
+def _shield_answer(a):
+    if a is None or isinstance(a, bool):
+        return a
+    if a is C._BUBBLE_MISS:
         return "miss"
-    n, pen, r_small, ba, bb, reach, point, ship_is_a = ans
+    n, pen, r_small, ba, bb, reach, point, ship_is_a = a
     return (tuple(n), pen, r_small, _p(ba), _p(bb), reach, _p(point),
             ship_is_a)
 
@@ -565,12 +593,13 @@ def test_shield_contact_matches():
         a, b = (ship, other) if rng.random() < 0.5 else (other, ship)
         off = _offset(rng)
         ba, bb = _bodies(a, b, off)
-        want = _shield_answer(O._shield_contact(ba, bb))
+        want = ans.plain(ans.want("shield contact", lambda: _shield_answer(
+            O._shield_contact(ba, bb))))
         got = _h.combat_test_coll_shield_contact(*_key(a), *_key(b), off, _k(),
                                                  False, -1)
         assert _same(want, got), (i, want, got)
-        seen.add("none" if want is None else "miss" if want == "miss"
-                 else "flag" if isinstance(want, bool) else "hit")
+        seen.add("none" if got is None else "miss" if got == "miss"
+                 else "flag" if isinstance(got, bool) else "hit")
     assert seen == {"none", "miss", "flag", "hit"}
 
 

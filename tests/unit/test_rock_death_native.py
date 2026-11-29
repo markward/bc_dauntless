@@ -1,8 +1,11 @@
 """rocks.death.begin is C (T20 slice 20-R2; native/src/host/rocks_native.h
 THE ROCK DEATH): the deleted Python begin and _life (tests/helpers/
-rock_death_oracle.py, frozen) are the specification, diffed scene for scene
-on what a rock death does in order: the events posted, the swallows logged,
-the break-up's call, the dying table, the flags.
+rock_death_oracle.py, frozen) are the specification: their scenes, what a
+rock death does in order (the events posted, the swallows logged, the
+break-up's call, the dying table, the flags), were recorded as
+tests/fixtures/rock_plan_vectors.json.gz (one stream per test,
+tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12), and
+the C begin is held to them scene for scene.
 """
 import math
 
@@ -12,10 +15,17 @@ import _dauntless_host as _h
 
 import App
 from tests.helpers import event_posts, rock_breakup_seam, rock_death_oracle
+from tests.helpers import answer_stream as ans
+from tests.helpers import beam_vectors as bv
 from tests.helpers import swallow_observer
 from tests.unit.test_rock_class import _make
 
 _SETS = ("RockNative", "RockNative 2")
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "rock_plan", "death")
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +78,8 @@ def _trace(monkeypatch, begin, scene):
         return labels.setdefault(id(o), "obj%d" % len(labels))
 
     def post(evt, body):
-        rows.append(("event", evt.GetEventType(), label(evt.GetSource()),
+        rows.append(("event", bv.event_name(evt.GetEventType()),
+                     label(evt.GetSource()),
                      label(evt.GetDestination())))
         return body(evt)
     with monkeypatch.context() as mp:
@@ -194,13 +205,15 @@ _SCENES = {
 @pytest.mark.parametrize("scene", sorted(_SCENES))
 def test_begin_is_the_deleted_python_scene_for_scene(monkeypatch, scene):
     from engine.rocks import death
-    want = _trace(monkeypatch, rock_death_oracle.begin, _SCENES[scene])
-    death.reset()
-    for name in _SETS:
-        if App.g_kSetManager.GetSet(name) is not None:
-            App.g_kSetManager.DeleteSet(name)
+    want = None
+    if ans.recording():
+        want = _trace(monkeypatch, rock_death_oracle.begin, _SCENES[scene])
+        death.reset()
+        for name in _SETS:
+            if App.g_kSetManager.GetSet(name) is not None:
+                App.g_kSetManager.DeleteSet(name)
     got = _trace(monkeypatch, death.begin, _SCENES[scene])
-    assert got == want
+    ans.hold("trace", got, lambda: want)
 
 
 def test_begin_is_the_c_entry():

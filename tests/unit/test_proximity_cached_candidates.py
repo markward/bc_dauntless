@@ -5,9 +5,12 @@ Python and filter it. The manager now keeps one per membership generation
 (engine/appc/proximity_cache.py), rebuilt only when membership changes, and
 does the radius test as one native ``near_indices_sized`` call (BC's size
 rule, Task 7). The answer must be exactly the reference's:
-tests/helpers/proximity_oracle.py is a copy of the queries before the cache
-(its near query carrying the size rule), and the differentials compare by
-identity and order.
+tests/helpers/proximity_oracle.py was a copy of the queries before the cache
+(its near query carrying the size rule). Its answers were recorded as
+tests/fixtures/proximity_candidates_vectors.json.gz (one stream per test,
+tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12), each
+object by its place in the scene's own creation order, and the cached
+queries are held to them by identity and order.
 
 Review Focus (plan docs/superpowers/plans/2026-11-03-native-proximity-phase1.md):
 1 same-tick removal, 2 sized torpedo, 3 radius read at query time,
@@ -31,7 +34,13 @@ from engine.appc.planet import ProximityManager
 from engine.appc.projectiles import Torpedo
 from engine.appc.transform_store import StaleHandleError, get_store
 from tests.helpers import proximity_oracle as oracle
+from tests.helpers import answer_stream as ans
 from tests.helpers.unstored_body import UnstoredBody
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "proximity_candidates", "queries")
 
 
 class _OwnLocation(UnstoredBody):
@@ -84,16 +93,27 @@ def _ids(objs):
     return [id(o) for o in objs]
 
 
-def _assert_near_matches(pm, point, radius):
+def _places(objs, made):
+    """Each object by its place in `made` (the scene's creation order): the
+    recorded answer names no object by its id."""
+    at = {id(o): i for i, o in enumerate(made)}
+    return [at[id(o)] for o in objs]
+
+
+def _assert_near_matches(scene, point, radius):
+    pm = scene.pm
     got = list(pm.GetNearObjects(point, radius))
-    want = list(oracle.near_objects(pm, point, radius))
-    assert _ids(got) == _ids(want), (point.x, point.y, point.z, radius)
+    ans.hold("near", _places(got, scene.objs), lambda: _places(
+        oracle.near_objects(pm, point, radius), scene.objs),
+        where=(point.x, point.y, point.z, radius))
 
 
-def _assert_line_matches(pm, start, end, radius):
+def _assert_line_matches(scene, start, end, radius):
+    pm = scene.pm
     got = list(pm.GetLineIntersectObjects(start, end, radius))
-    want = list(oracle.line_objects(pm, start, end, radius))
-    assert _ids(got) == _ids(want)
+    ans.hold("line", _places(got, scene.objs), lambda: _places(
+        oracle.line_objects(pm, start, end, radius), scene.objs),
+        where=(start.x, start.y, start.z, end.x, end.y, end.z, radius))
 
 
 # ── Random scenes ───────────────────────────────────────────────────────────
@@ -236,7 +256,7 @@ def _run_scenes(check_one, seed=20261103, scenes=200, steps=12):
 def test_cached_near_query_equals_oracle_on_random_scenes():
     def one(scene):
         for _ in range(3):
-            _assert_near_matches(scene.pm, *scene.query_point_and_radius())
+            _assert_near_matches(scene, *scene.query_point_and_radius())
     _run_scenes(one)
 
 
@@ -246,7 +266,7 @@ def test_cached_line_query_equals_oracle_on_random_scenes():
             rng = scene.rng
             start, _ = scene.query_point_and_radius()
             end = start if rng.random() < 0.15 else TGPoint3(*_grid(rng))
-            _assert_line_matches(scene.pm, start, end,
+            _assert_line_matches(scene, start, end,
                                  rng.choice([0.0, 0.5, 4.0]))
     _run_scenes(one, seed=20261104)
 
@@ -287,7 +307,8 @@ def test_sized_torpedo_set_takes_python_path_and_matches_oracle(monkeypatch):
     try:
         got = _near(pm)
         assert got == [a, t, b]
-        assert _ids(got) == _ids(oracle.near_objects(pm, _origin(), 1000.0))
+        ans.hold("near", _places(got, [a, t, b]), lambda: _places(
+            oracle.near_objects(pm, _origin(), 1000.0), [a, t, b]))
         assert calls == [False]             # today's Python path, uncached
         t.SetRadius(0.0)
         assert _near(pm) == [a, b]

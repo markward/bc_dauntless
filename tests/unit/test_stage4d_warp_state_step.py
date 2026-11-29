@@ -2,13 +2,17 @@
 2026-11-16-native-app-stage4d-main-design.md section 2.5, R4-R6): the
 per-tick warp-state step (warp_state.tick_warp_states: per ship,
 WarpEngineSubsystem.step_dewarp_drive then tick_transition) against its
-frozen oracle (tests/helpers/cloak_warp_oracle.py).
+frozen oracle (tests/helpers/cloak_warp_oracle.py), whose runs were recorded
+as tests/fixtures/environment_step_vectors.json.gz (C runtime phase 2
+hygiene slice 2.12: a scene per seed, laid out by tick, tests/helpers/
+fight_vectors.py).
 
-THE DIFFERENTIAL builds one seeded scene twice, ticks it with the engine's
+THE DIFFERENTIAL built one seeded scene twice, ticked it with the engine's
 walk and with the oracle's, applying the same between-tick operations to
 both (death, dying, set removal mid-slide, SetWarpState(0) mid-transition,
 a shuttle ending a slide mid-way, a later stage call, a new slide, a lost
-parent), and compares every tick BIT FOR BIT (struct-packed doubles): each
+parent); the engine's run is held to the oracle's recorded one, every tick
+BIT FOR BIT (struct-packed doubles, recorded by their hex): each
 ship's store position and rotation, every field the step writes
 (``_velocity``, ``_angular_velocity`` and its frame, ``_current_speed``,
 ``_current_angular_velocity``, the row's ``arriving``) and each warp
@@ -31,6 +35,9 @@ from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import WarpEngineSubsystem
 from tests.helpers import cloak_warp_oracle as oracle
+from tests.helpers import answer_stream as ans
+from tests.helpers import beam_vectors as bv
+from tests.helpers import fight_vectors as fv
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import ship_members
 from tests.helpers import state_probe
@@ -38,6 +45,11 @@ from tests.helpers import sub_members as _sm
 
 W = WarpEngineSubsystem
 DT = 1.0 / 60.0
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "environment_step", "warp")
 
 
 @pytest.fixture(autouse=True)
@@ -245,15 +257,34 @@ def _dts(seed, ticks, fixed):
                         0.5, 2.0)) for _ in range(ticks)]
 
 
+def _hexed(v):
+    """A record with its packed doubles as hex text (the vector's form)."""
+    if isinstance(v, bytes):
+        return v.hex()
+    if isinstance(v, (tuple, list)):
+        return [_hexed(x) for x in v]
+    return v
+
+
+def _as_trace(trace):
+    """A run's records laid out by tick (tick 0 the scene as built)."""
+    t = fv.Trace()
+    t.per_tick("record", [_hexed(r) for r in trace], first=0)
+    return t
+
+
 def _differential(seed, fixed):
+    """The engine's run of `seed` held to the oracle's recorded one (case
+    ``<node>/s<seed>``). Stored as per-tick digests (Ruling H-11: the
+    file would pass 1 MB with these scenes in full): every tick's sha256,
+    the first, the last and every 60th tick in full."""
     ticks = 130 if fixed else 40
     dts = _dts(seed, ticks, fixed)
-    new, _ = _run(warp_state.tick_warp_states, seed, ticks, dts)
-    old, ops = _run(oracle.tick_warp_states, seed, ticks, dts)
-    assert len(new) == len(old)
-    for t, (a, b) in enumerate(zip(new, old)):
-        assert a == b, "seed %d tick %d (ops %r)" % (seed, t, ops)
-    return old, ops
+    bv.hold("environment_step", bv.case_name("s%d" % seed),
+            lambda: _as_trace(_run(warp_state.tick_warp_states, seed, ticks,
+                                   dts)[0]),
+            lambda: _as_trace(_run(oracle.tick_warp_states, seed, ticks,
+                                   dts)[0]), digested=True)
 
 
 @pytest.mark.parametrize("block", range(10))
@@ -271,14 +302,15 @@ def test_the_native_step_equals_the_oracle_at_random_dt(block):
 
 
 def test_the_differential_reaches_every_case():
-    """Non-vacuity, on the oracle alone: across the seeds slides land, slides
-    are ended without landing (each between-tick operation is drawn),
-    transitions expire, and ships are listed twice."""
+    """Non-vacuity, on the engine's walk (held to the recorded oracle runs
+    by the differential): across the seeds slides land, slides are ended
+    without landing (each between-tick operation is drawn), transitions
+    expire, and ships are listed twice."""
     landed = released = expired = 0
     seen_ops = set()
     twice = False
     for seed in range(100):
-        trace, ops = _run(oracle.tick_warp_states, seed, 130,
+        trace, ops = _run(warp_state.tick_warp_states, seed, 130,
                           _dts(seed, 130, True))
         for t in range(1, len(trace)):
             for before, after in zip(trace[t - 1], trace[t]):
@@ -729,8 +761,10 @@ def test_the_native_constants_are_the_pythons():
     assert _h.combat_warp_in_constants() == (
         W.DEWARP_DRIVE_SECONDS, W._LAND_EPSILON, W.WES_NOT_WARPING,
         PhysicsObjectClass.DIRECTION_WORLD_SPACE, objects.DYING_THRESHOLD)
-    assert (oracle.DEWARP_DRIVE_SECONDS, oracle._LAND_EPSILON,
-            oracle.WES_NOT_WARPING) == _h.combat_warp_in_constants()[:3]
+    ans.hold("the deleted Python's constants",
+             _h.combat_warp_in_constants()[:3],
+             lambda: (oracle.DEWARP_DRIVE_SECONDS, oracle._LAND_EPSILON,
+                      oracle.WES_NOT_WARPING))
 
 
 def test_the_slide_starts_back_along_a_rotated_placements_forward():
