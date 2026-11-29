@@ -143,8 +143,8 @@ class ShipClass(DamageableObject):
         )
 
     # GetRelativePositionInfo is a C method descriptor (Stage 4b):
-    # engine/appc/c_getters.py; its old body is frozen in
-    # tests/helpers/oracle_app_getters.py.
+    # engine/appc/c_getters.py; its old body's answers are recorded test
+    # vectors (tests/fixtures/getter_vectors.json.gz).
 
     # InSystemWarp / StopInSystemWarp / IsDoingInSystemWarp are C method
     # descriptors (C runtime phase 2 Task 15; methods/ship.def, their

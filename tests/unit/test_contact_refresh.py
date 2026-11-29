@@ -375,6 +375,23 @@ def test_set_life_time_rebuilds_next_frame(world):
     assert world.menu.GetObjectEntry(world.alpha) is None
 
 
+def test_a_life_time_set_at_the_threshold_is_an_edge_out_of_dying(world):
+    """The dying edge reads IsDying's rule, `_life_time < DYING_THRESHOLD`,
+    strictly (objects_native.cc `dying_of`; hygiene slice 2.11: its `<`
+    made `<=` survived the getter vectors, which pin the getter's own copy
+    of the rule). From below the threshold, a life time set exactly at it
+    is not dying: one "dying" edge; set at it again, none."""
+    from engine.appc.objects import DYING_THRESHOLD
+    world.alpha.SetLifeTime(4.0)
+    assert world.alpha.IsDying() == 1
+    contact_refresh.counts.clear()
+    world.alpha.SetLifeTime(DYING_THRESHOLD)
+    assert world.alpha.IsDying() == 0
+    assert contact_refresh.counts.get("dying", 0) == 1
+    world.alpha.SetLifeTime(DYING_THRESHOLD)
+    assert contact_refresh.counts.get("dying", 0) == 1
+
+
 def test_lifetime_countdown_never_crosses_the_threshold(world):
     """The only per-tick writer of _life_time is object_lifetime.advance, and
     it holds only objects registered BELOW the threshold, so IsDying cannot

@@ -4,11 +4,12 @@ IsDisabled are C method descriptors.
 Spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 (the Condition row). The three are fixed-function C
 getters (native/src/host/methods/subsystem.def); their frozen bodies'
-(tests/helpers/oracle_app_getters.py ``CONDITION_GETTERS``) outcomes are
-recorded in tests/fixtures/getter_vectors.json.gz (tests/helpers/
-answer_stream.py) and the differential holds the C to them in the four
-modes of test_stage4b_row_getters (configured; pre-configure; row-less;
-deferred: built before configure(), then configured).
+outcomes (tests/helpers/oracle_app_getters.py ``CONDITION_GETTERS``,
+deleted by hygiene slice 2.11) are recorded in
+tests/fixtures/getter_vectors.json.gz (tests/helpers/answer_stream.py) and
+the differential holds the C to them in the four modes of
+test_stage4b_row_getters (configured; pre-configure; row-less; deferred:
+built before configure(), then configured).
 
 GetMaxCondition asks the property ``prop.GetMaxCondition()`` as the body
 did: any Exception from that call reads as no property max, and
@@ -26,7 +27,6 @@ aggregate over the children, methods/weapon.def).
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
-import math
 import operator
 
 import pytest
@@ -39,7 +39,6 @@ from engine.appc.properties import SubsystemProperty, TGModelProperty
 from engine.appc.subsystems import (
     PoweredSubsystem, SensorSubsystem, ShipSubsystem)
 from tests.helpers import answer_stream as ans
-from tests.helpers import oracle_app_getters as oracle
 from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine, _recorded_classes)
@@ -58,7 +57,7 @@ def _answers(request):
 
 
 def _assert_same(obj, name, where):
-    py = ans.want(name, lambda: _outcome(oracle.CONDITION_GETTERS[name], obj))
+    py = ans.want(name)
     got = None
     for how, call in (("method", operator.methodcaller(name)),
                       ("bound", lambda o: getattr(o, name)()),
@@ -239,9 +238,7 @@ def test_a_base_exception_from_the_property_propagates():
     """`except Exception` does not catch a BaseException-only type."""
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
     _sm.put(s, _property=_fake(_raise(_Halt("stop"))))
-    for fn in (oracle.ShipSubsystem_GetMaxCondition,
-               oracle.ShipSubsystem_GetConditionPercentage,
-               ShipSubsystem.GetMaxCondition,
+    for fn in (ShipSubsystem.GetMaxCondition,
                ShipSubsystem.GetConditionPercentage,
                operator.methodcaller("GetMaxCondition")):
         with pytest.raises(_Halt):
@@ -325,14 +322,12 @@ def test_float_runs_python_where_the_body_ran_it():
             calls.append(self.v)
             return self.v
     for v, n in ((5.0, 2), (-1.0, 1), (_NAN, 1)):
-        for fn in (oracle.ShipSubsystem_GetMaxCondition,
-                   ShipSubsystem.GetMaxCondition):
-            calls.clear()
-            s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-            _sm.put(s, _property=_fake(lambda: F(v)))
-            r = fn(s)
-            assert len(calls) == n, (fn, v, calls)
-            assert float.hex(r) == float.hex(v if n == 2 else 100.0)
+        calls.clear()
+        s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
+        _sm.put(s, _property=_fake(lambda: F(v)))
+        r = ShipSubsystem.GetMaxCondition(s)
+        assert len(calls) == n, (v, calls)
+        assert float.hex(r) == float.hex(v if n == 2 else 100.0)
 
 
 def test_an_exact_float_max_is_returned_as_is():
@@ -340,7 +335,6 @@ def test_an_exact_float_max_is_returned_as_is():
     pm = 1234.5
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
     _sm.put(s, _property=_fake(lambda: pm))
-    assert oracle.ShipSubsystem_GetMaxCondition(s) is pm
     assert s.GetMaxCondition() is pm
 
 
@@ -385,8 +379,7 @@ def test_the_nan_clamp_is_pythons():
     max(0.0, 1.0) is 1.0 -- a NaN condition reads full."""
     s = _subsystem(ShipSubsystem, None, (100.0, _NAN, 0.5))
     got = s.GetConditionPercentage()
-    ans.hold("GetConditionPercentage", got,
-             lambda: oracle.ShipSubsystem_GetConditionPercentage(s))
+    ans.hold("GetConditionPercentage", got)
     assert float.hex(got) == float.hex(1.0)
     _sm.put(s, _condition=-0.0)
     assert float.hex(s.GetConditionPercentage()) == float.hex(0.0)
@@ -455,9 +448,7 @@ def test_weapon_system_is_disabled_is_the_python_override():
     for state in _SUB_STATES:
         _sm.put(system, _max_condition=state[0], _condition=state[1],
                 _disabled_percentage=state[2])
-        ans.hold("IsDisabled", system.IsDisabled(),
-                 lambda: oracle.ShipSubsystem_IsDisabled(system),
-                 where=state)
+        ans.hold("IsDisabled", system.IsDisabled(), where=state)
     # Children: every child disabled, whatever its own condition.
     a, b = PhaserBank("A"), PhaserBank("B")
     _sm.put(system, _children=[a, b])

@@ -1,7 +1,8 @@
 // native/src/host/class_facts.cc -- THE CLASS FACTS (class_facts.h).
 //
 // The deleted native_combat `_flags` and its per-type functions, statement
-// for statement (CC-5); frozen in tests/helpers/oracle_class_facts.py.
+// for statement (CC-5); its answers are recorded test vectors
+// (tests/fixtures/class_fact_vectors.json.gz).
 #include "class_facts.h"
 
 #include <Python.h>

@@ -7,8 +7,9 @@ process-global, append-only, an id is the table's size when the name is
 first seen. It lived in engine/appc/native_combat.py (`_method_ids`,
 `_method_names`) with the flag rules (`_method_flag`,
 `_damage_event_flag`) the C flags handed a foreign metatype to; both are C
-now (native/src/host/ai_mutators.cc), the Python rules frozen in
-tests/helpers/method_flag_oracle.py.
+now (native/src/host/ai_mutators.cc); the Python rules' answers are
+recorded in tests/fixtures/class_fact_vectors.json.gz (their frozen copy,
+tests/helpers/method_flag_oracle.py, deleted by hygiene slice 2.11).
 
 Read through two TEST-ONLY bindings: `_test_method_id(value)` (a lookup
 that never inserts: KeyError for a name the table has not seen, -1 for a

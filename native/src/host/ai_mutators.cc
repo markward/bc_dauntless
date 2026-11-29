@@ -51,8 +51,8 @@ private:
     PyObject* p_;
 };
 
-// The method flag's three values (the frozen oracle's METHOD_* /
-// DAMAGE_EVENT_*, tests/helpers/method_flag_oracle.py: the same numbers).
+// The method flag's three values (the deleted Python's METHOD_* /
+// DAMAGE_EVENT_*: the same numbers).
 constexpr std::int64_t kMethodNone = 0, kMethodClass = 1, kMethodAsk = 2;
 
 // ── Module state (made at the extension's import; strong references) ──────
@@ -146,11 +146,12 @@ bool std_meta(PyTypeObject* t) {
 }
 
 // ── The method flags (the R14 rule) ────────────────────────────────────────
-// TWINS (change all three together; A+B review M-3): the frozen oracle's
-// `_method_flag` / `_class_method_flag` (tests/helpers/method_flag_oracle.py,
-// the reference these were written from) and condition_edges.cc
-// `instance_method_state` (the edges' narrow NONE proof);
-// test_stage910_method_flags.py cross-checks them (`_test_method_flags`).
+// TWINS (change both together; A+B review M-3): this rule (written from
+// the deleted Python `_method_flag` / `_class_method_flag`, whose answers
+// are recorded test vectors, tests/fixtures/class_fact_vectors.json.gz) and
+// condition_edges.cc `instance_method_state` (the edges' narrow NONE
+// proof); test_stage910_method_flags.py cross-checks them
+// (`_test_method_flags`).
 //
 // Two C paths: `class_method_flag_c`, for a class (and an attribute's class)
 // whose metatype is exactly `type`, reads the MRO with _PyType_Lookup (no

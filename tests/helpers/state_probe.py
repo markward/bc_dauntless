@@ -177,18 +177,6 @@ def _member(name, key=None, cls_name="ObjectClass"):
     return entry
 
 
-def _delete_me(obj):
-    """SetDeleteMe's flag (the record's); another object's instance dict."""
-    from engine.appc import c_getters
-    if isinstance(obj, c_getters.class_of("ObjectClass")):
-        from _dauntless_host import object_delete_me
-        return object_delete_me(obj)
-    try:
-        return obj.__dict__["_delete_me"]
-    except KeyError:
-        raise AttributeError("_delete_me") from None
-
-
 # ── Task 9: subsystems (state, power, shields, cloak) ───────────────────────
 # A ShipSubsystem's members are its NATIVE RECORD's since Task 9
 # (native/src/host/subsystems_native.h): read through the C read of the
@@ -217,23 +205,20 @@ def _sub(name, then=None):
     return entry
 
 
-_register(("_obj_id", "_xform"))
-REGISTRY["_radius"] = _sub("_radius", _member("_radius"))
-for _n in ("_scale", "_angular_space"):
-    REGISTRY[_n] = _member(_n)
+# (`_obj_id`, `_xform`, `_radius`, `_scale`, `_dying`, `_dead`,
+# `_delete_me`, the sets' `_sets` / `_objects` / `_lights` / `_backdrops`
+# and the events' `_event_type` / `_destination` / `_source` left with the
+# frozen getter and host-walk oracles that read them, deleted by hygiene
+# slice 2.11: no reader is left.)
+REGISTRY["_angular_space"] = _member("_angular_space")
 for _n in ("_velocity", "_angular_velocity"):
     REGISTRY[_n] = _member(_n, cls_name="PhysicsObjectClass")
-for _n in ("_dying", "_life_time", "_dead"):
-    REGISTRY[_n] = _member(_n, cls_name="DamageableObject")
-REGISTRY["_delete_me"] = _delete_me
-# The set manager's sets, a set's objects, lights and backdrops.
-_register(("_sets", "_objects", "_lights", "_backdrops"))
-# TGEvent / _TGTypedEvent (oracle_slot_getters' bodies).
-_register(("_event_type", "_destination", "_source"))
+REGISTRY["_life_time"] = _member("_life_time", cls_name="DamageableObject")
 
 # ── Tasks 9-10: subsystems (state, power, shields, cloak, repair, tractor) ──
-_register(("_condition", "_max_condition", "_disabled_percentage",
-           "_property", "_children", "_threshold_state"), _sub)
+_register(("_condition", "_children", "_threshold_state"), _sub)
+# (`_max_condition`, `_disabled_percentage` and `_property` left with the
+# frozen condition getters, hygiene slice 2.11.)
 # The repair queue's membership flag: a record member since Task 10.
 REGISTRY["_in_repair_queue"] = _sub("_in_repair_queue")
 # Watchers: a subsystem's (instance dict), and any watcher's value and owner.
@@ -359,8 +344,9 @@ def _ship(name, then=None):
     return entry
 
 
-_register(("_ai", "_shield_subsystem", "_hull", "_cloaking_subsystem",
-           "_powered_consumers"), _ship)
+_register(("_powered_consumers",), _ship)
+# (`_ai`, `_shield_subsystem`, `_hull` and `_cloaking_subsystem` left with
+# the frozen slot and row getters, hygiene slice 2.11.)
 # `_target`: a ship's record's; a weapon's its own record member (Task 11).
 REGISTRY["_target"] = _ship("_target", REGISTRY["_target"])
 # Ship motion (Task 14). The speed record, the setpoints, the turn goal and
@@ -430,7 +416,6 @@ def _consumed(obj):
 
 REGISTRY["_insystem_warp_transit"] = _flight
 REGISTRY["_warp_consumed"] = _consumed
-_register(("_doing_in_system_warp",), _dict)
 # The flight itself (_dauntless_host.WarpFlight's read-only fields).
 _register(("target", "speed_policy", "_parts_hold", "_held"))
 # A warp engine's dewarp drive and transition: its kind record's members
@@ -556,9 +541,9 @@ def _ai_member(name):
 
 
 # (`_ship` left with ArtificialIntelligence.GetShip's frozen slot-getter
-# body, oracle_slot_getters.py: GetShip is a C method since Task 17, and
-# nothing else reads the member through the probe.)
-_register(("_has_focus", "_paused", "_interruptable"), _ai_member)
+# body: GetShip is a C method since Task 17; `_has_focus`, `_paused` and
+# `_interruptable` with the frozen node getters, hygiene slice 2.11: nothing
+# else reads them through the probe.)
 # A preprocessor node's SDK script instance (instance dict).
 _register(("pCodeAI",), _dict)
 # A node's external-function registry (a slot: the instance dict's) and a

@@ -17,7 +17,7 @@ namespace dauntless::host::method_getters::detail {
 
 // ── GetRelativePositionInfo (Stage 4b Task 6) ─────────────────────────────
 // ShipClass.GetRelativePositionInfo(target_vec), METH_O, exactly its deleted
-// body (oracle_app_getters.py ShipClass_GetRelativePositionInfo):
+// body (its outcomes recorded in tests/fixtures/getter_vectors.json.gz):
 //
 //     loc = self.GetWorldLocation()
 //     diff = TGPoint3(target_vec.x - loc.x, target_vec.y - loc.y,

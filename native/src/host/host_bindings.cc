@@ -8998,7 +8998,8 @@ PyObject* entry(PyObject* ships) {
 // ── THE SDK ROUTES (k1_sdk_routes.h; T20 slice 20-Z2 A4, decision Z-4) ────
 // The deleted native_combat.k1_dumb_fire / k1_fire / k1_can_fire and their
 // glue (_sdk_leaf, _handle_of, _weapon_ship), statement for statement
-// (CC-5), frozen in tests/helpers/oracle_sdk_routes.py. The Python called
+// (CC-5; its traces are recorded test vectors,
+// tests/fixtures/sdk_route_vectors.json.gz). The Python called
 // its bindings; each step here is that binding's body: combat_require_live
 // (require_configured), combat_k1_no_fire (its main-thread check, then THE
 // DRIVER'S NO-FIRES), combat_k1_session_entry (the entry under its native
@@ -25567,7 +25568,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // weapon calls as one-weapon sessions and CanFire's native answer.
         // The routes themselves (k1_sdk_routes.h, k1session) call the
         // kernel directly since T20 slice 20-Z2 A4; these bindings serve
-        // tests and the frozen oracle (tests/helpers/oracle_sdk_routes.py).
+        // tests (the frozen oracle that also called them,
+        // tests/helpers/oracle_sdk_routes.py, was deleted by hygiene slice
+        // 2.11).
         m.def("combat_k1_begin_dumb",
               [](std::int64_t tube, double now, bool use_memo,
                  double drift_now) {

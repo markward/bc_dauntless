@@ -55,12 +55,13 @@ namespace dauntless::host::ai_mutators {
 int activate_builder(PyObject* ai, PyObject* driver_globals);
 
 // The method flags and the method-name table for the node methods (C
-// runtime phase 2 Task 20 slice 20-B1, Ruling T20-1 D9; our design). The
-// Python they were ported from is frozen in tests/helpers/
-// method_flag_oracle.py (`_method_flag(value, name)`,
-// `_damage_event_flag(value)`, `_method_id(value)`): TWINS, see the .cc.
-// The flags read no engine Python: a class whose metatype is not `type`
-// takes the oracle's statements in C (its metaclass hooks run, as there).
+// runtime phase 2 Task 20 slice 20-B1, Ruling T20-1 D9; our design),
+// ported from the deleted Python `_method_flag(value, name)`,
+// `_damage_event_flag(value)` and `_method_id(value)` (their answers are
+// recorded test vectors, tests/fixtures/class_fact_vectors.json.gz):
+// TWINS, see the .cc. The flags read no engine Python: a class whose
+// metatype is not `type` takes the Python's statements in C (its metaclass
+// hooks run, as there).
 // 0, or -1 with a Python error.
 int method_flag_of(PyObject* value, const char* name, std::int64_t* out);
 int damage_event_flag_of(PyObject* value, std::int64_t* out);

@@ -28,7 +28,6 @@ from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet_Create, Sun_Create, _ProximityIteration
 from engine.appc.projectiles import Torpedo
 from engine.appc.ships import ShipClass
-from tests.helpers import ai_fields
 from tests.helpers import beam_vectors as bv
 
 try:
@@ -527,15 +526,12 @@ def test_the_scan_radius_is_get_radius_bit_for_bit(radius, scale):
     row) equals GetRadius to the bit, for values no float sum represents
     exactly and every scale its guard tells apart: no tolerance. The
     independent reference is GetRadius' PYTHON arithmetic (the frozen
-    oracle_app_getters body over the fields as read; its answer recorded
-    in tests/fixtures/getter_vectors.json.gz), since GetRadius itself is a
-    C getter (Stage 7b Task 4 review N1)."""
-    from tests.helpers.oracle_app_getters import ObjectClass_GetRadius
+    oracle_app_getters body over the fields as read, deleted by hygiene
+    slice 2.11; its answer recorded in tests/fixtures/getter_vectors.json.gz),
+    since GetRadius itself is a C getter (Stage 7b Task 4 review N1)."""
     a = _ship(radius)
     a.SetScale(scale)
-    (want,) = bv.unhex(bv.reference(
-        "getter", bv.case_name(),
-        lambda: [ObjectClass_GetRadius(a)]))
+    (want,) = bv.unhex(bv.reference("getter", bv.case_name()))
     assert want.hex() == a.GetRadius().hex()
     before = _h._test_radius_row_reads()
     got = _h._test_read_radius(a)

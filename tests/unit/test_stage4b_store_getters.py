@@ -5,9 +5,10 @@ design.md §2.2-§2.3 and §3. ``ObjectClass.GetWorldLocation``,
 ``GetTranslate``, the six ``GetWorld*TG``, ``GetWorldRotation`` and
 ``GetRotation`` are fixed-function C getters (native/src/host/methods/object.def,
 ``_dauntless_host.install_fixed_getter``) reading the native transform store
-by ``_xform``. Their Python bodies are deleted; the frozen copies'
-(tests/helpers/oracle_app_getters.py) outcomes are recorded in
-tests/fixtures/getter_vectors.json.gz (tests/helpers/answer_stream.py).
+by ``_xform``. Their Python bodies are deleted; their frozen copies'
+outcomes (tests/helpers/oracle_app_getters.py, deleted by hygiene slice
+2.11) are recorded in tests/fixtures/getter_vectors.json.gz
+(tests/helpers/answer_stream.py).
 
 The differential: on every engine ObjectClass subclass that inherits a
 getter, and on real objects of the kinds the engine builds (ships, planets,
@@ -33,7 +34,6 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import ObjectClass
 from engine.appc.transform_store import StaleHandleError
 from tests.helpers import answer_stream as ans
-from tests.helpers import oracle_app_getters as oracle
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine, _recorded_classes)
 
@@ -92,15 +92,10 @@ def _subst(obj):
              "transform handle (<own>)"),)
 
 
-def _py(name, obj):
-    """The frozen body's outcome (recording only)."""
-    return lambda: _outcome(oracle.STORE_GETTERS[name], obj)
-
-
 def _assert_same(obj, where):
     for name in _GETTERS:
         sub = _subst(obj)
-        py = ans.want(name, _py(name, obj), subst=sub)
+        py = ans.want(name, subst=sub)
         # As a method call, unbound through the class, and bound: the same.
         for how, call in (("method", operator.methodcaller(name)),
                           ("unbound", lambda o: getattr(type(o), name)(o)),
@@ -227,9 +222,7 @@ def test_negation_flips_the_sign_bit_as_python_does():
     _h.transform_set_rotation(*o._xform, rot)
     for name in ("GetWorldBackwardTG", "GetWorldDownTG", "GetWorldLeftTG"):
         got = getattr(o, name)()
-        ans.hold(name, [_bits(getattr(got, s)) for s in _POINT_SLOTS],
-                 lambda: [_bits(getattr(oracle.STORE_GETTERS[name](o), s))
-                          for s in _POINT_SLOTS])
+        ans.hold(name, [_bits(getattr(got, s)) for s in _POINT_SLOTS])
     left = o.GetWorldLeftTG()
     assert float.hex(left.x) == float.hex(-0.0)
     assert float.hex(left.y) == float.hex(0.0)
@@ -364,5 +357,5 @@ def test_an_assignment_on_the_class_steers_every_caller(name, monkeypatch):
     assert operator.methodcaller(name)(s) is marker
     monkeypatch.undo()
     assert ObjectClass.__dict__[name] is installed
-    ans.hold(name, _outcome(operator.methodcaller(name), s), _py(name, s),
+    ans.hold(name, _outcome(operator.methodcaller(name), s),
              subst=_subst(s))

@@ -1,8 +1,9 @@
 """THE VISUAL RECORD, natively (native/src/host/torpedoes_native.cc; C
 runtime phase 2, T20 slice 20-I2a, Ruling T20-9 I2-3): the C record against
-the frozen Python it replaced (tests/helpers/oracle_torpedo_visual.py; its
-answers recorded in tests/fixtures/torpedo_visual_vectors.json.gz,
-tests/helpers/answer_stream.py), the values and the order of every read
+the frozen Python it replaced (its answers recorded in
+tests/fixtures/torpedo_visual_vectors.json.gz, tests/helpers/
+answer_stream.py; the copy, tests/helpers/oracle_torpedo_visual.py, deleted
+by hygiene slice 2.11), the values and the order of every read
 (CC-5), and the bare torpedo's record.
 The render goldens and the feed differential (tests/host/
 test_native_torpedo_feed.py) pin what the feed draws from it."""
@@ -20,7 +21,6 @@ pytestmark = pytest.mark.skipif(
     reason="needs the native host module with the C visual record")
 
 from tests.helpers import answer_stream as ans  # noqa: E402
-from tests.helpers import oracle_torpedo_visual as oracle  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -111,8 +111,7 @@ _SHAPES = {
 @pytest.mark.parametrize("shape", sorted(_SHAPES))
 def test_the_c_record_is_the_frozen_python(shape):
     t = _torp(**_SHAPES[shape])
-    ans.hold("the record", _norm(_h.test_torpedo_visual_record(t)),
-             lambda: _norm(oracle._torp_visual_record(t)))
+    ans.hold("the record", _norm(_h.test_torpedo_visual_record(t)))
 
 
 class _Logged:
@@ -165,7 +164,7 @@ def test_the_reads_are_made_in_the_python_order(raise_at, monkeypatch):
         finally:
             monkeypatch.setattr(paths, "game_asset", real)
     got = side(_h.test_torpedo_visual_record)
-    ans.hold("the reads", got, lambda: side(oracle._torp_visual_record))
+    ans.hold("the reads", got)
     assert got[1], "nothing was read"
 
 
@@ -176,21 +175,18 @@ def test_a_base_exception_in_a_colour_read_is_not_swallowed():
             raise KeyboardInterrupt
 
     t = _torp(_glow_color=Interrupting())
-    for fn in (_h.test_torpedo_visual_record, oracle._torp_visual_record):
-        with pytest.raises(KeyboardInterrupt):
-            fn(t)
+    with pytest.raises(KeyboardInterrupt):
+        _h.test_torpedo_visual_record(t)
 
 
 def test_the_bare_torpedos_record_is_one_held_tuple():
     from engine.appc.projectiles import Torpedo
     default = _h.torpedo_default_visual()
-    ans.hold("the default", _norm(default),
-             lambda: _norm(oracle.DEFAULT_TORPEDO_VISUAL))
+    ans.hold("the default", _norm(default))
     assert _h.torpedo_default_visual() is default
     t = Torpedo()
     assert t.__dict__["_vis_native"] is default
-    ans.hold("the bare record", _norm(_h.test_torpedo_visual_record(t)),
-             lambda: _norm(oracle._torp_visual_record(t)))
+    ans.hold("the bare record", _norm(_h.test_torpedo_visual_record(t)))
     assert _norm(_h.test_torpedo_visual_record(t)) == _norm(default)
 
 

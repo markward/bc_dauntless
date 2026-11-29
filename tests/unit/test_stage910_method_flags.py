@@ -4,7 +4,9 @@ docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §4.1, §4.2
 A2, §15 items 10, 12 and 15; our design).
 
 ``_method_flag(value, name)`` (C since Task 20 slice 20-B1; the Python
-reference is frozen in tests/helpers/method_flag_oracle.py) says, from
+reference, frozen in tests/helpers/method_flag_oracle.py until hygiene
+slice 2.11, has its answers recorded in
+tests/fixtures/class_fact_vectors.json.gz) says, from
 `value`'s CLASS, what ``callable(getattr(value, name, None))`` is: METHOD_NONE (0, nothing
 callable), METHOD_CLASS (1, a class-level plain function or a callable that
 is no descriptor) or METHOD_ASK (2, decided by Python every time: the class
@@ -33,13 +35,12 @@ import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
 from tests.helpers import answer_stream as ans
-from tests.helpers import method_flag_oracle as oracle
 from tests.helpers.row_read import get as _get_row
 from engine.appc.ai import (ConditionScript, PlainAI, PreprocessingAI,
                             TGCondition, _AIScriptInstance)
 from tests.helpers import ai_fields
 
-NONE, CLASS, ASK = oracle.METHOD_NONE, oracle.METHOD_CLASS, oracle.METHOD_ASK
+NONE, CLASS, ASK = 0, 1, 2
 FOCUS = ("GotFocus", "LostFocus")
 ACTIVATION = ("Activate", "Deactivate")
 
@@ -63,17 +64,30 @@ def _get(obj, key):
     return _get_row(handle_of(obj), key)
 
 
+def _flag(value, name):
+    """The C flag (ai_mutators.cc `method_flag`), read through the test-only
+    `_h._test_method_flags`."""
+    return _h._test_method_flags(value, name)[0]
+
+
+def _damage_event(inst):
+    """The C SelectTarget gate's flag (ai_mutators.cc `damage_event_flag`)
+    for `inst`, as a preprocessing instance's write makes it."""
+    n = PreprocessingAI()
+    ai_fields.set(n, "_preprocessing_instance", inst)
+    return _get(n, "ain_pre_inst_damage_event")
+
+
 # ── the flag ──────────────────────────────────────────────────────────────
 # The rule tests in this section and the SDK-corpus section below assert on
-# the frozen oracle alone (tests/helpers/method_flag_oracle.py): on their own
-# they say nothing about production. They reach the C flags only through the
-# agreement tests further down (`_assert_twins_agree`: every stock class,
-# the synthetic classes, the foreign metatypes), which run the same classes
-# through `_h._test_method_flags`. Deleting an agreement case leaves a rule
-# test pinning only test code.
+# the C flag (`_flag`, `_damage_event`); until hygiene slice 2.11 they
+# asserted on the frozen Python rule, whose answers the agreement tests
+# further down (`_assert_twins_agree`: every stock class, the synthetic
+# classes, the foreign metatypes) hold the C to, recorded.
 
 def test_the_three_values():
-    assert (NONE, CLASS, ASK) == (0, 1, 2)
+    assert (_flag(_Neither(), "GotFocus"), _flag(_Both(), "GotFocus"),
+            _flag(_Dynamic(), "GotFocus")) == (NONE, CLASS, ASK) == (0, 1, 2)
 
 
 class _Both:
@@ -135,19 +149,19 @@ class _InheritsBool(_Truthy):
     (_Dynamic, ASK), (_Intercepting, ASK), (_InheritsBool, ASK),
     (object, NONE)])
 def test_the_rule(cls, expected):
-    assert oracle._method_flag(cls(), "GotFocus") == expected
+    assert _flag(cls(), "GotFocus") == expected
 
 
 def test_none_has_no_method():
     """None is the absent instance: NONE, whatever NoneType defines."""
-    assert oracle._method_flag(None, "GotFocus") == NONE
+    assert _flag(None, "GotFocus") == NONE
 
 
 def test_the_data_bag_asks_python():
     """`_AIScriptInstance` answers every public name through `__getattr__`."""
     bag = _AIScriptInstance(None)
     for name in FOCUS + ACTIVATION:
-        assert oracle._method_flag(bag, name) == ASK
+        assert _flag(bag, name) == ASK
 
 
 def test_an_instance_level_method_is_not_seen():
@@ -155,7 +169,7 @@ def test_an_instance_level_method_is_not_seen():
     decides."""
     o = _Neither()
     o.LostFocus = lambda: None
-    assert oracle._method_flag(o, "LostFocus") == NONE
+    assert _flag(o, "LostFocus") == NONE
 
 
 def test_the_damage_event_flag_keeps_its_rule():
@@ -167,8 +181,8 @@ def test_the_damage_event_flag_keeps_its_rule():
 
         def __bool__(self):
             return False
-    assert oracle._damage_event_flag(Gate()) == oracle.DAMAGE_EVENT_CLASS
-    assert oracle._method_flag(Gate(), "DamageEvent") == ASK
+    assert _damage_event(Gate()) == CLASS
+    assert _flag(Gate(), "DamageEvent") == ASK
 
 
 # ── the SDK corpus ────────────────────────────────────────────────────────
@@ -216,8 +230,7 @@ def test_every_sdk_class_flag_matches_callable_getattr(module_name):
         inst = _bare(cls)
         for name in FOCUS + ACTIVATION + ("Update", "Reset"):
             expected = CLASS if callable(getattr(cls, name, None)) else NONE
-            assert oracle._method_flag(inst, name) == expected, (
-                cls.__name__, name)
+            assert _flag(inst, name) == expected, (cls.__name__, name)
 
 
 def test_the_corpus_sees_both_kinds_of_hook():
@@ -228,7 +241,7 @@ def test_the_corpus_sees_both_kinds_of_hook():
     for module_name in _sdk_modules():
         for cls in _classes_of(module_name):
             for name in seen:
-                if oracle._method_flag(_bare(cls), name) == CLASS:
+                if _flag(_bare(cls), name) == CLASS:
                     seen[name].add(module_name)
     assert seen["GotFocus"] and seen["LostFocus"]
     assert {"Conditions.ConditionFacingToward",
@@ -243,7 +256,8 @@ def test_the_corpus_sees_both_kinds_of_hook():
 # ── the three copies of the rule agree (A+B review M-3) ───────────────────
 # The method-presence rule has three implementations, each with its own
 # tests: the frozen oracle's `_method_flag` / `_class_method_flag` (Python,
-# the reference), ai_mutators.cc's `method_flag` (the B5 mutators' kept-instance
+# the reference; its answers recorded, the oracle deleted by hygiene slice
+# 2.11), ai_mutators.cc's `method_flag` (the B5 mutators' kept-instance
 # writes) and condition_edges.cc's `instance_method_state` (the edges'
 # narrow "provably nothing to call" proof before a skip). The C pair is
 # read through the test-only `_h._test_method_flags(value, name)`. Agreement:
@@ -290,8 +304,7 @@ def _flag_label(value, name):
 def _assert_twins_agree(value, name):
     """The C flag is the frozen rule's recorded answer; the edge state is
     the narrow proof's."""
-    py = ans.want(_flag_label(value, name),
-                  lambda: oracle._method_flag(value, name))
+    py = ans.want(_flag_label(value, name))
     c_flag, state = _h._test_method_flags(value, name)
     where = (type(value).__name__, name)
     assert c_flag == py, where
@@ -360,7 +373,7 @@ def test_a_non_callable_class_attribute_is_the_stale_exception():
 
 
 # ── a metatype other than `type` (Task 20 slice 20-B1) ────────────────────
-# The C flags read such a class with the oracle's statements (`__mro__`,
+# The C flags read such a class with the Python rule's statements (`__mro__`,
 # `__dict__`, `in`, the item read), where they used to call the Python
 # rule: the copies must still agree, and a metaclass's error must still
 # propagate from both.
@@ -440,8 +453,7 @@ def test_a_foreign_metatype_keeps_the_rule(cls, expected):
     """Each twin of a `test_the_rule` class reaches its statement-path
     branch (the last `callable` test, an own `__getattribute__`, the
     `__len__` read) and keeps its ordinary-class answer."""
-    assert oracle._method_flag(cls(), "GotFocus") == expected
-    assert _h._test_method_flags(cls(), "GotFocus")[0] == expected
+    assert _flag(cls(), "GotFocus") == expected
 
 
 @pytest.mark.parametrize("cls", _FOREIGN, ids=lambda c: c.__name__)
@@ -452,30 +464,27 @@ def test_the_three_copies_agree_on_a_foreign_metatype(cls):
 
 def test_a_foreign_metatype_reaches_every_flag_value():
     """The foreign cases are not all one answer (each value is reached)."""
-    got = {oracle._method_flag(cls(), "GotFocus") for cls in _FOREIGN}
+    got = {_flag(cls(), "GotFocus") for cls in _FOREIGN}
     assert got == {NONE, CLASS, ASK}
 
 
 @pytest.mark.parametrize("cls", _FOREIGN, ids=lambda c: c.__name__)
 def test_the_damage_event_flag_on_a_foreign_metatype(cls):
     """The SelectTarget gate's flag (a preprocessing instance's write) is
-    the oracle's `_damage_event_flag`, and the focus flags its
-    `_method_flag`, for a class the C fast path cannot read."""
+    the frozen `_damage_event_flag`'s answer, and the focus flags its
+    `_method_flag`'s (recorded), for a class the C fast path cannot
+    read."""
     n = PreprocessingAI()
     inst = cls()
     ai_fields.set(n, "_preprocessing_instance", inst)
     assert _get(n, "ain_pre_inst_damage_event") == ans.want(
-        "damage event " + cls.__name__,
-        lambda: oracle._damage_event_flag(inst))
-    assert _focus(n) == (
-        ans.want(_flag_label(inst, "GotFocus"),
-                 lambda: oracle._method_flag(inst, "GotFocus")),
-        ans.want(_flag_label(inst, "LostFocus"),
-                 lambda: oracle._method_flag(inst, "LostFocus")))
+        "damage event " + cls.__name__)
+    assert _focus(n) == (ans.want(_flag_label(inst, "GotFocus")),
+                         ans.want(_flag_label(inst, "LostFocus")))
 
 
 def test_the_foreign_damage_event_cases_reach_every_value():
-    got = {oracle._damage_event_flag(cls()) for cls in _FOREIGN}
+    got = {_damage_event(cls()) for cls in _FOREIGN}
     assert got == {NONE, CLASS, ASK}
 
 
@@ -483,11 +492,9 @@ def test_a_metaclass_error_propagates_from_both_flag_copies():
     v = _MetaRaising()
     for name in _TWIN_NAMES:
         with pytest.raises(LookupError, match="no __mro__ here"):
-            oracle._method_flag(v, name)
-        with pytest.raises(LookupError, match="no __mro__ here"):
             _h._test_method_flags(v, name)
     with pytest.raises(LookupError, match="no __mro__ here"):
-        oracle._damage_event_flag(v)
+        _damage_event(v)
 
 
 def test_a_metaclass_error_writes_no_instance():

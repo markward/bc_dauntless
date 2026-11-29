@@ -6,7 +6,8 @@
 // `combat_set_i` (the deleted `_push_extras` loop), moved out statement for
 // statement (CC-5): the facts a row's kernels read by what the class IS
 // (Stage 3e spec §3; the Appc contract: no override and no patch is
-// obeyed). The deleted Python is frozen in tests/helpers/oracle_class_facts.py.
+// obeyed). The deleted Python's answers are recorded test vectors
+// (tests/fixtures/class_fact_vectors.json.gz).
 //
 //   * An Object row, in the deleted dict's order:
 //       is_meta_nebula   isinstance(obj, MetaNebula)

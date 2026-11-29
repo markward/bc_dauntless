@@ -91,7 +91,6 @@ from engine.appc import ai_driver
 from engine.appc.ai import PlainAI, TGCondition
 from engine.appc import native_combat as nc
 from tests.helpers import answer_stream as ans
-from tests.helpers import oracle_class_facts
 from tests.helpers import sdk_ai_world
 from tests.helpers import ai_fields
 
@@ -211,16 +210,16 @@ def _normalise(calls):
             # the C entry replaced, not the row's fields.
             # The VALUES in the pinned sequence are the frozen oracle's
             # (its dict for the row's object, recorded in
-            # tests/fixtures/class_fact_vectors.json.gz), and the facts C
+            # tests/fixtures/class_fact_vectors.json.gz; the oracle,
+            # tests/helpers/oracle_class_facts.py, was deleted by hygiene
+            # slice 2.11), and the facts C
             # wrote are checked against them here, at the call's own row
             # read (T20 slice 20-Xb fix round 1; 20-G5a review X M-5:
             # before, a C mutant writing a wrong fact passed this file;
             # test_class_facts_native's differential pins them too).
             o, h = args
             result, written = result
-            facts = ans.plain(ans.want(
-                "flags " + type(o).__qualname__,
-                lambda: oracle_class_facts._flags(o, h)))
+            facts = ans.plain(ans.want("flags " + type(o).__qualname__))
             held = [k for k in facts if k in written]
             assert held, sorted(facts)
             for k in held:

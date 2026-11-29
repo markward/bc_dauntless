@@ -267,9 +267,9 @@ def test_fire_dumb_is_a_noop_during_drive():
     # Past the hold the bank's dumb fire is its native Fire: what it fires
     # and counts are what the frozen Python route gave (each from the same
     # state: the C first, then the bank stopped and the frozen copy; its
-    # answer recorded in tests/fixtures/sdk_route_vectors.json.gz).
+    # answer recorded in tests/fixtures/sdk_route_vectors.json.gz, the copy
+    # deleted by hygiene slice 2.11).
     from tests.helpers import answer_stream as ans
-    from tests.helpers import oracle_sdk_routes
 
     def delta(fire):
         c0 = nc.counts()
@@ -282,8 +282,7 @@ def test_fire_dumb_is_a_noop_during_drive():
     got = delta(lambda: route(bank))
     assert got[2] == 1 and got[0]["beam_edge"] == 1, got
     bank.StopFiring()
-    ans.hold("the dumb fire", got,
-             lambda: delta(lambda: oracle_sdk_routes.k1_dumb_fire(bank)))
+    ans.hold("the dumb fire", got)
     with pytest.raises(NotImplementedError):
         w.FireDumb(0, 1)                # Weapon's C Fire, never the override
     assert calls == []

@@ -23,8 +23,9 @@ namespace dauntless::host::method_getters::detail {
 // ── The row and dict getters (Stage 4b Task 3) ────────────────────────────
 // ObjectClass.GetRadius, PhysicsObjectClass.GetVelocityTG / GetVelocity /
 // GetAccelerationTG, ShipClass.IsDoingInSystemWarp / IsCloaked and
-// CloakingSubsystem.IsCloaked, each exactly its deleted body (frozen in
-// tests/helpers/oracle_app_getters.py) over the reads above: the same
+// CloakingSubsystem.IsCloaked, each exactly its deleted body (its
+// answers recorded in tests/fixtures/getter_vectors.json.gz) over the
+// reads above: the same
 // operations in the same order, the same exceptions. The callees a body
 // named as module globals (`TGPoint3`, `math.isfinite`) are taken once and
 // held (the host's own point_copy is never fetched by name: checkpoint A
@@ -301,7 +302,7 @@ PyObject* ship_is_cloaked(PyObject* self, PyObject*) {
 // ── The death family (Stage 4b Task 4) ─────────────────────────────────────
 // DamageableObject.IsDead / IsDying / GetLifeTime over the C++-owned `_dead`,
 // `_dying`, `_life_time` (OwnedScalar bool, bool, float), each exactly its
-// deleted body (oracle_app_getters.py DEATH_GETTERS): the same reads in the
+// deleted body (recorded in getter_vectors.json.gz): the same reads in the
 // same order, each truth tested once, as the bytecode does
 // (POP_JUMP_IF_TRUE / _FALSE), and `_life_time` not read when `_dying` is
 // true.
@@ -384,7 +385,7 @@ PyObject* get_life_time(PyObject* self, PyObject*) {
 }
 
 // ── Torpedo.GetTargetID (Stage 7b Task 5 review M1) ─────────────────────────
-// Exactly its deleted body (oracle_app_getters.py Torpedo_GetTargetID), in
+// Exactly its deleted body (recorded in getter_vectors.json.gz), in
 // order: `target = self._target_ship` (the torpedo record's, C runtime
 // phase 2 Task 11c: torpedoes_native.h), then
 // `import App; return App.NULL_ID` for None (the import and the attribute

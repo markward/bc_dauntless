@@ -804,8 +804,8 @@ PyObject* py_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // feed (torpedo_feed.h) draws from it that is not per-frame state, colours
 // UNDIMMED, textures resolved now. Statement for statement the deleted
 // native_combat._color_tuple / _resolve_game_texture / _torp_visual_record
-// (frozen in tests/helpers/oracle_torpedo_visual.py, the differential's
-// reference): the elements in the tuple's order, each attribute read where
+// (its answers recorded in tests/fixtures/torpedo_visual_vectors.json.gz,
+// the differential's reference): the elements in the tuple's order, each attribute read where
 // the Python read it (the glow sizes twice: their own slots, then max()),
 // engine.paths.game_asset called by name (callout.h).
 

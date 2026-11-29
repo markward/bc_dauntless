@@ -24,7 +24,6 @@ import _dauntless_host as _h
 
 from engine.appc import ai
 from engine.appc import native_combat as nc
-from tests.helpers import method_flag_oracle as oracle
 from engine.appc.ai import (ArtificialIntelligence, BuilderAI, ConditionalAI,
                             ConditionScript, PlainAI, PreprocessingAI,
                             PriorityListAI, RandomAI, SequenceAI, TGCondition)
@@ -222,67 +221,4 @@ def test_reset_lets_go_of_a_class_a_plan_saw():
     _h.aitree_kind_cache_clear()    # the plan's kind_of (the test reset's)
     gc.collect()
     assert ref() is None
-
-
-# ── The hooks and method flags the R3 projection cannot see (A2 review M1) ──
-# R3's projection drops every row key Task A2 added, so the hook kinds, the
-# focus / activate flags and the moved names' writes are pinned here,
-# against today's per-class rules, for fresh rows and the FedAttack /
-# NonFedAttack built trees.
-
-def _want_cond_hook(cls):
-    names = ("SetActive", "SetInactive")
-    for k, owner in enumerate((TGCondition, ConditionScript)):
-        if all(oracle._class_attr(cls, n) is owner.__dict__[n] for n in names):
-            return k
-    return 2
-
-
-def _focus_instance(n):
-    """aitree's focus_instance_of: `_script_instance` when not None, else
-    `_preprocessing_instance`."""
-    inst = getattr(n, "_script_instance", None) if isinstance(
-        n, PlainAI) else None
-    if inst is None and isinstance(n, PreprocessingAI):
-        inst = n._preprocessing_instance
-    return inst
-
-
-def _check_row_flags(o):
-    row = _h.combat_dump(_slot(o))
-    if isinstance(o, TGCondition):
-        assert row["cond_hook"] == _want_cond_hook(type(o))
-        assert row["cond_active"] == int(o._active)
-        inst = o._instance if isinstance(o, ConditionScript) else None
-        assert row["cond_inst_set"] == (inst is not None)
-        assert row["cond_inst_addr"] == (0 if inst is None else id(inst))
-        assert row["cond_inst_activate"] == oracle._method_flag(inst, "Activate")
-        assert row["cond_inst_deactivate"] == oracle._method_flag(
-            inst, "Deactivate")
-        return
-    focus = _focus_instance(o)
-    assert row["ain_focus_got"] == oracle._method_flag(focus, "GotFocus")
-    assert row["ain_focus_lost"] == oracle._method_flag(focus, "LostFocus")
-    script = o._script_instance if isinstance(o, PlainAI) else None
-    assert row["ain_script_inst_set"] == (script is not None)
-    assert row["ain_script_inst_addr"] == (0 if script is None else id(script))
-
-
-@pytest.fixture
-def _game():
-    import App
-    from engine.core.game import Game, Episode, Mission, _set_current_game
-    from tests.helpers import sdk_ai_world
-    mission = Mission()
-    mission.SetScript("tests.unit.test_row_plan")
-    episode = Episode()
-    episode.SetCurrentMission(mission)
-    game = Game()
-    game.SetCurrentEpisode(episode)
-    _set_current_game(game)
-    App.g_kSetManager._sets.clear()
-    yield
-    sdk_ai_world.retire_previous_side()
-    _set_current_game(None)
-    App.g_kSetManager._sets.clear()
 

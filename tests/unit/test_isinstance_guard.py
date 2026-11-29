@@ -202,7 +202,8 @@ ALLOW = {
             "Python) is read by its x / y / z attributes, no record"),
     # THE CLASS FACTS (class_facts.cc; T20 slice 20-G5a, decision G5-1): the
     # deleted `_flags`' isinstance facts, asked of Python as it asked them
-    # (the same order; tests/helpers/oracle_class_facts.py). Each answer IS
+    # (the same order; its answers are tests/fixtures/class_fact_vectors.
+    # json.gz, its frozen copy deleted by hygiene slice 2.11). Each answer IS
     # the fact written; the only read after one is has_posed_parts' posed
     # flag, whose pose state is found by articulation's own record lookup of
     # the ship (srec: its real type), never by this test.

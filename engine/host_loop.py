@@ -7201,7 +7201,8 @@ def _process_object_deletions() -> None:
     flagged is one native read. Otherwise each set's flagged identifiers are
     read WHEN THE PASS REACHES THE SET, in slot order, as the old walk of its
     members did, so an object a handler flags in a set not reached yet goes
-    this pass (the frozen oracle: tests/helpers/oracle_host_walks.py)."""
+    this pass (the old walk's answers: recorded test vectors,
+    tests/fixtures/sdk_route_vectors.json.gz)."""
     from engine.appc import set_index
     if not set_index.delete_me_pending():
         return

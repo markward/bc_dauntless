@@ -32,22 +32,18 @@ _NAMED_ORACLES = frozenset()
 #: oracle_part_pose.py, oracle_part_slots.py and oracle_subsystem_mount.py;
 #: 18 after slice 2.10 deleted the sensor oracles, oracle_sensor_detection.py,
 #: oracle_sensor_occlusion.py, oracle_sensor_bands.py,
-#: oracle_sensor_contacts.py and oracle_perception.py).
+#: oracle_sensor_contacts.py and oracle_perception.py; 10 after slice 2.11
+#: deleted the getter, fact and route oracles, oracle_app_getters.py,
+#: oracle_slot_getters.py, oracle_class_facts.py, method_flag_oracle.py,
+#: oracle_globals.py, oracle_host_walks.py, oracle_sdk_routes.py and
+#: oracle_torpedo_visual.py).
 #: Shrink only.
 _ORACLES_LEFT = frozenset({
     "tests/helpers/cloak_warp_oracle.py",
     "tests/helpers/debris_spawn_oracle.py",
-    "tests/helpers/method_flag_oracle.py",
     "tests/helpers/nebula_radiation_oracle.py",
-    "tests/helpers/oracle_app_getters.py",
-    "tests/helpers/oracle_class_facts.py",
     "tests/helpers/oracle_collisions.py",
-    "tests/helpers/oracle_globals.py",
-    "tests/helpers/oracle_host_walks.py",
     "tests/helpers/oracle_rocks.py",
-    "tests/helpers/oracle_sdk_routes.py",
-    "tests/helpers/oracle_slot_getters.py",
-    "tests/helpers/oracle_torpedo_visual.py",
     "tests/helpers/proximity_oracle.py",
     "tests/helpers/rock_breakup_oracle.py",
     "tests/helpers/rock_death_oracle.py",
@@ -84,7 +80,7 @@ def test_no_stale_entry():
 
 
 #: The list's ceiling: it only goes down (a retiring slice lowers it).
-_CEILING = 18
+_CEILING = 10
 
 
 def test_the_list_only_shrinks():

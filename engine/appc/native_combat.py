@@ -1031,8 +1031,9 @@ drain = _h.combat_drain
 # class_facts.h; decision G5-1): the deleted `_flags` (an Object row's
 # isinstance facts, a Subsystem row's per-type answers) and its per-class
 # functions (`_weapon_kind_of_class`, `_warp_in_kind`, `_is_repair_bay`,
-# `_power_kind`, `_dmg_class`) with their caches, frozen in
-# tests/helpers/oracle_class_facts.py. THE PUSH's first statement
+# `_power_kind`, `_dmg_class`) with their caches; their answers are
+# recorded test vectors (tests/fixtures/class_fact_vectors.json.gz). THE
+# PUSH's first statement
 # (row_register.h) writes them; `_h.weapon_kind_of_class(cls)` answers a class's weapon kind;
 # reset() empties their memo (`_h.class_facts_forget`).
 
@@ -1260,8 +1261,8 @@ push_player = _h.player_push
 # is cleared). What stays here is name bindings: the visual record is C too
 # (torpedoes_native.cc THE VISUAL RECORD; T20 slice 20-I2a, the deleted
 # DEFAULT_TORPEDO_VISUAL / _color_tuple / _resolve_game_texture /
-# _torp_visual_record / torpedo_visual_changed frozen in tests/helpers/
-# oracle_torpedo_visual.py).
+# _torp_visual_record / torpedo_visual_changed's answers recorded test
+# vectors, tests/fixtures/torpedo_visual_vectors.json.gz).
 
 _StaleReferent = _h.TorpedoStaleReferent
 torpedo_table_mark_dirty = _h.torpedo_table_mark_dirty
@@ -1485,7 +1486,8 @@ def k1_tractor_start(system, target, offset) -> None:
 # M8.1, M8.6) are C since T20 slice 20-Z2 A4 (native/src/host/
 # k1_sdk_routes.h): weapons_native.cc's methods call them directly. Their
 # deleted Python (_sdk_leaf, _handle_of, _weapon_ship, k1_dumb_fire,
-# k1_fire, k1_can_fire) is frozen in tests/helpers/oracle_sdk_routes.py.
+# k1_fire, k1_can_fire) is gone; its answers are recorded test vectors
+# (tests/fixtures/sdk_route_vectors.json.gz).
 
 
 #: engine.appc.tractor.advance_tractors(ships, dt): one native step of the

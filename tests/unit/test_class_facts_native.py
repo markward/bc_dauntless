@@ -5,7 +5,8 @@ What native_combat's `_flags` computed at every registration and pushed
 through `combat_set_i` (the deleted `_push_extras` loop) is computed and
 written by C in the loop's place (`_push_extras`' first statement), with
 the same isinstance order and the same MRO reads. The deleted Python was
-frozen in tests/helpers/oracle_class_facts.py; its answers are recorded in
+frozen in tests/helpers/oracle_class_facts.py (deleted by hygiene slice
+2.11); its answers are recorded in
 tests/fixtures/class_fact_vectors.json.gz (tests/helpers/answer_stream.py):
 every row class's facts and every engine subsystem class's per-type answers
 are held to them, over values that differ from class to class (a fact read
@@ -24,7 +25,6 @@ from _dauntless_host import handle_of
 from engine.appc import native_combat as nc
 from tests.helpers import answer_stream as ans
 from tests.helpers import art_members
-from tests.helpers import oracle_class_facts as oracle
 from tests.helpers import sub_members
 
 #: The facts a row holds, in the deleted dict's order. (The dict's
@@ -54,7 +54,6 @@ def _answers(request):
 def _live():
     nc.reset()
     nc.configure({})
-    oracle.reset()
     yield
     nc.drain()
     nc.reset()
@@ -66,21 +65,10 @@ def _row_facts(obj):
     over the frozen dict's keys in its order less the deleted facts (which
     the row must not hold)."""
     h = handle_of(obj)
-    want = ans.plain(ans.want(
-        "facts " + _qualname(type(obj)),
-        lambda: {k: v for k, v in oracle._flags(obj, h).items()
-                 if k not in DELETED_FACTS}))
+    want = ans.plain(ans.want("facts " + _qualname(type(obj))))
     row = _h.combat_dump(h)
     assert not DELETED_FACTS & set(row), sorted(DELETED_FACTS & set(row))
     return {k: row[k] for k in want}, want
-
-
-def _oracle_answers(cls):
-    return {"weapon_kind": oracle._weapon_kind_of_class(cls),
-            "dmg_class": oracle._dmg_class(cls),
-            "power_kind": oracle._power_kind(cls),
-            "is_repair_bay": oracle._is_repair_bay(cls),
-            "warp_in_kind": oracle._warp_in_kind(cls)}
 
 
 def _wing_pose(deg):
@@ -235,16 +223,6 @@ def test_the_python_class_fact_code_is_gone():
         assert not hasattr(nc, name), name
 
 
-def test_the_oracle_holds_its_own_kind_ids():
-    """CC-2 (fix round 1, review X m6): the frozen oracle names no live
-    native_combat name (20-Z may delete `_kind` / `_KIND_SHIFT`): its kind
-    ids are its own, equal to the build's."""
-    assert oracle._kind is not nc._kind
-    assert oracle._KIND_SHIFT == _h.COMBAT_KIND_SHIFT
-    for name in ("Object", "Subsystem", "AiNode", "Condition"):
-        assert oracle._kind(name) == dict(_h.combat_kinds())[name]
-
-
 # ── The rows: C against the frozen Python ───────────────────────────────────
 
 def test_every_row_class_holds_the_frozen_facts_over_distinct_values():
@@ -288,8 +266,7 @@ def test_every_engine_subsystem_class_answers_as_the_frozen_python():
                if "<locals>" not in c.__qualname__] + [ObjectClass, object]
     values = {k: set() for k in CLASS_ANSWERS}
     for cls in classes:
-        want = ans.plain(ans.want("answers " + _qualname(cls),
-                                  lambda: _oracle_answers(cls)))
+        want = ans.plain(ans.want("answers " + _qualname(cls)))
         assert _h.test_class_facts_of_class(cls) == want, cls
         assert _h.weapon_kind_of_class(cls) == want["weapon_kind"], cls
         for k, v in want.items():
@@ -298,8 +275,6 @@ def test_every_engine_subsystem_class_answers_as_the_frozen_python():
 
 
 def test_a_non_class_raises_issubclass_s_type_error():
-    with pytest.raises(TypeError, match="issubclass"):
-        oracle._weapon_kind_of_class(5)
     with pytest.raises(TypeError, match="issubclass"):
         _h.weapon_kind_of_class(5)
 
@@ -314,7 +289,6 @@ def test_a_row_of_no_fact_kind_is_written_nothing():
     nc.register(prop, "Property")
     for obj in (SetClass(), TorpedoAmmoType("Facts photon"), prop):
         h = handle_of(obj)
-        assert oracle._flags(obj, h) == {}
         before = _h.combat_dump(h)
         _h.class_facts_write(obj, h)
         assert _h.combat_dump(h) == before, type(obj).__name__

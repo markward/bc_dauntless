@@ -6,9 +6,10 @@ design.md §2.2-§2.3 and §3. ``ObjectClass.GetRadius``,
 ``GetAccelerationTG``, ``ShipClass.IsDoingInSystemWarp`` / ``IsCloaked`` and
 ``CloakingSubsystem.IsCloaked`` are fixed-function C getters
 (native/src/host/methods/*.def, ``c_getters.install``). Their
-Python bodies are deleted; the frozen copies' (tests/helpers/
-oracle_app_getters.py ``ROW_GETTERS``) outcomes are recorded in
-tests/fixtures/getter_vectors.json.gz (tests/helpers/answer_stream.py).
+Python bodies are deleted; their frozen copies' outcomes
+(tests/helpers/oracle_app_getters.py ``ROW_GETTERS``, deleted by hygiene
+slice 2.11) are recorded in tests/fixtures/getter_vectors.json.gz
+(tests/helpers/answer_stream.py).
 
 The differential, in four modes: configured; pre-configure (built before
 the first configure(), so no row yet and their owned values sit in
@@ -38,7 +39,6 @@ from engine.appc import native_combat as nc
 from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass, PhysicsObjectClass
 from tests.helpers import answer_stream as ans
-from tests.helpers import oracle_app_getters as oracle
 from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine, _recorded_classes)
@@ -96,17 +96,12 @@ def _outcome(call, obj):
                 getattr(e, "obj", None) is obj)
 
 
-def _py(key, obj):
-    """The frozen body's outcome (recording only)."""
-    return lambda: _outcome(oracle.ROW_GETTERS[key], obj)
-
-
 def _assert_same(obj, key, where):
     """The C getter's outcome, three ways, is the frozen body's recorded
     one (an object by type and value: canonical); the method call's raw
     outcome is returned."""
     _cls, name = key
-    py = ans.want("%s.%s" % key, _py(key, obj))
+    py = ans.want("%s.%s" % key)
     for how, call in (("method", operator.methodcaller(name)),
                       ("bound", lambda o: getattr(o, name)()),
                       ("unbound", lambda o: getattr(type(o), name)(o))):
@@ -280,7 +275,8 @@ def test_dict_values_that_are_not_points_go_through_point_copy():
 
 def test_velocity_is_one_fresh_point_per_call():
     """Configured: one TGPoint3 per call, built from the row (the old body
-    built the descriptor's point, then copied it: two). Each call is a new
+    built the descriptor's point, then copied it: two; its peak was measured
+    against the frozen body until hygiene slice 2.11). Each call is a new
     object, and nothing else keeps a reference to it."""
     o = _ship()
     o.SetVelocity(TGPoint3(1.0, 2.0, 3.0))
@@ -305,11 +301,8 @@ def test_velocity_is_one_fresh_point_per_call():
     one = peak(lambda: _h.point_copy(p))                  # one point built
     two = peak(lambda: _h.point_copy(_h.point_copy(p)))   # two points built
     got = peak(o.GetVelocityTG)
-    old = peak(lambda: oracle.ROW_GETTERS[
-        ("PhysicsObjectClass", "GetVelocityTG")](o))
     assert one < two, (one, two)
-    assert got <= one, (got, one, two, old)
-    assert old >= two, (got, one, two, old)
+    assert got <= one, (got, one, two)
 
 
 # ── GetAccelerationTG ───────────────────────────────────────────────────────
@@ -419,8 +412,7 @@ def test_a_proximity_check_still_returns_its_own_radius():
     assert ProximityCheck.__dict__["GetRadius"] is not \
         ObjectClass.__dict__["GetRadius"]
     assert p.GetRadius() == 42.0
-    ans.hold("ObjectClass.GetRadius", ObjectClass.GetRadius(p),
-             lambda: oracle.ObjectClass_GetRadius(p))
+    ans.hold("ObjectClass.GetRadius", ObjectClass.GetRadius(p))
 
 
 # ── IsDoingInSystemWarp ─────────────────────────────────────────────────────
@@ -535,8 +527,7 @@ def test_an_assignment_on_the_class_steers_every_caller(key, monkeypatch):
     assert operator.methodcaller(name)(s) is marker
     monkeypatch.undo()
     assert cls.__dict__[name] is installed
-    ans.hold("%s.%s" % key, _outcome(operator.methodcaller(name), s),
-             _py(key, s))
+    ans.hold("%s.%s" % key, _outcome(operator.methodcaller(name), s))
 
 
 def test_torpedo_keeps_its_own_velocity_getter():
@@ -570,12 +561,8 @@ def test_get_velocity_rejects_what_the_body_rejected(args, kwargs):
     o = PhysicsObjectClass()
     with pytest.raises(TypeError) as got:
         o.GetVelocity(*args, **kwargs)
-
-    def body_message():
-        with pytest.raises(TypeError) as want:
-            oracle.PhysicsObjectClass_GetVelocity(o, *args, **kwargs)
-        return str(want.value)
-    want = ans.want("GetVelocity TypeError", body_message)
+    # The frozen body's TypeError message (its function's name), recorded.
+    want = ans.want("GetVelocity TypeError")
     assert str(got.value) == want.replace(
         "PhysicsObjectClass_GetVelocity", "PhysicsObjectClass.GetVelocity")
 

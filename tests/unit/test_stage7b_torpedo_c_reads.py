@@ -1,8 +1,8 @@
 """Stage 7b Task 5 review M1: Torpedo.GetDamage and Torpedo.GetTargetID
 are C method descriptors, as the SDK's own Appc bindings were: the native
 weapon_too_dangerous loop calls them once per torpedo in the target's set.
-Pinned against the frozen getter bodies' (tests/helpers/
-oracle_app_getters.py) outcomes, recorded in
+Pinned against the frozen getter bodies' outcomes (tests/helpers/
+oracle_app_getters.py, deleted by hygiene slice 2.11), recorded in
 tests/fixtures/getter_vectors.json.gz (tests/helpers/answer_stream.py), in
 every state, and that the row path runs no Python frame. Boots nothing.
 
@@ -27,7 +27,6 @@ from engine.appc import projectiles
 from engine.appc.math import TGPoint3
 from engine.appc.projectiles import Torpedo
 from tests.helpers import answer_stream as ans
-from tests.helpers import oracle_app_getters as oracle
 
 _GETTERS = ("GetDamage", "GetTargetID")
 
@@ -119,9 +118,7 @@ def _check_getters(t, ids=None):
     an object id the process made (the target's)."""
     for name in _GETTERS:
         c = _outcome(lambda: getattr(t, name)())
-        ans.hold(name, _form(c),
-                 lambda: _form(_outcome(
-                     lambda: oracle.TORPEDO_GETTERS[name](t))), ids=ids)
+        ans.hold(name, _form(c), ids=ids)
 
 
 def test_the_getters_are_their_python_bodies_in_every_state():
@@ -169,8 +166,7 @@ def test_the_getters_read_null_id_at_call_time(monkeypatch):
     t = _fire()
     monkeypatch.setattr(App, "NULL_ID", -77)
     assert t.GetTargetID() == -77
-    ans.hold("GetTargetID", t.GetTargetID(),
-             lambda: oracle.Torpedo_GetTargetID(t))
+    ans.hold("GetTargetID", t.GetTargetID())
 
 
 def test_the_getters_on_the_row_path_run_no_python():

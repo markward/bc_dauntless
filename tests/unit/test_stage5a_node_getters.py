@@ -6,7 +6,7 @@ Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
 ``IsPaused`` are fixed-function C getters (native/src/host/methods/ai.def,
 ``_dauntless_host.install_fixed_getter``), each exactly its deleted body
 ``1 if self.<attr> else 0`` (frozen in tests/helpers/oracle_app_getters.py,
-``NODE_GETTERS``; its outcomes recorded in
+``NODE_GETTERS``, until hygiene slice 2.11; its outcomes recorded in
 tests/fixtures/getter_vectors.json.gz, tests/helpers/answer_stream.py); no
 override check (the Appc contract). ``IsActive`` is C too.
 
@@ -33,7 +33,6 @@ from engine.appc.ai import (
     ArtificialIntelligence, PlainAI, PlainAI_Create, PreprocessingAI,
     PreprocessingAI_Create)
 from tests.helpers import answer_stream as ans
-from tests.helpers import oracle_app_getters as oracle
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
 from tests.helpers import ai_fields
@@ -82,7 +81,7 @@ def _outcome(call, obj):
 
 
 def _assert_same(obj, method):
-    py = ans.want(method, lambda: _outcome(oracle.NODE_GETTERS[method], obj))
+    py = ans.want(method)
     for how, call in (("method", operator.methodcaller(method)),
                       ("bound", lambda o: getattr(o, method)()),
                       ("unbound",

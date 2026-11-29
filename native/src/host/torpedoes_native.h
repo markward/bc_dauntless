@@ -74,8 +74,9 @@
 //
 // THE VISUAL RECORD (T20 slice 20-I2a): Create*Model caches the torpedo's
 // static visual record (`_vis_native`) in C, the deleted native_combat.
-// _torp_visual_record statement for statement (frozen in tests/helpers/
-// oracle_torpedo_visual.py), and torpedo_init sets the bare torpedo's
+// _torp_visual_record statement for statement (its answers recorded in
+// tests/fixtures/torpedo_visual_vectors.json.gz), and torpedo_init sets
+// the bare torpedo's
 // (the deleted DEFAULT_TORPEDO_VISUAL, one C-held tuple).
 //
 // SDK-forced and engine Python called out, each by name at call time:
