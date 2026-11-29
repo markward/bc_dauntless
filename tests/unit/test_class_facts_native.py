@@ -249,7 +249,8 @@ def test_every_row_class_holds_the_frozen_facts_over_distinct_values():
         assert got == want, type(obj).__name__
         assert tuple(want) == (OBJECT_FACTS if obj in objects + [posed, arriving]
                                else SUBSYSTEM_FACTS), type(obj).__name__
-        for k, v in want.items():
+        # Not vacuous: the values the C wrote (live) move class to class.
+        for k, v in got.items():
             seen.setdefault(k, set()).add(v)
     for k in OBJECT_FACTS + SUBSYSTEM_FACTS:
         assert len(seen[k]) >= 2, (k, seen[k])
@@ -267,9 +268,11 @@ def test_every_engine_subsystem_class_answers_as_the_frozen_python():
     values = {k: set() for k in CLASS_ANSWERS}
     for cls in classes:
         want = ans.plain(ans.want("answers " + _qualname(cls)))
-        assert _h.test_class_facts_of_class(cls) == want, cls
+        got = _h.test_class_facts_of_class(cls)
+        assert got == want, cls
         assert _h.weapon_kind_of_class(cls) == want["weapon_kind"], cls
-        for k, v in want.items():
+        # Not vacuous: the C's answers (live) move class to class.
+        for k, v in got.items():
             values[k].add(v)
     assert all(len(v) >= 2 for v in values.values()), values
 

@@ -533,6 +533,17 @@ def _patch_method(patch, monkeypatch):
             *[c * 0.5 for c in (lambda p: (p.x, p.y, p.z))(orig(self, i))]))
 
 
+def _python_probe():
+    """What a Python caller gets from the methods _patch_method patches,
+    live: a point's Length (its type and value), a fresh point's x, and a
+    matrix column. Each patch changes one of them."""
+    n = TGPoint3(3.0, 4.0, 0.0).Length()
+    length = (type(n).__name__, float(n.v if type(n) is Spy else n).hex())
+    col = TGMatrix3().MakeIdentity().GetCol(1)
+    return (length, float(TGPoint3(1.0, 0.0, 0.0).x).hex(),
+            tuple(float(c).hex() for c in (col.x, col.y, col.z)))
+
+
 @pytest.mark.parametrize("patch", [
     "Length_spy", "Length_tiny", "Length_int", "init_scaled",
     "GetCol_scaled"])
@@ -547,14 +558,22 @@ def test_a_patched_point_or_matrix_method_is_not_followed(patch, monkeypatch):
     _pose(s, (1.0, -2.0, 0.25), _col1((0.36, 0.48, 0.8)))
     tgt = TGPoint3(4.0, 3.0, -1.0)
     stock = _assert_same(s, tgt, "before")
+    unpatched = _python_probe()
     _patch_method(patch, monkeypatch)
-    body = ans.want("body, patched")
-    assert body != ans.canon(stock), \
+    # The patch takes effect for a Python caller (live, against the live
+    # answer before it), so the C answering as before is the C not
+    # following it.
+    assert _python_probe() != unpatched, \
         "the patch must change a Python caller's result"
+    # The body (a Python caller) followed it when recorded: the C under the
+    # patch is not the body's patched answer.
+    body = ans.want("body, patched")
     for how, call in (("method", lambda: s.GetRelativePositionInfo(tgt)),
                       ("bound", lambda: getattr(s, _NAME)(tgt)),
                       ("unbound", lambda: getattr(type(s), _NAME)(s, tgt))):
-        assert _outcome(lambda: call())[0] == stock, (patch, how)
+        native = _outcome(lambda: call())[0]
+        assert native == stock, (patch, how)
+        assert ans.canon(native) != body, (patch, how)
         assert _python_calls(call) == [], (patch, how)
     monkeypatch.undo()
     assert _assert_same(s, tgt, ("undone", patch)) == stock
@@ -776,10 +795,15 @@ def test_a_length_that_rebinds_the_global_is_not_called_natively(
 
     def reset():
         ships.TGPoint3 = TGPoint3
+    # The patch takes effect for a Python caller (live): its Length call
+    # rebinds the global, so the final check below sees a getter that
+    # called no patched Length, not a patch that rebinds nothing.
+    reset()
+    TGPoint3(3.0, 4.0, 0.0).Length()
+    assert ships.TGPoint3 is _SubPoint, "the patched Length rebinds"
     for t in stock:
         reset()
         body = ans.want("body, rebinding Length")
-        assert body[1][3][1] == ans.canon(_SubPoint), body
         reset()
         native = _outcome(lambda: s.GetRelativePositionInfo(TGPoint3(*t)))[0]
         assert native == stock[t], (t, native)
