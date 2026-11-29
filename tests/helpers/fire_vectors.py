@@ -57,21 +57,9 @@ def fmt_of(target) -> str:
 
 def canonical(value):
     """`value` as plain JSON values: floats ``["f", hex]``, bytes
-    ``["b", hex]``, tuples as lists, dict keys as strings."""
-    if value is None or isinstance(value, (bool, str)):
-        return value
-    if isinstance(value, int):
-        return int(value)
-    if isinstance(value, float):
-        return ["f", value.hex()]
-    if isinstance(value, (bytes, bytearray)):
-        return ["b", bytes(value).hex()]
-    if isinstance(value, (list, tuple)):
-        return [canonical(v) for v in value]
-    if isinstance(value, dict):
-        return {str(k): canonical(v) for k, v in value.items()}
-    raise TypeError("fire_vectors: no canonical form for %s"
-                    % type(value).__name__)
+    ``["b", hex]``, tuples as lists, dict keys as strings
+    (:func:`contract_vectors.hexify`, strict: any other object raises)."""
+    return cv.hexify(value, strict=True)
 
 
 def sha(value) -> str:

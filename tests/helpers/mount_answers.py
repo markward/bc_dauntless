@@ -26,6 +26,7 @@ TEST helper; our design throughout.
 from __future__ import annotations
 
 from tests.helpers import beam_vectors as bv
+from tests.helpers import contract_vectors as cv
 
 #: target_offset_world's own resolution of the mount (the frozen
 #: ``_RESOLVE``), as opposed to a mount given (a subsystem, or None).
@@ -35,28 +36,12 @@ _STACK: list = []
 
 
 def answers(request):
-    """The autouse fixture's body: this test's stream, closed at teardown
-    unless the test failed already (one report, not a FAILED and an
-    ERROR)."""
-    _STACK.append(bv.Wants("subsystem_mount", case=_case()))
-    failed = request.session.testsfailed
-    try:
-        yield _STACK[-1]
-    finally:
-        wants = _STACK.pop()
-        if request.session.testsfailed == failed:
-            wants.close()
-
-
-def _case() -> str:
-    """This test's case: its node id (file and test, parameters included)
-    then ``/mount``. Not :func:`beam_vectors.case_name`, whose per-test
-    count the test's own streams number their cases by."""
-    import os
-    node = os.environ.get("PYTEST_CURRENT_TEST", "").rsplit(" (", 1)[0]
-    if not node:
-        raise AssertionError("mount_answers outside a pytest test")
-    return "%s/mount" % node.split("/")[-1]
+    """The autouse fixture's body: this test's stream (case ``<node
+    id>/mount``; not :func:`beam_vectors.case_name`, whose per-test count
+    the test's own streams number their cases by), closed at teardown only
+    if the test passed (:func:`contract_vectors.stream`)."""
+    yield from cv.stream(request, _STACK, bv.Wants(
+        "subsystem_mount", case=cv.node_case("mount")))
 
 
 def _name(obj) -> str:

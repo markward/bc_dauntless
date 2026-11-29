@@ -180,15 +180,10 @@ _WANTS = []
 
 @pytest.fixture(autouse=True)
 def _oracle_answers(request):
-    _WANTS.append(bv.Wants("k4_eligibility"))
-    failed = request.session.testsfailed
-    try:
-        yield
-    finally:
-        wants = _WANTS.pop()
-        # A test that failed already said why (one report, not two).
-        if request.session.testsfailed == failed:
-            wants.close()
+    from tests.helpers import contract_vectors as cv
+    # Closed only if the test passed (a failed one said why: one
+    # report; a skipped or xfailed one asked an unknown part).
+    yield from cv.stream(request, _WANTS, bv.Wants("k4_eligibility"))
 
 
 def _decoded(player, ships, places):

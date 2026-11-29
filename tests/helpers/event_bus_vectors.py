@@ -132,29 +132,12 @@ def oracle_value(name, reference=None):
     to by a test's own comparison, not by equality): at record time
     (:data:`contract_vectors.RECORD_ENV` names the file) `reference()` is
     recorded and returned; else the stored value. Recording with no
-    `reference` raises: replay only."""
+    `reference` raises: replay only (:func:`contract_vectors.stored_case`,
+    :func:`contract_vectors.record_reference`)."""
     if cv.recording(EVENT_BUS):
         if reference is None:
-            raise AssertionError(
-                "REPLAY ONLY: a re-record needs Mark's consent (%s, case %s)"
-                % (EVENT_BUS.name, name))
-        if EVENT_BUS.is_file():
-            held = cv.load_cases(EVENT_BUS)["format"]
-            cv._CASES.pop(str(EVENT_BUS), None)
-            if held != FMT:
-                raise AssertionError("%s holds format %r, not %r"
-                                     % (EVENT_BUS.name, held, FMT))
+            raise cv.replay_only(EVENT_BUS, name)
         ref = canonical(reference())
-        raw = cv.raw_floats(ref)
-        if raw:
-            raise AssertionError("%s case %s: a raw float at %s"
-                                 % (EVENT_BUS.name, name, ", ".join(raw)))
-        cv.record_case(EVENT_BUS, name, ref, FMT)
+        cv.record_reference(EVENT_BUS, FMT, name, ref)
         return ref
-    doc = cv.load_cases(EVENT_BUS)
-    if doc["format"] != FMT:
-        raise AssertionError("%s holds format %r, not %r"
-                             % (EVENT_BUS.name, doc["format"], FMT))
-    if name not in doc["cases"]:
-        raise AssertionError("%s has no case %r" % (EVENT_BUS.name, name))
-    return doc["cases"][name]
+    return cv.stored_case(EVENT_BUS, FMT, name)

@@ -223,9 +223,13 @@ def test_fuzz_is_deterministic_per_impl():
                      "live vs live, seed %d" % seed)
 
 
+#: The seeds test_fuzz_oracle_matches_live replays (every recorded one).
+_FUZZ_SEEDS = ebv.SEEDS
+
+
 def test_fuzz_oracle_matches_live():
     """Each recorded seed's trace (the frozen bus's) is today's C trace."""
-    for seed in ebv.SEEDS:
+    for seed in _FUZZ_SEEDS:
         ebv.hold_seed(seed)
 
 
@@ -240,7 +244,7 @@ def test_oracle_matches_live_under_a_forced_tag_failure():
         assert _h.type_tag_probe() is False
         for seed in ebv.TAG_FAIL_SEEDS:
             ebv.hold_seed(seed)
-        for name in sorted(set(diff.CASES) - set(_DEEP_CASES)):
+        for name in _NAMED:
             ebv.hold_case(name)
     finally:
         _h._type_tag_force_fail(False)
@@ -317,7 +321,13 @@ def test_fuzz_reach():
 
 # -- named cases ----------------------------------------------------------
 
-@pytest.mark.parametrize("name", sorted(set(diff.CASES) - set(_DEEP_CASES)))
+#: The named cases replayed in process (the deep ones in a child).
+_NAMED = sorted(set(diff.CASES) - set(_DEEP_CASES))
+#: test_rf5_recursion_depth_class's parameter.
+_UNRESOLVABLE = [False, True]
+
+
+@pytest.mark.parametrize("name", _NAMED)
 def test_named_case_oracle_matches_live(name):
     ebv.hold_case(name)
 
@@ -477,7 +487,7 @@ def test_rf5_deep_unresolvable_chain_raises_recursion_error():
             "None)") in results
 
 
-@pytest.mark.parametrize("unresolvable", [False, True],
+@pytest.mark.parametrize("unresolvable", _UNRESOLVABLE,
                          ids=["call-next", "unresolvable"])
 def test_rf5_recursion_depth_class(unresolvable):
     """The longest chain that completes under a fixed recursion limit is
@@ -816,8 +826,12 @@ def test_no_state_left_behind():
     telemetry = (stub_telemetry.ENABLED, dict(stub_telemetry._attr_hits))
     diff.run(_SEED0, "live")
     # The recursion limit a chain sets and puts back (rf5's, shallow: the
-    # deep cases run live only in a child interpreter).
+    # deep cases run live only in a child interpreter), and the restore
+    # after a chain that ESCAPES with a RecursionError (max_chain_depth's
+    # own `hi` probe: of 1200 hops only ~74 run before the limit, so the C
+    # stack stays shallow; hygiene 2.2 M2).
     assert diff._chain_completes("live", 10, 300)
+    assert not diff._chain_completes("live", 1200, 300)
     diff.run_case("non_int_stub_key", "live")
     assert sys.getrecursionlimit() == limit
     assert gc.isenabled() == gc_on
@@ -839,3 +853,13 @@ def test_the_recorded_cases_are_the_cases_run():
     doc = cv.load_cases(ebv.EVENT_BUS)
     assert doc["format"] == ebv.FMT
     assert set(doc["cases"]) == ebv.case_names()
+    # And against what this file's tests iterate (hygiene 2.2 M5): the
+    # fuzz loop's seeds, the named and deep parametrisations, the two chain
+    # kinds and the nested post.
+    replayed = ({ebv.seed_case(s) for s in _FUZZ_SEEDS}
+                | {ebv.named_case(n) for n in _NAMED + list(_DEEP_CASES)}
+                | {ebv.chain_case(ebv.CHAIN_KINDS[int(u)])
+                   for u in _UNRESOLVABLE}
+                | {ebv.NESTED_POST})
+    assert set(doc["cases"]) == replayed
+    assert set(ebv.TAG_FAIL_SEEDS) <= set(_FUZZ_SEEDS)

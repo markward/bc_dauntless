@@ -206,12 +206,12 @@ def _trace(rows):
     return trace
 
 
-def _hold(native):
+def _hold(native, case=None):
     """Hold the native run's states to the recorded oracle stage's (this
-    test's case of tests/fixtures/motion_kernel_vectors.json.gz, per-tick
-    digests)."""
-    bv.hold("motion_kernel", bv.case_name(), lambda: _trace(native),
-            digested=True)
+    test's case of tests/fixtures/motion_kernel_vectors.json.gz, or `case`,
+    per-tick digests)."""
+    bv.hold("motion_kernel", bv.case_name() if case is None else case,
+            lambda: _trace(native), digested=True)
 
 
 def _both(build, ticks=5, beat=None, dt=DT):
@@ -622,11 +622,11 @@ def _mixed_scene():
     return ships
 
 
-def test_the_oracle_runs_the_stage_in_python(monkeypatch):
+def test_kernel_m_runs_the_mixed_stage_as_python_did(monkeypatch):
     """The mixed scene (30 ticks): kernel M runs the stage, one kernel call
     a tick, and equals, bit for bit, the stage all in Python (the frozen
-    oracle's run, recorded; the name is the oracle's own test's, whose
-    case it replays)."""
+    oracle's run, recorded under the oracle's own test's name, which this
+    test replays literally: no re-record)."""
     calls = []
     real = _h.combat_motion_step
 
@@ -637,7 +637,8 @@ def test_the_oracle_runs_the_stage_in_python(monkeypatch):
     monkeypatch.setattr(_h, "combat_motion_step", spy)
     native, _n = _run(_mixed_scene, 30)
     assert len(calls) == 30
-    _hold(native)
+    _hold(native, "test_native_motion_driver.py::"
+                  "test_the_oracle_runs_the_stage_in_python")
 
 
 def test_native_motion_flies_combat_stress(monkeypatch, tmp_path):

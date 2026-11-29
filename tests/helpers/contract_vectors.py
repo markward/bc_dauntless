@@ -23,6 +23,8 @@ import gzip
 import json
 from pathlib import Path
 
+import pytest
+
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 #: The environment variable a recorder tool sets to the file name(s) it
@@ -236,6 +238,196 @@ def oracle_case(target: Path, name: str, fmt: str, live,
                   dumps(canon(live())))
 
 
+# ── ONE STREAM OF ANSWERS PER TEST (rule (b): ``want`` from the vector) ────
+#
+# A test that compared the C with the oracle answer by answer, in its own
+# order, holds a :class:`Wants` stream: one case per test, keyed by the
+# test's node id (:func:`case_name`, :func:`node_case`), each answer
+# labelled. tests/helpers/beam_vectors.py ``Wants`` binds it to a family;
+# answer_stream.py and mount_answers.py open one per test through
+# :func:`stream`.
+
+
+def node_id() -> str:
+    """The running test's node id, file basename first (``<file>::<test>[...]``)."""
+    import os
+    node = os.environ.get("PYTEST_CURRENT_TEST", "").rsplit(" (", 1)[0]
+    if not node:
+        raise AssertionError("a vector case named outside a pytest test")
+    return node.split("/")[-1]
+
+
+def node_case(suffix: str) -> str:
+    """``<node id>/<suffix>``: a test's one stream case."""
+    return "%s/%s" % (node_id(), suffix)
+
+
+_SEEN: dict = {}
+
+
+def case_name(suffix=None) -> str:
+    """This test's case: its node id (file name and test, parameters
+    included), then ``#<n>`` for the n-th call after the first within the
+    same test, or ``/<suffix>`` when given."""
+    node = node_id()
+    if suffix is not None:
+        return "%s/%s" % (node, suffix)
+    # Counted while the same test runs; the next test starts again at 0.
+    count = _SEEN["count"] + 1 if _SEEN.get("node") == node else 0
+    _SEEN.update(node=node, count=count)
+    return node if count == 0 else "%s#%d" % (node, count)
+
+
+def stored_case(target: Path, fmt: str, case: str):
+    """Case `case` of `target` as recorded (canonical); another format or
+    a missing case FAILS."""
+    doc = load_cases(target)
+    if doc["format"] != fmt:
+        raise AssertionError("%s holds format %r, not %r"
+                             % (target.name, doc["format"], fmt))
+    if case not in doc["cases"]:
+        raise AssertionError("%s has no case %r" % (target.name, case))
+    return doc["cases"][case]
+
+
+def record_reference(target: Path, fmt: str, case: str, value) -> None:
+    """Record the oracle's canonical `value` as case `case` (a recording
+    run only): a file of another format, or a raw float, fails and writes
+    nothing."""
+    if target.is_file() and load_cases(target)["format"] != fmt:
+        raise AssertionError("%s holds another format" % target.name)
+    raw = raw_floats(value)
+    if raw:
+        raise AssertionError("%s case %s: a raw float at %s"
+                             % (target.name, case, ", ".join(raw[:5])))
+    record_case(target, case, value, fmt)
+    _CASES.pop(str(target), None)
+
+
+def replay_only(target: Path, case: str) -> AssertionError:
+    """The error a recording run with no reference raises (a re-record
+    needs Mark's consent)."""
+    return AssertionError(
+        "REPLAY ONLY: a re-record needs Mark's consent (%s, case %s)"
+        % (target.name, case))
+
+
+class Wants:
+    """A test's stream of oracle answers, in the order it asks them (rule
+    (b): ``want`` from the vector, ``got`` from C, compared by the test's
+    own assertion). ``wants("name", lambda: oracle.name(...))`` is the
+    oracle's answer when recording (stored, labelled ``name``), else the
+    next stored answer (its label must be ``name``; the lambda is not
+    called). :meth:`close` at the test's end records the stream (if the
+    test asked any), or checks every stored answer was asked. A point is
+    stored by its coordinates and read back as a TGPoint3; floats by
+    hex."""
+
+    def __init__(self, target: Path, fmt: str, case: str):
+        self.target = target
+        self.fmt = fmt
+        self.case = case
+        self.recording = recording(target)
+        self.log = []
+        self.stored = None
+
+    def _stored(self):
+        if self.stored is None:
+            self.stored = list(stored_case(self.target, self.fmt, self.case))
+        return self.stored
+
+    def __call__(self, label: str, fn=None):
+        name = self.target.name
+        if self.recording:
+            if fn is None:
+                raise replay_only(self.target, self.case)
+            entry = [label, _encode(fn())]
+        else:
+            stored, k = self._stored(), len(self.log)
+            assert k < len(stored), ("%s case %s: asked answer %d (%s), "
+                                     "%d stored" % (name, self.case, k,
+                                                    label, len(stored)))
+            entry = stored[k]
+            assert entry[0] == label, ("%s case %s: answer %d is %r's, "
+                                       "asked %r" % (name, self.case, k,
+                                                     entry[0], label))
+        self.log.append(entry)
+        return _decode(entry[1])
+
+    def close(self):
+        name = self.target.name
+        if self.recording:
+            if self.log:
+                record_reference(self.target, self.fmt, self.case,
+                                 canon(self.log))
+            return
+        if self.stored is None:
+            doc = load_cases(self.target)
+            assert self.case not in doc["cases"], (
+                "%s case %s is stored but the test asked no answer"
+                % (name, self.case))
+            return
+        assert len(self.log) == len(self.stored), (
+            "%s case %s: %d answers asked, %d stored"
+            % (name, self.case, len(self.log), len(self.stored)))
+
+
+def _encode(v):
+    if v is None or isinstance(v, (bool, str, int)):
+        return v
+    if isinstance(v, float):
+        return ["f", v.hex()]
+    if isinstance(v, (list, tuple)):
+        return [_encode(x) for x in v]
+    if all(hasattr(v, a) for a in ("x", "y", "z")):
+        return {"pt": [float(v.x).hex(), float(v.y).hex(), float(v.z).hex()]}
+    raise TypeError("contract_vectors.Wants: no stored form for %s"
+                    % type(v).__name__)
+
+
+def _decode(v):
+    if isinstance(v, dict):
+        from engine.appc.math import TGPoint3
+        return TGPoint3(*(float.fromhex(c) for c in v["pt"]))
+    if isinstance(v, list):
+        if len(v) == 2 and v[0] == "f" and isinstance(v[1], str):
+            return float.fromhex(v[1])
+        return tuple(_decode(x) for x in v)
+    return v
+
+
+#: Each test's phase reports by phase (``"setup"``, ``"call"``), stashed on
+#: its item by tests/conftest.py's ``pytest_runtest_makereport``
+#: hookwrapper: what :func:`stream` reads at teardown.
+PHASE_REPORTS = pytest.StashKey()
+
+
+def passed(request) -> bool:
+    """At teardown: whether the running test's setup and call both passed
+    (a test that failed, skipped or xfailed asked an unknown part of its
+    stream, so its stored case is not checked)."""
+    reports = request.node.stash.get(PHASE_REPORTS, None)
+    if reports is None:
+        raise AssertionError("no phase reports stashed: tests/conftest.py's "
+                             "makereport hookwrapper is not installed")
+    return all(when in reports and reports[when].passed
+               for when in ("setup", "call"))
+
+
+def stream(request, stack: list, wants):
+    """An autouse fixture's body: `wants` (a :class:`Wants`) is pushed on
+    `stack` for the test and closed at teardown only if the test passed
+    (:func:`passed`: one report, not a FAILED and an ERROR, and a skipped
+    or xfailed test's stored case is not checked)."""
+    stack.append(wants)
+    try:
+        yield wants
+    finally:
+        stack.pop()
+        if passed(request):
+            wants.close()
+
+
 def hexf(x) -> str:
     """A float by its exact hex."""
     return float(x).hex()
@@ -345,19 +537,29 @@ def run_recorder(test_file: str, file_name: str, argv=None) -> int:
     return subprocess.call(base, cwd=root)
 
 
-def hexify(value):
-    """`value` with every float, however deep, as ``["f", hex]`` (tuples as
-    lists): for input echoes (op rows, hit inputs) so no raw float reaches a
-    vector."""
-    if isinstance(value, bool) or value is None or isinstance(
-            value, (int, str)):
+def hexify(value, strict: bool = False):
+    """`value` with every float, however deep, as ``["f", hex]`` and bytes
+    as ``["b", hex]`` (tuples as lists, dict keys as strings): for input
+    echoes (op rows, hit inputs) so no raw float reaches a vector. Any other
+    object is passed through, or with `strict` raises TypeError (an int
+    subclass is then a plain int): the one canonical form a trace is built
+    from (tests/helpers/fire_vectors.py ``canonical`` is the strict
+    form)."""
+    if isinstance(value, bool) or value is None or isinstance(value, str):
         return value
+    if isinstance(value, int):
+        return int(value) if strict else value
     if isinstance(value, float):
         return ["f", value.hex()]
+    if isinstance(value, (bytes, bytearray)):
+        return ["b", bytes(value).hex()]
     if isinstance(value, (list, tuple)):
-        return [hexify(v) for v in value]
+        return [hexify(v, strict) for v in value]
     if isinstance(value, dict):
-        return {str(k): hexify(v) for k, v in value.items()}
+        return {str(k): hexify(v, strict) for k, v in value.items()}
+    if strict:
+        raise TypeError("contract_vectors.hexify: no canonical form for %s"
+                        % type(value).__name__)
     return value
 
 

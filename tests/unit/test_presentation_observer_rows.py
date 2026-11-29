@@ -150,11 +150,11 @@ def _damage_table(request):
         stored = doc["cases"].get(case)
         _TABLE["stored"] = {_key_of(k): v for k, v in (stored or [])}
     _TABLE["seen"] = {}
-    failed = request.session.testsfailed
     yield
     seen = sorted(_TABLE["seen"].items())
-    # A test that failed already said why: one report, not a teardown error.
-    if seen and request.session.testsfailed == failed:
+    # A test that failed already said why: one report, not a teardown error
+    # (a skipped or xfailed one asked an unknown part of its case).
+    if seen and bv.cv.passed(request):
         # Every answer the test used is in its case (and nothing else).
         bv.answers("k2_kernel", case, seen)
 

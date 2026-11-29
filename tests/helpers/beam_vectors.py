@@ -121,8 +121,6 @@ re-record needs Mark's consent). A TEST helper; our design throughout.
 """
 from __future__ import annotations
 
-import os
-
 from tests.helpers import contract_vectors as cv
 from tests.helpers import fight_vectors as fv
 
@@ -147,24 +145,8 @@ def fmt(family: str) -> str:
     return "%s/1" % family
 
 
-_SEEN: dict = {}
-
-
-def case_name(suffix=None) -> str:
-    """This test's case: its node id (file name and test, parameters
-    included), then ``#<n>`` for the n-th call after the first within the
-    same test, or ``/<suffix>`` when given."""
-    current = os.environ.get("PYTEST_CURRENT_TEST", "")
-    node = current.rsplit(" (", 1)[0]
-    if not node:
-        raise AssertionError("beam_vectors.case_name outside a pytest test")
-    node = node.split("/")[-1]
-    if suffix is not None:
-        return "%s/%s" % (node, suffix)
-    # Counted while the same test runs; the next test starts again at 0.
-    count = _SEEN["count"] + 1 if _SEEN.get("node") == node else 0
-    _SEEN.update(node=node, count=count)
-    return node if count == 0 else "%s#%d" % (node, count)
+#: This test's case (:func:`contract_vectors.case_name`).
+case_name = cv.case_name
 
 
 def hold(family: str, case: str, live, reference=None,
@@ -201,26 +183,11 @@ def reference(family: str, case: str, want=None):
     target = path(family)
     if cv.recording(target):
         if want is None:
-            raise AssertionError(
-                "REPLAY ONLY: a re-record needs Mark's consent (%s, case %s)"
-                % (target.name, case))
-        if target.is_file() and cv.load_cases(target)["format"] != fmt(family):
-            raise AssertionError("%s holds another format" % target.name)
+            raise cv.replay_only(target, case)
         value = fv.canonical(want())
-        raw = cv.raw_floats(value)
-        if raw:
-            raise AssertionError("%s case %s: a raw float at %s"
-                                 % (target.name, case, ", ".join(raw[:5])))
-        cv.record_case(target, case, value, fmt(family))
-        cv._CASES.pop(str(target), None)
+        cv.record_reference(target, fmt(family), case, value)
         return value
-    doc = cv.load_cases(target)
-    if doc["format"] != fmt(family):
-        raise AssertionError("%s holds format %r, not %r"
-                             % (target.name, doc["format"], fmt(family)))
-    if case not in doc["cases"]:
-        raise AssertionError("%s has no case %r" % (target.name, case))
-    return doc["cases"][case]
+    return cv.stored_case(target, fmt(family), case)
 
 
 def unhex(value):
@@ -265,85 +232,11 @@ def _et_names():
     return _ET
 
 
-class Wants:
-    """A test's stream of oracle answers, in the order it asks them (rule
-    (b): ``want`` from the vector, ``got`` from C, compared by the test's
-    own assertion). ``wants("name", lambda: oracle.name(...))`` is the
-    oracle's answer when recording (stored, labelled ``name``), else the
-    next stored answer (its label must be ``name``; the lambda is not
-    called). :meth:`close` at the test's end records the stream (if the
-    test asked any), or checks every stored answer was asked. A point is
-    stored by its coordinates and read back as a TGPoint3; floats by
-    hex."""
+class Wants(cv.Wants):
+    """A family's :class:`contract_vectors.Wants` stream (the one
+    harness's): case `case`, by default this test's :func:`case_name`."""
 
     def __init__(self, family: str, case=None):
         self.family = family
-        self.case = case_name() if case is None else case
-        self.recording = recording(family)
-        self.log = []
-        self.stored = None
-
-    def _stored(self):
-        if self.stored is None:
-            self.stored = list(reference(self.family, self.case))
-        return self.stored
-
-    def __call__(self, label: str, fn=None):
-        name = path(self.family).name
-        if self.recording:
-            if fn is None:
-                raise AssertionError(
-                    "REPLAY ONLY: a re-record needs Mark's consent (%s, "
-                    "case %s)" % (name, self.case))
-            entry = [label, _encode(fn())]
-        else:
-            stored, k = self._stored(), len(self.log)
-            assert k < len(stored), ("%s case %s: asked answer %d (%s), "
-                                     "%d stored" % (name, self.case, k,
-                                                    label, len(stored)))
-            entry = stored[k]
-            assert entry[0] == label, ("%s case %s: answer %d is %r's, "
-                                       "asked %r" % (name, self.case, k,
-                                                     entry[0], label))
-        self.log.append(entry)
-        return _decode(entry[1])
-
-    def close(self):
-        if self.recording:
-            if self.log:
-                reference(self.family, self.case, lambda: self.log)
-            return
-        if self.stored is None:
-            doc = cv.load_cases(path(self.family))
-            assert self.case not in doc["cases"], (
-                "%s case %s is stored but the test asked no answer"
-                % (path(self.family).name, self.case))
-            return
-        assert len(self.log) == len(self.stored), (
-            "%s case %s: %d answers asked, %d stored"
-            % (path(self.family).name, self.case, len(self.log),
-               len(self.stored)))
-
-
-def _encode(v):
-    if v is None or isinstance(v, (bool, str, int)):
-        return v
-    if isinstance(v, float):
-        return ["f", v.hex()]
-    if isinstance(v, (list, tuple)):
-        return [_encode(x) for x in v]
-    if all(hasattr(v, a) for a in ("x", "y", "z")):
-        return {"pt": [float(v.x).hex(), float(v.y).hex(), float(v.z).hex()]}
-    raise TypeError("beam_vectors.Wants: no stored form for %s"
-                    % type(v).__name__)
-
-
-def _decode(v):
-    if isinstance(v, dict):
-        from engine.appc.math import TGPoint3
-        return TGPoint3(*(float.fromhex(c) for c in v["pt"]))
-    if isinstance(v, list):
-        if len(v) == 2 and v[0] == "f" and isinstance(v[1], str):
-            return float.fromhex(v[1])
-        return tuple(_decode(x) for x in v)
-    return v
+        super().__init__(path(family), fmt(family),
+                         case_name() if case is None else case)

@@ -79,20 +79,25 @@ def _oracle_answers(request):
     _REFS.append(bv.Wants("k1_reference"))
     mounts = ma.answers(request)
     next(mounts)
-    failed = request.session.testsfailed
     try:
         yield
     finally:
+        from tests.helpers import contract_vectors as cv
         wants = _WANTS.pop()
         refs = _REFS.pop()
-        # A test that failed already said why: its stream is not checked
-        # again at teardown (one report, not a FAILED and an ERROR).
-        try:
-            if request.session.testsfailed == failed:
-                wants.close()
-                refs.close()
-        finally:
-            next(mounts, None)              # the mount stream's own close
+        # Each stream is closed only if the test passed (a failed test said
+        # why: one report). Every close runs, and the FIRST error is the
+        # one raised, so a later close cannot mask an earlier one.
+        errors = []
+        closes = [wants.close, refs.close] if cv.passed(request) else []
+        closes.append(lambda: next(mounts, None))   # the mount stream's own
+        for close in closes:
+            try:
+                close()
+            except AssertionError as e:
+                errors.append(e)
+        if errors:
+            raise errors[0]
 
 
 def _want(label, fn=None):

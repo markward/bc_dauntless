@@ -34,15 +34,10 @@ def _oracle_answers(request):
     """This test's stream of the deleted frozen Python's answers, recorded
     (rule (b): the want from the vector, the got from C, compared by the
     test's own assertion)."""
-    _WANTS.append(bv.Wants("apply_hit"))
-    failed = request.session.testsfailed
-    try:
-        yield
-    finally:
-        wants = _WANTS.pop()
-        # A test that failed already said why (one report, not two).
-        if request.session.testsfailed == failed:
-            wants.close()
+    from tests.helpers import contract_vectors as cv
+    # Closed only if the test passed (a failed one said why: one
+    # report; a skipped or xfailed one asked an unknown part).
+    yield from cv.stream(request, _WANTS, bv.Wants("apply_hit"))
 
 
 def _want(label):

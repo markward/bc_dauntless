@@ -31,11 +31,11 @@ needs Mark's consent). A TEST helper; our design throughout.
 """
 from __future__ import annotations
 
-import os
 import re
 import struct
 
 from tests.helpers import beam_vectors as bv
+from tests.helpers import contract_vectors as cv
 
 _STACK: list = []
 
@@ -44,34 +44,12 @@ _ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
 
 def stream(request, family: str, suffix: str):
     """The autouse fixture's body: this test's stream (case ``<node
-    id>/<suffix>``), closed at teardown unless the test failed already (one
-    report, not a FAILED and an ERROR)."""
-    _STACK.append(bv.Wants(family, case=_case(suffix)))
-    failed = request.session.testsfailed
-    skipped = _skips(request)
-    try:
-        yield _STACK[-1]
-    finally:
-        wants = _STACK.pop()
-        # A test skipped in its setup or body (no BC content, say) asked
-        # nothing: its stored case is not checked.
-        if request.session.testsfailed == failed and \
-                _skips(request) == skipped:
-            wants.close()
-
-
-def _skips(request) -> int:
-    """How many tests the run has reported skipped so far (0 with no
-    terminal reporter)."""
-    tr = request.config.pluginmanager.get_plugin("terminalreporter")
-    return 0 if tr is None else len(tr.stats.get("skipped", ()))
-
-
-def _case(suffix: str) -> str:
-    node = os.environ.get("PYTEST_CURRENT_TEST", "").rsplit(" (", 1)[0]
-    if not node:
-        raise AssertionError("answer_stream outside a pytest test")
-    return "%s/%s" % (node.split("/")[-1], suffix)
+    id>/<suffix>``), closed at teardown only if the test passed
+    (:func:`contract_vectors.stream`: a failed test gives one report, not a
+    FAILED and an ERROR; a skipped or xfailed one's stored case is not
+    checked)."""
+    yield from cv.stream(request, _STACK,
+                         bv.Wants(family, case=cv.node_case(suffix)))
 
 
 def _top():

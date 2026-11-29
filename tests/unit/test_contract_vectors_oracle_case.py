@@ -167,3 +167,215 @@ def test_recording_a_trace_with_a_raw_float_fails(monkeypatch, target):
     assert not isinstance(e.value, cv.VectorStop)
     assert "/rows[0]" in str(e.value) and "raw float" in str(e.value)
     assert not target.exists()
+
+
+# ── one stream of answers per test (rule (b)): contract_vectors.Wants ───────
+
+def _point(x, y, z):
+    from engine.appc.math import TGPoint3
+    return TGPoint3(x, y, z)
+
+
+def test_a_wants_stream_records_then_replays_by_label(monkeypatch, target):
+    """Hygiene 2.14 (2.2 M3): the answer stream is the one harness's. A
+    recording run stores each answer with its label; a replay hands them
+    back in order (a point as a TGPoint3, a float bit for bit) without
+    calling the oracle."""
+    monkeypatch.setenv(cv.RECORD_ENV, target.name)
+    w = cv.Wants(target, FMT, "c")
+    assert w.recording
+    assert w("a", lambda: 0.1) == 0.1
+    assert w("p", lambda: _point(1.0, -2.5, 0.25)).y == -2.5
+    w.close()
+    monkeypatch.delenv(cv.RECORD_ENV)
+    assert cv.raw_floats(cv.load(target)) == []
+    r = cv.Wants(target, FMT, "c")
+    assert not r.recording
+    assert r("a", lambda: 9.0) == 0.1                 # the oracle never runs
+    p = r("p")
+    assert (p.x, p.y, p.z) == (1.0, -2.5, 0.25)
+    r.close()
+
+
+def test_a_wants_replay_fails_on_another_label_or_count(monkeypatch, target):
+    monkeypatch.setenv(cv.RECORD_ENV, target.name)
+    w = cv.Wants(target, FMT, "c")
+    w("a", lambda: 1)
+    w("b", lambda: 2)
+    w.close()
+    monkeypatch.delenv(cv.RECORD_ENV)
+    with pytest.raises(AssertionError) as e:
+        cv.Wants(target, FMT, "c")("b")
+    assert "'a'" in str(e.value) and "'b'" in str(e.value)
+    short = cv.Wants(target, FMT, "c")
+    short("a")
+    with pytest.raises(AssertionError) as e:
+        short.close()
+    assert "1 answers asked, 2 stored" in str(e.value)
+
+
+def test_a_wants_recording_without_an_oracle_is_replay_only(monkeypatch,
+                                                             target):
+    monkeypatch.setenv(cv.RECORD_ENV, target.name)
+    with pytest.raises(AssertionError) as e:
+        cv.Wants(target, FMT, "c")("a")
+    assert "REPLAY ONLY: a re-record needs Mark's consent" in str(e.value)
+    assert not target.exists()
+
+
+def test_a_stored_case_no_answer_asked_fails_at_close(monkeypatch, target):
+    monkeypatch.setenv(cv.RECORD_ENV, target.name)
+    w = cv.Wants(target, FMT, "c")
+    w("a", lambda: 1)
+    w.close()
+    monkeypatch.delenv(cv.RECORD_ENV)
+    with pytest.raises(AssertionError) as e:
+        cv.Wants(target, FMT, "c").close()
+    assert "asked no answer" in str(e.value)
+
+
+# ── a stream closes only on a passed test (2.11 m2) ─────────────────────────
+
+class _Rep:
+    def __init__(self, passed):
+        self.passed = passed
+
+
+class _Node:
+    def __init__(self, **reports):
+        import pytest as _pytest
+        self.stash = _pytest.Stash()
+        self.stash[cv.PHASE_REPORTS] = {
+            when: _Rep(ok) for when, ok in reports.items()}
+
+
+class _Request:
+    def __init__(self, **reports):
+        self.node = _Node(**reports)
+
+
+@pytest.mark.parametrize("reports, closes", [
+    ({"setup": True, "call": True}, True),
+    ({"setup": True, "call": False}, False),    # failed, skipped or xfailed
+    ({"setup": False}, False),                  # skipped in its setup
+    ({"setup": True}, False),                   # no call report
+])
+def test_a_stream_closes_only_when_setup_and_call_passed(reports, closes):
+    closed = []
+
+    class W:
+        def close(self):
+            closed.append(True)
+    stack = []
+    gen = cv.stream(_Request(**reports), stack, W())
+    assert next(gen) is stack[-1]
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert stack == []
+    assert bool(closed) is closes
+
+
+def test_the_conftest_stashes_each_phase_report(request):
+    """tests/conftest.py's makereport hookwrapper is what cv.stream reads:
+    by the call phase the setup report is stashed (with no terminal
+    reporter involved, so ``-p no:terminal`` and xfail cannot fool it)."""
+    reports = request.node.stash[cv.PHASE_REPORTS]
+    assert reports["setup"].passed and "call" not in reports
+
+
+def test_node_case_is_the_node_id_then_the_suffix():
+    assert cv.node_case("x") == (
+        "test_contract_vectors_oracle_case.py::"
+        "test_node_case_is_the_node_id_then_the_suffix/x")
+
+
+# ── one canonical float form (2.1 m-3) ──────────────────────────────────────
+
+def test_hexify_strict_is_the_fire_vectors_canonical():
+    from tests.helpers import fire_vectors as fv
+    sample = {"a": (0.1, -0.0, [1, True, None, "s"]), 2: b"\x00\xff",
+              "ba": bytearray(b"\x07")}
+    assert cv.hexify(sample, strict=True) == fv.canonical(sample) == {
+        "a": [["f", "0x1.999999999999ap-4"], ["f", "-0x0.0p+0"],
+              [1, True, None, "s"]], "2": ["b", "00ff"], "ba": ["b", "07"]}
+    with pytest.raises(TypeError):
+        cv.hexify(object(), strict=True)
+    marker = object()
+    assert cv.hexify(marker) is marker          # not strict: passed through
+
+
+# ── orphan cases (H-10 / 2.0 m-5, 2.11 m3) ──────────────────────────────────
+
+def _node_cases():
+    """(file, case) for every case keyed by a test's node id
+    (``<file>::<test>[...]``, then ``#<n>`` or ``/<suffix>``) in a per-case
+    vector file."""
+    for target in sorted(cv.FIXTURES.glob("*_vectors.json*")):
+        try:
+            doc = cv.load(target)
+        except ValueError:
+            continue
+        if not (isinstance(doc, dict) and isinstance(doc.get("cases"), dict)
+                and "format" in doc):
+            continue
+        for case in doc["cases"]:
+            if "::" in case:
+                yield target.name, case
+
+
+def _defined_tests():
+    """Test file basename -> (the test function names defined in it, its
+    source)."""
+    import ast
+    import pathlib
+    out = {}
+    root = pathlib.Path(cv.FIXTURES).parent
+    for p in root.rglob("test_*.py"):
+        text = p.read_text(encoding="utf-8")
+        names, sources = out.setdefault(p.name, (set(), []))
+        sources.append(text)
+        for n in ast.walk(ast.parse(text, str(p))):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                names.add(n.name)
+    return out
+
+
+def _literal(head, src):
+    """Whether `head` (``<file>::<test>``) is a string literal in `src`
+    (implicit concatenation included), alone or followed by a case
+    suffix (``[``, ``#`` or ``/``)."""
+    import ast
+    for n in ast.walk(ast.parse(src)):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) \
+                and n.value.startswith(head) \
+                and n.value[len(head):len(head) + 1] in ("", "[", "#", "/"):
+            return True
+    return False
+
+
+def test_every_node_keyed_case_names_a_test_that_exists():
+    """A stored case no test replays is an orphan: its test was deleted or
+    renamed, so the claim it recorded is no longer held by anything. Every
+    case keyed by a node id must name a test file and a test function
+    defined in it, or be named literally in that file (a renamed test that
+    replays its old key, so no re-record). The parameters are not checked:
+    a parametrised test's ids are the run's. A family keyed otherwise
+    (fire_effect, event_bus, the fights, k0_kernel, ai_phase) is held by
+    its own tests' case lists."""
+    defined = _defined_tests()
+    orphans = []
+    seen = 0
+    for fname, case in _node_cases():
+        seen += 1
+        file, _, rest = case.partition("::")
+        test = rest.split("[", 1)[0].split("#", 1)[0].split("/", 1)[0]
+        names, sources = defined.get(file, (set(), []))
+        if test in names:
+            continue
+        head = "%s::%s" % (file, test)
+        if not any(_literal(head, src) for src in sources):
+            orphans.append("%s: %s" % (fname, case))
+    assert seen > 0
+    assert not orphans, ("stored cases whose test is gone (delete the case "
+                         "only with Mark's consent: it is a re-record):\n"
+                         + "\n".join(orphans[:40]))

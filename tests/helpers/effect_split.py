@@ -104,7 +104,10 @@ class Queued:
         # reference to `fire_spy`, so anything that drops it (a clear_in_
         # flight, another observer set) frees it, and the weak reference's
         # callback marks this Queued `lost` -- unless it is this Queued's
-        # own undo, which says so first.
+        # own undo, which says so first. The guard relies on CPython's
+        # reference counting: the callback runs the moment the seam drops
+        # the last strong reference. A tracing collector (PyPy, say) could
+        # run it late or never, and the guard would then see nothing.
         import weakref
         self.lost = False
         self._undone = False
