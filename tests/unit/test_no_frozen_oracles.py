@@ -36,18 +36,13 @@ _NAMED_ORACLES = frozenset()
 #: deleted the getter, fact and route oracles, oracle_app_getters.py,
 #: oracle_slot_getters.py, oracle_class_facts.py, method_flag_oracle.py,
 #: oracle_globals.py, oracle_host_walks.py, oracle_sdk_routes.py and
-#: oracle_torpedo_visual.py).
+#: oracle_torpedo_visual.py; 1 after slice 2.12 deleted the world
+#: singletons' oracles, oracle_collisions.py, oracle_rocks.py,
+#: rock_breakup_oracle.py, rock_death_oracle.py, debris_spawn_oracle.py,
+#: proximity_oracle.py, transform_buffer_oracle.py, cloak_warp_oracle.py and
+#: nebula_radiation_oracle.py).
 #: Shrink only.
 _ORACLES_LEFT = frozenset({
-    "tests/helpers/cloak_warp_oracle.py",
-    "tests/helpers/debris_spawn_oracle.py",
-    "tests/helpers/nebula_radiation_oracle.py",
-    "tests/helpers/oracle_collisions.py",
-    "tests/helpers/oracle_rocks.py",
-    "tests/helpers/proximity_oracle.py",
-    "tests/helpers/rock_breakup_oracle.py",
-    "tests/helpers/rock_death_oracle.py",
-    "tests/helpers/transform_buffer_oracle.py",
     "tests/helpers/warp_path_oracle.py",
 })
 
@@ -80,7 +75,7 @@ def test_no_stale_entry():
 
 
 #: The list's ceiling: it only goes down (a retiring slice lowers it).
-_CEILING = 10
+_CEILING = 1
 
 
 def test_the_list_only_shrinks():

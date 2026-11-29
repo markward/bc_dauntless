@@ -2,7 +2,8 @@
 2026-11-16-native-app-stage4d-main-design.md section 2.5, R4-R6): the
 per-tick warp-state step (warp_state.tick_warp_states: per ship,
 WarpEngineSubsystem.step_dewarp_drive then tick_transition) against its
-frozen oracle (tests/helpers/cloak_warp_oracle.py), whose runs were recorded
+frozen oracle (tests/helpers/cloak_warp_oracle.py, deleted since), whose runs
+were recorded
 as tests/fixtures/environment_step_vectors.json.gz (C runtime phase 2
 hygiene slice 2.12: a scene per seed, laid out by tick, tests/helpers/
 fight_vectors.py).
@@ -34,7 +35,6 @@ from engine.appc.placement import PlacementObject
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import WarpEngineSubsystem
-from tests.helpers import cloak_warp_oracle as oracle
 from tests.helpers import answer_stream as ans
 from tests.helpers import beam_vectors as bv
 from tests.helpers import fight_vectors as fv
@@ -282,8 +282,6 @@ def _differential(seed, fixed):
     dts = _dts(seed, ticks, fixed)
     bv.hold("environment_step", bv.case_name("s%d" % seed),
             lambda: _as_trace(_run(warp_state.tick_warp_states, seed, ticks,
-                                   dts)[0]),
-            lambda: _as_trace(_run(oracle.tick_warp_states, seed, ticks,
                                    dts)[0]), digested=True)
 
 
@@ -762,9 +760,7 @@ def test_the_native_constants_are_the_pythons():
         W.DEWARP_DRIVE_SECONDS, W._LAND_EPSILON, W.WES_NOT_WARPING,
         PhysicsObjectClass.DIRECTION_WORLD_SPACE, objects.DYING_THRESHOLD)
     ans.hold("the deleted Python's constants",
-             _h.combat_warp_in_constants()[:3],
-             lambda: (oracle.DEWARP_DRIVE_SECONDS, oracle._LAND_EPSILON,
-                      oracle.WES_NOT_WARPING))
+             _h.combat_warp_in_constants()[:3])
 
 
 def test_the_slide_starts_back_along_a_rotated_placements_forward():

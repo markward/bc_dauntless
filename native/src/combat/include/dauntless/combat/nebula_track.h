@@ -10,8 +10,9 @@
 // The nebula tracker, native (native App layer Stage 4d, Task 1; spec
 // docs/superpowers/specs/2026-11-16-native-app-stage4d-main-design.md
 // section 2.1, rulings R1-R5). It replaces the body of
-// engine/appc/nebula_runtime.NebulaTracker.update(pSet, ships, dt), frozen
-// in tests/helpers/nebula_radiation_oracle.py, statement by statement:
+// engine/appc/nebula_runtime.NebulaTracker.update(pSet, ships, dt) (its
+// frozen copy's runs are recorded test vectors, tests/fixtures/
+// environment_step_vectors.json.gz), statement by statement:
 //
 //   nebulae = the set's MetaNebulae (GetClassObjectList(CT_NEBULA) +
 //             MetaNebula_Cast), ships = its ShipClasses

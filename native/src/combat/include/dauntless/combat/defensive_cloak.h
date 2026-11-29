@@ -10,8 +10,9 @@
 // The defensive-cloak controller, native (native App layer Stage 4d, Task 3;
 // spec docs/superpowers/specs/2026-11-16-native-app-stage4d-main-design.md
 // section 2.3, rulings R1-R7). It replaces the per-tick body of
-// engine/appc/defensive_cloak.tick_defensive_cloak, frozen in
-// tests/helpers/cloak_warp_oracle.py, statement by statement:
+// engine/appc/defensive_cloak.tick_defensive_cloak (its frozen copy's runs
+// are recorded test vectors, tests/fixtures/environment_step_vectors.json.gz),
+// statement by statement:
 //
 //   ships = the Ships roster read whole at the call (`list(iter_ships())`:
 //           every set in order, each set's members in `_objects` order,

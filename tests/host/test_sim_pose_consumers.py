@@ -18,7 +18,6 @@ import _dauntless_host as _h  # noqa: E402
 from engine import host_io, host_loop  # noqa: E402
 from engine.appc import render_instances  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
-from tests.helpers.transform_buffer_oracle import TransformBuffer  # noqa: E402
 from tests.helpers import bc_assets  # noqa: E402
 
 GALAXY_NIF = bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy" / "Galaxy.nif"
@@ -114,20 +113,23 @@ def test_random_point_on_model_lies_on_the_sim_hull(galaxy):
 
 def test_sim_and_drawn_hits_differ_by_at_most_the_interpolation_lag(galaxy):
     """A ship moving +x at 6.3 GU/s: the store holds `cur`, the drawn pose is
-    lerp(prev, cur, a). A broadside ray's two hits are (1 - a) ticks apart."""
+    lerp(prev, cur, a) (the native lerp). A broadside ray's two hits are
+    (1 - a) ticks apart."""
+    from engine.appc.math import TGMatrix3
     _model, iid, _radius = galaxy
     v, dt = 6.3, 1.0 / 60.0
     ship = _target_at(0.0, 0.0, 0.0)
     rot = ship.GetWorldRotation()
-    buf = TransformBuffer()
-    buf.set_current(iid, TGPoint3(0.0, 0.0, 0.0), rot)
-    buf.roll()
+    rot9 = list(rot.as_tuple())
     ship.SetTranslateXYZ(v * dt, 0.0, 0.0)
-    buf.set_current(iid, ship.GetWorldLocation(), rot)
+    cur = ship.GetWorldLocation()
     _source(ship, iid)
     o, d = (1000.0, 0.0, 0.0), (-1.0, 0.0, 0.0)
     for a in (0.0, 0.25, 0.5, 0.99):
-        loc, r = buf.sample(iid, a)
+        pos, r9 = _h._test_only_interp_lerp(
+            [0.0, 0.0, 0.0], rot9, [cur.x, cur.y, cur.z], rot9, a)
+        loc, r = TGPoint3(*pos), TGMatrix3()
+        r.set_from_tuple(r9)
         _h.set_world_transform(iid, host_loop._world_matrix_from(loc, r, S))
         p_sim = host_io.ray_trace_mesh(iid, o, d, 2000.0)
         p_drawn = host_io.ray_trace_mesh(iid, o, d, 2000.0, drawn=True)

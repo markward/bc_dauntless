@@ -1,6 +1,7 @@
 // The native warp-state step -- see warp_in_step.h. A port of
 // WarpEngineSubsystem.step_dewarp_drive / _hold_ship / _end_dewarp_drive /
-// tick_transition (frozen in tests/helpers/cloak_warp_oracle.py), each step
+// tick_transition (the deleted frozen copy's runs are recorded test vectors,
+// tests/fixtures/environment_step_vectors.json.gz), each step
 // naming the Python line it stands for. Every float is computed as CPython
 // computes it: double, left-associative, no fused multiply-add (this source
 // is in DAUNTLESS_COMBAT_SOURCES: -ffp-contract=off, plus the pragma).

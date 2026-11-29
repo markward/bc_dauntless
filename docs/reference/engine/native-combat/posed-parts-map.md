@@ -28,7 +28,7 @@ File abbreviations:
 | **SHIPS** | `engine/appc/ships.py` |
 | **MATH** | `engine/appc/math.py` |
 | **LOOP** | `engine/core/loop.py` |
-| **TB** | `engine/core/transform_buffer.py` (`advance_ticks` only; the `TransformBuffer` class moved to `tests/helpers/transform_buffer_oracle.py`, C runtime phase 1) |
+| **TB** | `engine/core/transform_buffer.py` (`advance_ticks` only; the `TransformBuffer` class moved to `tests/helpers/transform_buffer_oracle.py` in C runtime phase 1, recorded as `tests/fixtures/transform_buffer_vectors.json.gz` and deleted by hygiene slice 2.12) |
 | **FP** | `engine/core/frame_profiler.py` |
 | **WG** | `native/src/combat/src/weapon_geometry.cc` |
 | **BG** | `native/src/combat/src/beam_geometry.cc` |

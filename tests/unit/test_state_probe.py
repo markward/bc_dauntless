@@ -112,23 +112,14 @@ _SCENE_FILES = ("golden_fight.py", "motion_fight.py", "k1_fight.py",
                 "p2_object_scenes.py", "p2_small_scenes.py")
 _ORACLE_FILES = tuple(sorted(
     os.path.basename(p) for p in glob.glob(os.path.join(_HELPERS,
-                                                        "oracle_*.py")))
-) + ("cloak_warp_oracle.py", "nebula_radiation_oracle.py")
+                                                        "oracle_*.py"))))
 
-#: Files whose `self` is the file's own object (a scene, or an oracle's
-#: own copy of an engine class it instantiates itself: NebulaTracker,
-#: RadiationDriver).
-_OWN_SELF = _SCENE_FILES + ("nebula_radiation_oracle.py",)
+#: Files whose `self` is the file's own object (a scene).
+_OWN_SELF = _SCENE_FILES
 
 #: Private names the guard lets through, by (file, source): none is an
 #: engine object's state.
 _ALLOWED = {
-    # The frozen copies of the deleted CloakingSubsystem effect bodies,
-    # verbatim (C runtime phase 2 Task 10; review Minor 6): their own
-    # guards, not field reads.
-    ("cloak_warp_oracle.py", "getattr(App, event_attr)"),
-    ("cloak_warp_oracle.py", "getattr(ship, getter, None)"),
-    ("cloak_warp_oracle.py", "hasattr(cloak, '_climb_to_ship')"),
     # The scene recorder's own object (golden_extra rides on it).
     ("golden_fight.py", "scene_like.__dict__"),
     # A module's private (the native bindings), not an object's field.
@@ -535,10 +526,15 @@ def _read_names(fname):
 
 
 #: Other helpers that read a field through the probe by name (not scene
-#: helpers: the direct-read guard above does not cover them).
+#: helpers: the direct-read guard above does not cover them), by path from
+#: tests/helpers/.
 #: death_schedule_diff's `_life_time` read is the last of its entry since
-#: hygiene slice 2.11 deleted the frozen getter oracles.
-_OTHER_READERS = ("death_schedule_diff.py",)
+#: hygiene slice 2.11 deleted the frozen getter oracles; the warp-state
+#: test's record reads `_dewarp_drive` and `_transition_remaining`, the last
+#: of theirs since slice 2.12 deleted cloak_warp_oracle.py.
+_OTHER_READERS = ("death_schedule_diff.py",
+                  os.path.join(os.pardir, "unit",
+                               "test_stage4d_warp_state_step.py"))
 
 
 def test_every_entry_is_read_somewhere_and_every_read_is_registered():

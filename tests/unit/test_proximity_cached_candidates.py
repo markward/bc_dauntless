@@ -5,8 +5,8 @@ Python and filter it. The manager now keeps one per membership generation
 (engine/appc/proximity_cache.py), rebuilt only when membership changes, and
 does the radius test as one native ``near_indices_sized`` call (BC's size
 rule, Task 7). The answer must be exactly the reference's:
-tests/helpers/proximity_oracle.py was a copy of the queries before the cache
-(its near query carrying the size rule). Its answers were recorded as
+tests/helpers/proximity_oracle.py (deleted since) was a copy of the queries
+before the cache (its near query carrying the size rule). Its answers were recorded as
 tests/fixtures/proximity_candidates_vectors.json.gz (one stream per test,
 tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12), each
 object by its place in the scene's own creation order, and the cached
@@ -33,7 +33,6 @@ from engine.appc.objects import ObjectClass
 from engine.appc.planet import ProximityManager
 from engine.appc.projectiles import Torpedo
 from engine.appc.transform_store import StaleHandleError, get_store
-from tests.helpers import proximity_oracle as oracle
 from tests.helpers import answer_stream as ans
 from tests.helpers.unstored_body import UnstoredBody
 
@@ -103,17 +102,15 @@ def _places(objs, made):
 def _assert_near_matches(scene, point, radius):
     pm = scene.pm
     got = list(pm.GetNearObjects(point, radius))
-    ans.hold("near", _places(got, scene.objs), lambda: _places(
-        oracle.near_objects(pm, point, radius), scene.objs),
-        where=(point.x, point.y, point.z, radius))
+    ans.hold("near", _places(got, scene.objs),
+             where=(point.x, point.y, point.z, radius))
 
 
 def _assert_line_matches(scene, start, end, radius):
     pm = scene.pm
     got = list(pm.GetLineIntersectObjects(start, end, radius))
-    ans.hold("line", _places(got, scene.objs), lambda: _places(
-        oracle.line_objects(pm, start, end, radius), scene.objs),
-        where=(start.x, start.y, start.z, end.x, end.y, end.z, radius))
+    ans.hold("line", _places(got, scene.objs),
+             where=(start.x, start.y, start.z, end.x, end.y, end.z, radius))
 
 
 # ── Random scenes ───────────────────────────────────────────────────────────
@@ -307,8 +304,7 @@ def test_sized_torpedo_set_takes_python_path_and_matches_oracle(monkeypatch):
     try:
         got = _near(pm)
         assert got == [a, t, b]
-        ans.hold("near", _places(got, [a, t, b]), lambda: _places(
-            oracle.near_objects(pm, _origin(), 1000.0), [a, t, b]))
+        ans.hold("near", _places(got, [a, t, b]))
         assert calls == [False]             # today's Python path, uncached
         t.SetRadius(0.0)
         assert _near(pm) == [a, b]

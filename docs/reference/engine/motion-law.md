@@ -199,9 +199,9 @@ transition after it are a native step, `native/src/combat/src/warp_in_step.cc`
 the `warp_active` roster; its own binding (not folded into the motion stage:
 shuttles, wings and the warp-in flash read arrival in between). It is a
 bit-exact port of `step_dewarp_drive` (with `_hold_ship`, `_end_dewarp_drive`)
-then `tick_transition`, frozen in `tests/helpers/cloak_warp_oracle.py`
-(differential: `tests/unit/test_stage4d_warp_state_step.py`, the 1/60 landing
-included). Per tick:
+then `tick_transition`, whose frozen copy's runs are recorded test vectors
+(`tests/fixtures/environment_step_vectors.json.gz`, held by
+`tests/unit/test_stage4d_warp_state_step.py`, the 1/60 landing included). Per tick:
 
 - **The slide**: `elapsed += dt`; at `elapsed >= 2.0 - 1e-9` the ship is
   held at the placement and the slide ends, else at the smoothstep lerp

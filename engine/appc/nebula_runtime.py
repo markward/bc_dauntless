@@ -18,7 +18,8 @@ state in the mirror, and queues what the tick reports as the effect queue's
 nebula kinds (effect_queue.py, THE NEBULA KINDS). Python delivers them, in
 emission order, at the end of the update's own effect_queue.session():
 deliver_enter / deliver_env / deliver_exit / deliver_restore below. The
-Python body it replaced is frozen in tests/helpers/nebula_radiation_oracle.py.
+Python body it replaced is deleted; its runs are recorded test vectors
+(tests/fixtures/environment_step_vectors.json.gz).
 A delivery's sensor scale and restore are C (native/src/host/nebula_sensor.h;
 C runtime phase 2 Task 16): the saved range is the ship's record member, the
 events and the creation hit stay here (SDK handlers).

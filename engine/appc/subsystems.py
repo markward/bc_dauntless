@@ -429,8 +429,9 @@ class WarpEngineSubsystem(PoweredSubsystem):
         """Advance the warp-in slide by `dt` seconds of game time; on landing
         snap exactly onto the placement and clear it. A dead / dying / setless
         ship is released without being moved. The body is native
-        (warp_in_step.h dewarp_drive_step; native App layer Stage 4d Task 5,
-        frozen Python copy tests/helpers/cloak_warp_oracle.py); the stage,
+        (warp_in_step.h dewarp_drive_step; native App layer Stage 4d Task 5;
+        the deleted Python copy's runs are recorded test vectors,
+        tests/fixtures/environment_step_vectors.json.gz); the stage,
         engine.appc.warp_state.tick_warp_states, runs it with the
         transition for every candidate ship."""
         from engine.appc import native_motion

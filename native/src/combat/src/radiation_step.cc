@@ -1,7 +1,7 @@
 // The native radiation driver -- see radiation_step.h. step() ports
-// RadiationDriver.update (tests/helpers/nebula_radiation_oracle.py, the
-// frozen reference) statement by statement and in the same order: keep them
-// in step.
+// RadiationDriver.update (the deleted frozen reference, whose runs are
+// recorded test vectors, tests/fixtures/environment_step_vectors.json.gz)
+// statement by statement and in the same order.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

@@ -6,8 +6,9 @@ are queued as the effect queue's RAD_ENV kind and delivered by Python
 (engine/appc/radiation) with the handler-chain gate and the damage adjacent,
 in today's order.
 
-The reference is the frozen oracle, tests/helpers/nebula_radiation_oracle.py
-(RadiationDriver as it stood before the port). Seeded worlds -- a mapped set
+The reference was the frozen oracle, tests/helpers/nebula_radiation_oracle.py
+(RadiationDriver as it stood before the port; deleted since). Seeded worlds
+-- a mapped set
 (Vesuvi 4, its radial profile replaced by a seeded one) or an unmapped one,
 ships crossing radiation bands and exact breakpoints, warping, dying,
 immune, IgnoreEvent and a CoreDamage-like chain-stopping handler, armed
@@ -48,7 +49,6 @@ from engine.appc.subsystems import (HullSubsystem, PowerSubsystem,
 from engine.core import game
 from engine.systems import frames, profile, region_hooks, resolve
 from engine.systems.profile import Profile, ProfileRow
-from tests.helpers import nebula_radiation_oracle as oracle
 from tests.helpers import answer_stream as ans
 from tests.helpers import beam_vectors as bv
 from tests.helpers import fight_vectors as fv
@@ -66,7 +66,7 @@ REGION = "Vesuvi4"
 _LABEL = {}
 _LOG = []
 _KEEP = []          # every object of every world, alive to the end: no id
-                    # reuse between the oracle's and the native world
+                    # reuse between worlds
 _EVENT_NAMES = {}
 
 
@@ -95,13 +95,6 @@ sys.modules["_rad4d"] = _mod
 @pytest.fixture(autouse=True)
 def _stream(request):
     yield from ans.stream(request, "environment_step", "radiation")
-
-
-def _drivers():
-    """The drivers a named case runs: the deleted one first, only while
-    recording its answers, then the native one."""
-    return ((oracle.RadiationDriver,) if ans.recording() else ()) + (
-        RadiationDriver,)
 
 
 @pytest.fixture(autouse=True)
@@ -274,7 +267,7 @@ def _script(seed, ticks=150):
 
 class _World:
     """One world of a script: its set, ships, nebula, a tracker and a
-    driver (the oracle's or the engine's)."""
+    driver."""
 
     def __init__(self, spec, anchor, star):
         game.Game_SetDifficulty(spec["difficulty"])
@@ -387,25 +380,6 @@ def _obj_of(oid):
     return _BY_ID.get(oid)
 
 
-class _OracleWorld(_World):
-    def __init__(self, spec, anchor, star):
-        self.tracker = oracle.NebulaTracker()
-        self.driver = oracle.RadiationDriver(profile.sample_for_object,
-                                             rng=random.Random(spec["seed"]))
-        self.tracker.env_listeners.append(self.driver.on_local_event)
-        super().__init__(spec, anchor, star)
-        _index(self)
-
-    def update(self, dt):
-        ships = self.pset.GetClassObjectList(App.CT_SHIP)
-        self.tracker.update(self.pset, ships, dt)
-        self.driver.update(self.pset.GetClassObjectList(App.CT_SHIP), dt,
-                           shared=self.tracker.ships_in_armed_nebula())
-
-    def accumulators(self):
-        return dict(self.driver._accum)
-
-
 class _NativeWorld(_World):
     def __init__(self, spec, anchor, star):
         self.tracker = NebulaTracker()
@@ -431,14 +405,10 @@ def _index(world):
 
 
 def _fast_outages(monkeypatch, on):
-    """Outages that start and end within a run (both modules alike)."""
+    """Outages that start and end within a run: the C chunk's own timing
+    (C runtime phase 2 Task 19: radiation_chunk.cc owns the constants)."""
     if not on:
         return
-    # The oracle's module constants; the C chunk's own timing (C runtime
-    # phase 2 Task 19: radiation_chunk.cc owns the constants).
-    monkeypatch.setattr(oracle, "OUTAGE_MEAN_INTERVAL_S", 0.08)
-    monkeypatch.setattr(oracle, "OUTAGE_MIN_S", 0.05)
-    monkeypatch.setattr(oracle, "OUTAGE_MAX_S", 0.6)
     # (_isolate puts the C timing back.)
     _h.radiation_chunk_set_outage_timing(0.08, 0.05, 0.6)
 
@@ -458,8 +428,7 @@ def test_the_native_step_equals_the_oracle(seed, monkeypatch):
     anchor, star = _use_profile(monkeypatch, spec["rows"])
     _fast_outages(monkeypatch, spec["fast_outages"])
     bv.hold("environment_step", bv.case_name("scene"),
-            lambda: _as_trace(_NativeWorld(spec, anchor, star).run()),
-            lambda: _as_trace(_OracleWorld(spec, anchor, star).run()))
+            lambda: _as_trace(_NativeWorld(spec, anchor, star).run()))
 
 
 def test_the_seeded_worlds_reach_every_case(monkeypatch):
@@ -511,10 +480,7 @@ def _two_ship_world(monkeypatch, driver_cls, rad=1.0):
 
 
 def _run_one(driver, pset, dt=1.0 / 16.0):
-    if isinstance(driver, oracle.RadiationDriver):
-        driver.update(pset.GetClassObjectList(App.CT_SHIP), dt)
-    else:
-        driver.update(pset, dt)
+    driver.update(pset, dt)
     effect_queue.boundary()
 
 
@@ -545,7 +511,7 @@ def test_r1_a_handler_changing_a_later_ship_reaches_it_next_call(
     the native step decided B first, so B's event goes out this call and B
     is skipped from the NEXT call."""
     results = {}
-    for cls in _drivers():
+    for cls in (RadiationDriver,):
         pset, (a, b), driver = _two_ship_world(monkeypatch, cls)
         _on_env_of_a(lambda b=b: _sm.put(b.GetWarpEngineSubsystem(),
                                          _warp_state=4))
@@ -558,8 +524,7 @@ def test_r1_a_handler_changing_a_later_ship_reaches_it_next_call(
         _run_one(driver, pset)
         results[cls] = (first, _envs())
     # The deleted loop's answer (recorded): B skipped in the first call.
-    python = ans.want("the deleted loop: first, second", lambda: results[
-        oracle.RadiationDriver])
+    python = ans.want("the deleted loop: first, second")
     assert results[RadiationDriver] == (["A", "B"], ["A"])
     assert ans.canon(results[RadiationDriver]) != python
 
@@ -571,7 +536,7 @@ def test_a_handler_reads_what_the_previous_chunk_drained(monkeypatch):
     percentage). Native equals the oracle (recorded), and the reads
     fall."""
     logs = {}
-    for cls in _drivers():
+    for cls in (RadiationDriver,):
         pset, (a, b), driver = _two_ship_world(monkeypatch, cls)
         _CORE_AT[id(a)] = -1.0
         a.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE,
@@ -579,8 +544,7 @@ def test_a_handler_reads_what_the_previous_chunk_drained(monkeypatch):
         del _LOG[:]
         _run_one(driver, pset, dt=3.0 / 16.0 + 1e-9)     # three chunks
         logs[cls] = [float.fromhex(e[2]) for e in _LOG if e[0] == "CORE"]
-    ans.hold("the reads", logs[RadiationDriver],
-             lambda: logs[oracle.RadiationDriver])
+    ans.hold("the reads", logs[RadiationDriver])
     reads = logs[RadiationDriver]
     assert len(reads) == 3 and reads[0] > reads[1] > reads[2]
 
@@ -597,7 +561,7 @@ def test_a_ship_changed_between_decision_and_delivery(what, monkeypatch):
       moved: today's loop sampled B's NEW set (unmapped: no radiation); the
         native step decided in the old one and serves B (R1)."""
     logs = {}
-    for cls in _drivers():
+    for cls in (RadiationDriver,):
         pset, (a, b), driver = _two_ship_world(monkeypatch, cls)
         other = _mapped_set(mapped=False)
 
@@ -616,8 +580,7 @@ def test_a_ship_changed_between_decision_and_delivery(what, monkeypatch):
         _run_one(driver, pset)
         logs[cls] = _envs()
     # The deleted loop's events (recorded).
-    python = ans.want("the deleted loop's events",
-                      lambda: logs[oracle.RadiationDriver])
+    python = ans.want("the deleted loop's events")
     if what == "moved":
         assert logs[RadiationDriver] == ["A", "B"]
         assert ans.canon(logs[RadiationDriver]) != python
@@ -631,15 +594,14 @@ def test_a_ship_under_two_names_is_visited_twice(monkeypatch):
     """Review Focus 3: multiplicity. A ship listed twice is visited twice
     per call, its accumulator shared, as today."""
     logs = {}
-    for cls in _drivers():
+    for cls in (RadiationDriver,):
         pset, (a, b), driver = _two_ship_world(monkeypatch, cls)
         pset.AddObjectToSet(a, "A2")
         del _LOG[:]
         _run_one(driver, pset)
         _run_one(driver, pset, dt=1.0 / 32.0)
         logs[cls] = _envs()
-    ans.hold("the events", logs[RadiationDriver],
-             lambda: logs[oracle.RadiationDriver])
+    ans.hold("the events", logs[RadiationDriver])
     assert logs[RadiationDriver] == ["A", "B", "A", "A"]
 
 
@@ -953,5 +915,4 @@ def test_the_native_event_rate_is_the_pythons():
     EVENT_HZ, so one edited alone would silently change the drain rate
     (final review I3). And the frozen oracle's copy (recorded) agrees."""
     assert _h.combat_env_event_hz()[0] == radiation.EVENT_HZ
-    ans.hold("the deleted Python's rate", _h.combat_env_event_hz()[0],
-             lambda: oracle.EVENT_HZ)
+    ans.hold("the deleted Python's rate", _h.combat_env_event_hz()[0])

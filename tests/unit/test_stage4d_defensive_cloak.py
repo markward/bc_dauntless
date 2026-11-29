@@ -8,12 +8,12 @@ ET_DECLOAK_BEGINNING (and their SFX and weapon stop) are queued as the effect
 queue's CLOAK_BEGIN / DECLOAK_BEGIN kinds, the dev-mode trace as DEF_LOG,
 and delivered by Python in today's emission order.
 
-The reference is the frozen oracle, tests/helpers/cloak_warp_oracle.py (the
-controller as it stood before the port), whose runs were recorded as
-tests/fixtures/environment_step_vectors.json.gz (C runtime phase 2 hygiene
-slice 2.12: a scene per seed, laid out by tick, tests/helpers/
-fight_vectors.py; the named cases' answers one stream per test,
-tests/helpers/answer_stream.py). Seeded scenes (2,000) -- ships
+The reference was the frozen oracle, tests/helpers/cloak_warp_oracle.py
+(the controller as it stood before the port; deleted since), whose runs were
+recorded as tests/fixtures/environment_step_vectors.json.gz (C runtime
+phase 2 hygiene slice 2.12: a scene per seed, laid out by tick,
+tests/helpers/fight_vectors.py; the named cases' answers one stream per
+test, tests/helpers/answer_stream.py). Seeded scenes (2,000) -- ships
 with or without an AI, a functional / disabled / destroyed / no cloak in
 any of its four states, a hull at and around both thresholds or none, a
 target or none, no power plant or one whose backup limit is 0 or whose
@@ -21,8 +21,8 @@ reserve sits at, under or over half of it, phasers or none, a ship listed
 twice, timed-out episodes and cooldowns on their edges, Python changing the
 world BETWEEN ticks, ships leaving and re-entering the set, dev mode on and
 off -- were run once by the oracle, and the native step's run is held to
-that recording tick by tick: the event log (type, source, destination, in order), the SFX
-and StopFiring call logs, the dev trace, every cloak's state and transition
+that recording tick by tick: the event log (type, source, destination, in
+order), the SFX and StopFiring call logs, the dev trace, every cloak's state and transition
 clock (hex), each ship's controller state (hiding, elapsed, cooldown; hex)
 and the AI roster's skip set (aitree's own is_defensive).
 
@@ -49,7 +49,6 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import (CloakingSubsystem, HullSubsystem,
                                     PowerSubsystem)
 from engine.appc.weapon_subsystems import PhaserSystem
-from tests.helpers import cloak_warp_oracle as oracle
 from tests.helpers import answer_stream as ans
 from tests.helpers import beam_vectors as bv
 from tests.helpers import fight_vectors as fv
@@ -60,7 +59,7 @@ DT = 1.0 / 60.0
 _LABEL = {}
 _LOG = []
 _KEEP = []          # every object of every world, alive to the end: no id
-                    # reuse between the oracle's and the native world
+                    # reuse between worlds
 _HOOK = []          # named tests: a callable(event) run by the handler
 _HANDLER = __name__ + ".record"
 
@@ -70,11 +69,12 @@ def _label(obj):
 
 
 # The weapon stop, seen by its effect: StopFiring writes the system's
-# `_last_group_fired = -1` (both arms reach the C StopFiring: native code
-# ignores a patch, programme spec section 3.2, so a patched spy would see
-# only the oracle's call). Each watched system carries a sentinel; a stop is
-# logged, in order, before the next log entry or at the step's end.
-# Each stop is counted (checkpoint A sweep A4, m5): both arms look the
+# `_last_group_fired = -1` (the step reaches the C StopFiring: native code
+# ignores a patch, programme spec section 3.2, so a patched spy would see no
+# call; the deleted oracle's arm, recorded, reached it the same way). Each
+# watched system carries a sentinel; a stop is logged, in order, before the
+# next log entry or at the step's end.
+# Each stop is counted (checkpoint A sweep A4, m5): the step looks the
 # system's StopFiring up (`hasattr(system, "StopFiring")`) before calling
 # it, and the watched class's lookup flushes first, so two stops in one
 # window are two entries, never one.
@@ -147,7 +147,6 @@ def _stream(request):
 def _isolate(monkeypatch):
     App.g_kSetManager._sets.clear()
     defensive_cloak.reset_defensive_cloak_state()
-    oracle.reset_defensive_cloak_state()
     monkeypatch.setattr(App, "g_kSoundManager", _SoundManager(),
                         raising=False)
     for et in (App.ET_CLOAK_BEGINNING, App.ET_DECLOAK_BEGINNING):
@@ -160,7 +159,6 @@ def _isolate(monkeypatch):
         App.g_kEventManager.RemoveAllBroadcastHandlers(et, methods=False)
     App.g_kSetManager._sets.clear()
     defensive_cloak.reset_defensive_cloak_state()
-    oracle.reset_defensive_cloak_state()
     del _LOG[:]
     del _HOOK[:]
     _LABEL.clear()
@@ -185,15 +183,6 @@ def _set_state(ship, hiding=False, elapsed=0.0, cooldown=None):
     step is the controller's only writer in the engine)."""
     _h.combat_defensive_cloak_set(_slot(ship), int(hiding), float(elapsed),
                                   cooldown)
-
-
-def _oracle_set_state(ship, hiding=False, elapsed=0.0, cooldown=None):
-    sid = id(ship)
-    if hiding:
-        oracle._defensive.add(sid)
-        oracle._elapsed[sid] = elapsed
-    if cooldown is not None:
-        oracle._cooldown[sid] = cooldown
 
 
 def _hex(v):
@@ -363,13 +352,6 @@ def _native_state(ship):
     return defensive_cloak.state_of(ship)
 
 
-def _oracle_state(ship):
-    sid = id(ship)
-    hiding = sid in oracle._defensive
-    return (hiding, oracle._elapsed.get(sid) if hiding else None,
-            oracle._cooldown.get(sid))
-
-
 def _snapshot(world, state_of, skip_of):
     rows = []
     for name in sorted(world):
@@ -389,7 +371,7 @@ def _aitree_skips(ship):
 
 def _run(plan, walk, init_state, state_of, skip_of, monkeypatch, capsys):
     # The --developer flag itself: the native trace reads it in C (dev_log.h;
-    # Ruling OVR-1 slice 4f), the oracle through dev_mode.is_enabled.
+    # Ruling OVR-1 slice 4f).
     monkeypatch.setattr(_h, "developer_mode", plan["dev"], raising=False)
     world = _build(plan, init_state)
     capsys.readouterr()
@@ -411,7 +393,6 @@ def _run(plan, walk, init_state, state_of, skip_of, monkeypatch, capsys):
 def _reset_world():
     App.g_kSetManager._sets.clear()
     defensive_cloak.reset_defensive_cloak_state()
-    oracle.reset_defensive_cloak_state()
     effect_queue.boundary()
 
 
@@ -441,16 +422,9 @@ def test_the_native_step_equals_the_oracle(block, monkeypatch, capsys):
     for seed in range(block * _SCENES_PER_BLOCK,
                       (block + 1) * _SCENES_PER_BLOCK):
         plan = _plan(seed)
-
-        def frozen(plan=plan):
-            trace = _run(plan, oracle.tick_defensive_cloak,
-                         _oracle_set_state, _oracle_state,
-                         oracle.is_defensive, monkeypatch, capsys)
-            _reset_world()
-            return _as_trace(trace)
         bv.hold("environment_step", bv.case_name("s%d" % seed),
                 lambda plan=plan: _as_trace(
-                    _native_run(plan, monkeypatch, capsys)), frozen)
+                    _native_run(plan, monkeypatch, capsys)))
 
 
 def test_the_seeded_scenes_reach_every_case(monkeypatch, capsys):
@@ -500,22 +474,6 @@ def _r1_scene(cls=ShipClass):
     return ships
 
 
-def _python_answer(fn):
-    """`fn()` (the deleted walk's answer in a world of its own) between two
-    world resets, so the native world after it starts clean."""
-    def run():
-        _reset_world()
-        del _LOG[:]
-        del _HOOK[:]
-        try:
-            return fn()
-        finally:
-            _reset_world()
-            del _LOG[:]
-            del _HOOK[:]
-    return run
-
-
 def _r1_clear_b(mod):
     a, b = _r1_scene()
 
@@ -534,8 +492,7 @@ def test_r1_a_handler_changing_a_later_ship_reaches_it_next_tick():
     left alone: its recorded answer); the native step decided both before
     any delivery (B enters the same tick, its event delivered after A's)
     and forgets B on the next tick."""
-    python = ans.want("the deleted walk: events, B hiding", _python_answer(
-        lambda: _r1_clear_b(oracle)[2:]))
+    python = ans.want("the deleted walk: events, B hiding")
     _a, b, evts, hiding = _r1_clear_b(defensive_cloak)
     assert evts == ["A", "B"]
     assert hiding
@@ -560,8 +517,7 @@ def test_r1_hiding_is_set_before_the_cloak_beginning_handler_runs():
     as not hiding (its recorded answer); the native step marks def_hiding
     in the walk, before the delivery, so the handler reads it hiding (only
     the AI roster reads it, at gl.ai, after both)."""
-    python = ans.want("the deleted walk: hiding at the handler",
-                      _python_answer(lambda: _r1_seen(oracle)))
+    python = ans.want("the deleted walk: hiding at the handler")
     seen = _r1_seen(defensive_cloak)
     assert seen == [("A", True), ("B", True)]
     assert ans.canon(seen) != python
@@ -577,7 +533,7 @@ def test_a_later_ship_changed_before_its_delivery(how):
     walk read a deleted ship's torn-down AI as None and fired nothing); a
     killed or moved one is served (today's walk never checked either)."""
     logs = {}
-    for walker in ("oracle", "native") if ans.recording() else ("native",):
+    for walker in ("native",):
         _reset_world()
         a, b = _r1_scene()
 
@@ -594,12 +550,9 @@ def test_a_later_ship_changed_before_its_delivery(how):
         del _HOOK[:]
         _HOOK.append(change)
         del _LOG[:]
-        if walker == "oracle":
-            oracle.tick_defensive_cloak(DT)
-        else:
-            defensive_cloak.tick_defensive_cloak(DT)
+        defensive_cloak.tick_defensive_cloak(DT)
         logs[walker] = list(_LOG)
-    ans.hold("the event log", logs["native"], lambda: logs["oracle"])
+    ans.hold("the event log", logs["native"])
     evts = [e[2] for e in logs["native"] if e[0] == "EVT"]
     assert evts == (["A"] if how == "deleted" else ["A", "B"])
 
@@ -615,11 +568,8 @@ def test_a_ship_under_two_names_is_visited_twice(monkeypatch):
     defensive_cloak.tick_defensive_cloak(DT)
     hiding, elapsed, _cd = defensive_cloak.state_of(a)
     assert hiding and elapsed == 0.0 + DT
-
-    def python():
-        oracle.tick_defensive_cloak(DT)    # the same world, its own state
-        return oracle._elapsed[id(a)]
-    ans.hold("the deleted walk's elapsed", elapsed, python)
+    # The deleted walk's elapsed in the same world (recorded): twice too.
+    ans.hold("the deleted walk's elapsed", elapsed)
 
 
 # ── Review Focus 4: R5, overriding types and patched stock methods ──────────

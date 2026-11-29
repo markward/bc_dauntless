@@ -17370,8 +17370,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "origin resolve) that frame() runs, without needing a GL context.");
 
     // TEST-ONLY: the render interpolation twins (dauntless/interp_buffer.h),
-    // so tests/host/test_native_interp_twin.py can pin them against
-    // tests/helpers/transform_buffer_oracle.py and handover_smoother.py element for element.
+    // so tests/host/test_native_interp_twin.py can pin them against the
+    // deleted Python lerp's and handover_smoother.py's recorded answers
+    // (tests/fixtures/transform_buffer_vectors.json.gz) element for element.
     m.def("_test_only_interp_lerp",
           [](const std::array<double, 3>& prev_pos,
              const std::array<double, 9>& prev_rot,
@@ -17391,7 +17392,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           py::arg("prev_pos"), py::arg("prev_rot9"), py::arg("cur_pos"),
           py::arg("cur_rot9"), py::arg("alpha"),
-          "TEST ONLY: dauntless::lerp_pose, transform_buffer_oracle.lerp_transform's twin. "
+          "TEST ONLY: dauntless::lerp_pose, the deleted Python lerp_transform's twin. "
           "Rotations are row-major nine doubles. Returns (pos3, rot9).");
     m.def("_test_only_handover_blend",
           [](const std::array<double, 3>& frozen_pos,
@@ -26478,8 +26479,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("kind_a"), py::arg("key_a"), py::arg("kind_b"),
               py::arg("key_b"), py::arg("b_offset"), py::arg("consts"),
-              "The twin of the deleted collisions._deepest_piece_overlap "
-              "(tests/helpers/oracle_collisions.py): None, () or "
+              "The twin of the deleted collisions._deepest_piece_overlap: "
+              "None, () or "
               "(ca, ra, cb, rb).");
         m.def("combat_test_coll_bubble_contact",
               [](int ka, std::int64_t kya, int kb, std::int64_t kyb,
@@ -26515,8 +26516,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("kind_a"), py::arg("key_a"), py::arg("kind_b"),
               py::arg("key_b"), py::arg("b_offset"), py::arg("consts"),
-              "The twin of the deleted collisions._hull_contact "
-              "(tests/helpers/oracle_collisions.py).");
+              "The twin of the deleted collisions._hull_contact.");
         m.def("combat_test_coll_shield_contact",
               [](int ka, std::int64_t kya, int kb, std::int64_t kyb,
                  const cb::Vec3& off, const py::dict& consts,
@@ -26546,8 +26546,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("kind_a"), py::arg("key_a"), py::arg("kind_b"),
               py::arg("key_b"), py::arg("b_offset"), py::arg("consts"),
               py::arg("npc_shields_off"), py::arg("player"),
-              "The twin of the deleted collisions._shield_contact "
-              "(tests/helpers/oracle_collisions.py): None, 'miss', a bool "
+              "The twin of the deleted collisions._shield_contact: "
+              "None, 'miss', a bool "
               "or the bubble contact tuple.");
         m.def("combat_test_coll_scuff_radius",
               [](double r_small, double pen, const py::dict& consts) {

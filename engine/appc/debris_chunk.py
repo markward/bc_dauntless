@@ -103,7 +103,8 @@ class DebrisChunk(_h.DebrisChunkBase):
 
 
 #: THE SPAWN FROM A PARENT (native/src/host/debris_chunks.h; T20 slice
-#: 20-R1; the deleted Python is tests/helpers/debris_spawn_oracle.py):
+#: 20-R1; the deleted Python's answers are recorded test vectors,
+#: tests/fixtures/debris_spawn_vectors.json.gz):
 #: `spawn(iid, origin_ship, cells, centroid_gu, radius_gu, parent_mass,
 #: parent_occupied_cells)` -> the body for a chunk the native side has
 #: already instanced, from its parent (an ObjectClass). `centroid_gu` is

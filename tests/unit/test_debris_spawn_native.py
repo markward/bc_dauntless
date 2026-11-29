@@ -1,7 +1,7 @@
 """debris_chunk.spawn is C (T20 slice 20-R1; native/src/host/debris_chunks.h
 THE SPAWN FROM A PARENT): the deleted Python body (tests/helpers/
-debris_spawn_oracle.py, frozen) is the specification: its records and the
-game stream's state after its draws were recorded as
+debris_spawn_oracle.py, frozen, deleted since) is the specification: its
+records and the game stream's state after its draws were recorded as
 tests/fixtures/debris_spawn_vectors.json.gz (one stream per test,
 tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12), and
 the C spawn is held to them record for record and draw for draw.
@@ -12,7 +12,6 @@ import _dauntless_host as _h
 
 from engine.appc import collision_state
 from engine.appc.math import TGMatrix3, TGPoint3
-from tests.helpers import debris_spawn_oracle as oracle
 from tests.helpers import answer_stream as ans
 from tests.helpers.chunk_parent import chunk_parent
 from tests.helpers.viewed_set import release_viewed_set
@@ -94,10 +93,9 @@ def test_spawn_is_the_deleted_python_record_for_record(case):
         out = (rec, _h.rng_state(), obj_id)
         _h.chunks_clear(True)
         return out
-    want = run(oracle.spawn)[:2] if ans.recording() else None
     got, got_state, got_id = run(debris_chunk.spawn)
-    ans.hold("record", got, lambda: want[0])
-    ans.hold("rng state", got_state, lambda: want[1])    # three draws, no more
+    ans.hold("record", got)
+    ans.hold("rng state", got_state)    # three draws, no more
     assert 0x7C000000 < got_id < 0x7D000000
 
 

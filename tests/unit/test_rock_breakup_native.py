@@ -1,9 +1,10 @@
 """The rock break-up and its ghosting are C (T20 slice 20-R3a;
 native/src/host/rocks_native.h THE BREAK-UP, rock_ghosts.h THE GHOSTING):
-the deleted Python (tests/helpers/rock_breakup_oracle.py, frozen) is the
-specification: its scenes, everything the break-up made, were recorded as
-tests/fixtures/rock_plan_vectors.json.gz (one stream per test,
-tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12), and
+the deleted Python (tests/helpers/rock_breakup_oracle.py, frozen, deleted
+since) is the specification: its scenes, everything the break-up made,
+were recorded as tests/fixtures/rock_plan_vectors.json.gz (one stream per
+test, tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice
+2.12), and
 the C break-up is held to them scene for scene.
 """
 import math
@@ -15,7 +16,6 @@ import _dauntless_host as _h
 import App
 from engine.appc import collision_state
 from engine.appc.math import TGMatrix3, TGPoint3
-from tests.helpers import rock_breakup_oracle as oracle
 from tests.helpers import answer_stream as ans
 from tests.helpers import rock_members
 from tests.helpers import swallow_observer
@@ -204,14 +204,8 @@ _SCENES = {
 
 @pytest.mark.parametrize("scene", sorted(_SCENES))
 def test_break_up_is_the_deleted_python_scene_for_scene(monkeypatch, scene):
-    from engine.rocks import death
-    want = None
-    if ans.recording():
-        want = _trace(monkeypatch, oracle._break_up, _SCENES[scene])
-        death.reset()
-        _drop_set()
     got = _trace(monkeypatch, _h.rock_death_break_up, _SCENES[scene])
-    ans.hold("trace", got, lambda: want)
+    ans.hold("trace", got)
 
 
 def _ghost_trace(ghost, make):
@@ -235,13 +229,8 @@ def _ghost_objs():
 
 def test_the_ghosting_is_the_deleted_python():
     from engine.rocks import death
-    want = None
-    if ans.recording():
-        want = _ghost_trace(oracle._ghost, _ghost_objs)
-        death.reset()
-        _drop_set()
     got = _ghost_trace(death._ghost, _ghost_objs)
-    ans.hold("trace", got, lambda: want)
+    ans.hold("trace", got)
 
 
 def test_the_names_are_the_c_entries():

@@ -6,8 +6,8 @@
 //
 // The deleted Python bodies of engine/appc/radiation.py's
 // RadiationDriver.apply_chunk, _shields_absorbing and _maybe_start_outage,
-// step for step (the Python bodies are frozen in tests/helpers/
-// nebula_radiation_oracle.py):
+// step for step (the deleted Python bodies' runs are recorded test vectors,
+// tests/fixtures/environment_step_vectors.json.gz):
 //
 //   radiation_apply_chunk(ship, radiation, mult, rng) -> bool
 //     1/16 s of drain: nothing for an immune ship (IsImmuneToDamage);

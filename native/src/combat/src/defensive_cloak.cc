@@ -1,7 +1,8 @@
 // The native defensive-cloak controller -- see defensive_cloak.h. step()
-// ports tick_defensive_cloak and _update_ship (tests/helpers/
-// cloak_warp_oracle.py, the frozen reference) statement by statement and in
-// the same order: keep them in step.
+// ports tick_defensive_cloak and _update_ship (the deleted frozen reference,
+// whose runs are recorded test vectors, tests/fixtures/
+// environment_step_vectors.json.gz) statement by statement and in the same
+// order.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

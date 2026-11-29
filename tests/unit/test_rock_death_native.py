@@ -1,7 +1,7 @@
 """rocks.death.begin is C (T20 slice 20-R2; native/src/host/rocks_native.h
 THE ROCK DEATH): the deleted Python begin and _life (tests/helpers/
-rock_death_oracle.py, frozen) are the specification: their scenes, what a
-rock death does in order (the events posted, the swallows logged, the
+rock_death_oracle.py, frozen, deleted since) are the specification: their
+scenes, what a rock death does in order (the events posted, the swallows logged, the
 break-up's call, the dying table, the flags), were recorded as
 tests/fixtures/rock_plan_vectors.json.gz (one stream per test,
 tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12), and
@@ -14,7 +14,7 @@ import pytest
 import _dauntless_host as _h
 
 import App
-from tests.helpers import event_posts, rock_breakup_seam, rock_death_oracle
+from tests.helpers import event_posts, rock_breakup_seam
 from tests.helpers import answer_stream as ans
 from tests.helpers import beam_vectors as bv
 from tests.helpers import swallow_observer
@@ -32,10 +32,8 @@ def _stream(request):
 def _fresh():
     from engine.rocks import death
     death.reset()
-    rock_death_oracle.reset()
     yield
     death.reset()
-    rock_death_oracle.reset()
     for name in _SETS:
         if App.g_kSetManager.GetSet(name) is not None:
             App.g_kSetManager.DeleteSet(name)
@@ -205,15 +203,8 @@ _SCENES = {
 @pytest.mark.parametrize("scene", sorted(_SCENES))
 def test_begin_is_the_deleted_python_scene_for_scene(monkeypatch, scene):
     from engine.rocks import death
-    want = None
-    if ans.recording():
-        want = _trace(monkeypatch, rock_death_oracle.begin, _SCENES[scene])
-        death.reset()
-        for name in _SETS:
-            if App.g_kSetManager.GetSet(name) is not None:
-                App.g_kSetManager.DeleteSet(name)
     got = _trace(monkeypatch, death.begin, _SCENES[scene])
-    ans.hold("trace", got, lambda: want)
+    ans.hold("trace", got)
 
 
 def test_begin_is_the_c_entry():

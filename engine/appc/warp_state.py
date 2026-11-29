@@ -90,8 +90,9 @@ def tick_warp_states(dt: float) -> None:
     store: no Python runs per ship. Its own stage, NOT kernel M's motion
     stage: shuttles, wings and the warp-in flash read the arrival before
     motion runs. Refusals are counted in native_motion.counts()
-    ["warp_refusals"] (R4, R5). The Python bodies it replaced are frozen
-    in tests/helpers/cloak_warp_oracle.py."""
+    ["warp_refusals"] (R4, R5). The Python bodies it replaced are deleted;
+    their runs are recorded test vectors (tests/fixtures/
+    environment_step_vectors.json.gz)."""
     from engine.appc import native_motion
     native_motion.warp_states_step(dt)
 

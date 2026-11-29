@@ -3,7 +3,7 @@ bit-exact with the per-pair Python helpers engine/appc/collisions.py keeps
 (the snapshot body, the bubble, the ellipsoid, the radii), and with the
 recorded answers of the deleted pair geometry (the piece narrow phase, the
 hull and shield contacts; T20 slice 20-J): the frozen copies,
-tests/helpers/oracle_collisions.py, were recorded as
+tests/helpers/oracle_collisions.py (deleted since), were recorded as
 tests/fixtures/collision_geometry_vectors.json.gz, one stream per test
 (tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12),
 over the same seeded cases.
@@ -29,7 +29,6 @@ import pytest
 import _dauntless_host as _h
 from engine.appc import collision_state
 from engine.appc import collisions as C
-from tests.helpers import oracle_collisions as O
 from tests.helpers import answer_stream as ans
 from engine.appc import hull_bounds as hb
 from engine.appc import native_collisions
@@ -244,8 +243,8 @@ def _offset(rng):
 
 
 def _bodies(a, b, off):
-    """The deleted pair body's view (oracle_collisions): B's centre shifted
-    into A's frame."""
+    """The pair body's view the deleted pair geometry took: B's centre
+    shifted into A's frame."""
     ba, bb = C._resolve_body(a), C._resolve_body(b)
     if off != C._NO_OFFSET:
         bb = replace(bb, center=shifted(bb.center, off))
@@ -294,15 +293,6 @@ def test_closest_on_ellipsoid_matches():
         assert _same(want, got), (i, e, y, want, got)
 
 
-def _piece_answer(ans):
-    if ans is None:
-        return None
-    if ans == ():
-        return ()
-    ca, ra, cb, rb = ans
-    return (_p(ca), ra, _p(cb), rb)
-
-
 def _kind(got):
     """A narrow-phase answer's kind (none, miss, hit)."""
     return "none" if got is None else "miss" if got == () else "hit"
@@ -311,8 +301,7 @@ def _kind(got):
 def _check_overlap(a, b, off, tag):
     """The C narrow phase held to the deleted Python's recorded answer;
     returns the C answer."""
-    want = ans.plain(ans.want("piece overlap", lambda: _piece_answer(
-        O._deepest_piece_overlap(a, b, off))))
+    want = ans.plain(ans.want("piece overlap"))
     got = _h.combat_test_coll_piece_overlap(*_key(a), *_key(b), off, _k())
     assert _same(want, got), (tag, want, got)
     return got
@@ -449,13 +438,6 @@ def test_bubble_contact_matches_all_branches():
     assert seen == {"hull", "miss", "hit"}
 
 
-def _hull_answer(a):
-    if a is None:
-        return None
-    n, pen, r_small, ba, bb, reach = a
-    return (tuple(n), pen, r_small, _p(ba), _p(bb), reach)
-
-
 def _any_body(rng, pos):
     u = rng.random()
     if u < 0.55:
@@ -507,8 +489,7 @@ def test_hull_contact_matches():
                 hb.cache_hull_bound_spheres(a, _nif([(0.0, 0.0, 0.0, 1.0)]))
         off = _offset(rng)
         ba, bb = _bodies(a, b, off)
-        want = ans.plain(ans.want("hull contact", lambda: _hull_answer(
-            O._hull_contact(ba, bb, off))))
+        want = ans.plain(ans.want("hull contact"))
         got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), off, _k())
         assert _same(want, got), (i, want, got)
         seen.add(got is None)
@@ -526,9 +507,7 @@ def test_hull_contact_coincident_piece_centres():
     b = _plain_ship((0.5, 0.0, 0.0), 2.0, [(-0.5, 0.0, 0.0, 1.0)])
     over = _check_overlap(a, b, ZERO, "coincident")
     assert over and over[0] == over[2]             # coincident centres
-    ba, bb = _bodies(a, b, ZERO)
-    want = ans.plain(ans.want("hull contact", lambda: _hull_answer(
-        O._hull_contact(ba, bb, ZERO))))
+    want = ans.plain(ans.want("hull contact"))
     got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), ZERO, _k())
     assert got is None
     assert _same(want, got), got
@@ -550,23 +529,11 @@ def test_all_pieces_severed_is_a_miss_not_broad_phase():
     other = _plain_ship((0.5, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     for a, b in ((ship, other), (other, ship)):
         assert _check_overlap(a, b, ZERO, "severed") == ()
-        ba, bb = _bodies(a, b, ZERO)
-        want = ans.plain(ans.want("hull contact", lambda: _hull_answer(
-            O._hull_contact(ba, bb, ZERO))))
+        want = ans.plain(ans.want("hull contact"))
         got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), ZERO,
                                                _k())
         assert got is None
         assert _same(want, got), got
-
-
-def _shield_answer(a):
-    if a is None or isinstance(a, bool):
-        return a
-    if a is C._BUBBLE_MISS:
-        return "miss"
-    n, pen, r_small, ba, bb, reach, point, ship_is_a = a
-    return (tuple(n), pen, r_small, _p(ba), _p(bb), reach, _p(point),
-            ship_is_a)
 
 
 def test_shield_contact_matches():
@@ -592,9 +559,7 @@ def test_shield_contact_matches():
             other = _chunk(rng, pos=_r3(rng, -6.0, 6.0))
         a, b = (ship, other) if rng.random() < 0.5 else (other, ship)
         off = _offset(rng)
-        ba, bb = _bodies(a, b, off)
-        want = ans.plain(ans.want("shield contact", lambda: _shield_answer(
-            O._shield_contact(ba, bb))))
+        want = ans.plain(ans.want("shield contact"))
         got = _h.combat_test_coll_shield_contact(*_key(a), *_key(b), off, _k(),
                                                  False, -1)
         assert _same(want, got), (i, want, got)
