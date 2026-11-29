@@ -31,7 +31,6 @@ row-less ships and unresolvable frames (R4, 5).
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import hashlib
-import math
 import random
 import sys
 import types
@@ -266,10 +265,14 @@ def _script(seed, ticks=150):
 
 
 class _World:
-    """One world of a script: its set, ships, nebula, a tracker and a
-    driver."""
+    """One world of a script: its set, ships, nebula, the native tracker
+    and driver."""
 
     def __init__(self, spec, anchor, star):
+        self.tracker = NebulaTracker()
+        self.driver = RadiationDriver(profile.sample_for_object,
+                                      rng=random.Random(spec["seed"]))
+        self.tracker.env_listeners.append(self.driver.on_local_event)
         game.Game_SetDifficulty(spec["difficulty"])
         self.spec, self.anchor, self.star = spec, anchor, star
         self.pset = _mapped_set(spec["mapped"])
@@ -302,6 +305,14 @@ class _World:
             for name in ss["names"]:
                 self.pset.AddObjectToSet(ship, name)
         self._apply(spec["first"])
+        _index(self)
+
+    def update(self, dt):
+        self.tracker.update(self.pset, dt)
+        self.driver.update(self.pset, dt)
+
+    def accumulators(self):
+        return self.driver.accumulators()
 
     def _place(self, ship, where):
         if where[0] == "nebula":
@@ -380,23 +391,6 @@ def _obj_of(oid):
     return _BY_ID.get(oid)
 
 
-class _NativeWorld(_World):
-    def __init__(self, spec, anchor, star):
-        self.tracker = NebulaTracker()
-        self.driver = RadiationDriver(profile.sample_for_object,
-                                      rng=random.Random(spec["seed"]))
-        self.tracker.env_listeners.append(self.driver.on_local_event)
-        super().__init__(spec, anchor, star)
-        _index(self)
-
-    def update(self, dt):
-        self.tracker.update(self.pset, dt)
-        self.driver.update(self.pset, dt)
-
-    def accumulators(self):
-        return self.driver.accumulators()
-
-
 def _index(world):
     for ship in world.ships:
         _BY_ID[id(ship)] = ship
@@ -428,7 +422,7 @@ def test_the_native_step_equals_the_oracle(seed, monkeypatch):
     anchor, star = _use_profile(monkeypatch, spec["rows"])
     _fast_outages(monkeypatch, spec["fast_outages"])
     bv.hold("environment_step", bv.case_name("scene"),
-            lambda: _as_trace(_NativeWorld(spec, anchor, star).run()))
+            lambda: _as_trace(_World(spec, anchor, star).run()))
 
 
 def test_the_seeded_worlds_reach_every_case(monkeypatch):
@@ -444,7 +438,7 @@ def test_the_seeded_worlds_reach_every_case(monkeypatch):
         anchor, star = _use_profile(monkeypatch, spec["rows"])
         _fast_outages(monkeypatch, spec["fast_outages"])
         prev_out = []
-        for log, (ships, outages, accum, _rng) in _NativeWorld(
+        for log, (ships, outages, accum, _rng) in _World(
                 spec, anchor, star).run():
             for e in log:
                 if e[0] == "ENV":
@@ -464,7 +458,7 @@ def test_the_seeded_worlds_reach_every_case(monkeypatch):
 
 # ── Named cases ──────────────────────────────────────────────────────────────
 
-def _two_ship_world(monkeypatch, driver_cls, rad=1.0):
+def _two_ship_world(monkeypatch, rad=1.0):
     """A mapped set irradiated at `rad` everywhere; ships A and B (in that
     order) at 1000 GU from the star, shields up."""
     anchor, star = _use_profile(monkeypatch, [(0.0, rad)])
@@ -475,7 +469,7 @@ def _two_ship_world(monkeypatch, driver_cls, rad=1.0):
         s.SetTranslateXYZ(*_local(anchor, star, 1000.0, (1.0, 0.0, 0.0)))
         pset.AddObjectToSet(s, name)
         ships.append(s)
-    driver = driver_cls(profile.sample_for_object, rng=random.Random(5))
+    driver = RadiationDriver(profile.sample_for_object, rng=random.Random(5))
     return pset, ships, driver
 
 
@@ -510,23 +504,21 @@ def test_r1_a_handler_changing_a_later_ship_reaches_it_next_call(
     decided B after delivering A's event and skipped B in the SAME call;
     the native step decided B first, so B's event goes out this call and B
     is skipped from the NEXT call."""
-    results = {}
-    for cls in (RadiationDriver,):
-        pset, (a, b), driver = _two_ship_world(monkeypatch, cls)
-        _on_env_of_a(lambda b=b: _sm.put(b.GetWarpEngineSubsystem(),
-                                         _warp_state=4))
-        a.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE,
-                                          "_rad4d_act.h")
-        del _LOG[:]
-        _run_one(driver, pset)
-        first = _envs()
-        del _LOG[:]
-        _run_one(driver, pset)
-        results[cls] = (first, _envs())
-    # The deleted loop's answer (recorded): B skipped in the first call.
+    pset, (a, b), driver = _two_ship_world(monkeypatch)
+    _on_env_of_a(lambda: _sm.put(b.GetWarpEngineSubsystem(), _warp_state=4))
+    a.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE,
+                                      "_rad4d_act.h")
+    del _LOG[:]
+    _run_one(driver, pset)
+    first = _envs()
+    del _LOG[:]
+    _run_one(driver, pset)
     python = ans.want("the deleted loop: first, second")
-    assert results[RadiationDriver] == (["A", "B"], ["A"])
-    assert ans.canon(results[RadiationDriver]) != python
+    assert (first, _envs()) == (["A", "B"], ["A"])
+    # A fixture-provenance check, not a C check: the deleted loop's recorded
+    # answer (B skipped in the SAME call), what its deleted oracle half
+    # asserted. Only an edit to the fixture can fail it.
+    assert python == ans.canon((["A"], ["A"]))
 
 
 def test_a_handler_reads_what_the_previous_chunk_drained(monkeypatch):
@@ -535,17 +527,13 @@ def test_a_handler_reads_what_the_previous_chunk_drained(monkeypatch):
     the first chunk drained (E3M2.CoreDamage reads the player's shield
     percentage). Native equals the oracle (recorded), and the reads
     fall."""
-    logs = {}
-    for cls in (RadiationDriver,):
-        pset, (a, b), driver = _two_ship_world(monkeypatch, cls)
-        _CORE_AT[id(a)] = -1.0
-        a.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE,
-                                          "_rad4d.core")
-        del _LOG[:]
-        _run_one(driver, pset, dt=3.0 / 16.0 + 1e-9)     # three chunks
-        logs[cls] = [float.fromhex(e[2]) for e in _LOG if e[0] == "CORE"]
-    ans.hold("the reads", logs[RadiationDriver])
-    reads = logs[RadiationDriver]
+    pset, (a, b), driver = _two_ship_world(monkeypatch)
+    _CORE_AT[id(a)] = -1.0
+    a.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE, "_rad4d.core")
+    del _LOG[:]
+    _run_one(driver, pset, dt=3.0 / 16.0 + 1e-9)     # three chunks
+    reads = [float.fromhex(e[2]) for e in _LOG if e[0] == "CORE"]
+    ans.hold("the reads", reads)
     assert len(reads) == 3 and reads[0] > reads[1] > reads[2]
 
 
@@ -560,49 +548,48 @@ def test_a_ship_changed_between_decision_and_delivery(what, monkeypatch):
         B's frame after the delete, found no radiation: equal.
       moved: today's loop sampled B's NEW set (unmapped: no radiation); the
         native step decided in the old one and serves B (R1)."""
-    logs = {}
-    for cls in (RadiationDriver,):
-        pset, (a, b), driver = _two_ship_world(monkeypatch, cls)
-        other = _mapped_set(mapped=False)
+    pset, (a, b), driver = _two_ship_world(monkeypatch)
+    other = _mapped_set(mapped=False)
 
-        def act(pset=pset, b=b, other=other):
-            if what == "killed":
-                b.SetDying(1)
-            elif what == "deleted":
-                pset.DeleteObjectFromSet("B")
-            else:
-                pset.RemoveObjectFromSet("B")
-                other.AddObjectToSet(b, "B")
-        _on_env_of_a(act)
-        a.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE,
-                                          "_rad4d_act.h")
-        del _LOG[:]
-        _run_one(driver, pset)
-        logs[cls] = _envs()
+    def act():
+        if what == "killed":
+            b.SetDying(1)
+        elif what == "deleted":
+            pset.DeleteObjectFromSet("B")
+        else:
+            pset.RemoveObjectFromSet("B")
+            other.AddObjectToSet(b, "B")
+    _on_env_of_a(act)
+    a.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE,
+                                      "_rad4d_act.h")
+    del _LOG[:]
+    _run_one(driver, pset)
+    envs = _envs()
     # The deleted loop's events (recorded).
     python = ans.want("the deleted loop's events")
     if what == "moved":
-        assert logs[RadiationDriver] == ["A", "B"]
-        assert ans.canon(logs[RadiationDriver]) != python
+        assert envs == ["A", "B"]
+        # A fixture-provenance check, not a C check: the deleted loop's
+        # recorded answer (it sampled B's NEW, unmapped set: B served
+        # nothing), what its deleted oracle half asserted. Only an edit to
+        # the fixture can fail it.
+        assert python == ans.canon(["A"])
     else:
-        assert ans.canon(logs[RadiationDriver]) == python
-        assert logs[RadiationDriver] == (["A", "B"] if what == "killed"
-                                         else ["A"])
+        assert ans.canon(envs) == python
+        assert envs == (["A", "B"] if what == "killed" else ["A"])
 
 
 def test_a_ship_under_two_names_is_visited_twice(monkeypatch):
     """Review Focus 3: multiplicity. A ship listed twice is visited twice
     per call, its accumulator shared, as today."""
-    logs = {}
-    for cls in (RadiationDriver,):
-        pset, (a, b), driver = _two_ship_world(monkeypatch, cls)
-        pset.AddObjectToSet(a, "A2")
-        del _LOG[:]
-        _run_one(driver, pset)
-        _run_one(driver, pset, dt=1.0 / 32.0)
-        logs[cls] = _envs()
-    ans.hold("the events", logs[RadiationDriver])
-    assert logs[RadiationDriver] == ["A", "B", "A", "A"]
+    pset, (a, b), driver = _two_ship_world(monkeypatch)
+    pset.AddObjectToSet(a, "A2")
+    del _LOG[:]
+    _run_one(driver, pset)
+    _run_one(driver, pset, dt=1.0 / 32.0)
+    envs = _envs()
+    ans.hold("the events", envs)
+    assert envs == ["A", "B", "A", "A"]
 
 
 class _OddShip(ShipClass):
@@ -640,7 +627,7 @@ def _odd_ship(kind):
 def _odd_run(monkeypatch, odd_of):
     """_two_ship_world plus ship ODD (`odd_of()`) beside A: the ships
     irradiated over two calls and every refusal count added."""
-    pset, (a, b), driver = _two_ship_world(monkeypatch, RadiationDriver)
+    pset, (a, b), driver = _two_ship_world(monkeypatch)
     odd = odd_of()
     loc = a.GetWorldLocation()
     odd.SetTranslateXYZ(loc.x, loc.y, loc.z)
@@ -685,7 +672,7 @@ def test_a_patch_of_a_warp_predicate_is_not_consulted(name, monkeypatch):
     in warp is still skipped, the others irradiated. (Before: every ship
     refused.)"""
     owner = WarpEngineSubsystem if name == "IsWarping" else ShipClass
-    pset, (a, b), driver = _two_ship_world(monkeypatch, RadiationDriver)
+    pset, (a, b), driver = _two_ship_world(monkeypatch)
     b.GetWarpEngineSubsystem().SetWarpState(WarpEngineSubsystem.WES_WARPING)
     # A ship of a class first registered under the patch (no verdict held
     # for it), and its warp engine, the patch made before they were built.
@@ -712,7 +699,7 @@ def test_a_row_less_ship_is_refused_and_counted(monkeypatch):
     """Review Focus 5 (R4): a ship with no mirror row is refused and
     counted; the others are served and the stage does not raise."""
     from tests.helpers.rowless import forget_row
-    pset, (a, b), driver = _two_ship_world(monkeypatch, RadiationDriver)
+    pset, (a, b), driver = _two_ship_world(monkeypatch)
     forget_row(b)
     before = radiation.counts()["rowless_ship"]
     del _LOG[:]
@@ -726,7 +713,7 @@ def test_an_unresolvable_frame_is_refused_and_counted(monkeypatch):
     raised: the set row's profile is unrepresentable) is refused and
     counted for each ship asking it, never a Python fallback."""
     from engine.appc import native_combat
-    pset, (a, b), driver = _two_ship_world(monkeypatch, RadiationDriver)
+    pset, (a, b), driver = _two_ship_world(monkeypatch)
 
     def boom(_s):
         raise RuntimeError("no frame")
@@ -745,8 +732,8 @@ def test_an_unresolvable_frame_is_refused_and_counted(monkeypatch):
 
 # ── Outages: the native list ─────────────────────────────────────────────────
 
-def _irradiated_ship(monkeypatch, driver_cls=RadiationDriver, rad=0.0):
-    pset, (a, b), driver = _two_ship_world(monkeypatch, driver_cls, rad=rad)
+def _irradiated_ship(monkeypatch, rad=0.0):
+    pset, (a, b), driver = _two_ship_world(monkeypatch, rad=rad)
     return pset, a, driver
 
 
@@ -843,8 +830,7 @@ def test_the_python_per_tick_walk_is_gone():
 
 
 def test_the_native_entries_have_their_frozen_layout(monkeypatch):
-    pset, (a, b), driver = _two_ship_world(monkeypatch, RadiationDriver,
-                                           rad=0.5)
+    pset, (a, b), driver = _two_ship_world(monkeypatch, rad=0.5)
     game.Game_SetDifficulty(1)
     _h.combat_radiation_step(pset, 1.0 / 16.0, 0.5)
     taken = _h.combat_effect_take()
@@ -884,7 +870,7 @@ def test_the_radiation_column_evaluates_as_profile_evaluate(r):
 
 def test_the_profile_rows_carry_the_radiation_column(monkeypatch):
     """_profile_rows pushes (distance, sensors, radiation)."""
-    _two_ship_world(monkeypatch, RadiationDriver, rad=0.75)
+    _two_ship_world(monkeypatch, rad=0.75)
     row = _h.combat_dump(_h.test_profiles()["Vesuvi"])
     assert row["rows"] == [(0.0, 0.0, 0.75)]
 

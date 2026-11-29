@@ -88,10 +88,6 @@ def _near(pm, point=None, radius=1000.0):
     return list(pm.GetNearObjects(point or _origin(), radius))
 
 
-def _ids(objs):
-    return [id(o) for o in objs]
-
-
 def _places(objs, made):
     """Each object by its place in `made` (the scene's creation order): the
     recorded answer names no object by its id."""

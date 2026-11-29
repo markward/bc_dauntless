@@ -84,16 +84,13 @@ def test_spawn_is_the_deleted_python_record_for_record(case):
     from engine.appc import debris_chunk
     loc, vel, ang, scale, cells, centroid, radius, mass, total = _CASES[case]
 
-    def run(spawn):
-        parent = chunk_parent(loc=loc, vel=vel, rot=_rot(ang), scale=scale)
-        _h.rng_seed(1234 + case)
-        iid = _h.create_instance(0)
-        c = spawn(iid, parent, cells, centroid, radius, mass, total)
-        rec, obj_id = _record(c, parent, iid)
-        out = (rec, _h.rng_state(), obj_id)
-        _h.chunks_clear(True)
-        return out
-    got, got_state, got_id = run(debris_chunk.spawn)
+    parent = chunk_parent(loc=loc, vel=vel, rot=_rot(ang), scale=scale)
+    _h.rng_seed(1234 + case)
+    iid = _h.create_instance(0)
+    c = debris_chunk.spawn(iid, parent, cells, centroid, radius, mass, total)
+    got, got_id = _record(c, parent, iid)
+    got_state = _h.rng_state()
+    _h.chunks_clear(True)
     ans.hold("record", got)
     ans.hold("rng state", got_state)    # three draws, no more
     assert 0x7C000000 < got_id < 0x7D000000

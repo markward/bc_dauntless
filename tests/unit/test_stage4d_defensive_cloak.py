@@ -41,7 +41,6 @@ import pytest
 
 import App
 import _dauntless_host as _h
-from engine import dev_mode
 from engine.appc import defensive_cloak, effect_queue, native_combat
 from engine.appc.properties import PowerProperty
 from engine.appc.sets import SetClass_Create
@@ -254,9 +253,9 @@ def _plan(seed):
     return {"ships": ships, "ticks": ticks, "dev": rng.random() < 0.3}
 
 
-def _build(plan, init_state):
-    """The plan's world, every object labelled. `init_state(ship, hiding,
-    elapsed, cooldown)` seeds the controller's state for one world."""
+def _build(plan):
+    """The plan's world, every object labelled, the controller's state
+    seeded (_set_state)."""
     world = {}
     target = ShipClass()
     _LABEL[id(target)] = "T"
@@ -305,7 +304,7 @@ def _build(plan, init_state):
         if p["dup"]:
             pset.AddObjectToSet(s, p["name"] + "_2")
         s.SetTranslateXYZ(float(len(world)), 2.0, 3.0)
-        init_state(s, p["hiding"], p["elapsed"], p["cooldown"])
+        _set_state(s, p["hiding"], p["elapsed"], p["cooldown"])
         world[p["name"]] = s
     effect_queue.boundary()
     return world
@@ -348,32 +347,29 @@ def _apply(world, plan, op):
             pset.AddObjectToSet(s, p["name"])
 
 
-def _native_state(ship):
-    return defensive_cloak.state_of(ship)
-
-
-def _snapshot(world, state_of, skip_of):
+def _snapshot(world):
+    """Each ship's cloak state and clock, its controller state and the AI
+    roster's skip (aitree's own is_defensive)."""
     rows = []
     for name in sorted(world):
         s = world[name]
         c = s.GetCloakingSubsystem()
-        hiding, elapsed, cooldown = state_of(s)
+        hiding, elapsed, cooldown = defensive_cloak.state_of(s)
         rows.append((name,
                      None if c is None else (_sm.get(c, '_cloak_state'),
                                              _hex(_sm.get(c, '_transition_elapsed'))),
-                     hiding, _hex(elapsed), _hex(cooldown), skip_of(s)))
+                     hiding, _hex(elapsed), _hex(cooldown),
+                     bool(_h.aitree_is_defensive(_slot(s)))))
     return rows
 
 
-def _aitree_skips(ship):
-    return bool(_h.aitree_is_defensive(_slot(ship)))
-
-
-def _run(plan, walk, init_state, state_of, skip_of, monkeypatch, capsys):
+def _run(plan, monkeypatch, capsys):
+    """The native step's run of `plan`, per tick (the log, the dev trace,
+    the snapshot), then the world reset."""
     # The --developer flag itself: the native trace reads it in C (dev_log.h;
     # Ruling OVR-1 slice 4f).
     monkeypatch.setattr(_h, "developer_mode", plan["dev"], raising=False)
-    world = _build(plan, init_state)
+    world = _build(plan)
     capsys.readouterr()
     del _LOG[:]
     trace = []
@@ -381,12 +377,13 @@ def _run(plan, walk, init_state, state_of, skip_of, monkeypatch, capsys):
         for op in ops:
             _apply(world, plan, op)
         effect_queue.boundary()
-        walk(dt)
+        defensive_cloak.tick_defensive_cloak(dt)
         effect_queue.boundary()
         _flush_stops()
         out = capsys.readouterr().out
-        trace.append((list(_LOG), out, _snapshot(world, state_of, skip_of)))
+        trace.append((list(_LOG), out, _snapshot(world)))
         del _LOG[:]
+    _reset_world()
     return trace
 
 
@@ -394,13 +391,6 @@ def _reset_world():
     App.g_kSetManager._sets.clear()
     defensive_cloak.reset_defensive_cloak_state()
     effect_queue.boundary()
-
-
-def _native_run(plan, monkeypatch, capsys):
-    trace = _run(plan, defensive_cloak.tick_defensive_cloak, _set_state,
-                 _native_state, _aitree_skips, monkeypatch, capsys)
-    _reset_world()
-    return trace
 
 
 def _as_trace(run):
@@ -424,7 +414,7 @@ def test_the_native_step_equals_the_oracle(block, monkeypatch, capsys):
         plan = _plan(seed)
         bv.hold("environment_step", bv.case_name("s%d" % seed),
                 lambda plan=plan: _as_trace(
-                    _native_run(plan, monkeypatch, capsys)))
+                    _run(plan, monkeypatch, capsys)))
 
 
 def test_the_seeded_scenes_reach_every_case(monkeypatch, capsys):
@@ -436,7 +426,7 @@ def test_the_seeded_scenes_reach_every_case(monkeypatch, capsys):
     seen = set()
     for seed in range(0, 400):
         plan = _plan(seed)
-        trace = _native_run(plan, monkeypatch, capsys)
+        trace = _run(plan, monkeypatch, capsys)
         for log, out, _snap in trace:
             for e in log:
                 seen.add(e[0] + ":" + e[1] if e[0] != "STOP" else "STOP")
@@ -474,18 +464,6 @@ def _r1_scene(cls=ShipClass):
     return ships
 
 
-def _r1_clear_b(mod):
-    a, b = _r1_scene()
-
-    def clear_b(evt):
-        if evt.GetDestination() is a:
-            b.ClearAI()
-    _HOOK.append(clear_b)
-    mod.tick_defensive_cloak(DT)
-    return (a, b, [e[2] for e in _LOG if e[0] == "EVT"],
-            bool(mod.is_defensive(b)))
-
-
 def test_r1_a_handler_changing_a_later_ship_reaches_it_next_tick():
     """R1 (our design, accepted): the handler of A's ET_CLOAK_BEGINNING
     clears B's AI. Today's walk decided B after A's handler ran (B is
@@ -493,22 +471,21 @@ def test_r1_a_handler_changing_a_later_ship_reaches_it_next_tick():
     any delivery (B enters the same tick, its event delivered after A's)
     and forgets B on the next tick."""
     python = ans.want("the deleted walk: events, B hiding")
-    _a, b, evts, hiding = _r1_clear_b(defensive_cloak)
-    assert evts == ["A", "B"]
-    assert hiding
-    assert ans.canon((evts, hiding)) != python
+    a, b = _r1_scene()
+
+    def clear_b(evt):
+        if evt.GetDestination() is a:
+            b.ClearAI()
+    _HOOK.append(clear_b)
+    defensive_cloak.tick_defensive_cloak(DT)
+    assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B"]
+    assert defensive_cloak.is_defensive(b)
+    # A fixture-provenance check, not a C check: the deleted walk's recorded
+    # answer (B left alone: events ["A"], B not hiding), what its deleted
+    # [oracle] variant asserted. Only an edit to the fixture can fail it.
+    assert python == ans.canon((["A"], False))
     defensive_cloak.tick_defensive_cloak(DT)
     assert not defensive_cloak.is_defensive(b)
-
-
-def _r1_seen(mod):
-    _a, _b = _r1_scene()
-    seen = []
-    _HOOK.append(lambda evt: seen.append(
-        (_label(evt.GetDestination()),
-         bool(mod.is_defensive(evt.GetDestination())))))
-    mod.tick_defensive_cloak(DT)
-    return seen
 
 
 def test_r1_hiding_is_set_before_the_cloak_beginning_handler_runs():
@@ -518,9 +495,17 @@ def test_r1_hiding_is_set_before_the_cloak_beginning_handler_runs():
     in the walk, before the delivery, so the handler reads it hiding (only
     the AI roster reads it, at gl.ai, after both)."""
     python = ans.want("the deleted walk: hiding at the handler")
-    seen = _r1_seen(defensive_cloak)
+    _r1_scene()
+    seen = []
+    _HOOK.append(lambda evt: seen.append(
+        (_label(evt.GetDestination()),
+         bool(defensive_cloak.is_defensive(evt.GetDestination())))))
+    defensive_cloak.tick_defensive_cloak(DT)
     assert seen == [("A", True), ("B", True)]
-    assert ans.canon(seen) != python
+    # A fixture-provenance check, not a C check: the deleted walk's recorded
+    # answer (the handler read both ships as not hiding), what its deleted
+    # [oracle] variant asserted. Only an edit to the fixture can fail it.
+    assert python == ans.canon([("A", False), ("B", False)])
 
 
 # ── Review Focus 2: gone, killed, moved before delivery ─────────────────────
@@ -532,28 +517,26 @@ def test_a_later_ship_changed_before_its_delivery(how):
     a DELETED ship's entry is skipped (the subsystem gone rule, R3: today's
     walk read a deleted ship's torn-down AI as None and fired nothing); a
     killed or moved one is served (today's walk never checked either)."""
-    logs = {}
-    for walker in ("native",):
-        _reset_world()
-        a, b = _r1_scene()
+    _reset_world()
+    a, b = _r1_scene()
 
-        def change(evt, a=a, b=b):
-            if evt.GetDestination() is not a:
-                return
-            if how == "deleted":
-                _set("A").DeleteObjectFromSet("B")
-            elif how == "killed":
-                b.SetDying(1)
-            else:
-                _set("A").RemoveObjectFromSet("B")
-                _set("Z").AddObjectToSet(b, "B")
-        del _HOOK[:]
-        _HOOK.append(change)
-        del _LOG[:]
-        defensive_cloak.tick_defensive_cloak(DT)
-        logs[walker] = list(_LOG)
-    ans.hold("the event log", logs["native"])
-    evts = [e[2] for e in logs["native"] if e[0] == "EVT"]
+    def change(evt):
+        if evt.GetDestination() is not a:
+            return
+        if how == "deleted":
+            _set("A").DeleteObjectFromSet("B")
+        elif how == "killed":
+            b.SetDying(1)
+        else:
+            _set("A").RemoveObjectFromSet("B")
+            _set("Z").AddObjectToSet(b, "B")
+    del _HOOK[:]
+    _HOOK.append(change)
+    del _LOG[:]
+    defensive_cloak.tick_defensive_cloak(DT)
+    log = list(_LOG)
+    ans.hold("the event log", log)
+    evts = [e[2] for e in log if e[0] == "EVT"]
     assert evts == (["A"] if how == "deleted" else ["A", "B"])
 
 

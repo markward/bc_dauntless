@@ -64,8 +64,9 @@ def _set_script(monkeypatch, rock, fn):
     rock.SetDeathScript(__name__ + "._death_script")
 
 
-def _trace(monkeypatch, begin, scene):
-    """Run `scene(begin)` and return every observable step, in order."""
+def _trace(monkeypatch, scene):
+    """Run `scene(death.begin)` (the C entry) and return every observable
+    step, in order."""
     from engine.rocks import death
     rows = []
     labels = {}
@@ -88,7 +89,7 @@ def _trace(monkeypatch, begin, scene):
         rock_breakup_seam.install_breakup(
             mp, lambda r, s, n, k, body: rows.append(
                 ("breakup", label(r), label(s), n, label(k))))
-        objs = scene(begin)
+        objs = scene(death.begin)
     for o in objs:
         if o is None:
             continue
@@ -202,8 +203,7 @@ _SCENES = {
 
 @pytest.mark.parametrize("scene", sorted(_SCENES))
 def test_begin_is_the_deleted_python_scene_for_scene(monkeypatch, scene):
-    from engine.rocks import death
-    got = _trace(monkeypatch, death.begin, _SCENES[scene])
+    got = _trace(monkeypatch, _SCENES[scene])
     ans.hold("trace", got)
 
 

@@ -7,8 +7,6 @@ test, tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice
 2.12), and
 the C break-up is held to them scene for scene.
 """
-import math
-
 import pytest
 
 import _dauntless_host as _h
@@ -83,7 +81,8 @@ def _hex(v):
     return v
 
 
-def _trace(monkeypatch, break_up, scene):
+def _trace(monkeypatch, scene):
+    """The C break-up of `scene()`'s rock: everything it made, in order."""
     from engine.rocks import death, minors
     rows = []
     with monkeypatch.context() as mp:
@@ -93,7 +92,7 @@ def _trace(monkeypatch, break_up, scene):
         death.drain_death_vfx()
         rock, pSet, name, killer = scene()
         before = {id(o) for o in pSet.GetObjectList()}
-        break_up(rock, pSet, name, killer)
+        _h.rock_death_break_up(rock, pSet, name, killer)
     made = [o for o in pSet.GetObjectList() if id(o) not in before]
     labels = {id(rock): "rock", id(killer): "killer"}
     for i, p in enumerate(made):
@@ -204,14 +203,16 @@ _SCENES = {
 
 @pytest.mark.parametrize("scene", sorted(_SCENES))
 def test_break_up_is_the_deleted_python_scene_for_scene(monkeypatch, scene):
-    got = _trace(monkeypatch, _h.rock_death_break_up, _SCENES[scene])
+    got = _trace(monkeypatch, _SCENES[scene])
     ans.hold("trace", got)
 
 
-def _ghost_trace(ghost, make):
+def _ghost_trace(make):
+    """death._ghost (the C body) over `make()`'s objects: the masks and
+    the ghost table."""
     from engine.rocks import death
     objs = make()
-    ghost(objs)
+    death._ghost(objs)
     labels = {id(o): "o%d" % i for i, o in enumerate(objs)}
     ids = {o.GetObjID(): labels[id(o)] for o in objs if hasattr(o, "GetObjID")}
     rows = [sorted(ids.get(i, i) for i in collision_state.disabled_ids(o))
@@ -228,8 +229,7 @@ def _ghost_objs():
 
 
 def test_the_ghosting_is_the_deleted_python():
-    from engine.rocks import death
-    got = _ghost_trace(death._ghost, _ghost_objs)
+    got = _ghost_trace(_ghost_objs)
     ans.hold("trace", got)
 
 
