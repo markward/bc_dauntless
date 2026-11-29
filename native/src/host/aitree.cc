@@ -2519,7 +2519,9 @@ PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base, PyObject
     return nullptr;
 }
 
-// `PhasedAvoidObstacles.GetNextUpdateTime(inst)` with no frame of ours:
+// A phased AvoidObstacles' next update time with no frame of ours (the
+// deleted Python `PhasedAvoidObstacles.GetNextUpdateTime`; its answers are
+// tests/fixtures/ai_phase_vectors.json.gz):
 // `_dauntless_avoid_next` (the SDK's, captured at class build; None reads
 // 0.0), then the first-call-only phase latch in the instance's __dict__.
 // `next_fn` (None or a callable) is held by the caller. Owned.

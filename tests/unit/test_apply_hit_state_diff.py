@@ -11,7 +11,11 @@ on a real subsystem (tests/helpers/hit_ship.py: max 100, disabled at half)
 brought to the `before` flags, the hit taking it to the `after` flags (an
 invincible subsystem when they are the same and the subsystem undamaged).
 Hygiene slice 2.7 retired the frozen helpers these used to pin
-(tests/helpers/oracle_apply_hit.py).
+(tests/helpers/oracle_apply_hit.py). Their rule that a duck-typed fake's
+missing methods read False has no subject left: the entry refuses a
+row-less fake (damage_refusals ``no_row``;
+tests/unit/test_stage3e_rowless_refusals.py
+test_forgotten_ship_is_refused_everywhere).
 """
 import pytest
 
@@ -45,10 +49,14 @@ def _transition(monkeypatch, before, after):
     # zero condition; the rule never reads it).
     flags = (bool(sub.IsDisabled()), bool(sub.IsDestroyed()))
     assert flags == before[1:]
+    if sub.GetCondition() > 0.0:        # IsDamaged shows only above zero
+        assert bool(sub.IsDamaged()) == before[0]
     calls = observe(monkeypatch)
     apply_hit(ship, damage, TGPoint3(0.0, 1.0, 0.0), source=None)
     effect_queue.boundary()             # the tick boundary
     assert (bool(sub.IsDisabled()), bool(sub.IsDestroyed())) == after[1:]
+    if sub.GetCondition() > 0.0:
+        assert bool(sub.IsDamaged()) == after[0]
     [kw] = calls.hits
     assert kw["subsystem"] is sub
     return kw["sub_transition"]

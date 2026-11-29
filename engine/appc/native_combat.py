@@ -66,7 +66,8 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
 - There is no switch (native App layer Stage 3b, spec
   docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
   §4.5, Mark's ruling 1): the kernels have no Python copy in the engine
-  (their frozen oracles are tests/helpers/oracle_k*.py).
+  (their frozen oracles were recorded as tests/fixtures/k*_kernel_vectors
+  and the fight vectors, and deleted: C runtime phase 2 hygiene, Task 2).
 """
 import math
 import random
@@ -1109,7 +1110,7 @@ push_mount_order = _h.part_push_mount_order
 # `ships` whose slots are stale, found by one C pass) is C as well
 # (part_slots.h; T20 slice 20-I3a C3). The K1 entry and the K2, beam-feed
 # and step-scan drivers call it directly; this name stays bound to it for
-# the Python callers and the frozen K1 oracle (CC-1, CC-2).
+# the Python callers (CC-1).
 resolve_stale_part_slots = _h.part_resolve_stale
 
 
@@ -1129,7 +1130,7 @@ mark_pulse_stale = _h.launch_mark_stale
 refresh_stale_pulse_params = _h.launch_refresh_stale
 # (The K1 entry's refresh, the deleted _refresh_stale_launches, is C:
 # kernel_session.h entry calls launch_cache.h refresh_stale_launches
-# directly; the frozen K1 oracle binds the name in its own globals, CC-2.)
+# directly.)
 
 
 # The ship row's `arriving` flag (Weapon.FireDumb's warp-in hold) is C since
@@ -1755,8 +1756,8 @@ clear_step = _h.combat_clear_step
 # constants read by name at each call, the verdict stored with
 # damage_eligibility.set_current BEFORE the rows are marked (obj_eligible:
 # native App layer Stage 9+10 Task A1). Its names stay bound here (CC-1),
-# so damage_eligibility calls `_native_combat.k4_update(...)` and K4's
-# frozen oracle installs over it.
+# so damage_eligibility calls `_native_combat.k4_update(...)` (K4's
+# deleted frozen oracle installed over it).
 k4_update = _h.combat_k4_update
 k4_clear_marks = _h.combat_k4_clear_marks
 
@@ -1792,8 +1793,8 @@ k4_clear_marks = _h.combat_k4_clear_marks
 # counts()["k3_view_offset_skips"]), the walk, the expiries
 # (projectiles.expire's C body, in the kernel's order), then the hits
 # (combat_kdmg_ctx("torpedo") under the applier context). Its name stays
-# bound here (CC-1), so projectiles.update_all calls `_nc.run_k3(...)` and
-# K3's frozen oracle installs over it.
+# bound here (CC-1), so projectiles.update_all calls `_nc.run_k3(...)`
+# (K3's deleted frozen oracle installed over it).
 run_k3 = _h.combat_k3_run
 
 

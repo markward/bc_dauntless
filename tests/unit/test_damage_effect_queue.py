@@ -575,7 +575,7 @@ def test_a_host_less_game_loop_tick_is_a_boundary_and_the_hosts_is_not():
     assert ship.IsDying()
 
 
-# ── I2: the per-tick boundary is "sim.effects" in both switch states ─────────
+# ── I2: the per-tick boundary is "sim.effects" ───────────────────────────────
 
 @pytest.fixture
 def profiler():
@@ -596,7 +596,8 @@ def test_the_tick_boundary_is_timed_as_sim_effects_in_both_damage_arms(
     path's arm went with the frozen reference, tests/helpers/
     oracle_apply_hit.py, in hygiene slice 2.7). WEAPON_HIT's delivery is
     native (C runtime phase 2 Task 12): its ET_WEAPON_HIT post samples the
-    scope stack."""
+    scope stack. (The name, kept for the deep tier, is from when the damage
+    path had two arms.)"""
     from engine import host_loop
     from engine.appc import native_combat as nc
     fp = profiler

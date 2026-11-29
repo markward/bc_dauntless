@@ -471,39 +471,38 @@ def test_three_sessions_a_frame_credit_once(monkeypatch):
     """Review Focus 4: three ticks a frame, so three K0 sessions back to
     back on ONE game clock. Each cooling slot is credited the whole frame
     in the first session (advanced to the frame's clock from the previous
-    frame's) and nothing in the second and third, in both arms alike."""
+    frame's) and nothing in the second and third."""
     nat = _native(monkeypatch, "three_sessions", 3, k1d.SEED)
     _check_native_ran(nat)
     loaded = ("float", ws._SLOT_LOADED.hex())
     credited = zero = 0
-    for scene in (nat,):
-        rows = _slot_rows(scene)
-        for f in range(1, len(rows) // 3):
-            t0, t1 = 3 * f - 1, 3 * f       # last of frame f-1, first of f
-            now_prev, now = rows[t0][0], rows[t1][0]
-            # One clock for the frame's three sessions.
-            assert rows[t1 + 1][0] == now == rows[t1 + 2][0], f
-            assert now > now_prev, f
-            for i, (timers, adv, _same) in rows[t1][1].items():
-                before = rows[t0][1][i]
-                for s, (tm, at) in enumerate(zip(timers, adv)):
-                    if tm == loaded or before[0][s] == loaded:
+    rows = _slot_rows(nat)
+    for f in range(1, len(rows) // 3):
+        t0, t1 = 3 * f - 1, 3 * f       # last of frame f-1, first of f
+        now_prev, now = rows[t0][0], rows[t1][0]
+        # One clock for the frame's three sessions.
+        assert rows[t1 + 1][0] == now == rows[t1 + 2][0], f
+        assert now > now_prev, f
+        for i, (timers, adv, _same) in rows[t1][1].items():
+            before = rows[t0][1][i]
+            for s, (tm, at) in enumerate(zip(timers, adv)):
+                if tm == loaded or before[0][s] == loaded:
+                    continue
+                if (before[1][s] == ("float", now_prev.hex())
+                        and at == ("float", now.hex())
+                        and float.fromhex(tm[1])
+                        > float.fromhex(before[0][s][1])):
+                    credited += 1
+            # The second and third sessions: nothing credited.
+            for t in (t1 + 1, t1 + 2):
+                timers_t, adv_t, same = rows[t][1][i]
+                prev_timers, prev_adv, _ = rows[t - 1][1][i]
+                for s, tm in enumerate(timers_t):
+                    if tm == loaded or prev_timers[s] == loaded:
                         continue
-                    if (before[1][s] == ("float", now_prev.hex())
-                            and at == ("float", now.hex())
-                            and float.fromhex(tm[1])
-                            > float.fromhex(before[0][s][1])):
-                        credited += 1
-                # The second and third sessions: nothing credited.
-                for t in (t1 + 1, t1 + 2):
-                    timers_t, adv_t, same = rows[t][1][i]
-                    prev_timers, prev_adv, _ = rows[t - 1][1][i]
-                    for s, tm in enumerate(timers_t):
-                        if tm == loaded or prev_timers[s] == loaded:
-                            continue
-                        assert adv_t[s] == ("float", now.hex()), (f, i, s)
-                        assert tm == prev_timers[s], (f, t, i, s)
-                        zero += 1
+                    assert adv_t[s] == ("float", now.hex()), (f, i, s)
+                    assert tm == prev_timers[s], (f, t, i, s)
+                    zero += 1
     assert credited > 0 and zero > 0, (credited, zero)
     print("three sessions a frame: %d first-session credits, %d zero "
           "credits after" % (credited, zero))

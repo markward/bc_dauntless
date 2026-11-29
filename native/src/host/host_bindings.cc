@@ -25221,8 +25221,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("target"), py::arg("offset"),
               py::arg("mount") = py::none(),
-              "subsystems.target_offset_world with an explicit mount_sub "
-              "(None = no mount: a plain body point).");
+              "weapon_geometry.cc target_offset_world with an explicit "
+              "mount_sub (None = no mount: a plain body point).");
         m.def("combat_test_authored_mount",
               [](std::int64_t target, const std::array<double, 3>& offset) {
                   const cb::ObjectRow* row = cb::mirror().object(target);

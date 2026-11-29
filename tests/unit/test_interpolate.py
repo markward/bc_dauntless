@@ -8,25 +8,9 @@ assertion kept."""
 
 import math
 
-import _dauntless_host as _h
-
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.core.interpolate import nlerp_rotation
-
-
-def lerp_transform(prev_loc, prev_rot, cur_loc, cur_rot, alpha):
-    """The native lerp of two poses, as (TGPoint3, TGMatrix3)."""
-    pos, rot9 = _h._test_only_interp_lerp(
-        [prev_loc.x, prev_loc.y, prev_loc.z], list(prev_rot.as_tuple()),
-        [cur_loc.x, cur_loc.y, cur_loc.z], list(cur_rot.as_tuple()), alpha)
-    rot = TGMatrix3()
-    rot.set_from_tuple(rot9)
-    return TGPoint3(*pos), rot
-
-
-def lerp_point(a, b, alpha):
-    """The native lerp's position of two points (identity rotations)."""
-    return lerp_transform(a, TGMatrix3(), b, TGMatrix3(), alpha)[0]
+from tests.helpers.native_lerp import lerp_point, lerp_transform
 
 
 def _det(m: TGMatrix3) -> float:

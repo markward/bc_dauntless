@@ -507,6 +507,8 @@ def test_no_smooth_curve_at_all_falls_back_to_the_routed_path():
     assert not wp.line_clear((0, 0, 0), (100000, 0, 0), bodies, comfort=False)
     p = wp.plan_path((0, 0, 0), (100000, 0, 0), bodies)
     assert not p.smooth and not p.comfort_kept and p.clearance_kept
+    # No arrival direction asked: the routed planner reports it honoured.
+    assert p.end_dir_honoured
     assert len(_joins(p)) >= 1                         # pieces, not one line
     _assert_safe(p, (0, 0, 0), (100000, 0, 0), bodies)
 

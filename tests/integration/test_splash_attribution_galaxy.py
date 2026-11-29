@@ -276,7 +276,8 @@ def _cannon_hit(ship, point):
 @pytest.mark.parametrize("where", ["drawn", "rest"])
 def test_an_articulated_splash_reaches_the_cannon_where_its_wing_carries_it(
         bird_of_prey, where):
-    """test_apply_hit_articulated_splash on a real Bird of Prey: with the
+    """The articulated splash (once test_apply_hit_articulated_splash.py's,
+    deleted in hygiene slice 2.7) on a real Bird of Prey: with the
     wings in their cruise pose the wingtip Star Cannon's catchment is where
     the wing carries it (subsystem_world_position, the point the SPV pins
     and the fire origin use), not its rest mount, which is empty space."""

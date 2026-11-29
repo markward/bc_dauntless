@@ -61,14 +61,18 @@ def _live():
 
 
 def _row_facts(obj):
-    """(what the row holds, what the frozen `_flags` answered, recorded),
-    over the frozen dict's keys in its order less the deleted facts (which
-    the row must not hold)."""
+    """(what the live row holds of its kind's facts, :data:`OBJECT_FACTS` or
+    :data:`SUBSYSTEM_FACTS` by the object's class, read from the row by
+    name; what the frozen `_flags` answered, recorded, over the frozen
+    dict's keys in its order less the deleted facts, which the row must not
+    hold)."""
+    from engine.appc.subsystems import ShipSubsystem
     h = handle_of(obj)
     want = ans.plain(ans.want("facts " + _qualname(type(obj))))
     row = _h.combat_dump(h)
     assert not DELETED_FACTS & set(row), sorted(DELETED_FACTS & set(row))
-    return {k: row[k] for k in want}, want
+    facts = SUBSYSTEM_FACTS if isinstance(obj, ShipSubsystem) else OBJECT_FACTS
+    return {k: row[k] for k in facts}, want
 
 
 def _wing_pose(deg):

@@ -60,8 +60,8 @@ PyObject* g_driver = nullptr;   // ai_driver's module dict (its install)
 PyObject* g_object_getattribute = nullptr;  // object.__dict__["__getattribute__"]
 PyObject* g_unpack[2] = {nullptr, nullptr};  // the 2- / 3-unpack helpers
 
-// THE METHOD-NAME TABLE (Task 20 slice 20-B1; the oracle's `_method_ids` /
-// `_method_names`): an exact str -> its id, and the names by id. Process
+// THE METHOD-NAME TABLE (Task 20 slice 20-B1; the deleted oracle's
+// `_method_ids` / `_method_names`): an exact str -> its id, and the names by id. Process
 // lifetime, append-only (never cleared: an id a record holds stays valid for
 // the process); an id is the table's size when its name is first seen, so
 // the same first-seen order gives the same ids. Written by `method_id` only,
@@ -155,9 +155,10 @@ bool std_meta(PyTypeObject* t) {
 //
 // Two C paths: `class_method_flag_c`, for a class (and an attribute's class)
 // whose metatype is exactly `type`, reads the MRO with _PyType_Lookup (no
-// Python code runs); anything else takes the oracle's statements one by one
-// (`class_attr`, `class_method_flag_py`, `method_flag_py`), so a metaclass's
-// attribute hooks run as they did in Python and their errors propagate.
+// Python code runs); anything else takes the deleted oracle's statements one
+// by one (`class_attr`, `class_method_flag_py`, `method_flag_py`), so a
+// metaclass's attribute hooks run as they did in Python and their errors
+// propagate.
 
 // The fast path: `_class_method_flag(cls, name)`, or -1 "take the statement
 // path" (a metatype other than `type` anywhere it reads).
@@ -179,7 +180,7 @@ std::int64_t class_method_flag_c(PyTypeObject* cls, PyObject* name, const Names*
 // if name in d: return d[name]`, statement for statement (the attribute
 // reads, the iteration, `in` and the item read are the interpreter's own, so
 // a metaclass's hooks run and an error propagates). 1 with `*out` a new
-// reference, 0 absent (the oracle's _NO_CLASS_ATTR), -1 an error.
+// reference, 0 absent (the deleted oracle's _NO_CLASS_ATTR), -1 an error.
 //
 // A class attribute read by name, but through `__dict__`, `in` and the item
 // read, none of which the native-lookup guard counts as a lookup primitive
@@ -312,7 +313,7 @@ int damage_event_flag(PyObject* value, const Names* n, std::int64_t* out) {
 
 // `value`'s id in the method-name table: -1 (no error) for a value that is
 // not an exact str; else its id, the name appended first when `insert` (the
-// oracle's `_method_id`), or KeyError for a name the table has not seen when
+// deleted oracle's `_method_id`), or KeyError for a name the table has not seen when
 // not (the test-only lookup). 0 / -1.
 int method_id(PyObject* value, bool insert, std::int64_t* out) {
     *out = -1;
@@ -736,9 +737,10 @@ PyObject* py_builder_install(PyObject*, PyObject* const* args, Py_ssize_t nargs)
 
 // TEST-ONLY (A+B review M-3; our design): `_test_method_flags(value,
 // name)` -> (this file's `method_flag`, condition_edges'
-// `instance_method_state`), the two C copies of the oracle's
+// `instance_method_state`), the two C copies of the deleted oracle's
 // `_method_flag` rule, for test_stage910_method_flags.py's cross-check of
-// all three. Runs no Python code unless `method_flag` takes its statement
+// the two against the rule's recorded answers
+// (tests/fixtures/class_fact_vectors.json.gz). Runs no Python code unless `method_flag` takes its statement
 // path (a non-`type` metatype, whose hooks run, as on its real path).
 // Stateless.
 PyObject* py_test_method_flags(PyObject*, PyObject* const* args, Py_ssize_t nargs) {

@@ -84,7 +84,7 @@ from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     check_no_refusals,
                                     check_native_attributions,
                                     check_registered,
-                                    check_weapon_state_paths, compare, face,
+                                    check_weapon_state_paths, face,
                                     fire, nebula_around, presented,
                                     round_trips, seed_every_rng, subsystems,
                                     xyz)
@@ -533,7 +533,7 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
     elapsed = time.perf_counter() - t0
     n = nat.rec.tally.n
     k3_why, k4_why = _refusals(nat.counts)
-    print("\nk3/k4 headless differential (tpf=%d): %.1f s for 2 x %d ticks;"
+    print("\nk3/k4 headless differential (tpf=%d): %.1f s for %d ticks;"
           "\n  kernel records %r\n  k4 %r\n  k3_runs %d "
           "k3_guide_reasons %r\n  k4_runs %d\n  k3 refusals %r\n  "
           "k4 refusals %r\n  hits %d, presented %d, events %d"

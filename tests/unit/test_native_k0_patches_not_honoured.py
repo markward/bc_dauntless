@@ -242,7 +242,7 @@ def _run(monkeypatch, case, patch_setup):
 
     def setup(w):
         _LOG.append([])
-        calls[w.native] = _LOG[-1]
+        calls["k0"] = _LOG[-1]
         patch_setup(w)
         # The spy is reachable: a direct Python call is logged (then the
         # log is emptied, so it holds K0's calls only).
@@ -280,7 +280,7 @@ def test_a_patched_k0_method_is_not_honoured(monkeypatch, patch):
     """K0 never calls the patch (no override hand-back); a delegating
     patch leaves the run bit-identical to the recorded one."""
     calls = _run(monkeypatch, "patched/" + patch, PATCHES[patch])
-    assert calls[True] == [], calls[True][:5]
+    assert calls["k0"] == [], calls["k0"][:5]
 
 
 @pytest.mark.parametrize("patch", sorted(FROZEN))
@@ -288,7 +288,7 @@ def test_a_patched_frozen_method_is_seen_by_neither_arm(monkeypatch, patch):
     """K0 runs its C step: it never calls the class's patched UpdateCharge
     / StopFiring, and the run equals the recorded one."""
     calls = _run(monkeypatch, "frozen/" + patch, FROZEN[patch])
-    assert calls[True] == [], calls
+    assert calls["k0"] == [], calls
 
 
 def test_the_reload_broadcast_is_a_native_delivery():

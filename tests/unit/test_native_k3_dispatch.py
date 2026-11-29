@@ -1177,7 +1177,7 @@ def test_posed_target_steer_point_native(monkeypatch):
 
     nat, counts = _replay(monkeypatch, script, 130,
                           ships=BOP_IN_THE_PATH)
-    assert moved and all(moved), moved
+    assert moved == [True, True], moved
     assert any(c[3] == "BoP" for c in _calls(nat, "hit")), nat.calls
     _k3_ran(counts)
     assert counts["k3_refusals"]["steer_point"] == 0, counts
@@ -1255,7 +1255,7 @@ def test_manual_aim_on_posed_target_steers_natively(monkeypatch):
 
     nat, counts = _replay(monkeypatch, script, 130,
                           ships=BOP_IN_THE_PATH)
-    assert moved and all(moved), moved
+    assert moved == [True], moved
     assert any(c[3] == "BoP" for c in _calls(nat, "hit")), nat.calls
     _k3_ran(counts)
     assert counts["k3_refusals"]["steer_point"] == 0, counts
@@ -1438,7 +1438,7 @@ def test_unattributed_steer_is_native(monkeypatch):
     assert seen["row"] == (1, True, True) and seen["key"], seen
     assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 5, counts
-    # The native arm's key is the row's: no Python write inside update_all.
+    # The key is the row's: no Python write inside update_all.
     assert nat.mount_pushes == [], nat.mount_pushes
     expires = [c for c in nat.calls if c[0] == "expire"]
     assert expires and expires[0][3] is not None, expires
@@ -1537,7 +1537,7 @@ def test_a_non_ship_target_with_an_offset_steers_at_its_body_point(
 def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     """A patched combat.apply_hit is no longer obeyed (Stage 3b §4.2, the
     Appc contract; the gate went with K2's, Task 3): every hit lands
-    natively, the patch never called in the native arm. A Python caller
+    natively, the patch never called. A Python caller
     reaches the patch (the setup's identity check)."""
     seen = []
 
@@ -1557,10 +1557,6 @@ def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     assert seen == [], seen
 
 
-def _never_called(*_a):
-    raise AssertionError("a patch the native hit stands in for was called")
-
-
 def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
     """Spec Part A (phase 6 follow-up 3: no per-tick patch scan): the
     Galaxy shadows IsImmuneToDamage (a ShipClass method the hit stands in
@@ -1578,12 +1574,13 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
                           (shields, "ApplyDamage")):
             # ApplyDamage went with combat._apply_hit (C runtime phase 2
             # Task 12): the generator has no stock method left, so its spy
-            # has nothing to return to (and is never called).
-            stock = getattr(type(obj), name, None) or _never_called
+            # has nothing to return to (and is never called: `seen` would
+            # show it).
+            stock = getattr(type(obj), name, None)
 
             def patched(*a, _o=obj, _stock=stock, _n=name):
                 seen.append(_n)
-                return _stock(_o, *a)
+                return None if _stock is None else _stock(_o, *a)
             mp.setattr(obj, name, patched, raising=False)
             # A Python caller reaches the patch.
             assert getattr(obj, name) is patched
@@ -1599,7 +1596,7 @@ def test_a_patched_torpedo_damage_radius_is_not_honoured(monkeypatch):
     """weapon_splash_radius reads GetDamageRadiusFactor on the torpedo. An
     instance attribute there is no longer obeyed natively (spec Part A,
     phase 6 follow-up 3): the hit lands natively with the mirrored DRF and
-    the native arm never calls it (a Python caller reaches the patch: the
+    the kernel never calls it (a Python caller reaches the patch: the
     script's identity check). The spy returns the stock answer."""
     seen = []
 

@@ -113,7 +113,7 @@ from tests.helpers import effect_split, headless_mission  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
-    capture_native_shield_hits, compare_calls, contact_row, presented,
+    capture_native_shield_hits, contact_row, presented,
     spy_hits, spy_presentation, spy_rest_contacts)
 from tests.helpers import event_posts  # noqa: E402
 from tests.helpers import fight_vectors as fv  # noqa: E402
@@ -232,8 +232,8 @@ def _k1_stop() -> bool:
     Task 4 too. They log those, a firing bank's included, and queue its
     LOOP_STOP (no Python call natively), so the compared call log leaves
     them to the per-tick record and the queued list (a stop Python makes
-    there in the native arm -- a ship or weapon a kernel hands back -- is
-    left out in both arms alike)."""
+    there -- a ship or weapon a kernel hands back -- is left out of the
+    log, as it was when the recorded reference ran)."""
     f = sys._getframe(2)
     while f is not None:
         if f.f_code.co_name in ("_pump_held_weapons", "update_weapons",
@@ -450,7 +450,7 @@ class _Scene:
             # rest_contact hook, the native drain's "k2_rest" report;
             # k3_fight.spy_rest_contacts). A shielded contact on a target
             # with an instance id is a ShieldedContact: left out of the
-            # compare in both arms.
+            # compared log (as in the recorded reference).
             self.calls.append(contact_row((
                 "beam_contact", self.tick, self.label(kw["ship"]),
                 self.label(kw["source"]), _t(kw["point"]), _t(kw["normal"]),
@@ -985,7 +985,7 @@ def test_k2_matches_the_oracle_with_real_instances(monkeypatch, host,
     elapsed = time.perf_counter() - t0
     n = nat.tally.n
     reasons = nat.counts["k2_refusals"]
-    print("\nk2 host differential (tpf=%d): %.1f s for 2 x %d ticks; "
+    print("\nk2 host differential (tpf=%d): %.1f s for %d ticks; "
           "records %r; presentation calls %d (vfx %d, shield hits %d); "
           "counts %r" % (ticks_per_frame, elapsed, TICKS, n,
                          presented(nat.calls), len(_calls(nat, "vfx")),

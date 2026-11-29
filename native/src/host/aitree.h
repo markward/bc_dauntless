@@ -891,8 +891,8 @@
 //    either. The test seam is `aitree_set_phase_key_fn(fn_or_None)`
 //    (TEST-ONLY, as `ai_memo_force_off`): when set, the walk keys the phase
 //    on fn(node) instead of the ship's ObjID;
-//    tests/helpers/k1_fight.py's `_deterministic_loop` sets it beside its
-//    Python patch and its MonkeyPatch undo clears it, as does the conftest
+//    tests/helpers/k1_fight.py's `_deterministic_loop` sets it and its
+//    MonkeyPatch undo clears it, as does the conftest
 //    per-test reset. Nor is a subclass of the
 //    flagged classes that overrides Update / GetNextUpdateTime at class
 //    level (it inherits the flag; none exists). A patch of the SDK class's

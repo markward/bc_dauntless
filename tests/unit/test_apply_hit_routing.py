@@ -22,10 +22,12 @@ from tests.helpers import sub_members as _sm
 
 
 def _give_shields(ship, current):
-    """A generator whose every face holds `current` of a `current` maximum,
-    its ramp held at a full face (the charge tick's `_ramp_fraction`): a
-    face absorbs up to its charge, the rest overflows (no pass-through
-    share). `current` 0: every face empty, nothing absorbed."""
+    """A generator whose every face holds `current` of a `current` maximum:
+    a face absorbs up to its charge, the rest overflows (no pass-through
+    share). `current` 0: every face empty, nothing absorbed. The ramp is
+    held at a full face (the charge tick's `_ramp_fraction`) only to be
+    explicit: every test here is one hit on a face whose current equals its
+    max, which an unset ramp reads the same (cur / max = 1.0, damage.cc)."""
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxCondition(100.0)
     for f in range(ShieldSubsystem.NUM_SHIELDS):

@@ -311,15 +311,21 @@ def test_native_equals_the_live_python(scene, sets, monkeypatch):
     target-subsystem sync runs the native one. They are twins: an edit of
     either (``medium_unknown``, ``far_tier.field_strength_at``, the
     thresholds) must change both. Each scene's targets, Python first (its
-    belt fill is far_tier's own), then the C."""
+    belt fill is far_tier's own), then the C: the ``_native`` probe (None
+    where the C would hand back to that same Python, so the compare can
+    never be Python against Python), then the sync's entry, with no
+    fallback counted."""
     targets, want = _scene(scene, sets, monkeypatch)
+    before = _fallbacks()
     answers = []
     for t in targets:
         py = sensor_media.subsystems_hidden(t)
         assert type(py) is bool
+        assert _h.combat_subsystems_hidden_native(t) is py, t.GetName()
         assert _h.combat_subsystems_hidden(t) is py, t.GetName()
         answers.append(py)
     assert answers[0] is want                   # the scene is what it says
+    assert _fallbacks() == before == dict.fromkeys(_HIDDEN_KEYS, 0)
 
 
 def test_other_set_offset_reaches_the_tile(sets, monkeypatch):
@@ -440,12 +446,15 @@ def test_seeded_points_match_bit_for_bit(seed, sets):
 @pytest.mark.parametrize("seed", range(128))
 def test_seeded_points_native_equals_the_live_python(seed, sets):
     """The seeded sweep's points, the C answer against the LIVE Python's
-    (as test_native_equals_the_live_python; hygiene 2.1 m-5)."""
+    (as test_native_equals_the_live_python; hygiene 2.1 m-5), through the
+    ``_native`` probe, with no fallback counted."""
     target, points = _seeded(seed, sets)
     for p in points:
         target.SetTranslateXYZ(*p)
         py = sensor_media.subsystems_hidden(target)
+        assert _h.combat_subsystems_hidden_native(target) is py, (seed, p)
         assert _h.combat_subsystems_hidden(target) is py, (seed, p)
+    assert _fallbacks() == dict.fromkeys(_HIDDEN_KEYS, 0)
 
 
 # ── The fallbacks (B13): counted by name, answered by the Python ────────────

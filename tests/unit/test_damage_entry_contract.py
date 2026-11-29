@@ -1,12 +1,13 @@
 """The damage kinds' frozen entry contract (native damage fix round after
 the Task 1-2 review, ruling I4).
 
-Task 3 reproduces this Python reference natively and compares the two arms'
-entries kind by kind, in order, so the entries must encode natively:
+Task 3 reproduced this Python reference natively (its entries are now held
+to tests/fixtures/apply_hit_vectors.json.gz kind by kind, in order), so the
+entries must encode natively:
 
 * every operand is an object reference (a mirror handle natively), a
-  double, an int code or a bool -- with the same Python types in both arms
-  once delivered, so the comparison is exact without a normalisation layer;
+  double, an int code or a bool -- with the same Python types once
+  delivered, so the comparison is exact without a normalisation layer;
 * each kind has ONE layout (effect_queue.OPERANDS, the C++
   effect_kind_operands), and the code operands are named constants shared
   with C++ (combat_effect_codes);
@@ -14,7 +15,7 @@ entries kind by kind, in order, so the entries must encode natively:
   weapon code and points spelled as xyz, with a flag for the hit point
   standing in for the shield point (DM H14);
 * ONE gone-object rule: an entry whose subject (its ship, a subsystem's
-  ship) is gone at delivery is skipped the same way in both arms.
+  ship) is gone at delivery is skipped.
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)

@@ -756,8 +756,9 @@ class PosedFight:
         return rows
 
     def mounts(self, bop):
-        """Every mount of `bop` by Python, .hex(); in the native arm the
-        kernel's own answer must be the same bits."""
+        """Every mount of `bop` by THE MOUNT's production binding
+        (:func:`mount_of`), .hex(); the kernel's own answer must be the same
+        bits."""
         out = []
         for sub, ship_arg in self.mount_subs(bop):
             want = mount_of(sub, ship_arg)
@@ -920,22 +921,22 @@ def fight(monkeypatch, env, ticks_per_frame, seed, r=None, ticks=TICKS,
 
 
 def native(monkeypatch, case, ticks_per_frame, seed, r=None, ticks=TICKS,
-           setup=None, before_tick=None, family="posed", traced=trace):
+           setup=None, before_tick=None):
     """The native posed fight, held to `case` of
-    tests/fixtures/fight_<family>_vectors.json.gz: the reference arm's
-    fight (the kernels' and the articulation step's frozen oracles, the
-    frozen Python damage path) recorded at 2f384da93 while the two agreed
-    (tests/helpers/fight_vectors.py; replay only). `traced(scene)`: the
-    arm's fight_vectors.Trace (default :func:`trace`)."""
+    tests/fixtures/fight_posed_vectors.json.gz: the reference arm's fight
+    (the kernels' and the articulation step's frozen oracles, the frozen
+    Python damage path) recorded at 2f384da93 while the two agreed
+    (tests/helpers/fight_vectors.py; replay only), its trace
+    :func:`trace`."""
     from tests.helpers import fight_vectors as fv
     got = {}
 
     def live():
         got["nat"] = fight(monkeypatch, ON, ticks_per_frame, seed, r=r,
                            ticks=ticks, setup=setup, before_tick=before_tick)
-        return traced(got["nat"])
+        return trace(got["nat"])
 
-    fv.hold(family, case, live)
+    fv.hold("posed", case, live)
     return got["nat"]
 
 

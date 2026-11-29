@@ -167,7 +167,7 @@ def test_deplete_stop_plays_loop_stop(monkeypatch):
     dropped) exactly once, at the scope's end, as in the recorded
     reference, with `_depleted` latched before it and no record
     returned."""
-    stops = {}
+    stops = []
 
     class Handle:
         def __init__(self, w, bank, log):
@@ -179,7 +179,7 @@ def test_deplete_stop_plays_loop_stop(monkeypatch):
 
     def setup(w):
         bank = w.weapons("Galaxy", PHASER)[0]
-        log = stops[w.native] = []
+        log = stops
         _sm.put(bank, _firing=True)
         _sm.put(bank, _beam_on_countdown=0.0)
         _sm.put(bank, _charge_level=0.01)
@@ -187,8 +187,8 @@ def test_deplete_stop_plays_loop_stop(monkeypatch):
 
     nat, counts = run(monkeypatch.context, "dispatch/deplete_stop",
                       lambda w, t: None, 6, setup=setup,
-                      also=lambda w: stops[w.native])
-    assert stops[True] == [(1, True)], stops
+                      also=lambda w: stops)
+    assert stops == [(1, True)], stops
     assert nat.weapons("Galaxy", PHASER)[0]._loop_handle is None
     assert _logged(counts)["deplete_stop"] == 1, counts
     assert _entries(counts)["LOOP_STOP"] == 1, counts
@@ -210,11 +210,11 @@ def test_reloaded_handler_starts_firing_same_ship(monkeypatch):
     delivering its own entries at its end). The tubes reloading on the same
     tick fire one by one, between the reloads, exactly as the recorded
     Python reference with the same scope."""
-    seen = {}
+    seen = []
 
     def setup(w):
         _galaxy_tubes_reload_together(w)
-        log = seen[w.native] = []
+        log = seen
         galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
         tubes = set(map(id, w.weapons("Galaxy", TORPEDO)))
 
@@ -230,8 +230,8 @@ def test_reloaded_handler_starts_firing_same_ship(monkeypatch):
 
     nat, counts = run(monkeypatch.context, "dispatch/reloaded_handler",
                       lambda w, t: None, 90, setup=setup,
-                      also=lambda w: seen[w.native])
-    assert seen[True]
+                      also=lambda w: seen)
+    assert seen
     # A torpedo launched between two reloads of the same tick.
     ev = [(e[0], e[3]) for e in nat.events
           if e[0] in ("reload", "torpedo_fired")]
@@ -250,13 +250,13 @@ def test_handler_sets_later_weapon_charge(monkeypatch):
     charge with the SDK's SetChargeLevel. That bank must be stepped NEXT
     tick from the new value (the wake and the mirror push), as the recorded
     Python reference with the same scope did."""
-    set_at = {}
+    set_at = []
 
     def setup(w):
         _galaxy_tubes_reload_together(w)
         w.ships["Vorcha"].GetPhaserSystem().TurnOn()
         bank = w.weapons("Vorcha", PHASER)[0]
-        ticks = set_at[w.native] = []
+        ticks = set_at
 
         def hook(evt):
             if evt.GetEventType() != App.ET_TORPEDO_RELOAD:
@@ -269,12 +269,12 @@ def test_handler_sets_later_weapon_charge(monkeypatch):
 
     nat, counts = run(monkeypatch.context, "dispatch/handler_sets_charge",
                       lambda w, t: None, 60, setup=setup,
-                      also=lambda w: set_at[w.native])
-    assert set_at[True]
+                      also=lambda w: set_at)
+    assert set_at
     bank = nat.weapons("Vorcha", PHASER)[0]
     i = nat.leaves.index(bank)
     quarter = ("float", (bank.GetMaxCharge() * 0.25).hex())
-    for n in set_at[True]:
+    for n in set_at:
         # Set after this tick's step (the tick ends with it), stepped from
         # it the next.
         assert nat.log[n - 1][i][1] == quarter, (n, nat.log[n - 1][i])
@@ -620,9 +620,8 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
             # Below the check, by hand (outside any step): the next
             # tick's line, back at 1.0, crosses upward from it.
             cannon.GetChargeWatcher()._update(0.3)
-            if w.native:
-                h = handle_of(cannon)
-                assert _h.combat_dump(h)["_watch_value"] == 0.3
+            h = handle_of(cannon)
+            assert _h.combat_dump(h)["_watch_value"] == 0.3
 
     nat, counts = run(monkeypatch.context, "dispatch/watcher_value", script,
                       30, setup=setup)

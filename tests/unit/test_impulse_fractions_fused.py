@@ -6,11 +6,17 @@ action), output weights by condition and treats only IsDisabled as forfeiting
 the whole share. Fusing the iteration is safe; fusing the rules would not be.
 These pin that the fused walk (impulse.cc's, ``_dauntless_host.
 combat_impulse_fractions``) equals calling both separately: each case is a
-real engine built through its real setters, and the C walk's answer is held
-to the recorded answer of the two separate Python walks on the case's
-duck-typed twin (the deleted tests/helpers/impulse_oracle.py's
-impulse_online_fraction and impulse_output_fraction; tests/fixtures/
-impulse_vectors.json.gz, C runtime phase 2 hygiene slice 2.8).
+real engine on real rows (TurnOn / TurnOff, SetPowerPercentageWanted and
+AddChildSubsystem are the real setters; each subsystem's condition,
+disabled threshold and destroyed flag are put directly, test-only), and the
+C walk's answer is held to the recorded answer of the two separate Python
+walks on the case's duck-typed twin (the deleted
+tests/helpers/impulse_oracle.py's impulse_online_fraction and
+impulse_output_fraction; tests/fixtures/impulse_vectors.json.gz, C runtime
+phase 2 hygiene slice 2.8). "one destroyed" and "master destroyed" force
+the destroyed flag at full condition: a semantics pin of the two rules
+(online reads the flag, output the condition), not a state shown to be
+reachable in play.
 """
 from tests.helpers import sub_members as _sm
 import pytest

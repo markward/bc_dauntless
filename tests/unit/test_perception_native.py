@@ -50,7 +50,7 @@ _GONE = ("_sensors_of", "_knows", "_get_xyz", "implements", "contact_index",
 # ── The scenes' world ───────────────────────────────────────────────────────
 
 class _World:
-    """One arm's scene: a set, the player with sensors, named contacts."""
+    """The scene: a set, the player with sensors, named contacts."""
 
     def __init__(self, base_range=2000.0, with_sensors=True):
         contact_index.reset()
@@ -119,8 +119,9 @@ def _verdict(v):
     return (_flag(v[0]), _flag(v[1]))
 
 
-def _everything(w, P):
+def _everything(w):
     """Every entry asked about every object of the scene."""
+    P = perception
     out = [("perceived_by", _records(w, P.perceived_by(w.player))),
            ("contacts_for", [w.name(s) for s in P.contacts_for(w.player)])]
     for name, obj in w.by_name.items():
@@ -139,13 +140,12 @@ def _run(scene, **world):
     ask = scene(w)
     nc.push_globals()
     queries, counts = _h.sensor_query_counts(), _h.sensor_counts()
-    P = perception
-    answers = ask(w, P) if ask is not None else _everything(w, P)
+    answers = ask(w) if ask is not None else _everything(w)
     q, c = _h.sensor_query_counts(), _h.sensor_counts()
     return (answers, {k: q[k] - queries[k] for k in q}, {k: c[k] - counts[k] for k in c})
 
 
-def _both(scene, **world):
+def _held(scene, **world):
     """The scene through the C, its answers and query counts held to this
     test's case of tests/fixtures/sensor_vectors.json.gz (the frozen
     Python's). Returns the C's answers."""
@@ -169,7 +169,7 @@ def test_range_distance_and_the_known_set():
         w.ship("far", (1.0, 2.0, 5003.0))                     # out of range
         w.ship("odd", (0.1, 0.7, 1234.5678), radius=0.3, known=True)
         w.ship("elsewhere", (5.0, 5.0, 5.0), in_set=False)
-    got = _perceived(_both(scene))
+    got = _perceived(_held(scene))
     assert list(got) == ["near", "big", "around", "far", "odd"]
     assert got["near"][2:] == (10.0.hex(), ("bool", True), ("bool", True),
                                ("bool", True), ("bool", True))
@@ -182,7 +182,7 @@ def test_dead_sensors_perceive_nothing():
     def scene(w):
         w.ship("near", (11.0, 2.0, 3.0), known=True)
         w.sensors.SetCondition(10.0)
-    got = _perceived(_both(scene))
+    got = _perceived(_held(scene))
     assert got["near"][3] == ("bool", False) and got["near"][6] == ("bool", True)
 
 
@@ -190,7 +190,7 @@ def test_a_player_without_sensors():
     def scene(w):
         w.ship("near", (11.0, 2.0, 3.0))
         w.ship("far", (1.0, 2.0, 5003.0))
-    got = _perceived(_both(scene, with_sensors=False))
+    got = _perceived(_held(scene, with_sensors=False))
     assert got["near"][6] == ("bool", False)
 
 
@@ -199,7 +199,7 @@ def test_cloaked_contacts():
         w.ship("close", (11.0, 2.0, 3.0), known=True, cloaked=True)
         w.ship("distant", (1901.0, 2.0, 3.0), known=True, cloaked=True)
         w.ship("stranger", (21.0, 2.0, 3.0), cloaked=True)
-    got = _perceived(_both(scene))
+    got = _perceived(_held(scene))
     assert got["close"][5] == ("bool", False)                 # a fuzzy return
 
 
@@ -219,7 +219,7 @@ def test_a_medium_a_dense_core_and_a_glimpse(monkeypatch):
         set_local_density(glimpse, 0.2)
         set_local_density(stranger, 0.2)
         _h.sensor_contacts_test_set_scanned(glimpse, App.g_kUtopiaModule.GetGameTime())
-    got = _perceived(_both(scene))
+    got = _perceived(_held(scene))
     assert got["haze"][6] == ("bool", False) and got["haze"][3] == ("bool", True)
     assert got["core"][3] == ("bool", False)
     assert got["glimpse"][6] == ("bool", True) and got["glimpse"][5] == ("bool", False)
@@ -242,7 +242,7 @@ def test_the_contest_switch_off(monkeypatch, pushed):
         w.ship("cloaked", (41.0, 2.0, 3.0), cloaked=True)
         set_local_density(core, 0.95)
         set_local_density(known, 0.95)
-    got = _perceived(_both(scene))
+    got = _perceived(_held(scene))
     assert got["core"][3] == ("bool", True)                   # no nebula gate
 
 
@@ -253,7 +253,7 @@ def test_the_dying_the_dead_the_wreck_and_the_untargetable():
         ship_death.begin(w.ship("wreck", (31.0, 2.0, 3.0), known=True))
         w.ship("inert", (41.0, 2.0, 3.0), known=True).SetTargetable(0)
         w.ship("fine", (51.0, 2.0, 3.0), known=True)
-    answers = _both(scene)
+    answers = _held(scene)
     got = _perceived(answers)
     assert got["dying"][4] == ("bool", False) and got["dying"][3] == ("bool", True)
     assert got["wreck"][4] == ("bool", True)
@@ -266,7 +266,7 @@ def test_a_planet_in_the_set():
         w.planet("haven", (1.0, 502.0, 3.0), known=True)
         w.planet("moon", (1.0, 2.0, 903.0), radius=20.0)
         w.ship("near", (11.0, 2.0, 3.0), known=True)
-    answers = _both(scene)
+    answers = _held(scene)
     assert list(_perceived(answers)) == ["near"]              # ships only
     assert ("measure", "haven", 410.0.hex(), 500.0.hex()) in [
         a[:2] + (a[2], a[3]) for a in answers if a[0] == "measure"]
@@ -278,7 +278,8 @@ def test_no_observer_and_an_observer_in_no_set():
         loose = ShipClass_Create("Galaxy")
         haven = w.planet("haven", (1.0, 502.0, 3.0))
 
-        def ask(w, P):
+        def ask(w):
+            P = perception
             return [P.perceived_by(None), P.contacts_for(None), P.perceived_by(loose),
                     _records(w, P.perceived_by(haven)),   # an observer with no sensors
                     _verdict(P.target_verdict(None, w.by_name["near"])),
@@ -290,7 +291,7 @@ def test_no_observer_and_an_observer_in_no_set():
                     P.measure_surface_gu_to(haven, None).hex(),
                     P.measure_surface_gu_to(None, None).hex()]
         return ask
-    got = _both(scene)
+    got = _held(scene)
     assert got[:3] == [(), (), ()]
     assert got[4] == (("bool", False), ("bool", False))
     assert got[7] == (14.0 ** 0.5).hex() and got[10] == 0.0.hex()
@@ -303,7 +304,8 @@ def test_the_direct_entries_answer_as_the_python():
         stranger = w.ship("stranger", (31.0, 2.0, 3.0))
         haven = w.planet("haven", (1.0, 502.0, 3.0), known=True)
 
-        def ask(w, P):
+        def ask(w):
+            P = perception
             out = []
             for ship in (near, cloaked, stranger, haven):
                 for known in (True, False, 1, 0, "yes", ""):
@@ -316,7 +318,7 @@ def test_the_direct_entries_answer_as_the_python():
             out.append(_flag(P._surface_gu(9.0, object())))   # no GetRadius: 0.0
             return out
         return ask
-    _both(scene)
+    _held(scene)
 
 
 # ── PINS ────────────────────────────────────────────────────────────────────
@@ -350,7 +352,7 @@ def test_the_c_calls_c_and_never_a_patched_name(monkeypatch):
     functions called directly."""
     w = _World()
     _scene(w)
-    plain = _everything(w, perception)
+    plain = _everything(w)
     w = _World()
     _scene(w)
     for name in ("can_detect", "concealment_at", "effective_sensor_range"):
@@ -367,7 +369,7 @@ def test_the_c_calls_c_and_never_a_patched_name(monkeypatch):
     for name in ("GetSensorSubsystem", "GetContainingSet", "IsTargetable", "GetRadius",
                  "GetTranslate", "GetWorldLocation", "IsDying", "IsDead"):
         monkeypatch.setattr(ShipClass, name, _boom)
-    assert _everything(w, perception) == plain
+    assert _everything(w) == plain
 
 
 def test_the_subsystem_medium_rule_is_read_by_name_at_each_call(monkeypatch):

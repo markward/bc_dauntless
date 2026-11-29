@@ -8,14 +8,15 @@ tests/fixtures/fight_combat_step_vectors.json.gz, recorded at 2f384da93).
 A fresh load of combat_stress, native, is held to the recorded fight of
 the reference (K0, K2, K3 and K4 run by their frozen oracles where the
 engine runs the kernels, and the frozen Python damage path), which had the
-same seeded stream of operations, all through public SDK calls: sensors TurnOff / TurnOn / SetCondition /
-SetPowerPercentageWanted (fractional, so a sensor range is a product of
-inexact factors and its operand order shows), StartCloaking / StopCloaking,
-StartFiring / StopFiring. Every tick each
+same seeded stream of operations, all through public SDK calls: sensors
+TurnOff / TurnOn / SetCondition / SetPowerPercentageWanted (fractional, so
+a sensor range is a product of inexact factors; the ring of ships stays
+inside every range, so the range's operand order is NOT shown here),
+StartCloaking / StopCloaking, StartFiring / StopFiring. Every tick each
 weapon's and weapon system's (IsFiring, target is None), every ship pair's
 lock-break latch, every ship's hull condition and shield faces (by
 ``.hex()``), and the fired / torpedo-fired / hit events in order are held
-to the recording. The native arm answers every dispatched query natively
+to the recording. The run answers every dispatched query natively
 (no fallback), and its held-weapon
 pumps and StartFiring taps run through K1 (phase 1b).
 

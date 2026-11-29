@@ -10,8 +10,8 @@ tests/helpers/beam_vectors.py family ``sensor``) while the two agreed.
 World state changes only through real setters and public APIs, so the
 mirror sees every change the way it would in the game.
 
-The native arm also counts the kernel's ANSWERS (a refusal is not one), so a
-test can never pass because the native arm quietly answered nothing.
+Each run also counts the kernel's ANSWERS (a refusal is not one), so a test
+can never pass because the kernel quietly answered nothing.
 """
 from tests.helpers import sub_members as _sm
 import math
@@ -76,7 +76,7 @@ def _fresh():
     assert nc._h.combat_live()
 
 
-def _both(scenario):
+def _held(scenario):
     """Run `scenario` natively on a clean engine and hold its trace to this
     test's case of tests/fixtures/sensor_vectors.json.gz (the frozen
     Python reference arm's trace). Returns the native trace."""
@@ -203,7 +203,7 @@ def test_cloak_offline_sensorless_cases(answered):
                       _hex(sd.effective_sensor_range(obs))))
         return trace
 
-    trace = _both(scenario)
+    trace = _held(scenario)
     assert trace[0][0] is True and trace[1][0] is False      # the bubble
     assert answered["sensor_kernel_can_detect"] >= 11
     assert answered["sensor_kernel_effective_sensor_range"] >= 11
@@ -234,7 +234,7 @@ def _latch_walk():
 
 
 def test_nebula_latch_sequence(answered):
-    trace = _both(_latch_walk)
+    trace = _held(_latch_walk)
     latches = [step[1] for step in trace]
     assert True in latches and False in latches              # not vacuous
     # The hysteresis band answers differently on the way in and out.
@@ -318,7 +318,7 @@ def test_rock_occlusion_and_probe(answered):
         trace.append((sd.can_detect(obs, tgt), occ.blocked(obs, tgt)))
         return trace
 
-    trace = _both(scenario)
+    trace = _held(scenario)
     assert trace[0][:2] == (False, True)
     assert trace[1][0] is True                    # the probe sees past it
     assert answered["sensor_kernel_can_detect"] >= 4
@@ -339,7 +339,7 @@ def test_occlusion_cache_shared_with_scan_blocked(answered):
         trace.append(sd.can_detect(a, b))           # new t: recomputed
         return trace
 
-    assert _both(scenario) == [True, False, True]
+    assert _held(scenario) == [True, False, True]
     # _scan_blocked's, and each can_detect's own occlusion test.
     assert answered["sensor_kernel_occ_blocked"] == 3
     assert answered["sensor_kernel_can_detect"] == 2
@@ -357,12 +357,12 @@ def test_memo_staleness_matches(answered):
         with step_memo.combat_step():
             trace.append(sd.can_detect(a, b))
             a.GetSensorSubsystem().SetCondition(0.0)
-            trace.append(sd.can_detect(a, b))       # stale in both arms
+            trace.append(sd.can_detect(a, b))       # stale (memoised)
             step_memo.forget()
             trace.append(sd.can_detect(a, b))       # fresh
         return trace
 
-    assert _both(scenario) == [True, True, False]
+    assert _held(scenario) == [True, True, False]
     assert answered["sensor_kernel_can_detect"] == 3
 
 
@@ -379,7 +379,7 @@ def test_outermost_block_exit_clears_the_native_memo(answered):
             trace.append(sd.can_detect(a, b))       # the exit forgot
         return trace
 
-    assert _both(scenario) == [True, False]
+    assert _held(scenario) == [True, False]
     assert answered["sensor_kernel_can_detect"] == 2
 
 
@@ -482,10 +482,10 @@ def test_a_dropped_set_member_is_skipped_natively(answered):
         skipped.append(nc.counts()["sensor_skipped_members"]["rock_members"])
         return trace
 
-    trace = _both(scenario)
+    trace = _held(scenario)
     assert trace == [(False, True), (False, True), (True, False)]
     assert answered["sensor_kernel_can_detect"] == 3          # every call native
-    assert skipped[-1] > 0, skipped                    # the native arm's
+    assert skipped[-1] > 0, skipped                    # the kernel's
 
 
 class _PlainProperty:
@@ -531,8 +531,8 @@ def test_a_python_probe_walk_stays_python(answered):
         return [sd.can_detect(obs, tgt), sd.in_reach(obs, tgt),
                 sd.can_detect(p1, tgt), sd.in_reach(p1, tgt)]
 
-    assert _both(scenario) == [False, False, True, True]
-    # The native arm (the last run): two refusals, two answers.
+    assert _held(scenario) == [False, False, True, True]
+    # The run: two refusals, two answers.
     assert sd.counts() == {"native": 2, "python_rowless": 0, "refused": 2}
     assert answered["sensor_kernel_in_reach"] >= 1
 
@@ -606,7 +606,7 @@ def test_concealment_at_nan_profile_term(monkeypatch, answered):
             out.append(_hex(sd.concealment_at(ship)))
         return out
 
-    trace = _both(scenario)
+    trace = _held(scenario)
     assert not any(math.isnan(float.fromhex(v)) for v in trace)
     assert answered["sensor_kernel_concealment_at"] == 2
 

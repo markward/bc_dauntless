@@ -3,9 +3,10 @@ spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md §7):
 tests/integration/test_native_k3_differential.py (headless) and
 tests/host/test_native_k3_differential.py (real instances).
 
-A differential arm builds a scene, then wires a ``Recorder`` into it: the
-recorder labels every ship and torpedo by first sight (the two arms create
-them in the same order), spies on the calls a torpedo step makes, and
+A differential builds a scene, then wires a ``Recorder`` into it: the
+recorder labels every ship and torpedo by first sight (the recorded
+reference created them in the same order), spies on the calls a torpedo
+step makes, and
 records after every tick everything Task 5's dispatch test compares
 (tests/unit/test_native_k3_dispatch.py) -- every torpedo in flight (or that
 left flight this tick): position, velocity, age, guidance fields, mount key
@@ -17,17 +18,18 @@ multiset, compare_calls); the
 incoming-torpedo table's velocity per torpedo (while the table is live)
 and its incoming_ids answer -- plus what the phase adds: every ship's death, hull and
 shield faces, ``damage_eligibility._current`` (see eligibility_view: ids
-differ between the arms, so ties are named by rank) together with whether
+are process history, so ties are named by rank) together with whether
 every ship it holds is the player or one of the step's listed ships (until
 hygiene slice 2.6, whether it equalled K4's frozen oracle on the same
-objects: the recorded view now holds the oracle's verdict), and every ship
+objects: the recorded view now holds the oracle's verdict; the column is
+kept, near-tautological, because it is part of the recorded trace), and every ship
 pair's can_detect lock-break latch; and the whole ordered event log with each weapon hit's
 payload -- less the queued kinds (weapon events, bank sounds), which go to a
 per-tick ordered list of their own (``Recorder.queued``,
 tests/helpers/effect_split.py): with native on, the tick's effect scope
 delivers them at the boundary.
 
-In the native arm a ``K3Tally`` wraps ``combat_k3_next``: the DONE record
+A ``K3Tally`` wraps ``combat_k3_next``: the DONE record
 the kernel returns is classified BEFORE Python acts on it (the Python
 attributes still hold the pre-tick values then), so the branch counts say
 what the KERNEL decided, not what the scene was built to make likely.
@@ -40,7 +42,7 @@ Posed parts (Task 5) reuses the record for its own differentials
 own rows each tick, ``weapon_rows`` is the K1 differential's fire-control
 record, and ``posed_fallbacks`` / ``posed_branches`` read the kernels'
 posed counters.
-A differential arm's audio and crew throttles are isolated by
+A differential's audio and crew throttles are isolated by
 tests/helpers/fight_audio.isolate_fight_audio.
 """
 from tests.helpers import event_posts

@@ -6,8 +6,8 @@ drive the C here; the C is held to the frozen Python's recorded answers
 by tests/unit/test_warp_path_native.py (tests/fixtures/
 warp_path_vectors.json.gz).
 
-An obstacle is any (name, centre, radius) sequence; ``Obstacle`` is the
-deleted module's NamedTuple, which is one.
+An obstacle is any (name, centre, radius) sequence; ``Obstacle`` (this
+module's own NamedTuple, the deleted module's shape) is one.
 """
 from typing import NamedTuple
 

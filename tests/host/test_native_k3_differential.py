@@ -75,7 +75,7 @@ from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,  # noqa: E4
                                     check_no_refusals,
                                     check_native_attributions,
                                     check_registered,
-                                    check_weapon_state_paths, compare, face,
+                                    check_weapon_state_paths, face,
                                     fire, nebula_around, presented,
                                     round_trips, seed_every_rng,
                                     subsystems, xyz)
@@ -360,7 +360,7 @@ def test_k3_matches_the_oracle_with_real_instances(monkeypatch, host,
     n = nat.rec.tally.n
     k3_why = {k: v for k, v in nat.counts["k3_refusals"].items() if v}
     k4_why = {k: v for k, v in nat.counts["k4_refusals"].items() if v}
-    print("\nk3 host differential (tpf=%d): %.1f s for 2 x %d ticks;\n  "
+    print("\nk3 host differential (tpf=%d): %.1f s for %d ticks;\n  "
           "kernel records %r\n  k3_runs %d k3_guide_reasons %r\n"
           "  k4_runs %d k4 %r\n  k3 refusals %r\n  k4 refusals "
           "%r\n  hits %d, presented %d, events %d"

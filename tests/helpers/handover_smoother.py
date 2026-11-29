@@ -26,18 +26,8 @@ handover delta is one tick of motion, well inside the small-angle range that
 makes nlerp indistinguishable from slerp.
 """
 
-from engine.appc.math import TGMatrix3, TGPoint3
-
-
-def lerp_transform(prev_loc, prev_rot, cur_loc, cur_rot, alpha):
-    """The native lerp of two poses, as (TGPoint3, TGMatrix3)."""
-    import _dauntless_host as _h
-    pos, rot9 = _h._test_only_interp_lerp(
-        [prev_loc.x, prev_loc.y, prev_loc.z], list(prev_rot.as_tuple()),
-        [cur_loc.x, cur_loc.y, cur_loc.z], list(cur_rot.as_tuple()), alpha)
-    rot = TGMatrix3()
-    rot.set_from_tuple(rot9)
-    return TGPoint3(*pos), rot
+from engine.appc.math import TGMatrix3
+from tests.helpers.native_lerp import lerp_transform
 
 # Fixed window. Long enough to hide a tick of motion, short enough that the
 # ship is back on its true pose before the player can act on the discrepancy.

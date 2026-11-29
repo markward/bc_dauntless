@@ -65,8 +65,8 @@ def _set_script(monkeypatch, rock, fn):
 
 
 def _trace(monkeypatch, scene):
-    """Run `scene(death.begin)` (the C entry) and return every observable
-    step, in order."""
+    """Run `scene()` (it calls the C entry, :func:`_begin`) and return every
+    observable step, in order."""
     from engine.rocks import death
     rows = []
     labels = {}
@@ -89,7 +89,7 @@ def _trace(monkeypatch, scene):
         rock_breakup_seam.install_breakup(
             mp, lambda r, s, n, k, body: rows.append(
                 ("breakup", label(r), label(s), n, label(k))))
-        objs = scene(death.begin)
+        objs = scene()
     for o in objs:
         if o is None:
             continue
@@ -100,67 +100,73 @@ def _trace(monkeypatch, scene):
     return rows
 
 
-def _plain(begin):
+def _begin(*args):
+    """THE ROCK DEATH's C entry (rocks.death.begin), as the scenes call it."""
+    from engine.rocks import death
+    death.begin(*args)
+
+
+def _plain():
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
-    begin(rock)
+    _begin(rock)
     return [rock]
 
 
-def _with_killer(begin):
+def _with_killer():
     rock, killer = _make(App.GENUS_ASTEROID), _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
     _in_set(killer, "Asteroid 2")
-    begin(rock, killer)
+    _begin(rock, killer)
     return [rock, killer]
 
 
-def _setless(begin):
+def _setless():
     rocks = [_make(App.GENUS_ASTEROID) for _ in range(3)]
     for r in rocks:
-        begin(r)
+        _begin(r)
     return rocks
 
 
-def _again(begin):
+def _again():
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
-    begin(rock)
-    begin(rock)
+    _begin(rock)
+    _begin(rock)
     return [rock]
 
 
-def _dead(begin):
+def _dead():
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
     rock.SetDead()
-    begin(rock)
+    _begin(rock)
     return [rock]
 
 
-def _none(begin):
-    begin(None)
+def _none():
+    _begin(None)
     return []
 
 
 def _life_set(life):
-    def scene(begin):
+    def scene():
         rock = _make(App.GENUS_ASTEROID)
         _in_set(rock, "Asteroid 1")
         rock.SetLifeTime(life)
-        begin(rock)
+        _begin(rock)
         return [rock]
     return scene
 
 
 def _script_scene(fn):
-    def scene(begin):
+    def scene():
         rock = _make(App.GENUS_ASTEROID)
         _in_set(rock, "Asteroid 1")
         _script["fn"] = fn
         rock.SetDeathScript(__name__ + "._death_script")
         try:
-            begin(rock)
+            _begin(rock)
         finally:
             _script["fn"] = None
         return [rock]
@@ -171,7 +177,7 @@ def _raises(obj):
     raise RuntimeError("script boom")
 
 
-def _breakup_raises(begin):
+def _breakup_raises():
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
     import pytest as _pt
@@ -179,7 +185,7 @@ def _breakup_raises(begin):
         def boom(r, s, n, k, body):
             raise ValueError("breakup boom")
         rock_breakup_seam.install_breakup(mp, boom)
-        begin(rock)
+        _begin(rock)
     return [rock]
 
 

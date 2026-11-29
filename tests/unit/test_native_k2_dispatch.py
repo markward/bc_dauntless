@@ -1603,7 +1603,7 @@ def test_lock_on_posed_ship_needs_no_aim_ask(monkeypatch):
             v.GetPhaserSystem().StartFiring(bop)
 
     nat, counts = _replay(monkeypatch, LOCK_ON_BOP, script, 200)
-    assert moved and all(moved), moved
+    assert moved == [True], moved
     assert any(c[2] == "BoP" for c in _calls(nat, "beam_contact"))
     _native_ran(counts)
     assert not _refusals(counts), counts
@@ -1752,7 +1752,7 @@ def test_manual_aim_on_posed_target_native(monkeypatch, wings):
             step_articulation(bop, DT)
 
     nat, counts = _replay(monkeypatch, LOCK_ON_BOP, script, 100)
-    assert moved and all(moved), moved
+    assert moved == [True, True], moved
     assert any(c[2] == "BoP" for c in _calls(nat, "beam_contact"))
     _native_ran(counts)
     assert not _refusals(counts), counts
@@ -2545,10 +2545,6 @@ def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     assert "phaser" not in seen, seen[:5]
 
 
-def _never_called(*_a):
-    raise AssertionError("a patch the native hit stands in for was called")
-
-
 def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
     """Spec Part A (phase 6 follow-up 3: no per-tick patch scan): the
     Vor'cha shadows IsImmuneToDamage (a ShipClass method the hit stands in
@@ -2568,12 +2564,13 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
                           (shields, "ApplyDamage")):
             # ApplyDamage went with combat._apply_hit (C runtime phase 2
             # Task 12): the generator has no stock method left, so its spy
-            # has nothing to return to (and is never called).
-            stock = getattr(type(obj), name, None) or _never_called
+            # has nothing to return to (and is never called: `seen` would
+            # show it).
+            stock = getattr(type(obj), name, None)
 
             def patched(*a, _o=obj, _stock=stock, _w=w, _n=name):
                 seen.append(_n)
-                return _stock(_o, *a)
+                return None if _stock is None else _stock(_o, *a)
             mp.setattr(obj, name, patched, raising=False)
             # A Python caller reaches the patch; IsImmuneToDamage, a pure
             # read, is called once.

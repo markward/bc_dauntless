@@ -1,8 +1,9 @@
 // native/src/host/event_bus.cc -- see event_bus.h.
 //
 // Statement for statement the Python bodies it replaced (their answers
-// recorded in tests/fixtures/event_bus_vectors.json.gz): each attribute read, method call and
-// truth test is made where the body made it, through the generic C API, so
+// recorded in tests/fixtures/event_bus_vectors.json.gz): each attribute
+// read, method call and truth test is made where the body made it, through
+// the generic C API, so
 // a subclass, a stub or a patched table behaves as it did. The shortcuts
 // taken are only those that are provably the same answer: an exact list's
 // reversed copy and append, an exact dict's get (no Python method can be
@@ -1618,8 +1619,7 @@ int release_event(PyObject* event) {
 // AddBroadcastPythonFuncHandler, AddBroadcastPythonMethodHandler and
 // RemoveBroadcastHandler, statement for statement the frozen Python
 // (recorded: tests/fixtures/event_bus_vectors.json.gz), over the C++ tables
-// (Task 5). The
-// module helpers only they called (_weak_filter, _filter_target,
+// (Task 5). The module helpers only they called (_weak_filter, _filter_target,
 // _filter_dead, _handler_dead, _dedupe_of, _handler_key, and from Task 5
 // _reindex) are inlined (their bodies run no Python of their own);
 // _validate_event_type and _PRUNE_FLOOR are read as globals at use, as

@@ -691,6 +691,10 @@ def test_active_set_equals_the_oracle_across_set_moves(scene, seed):
         answers.add(_name(got))
     assert checked_leaving
     assert len(answers) > 2
+    # The name compare above stands in for `is`: sound only while every set
+    # the world made has its own name (hygiene 2.11 m5).
+    names = [s.GetName() for s in w.sets]
+    assert len(set(names)) == len(names) > 2, names
 
 
 def test_active_set_first_holding_lit_set_in_sets_order(scene):

@@ -249,8 +249,8 @@ def _is_proximity_participant(obj) -> bool:
     if isinstance(obj, PhysicsObjectClass):
         return True
     # _radius_participates (below) mirrors this non-physics half for the
-    # cached queries; the oracle differential in
-    # tests/unit/test_proximity_cached_candidates.py guards the two.
+    # cached queries; tests/unit/test_proximity_cached_candidates.py holds
+    # those to the deleted oracle's recorded answers.
     try:
         return float(obj.GetRadius()) > 0.0
     except Exception:

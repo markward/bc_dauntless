@@ -115,21 +115,18 @@ def test_sim_and_drawn_hits_differ_by_at_most_the_interpolation_lag(galaxy):
     """A ship moving +x at 6.3 GU/s: the store holds `cur`, the drawn pose is
     lerp(prev, cur, a) (the native lerp). A broadside ray's two hits are
     (1 - a) ticks apart."""
-    from engine.appc.math import TGMatrix3
+    from tests.helpers import native_lerp
     _model, iid, _radius = galaxy
     v, dt = 6.3, 1.0 / 60.0
     ship = _target_at(0.0, 0.0, 0.0)
     rot = ship.GetWorldRotation()
-    rot9 = list(rot.as_tuple())
     ship.SetTranslateXYZ(v * dt, 0.0, 0.0)
     cur = ship.GetWorldLocation()
     _source(ship, iid)
     o, d = (1000.0, 0.0, 0.0), (-1.0, 0.0, 0.0)
     for a in (0.0, 0.25, 0.5, 0.99):
-        pos, r9 = _h._test_only_interp_lerp(
-            [0.0, 0.0, 0.0], rot9, [cur.x, cur.y, cur.z], rot9, a)
-        loc, r = TGPoint3(*pos), TGMatrix3()
-        r.set_from_tuple(r9)
+        loc, r = native_lerp.lerp_transform(TGPoint3(0.0, 0.0, 0.0), rot,
+                                            cur, rot, a)
         _h.set_world_transform(iid, host_loop._world_matrix_from(loc, r, S))
         p_sim = host_io.ray_trace_mesh(iid, o, d, 2000.0)
         p_drawn = host_io.ray_trace_mesh(iid, o, d, 2000.0, drawn=True)

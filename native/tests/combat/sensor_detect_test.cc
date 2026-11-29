@@ -562,7 +562,8 @@ TEST(SensorDetect, OcclusionRockRulesFollowPython) {
     w.move(o, 49, 0, 0);
     EXPECT_FALSE(occ_blocked(w.m, o, t, 5.0));
     w.move(o, 0, 0, 0);
-    // So is a TARGET inside it (the segment ends at the rock's centre).
+    // So is a TARGET inside it (the segment ends 0.5 past the rock's
+    // centre, inside its sphere).
     w.move(t, 50.5, 0, 0);
     EXPECT_FALSE(occ_blocked(w.m, o, t, 5.5));
     w.move(t, 100, 0, 0);

@@ -1114,7 +1114,7 @@ def _pump_held_weapons(ships_list, dt: float) -> None:
 # as tests/fixtures/k2_kernel_vectors.json.gz (deleted). After its walk the drain presents every resting
 # contact natively (native/src/host/k2_present.h; Stage 9+10 Task E1: the
 # Python _phaser_contact went), and the kernel applies the damage pulses
-# natively (the oracle keeps its own damage branch).
+# natively.
 
 
 # The classes the native hit and condition chain stand in for (damage).

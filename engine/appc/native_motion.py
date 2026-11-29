@@ -188,8 +188,8 @@ def close_published() -> None:
 
 
 def publish_stage() -> None:
-    """The end of ``tick_all_ship_motion`` (the oracle's stage
-    too): publish the native roster's ships (no Python roster; native App
+    """The end of ``tick_all_ship_motion``: publish the native roster's
+    ships (no Python roster; native App
     layer Stage 3c, Task 7). Raises before configure(), as the other
     native stages do (native_combat._require_live; Stage 7a)."""
     if _h is None:

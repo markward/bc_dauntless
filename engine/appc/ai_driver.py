@@ -360,9 +360,10 @@ _MEMO_KEY_TYPES = (bool, int, float, str, type(None))
 # Inspector reports target_subsystem per ship on demand. Bound through
 # _aitree, the module's one stale-binding helper (defined here, above its
 # first use). The module's `from engine.appc import sensor_media` (top of
-# file) is read only by that frozen oracle sync, which runs with this
-# module's globals; nothing live here uses it (noted here, not on the
-# import line, which Stage 5a's edits surround).
+# file) was read only by the frozen oracle sync (recorded and deleted in
+# hygiene slice 2.1); nothing reads it now. It stays: the C imports
+# sensor_media lazily, so dropping it would move the module's first import
+# (dead code, for the dead-code task).
 #
 # The host module's natives (the sync; the AI tree engine's native half,
 # native/src/host/aitree.{h,cc}). A host module without one of its names is
