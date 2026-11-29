@@ -4,11 +4,12 @@ T20 slice 20-G5a commit C1, decision G5-1).
 What native_combat's `_flags` computed at every registration and pushed
 through `combat_set_i` (the deleted `_push_extras` loop) is computed and
 written by C in the loop's place (`_push_extras`' first statement), with
-the same isinstance order and the same MRO reads. The deleted Python is
-frozen in tests/helpers/oracle_class_facts.py: every row class's facts and
-every engine subsystem class's per-type answers are compared with it, over
-values that differ from class to class (a fact read from the wrong source,
-or never written, cannot match by coincidence)."""
+the same isinstance order and the same MRO reads. The deleted Python was
+frozen in tests/helpers/oracle_class_facts.py; its answers are recorded in
+tests/fixtures/class_fact_vectors.json.gz (tests/helpers/answer_stream.py):
+every row class's facts and every engine subsystem class's per-type answers
+are held to them, over values that differ from class to class (a fact read
+from the wrong source, or never written, cannot match by coincidence)."""
 import gc
 import sys
 import threading
@@ -21,6 +22,7 @@ import _dauntless_host as _h
 from _dauntless_host import handle_of
 
 from engine.appc import native_combat as nc
+from tests.helpers import answer_stream as ans
 from tests.helpers import art_members
 from tests.helpers import oracle_class_facts as oracle
 from tests.helpers import sub_members
@@ -43,6 +45,12 @@ CLASS_ANSWERS = ("weapon_kind", "dmg_class", "power_kind", "is_repair_bay",
 
 
 @pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen class facts' recorded answers, one stream per test."""
+    yield from ans.stream(request, "class_fact", "class_facts")
+
+
+@pytest.fixture(autouse=True)
 def _live():
     nc.reset()
     nc.configure({})
@@ -54,12 +62,14 @@ def _live():
 
 
 def _row_facts(obj):
-    """(what the row holds, what the frozen `_flags` answers now), over the
-    frozen dict's keys in its order less the deleted facts (which the row
-    must not hold)."""
+    """(what the row holds, what the frozen `_flags` answered, recorded),
+    over the frozen dict's keys in its order less the deleted facts (which
+    the row must not hold)."""
     h = handle_of(obj)
-    want = {k: v for k, v in oracle._flags(obj, h).items()
-            if k not in DELETED_FACTS}
+    want = ans.plain(ans.want(
+        "facts " + _qualname(type(obj)),
+        lambda: {k: v for k, v in oracle._flags(obj, h).items()
+                 if k not in DELETED_FACTS}))
     row = _h.combat_dump(h)
     assert not DELETED_FACTS & set(row), sorted(DELETED_FACTS & set(row))
     return {k: row[k] for k in want}, want
@@ -243,12 +253,18 @@ def test_every_row_class_holds_the_frozen_facts_over_distinct_values():
     Each fact that a class can move takes at least two values over the set
     (weapon_kind every kind 0..8, power_kind every kind -1..3), so a fact
     written from the wrong source, or not written, cannot match."""
-    objects = _stock_objects()
+    # The classes engine code makes at run time (a `<locals>` qualname)
+    # are the process's history, so the recorded facts are asked of the
+    # module-level classes only (test_every_engine_object_class_is_covered
+    # still builds every class).
+    objects = [o for o in _stock_objects()
+               if "<locals>" not in type(o).__qualname__]
     posed, arriving = _posed_ship(), _arriving_ship()
     # Their state was made after their registration: written again here.
     for ship in (posed, arriving):
         _h.class_facts_write(ship, handle_of(ship))
-    subs = _engine_subsystems()
+    subs = [o for o in _engine_subsystems()
+            if "<locals>" not in type(o).__qualname__]
     seen = {}
     for obj in objects + [posed, arriving] + subs:
         got, want = _row_facts(obj)
@@ -268,10 +284,12 @@ def test_every_engine_subsystem_class_answers_as_the_frozen_python():
     """The per-type answers over every engine ShipSubsystem class (and
     two that are none), class for class."""
     from engine.appc.objects import ObjectClass
-    classes = _engine_subsystem_classes() + [ObjectClass, object]
+    classes = [c for c in _engine_subsystem_classes()
+               if "<locals>" not in c.__qualname__] + [ObjectClass, object]
     values = {k: set() for k in CLASS_ANSWERS}
     for cls in classes:
-        want = _oracle_answers(cls)
+        want = ans.plain(ans.want("answers " + _qualname(cls),
+                                  lambda: _oracle_answers(cls)))
         assert _h.test_class_facts_of_class(cls) == want, cls
         assert _h.weapon_kind_of_class(cls) == want["weapon_kind"], cls
         for k, v in want.items():

@@ -90,9 +90,17 @@ from engine.appc import ai
 from engine.appc import ai_driver
 from engine.appc.ai import PlainAI, TGCondition
 from engine.appc import native_combat as nc
+from tests.helpers import answer_stream as ans
 from tests.helpers import oracle_class_facts
 from tests.helpers import sdk_ai_world
 from tests.helpers import ai_fields
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen class facts' recorded answers (the `_flags` dict each
+    class_facts_write is put back as), one stream per test."""
+    yield from ans.stream(request, "class_fact", "class_facts")
 
 
 class _Recorder:
@@ -201,15 +209,18 @@ def _normalise(calls):
             # nebula_stock, warp_lookup_stock, def_ship_stock,
             # warp_hold_stock, is_warping_stock): the pin is the sequence
             # the C entry replaced, not the row's fields.
-            # The VALUES in the pinned sequence are the frozen oracle's,
-            # and the facts C wrote are checked against them here, at the
-            # call's own row read (T20 slice 20-Xb fix round 1; 20-G5a
-            # review X M-5: before, a C mutant writing a wrong fact passed
-            # this file; test_class_facts_native's differential pins them
-            # too).
+            # The VALUES in the pinned sequence are the frozen oracle's
+            # (its dict for the row's object, recorded in
+            # tests/fixtures/class_fact_vectors.json.gz), and the facts C
+            # wrote are checked against them here, at the call's own row
+            # read (T20 slice 20-Xb fix round 1; 20-G5a review X M-5:
+            # before, a C mutant writing a wrong fact passed this file;
+            # test_class_facts_native's differential pins them too).
             o, h = args
             result, written = result
-            facts = oracle_class_facts._flags(o, h)
+            facts = ans.plain(ans.want(
+                "flags " + type(o).__qualname__,
+                lambda: oracle_class_facts._flags(o, h)))
             held = [k for k in facts if k in written]
             assert held, sorted(facts)
             for k in held:

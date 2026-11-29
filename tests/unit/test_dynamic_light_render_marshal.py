@@ -16,13 +16,28 @@ from tests.helpers import native_render_feeds
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers.viewed_set import place_in_viewed_set, release_viewed_set
 # The colour rule, frozen (the record is C: T20 slice 20-I2a).
-from tests.helpers.oracle_torpedo_visual import _color_tuple
+from tests.helpers import answer_stream as ans
+from tests.helpers import oracle_torpedo_visual
 from engine.host_loop import (
     _TORPEDO_LIGHT_RADIUS_SCALE, _TORPEDO_LIGHT_INTENSITY,
 )
 from tests.helpers import obj_members  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("native_combat_on")
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen colour rule's recorded answers, one stream per test."""
+    yield from ans.stream(request, "torpedo_visual", "visual")
+
+
+def _color_tuple(c):
+    """The frozen colour rule's (r, g, b, a) for `c`
+    (tests/helpers/oracle_torpedo_visual.py; recorded in
+    tests/fixtures/torpedo_visual_vectors.json.gz)."""
+    return ans.plain(ans.want(
+        "colour", lambda: oracle_torpedo_visual._color_tuple(c)))
 
 
 def _torpedo_lights():

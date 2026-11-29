@@ -3,11 +3,12 @@ IsDisabled are C method descriptors.
 
 Spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 (the Condition row). The three are fixed-function C
-getters (native/src/host/methods/subsystem.def); their bodies are frozen in
-tests/helpers/oracle_app_getters.py (``CONDITION_GETTERS``) and the
-differential compares them in the four modes of
-test_stage4b_row_getters (configured; pre-configure; row-less; deferred:
-built before configure(), then configured).
+getters (native/src/host/methods/subsystem.def); their frozen bodies'
+(tests/helpers/oracle_app_getters.py ``CONDITION_GETTERS``) outcomes are
+recorded in tests/fixtures/getter_vectors.json.gz (tests/helpers/
+answer_stream.py) and the differential holds the C to them in the four
+modes of test_stage4b_row_getters (configured; pre-configure; row-less;
+deferred: built before configure(), then configured).
 
 GetMaxCondition asks the property ``prop.GetMaxCondition()`` as the body
 did: any Exception from that call reads as no property max, and
@@ -37,26 +38,33 @@ from engine.appc import native_combat as nc
 from engine.appc.properties import SubsystemProperty, TGModelProperty
 from engine.appc.subsystems import (
     PoweredSubsystem, SensorSubsystem, ShipSubsystem)
+from tests.helpers import answer_stream as ans
 from tests.helpers import oracle_app_getters as oracle
 from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
-    _definer, _engine_classes, _import_engine)
+    _definer, _engine_classes, _import_engine, _recorded_classes)
 from tests.unit.test_stage4b_row_getters import (
-    _MODES, _build, _outcome, _python_calls, _same, _stale_handle)
+    _MODES, _build, _outcome, _python_calls, _stale_handle)
 
-_NAMES = tuple(oracle.CONDITION_GETTERS)
+_NAMES = ("GetMaxCondition", "GetConditionPercentage", "IsDisabled")
 _NAN = float("nan")
 _INF = float("inf")
 
 
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen bodies' recorded outcomes, one stream per test."""
+    yield from ans.stream(request, "getter", "getter")
+
+
 def _assert_same(obj, name, where):
-    py = _outcome(oracle.CONDITION_GETTERS[name], obj)
+    py = ans.want(name, lambda: _outcome(oracle.CONDITION_GETTERS[name], obj))
     got = None
     for how, call in (("method", operator.methodcaller(name)),
                       ("bound", lambda o: getattr(o, name)()),
                       ("unbound", lambda o: getattr(ShipSubsystem, name)(o))):
         c = _outcome(call, obj)
-        assert _same(c, py), (where, name, how, c, py)
+        assert ans.canon(c) == py, (where, name, how, c, py)
         if got is None:
             got = c
     return got
@@ -376,9 +384,10 @@ def test_the_nan_clamp_is_pythons():
     """max(0.0, min(1.0, nan)): `nan < 1.0` is False, so min is 1.0, and
     max(0.0, 1.0) is 1.0 -- a NaN condition reads full."""
     s = _subsystem(ShipSubsystem, None, (100.0, _NAN, 0.5))
-    want = oracle.ShipSubsystem_GetConditionPercentage(s)
-    assert float.hex(want) == float.hex(1.0)
-    assert float.hex(s.GetConditionPercentage()) == float.hex(want)
+    got = s.GetConditionPercentage()
+    ans.hold("GetConditionPercentage", got,
+             lambda: oracle.ShipSubsystem_GetConditionPercentage(s))
+    assert float.hex(got) == float.hex(1.0)
     _sm.put(s, _condition=-0.0)
     assert float.hex(s.GetConditionPercentage()) == float.hex(0.0)
     _sm.put(s, _condition=150.0)
@@ -395,7 +404,7 @@ def test_every_inheriting_class_agrees_on_a_bare_instance():
     allocates nothing and raises nothing)."""
     _import_engine()
     n = 0
-    for cls in _engine_classes(ShipSubsystem):
+    for cls in _recorded_classes(ShipSubsystem):
         o = cls.__new__(cls)
         for name in _NAMES:
             if _definer(cls, name) is not ShipSubsystem:
@@ -446,8 +455,9 @@ def test_weapon_system_is_disabled_is_the_python_override():
     for state in _SUB_STATES:
         _sm.put(system, _max_condition=state[0], _condition=state[1],
                 _disabled_percentage=state[2])
-        assert system.IsDisabled() == \
-            oracle.ShipSubsystem_IsDisabled(system), state
+        ans.hold("IsDisabled", system.IsDisabled(),
+                 lambda: oracle.ShipSubsystem_IsDisabled(system),
+                 where=state)
     # Children: every child disabled, whatever its own condition.
     a, b = PhaserBank("A"), PhaserBank("B")
     _sm.put(system, _children=[a, b])

@@ -6,8 +6,9 @@ Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
 ``IsPaused`` are fixed-function C getters (native/src/host/methods/ai.def,
 ``_dauntless_host.install_fixed_getter``), each exactly its deleted body
 ``1 if self.<attr> else 0`` (frozen in tests/helpers/oracle_app_getters.py,
-``NODE_GETTERS``); no override check (the Appc contract). ``IsActive`` stays
-Python.
+``NODE_GETTERS``; its outcomes recorded in
+tests/fixtures/getter_vectors.json.gz, tests/helpers/answer_stream.py); no
+override check (the Appc contract). ``IsActive`` is C too.
 
 The walk: a PreprocessingAI's non-interruptable bypass reads the contained
 node's ``_interruptable`` from its row (mirrored, Stage 5c Task 3; the walk
@@ -31,6 +32,7 @@ from engine.appc import c_getters
 from engine.appc.ai import (
     ArtificialIntelligence, PlainAI, PlainAI_Create, PreprocessingAI,
     PreprocessingAI_Create)
+from tests.helpers import answer_stream as ans
 from tests.helpers import oracle_app_getters as oracle
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
@@ -47,6 +49,12 @@ _US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 # attribute.
 _OWNED = {"_has_focus"}
 _MIRRORED = {"_interruptable"}
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen bodies' recorded outcomes, one stream per test."""
+    yield from ans.stream(request, "getter", "getter")
 
 
 def _write(node, attr, value):
@@ -74,13 +82,13 @@ def _outcome(call, obj):
 
 
 def _assert_same(obj, method):
-    py = _outcome(oracle.NODE_GETTERS[method], obj)
+    py = ans.want(method, lambda: _outcome(oracle.NODE_GETTERS[method], obj))
     for how, call in (("method", operator.methodcaller(method)),
                       ("bound", lambda o: getattr(o, method)()),
                       ("unbound",
                        lambda o: getattr(ArtificialIntelligence, method)(o))):
         got = _outcome(call, obj)
-        assert got == py, (method, how, got, py)
+        assert ans.canon(got) == py, (method, how, got, py)
     return py
 
 
@@ -133,7 +141,7 @@ def test_each_matches_the_frozen_body(method, attr, value):
     node = _node()
     _write(node, attr, value)
     got = getattr(node, method)()
-    assert got == oracle.NODE_GETTERS[method](node) and type(got) is int
+    assert type(got) is int
     _assert_same(node, method)
 
 

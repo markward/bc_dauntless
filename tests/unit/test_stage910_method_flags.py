@@ -32,6 +32,7 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
+from tests.helpers import answer_stream as ans
 from tests.helpers import method_flag_oracle as oracle
 from tests.helpers.row_read import get as _get_row
 from engine.appc.ai import (ConditionScript, PlainAI, PreprocessingAI,
@@ -41,6 +42,12 @@ from tests.helpers import ai_fields
 NONE, CLASS, ASK = oracle.METHOD_NONE, oracle.METHOD_CLASS, oracle.METHOD_ASK
 FOCUS = ("GotFocus", "LostFocus")
 ACTIVATION = ("Activate", "Deactivate")
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen flag rule's recorded answers, one stream per test."""
+    yield from ans.stream(request, "class_fact", "method_flags")
 
 
 @pytest.fixture(autouse=True)
@@ -251,16 +258,40 @@ _CURRENT, _STALE, _OVERRIDE = 0, 1, 2
 _TWIN_NAMES = FOCUS + ACTIVATION + ("Update", "DamageEvent")
 
 
+_NO_CLASS_ATTR = object()
+_OBJECT_GETATTRIBUTE = object.__dict__["__getattribute__"]
+
+
+def _class_attr(cls, name):
+    """`name` as the first class in `cls`'s MRO defines it (no descriptor
+    is invoked), or _NO_CLASS_ATTR."""
+    for klass in cls.__mro__:
+        d = klass.__dict__
+        if name in d:
+            return d[name]
+    return _NO_CLASS_ATTR
+
+
 def _narrow_none(value, name):
+    """The edges' narrow NONE proof (condition_edges.cc
+    `instance_method_state`): no `__bool__` / `__len__` / `__getattr__`,
+    object's `__getattribute__`, `name` nowhere in the MRO."""
     cls = type(value)
-    return (all(oracle._class_attr(cls, d) is oracle._NO_CLASS_ATTR
+    return (all(_class_attr(cls, d) is _NO_CLASS_ATTR
                 for d in ("__bool__", "__len__", "__getattr__", name))
-            and oracle._class_attr(cls, "__getattribute__")
-            is oracle._OBJECT_GETATTRIBUTE)
+            and _class_attr(cls, "__getattribute__") is _OBJECT_GETATTRIBUTE)
+
+
+def _flag_label(value, name):
+    return "flag %s.%s %s" % (type(value).__module__,
+                              type(value).__qualname__, name)
 
 
 def _assert_twins_agree(value, name):
-    py = oracle._method_flag(value, name)
+    """The C flag is the frozen rule's recorded answer; the edge state is
+    the narrow proof's."""
+    py = ans.want(_flag_label(value, name),
+                  lambda: oracle._method_flag(value, name))
     c_flag, state = _h._test_method_flags(value, name)
     where = (type(value).__name__, name)
     assert c_flag == py, where
@@ -433,9 +464,14 @@ def test_the_damage_event_flag_on_a_foreign_metatype(cls):
     n = PreprocessingAI()
     inst = cls()
     ai_fields.set(n, "_preprocessing_instance", inst)
-    assert _get(n, "ain_pre_inst_damage_event") == oracle._damage_event_flag(inst)
-    assert _focus(n) == (oracle._method_flag(inst, "GotFocus"),
-                         oracle._method_flag(inst, "LostFocus"))
+    assert _get(n, "ain_pre_inst_damage_event") == ans.want(
+        "damage event " + cls.__name__,
+        lambda: oracle._damage_event_flag(inst))
+    assert _focus(n) == (
+        ans.want(_flag_label(inst, "GotFocus"),
+                 lambda: oracle._method_flag(inst, "GotFocus")),
+        ans.want(_flag_label(inst, "LostFocus"),
+                 lambda: oracle._method_flag(inst, "LostFocus")))
 
 
 def test_the_foreign_damage_event_cases_reach_every_value():

@@ -2,9 +2,11 @@
 phase 2, T20 slice 20-I3b commit C5; Ruling T20-13 I3-2).
 
 Every value is read BY NAME from its Python home AT THE PUSH, in the
-deleted _globals dict's order (tests/helpers/oracle_globals.py, frozen).
-The order is pinned by by-name spies on the real Python getters, gated on
-the C body's entry counter (TEST-ONLY test_globals_pushes())."""
+deleted _globals dict's order (tests/helpers/oracle_globals.py, frozen; its
+answers recorded in tests/fixtures/sdk_route_vectors.json.gz,
+tests/helpers/answer_stream.py). The order is pinned by by-name spies on
+the real Python getters, gated on the C body's entry counter (TEST-ONLY
+test_globals_pushes())."""
 import gc
 import sys
 import threading
@@ -16,7 +18,39 @@ import _dauntless_host as _h
 from engine.appc import native_combat as nc
 from engine.appc import sensor_dials
 from engine.appc import weapon_subsystems as ws
+from tests.helpers import answer_stream as ans
 from tests.helpers import oracle_globals
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen _globals' recorded answers, one stream per test."""
+    yield from ans.stream(request, "sdk_route", "globals")
+
+
+def _player_handle():
+    """The current player's row handle (a process's history: recorded as
+    ``<player>``), or None."""
+    from engine.core import game
+    g = game._current_game
+    p = None if g is None else g.__dict__.get("_player")
+    return None if p is None else _h.handle_of(p)
+
+
+def _frozen(label):
+    """The frozen _globals dict as it was answered here (recorded), its
+    player_handle back as the current player's handle when it named it."""
+    h = _player_handle()
+
+    def frozen():
+        d = oracle_globals._globals()
+        if h is not None and d["player_handle"] == h:
+            d["player_handle"] = "<player>"
+        return d
+    got = ans.plain(ans.want(label, frozen))
+    if got["player_handle"] == "<player>":
+        got["player_handle"] = h
+    return got
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +80,7 @@ def _expanded(keys):
 
 
 def test_the_keys_are_the_python_dicts_in_its_order():
-    assert _expanded(_h.test_globals_keys()) == list(oracle_globals._globals())
+    assert _expanded(_h.test_globals_keys()) == list(_frozen("_globals"))
 
 
 #: The three bits (the --developer flag, occlusion enabled, the enhanced
@@ -143,14 +177,17 @@ def test_the_push_stores_what_the_frozen_python_stores(monkeypatch, bits):
     dict does (the bits in two patterns: BITS)."""
     _patch_every_source(monkeypatch, bits)
     try:
-        frozen = oracle_globals._globals()
-        floats = [v for k, v in frozen.items() if isinstance(v, float)]
-        assert len(set(floats)) == len(floats), "two sources share a value"
-        assert frozen["player_handle"] >= 0
-        assert frozen["art_dev_override"] >= 0
-        assert frozen["RED_ALERT"] != frozen["YELLOW_ALERT"]
+        frozen = _frozen("_globals, every source patched")
         nc.push_globals()
         native = _h.combat_dump_globals()
+        # Not vacuous: every source a distinct value, the player and the
+        # override named, the alert ints apart (read from the C push).
+        floats = [native[k] for k, v in frozen.items()
+                  if isinstance(v, float)]
+        assert len(set(floats)) == len(floats), "two sources share a value"
+        assert native["player_handle"] >= 0
+        assert native["art_dev_override"] >= 0
+        assert native["RED_ALERT"] != native["YELLOW_ALERT"]
         assert native["PHASER_DISCHARGE_LEN"] == 3
         _assert_stores(frozen, native)
     finally:
@@ -163,7 +200,7 @@ def test_a_short_phaser_table_reads_zero_past_its_end(monkeypatch):
     native = _h.combat_dump_globals()
     assert (native["PHASER_DISCHARGE_2"], native["PHASER_DISCHARGE_LEN"]) == \
         (0.0, 2)
-    _assert_stores(oracle_globals._globals(), native)
+    _assert_stores(_frozen("_globals, a short phaser table"), native)
 
 
 def test_nothing_is_read_before_configure(monkeypatch):
@@ -219,7 +256,9 @@ def test_every_key_is_checked_after_every_read_before_any_store(monkeypatch):
     # (The frozen Python's own dict, stored, raised the same ValueError
     # through the deleted combat_set_globals: T20 slice 20-G5b. Its key the
     # mirror lacks is still listed.)
-    assert set(oracle_globals._globals()) - set(before)
+    assert set(ans.plain(ans.want(
+        "_globals keys, a long cost table",
+        lambda: list(oracle_globals._globals())))) - set(before)
     assert _h.combat_dump_globals() == before
 
 
@@ -244,10 +283,13 @@ def test_the_phaser_table_is_read_as_the_python_read_it(monkeypatch, values):
     monkeypatch.setattr(ws, "PHASER_DISCHARGE_BY_POWER_LEVEL",
                         _CountingTable(values, native))
     nc.push_globals()
-    monkeypatch.setattr(ws, "PHASER_DISCHARGE_BY_POWER_LEVEL",
-                        _CountingTable(values, frozen))
-    oracle_globals._globals()
-    assert native == frozen
+    def frozen_reads():
+        monkeypatch.setattr(ws, "PHASER_DISCHARGE_BY_POWER_LEVEL",
+                            _CountingTable(values, frozen))
+        oracle_globals._globals()
+        return frozen
+    assert native == ans.plain(ans.want("_globals' table reads",
+                                        frozen_reads))
     assert native.count("len") == 4
 
 
@@ -276,7 +318,8 @@ def test_the_dials_then_the_modules_are_read_in_the_python_order(
     spy(dev_mode, "is_enabled", "is_enabled")
     spy(occ, "enabled", "occ.enabled")
     nc.push_globals()
-    assert seen == list(oracle_globals._SENSOR_DIALS) + [
+    assert seen == ans.plain(ans.want(
+        "the sensor dials", lambda: list(oracle_globals._SENSOR_DIALS))) + [
         "conceal_cap", "occ.enabled"]
 
 

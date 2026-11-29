@@ -31,6 +31,7 @@ from engine.appc import projectiles  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import answer_stream as ans  # noqa: E402
 from tests.helpers import oracle_torpedo_visual  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 
@@ -66,6 +67,12 @@ def scene():
     kset.AddObjectToSet(ship, "Shooter")
     yield kset, ship
     App.g_kSetManager._sets.pop("K3MirrorSystem", None)
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen visual record's recorded answers, one stream per test."""
+    yield from ans.stream(request, "torpedo_visual", "visual")
 
 
 def _hex(*xs):
@@ -417,8 +424,11 @@ def TGColorA(r, g, b, a):
     return c
 
 
-def _col(c):
-    return _hex(*oracle_torpedo_visual._color_tuple(c))
+def _col(key, c):
+    """The frozen colour rule's answer for `c`, by hex (recorded in
+    tests/fixtures/torpedo_visual_vectors.json.gz)."""
+    return ans.want("colour " + key,
+                    lambda: _hex(*oracle_torpedo_visual._color_tuple(c)))
 
 
 def _make_photon(num_flares=4):
@@ -436,14 +446,16 @@ def _make_photon(num_flares=4):
 def _expect_visual(t, v):
     assert v is not None
     resolve = oracle_torpedo_visual._resolve_game_texture
-    assert v["core_texture"] == resolve(t._core_texture)
-    assert v["glow_texture"] == resolve(t._glow_texture)
-    assert v["flares_texture"] == resolve(t._flares_texture)
+    for key, attr in (("core_texture", "_core_texture"),
+                      ("glow_texture", "_glow_texture"),
+                      ("flares_texture", "_flares_texture")):
+        # The frozen resolve's path (the game root recorded as <game>).
+        ans.hold(key, v[key], lambda: resolve(getattr(t, attr)))
     for key, c in (("core_color", t._core_color), ("glow_color", t._glow_color),
                    ("flares_color", t._flares_color),
                    ("shell_color", t._shell_color),
                    ("bolt_core_color", t._bolt_core_color)):
-        assert _hex(*v[key]) == _col(c), key
+        assert _hex(*v[key]) == _col(key, c), key
     for key, attr in (("core_size_a", "_core_size_a"),
                       ("core_size_b", "_core_size_b"),
                       ("glow_size_a", "_glow_size_a"),
@@ -485,10 +497,12 @@ def test_a_torpedo_with_no_model_carries_the_default_record(on):
     what the record reads from them; it is pushed at row-add."""
     t = _fire()
     default = _h.torpedo_default_visual()
-    assert default == oracle_torpedo_visual.DEFAULT_TORPEDO_VISUAL
+    ans.hold("the default", default,
+             lambda: oracle_torpedo_visual.DEFAULT_TORPEDO_VISUAL)
     assert t.__dict__["_vis_native"] == default
     assert _h.test_torpedo_visual_record(Torpedo()) == default
-    assert oracle_torpedo_visual._torp_visual_record(Torpedo()) == default
+    ans.hold("the bare record", _h.test_torpedo_visual_record(Torpedo()),
+             lambda: oracle_torpedo_visual._torp_visual_record(Torpedo()))
     _expect_visual(t, _row(t)["visual"])
 
 

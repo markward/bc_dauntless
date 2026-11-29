@@ -3,11 +3,14 @@
 Spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 (the Computed row) and §3. The getter is a fixed METH_O
 C function (native/src/host/methods/ship.def, ``c_getters.install``);
-its Python body is deleted and frozen in tests/helpers/oracle_app_getters.py.
+its Python body is deleted, and the frozen body's
+(tests/helpers/oracle_app_getters.py) outcomes are recorded in
+tests/fixtures/getter_vectors.json.gz (tests/helpers/answer_stream.py).
 
 The differential compares every element of the returned tuple by type, and
 floats (a point's slots included) by ``float.hex`` AND bit pattern, against
-the frozen body: random poses and targets (fixed seed), the edge values, the
+the frozen body's recorded outcome: random poses and targets (fixed seed:
+4242, 400 poses a mode, each with three targets), the edge values, the
 ``distance < 1e-9`` branch, the acos clamp at both ends, non-point targets
 (the body's exception), and every Python-level thing the body would follow:
 a patched TGPoint3 / TGMatrix3 slot descriptor or attribute hook (the
@@ -38,10 +41,11 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import ObjectClass
 from engine.appc.ships import ShipClass
 from engine.appc.transform_store import StaleHandleError
+from tests.helpers import answer_stream as ans
 from tests.helpers import oracle_app_getters as oracle
 from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
-    _definer, _engine_classes, _import_engine)
+    _definer, _engine_classes, _import_engine, _recorded_classes)
 
 _NAME = "GetRelativePositionInfo"
 _ID = "ShipClass.GetRelativePositionInfo"
@@ -51,6 +55,12 @@ _MODES = ("configured", "preconfigure", "rowless", "deferred")
 _EDGES = (0.0, -0.0, _NAN, -_NAN, math.inf, -math.inf, 5e-324, -5e-324,
           2.2250738585072014e-308, 1.7976931348623157e308, 1e-9, -1e-9,
           5e-10, 1e300, -1e6)
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen body's recorded outcomes, one stream per test."""
+    yield from ans.stream(request, "getter", "getter")
 
 
 def _bits(v):
@@ -130,11 +140,26 @@ def _outcome(call, *args):
     return r, tuple(Spy.log)
 
 
-def _assert_same(ship, target, where, reset=lambda: None):
-    """The C getter (called four ways) and the body agree; `reset()` runs
-    before each call (for state a call itself changes)."""
+def _subst(obj):
+    """A stale handle's message names the handle (process history): the
+    object's own `_xform` reads as ``<own>``."""
+    try:
+        i, g = (int(v) for v in vars(obj)["_xform"])
+    except Exception:  # noqa: BLE001 - no handle of two ints: nothing named
+        return ()
+    return (("transform handle (%d, %d)" % (i, g),
+             "transform handle (<own>)"),)
+
+
+def _held(ship, target, where, reset, body_self):
+    """The C getter (called four ways) is the body's recorded outcome (the
+    body run on `body_self`); `reset()` runs before each call (for state a
+    call itself changes). Returns the method call's live outcome."""
+    sub = _subst(ship)
     reset()
-    py = _outcome(_BODY, ship, target)
+    py = ans.want(_NAME, lambda: _outcome(_BODY, body_self, target),
+                  subst=sub)
+    got = None
     for how, call in (("method", lambda s, t: s.GetRelativePositionInfo(t)),
                       ("bound", lambda s, t: getattr(s, _NAME)(t)),
                       ("unbound", lambda s, t: getattr(type(s), _NAME)(s, t)),
@@ -142,8 +167,15 @@ def _assert_same(ship, target, where, reset=lambda: None):
         args = (ship,) if how == "caller" else (ship, target)
         reset()
         c = _outcome(call, *args)
-        assert c == py, (where, how, c, py)
-    return py[0]
+        assert ans.canon(c, subst=sub) == py, (where, how, c, py)
+        if got is None:
+            got = c
+    return got[0]
+
+
+def _assert_same(ship, target, where, reset=lambda: None):
+    """The C getter (called four ways) is the body's recorded outcome."""
+    return _held(ship, target, where, reset, ship)
 
 
 # C runtime phase 2 Task 13: the getter reads the store getters' C functions,
@@ -170,17 +202,7 @@ class _Stock:
 
 def _assert_same_stock(ship, target, where, reset=lambda: None):
     """As _assert_same, the body run on the stock getters (_Stock)."""
-    reset()
-    py = _outcome(_BODY, _Stock(ship), target)
-    for how, call in (("method", lambda s, t: s.GetRelativePositionInfo(t)),
-                      ("bound", lambda s, t: getattr(s, _NAME)(t)),
-                      ("unbound", lambda s, t: getattr(type(s), _NAME)(s, t)),
-                      ("caller", operator.methodcaller(_NAME, target))):
-        args = (ship,) if how == "caller" else (ship, target)
-        reset()
-        c = _outcome(call, *args)
-        assert c == py, (where, how, c, py)
-    return py[0]
+    return _held(ship, target, where, reset, _Stock(ship))
 
 
 def _pose(ship, pos, rot=None):
@@ -282,7 +304,7 @@ def test_random_poses_and_targets_agree_with_the_body(mode, monkeypatch):
 def test_every_inheriting_class_agrees_on_a_bare_instance_with_a_slot():
     _import_engine()
     rng = random.Random(7)
-    for cls in _engine_classes(ShipClass):
+    for cls in _recorded_classes(ShipClass):
         o = cls.__new__(cls)
         xform = _h.transform_alloc()
         o.__dict__["_xform"] = xform
@@ -546,8 +568,9 @@ def test_a_patched_point_or_matrix_method_is_not_followed(patch, monkeypatch):
     tgt = TGPoint3(4.0, 3.0, -1.0)
     stock = _assert_same(s, tgt, "before")
     _patch_method(patch, monkeypatch)
-    body = _outcome(_BODY, s, tgt)[0]
-    assert body != stock, "the patch must change a Python caller's result"
+    body = ans.want("body, patched", lambda: _outcome(_BODY, s, tgt)[0])
+    assert body != ans.canon(stock), \
+        "the patch must change a Python caller's result"
     for how, call in (("method", lambda: s.GetRelativePositionInfo(tgt)),
                       ("bound", lambda: getattr(s, _NAME)(tgt)),
                       ("unbound", lambda: getattr(type(s), _NAME)(s, tgt))):
@@ -784,10 +807,12 @@ def test_a_length_that_rebinds_the_global_is_not_called_natively(
             mod.TGPoint3 = TGPoint3
     for t in stock:
         reset()
-        body = _outcome(_BODY, s, TGPoint3(*t))[0]
-        assert body[1][3][1] is _SubPoint, body
+        body = ans.want("body, rebinding Length",
+                        lambda: _outcome(_BODY, s, TGPoint3(*t))[0])
+        assert body[1][3][1] == ans.canon(_SubPoint), body
         reset()
         native = _outcome(lambda: s.GetRelativePositionInfo(TGPoint3(*t)))[0]
         assert native == stock[t], (t, native)
         assert native[1][3][1] is TGPoint3, native
+        assert ans.canon(native) != body, (t, native)
     assert ships.TGPoint3 is TGPoint3, "the getter called no patched Length"

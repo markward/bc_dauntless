@@ -65,6 +65,22 @@ oracle_sensor_contacts.py; the perception verdicts: oracle_perception.py):
 * ``sensor``: ``sensor_vectors.json.gz`` (the differentials' traces, the
   mission sweeps' and the scenes', and the rule's answers).
 
+Slice 2.11 adds the getter, class-fact, route and torpedo-visual oracles'
+families (the App getters' frozen bodies: oracle_app_getters.py,
+oracle_slot_getters.py; the class facts and the method flag rule:
+oracle_class_facts.py, method_flag_oracle.py; the globals table, the host
+walks and the SDK fire routes: oracle_globals.py, oracle_host_walks.py,
+oracle_sdk_routes.py; the torpedo visual record: oracle_torpedo_visual.py),
+each a stream of outcomes per test (tests/helpers/answer_stream.py):
+
+* ``getter``: ``getter_vectors.json.gz`` (the getters' outcomes);
+* ``class_fact``: ``class_fact_vectors.json.gz`` (the class facts and the
+  method flags);
+* ``sdk_route``: ``sdk_route_vectors.json.gz`` (the globals, the host walks
+  and the fire routes);
+* ``torpedo_visual``: ``torpedo_visual_vectors.json.gz`` (the visual
+  record).
+
 Two kinds of case:
 
 * a SCENE (:func:`hold`): a scene stepped tick by tick, laid out as the
@@ -92,7 +108,8 @@ FAMILIES = ("k2_kernel", "beam_blocker", "weapon_geometry", "k3_kernel",
             "k4_eligibility", "incoming_torpedo", "k1_reference",
             "apply_hit", "motion_kernel", "impulse",
             "golden_motion_branches", "articulation", "part_pose",
-            "subsystem_mount", "sensor")
+            "subsystem_mount", "sensor", "getter", "class_fact",
+            "sdk_route", "torpedo_visual")
 
 
 def path(family: str):

@@ -11,6 +11,7 @@ more.
 
 Packing and each feed's field order: tests/helpers/native_render_feeds.py.
 """
+from tests.helpers import answer_stream as ans
 from tests.helpers import driver_hooks
 from tests.helpers import oracle_torpedo_visual
 from tests.helpers import sub_members as _sm
@@ -28,6 +29,12 @@ except ImportError:
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "set_torpedoes"),
     reason="native host not built")
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen visual record's recorded answers, one stream per test."""
+    yield from ans.stream(request, "torpedo_visual", "visual")
 
 
 def _torps():
@@ -423,9 +430,10 @@ def test_the_scene_visual_records_are_the_frozen_python(torpedo_scene):
     assert len(active) >= 4
     kinds = set()
     for t in active:
-        want = _vis_hex(oracle_torpedo_visual._torp_visual_record(t))
-        assert _vis_hex(_h.test_torpedo_visual_record(t)) == want
-        assert _vis_hex(t.__dict__["_vis_native"]) == want
+        want = ans.want("the record", lambda: _vis_hex(
+            oracle_torpedo_visual._torp_visual_record(t)))
+        assert ans.canon(_vis_hex(_h.test_torpedo_visual_record(t))) == want
+        assert ans.canon(_vis_hex(t.__dict__["_vis_native"])) == want
         kinds.add((t._core_texture, bool(t._is_disruptor)))
     assert len(kinds) >= 3, kinds          # two torpedo kinds and a bolt
 
@@ -527,8 +535,9 @@ def test_a_torpedo_without_create_model_draws_the_default_record(
     # The record its defaults make (the frozen Python; the C record is
     # torpedoes_native.cc THE VISUAL RECORD, T20 slice 20-I2a) is the C
     # default every torpedo holds from birth.
-    default = oracle_torpedo_visual._torp_visual_record(bare)
-    assert default == _h.torpedo_default_visual()
+    default = _h.torpedo_default_visual()
+    ans.hold("the bare record", default,
+             lambda: oracle_torpedo_visual._torp_visual_record(bare))
     assert bare.__dict__.get("_vis_native") == default
     here = ts.player.GetWorldLocation()
     TorpedoScene._launch(bare, "Bare", (here.x, here.y, here.z + 30.0),
@@ -993,8 +1002,8 @@ def _edge_frames(ts):
                                         (0.0, 0.0, 0.0), sc.set)
             # No Create*Model ran: the default record (Torpedo.__init__).
             assert bare._core_texture == "" and bare._core_color is None
-            assert bare.__dict__.get("_vis_native") == \
-                oracle_torpedo_visual._torp_visual_record(bare)
+            ans.hold("the bare record", bare.__dict__.get("_vis_native"),
+                     lambda: oracle_torpedo_visual._torp_visual_record(bare))
         ts.advance()
         if k in NON_SHIP:
             seen["non_ship_phaser"] += bool(

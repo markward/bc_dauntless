@@ -6,18 +6,20 @@ design.md §2.2-§2.3 and §3. ``ObjectClass.GetRadius``,
 ``GetAccelerationTG``, ``ShipClass.IsDoingInSystemWarp`` / ``IsCloaked`` and
 ``CloakingSubsystem.IsCloaked`` are fixed-function C getters
 (native/src/host/methods/*.def, ``c_getters.install``). Their
-Python bodies are deleted; the frozen copies live in
-tests/helpers/oracle_app_getters.py (``ROW_GETTERS``).
+Python bodies are deleted; the frozen copies' (tests/helpers/
+oracle_app_getters.py ``ROW_GETTERS``) outcomes are recorded in
+tests/fixtures/getter_vectors.json.gz (tests/helpers/answer_stream.py).
 
 The differential, in four modes: configured; pre-configure (built before
 the first configure(), so no row yet and their owned values sit in
 ``__dict__``: Stage 7a D1); row-less (the forget-row helper); deferred (built
 before configure(), then configured: configure() gave them rows and moved
 the owned values into them). Since Stage 7a no mode switches the mirror off
-with a live row: that state no longer exists. A result is compared by ``is`` for an object (an int stays
-the dict's int) and by ``float.hex`` and bit pattern for a float or a point's
-slots; an error by type, message, cause, context type, suppression and the
-AttributeError ``name`` / ``obj`` that LOAD_ATTR attaches.
+with a live row: that state no longer exists. A result is compared by type
+and value for an object (an int, None) and by ``float.hex`` and bit pattern
+for a float or a point's slots; an error by type, message, cause, context
+type, suppression and the AttributeError ``name`` / ``obj`` that LOAD_ATTR
+attaches.
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
@@ -35,16 +37,29 @@ from engine.appc import c_getters
 from engine.appc import native_combat as nc
 from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass, PhysicsObjectClass
+from tests.helpers import answer_stream as ans
 from tests.helpers import oracle_app_getters as oracle
 from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
-    _definer, _engine_classes, _import_engine)
+    _definer, _engine_classes, _import_engine, _recorded_classes)
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import ship_members
 
-_GETTERS = tuple(oracle.ROW_GETTERS)
+_GETTERS = (("ObjectClass", "GetRadius"),
+            ("PhysicsObjectClass", "GetVelocity"),
+            ("PhysicsObjectClass", "GetVelocityTG"),
+            ("PhysicsObjectClass", "GetAccelerationTG"),
+            ("ShipClass", "IsDoingInSystemWarp"),
+            ("ShipClass", "IsCloaked"),
+            ("CloakingSubsystem", "IsCloaked"))
 _NAN = float("nan")
 _MODES = ("configured", "preconfigure", "rowless", "deferred")
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen bodies' recorded outcomes, one stream per test."""
+    yield from ans.stream(request, "getter", "getter")
 
 
 def _classes():
@@ -81,23 +96,22 @@ def _outcome(call, obj):
                 getattr(e, "obj", None) is obj)
 
 
-def _same(a, b):
-    """Two outcomes agree: objects by identity (an int computed afresh, such
-    as an int product, by type and value), everything else by ==."""
-    if a[:2] == ("value", "object") and b[:2] == ("value", "object"):
-        x, y = a[2], b[2]
-        return x is y or (type(x) is type(y) is int and x == y)
-    return a == b
+def _py(key, obj):
+    """The frozen body's outcome (recording only)."""
+    return lambda: _outcome(oracle.ROW_GETTERS[key], obj)
 
 
 def _assert_same(obj, key, where):
+    """The C getter's outcome, three ways, is the frozen body's recorded
+    one (an object by type and value: canonical); the method call's raw
+    outcome is returned."""
     _cls, name = key
-    py = _outcome(oracle.ROW_GETTERS[key], obj)
+    py = ans.want("%s.%s" % key, _py(key, obj))
     for how, call in (("method", operator.methodcaller(name)),
                       ("bound", lambda o: getattr(o, name)()),
                       ("unbound", lambda o: getattr(type(o), name)(o))):
         c = _outcome(call, obj)
-        assert _same(c, py), (where, key, how, c, py)
+        assert ans.canon(c) == py, (where, key, how, c, py)
         if how == "method":
             got = c
     return got
@@ -149,7 +163,7 @@ def test_every_inheriting_class_agrees_on_a_bare_instance():
     checked = 0
     for key in _GETTERS:
         owner = _classes()[key[0]]
-        for cls in _engine_classes(owner):
+        for cls in _recorded_classes(owner):
             if _definer(cls, key[1]) is not owner:
                 continue
             o = cls.__new__(cls)
@@ -405,7 +419,8 @@ def test_a_proximity_check_still_returns_its_own_radius():
     assert ProximityCheck.__dict__["GetRadius"] is not \
         ObjectClass.__dict__["GetRadius"]
     assert p.GetRadius() == 42.0
-    assert ObjectClass.GetRadius(p) == oracle.ObjectClass_GetRadius(p)
+    ans.hold("ObjectClass.GetRadius", ObjectClass.GetRadius(p),
+             lambda: oracle.ObjectClass_GetRadius(p))
 
 
 # ── IsDoingInSystemWarp ─────────────────────────────────────────────────────
@@ -520,8 +535,8 @@ def test_an_assignment_on_the_class_steers_every_caller(key, monkeypatch):
     assert operator.methodcaller(name)(s) is marker
     monkeypatch.undo()
     assert cls.__dict__[name] is installed
-    assert _same(_outcome(operator.methodcaller(name), s),
-                 _outcome(oracle.ROW_GETTERS[key], s))
+    ans.hold("%s.%s" % key, _outcome(operator.methodcaller(name), s),
+             _py(key, s))
 
 
 def test_torpedo_keeps_its_own_velocity_getter():
@@ -555,9 +570,13 @@ def test_get_velocity_rejects_what_the_body_rejected(args, kwargs):
     o = PhysicsObjectClass()
     with pytest.raises(TypeError) as got:
         o.GetVelocity(*args, **kwargs)
-    with pytest.raises(TypeError) as want:
-        oracle.PhysicsObjectClass_GetVelocity(o, *args, **kwargs)
-    assert str(got.value) == str(want.value).replace(
+
+    def body_message():
+        with pytest.raises(TypeError) as want:
+            oracle.PhysicsObjectClass_GetVelocity(o, *args, **kwargs)
+        return str(want.value)
+    want = ans.want("GetVelocity TypeError", body_message)
+    assert str(got.value) == want.replace(
         "PhysicsObjectClass_GetVelocity", "PhysicsObjectClass.GetVelocity")
 
 
