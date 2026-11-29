@@ -6,91 +6,64 @@ Mocks the renderer and audio; asserts mutual-exclusivity (no tick has
 both a shield_hit call and a hit_vfx descriptor pushed for the same
 impact) and asserts the severity sequence.
 """
-# Their targets are duck-typed fakes with no mirror row (native App layer
-# Stage 3e Task 6: combat.apply_hit refuses those, damage_refusals no_row),
-# so these pin the Python reference itself: the deleted combat._apply_hit,
-# frozen as tests/helpers/oracle_apply_hit.py (C runtime phase 2 Task 12).
-# tests/integration/test_native_damage_differential.py holds the native
-# entry to that reference, step for step.
-from tests.helpers import oracle_apply_hit  # noqa: E402
 import pytest
 
 from engine.appc import combat, hit_feedback, hit_vfx, camera_shake
 from engine.appc.hit_feedback import Severity
 from engine.appc.math import TGPoint3
 from engine.appc import effect_queue
-from tests.helpers.art_ship import ArtShip
-from tests.helpers import ship_members
+from engine.appc.ships import ShipClass
+from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
+                                    ShieldSubsystem)
+from tests.helpers import sub_members as _sm
 
 
 # ── fixtures ───────────────────────────────────────────────────────────────
+# A real ship through THE DAMAGE ENTRY (combat.apply_hit, native). Hygiene
+# slice 2.7 retired the frozen Python reference these used to pin on
+# duck-typed fakes (tests/helpers/oracle_apply_hit.py).
 
 
-class _HullMarker:
-    def GetCondition(self): return 1000.0
+def _shields(front_charge):
+    """A generator whose FRONT face (index 0) holds `front_charge` of 100,
+    the others empty. Its ramp is held at a full face (the charge tick's
+    `_ramp_fraction`), so the face absorbs up to its charge and the rest
+    overflows: no pass-through share."""
+    ss = ShieldSubsystem("Shield Generator")
+    ss.SetMaxCondition(100.0)
+    for f in range(ShieldSubsystem.NUM_SHIELDS):
+        ss.SetMaxShields(f, 100.0)
+        ss.SetCurrentShields(f, float(front_charge) if f == 0 else 0.0)
+    _sm.put(ss, _ramp_fraction=(1.0,) + (None,) * 5)
+    return ss
 
 
-class _Shield:
-    """6-face shield with FRONT (index 0) charged to `front_charge`.
-    ApplyDamage on FRONT subtracts up to front_charge, returns overflow."""
-    def __init__(self, front_charge):
-        self._charges = [0.0] * 6
-        self._charges[0] = float(front_charge)
-    def ApplyDamage(self, face, dmg):
-        absorb = min(self._charges[face], dmg)
-        self._charges[face] -= absorb
-        return dmg - absorb
+def _sensors():
+    """MaxCondition 100, DisabledPercentage 0.5, its catchment holding every
+    hit (radius 1000 at the origin): IsDamaged flips on the first damage,
+    IsDisabled at 50% of max, IsDestroyed at zero."""
+    sensors = SensorSubsystem("Sensors")
+    sensors.SetMaxCondition(100.0)
+    sensors.SetDisabledPercentage(0.5)
+    sensors.SetRadius(1000.0)
+    return sensors
 
 
-class _Sensors:
-    """Subsystem with MaxCondition=100, DisabledPercentage=0.5.
-
-    IsDamaged flips True on the first tick condition drops below max
-    (realistic SDK semantics). IsDisabled flips True once condition
-    drops to 50% of max. IsDestroyed flips True once condition reaches
-    zero. The narrowed CRITICAL rule excludes IsDamaged transitions,
-    so this stub now matches what a real ShipSubsystem would look like.
-    """
-    def __init__(self):
-        self.condition = 100.0
-        self._max = 100.0
-    def GetCondition(self): return self.condition
-    def GetMaxCondition(self): return self._max
-    def IsDamaged(self): return self.condition < self._max
-    def IsDisabled(self): return self.condition <= 0.5 * self._max
-    def IsDestroyed(self): return self.condition <= 0.0
-    def GetPosition(self):
-        return TGPoint3(0.0, 0.0, 0.0)
-    def GetRadius(self):
-        return 1000.0
-
-
-class _Ship(ArtShip):
-    def __init__(self, hull, shields, sensors):
-        super().__init__()
-        ship_members.put(self, _hull=hull)
-        self._shields = shields
-        self._sensors = sensors
-        self._loc = TGPoint3(0.0, 0.0, 0.0)
-    def GetHull(self): return ship_members.get(self, "_hull")
-    def GetShields(self): return self._shields
-    def GetWorldLocation(self): return self._loc
-    def GetSubsystems(self):
-        return [self._sensors]
-    def DamageSystem(self, sub, amount, source=None):
-        if isinstance(sub, _Sensors):
-            sub.condition = max(0.0, sub.condition - float(amount))
-        # Hull DamageSystem is a no-op for this test (we only care about
-        # the routing, not the hull condition).
+def _ship(hull, shields, sensors):
+    ship = ShipClass()
+    ship.SetHull(hull)
+    ship.SetShieldSubsystem(shields)
+    ship.SetSensorSubsystem(sensors)
+    return ship
 
 
 class _ShieldHitSpy:
     """Each hit's presentation, delivered natively since Stage 9+10 Task D5
     (HIT_PRESENT's body, native/src/host/hit_present.h), observed:
-    `presented` counts the HIT_PRESENTs. The ship here is a row-less test
-    double, so the body anchors nothing (no shield flash: it needs the
-    ship row's instance; the flash is pinned by test_hit_feedback_dispatch
-    and test_shield_impact_intensity on real ships)."""
+    `presented` counts the HIT_PRESENTs. The ship's row carries no
+    renderer instance, so the body anchors no shield flash (the flash is
+    pinned by test_hit_feedback_dispatch and test_shield_impact_intensity
+    on instanced ships)."""
     def __init__(self, calls):
         self._calls = calls
 
@@ -105,10 +78,11 @@ def setup(monkeypatch):
     hit_vfx.reset()
     camera_shake.reset()
 
-    hull = _HullMarker()
-    shields = _Shield(front_charge=100.0)
-    sensors = _Sensors()
-    ship = _Ship(hull, shields, sensors)
+    hull = HullSubsystem("Hull")
+    hull.SetMaxCondition(1000.0)
+    shields = _shields(front_charge=100.0)
+    sensors = _sensors()
+    ship = _ship(hull, shields, sensors)
     from tests.helpers.hit_present_spy import observe
     host = _ShieldHitSpy(observe(monkeypatch))
     ship_instances = {ship: 42}
@@ -191,10 +165,9 @@ def test_severity_sequence_shield_then_hull_then_critical(setup):
     for tick in range(10):
         host_before = host.presented
         snap_before = hit_vfx.snapshot()
-        oracle_apply_hit.apply_hit(ship, damage=30.0, hit_point=point,
-                          source=None,
-                          normal=TGPoint3(0.0, 1.0, 0.0),
-                          ship_instances=ship_instances)
+        combat.apply_hit(ship, damage=30.0, hit_point=point, source=None,
+                         normal=TGPoint3(0.0, 1.0, 0.0),
+                         ship_instances=ship_instances)
         effect_queue.boundary()             # the tick boundary
         snap_after = hit_vfx.snapshot()
         actual.append(_severity_for_last_push(host_before, host,
@@ -215,8 +188,8 @@ def test_camera_shake_fires_only_when_target_is_player(monkeypatch):
         set_player(ship)
         camera_shake.reset()
         for _ in range(5):
-            oracle_apply_hit.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
-                              source=None, normal=None)
+            combat.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
+                             source=None, normal=None)
             effect_queue.boundary()             # the tick boundary
         energy_when_player = camera_shake.get_energy()
         assert energy_when_player > 0.0
@@ -225,8 +198,8 @@ def test_camera_shake_fires_only_when_target_is_player(monkeypatch):
         set_player(make_ship("Other", 50.0))
         camera_shake.reset()
         for _ in range(5):
-            oracle_apply_hit.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
-                              source=None, normal=None)
+            combat.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
+                             source=None, normal=None)
             effect_queue.boundary()             # the tick boundary
         assert camera_shake.get_energy() == 0.0
     finally:

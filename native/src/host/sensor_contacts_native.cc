@@ -607,8 +607,9 @@ namespace {
 // ── The sweep (slice S4) ────────────────────────────────────────────────────
 // engine/appc/sensor_contacts.py's tick / _commit_due / _sweep / _continuity
 // / _lose_track / is_concealed / _unknown_by_medium / _in_near_band /
-// _scan_blocked / _contacts / _post, statement for statement (the frozen
-// Python is tests/helpers/oracle_sensor_contacts.py). Times are doubles
+// _scan_blocked / _contacts / _post, statement for statement (the deleted
+// Python's traces are recorded in tests/fixtures/sensor_vectors.json.gz).
+// Times are doubles
 // (`now_gt` is converted once, where the Python's begin_tick did its
 // float()). Nothing of a table or of a record is held across a step that
 // can run Python: every post, callout, dial read and commit is followed by

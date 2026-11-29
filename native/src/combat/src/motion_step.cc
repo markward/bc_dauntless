@@ -1,6 +1,7 @@
 // Kernel M -- see motion_step.h. A port of the Python _step_ship_motion and
-// drift step (frozen in tests/helpers/oracle_motion.py since native App
-// layer Stage 3e Task 11 deleted the engine copies), each step naming the
+// drift step (native App layer Stage 3e Task 11 deleted the engine copies;
+// their frozen copy's answers are recorded in tests/fixtures/
+// motion_kernel_vectors.json.gz since hygiene slice 2.8), each step naming the
 // Python line it stands for. Every float is computed as CPython computes it:
 // double, left-associative, no fused multiply-add (this source is in
 // DAUNTLESS_COMBAT_SOURCES: -ffp-contract=off, plus the pragma), py_min /
@@ -347,7 +348,7 @@ Limits effective_motion(const SubsystemRow* ies, double output_fraction) {
     return l;
 }
 
-// _integrate_rotation (oracle_motion.py): R . (R_pitch . R_yaw .
+// _integrate_rotation: R . (R_pitch . R_yaw .
 // R_roll), the body-frame delta post-multiplied, pitch (X) -> yaw (Z) ->
 // roll (Y). `cav.x or cav.y or cav.z` gates it.
 bool integrate_rotation(const Vec3& cav, double dt, const Mat3& R, Mat3& out) {
@@ -508,13 +509,13 @@ void record_accel(const ObjectRow& o, const Vec3& a, MotionWrite& w) {
     w.what |= kAccel;
 }
 
-// _integrate_rotation (oracle_motion.py): the law's body-frame rotation
+// _integrate_rotation: the law's body-frame rotation
 // step into the plan.
 void spin(const Vec3& cav, double dt, const Mat3& R, Plan& p) {
     if (ml::integrate_rotation(cav, dt, R, p.rot)) p.rot_set = true;
 }
 
-// drift.step (oracle_motion.py drift_step), past its isinstance and
+// drift.step, past its isinstance and
 // IsImmobile gates (a stock ShipClass row, already known mobile). Writes
 // only the pose.
 void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,

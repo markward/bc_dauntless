@@ -191,76 +191,33 @@ AVOID_EVADING_UPDATE_DELAY_S = float(
 #
 # Deterministic by construction -- NO `random` in sim code. The offset is a
 # function of the ship's object id, so the same ship gets the same phase on
-# every run and across a save/restore. See _phase_factor for why the id is
-# avalanche-mixed rather than taken modulo directly.
+# every run and across a save/restore.
 #
 # The offset only ever SHORTENS the first interval (factor in (0, 1]), so no
 # re-decision is ever pushed past BC's own fMaximumUpdateDelay. Avoidance is a
 # safety system; the acceptable direction to err in is "scans sooner".
 #
-# 16 buckets: the interval is 0.25 s and a tick is 1/60 s, so the schedule has
-# 15 distinguishable tick phases. More buckets than that buys nothing (two
-# offsets under a tick apart land on the same tick); fewer wastes phases.
-_PHASE_BUCKETS = 16
-_PHASE_ATTR = "_avoid_phase_applied"
+# It is computed by the native AI walk alone (aitree.cc `phased_next`,
+# `phase_factor`, `phase_key`; Stage 5a Task 5): on the first reschedule of an
+# instance with no GetNextUpdateTime of its own, the SDK delay times
+# ((h % 16) + 1) / 16, h = the ship's abs(ObjID) through a full avalanche
+# (multiply / xor-shift / multiply / xor-shift), latched by
+# `_avoid_phase_applied` in the instance's __dict__. 16 buckets: the interval
+# is 0.25 s and a tick is 1/60 s, so the schedule has 15 distinguishable tick
+# phases. The avalanche, not a bare `obj_id % 16`: object ids come off one
+# global counter shared with every subsystem, hardpoint and property a ship
+# allocates, so consecutive SHIPS are strided, and a stride that is a
+# multiple of the bucket count would put every ship in one bucket (measured
+# 5-8 distinct phases out of 8 ships at every stride tried). Its Python copy
+# (`_phase_key`, `_phase_factor` and the class's GetNextUpdateTime) left
+# engine/ in C runtime phase 2 hygiene slice 2.0 (minors row A41): its answers
+# are tests/fixtures/ai_phase_vectors.json.gz.
 
 # Fallback ordinal for a node whose ship is not resolvable yet (pCodeAI is
 # bound after construction, and the driver can reach GetNextUpdateTime first).
 # Deterministic given deterministic construction order, which is what a mission
-# script provides.
+# script provides. The walk reads it at call time (aitree.cc `phase_key`).
 _PHASE_FALLBACK = [0]
-
-
-def _phase_key(node) -> int:
-    """A stable small integer identifying `node`'s ship, for phase bucketing."""
-    # __dict__, not getattr: the node's own pCodeAI only (written when
-    # TGObject's catch-all, removed in Stage 4d, answered a missing one).
-    ai = node.__dict__.get("pCodeAI")
-    get_ship = getattr(ai, "GetShip", None) if ai is not None else None
-    if callable(get_ship):
-        try:
-            ship = get_ship()
-        except Exception:
-            ship = None
-        if ship is not None:
-            try:
-                obj_id = ship.GetObjID()
-            except Exception:
-                obj_id = None
-            # A _Stub floats/ints to 0 and would put every ship in one bucket,
-            # which is the state this exists to leave. Demand a real integer.
-            if isinstance(obj_id, int) and not isinstance(obj_id, bool):
-                return abs(obj_id)
-    _PHASE_FALLBACK[0] += 1
-    return _PHASE_FALLBACK[0]
-
-
-def _phase_factor(node) -> float:
-    """Fraction of the nominal interval this node's FIRST reschedule waits.
-
-    In ``(0, 1]`` -- never longer than the cadence it is offsetting.
-
-    A bare ``obj_id % _PHASE_BUCKETS`` is NOT sufficient and was the first
-    version of this. Object ids come off one global counter shared with every
-    subsystem, hardpoint and property a ship allocates, so consecutive SHIPS
-    are strided, not consecutive -- and any stride that is a multiple of the
-    bucket count (which a fixed per-ship allocation count easily is) maps every
-    ship to the same bucket, restoring the exact herd this removes.
-
-    So the id goes through a full avalanche (multiply / xor-shift / multiply /
-    xor-shift) before the modulo, and NOT through "one multiply, then read some
-    hand-picked bit window" -- which was the second version and was worse than
-    useless: bits 20-23 of ``id * 2654435761`` barely move across small strided
-    ids, so an 8-ship crowd collapsed onto 3 tick phases and the measured peak
-    went UP. Avalanche first, then take the low bits; measured 5-8 distinct
-    phases out of 8 ships at every stride tried (1, 8, 16, 37, 40, 64, 128,
-    256).
-    """
-    h = (_phase_key(node) * 2654435761) & 0xFFFFFFFF
-    h ^= h >> 15
-    h = (h * 2246822519) & 0xFFFFFFFF
-    h ^= h >> 13
-    return float((h % _PHASE_BUCKETS) + 1) / _PHASE_BUCKETS
 
 
 # ── AvoidObstacles: the obstacle scan, native for a stock instance ─────────
@@ -282,8 +239,8 @@ def _phase_factor(node) -> float:
 # instance the SDK would run unchanged (ai_native.preprocessor_is_stock on
 # the three methods below) whose NeedToAvoid's module still holds the
 # engine's App and the stock math [SDK-forced]; anything else runs the SDK
-# method itself. The deleted Python wrapper and body are frozen in
-# tests/helpers/preprocessor_glue_oracle.py.
+# method itself. The deleted Python wrapper and body's answers are recorded
+# in tests/fixtures/fire_glue_vectors.json.gz (preproc/*).
 
 #: The preprocessor methods the native path replaces or calls.
 _AVOID_METHODS = ("TestCourseOverride", "NeedToAvoid", "AvoidObjects")
@@ -442,14 +399,6 @@ def _phased_avoidance_class(base: type) -> type:
 
     base_next_update = getattr(base, "GetNextUpdateTime", None)
 
-    def GetNextUpdateTime(self):
-        delay = base_next_update(self) if base_next_update is not None else 0.0
-        state = self.__dict__
-        if state.get(_PHASE_ATTR):
-            return delay                       # SDK cadence, untouched
-        state[_PHASE_ATTR] = True
-        return delay * _phase_factor(self)
-
     non_lethal = _non_lethal_class(base)
 
     # Timed as `ai.avoid` (native motion + proximity phase 0): the whole SDK
@@ -478,11 +427,14 @@ def _phased_avoidance_class(base: type) -> type:
     # up at call time, so a patch of the SDK class is seen) under the
     # `ai.avoid` scope and maps PS_DONE itself, and for one with no
     # GetNextUpdateTime of its own it calls `_dauntless_avoid_next` and
-    # applies the phase factor in C (aitree.cc preprocess_step_impl). Neither
-    # Update nor GetNextUpdateTime above is entered there; both stay the
-    # bodies Python callers (and the frozen oracle) run.
+    # applies the phase factor in C (aitree.cc preprocess_step_impl). Update
+    # above is not entered there; it stays the body Python callers run. The
+    # class has no GetNextUpdateTime of its own: a Python caller gets the
+    # SDK base's, with no phase (hygiene slice 2.0, A41; the walk is the only
+    # scheduler, and nothing in engine/ or the SDK calls it on a phased
+    # instance).
     cls = type("Phased" + base.__name__, (non_lethal,),
-               {"GetNextUpdateTime": GetNextUpdateTime, "Update": Update,
+               {"Update": Update,
                 "TestCourseOverride": TestCourseOverride,
                 "_dauntless_avoid_base": base,
                 "_dauntless_avoid_next": base_next_update})
@@ -773,7 +725,8 @@ def _wrap_non_lethal(instance):
 # -- the candidate step, the sensor gate's wrapper and its fallback, which
 # all call self.GetTargetRating -- stays the SDK's. Anything the native call
 # cannot answer exactly runs the SDK body for that call. The deleted Python
-# wrapper is frozen in tests/helpers/preprocessor_glue_oracle.py.
+# wrapper's answers are recorded in tests/fixtures/fire_glue_vectors.json.gz
+# (preproc/*).
 
 #: The preprocessor methods the native path replaces or calls.
 _SELECT_METHODS = ("GetTargetRating",)

@@ -12,16 +12,17 @@ after a travel time. A firing that ends inside the delay shows no impact.
 Dauntless ran the resting contact (hit_feedback.beam_contact: the shield
 splash, the hull glow and the sparks) on every tick a bank was lit,
 including the delay: a shield lit up for a beam that had not reached it, and
-for one whose target left the arc before it ever did. Both paths, the Python
-loop and the native K2 kernel, are checked by the K2 dispatch harness: by
-each resting contact's inputs since native App layer Stage 9+10 Task E1
-(the oracle reports them through oracle_k2.rest_contact, its presentation
-cut; the native drain presents every rest, native/src/host/k2_present.h).
+for one whose target left the arc before it ever did. The native K2 kernel
+is checked by the K2 dispatch harness, its run held to the Python loop's
+recorded run (tests/fixtures/k2_kernel_vectors.json.gz; the frozen oracle is
+deleted by hygiene slice 2.5): by each resting contact's inputs since native
+App layer Stage 9+10 Task E1 (the native drain presents every rest,
+native/src/host/k2_present.h).
 """
 from tests.helpers import sub_members as _sm
 from engine.appc import weapon_subsystems as ws
 from tests.unit.test_native_k2_dispatch import (
-    GALAXY_VORCHA, _banks_in_arc, _both, _calls, _native_ran)
+    GALAXY_VORCHA, _banks_in_arc, _calls, _native_ran, _replay)
 
 _DELAY_TICKS = 40          # BEAM_ON_DELAY_S at 60 Hz (two 0.33 s thresholds)
 
@@ -40,17 +41,16 @@ def test_no_contact_until_the_beam_is_on(monkeypatch):
         if t == 0:
             _light(w, _banks_in_arc(g, v)[0], v)
 
-    ref, nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 90)
-    for w in (ref, nat):
-        contacts = _calls(w, "beam_contact")
-        assert contacts, "the beam never rested on its target"
-        first = min(c[1] for c in contacts)
-        assert first > _DELAY_TICKS - 2, (
-            "a contact at tick %d, inside the %d-tick beam-on delay"
-            % (first, _DELAY_TICKS))
-        assert first <= _DELAY_TICKS + 2, first
-        shields = [c for c in w.calls if c[0] == "shield_hit"]
-        assert not shields or min(c[1] for c in shields) >= first
+    nat, counts = _replay(monkeypatch, GALAXY_VORCHA, script, 90)
+    contacts = _calls(nat, "beam_contact")
+    assert contacts, "the beam never rested on its target"
+    first = min(c[1] for c in contacts)
+    assert first > _DELAY_TICKS - 2, (
+        "a contact at tick %d, inside the %d-tick beam-on delay"
+        % (first, _DELAY_TICKS))
+    assert first <= _DELAY_TICKS + 2, first
+    shields = [c for c in nat.calls if c[0] == "shield_hit"]
+    assert not shields or min(c[1] for c in shields) >= first
     _native_ran(counts)
 
 
@@ -65,11 +65,10 @@ def test_a_beam_cut_off_inside_its_delay_never_lands(monkeypatch):
         elif t == 20:
             v.SetTranslateXYZ(-15.0, -240.0, 10.0)      # swept astern
 
-    ref, nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 90)
-    for w in (ref, nat):
-        assert _calls(w, "beam_contact") == []
-        assert [c for c in w.calls if c[0] == "shield_hit"] == []
-        assert _calls(w, "hit_present") == []
+    nat, counts = _replay(monkeypatch, GALAXY_VORCHA, script, 90)
+    assert _calls(nat, "beam_contact") == []
+    assert [c for c in nat.calls if c[0] == "shield_hit"] == []
+    assert _calls(nat, "hit_present") == []
     assert counts["k2_logged_bank_stop"] > 0, counts
     _native_ran(counts)
 
@@ -83,9 +82,9 @@ def test_a_full_volley_still_lands(monkeypatch):
             w.ships["Galaxy"].GetPhaserSystem().SetSingleFire(0)
             w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
 
-    ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 160)
-    assert _calls(ref, "beam_contact") and _calls(ref, "hit_present")
-    first_hit = min(c[1] for c in _calls(ref, "hit_present"))
-    first_contact = min(c[1] for c in _calls(ref, "beam_contact"))
+    nat, counts = _replay(monkeypatch, GALAXY_VORCHA, script, 160)
+    assert _calls(nat, "beam_contact") and _calls(nat, "hit_present")
+    first_hit = min(c[1] for c in _calls(nat, "hit_present"))
+    first_contact = min(c[1] for c in _calls(nat, "beam_contact"))
     assert first_contact < first_hit
     _native_ran(counts)

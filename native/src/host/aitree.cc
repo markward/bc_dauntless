@@ -2276,7 +2276,8 @@ int ps_decision(const Ctx& c, PyObject* value, std::int64_t* out) {
 //    class's `Update` (looked up on the base at call time, as
 //    `_non_lethal_class`'s body does) under the `ai.avoid` profiler scope
 //    while the profiler is on, PS_DONE read as PS_NORMAL; and the first
-//    reschedule's phase factor (`_phase_factor`) computed here;
+//    reschedule's phase factor computed here (its Python copy left engine/
+//    in hygiene slice 2.0: tests/fixtures/ai_phase_vectors.json.gz);
 //  - ManagePower (`_dauntless_walk_kind == "manage_power"`): PS_NORMAL every
 //    3.0 s with no call at all.
 // Only for an instance with no `Update` / `GetNextUpdateTime` of its own
@@ -2319,8 +2320,9 @@ int in_own_dict(PyObject* obj, PyObject* key, const Names* n) {
     return PySequence_Contains(d.get(), key);
 }
 
-// `_phase_key(node)`'s answer for `node`, a phased avoidance instance: the
-// ship's abs(ObjID) for a real int, else the next `_PHASE_FALLBACK` ordinal.
+// The phase key for `node`, a phased avoidance instance (the retired
+// `ai_optimized._phase_key`'s answer): the ship's abs(ObjID) for a real int,
+// else the next `_PHASE_FALLBACK` ordinal.
 // Owned.
 PyObject* phase_key(const Names* n, PyObject* node) {
     {
@@ -2387,15 +2389,14 @@ PyObject* phase_key(const Names* n, PyObject* node) {
 }
 
 // The TEST-ONLY phase-key seam (`aitree_set_phase_key_fn`; precedent
-// `ai_memo_force_off`): when set, `phase_factor` calls it with the node,
-// where `_phase_factor` calls `_phase_key(node)`, and hashes its answer. A
-// patch of `ai_optimized._phase_key` itself is NOT seen by the walk (spec
-// R1); tests/helpers/k1_fight.py's `_deterministic_loop` sets both. None by
+// `ai_memo_force_off`): when set, `phase_factor` calls it with the node
+// instead of `phase_key`, and hashes its answer;
+// tests/helpers/k1_fight.py's `_deterministic_loop` sets it. None by
 // default; the conftest per-test reset clears it. Held for good while set.
 PyObject* g_phase_key_fn = nullptr;
 
-// `_phase_factor(node)`: the key through ai_optimized.py's avalanche, then
-// `((h % 16) + 1) / 16.0`. Owned float.
+// The phase factor (the retired `ai_optimized._phase_factor(node)`): the key
+// through the avalanche, then `((h % 16) + 1) / 16.0`. Owned float.
 PyObject* phase_factor(const Names* n, PyObject* node) {
     Ref key;
     if (g_phase_key_fn != nullptr) {
@@ -2518,7 +2519,9 @@ PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base, PyObject
     return nullptr;
 }
 
-// `PhasedAvoidObstacles.GetNextUpdateTime(inst)` with no frame of ours:
+// A phased AvoidObstacles' next update time with no frame of ours (the
+// deleted Python `PhasedAvoidObstacles.GetNextUpdateTime`; its answers are
+// tests/fixtures/ai_phase_vectors.json.gz):
 // `_dauntless_avoid_next` (the SDK's, captured at class build; None reads
 // 0.0), then the first-call-only phase latch in the instance's __dict__.
 // `next_fn` (None or a callable) is held by the caller. Owned.
@@ -4506,6 +4509,9 @@ struct TickOps {
 };
 
 PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // The walk's thread first, before the arity check (the hygiene phase,
+    // slice 1.3: the re-review's order).
+    if (require_main_walk() < 0) return nullptr;
     if (nargs != 2 || !PyDict_Check(args[1])) {
         PyErr_SetString(PyExc_TypeError, "aitree_tick_all(game_time, globals: dict)");
         return nullptr;
@@ -4513,7 +4519,6 @@ PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     const TickOps tick_ops;
     // Before the roster, which has touched no walk state yet.
     if (require_configured() < 0) return nullptr;
-    if (require_main_walk() < 0) return nullptr;
     PyObject* r;
     try {
         r = tick_all_impl(args[0], args[1]);
@@ -4982,9 +4987,8 @@ PyMethodDef kDefs[] = {
      "descriptor writes) of the walk's owned node scalars (Stage 5c)."},
     {"aitree_set_phase_key_fn", cxx_errors::meth<&set_phase_key_fn>(), METH_FASTCALL,
      "aitree_set_phase_key_fn(fn_or_None): TEST-ONLY. With a callable, the "
-     "walk's avoidance phase factor keys on fn(node), where "
-     "ai_optimized._phase_factor calls _phase_key(node); None (the default) "
-     "keys natively. A patch of _phase_key itself is not seen by the walk."},
+     "walk's avoidance phase factor keys on fn(node) instead of the ship's "
+     "ObjID; None (the default) keys natively."},
     {"aitree_phase_key_fn", cxx_errors::meth<&phase_key_fn>(), METH_FASTCALL,
      "aitree_phase_key_fn() -> the phase-key test hook, or None."},
     {"aitree_death_checks", cxx_errors::meth<&death_checks>(), METH_FASTCALL,

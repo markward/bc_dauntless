@@ -249,8 +249,8 @@ def _is_proximity_participant(obj) -> bool:
     if isinstance(obj, PhysicsObjectClass):
         return True
     # _radius_participates (below) mirrors this non-physics half for the
-    # cached queries; the oracle differential in
-    # tests/unit/test_proximity_cached_candidates.py guards the two.
+    # cached queries; tests/unit/test_proximity_cached_candidates.py holds
+    # those to the deleted oracle's recorded answers.
     try:
         return float(obj.GetRadius()) > 0.0
     except Exception:
@@ -578,7 +578,8 @@ class ProximityManager:
 
         Answered from the cached candidate list (_cached) with one native
         `near_indices_sized` call for every store-backed entry; same objects,
-        same order as the uncached walk (tests/helpers/proximity_oracle.py).
+        same order as the uncached walk (its answers recorded test vectors,
+        tests/fixtures/proximity_candidates_vectors.json.gz).
         On the native store that whole cached query is one `prox_near` call,
         which reads a stock candidate's radius in C++ instead of calling
         GetRadius (_near_objects_cached is the Python reference).

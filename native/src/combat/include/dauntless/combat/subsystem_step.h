@@ -245,8 +245,9 @@
 // was its view; the articulation methods read it in C, articulation_native.h).
 // A ship with no row is the driver's
 // articulation refusal (a NO_ROW skip's ship: articulation_refusals no_row;
-// native App layer Stage 3e Task 6). `articulate` false (the frozen oracle's arm only, tests/
-// helpers/oracle_articulation.py) leaves the piece out.
+// native App layer Stage 3e Task 6). `articulate` false (the frozen
+// articulation oracle's arm only; no caller since hygiene slice 2.9) leaves
+// the piece out.
 
 namespace dauntless::combat {
 

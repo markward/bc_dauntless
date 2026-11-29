@@ -1042,8 +1042,8 @@ def _advance_weapons(ships, dt: float) -> None:
     spec 2026-11-02-native-weapon-state-design.md §4.3), with no Python
     mid-kernel: a weapon or ship it cannot represent is a counted refusal,
     not charged that tick (k0_refusals; Stage 3b spec 2026-11-13 §4.4).
-    There is no Python walk in the engine (its frozen oracle is
-    tests/helpers/oracle_k0.py).
+    There is no Python walk in the engine (its frozen oracle's runs are
+    recorded in tests/fixtures/k0_kernel_vectors.json.gz).
     """
     _native_combat.k0_weapons(ships, dt)
 
@@ -1088,7 +1088,8 @@ PHASER_INTENSITY_SCALE = (0.25, 0.5, 0.5)
 # probe q09) is native: the K2 kernel's pulse and the rest presentation
 # (k2_beams.cc, k2_present.cc). Its Python form, _phaser_damage_for_tick,
 # left with Stage 9+10 Task D6 (E1 review M5: no engine caller remained);
-# tests/helpers/oracle_k2.py keeps its text as the oracle's.
+# its runs are recorded in tests/fixtures/k2_kernel_vectors.json.gz
+# (the frozen oracle that kept its text is deleted: hygiene slice 2.5).
 
 
 def _pump_held_weapons(ships_list, dt: float) -> None:
@@ -1109,11 +1110,11 @@ def _pump_held_weapons(ships_list, dt: float) -> None:
 # Continuous phaser damage tick (`cb.phasers`): the native K2 kernel
 # (engine.appc.native_combat.k2_phasers) walks every ship's phaser banks over
 # the mirror and hands nothing back mid-walk (Stage 3b: what it cannot answer
-# is a refusal). Its frozen Python oracle, the former loop body, is
-# tests/helpers/oracle_k2.py. After its walk the drain presents every resting
+# is a refusal). Its frozen Python oracle, the former loop body, is recorded
+# as tests/fixtures/k2_kernel_vectors.json.gz (deleted). After its walk the drain presents every resting
 # contact natively (native/src/host/k2_present.h; Stage 9+10 Task E1: the
 # Python _phaser_contact went), and the kernel applies the damage pulses
-# natively (the oracle keeps its own damage branch).
+# natively.
 
 
 # The classes the native hit and condition chain stand in for (damage).
@@ -2325,7 +2326,7 @@ class _PlayerControl:
     # Legacy fallbacks — used when the live impulse subsystem isn't populated
     # (the C law's kTurnRate / kImpulseUnit: change both). The snap accel is
     # the C law's alone (motion_step.h kFallbackMaxAccel, pinned against the
-    # frozen tests/helpers/ship_motion_oracle.py).
+    # Python law's recorded value).
     TURN_RATE_RAD_PER_S = 1.5    # ~86°/s
     IMPULSE_UNIT        = 50.0   # BC units/s per level
     REVERSE_LEVEL       = -2
@@ -7200,7 +7201,8 @@ def _process_object_deletions() -> None:
     flagged is one native read. Otherwise each set's flagged identifiers are
     read WHEN THE PASS REACHES THE SET, in slot order, as the old walk of its
     members did, so an object a handler flags in a set not reached yet goes
-    this pass (the frozen oracle: tests/helpers/oracle_host_walks.py)."""
+    this pass (the old walk's answers: recorded test vectors,
+    tests/fixtures/sdk_route_vectors.json.gz)."""
     from engine.appc import set_index
     if not set_index.delete_me_pending():
         return
@@ -9573,8 +9575,9 @@ def _drive_handover_smoother(player_iid, prev_interp, cur_interp,
     """Open a smoothing window when the player's render pipeline flips.
 
     The player is drawn live while manually flown and interpolated while an AI
-    or script drives it, and those two pipelines sit a tick apart (see
-    tests/helpers/handover_smoother, the frozen Python oracle of the native blend).
+    or script drives it, and those two pipelines sit a tick apart (the
+    native blend's answers are held to recorded test vectors,
+    tests/fixtures/transform_buffer_vectors.json.gz).
     Crossing between them without easing jumps the drawn pose by that offset.
     The native window starts from the pose the compose last drew for the
     player (`interp_handover_begin`), which is what was on screen last frame.
@@ -12505,8 +12508,9 @@ def run(mission_name: Optional[str] = None,
         _bridge_left_pick_active = False
         from engine.core.native_transform_buffer import NativeTransformBuffer
         # Render interpolation is native (phase 3c): snapshots, the compose
-        # and the player's helm-handover blend (tests/helpers/handover_smoother
-        # is its frozen Python oracle) all live behind host_io's interp_* bindings.
+        # and the player's helm-handover blend (held to recorded test vectors,
+        # tests/fixtures/transform_buffer_vectors.json.gz) all live behind
+        # host_io's interp_* bindings.
         _xform_buf = NativeTransformBuffer()
 
         def _tick_gameloop():

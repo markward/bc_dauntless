@@ -161,7 +161,7 @@ def test_lock_latch_has_one_owner():
     other way round."""
     from tests.unit import test_native_can_detect as ncd
     from engine.appc import sensor_detection as sd
-    ncd._fresh(ncd.ON)
+    ncd._fresh()
     s = ncd._set()
     a, b = ncd._ship(s, "A", 0.0), ncd._bare(s, "B", 10.0)
     sd._set_latched(a, b, True)

@@ -1,8 +1,9 @@
 // The native contact geometry -- see collision_geometry.h. Each function
 // ports the Python function named in its comment (engine/appc/...:line;
-// for the deleted pair geometry, its frozen copy in tests/helpers/
-// oracle_collisions.py: T20 slice 20-J), statement by statement. Inline
-// literals are Python's.
+// for the pair geometry T20 slice 20-J deleted, its frozen copy, deleted by
+// hygiene slice 2.12, whose answers are recorded test vectors,
+// tests/fixtures/collision_geometry_vectors.json.gz), statement by
+// statement. Inline literals are Python's.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
@@ -93,7 +94,7 @@ double bubble_bound_radius(const CollCtx& c, int64_t ship) {
     return py_max(radius, centre_len + max_semi);
 }
 
-// tests/helpers/oracle_collisions.py _shielded_against_rocks.
+// The deleted _shielded_against_rocks.
 bool shielded_against_rocks(const CollCtx& c, int kind, int64_t key) {
     if (kind != kCollObject) return false;          // not a ShipClass
     const ObjectRow& o = obj(c.m, key);
@@ -222,7 +223,7 @@ CollBody coll_snapshot(const CollCtx& c, int kind, int64_t key) {
     return b;
 }
 
-// ── tests/helpers/oracle_collisions.py _deepest_piece_overlap ───────────────
+// ── the deleted _deepest_piece_overlap ──────────────────────────────────────
 
 PieceOverlap coll_deepest_piece_overlap(const CollCtx& c, int kind_a,
                                         int64_t key_a, int kind_b,
@@ -359,7 +360,7 @@ BubbleResult coll_bubble_contact(const CollCtx& c, const CollBody& ship,
     return out;
 }
 
-// ── tests/helpers/oracle_collisions.py _hull_contact ────────────────────────
+// ── the deleted _hull_contact ───────────────────────────────────────────────
 
 std::optional<HullContact> coll_hull_contact(const CollCtx& c,
                                              const CollBody& a,
@@ -418,7 +419,7 @@ std::optional<HullContact> coll_hull_contact(const CollCtx& c,
     return h;
 }
 
-// ── tests/helpers/oracle_collisions.py _shield_contact (with _shield_pair) ───
+// ── the deleted _shield_contact (with _shield_pair) ─────────────────────────
 
 ShieldContact coll_shield_contact(const CollCtx& c, const CollBody& a,
                                   const CollBody& b) {

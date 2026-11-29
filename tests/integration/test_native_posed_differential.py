@@ -3,12 +3,12 @@ a real fight (native combat posed parts, Task 5; spec
 docs/superpowers/specs/2026-11-01-native-combat-posed-parts-design.md §5;
 plan docs/superpowers/plans/2026-11-01-native-combat-posed-parts.md).
 
-Two fresh loads of combat_stress -- the Python reference (the oracle arm,
-posed_fight.ORACLE: native combat on, with K0, K2, K3 and K4 run by their
-frozen oracles, tests/helpers/oracle_k*.py, and the engine's live Python
-damage path in place of the native chain; native App layer Stage 3b,
-Task 5) and native (K1 fire control, K2 beams, K3 torpedoes and K4 under
-them) -- grown into the posed fight
+A fresh load of combat_stress, native (K1 fire control, K2 beams, K3
+torpedoes and K4 under them), is held to the recorded fight of the Python
+reference (K0, K2, K3 and K4 run by their frozen oracles and the frozen
+Python damage path in place of the native chain; native App layer Stage
+3b, Task 5; recorded at 2f384da93 in hygiene slice 2.3:
+tests/fixtures/fight_posed_vectors.json.gz), grown into the posed fight
 tests/helpers/posed_fight.py describes: two scripted Birds of Prey, one
 settled in cruise and one forever mid-transition (and a Galaxy whose
 phaser banks ride parts forced by name -- one of them identity only to
@@ -24,7 +24,8 @@ torpedo hit on its fallback tier, every ship at combat_stress's nominal 4 GU.
 The Bird of Prey's per-part boxes are tests/conftest.py's (the derived boxes
 of its model), so the box rule attributes points as it does live.
 
-Per tick the arms must be equal in everything k3_fight's Recorder records
+Per tick the native arm must equal the recording in everything k3_fight's
+Recorder records
 plus every weapon's fire-control state, every posed ship's poses, every one
 of its mount positions and every one of its emitters' arc direction, arc
 test and strip emit point (Python's; the native arm asks the kernel's
@@ -49,7 +50,7 @@ except ImportError:
 
 from engine.appc import native_combat as nc
 from tests.helpers import bc_assets
-from tests.helpers.posed_fight import both, check_posed, report
+from tests.helpers.posed_fight import check_posed, native, report
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "part_resolve"),
@@ -72,9 +73,10 @@ def _needs_assets_and_hermetic_mods(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_posed_fight_matches_python(monkeypatch, ticks_per_frame):
+def test_posed_fight_holds_its_recording(monkeypatch, ticks_per_frame):
     t0 = time.perf_counter()
-    ref, nat = both(monkeypatch, ticks_per_frame, SEED)
+    nat = native(monkeypatch, "headless/tpf%d" % ticks_per_frame,
+                 ticks_per_frame, SEED)
     report("posed headless differential", ticks_per_frame,
-           time.perf_counter() - t0, ref, nat)
-    check_posed(ref, nat)
+           time.perf_counter() - t0, nat)
+    check_posed(nat)

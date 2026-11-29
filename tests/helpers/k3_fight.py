@@ -3,9 +3,10 @@ spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md §7):
 tests/integration/test_native_k3_differential.py (headless) and
 tests/host/test_native_k3_differential.py (real instances).
 
-A differential arm builds a scene, then wires a ``Recorder`` into it: the
-recorder labels every ship and torpedo by first sight (the two arms create
-them in the same order), spies on the calls a torpedo step makes, and
+A differential builds a scene, then wires a ``Recorder`` into it: the
+recorder labels every ship and torpedo by first sight (the recorded
+reference created them in the same order), spies on the calls a torpedo
+step makes, and
 records after every tick everything Task 5's dispatch test compares
 (tests/unit/test_native_k3_dispatch.py) -- every torpedo in flight (or that
 left flight this tick): position, velocity, age, guidance fields, mount key
@@ -17,15 +18,18 @@ multiset, compare_calls); the
 incoming-torpedo table's velocity per torpedo (while the table is live)
 and its incoming_ids answer -- plus what the phase adds: every ship's death, hull and
 shield faces, ``damage_eligibility._current`` (see eligibility_view: ids
-differ between the arms, so ties are named by rank) together with whether it
-equals K4's frozen oracle (tests/helpers/oracle_k4.py) on the same objects,
-and every ship pair's can_detect lock-break latch; and the whole ordered event log with each weapon hit's
+are process history, so ties are named by rank) together with whether
+every ship it holds is the player or one of the step's listed ships (until
+hygiene slice 2.6, whether it equalled K4's frozen oracle on the same
+objects: the recorded view now holds the oracle's verdict; the column is
+kept, near-tautological, because it is part of the recorded trace), and every ship
+pair's can_detect lock-break latch; and the whole ordered event log with each weapon hit's
 payload -- less the queued kinds (weapon events, bank sounds), which go to a
 per-tick ordered list of their own (``Recorder.queued``,
 tests/helpers/effect_split.py): with native on, the tick's effect scope
 delivers them at the boundary.
 
-In the native arm a ``K3Tally`` wraps ``combat_k3_next``: the DONE record
+A ``K3Tally`` wraps ``combat_k3_next``: the DONE record
 the kernel returns is classified BEFORE Python acts on it (the Python
 attributes still hold the pre-tick values then), so the branch counts say
 what the KERNEL decided, not what the scene was built to make likely.
@@ -38,7 +42,7 @@ Posed parts (Task 5) reuses the record for its own differentials
 own rows each tick, ``weapon_rows`` is the K1 differential's fire-control
 record, and ``posed_fallbacks`` / ``posed_branches`` read the kernels'
 posed counters.
-A differential arm's audio and crew throttles are isolated by
+A differential's audio and crew throttles are isolated by
 tests/helpers/fight_audio.isolate_fight_audio.
 """
 from tests.helpers import event_posts
@@ -66,7 +70,7 @@ from engine.appc.projectiles import Torpedo
 from engine.appc.sets import SetClass
 from engine.appc.subsystems import ShipSubsystem
 from engine.systems import frames
-from tests.helpers import effect_split, oracle_k4
+from tests.helpers import effect_split
 from tests.helpers import register_spy
 from tests.helpers import state_probe
 
@@ -166,21 +170,26 @@ def xyz(p):
     return (p.x, p.y, p.z)
 
 
+def _radius(ship) -> float:
+    return float(ship.GetRadius()) if hasattr(ship, "GetRadius") else 0.0
+
+
 def _k4_scores(player, ships):
-    """{id(ship): score} for every listed ship but the player: K4's frozen
-    oracle's own arithmetic (tests/helpers/oracle_k4.py, read-only), or None
-    without a player."""
-    de = oracle_k4
+    """{id(ship): score} for every listed ship but the player, or None
+    without a player: K4's score (damage_eligibility's weights, the
+    proximity by frame, the radius over the list's largest), which the view
+    names ties by. Only a label: the view a fight records is held to its
+    vector, so a change here shows as a moved fight."""
     if player is None:
         return None
-    max_r = max((_sm.get(de, '_radius')(s) for s in ships), default=0.0) or 1.0
+    max_r = max((_radius(s) for s in ships), default=0.0) or 1.0
     out = {}
     for s in ships:
         if id(s) == id(player):
             continue
         prox = 1.0 / (1.0 + frames.system_distance(s, player))
-        out[id(s)] = (de.PROX_WEIGHT * prox
-                      + de.SIZE_WEIGHT * (_sm.get(de, '_radius')(s) / max_r))
+        out[id(s)] = (damage_eligibility.PROX_WEIGHT * prox
+                      + damage_eligibility.SIZE_WEIGHT * (_radius(s) / max_r))
     return out
 
 
@@ -193,7 +202,6 @@ def eligibility_view(player, ships, eligible, label):
     names another rank. Returns (sorted names, tie_at_cut, cross_frame):
     whether the cut fell inside an exact tie (only the tie-break decides who
     is in) and how many listed ships score no proximity (another frame)."""
-    de = oracle_k4
     ships = list(ships)
     scores = _k4_scores(player, ships)
     if scores is None:
@@ -211,7 +219,7 @@ def eligibility_view(player, ships, eligible, label):
             names[id(s)] = "tie%s#%d" % (score.hex(), rank)
     names[id(player)] = label(player)
     view = sorted(names.get(i, "?") for i in eligible)
-    max_count = de.DEFAULT_MAX_ELIGIBLE
+    max_count = damage_eligibility.DEFAULT_MAX_ELIGIBLE
     ordered = sorted(scores.values(), reverse=True)
     cut = max_count - 1         # the player's slot first
     tie = 0 < cut < len(ordered) and ordered[cut - 1] == ordered[cut]
@@ -238,11 +246,10 @@ class RestRow(tuple):
     k2_present.h), reported by the presentation observer. By value it IS
     the row the deleted Python spies logged (hit_vfx.spawn / the drain's
     shield capture), so the golden rows keep it (split_calls). compare_calls
-    leaves it out: the K2 oracle no longer presents a rest (its presentation
-    is cut, spec 2026-11-19 §8.2; R11's vectors hold it), so a differential
-    compares a rest by its inputs only -- the "beam_contact" row, made from
-    oracle_k2.rest_contact in the reference arm and from the observer's
-    "k2_rest" in the native arm (spy_rest_contacts)."""
+    leaves it out: the K2 oracle presented no rest (its presentation was
+    cut, spec 2026-11-19 §8.2; R11's vectors hold it), so a recorded fight
+    holds a rest by its inputs only -- the "beam_contact" row, made from the
+    observer's "k2_rest" (spy_rest_contacts)."""
 
     __slots__ = ()
 
@@ -269,14 +276,15 @@ def spy_rest_contacts(mp, fn, ship_instances=_OWN):
     """Every K2 resting contact, as the kwargs hit_feedback.beam_contact
     took (deleted by Stage 9+10 Task E1): ``fn(**kw)`` with ship (the
     target), source, point, normal, shield_point (TGPoint3s or None),
-    tick_damage, ship_instances, weapon_type "phaser", radius and -- the
-    native arm only, as K2 passed it -- shields_block. Both arms: the
-    reference's frozen oracle calls oracle_k2.rest_contact (its rest
-    presentation cut), the native drain reports "k2_rest" to the
-    presentation observer. `ship_instances` is the map the native kwargs
-    carry (the arm's own, for an identity compare); not given: a one-entry
-    dict {target: iid} when the rest had an instance id, else {}."""
-    from tests.helpers import oracle_k2, presentation_observer
+    tick_damage, ship_instances, weapon_type "phaser", radius and
+    shields_block, as K2 passed it: the native drain reports "k2_rest" to
+    the presentation observer. (The reference arm's frozen oracle,
+    tests/helpers/oracle_k2.py, reported its rests through its own hook; it
+    is deleted by hygiene slice 2.5.) `ship_instances` is the map the
+    kwargs carry (the world's own, for an identity compare); not given: a
+    one-entry dict {target: iid} when the rest had an instance id, else
+    {}."""
+    from tests.helpers import presentation_observer
 
     def on(kind, *a):
         if kind != "k2_rest":
@@ -291,13 +299,6 @@ def spy_rest_contacts(mp, fn, ship_instances=_OWN):
            tick_damage=tick_damage, ship_instances=si, weapon_type="phaser",
            radius=radius, shields_block=shields)
 
-    prev = oracle_k2.rest_contact
-
-    def oracle_rest(**kw):
-        prev(**kw)          # the spies installed before this one (chained)
-        fn(**kw)
-
-    mp.setattr(oracle_k2, "rest_contact", oracle_rest)
     presentation_observer.add(mp, on)
 
 
@@ -372,20 +373,19 @@ def spy_hits(mp, calls, tick, label, hexer=None, after=None):
 
 
 def spy_k3_hits(mp, row):
-    """The native K3 step's hits and the K3 oracle's, each through
-    `row(torpedo, ship, point, normal)` -- the row an update_all spy logs
-    for Python's returned hits. Native: read off the DONE record as
+    """The native K3 step's hits, each through `row(torpedo, ship, point,
+    normal)` -- the row an update_all spy logged for Python's returned
+    hits. Read off the DONE record as
     combat_k3_next returns it (torpedoes resolved before any expire drops
     their rows; a bubble hit's point is the bubble, the fallback tier's
     hit_is_bubble) and logged when the C driver applies the step's hits,
     after the expiries (the TEST-ONLY driver hooks "k3.next" and
     "k3.apply_hits", tests/helpers/driver_hooks.py: the driver is C since T20
     slice 20-I2b and calls the bindings' bodies, never the bindings by
-    name). The oracle: as its install hands them to oracle_k3.apply_hits.
-    The shield point a hit is presented with is the HIT_PRESENT row's
+    name). (Until hygiene slice 2.6, K3's frozen oracle's hits too, as its
+    install handed them to its apply_hits.) The shield point a hit is presented with is the HIT_PRESENT row's
     (spy_hits; Stage 3c: no `_bubble_entry`)."""
     from tests.helpers import driver_hooks
-    from tests.helpers import oracle_k3
     pending = []
     real_next = driver_hooks.current("k3.next") or _h.combat_k3_next
 
@@ -410,14 +410,46 @@ def spy_k3_hits(mp, row):
         return _orig(pulse)
 
     driver_hooks.hook(mp, "k3.apply_hits", apply_spy)
-    oracle_apply = oracle_k3.apply_hits
 
-    def oracle_spy(hits, ship_instances, _orig=oracle_apply):
-        for t, ship, point, normal in hits:
-            row(t, ship, point, normal)
-        return _orig(hits, ship_instances)
 
-    mp.setattr(oracle_k3, "apply_hits", oracle_spy)
+def step_hits(dt, ships, ship_instances=None):
+    """One C torpedo step (projectiles.update_all: K3, which applies its
+    hits itself and returns none) and the hits it applied, as (torpedo,
+    ship, point, normal) rows in the order it applied them
+    (spy_k3_hits)."""
+    import pytest
+    hits = []
+    mp = pytest.MonkeyPatch()
+    try:
+        spy_k3_hits(mp, lambda t, ship, point, normal: hits.append(
+            (t, ship, point, normal)))
+        assert projectiles.update_all(dt, ships,
+                                      ship_instances=ship_instances) == []
+    finally:
+        mp.undo()
+    return hits
+
+
+def guide(t, dt):
+    """One C guidance step of torpedo `t` (projectile_geometry.cc
+    guide_torpedo, through combat_test_guide_torpedo), its writes made in
+    the kernel's write order; registered first if it is not in the torpedo
+    table. Returns the fields written."""
+    if state_probe.read(t, "_k3_row", None) is None:
+        at = t.GetContainingSet()
+        projectiles.register(t)
+        if at is not None:
+            from tests.helpers import obj_members
+            obj_members.set_containing_set(t, at)
+    if state_probe.read(t, "_k3_row", None) is None:
+        nc.torpedo_table_rebuild(projectiles._active)
+    drift, occ = _h.sensor_clocks()
+    r = _h.combat_test_guide_torpedo(state_probe.read(t, "_k3_row"), dt,
+                                     False, drift, occ)
+    assert r[0] == "done", r
+    for name, v in r[1]:
+        _sm.put(t, **{name: TGPoint3(*v)})
+    return [name for name, _v in r[1]]
 
 
 #: sorted(kw) of the presentation calls the base spies wrapped, as each
@@ -759,9 +791,13 @@ class Recorder:
             current = damage_eligibility._current
             view, tie, cross = eligibility_view(player, ships, current,
                                                 self.label)
-            # The reference on the SAME objects (so the same ids): what
-            # K4's frozen oracle makes of this step's list.
-            same = current == oracle_k4.select_eligible(player, ships)
+            # Every ship K4 stored is the player or one of this step's
+            # listed ships (the scan reads the roster, not the list). The
+            # oracle's verdict on the same objects is the recorded view.
+            listed = {id(s) for s in ships}
+            if player is not None:
+                listed.add(id(player))
+            same = current <= listed
             self.eligible = (view, same)
             if tie:
                 self.k4["tie_at_cut"] += 1
@@ -1007,6 +1043,21 @@ def compare(ref, nat):
         assert x == y, "event %d differs:\n python %r\n native %r" % (i, x, y)
     assert len(ref.events) == len(nat.events)
     effect_split.compare(ref.queued, nat.queued)
+
+
+def trace(rec):
+    """What compare compares of one arm's Recorder, as a
+    fight_vectors.Trace: the per-tick rows, the calls (compare_calls'
+    view), the event log and the queued rows. Its scenes fire no owned
+    watcher (effect_split.Queued.assert_observed)."""
+    from tests.helpers import fight_vectors as fv
+    rec.queued.assert_observed(owned=False)
+    tr = fv.Trace()
+    tr.per_tick("row", rec.log)
+    tr.calls(rec.calls)
+    tr.stream("events", rec.events, 3)
+    tr.stream("queued", rec.queued.rows, 3)
+    return tr
 
 
 def check_registered(rec):

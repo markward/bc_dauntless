@@ -8,9 +8,11 @@ native-app-stage5b-fire-design.md B6, B12; plan Task 5): FireScript's
   arity probe (``inspect.signature(inst.Update)``, ai_driver and 5a's
   aitree.cc ``arity_try``) still sees ``(dEndTime)``. Its body is the
   deleted ``ai_optimized._fire_update`` and the wrapper's PS_DONE ->
-  PS_NORMAL mapping, statement for statement; the frozen Python copies in
-  tests/helpers/fire_glue_oracle.py are the oracle (fire_diff "oracle"
-  side).
+  PS_NORMAL mapping, statement for statement; the frozen Python copies'
+  effects (tests/helpers/fire_diff.py) are the reference, recorded as
+  cases of tests/fixtures/fire_glue_vectors.json.gz while they still
+  agreed with the C (C runtime phase 2 hygiene Task 2 slice 2.1;
+  tests/helpers/fire_vectors.py).
 * B12: the A/B helper counts native subsystem-choice RNG draws by
   ``_dauntless_host.combat_ai_fire_rng_draws()``, kept at the draw.
 
@@ -29,7 +31,7 @@ import AI.Preprocessors as pp
 
 from engine.appc import ai_native, ai_optimized
 from engine.appc.ai import OptimizedFireScript, PreprocessingAI_Create
-from tests.helpers import fire_diff
+from tests.helpers import fire_diff, fire_vectors
 
 #: Steps of the seeded fire scene (0.2 s each).
 _STEPS = 12
@@ -154,8 +156,9 @@ def test_the_fire_binding_left_the_table():
     since C runtime phase 2 Task 18 GetTargetRating and TestCourseOverride,
     are the host's own callables (ai_optimized's _BINDINGS table is gone).
     The bindings stay for direct callers (tests/helpers/ai_memo_child.py
-    calls combat_ai_fire_update; the frozen oracles the other two)."""
+    calls them)."""
     assert not hasattr(ai_optimized, "_bindings")
+    assert not hasattr(ai_optimized, "_BINDINGS")
     assert not hasattr(ai_optimized, "_fire_update")
     assert callable(_h.combat_ai_fire_update)
     assert callable(_h.combat_ai_avoid_scan)
@@ -174,7 +177,7 @@ def test_make_fire_update_wants_a_class():
         _h.make_fire_update(object())
 
 
-# ── The body, against the frozen oracle ─────────────────────────────────────
+# ── The body, against its recorded cases ────────────────────────────────────
 
 def _shape_call(inst, shape, t):
     cls = type(inst)
@@ -217,17 +220,18 @@ def _shape_steps(shape, n=_STEPS):
     return act
 
 
-def _both(build, act, seed):
-    got = fire_diff.run("engine", build, act, seed=seed)
-    want = fire_diff.run("oracle", build, act, seed=seed)
-    assert got == want, fire_diff.first_difference(got, want)
-    return got
+def _both(name, build, act, seed):
+    """The engine run held to its recorded case ``fire_update/<name>`` of
+    tests/fixtures/fire_glue_vectors.json.gz; the engine run."""
+    return fire_vectors.run_case(
+        fire_vectors.FIRE_GLUE, "fire_update/" + name, build, act, seed=seed)
 
 
 @pytest.mark.parametrize("shape", _SHAPES)
-def test_call_shapes_match_the_oracle(shape):
+def test_call_shapes_hold_their_recorded_effects(shape):
     for seed in range(2):
-        got = _both(fire_diff.fire_scene(seed), _shape_steps(shape), seed)
+        got = _both("shape/%s/%d" % (shape, seed),
+                    fire_diff.fire_scene(seed), _shape_steps(shape), seed)
         stats = got["effects"]["ai_native"]["fire"]
         if shape in ("positional", "keyword", "unbound", "self_keyword",
                      "bound_getattr"):
@@ -269,7 +273,7 @@ def test_ps_done_maps_to_ps_normal():
             mp.setattr(ai_native, "_force_python", force)
             w.clock[0] += 0.2
             w.trace.append(fire.inst.Update(w.clock[0]))
-    got = _both(fire_diff.fire_scene(0), act, 0)
+    got = _both("ps_done", fire_diff.fire_scene(0), act, 0)
     assert got["trace"] == [App.PreprocessingAI.PS_NORMAL] * 2
     stats = got["effects"]["ai_native"]["fire"]
     assert (stats["native"], stats["python"]) == (1, 1), stats
@@ -289,7 +293,8 @@ def _sdk_update_entries(entered):
 def test_force_python_and_mod_override_run_the_sdk_update(variant):
     """``_force_python`` (read in place), or a mod's FireScript method (on
     the SDK class, or on the instance), sends the call to the SDK's
-    Update: counted not_stock, the same effects as the oracle's."""
+    Update: counted not_stock, the same effects as the frozen Python's
+    (its recorded case)."""
     entered = []
 
     def build(mp):
@@ -309,16 +314,14 @@ def test_force_python_and_mod_override_run_the_sdk_update(variant):
     steps = fire_diff.fire_scene_steps(_STEPS)
 
     def act(w, mp):
+        del entered[:]                  # this run's entries only
         sys.setprofile(_sdk_update_entries(entered))
         try:
             return steps(w, mp)
         finally:
             sys.setprofile(None)
 
-    want = fire_diff.run("oracle", build, act, seed=1)
-    del entered[:]
-    got = fire_diff.run("engine", build, act, seed=1)
-    assert got == want, fire_diff.first_difference(got, want)
+    got = _both("mod_path/" + variant, build, act, 1)
     stats = got["effects"]["ai_native"]["fire"]
     calls = _STEPS * 2                         # seed 1: two FireScripts
     assert stats["native"] == 0 and stats["python"] == calls, stats
@@ -425,7 +428,7 @@ def test_update_with_memos_forced_off_matches(one_fire):
     """Review Focus 2: with the memos forced off (any Python but 3.11), the
     C callable asks ``ai_native.preprocessor_is_stock`` and
     ``_fire_surface_globals`` on every call, and the seeded scene matches
-    the oracle."""
+    its recorded cases."""
     scene = one_fire()
     seen = {}
     contexts = set()
@@ -444,7 +447,7 @@ def test_update_with_memos_forced_off_matches(one_fire):
                             ("_fire_surface_globals", "engine"),
                             ("_verdict_pp", "engine")}, contexts
         for seed in range(3):
-            _both(fire_diff.fire_scene(seed),
+            _both("memos_off/%d" % seed, fire_diff.fire_scene(seed),
                   fire_diff.fire_scene_steps(_STEPS), seed)
     finally:
         _h.ai_memo_force_off(False)
@@ -534,7 +537,7 @@ def test_an_sdk_exception_inside_native_update_propagates_unchanged():
                     w.trace.append(("raise", exc.args))
             for fire in w.fires:
                 del fire.inst.iLastUpdate
-    got = _both(fire_diff.fire_scene(1), act, 1)
+    got = _both("sdk_exception", fire_diff.fire_scene(1), act, 1)
     assert got["trace"] and all(t == ("raise", ("sdk compare", 3))
                                 for t in got["trace"]), got["trace"]
     stats = got["effects"]["ai_native"]["fire"]

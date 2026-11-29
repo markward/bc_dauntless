@@ -35,7 +35,7 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from tests.helpers import oracle_k0  # noqa: E402
+from tests.helpers.torpedo_fixtures import reload_step  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
@@ -124,10 +124,10 @@ def _setup_loaded(tube, clock):
 def _setup_cooling_progress(tube, clock):
     _cool_both(tube, clock)
     clock(6.0)
-    # 5 s banked, nothing reloads (delay 40): the reload step as K0's
-    # frozen oracle runs it (TorpedoTube.UpdateReload left the engine in
+    # 5 s banked, nothing reloads (delay 40): the reload step, the C K0
+    # step of the tube's ship (TorpedoTube.UpdateReload left the engine in
     # Stage 3b; K0 is the reload step's only engine writer, in the mirror).
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
 
 
 def _setup_capacity(tube, clock):
@@ -146,7 +146,7 @@ WRITERS = [
     # (Fire is no Python writer of the lists any more: the kernel's launch
     # writes them in the mirror and logs them -- fire control native only,
     # M3; K1Launch.TubeLaunchIsLoggedWritesAndASpawnEntry and the dispatch
-    # recording test_last_round_debits_like_python.)
+    # recording test_last_round_debits_as_recorded.)
     ("_sync_slots_to_num_ready demote", _setup_loaded,
      lambda t, c: (c(3.25), t.SetNumReady(0))),
     ("_sync_slots_to_num_ready promote", _setup_cooling_progress,

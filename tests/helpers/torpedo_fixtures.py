@@ -129,3 +129,33 @@ def arm(system, ship=None, script="Tactical.Projectiles.PhotonTorpedo"):
     _sm.put(system, _parent_ship=ship)
     ship_members.put(ship, _torpedo_system=system)
     return ship
+
+
+def reload_step(tube, dt: float = 0.0) -> None:
+    """One reload step of `tube`: the C K0 step of its ship
+    (native_combat.k0_weapons, host_loop._advance_weapons' own call; the
+    Python UpdateReload it ports was K0's frozen oracle, recorded in
+    tests/fixtures/k0_kernel_vectors.json.gz). It steps every weapon of
+    that ship. The tube must be one the walk reaches (a weapon of its
+    ship's torpedo system), K0 must refuse nothing and must step at least
+    one weapon: a tube K0 skipped or refused would make a "no reload"
+    assertion pass for the wrong reason."""
+    from engine.appc import native_combat as nc
+    parent = tube.GetParentSubsystem()
+    assert parent is not None, (
+        "reload_step: %s has no parent system, so no ship's K0 walk reaches "
+        "it" % tube.GetName())
+    ship = parent.GetParentShip()
+    torps = ship.GetTorpedoSystem() if ship is not None else None
+    assert torps is not None and any(
+        torps.GetWeapon(i) is tube for i in range(torps.GetNumWeapons())), (
+        "reload_step: %s is not a weapon of its ship's torpedo system, so "
+        "K0's walk never reaches it" % tube.GetName())
+    before = nc.counts()
+    refusals = dict(before["k0_refusals"])
+    nc.k0_weapons([ship], dt)
+    after = nc.counts()
+    assert after["k0_refusals"] == refusals, (
+        "K0 refused the tube's ship", refusals, after["k0_refusals"])
+    assert after["k0_steps"] > before["k0_steps"], (
+        "K0 stepped no weapon", before["k0_steps"], after["k0_steps"])

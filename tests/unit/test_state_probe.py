@@ -1,6 +1,8 @@
 """The state probe (tests/helpers/state_probe.py): the ONE place the golden
-harness, the motion recorder, the scenes they run and the frozen oracles
-read an engine object's private state through (C runtime phase 2, Task 1).
+harness, the motion recorder and the scenes they run read an engine
+object's private state through (C runtime phase 2, Task 1; the frozen
+oracles that read it too are recorded vectors and deleted since C runtime
+phase 2 hygiene Task 2: tests/unit/test_no_frozen_oracles.py).
 
 Later tasks move these fields into C++ members, and tools/golden_ab.py runs
 EACH tree's own golden_fight.py, so a tree whose field has moved must still
@@ -17,7 +19,6 @@ and nothing else.
   registry holds no entry they never read.
 """
 import ast
-import glob
 import math
 import os
 
@@ -36,8 +37,8 @@ _HELPERS = os.path.join(_ROOT, "tests", "helpers")
 #: descriptor would answer a getattr): every other entry is an attribute
 #: read. "handle" is the native handle (NATIVE_READS).
 DICT_READS = frozenset((
-    "_doing_in_system_warp", "_delete_me",
-    "_loop_handle", "_condition_watcher", "_combined_watcher", "pCodeAI"))
+    "_loop_handle", "_condition_watcher", "_combined_watcher", "pCodeAI",
+    "_k3_row"))
 
 #: The names read from the object's native base, not its attributes: the
 #: row handle (C runtime phase 2 Task 5: `_dauntless_host.handle_of`), and a
@@ -46,8 +47,7 @@ DICT_READS = frozenset((
 NATIVE_READS = frozenset(("handle", "_physical_parent",
                           # AI node record members (C runtime phase 2
                           # Task 17): the native field read.
-                          "_ship", "_has_focus", "_paused", "_interruptable",
-                          "_conditions",
+                          "_ship", "_conditions",
                           # A ship's nebula sensor scale (Task 16): its
                           # record members (native/src/host/nebula_sensor.h).
                           "_nebula_sensor_saved", "_nebula_sensor_base",
@@ -75,9 +75,6 @@ _NEBULA_READS = {"_nebula_sensor_saved": 0, "_nebula_sensor_base": 1}
 #: An AI node member's App read (its old attribute's value), by name.
 _AI_MEMBER_READS = {
     "_ship": lambda o: o.GetShip(),
-    "_has_focus": lambda o: bool(o.HasFocus()),
-    "_paused": lambda o: bool(o.IsPaused()),
-    "_interruptable": lambda o: bool(o.IsInterruptable()),
     "_conditions": lambda o: tuple(o.GetConditions()),
 }
 
@@ -86,15 +83,11 @@ _AI_MEMBER_READS = {
 #: the synthetic test only. Pinned, so an entry that stops being exercised
 #: on the stock world shows.
 NOT_ON_A_K1_WORLD = frozenset((
-    # Events (oracle_slot_getters' TGEvent bodies).
-    "_event_type", "_source", "_destination",
     # A ship's in-system warp and its flight (motion_fight's Warper).
-    "_doing_in_system_warp", "_warp_consumed", "target", "speed_policy",
+    "_warp_consumed", "target", "speed_policy",
     "_parts_hold", "_held",
     # A spin set in a frame (motion_fight's Drifter / DrifterW).
     "_angular_space",
-    # An articulated part's authored poses (posed_fight's Bird of Prey).
-    "_poses", "_angles", "_pivot", "_axis",
     # A preprocessor node's SDK script instance (the AI tree's leaves).
     "pCodeAI",
     # A ConditionalAI's conditions (the trees' inner nodes; the phase 2 AI
@@ -105,7 +98,7 @@ NOT_ON_A_K1_WORLD = frozenset((
     "_part_gen"))
 
 #: Scene helpers: their own `self` is the helper's object, never engine
-#: state. Oracles: `self` is the engine object a frozen body was a method of.
+#: state.
 _SCENE_FILES = ("golden_fight.py", "motion_fight.py", "k1_fight.py",
                 "k3_fight.py", "posed_fight.py", "subsystems_scene.py",
                 "effect_split.py", "host_frame_fight.py",
@@ -118,100 +111,17 @@ _SCENE_FILES = ("golden_fight.py", "motion_fight.py", "k1_fight.py",
                 "p2_world.py", "p2_motion_scenes.py", "p2_travel_scenes.py",
                 "p2_parts_scenes.py", "p2_ai_scenes.py",
                 "p2_object_scenes.py", "p2_small_scenes.py")
-#: tests/helpers/start_firing_oracle.py is left out on purpose: its bodies
-#: are TEXT that oracle_bodies recompiles with the live engine module's
-#: globals (and compares with the live text), so they cannot name the probe;
-#: its evolution rule says a port that deletes a field they read replaces
-#: the body in the port's commit.
-_ORACLE_FILES = tuple(sorted(
-    os.path.basename(p) for p in glob.glob(os.path.join(_HELPERS,
-                                                        "oracle_*.py")))
-) + ("cloak_warp_oracle.py", "nebula_radiation_oracle.py")
 
-#: Files whose `self` is the file's own object (a scene, or an oracle's
-#: own copy of an engine class it instantiates itself: NebulaTracker,
-#: RadiationDriver).
-_OWN_SELF = _SCENE_FILES + ("nebula_radiation_oracle.py",)
+#: Files whose `self` is the file's own object (a scene).
+_OWN_SELF = _SCENE_FILES
 
 #: Private names the guard lets through, by (file, source): none is an
 #: engine object's state.
 _ALLOWED = {
-    # The frozen copies of the deleted CloakingSubsystem effect bodies,
-    # verbatim (C runtime phase 2 Task 10; review Minor 6): their own
-    # guards, not field reads.
-    ("cloak_warp_oracle.py", "getattr(App, event_attr)"),
-    ("cloak_warp_oracle.py", "getattr(ship, getter, None)"),
-    ("cloak_warp_oracle.py", "hasattr(cloak, '_climb_to_ship')"),
-    # The frozen copy of the deleted Python weapon geometry, verbatim (C
-    # runtime phase 2 Task 11 fix round 1): its duck-typed arc probe.
-    ("oracle_weapon_geometry.py", "getattr(emitter, '_has_arc', None)"),
-    ("oracle_weapon_geometry.py", "getattr(emitter, '_arc_set', None)"),
-    # The deleted weapon_subsystems._resolve_bank_aim_world, verbatim (T20
-    # slice 20-Xb X-1a): its legacy-fixture method probes (each guards a
-    # method call, never a field read).
-    ("oracle_weapon_geometry.py", "hasattr(bank, '_emitter_world_position')"),
-    ("oracle_weapon_geometry.py", "hasattr(bank, '_climb_to_ship')"),
-    # The deleted subsystems._subsystem_world_position, verbatim (T20 slice
-    # 20-Xb X-1b): its climb probe (guards a method call).
-    ("oracle_subsystem_mount.py", "hasattr(sub, '_climb_to_ship')"),
-    # The deleted native_combat SDK fire routes, verbatim (T20 slice 20-Z2
-    # A4): _weapon_ship's climb probe (guards a method call) and k1_fire's
-    # keep write (the deleted body's liveness keep, never a field read).
-    ("oracle_sdk_routes.py", "hasattr(weapon, '_climb_to_ship')"),
-    ("oracle_sdk_routes.py", "weapon.__dict__"),
-    # The deleted native_subsystems._resync, verbatim in the articulation
-    # oracle's own globals (T20 slice 20-Xb X-5, CC-2): its probe for the
-    # bay's queue reader (a method, called).
-    ("oracle_articulation.py", "getattr(bay, '_repair_queue', None)"),
-    # The frozen copy of the deleted Python torpedo visual record, verbatim
-    # (T20 slice 20-I2a; Ruling T20-15): its colour probe and the torpedo's
-    # model fields, read by attribute as the deleted body read them (the
-    # reference the C visual record is compared with, never engine state
-    # read for a test's assertion).
-    ("oracle_torpedo_visual.py", "getattr(color, a)"),
-    ("oracle_torpedo_visual.py", "t._core_texture"),
-    ("oracle_torpedo_visual.py", "t._glow_texture"),
-    ("oracle_torpedo_visual.py", "t._flares_texture"),
-    ("oracle_torpedo_visual.py", "t._core_color"),
-    ("oracle_torpedo_visual.py", "t._glow_color"),
-    ("oracle_torpedo_visual.py", "t._flares_color"),
-    ("oracle_torpedo_visual.py", "t._shell_color"),
-    ("oracle_torpedo_visual.py", "t._bolt_core_color"),
-    ("oracle_torpedo_visual.py", "t._core_size_a"),
-    ("oracle_torpedo_visual.py", "t._core_size_b"),
-    ("oracle_torpedo_visual.py", "t._glow_size_a"),
-    ("oracle_torpedo_visual.py", "t._glow_size_b"),
-    ("oracle_torpedo_visual.py", "t._glow_size_c"),
-    ("oracle_torpedo_visual.py", "t._flares_size_a"),
-    ("oracle_torpedo_visual.py", "t._flares_size_b"),
-    ("oracle_torpedo_visual.py", "t._num_flares"),
-    ("oracle_torpedo_visual.py", "t._bolt_length"),
-    ("oracle_torpedo_visual.py", "t._is_disruptor"),
-    ("oracle_torpedo_visual.py", "t._bolt_width"),
-    ("oracle_torpedo_visual.py", "t.__dict__"),
-    # The frozen copy of the deleted Python pose table and part-slot walk,
-    # verbatim (T20 slice 20-I3a): a ship's severed-part set (an instance
-    # attribute part_severance keeps, no record member) and a test
-    # stand-in's children (no ShipSubsystem: its own dict).
-    ("oracle_part_slots.py", "getattr(ship, '_parts_detached', None)"),
-    ("oracle_part_slots.py", "sub.__dict__"),
-    ("oracle_part_slots.py", "sub.__dict__.get('_children')"),
-    # The frozen copy of the deleted Python globals table, verbatim (T20
-    # slice 20-I3b): the current game's player field (the Appc contract:
-    # never GetPlayer) and module constants read by name (no object field).
-    ("oracle_globals.py", "getattr(g, '_player', None)"),
-    ("oracle_globals.py", "getattr(sd, name)"),
-    ("oracle_globals.py", "getattr(ws, attr)"),
-    ("oracle_globals.py", "getattr(tractor, name)"),
     # The scene recorder's own object (golden_extra rides on it).
     ("golden_fight.py", "scene_like.__dict__"),
     # A module's private (the native bindings), not an object's field.
     ("host_frame_fight.py", "gf.nc._h"),
-    # Modules' and the compile namespace's dicts, a module's class.
-    ("oracle_bodies.py", "getattr(mod, self.cls)"),
-    ("oracle_bodies.py", "self.owner_module().__dict__"),
-    ("oracle_bodies.py", "ns['__oracle_holder__'].__dict__"),
-    ("oracle_slot_getters.py", "app_module.__dict__"),
     # (effect_split's sound spies wrapped the deleted `_play_fire_sfx` /
     # `_stop_loop_sound`: the drain's delivery stub since C runtime phase 2
     # Task 11.)
@@ -303,38 +213,20 @@ def _record_old_read(obj, name):
     if name == "_containing_set":
         need(objects.ObjectClass)
         return obj.GetContainingSet()
-    if name == "_radius":
-        need(objects.ObjectClass)
-        return obj.GetBaseRadius()
-    if name == "_scale":
-        need(objects.ObjectClass)
-        return obj.GetScale()
     if name == "_velocity":
         need(objects.PhysicsObjectClass)
         return objects.PhysicsObjectClass.GetVelocityTG(obj)
     if name == "_angular_velocity":
         need(objects.PhysicsObjectClass)
         return objects.PhysicsObjectClass.GetAngularVelocityTG(obj)
-    if name == "_dead":
-        need(objects.DamageableObject)
-        return bool(obj.IsDead())
     if name == "_life_time":
         need(objects.DamageableObject)
         return obj.GetLifeTime()
-    if name == "_dying":
-        need(objects.DamageableObject)
-        if obj.GetLifeTime() < objects.DYING_THRESHOLD:
-            raise AttributeError(name)  # IsDying() is the life time's then
-        return bool(obj.IsDying())
-    if name == "_delete_me":
-        need(objects.ObjectClass)
-        return bool(obj.IsDeleteMe())
     raise KeyError(name)
 
 
 RECORD_READS = frozenset((
-    "_containing_set", "_radius", "_scale", "_velocity", "_angular_velocity",
-    "_dead", "_life_time", "_dying", "_delete_me"))
+    "_containing_set", "_velocity", "_angular_velocity", "_life_time"))
 
 
 def _sub_old_read(obj, name):
@@ -499,7 +391,7 @@ def _same(a, b):
 
 
 def _pool(scene):
-    """Every engine object of the stepped world a recorder or oracle reads."""
+    """Every engine object of the stepped world a recorder reads."""
     from engine.appc import projectiles
     from engine.appc.subsystems import iter_subsystems
     out = [App.g_kSetManager]
@@ -617,7 +509,7 @@ def _direct_reads(fname):
             if (fname, src) not in _ALLOWED]
 
 
-@pytest.mark.parametrize("fname", _SCENE_FILES + _ORACLE_FILES)
+@pytest.mark.parametrize("fname", _SCENE_FILES)
 def test_helper_reads_no_private_field_directly(fname):
     assert _direct_reads(fname) == []
 
@@ -631,9 +523,21 @@ def _read_names(fname):
             if isinstance(n, ast.Constant) and isinstance(n.value, str)}
 
 
+#: Other helpers that read a field through the probe by name (not scene
+#: helpers: the direct-read guard above does not cover them), by path from
+#: tests/helpers/.
+#: death_schedule_diff's `_life_time` read is the last of its entry since
+#: hygiene slice 2.11 deleted the frozen getter oracles; the warp-state
+#: test's record reads `_dewarp_drive` and `_transition_remaining`, the last
+#: of theirs since slice 2.12 deleted cloak_warp_oracle.py.
+_OTHER_READERS = ("death_schedule_diff.py",
+                  os.path.join(os.pardir, "unit",
+                               "test_stage4d_warp_state_step.py"))
+
+
 def test_every_entry_is_read_somewhere_and_every_read_is_registered():
     constants = set()
-    for fname in _SCENE_FILES + _ORACLE_FILES:
+    for fname in _SCENE_FILES + _OTHER_READERS:
         constants |= _read_names(fname)
         tree = ast.parse(open(os.path.join(_HELPERS, fname),
                               encoding="utf-8").read())

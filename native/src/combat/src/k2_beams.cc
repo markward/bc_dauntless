@@ -116,7 +116,7 @@ enum class St : int32_t {
                         //       combat.shields_block(target)) else None)
     BUBBLE,             //   combat.shield_bubble_entry(target, emitter_pos,
                         //       aim_unit, dist * 1.5)
-    BLOCK,              //   if aim_unit is not None: b = beam_blockers_oracle.
+    BLOCK,              //   if aim_unit is not None: b = beam_blockers.
                         //       first_blocker(ship, target, emitter_pos,
                         //       aim_unit, contact_distance(...), ...)
                         //     if b is not None: if b.kind == "planet":
@@ -1099,10 +1099,10 @@ K2Record Walker::run() {
             }
 
             // if aim_unit is not None:
-            //     b = beam_blockers_oracle.first_blocker(ship, target, emitter_pos,
-            //         aim_unit, beam_blockers_oracle.contact_distance(emitter_pos,
-            //         impact_point, bubble_entry), beam_blockers_oracle.step_ships(),
-            //         beam_blockers_oracle.step_planets(), ship_instances)
+            //     b = beam_blockers.first_blocker(ship, target, emitter_pos,
+            //         aim_unit, beam_blockers.contact_distance(emitter_pos,
+            //         impact_point, bubble_entry), beam_blockers.step_ships(),
+            //         beam_blockers.step_planets(), ship_instances)
             //     if b is not None:
             //         if b.kind == "planet": return
             //         target, dist, impact_point, impact_normal,

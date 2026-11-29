@@ -31,8 +31,8 @@ the rule describes those bodies. Native code calls C directly: a patch of
 Three things are still read BY NAME at each call, so a replacement is seen:
 `perception.Contact` (the record class), `sensor_media.subsystems_hidden`
 (the medium rule, which stays Python) and
-`sensor_detection.ENHANCED_SENSOR_CONTEST`. The Python the C replaced is
-frozen in tests/helpers/oracle_perception.py.
+`sensor_detection.ENHANCED_SENSOR_CONTEST`. The answers of the Python the
+C replaced are recorded test vectors (tests/fixtures/sensor_vectors.json.gz).
 
 STAGE 4 SCOPE: there is now exactly ONE detection rule.
 `sensor_detection.can_detect` — already the gate for weapons, AI targeting and

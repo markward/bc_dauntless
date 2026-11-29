@@ -131,9 +131,8 @@ def test_position_orientation_property_does_not_leak_to_data_bag():
 def _FakeEmitter(d, r, aw, ah):
     """A real PhaserBank whose record holds the emitter's mount (the gate is
     C: weapons_native.cc geom -> weapon_geometry.cc emitter_in_arc; the
-    duck-typed double the deleted Python helper read is frozen with it in
-    tests/helpers/oracle_weapon_geometry.py). Up is the body +Z the
-    double's missing GetUp defaulted to."""
+    duck-typed double the deleted Python helper read went with it). Up is
+    the body +Z the double's missing GetUp defaulted to."""
     from engine.appc.subsystems import PhaserBank
     b = PhaserBank("OrientationArc")
     _sm.put(b, _direction=d, _right=r, _up=TGPoint3(0.0, 0.0, 1.0),

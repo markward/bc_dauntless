@@ -7,8 +7,9 @@ section 4.5).
 roster, one kernel call per set segment. A ROW-LESS rock is a refusal
 (native App layer Stage 3e Task 6, our design; before, the live
 Python drift step ran for it), counted ``motion_refusals["no_row"]``: it holds
-still. The frozen oracle's ``drift_step``
-(tests/helpers/oracle_motion.py) is the reference the poses are compared to.
+still. The poses are held to the Python drift step's, recorded from its
+frozen copy (the deleted tests/helpers/oracle_motion.py ``drift_step``) in
+tests/fixtures/motion_kernel_vectors.json.gz.
 """
 import pytest
 
@@ -26,12 +27,12 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
-from engine.appc.objects import PhysicsObjectClass  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from engine.rocks import motion as rock_motion  # noqa: E402
 from engine.rocks.rock import RockClass_Create  # noqa: E402
-from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -88,8 +89,8 @@ def _pose(rock):
 
 def test_rock_drift_native():
     """60 ticks of three drifting rocks (one scaled, one spinning) equal the
-    oracle's drift step bit for bit (there is no Python drift step to call:
-    Stage 3e Task 11 deleted it)."""
+    oracle's drift step bit for bit (recorded: there is no Python drift step
+    to call, Stage 3e Task 11 deleted it)."""
     rocks = _scene()
     nm.reset()
     native = []
@@ -100,14 +101,12 @@ def test_rock_drift_native():
     assert not any(counts["motion_refusals"].values()), counts
     assert counts["native_calls"] == 120    # two sets' segments, 60 ticks
 
-    App.g_kSetManager._sets.clear()
-    nc.reset()
-    nc.configure({})
-    rocks = _scene()
-    for t in range(60):
-        for r in rocks:
-            oracle_motion.drift_step(r, DT)
-        assert [_pose(r) for r in rocks] == native[t], "tick %d" % t
+    def trace(rows):
+        t = fv.Trace()
+        t.per_tick("poses", rows)
+        return t
+    bv.hold("motion_kernel", bv.case_name(), lambda: trace(native),
+            digested=True)
     assert native[-1] != native[0]
 
 

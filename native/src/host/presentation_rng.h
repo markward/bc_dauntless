@@ -12,7 +12,11 @@
 // Python frame); its scope() / in_scope() / check_gameplay stay Python.
 //
 //   presrng_reset(seed=0x9E5E17)   reseed (any int, reduced mod 2^64); the
-//                                  gauss cache cleared; a script restarts
+//                                  gauss cache cleared; a script restarts.
+//                                  Off the main thread RuntimeError
+//                                  "presrng_reset: off the main thread (the
+//                                  main thread)" first, before the seed's
+//                                  conversion (CPA-53; hygiene slice 1.1)
 //   presrng_rand(n)                0 for n <= 0 (no draw), else [0, int(n))
 //   presrng_random()               [0, 1)
 //   presrng_uniform(a, b)          a + (b - a) * random()

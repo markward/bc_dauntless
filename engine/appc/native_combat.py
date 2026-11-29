@@ -66,7 +66,8 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
 - There is no switch (native App layer Stage 3b, spec
   docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
   §4.5, Mark's ruling 1): the kernels have no Python copy in the engine
-  (their frozen oracles are tests/helpers/oracle_k*.py).
+  (their frozen oracles were recorded as tests/fixtures/k*_kernel_vectors
+  and the fight vectors, and deleted: C runtime phase 2 hygiene, Task 2).
 """
 import math
 import random
@@ -1031,8 +1032,9 @@ drain = _h.combat_drain
 # class_facts.h; decision G5-1): the deleted `_flags` (an Object row's
 # isinstance facts, a Subsystem row's per-type answers) and its per-class
 # functions (`_weapon_kind_of_class`, `_warp_in_kind`, `_is_repair_bay`,
-# `_power_kind`, `_dmg_class`) with their caches, frozen in
-# tests/helpers/oracle_class_facts.py. THE PUSH's first statement
+# `_power_kind`, `_dmg_class`) with their caches; their answers are
+# recorded test vectors (tests/fixtures/class_fact_vectors.json.gz). THE
+# PUSH's first statement
 # (row_register.h) writes them; `_h.weapon_kind_of_class(cls)` answers a class's weapon kind;
 # reset() empties their memo (`_h.class_facts_forget`).
 
@@ -1094,8 +1096,9 @@ bump_part_gen = _h.part_bump_gen
 # `_leaf_learned`, `_repush_leaf_table`, `_leaf_known`, `_pose_names`,
 # `_pose_table`, `_push_pose_table`, `_slot_subsystems`, `_part_slot`,
 # `resolve_part_slots`, `_mount_order`, `push_mount_order` and
-# `art_after_step`, statement for statement (the four read by tests frozen
-# in tests/helpers/oracle_part_slots.py). What stays Python is called BY
+# `art_after_step`, statement for statement (the pose table's answers are
+# recorded vectors: tests/fixtures/part_pose_vectors.json.gz). What stays
+# Python is called BY
 # NAME at the call (Ruling T20-13 I3-1): physical_parents.property_of and
 # hull_bounds.sync_native_pieces. These names stay bound to the C bodies
 # (CC-1).
@@ -1107,7 +1110,7 @@ push_mount_order = _h.part_push_mount_order
 # `ships` whose slots are stale, found by one C pass) is C as well
 # (part_slots.h; T20 slice 20-I3a C3). The K1 entry and the K2, beam-feed
 # and step-scan drivers call it directly; this name stays bound to it for
-# the Python callers and the frozen K1 oracle (CC-1, CC-2).
+# the Python callers (CC-1).
 resolve_stale_part_slots = _h.part_resolve_stale
 
 
@@ -1127,7 +1130,7 @@ mark_pulse_stale = _h.launch_mark_stale
 refresh_stale_pulse_params = _h.launch_refresh_stale
 # (The K1 entry's refresh, the deleted _refresh_stale_launches, is C:
 # kernel_session.h entry calls launch_cache.h refresh_stale_launches
-# directly; the frozen K1 oracle binds the name in its own globals, CC-2.)
+# directly.)
 
 
 # The ship row's `arriving` flag (Weapon.FireDumb's warp-in hold) is C since
@@ -1142,8 +1145,7 @@ push_arriving = _h.warp_push_arriving
 # severed parts and the player, a set's contact ids and frames, an ammo's
 # launch), the references re-derived from their keeps and a pulse cannon's
 # launch parameters -- is C since T20 slice 20-Z (native/src/host/
-# row_register.h; the deleted _push_all / _push_extras / _ai_kinds, frozen
-# in tests/helpers/oracle_push_all.py).
+# row_register.h; the deleted _push_all / _push_extras / _ai_kinds).
 
 
 # ── Sets, profiles and globals ───────────────────────────────────────────────
@@ -1260,8 +1262,8 @@ push_player = _h.player_push
 # is cleared). What stays here is name bindings: the visual record is C too
 # (torpedoes_native.cc THE VISUAL RECORD; T20 slice 20-I2a, the deleted
 # DEFAULT_TORPEDO_VISUAL / _color_tuple / _resolve_game_texture /
-# _torp_visual_record / torpedo_visual_changed frozen in tests/helpers/
-# oracle_torpedo_visual.py).
+# _torp_visual_record / torpedo_visual_changed's answers recorded test
+# vectors, tests/fixtures/torpedo_visual_vectors.json.gz).
 
 _StaleReferent = _h.TorpedoStaleReferent
 torpedo_table_mark_dirty = _h.torpedo_table_mark_dirty
@@ -1413,16 +1415,18 @@ def run_k1(dt, system=None) -> int:
     k1session; spec 2026-11-16-native-app-stage5b-fire-design.md B4): the
     compute timers (THE K1 COMPUTE STACK), the deferral and the run in one
     call, the
-    module state read in place, Python called only when there is work. Its
-    frozen Python is tests/helpers/start_firing_oracle.py."""
+    module state read in place, Python called only when there is work. The
+    deleted Python's effects are recorded in tests/fixtures/
+    fire_glue_vectors.json.gz (k1/*)."""
     return _h.combat_k1_session_run(dt, system)
 
 
 def _run_k1(system) -> int:
     """run_k1's body (C since Stage 5b Task 2): the session run whole for
     `system`, opening its own compute row and deferral as run_k1 does.
-    Nothing in the engine calls it any more; kept as the name the frozen
-    oracle (tests/helpers/start_firing_oracle.py) installs over."""
+    Nothing in the engine calls it any more (the frozen oracle that
+    installed over it is deleted: C runtime phase 2 hygiene Task 2 slice
+    2.1)."""
     return _h.combat_k1_session_run(0.0, system)
 
 
@@ -1483,7 +1487,8 @@ def k1_tractor_start(system, target, offset) -> None:
 # M8.1, M8.6) are C since T20 slice 20-Z2 A4 (native/src/host/
 # k1_sdk_routes.h): weapons_native.cc's methods call them directly. Their
 # deleted Python (_sdk_leaf, _handle_of, _weapon_ship, k1_dumb_fire,
-# k1_fire, k1_can_fire) is frozen in tests/helpers/oracle_sdk_routes.py.
+# k1_fire, k1_can_fire) is gone; its answers are recorded test vectors
+# (tests/fixtures/sdk_route_vectors.json.gz).
 
 
 #: engine.appc.tractor.advance_tractors(ships, dt): one native step of the
@@ -1535,16 +1540,16 @@ tractor_force_step = _h.combat_tractor_force
 # through _log_once by name), the abandon -- is ONE native call since T20
 # slice 20-I1a (native/src/host/kernel_drivers.h, THE K0 STEP; Ruling
 # T20-6 D-IF-1). The name stays bound here (CC-1): host_loop calls it by
-# this attribute and the K0 differential's oracle (tests/helpers/
-# oracle_k0.py) installs over it.
+# this attribute (K0's frozen oracle, which installed over it, is recorded
+# in tests/fixtures/k0_kernel_vectors.json.gz and deleted).
 k0_weapons = _h.combat_k0_weapons
 
 
 # ── K2: the native beam kernel's driver (phase 2) ───────────────────────────
 #
 # native/src/combat/include/dauntless/combat/k2_beams.h is the contract. The
-# kernel walks the `cb.phasers` loop (its frozen Python oracle:
-# tests/helpers/oracle_k2.py, _phaser_step_ship) over the mirror in ONE
+# kernel walks the `cb.phasers` loop (its frozen Python oracle's runs:
+# tests/fixtures/k2_kernel_vectors.json.gz, _phaser_step_ship) over the mirror in ONE
 # combat_k2_next() call, which returns DONE (native App layer Stage 3b: no
 # Python mid-kernel). Its writes (`_dwell`, the stops) are made in the rows
 # only, which own them; the binding applies every damage pulse's writes in one
@@ -1585,7 +1590,8 @@ k0_weapons = _h.combat_k0_weapons
 # The K2 driver (k2_phasers) is ONE native call since T20 slice 20-I1a:
 # native/src/host/kernel_drivers.h, THE K2 STEP (its order, its by-name
 # calls and its refusal lines), on the session pieces of kernel_session.h.
-# Its frozen Python is tests/helpers/oracle_k2.py's (the loop body); the
+# Its frozen Python (the loop body) is recorded in tests/fixtures/
+# k2_kernel_vectors.json.gz and deleted (hygiene slice 2.5); the
 # driver Python it replaced (run_k2, _run_k2, _K2PhaserContext, _K2Walk,
 # _k2_player_handle, the refusal texts, the presentation constants' send,
 # k2_snapshot_stock and the _K2_ROLES table) is gone. The static override
@@ -1611,8 +1617,8 @@ k0_weapons = _h.combat_k0_weapons
 #: host_loop's `cb.phasers` step through K2 (always True: every ship stepped,
 #: or refused, counts()["k2_refusals"]): ONE native call since T20 slice
 #: 20-I1a (native/src/host/kernel_drivers.h, THE K2 STEP). The name stays
-#: bound here (CC-1) -- host_loop calls it by this attribute, and the K2
-#: differential's oracle (tests/helpers/oracle_k2.py) installs over it.
+#: bound here (CC-1) -- host_loop calls it by this attribute (the K2
+#: differential's deleted oracle installed over it).
 k2_phasers = _h.combat_k2_phasers
 
 
@@ -1734,8 +1740,9 @@ clear_step = _h.combat_clear_step
 # native/src/combat/include/dauntless/combat/k4_eligibility.h is the contract.
 # damage_eligibility.update resolves the player as it always has, then calls
 # k4_update, which always decides (Stage 3b spec 2026-11-13 §4.4): the kernel
-# returns the indices of the ships the selection (tests/helpers/oracle_k4.py,
-# select_eligible, the frozen oracle) would add after the player, and this
+# returns the indices of the ships the selection (select_eligible, the frozen
+# oracle's verdicts recorded as tests/fixtures/k4_eligibility_vectors.json.gz)
+# would add after the player, and this
 # builds the same id set. What it cannot decide -- a player with no mirror row
 # (`player`), a non-finite radius, position or score, a set with no frame or an
 # unnameable one -- is a counted refusal (counts()["k4_refusals"], logged once)
@@ -1749,8 +1756,8 @@ clear_step = _h.combat_clear_step
 # constants read by name at each call, the verdict stored with
 # damage_eligibility.set_current BEFORE the rows are marked (obj_eligible:
 # native App layer Stage 9+10 Task A1). Its names stay bound here (CC-1),
-# so damage_eligibility calls `_native_combat.k4_update(...)` and K4's
-# frozen oracle installs over it.
+# so damage_eligibility calls `_native_combat.k4_update(...)` (K4's
+# deleted frozen oracle installed over it).
 k4_update = _h.combat_k4_update
 k4_clear_marks = _h.combat_k4_clear_marks
 
@@ -1786,8 +1793,8 @@ k4_clear_marks = _h.combat_k4_clear_marks
 # counts()["k3_view_offset_skips"]), the walk, the expiries
 # (projectiles.expire's C body, in the kernel's order), then the hits
 # (combat_kdmg_ctx("torpedo") under the applier context). Its name stays
-# bound here (CC-1), so projectiles.update_all calls `_nc.run_k3(...)` and
-# K3's frozen oracle installs over it.
+# bound here (CC-1), so projectiles.update_all calls `_nc.run_k3(...)`
+# (K3's deleted frozen oracle installed over it).
 run_k3 = _h.combat_k3_run
 
 

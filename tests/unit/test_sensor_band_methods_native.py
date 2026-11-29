@@ -28,9 +28,20 @@ from engine.appc.sets import SetClass
 from engine.appc.objects import DamageableObject
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
+from tests.helpers import beam_vectors as bv
 from tests.helpers import row_growth, swallow_observer
 from tests.helpers import sub_members as _sm
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_sensor_band_methods_native.py::test_the_c_answers_as_recorded":
+        "test_sensor_band_methods_native.py::"
+        "test_the_c_answers_as_the_frozen_python_did",
+})
 
 pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
@@ -304,7 +315,7 @@ def test_the_band_distance_is_pythons_to_the_bit():
         assert sensors.IsObjectFar(tgt) == 0, d
 
 
-# ── against the frozen Python ───────────────────────────────────────────────
+# ── against the frozen Python's recorded answers ────────────────────────────
 
 def _costs():
     """Every sensor-query tally: the kernel's per query, the entries'."""
@@ -317,12 +328,15 @@ def _spent(before, after):
     return [b - a for a, b in zip(before, after)]
 
 
-def test_the_c_answers_as_the_frozen_python_did():
-    """Random scenes (two sets, probes in either, sensors on and off, the
-    dial moved): every band answer and the sensor-query counts it cost."""
-    from tests.helpers import oracle_sensor_bands as oracle
+def test_the_c_answers_as_recorded():
+    """Random scenes (12 scenes of seed 4219: two sets, probes in either,
+    sensors on and off, the dial moved): every band answer and the
+    sensor-query counts it cost, held to the frozen Python's (recorded in
+    tests/fixtures/sensor_vectors.json.gz in hygiene slice 2.10: a stream
+    of 744 labelled answers, each the answer and what it cost)."""
+    wants = bv.Wants("sensor")
     rng = random.Random(4219)
-    ones = asked = 0
+    ones = asked_n = 0
     for scene in range(12):
         s, player, sensors = _player_in_set(rng.choice((0.0, 900.0, 2000.0)))
         other = SetClass()
@@ -340,20 +354,23 @@ def test_the_c_answers_as_the_frozen_python_did():
                                     rng.uniform(-5000.0, 5000.0),
                                     rng.uniform(-900.0, 900.0),
                                     rng.uniform(-900.0, 900.0)))
-        for sen in (sensors, _sensor(2000.0)):   # the second has no owner
-            assert sen.GetSensorRange() == oracle.GetSensorRange(sen)
-            for t in targets:
+        for k, sen in enumerate((sensors, _sensor(2000.0))):   # the second
+            # has no owner
+            assert sen.GetSensorRange() == wants(
+                "GetSensorRange s%d/%d" % (scene, k))
+            for i, t in enumerate(targets):
                 for name in ("IsObjectNear", "IsObjectFar", "IsObjectVisible"):
                     c0 = _costs()
                     got = getattr(sen, name)(t)
-                    c1 = _costs()
-                    want = getattr(oracle, name)(sen, t)
-                    c2 = _costs()
+                    spent = _spent(c0, _costs())
+                    want, want_spent = wants(
+                        "%s s%d/%d t%d" % (name, scene, k, i))
                     assert (got, type(got)) == (want, int), (scene, name)
-                    assert _spent(c0, c1) == _spent(c1, c2), (scene, name)
+                    assert tuple(spent) == want_spent, (scene, name)
                     ones += got
-                    asked += sum(_spent(c0, c1))
-    assert ones > 40 and asked > 400             # not all zero, not free
+                    asked_n += sum(spent)
+    wants.close()
+    assert ones > 40 and asked_n > 400           # not all zero, not free
 
 
 # ── a position read that raises ─────────────────────────────────────────────

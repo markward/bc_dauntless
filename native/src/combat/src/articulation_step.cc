@@ -1,8 +1,9 @@
 // The native articulation step -- see articulation_step.h. Every line is the
 // Python it ports (tick_ship and friends, once engine/appc/articulation.py,
 // deleted there in native App layer Stage 3e Task 11; engine/appc/
-// part_pose.py), operand for operand: the frozen oracle is
-// tests/helpers/oracle_articulation.py. No contraction (platform: the pragma
+// part_pose.py), operand for operand: the frozen oracle's recorded fights
+// are tests/fixtures/fight_articulation_vectors.json.gz. No contraction
+// (platform: the pragma
 // and -ffp-contract=off), Python's min/max (py_min / py_max), libm's pow,
 // sin and cos called alone (py_math.h), and every sum a left-to-right loop
 // from 0.0 (spec §6.5).
@@ -102,8 +103,7 @@ bool pop_transition(ArtShipState& s, const std::string& name) {
     return false;
 }
 
-// The Python articulation.state_for (deleted; frozen in
-// tests/helpers/oracle_articulation.py), read from the fields
+// The Python articulation.state_for (deleted), read from the fields
 // (articulation_step.h).
 int32_t state_for(const Mirror& m, int64_t h, const ObjectRow& o) {
     if (coll_is_warping(m, h)) return static_cast<int32_t>(ArtState::Warp);
@@ -322,8 +322,7 @@ double transition_duration(const RigPart& part, const RigPose& current,
     return part.transition_seconds * f;
 }
 
-// The Python articulation.tick_ship (deleted; frozen in
-// tests/helpers/oracle_articulation.py; articulation_step.h).
+// The Python articulation.tick_ship (deleted; articulation_step.h).
 ArtStepResult step(Mirror& m, int64_t h, double dt) {
     ArtStepResult res;
     const ObjectRow* o = m.object(h);

@@ -8,6 +8,7 @@
 #endif
 
 #include "contacts_refresh.h"
+#include "store_offmain.h"  // THE main-thread test (CPA-53)
 
 #include <Python.h>
 
@@ -260,6 +261,9 @@ PyObject* replaced(PyObject* c, double value) {
 }
 
 py::object refresh(py::object contacts, py::object observer) {
+    // THE MAIN-THREAD RULE first (CPA-53; the hygiene phase, slice 1.3): the
+    // count below is the runtime's.
+    dauntless::host::store_offmain::require_main("contacts_refresh");
     if (observer.is_none()) return contacts;
     const int has = PyObject_IsTrue(contacts.ptr());
     if (has < 0) throw py::error_already_set();
@@ -365,8 +369,9 @@ void install(py::module_& m) {
         return d;
     }, "The §12 count: observers subsystems._get_xyz answered (no ObjectClass).");
     m.def("contacts_refresh_reset_counts", [] {
+        dauntless::host::store_offmain::require_main("contacts_refresh_reset_counts");
         g_python_positions = 0;
-    }, "Zero the count (reset_mission_state).");
+    }, "Zero the count (reset_mission_state). Main thread only, checked first.");
 }
 
 }  // namespace dauntless::host::contacts_refresh

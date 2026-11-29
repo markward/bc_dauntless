@@ -1,14 +1,13 @@
 """The published-pose buffer (native motion phase 2, Task 6).
 
 The motion stage's last act (``native_motion.tick_all_ship_motion``, kernel
-M's or the frozen oracle's stage) copies every ship row's pose and ``_velocity`` into a native
+M's stage) copies every ship row's pose and ``_velocity`` into a native
 buffer tagged with the stage's tick number. Nothing reads it in play yet.
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
-from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -24,12 +23,10 @@ from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import native_motion  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
-from tests.helpers import oracle_motion  # noqa: E402
 from tests.unit.test_native_motion_driver import (  # noqa: E402
     DT, _drifting, _fly, _set, _ship)
 import _dauntless_host as _th  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
-from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -127,19 +124,6 @@ def _assert_all_fields(ship, buf):
     for g, w in zip(got, want):
         assert len(g) == len(w)
         assert [x.hex() for x in g] == [x.hex() for x in w]
-
-
-def test_published_with_the_oracle_installed_too(monkeypatch):
-    _, a, b = _scene()
-    nm.reset()
-    oracle_motion.install(monkeypatch)
-    native_motion.tick_all_ship_motion(DT)
-    tick, buf = _published()
-    assert tick == 1
-    assert nm.counts()["native_calls"] == 0
-    assert len(buf) == 2
-    for s in (a, b):
-        _assert_all_fields(s, buf)
 
 
 def test_a_warp_row_publishes_its_flight_pose():

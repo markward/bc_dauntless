@@ -152,7 +152,7 @@ def test_the_charger_closes_at_its_scripted_speed():
 
 
 # Object-id bases for the head-on sweep: 32 consecutive strides of 97, which
-# cover all 16 _phase_factor buckets several times over (~10 s for both runs).
+# cover all 16 phase-factor buckets several times over (~10 s for both runs).
 HEAD_ON_SWEEP_BASES = [10_000_000 + 97 * i for i in range(32)]
 
 
@@ -161,7 +161,7 @@ def _head_on_closest(delay, base, monkeypatch, pin):
 
     Pins the two things the outcome depends on besides the cadence, so a pair
     of runs differs ONLY in the cadence: the object-id base (each ship's first
-    reschedule phase, ai_optimized._phase_factor) and the
+    reschedule phase, aitree.cc phase_factor) and the
     TGPoint3_GetRandomUnitVector stream the SDK scan draws its 8 flee
     directions from. Unrewound, the stream alone swings a run by +-20 GU.
     """
@@ -294,7 +294,7 @@ def test_scans_do_not_all_land_on_the_same_tick():
     reschedules as `game_time + interval`, so the cadence is a pure PERIOD with
     no phase: ships that are ever due together stay due together forever, and
     ships spawned in the same frame start that way. Before the first-schedule
-    phase offset (ai_optimized._phase_factor) this scene measured
+    phase offset (aitree.cc phase_factor) this scene measured
     [8,0,0,...,0,8,0,...] -- the MEAN dropped 15x but the per-tick PEAK was
     unchanged, so the frame-time spike the cadence exists to flatten survived
     intact.
@@ -350,7 +350,7 @@ def test_a_converging_crowd_never_overlaps_with_the_cadence_live():
 
 
 # The id-counter bases the sweep pins, one run per base. Each ship's first
-# evasion reschedule is offset by ai_optimized._phase_factor, a hash of its
+# evasion reschedule is offset by aitree.cc phase_factor, a hash of its
 # object id, and object ids come off ONE process-wide counter
 # (engine.core.ids._counter) -- so the phases a crowd lands on are set by how
 # many objects existed before it.
@@ -401,7 +401,7 @@ def test_the_cadence_pays_for_itself_and_costs_no_separation(pinned_id_counter):
 
     Why a sweep: this used to be ONE slow/fast pair at whatever phases the
     crowd happened to get, and those phases come from the global object-id
-    counter (ai_optimized._phase_factor hashes GetObjID()) -- i.e. from how
+    counter (aitree.cc phase_factor hashes GetObjID()) -- i.e. from how
     many tests ran before it. Pinned (system-frames Plan 3 Task 6, fix round
     2) the slow run is identical at every phase (3506 scans, closest 65.2 GU),
     while the fast run's closest approach is a DISTRIBUTION -- over 41 bases:

@@ -1,12 +1,13 @@
 """The damage kinds' frozen entry contract (native damage fix round after
 the Task 1-2 review, ruling I4).
 
-Task 3 reproduces this Python reference natively and compares the two arms'
-entries kind by kind, in order, so the entries must encode natively:
+Task 3 reproduced this Python reference natively (its entries are now held
+to tests/fixtures/apply_hit_vectors.json.gz kind by kind, in order), so the
+entries must encode natively:
 
 * every operand is an object reference (a mirror handle natively), a
-  double, an int code or a bool -- with the same Python types in both arms
-  once delivered, so the comparison is exact without a normalisation layer;
+  double, an int code or a bool -- with the same Python types once
+  delivered, so the comparison is exact without a normalisation layer;
 * each kind has ONE layout (effect_queue.OPERANDS, the C++
   effect_kind_operands), and the code operands are named constants shared
   with C++ (combat_effect_codes);
@@ -14,7 +15,7 @@ entries kind by kind, in order, so the entries must encode natively:
   weapon code and points spelled as xyz, with a flag for the hit point
   standing in for the shield point (DM H14);
 * ONE gone-object rule: an entry whose subject (its ship, a subsystem's
-  ship) is gone at delivery is skipped the same way in both arms.
+  ship) is gone at delivery is skipped.
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
@@ -43,6 +44,8 @@ from engine.appc.subsystems import (HullSubsystem, RepairSubsystem,  # noqa: E40
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import event_posts  # noqa: E402
+from tests.helpers import contract_vectors as cv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 
 _PY_TYPES = {"D": float, "I": int, "B": bool}
 
@@ -147,6 +150,47 @@ def _assert_fits(kind, ops):
             assert type(v) is want, where
 
 
+def _labelled(ship, kind, ops):
+    """An entry with its objects by label (the ship, its sensor, None) and
+    every other operand as itself: what a recorded entry holds."""
+    sensor = ship.GetSensorSubsystem()
+
+    def label(v):
+        if v is None or type(v) in (float, int, bool):
+            return v
+        if v is ship:
+            return {"obj": "ship"}
+        if v is sensor:
+            return {"obj": "sensor"}
+        raise AssertionError("an entry operand with no label: %r" % (v,))
+    return [eq.KIND_NAMES[kind], [label(v) for v in ops]]
+
+
+def _as_delivered(kind, ops):
+    """A native entry's operands as delivery reads them: a reference or a
+    held object with no object (-1) is None (_as_native's inverse)."""
+    return [None if letter in "RH" and type(v) is int and v == -1 else v
+            for letter, v in zip(eq.OPERANDS[kind], ops)]
+
+
+def _unlabelled(ship, entries):
+    """Recorded entries back as (kind, operands), labels to objects."""
+    objs = {"ship": ship, "sensor": ship.GetSensorSubsystem()}
+    by_name = {v: k for k, v in enumerate(eq.KIND_NAMES)}
+    out = []
+    for name, ops in entries:
+        vals = []
+        for v in ops:
+            if isinstance(v, dict):
+                vals.append(objs[v["obj"]])
+            elif isinstance(v, list):
+                vals.append(float.fromhex(v[1]))
+            else:
+                vals.append(v)
+        out.append((by_name[name], vals))
+    return out
+
+
 # ── One layout, one set of codes, in both languages ──────────────────────────
 
 def test_the_layouts_are_the_native_ones():
@@ -174,36 +218,45 @@ def test_the_code_operands_are_the_native_constants():
 
 # ── Python's entries fit the layout exactly (types included) ─────────────────
 
-def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
-                                                           monkeypatch):
-    # PYTHON's entries: the Python damage arm -- the path a call the native
-    # chain refuses takes -- with the native hit and DamageSystem refusing
-    # (a native entry carries mirror handles, not objects). The condition
-    # write has no Python body since C runtime phase 2 Task 9: its entries
-    # (COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS) are the native
-    # chain's, re-posted as such.
-    from tests.helpers.k1_fight import refuse_native_damage
-    refuse_native_damage(monkeypatch)
-    ship = _ship()
-    scratch_set.AddObjectToSet(ship, "Keldon")
-    ship.SetSplashDamage(10.0, 1.0)
-    _check(ship.GetHull().GetCombinedPercentageWatcher())
-    _check(ship.GetSensorSubsystem().GetConditionWatcher())
-    # An int damage, int coordinates: the entries still carry doubles. By
-    # attribute: the reference arm's entry (the frozen oracle).
+def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set):
+    # The hit's own entries (HIT_PRESENT, WEAPON_HIT) as PYTHON's: the
+    # Python damage arm's (the deleted frozen oracle of combat._apply_hit,
+    # oracle_apply_hit.py, with the native hit and DamageSystem refusing),
+    # recorded (565eebbce, at 21b02c99b: tests/fixtures/
+    # apply_hit_vectors.json.gz, this test's case; objects by label). The C
+    # hit's entries must equal them, a None reference delivered as None.
+    # The condition write has no Python body since C runtime phase 2 Task
+    # 9: its entries (COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS) are
+    # the native chain's, re-posted as such.
+    from tests.helpers import beam_vectors as bv
     from engine.appc import combat
-    combat.apply_hit(ship, 5000, TGPoint3(0, 10, 0), source=None,
-                     weapon_type="torpedo", normal=TGPoint3(0, 1, 0))
-    taken = _h.combat_effect_take()
+
+    def hit():
+        ship = _ship()
+        scratch_set.AddObjectToSet(ship, "Keldon")
+        ship.SetSplashDamage(10.0, 1.0)
+        _check(ship.GetHull().GetCombinedPercentageWatcher())
+        _check(ship.GetSensorSubsystem().GetConditionWatcher())
+        # An int damage, int coordinates: the entries still carry doubles.
+        combat.apply_hit(ship, 5000, TGPoint3(0, 10, 0), source=None,
+                         weapon_type="torpedo", normal=TGPoint3(0, 1, 0))
+        return ship, _h.combat_effect_take()
+
+    want = bv.reference("apply_hit", bv.case_name())
+    ship, taken = hit()
     kinds = {k for k, _n, _ops in taken}
     assert kinds == {eq.COND_WATCH, eq.SUBSYS_EVENT, eq.REPAIR_ADD,
                      eq.ZERO_CROSS, eq.HIT_PRESENT, eq.WEAPON_HIT}
-    assert {k for k, native, _ops in taken if native} == {
-        eq.COND_WATCH, eq.SUBSYS_EVENT, eq.REPAIR_ADD, eq.ZERO_CROSS}
-    for kind, native, ops in taken:
-        if native:
-            _as_native(kind, ops)
+    assert all(native for _k, native, _ops in taken)
+    got = [_labelled(ship, kind, _as_delivered(kind, ops))
+           for kind, _native, ops in taken
+           if kind in (eq.HIT_PRESENT, eq.WEAPON_HIT)]
+    assert cv.dumps(fv.canonical(got)) == cv.dumps(want)   # types too
+    for kind, _native, ops in taken:
+        if kind in (eq.HIT_PRESENT, eq.WEAPON_HIT):
             continue
+        _as_native(kind, ops)
+    for kind, ops in _unlabelled(ship, want):     # Python's, as recorded
         _assert_fits(kind, ops)
         eq.post(kind, *ops)
     # SPLASH's delivery is native (C runtime phase 2 Task 12): the drain's

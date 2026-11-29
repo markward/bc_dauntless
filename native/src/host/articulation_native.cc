@@ -2741,6 +2741,7 @@ PyObject* py_set_leaf_model(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
 // art_set_mount_part(leaf, point, name): an authored point's answer, as
 // the model would have given it (the table pushed by hand).
 PyObject* py_set_mount_part(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (main_only_door("art_set_mount_part") < 0) return nullptr;  // first (slice 1.3)
     if (nargs != 3) {
         PyErr_SetString(PyExc_TypeError, "art_set_mount_part(leaf, point, name)");
         return nullptr;
@@ -2780,6 +2781,7 @@ PyObject* py_mount_parts(PyObject*, PyObject*) {
 // art_attribution_forget(models=True, mounts=True, boxes=False): the
 // conftest's per-test reset of the process-lifetime caches.
 PyObject* py_attribution_forget(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kw) {
+    if (main_only_door("art_attribution_forget") < 0) return nullptr;  // first (slice 1.3)
     static const char* const names[] = {"models", "mounts", "boxes", "leaf", nullptr};
     PyObject* a[4];
     if (parse("art_attribution_forget", args, nargs, kw, names, 0, a) < 0) return nullptr;

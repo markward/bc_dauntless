@@ -50,7 +50,7 @@ def _galaxy_like_ship():
 #
 # BC's ImpulseEngineSubsystem::GetMaxSpeed multiplies by the slider fraction
 # (+0x90, GetPowerPercentageWanted) — not by received/normal power. See
-# tests/helpers/impulse_oracle.py impulse_output_fraction (impulse.cc's walk).
+# impulse.cc's walk (native/src/combat/include/dauntless/combat/impulse.h).
 
 def test_boost_power_raises_commanded_speed():
     """At the slider's 125 % ceiling, level-9 throttle targets 1.25 × MaxSpeed.

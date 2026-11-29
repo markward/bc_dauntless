@@ -8,12 +8,11 @@ the motion stage) reports its real acceleration, and kernel M writes back an
 acceleration only when it changed (a drifting or immobile row appends no
 write, as before the motion law).
 
-Every scene runs with kernel M and with the frozen oracle installed
-(tests/helpers/oracle_motion.py, the Python reference); both must report
-the same.
+Every scene runs with kernel M (its Python-stage arm, the frozen oracle
+installed, went with the oracle: C runtime phase 2 hygiene slice 2.8; the
+recorded motion vectors hold kernel M's acceleration to Python's).
 """
 from tests.helpers import sub_members as _sm
-from tests.helpers import obj_members
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
@@ -40,28 +39,18 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem,
 )
 from engine.core.game import Game, _set_current_game  # noqa: E402
-from tests.helpers import oracle_motion  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
-#: The arms: kernel M, and the frozen oracle installed (the Python stage).
-ON, OFF = "native", "python"
-ARMS = pytest.mark.parametrize("env", [ON, OFF], ids=["native", "python"])
-
-
-#: The test's monkeypatch, for _arm's oracle install (undone at teardown).
-_MP = []
 
 
 @pytest.fixture(autouse=True)
-def _clean(monkeypatch):
+def _clean():
     _set_current_game(None)
     App.g_kSetManager._sets.clear()
     nc.reset()
     nc.configure({})
-    _MP[:] = [monkeypatch]
     yield
-    del _MP[:]
     App.g_kSetManager._sets.clear()
     nc.reset()
     _set_current_game(None)
@@ -107,11 +96,9 @@ def _ship(name, pSet, pos=(0.01, 0.02, -0.005), engine=True):
     return ship
 
 
-def _arm(env):
-    """Counts zeroed; OFF: the frozen oracle flies the motion stage."""
+def _arm():
+    """Counts zeroed."""
     nm.reset()
-    if env == OFF:
-        oracle_motion.install(_MP[0])
 
 
 def _accel(ship):
@@ -125,12 +112,11 @@ def _norm(v):
 
 # ── The law's step ───────────────────────────────────────────────────────────
 
-@ARMS
-def test_straight_line_acceleration_is_the_law_step(env):
+def test_straight_line_acceleration_is_the_law_step():
     """From rest at full impulse the MaxAccel cap binds: one tick's
     acceleration is the nose times 1.5."""
     ship = _ship("Galaxy", _set())
-    _arm(env)
+    _arm()
     assert ship.GetImpulseEngineSubsystem().GetMaxAccel() == 1.5
     # The law's direction is the nose unitized (the scene's rotation axis
     # is not quite unit, so neither is the column).
@@ -143,12 +129,11 @@ def test_straight_line_acceleration_is_the_law_step(env):
         assert abs(got - want) < 1e-12
 
 
-@ARMS
-def test_external_velocity_write_gives_no_spike(env):
+def test_external_velocity_write_gives_no_spike():
     """A direct `_current_speed` write (a warp drop-out) re-seeds the vector;
     the next tick's acceleration is the law's, never the jump over dt."""
     ship = _ship("Galaxy", _set())
-    _arm(env)
+    _arm()
     ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     for _ in range(5 * 60):
         native_motion.tick_all_ship_motion(DT)
@@ -158,8 +143,7 @@ def test_external_velocity_write_gives_no_spike(env):
     assert _norm(_accel(ship)) <= 1.5 + 1e-9
 
 
-@ARMS
-def test_drift_and_immobile_rows_report_zero(env):
+def test_drift_and_immobile_rows_report_zero():
     pSet = _set()
     drifter = _ship("Drifter", pSet)
     drifter.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
@@ -171,7 +155,7 @@ def test_drift_and_immobile_rows_report_zero(env):
     anchor.SetStatic(1)
     anchor.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     anchor.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
-    _arm(env)
+    _arm()
     native_motion.tick_all_ship_motion(DT)
     # The drifter really is drifting on its snapshot velocity.
     assert ship_members.get(drifter, '_drift_velocity') is not None
@@ -217,7 +201,7 @@ def test_player_helm_records_controller_acceleration():
     player = _ship("Player", _set())
     App.Game_SetCurrentPlayer(player)
     assert App.Game_GetCurrentPlayer() is player
-    _arm(ON)
+    _arm()
     pc = _PlayerControl()
     reader = _Reader()
     reader.pressed_once.add(reader.keys.KEY_9)
@@ -240,7 +224,7 @@ def _helm_after_powered_tick(monkeypatch=None):
     _set_current_game(Game())
     player = _ship("Player", _set())
     App.Game_SetCurrentPlayer(player)
-    _arm(ON)
+    _arm()
     pc = _PlayerControl()
     reader = _Reader()
     reader.pressed_once.add(reader.keys.KEY_9)

@@ -19,13 +19,15 @@ value the row cannot hold (a string life time) raises TypeError at the
 assignment.
 
 ``DamageableObject.IsDead`` / ``IsDying`` / ``GetLifeTime`` are fixed-function
-C getters (native/src/host/methods/object.def); their bodies are frozen in
-tests/helpers/oracle_app_getters.py (``DEATH_GETTERS``) and the differential
-compares them in the four modes of spec §2.2 (configured; pre-configure;
-row-less; deferred: built before configure(), then configured).
+C getters (native/src/host/methods/object.def); their frozen bodies'
+outcomes (tests/helpers/oracle_app_getters.py ``DEATH_GETTERS``, deleted by
+hygiene slice 2.11) are recorded in tests/fixtures/getter_vectors.json.gz
+(tests/helpers/answer_stream.py) and the differential holds the C to them
+in the four modes of spec §2.2 (configured; pre-configure; row-less;
+deferred: built before configure(), then configured).
 """
 from tests.helpers import sub_members as _sm
-from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import operator
 
@@ -37,21 +39,26 @@ from engine.appc import c_getters
 from engine.appc import native_combat as nc
 from engine.appc import objects
 from engine.appc.objects import DamageableObject, LIFETIME_UNSET
-from tests.helpers import oracle_app_getters as oracle
-from tests.helpers.rowless import forget_row
+from tests.helpers import answer_stream as ans
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
 from tests.unit.test_stage4b_row_getters import (
-    _MODES, _build, _outcome, _python_calls, _same)
+    _MODES, _build, _outcome, _python_calls)
 from tests.helpers import obj_members  # noqa: E402
 
-_NAMES = tuple(oracle.DEATH_GETTERS)
+_NAMES = ("IsDead", "IsDying", "GetLifeTime")
 _FIELDS = ("_dead", "_dying", "_life_time")
 _NAN = float("nan")
 _T = objects.DYING_THRESHOLD
 _LIVES = (LIFETIME_UNSET, _T, math.nextafter(_T, 0.0),
           math.nextafter(_T, math.inf), _NAN, -_NAN, math.inf, -math.inf,
           0.0, -0.0, 5.0, 5, True)
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen bodies' recorded outcomes, one stream per test."""
+    yield from ans.stream(request, "getter", "getter")
 
 
 def _ship():
@@ -64,13 +71,13 @@ def _slot(o):
 
 
 def _assert_same(obj, name, where):
-    py = _outcome(oracle.DEATH_GETTERS[name], obj)
+    py = ans.want(name)
     got = None
     for how, call in (("method", operator.methodcaller(name)),
                       ("bound", lambda o: getattr(o, name)()),
                       ("unbound", lambda o: getattr(DamageableObject, name)(o))):
         c = _outcome(call, obj)
-        assert _same(c, py), (where, name, how, c, py)
+        assert ans.canon(c) == py, (where, name, how, c, py)
         if got is None:
             got = c
     return got
@@ -276,14 +283,12 @@ def test_the_threshold_is_objects_global_at_call_time(threshold, monkeypatch):
     s = _ship()
     obj_members.put(s, _life_time=7.0)
     monkeypatch.setattr(objects, "DYING_THRESHOLD", threshold)
-    monkeypatch.setattr(oracle, "DYING_THRESHOLD", threshold)
     _assert_same(s, "IsDying", threshold)
 
 
 def test_a_deleted_threshold_is_a_name_error(monkeypatch):
     s = _ship()
     monkeypatch.delattr(objects, "DYING_THRESHOLD")
-    monkeypatch.delattr(oracle, "DYING_THRESHOLD")
     got = _assert_same(s, "IsDying", "deleted")
     assert got[:2] == ("raise", NameError), got
     obj_members.put(s, _dying=True)

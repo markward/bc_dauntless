@@ -11,7 +11,8 @@ file pins those values class by class (``test_a_fresh_record_holds_the_old_
 chains_inits``: with tests/helpers/p2_ai_scenes.py's ``fresh`` cases, the
 behaviour replacement of the retired representation vector
 ``ai_row_init_vectors``), the hook kinds, the ship keep, a subclass that
-fills its dict first, the off-main refusal and the class release.
+fills its dict first, the off-main refusal, the class release and, on a
+built stock tree, every record's hook kind and instance flags.
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
@@ -24,7 +25,6 @@ import _dauntless_host as _h
 
 from engine.appc import ai
 from engine.appc import native_combat as nc
-from tests.helpers import method_flag_oracle as oracle
 from engine.appc.ai import (ArtificialIntelligence, BuilderAI, ConditionalAI,
                             ConditionScript, PlainAI, PreprocessingAI,
                             PriorityListAI, RandomAI, SequenceAI, TGCondition)
@@ -224,49 +224,12 @@ def test_reset_lets_go_of_a_class_a_plan_saw():
     assert ref() is None
 
 
-# ── The hooks and method flags the R3 projection cannot see (A2 review M1) ──
-# R3's projection drops every row key Task A2 added, so the hook kinds, the
-# focus / activate flags and the moved names' writes are pinned here,
-# against today's per-class rules, for fresh rows and the FedAttack /
-# NonFedAttack built trees.
 
-def _want_cond_hook(cls):
-    names = ("SetActive", "SetInactive")
-    for k, owner in enumerate((TGCondition, ConditionScript)):
-        if all(oracle._class_attr(cls, n) is owner.__dict__[n] for n in names):
-            return k
-    return 2
-
-
-def _focus_instance(n):
-    """aitree's focus_instance_of: `_script_instance` when not None, else
-    `_preprocessing_instance`."""
-    inst = getattr(n, "_script_instance", None) if isinstance(
-        n, PlainAI) else None
-    if inst is None and isinstance(n, PreprocessingAI):
-        inst = n._preprocessing_instance
-    return inst
-
-
-def _check_row_flags(o):
-    row = _h.combat_dump(_slot(o))
-    if isinstance(o, TGCondition):
-        assert row["cond_hook"] == _want_cond_hook(type(o))
-        assert row["cond_active"] == int(o._active)
-        inst = o._instance if isinstance(o, ConditionScript) else None
-        assert row["cond_inst_set"] == (inst is not None)
-        assert row["cond_inst_addr"] == (0 if inst is None else id(inst))
-        assert row["cond_inst_activate"] == oracle._method_flag(inst, "Activate")
-        assert row["cond_inst_deactivate"] == oracle._method_flag(
-            inst, "Deactivate")
-        return
-    focus = _focus_instance(o)
-    assert row["ain_focus_got"] == oracle._method_flag(focus, "GotFocus")
-    assert row["ain_focus_lost"] == oracle._method_flag(focus, "LostFocus")
-    script = o._script_instance if isinstance(o, PlainAI) else None
-    assert row["ain_script_inst_set"] == (script is not None)
-    assert row["ain_script_inst_addr"] == (0 if script is None else id(script))
-
+# ── A built tree's records: the hook kinds and the instance flags ────────────
+# A fresh record's are pinned above (test_the_rows_carry_the_hook_kinds), by
+# tests/unit/test_ai_node_rows.py's test_conditions_have_a_condition_row and
+# by tests/unit/test_stage910_method_flags.py's *_lives_in_the_row tests;
+# here every record of a stock tree the SDK built and activated.
 
 @pytest.fixture
 def _game():
@@ -286,3 +249,69 @@ def _game():
     _set_current_game(None)
     App.g_kSetManager._sets.clear()
 
+
+def _focus_instance(n):
+    """aitree's focus_instance_of: `_script_instance` when not None, else
+    `_preprocessing_instance`."""
+    inst = n._script_instance if isinstance(n, PlainAI) else None
+    if inst is None and isinstance(n, PreprocessingAI):
+        inst = n._preprocessing_instance
+    return inst
+
+
+def _flag(value, name):
+    """The C method flag (ai_mutators.cc `method_flag`)."""
+    return _h._test_method_flags(value, name)[0]
+
+
+@pytest.mark.parametrize("module", ("AI.Compound.FedAttack",
+                                    "AI.Compound.NonFedAttack"))
+def test_a_built_trees_hook_kinds_and_flags_follow_its_instances(
+        _game, module):
+    """A condition's hook is its kind's (TGCondition 0, ConditionScript 1)
+    and its instance's presence, address and Activate / Deactivate flags are
+    its `_instance`'s; a node's focus flags are its focus instance's and its
+    script instance's presence and address its `_script_instance`'s."""
+    import importlib
+    from engine.appc import ai_driver
+    from tests.helpers import sdk_ai_world
+    sdk_ai_world.retire_previous_side()
+    (ours,), _target = sdk_ai_world.world()
+    tree = importlib.import_module(module).CreateAI(ours, "Target")
+    ai_driver._activate_builder(tree)
+    nodes = tree.GetAllAIsInTree()
+    conds = [c for n in nodes if isinstance(n, ConditionalAI)
+             for c in n.GetConditions()]
+    kinds = {type(o).__name__ for o in nodes + conds}
+    assert {"PlainAI", "ConditionalAI", "PreprocessingAI",
+            "ConditionScript"} <= kinds, kinds
+    for c in conds:
+        row = _h.combat_dump(_slot(c))
+        inst = c._instance if isinstance(c, ConditionScript) else None
+        assert row["cond_hook"] == (1 if isinstance(c, ConditionScript)
+                                    else 0), c
+        assert row["cond_inst_set"] == (inst is not None), c
+        assert row["cond_inst_addr"] == (0 if inst is None else id(inst)), c
+        assert row["cond_inst_activate"] == _flag(inst, "Activate"), c
+        assert row["cond_inst_deactivate"] == _flag(inst, "Deactivate"), c
+    for n in nodes:
+        row = _h.combat_dump(_slot(n))
+        focus = _focus_instance(n)
+        assert row["ain_focus_got"] == _flag(focus, "GotFocus"), n
+        assert row["ain_focus_lost"] == _flag(focus, "LostFocus"), n
+        if isinstance(n, PlainAI):
+            script = n._script_instance
+            assert row["ain_script_inst_set"] == (script is not None), n
+            assert row["ain_script_inst_addr"] == (
+                0 if script is None else id(script)), n
+    # Not vacuous: the trees hold instances with each kind of flag.
+    assert any(_focus_instance(n) is not None for n in nodes)
+    assert any(c._instance is not None for c in conds)
+    got = {_h.combat_dump(_slot(n))["ain_focus_got"] for n in nodes}
+    lost = {_h.combat_dump(_slot(n))["ain_focus_lost"] for n in nodes}
+    act = {_h.combat_dump(_slot(c))["cond_inst_activate"] for c in conds}
+    assert got == {0, 1} and lost == {0, 1}, (got, lost)
+    # FedAttack's conditions include ConditionTimer (an Activate); none of
+    # NonFedAttack's defines one.
+    assert act == ({0, 1} if module.endswith(".FedAttack") else {0}), act
+    del tree, nodes, conds

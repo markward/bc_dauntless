@@ -3,13 +3,13 @@ headless fight (native weapon state, Task 6; spec
 docs/superpowers/specs/2026-11-02-native-weapon-state-design.md §5, plan
 docs/superpowers/plans/2026-11-02-native-weapon-state.md Review Focus 4).
 
-Two fresh loads of combat_stress -- the Python reference (the oracle arm,
-``k1_fight.ORACLE``: native combat on, with K0's frozen oracle,
-tests/helpers/oracle_k0.py, stepping every weapon where the engine runs K0,
-and K2 / K3 / K4's oracles theirs; native App layer Stage 3b, Task 5) and
-native (K0 steps every weapon from the mirror; K1 / K2 / K3 run the fight
-around it) -- get the same seeded
-stream of operations through public calls: the K1 differential's fight
+A fresh load of combat_stress, native (K0 steps every weapon from the
+mirror; K1 / K2 / K3 run the fight around it), is held to the recorded
+fight of the Python reference (the reference arm, K0's frozen oracle
+stepping every weapon where the engine runs K0 and K2 / K3 / K4's oracles
+theirs, recorded at 11fc54a23 while the two agreed:
+tests/fixtures/fight_k0_vectors.json.gz, hygiene slice 2.3). It gets a
+seeded stream of operations through public calls: the K1 differential's fight
 (tests/helpers/k1_fight.py, whose scene this
 extends) plus the writes K0's inputs see: charges set (NaN and -0.0
 included), banks refilled, tractors drained, tubes fired, unloaded and
@@ -19,7 +19,7 @@ shortened and every pulse cannon's watcher carries a range check (as
 Conditions/ConditionPulseReady registers one), so tubes reload and watchers
 post ET_CHARGE_TOGGLE inside the run.
 
-After every tick, every weapon's charging and reload state is compared by
+After every tick, every weapon's charging and reload state is held by
 .hex() with its type (`_charge_level`, `_firing`, `_depleted`,
 `_beam_on_countdown`, `_cooldown_remaining`, `_num_ready`, both slot lists,
 the watcher's value) and by IDENTITY (whether each slot list and the
@@ -70,6 +70,7 @@ from engine.appc import sensor_contacts
 from tests.helpers import bc_assets, effect_split
 from tests.helpers.k0_fight import charge_toggle_type
 from tests.helpers.k3_fight import check_weapon_state_paths
+from tests.helpers import fight_vectors as fv
 from tests.helpers import k1_fight as k1d
 from tests.helpers.attr_view import AttrView
 
@@ -296,7 +297,7 @@ class _K0Scene(k1d._Scene):
         import random
         # The fight's damage only (as k1_fight.Scene.run, Stage 7a: the
         # mirror is live through the load, so the load's own condition
-        # writes count natively in both arms).
+        # writes count natively).
         dmg_base = nc.damage_counts()
         rng = random.Random(k1d.SEED)
         while self.tick < ticks:
@@ -345,52 +346,69 @@ MID_OPS = tuple(k for k in OPS if k not in (
     "reload", "player_torps", "tube_fire", "tube_dec", "tube_set"))
 
 
-def _both(monkeypatch, ticks_per_frame, seed, ops=OPS, mid_ops=MID_OPS,
-          ticks=TICKS):
-    runs = []
-    for env in (k1d.ORACLE, k1d.ON):
-        with monkeypatch.context() as mp:
-            mp.setattr(k1d, "SEED", seed)
-            scene = _K0Scene(mp, env)
-            runs.append(scene.run(ticks_per_frame, ops, mid_ops,
-                                  ticks=ticks))
-    ref, nat = runs
-    _compare(ref, nat)
-    return ref, nat
+def _fight(monkeypatch, env, ticks_per_frame, seed, ops, mid_ops, ticks):
+    with monkeypatch.context() as mp:
+        mp.setattr(k1d, "SEED", seed)
+        scene = _K0Scene(mp, env)
+        return scene.run(ticks_per_frame, ops, mid_ops, ticks=ticks)
 
 
-def _compare(ref, nat):
-    # K1's record, every event, the presentation; fire control is native in
-    # both arms (fire control native only, M9).
-    k1d._compare(ref, nat)
-    assert len(ref.k0_log) == len(nat.k0_log) == ref.tick
-    for tick, ((now_a, a), (now_b, b)) in enumerate(
-            zip(ref.k0_log, nat.k0_log), start=1):
-        assert now_a.hex() == now_b.hex(), tick
-        for x, y in zip(a, b):
-            assert x == y, "tick %d differs:\n python %r\n native %r" % (
-                tick, x, y)
-    assert ref.k0_events == nat.k0_events
-    for i, (x, y) in enumerate(zip(ref.k0_produced, nat.k0_produced)):
-        assert x == y, "production %d differs:\n python %r\n native %r" % (
-            i, x, y)
-    assert len(ref.k0_produced) == len(nat.k0_produced)
+def _typed(scene, rows):
+    """Event rows with ET_CHARGE_TOGGLE by name: its number is allocated at
+    Conditions.ConditionPulseReady's import (App.Game_GetNextEventType), so
+    it depends on what the process imported first. Every other type in the
+    fight is an App constant, kept by value."""
+    return [("ET_CHARGE_TOGGLE",) + tuple(r[1:]) if r[0] == scene.toggle
+            else r for r in rows]
 
 
-def _check_native_ran(ref, nat, ticks=TICKS):
-    """K0 ran every tick in the native arm (never in the reference, whose
-    oracle stood in for it), with each of its records, and the fight
+def _trace(scene):
+    """K1's record, every event (ET_CHARGE_TOGGLE by name: _typed), the
+    queued rows, the presentation calls (k3_fight.compare_calls' view), and
+    K0's own: per tick the clock and every weapon's state, the K0 events and
+    the launches with their ships' state."""
+    tr = fv.Trace()
+    tr.per_tick("row", scene.log)
+    tr.stream("events", _typed(scene, scene.events), 3)
+    tr.stream("queued", _typed(scene, scene.queued.rows), 3)
+    tr.calls(scene.calls)
+    tr.per_tick("k0", scene.k0_log)
+    tr.stream("k0_events", scene.k0_events, 3)
+    tr.stream("k0_produced", scene.k0_produced, 2)
+    return tr
+
+
+def _native(monkeypatch, case, ticks_per_frame, seed, ops=OPS,
+            mid_ops=MID_OPS, ticks=TICKS):
+    """The native fight, held to `case` of
+    tests/fixtures/fight_k0_vectors.json.gz: the reference arm's fight (K0's
+    frozen oracle and the other kernels') recorded at 11fc54a23 while the
+    two agreed (tests/helpers/fight_vectors.py; replay only)."""
+    got = {}
+
+    def live():
+        got["nat"] = _fight(monkeypatch, k1d.ON, ticks_per_frame, seed, ops,
+                            mid_ops, ticks)
+        return _trace(got["nat"])
+
+    fv.hold("k0", case, live)
+    nat = got["nat"]
+    k1d.check_arm(nat)
+    return nat
+
+
+def _check_native_ran(nat, ticks=TICKS):
+    """K0 ran every tick (with each of its records), and the fight
     produced every event compared."""
     c = nat.counts
+    assert len(nat.k0_log) == nat.tick == ticks
     check_weapon_state_paths(c)
-    assert ref.counts["k0_steps"] == 0, ref.counts
     # Banks were stopped (depleted, or by the op stream) with their loops
     # playing, and those stops compared.
-    assert effect_split.stops(ref.queued) > 0, ref.queued.rows[:20]
-    # The owned watchers fired under the observer in both arms (it was not
-    # lost to a clear: effect_split.Queued owned_fires; T20 slice 20-Xb).
-    assert ref.queued.owned_fires > 0 and nat.queued.owned_fires > 0, (
-        ref.queued.owned_fires, nat.queued.owned_fires)
+    assert effect_split.stops(nat.queued) > 0, nat.queued.rows[:20]
+    # The owned watchers fired under the observer (it was not lost to a
+    # clear: effect_split.Queued owned_fires; T20 slice 20-Xb).
+    nat.queued.assert_observed(owned=True)
     assert c["k0_records"]["DONE"] == ticks, c["k0_records"]
     # K0 returns only DONE (Stage 3b; combat fire events Task 4): the
     # stops, reloads and watcher lines are logged with their entries, and
@@ -404,35 +422,33 @@ def _check_native_ran(ref, nat, ticks=TICKS):
     assert entries["TORPEDO_RELOAD"] == logged["reload"], c
     assert entries["WATCH"] == logged["watch"], c
     assert 0 < entries["LOOP_STOP"] <= logged["deplete_stop"], c
-    # Every reload posted, both arms: each one K0's (no reload hand-back).
-    reloads = sum(1 for e in ref.k0_events if e[0] == "reload")
+    # Every reload posted: each one K0's (no reload hand-back).
+    reloads = sum(1 for e in nat.k0_events if e[0] == "reload")
     assert reloads == logged["reload"], (reloads, logged)
-    kinds = {e[0] for e in ref.k0_events}
+    kinds = {e[0] for e in nat.k0_events}
     assert kinds == {"reload", "charge_toggle", "fired"}, kinds
-    assert {e[0] for e in ref.k0_produced} == {"fired"}, ref.k0_produced[:5]
+    assert {e[0] for e in nat.k0_produced} == {"fired"}, nat.k0_produced[:5]
     # Launches posted by ops (an op's StartFiring, a hand tube_fire) and by
     # the tick's step alike.
-    assert {e[3] for e in ref.k0_produced} == {"op", "step"}, \
-        ref.k0_produced[:5]
-    # Both arms queued their weapon events and delivered them at the tick
-    # boundary: the oracle arm runs with native combat on, so the tick's
-    # scope is open around its oracle steps as around the kernels.
-    for arm in (ref, nat):
-        e = arm.effects
-        assert e["delivered"] > e["damage"], e
-        assert e["skipped_gone"] == e["failed"] == 0, e
-        assert arm.scopes.opened == ticks, arm.scopes.opened
-    # The odd charges were written, and kept ones reached the comparison.
-    assert set(ref.odd) == {"nan", "-0.0", "0.0"}, ref.odd
-    states = [s for _now, row in ref.k0_log for s in row]
+    assert {e[3] for e in nat.k0_produced} == {"op", "step"}, \
+        nat.k0_produced[:5]
+    # The weapon events were queued and delivered at the tick boundary.
+    e = nat.effects
+    assert e["delivered"] > e["damage"], e
+    assert e["skipped_gone"] == e["failed"] == 0, e
+    assert nat.scopes.opened == ticks, nat.scopes.opened
+    # The odd charges were written, and kept ones reached the record.
+    assert set(nat.odd) == {"nan", "-0.0", "0.0"}, nat.odd
+    states = [s for _now, row in nat.k0_log for s in row]
     assert any(s[1] == ("float", "nan") for s in states)
 
 
 @pytest.mark.parametrize("seed", (k1d.SEED, k1d.SEED + 7))
 @pytest.mark.parametrize("ticks_per_frame", (1, 6))
-def test_k0_matches_python_in_a_fight(monkeypatch, ticks_per_frame, seed):
-    ref, nat = _both(monkeypatch, ticks_per_frame, seed)
-    _check_native_ran(ref, nat)
+def test_k0_holds_its_recorded_fight(monkeypatch, ticks_per_frame, seed):
+    nat = _native(monkeypatch, "fight/tpf%d/seed%d" % (ticks_per_frame, seed),
+                  ticks_per_frame, seed)
+    _check_native_ran(nat)
     print("k0 differential (tpf=%d seed=%d): k0 %r logged %r entries %r "
           "refusals %r, k0 events %d, "
           "launches posted %d"
@@ -440,7 +456,7 @@ def test_k0_matches_python_in_a_fight(monkeypatch, ticks_per_frame, seed):
              {k: v for k, v in nat.counts["k0_records"].items() if v},
              nat.counts["k0_logged"], nat.counts["k0_entries"],
              {k: v for k, v in nat.counts["k0_refusals"].items() if v},
-             len(ref.k0_events), len(ref.k0_produced)))
+             len(nat.k0_events), len(nat.k0_produced)))
 
 
 def _slot_rows(scene):
@@ -455,39 +471,38 @@ def test_three_sessions_a_frame_credit_once(monkeypatch):
     """Review Focus 4: three ticks a frame, so three K0 sessions back to
     back on ONE game clock. Each cooling slot is credited the whole frame
     in the first session (advanced to the frame's clock from the previous
-    frame's) and nothing in the second and third, in both arms alike."""
-    ref, nat = _both(monkeypatch, 3, k1d.SEED)
-    _check_native_ran(ref, nat)
+    frame's) and nothing in the second and third."""
+    nat = _native(monkeypatch, "three_sessions", 3, k1d.SEED)
+    _check_native_ran(nat)
     loaded = ("float", ws._SLOT_LOADED.hex())
     credited = zero = 0
-    for scene in (ref, nat):
-        rows = _slot_rows(scene)
-        for f in range(1, len(rows) // 3):
-            t0, t1 = 3 * f - 1, 3 * f       # last of frame f-1, first of f
-            now_prev, now = rows[t0][0], rows[t1][0]
-            # One clock for the frame's three sessions.
-            assert rows[t1 + 1][0] == now == rows[t1 + 2][0], f
-            assert now > now_prev, f
-            for i, (timers, adv, _same) in rows[t1][1].items():
-                before = rows[t0][1][i]
-                for s, (tm, at) in enumerate(zip(timers, adv)):
-                    if tm == loaded or before[0][s] == loaded:
+    rows = _slot_rows(nat)
+    for f in range(1, len(rows) // 3):
+        t0, t1 = 3 * f - 1, 3 * f       # last of frame f-1, first of f
+        now_prev, now = rows[t0][0], rows[t1][0]
+        # One clock for the frame's three sessions.
+        assert rows[t1 + 1][0] == now == rows[t1 + 2][0], f
+        assert now > now_prev, f
+        for i, (timers, adv, _same) in rows[t1][1].items():
+            before = rows[t0][1][i]
+            for s, (tm, at) in enumerate(zip(timers, adv)):
+                if tm == loaded or before[0][s] == loaded:
+                    continue
+                if (before[1][s] == ("float", now_prev.hex())
+                        and at == ("float", now.hex())
+                        and float.fromhex(tm[1])
+                        > float.fromhex(before[0][s][1])):
+                    credited += 1
+            # The second and third sessions: nothing credited.
+            for t in (t1 + 1, t1 + 2):
+                timers_t, adv_t, same = rows[t][1][i]
+                prev_timers, prev_adv, _ = rows[t - 1][1][i]
+                for s, tm in enumerate(timers_t):
+                    if tm == loaded or prev_timers[s] == loaded:
                         continue
-                    if (before[1][s] == ("float", now_prev.hex())
-                            and at == ("float", now.hex())
-                            and float.fromhex(tm[1])
-                            > float.fromhex(before[0][s][1])):
-                        credited += 1
-                # The second and third sessions: nothing credited.
-                for t in (t1 + 1, t1 + 2):
-                    timers_t, adv_t, same = rows[t][1][i]
-                    prev_timers, prev_adv, _ = rows[t - 1][1][i]
-                    for s, tm in enumerate(timers_t):
-                        if tm == loaded or prev_timers[s] == loaded:
-                            continue
-                        assert adv_t[s] == ("float", now.hex()), (f, i, s)
-                        assert tm == prev_timers[s], (f, t, i, s)
-                        zero += 1
+                    assert adv_t[s] == ("float", now.hex()), (f, i, s)
+                    assert tm == prev_timers[s], (f, t, i, s)
+                    zero += 1
     assert credited > 0 and zero > 0, (credited, zero)
     print("three sessions a frame: %d first-session credits, %d zero "
           "credits after" % (credited, zero))

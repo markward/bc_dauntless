@@ -804,8 +804,8 @@ PyObject* py_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // feed (torpedo_feed.h) draws from it that is not per-frame state, colours
 // UNDIMMED, textures resolved now. Statement for statement the deleted
 // native_combat._color_tuple / _resolve_game_texture / _torp_visual_record
-// (frozen in tests/helpers/oracle_torpedo_visual.py, the differential's
-// reference): the elements in the tuple's order, each attribute read where
+// (its answers recorded in tests/fixtures/torpedo_visual_vectors.json.gz,
+// the differential's reference): the elements in the tuple's order, each attribute read where
 // the Python read it (the glow sizes twice: their own slots, then max()),
 // engine.paths.game_asset called by name (callout.h).
 
@@ -967,6 +967,8 @@ PyObject* visual_record(PyObject* t) {
 // slots (the scan's generation, the id, the visual fields and the default
 // visual record).
 PyObject* py_init(PyObject*, PyObject* t) {
+    // THE MAIN-THREAD RULE before the type test (the hygiene phase, slice 1.3).
+    if (objects::main_only(t, "Torpedo.__init__") < 0) return nullptr;
     Rec rec;
     if (wrec_of(t, &rec, "Torpedo.__init__") < 0) return nullptr;
     if (rec.h >= 0) {
@@ -1040,6 +1042,9 @@ PyObject* py_member(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // follow-up beyond the scan's), each checked before it is written, in the
 // order given. `_containing_set` is the set doors' write.
 PyObject* py_set_members(PyObject*, PyObject* args, PyObject* kw) {
+    if (objects::main_only(PyTuple_GET_SIZE(args) > 0 ? PyTuple_GET_ITEM(args, 0) : Py_None,
+                           "torpedo_set_members") < 0)
+        return nullptr;
     PyObject* t;
     if (!PyArg_ParseTuple(args, "O:torpedo_set_members", &t)) return nullptr;
     Rec rec;
@@ -1084,6 +1089,7 @@ int handle_arg(PyObject* const* args, Py_ssize_t nargs, const char* what, std::i
 }
 
 PyObject* py_park(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (objects::main_only(nargs > 0 ? args[0] : Py_None, "torpedo_park") < 0) return nullptr;
     std::int64_t h;
     if (handle_arg(args, nargs, "torpedo_park", &h) < 0) return nullptr;
     if (!is_torpedo(args[0])) return not_torpedo(args[0], "torpedo_park"), nullptr;
@@ -1092,6 +1098,7 @@ PyObject* py_park(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* py_unpark(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (objects::main_only(nargs > 0 ? args[0] : Py_None, "torpedo_unpark") < 0) return nullptr;
     std::int64_t h;
     if (handle_arg(args, nargs, "torpedo_unpark", &h) < 0) return nullptr;
     if (!is_torpedo(args[0])) return not_torpedo(args[0], "torpedo_unpark"), nullptr;
@@ -1101,6 +1108,9 @@ PyObject* py_unpark(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* py_register(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // Before the arity check (slice 1.3; register_torpedo's own check stays
+    // for SPAWN's direct call).
+    if (objects::main_only(nargs > 0 ? args[0] : Py_None, "register") < 0) return nullptr;
     if (nargs < 1 || nargs > 2) {
         PyErr_SetString(PyExc_TypeError, "register(torpedo, kset=LIVE_SET)");
         return nullptr;
@@ -2203,8 +2213,9 @@ PyObject* py_incoming_ids(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 // torpedo_is_incoming(observer, torp, danger_threshold, firing_object_id,
 // match_source): App.AIScriptAssist_TorpIsIncoming's body, the deleted
-// projectiles.is_incoming (_matches_source, then _closing_time; frozen in
-// tests/helpers/oracle_incoming.py), statement for statement: a non-Torpedo
+// projectiles.is_incoming (_matches_source, then _closing_time; its frozen
+// copy's answers are tests/fixtures/incoming_torpedo_vectors.json.gz),
+// statement for statement: a non-Torpedo
 // is never incoming; an armed source filter passes only a torpedo whose
 // firing ship's GetObjID() == firing_object_id; the torpedo is read in the
 // observer's set-local coordinates (frames.local_in by name: None, another

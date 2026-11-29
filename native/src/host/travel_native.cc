@@ -1823,6 +1823,8 @@ void install_dash(py::module_& m) {
     m.def("dash_start_set_course",
           [writes](py::object player, py::object dest_set, py::object placement_name,
                    py::object queues, py::object button, py::object course) {
+              // The thread first (slice 1.3): `writes` checks a player only.
+              dauntless::host::store_offmain::require_main("dash_start_set_course");
               writes(player, "dash_start_set_course");
               return dash_start_set_course(player, dest_set, placement_name, queues, button,
                                            course);
@@ -1883,12 +1885,17 @@ std::vector<py::object>& flythrough() {
 
 // A ShipClass by its REAL type (F3; checkpoint A sweep A9d): the callers
 // read the ship's record next, and an object whose `__class__` only claims
-// ShipClass (a Mock(spec=ShipClass)) has none. Never isinstance.
+// ShipClass (a Mock(spec=ShipClass)) has none. Never isinstance. The class
+// is the one ships.def's rows are installed on (resolve_fixed, keyed by the
+// class object: sensor_contacts_native.cc's is_ship), never the module
+// attribute `engine.appc.ships.ShipClass`: a capture of that attribute at
+// the first call froze whatever it held then, and a test building a ship as
+// a subclass (tests/helpers/built_as.py rebinds the attribute) left every
+// later real ShipClass no ship here (hygiene slice 2.4 fix round 1).
 bool is_ship(py::handle obj) {
-    static PyObject* cls =
-        py::object(py::module_::import("engine.appc.ships").attr("ShipClass")).release().ptr();
-    return PyType_Check(cls) && dauntless::host::native_base::check(obj.ptr()) &&
-           PyObject_TypeCheck(obj.ptr(), reinterpret_cast<PyTypeObject*>(cls));
+    return dauntless::host::native_base::check(obj.ptr()) &&
+           dauntless::host::method_table::resolve_fixed(obj.ptr(), "GetSensorSubsystem") !=
+               nullptr;
 }
 
 // warp._align_duration constants (_T_ALIGN_MIN, _T_ALIGN_MAX,
@@ -2743,7 +2750,10 @@ void install(py::module_& m) {
 
     m.def(
         "warp_set_system_bodies",
-        [](std::int64_t sys, py::object bodies) { set_system_bodies(sys, bodies.ptr()); },
+        [](std::int64_t sys, py::object bodies) {
+            dauntless::host::store_offmain::require_main("warp_set_system_bodies");
+            set_system_bodies(sys, bodies.ptr());
+        },
         py::arg("system_id"), py::arg("bodies"),
         "A mapped system's bodies, [(name, (x, y, z), radius)] in map order, by its interned "
         "id (set_frames.h's frame push: resolve.map_of(system).bodies): the flights' "
@@ -2887,6 +2897,7 @@ void install(py::module_& m) {
           "engine's slide began or ended); None: nothing. Main thread only.");
     m.def("warp_silence_ship_weapons",
           [](py::object ship) {
+              dauntless::host::store_offmain::require_main("warp_silence_ship_weapons");
               if (silence_ship_weapons(ship.ptr()) < 0) throw py::error_already_set();
           },
           py::arg("ship"),

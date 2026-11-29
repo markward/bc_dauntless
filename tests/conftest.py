@@ -973,6 +973,18 @@ def pytest_configure(config):
             pass
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Stash each phase's report on the item (tests/helpers/
+    contract_vectors.py ``PHASE_REPORTS``): a vector stream closes at
+    teardown only if its test's setup and call passed, which no terminal
+    reporter count can tell under ``-p no:terminal`` or an xfail."""
+    outcome = yield
+    from tests.helpers import contract_vectors
+    item.stash.setdefault(contract_vectors.PHASE_REPORTS, {})[
+        call.when] = outcome.get_result()
+
+
 def pytest_collection_modifyitems(config, items):
     """Mark the full-gate-only tests `deep` (spec
     docs/superpowers/specs/2026-11-06-two-tier-test-gate-design.md).
@@ -1444,8 +1456,7 @@ def _reset_leakable_engine_globals_body():
         # An instance-level patch of a manager method (monkeypatch.setattr
         # or `mgr.AddEvent = mgr.AddEvent` on the instance) leaves a bound
         # method in the instance dict after its undo, shadowing the class's
-        # method -- and anything installed there later (the event-bus
-        # oracle). Drop those leftovers.
+        # (C) method. Drop those leftovers.
         for _name in [n for n in vars(ev)
                       if callable(vars(ev)[n]) and hasattr(type(ev), n)]:
             del vars(ev)[_name]

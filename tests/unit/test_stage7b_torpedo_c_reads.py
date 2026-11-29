@@ -1,9 +1,10 @@
 """Stage 7b Task 5 review M1: Torpedo.GetDamage and Torpedo.GetTargetID
 are C method descriptors, as the SDK's own Appc bindings were: the native
 weapon_too_dangerous loop calls them once per torpedo in the target's set.
-Pinned against the frozen getter bodies (tests/helpers/
-oracle_app_getters.py) in every state, and that the row path runs no Python
-frame. Boots nothing.
+Pinned against the frozen getter bodies' outcomes (tests/helpers/
+oracle_app_getters.py, deleted by hygiene slice 2.11), recorded in
+tests/fixtures/getter_vectors.json.gz (tests/helpers/answer_stream.py), in
+every state, and that the row path runs no Python frame. Boots nothing.
 
 C runtime phase 2 Task 11c retired the rest of this file: the torpedo
 table's owned descriptors (OwnedTorpFloat / Point / Ref / Offset and their
@@ -25,7 +26,16 @@ from engine.appc import native_combat as nc
 from engine.appc import projectiles
 from engine.appc.math import TGPoint3
 from engine.appc.projectiles import Torpedo
-from tests.helpers import oracle_app_getters as oracle
+from tests.helpers import answer_stream as ans
+
+_GETTERS = ("GetDamage", "GetTargetID")
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen bodies' recorded outcomes, one stream per test."""
+    yield from ans.stream(request, "getter", "getter")
+
 
 @pytest.fixture(autouse=True)
 def _live():
@@ -68,20 +78,16 @@ def _outcome(fn):
         return ("raise", type(e), str(e))
 
 
-def _same(a, b) -> bool:
-    if a[0] != b[0]:
-        return False
-    if a[0] == "raise":
-        return a == b
-    x, y = a[1], b[1]
-    if isinstance(x, TGPoint3) or isinstance(y, TGPoint3):
-        # A row read is a fresh point each time; a row-less one is the
-        # dict's own object for both reads.
-        return (type(x) is type(y)
-                and (x.x, x.y, x.z) == (y.x, y.y, y.z))
-    if type(x) is float and type(y) is float:
-        return x.hex() == y.hex()
-    return type(x) is type(y) and (x is y or x == y)
+def _form(outcome):
+    """An outcome as it is compared: a value by type and value (a float by
+    its bits; a point by its type and slots), an exception by type and
+    message."""
+    if outcome[0] == "raise":
+        return outcome
+    x = outcome[1]
+    if isinstance(x, TGPoint3):
+        return ("value", type(x), (x.x, x.y, x.z))
+    return ("value", type(x), x)
 
 
 def _python_frames(fn):
@@ -107,11 +113,12 @@ def test_the_getters_are_c_method_descriptors():
         assert type(vars(Torpedo)[name]).__name__ == "method_descriptor", name
 
 
-def _check_getters(t):
-    for name, body in oracle.TORPEDO_GETTERS.items():
+def _check_getters(t, ids=None):
+    """Each getter's outcome is the frozen body's recorded one; `ids` names
+    an object id the process made (the target's)."""
+    for name in _GETTERS:
         c = _outcome(lambda: getattr(t, name)())
-        slow = _outcome(lambda: body(t))
-        assert _same(c, slow), (name, c, slow)
+        ans.hold(name, _form(c), ids=ids)
 
 
 def test_the_getters_are_their_python_bodies_in_every_state():
@@ -119,19 +126,20 @@ def test_the_getters_are_their_python_bodies_in_every_state():
     _check_getters(t)                           # no target: NULL_ID
     assert t.GetTargetID() == App.NULL_ID
     target = App.ShipClass_Create("TorpCGetter")
+    ids = {target.GetObjID(): "target"}
     _sm.put(t, _target_ship=target)
     t.SetDamage(140.0)
-    _check_getters(t)
+    _check_getters(t, ids)
     assert t.GetTargetID() == target.GetObjID() and t.GetDamage() == 140.0
 
     class _Named:
         def GetObjID(self):
             return 4242
     _sm.put(t, _target_ship=_Named())                   # unnamed: the keep
-    _check_getters(t)
+    _check_getters(t, ids)
     assert t.GetTargetID() == 4242
     _sm.put(t, _target_ship=object())                   # no GetObjID: the error
-    _check_getters(t)
+    _check_getters(t, ids)
     with pytest.raises(AttributeError):
         t.GetTargetID()
 
@@ -140,7 +148,7 @@ def test_the_getters_are_their_python_bodies_in_every_state():
     rowless = Torpedo()
     _sm.put(rowless, _damage=7)
     _sm.put(rowless, _target_ship=target)
-    _check_getters(rowless)
+    _check_getters(rowless, ids)
     assert rowless.GetDamage() == 7.0 and type(rowless.GetDamage()) is float
 
     # Off the main thread the getters answer (a write there is refused:
@@ -157,7 +165,8 @@ def test_the_getters_are_their_python_bodies_in_every_state():
 def test_the_getters_read_null_id_at_call_time(monkeypatch):
     t = _fire()
     monkeypatch.setattr(App, "NULL_ID", -77)
-    assert t.GetTargetID() == -77 == oracle.Torpedo_GetTargetID(t)
+    assert t.GetTargetID() == -77
+    ans.hold("GetTargetID", t.GetTargetID())
 
 
 def test_the_getters_on_the_row_path_run_no_python():

@@ -11,8 +11,9 @@
 // The radiation driver, native (native App layer Stage 4d, Task 2; spec
 // docs/superpowers/specs/2026-11-16-native-app-stage4d-main-design.md
 // section 2.2, rulings R1-R5). It replaces the per-tick body of
-// engine/appc/radiation.RadiationDriver.update(ships, dt, shared), frozen in
-// tests/helpers/nebula_radiation_oracle.py, statement by statement:
+// engine/appc/radiation.RadiationDriver.update(ships, dt, shared) (its
+// frozen copy's runs are recorded test vectors, tests/fixtures/
+// environment_step_vectors.json.gz), statement by statement:
 //
 //   ships = the set's ShipClasses (GetClassObjectList(CT_SHIP)): its
 //           members in `_objects` order WITH multiplicity, snapshotted at

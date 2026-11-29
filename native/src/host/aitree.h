@@ -534,8 +534,10 @@
 //    __enter__ / __exit__, the exception passed to __exit__; with it false,
 //    no scope at all. With no instance `GetNextUpdateTime`, the interval is
 //    `_dauntless_avoid_next(inst)` (the SDK method captured at class build;
-//    None reads 0.0), times `_phase_factor` computed in C on the first call
-//    only (the `_avoid_phase_applied` latch in the instance's __dict__, kept
+//    None reads 0.0), times the phase factor computed in C on the first
+//    call only (its Python copy, `ai_optimized._phase_factor`, left engine/
+//    in hygiene slice 2.0: tests/fixtures/ai_phase_vectors.json.gz holds its
+//    answers) (the `_avoid_phase_applied` latch in the instance's __dict__, kept
 //    where it is): the ship's abs(ObjID) for a real int, else the next
 //    `ai_optimized._PHASE_FALLBACK` ordinal (read at call time), through
 //    the avalanche hash, `((h % 16) + 1) / 16.0`.
@@ -881,16 +883,16 @@
 //    not seen by the walk; `_report_script_error` is. The step adds no
 //    Python frame, so the recursion limit counts one level fewer per step.
 //  - The preprocessor kinds (Stage 5a Task 5): our wrapper frames
-//    (`Phased*.Update`, `*_NonLethal.Update`, `Phased*.GetNextUpdateTime`,
-//    `_phase_factor`, `_phase_key`, `ManagePower.Update` /
-//    `GetNextUpdateTime`) are not entered, so a patch of any of them, of
-//    `frame_profiler.scope` while the profiler is off, or of
-//    `_PHASE_BUCKETS`, `_PHASE_ATTR` or `_phase_key`, is not seen by the
-//    walk (spec R1). The test seam is `aitree_set_phase_key_fn(fn_or_None)`
-//    (TEST-ONLY, as `ai_memo_force_off`): when set, the walk calls fn(node)
-//    where `_phase_factor` calls `_phase_key(node)`;
-//    tests/helpers/k1_fight.py's `_deterministic_loop` sets it beside its
-//    Python patch and its MonkeyPatch undo clears it, as does the conftest
+//    (`Phased*.Update`, `*_NonLethal.Update`, `ManagePower.Update` /
+//    `GetNextUpdateTime`) are not entered, so a patch of any of them, or of
+//    `frame_profiler.scope` while the profiler is off, is not seen by the
+//    walk (spec R1); the phase factor has no Python copy (hygiene slice 2.0),
+//    so a module global of ai_optimized named `_phase_key` is not seen
+//    either. The test seam is `aitree_set_phase_key_fn(fn_or_None)`
+//    (TEST-ONLY, as `ai_memo_force_off`): when set, the walk keys the phase
+//    on fn(node) instead of the ship's ObjID;
+//    tests/helpers/k1_fight.py's `_deterministic_loop` sets it and its
+//    MonkeyPatch undo clears it, as does the conftest
 //    per-test reset. Nor is a subclass of the
 //    flagged classes that overrides Update / GetNextUpdateTime at class
 //    level (it inherits the flag; none exists). A patch of the SDK class's

@@ -26,141 +26,90 @@ dominant factor is the ~59% of hits that overlap nothing at all, because the
 catchment is tiny against the hull. This change is a fidelity fix worth ~25%,
 not a fix for the scarcity.
 """
-from tests.helpers import sub_members as _sm
 import pytest
 
-# Their targets are duck-typed fakes with no mirror row (native App layer
-# Stage 3e Task 6: combat.apply_hit refuses those, damage_refusals no_row),
-# so these pin the Python reference itself: the deleted combat._apply_hit,
-# frozen as tests/helpers/oracle_apply_hit.py (C runtime phase 2 Task 12).
-# tests/integration/test_native_damage_differential.py holds the native
-# entry to that reference, step for step.
-from tests.helpers.oracle_apply_hit import apply_hit  # the frozen reference (Task 12)
+# Every hit goes through combat.apply_hit, THE DAMAGE ENTRY (native,
+# damage.h), on a real ship (tests/helpers/hit_ship.py: a bare ShipClass,
+# never ShipClass_Create, which pre-populates ten subsystems at the origin
+# with radius 0, every one of which overlaps a splash centred there -- which
+# silently made an earlier draft of these tests measure ten subsystems
+# instead of the two under test). Hygiene slice 2.7 retired the frozen
+# Python reference these used to pin on duck-typed fakes
+# (tests/helpers/oracle_apply_hit.py).
+from engine.appc.combat import apply_hit
 from engine.appc.math import TGPoint3
 from engine.appc import effect_queue
+from tests.helpers import hit_ship
 
-
-class _Sub:
-    """Minimal subsystem: a position, a catchment radius, a condition."""
-
-    def __init__(self, name, pos, radius, condition=100000.0):
-        self._name = name
-        self._pos = TGPoint3(*pos)
-        _sm.put(self, _radius=radius)
-        _sm.put(self, _condition=condition)
-
-    def GetName(self):      return self._name
-    def GetPosition(self):  return self._pos
-    def GetRadius(self):    return _sm.get(self, '_radius')
-    def GetCondition(self): return _sm.get(self, '_condition')
-    def SetCondition(self, v): _sm.put(self, _condition=max(0.0, float(v)))
-    def GetMaxCondition(self): return 100000.0
-
-
-class _Ship:
-    """Fake ship exposing only what the attribution resolver walks.
-
-    Deliberately NOT ShipClass_Create: that pre-populates ten subsystems at
-    the origin with radius 0, every one of which overlaps a splash centred
-    there — which silently made an earlier draft of these tests measure
-    ten subsystems instead of the two under test.
-    """
-
-    def __init__(self, hull, children):
-        self._hull = hull
-        _sm.put(self, _children=list(children))
-        self._loc = TGPoint3(0, 0, 0)
-        self._dying = False
-
-    def GetShields(self): return None          # unshielded: damage reaches subs
-    def GetHull(self): return self._hull
-    def GetNumChildSubsystems(self): return len(_sm.get(self, '_children'))
-    def GetChildSubsystem(self, i): return _sm.get(self, '_children')[i]
-    def GetWorldLocation(self): return self._loc
-    def IsDying(self): return 1 if self._dying else 0
-    def SetDying(self, v): self._dying = bool(v)
-
-    def DamageSystem(self, subsystem, amount, source=None):
-        if subsystem is None:
-            return
-        subsystem.SetCondition(subsystem.GetCondition() - float(amount))
+_CONDITION = 100000.0
 
 
 def _ship_with(subs):
-    return _Ship(_Sub("Hull", (0.0, 0.0, 0.0), 0.0), subs)
+    """A ship with a hull and one subsystem per (name, position, radius),
+    each of condition 100000, unshielded: damage reaches the subsystems."""
+    ship, _hull, _subs = hit_ship.ship(
+        [(n, p, r, _CONDITION) for n, p, r in subs], hull_max=_CONDITION)
+    return ship
 
 
-def _damage_calls(ship, monkeypatch):
-    """Record every (subsystem_name, amount) DamageSystem receives."""
-    calls = []
-    original = ship.DamageSystem
-
-    def spy(subsystem, amount, source=None):
-        name = subsystem.GetName() if hasattr(subsystem, "GetName") else "?"
-        calls.append((name, amount))
-        return original(subsystem, amount, source)
-
-    monkeypatch.setattr(ship, "DamageSystem", spy)
-    return calls
+def _hit(ship, *args, **kw):
+    """Every (subsystem_name, amount) the hit dealt, by condition."""
+    before = hit_ship.conditions(ship)
+    apply_hit(ship, *args, **kw)
+    return list(hit_ship.taken(before, hit_ship.conditions(ship)).items())
 
 
-def test_two_overlapping_subsystems_each_take_the_full_damage(monkeypatch):
+def test_two_overlapping_subsystems_each_take_the_full_damage():
     """Not half each. BC offers the full damage to every subsystem in the
     splash and sums the residuals."""
-    a = _Sub("Alpha", (0.0, 0.0, 0.0), 0.25)
-    b = _Sub("Beta", (0.05, 0.0, 0.0), 0.25)
-    ship = _ship_with([a, b])
-    calls = _damage_calls(ship, monkeypatch)
+    ship = _ship_with([("Alpha", (0.0, 0.0, 0.0), 0.25),
+                       ("Beta", (0.05, 0.0, 0.0), 0.25)])
 
-    apply_hit(ship, 400.0, TGPoint3(0.0, 0.0, 0.0), source=None,
-              splash_radius=0.15)
+    calls = _hit(ship, 400.0, TGPoint3(0.0, 0.0, 0.0), source=None,
+                 splash_radius=0.15)
 
     got = {n: amt for n, amt in calls if n in ("Alpha", "Beta")}
     assert got == {"Alpha": pytest.approx(400.0), "Beta": pytest.approx(400.0)}
 
 
-def test_a_subsystem_in_the_falloff_shell_also_takes_the_full_damage(monkeypatch):
+def test_a_subsystem_in_the_falloff_shell_also_takes_the_full_damage():
     """The actual behaviour change. Inside its own radius a subsystem already
     got weight 1.0; it is the outer shell (r_sub .. r_sub + r_hit) that was
     scaled down, and 38% of real overlaps land there."""
     r_sub, r_hit = 0.25, 0.15
     d = r_sub + 0.5 * r_hit          # weight was (r_sub + r_hit - d)/r_hit = 0.5
-    far = _Sub("Far", (d, 0.0, 0.0), r_sub)
-    ship = _ship_with([far])
-    calls = _damage_calls(ship, monkeypatch)
+    ship = _ship_with([("Far", (d, 0.0, 0.0), r_sub)])
 
-    apply_hit(ship, 400.0, TGPoint3(0.0, 0.0, 0.0), source=None,
-              splash_radius=r_hit)
+    calls = _hit(ship, 400.0, TGPoint3(0.0, 0.0, 0.0), source=None,
+                 splash_radius=r_hit)
 
     assert [amt for n, amt in calls if n == "Far"] == [pytest.approx(400.0)]
 
 
-def test_a_subsystem_outside_the_splash_still_takes_nothing(monkeypatch):
+def test_a_subsystem_outside_the_splash_still_takes_nothing():
     """The overlap test is unchanged — only the AMOUNT moved. This is the
     guard that the change did not turn into 'everything takes everything'."""
-    near = _Sub("Near", (0.0, 0.0, 0.0), 0.25)
-    outside = _Sub("Outside", (0.45, 0.0, 0.0), 0.25)   # d > r_sub + r_hit
-    ship = _ship_with([near, outside])
-    calls = _damage_calls(ship, monkeypatch)
+    ship = _ship_with([("Near", (0.0, 0.0, 0.0), 0.25),
+                       ("Outside", (0.45, 0.0, 0.0), 0.25)])  # d > r_sub + r_hit
 
-    apply_hit(ship, 400.0, TGPoint3(0.0, 0.0, 0.0), source=None,
-              splash_radius=0.15)
+    calls = _hit(ship, 400.0, TGPoint3(0.0, 0.0, 0.0), source=None,
+                 splash_radius=0.15)
 
     assert [n for n, _ in calls if n == "Outside"] == []
     assert [n for n, _ in calls if n == "Near"] == ["Near"]
 
 
 def test_the_vfx_primary_subsystem_is_still_the_closest_one(monkeypatch):
-    """`_pick_primary_subsystem_for_dispatch` ranks on the splash WEIGHT, which
-    still varies with distance even though the damage no longer does. If the
+    """The hit's primary subsystem (damage.cc: the highest splash weight,
+    the first of a tie) ranks on the splash WEIGHT, which still varies with
+    distance even though the damage no longer does. If the
     weight stopped being recorded, the impact VFX would start naming an
     arbitrary subsystem."""
     from tests.helpers.hit_present_spy import observe
     calls = observe(monkeypatch)      # HIT_PRESENT's inputs (native, D5)
 
-    close = _Sub("Close", (0.0, 0.0, 0.0), 0.25)
-    edge = _Sub("Edge", (0.35, 0.0, 0.0), 0.25)
-    ship = _ship_with([edge, close])      # deliberately not in distance order
+    ship = _ship_with([("Edge", (0.35, 0.0, 0.0), 0.25),    # deliberately
+                       ("Close", (0.0, 0.0, 0.0), 0.25)])   # not in distance order
 
     apply_hit(ship, 400.0, TGPoint3(0.0, 0.0, 0.0), source=None,
               splash_radius=0.15)
@@ -176,8 +125,8 @@ def test_absorbed_subsystem_total_sums_the_full_amounts(monkeypatch):
     from tests.helpers.hit_present_spy import observe
     calls = observe(monkeypatch)      # HIT_PRESENT's inputs (native, D5)
 
-    subs = [_Sub(f"S{i}", (0.02 * i, 0.0, 0.0), 0.25) for i in range(3)]
-    ship = _ship_with(subs)
+    ship = _ship_with([(f"S{i}", (0.02 * i, 0.0, 0.0), 0.25)
+                       for i in range(3)])
 
     apply_hit(ship, 400.0, TGPoint3(0.0, 0.0, 0.0), source=None,
               splash_radius=0.15)

@@ -21,8 +21,8 @@ namespace dauntless::host::method_getters::detail {
 // TGMatrix3. Always the native store: the Python bodies' PythonTransformStore
 // branch is deleted (spec 4b §2.3 ruling, our design; PythonTransformStore
 // stays as the conformance reference), so a patched objects.get_store no
-// longer steers them. The deleted bodies are frozen in
-// tests/helpers/oracle_app_getters.py, and every outcome below is theirs:
+// longer steers them. The deleted bodies' outcomes are recorded in
+// tests/fixtures/getter_vectors.json.gz, and every outcome below is theirs:
 //
 // * `_xform` is read as `self._xform` reads it (PyObject_GetAttr), or from
 //   the instance dict directly where that is provably the same answer (the

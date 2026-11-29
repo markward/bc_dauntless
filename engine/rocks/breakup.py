@@ -79,9 +79,9 @@ class PieceSpec:
     rank: str                # "remnant" or "small"
 
 
-#: THE PLAN (rocks_native.h; the deleted Python plan and its helpers are
-#: tests/helpers/oracle_rocks.py): `plan(parent_name, parent_radius_gu,
-#: generation=0)` -> [PieceSpec], seeded by crc32(parent_name) in a private
+#: THE PLAN (rocks_native.h; the deleted Python plan's answers are recorded
+#: test vectors, tests/fixtures/rock_plan_vectors.json.gz):
+#: `plan(parent_name, parent_radius_gu, generation=0)` -> [PieceSpec], seeded by crc32(parent_name) in a private
 #: C generator (CPython's random.Random for that seed). `generation` is the
 #: PARENT's generation (its record's; 0 for a mission rock). Plan order: the remnant
 #: first, then the small rocks.

@@ -1,8 +1,9 @@
 """Render interpolation tick batching (`advance_ticks`).
 
 The per-instance snapshot buffer itself is the native `NativeTransformBuffer`
-(engine.core.native_transform_buffer); its Python reference lives in
-tests/helpers/transform_buffer_oracle.py.
+(engine.core.native_transform_buffer); its deleted Python reference's
+answers are recorded test vectors (tests/fixtures/
+transform_buffer_vectors.json.gz).
 """
 
 

@@ -1,16 +1,25 @@
-"""THE PLANNER DIFFERENTIAL (C runtime phase 2 Task 15): the native
-in-system warp planner (native/src/combat warp_path.h, through
-_dauntless_host's bindings) against the frozen Python it replaced
-(tests/helpers/warp_path_oracle.py), BIT FOR BIT, on seeded random
-geometries that reach every branch (the straight line, the smooth curve at
-the comfort and at the hard margin, a re-plan's pinned curve, the routed
-planner with and without an arrival direction, an endpoint inside a body)
-and on the shipped system maps' region-to-region trips.
+"""THE PLANNER VECTORS (C runtime phase 2 Task 15; hygiene Task 2 slice
+2.13): the native in-system warp planner (native/src/combat warp_path.h,
+through _dauntless_host's bindings) held, BIT FOR BIT, to the answers of the
+frozen Python it replaced (tests/helpers/warp_path_oracle.py, deleted since),
+recorded in tests/fixtures/warp_path_vectors.json.gz (family ``warp_path``,
+tests/helpers/beam_vectors.py) while the two agreed. The geometries reach
+every branch (the straight line, the smooth curve at the comfort and at the
+hard margin, a re-plan's pinned curve, the routed planner with and without
+an arrival direction, an endpoint inside a body). The shipped system maps'
+region-to-region trips are not held here: a map edit must not need a
+re-record.
 
-Each answer is compared as hex: the plan's flags, length and end, points
-and tangents sampled at fixed fractions and just outside both ends;
-line_clear in its four modes; drop_out at three speeds; the margins. A
-raise is compared by its type.
+Each answer is held as hex: the plan's flags, length and end, points and
+tangents sampled at fixed fractions and just outside both ends; line_clear
+in its four modes; drop_out at three speeds; the margins. A raise is held by
+its type.
+
+Cases: each seeded random loop is a scene of its 700 geometries in the
+order the seed draws them (seeds 1, 2, 3; a geometry per tick, stored as
+the sha256 of its answers except the first, the last and every 60th:
+Ruling H-11); the fixed geometries and the margins are answer lists.
+REPLAY ONLY: a re-record needs Mark's consent.
 """
 import random
 
@@ -18,8 +27,11 @@ import pytest
 
 import _dauntless_host as _h
 
-from tests.helpers import warp_path_oracle as oracle
+from tests.helpers import beam_vectors as bv
+from tests.helpers import fight_vectors as fv
+from tests.helpers import warp_planner_native as wp
 
+_FAMILY = "warp_path"
 _FRACTIONS = [i / 32.0 for i in range(33)]
 
 
@@ -38,36 +50,43 @@ def _answers(p):
             [_hx(p.tangent_at(s)) for s in (-1.0, L + 5.0)])
 
 
-def _plan(plan, *args, **kw):
+def _plan(*args, **kw):
     try:
-        return _answers(plan(*args, **kw))
+        return _answers(wp.plan_path(*args, **kw))
     except Exception as e:  # noqa: BLE001 - the raise IS the answer
         return ("raise", type(e).__name__)
 
 
-def _drop(fn, start, d, speed, obs):
-    got = fn(start, d, speed, obs, lambda o: o.radius_gu * 2.5)
+def _drop(start, d, speed, obs):
+    got = wp.drop_out(start, d, speed, obs, lambda o: o.radius_gu * 2.5)
     return None if got is None else _hx(got)
 
 
-def _compare(start, end, obs, end_dir=None, start_dir=None):
-    """Every answer of both planners for one geometry; the outcome's flags
-    (for the coverage check)."""
-    a = _plan(oracle.plan_path, start, end, obs, end_dir=end_dir,
-              start_dir=start_dir)
-    b = _plan(_h.warp_plan_path, start, end, obs, end_dir=end_dir,
-              start_dir=start_dir)
-    assert a == b, (start, end, obs, end_dir, start_dir)
-    for comfort in (True, False):
-        for hold in (False, True):
-            assert oracle.line_clear(start, end, obs, comfort, hold) == \
-                _h.warp_line_clear(start, end, obs, comfort, hold), \
-                (start, end, obs, comfort, hold)
+def _geometry_answers(start, end, obs, end_dir=None, start_dir=None):
+    """Every answer of the C planner for one geometry: the plan,
+    line_clear in its four modes, drop_out at three speeds."""
+    plan = _plan(start, end, obs, end_dir=end_dir, start_dir=start_dir)
+    lines = [bool(wp.line_clear(start, end, obs, comfort, hold))
+             for comfort in (True, False) for hold in (False, True)]
     d = tuple(end[i] - start[i] for i in range(3))
-    for speed in (400.0, 1e4, 1e6):
-        assert _drop(oracle.drop_out, start, d, speed, obs) == \
-            _drop(_h.warp_drop_out, start, d, speed, obs), (start, d, speed, obs)
-    return None if a[0] == "raise" else tuple(a[1])
+    drops = [_drop(start, d, speed, obs)
+             for speed in (400.0, 1e4, 1e6)]
+    return [plan, lines, drops]
+
+
+def _kind(answers):
+    """The plan's outcome flags (for the coverage check), None for a
+    raise."""
+    plan = answers[0]
+    return None if plan[0] == "raise" else tuple(plan[1])
+
+
+def _hold_answers(case, geometries):
+    """Hold the C's answers for `geometries` [(start, end, obs, end_dir,
+    start_dir)] to case `case`; the C's answers, returned."""
+    got = [_geometry_answers(*g) for g in geometries]
+    bv.answers(_FAMILY, case, got)
+    return got
 
 
 def _geometry(rng):
@@ -86,8 +105,8 @@ def _geometry(rng):
         c = tuple(start[j] + (end[j] - start[j]) * t
                   + rng.uniform(-span, span) * rng.choice([0.0, 0.02, 0.1, 0.5])
                   for j in range(3))
-        obs.append(oracle.Obstacle(rng.choice("ABCD") + str(i), c,
-                                   rng.uniform(0.01, span / 5)))
+        obs.append(wp.Obstacle(rng.choice("ABCD") + str(i), c,
+                               rng.uniform(0.01, span / 5)))
     ed = None if rng.random() < 0.75 else tuple(rng.uniform(-1, 1) for _ in range(3))
     sd = None if rng.random() < 0.6 else tuple(rng.uniform(-1, 1) for _ in range(3))
     return start, end, obs, ed, sd
@@ -96,12 +115,23 @@ def _geometry(rng):
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_random_geometries_are_bit_identical(seed):
     rng = random.Random(seed)
+    geometries = [_geometry(rng) for _ in range(700)]
     kinds = set()
-    for _ in range(700):
-        start, end, obs, ed, sd = _geometry(rng)
-        kinds.add(_compare(start, end, obs, end_dir=ed, start_dir=sd))
-    # Coverage: the straight line, the comfortable curve, the curve at the
-    # hard margin and the routed planner (an arrival direction dropped).
+
+    def run():
+        rows = []
+        for g in geometries:
+            answers = _geometry_answers(*g)
+            rows.append(answers)
+            kinds.add(_kind(answers))
+        trace = fv.Trace()
+        trace.per_tick("geometry", rows, first=0)
+        return trace
+
+    bv.hold(_FAMILY, bv.case_name(), run, digested=True)
+    # Coverage (the C's own answers): the straight line, the comfortable
+    # curve, the curve at the hard margin and the routed planner (an
+    # arrival direction dropped).
     assert (True, True, False, True, False) in kinds          # straight
     assert (True, True, False, True, True) in kinds           # comfort curve
     assert (True, True, False, False, True) in kinds          # hard curve
@@ -109,7 +139,7 @@ def test_random_geometries_are_bit_identical(seed):
 
 
 def test_fixed_geometries_are_bit_identical():
-    O = oracle.Obstacle
+    O = wp.Obstacle
     cases = [
         ((0, 0, 0), (0, 80000, 0), [O("A", (0, 40000, 0), 4000)], (1, 0, 0), None),
         ((0, 0, 0), (0, 80000, 0), [], (0, 0, 1), None),
@@ -124,36 +154,32 @@ def test_fixed_geometries_are_bit_identical():
           O("B1", (-7074.203216704473, 69242.86644830492, 0.0), 3000.0),
           O("B2", (3270.885870112694, 64312.87018046922, 0.0), 8000.0),
           O("B3", (2383.7260076979337, 83666.9633415476, 0.0), 8000.0)], None, None),
+        # No smooth curve at either margin and no arrival direction: the
+        # routed planner (found by search over the C planner; slice 2.13).
+        ((0, 0, 0), (100000, 0, 0),
+         [O("A", (33000.0, 22000.0, 0.0), 24000.0),
+          O("B", (70000.0, -7000.0, 0.0), 29000.0)], None, None),
     ]
-    for start, end, obs, ed, sd in cases:
-        _compare(start, end, obs, end_dir=ed, start_dir=sd)
+    got = _hold_answers(bv.case_name(), cases)
+    # The routed geometry is routed, not curved (the C's own answer).
+    assert _kind(got[-1]) == (True, True, False, False, False)
 
 
-@pytest.mark.parametrize("system", ["Ona", "Vesuvi", "TauCeti", "Prendel"])
-def test_the_shipped_maps_are_bit_identical(system):
-    from engine.systems import resolve
-    m = resolve.map_of(system)
-    obs = [oracle.Obstacle(b.name, tuple(float(c) for c in b.position_gu),
-                           float(b.radius_gu)) for b in m.bodies]
-    anchors = [tuple(float(c) for c in r.anchor_gu) for r in m.regions]
-    for a in anchors:
-        for b in anchors:
-            if a != b:
-                _compare(a, b, obs)
-                _compare(a, b, obs, start_dir=(1.0, 0.5, 0.0))
+def _margin_answers():
+    out = []
+    for r in (0.1, 100.0, 1800.0, 4000.0, 8000.0, 10000.0, 40000.0):
+        out.append(wp.clearance_gu(r).hex())
+        out.append(wp.comfort_gu(r).hex())
+        for near in (r * 0.5, r * 1.5, r * 50.0):
+            for comfort in (False, True):
+                k = wp.keep_out_gu(r, near, comfort)
+                out.append(None if k is None else k.hex())
+    for length in (0.0, 1000.0, 20000.0, 200000.0, 5e6):
+        out.append(wp.set_course_speed(length).hex())
+    out.append(float(_h.WARP_HEADING_DASH_GUPS).hex())
+    out.append(float(_h.WARP_DROP_LOOKAHEAD_S).hex())
+    return out
 
 
 def test_the_margins_and_speed_are_identical():
-    for r in (0.1, 100.0, 1800.0, 4000.0, 8000.0, 10000.0, 40000.0):
-        assert oracle.clearance_gu(r).hex() == _h.warp_clearance_gu(r).hex()
-        assert oracle.comfort_gu(r).hex() == _h.warp_comfort_gu(r).hex()
-        for near in (r * 0.5, r * 1.5, r * 50.0):
-            for comfort in (False, True):
-                a = oracle.keep_out_gu(r, near, comfort)
-                b = _h.warp_keep_out_gu(r, near, comfort)
-                assert (a is None and b is None) or a.hex() == b.hex()
-    for length in (0.0, 1000.0, 20000.0, 200000.0, 5e6):
-        assert oracle.set_course_speed(length).hex() == \
-            _h.warp_set_course_speed(length).hex()
-    assert _h.WARP_HEADING_DASH_GUPS == oracle.HEADING_DASH_GUPS
-    assert _h.WARP_DROP_LOOKAHEAD_S == oracle.DROP_LOOKAHEAD_S
+    bv.answers(_FAMILY, bv.case_name(), _margin_answers())

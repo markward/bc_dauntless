@@ -488,15 +488,14 @@ NATIVE_COMBAT_SURVIVORS = {
     "_applier_context": "the damage glue's applier context",
     # ── K1 (the SDK fire routes are C since T20 slice 20-Z2 A4, Z-4:
     # k1_sdk_routes.h; k1_pump stays while host_loop calls it) ──
-    "_k1_entry": "k1_pump's session entry; the frozen K1 oracle installs "
-                 "over it",
-    "run_k1": "k1_pump's session run; the frozen K1 oracle installs over "
-              "it",
-    "_run_k1": "TEST-FACING: the frozen K1 oracle installs over it",
+    "_k1_entry": "k1_pump's session entry",
+    "run_k1": "k1_pump's session run",
+    "_run_k1": "TEST-FACING: the K1 session's forwarder pins read it "
+               "(test_k1_session_native, test_stage5b_fire_pin)",
     "k1_pump": "host_loop._pump_held_weapons calls it (it stays while "
                "host_loop does)",
-    "k1_system": "TEST-FACING: the K1 differentials call it on both arms; "
-                 "the frozen oracle installs over it",
+    "k1_system": "TEST-FACING: the K1 session tests call it (their cases "
+                 "are tests/fixtures/fire_glue_vectors.json.gz's k1/*)",
     "k1_tractor_start": "TEST-FACING: as k1_system",
     # ── Driver aliases (CC-1) ──
     "k0_weapons": "host_loop", "tractor_force_step": "tractor.py",
@@ -523,7 +522,7 @@ NATIVE_COMBAT_SURVIVORS = {
     "table's push (6 files)", "push_mount_order": "TEST-FACING: the mount "
     "order's push (8 files)", "resolve_part_slots": "TEST-FACING: the part "
     "resolution (4 files)", "resolve_stale_part_slots": "TEST-FACING: the "
-    "part sweep (16 files); the frozen K1 oracle binds it",
+    "part sweep (16 files)",
     "_k3_table_current": "TEST-FACING: the torpedo table read (4 files)",
     "_StaleReferent": "TEST-FACING: the torpedo table's refusal type",
     "FRAME_OWN": "TEST-FACING: the Set row frame constant",

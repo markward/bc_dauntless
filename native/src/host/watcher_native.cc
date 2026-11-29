@@ -118,6 +118,14 @@ int not_main(const char* what) {
     return -1;
 }
 
+// THE MAIN-THREAD RULE for a door that takes no watcher first (the raw
+// writes): 0, or -1 with not_main's error (or the test's).
+int only_main(const char* what) {
+    const int on = store_offmain::on_main_thread();
+    if (on < 0) return -1;
+    return on == 1 ? 0 : not_main(what);
+}
+
 // `direction == <the class's constant>`: 1 / 0 / -1 (int == int exactly;
 // any other constant compared as Python compares it).
 int direction_is(std::int64_t direction, PyObject* constant) {
@@ -477,18 +485,14 @@ int member_int64(const char* name, PyObject* v, std::int64_t* out) {
 // watcher_set_members(w, **members): the raw writes, THE MAIN-THREAD RULE
 // first, each validated (a refusal counted), no side effect.
 PyObject* py_set_members(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    // First: before the arity check and the watcher's type test (slice 1.3).
+    if (only_main("watcher_set_members") < 0) return nullptr;
     if (nargs != 1) {
         PyErr_SetString(PyExc_TypeError, "watcher_set_members(w, **members)");
         return nullptr;
     }
     PyObject* w = args[0];
     if (need_watcher(w, "watcher_set_members") < 0) return nullptr;
-    const int on = store_offmain::on_main_thread();
-    if (on < 0) return nullptr;
-    if (on == 0) {
-        not_main("watcher_set_members");
-        return nullptr;
-    }
     const Py_ssize_t nk = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
     for (Py_ssize_t k = 0; k < nk; ++k) {
         const char* name = PyUnicode_AsUTF8(PyTuple_GET_ITEM(kwnames, k));

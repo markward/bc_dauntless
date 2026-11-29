@@ -6,11 +6,12 @@ The kernel (native/src/combat/src/motion_step.cc) is a bit-exact port of
 the Python ``_step_ship_motion`` (the motion law's acceleration included:
 ``step_vector_velocity``, ``_no_thrust``; a stored turn goal's steering:
 ``ShipClass._steer_turn_goal``) and drift step, both deleted from the
-engine in native App layer Stage 3e Task 11 and frozen in
-tests/helpers/oracle_motion.py (the law it calls in
-tests/helpers/ship_motion_oracle.py since C runtime phase 2 Task 14, which
-made kernel M's law -- motion_step.h ``motion_law`` -- the one the SDK's
-ShipClass motion API and the player's helm call too); it writes the
+engine in native App layer Stage 3e Task 11 (the law it calls since C
+runtime phase 2 Task 14, which made kernel M's law -- motion_step.h
+``motion_law`` -- the one the SDK's ShipClass motion API and the player's
+helm call too; their frozen Python copies are recorded vectors since C
+runtime phase 2 hygiene slice 2.8, tests/fixtures/
+motion_kernel_vectors.json.gz); it writes the
 transform store and the mirror rows itself, and nothing more: the motion
 fields it writes (``_current_speed``, ``_current_angular_velocity``,
 ``_velocity``, ``_drift_velocity``, ``_motion_vel``, ``_acceleration``, the
@@ -23,9 +24,8 @@ a Python object. Its binding: ``combat_motion_step``.
 
 THE DRIVER. ``tick_all_ship_motion`` calls ``step_all`` every
 tick: there is no switch (native App layer Stage 3c deleted the motion
-environment switch; spec 2026-11-14 section 4.3). The Python copy of
-the step is a frozen oracle, tests/helpers/oracle_motion.py, that the
-differentials install.
+environment switch; spec 2026-11-14 section 4.3). The Python step's
+answers are recorded vectors the differentials hold the kernel to.
 
 * The roster is NATIVE (native App layer Stage 3c, Task 7; spec section
   4.5): ``combat_motion_step`` walks the set index's non-rock ships in
@@ -50,8 +50,8 @@ differentials install.
       a pod's Property) has no row or holds a MaxCondition the row could
       not keep (DroppedRef) are REFUSALS now, counted
       ``motion_refusals["no_row"]`` / ``["dropped_ref"]``: the ship holds
-      still that tick (our design). No Python motion body runs live; the
-      frozen oracle (tests/helpers/oracle_motion.py) is the reference.
+      still that tick (our design). No Python motion body runs; the
+      recorded vectors are the reference.
   The walk holds no Python object (Stage 3e Task 7, spec 2026-11-14-
   native-app-stage3e-close section 5; our design): its members are the set
   index's keys, handles and flags; a warp row's ship is resolved through
@@ -188,8 +188,8 @@ def close_published() -> None:
 
 
 def publish_stage() -> None:
-    """The end of ``tick_all_ship_motion`` (the oracle's stage
-    too): publish the native roster's ships (no Python roster; native App
+    """The end of ``tick_all_ship_motion``: publish the native roster's
+    ships (no Python roster; native App
     layer Stage 3c, Task 7). Raises before configure(), as the other
     native stages do (native_combat._require_live; Stage 7a)."""
     if _h is None:
@@ -253,8 +253,8 @@ def tick_all_ship_motion(dt: float) -> None:
     layer Stage 3c). Rocks are excluded from the motion rows -- a rock's
     motion is never AI-driven (rock-class spec §1) -- but the tractor step's
     roster includes them. A row-less ship is a counted refusal (native App
-    layer Stage 3e Task 6): it holds still. The frozen Python step for the
-    differentials is tests/helpers/oracle_motion.py.
+    layer Stage 3e Task 6): it holds still. The differentials hold it to
+    the Python step's recorded answers.
 
     Then the tractor force (tick_tractors), then the publish.
     """

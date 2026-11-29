@@ -352,17 +352,18 @@ _MEMO_KEY_TYPES = (bool, int, float, str, type(None))
 # It is C (native App layer Stage 5b, Task 7; spec 2026-11-16-native-app-
 # stage5b-fire-design.md B8): host_bindings.cc, namespace firesync, which
 # documents what it reads in place. The name stays: the native walk loads
-# this global and calls it (5a R8 ii), and tests patch it. The Python body
-# and _subsystem_belongs_to are frozen in tests/helpers/fire_glue_oracle.py,
-# the reference the effect differential (tests/unit/test_fire_sync_native.py)
-# holds it to. It prints nothing: a per-transition dev log here buried every
+# this global and calls it (5a R8 ii), and tests patch it. The deleted Python
+# body's (and _subsystem_belongs_to's) effects are recorded in
+# tests/fixtures/fire_glue_vectors.json.gz (sync/*), which
+# tests/unit/test_fire_sync_native.py holds it to. It prints nothing: a per-transition dev log here buried every
 # other diagnostic (test_ai_driver_subsystem_target_sync.py); the AI
 # Inspector reports target_subsystem per ship on demand. Bound through
 # _aitree, the module's one stale-binding helper (defined here, above its
 # first use). The module's `from engine.appc import sensor_media` (top of
-# file) is read only by that frozen oracle sync, which runs with this
-# module's globals; nothing live here uses it (noted here, not on the
-# import line, which Stage 5a's edits surround).
+# file) was read only by the frozen oracle sync (recorded and deleted in
+# hygiene slice 2.1); nothing reads it now. It stays: the C imports
+# sensor_media lazily, so dropping it would move the module's first import
+# (dead code, for the dead-code task).
 #
 # The host module's natives (the sync; the AI tree engine's native half,
 # native/src/host/aitree.{h,cc}). A host module without one of its names is

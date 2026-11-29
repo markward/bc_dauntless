@@ -35,7 +35,6 @@ pytestmark = pytest.mark.skipif(
     reason="native K2 bindings not built")
 
 from engine import host_loop  # noqa: E402
-from tests.helpers import beam_blockers_oracle as beam_blockers  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import driver_hooks  # noqa: E402
@@ -70,7 +69,6 @@ def _clean():
     yield
     if _h.combat_k2_open():
         _h.combat_k2_abandon()
-    beam_blockers.end_step()
     nc.reset()
 
 

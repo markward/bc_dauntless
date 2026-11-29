@@ -1,8 +1,9 @@
 // native/src/host/event_bus.cc -- see event_bus.h.
 //
-// Statement for statement the Python bodies it replaced (kept frozen in
-// tests/helpers/event_bus_oracle.py): each attribute read, method call and
-// truth test is made where the body made it, through the generic C API, so
+// Statement for statement the Python bodies it replaced (their answers
+// recorded in tests/fixtures/event_bus_vectors.json.gz): each attribute
+// read, method call and truth test is made where the body made it, through
+// the generic C API, so
 // a subclass, a stub or a patched table behaves as it did. The shortcuts
 // taken are only those that are provably the same answer: an exact list's
 // reversed copy and append, an exact dict's get (no Python method can be
@@ -625,7 +626,8 @@ PyObject* finish(PyObject* event, Frame* f, PyObject* stack, bool failed) {
 // ── AddEvent and its dispatch (Task 3) ─────────────────────────────────────
 // TGEventManager.AddEvent and the bodies it ran (_dispatch, the freed-owner
 // sweep, the dead-handler drop), statement for statement the frozen Python
-// (tests/helpers/event_bus_oracle.py), over the C++ tables (Task 5).
+// (recorded: tests/fixtures/event_bus_vectors.json.gz), over the C++ tables
+// (Task 5).
 
 // events' namespace and the stock wrapper methods, held from
 // event_bus_register (engine/appc/events.py, at import; our design).
@@ -1616,8 +1618,8 @@ int release_event(PyObject* event) {
 // ── Registration (Task 4) ──────────────────────────────────────────────────
 // AddBroadcastPythonFuncHandler, AddBroadcastPythonMethodHandler and
 // RemoveBroadcastHandler, statement for statement the frozen Python
-// (tests/helpers/event_bus_oracle.py), over the C++ tables (Task 5). The
-// module helpers only they called (_weak_filter, _filter_target,
+// (recorded: tests/fixtures/event_bus_vectors.json.gz), over the C++ tables
+// (Task 5). The module helpers only they called (_weak_filter, _filter_target,
 // _filter_dead, _handler_dead, _dedupe_of, _handler_key, and from Task 5
 // _reindex) are inlined (their bodies run no Python of their own);
 // _validate_event_type and _PRUNE_FLOOR are read as globals at use, as

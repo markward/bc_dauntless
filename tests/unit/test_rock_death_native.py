@@ -1,8 +1,11 @@
 """rocks.death.begin is C (T20 slice 20-R2; native/src/host/rocks_native.h
 THE ROCK DEATH): the deleted Python begin and _life (tests/helpers/
-rock_death_oracle.py, frozen) are the specification, diffed scene for scene
-on what a rock death does in order: the events posted, the swallows logged,
-the break-up's call, the dying table, the flags.
+rock_death_oracle.py, frozen, deleted since) are the specification: their
+scenes, what a rock death does in order (the events posted, the swallows logged, the
+break-up's call, the dying table, the flags), were recorded as
+tests/fixtures/rock_plan_vectors.json.gz (one stream per test,
+tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12), and
+the C begin is held to them scene for scene.
 """
 import math
 
@@ -11,21 +14,37 @@ import pytest
 import _dauntless_host as _h
 
 import App
-from tests.helpers import event_posts, rock_breakup_seam, rock_death_oracle
+from tests.helpers import event_posts, rock_breakup_seam
+from tests.helpers import answer_stream as ans
+from tests.helpers import beam_vectors as bv
 from tests.helpers import swallow_observer
 from tests.unit.test_rock_class import _make
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_rock_death_native.py::"
+    "test_begin_is_the_recorded_begin_scene_for_scene":
+        "test_rock_death_native.py::"
+        "test_begin_is_the_deleted_python_scene_for_scene",
+})
+
 _SETS = ("RockNative", "RockNative 2")
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "rock_plan", "death")
 
 
 @pytest.fixture(autouse=True)
 def _fresh():
     from engine.rocks import death
     death.reset()
-    rock_death_oracle.reset()
     yield
     death.reset()
-    rock_death_oracle.reset()
     for name in _SETS:
         if App.g_kSetManager.GetSet(name) is not None:
             App.g_kSetManager.DeleteSet(name)
@@ -56,8 +75,9 @@ def _set_script(monkeypatch, rock, fn):
     rock.SetDeathScript(__name__ + "._death_script")
 
 
-def _trace(monkeypatch, begin, scene):
-    """Run `scene(begin)` and return every observable step, in order."""
+def _trace(monkeypatch, scene):
+    """Run `scene()` (it calls the C entry, :func:`_begin`) and return every
+    observable step, in order."""
     from engine.rocks import death
     rows = []
     labels = {}
@@ -68,7 +88,8 @@ def _trace(monkeypatch, begin, scene):
         return labels.setdefault(id(o), "obj%d" % len(labels))
 
     def post(evt, body):
-        rows.append(("event", evt.GetEventType(), label(evt.GetSource()),
+        rows.append(("event", bv.event_name(evt.GetEventType()),
+                     label(evt.GetSource()),
                      label(evt.GetDestination())))
         return body(evt)
     with monkeypatch.context() as mp:
@@ -79,7 +100,7 @@ def _trace(monkeypatch, begin, scene):
         rock_breakup_seam.install_breakup(
             mp, lambda r, s, n, k, body: rows.append(
                 ("breakup", label(r), label(s), n, label(k))))
-        objs = scene(begin)
+        objs = scene()
     for o in objs:
         if o is None:
             continue
@@ -90,67 +111,73 @@ def _trace(monkeypatch, begin, scene):
     return rows
 
 
-def _plain(begin):
+def _begin(*args):
+    """THE ROCK DEATH's C entry (rocks.death.begin), as the scenes call it."""
+    from engine.rocks import death
+    death.begin(*args)
+
+
+def _plain():
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
-    begin(rock)
+    _begin(rock)
     return [rock]
 
 
-def _with_killer(begin):
+def _with_killer():
     rock, killer = _make(App.GENUS_ASTEROID), _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
     _in_set(killer, "Asteroid 2")
-    begin(rock, killer)
+    _begin(rock, killer)
     return [rock, killer]
 
 
-def _setless(begin):
+def _setless():
     rocks = [_make(App.GENUS_ASTEROID) for _ in range(3)]
     for r in rocks:
-        begin(r)
+        _begin(r)
     return rocks
 
 
-def _again(begin):
+def _again():
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
-    begin(rock)
-    begin(rock)
+    _begin(rock)
+    _begin(rock)
     return [rock]
 
 
-def _dead(begin):
+def _dead():
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
     rock.SetDead()
-    begin(rock)
+    _begin(rock)
     return [rock]
 
 
-def _none(begin):
-    begin(None)
+def _none():
+    _begin(None)
     return []
 
 
 def _life_set(life):
-    def scene(begin):
+    def scene():
         rock = _make(App.GENUS_ASTEROID)
         _in_set(rock, "Asteroid 1")
         rock.SetLifeTime(life)
-        begin(rock)
+        _begin(rock)
         return [rock]
     return scene
 
 
 def _script_scene(fn):
-    def scene(begin):
+    def scene():
         rock = _make(App.GENUS_ASTEROID)
         _in_set(rock, "Asteroid 1")
         _script["fn"] = fn
         rock.SetDeathScript(__name__ + "._death_script")
         try:
-            begin(rock)
+            _begin(rock)
         finally:
             _script["fn"] = None
         return [rock]
@@ -161,7 +188,7 @@ def _raises(obj):
     raise RuntimeError("script boom")
 
 
-def _breakup_raises(begin):
+def _breakup_raises():
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
     import pytest as _pt
@@ -169,7 +196,7 @@ def _breakup_raises(begin):
         def boom(r, s, n, k, body):
             raise ValueError("breakup boom")
         rock_breakup_seam.install_breakup(mp, boom)
-        begin(rock)
+        _begin(rock)
     return [rock]
 
 
@@ -192,15 +219,9 @@ _SCENES = {
 
 
 @pytest.mark.parametrize("scene", sorted(_SCENES))
-def test_begin_is_the_deleted_python_scene_for_scene(monkeypatch, scene):
-    from engine.rocks import death
-    want = _trace(monkeypatch, rock_death_oracle.begin, _SCENES[scene])
-    death.reset()
-    for name in _SETS:
-        if App.g_kSetManager.GetSet(name) is not None:
-            App.g_kSetManager.DeleteSet(name)
-    got = _trace(monkeypatch, death.begin, _SCENES[scene])
-    assert got == want
+def test_begin_is_the_recorded_begin_scene_for_scene(monkeypatch, scene):
+    got = _trace(monkeypatch, _SCENES[scene])
+    ans.hold("trace", got)
 
 
 def test_begin_is_the_c_entry():

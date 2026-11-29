@@ -35,7 +35,6 @@ from engine.appc import tractor  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from engine.core.loop import GameLoop  # noqa: E402
-from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers.k0_fight import DT, World  # noqa: E402
 
 TBS = ws.TractorBeamSystem
@@ -112,26 +111,15 @@ def test_advance_combat_no_longer_moves_a_tractored_ship(world):
     assert _hexes(g.GetWorldLocation()) == before_g
 
 
-@pytest.mark.parametrize("native", [True, False], ids=["kernel", "python"])
 def test_tractor_runs_after_every_motion_row_and_before_publish(
-        world, monkeypatch, native):
+        world, monkeypatch):
     calls = []
-    if native:
-        orig_step = nm.step_all
+    orig_step = nm.step_all
 
-        def step_all(dt):
-            calls.append("rows")
-            return orig_step(dt)
-        monkeypatch.setattr(nm, "step_all", step_all)
-    else:
-        # The frozen oracle's stage (tests/helpers/oracle_motion.py).
-        oracle_motion.install(monkeypatch)
-        orig_row = oracle_motion._step_ship_motion
-
-        def step_row(ship, dt):
-            calls.append("row")
-            return orig_row(ship, dt)
-        monkeypatch.setattr(oracle_motion, "_step_ship_motion", step_row)
+    def step_all(dt):
+        calls.append("rows")
+        return orig_step(dt)
+    monkeypatch.setattr(nm, "step_all", step_all)
     orig_tractors = tractor.advance_tractors
 
     def advance(ships, dt):
@@ -146,10 +134,9 @@ def test_tractor_runs_after_every_motion_row_and_before_publish(
     monkeypatch.setattr(nm, "publish_stage", publish)
 
     native_motion.tick_all_ship_motion(DT)
-    rows = ["rows"] if native else ["row", "row"]
     # The native roster (None: read in C++, Stage 3c Task 7): the whole
     # iter_ships() roster (rocks included), as cb.tractors had.
-    assert calls == rows + [("tractors", None, DT), "publish"]
+    assert calls == ["rows", ("tractors", None, DT), "publish"]
     assert [o.GetName() for o, _h_ in _h.combat_roster("ships")] == \
         ["Galaxy", "Vorcha"]
 

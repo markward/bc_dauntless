@@ -50,8 +50,9 @@
 //     deleted RockClass.SetAngularVelocity made PhysicsObjectClass's own
 //     writes: a rock's is now that method.
 //
-//   THE PLAN (the deleted breakup.plan and its helpers, now tests/helpers/
-//     oracle_rocks.py): seeded by crc32(str(parent_name)) in a private
+//   THE PLAN (the deleted breakup.plan and its helpers; their answers are
+//     recorded test vectors, tests/fixtures/rock_plan_vectors.json.gz):
+//     seeded by crc32(str(parent_name)) in a private
 //     generator, CPython's random.Random for that seed (MT19937,
 //     init_by_array of the one word; random() and uniform() as CPython's),
 //     the remnant then the small rocks, a major's direction the best of 64
@@ -108,7 +109,8 @@ int maybe_become_rock(PyObject* ship);
 int log_set_ai_ignored(PyObject* rock);
 
 // THE ROCK DEATH (the deleted rocks.death.begin and _life; T20 slice
-// 20-R2; the frozen Python is tests/helpers/rock_death_oracle.py; the
+// 20-R2; the frozen Python's scenes are recorded test vectors,
+// tests/fixtures/rock_plan_vectors.json.gz; the
 // binding rock_death_begin_entry is engine.rocks.death.begin): the thread
 // first (RuntimeError off the main thread, nothing written); None: nothing;
 // a rock that is no ObjectClass (by its real type) TypeError. Then, in the
@@ -157,8 +159,9 @@ void clear_death_vfx();
 // GHOSTING. Main thread first. 0, or -1 with the error.
 //
 // THE BREAK-UP (the deleted rocks.death._break_up, _is_immovable,
-// _killer_centre; T20 slice 20-R3a; the frozen Python is tests/helpers/
-// rock_breakup_oracle.py), in the deleted order: the killer (none when it
+// _killer_centre; T20 slice 20-R3a; the frozen Python's scenes are
+// recorded test vectors, tests/fixtures/rock_plan_vectors.json.gz), in the
+// deleted order: the killer (none when it
 // is the rock); an immovable one (a Planet by its REAL type, else its C
 // IsImmobile, a type no App class declares it on probed on its type; an
 // Exception swallowed "rock killer IsImmobile") gives its centre in pSet's

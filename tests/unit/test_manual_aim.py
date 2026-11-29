@@ -107,6 +107,16 @@ def test_weapon_system_uses_the_ships_live_offset_while_manual_aim_is_on():
     assert walk_offset() == (0.0, 0.0, 0.0)
 
 
+def _phaser_aim_point(ship, target):
+    """K2's phaser aim point, the C answer (the kernel's
+    combat_test_phaser_aim_point): (the world point, the locked
+    subsystem's handle or None)."""
+    import _dauntless_host as _h
+    p, sub = _h.combat_test_phaser_aim_point(
+        handle_of(ship), handle_of(target), False)
+    return TGPoint3(*p), (None if sub == -1 else sub)
+
+
 def _galaxy_target_at(x, y, z):
     from engine.appc.ships import ShipClass_Create
     t = ShipClass_Create("Galaxy")
@@ -115,7 +125,6 @@ def _galaxy_target_at(x, y, z):
 
 
 def test_phaser_aim_point_is_the_locked_subsystem_when_no_manual_offset():
-    from tests.helpers.oracle_k2 import _phaser_aim_point
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import ShipSubsystem
     ship = ShipClass()
@@ -128,13 +137,12 @@ def test_phaser_aim_point_is_the_locked_subsystem_when_no_manual_offset():
 
     point, from_sub = _phaser_aim_point(ship, target)
 
-    assert from_sub is sub
+    assert from_sub == handle_of(sub)
     expect = sub.GetWorldLocation()
     assert (point.x, point.y, point.z) == (expect.x, expect.y, expect.z)
 
 
 def test_phaser_aim_point_is_target_centre_with_no_lock():
-    from tests.helpers.oracle_k2 import _phaser_aim_point
     from engine.appc.ships import ShipClass
     ship = ShipClass()
     target = _galaxy_target_at(0.0, 100.0, 0.0)
@@ -146,7 +154,6 @@ def test_phaser_aim_point_is_target_centre_with_no_lock():
 def test_phaser_aim_point_uses_the_manual_offset_rotated_and_scaled():
     """Manual offset is target-local & unscaled: world = pos + R·(o·scale).
     Yaw the target 90° about Z so a body +X offset lands on world +Y."""
-    from tests.helpers.oracle_k2 import _phaser_aim_point
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import ShipSubsystem
     from engine.appc.math import TGMatrix3
@@ -332,7 +339,7 @@ def test_manual_pick_stored_as_hit_point():
     import App
     from engine import manual_aim
     from engine.appc import articulation, combat, part_severance
-    from engine.appc.subsystems import body_point_world
+    from _dauntless_host import combat_test_target_offset_world, handle_of
     manual_aim.reset()
     bop = App.ShipClass_Create("BoP")
     bop.SetScript("ships.BirdOfPrey")
@@ -350,7 +357,10 @@ def test_manual_pick_stored_as_hit_point():
         articulation.force_pose(bop, "cruise")
         lo, hi = articulation.part_boxes_for("birdofprey")["left wing"]
         pick = tuple(0.5 * (a + b) for a, b in zip(lo, hi))
-        hit = body_point_world(bop, pick)
+        # The pick's world point, a plain body point (no mount): C's
+        # target_offset_world (weapon_geometry.cc body_point_world).
+        hit = TGPoint3(*combat_test_target_offset_world(
+            handle_of(bop), pick, None))
         # The wing is posed, so a pull-back to rest would move the pick.
         assert part_severance.part_for_point("birdofprey", pick) \
             == "left wing"

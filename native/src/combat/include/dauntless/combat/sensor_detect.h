@@ -16,8 +16,8 @@
 // (native/src/host/sensor_queries.h).
 //
 // Each function is a line-for-line port of the deleted Python function of
-// the SAME NAME (frozen in tests/helpers/oracle_sensor_detection.py and
-// oracle_sensor_occlusion.py, the differentials' reference), in its gate
+// the SAME NAME (its answers recorded as the differentials' reference in
+// tests/fixtures/sensor_vectors.json.gz), in its gate
 // order (docs/reference/engine/native-combat/can-detect-inputs.md §1, §4,
 // §9.3), so the two read side by side. Floats
 // are Python's: double, the same operand order, py_min/py_max in Python's

@@ -99,7 +99,51 @@ class Queued:
         from tests.helpers import hit_present_spy
         hit_present_spy.stub_every_delivery(mp, sound_spy)
         _h.watcher_set_fire_observer(fire_spy)
-        state_probe.restore_on_undo(mp, None, _h.watcher_set_fire_observer)
+        # Whether the observer stayed attached (E10's lost-observer guard;
+        # hygiene slice 2.9 fix round 1): the C seam holds the ONLY strong
+        # reference to `fire_spy`, so anything that drops it (a clear_in_
+        # flight, another observer set) frees it, and the weak reference's
+        # callback marks this Queued `lost` -- unless it is this Queued's
+        # own undo, which says so first. The guard relies on CPython's
+        # reference counting: the callback runs the moment the seam drops
+        # the last strong reference. A tracing collector (PyPy, say) could
+        # run it late or never, and the guard would then see nothing.
+        import weakref
+        self.lost = False
+        self._undone = False
+
+        def dropped(_ref):
+            if not self._undone:
+                self.lost = True
+        self._spy = weakref.ref(fire_spy, dropped)
+        del fire_spy
+
+        def undo(old):
+            self._undone = True
+            _h.watcher_set_fire_observer(old)
+        state_probe.restore_on_undo(mp, None, undo)
+
+    def assert_observed(self, owned: bool) -> None:
+        """The lost-observer guard (20-Xb review X m-12; minors triage E10,
+        closed in hygiene slice 2.9 and its fix round 1), for a scene
+        recorded as a vector. Either way the fire observer must never have
+        been dropped before this Queued's own undo (`lost`: a Queued built
+        before a scene build that runs clear_in_flight). Then the count:
+        `owned` True, the scene's owned watchers fire, so the observer must
+        have seen some; False, the scene fires none (measured), and a
+        change that makes it fire one fails here until its user asserts
+        True."""
+        assert not self.lost, (
+            "the fire observer was dropped while this Queued watched (a "
+            "clear_in_flight or another observer after it was built)")
+        if owned:
+            assert self.owned_fires > 0, (
+                "no owned watcher fire seen: the fire observer was lost "
+                "(a Queued built before a clear_in_flight?)")
+        else:
+            assert self.owned_fires == 0, (
+                "%d owned watcher fires in a scene measured to fire none: "
+                "assert_observed(True) there" % self.owned_fires)
 
     def takes(self, evt) -> bool:
         """Whether `evt` is a queued kind (see the module docstring)."""
@@ -128,8 +172,8 @@ class Scopes:
     """Counts the tick's effect scopes an arm opened (`opened`).
 
     The tick's scope (host_loop._combat_effect_scope) opens in every arm
-    since Stage 3b deleted the switch (the oracle arm's too: k1_fight.
-    ORACLE), so this counts the native host loop's scopes, not an arm."""
+    since Stage 3b deleted the switch, so this counts the native host
+    loop's scopes, not an arm."""
 
     def __init__(self, mp):
         from engine.appc import effect_queue

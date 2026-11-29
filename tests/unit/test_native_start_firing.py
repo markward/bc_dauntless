@@ -2,11 +2,12 @@
 Task 3; spec docs/superpowers/specs/2026-11-16-native-app-stage5b-fire-
 design.md B1, B2, B3, B5): WeaponSystem, _HeldFireWeaponSystem,
 TorpedoSystem and TractorBeamSystem each have a C method descriptor
-`StartFiring` (host_bindings.cc, namespace startfire). Its oracle is the
-frozen Python bodies (tests/helpers/start_firing_oracle.py: start_firing_py
-for the base kind, never a call into native, PF1), and every comparison here
-is by EFFECT (tests/helpers/fire_diff.py): rows, `__dict__`s, events,
-counters, RNG streams and the can_detect latch.
+`StartFiring` (host_bindings.cc, namespace startfire). Every comparison
+here is by EFFECT (tests/helpers/fire_diff.py): rows, `__dict__`s, events,
+counters, RNG streams and the can_detect latch, held to the frozen Python
+bodies' effects, recorded as cases of tests/fixtures/fire_effect_vectors.
+json.gz while they still agreed with the C (C runtime phase 2 hygiene Task
+2 slice 2.1; tests/helpers/fire_vectors.py).
 
 With rows the gates are answered from the mirror, so a patch of a gate
 function, of IsDisabled / GetParentShip / implements / _out_of_action, of an
@@ -36,7 +37,7 @@ from tests.helpers import rowless
 from tests.helpers.attr_view import AttrView
 # The world, its scenarios and the labels live in the 5b effect differential
 # (moved there by Stage 5b Task 1).
-from tests.helpers import fire_diff
+from tests.helpers import fire_diff, fire_vectors
 from tests.helpers.fire_diff import World as _World
 from tests.helpers.fire_diff import label as _label
 from tests.helpers.fire_diff import writes as _writes
@@ -65,12 +66,36 @@ def _outside_delivery(seen, item):
         seen.append(item)
 
 
-def _pair(build, act):
-    """(oracle run, engine run) of one scene, asserted equal."""
-    want = fire_diff.run("oracle", build, act)
-    got = fire_diff.run("engine", build, act)
-    assert got == want, fire_diff.first_difference(got, want)
-    return want, got
+def _pair(name, build, act):
+    """The engine run of one scene held to its recorded case `name` of
+    tests/fixtures/fire_effect_vectors.json.gz; the engine run."""
+    return fire_vectors.run_case(fire_vectors.FIRE_EFFECT, name, build, act)
+
+
+def _held(name, build, act, also=None):
+    """The engine run of `build` held to case `name`, recorded from the
+    frozen bodies' run of another scene (the same scene without a patch the
+    engine must not see, or with the same patch on the old body's
+    fallback); `also` as fire_vectors.run_case's. The engine run."""
+    return fire_vectors.run_case(fire_vectors.FIRE_EFFECT, name, build, act,
+                                 also=also)
+
+
+def _attribute_caller_sees(setup, call):
+    """What `setup(seen)`'s patch records when an attribute caller
+    (`call(w)`) makes the call the old Python body made: the patch is
+    real, so the C body's not seeing it is not vacuous."""
+    seen = []
+    with pytest.MonkeyPatch.context() as mp:
+        w = _World(mp)
+        try:
+            setup(seen)(w, mp)
+            call(w)
+        finally:
+            for obj, name in getattr(w, "instance_patches", ()):
+                obj.__dict__.pop(name, None)
+            w.close()
+    return seen
 
 
 def _scene(scenario, *more):
@@ -123,7 +148,7 @@ _NONE = lambda w: None                                  # noqa: E731
 
 def test_start_firing_is_native():
     """Each of the four classes holds a C method descriptor; the Python
-    StartFiring bodies are gone (frozen in the oracle)."""
+    StartFiring bodies are gone (their effects are recorded vectors)."""
     for cls in (ws.WeaponSystem, ws._HeldFireWeaponSystem, ws.TorpedoSystem,
                 ws.TractorBeamSystem):
         assert type(cls.__dict__["StartFiring"]).__name__ == \
@@ -136,8 +161,8 @@ def test_start_firing_is_native():
 def test_start_firing_gates_match_the_python_order(scenario):
     """Every gate scenario, by effect: a failing gate writes nothing and
     starts no session; a passing one writes and runs the session."""
-    oracle, engine = _pair(_scene(scenario),
-                           _fire_and_report(_PHASERS, _VORCHA))
+    engine = _pair("native_sf/gates/%s" % scenario, _scene(scenario),
+                   _fire_and_report(_PHASERS, _VORCHA))
     before, after, sessions = engine["outcome"][1]
     if scenario in _FIRING:
         assert before != after
@@ -151,7 +176,8 @@ def test_start_firing_gates_match_the_python_order(scenario):
                                       "cloaked"])
 def test_torpedo_dumb_fire_gates_match(scenario):
     """The base body with target None: no detectability or engage gate."""
-    _pair(_scene(scenario), _fire_and_report(_TORPS, _NONE))
+    _pair("native_sf/dumb_fire/%s" % scenario, _scene(scenario),
+          _fire_and_report(_TORPS, _NONE))
 
 
 def test_native_body_runs_its_own_surface(monkeypatch):
@@ -264,7 +290,8 @@ def test_unusual_attribute_reads_match(cls, fallback):
         counts.append(dict(nc.counts()["fire_fallbacks"]))
         return out
     counts = []
-    _pair(_scene("nothing", swap), act)
+    _pair("native_sf/unusual/%s" % cls.__name__, _scene("nothing", swap),
+          act)
     engine = counts[-1]
     assert {k for k, n in engine.items() if n} == set(fallback), engine
     assert all(engine[k] == 1 for k in fallback), engine
@@ -282,7 +309,7 @@ def test_start_firing_writes_and_pushes_match():
         # A second call with the target already listed: no duplicate.
         ph.StartFiring(w.vorcha, None)
         return (first, _label(w, _writes(ph)))
-    _, engine = _pair(_scene("nothing"), act)
+    engine = _pair("native_sf/writes", _scene("nothing"), act)
     first, writes = engine["outcome"][1]
     assert first == (("float", (1.0).hex()), ("float", (2.0).hex()),
                      ("float", (3.0).hex()), ("bool", True))
@@ -295,7 +322,7 @@ def test_start_firing_runs_the_real_session():
         ph = w.galaxy.GetPhaserSystem()
         ph.StartFiring(w.vorcha, None)
         return [ph.GetWeapon(i).IsFiring() for i in range(ph.GetNumWeapons())]
-    _, engine = _pair(_scene("nothing"), act)
+    engine = _pair("native_sf/real_session", _scene("nothing"), act)
     assert ("int", 1) in engine["outcome"][1]
 
 
@@ -430,21 +457,15 @@ def test_a_patch_is_called(patch):
     act = _fire_and_report(_PHASERS, _VORCHA)
     rowless_setup = _rowless(_FALLBACK_OF.get(patch, "target"))
 
-    seen_py, seen_c = [], []
-    want = fire_diff.run("oracle", _scene(
-        "nothing", rowless_setup, _patch(patch, seen_py)), act)
-    got = fire_diff.run("engine", _scene(
-        "nothing", rowless_setup, _patch(patch, seen_c)), act)
-    assert seen_py, "the patch was never reached"
-    assert got == want, fire_diff.first_difference(got, want)
+    seen_c = []
+    _held("native_sf/patch/%s/fallback" % patch,
+          _scene("nothing", rowless_setup, _patch(patch, seen_c)), act)
     assert seen_c, "the fallback did not reach the patch"
 
     seen_c = []
-    want = fire_diff.run("oracle", _scene("nothing"), act)
-    got = fire_diff.run("engine", _scene("nothing", _patch(patch, seen_c)),
-                        act)
+    _held("native_sf/patch/%s/rows" % patch,
+          _scene("nothing", _patch(patch, seen_c)), act)
     assert seen_c == []
-    assert got == want, fire_diff.first_difference(got, want)
 
 
 @pytest.mark.parametrize("patch", [
@@ -475,13 +496,21 @@ def test_a_patch_of_its_own_surface_is_not_seen(patch):
                            lambda s, f: rec(("force", f)) or real(s, f))
         return setup
     act = _fire_and_report(_PHASERS, _VORCHA)
-    seen_py, seen_c = [], []
-    fire_diff.run("oracle", _scene("nothing", patched(seen_py)), act)
-    assert seen_py, "the patch was never reached"
-    want = fire_diff.run("oracle", _scene("nothing"), act)
-    got = fire_diff.run("engine", _scene("nothing", patched(seen_c)), act)
+    # The patch is real: an attribute caller making the old body's call
+    # reaches it.
+    calls = {
+        "is_on_class": lambda w: w.galaxy.GetPhaserSystem().IsOn(),
+        "is_on_instance": lambda w: w.galaxy.GetPhaserSystem().IsOn(),
+        "add_target_class":
+            lambda w: w.galaxy.GetPhaserSystem()._add_target(w.vorcha),
+        "set_force_update_class":
+            lambda w: w.galaxy.GetPhaserSystem().SetForceUpdate(1)}
+    assert _attribute_caller_sees(patched, calls[patch]), \
+        "the patch was never reached"
+    seen_c = []
+    _held("native_sf/own_surface/%s" % patch,
+          _scene("nothing", patched(seen_c)), act)
     assert seen_c == []
-    assert got == want, fire_diff.first_difference(got, want)
 
 
 @pytest.mark.parametrize("rows", [True, False])
@@ -501,12 +530,13 @@ def test_an_instance_patch_of_can_engage_is_not_seen(rows):
         return setup
     setup = [] if rows else [_rowless("system")]
     act = _fire_and_report(_PHASERS, _VORCHA)
-    seen_py, seen_c = [], []
-    fire_diff.run("oracle", _scene("nothing", *setup, patched(seen_py)), act)
-    assert seen_py, "the patch was never reached"
-    want = fire_diff.run("oracle", _scene("nothing", *setup), act)
-    got = fire_diff.run("engine", _scene("nothing", *setup, patched(seen_c)),
-                        act)
+    # The patch is real: an attribute caller making the old body's call
+    # (`self._can_engage(self.GetParentShip(), target)`) reaches it.
+    assert _attribute_caller_sees(patched, lambda w: w.galaxy.GetPhaserSystem(
+        )._can_engage(w.galaxy, w.vorcha)), "the patch was never reached"
+    seen_c = []
+    _held("native_sf/can_engage/%s" % ("rows" if rows else "rowless"),
+          _scene("nothing", *setup, patched(seen_c)), act)
     # The engine arm took the path its parameter names: natively with the
     # rows, the fallback (the row-less system's) without them.
     fallbacks = dict(nc.counts()["fire_fallbacks"])
@@ -515,7 +545,6 @@ def test_an_instance_patch_of_can_engage_is_not_seen(rows):
     else:
         assert fallbacks["prescan_system_row"] >= 1, fallbacks
     assert seen_c == []
-    assert got == want, fire_diff.first_difference(got, want)
 
 
 def test_held_can_engage_still_calls_get_parent_ship():
@@ -547,18 +576,16 @@ def test_held_can_engage_still_calls_get_parent_ship():
     galaxy = lambda w: w.galaxy                             # noqa: E731
     act = _fire_and_report(pulse, galaxy)
 
-    seen_py, seen_c = [], []
-    want = fire_diff.run("oracle", build(no_row, patched(seen_py)), act)
-    got = fire_diff.run("engine", build(no_row, patched(seen_c)), act)
-    assert "PulseWeaponSystem" in seen_py
-    assert got == want, fire_diff.first_difference(got, want)
-    assert seen_c == seen_py
+    # The fallback's GetParentShip calls are held with the run: the old
+    # body's (recorded) are the C fallback's.
+    seen_c = []
+    _held("native_sf/held_parent_ship/fallback",
+          build(no_row, patched(seen_c)), act, also=(lambda: seen_c, None))
+    assert "PulseWeaponSystem" in seen_c
 
     seen_c = []
-    want = fire_diff.run("oracle", build(), act)
-    got = fire_diff.run("engine", build(patched(seen_c)), act)
+    _held("native_sf/held_parent_ship/rows", build(patched(seen_c)), act)
     assert seen_c == []
-    assert got == want, fire_diff.first_difference(got, want)
 
 
 def test_a_stale_binary_surfaces_as_attributeerror(monkeypatch):
@@ -610,15 +637,15 @@ def test_entries_and_system_sessions_are_counted(scenario, session):
     fights read these: StartFiring is a C descriptor and fire::update calls
     the body directly, so a patch of StartFiring or nc.k1_system sees
     neither (spec B1)."""
-    got = fire_diff.run("engine", _scene(scenario),
-                        _counted(_PHASERS, _VORCHA))
+    got = fire_diff.run(_scene(scenario),
+              _counted(_PHASERS, _VORCHA))
     assert got["outcome"] == ("ok", [("int", 1), ("int", session)]), \
         got["outcome"]
 
 
 def test_entry_counters_reset_with_the_fallbacks():
     """fire_fallback_reset (native_combat.reset) zeroes them."""
-    fire_diff.run("engine", _scene("nothing"), _counted(_PHASERS, _VORCHA))
+    fire_diff.run(_scene("nothing"), _counted(_PHASERS, _VORCHA))
     nc.reset()
     counts = _h.fire_native_counts()
     assert counts["start_firing"] == 0 and counts["system_session"] == 0

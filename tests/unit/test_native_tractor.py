@@ -35,7 +35,7 @@ from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import tractor  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
-from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
+from tests.helpers.beams import in_arc  # the C arc gate
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.k0_fight import DT, World  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
@@ -92,8 +92,7 @@ def _lit(ship):
 
 def _bears(ship, target):
     return [b.GetName() for b in _beams(ship)
-            if _owg._emitter_in_arc(b, ship,
-                                  _owg._resolve_bank_aim_world(b, target))]
+            if in_arc(b, ship, target)]
 
 
 def _yaw(ship, angle):
@@ -526,10 +525,10 @@ def test_the_kernel_and_driver_tractor_row_no_fires_sum_and_say_their_why(
     N3, N4): counts()["k1_no_fire"] is the kernel's count PLUS the driver's
     for the one why both count (tractor_row), never either alone; the
     kernel's why is logged once under the key ("k1_no_fire", why) with its
-    text (the deleted _K1_NO_FIRE_TEXT, frozen in oracle_k1_glue) and the
-    driver's later one says nothing (the key is logged)."""
+    text (kernel_session.cc's table, the deleted Python _K1_NO_FIRE_TEXT's)
+    and the driver's later one says nothing (the key is logged)."""
     import _dauntless_host as _h
-    from tests.helpers import once_log, oracle_k1_glue
+    from tests.helpers import once_log
     g, v = world.ships["Galaxy"], world.ships["Vorcha"]
     tractors = g.GetTractorBeamSystem()
     tractors.StartFiring(v)
@@ -543,7 +542,6 @@ def test_the_kernel_and_driver_tractor_row_no_fires_sum_and_say_their_why(
     _h.combat_k1_no_fire("tractor_row", "a driver-side tractor no-fire")
     assert nc.counts()["k1_no_fire"]["tractor_row"] == before + 2
     lines = [m for k, m in seen if k == ("k1_no_fire", "tractor_row")]
-    text = oracle_k1_glue._K1_NO_FIRE_TEXT["tractor_row"]
-    assert lines[0] == ("fire control: %s -- does not fire (no_fire "
-                        "tractor_row)" % text), lines
+    assert lines[0] == ("fire control: a tractor walk the mirror cannot "
+                        "read -- does not fire (no_fire tractor_row)"), lines
     assert ("k1_no_fire", "tractor_row") in once_log.keys()

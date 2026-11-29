@@ -80,8 +80,8 @@ def _game_time() -> float:
 # methods' C front-ends (weapons_native.cc: CalculateRoughDirection,
 # PhaserBank.CanHit, PhaserSystem._can_engage) share. These names are bound
 # to the front-ends for engine callers (the weapons display's arc light);
-# the deleted Python bodies are frozen in tests/helpers/
-# oracle_weapon_geometry.py.
+# the deleted Python bodies' answers are recorded in tests/fixtures/
+# weapon_geometry_vectors.json.gz.
 #   _emitter_world_direction(emitter, ship): BC's Weapon::
 #     CalculateRoughDirection, the mount direction rotated into WORLD space
 #     (AI/Preprocessors.py:447-456; GetDirection() stays MODEL space).
@@ -455,8 +455,9 @@ class WeaponSystem(PoweredSubsystem):
 # ── StartFiring, natively: one C body, four kinds (Stage 5b Task 3) ─────────
 #
 # Each class's StartFiring(target=None, offset=None) is a C method
-# descriptor (host_bindings.cc, namespace startfire; the Python bodies are
-# frozen in tests/helpers/start_firing_oracle.py), its kind fixed here:
+# descriptor (host_bindings.cc, namespace startfire; the deleted Python
+# bodies' effects are recorded in tests/fixtures/fire_effect_vectors.json.gz),
+# its kind fixed here:
 #   * base (WeaponSystem): arm the BC tick -- the gates, the writes, then
 #     one immediate K1 update (dt 0);
 #   * held (_HeldFireWeaponSystem): no target, nothing to fire at; else base;

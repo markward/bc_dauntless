@@ -5,13 +5,15 @@ design.md §2.2-§2.3 and §3. ``ObjectClass.GetWorldLocation``,
 ``GetTranslate``, the six ``GetWorld*TG``, ``GetWorldRotation`` and
 ``GetRotation`` are fixed-function C getters (native/src/host/methods/object.def,
 ``_dauntless_host.install_fixed_getter``) reading the native transform store
-by ``_xform``. Their Python bodies are deleted; the frozen copies live in
-tests/helpers/oracle_app_getters.py.
+by ``_xform``. Their Python bodies are deleted; their frozen copies'
+outcomes (tests/helpers/oracle_app_getters.py, deleted by hygiene slice
+2.11) are recorded in tests/fixtures/getter_vectors.json.gz
+(tests/helpers/answer_stream.py).
 
 The differential: on every engine ObjectClass subclass that inherits a
 getter, and on real objects of the kinds the engine builds (ships, planets,
 a sun, a rock, a ProximityCheck, a waypoint, a placement, a torpedo), the C
-getter's result has the body's type and is equal slot for slot by
+getter's result has the recorded body's type and is equal slot for slot by
 ``float.hex`` AND by bit pattern (a NaN's sign is invisible to float.hex).
 A stale handle raises StaleHandleError with the body's message and cause; a
 malformed or missing ``_xform`` raises what the body raised. The Python
@@ -31,11 +33,14 @@ from engine.appc import c_getters, native_combat, objects
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import ObjectClass
 from engine.appc.transform_store import StaleHandleError
-from tests.helpers import oracle_app_getters as oracle
+from tests.helpers import answer_stream as ans
 from tests.unit.test_stage4a_getter_differential import (
-    _definer, _engine_classes, _import_engine)
+    _definer, _engine_classes, _import_engine, _recorded_classes)
 
-_GETTERS = tuple(oracle.STORE_GETTERS)
+_GETTERS = ("GetWorldLocation", "GetTranslate", "GetWorldForwardTG",
+            "GetWorldBackwardTG", "GetWorldUpTG", "GetWorldDownTG",
+            "GetWorldRightTG", "GetWorldLeftTG", "GetWorldRotation",
+            "GetRotation")
 _POINT_SLOTS = ("x", "y", "z")
 _MATRIX_SLOTS = ("m00", "m01", "m02", "m10", "m11", "m12",
                  "m20", "m21", "m22")
@@ -44,6 +49,12 @@ _MATRIX_SLOTS = ("m00", "m01", "m02", "m10", "m11", "m12",
 _NAN = float("nan")
 _EDGES = (0.0, -0.0, _NAN, -_NAN, math.inf, -math.inf, 5e-324, -5e-324,
           2.2250738585072014e-308, 1.7976931348623157e308, 1e-9, -1e6)
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen bodies' recorded outcomes, one stream per test."""
+    yield from ans.stream(request, "getter", "getter")
 
 
 def _bits(v):
@@ -70,14 +81,27 @@ def _outcome(call, obj):
                 None if cause is None else str(cause), e.__suppress_context__)
 
 
+def _subst(obj):
+    """A stale handle's message names the handle (process history): the
+    object's own `_xform` reads as ``<own>``."""
+    try:
+        i, g = (int(v) for v in vars(obj)["_xform"])
+    except Exception:  # noqa: BLE001 - no handle of two ints: nothing named
+        return ()
+    return (("transform handle (%d, %d)" % (i, g),
+             "transform handle (<own>)"),)
+
+
 def _assert_same(obj, where):
     for name in _GETTERS:
-        c = _outcome(operator.methodcaller(name), obj)
-        py = _outcome(oracle.STORE_GETTERS[name], obj)
-        assert c == py, (where, name, c, py)
-        # Unbound through the class, and bound: the same.
-        assert _outcome(lambda o: getattr(type(o), name)(o), obj) == py
-        assert _outcome(lambda o: getattr(o, name)(), obj) == py
+        sub = _subst(obj)
+        py = ans.want(name, subst=sub)
+        # As a method call, unbound through the class, and bound: the same.
+        for how, call in (("method", operator.methodcaller(name)),
+                          ("unbound", lambda o: getattr(type(o), name)(o)),
+                          ("bound", lambda o: getattr(o, name)())):
+            c = ans.canon(_outcome(call, obj), subst=sub)
+            assert c == py, (where, name, how, c, py)
 
 
 def _place(xform, rng):
@@ -134,7 +158,7 @@ def test_every_inheriting_class_agrees_with_the_body(configured):
         native_combat._unconfigure()    # the autouse reset configures again
     rng = random.Random(11)
     checked = 0
-    for cls in _engine_classes(ObjectClass):
+    for cls in _recorded_classes(ObjectClass):
         o = cls.__new__(cls)
         where = cls.__qualname__
         _assert_same(o, (where, "missing"))
@@ -198,9 +222,7 @@ def test_negation_flips_the_sign_bit_as_python_does():
     _h.transform_set_rotation(*o._xform, rot)
     for name in ("GetWorldBackwardTG", "GetWorldDownTG", "GetWorldLeftTG"):
         got = getattr(o, name)()
-        want = oracle.STORE_GETTERS[name](o)
-        assert [_bits(getattr(got, s)) for s in _POINT_SLOTS] == \
-            [_bits(getattr(want, s)) for s in _POINT_SLOTS]
+        ans.hold(name, [_bits(getattr(got, s)) for s in _POINT_SLOTS])
     left = o.GetWorldLeftTG()
     assert float.hex(left.x) == float.hex(-0.0)
     assert float.hex(left.y) == float.hex(0.0)
@@ -335,5 +357,5 @@ def test_an_assignment_on_the_class_steers_every_caller(name, monkeypatch):
     assert operator.methodcaller(name)(s) is marker
     monkeypatch.undo()
     assert ObjectClass.__dict__[name] is installed
-    assert _outcome(operator.methodcaller(name), s) == \
-        _outcome(oracle.STORE_GETTERS[name], s)
+    ans.hold(name, _outcome(operator.methodcaller(name), s),
+             subst=_subst(s))

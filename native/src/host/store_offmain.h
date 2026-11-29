@@ -95,6 +95,14 @@ int on_main_thread();
 // on a Python error. The GIL held.
 void require_main(const char* door);
 
+// require_main for a raw PyMethodDef entry (or any C caller that must not
+// throw): 0 on the main thread; off it -1 with the same RuntimeError
+// "<door>: off the main thread (the main thread)" set; -1 with the error
+// on a failed test. The GIL held; no Python runs. (The hygiene phase,
+// slice 1.3: `if (check_main("<door>") < 0) return nullptr;`, the entry's
+// first statement.)
+int check_main(const char* door);
+
 // The doors' off-main halves (the GIL held, off the main thread).
 void queue_position(std::uint32_t index, std::uint32_t generation, double x, double y,
                     double z);

@@ -26,7 +26,8 @@ overriding (or a patch of) one of their methods changes Python callers
 only (programme spec §3.2); only the ship half of the stock gate stays
 (ShipClass's, until Task 13). Accepted (R1): every handler runs after the whole
 walk, and a ship already reads as hiding when its ET_CLOAK_BEGINNING handler
-runs. The frozen Python body: tests/helpers/cloak_warp_oracle.py.
+runs. The deleted Python body's runs are recorded test vectors
+(tests/fixtures/environment_step_vectors.json.gz).
 """
 import engine.dev_mode as dev_mode
 

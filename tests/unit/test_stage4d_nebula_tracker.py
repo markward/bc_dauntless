@@ -6,10 +6,14 @@ the nebula tracker's per-tick pass is the native step
 the effect queue's nebula kinds and delivered by Python
 (engine/appc/nebula_runtime) in today's order.
 
-The reference is the frozen oracle, tests/helpers/nebula_radiation_oracle.py
-(the tracker as it stood after the exit-order prep). Seeded worlds are run
-twice, once by the oracle and once by the native step, and compared tick by
-tick: the event sequence (type, source, destination, the environment
+The reference was the frozen oracle, tests/helpers/nebula_radiation_oracle.py
+(the tracker as it stood after the exit-order prep; deleted since). Seeded
+worlds were run
+by the oracle and recorded as tests/fixtures/environment_step_vectors.json.gz
+(C runtime phase 2 hygiene slice 2.12: a world per seed, laid out by tick,
+tests/helpers/fight_vectors.py; the named cases' answers one stream per
+test, tests/helpers/answer_stream.py); the native step's run is held to the
+recording tick by tick: the event sequence (type, source, destination, the environment
 event's `passed`), sensor ranges, hull and shield faces (hex), who is
 inside and who is inside an armed nebula.
 
@@ -30,12 +34,25 @@ import App
 from engine.appc import effect_queue, nebula_runtime
 from engine.appc.nebula import MetaNebula
 from engine.appc.nebula_runtime import NebulaTracker
-from engine.appc.ships import ShipClass, ShipClass_Create
+from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     ShieldSubsystem)
 from engine.core import game
-from tests.helpers import nebula_radiation_oracle as oracle
+from tests.helpers import answer_stream as ans
+from tests.helpers import beam_vectors as bv
+from tests.helpers import fight_vectors as fv
 from tests.helpers import ship_members
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_stage4d_nebula_tracker.py::"
+    "test_the_native_step_is_the_recorded_step":
+        "test_stage4d_nebula_tracker.py::"
+        "test_the_native_step_equals_the_oracle",
+})
 
 DT = 1.0 / 60.0
 
@@ -44,7 +61,7 @@ DT = 1.0 / 60.0
 _LABEL = {}
 _LOG = []
 _KEEP = []          # every object of every world, alive to the end: no id
-                    # reuse between the oracle's and the native world
+                    # reuse between worlds
 
 
 def _label(obj):
@@ -74,6 +91,11 @@ _mod.enter_writer = _enter_writer
 sys.modules["_neb4d"] = _mod
 
 _EVENT_NAMES = {}
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "environment_step", "nebula")
 
 
 @pytest.fixture(autouse=True)
@@ -155,7 +177,12 @@ def _script(seed, ticks=120):
 
 
 class _World:
-    def __init__(self, spec, tag):
+    """One world of a script, run by the native tracker."""
+
+    def __init__(self, spec):
+        self.tracker = NebulaTracker()
+        self.tracker.env_listeners.append(
+            lambda ship, passed: _LOG.append(("LISTEN", _label(ship), passed)))
         game.Game_SetDifficulty(spec["difficulty"])
         self.spec = spec
         self.pset = App.SetClass_Create()
@@ -259,33 +286,6 @@ class _World:
                 self.inside(ship), _label(ship) in armed))
         return out
 
-
-class _OracleWorld(_World):
-    def __init__(self, spec):
-        self.tracker = oracle.NebulaTracker()
-        self.tracker.env_listeners.append(
-            lambda ship, passed: _LOG.append(("LISTEN", _label(ship), passed)))
-        super().__init__(spec, "oracle")
-
-    def update(self, dt):
-        self.tracker.update(self.pset,
-                            self.pset.GetClassObjectList(App.CT_SHIP), dt)
-
-    def inside(self, ship):
-        return any(id(ship) in s for s in self.tracker._inside.values())
-
-    def _armed_ships(self):
-        ids = self.tracker.ships_in_armed_nebula()
-        return [s for s in self.ships if id(s) in ids]
-
-
-class _NativeWorld(_World):
-    def __init__(self, spec):
-        self.tracker = NebulaTracker()
-        self.tracker.env_listeners.append(
-            lambda ship, passed: _LOG.append(("LISTEN", _label(ship), passed)))
-        super().__init__(spec, "native")
-
     def update(self, dt):
         self.tracker.update(self.pset, dt)
 
@@ -297,27 +297,39 @@ class _NativeWorld(_World):
         return [s for s in self.ships if id(s) in ids]
 
 
+def _as_trace(frames):
+    """A run's frames (the log, the state) laid out by tick (tick 1 the
+    first)."""
+    t = fv.Trace()
+    t.per_tick("frame", frames)
+    return t
+
+
 def _compare(seed):
+    """The native run of `seed` held to the oracle's recorded one."""
     spec = _script(seed)
-    want = _OracleWorld(spec).run()
-    got = _NativeWorld(spec).run()
-    for tick, (w, g) in enumerate(zip(want, got)):
-        assert g == w, "seed %d, tick %d" % (seed, tick)
-    return want
+    frames = []
+
+    def native():
+        frames[:] = _World(spec).run()
+        return _as_trace(frames)
+    bv.hold("environment_step", bv.case_name("scene"), native)
+    return frames
 
 
 @pytest.mark.parametrize("seed", range(40))
-def test_the_native_step_equals_the_oracle(seed):
+def test_the_native_step_is_the_recorded_step(seed):
     frames = _compare(seed)
     assert frames
 
 
 def test_the_seeded_worlds_reach_every_kind_of_event():
     """The differential is not vacuous: across its seeds every event, both
-    `passed` values, the creation hit and the sensor scale happen."""
+    `passed` values, the creation hit and the sensor scale happen (in the
+    native runs, held to the recorded oracle runs by the test above)."""
     seen = set()
     for seed in range(40):
-        for log, _state in _OracleWorld(_script(seed)).run():
+        for log, _state in _World(_script(seed)).run():
             for e in log:
                 seen.add(e[0] if e[0] != "LISTEN" else ("LISTEN", e[2]))
     assert {"ENTER", "EXIT", "ENV", ("LISTEN", True),
@@ -326,7 +338,7 @@ def test_the_seeded_worlds_reach_every_kind_of_event():
 
 # ── Named cases ──────────────────────────────────────────────────────────────
 
-def _two_ship_world(tracker_cls):
+def _two_ship_world():
     """Nebula N0 (radius 100 at the origin, armed), ship A inside, ship B
     outside, A before B in the set."""
     pset = App.SetClass_Create()
@@ -346,14 +358,11 @@ def _two_ship_world(tracker_cls):
         pset.AddObjectToSet(s, name)
         ships.append(s)
     _KEEP.extend([pset, n] + ships)
-    return pset, n, ships, tracker_cls()
+    return pset, n, ships, NebulaTracker()
 
 
 def _run_one(tracker, pset, dt=DT):
-    if isinstance(tracker, oracle.NebulaTracker):
-        tracker.update(pset, pset.GetClassObjectList(App.CT_SHIP), dt)
-    else:
-        tracker.update(pset, dt)
+    tracker.update(pset, dt)
     effect_queue.boundary()
 
 
@@ -373,23 +382,23 @@ def test_r1_a_handler_moving_a_later_ship_reaches_it_next_call():
     any delivery. A's ENTER handler moves B into the nebula: today's loop
     decided B after delivering A's events and entered it in the SAME call;
     the native step decided B first, so B enters in the NEXT call."""
-    results = {}
-    for cls in (oracle.NebulaTracker, NebulaTracker):
-        pset, n, (a, b), tracker = _two_ship_world(cls)
-        _on_enter_of_a(lambda b=b: b.SetTranslateXYZ(0.0, 0.0, 0.0))
-        a.AddPythonFuncHandlerForInstance(App.ET_ENTERED_NEBULA,
-                                          "_neb4d_act.h")
-        del _LOG[:]
-        _run_one(tracker, pset)
-        first = [e for e in _LOG if e[0] == "ENTER"]
-        del _LOG[:]
-        _run_one(tracker, pset)
-        second = [e for e in _LOG if e[0] == "ENTER"]
-        results[cls] = (first, second)
-    assert results[oracle.NebulaTracker] == (
-        [("ENTER", "N0", "A"), ("ENTER", "N0", "B")], [])
-    assert results[NebulaTracker] == (
+    pset, n, (a, b), tracker = _two_ship_world()
+    _on_enter_of_a(lambda: b.SetTranslateXYZ(0.0, 0.0, 0.0))
+    a.AddPythonFuncHandlerForInstance(App.ET_ENTERED_NEBULA, "_neb4d_act.h")
+    del _LOG[:]
+    _run_one(tracker, pset)
+    first = [e for e in _LOG if e[0] == "ENTER"]
+    del _LOG[:]
+    _run_one(tracker, pset)
+    second = [e for e in _LOG if e[0] == "ENTER"]
+    python = ans.want("the deleted loop: first, second")
+    assert (first, second) == (
         [("ENTER", "N0", "A")], [("ENTER", "N0", "B")])
+    # A fixture-provenance check, not a C check: the deleted loop's recorded
+    # answer (B entered in the SAME call), what its deleted oracle half
+    # asserted. Only an edit to the fixture can fail it.
+    assert python == ans.canon(
+        ([("ENTER", "N0", "A"), ("ENTER", "N0", "B")], []))
 
 
 @pytest.mark.parametrize("what", ["deleted", "killed", "moved"])
@@ -399,44 +408,40 @@ def test_a_ship_gone_between_decision_and_delivery_is_served_as_today(what):
     decided B's events. Today's loop served B from its snapshot all the
     same (it never re-checked a ship), so the nebula kinds have no deletion
     skip: the native world's events equal the oracle's."""
-    logs = {}
-    for cls in (oracle.NebulaTracker, NebulaTracker):
-        pset, n, (a, b), tracker = _two_ship_world(cls)
-        b.SetTranslateXYZ(0.0, 50.0, 0.0)           # B inside too
-        other = App.SetClass_Create()
-        _KEEP.append(other)
+    pset, n, (a, b), tracker = _two_ship_world()
+    b.SetTranslateXYZ(0.0, 50.0, 0.0)           # B inside too
+    other = App.SetClass_Create()
+    _KEEP.append(other)
 
-        def act(pset=pset, b=b, other=other):
-            if what == "deleted":
-                pset.DeleteObjectFromSet("B")
-            elif what == "killed":
-                b.SetLifeTime(0.0)
-            else:
-                pset.RemoveObjectFromSet("B")
-                other.AddObjectToSet(b, "B")
-        _on_enter_of_a(act)
-        a.AddPythonFuncHandlerForInstance(App.ET_ENTERED_NEBULA,
-                                          "_neb4d_act.h")
-        del _LOG[:]
-        _run_one(tracker, pset, dt=1.0 / 16.0)
-        logs[cls] = list(_LOG)
-    assert ("ENTER", "N0", "B") in logs[oracle.NebulaTracker]
-    assert logs[NebulaTracker] == logs[oracle.NebulaTracker]
+    def act():
+        if what == "deleted":
+            pset.DeleteObjectFromSet("B")
+        elif what == "killed":
+            b.SetLifeTime(0.0)
+        else:
+            pset.RemoveObjectFromSet("B")
+            other.AddObjectToSet(b, "B")
+    _on_enter_of_a(act)
+    a.AddPythonFuncHandlerForInstance(App.ET_ENTERED_NEBULA, "_neb4d_act.h")
+    del _LOG[:]
+    _run_one(tracker, pset, dt=1.0 / 16.0)
+    log = list(_LOG)
+    assert ("ENTER", "N0", "B") in log
+    ans.hold("the event log", log)
 
 
 def test_a_ship_under_two_names_is_visited_twice():
     """Review Focus 3: multiplicity. A ship listed twice in the set enters
     twice and takes the environment event twice, as today, and exits once."""
-    logs = {}
-    for cls in (oracle.NebulaTracker, NebulaTracker):
-        pset, n, (a, b), tracker = _two_ship_world(cls)
-        pset.AddObjectToSet(a, "A2")
-        del _LOG[:]
-        _run_one(tracker, pset, dt=1.0 / 16.0)
-        a.SetTranslateXYZ(0.0, 500.0, 0.0)
-        _run_one(tracker, pset)
-        logs[cls] = list(_LOG)
-    assert logs[NebulaTracker] == logs[oracle.NebulaTracker] == [
+    pset, n, (a, b), tracker = _two_ship_world()
+    pset.AddObjectToSet(a, "A2")
+    del _LOG[:]
+    _run_one(tracker, pset, dt=1.0 / 16.0)
+    a.SetTranslateXYZ(0.0, 500.0, 0.0)
+    _run_one(tracker, pset)
+    log = list(_LOG)
+    ans.hold("the event log", log)
+    assert log == [
         ("ENTER", "N0", "A"), ("ENV", "N0", "A"),
         ("ENTER", "N0", "A"), ("ENV", "N0", "A"),
         ("EXIT", "N0", "A")]
@@ -465,7 +470,7 @@ def _refused(module):
 def _odd_world(nebula_cls):
     """_two_ship_world plus nebula ODD of `nebula_cls` (radius 100 at the
     origin): its log over two calls and every refusal count it added."""
-    pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
+    pset, n, (a, b), tracker = _two_ship_world()
     odd = nebula_cls(0.5, 0.5, 0.5, 100.0, 1.0, "i.tga", "e.tga")
     odd.AddNebulaSphere(0.0, 0.0, 0.0, 100.0)
     odd.SetupDamage(0.0, 1600.0)
@@ -518,7 +523,7 @@ def test_a_row_less_ship_is_refused_and_counted():
     forget_rows, 3e Task 6) is refused and counted; the others are served
     and the stage does not raise."""
     from tests.helpers.rowless import forget_row
-    pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
+    pset, n, (a, b), tracker = _two_ship_world()
     b.SetTranslateXYZ(0.0, 0.0, 0.0)
     forget_row(b)
     before = nebula_runtime.counts()["rowless_ship"]
@@ -531,7 +536,7 @@ def test_a_row_less_ship_is_refused_and_counted():
 def test_a_set_with_no_nebula_restores_the_scaled_range_once():
     """The no-nebula path: the saved sensor range comes back once (the row
     flag, not a Python walk), and the next visit is a first sighting."""
-    pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
+    pset, n, (a, b), tracker = _two_ship_world()
     n2 = App.MetaNebula_Create(0.5, 0.5, 0.5, 100.0, 0.5, "i.tga", "e.tga")
     sensor = SensorSubsystem("Sensors")
     sensor.SetBaseSensorRange(2000.0)
@@ -562,7 +567,7 @@ def test_the_ships_list_is_the_sets_ship_class_members():
     """The step's ships are the set's ShipClass members (GetClassObjectList
     (CT_SHIP)): another object inside the nebula is not one."""
     from engine.appc.objects import ObjectClass
-    pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
+    pset, n, (a, b), tracker = _two_ship_world()
     probe = ObjectClass()
     probe.SetTranslateXYZ(0.0, 0.0, 0.0)
     _LABEL[id(probe)] = "P"
@@ -582,7 +587,7 @@ def test_the_native_entries_have_their_frozen_layouts():
     their OPERANDS layout types (R an int handle, B a bool, D a float), as
     every frozen-layout kind does (effect_queue THE DAMAGE KINDS)."""
     import _dauntless_host as _h
-    pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
+    pset, n, (a, b), tracker = _two_ship_world()
     pset.RemoveObjectFromSet("N0")
     pset.AddObjectToSet(n, "N0")                  # members: A, B, N0
     sensor = SensorSubsystem("Sensors")
@@ -626,8 +631,8 @@ def test_the_host_runs_the_nebula_stage_then_radiation_each_tick():
 def test_the_native_env_damage_rate_is_the_pythons():
     """nebula_track.h's kEnvDamageEventHz is nebula_runtime.
     ENV_DAMAGE_EVENT_HZ's twin (final review I3), and the frozen oracle's
-    copy agrees."""
+    copy (recorded) agrees."""
     import _dauntless_host as _h
     assert (_h.combat_env_event_hz()[1]
             == nebula_runtime.ENV_DAMAGE_EVENT_HZ)
-    assert oracle.ENV_DAMAGE_EVENT_HZ == nebula_runtime.ENV_DAMAGE_EVENT_HZ
+    ans.hold("the deleted Python's rate", _h.combat_env_event_hz()[1])

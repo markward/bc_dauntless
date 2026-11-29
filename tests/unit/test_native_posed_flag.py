@@ -3,7 +3,7 @@ Task 6b; engine/appc/native_combat.py `_posed_flag`).
 
 Mark's convention: a hull's natural mesh pose IS its red-alert pose. The
 Bird of Prey authors "red" as the NIF pose (identity), and an NPC with a
-target is in "red" (`articulation.state_for`), so a Bird of Prey in a fight
+target is in "red" (the native step's state_for), so a Bird of Prey in a fight
 has every part at identity and its mounts are exactly the unrigged mounts.
 
 The mirror flag K1 and the native geometry read, `has_posed_parts`, is
@@ -12,8 +12,9 @@ test `articulation.part_transform_point` uses to skip the transform
 (`part_pose.is_identity`). These tests pin:
 
 * the exactness the narrower flag relies on: for a rigged ship at identity
-  the Python mount and target-offset transforms are the unrigged ones, bit
-  for bit (float.hex(), signed zeros included), so the native identity path
+  the deleted Python mount and target-offset transforms (their answers
+  recorded: tests/helpers/mount_answers.py) are the unrigged ones, bit for
+  bit (float.hex(), signed zeros included), so the native identity path
   answers them;
 * the flag at identity (0), through a transition (1 from the first tick a
   part leaves identity, 0 only when every part is back), and through every
@@ -41,14 +42,19 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import articulated_part, articulation, part_pose  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import subsystems as ss  # noqa: E402
-from tests.helpers import oracle_subsystem_mount as osm
+from tests.helpers import mount_answers as ma  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 from tests.helpers import art_members
 
 DT = 1.0 / 60.0
 SEED = 20261031
+
+# The deleted Python mount's answers, recorded (hygiene slice 2.9): each
+# `ma.*` question is the next answer of this test's case of
+# tests/fixtures/subsystem_mount_vectors.json.gz
+# (tests/helpers/mount_answers.py).
+_mount_answers = pytest.fixture(autouse=True)(ma.answers)
 
 
 @pytest.fixture(autouse=True)
@@ -184,7 +190,7 @@ def test_identity_mounts_are_exact(scene):
         assert articulation.part_transform_point(
             bop, point, prop=None) is point
         arg = rng.choice((None, bop))
-        want = osm.subsystem_world_position(sub, arg)
+        want = ma.world(sub, arg)
         got = _h.combat_test_subsystem_world_position(
             _slot(sub), _slot(arg), False)
         assert _hx(got) == _hx(want)
@@ -214,7 +220,7 @@ def test_identity_target_offset_is_exact(scene):
             offset = TGPoint3(*(rng.uniform(-2.0, 2.0) for _ in range(3)))
         else:
             offset = TGPoint3(-0.0, rng.uniform(-1.0, 1.0), -0.0)
-        want = ss.target_offset_world(bop, offset)
+        want = ma.offset(bop)
         got = _h.combat_test_target_offset_world(
             _slot(bop), (offset.x, offset.y, offset.z))
         assert _hx(got) == _hx(want)

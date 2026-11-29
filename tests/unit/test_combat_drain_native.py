@@ -31,7 +31,6 @@ import _dauntless_host as _h
 from _dauntless_host import handle_of
 
 from engine.appc import native_combat as nc
-from tests.helpers.oracle_k1_glue import _k1_clocks as _glue_clocks
 from tests.helpers import driver_hooks, main_thread, once_log
 from tests.helpers.live_flag import LIVE
 
@@ -270,6 +269,8 @@ def test_a_boundary_drain_an_open_session_stops_logs_the_four_values(
     # keys, which are about the world the scan meets, not the drain (T20
     # slice 20-Xa; 20-G5a re-review N-2 widened back from boundary_session
     # only).
+    # The K1 entry's clocks, first (its drain has nothing to do yet).
+    t, use_memo, drift = _h.combat_k1_session_entry([])
     logged = []
 
     def _record(key, msg):
@@ -279,7 +280,6 @@ def test_a_boundary_drain_an_open_session_stops_logs_the_four_values(
     applied = []
     driver_hooks.hook(monkeypatch, "drain.applied", lambda: applied.append(1))
     h = _dead_object()
-    t, use_memo, drift = _glue_clocks()
     # K0 1, K1 depth 2, K2 0, K3 1, then K3 0: every value in the wrong
     # place is seen in one of the two lines.
     _h.combat_k1_begin_pump([], 1.0 / 60.0, t, use_memo, drift)

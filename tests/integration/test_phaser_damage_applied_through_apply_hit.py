@@ -87,68 +87,6 @@ def test_target_drifts_out_of_arc_bank_auto_stops(galaxy_red):
     )
 
 
-def test_phaser_hit_point_comes_from_host_ray_trace_mesh(galaxy_red, monkeypatch):
-    """When host_io.ray_trace_mesh returns a surface point, apply_hit receives
-    it, not target.GetWorldLocation(). Task 4: the mesh trace routes through
-    host_io, so the test patches that wrapper.
-
-    The Python loop body's, now K2's frozen oracle (tests/helpers/
-    oracle_k2.py, installed with the other oracles and the Python damage
-    path: k1_fight.install_oracles): the native kernel obeys neither a
-    patched trace nor a spy on apply_hit (the Appc contract, Stage 3b §4.2;
-    test_native_k2_refusals)."""
-    from engine import host_io
-    from tests.helpers.k1_fight import install_oracles
-    install_oracles(monkeypatch)
-    ship = galaxy_red
-    sys_ = ship.GetPhaserSystem()
-    for i in range(sys_.GetNumWeapons()):
-        bank = sys_.GetWeapon(i)
-        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
-
-    target = _target_with_shields()
-    obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
-    p = ship.GetWorldLocation()
-    target.SetWorldLocation(TGPoint3(p.x, p.y + 50.0, p.z))
-    ship.SetTarget(target)
-
-    SURFACE_POINT = (1.5, 47.25, -2.0)  # Distinct from target_pos.
-
-    monkeypatch.setattr(
-        host_io, "ray_trace_mesh",
-        lambda iid, origin, direction, max_dist: (SURFACE_POINT, (0.0, -1.0, 0.0), 1.0))
-
-    captured = {}
-    import engine.appc.combat as combat
-
-    def spy(ship_, damage, hit_point, source, subsystem=None,
-            *, normal=None, ship_instances=None, **kwargs):
-        captured["hit_point"] = hit_point
-
-    sentinel = object()
-    with patch.object(combat, "apply_hit", spy), \
-         patch("engine.audio.tg_sound.TGSoundManager.instance"):
-        sys_.StartFiring(target)
-        prime_lit_banks(sys_)
-        _advance_combat([ship, target], dt=0.1,
-                        ship_instances={target: sentinel})
-
-    assert "hit_point" in captured, "apply_hit was never called"
-    hp = captured["hit_point"]
-    assert hp.x == pytest.approx(SURFACE_POINT[0])
-    assert hp.y == pytest.approx(SURFACE_POINT[1])
-    assert hp.z == pytest.approx(SURFACE_POINT[2])
-
-
-# ── Continuous impact feedback while a beam rests on a target ───────────────
-# The DAMAGE is pulsed (one flush per 0.53 s of dwell — bible §2.2), but the
-# impact is not: BC draws its beam glow at the contact point every frame
-# (PhaserLights.tga, §14.1). Ours spawns the flash and the spark burst from
-# hit_feedback, which used to run per tick because the damage did. When the
-# damage moved to pulses the flash and sparks went with it — a hit every
-# 0.53 s per bank instead of every frame, which live read as the glowing
-# hull impact and the ejected debris disappearing.
-
 def _count_impacts(ship, target, ticks, dt=1.0 / 60):
     """Count the hull flashes and shield splashes a resting beam presents.
 

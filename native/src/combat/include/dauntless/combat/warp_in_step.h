@@ -11,8 +11,9 @@
 // section 2.5; our design): warp_state.tick_warp_states' per-ship body,
 // a bit-exact port of WarpEngineSubsystem.step_dewarp_drive (with
 // _hold_ship and _end_dewarp_drive) then tick_transition. The Python
-// bodies are gone from the engine; their frozen copy is
-// tests/helpers/cloak_warp_oracle.py. It reads and writes only the combat
+// bodies are gone from the engine; their frozen copy's runs are recorded
+// test vectors, tests/fixtures/environment_step_vectors.json.gz. It reads
+// and writes only the combat
 // mirror and the transform store, and emits no event.
 //
 // Per ship (an Object handle), in Python's order:

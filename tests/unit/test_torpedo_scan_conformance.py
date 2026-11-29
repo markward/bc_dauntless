@@ -26,7 +26,22 @@ from engine.appc.subsystems import HullSubsystem
 from engine.appc.transform_store import NativeTransformStore
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import ship_members
-from tests.helpers import oracle_incoming
+from tests.helpers import beam_vectors as bv
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_torpedo_scan_conformance.py::"
+    "test_the_one_torpedo_test_answers_as_recorded":
+        "test_torpedo_scan_conformance.py::"
+        "test_the_one_torpedo_test_answers_what_the_deleted_python_answered",
+    "test_torpedo_scan_conformance.py::"
+    "test_the_one_torpedo_test_is_the_recorded_answer_on_the_boundary":
+        "test_torpedo_scan_conformance.py::"
+        "test_the_one_torpedo_test_is_the_python_on_the_boundary",
+})
 
 try:
     import _dauntless_host as _h
@@ -36,6 +51,30 @@ except ImportError:
 _HAS_NATIVE = _h is not None and hasattr(_h, "torpedo_scan_add")
 
 SET = 7
+
+# ── The deleted Python's answers, recorded (hygiene slice 2.6) ─────────────
+# Each `_want("<name>")` is the deleted frozen reference's answer
+# (oracle_incoming.py: projectiles' _closing_time / _matches_source /
+# is_incoming as their deletion left them) to that call, recorded
+# (c70b36b90, at fa2dd0039): the next one this test's case of
+# tests/fixtures/incoming_torpedo_vectors.json.gz holds
+# (tests/helpers/beam_vectors.py Wants); the C answer is held to it by the
+# test's own assertion. A torpedo is stored by its place in
+# projectiles._active, never its ObjID (process history).
+
+_WANTS = []
+
+
+@pytest.fixture(autouse=True)
+def _oracle_answers(request):
+    from tests.helpers import contract_vectors as cv
+    # Closed only if the test passed (a failed one said why: one
+    # report; a skipped or xfailed one asked an unknown part).
+    yield from cv.stream(request, _WANTS, bv.Wants("incoming_torpedo"))
+
+
+def _want(label, fn=None):
+    return _WANTS[-1](label, fn)
 
 
 def _native_scan():
@@ -178,8 +217,11 @@ def _torp(space, pos, vel, source=None):
 
 
 def _reference(observer, threshold, firing, match):
-    return [t.GetObjID() for t in projectiles._active
-            if oracle_incoming.is_incoming(observer, t, threshold, firing, match)]
+    """The reference walk's answer: the ids of the torpedoes in flight the
+    deleted Python called incoming, in list order (recorded as places in
+    the list)."""
+    active = list(projectiles._active)
+    return [active[i].GetObjID() for i in _want("incoming_ids")]
 
 
 @pytest.mark.parametrize("seed", range(12))
@@ -210,7 +252,7 @@ def test_borderline_thresholds_agree_to_the_bit(space):
                    tuple(rng.uniform(-60, 60) for _ in range(3)))
              for _ in range(400)]
     for t in torps:
-        eta = oracle_incoming._closing_time(observer, t)
+        eta = _want("_closing_time")
         if eta is None:
             continue
         for threshold in (eta, math.nextafter(eta, -math.inf),
@@ -227,7 +269,7 @@ def _one(observer, t, threshold, firing, match):
 
 
 @pytest.mark.parametrize("seed", range(6))
-def test_the_one_torpedo_test_answers_what_the_deleted_python_answered(space, seed):
+def test_the_one_torpedo_test_answers_as_recorded(space, seed):
     # Distinct values per seed: every torpedo against every observer, every
     # threshold and both filter states, through the SDK entry point.
     rng = random.Random(1000 + seed)
@@ -244,8 +286,7 @@ def test_the_one_torpedo_test_answers_what_the_deleted_python_answered(space, se
             for threshold in (0.5, 3.0, 18.0, 3600.0):
                 for firing, match in ((App.NULL_ID, False),
                                       (ships[0].GetObjID(), True)):
-                    want = 1 if oracle_incoming.is_incoming(
-                        observer, t, threshold, firing, match) else 0
+                    want = 1 if _want("is_incoming") else 0
                     got = App.AIScriptAssist_TorpIsIncoming(
                         observer, t, threshold, firing, match)
                     assert got == want
@@ -253,7 +294,7 @@ def test_the_one_torpedo_test_answers_what_the_deleted_python_answered(space, se
     assert seen[0] and seen[1]  # both answers were exercised
 
 
-def test_the_one_torpedo_test_is_the_python_on_the_boundary(space):
+def test_the_one_torpedo_test_is_the_recorded_answer_on_the_boundary(space):
     rng = random.Random(4242)
     observer = _ship(space, -2.75, 1.125, 0.5, vel=(0.9, 0.2, -1.3))
     torps = [_torp(space, tuple(rng.uniform(-400, 400) for _ in range(3)),
@@ -261,14 +302,13 @@ def test_the_one_torpedo_test_is_the_python_on_the_boundary(space):
              for _ in range(200)]
     hits = 0
     for t in torps:
-        eta = oracle_incoming._closing_time(observer, t)
+        eta = _want("_closing_time")
         if eta is None:
             assert _one(observer, t, 1e300, App.NULL_ID, False) == 0
             continue
         for threshold in (eta, math.nextafter(eta, -math.inf),
                           math.nextafter(eta, math.inf)):
-            want = 1 if oracle_incoming.is_incoming(
-                observer, t, threshold, App.NULL_ID, False) else 0
+            want = 1 if _want("is_incoming") else 0
             assert _one(observer, t, threshold, App.NULL_ID, False) == want
             hits += want
     assert hits
@@ -282,7 +322,7 @@ def test_the_one_torpedo_test_takes_a_torpedo_not_in_flight(space):
     obj_members.put(t, _velocity=TGPoint3(0, -50, 0))
     space.AddObjectToSet(t, "Loose%d" % id(t))
     assert t not in projectiles._active
-    assert oracle_incoming.is_incoming(observer, t, 18.0, App.NULL_ID, False)
+    assert _want("is_incoming")
     assert _one(observer, t, 18.0, App.NULL_ID, False) == 1
     assert _one(observer, t, 1.5, App.NULL_ID, False) == 0
     assert _one(observer, observer, 18.0, App.NULL_ID, False) == 0
@@ -376,11 +416,10 @@ def test_the_backend_follows_the_transform_store():
 
 # ── The one-torpedo test's own branches (T20 slice 20-Xb fix round 1,
 # Ruling T20-36 item 4; review Y I-1): each a distinct-value case against
-# the frozen oracle, so the branch's mutant fails. ──────────────────────────
+# the deleted Python's recorded answer, so the branch's mutant fails. ─────
 
 def _both(observer, t, threshold):
-    want = 1 if oracle_incoming.is_incoming(observer, t, threshold,
-                                            App.NULL_ID, False) else 0
+    want = 1 if _want("is_incoming") else 0
     return want, _one(observer, t, threshold, App.NULL_ID, False)
 
 
@@ -426,7 +465,7 @@ def test_a_torpedo_closing_slower_than_the_floor_is_not_approaching(space):
 
 def test_the_distance_is_a_sqrt_not_a_power(space):
     """TGPoint3.Length is math.sqrt: for this offset (found by search)
-    `** 0.5` is one ulp off it, and with the threshold AT the oracle's ETA
+    `** 0.5` is one ulp off it, and with the threshold AT the recorded ETA
     the power's longer distance would put the torpedo just outside it."""
     import math as _m
     p = (-35.14638433594217, 56.26624848900212, 183.3944831854285)
@@ -435,7 +474,7 @@ def test_the_distance_is_a_sqrt_not_a_power(space):
     observer = _ship(space, 0, 0, 0)
     t = _torp(space, p, (3.5146384335942176, -5.626624848900213,
                          -18.33944831854285))
-    eta = oracle_incoming._closing_time(observer, t)
+    eta = _want("_closing_time")
     assert eta.hex() == "0x1.3ffffffffffffp+3"
     assert _both(observer, t, eta) == (1, 1)
 

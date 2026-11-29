@@ -81,7 +81,7 @@ decision is 1.7% of the horizon.
 
 **It does cost separation, for some phases — and the phase depends on object
 creation order.** Each ship's first evasion reschedule is offset by
-`ai_optimized._phase_factor`, a hash of `ship.GetObjID()`; object ids come off
+the AI walk's phase factor (`phase_factor` in `native/src/host/aitree.cc`), a hash of `ship.GetObjID()`; object ids come off
 one process-wide counter (THE COUNTER in `native/src/host/object_ids.h`; `engine.core.ids._counter` before C runtime phase 2 Task 8), so which phases a crowd
 lands on is set by how many objects were created before it. Measured over a
 sweep of 41 pinned counter bases (same crowd, SDK-exact `0.0` vs `0.25`):
@@ -155,7 +155,7 @@ cadenced closest ≥ worst SDK-exact closest over the sweep).
 
 ### ⚠️ Until 2026-08-28 this described a configuration nobody ran
 
-The cadence, and the `_phase_factor` herd-breaker beside it, were applied only
+The cadence, and the phase-factor herd-breaker beside it, were applied only
 to the opt-in *engine* avoidance scan (`DAUNTLESS_ENGINE_AVOIDANCE=1`, off by
 default). The default SDK path got neither.
 
@@ -444,8 +444,10 @@ sees the NEW value (the value commits natively before the handler runs).
 **Stage 3c (native App layer): motion, torpedo fields, AI due and
 articulation are C++-owned; no switch.** Our design, not SDK-forced.
 `DAUNTLESS_NATIVE_MOTION` is gone, so a suspected motion fault can no longer
-be A/B'd against a Python copy; compare against `tests/helpers/oracle_motion.py`
-(and `oracle_articulation.py`, `oracle_k3.py`). Rocks drift inside kernel M
+be A/B'd against a Python copy; compare against the motion stage's recorded
+vectors, `tests/fixtures/motion_kernel_vectors.json.gz` (and
+`fight_articulation_vectors.json.gz`; the torpedo kernel against its recorded
+vectors, `tests/fixtures/k3_kernel_vectors.json.gz`). Rocks drift inside kernel M
 (profiler scope `motion.drift`, with `motion.kernel@gl.rock_motion` inside
 it, under `gl.rock_motion`). Articulation is a native
 step at the end of the subsystem walk; its render push (node overrides) and
@@ -471,8 +473,9 @@ lags is only the events (the subsystem events, the watchers' range checks,
 the repair queueing, the hit presentation): they are delivered after the
 walk, the same tick. Our design, not SDK-forced. Death timing is unchanged
 (it is at the tick boundary, since native damage). There is no switch or
-Python copy to A/B against; the frozen oracles
-`tests/helpers/oracle_k{0,2,3,4}.py` are what the differentials compare to.
+Python copy to A/B against; the differentials compare to the recorded runs
+of the deleted frozen oracles (`tests/fixtures/k{0,2,3}_kernel_vectors.json.gz`,
+`k4_eligibility_vectors.json.gz` and the fight vectors).
 A case a kernel cannot decide is a counted refusal (`k0_refusals`,
 `k1_no_fire`, `k2_refusals`, `k3_refusals`, `k4_refusals`, logged once per
 reason), never a hand-back to Python.

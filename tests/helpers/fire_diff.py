@@ -1,9 +1,11 @@
-"""The Stage 5b effect differential: one scene built twice, run once on the
-live engine and once with the frozen oracles installed (tests/helpers/
-start_firing_oracle.py, tests/helpers/fire_glue_oracle.py), and compared by
-EFFECT, since a native port no longer makes the Python calls an oracle body
-makes (spec docs/superpowers/specs/2026-11-16-native-app-stage5b-fire-
-design.md §2; plan Task 1).
+"""The Stage 5b effect harness: one scene built and run on the live engine,
+and its EFFECTS returned, since a native port no longer makes the Python
+calls the Python body made (spec docs/superpowers/specs/2026-11-16-native-
+app-stage5b-fire-design.md §2; plan Task 1). It was a differential: the
+same scene also ran with the frozen Python oracles installed. Their runs
+were recorded as vectors and the oracles deleted (C runtime phase 2
+hygiene Task 2 slice 2.1): tests/helpers/fire_vectors.py holds a run to its
+recorded case.
 
 The effects (:func:`effects`): every mirrored object's ``combat_dump`` row
 with handles and object ids mapped to labels, its ``__dict__`` and owned
@@ -23,7 +25,6 @@ from __future__ import annotations
 from tests.helpers import sub_members as _sm
 
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
-import contextlib
 import importlib
 import math
 import random
@@ -41,7 +42,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import CloakingSubsystem, ShipSubsystem
-from tests.helpers import fire_glue_oracle, game_clock, start_firing_oracle
+from tests.helpers import game_clock
 from tests.helpers.attr_view import AttrView
 from tests.helpers import ship_members
 
@@ -538,11 +539,11 @@ def _owned(world, obj):
 
 
 #: nc.counts() keys left out of the effects. "fire_fallbacks" counts which
-#: path a native fire body took (B13): the oracle's Python bodies never
-#: count, so it says how, not what (tests read it from nc.counts()
-#: directly). Every other counter is kept (the _run_k1 and _fire_update
-#: mutations bite through k1_logged / ai_native). (The "fast_pushes" counter
-#: this also left out went with the descriptors, T20 slice 20-G1.)
+#: path a native fire body took (B13): the frozen Python bodies the vectors
+#: were recorded from never counted it, so it says how, not what (tests
+#: read it from nc.counts() directly). Every other counter is kept. (The
+#: "fast_pushes" counter this also left out went with the descriptors, T20
+#: slice 20-G1.)
 _COUNTS_LEFT_OUT = ("fire_fallbacks",)
 
 
@@ -596,72 +597,19 @@ def _outcome(world, fn):
         return ("raise", type(exc).__name__, str(exc))
 
 
-def _split(mutations):
-    sf, fg = {}, {}
-    for key, edits in (mutations or {}).items():
-        if key in start_firing_oracle.KEYS:
-            sf[key] = edits
-        elif key in fire_glue_oracle.KEYS:
-            fg[key] = edits
-        else:
-            raise AssertionError("no such oracle key: %r" % key)
-    return sf, fg
-
-
-@contextlib.contextmanager
-def _profiling(entered, codes):
-    if entered is None:
-        yield
-        return
-
-    def prof(frame, event, arg):
-        if event == "call":
-            key = codes.get(frame.f_code)
-            if key is not None:
-                entered.add(key)
-    sys.setprofile(prof)
-    try:
-        yield
-    finally:
-        sys.setprofile(None)
-
-
-def _codes(built) -> dict:
-    out = {}
-    for key, fns in built.items():
-        for fn in fns if isinstance(fns, list) else [fns]:
-            if fn.__code__.co_filename == contextlib.__file__:
-                fn = fn.__wrapped__         # a contextmanager's generator
-            out[fn.__code__] = key
-    return out
-
-
-def run(side, build, act, mutations=None, *, seed=0, entered=None) -> dict:
+def run(build, act, *, seed=0) -> dict:
     """One fresh world (`build(mp)`), `act(world, mp)` run on it, every
-    effect returned. `side` "engine" runs the live code; "oracle" runs it
-    inside both oracles' installed() blocks, with `mutations` applied (an
-    engine run takes none). `random` and the wrapper RNG are seeded from
-    `seed` first. `entered`, a set, collects the oracle keys whose body
-    the act entered (oracle side)."""
-    assert side in ("engine", "oracle"), side
-    sf, fg = _split(mutations)
-    assert side == "oracle" or not (sf or fg), "an engine run is unmutated"
-    with pytest.MonkeyPatch.context() as mp, contextlib.ExitStack() as stack:
+    effect returned. `random` and the wrapper RNG are seeded from `seed`
+    first."""
+    with pytest.MonkeyPatch.context() as mp:
         random.seed(seed)
         App.g_kSystemWrapper.SetRandomSeed(seed)
         ai_native.reset_stats()
-        codes = {}
-        if side == "oracle":
-            codes.update(_codes(stack.enter_context(
-                start_firing_oracle.installed(sf))))
-            codes.update(_codes(stack.enter_context(
-                fire_glue_oracle.installed(fg))))
         world = build(mp)
         try:
             with EventLog(world) as log:
                 world.event_log = log
-                with _profiling(entered, codes):
-                    out = _outcome(world, lambda: act(world, mp))
+                out = _outcome(world, lambda: act(world, mp))
             return {
                 "outcome": out,
                 "trace": world.trace,

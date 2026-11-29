@@ -5,13 +5,13 @@
 // §3 "Pulled in"; the in-system-warp spec 2026-09-25 section 1 "Path",
 // "Speed policy", "Body drop-out", "Tunables").
 //
-// A bit-exact port of the deleted engine/systems/warp_path.py (frozen as
-// tests/helpers/warp_path_oracle.py for the differential
+// A bit-exact port of the deleted engine/systems/warp_path.py (its answers
+// recorded in tests/fixtures/warp_path_vectors.json.gz, held by
 // tests/unit/test_warp_path_native.py): plain math on system-space points,
 // no engine state. Every float is computed as CPython 3.11 computed it
 // (py_math.h: math.hypot, `%`, math.atan2, math.sin/cos alone; Python's
 // min/max; left-associative sums; -ffp-contract=off). The path design is the
-// Python's, documented there and kept here in brief:
+// deleted Python's, kept here in brief:
 //
 //   * the straight line when it keeps every body's COMFORT keep-out;
 //   * else, without an arrival direction, ONE smooth cubic Bezier for the

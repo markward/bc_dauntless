@@ -13,9 +13,13 @@ R4).
   the index (leaving entries included, as ``_objects`` still holds them),
   tested in ``_sets`` order.
 
-Each is compared with its frozen oracle (tests/helpers/oracle_host_walks.py)
-on seeded scenes, with Python mutating the scene during the pass; counting
-``_objects`` dicts prove no member is walked in Python.
+Each is held to its frozen oracle's answers (tests/helpers/
+oracle_host_walks.py, deleted by hygiene slice 2.11), recorded in
+tests/fixtures/sdk_route_vectors.json.gz
+(tests/helpers/answer_stream.py), on seeded scenes (the deletion pass: 12
+seeds; the active set: 6 seeds of 150 ops), with Python mutating the scene
+during the pass; counting ``_objects`` dicts prove no member is walked in
+Python.
 """
 import _dauntless_host as _h_obj  # the native record (C runtime phase 2 Task 8)
 import gc
@@ -32,7 +36,35 @@ from engine.appc import warp as warp_mod
 from engine.appc.objects import ObjectClass
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass_Create
-from tests.helpers import oracle_host_walks as oracle
+from tests.helpers import answer_stream as ans
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_stage4c_host_walks.py::"
+    "test_active_set_is_the_recorded_answer_across_set_moves":
+        "test_stage4c_host_walks.py::"
+        "test_active_set_equals_the_oracle_across_set_moves",
+    "test_stage4c_host_walks.py::test_deletion_pass_is_the_recorded_pass":
+        "test_stage4c_host_walks.py::test_deletion_pass_equals_the_oracle",
+    "test_stage4c_host_walks.py::"
+    "test_one_flagged_object_held_by_two_sets_goes_as_recorded":
+        "test_stage4c_host_walks.py::"
+        "test_one_flagged_object_held_by_two_sets_goes_as_the_oracle",
+})
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen walks' recorded answers, one stream per test."""
+    yield from ans.stream(request, "sdk_route", "host_walks")
+
+
+def _name(s):
+    """A set answer by its name (None for none)."""
+    return None if s is None else s.GetName()
 
 
 @pytest.fixture
@@ -308,15 +340,15 @@ def _run(seed, sweep, *, effects=True):
 
 
 @pytest.mark.parametrize("seed", range(12))
-def test_deletion_pass_equals_the_oracle(scene, spies, seed):
+def test_deletion_pass_is_the_recorded_pass(scene, spies, seed):
     """Same removals, silences, broadcasts and in-pass ops, in the same
     order, and the same sets after, as the old pass, with Python flagging,
     unflagging, adding, removing, overwriting, hiding and re-ordering sets
     from inside the pass."""
-    want = _run(seed, oracle.process_object_deletions)
+    want = ans.want("the pass")
     got = _run(seed, hl._process_object_deletions)
-    assert got == want
-    deleted = sum(1 for e in want[0] if e[0] == "deleted")
+    assert ans.canon(got) == want
+    deleted = sum(1 for e in got[0] if e[0] == "deleted")
     assert deleted > 0, "the seed deleted nothing"
 
 
@@ -382,15 +414,15 @@ def test_review_focus_5_flagged_ahead_of_the_pass_goes_in_the_old_order(
         App.g_kSetManager._sets.clear()
         return [e for e in log if e[0] == "deleted"], left
 
-    want = sweep_with(oracle.process_object_deletions)
+    want = ans.want("the pass")
     got = sweep_with(hl._process_object_deletions)
-    assert want == ([("deleted", "a1"), ("deleted", "b3"),
-                     ("deleted", "late")],
-                    (["a2", "a3"], ["b1", "b2"]))
-    assert got == want
+    assert got == ([("deleted", "a1"), ("deleted", "b3"),
+                    ("deleted", "late")],
+                   (["a2", "a3"], ["b1", "b2"]))
+    assert ans.canon(got) == want
 
 
-def test_one_flagged_object_held_by_two_sets_goes_as_the_oracle(
+def test_one_flagged_object_held_by_two_sets_goes_as_recorded(
         scene, spies):
     """Final review: one flagged object held by two sets (and under two
     names in the first) is ONE count in the index but a flagged identifier
@@ -441,14 +473,14 @@ def test_one_flagged_object_held_by_two_sets_goes_as_the_oracle(
         App.g_kSetManager._sets.clear()
         return log, left, pending
 
-    want = sweep_with(oracle.process_object_deletions)
+    want = ans.want("the pass")
     got = sweep_with(hl._process_object_deletions)
-    assert [e for e in want[0] if e[0] in ("silence", "deleted")] == [
+    assert [e for e in got[0] if e[0] in ("silence", "deleted")] == [
         ("silence", "both"), ("deleted", "both"),
         ("silence", "both"), ("deleted", "both"),
         ("silence", "both"), ("deleted", "both")]
-    assert want[1:] == ((["a1", "a2"], ["b1"]), 0)
-    assert got == want
+    assert got[1:] == ((["a1", "a2"], ["b1"]), 0)
+    assert ans.canon(got) == want
 
 
 def test_a_flagged_pass_walks_no_member_in_python(scene, spies):
@@ -647,7 +679,7 @@ class _LitWorld:
 
 
 @pytest.mark.parametrize("seed", range(6))
-def test_active_set_equals_the_oracle_across_set_moves(scene, seed):
+def test_active_set_is_the_recorded_answer_across_set_moves(scene, seed):
     """After every seeded op (enter, a second name, leave, move, overwrite
     the player's entry, hide, relight, re-order or alias _sets, an explicit
     rendered set), the index answer is the oracle's, for the player and for
@@ -658,8 +690,8 @@ def test_active_set_equals_the_oracle_across_set_moves(scene, seed):
 
     def on_set(ev, obj, ident):
         if ev == "removed" and obj is w.player:
-            assert (hl._resolve_active_set(w.player)
-                    is oracle.resolve_active_set(w.player))
+            assert _name(hl._resolve_active_set(w.player)) == ans.want(
+                "active set, leaving")
             checked_leaving.append(ident)
     for s in w.sets:
         s.subscribe(on_set)
@@ -668,12 +700,18 @@ def test_active_set_equals_the_oracle_across_set_moves(scene, seed):
         op = w.op()
         for s in w.sets:
             s.subscribe(on_set)
-        want = oracle.resolve_active_set(w.player)
-        assert hl._resolve_active_set(w.player) is want, (i, op)
-        assert hl._resolve_active_set(None) is oracle.resolve_active_set(None)
-        answers.add(None if want is None else want.GetName())
+        got = hl._resolve_active_set(w.player)
+        # A set by its name: each set a world makes has its own (fresh()).
+        assert _name(got) == ans.want("active set"), (i, op)
+        assert _name(hl._resolve_active_set(None)) == ans.want(
+            "active set, no player")
+        answers.add(_name(got))
     assert checked_leaving
     assert len(answers) > 2
+    # The name compare above stands in for `is`: sound only while every set
+    # the world made has its own name (hygiene 2.11 m5).
+    names = [s.GetName() for s in w.sets]
+    assert len(set(names)) == len(names) > 2, names
 
 
 def test_active_set_first_holding_lit_set_in_sets_order(scene):
@@ -697,7 +735,6 @@ def test_active_set_first_holding_lit_set_in_sets_order(scene):
     assert hl._resolve_active_set(p) is b
     b.RemoveObjectFromSet("player")
     assert hl._resolve_active_set(p) is a
-    assert oracle.resolve_active_set(p) is a
 
 
 def test_active_set_walks_no_member_in_python(scene):

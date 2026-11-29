@@ -13,7 +13,7 @@ import pytest
 
 import App
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
-from tests.helpers import oracle_k0
+from tests.helpers.torpedo_fixtures import reload_step
 
 
 @pytest.fixture
@@ -55,7 +55,7 @@ def test_reload_broadcasts_with_the_tube_as_destination(clock):
     assert seen == []                     # nothing yet
 
     clock(140.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
 
     assert tube.GetNumReady() == 1
     assert len(seen) == 1

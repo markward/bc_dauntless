@@ -11,10 +11,11 @@ or ship is not charged or reloaded this tick, and nothing is handed to
 Python. A depleted bank's stop, a reload and a pulse watcher's line are logged writes
 plus combat effect queue entries -- LOOP_STOP, TORPEDO_RELOAD, WATCH --
 delivered at the scope's end (combat fire events Task 4, spec
-2026-11-02-combat-fire-events §4.3). Every scenario is run with K0's frozen
-oracle (tests/helpers/oracle_k0.py) and with K0, and compared tick by tick
-by float.hex() (tests/helpers/k0_fight.py, which opens the effect scope in
-both arms).
+2026-11-02-combat-fire-events §4.3). Every scenario is run with K0 and held
+tick by tick, by float.hex(), to K0's frozen Python oracle's run of it,
+recorded while it agreed (tests/fixtures/k0_kernel_vectors.json.gz, cases
+``dispatch/*``; tests/helpers/k0_fight.py ``run``, which opens the effect
+scope; C runtime phase 2 hygiene slice 2.4, the oracle since deleted).
 """
 from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
@@ -36,7 +37,7 @@ from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from tests.helpers.k0_fight import (  # noqa: E402
-    DT, GALAXY_VORCHA, World, charge_toggle_type, run_both,
+    DT, GALAXY_VORCHA, World, charge_toggle_type, run,
 )
 from tests.helpers.rowless import forget_row  # noqa: E402
 
@@ -91,13 +92,13 @@ def _watch(w, cannon, fraction=0.6):
 
 # ── The per-tick differential ────────────────────────────────────────────────
 
-def test_k0_matches_python_per_tick(monkeypatch):
+def test_k0_holds_its_recorded_walk_per_tick(monkeypatch):
     """A Galaxy and a Vor'cha trade fire: phaser banks drain, deplete and
     recharge (power level 0 discharge, a TurnOff, damage), one pulse cannon
     with watcher checks and one without, tubes reloading with a finite
     magazine that runs out. K0 must equal its frozen Python oracle's
-    per-tick walk every tick, events included, and must have run each
-    native path."""
+    recorded per-tick walk every tick, events included, and must have run
+    each native path."""
 
     def setup(w):
         _fast_tubes(w)
@@ -137,8 +138,9 @@ def test_k0_matches_python_per_tick(monkeypatch):
             for cannon in w.weapons("Vorcha", PULSE):
                 cannon.SetChargeLevel(0.0)
 
-    ref, nat, counts = run_both(monkeypatch.context, script, 420, setup=setup)
-    kinds = {e[0] for e in ref.events}
+    nat, counts = run(monkeypatch.context, "dispatch/per_tick", script, 420,
+                      setup=setup)
+    kinds = {e[0] for e in nat.events}
     assert {"reload", "charge_toggle", "fired", "torpedo_fired"} <= kinds, kinds
     assert counts["k0_steps"] > 0, counts
     logged = _logged(counts)
@@ -162,9 +164,10 @@ def test_k0_matches_python_per_tick(monkeypatch):
 def test_deplete_stop_plays_loop_stop(monkeypatch):
     """A firing bank drained to 0 by K0: its StopFiring is logged writes
     plus a LOOP_STOP entry, so the looped fire sound is stopped (and
-    dropped) exactly once, at the scope's end, in both arms, with
-    `_depleted` latched before it and no record returned."""
-    stops = {}
+    dropped) exactly once, at the scope's end, as in the recorded
+    reference, with `_depleted` latched before it and no record
+    returned."""
+    stops = []
 
     class Handle:
         def __init__(self, w, bank, log):
@@ -176,15 +179,16 @@ def test_deplete_stop_plays_loop_stop(monkeypatch):
 
     def setup(w):
         bank = w.weapons("Galaxy", PHASER)[0]
-        log = stops[w.native] = []
+        log = stops
         _sm.put(bank, _firing=True)
         _sm.put(bank, _beam_on_countdown=0.0)
         _sm.put(bank, _charge_level=0.01)
         bank._loop_handle = Handle(w, bank, log)
 
-    ref, nat, counts = run_both(monkeypatch.context, lambda w, t: None, 6,
-                                setup=setup)
-    assert stops[False] == stops[True] == [(1, True)], stops
+    nat, counts = run(monkeypatch.context, "dispatch/deplete_stop",
+                      lambda w, t: None, 6, setup=setup,
+                      also=lambda w: stops)
+    assert stops == [(1, True)], stops
     assert nat.weapons("Galaxy", PHASER)[0]._loop_handle is None
     assert _logged(counts)["deplete_stop"] == 1, counts
     assert _entries(counts)["LOOP_STOP"] == 1, counts
@@ -200,17 +204,17 @@ def _galaxy_tubes_reload_together(w):
 def test_reloaded_handler_starts_firing_same_ship(monkeypatch):
     """Review Focus 2, re-aimed (ruling F4: the reload is a queued
     TORPEDO_RELOAD since combat fire events Task 4, so its handler runs at
-    the scope's end, not mid-walk, in both arms). Each ET_TORPEDO_RELOAD of
+    the scope's end, not mid-walk). Each ET_TORPEDO_RELOAD of
     a Galaxy tube runs a handler that StartFirings the same ship's
     torpedoes and phasers (K1 system sessions inside the delivery, each
     delivering its own entries at its end). The tubes reloading on the same
-    tick fire one by one, between the reloads, exactly as the Python
-    reference with the same scope."""
-    seen = {}
+    tick fire one by one, between the reloads, exactly as the recorded
+    Python reference with the same scope."""
+    seen = []
 
     def setup(w):
         _galaxy_tubes_reload_together(w)
-        log = seen[w.native] = []
+        log = seen
         galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
         tubes = set(map(id, w.weapons("Galaxy", TORPEDO)))
 
@@ -224,11 +228,12 @@ def test_reloaded_handler_starts_firing_same_ship(monkeypatch):
             log.append([w.state(x) for x in w.leaves])
         w.hooks.append(hook)
 
-    ref, nat, counts = run_both(monkeypatch.context, lambda w, t: None, 90,
-                                setup=setup)
-    assert seen[False] and seen[True] == seen[False]
+    nat, counts = run(monkeypatch.context, "dispatch/reloaded_handler",
+                      lambda w, t: None, 90, setup=setup,
+                      also=lambda w: seen)
+    assert seen
     # A torpedo launched between two reloads of the same tick.
-    ev = [(e[0], e[3]) for e in ref.events
+    ev = [(e[0], e[3]) for e in nat.events
           if e[0] in ("reload", "torpedo_fired")]
     assert any(a == ("reload", n) and b[0] == "torpedo_fired" and b[1] == n
                and c == ("reload", n)
@@ -243,15 +248,15 @@ def test_handler_sets_later_weapon_charge(monkeypatch):
     """Review Focus 3, re-aimed (ruling F4). A Galaxy reload's handler,
     delivered at the scope's end, sets a Vor'cha phaser bank to a quarter
     charge with the SDK's SetChargeLevel. That bank must be stepped NEXT
-    tick from the new value (the wake and the mirror push), as the Python
-    reference with the same scope does."""
-    set_at = {}
+    tick from the new value (the wake and the mirror push), as the recorded
+    Python reference with the same scope did."""
+    set_at = []
 
     def setup(w):
         _galaxy_tubes_reload_together(w)
         w.ships["Vorcha"].GetPhaserSystem().TurnOn()
         bank = w.weapons("Vorcha", PHASER)[0]
-        ticks = set_at[w.native] = []
+        ticks = set_at
 
         def hook(evt):
             if evt.GetEventType() != App.ET_TORPEDO_RELOAD:
@@ -262,13 +267,14 @@ def test_handler_sets_later_weapon_charge(monkeypatch):
             ticks.append(w.n)
         w.hooks.append(hook)
 
-    ref, nat, counts = run_both(monkeypatch.context, lambda w, t: None, 60,
-                                setup=setup)
-    assert set_at[False] and set_at[True] == set_at[False]
+    nat, counts = run(monkeypatch.context, "dispatch/handler_sets_charge",
+                      lambda w, t: None, 60, setup=setup,
+                      also=lambda w: set_at)
+    assert set_at
     bank = nat.weapons("Vorcha", PHASER)[0]
     i = nat.leaves.index(bank)
     quarter = ("float", (bank.GetMaxCharge() * 0.25).hex())
-    for n in set_at[True]:
+    for n in set_at:
         # Set after this tick's step (the tick ends with it), stepped from
         # it the next.
         assert nat.log[n - 1][i][1] == quarter, (n, nat.log[n - 1][i])
@@ -310,7 +316,8 @@ def test_k0_holding_tractor_power_loss_stops(monkeypatch):
             _sm.put(tractors, _efficiency=0.5)
             _hold(w, "Galaxy")
 
-    ref, nat, counts = run_both(monkeypatch.context, script, 100)
+    nat, counts = run(monkeypatch.context, "dispatch/tractor_power_loss",
+                      script, 100)
     beams = [nat.leaves.index(b) for b in nat.weapons("Galaxy", TRACTOR)]
     i = beams[0]
     assert nat.log[39][i][2] == ("bool", True)
@@ -342,7 +349,8 @@ def test_idle_tractors_step_natively(monkeypatch):
         elif t == 40:
             w.ships["Galaxy"].GetTractorBeamSystem().StopFiring()
 
-    ref, nat, counts = run_both(monkeypatch.context, script, 70, setup=setup)
+    nat, counts = run(monkeypatch.context, "dispatch/idle_tractors", script,
+                      70, setup=setup)
     beams = [nat.leaves.index(b) for b in nat.weapons("Galaxy", TRACTOR)]
     # Idle ticks recharged them; the hold kept the charge; idle again after.
     i = beams[0]
@@ -402,7 +410,8 @@ def test_rowless_ship_is_refused(monkeypatch):
 def test_none_child_is_skipped(monkeypatch):
     """A None in a weapon system's children: the mirror names it -2 and K0
     refuses it (`unrepresentable`), the outcome the Python walk has for a
-    None (`if emitter is None: continue`): the two arms agree."""
+    None (`if emitter is None: continue`): the run equals the recorded
+    one."""
 
     def setup(w):
         phasers = w.ships["Galaxy"].GetPhaserSystem()
@@ -411,8 +420,8 @@ def test_none_child_is_skipped(monkeypatch):
         _sm.put(phasers, _children=kids)
         _sm.put(w.weapons("Galaxy", PHASER)[0], _charge_level=0.5)
 
-    _ref, _nat, counts = run_both(monkeypatch.context, lambda w, t: None, 5,
-                                  setup=setup)
+    _nat, counts = run(monkeypatch.context, "dispatch/none_child",
+                       lambda w, t: None, 5, setup=setup)
     assert _reasons(counts).get("unrepresentable", 0) == 5, counts
 
 
@@ -611,16 +620,15 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
             # Below the check, by hand (outside any step): the next
             # tick's line, back at 1.0, crosses upward from it.
             cannon.GetChargeWatcher()._update(0.3)
-            if w.native:
-                h = handle_of(cannon)
-                assert _h.combat_dump(h)["_watch_value"] == 0.3
+            h = handle_of(cannon)
+            assert _h.combat_dump(h)["_watch_value"] == 0.3
 
-    ref, nat, counts = run_both(monkeypatch.context, script, 30,
-                                setup=setup)
-    toggles = [e[3] for e in ref.events if e[0] == "charge_toggle"]
+    nat, counts = run(monkeypatch.context, "dispatch/watcher_value", script,
+                      30, setup=setup)
+    toggles = [e[3] for e in nat.events if e[0] == "charge_toggle"]
     # Up at 1 (the watcher starts at 0.0), then down (by hand) and up again
     # (the line, from the value Python committed) at 6 and at 21.
-    assert toggles == [1, 6, 6, 21, 21], ref.events
+    assert toggles == [1, 6, 6, 21, 21], nat.events
     assert _logged(counts)["watch"] > 0, counts
 
 

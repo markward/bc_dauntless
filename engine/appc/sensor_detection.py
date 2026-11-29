@@ -26,8 +26,8 @@ is the native kernel's (native/src/combat/src/sensor_detect.cc), and every
 public function here -- can_detect, concealment_at, effective_sensor_range,
 in_reach, is_hidden_by_cloak, jammed -- IS a C entry point
 (native/src/host/sensor_queries.h), bound below under its old name. There is
-no Python copy of the rule in the engine (the deleted one is frozen as a test
-oracle, tests/helpers/oracle_sensor_detection.py). The lock-break latch, the
+no Python copy of the rule (the deleted one's answers are recorded test
+vectors, tests/fixtures/sensor_vectors.json.gz). The lock-break latch, the
 step memo, the probe-walk guard and the query counts are the kernel's.
 
 An object with no mirror row (None, a plain object, a test double, a Torpedo)

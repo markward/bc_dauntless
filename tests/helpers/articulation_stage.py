@@ -3,8 +3,9 @@
 
 The Python per-ship articulation step (``articulation.tick_ship``) is
 deleted: the game swings every rigged ship's parts in the subsystem stage's
-articulation piece (articulation_step.cc), and its frozen Python copy is
-tests/helpers/oracle_articulation.py. A unit test that drove the Python
+articulation piece (articulation_step.cc), held to its frozen Python
+copy's recorded fight (tests/fixtures/fight_articulation_vectors.json.gz).
+A unit test that drove the Python
 step drives the native one here instead:
 
 * ``install_rig(leaf, parts)`` (undone by ``restore_rigs``), or the

@@ -28,8 +28,10 @@ are those fights themselves, imported, not copied:
   real host frames (``host_loop._run_frame_sim``, headless;
   tests/helpers/host_frame_fight.py), a tick-count cycle with ops, and one
   tick per frame;
-* ``motion_branches``: the live Python-vs-native motion branch scene
-  (``_motion_branches``);
+* ``motion_branches``: every motion branch (``_motion_branches``); its
+  rows with the motion stage in Python are recorded
+  (tests/fixtures/golden_motion_branches_vectors.json.gz, a vector, not a
+  golden);
 * ``native_subsystems_scene``: the subsystem-stage scene
   (``_native_subsystems``, tests/helpers/subsystems_scene).
 
@@ -83,12 +85,12 @@ from engine.appc import native_combat as nc
 from engine.appc import sensor_contacts
 from engine.appc import native_motion as _native_motion
 from engine.appc import weapon_subsystems as ws
-from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
+from tests.helpers.beams import in_arc  # the C arc gate
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
-from tests.helpers import k3_fight, oracle_motion, posed_fight
+from tests.helpers import k3_fight, posed_fight
 from tests.helpers import dynamic_event_types, subsystems_scene
 from tests.helpers import k1_fight as k1d
 from tests.helpers import state_probe
@@ -97,14 +99,11 @@ from tests.helpers.golden_rows import (  # noqa: F401  re-exported
     first_difference, norm)
 
 #: The arms a scene can run as: native fire control always (it has no
-#: Python copy, M3; a scene runs as one arm), as {arm: environment}.
-#: "python_motion" is the native arm with the motion stage in Python: the
-#: frozen oracle installed (ORACLES; tests/helpers/oracle_motion.py, native
-#: App layer Stage 3c deleted the motion switch), the reference kernel M is
-#: checked against, live, in one process.
-ARMS = {"native": k1d.ON, "python_motion": k1d.ON}
-#: {arm: install(mp)}: the oracles an arm installs before its scene runs.
-ORACLES = {"python_motion": oracle_motion.install}
+#: Python copy, M3; a scene runs as one arm), as {arm: environment}. (The
+#: "python_motion" arm, the motion stage in the frozen Python oracle, is
+#: gone: its motion_branches rows are a recorded vector, C runtime phase 2
+#: hygiene slice 2.8.)
+ARMS = {"native": k1d.ON}
 
 
 class Scene(NamedTuple):
@@ -304,6 +303,8 @@ def _k1_state(scene):
 
 def _k1_take(scene, notes=()):
     assert len(scene.log) == len(scene.golden_extra)
+    # The K1 scenes fire no owned watcher (effect_split.Queued.assert_observed).
+    scene.queued.assert_observed(owned=False)
     return _Take(_k1_state(scene), scene.events, scene.queued.rows,
                  scene.calls, list(notes))
 
@@ -379,6 +380,7 @@ def _posed(mp, env, spec):
         state.append([[kinds[i] if i < len(kinds) else "posed"] + list(r)
                       for i, r in enumerate(row)] + extra)
     assert len(rec.log) == len(rec.golden_extra)
+    rec.queued.assert_observed(owned=False)     # (as the K1 scenes)
     return _Take(state, rec.events, rec.queued.rows, rec.calls, [])
 
 
@@ -469,8 +471,7 @@ def _bears(tractors, ship, target):
     """Whether any projector's arc holds `target` (the walk's own test)."""
     for i in range(tractors.GetNumWeapons()):
         em = tractors.GetWeapon(i)
-        if _owg._emitter_in_arc(em, ship, _owg._resolve_bank_aim_world(em,
-                                                                    target)):
+        if in_arc(em, ship, target):
             return True
     return False
 
@@ -791,8 +792,6 @@ def run_scene(name: str, arm: str) -> list:
     env = ARMS[arm]
     gc.collect()
     with pytest.MonkeyPatch.context() as mp:
-        if arm in ORACLES:
-            ORACLES[arm](mp)
         _patch_records(mp)
         random.seed(spec.seed)
         take = spec.run(mp, env, spec)

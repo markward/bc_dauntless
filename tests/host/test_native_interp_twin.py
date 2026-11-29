@@ -1,9 +1,14 @@
 """The native render interpolation math is a twin of the Python oracle (phase 3c).
 
-`dauntless::lerp_pose` must match `tests.helpers.transform_buffer_oracle.lerp_transform` and
-`dauntless::HandoverBlend` must match `tests.helpers.handover_smoother`'s
-`HandoverSmoother` element for element (|native - python| <= 1e-12), on random
-poses and on every degenerate input `tests/unit/test_interpolate.py` pins.
+`dauntless::lerp_pose` must match the deleted Python `lerp_transform`
+(tests/helpers/transform_buffer_oracle.py, deleted since) and
+`dauntless::HandoverBlend` the Python `HandoverSmoother`
+(tests/helpers/handover_smoother.py, its lerp then the deleted one) element
+for element (|native - python| <= 1e-12), on random poses
+and on every degenerate input `tests/unit/test_interpolate.py` pins. The
+Python answers were recorded as tests/fixtures/transform_buffer_vectors.json.gz
+(one stream per test, tests/helpers/answer_stream.py; C runtime phase 2
+hygiene slice 2.12) over the same seeded poses.
 """
 import math
 import random
@@ -15,10 +20,14 @@ pytest.importorskip("_dauntless_host")
 import _dauntless_host as _h  # noqa: E402
 
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
-from tests.helpers.handover_smoother import HandoverSmoother  # noqa: E402
-from tests.helpers.transform_buffer_oracle import lerp_transform  # noqa: E402
+from tests.helpers import answer_stream as ans  # noqa: E402
 
 _TOL = 1e-12
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "transform_buffer", "twin")
 
 
 def _random_rotation(rng: random.Random) -> TGMatrix3:
@@ -37,18 +46,20 @@ def _xyz(p: TGPoint3):
     return [p.x, p.y, p.z]
 
 
-def _assert_twin(native, loc: TGPoint3, rot: TGMatrix3):
+def _assert_twin(native, label):
+    """The native pose held to the Python pose's recorded twelve numbers
+    (position, then the rotation's nine)."""
     n_pos, n_rot = native
-    for got, want in zip(list(n_pos) + list(n_rot), _xyz(loc) + list(rot.as_tuple())):
-        assert abs(got - want) <= _TOL, (list(n_pos), list(n_rot),
-                                          _xyz(loc), rot.as_tuple())
+    want = ans.plain(ans.want(label))
+    assert len(want) == 12
+    for got, w in zip(list(n_pos) + list(n_rot), want):
+        assert abs(got - w) <= _TOL, (list(n_pos), list(n_rot), want)
 
 
 def _check_lerp(pl, pr, cl, cr, alpha):
-    loc, rot = lerp_transform(pl, pr, cl, cr, alpha)
     native = _h._test_only_interp_lerp(
         _xyz(pl), list(pr.as_tuple()), _xyz(cl), list(cr.as_tuple()), alpha)
-    _assert_twin(native, loc, rot)
+    _assert_twin(native, "lerp")
 
 
 def _zero_mat() -> TGMatrix3:
@@ -83,11 +94,7 @@ def test_handover_twin_matches_the_python_smoother(elapsed):
     for _ in range(200):
         fl, fr = _random_point(rng), _random_rotation(rng)
         tl, tr = _random_point(rng), _random_rotation(rng)
-        s = HandoverSmoother()
-        s.begin(fl, fr)
-        s.advance(elapsed)
-        loc, rot = s.blend(tl, tr)
         native = _h._test_only_handover_blend(
             _xyz(fl), list(fr.as_tuple()), _xyz(tl), list(tr.as_tuple()),
             elapsed)
-        _assert_twin(native, loc, rot)
+        _assert_twin(native, "handover")

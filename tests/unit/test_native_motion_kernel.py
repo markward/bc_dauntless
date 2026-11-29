@@ -1,21 +1,21 @@
 """Kernel M (native motion phase 2, Task 4) against Python's
-``ship_motion._step_ship_motion`` (its frozen copy, the oracle; the law's
-acceleration included), one branch per test.
+``ship_motion._step_ship_motion`` (the law's acceleration included), one
+branch per test.
 
-Each differential takes a snapshot of the ships (pose, `_current_speed`,
+Each differential runs the kernel through its explicit-rows binding
+(``combat_motion_step_rows``; the stage's ``combat_motion_step`` walks the
+native roster: it commits to the mirror rows, which own these fields since
+Stage 3c) and reads, each tick, the ships' pose, `_current_speed`,
 `_current_angular_velocity`, `_velocity`, `_drift_velocity`, the motion
 law's `_motion_vel` and its commanded `_acceleration`, the angular setpoint
-and turn fraction, and whether the turn goal owns the setpoint), runs the
-kernel through its explicit-rows binding (``combat_motion_step_rows``; the
-stage's ``combat_motion_step`` walks the native roster: it commits to the
-mirror rows, which own these fields since Stage 3c), reads the result
-through the
-descriptors, restores the snapshot through the real setters, runs the
-Python step, and compares. Every float compares by ``float.hex()``, never a
-tolerance: a mismatch is a bug in the port.
+and turn fraction, and whether the turn goal owns the setpoint. The states
+are held to the Python step's, recorded from its frozen copy (the deleted
+tests/helpers/oracle_motion.py) as the test's case of
+tests/fixtures/motion_kernel_vectors.json.gz (C runtime phase 2 hygiene,
+slice 2.8): every float by ``float.hex()``, never a tolerance, so a
+mismatch is a bug in the port.
 
-The Python step is the frozen oracle's (tests/helpers/oracle_motion.py,
-native App layer Stage 3c). A row the kernel cannot answer is a REFUSAL
+A row the kernel cannot answer is a REFUSAL
 (spec 2026-11-14 section 4.3): passed over with nothing written, returned
 with its reason; a row-less ship is one too (NoRow, native App layer
 Stage 3e Task 6): the walk stops only at a warp row (WARP_ROW).
@@ -44,8 +44,6 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import native_motion  # noqa: E402
-from tests.helpers import ship_motion_oracle  # noqa: E402
-from tests.helpers import oracle_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
@@ -53,6 +51,22 @@ from engine.appc.subsystems import (  # noqa: E402
 )
 from engine.core.game import Game, _set_current_game  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_motion_kernel.py::"
+    "test_nan_setpoint_takes_the_recorded_branch":
+        "test_native_motion_kernel.py::"
+        "test_nan_setpoint_takes_pythons_branch",
+    "test_native_motion_kernel.py::"
+    "test_twin_constants_equal_the_recorded_values":
+        "test_native_motion_kernel.py::test_twin_constants_equal_pythons",
+})
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -176,49 +190,6 @@ def _floats(t):
     return None if t is None else tuple(_hx(v) for v in t)
 
 
-def _copy(p):
-    return None if p is None else TGPoint3(p.x, p.y, p.z)
-
-
-class _Snap:
-    """A ship's motion state, restorable through the real setters (the
-    owned fields' rows, and the pushed inputs' mirror copies, with them)."""
-
-    def __init__(self, ship):
-        self.ship = ship
-        p = ship.GetTranslate()
-        self.pos = (p.x, p.y, p.z)
-        self.rot = ship.GetWorldRotation()
-        self.speed = ship_members.get(ship, "_current_speed")
-        self.cav = _copy(ship_members.get(ship, '_current_angular_velocity'))
-        self.vel = _copy(obj_members.get(ship, "_velocity"))
-        self.drift = _copy(ship_members.get(ship, '_drift_velocity'))
-        self.motion_vel = ship_members.get(ship, '_motion_vel')
-        self.accel = ship_members.get(ship, '_acceleration')
-        self.av = _copy(ship_members.get(ship, "_target_angular_velocity_setpoint"))
-        self.frac = _copy(ship_members.get(ship, '_target_angular_velocity_fraction'))
-        self.goal = ship_members.get(ship, "_turn_goal")
-        self.owns = ship_members.get(ship, "_turn_goal_owns_setpoint")
-        self.state = _state(ship)
-
-    def restore(self):
-        s = self.ship
-        s.SetTranslateXYZ(*self.pos)
-        s.SetMatrixRotation(self.rot)
-        ship_members.put(s, _current_speed=self.speed)
-        ship_members.put(s, _current_angular_velocity=self.cav)
-        obj_members.put(s, _velocity=self.vel)
-        ship_members.put(s, _drift_velocity=self.drift)
-        ship_members.put(s, _motion_vel=self.motion_vel)
-        ship_members.put(s, _acceleration=self.accel)
-        ship_members.put(s, _target_angular_velocity_setpoint=self.av)
-        ship_members.put(s, _target_angular_velocity_fraction=self.frac)
-        ship_members.put(s, _turn_goal=self.goal)
-        # Last: the setpoint and goal writes above clear it.
-        ship_members.put(s, _turn_goal_owns_setpoint=self.owns)
-        assert _state(s) == self.state
-
-
 def _native(ships, player=None, dt=DT, begin=0, resume=False):
     """(stop, at, [(row, refusal reason), ...]), reasons by name."""
     handles = [_slot(s) for s in ships]
@@ -263,28 +234,27 @@ def _assert_mirror(ship):
         ship_members.get(ship, "_turn_goal"))]
 
 
-def _differential(ships, ticks=1, player=None, dt=DT, begin=0, resume=False,
-                  python=None):
-    """Run the kernel and the Python step from the same snapshot for
-    `ticks` ticks (continuing from the Python result, which equals the
-    kernel's) and compare. Returns the kernel's states per tick (one list
-    of _state per tick)."""
-    python = python or oracle_motion._step_ship_motion
+def _trace(log):
+    """A differential's per-tick states as a vector trace."""
+    trace = fv.Trace()
+    trace.per_tick("states", log)
+    return trace
+
+
+def _differential(ships, ticks=1, player=None, dt=DT, begin=0, resume=False):
+    """Run the kernel for `ticks` ticks and hold its states, tick by tick,
+    to the Python step's, recorded as this test's case of
+    tests/fixtures/motion_kernel_vectors.json.gz (per-tick digests).
+    Returns the kernel's states per tick (one list of _state per tick)."""
+    case = bv.case_name()
     log = []
     for t in range(ticks):
-        snaps = [_Snap(s) for s in ships]
         got = _native(ships, player, dt, begin, resume)
         assert got == (nm.DONE, len(ships), []), t
-        got = [_state(s) for s in ships]
+        log.append([_state(s) for s in ships])
         for s in ships:
             _assert_mirror(s)
-        for sn in reversed(snaps):
-            sn.restore()
-        for s in ships[begin:]:
-            python(s, dt)
-        want = [_state(s) for s in ships]
-        assert got == want, "tick %d" % t
-        log.append(got)
+    bv.hold("motion_kernel", case, lambda: _trace(log), digested=True)
     return log
 
 
@@ -706,7 +676,7 @@ def test_arriving_skips():
 
 # ── Odd values ───────────────────────────────────────────────────────────────
 
-def test_nan_setpoint_takes_pythons_branch():
+def test_nan_setpoint_takes_the_recorded_branch():
     """Review Focus 4: a NaN commanded speed, direction component or
     angular setpoint takes the branch Python's comparisons take (a NaN
     compares False everywhere) and gives the same bits."""
@@ -729,7 +699,8 @@ def test_rows_python_raises_on_are_refused_untouched():
     """Review Focus 4: math.cos(inf) raises ValueError (an infinite spin
     angle), and a spin whose squares underflow divides by a zero rate
     (ZeroDivisionError). The kernel refuses each such row (FallBack) with
-    nothing written (spec section 8 item 1), where Python raises."""
+    nothing written (spec section 8 item 1), where the deleted Python step
+    raised."""
     # A ship with no angular limits keeps the per-axis ramp, so an infinite
     # rate stays infinite (under the law's vector step it becomes a NaN).
     spinner = ShipClass()
@@ -737,14 +708,12 @@ def test_rows_python_raises_on_are_refused_untouched():
     ship_members.put(spinner, _current_angular_velocity=TGPoint3(float("inf"), 0.0, 0.0))
     drifter = App.ShipClass_Create("Tiny")
     drifter.SetAngularVelocity(TGPoint3(1e-200, 0.0, 0.0), WORLD)
-    for ship, exc in ((spinner, ValueError), (drifter, ZeroDivisionError)):
+    for ship in (spinner, drifter):
         before = _state(ship)
         row = _row_dump(ship)
         assert _native([ship]) == (nm.DONE, 1, [(0, "FallBack")])
         assert _state(ship) == before
         assert _row_dump(ship) == row
-        with pytest.raises(exc):
-            oracle_motion._step_ship_motion(ship, DT)
 
 
 def _dropped_impulse_ref(ship):
@@ -773,8 +742,7 @@ def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
     # Resumed past the warp check (the flight step returned False: an AI
     # flight holding for its parts): the rest of the row is the ordinary
     # step.
-    _differential([ship], ticks=3, resume=True,
-                  python=oracle_motion._step_after_warp)
+    _differential([ship], ticks=3, resume=True)
     assert _moved(before, ship)[0]
     # resume_past_warp covers only the row it resumes at.
     other, _ = _ship("Warper2")
@@ -791,7 +759,8 @@ def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
 
 def test_a_refused_row_is_passed_over_and_the_walk_goes_on():
     """A refusal stops nothing: the rows before and after it are the
-    kernel's, each equal to Python's; the refused row is untouched."""
+    kernel's, each equal to Python's (recorded); the refused row is
+    untouched."""
     a, _ = _ship("A")
     b, _ = _ship("B")
     c, _ = _ship("C")
@@ -799,18 +768,14 @@ def test_a_refused_row_is_passed_over_and_the_walk_goes_on():
         s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
         s.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.05))
     _dropped_impulse_ref(b)
-    snap_a, snap_c = _Snap(a), _Snap(c)
+    before_a, before_c = _state(a), _state(c)
     row_b = _row_dump(b)
     assert _native([a, b, c]) == (nm.DONE, 3,
                                   [(1, "DroppedRef")])
     got = [_state(a), _state(c)]
-    assert got[0] != snap_a.state and got[1] != snap_c.state  # committed
+    assert got[0] != before_a and got[1] != before_c  # committed
     assert _row_dump(b) == row_b
-    snap_a.restore()
-    snap_c.restore()
-    oracle_motion._step_ship_motion(a, DT)
-    oracle_motion._step_ship_motion(c, DT)
-    assert got == [_state(a), _state(c)]
+    bv.answers("motion_kernel", bv.case_name(), got)
 
 
 def test_a_no_row_ship_is_refused_and_the_walk_goes_on():
@@ -821,12 +786,12 @@ def test_a_no_row_ship_is_refused_and_the_walk_goes_on():
     c, _ = _ship("C")
     for s in (a, c):
         s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    snap_a, before_c = _Snap(a), _state(c)
+    before_a, before_c = _state(a), _state(c)
     stop, at, refused = _h.combat_motion_step_rows(
         [_slot(a), -1, _slot(c)], -1, DT, 0, False)
     assert (stop, at, [(i, nm.REASONS[r]) for i, r in refused]) == (
         nm.DONE, 3, [(1, "NoRow")])
-    assert _state(a) != snap_a.state
+    assert _state(a) != before_a
     assert _state(c) != before_c
 
 
@@ -1095,9 +1060,9 @@ def test_setpointless_drift_with_angular_space_absent():
     assert _moved(before, ship) == (True, True)
 
 
-def test_twin_constants_equal_pythons():
+def test_twin_constants_equal_the_recorded_values():
     """motion_step.h's kFallbackMaxAccel / kBcImpulseTau are twins of
-    the frozen law's FALLBACK_MAX_ACCEL / BC_IMPULSE_TAU: pinned by value."""
+    the Python law's FALLBACK_MAX_ACCEL / BC_IMPULSE_TAU (recorded): pinned
+    by value."""
     fallback, tau = _h.combat_motion_constants()
-    assert _hx(fallback) == _hx(ship_motion_oracle.FALLBACK_MAX_ACCEL)
-    assert _hx(tau) == _hx(ship_motion_oracle.BC_IMPULSE_TAU)
+    bv.answers("motion_kernel", bv.case_name(), [_hx(fallback), _hx(tau)])

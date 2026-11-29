@@ -3,10 +3,14 @@
 Contributed by **jmanyc** (PR #14), who measured the original `stbc.exe` and
 ported the law. It was then finished on main (2026-11-06). Kernel M
 (`native/src/combat/src/motion_step.cc`) flies every ship by this law. Its
-reference is the frozen `tests/helpers/oracle_motion.py` (the Python
-per-ship step `_step_ship_motion` and the drift step, deleted from the
-engine in native App layer Stage 3e Task 11); the golden fights and the
-40-seed differential check the kernel against it bit for bit. Since C
+reference is the Python per-ship step `_step_ship_motion` and the drift
+step (deleted from the engine in native App layer Stage 3e Task 11; their
+frozen copy, `tests/helpers/oracle_motion.py`, was recorded and deleted by
+C runtime phase 2 hygiene slice 2.8): the motion differentials (the
+40-seed one included) and the golden `motion_branches` scene hold the
+kernel to the recorded Python answers bit for bit
+(`tests/fixtures/motion_kernel_vectors.json.gz`,
+`golden_motion_branches_vectors.json.gz`). Since C
 runtime phase 2 Task 14 the law has ONE implementation, kernel M's own
 (`motion_step.h` `motion_law`: `step_vector_velocity`, `law_step_vector`,
 `effective_motion`, the stored turn goal's `steer_turn_goal`), which three
@@ -17,9 +21,9 @@ steers the goal once and returns (|primary| + |roll|) / the live
 MaxAngularVelocity from the steer's own angles) and the player's helm
 (`_PlayerControl.apply` -> `_dauntless_host.helm_fly`, per frame; the key
 reading, the AI hand-off, the dash and the tunnel override stay Python).
-The Python law is frozen in `tests/helpers/ship_motion_oracle.py` (the
-deleted `engine/appc/ship_motion.py`) and the Python steer in
-`oracle_motion.py`; the stage's driver (`tick_all_ship_motion`,
+The Python law (the deleted `engine/appc/ship_motion.py`) and the Python
+steer were frozen until hygiene slice 2.8 recorded them as those vectors
+(the pod walks' too: `impulse_vectors.json.gz`); the stage's driver (`tick_all_ship_motion`,
 `tick_tractors`) is `engine/appc/native_motion.py`'s. The contracts
 `p2_ship_motion_api` and `p2_helm` pin the API and the helm. A unit test
 steps one ship by kernel M through `tests/helpers/motion_stage.py`. Since Stage 3c (our design) C++ owns
@@ -98,8 +102,8 @@ vector. Our design, three parts:
   trusted vector and speed 0, which the law would re-seed at rest anyway.
 - The engine's own velocity publishes never go through it. That covers the
   helm, warp flights and their ends, dashes, the set-to-set arrival, the
-  warp-in hold, rock pieces and promotions, and the frozen oracle's drift
-  and law publishes. They use `PhysicsObjectClass._publish_velocity`, which
+  warp-in hold, rock pieces and promotions (and the deleted frozen
+  oracle's drift and law publishes, while it existed). They use `PhysicsObjectClass._publish_velocity`, which
   writes `_velocity` only, as kernel M does natively. Those paths keep or
   drop the law's state on purpose.
 
@@ -120,7 +124,8 @@ value:
 
 What is pinned, and where:
 
-- Both frame orders, on kernel M and on the frozen oracle: the hard stop
+- Both frame orders, on kernel M (until hygiene slice 2.8 on the frozen
+  oracle too): the hard stop
   is applied after `SetAI`, both before and after the helm's next
   `apply()`.
 - The push on a moving hand-flown player.
@@ -137,7 +142,7 @@ with every pod out (open).
 **Every impulse pod out (SDK-forced).** A ship with every pod out flies
 its frozen drift snapshot (`_drift_velocity`), not the law. `SetVelocity`
 replaces a standing snapshot with the written vector, in the record (its C
-method), so kernel M and the oracle both drift on it. E2M1's tractor
+method), so kernel M drifts on it (as the deleted oracle did). E2M1's tractor
 push on the disabled-engines Karoon is one case. A snapshot is never
 CREATED by `SetVelocity`: a powered ship's next step would read it as
 "engines back" and re-seed its speed from it. Gap: a push in the same
@@ -195,9 +200,9 @@ transition after it are a native step, `native/src/combat/src/warp_in_step.cc`
 the `warp_active` roster; its own binding (not folded into the motion stage:
 shuttles, wings and the warp-in flash read arrival in between). It is a
 bit-exact port of `step_dewarp_drive` (with `_hold_ship`, `_end_dewarp_drive`)
-then `tick_transition`, frozen in `tests/helpers/cloak_warp_oracle.py`
-(differential: `tests/unit/test_stage4d_warp_state_step.py`, the 1/60 landing
-included). Per tick:
+then `tick_transition`, whose frozen copy's runs are recorded test vectors
+(`tests/fixtures/environment_step_vectors.json.gz`, held by
+`tests/unit/test_stage4d_warp_state_step.py`, the 1/60 landing included). Per tick:
 
 - **The slide**: `elapsed += dt`; at `elapsed >= 2.0 - 1e-9` the ship is
   held at the placement and the slide ends, else at the smoothstep lerp
@@ -313,3 +318,11 @@ None of this has been seen in a live game yet. Things to watch for:
   (the other half of issue #9).
 - A helm AI that is installed but has not yet written a setpoint leaves
   the player's previous acceleration in place.
+- A ship that already HAS an AI installed (its tree wrote a setpoint at
+  some earlier point, from ordinary combat maneuvering) takes the ramp
+  path even after its script fires a bare `SetVelocity` /
+  `SetAngularVelocity`: the ramp overwrites `_velocity` from its own
+  commanded speed every tick, so the scripted velocity is silently
+  ignored. Only a setpoint-less ship drifts on it. E8M2's disabled Matan
+  (`DisableMatan`), E7M2's JonKa, E8M1's Galor and E2M1's Karoon are all
+  this case.

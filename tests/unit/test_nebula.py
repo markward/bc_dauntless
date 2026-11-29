@@ -73,9 +73,9 @@ from tests.helpers import event_posts
 
 # The tracker's update reads the set's own ships (native App layer Stage 4d
 # Task 1: the native step walks the set's members), so these cases use real
-# ShipClass ships in the set; the frozen reference and the differential are
-# tests/helpers/nebula_radiation_oracle.py and
-# tests/unit/test_stage4d_nebula_tracker.py.
+# ShipClass ships in the set; the deleted frozen reference's runs are
+# recorded test vectors (tests/fixtures/environment_step_vectors.json.gz),
+# held by tests/unit/test_stage4d_nebula_tracker.py.
 
 
 def _ship(pset, name, x, y, z, hull=1000.0, shield=500.0, sensor=2000.0,

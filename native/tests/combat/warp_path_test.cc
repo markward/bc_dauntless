@@ -1,6 +1,7 @@
 // The in-system warp planner (warp_path.h; C runtime phase 2 Task 15) and
 // the py_math helpers it brought (hypot, `%`, atan2). The bit-for-bit
-// comparison with the frozen Python is tests/unit/test_warp_path_native.py;
+// comparison with the frozen Python's recorded answers is
+// tests/unit/test_warp_path_native.py;
 // these pins fail fast in C++ alone.
 #include <gtest/gtest.h>
 
@@ -67,4 +68,21 @@ TEST(WarpPath, MarginsDropOutAndSpeed) {
     // A body beside the ray (1,500 GU off it, radius 1,000) never counts.
     const std::vector<wp::Obstacle> beside{{"Beside", {1500.0, 30000.0, 0.0}, 1000.0}};
     EXPECT_FALSE(wp::drop_out({0, 0, 0}, {0, 1, 0}, 1e5, beside, {2000.0}).has_value());
+}
+
+// R5's halfway exemption is strict at its boundary (the deleted Python's
+// `near_gu < hard + _ROUTE_EPS_GU`, and the same for the comfort margin):
+// at exactly the margin plus the routing slack the full margin stands; one
+// ulp nearer, the keep-out is halfway from the surface. (Slice 2.13: a `<=`
+// here passed every recorded geometry.)
+TEST(WarpPath, KeepOutHalfwayExemptionIsStrictAtItsBoundary) {
+    const double r = 1000.0;
+    const double hard_edge = r + wp::clearance_gu(r) + 1e-3;    // 3000.001
+    EXPECT_EQ(wp::keep_out_gu(r, hard_edge, false).value(), 3000.0);
+    const double inside_hard = std::nextafter(hard_edge, 0.0);
+    EXPECT_EQ(wp::keep_out_gu(r, inside_hard, false).value(), r + 0.5 * (inside_hard - r));
+    const double soft_edge = r + wp::comfort_gu(r) + 1e-3;      // 5000.001
+    EXPECT_EQ(wp::keep_out_gu(r, soft_edge, true).value(), 5000.0);
+    const double inside_soft = std::nextafter(soft_edge, 0.0);
+    EXPECT_EQ(wp::keep_out_gu(r, inside_soft, true).value(), r + 0.5 * (inside_soft - r));
 }

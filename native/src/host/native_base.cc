@@ -1,6 +1,7 @@
 // native/src/host/native_base.cc -- _dauntless_host.NativeBase and the
 // pending-free list (native_base.h; C runtime phase 2 Task 5).
 #include "native_base.h"
+#include "store_offmain.h"  // THE main-thread test (CPA-53)
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <pythread.h>
@@ -251,6 +252,7 @@ void install(py::module_& m) {
                                   &g_handle_of_def, nullptr, m.attr("__name__").ptr())));
     m.def("native_set_handle",
           [](py::handle o, std::int64_t h) {
+              dauntless::host::store_offmain::require_main("native_set_handle");
               Object* b = require(o);
               // A row it owned is let go of first, as forgotten: its table
               // entry no longer points here (never a dangling back-pointer)
@@ -267,6 +269,7 @@ void install(py::module_& m) {
           "Registration uses combat_row_bind, which binds an owned row.");
     m.def("native_own_xform",
           [](py::handle o, std::int64_t xi, std::int64_t xg) {
+              dauntless::host::store_offmain::require_main("native_own_xform");
               Object* b = require(o);
               b->xi = xi < 0 ? -1 : xi;
               b->xg = xi < 0 ? -1 : xg;
@@ -282,7 +285,13 @@ void install(py::module_& m) {
           },
           py::arg("obj"), "The (index, generation) transform slot `obj` owns, or None.");
     m.def("native_release",
-          [](py::handle o) { release(require(o), /*dying=*/false); },
+          [](py::handle o) {
+              // The thread first (slice 1.3): the parks and the row
+              // object table's shadow are main-thread writes (a dealloc's
+              // free, recorded on any thread, is nb_dealloc's, not this).
+              dauntless::host::store_offmain::require_main("native_release");
+              release(require(o), /*dying=*/false);
+          },
           py::arg("obj"),
           "Record the free of `obj`'s row and transform slot NOW, as its "
           "dealloc would, and leave it with neither (ObjectClass.__init__'s "

@@ -22,7 +22,7 @@ import pytest
 
 import App
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
-from tests.helpers import oracle_k0
+from tests.helpers.torpedo_fixtures import reload_step
 
 
 @pytest.fixture
@@ -70,13 +70,13 @@ def test_power_drop_mid_reload_banks_prior_progress(clock):
     # Full-power cooling phase: bank ~39 s of progress at factor 1.0.
     _sm.put(system, _power_factor=1.0)
     clock(39.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 0, "39 s < 40 s: not loaded yet"
 
     # Power collapses to 10%.  11 more seconds at 0.1 adds 1.1 -> 40.1 >= 40.
     _sm.put(system, _power_factor=0.1)
     clock(50.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1, (
         "banked 39 s of full-power reload progress must persist across the "
         "power drop -- the tube must not snap back toward empty"
@@ -101,13 +101,13 @@ def test_power_rise_mid_reload_does_not_overcredit(clock):
     # Low-power cooling phase: bank only ~3.9 effective seconds.
     _sm.put(system, _power_factor=0.1)
     clock(39.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 0
 
     # Power restored to full.  One more second adds 1.0 -> 4.9, far below 40.
     _sm.put(system, _power_factor=1.0)
     clock(40.0)
-    oracle_k0.update_reload(tube, 0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 0, (
         "slow 10%-power early cooling must not be retroactively over-credited "
         "at the restored full rate"

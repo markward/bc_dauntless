@@ -46,7 +46,7 @@ from engine.systems import frames, region_hooks, resolve  # noqa: E402
 from tests.helpers import k3_fight  # noqa: E402
 from tests.helpers import driver_hooks  # noqa: E402
 from tests.unit.test_native_k3_dispatch import (  # noqa: E402
-    DT, GALAXY_VORCHA, World, _Unnamed, _both, _calls, _hx)
+    DT, GALAXY_VORCHA, World, _Unnamed, _calls, _hx, _replay)
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 #: Every K3 refusal reason (k3_projectiles.h K3Refusal), zeros included.
@@ -84,7 +84,7 @@ def _refusals(c=None):
 def _native(monkeypatch, script, ticks, ships=None, setup=None):
     """`script` under native on only: (world, counts)."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, ships or GALAXY_VORCHA, "k3_refusals")
+        w = World(mp, ships or GALAXY_VORCHA, "k3_refusals")
         try:
             if setup is not None:
                 setup(w, mp)
@@ -146,7 +146,7 @@ def test_a_k3_build_with_asks_fails_the_self_check(monkeypatch):
 
 def _two_regions(w, mp):
     """A second set in the SAME frame as the world's own (one system key,
-    anchors 1000 GU apart, for both arms), the Vor'cha moved
+    anchors 1000 GU apart), the Vor'cha moved
     into it (the same place in system coordinates), and the Bird of Prey,
     NOT in ships_list, there too. The player (the Galaxy) stays in the first
     set: the second is not the viewing set. The Vor'cha has a render
@@ -179,23 +179,25 @@ def _two_regions(w, mp):
     w.instances = TrackedInstances({w.ships["Vorcha"]: _h.InstanceId()})
     close = w.close
 
-    def close_both():
+    def close_regions():
         close()
         App.g_kSetManager.DeleteSet(tag)
-        # The arm's map ends through the map's door (resolve.reset_cache
-        # re-pushes every live set's frame), so a later arm's mirror audit
-        # meets these sets, still alive in the reference world, with the
-        # frames their real map gives them.
+        # The world's map ends through the map's door (resolve.reset_cache
+        # re-pushes every live set's frame), so a later world's mirror audit
+        # meets these sets, still alive in this one, with the frames their
+        # real map gives them.
         mp.setattr(resolve, "anchor_of", real_anchor)
         mp.setattr(resolve, "system_of", real_system)
         resolve.reset_cache()
-    w.close = close_both
+    w.close = close_regions
 
 
 def test_torpedo_homes_on_a_target_in_another_region_set(monkeypatch):
     """Review Focus 4. Shots from the Galaxy at the Vor'cha in another
     region set of the same system (not the viewing set; it has a render
-    instance) home and hit exactly as Python's update_all: the hit is
+    instance) home and hit exactly as Python's update_all did (its case
+    of tests/fixtures/k3_kernel_vectors.json.gz, recorded from K3's frozen
+    oracle: test_native_k3_dispatch._replay): the hit is
     resolved natively with that set's view offset (no resolve_hit refusal).
     A shot at the Bird of Prey, outside ships_list, is guided from its row
     (no guide refusal). No refusal at all."""
@@ -208,9 +210,9 @@ def test_torpedo_homes_on_a_target_in_another_region_set(monkeypatch):
             w.fire(g, (0.0, 4.0, -0.5), (-25.0, 50.0, 2.0), target=b)
 
     ships = GALAXY_VORCHA + (BOP,)
-    ref, _nat, counts = _both(monkeypatch, script, 120, ships=ships,
-                              setup=_two_regions)
-    assert any(c[3] == "Vorcha" for c in _calls(ref, "hit")), ref.calls
+    nat, counts = _replay(monkeypatch, script, 120, ships=ships,
+                          setup=_two_regions)
+    assert any(c[3] == "Vorcha" for c in _calls(nat, "hit")), nat.calls
     assert counts["k3_runs"] > 0, counts
     assert _refusals(counts) == {}, counts["k3_refusals"]
     assert _nonzero(counts["scan_excluded"]) == {}, counts
@@ -475,7 +477,7 @@ def test_k4_refusal_means_hull_only(monkeypatch):
     (`player`) and decides that no ship is eligible for subsystem damage
     (hull only)."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k4_refusal")
+        w = World(mp, GALAXY_VORCHA, "k4_refusal")
         try:
             g = w.ships["Galaxy"]
             damage_eligibility.set_current({id(g), id(w.ships["Vorcha"])})
@@ -495,7 +497,7 @@ def test_k4_reads_an_excluded_ship_as_ineligible(monkeypatch):
     """A ship the scan left out (no row) is never eligible; the others are
     scored as before."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA + (BOP,), "k4_excluded")
+        w = World(mp, GALAXY_VORCHA + (BOP,), "k4_excluded")
         try:
             b = w.ships["Bop"]
             forget_row(b)
@@ -514,9 +516,10 @@ def test_k4_reads_an_excluded_ship_as_ineligible(monkeypatch):
 
 def test_k4_decides_every_step(monkeypatch):
     """damage_eligibility.update is K4's every step (the Python selection
-    is deleted: tests/helpers/oracle_k4.py)."""
+    is deleted; its frozen copy's verdicts are
+    tests/fixtures/k4_eligibility_vectors.json.gz)."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k4_always")
+        w = World(mp, GALAXY_VORCHA, "k4_always")
         try:
             for _ in range(3):
                 w.tick()

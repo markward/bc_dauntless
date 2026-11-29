@@ -1,6 +1,7 @@
 // The native articulation step (articulation_step.h; Stage 3c Task 12) on
 // hand-built mirror rows: the math against bits the frozen Python oracle
-// (tests/helpers/oracle_articulation.py) printed, and tick_ship's transition
+// (once tests/helpers/oracle_articulation.py) printed, and tick_ship's
+// transition
 // machine -- relabel, drop, snap. The whole-step differential is
 // tests/integration/test_native_articulation_differential.py.
 #if defined(__clang__)
@@ -27,7 +28,7 @@ constexpr int kCruise = static_cast<int>(ArtState::Cruise);
 constexpr int kYellow = static_cast<int>(ArtState::Yellow);
 constexpr int kRed = static_cast<int>(ArtState::Red);
 
-// oracle_articulation.pose_from6((0.5, -1.0, 0.25, 30.0, 10.0, -20.0))
+// The frozen oracle's pose_from6((0.5, -1.0, 0.25, 30.0, 10.0, -20.0))
 RigPose pose_p() {
     RigPose p;
     const double r[9] = {0x1.d9d033a6cb461p-1,  0x1.82da5b38b04e6p-2,

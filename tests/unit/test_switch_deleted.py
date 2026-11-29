@@ -17,7 +17,8 @@ docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
 * The SDK-surface step methods stay on the weapon classes (SDK-forced: they
   are bound in the SDK's App.py): ``UpdateCharge`` and
   ``TorpedoTube.ReloadTorpedo``. ``TorpedoTube.UpdateReload`` (not in
-  App.py) lives only in the K0 oracle (tests/helpers/oracle_k0.py).
+  App.py) is only the C K0 step's reload (the Python it ports is recorded
+  in tests/fixtures/k0_kernel_vectors.json.gz).
 """
 import ast
 import importlib.util

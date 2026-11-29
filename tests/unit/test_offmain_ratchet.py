@@ -1,28 +1,30 @@
 """THE OFF-MAIN RATCHET (CPA-53; final review I1, the fix wave's part 1).
 
-Every callable `_dauntless_host` exports is in exactly one of three lists:
+Every callable `_dauntless_host` exports is in exactly one of two lists:
 
 * REFUSES: proven to refuse off the main thread. The test below calls each
   one with the main thread named elsewhere (test_set_main_ident) and the
   argument shape written beside it, and wants the main-thread RuntimeError.
   Proven to refuse; that the refusal comes FIRST, before any write, is each
-  door's own pin (tests/unit/test_kernel_drivers_native.py OFF_MAIN and the
-  per-file twins it names).
+  door's own pin (tests/unit/test_kernel_drivers_native.py OFF_MAIN, the
+  per-file twins it names, tests/unit/test_offmain_writers_outside_host_
+  bindings.py) or its source-order entry (tests/unit/test_native_k1_holds_
+  gil.py).
 * ALLOWLIST: name -> the one-line reason it needs no check (a read, a
   constant table, a class, the thread helpers, a pure function, the drawn
   frame's renderer state, a write queued off the main thread by design, a C
-  container no released compute reads, a TEST-ONLY seam). A writer of the
-  runtime state CPA-53 covers (what a released compute, a kernel or a
-  roster reads; the runtime's counters and once tables) is never on it.
-* UNCHECKED: writers of runtime state no probe saw refuse off the main
-  thread (no check, or no argument shape here reached one), outside the fix
-  wave's list. Not allowlisted: a SHRINK-ONLY debt list (Ruling T20-46),
-  frozen at its merge names (_UNCHECKED_AT_MERGE, T20-48). A new binding
-  is proven (REFUSES) or allowlisted, never added here; the hygiene phase
-  checks each entry (it moves to REFUSES) or classifies it (it moves to
-  ALLOWLIST).
+  container no released compute reads, a TEST-ONLY seam, the calling
+  thread's own thread_local state, a door any thread holding the GIL may
+  call). A writer of the runtime state CPA-53 covers (what a released
+  compute, a kernel or a roster reads; the runtime's counters and once
+  tables) is never on it.
 
-A new binding in none of the three fails the first test; a REFUSES entry
+There is no third list: the merge's UNCHECKED debt list (Ruling T20-46)
+was emptied by the hygiene phase (each entry checked, or classified with
+its evidence) and deleted. A new binding is proven (REFUSES) or
+allowlisted.
+
+A new binding in neither list fails the first test; a REFUSES entry
 whose check is removed fails the second. The shapes and the lists were
 built by the fix wave's off-main probes (every callable called off the main
 thread in a forked child, with candidate shapes and its pybind11 signature).
@@ -65,11 +67,13 @@ REFUSES = {
     'ai_teardown_release_tree': (S,),
     'ai_teardown_silence': (S,),
     'ai_teardown_tear_down': (S,),
+    'ai_random_draw': (None,),
     'aitree_activate_builder': (),
     'aitree_builder_install': (),
     'aitree_deactivate_tree': (S,),
     'aitree_tick_all': (0.0, {}),
     'ammo_set_members': (S,),
+    'art_attribution_forget': (),
     'art_clear_preview': (),
     'art_force_part_pose': (S, 0, 0),
     'art_force_pose': (S, 0),
@@ -86,6 +90,7 @@ REFUSES = {
     'art_set_leaf': (S, 0),
     'art_set_leaf_boxes': (),
     'art_set_leaf_model': (),
+    'art_set_mount_part': (),
     'art_set_preview': (S, 0),
     'art_state_put': (S,),
     'audio_pump': (0, 0),
@@ -95,6 +100,8 @@ REFUSES = {
     'breakup_on_severed_part': (),
     'breakup_reset': (),
     'chunk_set': (S, 'x', S),
+    'chunk_spawn': (None, None, None, 0, 0.0, 0.0, 0.0, None, None, [0.0] * 9, None, None, 0, None, 1.0),
+    'chunk_spawn_from_parent': (None, None, None, None, None, None, None),
     'chunks_clear': (),
     'chunks_tick': (0,),
     'class_facts_forget': (),
@@ -103,52 +110,101 @@ REFUSES = {
     'coll_refuse_keyless': (S, 'x'),
     'coll_reset_keyless': (),
     'collisions_reset_counts': (),
+    'collisions_reset_stop_counts': (),
     'collisions_run': (S, 0, 0),
     'combat_beam_feed': (S, {}),
     'combat_beam_feed_frame': (S, 0),
     'combat_beam_feed_reset_counts': (),
     'combat_clear': (),
     'combat_clear_step': (),
+    'combat_coll_add_overlay': (0, 0, 0.0, 0.0, 0.0),
     'combat_coll_begin': (0.0, False, False, 0),
+    'combat_coll_clear': (),
+    'combat_coll_end': (),
+    'combat_coll_forget': (0, 0),
     'combat_coll_next': (),
+    'combat_coll_reset_frame_skips': (),
     'combat_coll_reset_refusals': (),
+    'combat_coll_roster': (),
+    'combat_coll_set_disabled': (0, 0, []),
+    'combat_coll_set_on': (0, 0, True),
+    'combat_coll_set_overlay': (0, 0, False, 0.0, 0.0, 0.0),
+    'combat_coll_set_pieces': (0, [], False),
     'combat_compute_forget': (),
+    'combat_compute_take': (0,),
     'combat_defensive_cloak_reset': (),
     'combat_defensive_cloak_set': (0, 0, 0.0, None),
     'combat_defensive_cloak_step': (0, 0),
     'combat_discard_pending_rows': (),
+    'combat_dmg_damage_system': (S, SUB, 1.0, None, None, None),
+    'combat_dmg_set_condition': (SUB, 1.0, None, S, None),
+    'combat_dmg_set_max_condition': (SUB, 1.0, None),
+    'combat_effect_clear': (),
+    'combat_effect_post': (0,),
+    'combat_effect_post_native': (0,),
+    'combat_effect_post_typed': (0, ''),
+    'combat_effect_take': (),
     'combat_field_clear': (),
     'combat_field_push_belt': (),
     'combat_field_push_tiles': (S,),
+    'combat_field_reset_counts': (),
     'combat_iids_commit': (0,),
     'combat_iids_forget': (),
     'combat_iids_stage': (0, 0),
     'combat_iids_table': (S,),
     'combat_iids_unsend': (0,),
+    'combat_k0_abandon': (),
+    'combat_k0_begin': ([], 0.0, 0.0),
+    'combat_k0_end': (),
     'combat_k0_next': (),
+    'combat_k0_reset_counts': (),
     'combat_k0_weapons': (S, 0),
+    'combat_k1_abandon': (),
+    'combat_k1_begin_dumb': (0, 0.0, False, 0.0),
+    'combat_k1_begin_fire': (0, 0, None, None, 0.0, False, 0.0),
+    'combat_k1_begin_pump': ([], 0.0, 0.0, False, 0.0),
+    'combat_k1_begin_system': (0, 0.0, 0.0, False, 0.0),
+    'combat_k1_begin_tractor': (0, 0, None, 0.0, False, 0.0),
     'combat_k1_clear_depleted': (0,),
+    'combat_k1_end': (),
     'combat_k1_next': (),
     'combat_k1_no_fire': (S, 0),
+    'combat_k1_reset_counts': (),
     'combat_k1_sdk_can_fire': (S,),
     'combat_k1_sdk_dumb_fire': (S,),
     'combat_k1_sdk_fire': (S, 0, 0),
     'combat_k1_session_entry': (S,),
     'combat_k1_session_run': (0.0,),
     'combat_k1_session_system': (S, 0),
+    'combat_k1_session_tractor': (SUB, S, None),
+    'combat_k2_abandon': (),
+    'combat_k2_begin': ([], 0.0, 0.0, False, 0.0, {}),
+    'combat_k2_drain': (),
+    'combat_k2_end': (),
     'combat_k2_next': (),
     'combat_k2_phasers': (S, 0, 0),
+    'combat_k2_present_constants': (0.0, 0.0, (0.0, 0.0, 0.0), 1),
     'combat_k2_present_forget': (),
+    'combat_k2_reset_counts': (),
+    'combat_k2_take_hits': (),
+    'combat_k3_abandon': (),
     'combat_k3_apply_hits': ({},),
     'combat_k3_begin': (0.0, [0.0, 0.0], False, {}),
+    'combat_k3_end': (),
     'combat_k3_next': (),
+    'combat_k3_reset_counts': (),
     'combat_k3_run': (0.0, [], None),
     'combat_k4_clear_marks': (),
     'combat_k4_eligible': (0, 0, 0.0, 0.0),
     'combat_k4_forget_marks': (),
+    'combat_k4_reset_counts': (),
     'combat_k4_update': (S, 0),
     'combat_live_write': (S,),
     'combat_log_once_clear': (),
+    'combat_memo_clear': (),
+    'combat_motion_publish': (None, 0),
+    'combat_motion_published_clear': (),
+    'combat_motion_published_close': (),
     'combat_motion_step': (S, 0),
     'combat_motion_step_rows': ([], 0, 0.0, 0, False),
     'combat_nebula_reset': (),
@@ -160,37 +216,53 @@ REFUSES = {
     'combat_radiation_outage_start': (0, 0, 0),
     'combat_radiation_reset': (),
     'combat_radiation_step': (S, 0, 0),
+    'combat_register': (0,),
     'combat_register_pending': (),
     'combat_rock_drift_step': (0, 0),
+    'combat_row_bind': (0, S),
     'combat_row_forget': (0,),
     'combat_row_table_shrink': (S,),
     'combat_rows_clear': (),
+    'combat_sensor_reset_skip_counts': (),
     'combat_site_compute_taken': (0,),
     'combat_step_drivers_reset': (),
     'combat_step_reset': (),
+    'combat_step_reset_counts': (),
     'combat_step_roster': (),
     'combat_step_scan': (0, 0),
+    'combat_subsys_roster': (0,),
     'combat_subsys_run': ([], 0.0, None),
+    'combat_subsys_skip_counts_reset': (),
     'combat_subsystems_hidden': (S,),
     'combat_subsystems_hidden_native': (S,),
     'combat_take_step_scan': (),
     'combat_tick_ships': (),
+    'combat_torp_add': (0, 0),
+    'combat_torp_clear': (),
+    'combat_torp_drop': (0,),
+    'combat_torp_reorder': ([],),
+    'combat_torp_set_visual': (0, None),
     'combat_torpedo_feed': ({},),
     'combat_torpedo_feed_frame': (S, 0, 0),
     'combat_torpedo_feed_reset_counts': (),
     'combat_tractor_force': (S, 0),
     'combat_tractor_force_step': ([], 0.0),
+    'combat_unregister': (0,),
     'combat_vfx_feed_frame': (),
     'combat_vfx_feed_reset_counts': (),
     'combat_warp_states_step': (0,),
     'combat_warp_sub_step': (0, 0, 0),
     'condition_set_active': (S, 0),
+    'contacts_refresh': ((), None),
+    'contacts_refresh_reset_counts': (),
     'dash_abandon': (S,),
     'dash_cancel_arrival_turn': (S,),
     'dash_drop_out': (S, 'x'),
     'dash_start_heading': (S, 0),
+    'dash_start_set_course': (None, None, None, None),
     'dash_tick': (S, 0),
     'death_advance': (S,),
+    'death_begin': (S, 1.0, [], None),
     'death_begin_plan': (),
     'death_broadcast_destroyed': (S,),
     'death_broadcast_exploding': (),
@@ -224,6 +296,7 @@ REFUSES = {
     'dq_vd_advance': (),
     'dq_vd_clear_for': (S,),
     'dq_vd_queue_body': (S, 0.0, 0.0, 0.0, 0.0, 0.0),
+    'dq_vd_queue_scuff': (S, 0.0, 0.0, 0.0, 1.0, 1.0, [1.0, 0.0, 0.0], 0.0),
     'dq_vd_queue_world': (S, 0.0, 0.0, 0.0, 0.0, 0.0),
     'dq_vd_reset': (),
     'effect_boundary': (),
@@ -237,8 +310,14 @@ REFUSES = {
     'effect_session_enter': (),
     'effect_session_exit': (S,),
     'fire_fallback_reset': (),
+    'fire_sync_target_subsystem': (None,),
     'frame_view_set': (S,),
+    'ghosts_add': ((),),
+    'ghosts_advance': (0.0,),
+    'ghosts_clear': (),
     'globals_push': (),
+    'helm_fly': (),
+    'helm_seed_ship': (),
     'helm_sync_from_ship': (S,),
     'hide_begin_frame': (),
     'hide_clear': (),
@@ -258,14 +337,22 @@ REFUSES = {
     'launch_push_slot0': (S,),
     'launch_refresh_stale': (),
     'launch_refresh_stale_launches': (),
+    'lifetime_advance': (0.0,),
+    'lifetime_register': (None,),
+    'lifetime_reset': (),
     'log_once_set_observer': (),
     'motion_hold': (S,),
     'motion_no_thrust': (S, 0),
+    'native_own_xform': (None, -1, -1),
     'native_register': (S, 0),
+    'native_release': (None,),
+    'native_set_handle': (None, -1),
     'nebula_sensor_restore': (S,),
     'nebula_sensor_scale': (S, 0),
     'object_broadcast_deleted': (S,),
     'object_forget_deleted': (S,),
+    'object_forget_deleted_all': ((),),
+    'object_forget_deleted_with_sets': ((), False),
     'object_init': (S, 'x'),
     'object_main_only': (S, 'x'),
     'object_mark_deleted': (S,),
@@ -302,7 +389,9 @@ REFUSES = {
     'presrng_rand': (S,),
     'presrng_random': (),
     'presrng_randrange': (),
+    'presrng_reset': (),
     'presrng_uniform': (),
+    'property_set_slot0': (),
     'property_torpedo_script': (S, 0),
     'proximity_offmain_drain': (),
     'proximity_pass': (),
@@ -319,6 +408,15 @@ REFUSES = {
     'render_roster_reset': (),
     'render_roster_reset_counts': (0,),
     'render_roster_set': (S, S, 0, 0),
+    'rng_choice_index': (10,),
+    'rng_gauss': (0.0, 1.0),
+    'rng_get_random_number': (10,),
+    'rng_randrange': (10,),
+    'rng_seed': (7,),
+    'rng_setstate': (b'',),
+    'rng_uniform': (0.0, 1.0),
+    'rock_death_advance': (0.0,),
+    'rock_death_begin': (None, 0.0),
     'rock_death_begin_entry': (S,),
     'rock_death_break_up': (S, 0, 0),
     'rock_death_break_up_body': (S, 0, 0),
@@ -350,9 +448,13 @@ REFUSES = {
     'sensor_in_reach': (),
     'sensor_is_hidden_by_cloak': (),
     'sensor_jammed': (),
+    'sensor_kernel_can_detect': (0, 0, 0.0, False),
     'sensor_kernel_latch_reset': (),
+    'sensor_kernel_latch_restore': (0, []),
     'sensor_kernel_occ_begin_tick': (0,),
+    'sensor_kernel_occ_blocked': (0, 0, 0.0),
     'sensor_kernel_occ_reset': (),
+    'sensor_kernel_set_latched': (0, 0, False),
     'sensor_occ_reset': (),
     'sensor_reset_concealment_state': (),
     'sensor_reset_counts': (),
@@ -363,8 +465,12 @@ REFUSES = {
     'set_frames_forget': (),
     'set_frames_repush': (),
     'set_index_clear_handles': (),
+    'set_index_forget_set': (SET,),
     'set_index_offmain_drain': (),
+    'set_index_reset': (),
+    'set_index_set_delete_me': (S, False),
     'set_index_set_handle': (S, 0),
+    'set_index_write_contacts': (SET,),
     'setter_refusals_clear': (),
     'severance_destroy_subsystems_on_part': (),
     'severance_record_hit': (),
@@ -372,6 +478,7 @@ REFUSES = {
     'severance_sever': (),
     'ship_become_rock': (S,),
     'ship_detach_ai': (S,),
+    'ship_maybe_become_rock': (None,),
     'ship_refresh_refs': (S,),
     'ship_resolve_torpedo_ammo': (S, 0),
     'ship_set_members': (S,),
@@ -386,6 +493,9 @@ REFUSES = {
     'shuttle_set_rng': (S,),
     'shuttle_stop_warp': (S,),
     'shuttle_tick': (S,),
+    'subsys_cascade_advance': (0.0,),
+    'subsys_cascade_reset': (),
+    'subsys_cascade_schedule': (None,),
     'subsystem_init': (SUB, 0),
     'subsystem_refresh_refs': (S,),
     'subsystem_set_members': (SUB,),
@@ -402,9 +512,14 @@ REFUSES = {
     'test_set_pending_frees_warn': (S,),
     'test_set_row_put': (S,),
     'test_travel_store_flight': (S, 0),
+    'tickq_clear': (None,),
     'tickq_drain': (),
+    'tickq_drain_conditions': (),
     'torpedo_expire': (S,),
     'torpedo_forget': (S,),
+    'torpedo_init': (None,),
+    'torpedo_park': (),
+    'torpedo_register': (),
     'torpedo_row_push_visual': (S,),
     'torpedo_scan_add': (0, 0, 0, 0.0, 0.0, 0.0, False, 0, 0),
     'torpedo_scan_clear': (),
@@ -414,11 +529,13 @@ REFUSES = {
     'torpedo_scan_set_group': (0, 0),
     'torpedo_scan_set_source': (0, False, 0),
     'torpedo_scan_set_velocity': (0, 0.0, 0.0, 0.0),
+    'torpedo_set_members': (),
     'torpedo_table_clear': (),
     'torpedo_table_current': (),
     'torpedo_table_feed_prepare': (),
     'torpedo_table_mark_dirty': (),
     'torpedo_table_rebuild': (S,),
+    'torpedo_unpark': (),
     'transform_alloc': (),
     'transform_offmain_clear': (),
     'transform_offmain_drain': (),
@@ -432,9 +549,13 @@ REFUSES = {
     'warp_flythrough_reset': (),
     'warp_push_arriving': (S,),
     'warp_set_state': (S, 0),
+    'warp_set_system_bodies': (0, []),
+    'warp_silence_ship_weapons': (None,),
     'warp_start_flight': (S, 0),
     'warp_sync_flythrough': (0,),
+    'watcher_set_members': (),
     'weapon_init': (S, 0),
+    'weapon_tractor_sync': (None,),
 }
 
 READ = (
@@ -457,9 +578,13 @@ TIERC = (
     'a C container or Python object no released compute reads: ids, AI and condition tables, installs, factories, queues drained on the main thread (final review, Tier C)')
 SEAM = (
     'a TEST-ONLY observer, hook, fault or probe setter (final review, Tier C)')
+THREADLOCAL = (
+    "the calling thread's own state (C thread_local): no other thread's is read or written, so no released compute's either (the hygiene phase, slice 1.1)")
+GIL = (
+    "callable on any thread holding the GIL (a finalizer's, the SDK's ProximityCheck writers); no released compute reads what it writes (the hygiene phase, Ruling H-5)")
 
 ALLOWLIST = {
-    # READ (514)
+    # READ (522)
     'DamageableObject_Cast': READ,
     'DamageableObject_GetObjectByID': READ,
     'ObjectClass_Cast': READ,
@@ -537,8 +662,21 @@ ALLOWLIST = {
     'art_time_to_reach': READ,
     'art_transitions': READ,
     'art_transitions_of': READ,
+    # (Slice 1.3: was PURE) host_bindings.cc: reads the transform store's
+    # position (bench-only; the point it fills is the caller's own).
+    'bench_fill_point': READ,
     'bench_get_pos_tuple': READ,
+    # (Slice 1.3: was PURE) reads the transform store's position (bench-only).
+    'bench_native_point': READ,
+    # (Slice 1.3: was PURE) reads the transform store's position (bench-only).
+    'bench_new_point': READ,
     'bench_noop': READ,
+    # (Slice 1.3: was PURE) a read-only memoryview of the store's position
+    # (bench-only).
+    'bench_position_view': READ,
+    # (Slice 1.3: was PURE) host_bindings.cc bench_slots_point_fn: reads
+    # the store's position (bench-only).
+    'bench_slots_point': READ,
     'breakup_part_at_rest_point': READ,
     'breakup_severed_mask': READ,
     'breakup_state': READ,
@@ -615,6 +753,9 @@ ALLOWLIST = {
     'combat_logged_once': READ,
     'combat_motion_constants': READ,
     'combat_motion_published': READ,
+    # published_poses.h:65 `bool is_open() const { return open_; }`: the
+    # read window's flag, read; the binding (host_bindings.cc) writes nothing.
+    'combat_motion_published_open': READ,
     'combat_nebula_inside_any': READ,
     'combat_nebula_ships_in_armed': READ,
     'combat_part_gen': READ,
@@ -761,6 +902,9 @@ ALLOWLIST = {
     'nebula_sensor_state': READ,
     'object_angular_space': READ,
     'object_containing_set': READ,
+    # (Slice 1.3) objects_native.cc py_delete_me: returns the record's
+    # members.delete_me (False for no ObjectClass) and writes nothing.
+    'object_delete_me': READ,
     'object_is_deleted': READ,
     'object_is_rock': READ,
     'object_members': READ,
@@ -784,8 +928,10 @@ ALLOWLIST = {
     'perception_surface_gu': READ,
     'player_current': READ,
     'presrng_scope_depth': READ,
-    'presrng_script': READ,
     'presrng_state': READ,
+    # presentation_rng.cc:323 test_hooks_fn: builds (log, script) and writes
+    # nothing (test_seam_clear_drift.py: a readback).
+    'presrng_test_hooks': READ,
     'property_color_tracking': READ,
     'property_indexed_args': READ,
     'prox_near': READ,
@@ -973,6 +1119,13 @@ ALLOWLIST = {
     'weapon_bank_aim_world': READ,
     'weapon_emitter_in_arc': READ,
     'weapon_emitter_world_direction': READ,
+    # (Slice 1.3) class_facts.cc answer(): off the main thread the ask
+    # decides and returns, writing nothing (`if (main == 0) return v;`,
+    # the memo and its counter untouched; fix round 1, review X m2);
+    # pinned by test_class_facts_native.py
+    # test_another_thread_s_ask_answers_and_remembers_nothing. The main
+    # thread's memo write is the main thread's.
+    'weapon_kind_of_class': READ,
     'weapon_target_within_range_gu': READ,
     # TYPE (21)
     'Dash': TYPE,
@@ -1000,13 +1153,7 @@ ALLOWLIST = {
     'is_main_thread': THREAD,
     'main_thread_ident': THREAD,
     'test_set_main_ident': THREAD,
-    # PURE (35)
-    'bench_fill_point': PURE,
-    'bench_native_point': PURE,
-    'bench_new_point': PURE,
-    'bench_position_view': PURE,
-    'bench_set_point_class': PURE,
-    'bench_slots_point': PURE,
+    # PURE (29)
     'combat_test_advance_torpedo': PURE,
     'combat_test_coll_bubble_contact': PURE,
     'combat_test_coll_closest_on_ellipsoid': PURE,
@@ -1456,12 +1603,17 @@ ALLOWLIST = {
     'warp_in_flash_spawn': RENDER,
     'window_size': RENDER,
     'world_to_body': RENDER,
-    # QUEUED (21)
+    # QUEUED (22)
     'coll_set_collision_with': QUEUED,
     'coll_set_collisions_on': QUEUED,
     'combat_apply_hit': QUEUED,
     'combat_damage_system': QUEUED,
     'combat_defer_free': QUEUED,
+    # (Slice 1.3) combat_drain.cc: the lambda is defer_free_or_throw(h, -1,
+    # -1), combat_defer_free's body (QUEUED above): a row free recorded under
+    # the GIL on any thread by design (native_base.h's pending list), applied
+    # by the main thread's drain (combat_drain.cc apply_free).
+    'combat_unregister_handle': QUEUED,
     'offmain_defer_call': QUEUED,
     'proximity_retrigger': QUEUED,
     'set_door_add': QUEUED,
@@ -1480,10 +1632,15 @@ ALLOWLIST = {
     'transform_set_rotation': QUEUED,
     # QUIET (1)
     'combat_drain': QUIET,
-    # ANYTHREAD (2)
+    # ANYTHREAD (3)
     'combat_log_once': ANYTHREAD,
     'dev_log_swallowed': ANYTHREAD,
-    # TIERC (136)
+    # (Slice 1.3) dev_log.cc py_reset_swallowed: PyDict_Clear(g_counts), the
+    # Python dict dev_log_swallowed (ANYTHREAD) counts into on any thread with
+    # the GIL (dev_log.h: 'Main thread or not'); no C reader, no released
+    # compute.
+    'dev_reset_swallowed': ANYTHREAD,
+    # TIERC (135)
     'ai_ensure_select_target_initialized': TIERC,
     'ai_fire_ai_done': TIERC,
     'ai_id_init': TIERC,
@@ -1493,7 +1650,6 @@ ALLOWLIST = {
     'ai_node_release': TIERC,
     'ai_node_set_field': TIERC,
     'ai_objects_install': TIERC,
-    'ai_random_draw': TIERC,
     'ai_rebuild': TIERC,
     'ai_stock_remember': TIERC,
     'ai_stock_tag': TIERC,
@@ -1620,7 +1776,7 @@ ALLOWLIST = {
     'torpedo_set_next_id': TIERC,
     'warp_make_heading_flight': TIERC,
     'warp_make_set_course_flight': TIERC,
-    # SEAM (42)
+    # SEAM (45)
     '_test_death_clear_last_sound': SEAM,
     '_test_death_spy': SEAM,
     '_test_death_stream': SEAM,
@@ -1631,6 +1787,9 @@ ALLOWLIST = {
     'ai_set_release_tree_observer': SEAM,
     'aitree_set_lost_focus_observer': SEAM,
     'aitree_set_walk_observer': SEAM,
+    # (Slice 1.3: was PURE) host_bindings.cc: writes the bench's point
+    # class global; tools/bench/boundary_bench.py only (no engine caller).
+    'bench_set_point_class': SEAM,
     'breakup_set_after_wear_observer': SEAM,
     'breakup_set_chunk_spawn_observer': SEAM,
     'chunks_set_render_observer': SEAM,
@@ -1654,6 +1813,16 @@ ALLOWLIST = {
     'method_table_set_call_observer': SEAM,
     'presentation_observer': SEAM,
     'presentation_set_observer': SEAM,
+    # presentation_rng.cc:314 set_log_fn: the TEST-ONLY draw log; no caller in
+    # engine/, App.py or tools/ (rg); cleared per test (in_flight.py TEST_SEAMS).
+    'presrng_set_log': SEAM,
+    # (Slice 1.3, s1.1 review m-2: was READ) presentation_rng.cc script_fn
+    # ends in gen().set_script(...) / clear_script(): it WRITES P's script,
+    # a TEST-ONLY seam (its docstring; tests/helpers/in_flight.py
+    # TEST_SEAMS; callers only in tests/, rg). P draws on the main thread
+    # only (rand_fn / randrange_fn refuse off it), and no released compute
+    # reads P.
+    'presrng_script': SEAM,
     'rock_death_set_breakup_observer': SEAM,
     'rock_death_set_ghost_observer': SEAM,
     'rock_death_set_plan_observer': SEAM,
@@ -1663,296 +1832,48 @@ ALLOWLIST = {
     'spawn_set_register_observer': SEAM,
     'travel_set_parts_time_observer': SEAM,
     'watcher_set_fire_observer': SEAM,
+    # THREADLOCAL (2)
+    # presentation_rng.cc:34 `thread_local int t_scope_depth`; scope_enter_fn
+    # :338 / scope_exit_fn :343 touch only it. Its C readers (game_rng.cc:363,
+    # objects_native.cc:1381, collision_stops.cc:257) read their own thread's.
+    # Per thread on purpose: test_game_rng.py
+    # test_the_scope_depth_is_per_thread_in_c, test_presentation_rng.py
+    # test_the_scope_is_thread_local (a scope entered on another thread).
+    'presrng_scope_enter': THREADLOCAL,
+    # presentation_rng.cc:343: this thread's t_scope_depth only (as above).
+    'presrng_scope_exit': THREADLOCAL,
+    # GIL (1)
+    # (Ruling H-5) proximity_pass.cc:1079-1082 touch(): `++g_epoch;
+    # release_held();`. The released report reads only the body arrays of
+    # the table the pass holds through its own reference (:757 `const Ref
+    # table(g_held)`), which touch never writes; its release only drops a
+    # reference. g_epoch is read with the GIL held only: run_pass's epoch()
+    # between Python runs (:805), the build (:603), reusable() (:685) and
+    # the proximity_epoch binding (:987); proximity_pass.h's epoch() has no
+    # caller outside the file. Its off-main callers are legitimate:
+    # ConditionInRange.__del__ -> ProximityCheck.RemoveAndDelete (a
+    # finalizer runs on whatever thread collects) and the SDK's
+    # ProximityCheck writers, which touch after their Python write.
+    'proximity_touch': GIL,
 }
-
-UNCHECKED = (
-    'art_attribution_forget',
-    'art_set_mount_part',
-    'chunk_spawn',
-    'chunk_spawn_from_parent',
-    'collisions_reset_stop_counts',
-    'combat_coll_add_overlay',
-    'combat_coll_clear',
-    'combat_coll_end',
-    'combat_coll_forget',
-    'combat_coll_reset_frame_skips',
-    'combat_coll_roster',
-    'combat_coll_set_disabled',
-    'combat_coll_set_on',
-    'combat_coll_set_overlay',
-    'combat_coll_set_pieces',
-    'combat_compute_take',
-    'combat_dmg_damage_system',
-    'combat_dmg_set_condition',
-    'combat_dmg_set_max_condition',
-    'combat_effect_clear',
-    'combat_effect_post',
-    'combat_effect_post_native',
-    'combat_effect_post_typed',
-    'combat_effect_take',
-    'combat_field_reset_counts',
-    'combat_k0_abandon',
-    'combat_k0_begin',
-    'combat_k0_end',
-    'combat_k0_reset_counts',
-    'combat_k1_abandon',
-    'combat_k1_begin_dumb',
-    'combat_k1_begin_fire',
-    'combat_k1_begin_pump',
-    'combat_k1_begin_system',
-    'combat_k1_begin_tractor',
-    'combat_k1_end',
-    'combat_k1_reset_counts',
-    'combat_k1_session_tractor',
-    'combat_k2_abandon',
-    'combat_k2_begin',
-    'combat_k2_drain',
-    'combat_k2_end',
-    'combat_k2_present_constants',
-    'combat_k2_reset_counts',
-    'combat_k2_take_hits',
-    'combat_k3_abandon',
-    'combat_k3_end',
-    'combat_k3_reset_counts',
-    'combat_k4_reset_counts',
-    'combat_memo_clear',
-    'combat_motion_publish',
-    'combat_motion_published_clear',
-    'combat_motion_published_close',
-    'combat_motion_published_open',
-    'combat_register',
-    'combat_row_bind',
-    'combat_sensor_reset_skip_counts',
-    'combat_step_reset_counts',
-    'combat_subsys_roster',
-    'combat_subsys_skip_counts_reset',
-    'combat_torp_add',
-    'combat_torp_clear',
-    'combat_torp_drop',
-    'combat_torp_reorder',
-    'combat_torp_set_visual',
-    'combat_unregister',
-    'combat_unregister_handle',
-    'contacts_refresh',
-    'contacts_refresh_reset_counts',
-    'dash_start_set_course',
-    'death_begin',
-    'dev_reset_swallowed',
-    'dq_vd_queue_scuff',
-    'fire_sync_target_subsystem',
-    'ghosts_add',
-    'ghosts_advance',
-    'ghosts_clear',
-    'helm_fly',
-    'helm_seed_ship',
-    'lifetime_advance',
-    'lifetime_register',
-    'lifetime_reset',
-    'native_own_xform',
-    'native_release',
-    'native_set_handle',
-    'object_delete_me',
-    'object_forget_deleted_all',
-    'object_forget_deleted_with_sets',
-    'presrng_reset',
-    'presrng_scope_enter',
-    'presrng_scope_exit',
-    'presrng_set_log',
-    'presrng_test_hooks',
-    'property_set_slot0',
-    'proximity_touch',
-    'rng_choice_index',
-    'rng_gauss',
-    'rng_get_random_number',
-    'rng_randrange',
-    'rng_seed',
-    'rng_setstate',
-    'rng_uniform',
-    'rock_death_advance',
-    'rock_death_begin',
-    'sensor_kernel_can_detect',
-    'sensor_kernel_latch_restore',
-    'sensor_kernel_occ_blocked',
-    'sensor_kernel_set_latched',
-    'set_index_forget_set',
-    'set_index_reset',
-    'set_index_set_delete_me',
-    'set_index_write_contacts',
-    'ship_maybe_become_rock',
-    'subsys_cascade_advance',
-    'subsys_cascade_reset',
-    'subsys_cascade_schedule',
-    'tickq_clear',
-    'tickq_drain_conditions',
-    'torpedo_init',
-    'torpedo_park',
-    'torpedo_register',
-    'torpedo_set_members',
-    'torpedo_unpark',
-    'warp_set_system_bodies',
-    'warp_silence_ship_weapons',
-    'watcher_set_members',
-    'weapon_kind_of_class',
-    'weapon_tractor_sync',
-)
-
-# UNCHECKED's names at the merge (Ruling T20-46 / T20-48): a leaver's slot is
-# never taken by a new binding (membership, not only the count).
-_UNCHECKED_AT_MERGE = frozenset({
-    'art_attribution_forget',
-    'art_set_mount_part',
-    'chunk_spawn',
-    'chunk_spawn_from_parent',
-    'collisions_reset_stop_counts',
-    'combat_coll_add_overlay',
-    'combat_coll_clear',
-    'combat_coll_end',
-    'combat_coll_forget',
-    'combat_coll_reset_frame_skips',
-    'combat_coll_roster',
-    'combat_coll_set_disabled',
-    'combat_coll_set_on',
-    'combat_coll_set_overlay',
-    'combat_coll_set_pieces',
-    'combat_compute_take',
-    'combat_dmg_damage_system',
-    'combat_dmg_set_condition',
-    'combat_dmg_set_max_condition',
-    'combat_effect_clear',
-    'combat_effect_post',
-    'combat_effect_post_native',
-    'combat_effect_post_typed',
-    'combat_effect_take',
-    'combat_field_reset_counts',
-    'combat_k0_abandon',
-    'combat_k0_begin',
-    'combat_k0_end',
-    'combat_k0_reset_counts',
-    'combat_k1_abandon',
-    'combat_k1_begin_dumb',
-    'combat_k1_begin_fire',
-    'combat_k1_begin_pump',
-    'combat_k1_begin_system',
-    'combat_k1_begin_tractor',
-    'combat_k1_end',
-    'combat_k1_reset_counts',
-    'combat_k1_session_tractor',
-    'combat_k2_abandon',
-    'combat_k2_begin',
-    'combat_k2_drain',
-    'combat_k2_end',
-    'combat_k2_present_constants',
-    'combat_k2_reset_counts',
-    'combat_k2_take_hits',
-    'combat_k3_abandon',
-    'combat_k3_end',
-    'combat_k3_reset_counts',
-    'combat_k4_reset_counts',
-    'combat_memo_clear',
-    'combat_motion_publish',
-    'combat_motion_published_clear',
-    'combat_motion_published_close',
-    'combat_motion_published_open',
-    'combat_register',
-    'combat_row_bind',
-    'combat_sensor_reset_skip_counts',
-    'combat_step_reset_counts',
-    'combat_subsys_roster',
-    'combat_subsys_skip_counts_reset',
-    'combat_torp_add',
-    'combat_torp_clear',
-    'combat_torp_drop',
-    'combat_torp_reorder',
-    'combat_torp_set_visual',
-    'combat_unregister',
-    'combat_unregister_handle',
-    'contacts_refresh',
-    'contacts_refresh_reset_counts',
-    'dash_start_set_course',
-    'death_begin',
-    'dev_reset_swallowed',
-    'dq_vd_queue_scuff',
-    'fire_sync_target_subsystem',
-    'ghosts_add',
-    'ghosts_advance',
-    'ghosts_clear',
-    'helm_fly',
-    'helm_seed_ship',
-    'lifetime_advance',
-    'lifetime_register',
-    'lifetime_reset',
-    'native_own_xform',
-    'native_release',
-    'native_set_handle',
-    'object_delete_me',
-    'object_forget_deleted_all',
-    'object_forget_deleted_with_sets',
-    'presrng_reset',
-    'presrng_scope_enter',
-    'presrng_scope_exit',
-    'presrng_set_log',
-    'presrng_test_hooks',
-    'property_set_slot0',
-    'proximity_touch',
-    'rng_choice_index',
-    'rng_gauss',
-    'rng_get_random_number',
-    'rng_randrange',
-    'rng_seed',
-    'rng_setstate',
-    'rng_uniform',
-    'rock_death_advance',
-    'rock_death_begin',
-    'sensor_kernel_can_detect',
-    'sensor_kernel_latch_restore',
-    'sensor_kernel_occ_blocked',
-    'sensor_kernel_set_latched',
-    'set_index_forget_set',
-    'set_index_reset',
-    'set_index_set_delete_me',
-    'set_index_write_contacts',
-    'ship_maybe_become_rock',
-    'subsys_cascade_advance',
-    'subsys_cascade_reset',
-    'subsys_cascade_schedule',
-    'tickq_clear',
-    'tickq_drain_conditions',
-    'torpedo_init',
-    'torpedo_park',
-    'torpedo_register',
-    'torpedo_set_members',
-    'torpedo_unpark',
-    'warp_set_system_bodies',
-    'warp_silence_ship_weapons',
-    'watcher_set_members',
-    'weapon_kind_of_class',
-    'weapon_tractor_sync',
-})
 
 
 def _callables():
     return {n for n in dir(_h) if not n.startswith("__") and callable(getattr(_h, n))}
 
 
-def test_every_binding_is_proven_allowlisted_or_unchecked():
-    """A binding in no list fails (the ratchet); one in two, or a stale
-    entry, fails too. ALLOWLIST holds no name REFUSES proves (a writer's
-    refusal is never traded for a reason)."""
+def test_every_binding_is_in_refuses_or_allowlist():
+    """A binding in neither list fails (the ratchet); one in both, or a
+    stale entry, fails too. ALLOWLIST holds no name REFUSES proves (a
+    writer's refusal is never traded for a reason)."""
     every = _callables()
-    refuses, allow, unchecked = set(REFUSES), set(ALLOWLIST), set(UNCHECKED)
-    assert len(unchecked) == len(UNCHECKED)
-    assert set(UNCHECKED) <= _UNCHECKED_AT_MERGE, (
-        "UNCHECKED only shrinks (Ruling T20-46 / T20-48): not on the merge's "
-        "list", sorted(set(UNCHECKED) - _UNCHECKED_AT_MERGE))
-    assert len(UNCHECKED) <= 128, (
-        "UNCHECKED only shrinks (Ruling T20-46): a new binding is proven "
-        "(REFUSES) or allowlisted, never added to UNCHECKED; the hygiene "
-        "phase checks or classifies each entry")
-    assert not refuses & allow and not refuses & unchecked and not allow & unchecked
-    listed = refuses | allow | unchecked
+    refuses, allow = set(REFUSES), set(ALLOWLIST)
+    assert not refuses & allow
+    listed = refuses | allow
     assert sorted(every - listed) == [], "a binding in no list: prove it or allowlist it"
     assert sorted(listed - every) == [], "a stale entry"
-    reasons = {READ, TYPE, THREAD, PURE, RENDER, QUEUED, QUIET, ANYTHREAD, TIERC, SEAM}
+    reasons = {READ, TYPE, THREAD, PURE, RENDER, QUEUED, QUIET, ANYTHREAD, TIERC, SEAM,
+               THREADLOCAL, GIL}
     assert set(ALLOWLIST.values()) <= reasons
 
 

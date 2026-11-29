@@ -5,8 +5,10 @@ weight, visible_damage's appends and DamageableObject.AddDamage.
 
 Pins: the names are the C bindings (no Python body left in engine/); the
 rolls, the plan and the splash are held DRAW FOR DRAW and bit for bit to
-the frozen Python (tests/helpers/oracle_death.py); on REAL ships, a death
-begins once with BC's window, posts ET_OBJECT_EXPLODING with the killer and
+the deleted frozen Python's answers (oracle_death.py), recorded
+(565eebbce, at 21b02c99b: tests/fixtures/apply_hit_vectors.json.gz, each
+test's case its stream of answers, tests/helpers/beam_vectors.py Wants); on
+REAL ships, a death begins once with BC's window, posts ET_OBJECT_EXPLODING with the killer and
 splashes its neighbours at the boundary; a blast damages first and draws
 its point from P when it only shows; AddDamage queues the hole under the
 hole scale and hits the hull through shields.
@@ -21,8 +23,54 @@ from engine.appc import (combat, death_cascade, effect_queue, presentation_rng,
 from engine.appc.math import TGPoint3
 from engine.appc.objects import DamageableObject
 from engine.appc.subsystems import HullSubsystem
-from tests.helpers import oracle_death
+from tests.helpers import beam_vectors as bv
 from tests.helpers import event_posts
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_death_throes.py::"
+    "test_a_split_distance_splash_is_the_recorded_splash":
+        "test_native_death_throes.py::"
+        "test_a_split_distance_splash_matches_the_python",
+    "test_native_death_throes.py::test_the_blast_scale_is_the_recorded_scale":
+        "test_native_death_throes.py::"
+        "test_the_blast_scale_matches_the_python",
+    "test_native_death_throes.py::test_the_duration_is_the_recorded_duration":
+        "test_native_death_throes.py::test_the_duration_matches_the_python",
+    "test_native_death_throes.py::test_the_plan_is_the_recorded_plan":
+        "test_native_death_throes.py::test_the_plan_matches_the_python",
+    "test_native_death_throes.py::"
+    "test_the_plan_on_bc_stream_draws_as_recorded":
+        "test_native_death_throes.py::"
+        "test_the_plan_on_bc_stream_draws_as_the_python",
+    "test_native_death_throes.py::test_the_splash_is_the_recorded_splash":
+        "test_native_death_throes.py::test_the_splash_matches_the_python",
+    "test_native_death_throes.py::"
+    "test_the_splash_weight_is_the_recorded_weight":
+        "test_native_death_throes.py::"
+        "test_the_splash_weight_matches_the_python",
+})
+
+_WANTS = []
+
+
+@pytest.fixture(autouse=True)
+def _oracle_answers(request):
+    """This test's stream of the deleted frozen Python's answers, recorded
+    (rule (b): the want from the vector, the got from C, compared by the
+    test's own assertion)."""
+    from tests.helpers import contract_vectors as cv
+    # Closed only if the test passed (a failed one said why: one
+    # report; a skipped or xfailed one asked an unknown part).
+    yield from cv.stream(request, _WANTS, bv.Wants("apply_hit"))
+
+
+def _want(label):
+    """The frozen Python's next answer (recorded)."""
+    return _WANTS[-1](label)
 
 
 @pytest.fixture(autouse=True)
@@ -91,63 +139,65 @@ def test_the_names_are_the_c_bindings():
 
 @pytest.mark.parametrize("duration", [0.0, 0.1, 4.0, 5.0, 9.97, 15.0])
 @pytest.mark.parametrize("values", [[0], [1], [3, 0, 2, 1], [2, 3]])
-def test_the_plan_matches_the_python(duration, values):
-    a, b = _Script(values), _Script(values)
+def test_the_plan_is_the_recorded_plan(duration, values):
+    a = _Script(values)
     got = death_cascade.plan(duration, a)
-    want = oracle_death.plan(duration, b)
+    want, calls = _want("plan")
     assert [t.hex() for t in got] == [t.hex() for t in want]
-    assert a.calls == b.calls
+    assert tuple(a.calls) == tuple(calls)
 
 
-def test_the_plan_on_bc_stream_draws_as_the_python():
+def test_the_plan_on_bc_stream_draws_as_recorded():
     App.g_kSystemWrapper.SetRandomSeed(7)
     got = death_cascade.plan(12.5)
-    App.g_kSystemWrapper.SetRandomSeed(7)
-    want = oracle_death.plan(12.5)
+    want = _want("plan")
     assert [t.hex() for t in got] == [t.hex() for t in want]
 
 
 @pytest.mark.parametrize("values", [[0, 0], [599, 1000], [600, 7], [899, 500],
                                     [900, 1], [999, 1000]])
-def test_the_blast_scale_matches_the_python(values):
-    a, b = _Script(values), _Script(values)
-    assert death_cascade.roll_blast_scale(a).hex() == \
-        oracle_death.roll_blast_scale(b).hex()
-    assert a.calls == b.calls == [1000, 1001]
+def test_the_blast_scale_is_the_recorded_scale(values):
+    a = _Script(values)
+    got = death_cascade.roll_blast_scale(a)
+    want, calls = _want("roll_blast_scale")
+    assert got.hex() == want.hex()
+    assert tuple(a.calls) == tuple(calls) == (1000, 1001)
 
 
 def test_the_blast_scale_reads_the_dial_at_use():
     try:
         death_cascade.set_big_tier_chance(0.4)
         for v in ([0, 3], [650, 900], [999, 2]):
-            assert death_cascade.roll_blast_scale(_Script(v)).hex() == \
-                oracle_death.roll_blast_scale(_Script(v)).hex()
+            got = death_cascade.roll_blast_scale(_Script(v))
+            want = _want("roll_blast_scale")
+            assert got.hex() == want.hex()
     finally:
         death_cascade.reset_blast_size_tiers()
 
 
 @pytest.mark.parametrize("life", [None, 4.0, 1.0e6, 1.0e6 + 1.0])
-def test_the_duration_matches_the_python(life):
+def test_the_duration_is_the_recorded_duration(life):
     ship = _ship("Doomed")
     if life is not None:
         ship.SetLifeTime(life)
-    a, b = _Script([37]), _Script([37])
-    assert death_cascade.roll_duration(ship, a).hex() == \
-        oracle_death.roll_duration(ship, b).hex()
-    assert a.calls == b.calls
+    a = _Script([37])
+    got = death_cascade.roll_duration(ship, a)
+    want, calls = _want("roll_duration")
+    assert got.hex() == want.hex()
+    assert tuple(a.calls) == tuple(calls)
 
 
 @pytest.mark.parametrize("args", [(0.3, 0.15, 0.0), (0.3, 0.15, 0.375),
                                   (0.3, 0.15, 0.45), (0.0, 0.2, 0.1),
                                   (0.5, 0.0, 0.1), (1.7, 3.3, 2.9)])
-def test_the_splash_weight_matches_the_python(args):
-    assert _h.death_splash_weight(*args).hex() == \
-        oracle_death._splash_weight(*args).hex()
+def test_the_splash_weight_is_the_recorded_weight(args):
+    want = _want("splash_weight")
+    assert _h.death_splash_weight(*args).hex() == want.hex()
 
 
-def test_the_splash_matches_the_python(monkeypatch):
-    """Both arms hit through combat.apply_hit (by name): the hits recorded
-    with every argument by .hex()."""
+def test_the_splash_is_the_recorded_splash(monkeypatch):
+    """The C splash hits through combat.apply_hit (by name), held to the
+    frozen Python's hits (recorded) with every argument by .hex()."""
     src = _ship("Source", 0.0)
     src.SetSplashDamage(400.0, 6.0)
     near = _ship("Near", 2.5)
@@ -167,14 +217,13 @@ def test_the_splash_matches_the_python(monkeypatch):
     monkeypatch.setattr(combat, "apply_hit", spy)
     splash_damage.apply(src)
     got = list(hits)
-    del hits[:]
-    oracle_death.apply(src)
-    assert got == hits and [h[0] for h in got] == ["Near", "Edge"]
+    want = _want("splash_hits")
+    assert tuple(got) == want and [h[0] for h in got] == ["Near", "Edge"]
 
 
 @pytest.mark.parametrize("x", [3.0000112999999815, 3.0000497999999185],
                          ids=["impact_point", "splash_band"])
-def test_a_split_distance_splash_matches_the_python(monkeypatch, x):
+def test_a_split_distance_splash_is_the_recorded_splash(monkeypatch, x):
     """The splash band's distance and the impact point's are `** 0.5` as the
     deleted Python's (cb::py_pow), never a sqrt fold: at a distance whose
     libm pow and sqrt differ by an ulp (d2 = x**2 + 1) the hit's amount and
@@ -202,10 +251,9 @@ def test_a_split_distance_splash_matches_the_python(monkeypatch, x):
     monkeypatch.setattr(combat, "apply_hit", spy)
     splash_damage.apply(src)
     got = list(hits)
-    del hits[:]
-    oracle_death.apply(src)
+    want = _want("splash_hits")
     assert [h[0] for h in got] == ["Split"]
-    assert got == hits
+    assert tuple(got) == want
 
 
 # ── Real ships ──────────────────────────────────────────────────────────────
@@ -431,7 +479,7 @@ def _final_effects(monkeypatch, log, level):
 @pytest.mark.parametrize("level,count", [
     (App.EffectController.LOW, 2), (App.EffectController.MEDIUM, 4),
     (App.EffectController.HIGH, 4)])
-def test_the_final_barrage_calls_in_the_python_bodys_order(
+def test_the_final_barrage_calls_in_the_pinned_order(
         monkeypatch, level, count):
     """The deleted Python _fire_final, call for call: the radius, the set's
     effect root, the level, then in the presentation scope the sparks and

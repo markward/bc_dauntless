@@ -6,11 +6,12 @@ engine slider. It supersedes the binary online/offline pod fraction of
 docs/superpowers/specs/2026-06-10-impulse-engine-degradation-design.md §3.
 The motion law (C since C runtime phase 2 Task 14: motion_limits) therefore
 just reads the subsystem's already-derated live limits; the drift trigger (every pod out) is still impulse_online_fraction.
+The keep rule's own cases are C pins now (native/tests/combat/
+motion_step_test.cc MotionLaw.CapKeepCapsWithoutBraking).
 """
 from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from tests.helpers.motion_limits import effective_motion as _effective_motion
-from tests.helpers.ship_motion_oracle import _cap_keep
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import ShipSubsystem
 from tests.helpers.motion_stage import step_motion
@@ -96,25 +97,6 @@ def test_effective_motion_all_pods_out_zeros_all_limits():
     assert em.has_linear is True and em.has_angular is True
     assert em.max_speed == 0.0 and em.max_accel == 0.0
     assert em.max_ang_vel == 0.0 and em.max_ang_accel == 0.0
-
-
-def test_cap_keep_caps_acceleration_below_cap():
-    # current under cap → commanded clamped to cap
-    assert _cap_keep(10.0, 1.0, 3.0) == 3.0
-
-
-def test_cap_keep_does_not_brake_above_cap():
-    # already above cap → keep current, never dragged down by the cap
-    assert _cap_keep(10.0, 5.0, 3.0) == 5.0
-
-
-def test_cap_keep_allows_commanded_slowdown_above_cap():
-    # pilot eases off below current (but still above cap) → allowed
-    assert _cap_keep(4.0, 5.0, 3.0) == 4.0
-
-
-def test_cap_keep_preserves_reverse_sign():
-    assert _cap_keep(-10.0, 0.0, 3.0) == -3.0
 
 
 def _disable_pods(ship, count):

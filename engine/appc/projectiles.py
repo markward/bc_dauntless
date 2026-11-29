@@ -16,8 +16,9 @@ Module-level _active registry (C: native/src/host/torpedoes_native.h THE
 REGISTRY) holds in-flight torpedoes; update_all steps
 them through the native torpedo kernel K3 (native_combat.run_k3), which
 guides, advances and hit-tests them and applies their hits itself. Its
-frozen Python oracle, the former update_all body with its helpers, is
-tests/helpers/oracle_k3.py (native App layer Stage 3b).
+frozen Python oracle (the former update_all body with its helpers, native
+App layer Stage 3b) is recorded as tests/fixtures/k3_kernel_vectors.json.gz
+and deleted (C runtime phase 2 hygiene slice 2.6).
 """
 from engine.appc import c_getters as _c_getters
 from engine.appc import native_combat as _nc

@@ -1,11 +1,15 @@
-"""K2 phasers stop on the first object in their path: native equals Python.
+"""K2 phasers stop on the first object in their path: native equals the
+recorded Python.
 
 Spec docs/superpowers/specs/2026-11-11-beam-blocking-design.md §5 (the K2
-kernel's BLOCK state; k2_beams.h, THE BLOCKER). Each test builds the same
-seeded scene twice -- native combat on (the K2 kernel walks `cb.phasers`;
-since Stage 3b a blocker question the mirror cannot answer is the refusal
-`blocker`, unblocked, never Python) and off (host_loop's Python step) --
-runs the whole combat step for a number of ticks, and compares with `==`:
+kernel's BLOCK state; k2_beams.h, THE BLOCKER). Each test builds a seeded
+scene natively (the K2 kernel walks `cb.phasers`; since Stage 3b a blocker
+question the mirror cannot answer is the refusal `blocker`, unblocked, never
+Python), runs the whole combat step for a number of ticks, and holds the run
+to its case of tests/fixtures/beam_blocker_vectors.json.gz: the Python
+step's run (K2's frozen oracle with the frozen blockers, tests/helpers/
+beam_blockers_oracle.py; both deleted by hygiene slice 2.5), recorded while
+the two agreed (tests/helpers/beam_vectors.py). It holds:
 
 - the ordered (destination, firing object, damage.hex()) of every captured
   ET_WEAPON_HIT, and every hit's presentation (hit_feedback.present: its
@@ -37,7 +41,6 @@ pytestmark = pytest.mark.skipif(
     reason="native K2 bindings not built")
 
 from engine import host_loop  # noqa: E402
-from tests.helpers import beam_blockers_oracle as beam_blockers  # noqa: E402
 from engine.appc import hit_feedback  # noqa: E402,F401
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
@@ -48,7 +51,30 @@ from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
 from tests.helpers.beams import prime_lit_banks  # noqa: E402
-from tests.helpers.k1_fight import install_oracles  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_k2_blocker.py::"
+    "test_hidden_planet_never_blocks_and_holds_its_recording":
+        "test_native_k2_blocker.py::"
+        "test_hidden_planet_never_blocks_native_equals_python",
+    "test_native_k2_blocker.py::test_planet_blocker_holds_its_recording":
+        "test_native_k2_blocker.py::test_planet_blocker_native_equals_python",
+    "test_native_k2_blocker.py::test_shielded_blocker_holds_its_recording":
+        "test_native_k2_blocker.py::"
+        "test_shielded_blocker_native_equals_python",
+    "test_native_k2_blocker.py::"
+    "test_two_banks_one_blocker_holds_its_recording":
+        "test_native_k2_blocker.py::"
+        "test_two_banks_one_blocker_native_equals_python",
+    "test_native_k2_blocker.py::test_unshielded_pair_holds_its_recording":
+        "test_native_k2_blocker.py::"
+        "test_unshielded_pair_native_equals_python",
+})
 
 DT = 1.0 / 60.0
 HULL = 1000.0
@@ -92,7 +118,6 @@ def _switch(monkeypatch):
     yield
     if _h.combat_k2_open():
         _h.combat_k2_abandon()
-    beam_blockers.end_step()
     nc.reset()
 
 
@@ -133,17 +158,17 @@ class _CloakedByScript(ShipClass):
 class Scene:
     """One set, ships added in step order, ET_WEAPON_HIT captured."""
 
-    def __init__(self, native, tag):
+    def __init__(self, tag):
         nc.reset()
         nc.configure({})
         assert nc._h.combat_live()
-        self.native = native
         self.tag = tag
         self.set = App.SetClass_Create()
         App.g_kSetManager.AddSet(self.set, tag)
         self.ships = []
         self.shooters = []
         self.planet_instances = {}
+        self.on_tick = None         # on_tick(scene, i) before tick i
         App.g_kEventManager.AddBroadcastPythonFuncHandler(
             App.ET_WEAPON_HIT, self.set, __name__ + "._on_hit")
 
@@ -191,7 +216,9 @@ class Scene:
         _events.clear()
         _presents.clear()
         self.fire()
-        for _ in range(ticks):
+        for i in range(ticks):
+            if self.on_tick is not None:
+                self.on_tick(self, i)
             host_loop._advance_combat(
                 list(self.ships), dt=DT, ship_instances=None,
                 planet_instances=self.planet_instances)
@@ -220,7 +247,7 @@ class Scene:
 
 
 def _fresh_arm():
-    """The same start for each arm: both RNGs seeded (App.g_kSystemWrapper's
+    """The same start for each scene: both RNGs seeded (App.g_kSystemWrapper's
     own, which the death cascade's blasts draw, and the module `random`) and
     no dying ship or timed object left over from an earlier arm or test."""
     App.g_kSystemWrapper.SetRandomSeed(0)
@@ -229,26 +256,31 @@ def _fresh_arm():
     object_lifetime.reset()
 
 
-def _both(build, ticks=TICKS):
-    """(python events, python totals, native events, native totals, native
-    counts) for the scene `build(scene)` makes."""
-    out = []
-    for native in (False, True):
-        _fresh_arm()
-        with pytest.MonkeyPatch.context() as mp:
-            s = Scene(native, "k2_blocker_%s" % ("nat" if native else "py"))
-            if not native:
-                # The Python reference (Stage 3b): the kernels' frozen
-                # oracles and the engine's Python damage path.
-                install_oracles(mp)
-            try:
-                build(s)
-                events, totals = s.run(ticks)
-                out.append((events, totals, s.counts))
-            finally:
-                s.close()
-    (pe, pt, _pc), (ne, nt, nc_counts) = out
-    return pe, pt, ne, nt, nc_counts
+def _arm(build, ticks):
+    """(events, totals, counts) of the scene `build(scene)` makes."""
+    _fresh_arm()
+    s = Scene("k2_blocker")
+    try:
+        build(s)
+        events, totals = s.run(ticks)
+        return events, totals, s.counts
+    finally:
+        s.close()
+
+
+def _replay(build, ticks=TICKS):
+    """(events, totals, counts) for the scene `build(scene)` makes, the
+    events and totals held to this test's case of
+    tests/fixtures/beam_blocker_vectors.json.gz (the Python reference's,
+    recorded in 92038ae6f at 31ce25623; replay only)."""
+    ne, nt, counts = _arm(build, ticks)
+    bv.answers("beam_blocker", bv.case_name(), [ne, nt])
+    return ne, nt, counts
+
+
+def _native(build, ticks=TICKS):
+    """The scene alone, no case (the Python reference decided otherwise)."""
+    return _arm(build, ticks)
 
 
 def _native_ran(counts):
@@ -263,19 +295,17 @@ def _shooter_blocker_target(s, blocker_at=(0.0, 50.0, 0.0), blocker_cls=None):
     return shooter, blocker, target
 
 
-def test_shielded_blocker_native_equals_python():
-    pe, pt, ne, nt, counts = _both(_shooter_blocker_target)
-    assert pe, "the Python step landed no hit"
-    assert {e[0] for e in pe} == {"Blocker"}, pe
-    assert any(float.fromhex(e[2]) > 0.0 for e in pe), pe
-    assert ne == pe
-    assert nt == pt
+def test_shielded_blocker_holds_its_recording():
+    ne, nt, counts = _replay(_shooter_blocker_target)
+    assert ne, "the step landed no hit"
+    assert {e[0] for e in ne} == {"Blocker"}, ne
+    assert any(float.fromhex(e[2]) > 0.0 for e in ne), ne
     _native_ran(counts)
     assert counts["k2_refusals"]["blocker"] == 0, counts
     assert counts["k2_blocked"]["ship"] > 0, counts
 
 
-def test_planet_blocker_native_equals_python():
+def test_planet_blocker_holds_its_recording():
     def build(s):
         _shooter_blocker_target(s, blocker_at=(500.0, 500.0, 0.0))
         planet = Planet()
@@ -283,16 +313,14 @@ def test_planet_blocker_native_equals_python():
         planet.SetRadius(10.0)
         s.set.AddObjectToSet(planet, "Rock")
 
-    pe, pt, ne, nt, counts = _both(build)
-    assert pe == [], pe
-    assert ne == pe
-    assert nt == pt
+    ne, nt, counts = _replay(build)
+    assert ne == [], ne
     _native_ran(counts)
     assert counts["k2_refusals"]["blocker"] == 0, counts
     assert counts["k2_blocked"]["planet"] > 0, counts
 
 
-def test_hidden_planet_never_blocks_native_equals_python():
+def test_hidden_planet_never_blocks_and_holds_its_recording():
     """Spec section 4.1: a hidden planet in the line never blocks. The
     feeder carries planet.IsHidden() in the planet row (combat_k2_planets),
     so the kernel skips it with no refusal and the target takes the hits."""
@@ -304,16 +332,77 @@ def test_hidden_planet_never_blocks_native_equals_python():
         planet.SetHidden(1)
         s.set.AddObjectToSet(planet, "Rock")
 
-    pe, pt, ne, nt, counts = _both(build)
-    assert pe and {e[0] for e in pe} == {"Target"}, pe
-    assert ne == pe
-    assert nt == pt
+    ne, nt, counts = _replay(build)
+    assert ne and {e[0] for e in ne} == {"Target"}, ne
     _native_ran(counts)
     assert counts["k2_refusals"]["blocker"] == 0, counts
     assert counts["k2_blocked"] == {"ship": 0, "planet": 0}, counts
 
 
-def test_two_banks_one_blocker_native_equals_python():
+def test_line_clears_next_pulse_hits_target():
+    """The shielded blocker takes the pulses while it is in the line; moved
+    off it at tick 20, the next pulse reaches the target (the scene of the
+    deleted tests/integration/test_beam_blocking_python.py's
+    test_line_clears_next_pulse_hits_target, natively)."""
+    def build(s):
+        _shooter_blocker_target(s)
+
+        def on_tick(scene, i):
+            if i == 20:
+                scene.ships[1].SetTranslateXYZ(40.0, 50.0, 0.0)
+        s.on_tick = on_tick
+
+    ne, nt, counts = _replay(build)
+    names = [e[0] for e in ne]
+    assert names and names[0] == "Blocker" and names[-1] == "Target", ne
+    assert names == sorted(names), ne          # every Blocker hit first
+    _native_ran(counts)
+    assert counts["k2_refusals"]["blocker"] == 0, counts
+    assert counts["k2_blocked"]["ship"] > 0, counts
+
+
+def test_friendly_fire_on_a_blocker_counts_pulses_not_frames(monkeypatch):
+    """A friendly ship in the line takes each pulse, and each pulse is
+    friendly fire: the total equals the hits' damage, and there are fewer
+    hits than frames (the deleted tests/integration/
+    test_beam_blocking_python.py's test of the same claim, natively; no
+    case: the reference never ran this scene)."""
+    import MissionLib
+    from engine.core.game import Mission
+    util = App.g_kUtopiaModule
+    prev_tolerance = util.GetFriendlyFireTolerance()
+    reports = []
+
+    def build(s):
+        shooter, blocker, _target = _shooter_blocker_target(s)
+        mission = Mission()
+        mission.GetFriendlyGroup().AddName(blocker.GetName())
+        monkeypatch.setattr(MissionLib, "GetMission", lambda: mission)
+        monkeypatch.setattr(MissionLib, "GetPlayer", lambda: shooter)
+        util.SetFriendlyFireWarningPoints(50.0)
+        # A huge tolerance, so friendly fire never trips the game-over path.
+        util.SetMaxFriendlyFire(1.0e9)
+        monkeypatch.setattr(MissionLib, "FriendlyFireWarningHandler",
+                            lambda o, e: reports.append(e), raising=False)
+        MissionLib.SetupFriendlyFire()
+
+    before = util.GetCurrentFriendlyFire()
+    try:
+        ne, _nt, counts = _native(build, ticks=60)
+    finally:
+        MissionLib.ShutdownFriendlyFire()
+        util.SetMaxFriendlyFire(prev_tolerance)
+    pulses = [e for e in ne if float.fromhex(e[2]) > 0.0]
+    assert pulses and all(e[0] == "Blocker" for e in ne), ne
+    assert 1 <= len(pulses) < 60, len(pulses)
+    assert reports, "ET_FRIENDLY_FIRE_REPORT was never dispatched"
+    assert util.GetCurrentFriendlyFire() - before == pytest.approx(
+        sum(float.fromhex(e[2]) for e in ne))
+    _native_ran(counts)
+    assert counts["k2_blocked"]["ship"] > 0, counts
+
+
+def test_two_banks_one_blocker_holds_its_recording():
     def build(s):
         left = s.add("Left", (-10.0, 0.0, 0.0))
         right = s.add("Right", (10.0, 0.0, 0.0))
@@ -322,11 +411,9 @@ def test_two_banks_one_blocker_native_equals_python():
         s.arm(left, target)
         s.arm(right, target)
 
-    pe, pt, ne, nt, counts = _both(build)
-    assert {e[1] for e in pe} == {"Left", "Right"}, pe
-    assert {e[0] for e in pe} == {"Blocker"}, pe
-    assert ne == pe
-    assert nt == pt
+    ne, nt, counts = _replay(build)
+    assert {e[1] for e in ne} == {"Left", "Right"}, ne
+    assert {e[0] for e in ne} == {"Blocker"}, ne
     _native_ran(counts)
     assert counts["k2_blocked"]["ship"] > 0, counts
 
@@ -336,7 +423,7 @@ def test_a_blocker_the_mirror_cannot_decide_is_unblocked():
     first_blocker cannot answer from the mirror (NeedPython), so the kernel
     refuses the question (`blocker`) and the beam is unblocked: the target
     takes the hits natively (Stage 3b §4.4: today's drawn-feed rule), where
-    the Python reference blocks at the shielded ship."""
+    the Python reference blocked at the shielded ship."""
     def build(s):
         _shooter_blocker_target(s)
         prop = _ShieldedProp()
@@ -345,8 +432,7 @@ def test_a_blocker_the_mirror_cannot_decide_is_unblocked():
         s.set.AddObjectToSet(prop, "Prop")
         s.ships.append(prop)
 
-    pe, _pt, ne, _nt, counts = _both(build)
-    assert pe and {e[0] for e in pe} == {"Blocker"}, pe
+    ne, _nt, counts = _native(build)
     assert ne and {e[0] for e in ne} == {"Target"}, ne
     _native_ran(counts)
     assert counts["k2_refusals"]["blocker"] > 0, counts
@@ -355,15 +441,14 @@ def test_a_blocker_the_mirror_cannot_decide_is_unblocked():
 
 def test_an_overridden_is_hidden_is_not_honoured():
     """A shielded ship in the line whose class says IsHidden() while its
-    mirrored `_hidden` is False: the Python skips it; the kernel reads the
+    mirrored `_hidden` is False: the Python skipped it; the kernel reads the
     mirror (the Appc contract) and the ship takes the hits. No refusal."""
     def build(s):
         # Built as the mod's class directly (T20 slice 20-Xb X-6).
         _shooter_blocker_target(s, blocker_cls=_CloakedByScript)
         assert type(s.ships[1]) is _CloakedByScript and s.ships[1].IsHidden()
 
-    pe, _pt, ne, _nt, counts = _both(build)
-    assert pe and {e[0] for e in pe} == {"Target"}, pe
+    ne, _nt, counts = _native(build)
     assert ne and {e[0] for e in ne} == {"Blocker"}, ne
     _native_ran(counts)
     assert not any(counts["k2_refusals"].values()), counts
@@ -374,22 +459,20 @@ def test_no_blocker_records_unchanged():
     """Ruling P2: with the would-be blocker far off the line, nothing is in
     the way: native equals Python, no blocker refusal, the target takes the
     hits."""
-    pe, pt, ne, nt, counts = _both(
+    ne, nt, counts = _replay(
         lambda s: _shooter_blocker_target(s, blocker_at=(500.0, 500.0, 0.0)))
-    assert pe and {e[0] for e in pe} == {"Target"}, pe
-    assert ne == pe
-    assert nt == pt
+    assert ne and {e[0] for e in ne} == {"Target"}, ne
     _native_ran(counts)
     assert counts["k2_refusals"]["blocker"] == 0, counts
     assert counts["k2_blocked"] == {"ship": 0, "planet": 0}, counts
 
 
-def test_unshielded_pair_native_equals_python():
+def test_unshielded_pair_holds_its_recording():
     """No shields, so every pulse reaches the hull and the subsystems and
-    the death cascade draws App.g_kSystemWrapper's RNG: the two arms agree
-    only because _both seeds the RNGs and clears the death registries
-    before each (an unseeded harness drew different numbers in the native
-    arm, the old "native 20 vs Python 9" reading)."""
+    the death cascade draws App.g_kSystemWrapper's RNG: the run agrees with
+    the recorded Python only because _arm seeds the RNGs and clears the
+    death registries first (an unseeded harness drew different numbers
+    natively, the old "native 20 vs Python 9" reading)."""
     def build(s):
         shooter = s.add("Shooter", (0.0, 0.0, 0.0), hull=100000.0,
                         shield=0.0)
@@ -397,8 +480,6 @@ def test_unshielded_pair_native_equals_python():
                        shield=0.0)
         s.arm(shooter, target)
 
-    pe, pt, ne, nt, counts = _both(build, ticks=200)
-    assert pe and {e[0] for e in pe} == {"Target"}, pe
-    assert ne == pe
-    assert nt == pt
+    ne, nt, counts = _replay(build, ticks=200)
+    assert ne and {e[0] for e in ne} == {"Target"}, ne
     _native_ran(counts)

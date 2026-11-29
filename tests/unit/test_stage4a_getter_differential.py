@@ -9,15 +9,18 @@ on its class, a method_descriptor whose call is exactly
 method doing ``g_kTimerManager.get_time()`` with the global looked up at
 call time.
 
-The differential compares each against its frozen body
-(tests/helpers/oracle_slot_getters.py): the C result ``is`` the body's, on
-every engine class inheriting it (a bare instance: the attribute missing,
-then present) and on every live object the 3c/3d/3e stock scenes leave.
+The differential holds each to its frozen body's recorded outcomes
+(tests/fixtures/getter_vectors.json.gz, tests/helpers/answer_stream.py; the
+bodies were tests/helpers/oracle_slot_getters.py, deleted by hygiene slice
+2.11):
+the C result ``is`` what the body's was (the object's own attribute, by
+identity: :func:`_label`), on every engine class inheriting it (a bare
+instance: the attribute missing, then present) and on every live object the
+3c/3d/3e stock scenes leave (the set of outcomes each getter gave).
 Then the review-focus cases: a subclass override wins (1), a missing
 attribute behaves as the body did (2), a property of that name goes through
 the property (3), and an assignment on the class steers every caller (4).
 """
-from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import importlib
 import operator
@@ -32,7 +35,7 @@ import pytest
 
 import App
 from engine.appc import c_getters
-from tests.helpers import oracle_slot_getters as oracle
+from tests.helpers import answer_stream as ans
 
 try:
     import _dauntless_host as _h
@@ -40,14 +43,32 @@ except ImportError:  # pragma: no cover - the build is required here
     _h = None
 
 
+#: The slot getters, (module, class, method, attribute it returns): the
+#: spec list (spec §2.4) the C table must hold.
+_SPEC = (
+    ("engine.core.ids", "TGObject", "GetObjID", "_obj_id"),
+    ("engine.appc.events", "TGEvent", "GetEventType", "_event_type"),
+    ("engine.appc.events", "TGEvent", "GetDestination", "_destination"),
+    ("engine.appc.events", "TGEvent", "GetSource", "_source"),
+    ("App", "_TGTypedEvent", "GetEventType", "_event_type"),
+    ("App", "_TGTypedEvent", "GetDestination", "_destination"),
+    ("App", "_TGTypedEvent", "GetSource", "_source"),
+)
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen bodies' recorded outcomes, one stream per test."""
+    yield from ans.stream(request, "getter", "getter")
+
+
 def _owner(module, class_name):
     return getattr(importlib.import_module(module), class_name)
 
 
 def _getters():
-    """[(owner class, method, attribute, frozen body)] in table order."""
-    return [(_owner(m, c), meth, attr, oracle.body(c, meth))
-            for m, c, meth, attr in oracle.GETTERS]
+    """[(owner class, method, attribute)] in table order."""
+    return [(_owner(m, c), meth, attr) for m, c, meth, attr in _slot_rows()]
 
 
 _GAME_TIME = (App._UtopiaModule, "GetGameTime", "g_kTimerManager.get_time()")
@@ -89,6 +110,17 @@ def _engine_classes(owner):
                   key=lambda c: (c.__module__, c.__qualname__))
 
 
+def _recorded_classes(owner):
+    """:func:`_engine_classes` less the classes engine code makes at run
+    time (a ``<locals>`` qualname, such as a weapons display's pane class):
+    which of those exist is the process's history, so a test whose
+    answers are recorded asks only the classes the engine's modules define
+    (every one, after :func:`_import_engine`). The inheritance tests still
+    check every class."""
+    return [c for c in _engine_classes(owner)
+            if "<locals>" not in c.__qualname__]
+
+
 def _definer(cls, name):
     for klass in cls.__mro__:
         if name in vars(klass):
@@ -107,25 +139,48 @@ def _outcome(call, obj):
         return ("raise", type(e), str(e), getattr(e, "name", None))
 
 
-def _assert_same(c, py, where):
-    """The C getter's outcome is the body's: the same object (`is`), or the
-    same exception. A __getattr__ stub is a fresh object per call in BOTH,
-    so two stubs agree when their type and state do. So is a float a
-    C++-owned field hands back (Torpedo._damage since Stage 7b Task 5, the
-    torpedo's native record since C runtime phase 2 Task 11c): two floats agree when
-    their bit patterns do (value, sign of zero and NaN payload alike); 8a
-    did the same for GetGameTime."""
-    if c[0] == py[0] == "value":
-        a, b = c[1], py[1]
-        if isinstance(a, _STUB_TYPES) and type(a) is type(b):
-            assert vars(a) == vars(b), where
-            return
-        if type(a) is float and type(b) is float:
-            assert struct.pack("<d", a) == struct.pack("<d", b), (where, a, b)
-            return
-        assert a is b, (where, a, b)
-        return
-    assert c == py, (where, c, py)
+_MISSING = object()
+
+
+def _label(outcome, obj, attr, also=()):
+    """An outcome as it is recorded (no object, no process history): the
+    same exception (type, message, name); or the value by WHAT it is --
+    ``own`` when it IS `obj`'s own `attr` (``vars(obj)[attr]``, by
+    identity), ``also[k]``'s name when it is that object, a __getattr__
+    stub by its type and state (a fresh object per call), a float by its
+    bits (C++-owned fields hand back a fresh float), else ``other`` and its
+    type. So a recorded ``own`` holds the C result to `is` the body's."""
+    if outcome[0] != "value":
+        return outcome
+    v = outcome[1]
+    if v is vars(obj).get(attr, _MISSING):
+        return ("value", "own")
+    for name, o in also:
+        if v is o:
+            return ("value", "is", name)
+    if isinstance(v, _STUB_TYPES):
+        return ("value", "stub", type(v), dict(vars(v)))
+    if type(v) is float:
+        return ("value", "float", v)
+    return ("value", "other", type(v))
+
+
+def _assert_same(label, c, obj, attr, where, also=()):
+    """The C getter's outcome `c` is the body's recorded one, both by
+    :func:`_label`."""
+    ans.hold(label, _label(c, obj, attr, also), where=where)
+
+
+def _time_label(outcome):
+    """GetGameTime's outcome as recorded: the manager's get_time() to the
+    bit (the time itself is the process's history), else what it is."""
+    if outcome[0] != "value":
+        return outcome
+    v = outcome[1]
+    if type(v) is float and struct.pack("<d", v) == struct.pack(
+            "<d", App.g_kTimerManager.get_time()):
+        return ("value", "g_kTimerManager.get_time()")
+    return ("value", "other", type(v))
 
 
 # ── the table ───────────────────────────────────────────────────────────────
@@ -140,7 +195,7 @@ def _slot_rows():
 
 
 def test_the_table_is_the_spec_list():
-    assert sorted(_slot_rows()) == sorted(oracle.GETTERS)
+    assert sorted(_slot_rows()) == sorted(_SPEC)
     assert all(doc for _q, _m, _r, doc in c_getters.table())
     globals_ = [(q, m, reads) for q, m, reads, _doc in c_getters.table()
                 if reads.endswith("()")]
@@ -149,7 +204,7 @@ def test_the_table_is_the_spec_list():
 
 
 def test_installed_records_every_getter_and_game_time():
-    want = {(c, m, a) for c, m, a, _body in _getters()} | {_GAME_TIME}
+    want = set(_getters()) | {_GAME_TIME}
     slots = {(c, m, r) for c, m, r in c_getters.INSTALLED
              if not r.startswith("fixed:")}
     assert slots == want
@@ -159,7 +214,7 @@ def test_installed_records_every_getter_and_game_time():
 
 def test_each_getter_is_a_c_method_descriptor_and_its_body_is_gone():
     docs = {(q, m): d for q, m, _r, d in c_getters.table()}
-    for owner, meth, _attr, _body in _getters():
+    for owner, meth, _attr in _getters():
         d = owner.__dict__[meth]
         assert type(d).__name__ == "method_descriptor", (owner, meth, d)
         assert d.__doc__ == docs[(owner.__qualname__, meth)]
@@ -187,7 +242,7 @@ _OVERRIDES = {("engine.appc.actions", "SubtitleAction", "GetObjID")}
 def test_every_engine_class_resolves_the_descriptor_or_its_own_override():
     _import_engine()
     found = set()
-    for owner, meth, _attr, _body in _getters():
+    for owner, meth, _attr in _getters():
         installed = owner.__dict__[meth]
         for cls in _engine_classes(owner):
             definer = _definer(cls, meth)
@@ -219,8 +274,8 @@ def test_bare_instances_of_every_inheriting_class_agree():
     then present in the instance dict."""
     _import_engine()
     checked = 0
-    for owner, meth, attr, body in _getters():
-        for cls in _engine_classes(owner):
+    for owner, meth, attr in _getters():
+        for cls in _recorded_classes(owner):
             if _definer(cls, meth) is not owner:
                 continue
             # No class here has a __del__ (asserted), so an instance
@@ -228,13 +283,13 @@ def test_bare_instances_of_every_inheriting_class_agree():
             assert _definer(cls, "__del__") in (None, object), cls
             o = cls.__new__(cls)
             where = (cls.__qualname__, meth)
-            _assert_same(_outcome(operator.methodcaller(meth), o),
-                         _outcome(body, o), where + ("missing",))
+            _assert_same(meth, _outcome(operator.methodcaller(meth), o),
+                         o, attr, where + ("missing",))
             o.__dict__[attr] = object()
-            _assert_same(_outcome(operator.methodcaller(meth), o),
-                         _outcome(body, o), where + ("present",))
-            _assert_same(_outcome(lambda x: getattr(x, meth)(), o),
-                         _outcome(body, o), where + ("bound",))
+            _assert_same(meth, _outcome(operator.methodcaller(meth), o),
+                         o, attr, where + ("present",))
+            _assert_same(meth, _outcome(lambda x: getattr(x, meth)(), o),
+                         o, attr, where + ("bound",))
             checked += 1
     assert checked > 150, checked
 
@@ -283,28 +338,35 @@ def test_stock_scene_objects_agree(scene, _scene_env):
     earlier_ids = {id(o) for o in earlier}
     golden_fight.run_scene(scene, "native")
     seen = {}
+    # Each getter's outcomes over the scene's objects, as a set of labels
+    # (:func:`_label`): which objects the walk meets, and in what order, is
+    # the process's history (gc's), so the set each getter gave is
+    # recorded (when it was, each object's C outcome was the body's).
+    kinds = {}
     for o in gc.get_objects():
         if not isinstance(o, owners) or id(o) in earlier_ids:
             continue
-        for owner, meth, _attr, body in getters:
+        for owner, meth, attr in getters:
             if not isinstance(o, owner) or \
                     _definer(type(o), meth) is not owner:
                 continue
-            where = (scene, type(o).__qualname__, meth)
-            py = _outcome(body, o)
-            _assert_same(_outcome(operator.methodcaller(meth), o), py, where)
-            _assert_same(_outcome(lambda x: getattr(x, meth)(), o), py, where)
+            key = "%s.%s" % (owner.__qualname__, meth)
+            got = [ans.canon(_label(_outcome(call, o), o, attr))
+                   for call in (operator.methodcaller(meth),
+                                lambda x: getattr(x, meth)())]
+            kinds.setdefault(key, set()).update(got)
             seen[(owner, meth)] = seen.get((owner, meth), 0) + 1
+    ans.hold("outcome kinds", {k: kinds[k] for k in sorted(kinds)},
+             where=scene)
     # Every getter met at least one live object of the scene.
     absent = _ABSENT.get(scene, set())
-    assert set(seen) == {(c, m) for c, m, _a, _b in getters
+    assert set(seen) == {(c, m) for c, m, _a in getters
                          if (c.__module__, m) not in absent}, seen
     um = App.g_kUtopiaModule
     # Since Stage 8a get_time is a fixed C getter over the timer table's
-    # double, a fresh float per call: _assert_same compares its bits.
-    _assert_same(_outcome(type(um).GetGameTime, um),
-                 _outcome(oracle.game_time_body(App), um),
-                 (scene, "GetGameTime"))
+    # double, a fresh float per call: the label compares its bits.
+    ans.hold("GetGameTime", _time_label(_outcome(type(um).GetGameTime, um)),
+             where=scene)
 
 
 # ── review focus 2-4 ────────────────────────────────────────────────────────
@@ -315,12 +377,11 @@ def test_a_missing_attribute_raises_the_bodys_error():
     o = TGObject.__new__(TGObject)
     with pytest.raises(AttributeError) as c_err:
         o.GetObjID()
-    with pytest.raises(AttributeError) as py_err:
-        oracle.TGObject_GetObjID(o)
     # Python's own message since Stage 4d (the catch-all raised a bare
-    # AttributeError("_obj_id")); the same in both, and the same name.
-    assert str(c_err.value) == str(py_err.value)
-    assert c_err.value.name == py_err.value.name == "_obj_id"
+    # AttributeError("_obj_id")); the same as the body's (recorded), and the
+    # same name.
+    ans.hold("GetObjID", (str(c_err.value), c_err.value.name))
+    assert c_err.value.name == "_obj_id"
     # A ship no __init__ ran on reads its record's defaults (THE PARKED
     # RECORD, made with every family default: C runtime phase 2 Task 13 fix
     # round 1), never an attribute: no AI.
@@ -331,14 +392,12 @@ def test_a_missing_attribute_raises_the_bodys_error():
     e = App._TGIntEvent.__new__(App._TGIntEvent)
     with pytest.raises(AttributeError) as c_err:
         e.GetSource()
-    with pytest.raises(AttributeError) as py_err:
-        oracle._TGTypedEvent_GetSource(e)
-    assert str(c_err.value) == str(py_err.value)
+    ans.hold("GetSource", (str(c_err.value), c_err.value.name))
 
 
-@pytest.mark.parametrize("index", range(len(oracle.GETTERS)))
+@pytest.mark.parametrize("index", range(len(_SPEC)))
 def test_an_assignment_on_the_class_steers_every_caller(index, monkeypatch):
-    owner, meth, attr, body = _getters()[index]
+    owner, meth, attr = _getters()[index]
     installed = owner.__dict__[meth]
     o = owner.__new__(owner)
     o.__dict__[attr] = real = object()
@@ -349,7 +408,9 @@ def test_an_assignment_on_the_class_steers_every_caller(index, monkeypatch):
     assert getattr(type(o), meth)(o) is marker
     monkeypatch.undo()
     assert owner.__dict__[meth] is installed
-    assert getattr(o, meth)() is real is body(o)
+    assert getattr(o, meth)() is real
+    _assert_same(meth, ("value", getattr(o, meth)()), o, attr,
+                 (owner, meth))
 
 
 # ── GetGameTime ─────────────────────────────────────────────────────────────
@@ -371,23 +432,25 @@ def _utopia():
 
 def test_game_time_is_the_bodys(monkeypatch):
     um = _utopia()
-    body = oracle.game_time_body(App)
     monkeypatch.setattr(App.g_kTimerManager, "_time", 12.5)
     # == not `is`: since Stage 8a get_time is a fixed C getter over the
     # timer table's double, a fresh float per call (the body's call is the
     # same call, so the two cannot differ otherwise).
-    assert um.GetGameTime() == body(um)
+    ans.hold("GetGameTime", um.GetGameTime())
     assert um.GetGameTime() == 12.5
 
 
 def test_game_time_reads_the_manager_at_call_time(monkeypatch):
     um = _utopia()
-    body = oracle.game_time_body(App)
     fake = _FakeManager(object())
     monkeypatch.setattr(App, "g_kTimerManager", fake)
-    assert um.GetGameTime() is fake.t is body(um)
+    assert um.GetGameTime() is fake.t
+    # The body's answer was the manager's own `t` (by identity).
+    _assert_same("GetGameTime", ("value", um.GetGameTime()),
+                 fake, "t", "fake manager")
     fake.get_time = lambda: "instance"        # the manager's own attribute
-    assert um.GetGameTime() == "instance" == body(um)
+    assert um.GetGameTime() == "instance"
+    ans.hold("GetGameTime", um.GetGameTime())
 
 
 def test_game_time_follows_a_patched_get_time(monkeypatch):
@@ -399,10 +462,9 @@ def test_game_time_follows_a_patched_get_time(monkeypatch):
 
 def test_game_time_without_the_global_raises_the_bodys_name_error(monkeypatch):
     um = _utopia()
-    body = oracle.game_time_body(App)
     monkeypatch.delattr(App, "g_kTimerManager")
-    c, py = _outcome(type(um).GetGameTime, um), _outcome(body, um)
-    assert c == py
+    c = _outcome(type(um).GetGameTime, um)
+    ans.hold("GetGameTime", c)
     assert c[1] is NameError and c[3] == "g_kTimerManager", c
 
 
@@ -512,7 +574,7 @@ _WINDOW_ENTRIES = {
 
 @pytest.mark.parametrize("entry", sorted(_WINDOW_ENTRIES))
 def test_no_getter_is_called_before_its_install(entry):
-    names = sorted({m for _mod, _c, m, _a in oracle.GETTERS} | {"GetGameTime"})
+    names = sorted({m for _mod, _c, m, _a in _SPEC} | {"GetGameTime"})
     entry_code, configured = _WINDOW_ENTRIES[entry]
     code = textwrap.dedent(_WINDOW_PROBE) % (names, entry_code, configured)
     root = os.path.dirname(os.path.abspath(App.__file__))

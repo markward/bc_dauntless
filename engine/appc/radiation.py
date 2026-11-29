@@ -23,8 +23,9 @@ effect_queue.session(): deliver_env below fires the event and, if the chain
 passed, lands apply_chunk at once. apply_chunk and the outage roll (its RNG
 draws in the same order) are C too since C runtime phase 2 Task 19
 (native/src/host/radiation_chunk.h; the driver's RNG called out per draw);
-on_local_event stays Python. The Python bodies they replaced are frozen in
-tests/helpers/nebula_radiation_oracle.py.
+on_local_event stays Python. The Python bodies they replaced are deleted;
+their runs are recorded test vectors (tests/fixtures/
+environment_step_vectors.json.gz).
 
 One driver: the native state is the process's (the mirror's), so a new
 RadiationDriver forgets the outage list and the accumulators (writing

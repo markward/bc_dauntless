@@ -25,8 +25,8 @@
 // (R2); a change here that moves one is a behaviour change. The Python
 // names in this file and collision_step.cc name the DELETED Python each block
 // was ported from (T20 slice 20-J deleted the loop, spec §10 ruling 23); its
-// pair geometry survives as a frozen test oracle, tests/helpers/
-// oracle_collisions.py.
+// pair geometry's answers are recorded test vectors, tests/fixtures/
+// collision_geometry_vectors.json.gz.
 //
 // THE SESSION.
 //   coll_begin: _apply_overlay_all over EVERY roster entry (position +=
@@ -46,7 +46,7 @@
 //     order (design section 6 call 10: Python's broadphase grid is
 //     conservative, so the contacts and their order are the same). Per
 //     pair, as the deleted resolve_collisions + _respond_pair did it (T20
-//     slice 20-J; their geometry frozen in tests/helpers/oracle_collisions.py):
+//     slice 20-J; their geometry's answers recorded test vectors):
 //       - frames.offset_between (cached per set pair; nullopt skips);
 //       - for a pair that is not one rock and one non-rock, _hull_contact's
 //         first test (the snapshot spheres) -- the Python's own first

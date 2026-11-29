@@ -1,10 +1,12 @@
 """Native impulse_fractions (impulse.cc) against the Python fused walk.
 
-The C++ is a line-for-line port of ``subsystems.impulse_fractions``, now the
-frozen oracle tests/helpers/impulse_oracle.py (checkpoint A sweep, AUD-1); every
-float compares by ``.hex()``, never a tolerance. Real engine objects are
-built through their real setters so the mirror sees every change as it would
-in play.
+The C++ is a line-for-line port of ``subsystems.impulse_fractions``; the
+Python walk's answers are recorded from its frozen copy (the deleted
+tests/helpers/impulse_oracle.py; checkpoint A sweep, AUD-1) in
+tests/fixtures/impulse_vectors.json.gz (C runtime phase 2 hygiene, slice
+2.8). Every float compares by ``.hex()``, never a tolerance. Real engine
+objects are built through their real setters so the mirror sees every
+change as it would in play.
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
@@ -28,9 +30,8 @@ from engine.appc import subsystems  # noqa: E402
 from engine.appc.properties import SensorProperty  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem)
-from tests.helpers.impulse_oracle import (  # noqa: E402
-    impulse_fractions, impulse_online_fraction)
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -95,12 +96,15 @@ def _engine(rng):
 
 
 def test_native_matches_the_fused_walk_on_random_engines():
+    """500 seeded random engines (a fixed set: one seed), each walk held to
+    the recorded fused walk's answer (tests/fixtures/
+    impulse_vectors.json.gz)."""
     rng = random.Random(20261104)
+    got = []
     for case in range(500):
         ship, ies = _engine(rng)
-        want = _hexes(impulse_fractions(ies))
-        got = _hexes(_h.combat_impulse_fractions(_slot(ies)))
-        assert got == want, "case %d" % case
+        got.append(_hexes(_h.combat_impulse_fractions(_slot(ies))))
+    bv.answers("impulse", bv.case_name(), got)
 
 
 def test_no_ies_is_one_one():
@@ -114,15 +118,19 @@ def test_pod_radiation_out_follows_the_fused_walk():
     separate ``impulse_online_fraction`` runs the full ``_is_offline(pod)``
     and counts it offline. The difference is deliberate today
     (open-questions-by-reading Q1): native must reproduce the fused walk,
-    not the separate one, because the fused walk is what motion runs."""
+    not the separate one, because the fused walk is what motion runs. Both
+    Python answers are recorded."""
     ship = App.ShipClass_Create("Galaxy")
     ies = ImpulseEngineSubsystem("Impulse")
     ship.SetImpulseEngineSubsystem(ies)
     a = _pod(ies, 100.0, 100.0, 0.25)
     _pod(ies, 100.0, 100.0, 0.25)
     _sm.put(a, _radiation_out=True)
-    fused = impulse_fractions(ies)
-    assert fused[0] != impulse_online_fraction(ies)
+    wants = bv.Wants("impulse")
+    fused = wants("fused")
+    separate = wants("separate_online")
+    wants.close()
+    assert fused[0] != separate
     assert _hexes(_h.combat_impulse_fractions(_slot(ies))) == _hexes(fused)
 
 
@@ -139,9 +147,8 @@ def test_unrepresentable_child_raises():
 
 def test_the_engine_keeps_no_python_copy():
     """Checkpoint A sweep (AUD-1, anti-goal 3; A8b B6, Ruling CPA-4): the
-    online fraction, the fused walk and the output fraction are impulse.cc's;
-    their Python bodies are the frozen oracle in tests/helpers/
-    impulse_oracle.py, not engine names."""
+    online fraction, the fused walk and the output fraction are impulse.cc's,
+    not engine names (their Python bodies' answers are recorded vectors)."""
     for name in ("impulse_online_fraction", "impulse_fractions",
                  "impulse_output_fraction"):
         assert not hasattr(subsystems, name), name

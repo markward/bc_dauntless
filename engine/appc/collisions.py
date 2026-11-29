@@ -11,8 +11,9 @@ The stage is NATIVE (``tick_collisions`` -> engine/appc/native_collisions.py
 collision_stops.h). The Python pair loop (``resolve_collisions`` /
 ``_respond_pair`` and their helpers) was deleted by T20 slice 20-J (spec §10
 ruling 23 "Delete it"); a case the native step cannot decide is a counted
-refusal. Its pair geometry survives as a frozen test oracle,
-tests/helpers/oracle_collisions.py. What stays here: the tuning constants
+refusal. Its pair geometry's answers are recorded test vectors
+(tests/fixtures/collision_geometry_vectors.json.gz). What stays here: the
+tuning constants
 (the native step's table, native_collisions.constants), the snapshot body,
 radii, bubble and hull trace (scenery contacts, combat, debris chunks and
 the C twins' differential read them), the SDK event posts the C stop loop

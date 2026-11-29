@@ -124,7 +124,7 @@ def test_torpedo_hits_a_scaled_rock_at_its_visible_surface():
     inside the rock; the unscaled 1 GU sphere let it fly through."""
     from engine.appc import projectiles
     from engine.appc.projectiles import Torpedo, register
-    from tests.helpers.oracle_k3 import update_all
+    from tests.helpers.k3_fight import step_hits
     projectiles._active.clear()
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "ScaleTorp")
@@ -141,7 +141,7 @@ def test_torpedo_hits_a_scaled_rock_at_its_visible_surface():
         _sm.put(t, _source_ship=src)
         _sm.put(t, _damage=1.0)
         register(t)
-        hits = update_all(0.1, [src, rock])
+        hits = step_hits(0.1, [src, rock])
         assert [(h[0], h[1]) for h in hits] == [(t, rock)]
     finally:
         projectiles._active.clear()

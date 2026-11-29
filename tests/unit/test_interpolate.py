@@ -1,10 +1,16 @@
-"""Pure-function unit tests for render interpolation math."""
+"""Pure-function unit tests for render interpolation math.
+
+The lerp tests pinned the frozen Python `lerp_point` / `lerp_transform`
+(tests/helpers/transform_buffer_oracle.py, deleted by C runtime phase 2
+hygiene slice 2.12); they are retargeted to the native lerp
+(`dauntless::lerp_pose`, the host's `_test_only_interp_lerp`), every
+assertion kept."""
 
 import math
 
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.core.interpolate import nlerp_rotation
-from tests.helpers.transform_buffer_oracle import lerp_point, lerp_transform
+from tests.helpers.native_lerp import lerp_point, lerp_transform
 
 
 def _det(m: TGMatrix3) -> float:

@@ -588,6 +588,7 @@ PyObject* py_become(PyObject*, PyObject* ship) {
 }
 
 PyObject* py_maybe_become(PyObject*, PyObject* ship) {
+    if (refuse_off_main("ship_maybe_become_rock") < 0) return nullptr;  // first (slice 1.3)
     const int r = maybe_become_rock(ship);
     if (r < 0) return nullptr;
     return PyBool_FromLong(r);

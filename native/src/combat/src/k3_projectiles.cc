@@ -896,7 +896,8 @@ void K3Kernel::abandon() {
 //           source=torpedo._source_ship, normal=hit_normal,
 //           ship_instances=ship_instances, weapon_type="torpedo",
 //           hardpoint_weapon=torpedo, shield_point=<the hit's bubble
-//           entry>)  (tests/helpers/oracle_k3.py apply_hits)
+//           entry>)  (K3's frozen oracle's apply_hits; its runs are
+//           tests/fixtures/k3_kernel_vectors.json.gz)
 // every hit; one the chain cannot apply is refused (not applied; its
 // torpedo was spent by the driver's expire()).
 uint32_t K3Kernel::apply_hits(const K2PulseCtx& p,
@@ -926,7 +927,7 @@ uint32_t K3Kernel::apply_hits(const K2PulseCtx& p,
         in.has_shield_point = h.bubble.has_value();
         if (in.has_shield_point) in.shield_point = *h.bubble;
         // On a fallback-tier bubble hit the hit point, seg_cur and the
-        // bubble entry are one object (oracle_k3.update_all).
+        // bubble entry are one object (the frozen oracle's update_all).
         in.shield_point_is_point = h.hit_is_bubble;
         in.hit_weapon = p.hit_weapon;
         in.weapon_hit_type = p.weapon_hit_type;

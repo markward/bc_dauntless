@@ -354,8 +354,8 @@ void watch_into(const Mirror& m, int64_t weapon, K0Step& s) {
 }
 
 // The port of TorpedoTube.UpdateReload (WS:3589) + ReloadTorpedo (WS:3652)
-// (the Python is tests/helpers/oracle_k0.py now). `timers`
-// and `advanced`: scratch for the slot lists' new values.
+// (the Python's runs are recorded in tests/fixtures/k0_kernel_vectors.json.gz
+// now). `timers` and `advanced`: scratch for the slot lists' new values.
 void tube_into(const Mirror& m, int64_t tube, double now, K0Step& s,
                std::vector<double>& timers, std::vector<double>& advanced) {
     const SubsystemRow* t = tube < 0 ? nullptr : m.subsystem(tube);
@@ -491,7 +491,8 @@ ShipPlan plan_ship(const Mirror& m, int64_t ship) {
         sp.refusal = K0Reason::NotWeaponSystem;
         return sp;
     }
-    // The group order of the oracle's weapon groups (tests/helpers/oracle_k0.py).
+    // The group order of the Python walk's weapon groups (phaser, pulse,
+    // tractor, torpedo).
     const int64_t refs[4] = {o->_phaser_system, o->_pulse_weapon_system,
                              o->_tractor_beam_system, o->_torpedo_system};
     for (int32_t g = 0; g < 4; ++g) {

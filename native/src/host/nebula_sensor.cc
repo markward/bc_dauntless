@@ -1,8 +1,9 @@
 // native/src/host/nebula_sensor.cc -- see nebula_sensor.h.
 //
 // The deleted Python (engine/appc/nebula_runtime.py _scale_sensor /
-// _restore_sensor; its twin is frozen in tests/helpers/
-// nebula_radiation_oracle.py), operand for operand: `base * clamp01(d)`
+// _restore_sensor; its frozen twin's runs are recorded test vectors,
+// tests/fixtures/environment_step_vectors.json.gz), operand for operand:
+// `base * clamp01(d)`
 // is one double product.
 #include "nebula_sensor.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it

@@ -227,7 +227,7 @@ Full table: Annex C §A.
 
 ### 5.2 Scale × a non-radius quantity (unchanged)
 
-`combat._hull_box_for` (7 callers), `hull_bounds.hull_spheres_world` / `hull_spheres_near` / `bound_radius`, the render matrices (`_ship_world_matrix`, `_apply_live_world_transform`, `_sync_instance_transforms` ×2, `part_detach_render._copy_render_state`), `debris_chunk.spawn`, `subsystems.body_point_world`, `manual_aim.update`, `hull_breakup._ship_scale`, `spv_decals_pane.instance_scale`, and `sim_restore` (copies the scale). Native: `beam_geometry.cc:223`, `damage.cc:411`, `projectile_geometry.cc:149`, `weapon_geometry.cc:280`.
+`combat._hull_box_for` (7 callers), `hull_bounds.hull_spheres_world` / `hull_spheres_near` / `bound_radius`, the render matrices (`_ship_world_matrix`, `_apply_live_world_transform`, `_sync_instance_transforms` ×2, `part_detach_render._copy_render_state`), `debris_chunk.spawn`, the Python `body_point_world` (deleted since; C: `weapon_geometry.cc`), `manual_aim.update`, `hull_breakup._ship_scale`, `spv_decals_pane.instance_scale`, and `sim_restore` (copies the scale). Native: `beam_geometry.cc:223`, `damage.cc:411`, `projectile_geometry.cc:149`, `weapon_geometry.cc:280`.
 
 ### 5.3 Who is ever scaled
 
@@ -745,7 +745,7 @@ Snapshot: `project/combat_threading` @ `2369cba41`. Read-only.
 | engine/host_loop.py:10247-10260 | `_sync_instance_transforms` (NPC ships) | render matrix `model_scale * GetScale()` | unchanged |
 | engine/appc/part_detach_render.py:155-166 | `_copy_render_state` | severed-part chunk render matrix `BC_MODEL_SCALE * GetScale()` | unchanged |
 | engine/appc/debris_chunk.py:162 | `spawn` | stores parent `GetScale()` as chunk's render scale; chunk radius comes from native part bounds (`hull_breakup:177` `c["radius_gu"]`, `part_detach_render:103` from box half-extents), NOT GetRadius | unchanged |
-| engine/appc/subsystems.py:133-146 | `body_point_world` (**HELPER**) | mount/aim point x scale, rotate, + pos | unchanged. Callers: `subsystems.target_offset_world:128`, `projectiles.py:1174` (`_steer_point` baked offset). |
+| (deleted: the frozen Python mount, hygiene slice 2.9) | `body_point_world` (**HELPER**) | mount/aim point x scale, rotate, + pos | unchanged. Callers: the Python `target_offset_world`, `projectiles.py:1174` (`_steer_point` baked offset). |
 | engine/manual_aim.py:195-202 | `update` | pick offset / scale -> unscaled target offset | unchanged |
 | engine/appc/hull_breakup.py:323-328 | `_ship_scale` (**HELPER**) | point x scale for `structure_part_at`, cache key | unchanged. Callers: `_in_piece:246`, `_lookup_part:316`, `:365`. |
 | engine/ui/spv_decals_pane.py:116-124 | `instance_scale` (**HELPER**, ObjectClass receiver) | `BC_MODEL_SCALE * GetScale()` render/body-unit factor | unchanged. Callers: spv_decals_pane.py:137, :682; spv_edit_targets.py:1079; spv_running_lights_pane.py:761. |
@@ -905,7 +905,7 @@ Found by `grep -rnE "_radius\b|_scale\b|o_radius|s_radius"` and by tracing every
 | `beam_geometry.cc:223-226` `shield_bubble_entry` | hull box centre/half × `(t._scale <= 0 ? 1 : t._scale)` | `combat.py:307-340` `_hull_box_for` | N/A. The box is cached at scale 1 (`host_loop.py:6517-6519`). Unchanged. |
 | `damage.cc:411-416` `shield_face` | same hull-box scaling | `combat.py:_shield_face_from_hit_point` via `_hull_box_for` | N/A. Unchanged. |
 | `projectile_geometry.cc:149-153` `bubble_bound_radius` box term | same hull-box scaling | `combat.py:_hull_box_for` | N/A. Unchanged. |
-| `weapon_geometry.cc:277-283` `body_point_world` | `o0 = p * t._scale` (no guard) | `subsystems.py:134-147` `body_point_world` | N/A (body-frame point). Unchanged. |
+| `weapon_geometry.cc:277-283` `body_point_world` | `o0 = p * t._scale` (no guard) | the deleted Python `body_point_world` | N/A (body-frame point). Unchanged. |
 
 ##### Push base, or push scaled?
 

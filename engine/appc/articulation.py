@@ -44,8 +44,9 @@ FOUR STATES, EACH A FULL POSE. Each part authors one rigid POSE per state --
 and a translation t (`part_pose`, spec 2026-09-25). There is no 0..1
 deflection scalar anywhere. Per sim tick the native articulation step (the
 subsystem stage's last piece, articulation_step.cc; the Python `tick_ship`
-it ported was deleted in native App layer Stage 3e Task 11, frozen in
-tests/helpers/oracle_articulation.py) advances each part's TRANSITION
+it ported was deleted in native App layer Stage 3e Task 11; its
+recorded fights are tests/fixtures/fight_articulation_vectors.json.gz)
+advances each part's TRANSITION
 toward `target_pose(part, <the ship's state>)` and stores the result in the
 ship's pose state ({part name: (R, t)}, its native record's) -- the single
 source every reader of a live pose consults, via `pose_for_part`.

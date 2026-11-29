@@ -192,18 +192,24 @@ def test_lights_use_the_same_rule(native):
 # point it hit and aimed at as that plain point (fire control native only,
 # M5, R5): no part rule at all, so it never scans the model or grows
 # `_mount_parts`. A subsystem lock's offset IS an authored mount, so it keeps
-# the shared rule.
+# the shared rule. (C's target_offset_world, weapon_geometry.cc, poses an
+# offset only when it is a mount: these pin the two C pieces it is built
+# from on the fixture's ship, part_severance.authored_mount_subsystem and
+# articulation.part_transform_point, and its plain-point answer. The
+# deleted Python transform until hygiene slice 2.9.)
 
 class _Target(_Ship):
     """At the origin, identity rotation, scale 1, no hull: a real ship's
     own defaults."""
 
 
-def _world(target, point):
-    from engine.appc.math import TGPoint3
-    from engine.appc.subsystems import target_offset_world
-    w = target_offset_world(target, TGPoint3(*point))
-    return (w.x, w.y, w.z)
+def _plain(target, point):
+    """C's target offset for a point no mount claims: the plain body point
+    (combat_test_target_offset_world with no mount)."""
+    import _dauntless_host as _h
+    from _dauntless_host import handle_of
+    return tuple(_h.combat_test_target_offset_world(handle_of(target),
+                                                    tuple(point)))
 
 
 def test_a_manual_pick_on_a_folded_nacelle_aims_at_the_cursor(native):
@@ -212,7 +218,8 @@ def test_a_manual_pick_on_a_folded_nacelle_aims_at_the_cursor(native):
     # Drawn nacelle surface, at the warp pose: stored as it is, aimed at as
     # it is -- exactly the cursor's point.
     pick = part_pose.apply(_warp_pose(), (-0.6, -1.0, -0.15))
-    assert _world(target, pick) == tuple(pick)
+    assert part_severance.authored_mount_subsystem(target, pick) is None
+    assert _plain(target, pick) == tuple(pick)
 
 
 def test_manual_offsets_never_scan_the_model_or_grow_the_cache(native):
@@ -220,15 +227,19 @@ def test_manual_offsets_never_scan_the_model_or_grow_the_cache(native):
     articulation.force_part_pose(target, "wing left", _warp_pose())
     before = art_members.mount_parts()
     for i in range(50):
-        _world(target, (-0.6 + i * 0.001, -1.0, -0.15))
+        p = (-0.6 + i * 0.001, -1.0, -0.15)
+        assert part_severance.authored_mount_subsystem(target, p) is None
+        _plain(target, p)
     assert art_members.mount_parts() == before
 
 
 def test_a_subsystem_lock_offset_follows_its_part_by_the_mount_rule(native):
     target = _Target([_Sub("Port Warp", PORT_WARP)])
     articulation.force_part_pose(target, "wing left", _warp_pose())
-    assert _world(target, PORT_WARP) == pytest.approx(
-        part_pose.apply(_warp_pose(), PORT_WARP))
+    assert part_severance.authored_mount_subsystem(
+        target, PORT_WARP) is target._subs[0]
+    assert tuple(articulation.part_transform_point(target, PORT_WARP)) == \
+        pytest.approx(part_pose.apply(_warp_pose(), PORT_WARP))
 
 
 def test_a_target_without_subsystems_is_never_an_authored_mount():

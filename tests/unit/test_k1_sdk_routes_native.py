@@ -4,11 +4,14 @@ Weapon.FireDumb, the energy weapons' and the tube's Fire and CanFire each
 call one route (fire control native only, M8.1 / M8.6). The routes' frozen
 Python (tests/helpers/oracle_sdk_routes.py: `_sdk_leaf`, `_handle_of`,
 `_weapon_ship`, the GetTarget fallback, weapon_subsystems._dewarp_blocks_fire
-and a non-tube's own Fire) is run over one scene and the production routes
-over its twin: every answer, every no-fire and logged count, every weapon
-row, every keep, every launch field by field and every event in order are
-equal. The calls use distinct values (offsets, targets, the latch, a tube's
-rounds, the warp-in hold) so a route that swapped or dropped one shows.
+and a non-tube's own Fire; deleted by hygiene slice 2.11) ran over one
+scene; its trace is recorded in
+tests/fixtures/sdk_route_vectors.json.gz (tests/helpers/answer_stream.py)
+and the production routes, over its twin, are held to it: every answer,
+every no-fire and logged count, every weapon row, every keep, every launch
+field by field and every event in order are equal. The calls use
+distinct values (offsets, targets, the latch, a tube's rounds, the warp-in
+hold) so a route that swapped or dropped one shows.
 """
 import math
 
@@ -21,12 +24,31 @@ import App  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
-from tests.helpers import oracle_sdk_routes as oracle  # noqa: E402
+from tests.helpers import answer_stream as ans  # noqa: E402
 from tests.helpers import sub_members as _sm  # noqa: E402
 from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_k1_sdk_routes_native.py::"
+    "test_a_stale_target_is_resolved_by_the_entry_as_recorded":
+        "test_k1_sdk_routes_native.py::"
+        "test_a_stale_target_is_resolved_by_the_entry_as_the_frozen_python",
+    "test_k1_sdk_routes_native.py::test_the_routes_are_the_recorded_trace":
+        "test_k1_sdk_routes_native.py::test_the_routes_are_the_frozen_python",
+})
+
 _SHIPS = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
           ("Vorcha", "vorcha", (10.0, 240.0, 5.0), math.pi))
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen routes' recorded traces, one stream per test."""
+    yield from ans.stream(request, "sdk_route", "routes")
 
 
 @pytest.fixture(autouse=True)
@@ -172,11 +194,12 @@ def _run(monkeypatch, routes, tag):
 
 @pytest.mark.parametrize("routes", [_production, _methods],
                          ids=["bindings", "sdk_methods"])
-def test_the_routes_are_the_frozen_python(monkeypatch, routes):
+def test_the_routes_are_the_recorded_trace(monkeypatch, routes):
     got = _run(monkeypatch, routes(), "k1_sdk_routes_prod")
-    want = _run(monkeypatch, oracle.ROUTES, "k1_sdk_routes_oracle")
-    assert len(got) == len(want)
-    for a, b in zip(want, got):
+    want = ans.want("the trace")
+    live = ans.canon(got)
+    assert len(live) == len(want)
+    for a, b in zip(want, live):
         assert a == b, "oracle %r\nroutes %r" % (a, b)
     answers = dict((r[0], r[1]) for r in got if len(r) == 2)
     # Not vacuous: shots fired and refused, a latch cleared, a launch made,
@@ -302,11 +325,10 @@ def _posed_fire(monkeypatch, fire, tag):
             w.close()
 
 
-def test_a_stale_target_is_resolved_by_the_entry_as_the_frozen_python(
+def test_a_stale_target_is_resolved_by_the_entry_as_recorded(
         monkeypatch):
     got = _posed_fire(monkeypatch, _h.combat_k1_sdk_fire, "k1_routes_posed")
-    want = _posed_fire(monkeypatch, oracle.k1_fire, "k1_routes_posed_o")
-    assert got == want
+    ans.hold("the posed fire", got)
     assert got[0] == ["bool", True], got
     assert got[1] == [["Galaxy", "BoP"]], got   # the target in the list
     assert dict(got[3]).get("part_stale", 0) == 0, got

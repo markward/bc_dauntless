@@ -27,7 +27,7 @@ from engine.appc.planet import Planet_Create, Sun
 from engine.appc.projectiles import Torpedo, register
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
-from tests.helpers import collision_diff, oracle_k4
+from tests.helpers import collision_diff
 from engine.systems import frames, map as system_map
 import engine.host_loop as host_loop
 from tests.helpers import bc_assets, native_render_feeds
@@ -289,6 +289,22 @@ def test_torpedo_hits_only_its_own_frame(world, monkeypatch):
 # ── (d) damage eligibility: a cross-frame ship never outranks a same-frame
 #        ship of equal size ─────────────────────────────────────────────────
 
+def _k4_verdict(player, ships, max_count):
+    """K4's verdict at `max_count` (native_combat.k4_update over the step's
+    ship scan: every ship of the world's sets, the sentinels included)."""
+    from engine.appc import damage_eligibility, native_combat
+    stock = damage_eligibility.DEFAULT_MAX_ELIGIBLE
+    damage_eligibility.DEFAULT_MAX_ELIGIBLE = max_count
+    try:
+        native_combat.clear_step()
+        native_combat.k4_update(player, ships)
+    finally:
+        damage_eligibility.DEFAULT_MAX_ELIGIBLE = stock
+        native_combat.clear_step()
+    assert not any(native_combat.counts()["k4_refusals"].values())
+    return damage_eligibility.current()
+
+
 def test_damage_eligibility_never_ranks_cross_frame_above_same_frame(world):
     sets, sentinels, bodies = world
     player = sentinels["XiEntrades4"]
@@ -301,8 +317,7 @@ def test_damage_eligibility_never_ranks_cross_frame_above_same_frame(world):
 
     cross_frame = sentinels["Ona1"]              # radius 1.0 too -- equal size
 
-    eligible = oracle_k4.select_eligible(
-        player, [player, wingman, cross_frame], max_count=2)
+    eligible = _k4_verdict(player, [player, wingman, cross_frame], 2)
     assert id(wingman) in eligible, "a same-frame ship of equal size lost out"
     assert id(cross_frame) not in eligible, (
         "a cross-frame ship outranked a same-frame ship of equal size")
@@ -490,8 +505,7 @@ def test_a_setless_object_does_not_interact_in_collisions_or_eligibility(world):
     wingman.SetRadius(1.0)
     sets["XiEntrades4"].AddObjectToSet(wingman, "Wingman2")
 
-    eligible = oracle_k4.select_eligible(
-        player, [player, wingman, loose], max_count=2)
+    eligible = _k4_verdict(player, [player, wingman, loose], 2)
     assert id(wingman) in eligible, "a same-frame ship of equal size lost out"
     assert id(loose) not in eligible, (
         "a setless ship outranked a same-frame ship of equal size")

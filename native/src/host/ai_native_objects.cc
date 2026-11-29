@@ -3594,6 +3594,9 @@ PyObject* py_member_counts(PyObject*, PyObject*) {
 }
 
 PyObject* py_random_draw(PyObject*, PyObject* ai) {
+    // THE MAIN-THREAD RULE first (the hygiene phase, Ruling H-5): the draw
+    // is the C game stream's.
+    if (dauntless::host::store_offmain::check_main("ai_random_draw") < 0) return nullptr;
     std::int64_t child = -1;
     if (random_draw(ai, &child) < 0) return nullptr;
     return object_of(child);

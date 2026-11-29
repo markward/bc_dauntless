@@ -31,7 +31,6 @@ from engine.appc.subsystems import (CloakingSubsystem, PowerSubsystem,  # noqa: 
 from tests.helpers.subsystem_stage import ship_for  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from tests.helpers import oracle_push_all as _frozen_push
 from engine.appc import native_subsystems  # noqa: E402
 from engine.appc.ship_iter import iter_non_rock_ships  # noqa: E402
 from engine.appc.subsystems import iter_subsystems  # noqa: E402
@@ -888,8 +887,9 @@ def test_a_raise_out_of_the_walk_leaves_every_row_its_record():
     after the real walk wrote its rows) re-syncs nothing, and nothing is
     left to re-sync: every subsystem row of the stage's ships reads its
     record (combat_dump against the C getters), and a re-push of each row
-    (what the deleted native_subsystems._resync did, nc._push_all) changes
-    no dumped field. (This is the cover of the three retired _resync
+    (what the deleted native_subsystems._resync did with the deleted
+    nc._push_all: THE PUSH, C since T20 slice 20-Z, run here through
+    combat_push_pending, row_register.h) changes no dumped field. (This is the cover of the three retired _resync
     tests: test_ovr1_native_reads' slots, test_stage7b_power_weapon_fields'
     queued items, test_stage7b_ship_object_fields' consumers.)"""
     with pytest.MonkeyPatch.context() as mp:
@@ -911,16 +911,24 @@ def test_a_raise_out_of_the_walk_leaves_every_row_its_record():
         assert ran
         mp.undo()
         checked = 0
-        for ship in ships:
-            for sub in iter_subsystems(ship):
-                h = handle_of(sub)
-                if h is None:
-                    continue
-                before = nc._h.combat_dump(h)
-                assert before["_condition"] == sub.GetCondition()
-                assert before["_max_condition"] == sub.GetMaxCondition()
-                _frozen_push._push_all(sub, h)
-                assert nc._h.combat_dump(h) == before, type(sub).__name__
-                checked += 1
-        assert checked > 10
+        pushed = []
+        previous = _h.register_set_push_observer(
+            lambda obj, h: pushed.append(h))
+        try:
+            for ship in ships:
+                for sub in iter_subsystems(ship):
+                    h = handle_of(sub)
+                    if h is None:
+                        continue
+                    before = nc._h.combat_dump(h)
+                    assert before["_condition"] == sub.GetCondition()
+                    assert before["_max_condition"] == sub.GetMaxCondition()
+                    _h.combat_push_pending([(h, sub)])
+                    assert pushed[-1:] == [h]        # THE PUSH ran on it
+                    assert nc._h.combat_dump(h) == before, \
+                        type(sub).__name__
+                    checked += 1
+        finally:
+            _h.register_set_push_observer(previous)
+        assert checked > 10 and len(pushed) == checked
     effect_queue.flush(boundary=False)

@@ -7,8 +7,13 @@ and compares the `combat_test_*` binding with the Python function of the same
 name BY float.hex(): no tolerance anywhere. K1M section 3 (F2, F7, F9-F13) is
 the specification. The functions only fire control used (the torpedo aim and
 cone, the pulse lead, the emitter forward) were deleted with its Python copy
-(fire control native only, M3): they are compared with the frozen reference
-of them, tests/helpers/k1_reference.py.
+(fire control native only, M3): they are compared with the answers of the
+frozen reference of them (k1_reference.py, deleted in hygiene slice 2.6),
+this file's cases of tests/fixtures/k1_reference_vectors.json.gz (the `_ref`
+calls). The weapon geometry's frozen
+Python (oracle_weapon_geometry.py) is deleted (hygiene slice 2.5): its
+answers to these seeded inputs are this file's cases of
+tests/fixtures/weapon_geometry_vectors.json.gz (the `_want` calls).
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
@@ -32,18 +37,98 @@ pytestmark = pytest.mark.skipif(
     reason="native weapon geometry bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import subsystems as ss  # noqa: E402
+from tests.helpers import mount_answers as ma  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
-from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
-from tests.helpers import oracle_subsystem_mount as osm  # the frozen mount (T20 slice 20-Xb)
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
-from tests.helpers import k1_reference as ref  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_weapon_geometry.py::"
+    "test_phaser_bank_can_hit_is_the_recorded_answer":
+        "test_native_weapon_geometry.py::"
+        "test_phaser_bank_can_hit_matches_the_oracle",
+    "test_native_weapon_geometry.py::"
+    "test_calculate_rough_direction_is_the_recorded_direction":
+        "test_native_weapon_geometry.py::"
+        "test_calculate_rough_direction_matches_the_oracle",
+    "test_native_weapon_geometry.py::"
+    "test_phaser_can_engage_is_the_recorded_answer":
+        "test_native_weapon_geometry.py::"
+        "test_phaser_can_engage_matches_the_oracle",
+})
 
 SEED = 20261031
 CASES = 2000
 NAN = float("nan")
+
+# ── The frozen oracle's answers, recorded (hygiene slice 2.5) ──────────────
+# Each `_want("<name>")` is the deleted frozen oracle's answer to that call,
+# recorded (92038ae6f, at 31ce25623): the next one this test's case of
+# tests/fixtures/weapon_geometry_vectors.json.gz holds (tests/helpers/beam_vectors.py
+# Wants); the C answer is held to it by the test's own assertion.
+
+_WANTS = []
+
+# ── fire control's frozen geometry twins, recorded (hygiene slice 2.6) ─────
+# Each `_ref("<name>")` is the deleted frozen reference's answer
+# (k1_reference.py) to that call, recorded (c70b36b90, at fa2dd0039): the
+# next one this test's case of tests/fixtures/k1_reference_vectors.json.gz
+# holds (a second Wants stream); the C answer is held to it by the test's
+# own assertion.
+
+_REFS = []
+
+# ── the deleted Python mount, recorded (hygiene slice 2.9) ────────────────
+# Each `ma.world(sub, ship)` / `ma.offset(target)` is the deleted
+# subsystems.subsystem_world_position's / target_offset_world's answer: the
+# next one this test's case of tests/fixtures/subsystem_mount_vectors.json.gz
+# holds (a third stream: tests/helpers/mount_answers.py); the C answer is
+# held to it by the test's own assertion, and a point a scene is built
+# from is that same recorded answer.
+
+@pytest.fixture(autouse=True)
+def _oracle_answers(request):
+    from tests.helpers import beam_vectors as bv
+    _WANTS.append(bv.Wants("weapon_geometry"))
+    _REFS.append(bv.Wants("k1_reference"))
+    mounts = ma.answers(request)
+    next(mounts)
+    try:
+        yield
+    finally:
+        from tests.helpers import contract_vectors as cv
+        wants = _WANTS.pop()
+        refs = _REFS.pop()
+        # Each stream is closed only if the test passed (a failed test said
+        # why: one report). Whatever any step raises, every step runs (the
+        # mount stream's own close pops its entry off mount_answers._STACK
+        # last) and the FIRST error is the one re-raised, so a later close
+        # cannot mask an earlier one.
+        errors, ok = [], []
+        steps = (lambda: ok.append(cv.passed(request)),
+                 lambda: ok and ok[0] and wants.close(),
+                 lambda: ok and ok[0] and refs.close(),
+                 lambda: next(mounts, None))    # the mount stream's own
+        for step in steps:
+            try:
+                step()
+            except BaseException as e:      # noqa: BLE001 - re-raised below
+                errors.append(e)
+        if errors:
+            raise errors[0]
+
+
+def _want(label, fn=None):
+    return _WANTS[-1](label, fn)
+
+
+def _ref(label, fn=None):
+    return _REFS[-1](label, fn)
 
 
 @pytest.fixture(autouse=True)
@@ -163,7 +248,7 @@ def test_mount_position_matches(world):
         sub = rng.choice(leaves)
         _mount_random(rng, sub)
         arg = rng.choice((None, w.galaxy, w.warbird))
-        want = osm.subsystem_world_position(sub, arg)
+        want = ma.world(sub, arg)
         got = _h.combat_test_subsystem_world_position(
             _slot(sub), _slot(arg), False)
         assert _hx(got) == _hx(want)
@@ -176,7 +261,7 @@ def test_mount_position_climbs_the_parent_chain(world):
         saved = _sm.get(bank, '_parent_ship')
         _sm.put(bank, _parent_ship=None)             # reached through the system
         try:
-            want = osm.subsystem_world_position(bank)
+            want = ma.world(bank)
             got = _h.combat_test_subsystem_world_position(
                 _slot(bank), -1, False)
             assert _hx(got) == _hx(want)
@@ -188,7 +273,7 @@ def test_mount_position_climbs_the_parent_chain(world):
     _sm.put(bank, _parent_ship=None)
     _sm.put(bank, _parent_subsystem=None)
     try:
-        assert _hx(osm.subsystem_world_position(bank)) == _hx((0.0, 0.0, 0.0))
+        assert _hx(ma.world(bank)) == _hx((0.0, 0.0, 0.0))
         assert _hx(_h.combat_test_subsystem_world_position(
             _slot(bank), -1, False)) == _hx((0.0, 0.0, 0.0))
     finally:
@@ -206,7 +291,7 @@ def test_mount_memo_matches_python_staleness(world):
         for _ in range(200):
             _place(rng, w.galaxy)
             arg = rng.choice((None, w.galaxy))
-            want = osm.subsystem_world_position(bank, arg)
+            want = ma.world(bank, arg)
             got = _h.combat_test_subsystem_world_position(
                 _slot(bank), _slot(arg), True)
             assert _hx(got) == _hx(want)
@@ -244,34 +329,34 @@ def test_bank_aim_world_matches(world):
         _place(rng, target)
         mode = i % 8
         if mode == 1:            # coincident: the length <= 1e-6 fallback
-            o = osm.subsystem_world_position(bank)
+            o = ma.world(bank)
             target.SetTranslateXYZ(o.x, o.y, o.z)
         elif mode == 2:          # a hair away, still under 1e-6
-            o = osm.subsystem_world_position(bank)
+            o = ma.world(bank)
             target.SetTranslateXYZ(o.x + 5e-7, o.y, o.z)
         elif mode == 3:          # degenerate fallback AND zero rotation
-            o = osm.subsystem_world_position(bank)
+            o = ma.world(bank)
             target.SetTranslateXYZ(o.x, o.y, o.z)
             z = TGMatrix3()
             z.set_from_tuple([0.0] * 9)
             w.galaxy.SetMatrixRotation(z)
             # (the mount moved with the rotation: re-coincide)
-            o = osm.subsystem_world_position(bank)
+            o = ma.world(bank)
             target.SetTranslateXYZ(o.x, o.y, o.z)
         elif mode == 4:
             target.SetTranslateXYZ(NAN, 1.0, 2.0)
-        want = _owg._resolve_bank_aim_world(bank, target)
+        want = _want("_resolve_bank_aim_world")
         got = _h.combat_test_resolve_bank_aim_world(
             _slot(bank), _slot(target), False)
         assert _hx(got) == _hx(want), mode
         # The ship-centre form, with and without a target.
         assert _hx(_h.combat_test_resolve_aim_world(
             _slot(w.galaxy), _slot(target))) == _hx(
-                _owg._resolve_aim_world(w.galaxy, target))
+                _want("_resolve_aim_world"))
         assert _hx(_h.combat_test_resolve_aim_world(
-            _slot(w.galaxy), -1)) == _hx(_owg._resolve_aim_world(w.galaxy, None))
+            _slot(w.galaxy), -1)) == _hx(_want("_resolve_aim_world"))
     assert _hx(_h.combat_test_resolve_aim_world(-1, -1)) == _hx(
-        _owg._resolve_aim_world(None, None))
+        _want("_resolve_aim_world"))
 
 
 def test_bank_aim_world_none_arguments(world):
@@ -279,10 +364,10 @@ def test_bank_aim_world_none_arguments(world):
     bank = w.phasers[0]
     assert _hx(_h.combat_test_resolve_bank_aim_world(-1, _slot(w.warbird),
                                                      False)) == _hx(
-        _owg._resolve_bank_aim_world(None, w.warbird))
+        _want("_resolve_bank_aim_world"))
     assert _hx(_h.combat_test_resolve_bank_aim_world(_slot(bank), -1,
                                                      False)) == _hx(
-        _owg._resolve_bank_aim_world(bank, None))
+        _want("_resolve_bank_aim_world"))
 
 
 def test_emitter_forward_world_matches(world):
@@ -294,8 +379,7 @@ def test_emitter_forward_world_matches(world):
         _mount_random(rng, em)
         ship = rng.choice((w.galaxy, None))
         assert _hx(_h.combat_test_emitter_forward_world(
-            _slot(em), _slot(ship))) == _hx(
-                ref._emitter_forward_world(em, ship))
+            _slot(em), _slot(ship))) == _hx(_ref("_emitter_forward_world"))
 
 
 # ── Arc gate ─────────────────────────────────────────────────────────────────
@@ -335,7 +419,7 @@ def test_emitter_in_arc_matches(world):
         _tv = c, d; _sm.put(em, _arc_height_lo=_tv[0]); _sm.put(em, _arc_height_hi=_tv[1])
         ship = w.galaxy if i % 13 else None
         aim = _aim(rng, i)
-        want = _owg._emitter_in_arc(em, ship, aim)
+        want = _want("_emitter_in_arc")
         got = _h.combat_test_emitter_in_arc(
             _slot(em), _slot(ship), (aim.x, aim.y, aim.z))
         assert got is want, (i, _sm.get(em, '_arc_set'))
@@ -344,7 +428,7 @@ def test_emitter_in_arc_matches(world):
         assert ws._emitter_in_arc(em, ship, aim) is want, i
         if ship is not None:
             got_dir = _hx(ws._emitter_world_direction(em, ship))
-            assert got_dir == _hx(_owg._emitter_world_direction(em, ship)), i
+            assert got_dir == _hx(_want("_emitter_world_direction")), i
         seen[want] += 1
     assert seen[True] > 100 and seen[False] > 100
 
@@ -361,11 +445,31 @@ def test_emitter_in_arc_nan_up_dot_reads_pitch_half_pi(world):
     _tv = -math.pi, math.pi; _sm.put(em, _arc_width_lo=_tv[0]); _sm.put(em, _arc_width_hi=_tv[1])
     for lo, hi in ((0.0, math.pi / 2), (0.0, 1.0), (math.pi, 0.0)):
         _tv = lo, hi; _sm.put(em, _arc_height_lo=_tv[0]); _sm.put(em, _arc_height_hi=_tv[1])
-        aim = TGPoint3(0.0, 1.0, 0.0)
-        want = _owg._emitter_in_arc(em, w.galaxy, aim)
+        want = _want("_emitter_in_arc")
         got = _h.combat_test_emitter_in_arc(
             _slot(em), _slot(w.galaxy), (0.0, 1.0, 0.0))
         assert got is want
+
+
+def test_emitter_in_arc_pitch_at_the_pole(world):
+    """An aim straight along the emitter's up axis (up_dot exactly 1.0, so
+    pitch is pi/2) against a pitch band that holds pi/2 but not asin(0.999):
+    in the arc only while the clamp is max(-1.0, min(1.0, up_dot)) (a
+    narrower clamp reads a lower pitch and fails the band)."""
+    w = world
+    em = w.phasers[0]
+    w.galaxy.SetMatrixRotation(TGMatrix3())
+    _sm.put(em, _arc_set=True)
+    _sm.put(em, _direction=TGPoint3(0.0, 1.0, 0.0))
+    _sm.put(em, _up=TGPoint3(0.0, 0.0, 1.0))
+    _sm.put(em, _arc_width_lo=-math.pi)
+    _sm.put(em, _arc_width_hi=math.pi)
+    _sm.put(em, _arc_height_lo=1.55)
+    _sm.put(em, _arc_height_hi=1.6)
+    want = _want("_emitter_in_arc")
+    got = _h.combat_test_emitter_in_arc(
+        _slot(em), _slot(w.galaxy), (0.0, 0.0, 1.0))
+    assert want is True and got is want
 
 
 # ── Torpedo aim point and cone ───────────────────────────────────────────────
@@ -378,7 +482,7 @@ def test_torpedo_cone_matches(world):
         tube = rng.choice(w.tubes)
         _mount_random(rng, tube)
         ship = w.galaxy if i % 9 else None
-        mount = osm.subsystem_world_position(tube)
+        mount = ma.world(tube)
         if i % 5 == 0:                       # aim inside or near the cone
             d = _sm.get(tube, '_direction')
             r = _sm.get(tube, '_right')
@@ -392,7 +496,7 @@ def test_torpedo_cone_matches(world):
             aim = TGPoint3(NAN, 0.0, 1.0)
         else:
             aim = _rand_vec(rng, 800.0)
-        want = ref._in_torpedo_cone(tube, ship, aim)
+        want = _ref("_in_torpedo_cone")
         got = _h.combat_test_in_torpedo_cone(
             _slot(tube), _slot(ship), (aim.x, aim.y, aim.z), False)
         assert got is want, i
@@ -418,7 +522,7 @@ def test_torpedo_cone_boundary_at_exactly_the_literal(world):
                 xx = math.nextafter(xx, math.inf if step > 0 else -math.inf)
             aim = TGPoint3(xx, 1.0, 0.0) if axis == "yaw" else TGPoint3(
                 0.0, 1.0, xx)
-            want = ref._in_torpedo_cone(tube, w.galaxy, aim)
+            want = _ref("_in_torpedo_cone")
             got = _h.combat_test_in_torpedo_cone(
                 _slot(tube), _slot(w.galaxy), (aim.x, aim.y, aim.z), False)
             assert got is want, (axis, step)
@@ -446,7 +550,7 @@ def test_torpedo_aim_point_matches(world):
             w.warbird.SetDead()
         else:
             obj_members.put(w.warbird, _dead=False)
-        want = ref._resolve_torpedo_aim_point(tube, target)
+        want = _ref("_resolve_torpedo_aim_point")
         got = _h.combat_test_resolve_torpedo_aim_point(
             _slot(tube), _slot(target))
         assert _hx(got) == _hx(want), i
@@ -462,7 +566,7 @@ def test_target_offset_world_matches(world):
             offset = sub.GetPosition()
         else:
             offset = _rand_vec(rng, 5.0)
-        want = ss.target_offset_world(w.warbird, offset)
+        want = ma.offset(w.warbird)
         got = _h.combat_test_target_offset_world(
             _slot(w.warbird), (offset.x, offset.y, offset.z))
         assert _hx(got) == _hx(want)
@@ -499,7 +603,6 @@ def _launch(cannon, ok, speed=0.0, lifetime=0.0):
 def test_pulse_launch_matches(world):
     w, rng = world, random.Random(SEED + 9)
     outcomes = {"none": 0, "dir": 0}
-    reasons = set()
     for i in range(CASES):
         _place(rng, w.vorcha, spread=300.0)
         _place(rng, w.warbird, spread=300.0)
@@ -515,12 +618,11 @@ def test_pulse_launch_matches(world):
         speed = rng.choice((0.0, -1.0, rng.uniform(0.5, 30.0), 3.0))
         lifetime = rng.choice((8.0, rng.uniform(0.01, 20.0), 100.0))
         _launch(cannon, 1, speed, lifetime)
-        mod = _fake_mod(speed, lifetime)
         if i % 41 == 0:                      # target on the muzzle: dist < 1e-6
-            m = osm.subsystem_world_position(cannon)
+            m = ma.world(cannon)
             w.warbird.SetTranslateXYZ(m.x, m.y, m.z)
             _sm.put(cannon, _target_offset=None)
-        want = ref._solve_pulse_launch_direction(cannon, w.vorcha, w.warbird, mod)
+        want = _ref("_solve_pulse_launch_direction")
         got = _h.combat_test_solve_pulse_launch_direction(
             _slot(cannon), _slot(w.vorcha), _slot(w.warbird), False)
         assert _hx(got) == _hx(want), i
@@ -556,8 +658,7 @@ def test_pulse_launch_edges(world):
     for speed, lifetime, vy in cases:
         w.warbird.SetVelocity(TGPoint3(0.0, vy, 0.0))
         _launch(cannon, 1, speed, lifetime)
-        want = ref._solve_pulse_launch_direction(
-            cannon, w.vorcha, w.warbird, _fake_mod(speed, lifetime))
+        want = _ref("_solve_pulse_launch_direction")
         got = _h.combat_test_solve_pulse_launch_direction(
             _slot(cannon), _slot(w.vorcha), _slot(w.warbird), False)
         assert _hx(got) == _hx(want), (speed, lifetime, vy)
@@ -601,7 +702,7 @@ def test_range_gate_matches(world):
             target.SetTranslateXYZ(p.x + limit, p.y, p.z)
         if i % 53 == 0 and target is not None:
             target.SetTranslateXYZ(NAN, 0.0, 0.0)
-        want = _owg._target_within_range_gu(ship, target, limit)
+        want = _want("_target_within_range_gu")
         got = _h.combat_test_target_within_range_gu(
             _slot(ship), _slot(target), limit)
         assert got is want, i
@@ -614,7 +715,7 @@ def test_range_gate_cross_set_and_setless(world):
     w = world
     w.galaxy.SetTranslateXYZ(0.0, 0.0, 0.0)
     w.far.SetTranslateXYZ(0.0, 1.0, 0.0)      # close, but in another set
-    assert _owg._target_within_range_gu(w.galaxy, w.far, 700.0) is False
+    assert _want("_target_within_range_gu") is False
     assert ws._target_within_range_gu(w.galaxy, w.far, 700.0) is False
     assert w.galaxy.GetPhaserSystem()._can_engage(w.galaxy, w.far) is False
     assert _h.combat_test_target_within_range_gu(
@@ -644,7 +745,7 @@ def test_posed_ship_throws(world):
                 _slot(w.phasers[1]), _slot(w.galaxy), True)
         # An offset no mount claims on a posed target is a plain body
         # point, not a throw (fire control native only, M5).
-        want = ss.target_offset_world(w.warbird, TGPoint3(1.0, 2.0, 3.0))
+        want = ma.offset(w.warbird)
         got = _h.combat_test_target_offset_world(_slot(w.warbird),
                                                  (1.0, 2.0, 3.0))
         assert _hx(got) == _hx(want)
@@ -694,8 +795,7 @@ def test_pulse_launch_with_no_ship_uses_zero_velocity(world):
         w.vorcha.SetVelocity(_rand_vec(rng, 6.0))     # must be ignored
         w.warbird.SetVelocity(_rand_vec(rng, 3.0))
         _sm.put(cannon, _target_offset=None)
-        mod = _fake_mod(7.0, 50.0)
-        want = ref._solve_pulse_launch_direction(cannon, None, w.warbird, mod)
+        want = _ref("_solve_pulse_launch_direction")
         got = _h.combat_test_solve_pulse_launch_direction(
             _slot(cannon), -1, _slot(w.warbird), False)
         assert _hx(got) == _hx(want)
@@ -721,8 +821,7 @@ def test_pulse_launch_n_below_epsilon_is_none(world):
     for speed, vy in ((0.0, -10.0), (0.0, -20.0), (5.0, -10.0), (10.0, -1.0)):
         w.warbird.SetVelocity(TGPoint3(0.0, vy, 0.0))
         _launch(cannon, 1, speed, 100.0)
-        want = ref._solve_pulse_launch_direction(
-            cannon, w.vorcha, w.warbird, _fake_mod(speed, 100.0))
+        want = _ref("_solve_pulse_launch_direction")
         got = _h.combat_test_solve_pulse_launch_direction(
             _slot(cannon), _slot(w.vorcha), _slot(w.warbird), False)
         assert _hx(got) == _hx(want), (speed, vy)
@@ -738,7 +837,7 @@ def test_bank_aim_world_with_memo_matches(world):
             _place(rng, w.galaxy)
             _place(rng, w.warbird)
             bank = rng.choice(w.phasers)
-            want = _owg._resolve_bank_aim_world(bank, w.warbird)
+            want = _want("_resolve_bank_aim_world")
             got = _h.combat_test_resolve_bank_aim_world(
                 _slot(bank), _slot(w.warbird), True)
             assert _hx(got) == _hx(want), i
@@ -751,19 +850,20 @@ def test_bank_aim_world_with_memo_matches(world):
 # CalculateRoughDirection, PhaserBank.CanHit and PhaserSystem._can_engage
 # compute through weapon_geometry.h's one implementation (the kernels'),
 # reading the emitter's record and GetWorldRotation / GetWorldLocation as
-# the deleted Python helpers did: each against the frozen oracle.
+# the deleted Python helpers did: each against the frozen oracle's
+# recorded answers.
 
-def test_calculate_rough_direction_matches_the_oracle(world):
+def test_calculate_rough_direction_is_the_recorded_direction(world):
     w, rng = world, random.Random(SEED + 41)
     for i in range(200):
         _place(rng, w.galaxy)
         em = rng.choice(w.phasers + w.tubes + w.tractors)
         _mount_random(rng, em)
-        want = _hx(_owg._emitter_world_direction(em, w.galaxy))
+        want = _hx(_want("_emitter_world_direction"))
         assert _hx(em.CalculateRoughDirection()) == want, i
 
 
-def test_phaser_bank_can_hit_matches_the_oracle(world):
+def test_phaser_bank_can_hit_is_the_recorded_answer(world):
     """CanHit(point): in the bank's arc (the oracle's _emitter_in_arc of the
     unit aim from the bank's world mount) and within its max damage
     distance."""
@@ -772,11 +872,11 @@ def test_phaser_bank_can_hit_matches_the_oracle(world):
     for i in range(300):
         _place(rng, w.galaxy)
         bank = rng.choice(w.phasers)
-        o = osm.subsystem_world_position(bank, w.galaxy)
+        o = ma.world(bank, w.galaxy)
         reach = 1.2 * (bank.GetProperty().GetMaxDamageDistance() or 100.0)
         if i % 2:
             # Along the bank's world direction, jittered: in its arc often.
-            f = _owg._emitter_world_direction(bank, w.galaxy)
+            f = _want("_emitter_world_direction")
             k = rng.uniform(0.05, 1.2) * reach
             j = 0.3 * k
             p = TGPoint3(o.x + f.x * k + rng.uniform(-j, j),
@@ -790,16 +890,14 @@ def test_phaser_bank_can_hit_matches_the_oracle(world):
         dist = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
         rng_max = bank.GetProperty().GetMaxDamageDistance()
         want = int(dist > 0.0 and not (rng_max > 0.0 and dist > rng_max)
-                   and _owg._emitter_in_arc(
-                       bank, w.galaxy,
-                       TGPoint3(d.x / dist, d.y / dist, d.z / dist)))
+                   and _want("_emitter_in_arc"))
         got = bank.CanHit(p)
         assert got == want, i
         seen[got] += 1
     assert seen[0] > 20 and seen[1] > 20
 
 
-def test_phaser_can_engage_matches_the_oracle(world):
+def test_phaser_can_engage_is_the_recorded_answer(world):
     w, rng = world, random.Random(SEED + 47)
     ph = w.galaxy.GetPhaserSystem()
     seen = {True: 0, False: 0}
@@ -807,8 +905,7 @@ def test_phaser_can_engage_matches_the_oracle(world):
         target = rng.choice((w.vorcha, w.warbird, w.far, w.setless, None))
         if target is not None:
             _place(rng, target, spread=800.0)
-        want = _owg._target_within_range_gu(w.galaxy, target,
-                                            ws.PHASER_MAX_RANGE_GU)
+        want = _want("_target_within_range_gu")
         assert ph._can_engage(w.galaxy, target) is want, i
         seen[want] += 1
     assert seen[True] > 20 and seen[False] > 20
@@ -837,7 +934,7 @@ def test_a_patched_range_helper_reaches_python_callers_only(world,
 # row-less bank or ship, a posed ship whose part slot is not current, the
 # published-pose READ WINDOW open: ruling T11-R4, the live store). No Python
 # function answers it; test_mount_fallbacks() counts the path each answer
-# took. The deleted Python is the frozen oracle (oracle_subsystem_mount).
+# took. The deleted Python's answers are recorded (mount_answers).
 # Stock code never calls CanHit inside the window: its one SDK caller,
 # ConditionInPhaserFiringArc.PeriodicCheck, is a timer process.
 
@@ -860,14 +957,13 @@ def _can_hit_want(bank, ship, o, p):
     dist = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
     rng_max = bank.GetProperty().GetMaxDamageDistance()
     return int(dist > 0.0 and not (rng_max > 0.0 and dist > rng_max)
-               and _owg._emitter_in_arc(
-                   bank, ship, TGPoint3(d.x / dist, d.y / dist, d.z / dist)))
+               and _want("_emitter_in_arc"))
 
 
 def _ahead(rng, bank, ship, o, frac):
     """A point `frac` of the bank's reach along its world direction from
     `o`, jittered by `rng` (None: exact)."""
-    f = _owg._emitter_world_direction(bank, ship)
+    f = _want("_emitter_world_direction")
     k = frac * bank.GetProperty().GetMaxDamageDistance()
     j = 0.0 if rng is None else 0.3 * k
     jit = (lambda: rng.uniform(-j, j)) if rng is not None else (lambda: 0.0)
@@ -884,7 +980,7 @@ def test_can_hit_takes_its_mount_from_the_c_twin(world):
     for i in range(200):
         _place(rng, w.galaxy)
         bank = rng.choice(w.phasers)
-        o = osm.subsystem_world_position(bank, w.galaxy)
+        o = ma.world(bank, w.galaxy)
         p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
         want = _can_hit_want(bank, w.galaxy, o, p)
         assert bank.CanHit(p) == want, i
@@ -903,7 +999,7 @@ def test_can_hit_inside_a_step_uses_the_native_memo(world):
     with step_memo.combat_step():
         for i in range(100):
             _place(rng, w.galaxy)
-            o = osm.subsystem_world_position(bank, w.galaxy)   # its own memo
+            o = ma.world(bank, w.galaxy)   # its own memo
             p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
             assert bank.CanHit(p) == _can_hit_want(bank, w.galaxy, o, p), i
             assert _h.combat_test_mount_memo_size() == 1
@@ -929,7 +1025,7 @@ def test_can_hit_on_a_posed_ship_takes_the_port(world):
                 _slot(bank), _slot(w.galaxy), False)
         before = _paths()
         for i in range(20):
-            o = osm.subsystem_world_position(bank, w.galaxy)
+            o = ma.world(bank, w.galaxy)
             p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
             assert bank.CanHit(p) == _can_hit_want(bank, w.galaxy, o, p), i
         assert _grew(before, _paths()) == {"stale_slot": 20}
@@ -951,7 +1047,7 @@ def test_can_hit_inside_the_read_window_reads_the_live_pose(world):
     try:
         assert _h.combat_motion_published_open()
         w.galaxy.SetTranslateXYZ(0.0, 5000.0, 0.0)   # live != published
-        o = osm.subsystem_world_position(bank, w.galaxy)
+        o = ma.world(bank, w.galaxy)
         p = _ahead(None, bank, w.galaxy, o, 0.5)
         assert _can_hit_want(bank, w.galaxy, o, p) == 1
         # The twin, asked alone, reads the published pose: out of range.
@@ -977,7 +1073,7 @@ def test_can_hit_on_a_rowless_bank_takes_the_port(world):
     before = _paths()
     for i in range(20):
         _place(rng, w.galaxy)
-        o = osm.subsystem_world_position(bank, w.galaxy)
+        o = ma.world(bank, w.galaxy)
         p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
         assert bank.CanHit(p) == _can_hit_want(bank, w.galaxy, o, p), i
     assert _grew(before, _paths()) == {"rowless_sub": 20}
@@ -997,7 +1093,7 @@ def test_the_mount_on_an_explicit_rowless_ship_takes_the_port(world):
     before = _paths()
     got = _h.subsystem_world_position(bank, w.galaxy)
     assert _grew(before, _paths()) == {"rowless_ship": 1}
-    want = osm.subsystem_world_position(bank, w.galaxy)
+    want = ma.world(bank, w.galaxy)
     assert (got.x.hex(), got.y.hex(), got.z.hex()) == (
         want.x.hex(), want.y.hex(), want.z.hex())
 
@@ -1025,7 +1121,7 @@ def test_get_world_location_takes_its_mount_from_the_c_twin(world):
         _place(rng, w.galaxy)
         sub = rng.choice(subs)
         assert _hexes(sub.GetWorldLocation()) == _hexes(
-            osm.subsystem_world_position(sub, w.galaxy)), i
+            ma.world(sub, w.galaxy)), i
     assert _grew(before, _paths()) == {"native": 200}
 
 
@@ -1036,7 +1132,7 @@ def test_get_world_location_inside_a_step_uses_the_native_memo(world):
     with step_memo.combat_step():
         for i in range(20):
             _place(rng, w.galaxy)
-            want = osm.subsystem_world_position(sub, w.galaxy)  # its own memo
+            want = ma.world(sub, w.galaxy)  # its own memo
             assert _hexes(sub.GetWorldLocation()) == _hexes(want), i
             assert _h.combat_test_mount_memo_size() == 1
             step_memo.forget()
@@ -1052,7 +1148,7 @@ def test_get_world_location_on_a_rowless_subsystem_takes_the_port(world):
     assert _h.handle_of(sub) is None
     before = _paths()
     assert _hexes(sub.GetWorldLocation()) == _hexes(
-        osm.subsystem_world_position(sub, w.galaxy))
+        ma.world(sub, w.galaxy))
     assert _grew(before, _paths()) == {"rowless_sub": 1}
 
 
@@ -1070,7 +1166,7 @@ def test_get_world_location_on_a_posed_ship_takes_the_port(world):
                 _slot(bank), _slot(w.galaxy), False)
         before = _paths()
         assert _hexes(bank.GetWorldLocation()) == _hexes(
-            osm.subsystem_world_position(bank, w.galaxy))
+            ma.world(bank, w.galaxy))
         assert _grew(before, _paths()) == {"stale_slot": 1}
     finally:
         articulation.force_pose(w.galaxy, None)
@@ -1088,7 +1184,7 @@ def test_get_world_location_inside_the_read_window_reads_the_live_pose(
     try:
         assert _h.combat_motion_published_open()
         w.galaxy.SetTranslateXYZ(0.0, 5000.0, 0.0)   # live != published
-        live = osm.subsystem_world_position(bank, w.galaxy)
+        live = ma.world(bank, w.galaxy)
         t = _h.combat_test_subsystem_world_position(
             _slot(bank), _slot(w.galaxy), False)
         assert _hexes(TGPoint3(*t)) != _hexes(live)

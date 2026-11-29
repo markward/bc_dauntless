@@ -606,7 +606,9 @@ def test_sites_enum_matches_timer_rows(source):
 # check, as this file's release checks are: their off-main pins
 # (test_kernel_drivers_native.py OFF_MAIN) cannot arm a write for every
 # stage (an empty roster writes nothing either way).
-_MAIN_FIRST_LAMBDAS = (
+# (file, binding): the m.def("<binding>", ...) lambda in that file
+# (native/src/host/; the hygiene phase's slice 1.1).
+_MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
     "combat_k0_next", "combat_k1_next", "combat_k2_next", "combat_k3_begin",
     "combat_k3_next", "combat_k3_apply_hits", "combat_k4_eligible",
     "combat_tractor_force_step", "combat_coll_begin", "combat_coll_next",
@@ -614,20 +616,181 @@ _MAIN_FIRST_LAMBDAS = (
     "combat_defensive_cloak_step", "combat_warp_states_step",
     "combat_subsys_run", "combat_nebula_step", "combat_radiation_step",
     "torpedo_scan_add", "torpedo_scan_remove", "torpedo_scan_set_velocity",
-    "torpedo_scan_set_source", "torpedo_scan_set_group", "torpedo_scan_clear")
-# raw function -> (its file, the statements allowed before the check, the
+    "torpedo_scan_set_source", "torpedo_scan_set_group", "torpedo_scan_clear",
+    # (The hygiene phase's slice 1.1, CPA-53) the kernel sessions' doors:
+    # each opens, pushes or closes a session a released compute runs.
+    "combat_k0_begin", "combat_k0_end", "combat_k0_abandon",
+    "combat_k1_begin_pump", "combat_k1_begin_system", "combat_k1_begin_tractor",
+    "combat_k1_begin_dumb", "combat_k1_begin_fire", "combat_k1_end",
+    "combat_k1_abandon", "combat_k2_begin", "combat_k2_end", "combat_k2_abandon",
+    "combat_k2_drain", "combat_k2_take_hits", "combat_k3_end",
+    "combat_k3_abandon",
+    # (The hygiene phase's slice 1.2, CPA-53) the writers of state a
+    # released compute, a kernel or a roster reads, and the runtime's
+    # counters: the collision store and the held roster, the compute
+    # timers, the effect queue, the kernels' and stages' counts, the
+    # published poses, the mirror's registration and row table, the
+    # stage's roster cursor, the torpedo table, the sensor kernel's latch
+    # and caches, and the set index.
+    "combat_coll_add_overlay", "combat_coll_clear", "combat_coll_end",
+    "combat_coll_forget", "combat_coll_reset_frame_skips", "combat_coll_roster",
+    "combat_coll_set_disabled", "combat_coll_set_on", "combat_coll_set_overlay",
+    "combat_coll_set_pieces", "combat_compute_take", "combat_effect_clear",
+    "combat_effect_post", "combat_effect_post_native", "combat_effect_post_typed",
+    "combat_effect_take", "combat_k0_reset_counts", "combat_k1_reset_counts",
+    "combat_k2_reset_counts", "combat_k3_reset_counts", "combat_k4_reset_counts",
+    "combat_sensor_reset_skip_counts", "combat_step_reset_counts",
+    "combat_subsys_skip_counts_reset",
+    "combat_motion_publish", "combat_motion_published_clear",
+    "combat_motion_published_close", "combat_register", "combat_unregister",
+    "combat_row_bind", "combat_subsys_roster", "combat_torp_add",
+    "combat_torp_clear", "combat_torp_drop", "combat_torp_reorder",
+    "combat_torp_set_visual", "sensor_kernel_can_detect",
+    "sensor_kernel_latch_restore", "sensor_kernel_occ_blocked",
+    "sensor_kernel_set_latched", "set_index_forget_set", "set_index_reset",
+    "set_index_set_delete_me", "set_index_write_contacts",
+    # (Slice 1.3, Ruling H-4) the step memo's native clear: K1 and K2 read
+    # and write its maps with the GIL released.
+    "combat_memo_clear")) + (
+    # (Slice 1.2) the drain's presentation constants (k2_present.cc).
+    ("k2_present.cc", "combat_k2_present_constants"),) + (
+    # (The hygiene phase's slice 1.3, CPA-53) the last UNCHECKED writers'
+    # pybind lambdas, outside host_bindings.cc (`store_offmain::` resolves
+    # to the same function inside namespace dauntless::host).
+    ("collision_stops.cc", "collisions_reset_stop_counts"),
+    ("contacts_refresh.cc", "contacts_refresh_reset_counts"),
+    ("countdown_walks.cc", "lifetime_register"),
+    ("countdown_walks.cc", "lifetime_advance"),
+    ("countdown_walks.cc", "lifetime_reset"),
+    ("countdown_walks.cc", "subsys_cascade_schedule"),
+    ("countdown_walks.cc", "subsys_cascade_advance"),
+    ("countdown_walks.cc", "subsys_cascade_reset"),
+    ("countdown_walks.cc", "rock_death_begin"),
+    ("countdown_walks.cc", "rock_death_advance"),
+    ("damage_queues.cc", "dq_vd_queue_scuff"),
+    ("death_walk.cc", "death_begin"),
+    ("native_base.cc", "native_set_handle"),
+    ("native_base.cc", "native_own_xform"),
+    ("native_base.cc", "native_release"),
+    ("rock_ghosts.cc", "ghosts_advance"),
+    ("travel_native.cc", "dash_start_set_course"),
+    ("travel_native.cc", "warp_set_system_bodies"),
+    ("travel_native.cc", "warp_silence_ship_weapons"),
+    )
+# (its file, raw function) -> (the statements allowed before the check, the
 # check's normalised text)
 _MAIN_FIRST_FUNCTIONS = {
-    "system_fn": ("host_bindings.cc", (),
-                  'if (!main_first("combat_k1_session_system")) return nullptr;'),
-    "run_fn": ("host_bindings.cc", (),
-               'if (!main_first("combat_k1_session_run")) return nullptr;'),
-    "run": ("collision_stops.cc", (),
-            'store_offmain::require_main("collisions_run");'),
-    "pass_fn": ("proximity_pass.cc",
-                ('DAUNTLESS_REQUIRE_GIL("proximity_pass");',),
-                'dauntless::host::store_offmain::require_main("proximity_pass");'),
+    ("host_bindings.cc", "system_fn"): (
+        (), 'if (!main_first("combat_k1_session_system")) return nullptr;'),
+    ("host_bindings.cc", "run_fn"): (
+        (), 'if (!main_first("combat_k1_session_run")) return nullptr;'),
+    # (Slice 1.1) before its arity check; tractor_start's first write (the
+    # engage intent) checked only inside the record's own writer before.
+    ("host_bindings.cc", "tractor_fn"): (
+        (), 'if (!main_first("combat_k1_session_tractor")) return nullptr;'),
+    ("collision_stops.cc", "run"): (
+        (), 'store_offmain::require_main("collisions_run");'),
+    ("proximity_pass.cc", "pass_fn"): (
+        ('DAUNTLESS_REQUIRE_GIL("proximity_pass");',),
+        'dauntless::host::store_offmain::require_main("proximity_pass");'),
 }
+# (The hygiene phase's slice 1.1, CPA-53) THE GAME RNG's doors (game_rng.h):
+# GetRandomNumber and SetRandomSeed are bound into App.py, so a mod's
+# thread reaches them; each checks before its argument's conversion.
+_MAIN_FIRST_FUNCTIONS.update({
+    ("game_rng.cc", fn): ((), 'if (!main_first("%s")) return nullptr;' % door)
+    for fn, door in (
+        ("get_random_number_fn", "rng_get_random_number"),
+        ("seed_fn", "rng_seed"), ("setstate_fn", "rng_setstate"),
+        ("randrange_fn", "rng_randrange"), ("uniform_fn", "rng_uniform"),
+        ("gauss_fn", "rng_gauss"), ("choice_index_fn", "rng_choice_index"))})
+# P's reseed (presentation_rng.h): before the seed's conversion.
+_MAIN_FIRST_FUNCTIONS[("presentation_rng.cc", "reset_fn")] = (
+    (), 'if (!main_first("presrng_reset")) return nullptr;')
+# (The hygiene phase's slice 1.2, CPA-53) host_bindings.cc's raw writers:
+# the three fast damage entries (before their arity check and any
+# conversion), the field counts' reset and the FireScript sync.
+_MAIN_FIRST_FUNCTIONS.update({
+    ("host_bindings.cc", fn): (
+        (), 'if (!main_first("%s")) return nullptr;' % door)
+    for fn, door in (
+        ("combat_dmg_set_condition", "combat_dmg_set_condition"),
+        ("combat_dmg_damage_system", "combat_dmg_damage_system"),
+        ("combat_dmg_set_max_condition", "combat_dmg_set_max_condition"),
+        ("reset_counts_fn", "combat_field_reset_counts"),
+        ("sync_fn", "fire_sync_target_subsystem"))})
+
+# (The hygiene phase's slice 1.3, Ruling H-3) the two ObjectClass methods
+# that draw the C game stream: the check before the presentation-scope
+# test and any draw.
+_MAIN_FIRST_FUNCTIONS.update({
+    ("objects_native.cc", fn): (
+        (), 'if (refuse_off_main(self, "%s") < 0) return nullptr;' % meth)
+    for fn, meth in (("get_random_point_on_model", "GetRandomPointOnModel"),
+                     ("random_orientation", "RandomOrientation"))})
+
+# (The hygiene phase's slice 1.3, CPA-53) the last UNCHECKED writers' raw
+# entries and pybind function bodies: the check before any arity check or
+# conversion (a GIL assertion may come first: it reads nothing).
+_CHECK = 'if (dauntless::host::store_offmain::check_main("%s") < 0) return nullptr;'
+_REQUIRE = 'store_offmain::require_main("%s");'
+_FIRST = ('if (objects::main_only(nargs > 0 ? args[0] : Py_None, %s) < 0) '
+          'return nullptr;')
+_MAIN_FIRST_FUNCTIONS.update({
+    ("articulation_native.cc", "py_set_mount_part"): (
+        (), 'if (main_only_door("art_set_mount_part") < 0) return nullptr;'),
+    ("articulation_native.cc", "py_attribution_forget"): (
+        (), 'if (main_only_door("art_attribution_forget") < 0) return nullptr;'),
+    ("debris_chunks.cc", "spawn"): ((), _REQUIRE % "chunk_spawn"),
+    ("debris_chunks.cc", "spawn_from_parent_body"): (
+        (), _REQUIRE % "debris_chunk.spawn"),
+    ("contacts_refresh.cc", "refresh"): (
+        (), "dauntless::host::" + _REQUIRE % "contacts_refresh"),
+    ("rock_ghosts.cc", "add"): (
+        (), "dauntless::host::" + _REQUIRE % "ghosts_add"),
+    ("rock_ghosts.cc", "clear_table"): (
+        (), "dauntless::host::" + _REQUIRE % "ghosts_clear"),
+    ("objects_native.cc", "py_forget_deleted_all"): (
+        (), _CHECK % "object_forget_deleted_all"),
+    ("objects_native.cc", "py_forget_with_sets"): (
+        (), _CHECK % "object_forget_deleted_with_sets"),
+    ("properties_native.cc", "property_set_slot0"): (
+        (), _CHECK % "property_set_slot0"),
+    ("rocks_native.cc", "py_maybe_become"): (
+        (), 'if (refuse_off_main("ship_maybe_become_rock") < 0) return nullptr;'),
+    # (The helm and the torpedo record keep the record's own message: THE
+    # MAIN-THREAD RULE of objects_native.h, on the first argument.)
+    ("ship_motion_native.cc", "py_helm_fly"): (
+        ('static const char* const kWhat = "helm_fly";',), _FIRST % "kWhat"),
+    ("ship_motion_native.cc", "py_helm_seed_ship"): (
+        ('static const char* const kWhat = "helm_seed_ship";',),
+        _FIRST % "kWhat"),
+    ("tick_queues.cc", "clear"): (
+        ('DAUNTLESS_REQUIRE_GIL("tick_queues clear");',),
+        _CHECK % "tickq_clear"),
+    ("tick_queues.cc", "drain_conditions_fn"): (
+        ('DAUNTLESS_REQUIRE_GIL("tick_queues drain_conditions_fn");',),
+        _CHECK % "tickq_drain_conditions"),
+    ("torpedoes_native.cc", "py_init"): (
+        (), 'if (objects::main_only(t, "Torpedo.__init__") < 0) return nullptr;'),
+    ("torpedoes_native.cc", "py_park"): ((), _FIRST % '"torpedo_park"'),
+    ("torpedoes_native.cc", "py_unpark"): ((), _FIRST % '"torpedo_unpark"'),
+    ("torpedoes_native.cc", "py_register"): ((), _FIRST % '"register"'),
+    ("torpedoes_native.cc", "py_set_members"): (
+        (), 'if (objects::main_only(PyTuple_GET_SIZE(args) > 0 ? '
+            'PyTuple_GET_ITEM(args, 0) : Py_None, "torpedo_set_members") < 0) '
+            'return nullptr;'),
+    ("watcher_native.cc", "py_set_members"): (
+        (), 'if (only_main("watcher_set_members") < 0) return nullptr;'),
+    ("weapons_native.cc", "py_tractor_sync"): (
+        (), _CHECK % "weapon_tractor_sync"),
+    # (Ruling H-5) a RandomAI's TEST-ONLY draw: the C game stream.
+    ("ai_native_objects.cc", "py_random_draw"): (
+        (), _CHECK % "ai_random_draw"),
+    # The re-review's mislabel: the walk's thread check before its arity.
+    ("aitree.cc", "tick_all"): (
+        (), "if (require_main_walk() < 0) return nullptr;"),
+})
 
 
 def _first_statements(text, code, brace, n):
@@ -643,21 +806,33 @@ def _first_statements(text, code, brace, n):
     return out
 
 
-@pytest.mark.parametrize("name", _MAIN_FIRST_LAMBDAS)
-def test_the_binding_checks_its_own_main_thread_first(source, name):
-    text, code = source
-    at = [m.start() for m in re.finditer(r'm\.def\("%s"' % name, text)]
+_SOURCES = {}
+
+
+def _source_of(file):
+    """(raw, stripped) of native/src/host/<file>, read once."""
+    if file not in _SOURCES:
+        text = (BINDINGS.parent / file).read_text()
+        _SOURCES[file] = (text, _strip(text))
+    return _SOURCES[file]
+
+
+@pytest.mark.parametrize("file, name", _MAIN_FIRST_LAMBDAS,
+                         ids=[n for _f, n in _MAIN_FIRST_LAMBDAS])
+def test_the_binding_checks_its_own_main_thread_first(file, name):
+    text, code = _source_of(file)
+    at = [m.start() for m in re.finditer(r'm\.def\(\s*"%s"' % name, text)]
     assert len(at) == 1, (name, len(at))
     first = _first_statements(text, code, code.index("{", at[0]), 1)[0]
-    assert first == ('dauntless::host::store_offmain::require_main("%s");'
-                     % name), (name, first)
+    assert re.fullmatch(r'(?:dauntless::host::)?store_offmain::require_main'
+                        r'\("%s"\);' % re.escape(name), first), (name, first)
 
 
-@pytest.mark.parametrize("fn", sorted(_MAIN_FIRST_FUNCTIONS))
-def test_the_raw_entry_checks_the_main_thread_first(fn):
-    file, before, check = _MAIN_FIRST_FUNCTIONS[fn]
-    text = (BINDINGS.parent / file).read_text()
-    code = _strip(text)
+@pytest.mark.parametrize("file, fn", sorted(_MAIN_FIRST_FUNCTIONS),
+                         ids=["%s:%s" % k for k in sorted(_MAIN_FIRST_FUNCTIONS)])
+def test_the_raw_entry_checks_the_main_thread_first(file, fn):
+    before, check = _MAIN_FIRST_FUNCTIONS[file, fn]
+    text, code = _source_of(file)
     found = [m for m in re.finditer(r"\b%s\([^;{]*\) \{" % re.escape(fn), code)
              if not code[:m.start()].rstrip().endswith((".", "->", "::"))]
     assert len(found) == 1, (fn, len(found))

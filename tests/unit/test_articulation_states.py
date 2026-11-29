@@ -7,8 +7,8 @@ articulation keys off 'has a target' rather than off alert level.
 
 The rule is the NATIVE articulation step's (articulation_step.cc
 state_for; the Python ``articulation.state_for`` was deleted with
-``tick_ship`` in native App layer Stage 3e Task 11, its frozen copy is
-tests/helpers/oracle_articulation.py): read here from the state a ship's
+``tick_ship`` in native App layer Stage 3e Task 11): read here from the
+state a ship's
 parts head for after one native step (``articulation_stage.native_state``).
 """
 import pytest

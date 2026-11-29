@@ -51,7 +51,7 @@ Names* names() {
 
 }  // namespace
 
-// The oracle's `_class_attr(t, name)` (tests/helpers/method_flag_oracle.py)
+// The deleted Python rule's `_class_attr(t, name)`
 // read from the type's own MRO: the lookup, borrowed, or nullptr. _PyType_Lookup runs no Python code and sets no error.
 PyObject* class_attr(PyTypeObject* t, PyObject* name) { return _PyType_Lookup(t, name); }
 
@@ -93,9 +93,9 @@ bool own_attr_has(PyObject* o, PyObject* name) {
     return r > 0;
 }
 
-// TWINS (change all three together; A+B review M-3): the frozen oracle's
-// `_method_flag` / `_class_method_flag` (tests/helpers/
-// method_flag_oracle.py) and ai_mutators.cc `method_flag`;
+// TWINS (change both together; A+B review M-3): ai_mutators.cc
+// `method_flag` (the deleted Python `_method_flag` / `_class_method_flag`,
+// its answers recorded in tests/fixtures/class_fact_vectors.json.gz);
 // test_stage910_method_flags.py cross-checks them (`_test_method_flags`).
 // `_method_flag(value, name)` is METHOD_NONE for an instance of
 // `t`, proven the narrow way: no `__bool__` / `__len__`, `__getattribute__`

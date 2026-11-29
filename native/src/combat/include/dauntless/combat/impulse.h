@@ -7,8 +7,8 @@
 // The impulse engine's (online, output) fractions from ONE walk over its
 // pods, answered from the Mirror: the motion step, the ShipClass motion API
 // and the ImpulseEngineSubsystem live limits read it. A line-for-line port
-// of the deleted Python FUSED walk (its frozen oracle: tests/helpers/
-// impulse_oracle.py impulse_fractions), including its
+// of the deleted Python FUSED walk (its answers recorded in tests/fixtures/
+// impulse_vectors.json.gz), including its
 // "ship known good" shortcut: past the master's own _is_offline test the
 // pods' parent-ship clause is skipped (when the IES carries GetParentShip),
 // so a pod's own _radiation_out is NOT read there (open-questions-by-reading
@@ -28,8 +28,8 @@ struct ImpulseFractions {
 
 ImpulseFractions impulse_fractions(const Mirror& m, int64_t ies);
 
-// The deleted Python subsystems.impulse_online_fraction (its frozen oracle:
-// tests/helpers/impulse_oracle.py; the player's helm reads this C body: C
+// The deleted Python subsystems.impulse_online_fraction (its answers
+// recorded in impulse_vectors.json.gz; the player's helm reads this C body: C
 // runtime phase 2 Task 14): the fraction of the pods online, each asked the WHOLE
 // _is_offline -- its own radiation outage included, which the fused walk
 // above skips. 1.0 for no engine (-1) or no pods, 0.0 for an offline

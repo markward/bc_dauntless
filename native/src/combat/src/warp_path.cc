@@ -1,8 +1,9 @@
 // The in-system warp planner -- see warp_path.h.
 //
 // Each function names the deleted Python it ports (engine/systems/
-// warp_path.py, frozen in tests/helpers/warp_path_oracle.py); operand order,
-// branch order and the Python min/max/sum semantics are kept exactly.
+// warp_path.py; its answers are tests/fixtures/warp_path_vectors.json.gz);
+// operand order, branch order and the Python min/max/sum semantics are
+// kept exactly.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

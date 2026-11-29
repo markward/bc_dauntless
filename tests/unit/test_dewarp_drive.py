@@ -27,6 +27,14 @@ DT = 1.0 / 60.0
 
 
 @pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen SDK route's recorded answers (the bank's dumb fire), one
+    stream per test."""
+    from tests.helpers import answer_stream as ans
+    yield from ans.stream(request, "sdk_route", "routes")
+
+
+@pytest.fixture(autouse=True)
 def _isolate():
     App.g_kSetManager._sets.clear()
     warp_state.reset()
@@ -257,9 +265,11 @@ def test_fire_dumb_is_a_noop_during_drive():
     for _ in range(120):
         warp_state.tick_warp_states(DT)
     # Past the hold the bank's dumb fire is its native Fire: what it fires
-    # and counts are what the frozen Python route gives (each from the same
-    # state: the C first, then the bank stopped and the frozen copy).
-    from tests.helpers import oracle_sdk_routes
+    # and counts are what the frozen Python route gave (each from the same
+    # state: the C first, then the bank stopped and the frozen copy; its
+    # answer recorded in tests/fixtures/sdk_route_vectors.json.gz, the copy
+    # deleted by hygiene slice 2.11).
+    from tests.helpers import answer_stream as ans
 
     def delta(fire):
         c0 = nc.counts()
@@ -272,7 +282,7 @@ def test_fire_dumb_is_a_noop_during_drive():
     got = delta(lambda: route(bank))
     assert got[2] == 1 and got[0]["beam_edge"] == 1, got
     bank.StopFiring()
-    assert delta(lambda: oracle_sdk_routes.k1_dumb_fire(bank)) == got
+    ans.hold("the dumb fire", got)
     with pytest.raises(NotImplementedError):
         w.FireDumb(0, 1)                # Weapon's C Fire, never the override
     assert calls == []

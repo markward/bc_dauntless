@@ -32,8 +32,8 @@ ONE IMPLEMENTATION, in C (C runtime phase 2 Task 20, slice 20k-c): `blocked`,
 `begin_tick` and `reset` ARE C entry points (native/src/host/
 sensor_queries.h) over the kernel's rule and its two caches
 (native/src/combat/src/sensor_detect.cc `occ_blocked`), bound below under
-their old names. There is no Python copy in the engine (the deleted one is a
-test oracle, tests/helpers/oracle_sensor_occlusion.py). A pair with an object
+their old names. There is no Python copy (the deleted one's answers are
+recorded test vectors, tests/fixtures/sensor_vectors.json.gz). A pair with an object
 that has no mirror row, or one the kernel cannot answer, is a counted refusal
 (sensor_detection.counts()): not blocked.
 

@@ -592,6 +592,21 @@ TEST(MotionLaw, SteerOnTheGoalPointWritesNothing) {
     EXPECT_EQ(s.roll_angle, 0.0);
 }
 
+// The keep rule caps future acceleration and never brakes (spec
+// 2026-06-10-impulse-engine-degradation-design.md section 3; the four cases
+// tests/unit/test_impulse_degradation_motion.py pinned on the frozen Python
+// _cap_keep, deleted with it by C runtime phase 2 hygiene slice 2.8).
+TEST(MotionLaw, CapKeepCapsWithoutBraking) {
+    // Current under the cap: the commanded value is clamped to the cap.
+    EXPECT_EQ(motion_law::cap_keep(10.0, 1.0, 3.0), 3.0);
+    // Already above the cap: keep the current, never dragged down by it.
+    EXPECT_EQ(motion_law::cap_keep(10.0, 5.0, 3.0), 5.0);
+    // Easing off below the current (still above the cap) is allowed.
+    EXPECT_EQ(motion_law::cap_keep(4.0, 5.0, 3.0), 4.0);
+    // A reverse command keeps its sign.
+    EXPECT_EQ(motion_law::cap_keep(-10.0, 0.0, 3.0), -3.0);
+}
+
 // Where CPython raises, the law throws PyError naming the exception: the
 // landing step's `-w / dt` at dt 0 is a ZeroDivisionError.
 TEST(MotionLaw, AZeroDivisionIsReportedAsPythonsError) {

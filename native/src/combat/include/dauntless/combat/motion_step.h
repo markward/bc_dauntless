@@ -12,10 +12,10 @@
 // _integrate_rotation, _effective_motion, _cap_keep, step_vector_velocity,
 // law_step_vector, _ramp_toward and _no_thrust) and the Python drift step.
 // The per-ship step and the drift step are gone from the engine (native App
-// layer Stage 3e Task 11); their frozen copy is tests/helpers/
-// oracle_motion.py (_step_ship_motion, drift_step). The law they call is C
-// too (the functions declared below; engine/appc/ship_motion.py is deleted),
-// its frozen Python copy tests/helpers/ship_motion_oracle.py. Kernel M reads
+// layer Stage 3e Task 11). The law they call is C too (the functions
+// declared below; engine/appc/ship_motion.py is deleted). Their frozen
+// Python copies' answers are recorded vectors (tests/fixtures/
+// motion_kernel_vectors.json.gz; hygiene slice 2.8). Kernel M reads
 // only the combat mirror and the transform store, so it runs with the GIL
 // released.
 //
@@ -126,8 +126,8 @@ struct MotionResult {
     std::vector<MotionRefusal> refused;  // in walk order, from `begin`
 };
 
-// The oracle's FALLBACK_MAX_ACCEL and BC_IMPULSE_TAU
-// (tests/helpers/ship_motion_oracle.py; the engine module is deleted).
+// The Python law's FALLBACK_MAX_ACCEL and BC_IMPULSE_TAU (the engine module
+// is deleted; their values are recorded in motion_kernel_vectors.json.gz).
 constexpr double kFallbackMaxAccel = 1.0e9;
 constexpr double kBcImpulseTau = 1.0;
 
@@ -152,10 +152,10 @@ MotionResult drift_rows(Mirror& m, dauntless::TransformStore& store,
 // the steer's primary and roll angles; SetImpulse / GetImpulse read the
 // engine's limits: native/src/host/ship_motion_native.h) and the player's
 // helm (host_loop._PlayerControl through _dauntless_host.helm_fly). The
-// Python they replace is frozen in tests/helpers/ship_motion_oracle.py (the
-// law: the deleted engine/appc/ship_motion.py, which the `ship_motion.`
-// names below refer to) and tests/helpers/oracle_motion.py (the steer:
-// ShipClass._steer_turn_goal and its helpers). Same operations, same order,
+// Python they replace (the law: the deleted engine/appc/ship_motion.py,
+// which the `ship_motion.` names below refer to; the steer:
+// ShipClass._steer_turn_goal and its helpers) is recorded as vectors
+// (tests/fixtures/motion_kernel_vectors.json.gz). Same operations, same order,
 // -ffp-contract=off: kernel M calls these very functions.
 //
 // Where CPython raises (a float division by zero, `x ** 2` overflowing,

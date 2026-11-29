@@ -420,8 +420,7 @@ enum class Field : int32_t {
     has_ai,
     // Stage 3c Task 11 (spec 6.2): what the articulation state rule reads of
     // a ship (articulation_step.cc state_for; the Python
-    // articulation.state_for it ports is deleted, frozen in
-    // tests/helpers/oracle_articulation.py).
+    // articulation.state_for it ports is deleted).
     // Object: has_target, ShipClass._target's
     // truthiness (the NPC rule: "red" if GetTarget() else "cruise"), written
     // with ship_target by every write of `_target` (Stage 7c:
@@ -726,8 +725,7 @@ struct RigPart {
 using Rig = std::vector<RigPart>;
 
 // A ship's articulation state (Stage 3c Task 12, spec 6.1; our design):
-// what the Python articulation.tick_ship (deleted, frozen in
-// tests/helpers/oracle_articulation.py) kept in
+// what the Python articulation.tick_ship (deleted) kept in
 // `ship._articulation_poses` ({name: pose}) and
 // `ship._articulation_transitions` ({name: (pose0, state, u, duration)}),
 // as two lists in the dicts' insertion order (an update keeps

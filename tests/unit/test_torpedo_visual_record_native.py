@@ -1,7 +1,10 @@
 """THE VISUAL RECORD, natively (native/src/host/torpedoes_native.cc; C
 runtime phase 2, T20 slice 20-I2a, Ruling T20-9 I2-3): the C record against
-the frozen Python it replaced (tests/helpers/oracle_torpedo_visual.py), the
-values and the order of every read (CC-5), and the bare torpedo's record.
+the frozen Python it replaced (its answers recorded in
+tests/fixtures/torpedo_visual_vectors.json.gz, tests/helpers/
+answer_stream.py; the copy, tests/helpers/oracle_torpedo_visual.py, deleted
+by hygiene slice 2.11), the values and the order of every read
+(CC-5), and the bare torpedo's record.
 The render goldens and the feed differential (tests/host/
 test_native_torpedo_feed.py) pin what the feed draws from it."""
 import types
@@ -17,7 +20,28 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "test_torpedo_visual_record"),
     reason="needs the native host module with the C visual record")
 
-from tests.helpers import oracle_torpedo_visual as oracle  # noqa: E402
+from tests.helpers import answer_stream as ans  # noqa: E402
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_torpedo_visual_record_native.py::"
+    "test_the_c_record_is_the_recorded_one":
+        "test_torpedo_visual_record_native.py::"
+        "test_the_c_record_is_the_frozen_python",
+    "test_torpedo_visual_record_native.py::"
+    "test_the_reads_are_made_in_the_recorded_order":
+        "test_torpedo_visual_record_native.py::"
+        "test_the_reads_are_made_in_the_python_order",
+})
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen record's recorded answers, one stream per test."""
+    yield from ans.stream(request, "torpedo_visual", "visual")
 
 
 def _norm(v):
@@ -100,10 +124,9 @@ _SHAPES = {
 
 
 @pytest.mark.parametrize("shape", sorted(_SHAPES))
-def test_the_c_record_is_the_frozen_python(shape):
+def test_the_c_record_is_the_recorded_one(shape):
     t = _torp(**_SHAPES[shape])
-    assert _norm(_h.test_torpedo_visual_record(t)) == _norm(
-        oracle._torp_visual_record(t))
+    ans.hold("the record", _norm(_h.test_torpedo_visual_record(t)))
 
 
 class _Logged:
@@ -133,7 +156,7 @@ def _run(fn, t):
 @pytest.mark.parametrize("raise_at", [
     None, "_core_texture", "_flares_texture", "_glow_color", "_num_flares",
     "_is_disruptor", "_bolt_width", "_glow_size_b"])
-def test_the_reads_are_made_in_the_python_order(raise_at, monkeypatch):
+def test_the_reads_are_made_in_the_recorded_order(raise_at, monkeypatch):
     """CC-5: each attribute is read where the Python read it -- the
     textures (each resolved by name, engine.paths.game_asset, before the
     next read), the colours (each colour's own reads in their set's order),
@@ -141,9 +164,8 @@ def test_the_reads_are_made_in_the_python_order(raise_at, monkeypatch):
     raises stops the record there."""
     from engine import paths
     values = dict(vars(_torp()))
-    logs = {}
-    for side, fn in (("c", _h.test_torpedo_visual_record),
-                     ("py", oracle._torp_visual_record)):
+
+    def side(fn):
         log = []
         values["_core_color"] = _Logged(log, {"r": 1.0, "g": 0.5,
                                               "b": 0.25, "a": 1.0})
@@ -152,10 +174,13 @@ def test_the_reads_are_made_in_the_python_order(raise_at, monkeypatch):
                             lambda p, _l=log, _r=real: (_l.append(("asset", p)),
                                                         _r(p))[1])
         t = _Logged(log, values, raise_at, AttributeError("planted"))
-        logs[side] = (_run(fn, t), log)
-        monkeypatch.setattr(paths, "game_asset", real)
-    assert logs["c"] == logs["py"]
-    assert logs["c"][1], "nothing was read"
+        try:
+            return (_run(fn, t), log)
+        finally:
+            monkeypatch.setattr(paths, "game_asset", real)
+    got = side(_h.test_torpedo_visual_record)
+    ans.hold("the reads", got)
+    assert got[1], "nothing was read"
 
 
 def test_a_base_exception_in_a_colour_read_is_not_swallowed():
@@ -165,21 +190,19 @@ def test_a_base_exception_in_a_colour_read_is_not_swallowed():
             raise KeyboardInterrupt
 
     t = _torp(_glow_color=Interrupting())
-    for fn in (_h.test_torpedo_visual_record, oracle._torp_visual_record):
-        with pytest.raises(KeyboardInterrupt):
-            fn(t)
+    with pytest.raises(KeyboardInterrupt):
+        _h.test_torpedo_visual_record(t)
 
 
 def test_the_bare_torpedos_record_is_one_held_tuple():
     from engine.appc.projectiles import Torpedo
     default = _h.torpedo_default_visual()
-    assert default == oracle.DEFAULT_TORPEDO_VISUAL
-    assert _norm(default) == _norm(oracle.DEFAULT_TORPEDO_VISUAL)
+    ans.hold("the default", _norm(default))
     assert _h.torpedo_default_visual() is default
     t = Torpedo()
     assert t.__dict__["_vis_native"] is default
-    assert _norm(_h.test_torpedo_visual_record(t)) == _norm(
-        oracle._torp_visual_record(t)) == _norm(default)
+    ans.hold("the bare record", _norm(_h.test_torpedo_visual_record(t)))
+    assert _norm(_h.test_torpedo_visual_record(t)) == _norm(default)
 
 
 def test_a_record_read_that_raises_a_base_exception_propagates(monkeypatch):

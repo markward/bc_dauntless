@@ -13,10 +13,9 @@
 // And THE SWEEP (slice S4, Ruling CPA-49 NB-3): tick, the due commits, the
 // sweep, the continuity clock, the lost track and the Science label sync;
 // bound as `tick`, `_sweep`, `_lose_track`, `_scan_blocked`,
-// `is_concealed`. The Python they replaced
-// is frozen in tests/helpers/oracle_sensor_contacts.py (the reference of
-// tests/unit/test_sensor_sweep_native.py and of the can_detect
-// differentials' Python arm).
+// `is_concealed`. The traces of the Python they replaced are recorded in
+// tests/fixtures/sensor_vectors.json.gz (the reference of
+// tests/unit/test_sensor_sweep_native.py).
 //
 // THE SWEEP'S CONTRACT (per contact, in this order; the order of the
 // events is what the SDK's handlers see): the two bands asked (the C

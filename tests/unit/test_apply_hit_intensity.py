@@ -10,90 +10,47 @@ We model that with apply_hit(damage_hull=False):
   but the structural plating wear is suppressed (per user: scorching is
   fine, a breach hole is not).
 """
-from tests.helpers import sub_members as _sm
 import pytest
 
-# Their targets are duck-typed fakes with no mirror row (native App layer
-# Stage 3e Task 6: combat.apply_hit refuses those, damage_refusals no_row),
-# so these pin the Python reference itself: the deleted combat._apply_hit,
-# frozen as tests/helpers/oracle_apply_hit.py (C runtime phase 2 Task 12).
-# tests/integration/test_native_damage_differential.py holds the native
-# entry to that reference, step for step.
-from tests.helpers.oracle_apply_hit import apply_hit  # the frozen reference (Task 12)
+# Every hit goes through combat.apply_hit, THE DAMAGE ENTRY (native,
+# damage.h), on a real ship (tests/helpers/hit_ship.py). Hygiene slice 2.7
+# retired the frozen Python reference these used to pin on duck-typed fakes
+# (tests/helpers/oracle_apply_hit.py).
+from engine.appc.combat import apply_hit
 from engine.appc import hit_feedback
 from engine.appc import damage_eligibility as de
-from engine.appc.math import TGMatrix3, TGPoint3
-import App
+from engine.appc.math import TGPoint3
+from tests.helpers import hit_ship
 
 
 # --- apply_hit-level: hull condition suppression -------------------------
 
-class _FakeSub:
-    def __init__(self, name, pos, radius, max_condition=1000.0):
-        self.name = name
-        self._pos = pos
-        _sm.put(self, _radius=radius)
-        self._max = max_condition
-        _sm.put(self, _condition=max_condition)
-
-    def GetPosition(self):     return self._pos
-    def GetRadius(self):       return _sm.get(self, '_radius')
-    def GetCondition(self):    return _sm.get(self, '_condition')
-    def GetMaxCondition(self): return self._max
-    def IsDamaged(self):       return _sm.get(self, '_condition') < self._max
-    def IsDisabled(self):      return False
-    def IsDestroyed(self):     return False
-
-
-class _FakeShip(App.TGEventHandlerObject):
-    def __init__(self, hull, subsystems):
-        super().__init__()
-        self._hull = hull
-        self._subs = list(subsystems)
-        self._loc = TGPoint3(0.0, 0.0, 0.0)
-        self._rot = TGMatrix3()
-        self.damage_log = []
-
-    def GetHull(self):          return self._hull
-    def GetSubsystems(self):    return list(self._subs)
-    def GetWorldLocation(self): return self._loc
-    def GetWorldRotation(self): return self._rot
-    def GetShields(self):       return None  # unshielded for these tests
-
-    def DamageSystem(self, sub, amount, source=None):
-        self.damage_log.append((sub.name, amount))
-        _sm.put(sub, _condition=max(0.0, _sm.get(sub, '_condition') - amount))
-
-
-@pytest.fixture
-def restore_event_manager():
-    orig = App.g_kEventManager.AddEvent
-    yield
-    App.g_kEventManager.AddEvent = orig
-
-
 def _ship_with_sensor():
-    hull = _FakeSub("Hull", TGPoint3(0, 0, 0), radius=1.0)
-    sensor = _FakeSub("Sensors", TGPoint3(0.3, 0, 0), radius=0.28)
-    return _FakeShip(hull=hull, subsystems=[hull, sensor]), hull, sensor
+    ship, hull, (sensor,) = hit_ship.ship([("Sensors", (0.3, 0, 0), 0.28)])
+    return ship, hull, sensor
 
 
-def test_light_intensity_spares_hull_but_damages_subsystem(restore_event_manager):
+def _hit(ship, **kw):
+    """The hit's damage by subsystem name (the hull's "Hull")."""
+    before = hit_ship.conditions(ship)
+    apply_hit(ship, source=None, **kw)
+    return hit_ship.taken(before, hit_ship.conditions(ship))
+
+
+def test_light_intensity_spares_hull_but_damages_subsystem():
     ship, hull, sensor = _ship_with_sensor()
-    apply_hit(ship, damage=100.0, hit_point=TGPoint3(0.3, 0.0, 0.0),
-              source=None, normal=None, damage_hull=False)
-    names = [n for n, _ in ship.damage_log]
+    names = _hit(ship, damage=100.0, hit_point=TGPoint3(0.3, 0.0, 0.0),
+                 normal=None, damage_hull=False)
     assert "Hull" not in names          # hull HP untouched on LIGHT
     assert hull.GetCondition() == 1000.0
     assert "Sensors" in names           # subsystem still disabled-damaged
     assert sensor.GetCondition() < 1000.0
 
 
-def test_full_intensity_damages_hull_and_subsystem(restore_event_manager):
+def test_full_intensity_damages_hull_and_subsystem():
     ship, hull, sensor = _ship_with_sensor()
-    apply_hit(ship, damage=100.0, hit_point=TGPoint3(0.3, 0.0, 0.0),
-              source=None, normal=None, damage_hull=True)
-    names = [n for n, _ in ship.damage_log]
+    names = _hit(ship, damage=100.0, hit_point=TGPoint3(0.3, 0.0, 0.0),
+                 normal=None, damage_hull=True)
     assert "Hull" in names
     assert hull.GetCondition() == 900.0
     assert "Sensors" in names

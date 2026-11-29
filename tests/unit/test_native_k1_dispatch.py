@@ -46,7 +46,6 @@ pytestmark = pytest.mark.skipif(
 from engine import host_loop  # noqa: E402
 from engine.appc import articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from tests.helpers import oracle_k0  # noqa: E402
 from tests.helpers import game_clock  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
@@ -86,6 +85,20 @@ def _switch():
 # rule as those: a re-record goes only in a commit naming the
 # behaviour change it records.
 
+
+# Renamed tests replay the recordings stored under their old names (no
+# re-record): _recording_key reads the node id through contract_vectors.
+from tests.helpers import contract_vectors as _cv  # noqa: E402
+_cv.replays_old_names({
+    "test_native_k1_dispatch.py::"
+    "test_unloaded_pulse_module_is_reimported_as_recorded":
+        "test_native_k1_dispatch.py::"
+        "test_unloaded_pulse_module_reimports_like_python",
+    "test_native_k1_dispatch.py::test_last_round_debits_as_recorded":
+        "test_native_k1_dispatch.py::test_last_round_debits_like_python",
+    "test_native_k1_dispatch.py::test_native_dumb_fire_holds_its_recording":
+        "test_native_k1_dispatch.py::test_native_dumb_fire_matches_python",
+})
 RECORDINGS = Path(__file__).resolve().parents[1] / "fixtures" / "k1_dispatch"
 UPDATE_ENV = "UPDATE_K1_DISPATCH"
 _CALLS = {}     # call kind -> the next call index, this test
@@ -133,8 +146,11 @@ def _norm(v):
 
 
 def _recording_key():
-    path, rest = os.environ["PYTEST_CURRENT_TEST"].split("::", 1)
-    return Path(path).stem + "__" + rest.rsplit(" (", 1)[0]
+    """``<module stem>__<test>[...]``: the running test's node id, a renamed
+    test's old one (contract_vectors.replays_old_names)."""
+    from tests.helpers import contract_vectors as cv
+    path, rest = cv.node_id().split("::", 1)
+    return Path(path).stem + "__" + rest
 
 
 def _recording():
@@ -333,9 +349,9 @@ class World:
         if before is not None:
             before(self)
         for s in self.order:
-            # Both arms charge and reload with K0's frozen oracle walk
-            # (the walk this differential always ran; K1 is what differs).
-            oracle_k0.step_every_weapon(s, DT)
+            # Charged and reloaded by the C K0 step, ship by ship (the walk
+            # this recording always ran; K1 is what it pins).
+            nc.k0_weapons([s], DT)
         with step_memo.combat_step():
             host_loop._pump_held_weapons(list(self.order), DT)
         self.record()
@@ -561,7 +577,7 @@ def test_unimportable_pulse_module_does_not_fire(monkeypatch):
     control native only, M8.3: _refresh_stale_launches) as unresolved, so
     the cannon does not fire -- a counted no-fire (pulse_module, logged
     once), nothing raised, no bolt. (One merely unloaded from sys.modules
-    is imported again: test_unloaded_pulse_module_reimports_like_python.)"""
+    is imported again: test_unloaded_pulse_module_is_reimported_as_recorded.)"""
     ships = (("Vorcha", "vorcha", (0.0, 0.0, 0.0), 0.0),
              ("Galaxy", "galaxy", (40.0, 220.0, 12.0), math.pi))
     w = World(monkeypatch, True, ships, "k1_mod_on")
@@ -633,7 +649,7 @@ _DUEL = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
          ("Vorcha", "vorcha", (0.0, 240.0, 0.0), math.pi))
 
 
-def test_unloaded_pulse_module_reimports_like_python(monkeypatch):
+def test_unloaded_pulse_module_is_reimported_as_recorded(monkeypatch):
     """The cannons' projectile module leaves sys.modules mid-fight (an SDK
     reload): Python's decide simply imported it again, and K1 re-reads it
     at its next entry (M8.3) -- equal to the recorded Python, bolts still
@@ -1572,7 +1588,7 @@ def test_spawn_is_where_the_ship_was_at_fire_time(monkeypatch):
     assert counts["k1_logged"]["tube_launch"] >= 3, counts
 
 
-def test_last_round_debits_like_python(monkeypatch):
+def test_last_round_debits_as_recorded(monkeypatch):
     """Review Focus 2. A finite magazine down to its last rounds: the ammo
     debit, `_num_ready`, the slot cooldown and the fire stamps are Python's
     exactly (recorded), the magazine ends empty, and the player's
@@ -1803,7 +1819,7 @@ def test_launch_modules_are_released_when_their_rows_go(monkeypatch):
         # unreachable.)
 
 
-def test_native_dumb_fire_matches_python(monkeypatch):
+def test_native_dumb_fire_holds_its_recording(monkeypatch):
     """A torpedo system held with no target: every walk's try_fire fails
     its timer gate and the tubes dumb-fire (Weapon.FireDumb) -- decided
     natively now: the launch with no target, no FIRE_DUMB record."""

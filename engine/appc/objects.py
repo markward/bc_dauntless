@@ -157,7 +157,8 @@ def target_reads_dead(target) -> bool:
     answered `hasattr(t, "IsDead") and t.IsDead()` with a truthy stub, and
     the native fire-control kernels answer the same (k1_fire_control.cc
     object_dead: a non-damageable target is dead). Kept explicitly by
-    Stage 4d (R1); also the Python statement the K1-K3 oracles use."""
+    Stage 4d (R1); also the Python statement the deleted K1-K3 oracles
+    used."""
     if implements(target, "IsDead"):
         return bool(target.IsDead())
     if isinstance(target, TGObject):

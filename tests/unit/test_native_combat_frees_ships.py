@@ -104,7 +104,7 @@ def _k2_scene(monkeypatch, keep=None, ticks=40):
     drop."""
     held = None
     with monkeypatch.context() as mp:
-        w = k2.World(mp, True, k2.GALAXY_VORCHA, "frees_ships",
+        w = k2.World(mp, k2.GALAXY_VORCHA, "frees_ships",
                      instances=k2._tracked)
         w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
         for _ in range(ticks):

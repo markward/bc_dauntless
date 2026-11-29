@@ -11,8 +11,8 @@ more.
 
 Packing and each feed's field order: tests/helpers/native_render_feeds.py.
 """
+from tests.helpers import answer_stream as ans
 from tests.helpers import driver_hooks
-from tests.helpers import oracle_torpedo_visual
 from tests.helpers import sub_members as _sm
 import pytest
 
@@ -28,6 +28,12 @@ except ImportError:
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "set_torpedoes"),
     reason="native host not built")
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen visual record's recorded answers, one stream per test."""
+    yield from ans.stream(request, "torpedo_visual", "visual")
 
 
 def _torps():
@@ -412,7 +418,7 @@ def _vis_hex(rec):
         type(rec).__name__, rec)
 
 
-def test_the_scene_visual_records_are_the_frozen_python(torpedo_scene):
+def test_the_scene_visual_records_are_the_recorded_ones(torpedo_scene):
     """THE VISUAL RECORD is C (torpedoes_native.cc; T20 slice 20-I2a,
     Ruling T20-9 I2-3): for every torpedo of the feed scene the C record,
     the one cached at its Create*Model and the frozen Python's agree, float
@@ -423,9 +429,9 @@ def test_the_scene_visual_records_are_the_frozen_python(torpedo_scene):
     assert len(active) >= 4
     kinds = set()
     for t in active:
-        want = _vis_hex(oracle_torpedo_visual._torp_visual_record(t))
-        assert _vis_hex(_h.test_torpedo_visual_record(t)) == want
-        assert _vis_hex(t.__dict__["_vis_native"]) == want
+        want = ans.want("the record")
+        assert ans.canon(_vis_hex(_h.test_torpedo_visual_record(t))) == want
+        assert ans.canon(_vis_hex(t.__dict__["_vis_native"])) == want
         kinds.add((t._core_texture, bool(t._is_disruptor)))
     assert len(kinds) >= 3, kinds          # two torpedo kinds and a bolt
 
@@ -527,8 +533,8 @@ def test_a_torpedo_without_create_model_draws_the_default_record(
     # The record its defaults make (the frozen Python; the C record is
     # torpedoes_native.cc THE VISUAL RECORD, T20 slice 20-I2a) is the C
     # default every torpedo holds from birth.
-    default = oracle_torpedo_visual._torp_visual_record(bare)
-    assert default == _h.torpedo_default_visual()
+    default = _h.torpedo_default_visual()
+    ans.hold("the bare record", default)
     assert bare.__dict__.get("_vis_native") == default
     here = ts.player.GetWorldLocation()
     TorpedoScene._launch(bare, "Bare", (here.x, here.y, here.z + 30.0),
@@ -733,11 +739,21 @@ def test_the_vfx_feed_reads_the_view_then_the_origin(monkeypatch):
 # (tests/helpers/render_golden.py): UPDATE_RENDER_GOLDEN=1 fails.
 
 from tests.helpers import render_golden  # noqa: E402
-from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from tests.host.test_native_beam_feed import (  # noqa: E402
     _record_or_check, golden_beam_frame)
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import art_members
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_torpedo_feed.py::"
+    "test_the_scene_visual_records_are_the_recorded_ones":
+        "test_native_torpedo_feed.py::"
+        "test_the_scene_visual_records_are_the_frozen_python",
+})
 
 
 def _golden_lights(scene):
@@ -882,9 +898,9 @@ KNOBS = {"TORPEDO_BRIGHTNESS": 0.7, "_TORPEDO_LIGHT_RADIUS_SCALE": 20.0,
 #
 # Task 1 recorded these frames from the Python builders, while the native
 # feeds of the day handed exactly those frames back to Python. They now
-# answer every case natively: no frame differs, with the kernels, with their
-# frozen oracles (tests/helpers/oracle_k*.py: K0, K2, K3 and K4 run in
-# Python, the feeds stay native; Stage 3b, Task 5).
+# answer every case natively: no frame differs. (Until hygiene slice 2.3 a
+# second run drew them with the kernels' frozen oracles in the kernels'
+# place, Stage 3b Task 5; that arm is deleted.)
 
 NON_SHIP = range(10, 30)
 LATE_BUMP = 40
@@ -894,15 +910,12 @@ EDGE_FRAMES = 60
 BOP, BOP_FIRER = "Enemy-4", "Friend-1"
 
 
-def _edge_fixture(monkeypatch, host, oracles=False):
-    """The edge scene, with the kernels' oracles in place when `oracles`,
-    BEFORE any of the scene's projectiles exist or a shot is fired."""
+def _edge_fixture(monkeypatch, host):
+    """The edge scene."""
     _first_torpedo_id(monkeypatch)
     scene = _Scene(monkeypatch, host, ON)
     ts = None
     try:
-        if oracles:
-            install_oracles(monkeypatch)
         ts = TorpedoScene(scene)
         ts._open_fire()
         for _ in range(30):
@@ -919,11 +932,6 @@ def edge_scene(monkeypatch, host):
     yield from _edge_fixture(monkeypatch, host)
 
 
-@pytest.fixture
-def edge_scene_oracles(monkeypatch, host):
-    yield from _edge_fixture(monkeypatch, host, oracles=True)
-
-
 def _lit_at(system, target):
     return [b for b in _sm.get(system, '_children')
             if _sm.get(b, '_firing', None) and _sm.get(b, '_target') is target]
@@ -938,8 +946,6 @@ def _edge_frames(ts):
     from engine.appc.ships import ShipClass
     from engine.appc.ship_iter import iter_ships
     from engine.appc import part_severance, physical_parents
-    from engine.appc import subsystems as ss
-    from tests.helpers import oracle_subsystem_mount as osm
     sc = ts.scene
     shooter = next(s for s in ts.ships if s is not ts.player
                    and s.GetTractorBeamSystem() is not None
@@ -1004,8 +1010,7 @@ def _edge_frames(ts):
                                         (0.0, 0.0, 0.0), sc.set)
             # No Create*Model ran: the default record (Torpedo.__init__).
             assert bare._core_texture == "" and bare._core_color is None
-            assert bare.__dict__.get("_vis_native") == \
-                oracle_torpedo_visual._torp_visual_record(bare)
+            ans.hold("the bare record", bare.__dict__.get("_vis_native"))
         ts.advance()
         if k in NON_SHIP:
             seen["non_ship_phaser"] += bool(
@@ -1018,8 +1023,9 @@ def _edge_frames(ts):
                 "premise: the firer's phasers are lit at the posed ship"
             assert poser.GetTargetSubsystem() is locked
             assert part in articulation.posed_part_names(posed)
-            # The drawn aim point is the POSED mount, not the rest point.
-            at = osm._subsystem_world_position(locked, None)
+            # The drawn aim point is the POSED mount, not the rest point
+            # (THE MOUNT's production binding).
+            at = _h.subsystem_world_position(locked, None)
             rest = TorpedoScene._rest_mount(posed, mount)
             assert (at.x, at.y, at.z) != rest, \
                 "premise: the pose moves the locked mount"
@@ -1050,11 +1056,3 @@ def _check_edge_frames(ts):
 
 def test_edge_cases_match_the_golden(edge_scene):
     _check_edge_frames(edge_scene)
-
-
-def test_feeds_draw_natively_with_the_kernels_oracles(edge_scene_oracles):
-    from tests.helpers import oracle_k2
-    assert nc.k2_phasers.__module__ == oracle_k2.__name__
-    _check_edge_frames(edge_scene_oracles)
-
-

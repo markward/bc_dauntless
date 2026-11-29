@@ -5,23 +5,24 @@ plan Task 2).
 native_combat's k1_system, k1_tractor_start, _k1_entry, run_k1 and _run_k1,
 with effect_queue.session / session_ended around the run, are one C body
 (host_bindings.cc, namespace k1session); the Python names are one-statement
-forwarders. The frozen Python bodies (tests/helpers/start_firing_oracle.py)
-are the reference: each scene runs once on the live engine and once with the
-oracles installed (tests/helpers/fire_diff.py) and the two must leave the
-same effects -- rows, ``__dict__``s, events in order, counters, both RNG
-streams -- and the same effect-queue state (the C drain's sessions, depth,
-draining and how far its epoch moved: ``effect_drain_state``, Stage 9+10
-Task D4) and K1 depth.
+forwarders. The frozen Python bodies were the reference: each scene's
+effects -- rows, ``__dict__``s, events in order, counters, both RNG streams
+(tests/helpers/fire_diff.py) -- and its effect-queue state (the C drain's
+sessions, depth, draining and how far its epoch moved:
+``effect_drain_state``, Stage 9+10 Task D4) and K1 depth are held to the
+frozen bodies' run of the same scene, recorded as cases of
+tests/fixtures/fire_glue_vectors.json.gz while they still agreed with the
+C (C runtime phase 2 hygiene Task 2 slice 2.1; tests/helpers/
+fire_vectors.py).
 
-The engine side must also never enter the Python the C stands in for
-(``_k1_compute_enter`` / ``_exit``, ``_k1_clocks``, ``effect_queue.session``
-/ ``session_ended``), while the oracle side does: so a scene proves both
+The engine run must also never enter the Python the C stands in for
+(``effect_queue.session`` / ``session_ended``), and a scene that opens a
+session must move the K1 kernel's record count: so a scene proves both
 that a session ran and that it ran in C.
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import ast
-import contextlib
 import inspect
 import io
 import sys
@@ -38,16 +39,16 @@ from tests.helpers import driver_hooks  # noqa: E402
 from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGPoint3
 from engine.core import frame_profiler as fp
-from tests.helpers import fire_diff, game_clock, hit_present_spy
-from tests.helpers import oracle_k1_glue as _glue
+from tests.helpers import fire_diff, fire_vectors, game_clock
+from tests.helpers import hit_present_spy
 
 
 def _k1_stack():
-    """THE K1 COMPUTE STACK on either side: the C one (the engine's,
-    kernel_session.h; T20 slice 20-Z) and the frozen Python list the
-    oracle's bodies keep (one of the two is always empty)."""
-    return [list(e) for e in _h.test_k1_compute_stack()] + \
-        [list(e) for e in _glue._k1_compute]
+    """THE K1 COMPUTE STACK: the C one (kernel_session.h; T20 slice 20-Z).
+    (The frozen Python bodies the vectors were recorded from kept a Python
+    list; their entries were counted here too, so the recorded lengths are
+    the same.)"""
+    return [list(e) for e in _h.test_k1_compute_stack()]
 
 #: The bindings this task adds (native_combat._REQUIRED_BINDINGS).
 _BINDINGS = ("combat_k1_session_system", "combat_k1_session_tractor",
@@ -55,28 +56,26 @@ _BINDINGS = ("combat_k1_session_system", "combat_k1_session_tractor",
 
 
 def _replaced_codes() -> dict:
-    """{code: name} of the Python the C session stands in for."""
-    # (T20 slice 20-Z: the deleted Python's frozen copies, which only the
-    # oracle side's bodies call: tests/helpers/oracle_k1_glue.py.)
+    """{code: name} of the Python the C session stands in for (the K1
+    compute stack and the clocks' Python is deleted: T20 slice 20-Z)."""
     codes = {
-        _glue._k1_compute_enter.__code__: "_k1_compute_enter",
-        _glue._k1_compute_exit.__code__: "_k1_compute_exit",
-        _glue._k1_clocks.__code__: "_k1_clocks",
         effect_queue.session.__wrapped__.__code__: "effect_queue.session",
     }
     # The live session_ended is the C drain's since Stage 9+10 Task D4 (no
-    # code object, never a Python frame); the oracle's, when installed, is.
+    # code object, never a Python frame).
     ended = getattr(effect_queue.session_ended, "__code__", None)
     if ended is not None:
         codes[ended] = "effect_queue.session_ended"
     return codes
 
 
-def _watched(act, seen):
-    """`act`, recording which replaced bodies it entered into `seen`, and
-    returning ``(its result, the queue and K1 state after it)``."""
+def _watched(act, seen, records=None):
+    """`act`, recording which replaced bodies it entered into `seen` (and,
+    with `records`, a list, how far the K1 kernel's record count moved),
+    and returning ``(its result, the queue and K1 state after it)``."""
     def wrapped(w, mp):
         codes = _replaced_codes()
+        before = nc.counts()["k1_records"]
 
         def prof(frame, event, arg):
             if event == "call":
@@ -91,22 +90,23 @@ def _watched(act, seen):
         finally:
             sys.setprofile(old)
         st = _h.effect_drain_state()
+        if records is not None:
+            records.append(nc.counts()["k1_records"] - before)
         return (out, st["sessions"], st["depth"], st["draining"],
                 st["epoch"] - epoch, _h.combat_k1_depth())
     return wrapped
 
 
-def _pair(build, act, *, session=True, seed=0):
-    """Run the scene on both sides; assert equal; return the engine run."""
-    on_engine, on_oracle = set(), set()
-    want = fire_diff.run("engine", build, _watched(act, on_engine),
-                         seed=seed)
-    got = fire_diff.run("oracle", build, _watched(act, on_oracle), seed=seed)
-    assert got == want, fire_diff.first_difference(got, want)
+def _pair(name, build, act, *, session=True, seed=0):
+    """The engine run of the scene held to its recorded case `name` of
+    tests/fixtures/fire_glue_vectors.json.gz; the engine run."""
+    on_engine, records = set(), []
+    want = fire_vectors.run_case(
+        fire_vectors.FIRE_GLUE, "k1/" + name, build,
+        _watched(act, on_engine, records), seed=seed)
     assert on_engine == set(), on_engine
     if session:
-        assert {"_k1_compute_enter", "_k1_compute_exit", "_k1_clocks"} \
-            <= on_oracle, on_oracle
+        assert records[-1] > 0, records         # a K1 session ran
     return want
 
 
@@ -162,7 +162,7 @@ def test_idle_system_session_matches():
         nc.k1_system(ph, 0.0)
         nc.k1_system(ph, 0.0)
         return nc.counts()["k1_records"]
-    run = _pair(_world(), act)
+    run = _pair("idle_system_session", _world(), act)
     assert _result(run)[0] == ("int", 2)
 
 
@@ -179,7 +179,7 @@ def test_pending_push_and_free_are_drained_first():
         nc.defer_free()                         # a free naming nothing
         w.firer.GetPhaserSystem().StartFiring(w.target)
         return seen, len(nc.pending_frees()), len(nc.pending_pushes())
-    run = _pair(_world(), act)
+    run = _pair("pending_push_and_free", _world(), act)
     # Drained at the entry, before the session opened anything.
     assert _result(run)[0] == ([(("str", "queued"), ("int", 0), ("int", 0),
                                  ("int", 0))], ("int", 0), ("int", 0))
@@ -208,7 +208,8 @@ def test_stale_cannon_module_is_repushed():
         stale = _h.test_launch_cache()["stale"]
         pulse.StartFiring(w.target)
         return fresh, stale, _h.test_launch_cache()["stale"]
-    run = _pair(_world(kinds=("Vorcha", "Galaxy")), act)
+    run = _pair("stale_cannon_module", _world(kinds=("Vorcha", "Galaxy")),
+                act)
     assert _result(run)[0] == (("bool", True), ("bool", True),
                                ("bool", False))
 
@@ -223,7 +224,7 @@ def test_stale_part_slots_are_resolved():
         nc.k1_system(ph, 0.0)
         st = _h.test_part_state()
         return before, st["swept"] == nc.part_gen(), len(st["pending"])
-    run = _pair(_world(), act)
+    run = _pair("stale_part_slots", _world(), act)
     assert _result(run)[0] == (("bool", False), ("bool", True), ("int", 0))
 
 
@@ -250,7 +251,7 @@ def test_a_kernel_cleared_target_list_is_tidied_at_the_session_start():
             "_target_list_keep" in ph.__dict__)
         ph.StartFiring(None)
         return kept, cleared, "_target_list_keep" in ph.__dict__
-    run = _pair(_world(), act)
+    run = _pair("kernel_cleared_target_list", _world(), act)
     assert _result(run)[0] == (("bool", True),
                                (("bool", True), ("bool", True)),
                                ("bool", False))
@@ -291,7 +292,7 @@ def test_nested_session_from_a_delivery_matches():
                 App.ET_WEAPON_FIRED, None, name)
             _NESTED.remove(rec)
         return rec["done"], rec.get("inside"), rec.get("after")
-    run = _pair(_world(), act)
+    run = _pair("nested_session_from_a_delivery", _world(), act)
     done, inside, after = _result(run)[0]
     assert done == ("bool", True)
     # Delivered at the outer session's end: no K1 session open, draining.
@@ -367,7 +368,10 @@ def test_exception_mid_session_matches(where):
                 _h.combat_gil_probe_arm(False, 0, 0.0, -1)
         del bank
         return out
-    run = _pair(_world(), act)
+    # (No record-count check: the session raises before it records; the
+    # raise from inside it is the proof it ran.)
+    run = _pair("exception_mid_session/" + where, _world(), act,
+                session=False)
     out = _result(run)[0]
     assert out[0] == ("str", "raised")
     assert out[1] == ("str", "ValueError" if where == "body"
@@ -388,7 +392,9 @@ def test_reset_mid_session_matches():
         mp.setattr(sys, "stderr", _RaisingStderr(nc.reset))
         out = _raised(lambda: nc.k1_pump([_Ghost()], 0.2))
         return out, _k1_stack(), nc._h.combat_live()
-    run = _pair(_world(), act)
+    # (No record-count check: the reset inside the session zeroes the
+    # counts; the reset its body ran is the proof it ran.)
+    run = _pair("reset_mid_session", _world(), act, session=False)
     out, stack, enabled = _result(run)[0]
     assert out == (("str", "returned"),)
     assert stack == [] and enabled == ("bool", True)
@@ -413,7 +419,7 @@ def test_profiler_on_records_the_same_rows():
         finally:
             fp.set_enabled(False, native=False)
             fp.reset()
-    run = _pair(_world(), act)
+    run = _pair("profiler_on", _world(), act)
     rows = [r[0][1] for r in _result(run)[0]]
     assert "k1.compute" in rows and "k1.compute@gl.ai" in rows, rows
 
@@ -427,51 +433,41 @@ def test_no_row_system_is_a_logged_no_fire():
         nc.k1_system(loose, 0.0)
         nc.k1_system(loose, 0.0)
         return err.getvalue(), nc.counts()["k1_no_fire"]["no_row"]
-    run = _pair(_world(), act, session=False)
+    run = _pair("no_row_system", _world(), act, session=False)
     text, count = _result(run)[0]
     assert count == ("int", 2)
     assert text[1].count("no_fire no_row") == 1, text
 
 
-@pytest.mark.parametrize("side", ["engine", "oracle"])
-def test_a_session_before_configure_raises(side):
+def test_a_session_before_configure_raises():
     """Stage 7a (spec §2.4; our design): configure() runs in setup_sdk,
     before the first load, so the session no longer makes the mirror live
     itself. Before configure() each of its three entries raises, naming
     configure(), and the mirror stays unconfigured; the tractor's engage
     intent is written first, as before."""
-    from tests.helpers import start_firing_oracle
     nc._unconfigure()
     phasers = ws.PhaserSystem("Phasers")
     tractor = ws.TractorBeamSystem("Tractors")
     target = object()
-    with contextlib.ExitStack() as stack:
-        if side == "oracle":
-            stack.enter_context(start_firing_oracle.installed())
-        for call in (lambda: nc.k1_system(phasers, 0.0),
-                     lambda: nc.k1_tractor_start(tractor, target, None),
-                     lambda: nc._k1_entry([])):
-            with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
-                call()
+    for call in (lambda: nc.k1_system(phasers, 0.0),
+                 lambda: nc.k1_tractor_start(tractor, target, None),
+                 lambda: nc._k1_entry([])):
+        with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+            call()
     assert nc._h.combat_live() is False
     assert _sm.get(tractor, '_fire_held') is True and _sm.get(tractor, '_held_target') is target
 
 
-@pytest.mark.parametrize("side", ["engine", "oracle"])
-def test_the_flag_down_is_not_configured_on_either_side(side):
-    """Both sides test the flag the same way (Stage 7a Task 5, review L1):
-    THE LIVE FLAG (row_register.h; T20 slice 20-Z) is the C session's
-    require_configured and the oracle's `_require_live` alike, so with it
-    down both raise instead of running the session on one side only (a C
-    bool holds no truthy stand-in: tests/unit/test_native_enabled_is_true.py)."""
-    from tests.helpers import start_firing_oracle
+def test_the_flag_down_is_not_configured_on_either_side():
+    """THE LIVE FLAG (row_register.h; T20 slice 20-Z) is the C session's
+    require_configured (Stage 7a Task 5, review L1: the frozen Python
+    body's `_require_live` tested it the same way): with it down the
+    session raises instead of running (a C bool holds no truthy stand-in:
+    tests/unit/test_native_enabled_is_true.py)."""
     nc._unconfigure()
     phasers = ws.PhaserSystem("Phasers")
-    with contextlib.ExitStack() as stack:
-        if side == "oracle":
-            stack.enter_context(start_firing_oracle.installed())
-        with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
-            nc.k1_system(phasers, 0.0)
+    with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+        nc.k1_system(phasers, 0.0)
 
 
 def test_tractor_start_writes_intent_before_the_session():
@@ -498,7 +494,7 @@ def test_tractor_start_writes_intent_before_the_session():
                   nc.counts()["k1_no_fire"]["tractor_row"] - no_row)
         return (seen, list(_sm.get(tractor, '_target_list')), _sm.get(tractor, '_held_offset'),
                 raised, intent)
-    run = _pair(_world(tractor_on=True), act)
+    run = _pair("tractor_start_intent", _world(tractor_on=True), act)
     seen, targets, offset, raised, intent = _result(run)[0]
     assert seen == [(("bool", True), "Vorcha", ("pt", 1.0, 2.0, 3.0),
                      ("int", 0))]
@@ -534,8 +530,8 @@ def test_a_failing_clock_falls_back_to_the_python_clock():
         mp.setattr(App.g_kTimerManager, "GetGameTime", lambda: "not a time",
                    raising=False)
         w.firer.GetPhaserSystem().StartFiring(w.target)
-        return _glue.now()
-    run = _pair(_world(), act)
+        return _h.combat_k1_session_entry([])[2]          # the drift clock
+    run = _pair("failing_clock", _world(), act)
     assert _result(run)[0] == ("float", (0.0).hex())
 
 
@@ -614,7 +610,9 @@ def test_the_session_reads_the_game_clock_not_a_patch(monkeypatch):
     assert App.g_kUtopiaModule.GetGameTime() == 100.5
     monkeypatch.setattr(ws, "_game_time", lambda: 7.0)
     t, use_memo, drift = _h.combat_k1_session_entry([])
-    assert (t, use_memo, drift) == (100.5, False, _glue.now())
+    # The drift clock: the shim's timer manager has no GetGameTime, so 0.0
+    # (kernel_session.h drift_now).
+    assert (t, use_memo, drift) == (100.5, False, 0.0)
 
 
 def test_the_k1_session_body_runs_under_engine(monkeypatch):

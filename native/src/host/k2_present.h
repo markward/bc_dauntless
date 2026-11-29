@@ -28,7 +28,7 @@
 //             the "fallback" tier, the emitter on "origin", the bubble entry
 //             on "bubble" (THE BLOCKER), else the traced point;
 //   tick_damage = _phaser_damage_for_tick (the deleted host_loop function;
-//             tests/helpers/oracle_k2.py keeps its text)(bank._max_damage,
+//             its runs: tests/fixtures/k2_kernel_vectors.json.gz)(bank._max_damage,
 //             bank._max_damage_distance, dist, dt) *
 //             PHASER_INTENSITY_SCALE[level] (dt the session's, level the
 //             system's _power_level taken at contact time); radius =

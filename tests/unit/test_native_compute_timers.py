@@ -230,21 +230,24 @@ def test_compute_rows_nest_under_their_parents(monkeypatch, _assets):
         [(0.0, 0)] * KERNELS
 
 
-def test_only_k1_compute_rows_in_the_oracle_arm(monkeypatch, _assets):
-    """In the oracle arm (k1_fight.ORACLE) K0, K2, K3 and K4 are run by
-    their frozen Python oracles, so they record no compute row; fire
-    control is native in every arm (fire control native only, M9), so K1's
-    rows still appear: a row is recorded by the kernel that ran, only."""
-    from tests.helpers import k1_fight as k1d
-    frames = _fight(monkeypatch, k1d.ORACLE)
-    seen = set()
-    for raw, _ in frames:
-        seen |= _compute_rows(raw)
-    assert frames and seen, seen
-    assert all(name.partition("@")[0] == "k1.compute" for name in seen), \
-        sorted(seen)
-    assert [_h.combat_compute_take(k) for k in range(KERNELS)] == \
-        [(0.0, 0)] * KERNELS
+def test_a_session_whose_kernel_never_computed_records_no_row():
+    """A row is recorded by a kernel that computed, only: a K1 session that
+    took nothing (0 calls) leaves no `k1.compute` row, while one that took
+    a call leaves its row. (Hygiene slice 2.3: the claim the deleted
+    oracle-arm test made with K0, K2, K3 and K4 never run.)"""
+    fp.set_enabled(True, native=False)
+    fp.begin_frame()
+    fp.mark("sim")
+    with fp.scope("cb.held_weapons"):
+        _h.test_k1_compute(True)
+        _h.test_k1_compute(False, (0.0, 0))
+    with fp.scope("cb.phasers"):
+        _h.test_k1_compute(True)
+        _h.test_k1_compute(False, (0.25, 1))
+    fp.end_frame()
+    assert "k1.compute" not in fp._last_raw, fp._last_raw
+    assert fp._last_raw["k1.compute@cb.phasers"] == pytest.approx(0.25)
+    assert _h.test_k1_compute_stack() == []
 
 
 def test_the_c_compute_rows_are_the_profilers_rows():

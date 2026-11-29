@@ -22,6 +22,7 @@
 #include "mesh_queries.h"
 #include "presentation_observer.h"
 #include "scenegraph/instance.h"
+#include "store_offmain.h"
 #include "vfx_bindings.h"
 #include "vfx_tables.h"
 
@@ -261,7 +262,16 @@ void set_constants(double intensity, double default_radius, std::array<double, 3
 }
 
 void install(py::module_& m) {
-    m.def("combat_k2_present_constants", &set_constants,
+    // THE MAIN-THREAD RULE first (CPA-53; the hygiene phase's slice 1.2):
+    // the constants are read by every K2 drain's presentation. The C
+    // driver (kernel_drivers.cc send_present_constants) calls the body after
+    // its own check.
+    m.def("combat_k2_present_constants",
+          [](double intensity, double default_radius, std::array<double, 3> scale,
+             std::int64_t severity_hull) {
+              dauntless::host::store_offmain::require_main("combat_k2_present_constants");
+              set_constants(intensity, default_radius, scale, severity_hull);
+          },
           py::arg("intensity"), py::arg("default_radius"), py::arg("scale"),
           py::arg("severity_hull"),
           "The drain's presentation constants (k2_present.h), each Python's "

@@ -1,9 +1,9 @@
-"""K2 beams are bit-identical to the frozen Python `cb.phasers` step
-(tests/helpers/oracle_k2.py) in a fight with REAL render instances (native
-combat phase 2, Task 6; plan
+"""K2 beams are bit-identical to the frozen Python `cb.phasers` step in a
+fight with REAL render instances (native combat phase 2, Task 6; plan
 docs/superpowers/plans/2026-10-31-native-combat-k2-beams.md; spec §7; map
 §8.3.1; native App layer Stage 3b, Task 5: the reference arm is the
-oracles').
+oracles'; hygiene slice 2.3: its fights are recorded vectors,
+tests/fixtures/fight_k2_vectors.json.gz, recorded at 2f384da93).
 
 The 1a/1b differentials are headless: `ship_instances` is None, so every
 beam lands on its aim point (no hull trace, no sphere tier), and no hull box
@@ -17,10 +17,10 @@ instance, seeds its radius from the model and caches its shield hull box
 TrackedInstances, so K2 traces natively through the renderer's own compiled
 trace.
 
-Two fresh loads -- the reference (the oracle arm, ``k1_fight.ORACLE``:
-native combat on, with K0, K2, K3 and K4 run by their frozen oracles,
-tests/helpers/oracle_k*.py, where the engine runs the kernels) and native --
-get the same seeded stream of public operations: fire, re-target,
+A fresh load, native, is held to the recorded fight of the reference (K0,
+K2, K3 and K4 run by their frozen oracles where the engine runs the
+kernels), which had the same seeded stream of public operations: fire,
+re-target,
 stop, single fire, systems off and on, damaged banks, ships moved and
 turned, shields off and on, cloaks started and stopped, a subsystem locked on
 a ship OTHER than the one fired at, Manual Aim on, moved and off, banks lit
@@ -35,22 +35,23 @@ beat (a lock astern, mid-beam: the partial pulse); a phaser system off for a
 stretch.
 
 RENDER SYNC. The trace reads `g_world` as last synced, not the sim pose
-(map §1.4, §8.3.9). Both arms sync at the same point of the same frame
+(map §1.4, §8.3.9). Every arm synced at the same point of the same frame
 sequence: at the top of each frame every realized ship's instance is set to
 host_loop's own `_ship_world_matrix` (what the realize path pushes); the
 ops that follow in that frame (moves, turns) are seen by the sim at once but
 by the trace only at the next frame's sync, so the trace runs on a stale
 pose for the rest of the frame, as it does live in a catch-up frame.
 
-After every tick the two arms compare (floats by .hex(), every other value
-with its type): every phaser bank's `_dwell`, `_firing`, `_target` and
+After every tick the native arm is held to the recorded reference (floats
+by .hex(), every other value with its type; the trace is _trace's): every phaser bank's `_dwell`, `_firing`, `_target` and
 `_beam_on_countdown`; every phaser system's held-fire state; every ship's
 death flag, hull condition and six shield faces; the ordered call log of
 every bank and phaser-system StopFiring that runs with a bank firing (an
 idle one is logged writes, round trips Tasks 2-3), every resting
 contact's inputs (the deleted hit_feedback.beam_contact's arguments, and
-the shields_block it acted on, from the oracle's rest_contact hook and the
-native drain's "k2_rest" report: k3_fight.spy_rest_contacts; a shielded one
+the shields_block it acted on, from the native drain's "k2_rest" report
+(the recording's from the oracle's rest_contact hook):
+k3_fight.spy_rest_contacts; a shielded one
 stands out of the compare), every hit VFX spawn and shield hit the hits
 make (the presentation, round trips Task 5; per tick as a multiset, since
 K2 presents resting contacts after the step's last record -- spec
@@ -111,12 +112,11 @@ from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers import effect_split, headless_mission  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
-from tests.helpers.k1_fight import (  # noqa: E402
-    ORACLE, install_oracles, native_damage_done)
 from tests.helpers.k3_fight import (  # noqa: E402
-    capture_native_shield_hits, compare_calls, contact_row, presented,
+    capture_native_shield_hits, contact_row, presented,
     spy_hits, spy_presentation, spy_rest_contacts)
 from tests.helpers import event_posts  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 from tests.helpers import ship_members
 from tests.helpers.driver_hooks import hook as _driver_hook
 
@@ -232,8 +232,8 @@ def _k1_stop() -> bool:
     Task 4 too. They log those, a firing bank's included, and queue its
     LOOP_STOP (no Python call natively), so the compared call log leaves
     them to the per-tick record and the queued list (a stop Python makes
-    there in the native arm -- a ship or weapon a kernel hands back -- is
-    left out in both arms alike)."""
+    there -- a ship or weapon a kernel hands back -- is left out of the
+    log, as it was when the recorded reference ran)."""
     f = sys._getframe(2)
     while f is not None:
         if f.f_code.co_name in ("_pump_held_weapons", "update_weapons",
@@ -379,8 +379,6 @@ class _Scene:
         step_memo.forget()
         nc.configure(env)
         self.native = env is ON
-        if env is ORACLE:
-            install_oracles(mp)
         self.systems = [s.GetPhaserSystem() for s in self.ships
                         if s.GetPhaserSystem() is not None]
         self.banks = [g.GetWeapon(i) for g in self.systems
@@ -452,7 +450,7 @@ class _Scene:
             # rest_contact hook, the native drain's "k2_rest" report;
             # k3_fight.spy_rest_contacts). A shielded contact on a target
             # with an instance id is a ShieldedContact: left out of the
-            # compare in both arms.
+            # compared log (as in the recorded reference).
             self.calls.append(contact_row((
                 "beam_contact", self.tick, self.label(kw["ship"]),
                 self.label(kw["source"]), _t(kw["point"]), _t(kw["normal"]),
@@ -855,9 +853,7 @@ class _Scene:
 
     def run(self, ops, ticks_per_frame, ticks=TICKS, before_tick=None):
         # The fight's damage only (Stage 7a: reset() keeps the mirror live,
-        # so the load's and realize's own condition writes count natively
-        # in both arms; the oracle arm's "native chain did nothing" is the
-        # fight's, as tests/helpers/k1_fight.py counts it).
+        # so the load's and realize's own condition writes count natively).
         dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         instances = self.session.ship_instances
@@ -912,50 +908,64 @@ OPS = (("fire",) * 8 + ("lock_other",) * 3 + ("light",) * 3
           "move", "face", "turn", "turn"))
 
 
-def _compare(ref, nat):
-    assert len(ref.log) == len(nat.log)
-    for tick, (a, b) in enumerate(zip(ref.log, nat.log), start=1):
-        assert len(a) == len(b)
-        for x, y in zip(a, b):
-            assert x == y, "tick %d differs:\n python %r\n native %r" % (
-                tick, x, y)
-    compare_calls(ref.calls, nat.calls)
-    for i, (x, y) in enumerate(zip(ref.events, nat.events)):
-        assert x == y, "event %d differs:\n python %r\n native %r" % (i, x, y)
-    assert len(ref.events) == len(nat.events)
-    effect_split.compare(ref.queued, nat.queued)
-    # Both arms delivered their weapon events at the tick boundary: native
-    # combat is on in both, the oracles' steps inside the tick's scope as
-    # the kernels are.
-    for arm in (ref, nat):
-        e = arm.effects
-        assert e["delivered"] > e["damage"], e
-        assert e["skipped_gone"] == e["failed"] == 0, e
-        assert arm.scopes.opened > 0, arm.scopes.opened
-    assert ref.counts.get("k2_records", 0) == 0, ref.counts
-    # The reference's damage was Python's: the native hit and DamageSystem
-    # did nothing there (install_oracles makes their entries refuse).
-    assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
+def _trace(scene):
+    """What the comparison compared of one arm, as a fight_vectors.Trace:
+    the per-tick record, the calls (compare_calls' view), the event log,
+    the queued rows. The scene fires no owned watcher
+    (effect_split.Queued.assert_observed)."""
+    scene.queued.assert_observed(owned=False)
+    tr = fv.Trace()
+    tr.per_tick("row", scene.log)
+    tr.calls(scene.calls)
+    tr.stream("events", scene.events, 3)
+    tr.stream("queued", scene.queued.rows, 3)
+    return tr
+
+
+def _check_arm(arm):
+    """The arm delivered its weapon events at the tick boundary."""
+    e = arm.effects
+    assert e["delivered"] > e["damage"], e
+    assert e["skipped_gone"] == e["failed"] == 0, e
+    assert arm.scopes.opened > 0, arm.scopes.opened
+
+
+def _fight(monkeypatch, r, env, ticks_per_frame, ops, ticks, before_tick,
+           setup):
+    with monkeypatch.context() as mp:
+        scene = _Scene(mp, r, env)
+        try:
+            if setup is not None:
+                setup(scene, mp)
+            return scene.run(ops, ticks_per_frame, ticks=ticks,
+                             before_tick=before_tick)
+        finally:
+            scene.close()
+
+
+def _native(monkeypatch, r, case, ticks_per_frame, ops=OPS, ticks=TICKS,
+            before_tick=None, setup=None, extra=None):
+    """The native fight, held to `case` of
+    tests/fixtures/fight_k2_vectors.json.gz: the reference arm's fight (the
+    kernels' frozen oracles) recorded at 2f384da93 while the two agreed
+    (tests/helpers/fight_vectors.py; replay only). `extra(scene)`: more
+    values the case holds, read after the fight."""
+    got = {}
+
+    def live():
+        got["nat"] = _fight(monkeypatch, r, ON, ticks_per_frame, ops, ticks,
+                            before_tick, setup)
+        tr = _trace(got["nat"])
+        if extra is not None:
+            tr.at_end("extra", extra(got["nat"]))
+        return tr
+
+    fv.hold("k2", case, live)
+    nat = got["nat"]
+    _check_arm(nat)
     assert nat.counts["k2_records"] > 0, nat.counts
     assert not any(nat.counts["k2_refusals"].values()), nat.counts
-
-
-def _both(monkeypatch, r, ticks_per_frame, ops=OPS, ticks=TICKS,
-          before_tick=None, setup=None):
-    runs = []
-    for env in (ORACLE, ON):
-        with monkeypatch.context() as mp:
-            scene = _Scene(mp, r, env)
-            try:
-                if setup is not None:
-                    setup(scene, mp)
-                runs.append(scene.run(ops, ticks_per_frame, ticks=ticks,
-                                      before_tick=before_tick))
-            finally:
-                scene.close()
-    ref, nat = runs
-    _compare(ref, nat)
-    return ref, nat
+    return nat
 
 
 def _calls(scene, kind):
@@ -965,20 +975,21 @@ def _calls(scene, kind):
 # ── The differential ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_k2_matches_the_oracle_with_real_instances(monkeypatch, host,
+def test_k2_holds_its_recorded_fight_with_real_instances(monkeypatch, host,
                                                    ticks_per_frame):
     t0 = time.perf_counter()
-    ref, nat = _both(monkeypatch, host, ticks_per_frame)
+    nat = _native(monkeypatch, host, "host/tpf%d" % ticks_per_frame,
+                  ticks_per_frame)
     # Firing banks were stopped, and their loop stops compared.
-    assert effect_split.stops(ref.queued) > 0, ref.queued.rows[:20]
+    assert effect_split.stops(nat.queued) > 0, nat.queued.rows[:20]
     elapsed = time.perf_counter() - t0
     n = nat.tally.n
     reasons = nat.counts["k2_refusals"]
-    print("\nk2 host differential (tpf=%d): %.1f s for 2 x %d ticks; "
+    print("\nk2 host differential (tpf=%d): %.1f s for %d ticks; "
           "records %r; presentation calls %d (vfx %d, shield hits %d); "
           "counts %r" % (ticks_per_frame, elapsed, TICKS, n,
-                         presented(ref.calls), len(_calls(ref, "vfx")),
-                         len(_calls(ref, "shield_hit")), nat.counts))
+                         presented(nat.calls), len(_calls(nat, "vfx")),
+                         len(_calls(nat, "shield_hit")), nat.counts))
     # K0 stepped the weapons on the native arm (no override guard: the
     # StopFiring spies are not honoured; see record()), refusing nothing.
     assert nat.counts["k0_steps"] > 0, nat.counts
@@ -1024,8 +1035,8 @@ def test_k2_matches_the_oracle_with_real_instances(monkeypatch, host,
     logged = nat.counts["k1_logged"]
     assert logged["walk_start"] > 0 and logged["beam_sustain"] > 0, logged
     # The presentation was compared, shield hits and hull VFX both.
-    assert _calls(ref, "shield_hit") and _calls(ref, "vfx"), presented(
-        ref.calls)
+    assert _calls(nat, "shield_hit") and _calls(nat, "vfx"), presented(
+        nat.calls)
     # The posed ship and the lock on it: native (posed parts, Task 4; they
     # were posed_ship and ASK aim_point before).
     assert reasons["part_stale"] == 0, reasons
@@ -1035,12 +1046,12 @@ def test_k2_matches_the_oracle_with_real_instances(monkeypatch, host,
     assert n.get("point_blank", 0) > 0, n         # the F7 rig
     assert n.get("reversed_arc", 0) > 0, n        # the F8 rig
     # ... and the effects reached the world.
-    assert _calls(ref, "hit_present") and _calls(ref, "beam_contact")
-    hits = [e for e in ref.events if e[0] == App.ET_WEAPON_HIT]
+    assert _calls(nat, "hit_present") and _calls(nat, "beam_contact")
+    hits = [e for e in nat.events if e[0] == App.ET_WEAPON_HIT]
     assert hits and all(e[4] is not None for e in hits)
 
 
-def test_no_host_bindings_matches_the_oracle(monkeypatch, host):
+def test_no_host_bindings_holds_its_recorded_fight(monkeypatch, host):
     """host_io._h None (Ruling C2, item 3) with REAL instances: Python's
     ray_trace_mesh then traces nothing, so every beam on a realized hull
     takes the sphere tier, though the kernel's installed hooks could still
@@ -1051,7 +1062,8 @@ def test_no_host_bindings_matches_the_oracle(monkeypatch, host):
     def setup(scene, mp):
         mp.setattr(host_io, "_h", None)
 
-    ref, nat = _both(monkeypatch, host, 4, ticks=300, setup=setup)
+    nat = _native(monkeypatch, host, "no_host_bindings", 4, ticks=300,
+                  setup=setup)
     n = nat.tally.n
     assert n.get("tier:sphere", 0) > 0 and n.get("tier:mesh", 0) == 0, n
 
@@ -1138,18 +1150,25 @@ def test_handler_kills_target_mid_volley(monkeypatch, host):
             _HANDLER.clear()
         mp.setattr(scene, "close", lambda _c=scene.close: (remove(), _c()))
 
-    ref, nat = _both(monkeypatch, host, 4, ops=ops, ticks=KILL_AT + 60,
-                     before_tick=before_tick, setup=setup)
-    py, native = stats
-    assert native == py and "changed" in py and "killed" in py, stats
+    def extra(scene):
+        # The handler's tallies and the banks still on the dead target,
+        # this arm's (the comparison held them alike in both arms).
+        return {"handler": stats[-1],
+                "on_dead": {n: on_dead.get((scene.native, n))
+                            for n in (1, 2)}}
+
+    nat = _native(monkeypatch, host, "handler_kill", 4, ops=ops,
+                  ticks=KILL_AT + 60, before_tick=before_tick, setup=setup,
+                  extra=extra)
+    native = stats[-1]
+    assert "changed" in native and "killed" in native, stats
     # Work followed each handler in the same step.
     for kind, key in (("handler_change", "changed"),
                       ("handler_kill", "killed")):
-        i = next(i for i, c in enumerate(ref.calls) if c[0] == kind)
-        assert ref.calls[i + 1][1] == py[key], ref.calls[i:i + 3]
+        i = next(i for i, c in enumerate(nat.calls) if c[0] == kind)
+        assert nat.calls[i + 1][1] == native[key], nat.calls[i:i + 3]
     # The kill lands at the boundary (native damage M2, M5), so no bank
     # meets a target dying mid-walk any more: the banks still on it begin
-    # the next step firing and that step stops them, in both arms.
-    for native in (False, True):
-        assert on_dead[native, 1] > 0 and on_dead[native, 2] == 0, on_dead
-    assert ref.ship(KILL_TARGET).IsDead()
+    # the next step firing and that step stops them.
+    assert on_dead[True, 1] > 0 and on_dead[True, 2] == 0, on_dead
+    assert nat.ship(KILL_TARGET).IsDead()

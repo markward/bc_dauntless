@@ -3,14 +3,15 @@ reference for every NON-kernel caller (native damage, Task 3; spec
 docs/superpowers/specs/2026-11-02-native-damage-design.md §3 goals 1, 4, 5,
 §4.1-4.2).
 
-Two fresh worlds, native combat on in both -- the Python reference (the
-engine's live Python damage path: ``native_combat.apply_hit`` and
-``damage_system`` stand aside, so every call takes the body that answers a
-call the native chain refuses -- the condition write is native in both arms
-since C runtime phase 2 Task 9 -- spec 2026-11-13-native-
-app-stage3b-weapons-design.md §4.5; Stage 3b, Task 5: no longer
-``DAUNTLESS_NATIVE_COMBAT=0``) and native -- run the same script of steps,
-each step one tick: its calls, then the tick boundary
+A fresh world, native, runs a script of steps and is held to the recorded
+run of the Python reference (hygiene slice 2.3:
+tests/fixtures/fight_damage_vectors.json.gz, recorded at 2f384da93; the
+reference was the Python damage path: ``native_combat.apply_hit`` and
+``damage_system`` stood aside, so every call took the body that answers a
+call the native chain refuses -- the condition write native in both since
+C runtime phase 2 Task 9 -- spec 2026-11-13-native-
+app-stage3b-weapons-design.md §4.5), each step one tick: its calls, then
+the tick boundary
 (``effect_queue.boundary``). The callers are the real ones: ``combat.apply_hit`` called directly (weapon, collision and
 splash keyword shapes), ``AddDamage``, the death splash at its SPLASH delivery
 (a chain: one death's splash kills a neighbour, whose splash lands too),
@@ -32,10 +33,9 @@ SetMaxShields, SetCurrentShields, the charge tick's ramp refresh, the
 offline drain, the regen; the direct ApplyDamage went with C runtime phase 2
 Task 12, its face write the hit's own) run between hits, so a writer whose
 mirror push is missing feeds the native hit a stale face. The Python
-reference arm's hit is the frozen oracle of the deleted combat._apply_hit
-(tests/helpers/oracle_apply_hit.py).
+reference arm's hit was the frozen oracle of the deleted combat._apply_hit.
 
-After every step it compares, by ``.hex()``: every subsystem's condition,
+After every step it holds, by ``.hex()``: every subsystem's condition,
 threshold state and watcher values, every face charge and ramp fraction,
 each ship's ``_dying`` and ``_dead`` and every repair queue; and every
 damage-kind entry delivered in that step, kind by kind, in order, each
@@ -72,15 +72,13 @@ from engine.appc.subsystems import (HullSubsystem, ImpulseEngineSubsystem,
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.subsystem_stage import tick_subsystem, tick_subsystems
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_effect_post_typed"),
     reason="native combat bindings not built")
 
-#: The reference: native combat on, the native hit and condition chain
-#: standing aside (see _World). A distinct object: arms are told apart by
-#: identity.
-PYTHON_DAMAGE = {}
+#: The native world's configure() environment.
 ON = {}
 SEED = 20261102
 SET_NAME = "NativeDamageDifferential"
@@ -226,18 +224,6 @@ class _World:
         self.player = self.ships["Player"]
         nc.configure(env)
         self.native = env is ON
-        if env is PYTHON_DAMAGE:
-            # The native hit and DamageSystem refuse every call: the engine
-            # runs their Python bodies, the path a refused call takes (spec
-            # §4.5). A condition write and SetMaxCondition have no Python
-            # body since C runtime phase 2 Task 9 (the condition-setter
-            # fallbacks are deleted): both arms write conditions through the
-            # one native chain, so this compares the hit and DamageSystem.
-            # The hit's reference is the frozen oracle of the deleted
-            # combat._apply_hit (tests/helpers/oracle_apply_hit.py; C
-            # runtime phase 2 Task 12).
-            from tests.helpers import oracle_apply_hit
-            oracle_apply_hit.install(mp)
         self.labels = {}
         self.held = []
         self.rows = []
@@ -483,10 +469,13 @@ def _sqrt_edge(w):
     with the catchment's edge r_sub + r_hit exactly at the larger: under one
     the sensors overlap, under the other they do not."""
     import math
-    from tests.helpers.oracle_subsystem_mount import subsystem_world_position
+    import _dauntless_host
     ship = w.ships["Delta"]
     sensor = _sub(w, "Delta", "Sensors")
-    hw = subsystem_world_position(sensor, ship)
+    # The sensors' world mount: THE MOUNT's production binding (the deleted
+    # Python mount until hygiene slice 2.9; the recorded vectors hold the
+    # scene to the same bits).
+    hw = _dauntless_host.subsystem_world_position(sensor, ship)
     r_sub = sensor.GetRadius()
     rng = random.Random(5)
     while True:
@@ -632,37 +621,50 @@ def _arm(monkeypatch, env):
         return w
 
 
-def test_native_damage_matches_python_for_every_non_kernel_caller(
+def _trace(w):
+    """What the comparison compared of one arm, as a fight_vectors.Trace
+    by step (a step is a tick): its name and record, and the damage-kind
+    entries delivered in it, in order."""
+    index = {name: i + 1 for i, (name, _row) in enumerate(w.rows)}
+    tr = fv.Trace()
+    tr.per_tick("row", w.rows)
+    tr.stream("entries", w.entries, lambda e: index[e[0]])
+    tr.at_end("blasts", _blasts(w))
+    return tr
+
+
+def _blasts(w):
+    """The deaths' blasts swallowed (a ship with no ShipProperty makes the
+    SDK's GetDeathExplosionSound raise, which the cascade swallows)."""
+    return {k: n for k, n in w.swallowed.items()
+            if k[0] == "death cascade blast"}
+
+
+def test_native_damage_holds_its_recording_for_every_non_kernel_caller(
         monkeypatch):
-    ref = _arm(monkeypatch, PYTHON_DAMAGE)
-    nat = _arm(monkeypatch, ON)
-    assert [n for n, _ in ref.rows] == [n for n, _ in nat.rows]
-    for (name, a), (_n, b) in zip(ref.rows, nat.rows):
-        assert a == b, "state differs after step %r" % name
-    for name, _ in ref.rows:
-        a = [e for e in ref.entries if e[0] == name]
-        b = [e for e in nat.entries if e[0] == name]
-        assert a == b, "delivered entries differ in step %r" % name
+    got = {}
+
+    def live():
+        got["nat"] = _arm(monkeypatch, ON)
+        return _trace(got["nat"])
+
+    # tests/fixtures/fight_damage_vectors.json.gz: the Python damage arm's
+    # run (the frozen oracle of the deleted combat._apply_hit) recorded at
+    # 2f384da93 while the two agreed (tests/helpers/fight_vectors.py;
+    # replay only).
+    fv.hold("damage", "every_non_kernel_caller", live)
+    nat = got["nat"]
+    assert [n for n, _ in nat.rows] == [n for n, _ in STEPS]
     # The script reached what it claims to.
-    kinds = {k for _s, k, _o in ref.entries}
+    kinds = {k for _s, k, _o in nat.entries}
     assert kinds == set(eq.KIND_NAMES[k] for k in eq.DAMAGE_KINDS), kinds
-    deaths = [o for s, k, o in ref.entries if k == "SPLASH"]
+    deaths = [o for s, k, o in nat.entries if k == "SPLASH"]
     assert len(deaths) >= 2, "the splash chain killed a second ship"
-    # The reference never reached the native hit or DamageSystem (its
-    # condition writes are the native chain's: C runtime phase 2 Task 9).
-    counts = ref.damage_counts
-    for key in ("hits", "damage_systems"):
-        assert counts.get(key, 0) == 0, counts
-    assert counts.get("conditions", 0) > 0, counts
     # The native chain ran, for every caller, and never handed back.
     counts = nat.damage_counts
     assert counts.get("hits", 0) > 0, counts
     assert counts.get("conditions", 0) > 0, counts
     assert counts.get("damage_systems", 0) > 0, counts
     assert counts.get("fallbacks", 0) == 0, counts
-    # The deaths' blasts ran to the end. A ship with no ShipProperty makes
-    # the SDK's GetDeathExplosionSound raise, which the cascade swallows.
-    for arm in (ref, nat):
-        blasts = {k: n for k, n in arm.swallowed.items()
-                  if k[0] == "death cascade blast"}
-        assert not blasts, blasts
+    # The deaths' blasts ran to the end.
+    assert not _blasts(nat), _blasts(nat)

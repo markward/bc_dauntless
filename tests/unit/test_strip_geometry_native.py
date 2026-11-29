@@ -1,5 +1,7 @@
-"""ShipSubsystem's strip geometry against its frozen Python (T20 slice 20-Z2
-A6; tests/helpers/oracle_strip_geometry.py).
+"""ShipSubsystem's strip geometry against its frozen Python's recorded answers
+(T20 slice 20-Z2 A6; the frozen copy, tests/helpers/oracle_strip_geometry.py,
+is deleted by hygiene slice 2.5: its answers to these seeded inputs are this
+file's cases of tests/fixtures/weapon_geometry_vectors.json.gz).
 
 `_strip_emit_position(target)` (the point on a phaser strip a beam leaves
 from) and `_emitter_world_position()` (THE MOUNT) are compared with the
@@ -16,12 +18,44 @@ import random
 import pytest
 
 from engine.appc.math import TGMatrix3, TGPoint3
-from tests.helpers import oracle_strip_geometry as oracle
 from tests.helpers import sub_members as _sm
 from tests.unit.test_native_beam_geometry import (  # noqa: F401 (fixtures)
     NAN, SEED, _hx, _mount_random, _place, _switch, world)
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_strip_geometry_native.py::"
+    "test_the_strip_and_the_mount_are_the_recorded_ones":
+        "test_strip_geometry_native.py::"
+        "test_the_strip_and_the_mount_are_the_frozen_python",
+})
+
 CASES = 1500
+
+# ── The frozen oracle's answers, recorded (hygiene slice 2.5) ──────────────
+# Each `_want("<name>")` is the deleted frozen oracle's answer to that call,
+# recorded (92038ae6f, at 31ce25623): the next one this test's case of
+# tests/fixtures/weapon_geometry_vectors.json.gz holds (tests/helpers/beam_vectors.py
+# Wants); the C answer is held to it by the test's own assertion.
+
+_WANTS = []
+
+
+@pytest.fixture(autouse=True)
+def _oracle_answers(request):
+    from tests.helpers import beam_vectors as bv
+    from tests.helpers import contract_vectors as cv
+    # Closed only if the test passed (a failed one said why: one
+    # report; a skipped or xfailed one asked an unknown part).
+    yield from cv.stream(request, _WANTS, bv.Wants("weapon_geometry"))
+
+
+def _want(label, fn=None):
+    return _WANTS[-1](label, fn)
+
 
 
 def _cases(w, rng):
@@ -43,7 +77,7 @@ def _cases(w, rng):
             lo, hi = -math.pi, math.pi
         _sm.put(bank, _arc_width_lo=lo)
         _sm.put(bank, _arc_width_hi=hi)
-        centre = oracle._emitter_world_position(bank)
+        centre = _want("_emitter_world_position")
         tw = TGPoint3(*(rng.uniform(-2000.0, 2000.0) for _ in range(3)))
         if mode == 7:                    # exactly the centre
             tw = TGPoint3(centre.x, centre.y, centre.z)
@@ -52,7 +86,7 @@ def _cases(w, rng):
         yield mode, bank, tw
 
 
-def test_the_strip_and_the_mount_are_the_frozen_python(world):
+def test_the_strip_and_the_mount_are_the_recorded_ones(world):
     w, rng = world, random.Random(SEED + 7)
     seen = set()
     for mode, bank, tw in _cases(w, rng):
@@ -63,9 +97,9 @@ def test_the_strip_and_the_mount_are_the_frozen_python(world):
             _sm.put(bank, _parent_subsystem=None)
         try:
             got = bank._strip_emit_position(tw)
-            want = oracle._strip_emit_position(bank, tw)
+            want = _want("_strip_emit_position")
             got_mount = bank._emitter_world_position()
-            want_mount = oracle._emitter_world_position(bank)
+            want_mount = _want("_emitter_world_position")
         finally:
             if mode == 9:
                 _sm.put(bank, _parent_ship=parent)
@@ -108,6 +142,6 @@ def test_a_zero_length_strip_answers_the_mount_itself(world):
     for length in (0.0, -0.0):
         _sm.put(bank, _length=length)
         got = bank._strip_emit_position(tw)
-        want = oracle._strip_emit_position(bank, tw)
+        want = _want("_strip_emit_position")
         assert _hx(got) == _hx(want), length
         assert "-" in _hx(got)[0], _hx(got)       # the -0.0 kept

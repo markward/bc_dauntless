@@ -11,9 +11,9 @@ NOT covered here, because it is no longer true: a ship that has simply never
 been sent to alert. Shields default ON — see
 tests/unit/test_shields_default_on.py.
 
-Companion to test_apply_hit_routing.py — those fakes don't implement
-IsOn() so they default to on; this file uses a real ShieldSubsystem so
-the IsOn gate is exercised end-to-end.
+Companion to test_apply_hit_routing.py, whose generators are on; this
+file turns a real ShieldSubsystem off so the IsOn gate is exercised
+end-to-end.
 """
 import sys
 import types

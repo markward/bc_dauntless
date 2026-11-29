@@ -1,7 +1,10 @@
 """debris_chunk.spawn is C (T20 slice 20-R1; native/src/host/debris_chunks.h
 THE SPAWN FROM A PARENT): the deleted Python body (tests/helpers/
-debris_spawn_oracle.py, frozen) is the specification, diffed record for
-record and draw for draw on the C game stream.
+debris_spawn_oracle.py, frozen, deleted since) is the specification: its
+records and the game stream's state after its draws were recorded as
+tests/fixtures/debris_spawn_vectors.json.gz (one stream per test,
+tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice 2.12), and
+the C spawn is held to them record for record and draw for draw.
 """
 import pytest
 
@@ -9,9 +12,25 @@ import _dauntless_host as _h
 
 from engine.appc import collision_state
 from engine.appc.math import TGMatrix3, TGPoint3
-from tests.helpers import debris_spawn_oracle as oracle
+from tests.helpers import answer_stream as ans
 from tests.helpers.chunk_parent import chunk_parent
 from tests.helpers.viewed_set import release_viewed_set
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_debris_spawn_native.py::"
+    "test_spawn_is_the_recorded_spawn_record_for_record":
+        "test_debris_spawn_native.py::"
+        "test_spawn_is_the_deleted_python_record_for_record",
+})
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "debris_spawn", "spawn")
 
 
 @pytest.fixture(autouse=True)
@@ -37,12 +56,17 @@ def _hex(v):
 
 
 def _record(chunk, parent, iid):
-    """Everything spawn decided: the record (its ObjID apart), the dict's
-    Python-object slots, the disabled ids, the containing set."""
+    """Everything spawn decided: the record (its ObjID apart, its set's
+    handle as whether it is the parent's set: both are process history),
+    the dict's Python-object slots, the disabled ids, the containing
+    set."""
     row = list(_h.chunk_row(chunk))
     obj_id = row.pop(8)
+    set_handle = row.pop(8)
     d = chunk.__dict__
-    return (_hex(tuple(row)), list(d), d["iid"] is iid, type(chunk),
+    return (_hex(tuple(row)),
+            set_handle == _h.handle_of(parent.GetContainingSet()),
+            list(d), d["iid"] is iid, type(chunk),
             d["_origin_ref"]() is parent,
             d["_cset"] is parent.GetContainingSet(),
             sorted(collision_state.disabled_ids(chunk)) == [parent.GetObjID()],
@@ -67,21 +91,19 @@ _CASES = [
 
 
 @pytest.mark.parametrize("case", range(len(_CASES)))
-def test_spawn_is_the_deleted_python_record_for_record(case):
+def test_spawn_is_the_recorded_spawn_record_for_record(case):
     from engine.appc import debris_chunk
     loc, vel, ang, scale, cells, centroid, radius, mass, total = _CASES[case]
-    out = []
-    for spawn in (oracle.spawn, debris_chunk.spawn):
-        parent = chunk_parent(loc=loc, vel=vel, rot=_rot(ang), scale=scale)
-        _h.rng_seed(1234 + case)
-        iid = _h.create_instance(0)
-        c = spawn(iid, parent, cells, centroid, radius, mass, total)
-        rec, obj_id = _record(c, parent, iid)
-        out.append((rec, _h.rng_state(), obj_id))
-        _h.chunks_clear(True)
-    (want, want_state, _), (got, got_state, got_id) = out
-    assert got == want
-    assert got_state == want_state       # three draws, no more
+
+    parent = chunk_parent(loc=loc, vel=vel, rot=_rot(ang), scale=scale)
+    _h.rng_seed(1234 + case)
+    iid = _h.create_instance(0)
+    c = debris_chunk.spawn(iid, parent, cells, centroid, radius, mass, total)
+    got, got_id = _record(c, parent, iid)
+    got_state = _h.rng_state()
+    _h.chunks_clear(True)
+    ans.hold("record", got)
+    ans.hold("rng state", got_state)    # three draws, no more
     assert 0x7C000000 < got_id < 0x7D000000
 
 

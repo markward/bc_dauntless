@@ -387,18 +387,18 @@ def _faces_after_one_hit(box):
     return _shield_faces(ship)
 
 
-def test_a_nan_hull_box_half_extent_picks_the_references_face(monkeypatch):
+def test_a_nan_hull_box_half_extent_picks_the_references_face():
     """_hull_box_for rejects only a half-extent <= 0, so a NaN one keeps
     the box (its deltas NaN: the last face); the native face choice reads
     it the same way (final review M-1). The reference: the Python damage
-    path, every native entry refusing (k1_fight.refuse_native_damage)."""
-    from tests.helpers.k1_fight import refuse_native_damage
+    path's faces (the deleted frozen oracle_apply_hit.py, every native entry
+    refusing), recorded (565eebbce, at 21b02c99b: tests/fixtures/
+    apply_hit_vectors.json.gz, this test's case)."""
+    from tests.helpers import beam_vectors as bv
     box = ((0.0, 0.0, 0.0), (float("nan"), 1.0, 1.0))
-    with monkeypatch.context() as mp:
-        refuse_native_damage(mp)
-        off = _faces_after_one_hit(box)
+    off = bv.unhex(bv.reference("apply_hit", bv.case_name()))
     on = _faces_after_one_hit(box)
     assert nc.damage_counts()["hits"] == 1
-    assert on == off
+    assert tuple(on) == off
 
 

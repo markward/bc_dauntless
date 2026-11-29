@@ -23,3 +23,16 @@ def prime_lit_banks(weapon_system) -> int:
         _sm.put(bank, _dwell=BEAM_DWELL_FLUSH_S + 0.1)
         n += 1
     return n
+
+
+def in_arc(emitter, ship, target) -> bool:
+    """Whether `target` is in `emitter`'s firing arc on `ship`, by the C arc
+    gate: the arc aim from the emitter's mount (weapon_bank_aim_world) and
+    the arc test (weapon_subsystems._emitter_in_arc), the SDK methods' C
+    front-ends over native/src/combat/src/weapon_geometry.cc. (It replaced
+    the frozen Python geometry, tests/helpers/oracle_weapon_geometry.py,
+    deleted by hygiene slice 2.5.)"""
+    import _dauntless_host as _h
+    from engine.appc import weapon_subsystems as ws
+    return bool(ws._emitter_in_arc(emitter, ship,
+                                   _h.weapon_bank_aim_world(emitter, target)))

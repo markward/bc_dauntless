@@ -17,9 +17,10 @@ re-derive (our design: the no-op stays bit exact, and a drifter's speed
 record is unchanged). The engine's own velocity publishes (kernel M, the
 helm, warp flights, dashes) never go through it.
 
-Stage scenes run with kernel M and with the frozen oracle installed
-(tests/helpers/oracle_motion.py); the field contract also with no mirror
-(before configure) and on a row-less ship.
+Stage scenes run with kernel M (their Python-stage arm, the frozen oracle
+installed, went with the oracle: C runtime phase 2 hygiene slice 2.8, the
+stage's equality with Python being the recorded motion vectors'); the field
+contract also with no mirror (before configure) and on a row-less ship.
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
@@ -49,27 +50,20 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem,
 )
 from engine.core.game import _set_current_game  # noqa: E402
-from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL = PhysicsObjectClass.DIRECTION_MODEL_SPACE
 WORLD = PhysicsObjectClass.DIRECTION_WORLD_SPACE
-ON, OFF = "native", "python"
-ARMS = pytest.mark.parametrize("env", [ON, OFF], ids=["native", "python"])
-
-_MP = []
 
 
 @pytest.fixture(autouse=True)
-def _clean(monkeypatch):
+def _clean():
     _set_current_game(None)
     App.g_kSetManager._sets.clear()
     nc.reset()
     nc.configure({})
-    _MP[:] = [monkeypatch]
     yield
-    del _MP[:]
     App.g_kSetManager._sets.clear()
     nc.reset()
     _set_current_game(None)
@@ -103,10 +97,9 @@ def _ship(name, pSet):
     return ship
 
 
-def _arm(env):
+def _arm():
+    """Counts zeroed."""
     nm.reset()
-    if env == OFF:
-        oracle_motion.install(_MP[0])
 
 
 def _vec(p):
@@ -140,14 +133,13 @@ def _cruise_turning(*ships):
 
 # ── The slide: SDK hard stop + teleport ─────────────────────────────────────
 
-@ARMS
-def test_hard_stop_then_teleport_flies_down_the_new_nose(env):
+def test_hard_stop_then_teleport_flies_down_the_new_nose():
     """DockWithStarbase.SetupDockPositions at speed: SetVelocity(0),
     SetAngularVelocity(0), placed facing the bay, then FollowWaypoints'
     forward setpoint. The next tick's velocity is along the new nose: no
     sideways slide on the pre-dock course."""
     ship = _ship("Galaxy", _set())
-    _arm(env)
+    _arm()
     ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     _ticks(8 * 60)
     assert ship_members.get(ship, "_current_speed") > 6.0
@@ -171,13 +163,12 @@ def test_hard_stop_then_teleport_flies_down_the_new_nose(env):
     assert abs(ship_members.get(ship, "_current_speed") - along) < 1e-12
 
 
-@ARMS
-def test_a_written_sideways_velocity_is_what_the_law_damps(env):
+def test_a_written_sideways_velocity_is_what_the_law_damps():
     """SetVelocity sets the velocity (SDK-forced): a sideways push on a ship
     holding still is eased off by the law, not discarded on the next tick
     for the nose times the stale speed."""
     ship = _ship("Galaxy", _set())
-    _arm(env)
+    _arm()
     ship.SetSpeed(0.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     _ticks(2)
     ship.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
@@ -189,14 +180,13 @@ def test_a_written_sideways_velocity_is_what_the_law_damps(env):
 
 # ── The no-op: the law's own vector changes nothing (bit exact) ─────────────
 
-@ARMS
-def test_writing_the_laws_own_vector_changes_nothing(env):
+def test_writing_the_laws_own_vector_changes_nothing():
     """The helm and the law publish exactly ``_motion_vel[:3]`` after a
     step: writing it back leaves the vector, the speed and the next tick
     bit-identical to a twin left alone (the course lag survives)."""
     pSet = _set()
     a, b = _ship("A", pSet), _ship("B", pSet)
-    _arm(env)
+    _arm()
     _cruise_turning(a, b)
     mv0, cs0 = ship_members.get(a, '_motion_vel'), ship_members.get(a, "_current_speed")
     assert (ship_members.get(b, '_motion_vel'), ship_members.get(b, "_current_speed")) == (mv0, cs0)
@@ -294,13 +284,12 @@ def test_set_velocity_seeds_a_vector_where_none_stands(mode):
     assert ship_members.get(ship, '_motion_vel') == (0.0, 0.0, 0.0, 6.0)
 
 
-@ARMS
-def test_a_drifters_speed_record_is_untouched(env):
+def test_a_drifters_speed_record_is_untouched():
     """A setpoint-less drifter (a launched probe, E1M2's falling station)
     flies its written velocity by the drift step, never by the law: its
     speed record stays 0, as before (the golden motion_branches drifters)."""
     ship = _ship("Drifter", _set())
-    _arm(env)
+    _arm()
     ship.SetVelocity(TGPoint3(1.0, 0.0, 0.5))
     _ticks(3)
     assert ship_members.get(ship, "_current_speed") == 0.0
@@ -350,15 +339,14 @@ def test_the_helm_keeps_the_ships_speed_record():
     assert ship.GetImpulse() > 0.9
 
 
-@ARMS
 @pytest.mark.parametrize("order", ["stop_then_hand_over",
                                    "hand_over_then_stop"])
-def test_a_hard_stop_lands_whatever_the_frame_order(env, order):
+def test_a_hard_stop_lands_whatever_the_frame_order(order):
     """SetPlayerAI, then the SDK's hard stop and placement: whether the
     helm's next apply() (the manual-to-AI hand-off) runs before or after
     the stop, the next step starts from rest down the new nose."""
     ship, pc, no_input = _hand_flown()
-    _arm(env)
+    _arm()
     ship.SetAI(object())
     if order == "hand_over_then_stop":
         pc.apply(ship, DT, no_input)
@@ -387,11 +375,11 @@ def test_a_push_on_a_moving_hand_flown_player_is_flown():
 
 # ── Every impulse pod out: the drift snapshot (review I2) ───────────────────
 
-def _drifting(env):
+def _drifting():
     """Cruising at full impulse, then every pod destroyed: the law flies
     the frozen drift snapshot (_drift_velocity)."""
     ship = _ship("Galaxy", _set())
-    _arm(env)
+    _arm()
     ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     _ticks(8 * 60)
     ies = ship.GetImpulseEngineSubsystem()
@@ -402,10 +390,9 @@ def _drifting(env):
     return ship
 
 
-@ARMS
-def test_a_hard_stop_stops_a_ship_with_every_pod_out(env):
+def test_a_hard_stop_stops_a_ship_with_every_pod_out():
     """SDK-forced: SetVelocity sets the velocity, engines or not."""
-    ship = _drifting(env)
+    ship = _drifting()
     ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
     p0 = _vec(ship.GetTranslate())
     _ticks(30)
@@ -413,11 +400,10 @@ def test_a_hard_stop_stops_a_ship_with_every_pod_out(env):
     assert _vec(ship.GetVelocityTG()) == (0.0, 0.0, 0.0)
 
 
-@ARMS
-def test_a_push_moves_a_ship_with_every_pod_out(env):
+def test_a_push_moves_a_ship_with_every_pod_out():
     """E2M1's tractor push on the Karoon (engines disabled): the written
     vector is what the ship drifts on."""
-    ship = _drifting(env)
+    ship = _drifting()
     ship.SetVelocity(TGPoint3(1.0, -2.0, 0.5))
     p0 = _vec(ship.GetTranslate())
     _ticks(60)

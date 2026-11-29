@@ -22,6 +22,17 @@ import App
 from engine.appc.perception import Contact
 from tests.helpers import contact_refresh_scenes as scenes
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_contacts_refresh_native.py::"
+    "test_a_split_distance_refresh_takes_pow_not_sqrt":
+        "test_contacts_refresh_native.py::"
+        "test_a_split_distance_refresh_is_the_deleted_pythons",
+})
+
 
 def _scene():
     w = scenes.World()
@@ -255,7 +266,7 @@ def test_a_field_entry_is_held_across_its_kind_read():
         _end()
 
 
-def test_a_split_distance_refresh_is_the_deleted_pythons():
+def test_a_split_distance_refresh_takes_pow_not_sqrt():
     """The clean-frame refresh's surface distance (contacts_refresh.cc
     surface_gu) is `dist_sq ** 0.5` as the deleted Python's `_surface_gu`
     (cb::py_pow), never a sqrt fold: at a point whose squared length splits
@@ -269,7 +280,7 @@ def test_a_split_distance_refresh_is_the_deleted_pythons():
     from engine.appc.ships import ShipClass_Create
     from engine.appc.subsystems import SensorSubsystem
     from engine.core.game import Game, _set_current_game
-    from tests.helpers import oracle_perception
+    from tests.helpers import beam_vectors as bv
     from tests.helpers import sub_members as _sm
     contact_index.reset()
     App._reset_target_menu_singleton()
@@ -300,7 +311,8 @@ def test_a_split_distance_refresh_is_the_deleted_pythons():
         alpha.SetTranslateXYZ(*pt)
         host_loop._pump_contacts(menu, player)
         got = menu.surface_gu_to(alpha, player)
-        want = oracle_perception._surface_gu(d2, alpha)
-        assert float(got).hex() == want.hex()
+        # Held to the frozen Python's _surface_gu (recorded in
+        # tests/fixtures/sensor_vectors.json.gz).
+        bv.answers("sensor", bv.case_name(), [float(got).hex()])
     finally:
         _set_current_game(None)

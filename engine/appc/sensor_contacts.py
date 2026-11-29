@@ -75,8 +75,8 @@ import _dauntless_host as _h
 # player record live there, weak by OBJECT as this module's WeakSets and
 # WeakKeyDictionaries were; so do tick, the due commits, the sweep, the
 # continuity clock, the lost track and the Science label sync. There is no
-# Python copy (the frozen one the tests compare with is
-# tests/helpers/oracle_sensor_contacts.py) and no Python door into the
+# Python copy (the deleted one's traces are recorded test vectors,
+# tests/fixtures/sensor_vectors.json.gz) and no Python door into the
 # state. The names below are bound to the C functions: native code calls
 # those functions, never these names, so a patch of one is seen by Python
 # callers only. The clock is the sensor queries' (float(App.g_kUtopiaModule.

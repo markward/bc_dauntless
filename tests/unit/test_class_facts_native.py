@@ -4,11 +4,13 @@ T20 slice 20-G5a commit C1, decision G5-1).
 What native_combat's `_flags` computed at every registration and pushed
 through `combat_set_i` (the deleted `_push_extras` loop) is computed and
 written by C in the loop's place (`_push_extras`' first statement), with
-the same isinstance order and the same MRO reads. The deleted Python is
-frozen in tests/helpers/oracle_class_facts.py: every row class's facts and
-every engine subsystem class's per-type answers are compared with it, over
-values that differ from class to class (a fact read from the wrong source,
-or never written, cannot match by coincidence)."""
+the same isinstance order and the same MRO reads. The deleted Python was
+frozen in tests/helpers/oracle_class_facts.py (deleted by hygiene slice
+2.11); its answers are recorded in
+tests/fixtures/class_fact_vectors.json.gz (tests/helpers/answer_stream.py):
+every row class's facts and every engine subsystem class's per-type answers
+are held to them, over values that differ from class to class (a fact read
+from the wrong source, or never written, cannot match by coincidence)."""
 import gc
 import sys
 import threading
@@ -21,9 +23,24 @@ import _dauntless_host as _h
 from _dauntless_host import handle_of
 
 from engine.appc import native_combat as nc
+from tests.helpers import answer_stream as ans
 from tests.helpers import art_members
-from tests.helpers import oracle_class_facts as oracle
 from tests.helpers import sub_members
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_class_facts_native.py::"
+    "test_every_engine_subsystem_class_answers_as_recorded":
+        "test_class_facts_native.py::"
+        "test_every_engine_subsystem_class_answers_as_the_frozen_python",
+    "test_class_facts_native.py::"
+    "test_every_row_class_holds_the_recorded_facts_over_distinct_values":
+        "test_class_facts_native.py::"
+        "test_every_row_class_holds_the_frozen_facts_over_distinct_values",
+})
 
 #: The facts a row holds, in the deleted dict's order. (The dict's
 #: nebula_stock, warp_lookup_stock, def_ship_stock, warp_hold_stock and
@@ -43,10 +60,15 @@ CLASS_ANSWERS = ("weapon_kind", "dmg_class", "power_kind", "is_repair_bay",
 
 
 @pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen class facts' recorded answers, one stream per test."""
+    yield from ans.stream(request, "class_fact", "class_facts")
+
+
+@pytest.fixture(autouse=True)
 def _live():
     nc.reset()
     nc.configure({})
-    oracle.reset()
     yield
     nc.drain()
     nc.reset()
@@ -54,23 +76,18 @@ def _live():
 
 
 def _row_facts(obj):
-    """(what the row holds, what the frozen `_flags` answers now), over the
-    frozen dict's keys in its order less the deleted facts (which the row
-    must not hold)."""
+    """(what the live row holds of its kind's facts, :data:`OBJECT_FACTS` or
+    :data:`SUBSYSTEM_FACTS` by the object's class, read from the row by
+    name; what the frozen `_flags` answered, recorded, over the frozen
+    dict's keys in its order less the deleted facts, which the row must not
+    hold)."""
+    from engine.appc.subsystems import ShipSubsystem
     h = handle_of(obj)
-    want = {k: v for k, v in oracle._flags(obj, h).items()
-            if k not in DELETED_FACTS}
+    want = ans.plain(ans.want("facts " + _qualname(type(obj))))
     row = _h.combat_dump(h)
     assert not DELETED_FACTS & set(row), sorted(DELETED_FACTS & set(row))
-    return {k: row[k] for k in want}, want
-
-
-def _oracle_answers(cls):
-    return {"weapon_kind": oracle._weapon_kind_of_class(cls),
-            "dmg_class": oracle._dmg_class(cls),
-            "power_kind": oracle._power_kind(cls),
-            "is_repair_bay": oracle._is_repair_bay(cls),
-            "warp_in_kind": oracle._warp_in_kind(cls)}
+    facts = SUBSYSTEM_FACTS if isinstance(obj, ShipSubsystem) else OBJECT_FACTS
+    return {k: row[k] for k in facts}, want
 
 
 def _wing_pose(deg):
@@ -100,19 +117,80 @@ def _arriving_ship():
     return ship
 
 
+#: The engine ObjectClass subclasses `_stock_objects` cannot build with no
+#: arguments, or that register no Object row when built, each with why its
+#: facts are covered anyway (20-G5a review X M-4; hygiene slice 2.9 closed
+#: it, minors C36). A new subclass that is neither built nor named here
+#: fails test_every_engine_object_class_is_covered.
+_OBJECT_EXCLUSIONS = {
+    # Constructors with required arguments; every fact of theirs is the
+    # base ObjectClass's (no MetaNebula, Damageable or Ship base), which
+    # the built ObjectClass and PlacementObject cover.
+    "engine.appc.backdrops.Backdrop": "takes a name",
+    "engine.appc.lights.Light": "takes six light parameters",
+    "engine.appc.target_menu.STSubsystemMenu": "takes its subsystem",
+    # Built bare it registers no row (measured): no Object facts to
+    # compare here.
+    "engine.appc.projectiles.Torpedo": "registers no Object row",
+}
+
+
+def _engine_object_classes():
+    from tests.unit.test_native_combat_mirror import (_all_subclasses,
+                                                      _registered_bases)
+    from engine.appc.objects import ObjectClass
+    _registered_bases()                     # imports every engine module
+    return sorted((c for c in _all_subclasses(ObjectClass)
+                   if c.__module__.startswith("engine.")),
+                  key=lambda c: (c.__module__, c.__qualname__))
+
+
+def _qualname(cls):
+    return "%s.%s" % (cls.__module__, cls.__qualname__)
+
+
 def _stock_objects():
+    """Every engine class that registers an Object row: the eight whose
+    state a fact reads, built through their factories (a ship, a rock, a
+    planet, a sun, a nebula ...), then one of every other engine ObjectClass
+    subclass built with no arguments (derived, not a hand list: 20-G5a
+    review X M-4), less `_OBJECT_EXCLUSIONS`."""
     from engine.appc.ai import ProximityCheck_Create
     from engine.appc.nebula import MetaNebula_Create
     from engine.appc.objects import DamageableObject
     from engine.appc.placement import Waypoint_Create
     from engine.appc.planet import Planet_Create, Sun_Create
     from engine.rocks.rock import RockClass_Create
-    return [App.ShipClass_Create("Facts Ship"),
+    made = [App.ShipClass_Create("Facts Ship"),
             RockClass_Create(2.0, seed="facts", name="Facts Rock"),
             DamageableObject(), Planet_Create(100.0, ""),
             Sun_Create(500.0, 50.0, 10.0), MetaNebula_Create(),
             Waypoint_Create("Facts Waypoint", "nowhere"),
             ProximityCheck_Create()]
+    have = {type(o) for o in made}
+    for cls in _engine_object_classes():
+        if cls in have or _qualname(cls) in _OBJECT_EXCLUSIONS:
+            continue
+        made.append(cls())
+    return made
+
+
+def _covered_and_excluded():
+    """(the classes `_stock_objects` built with a row, the excluded ones
+    that really cannot be built with no arguments or register no row)."""
+    built = {type(o) for o in _stock_objects() if handle_of(o) is not None}
+    excluded = set()
+    for cls in _engine_object_classes():
+        if _qualname(cls) not in _OBJECT_EXCLUSIONS:
+            continue
+        try:
+            obj = cls()
+        except TypeError:
+            excluded.add(cls)
+            continue
+        if handle_of(obj) is None:
+            excluded.add(cls)
+    return built, excluded
 
 
 def _engine_subsystem_classes():
@@ -135,6 +213,22 @@ def _engine_subsystems():
     return out
 
 
+# ── The Object side covers every engine class (C36) ────────────────────────
+
+def test_every_engine_object_class_is_covered():
+    """Every engine ObjectClass subclass is built by `_stock_objects` with
+    an Object row, or named in `_OBJECT_EXCLUSIONS` and really unbuildable
+    with no arguments or row-less (the reason it names holds)."""
+    built, excluded = _covered_and_excluded()
+    for cls in _engine_object_classes():
+        name = _qualname(cls)
+        if name in _OBJECT_EXCLUSIONS:
+            assert cls in excluded, (name, _OBJECT_EXCLUSIONS[name])
+        else:
+            assert cls in built, name
+    assert {_qualname(c) for c in excluded} == set(_OBJECT_EXCLUSIONS)
+
+
 # ── The Python is gone ──────────────────────────────────────────────────────
 
 def test_the_python_class_fact_code_is_gone():
@@ -148,37 +242,34 @@ def test_the_python_class_fact_code_is_gone():
         assert not hasattr(nc, name), name
 
 
-def test_the_oracle_holds_its_own_kind_ids():
-    """CC-2 (fix round 1, review X m6): the frozen oracle names no live
-    native_combat name (20-Z may delete `_kind` / `_KIND_SHIFT`): its kind
-    ids are its own, equal to the build's."""
-    assert oracle._kind is not nc._kind
-    assert oracle._KIND_SHIFT == _h.COMBAT_KIND_SHIFT
-    for name in ("Object", "Subsystem", "AiNode", "Condition"):
-        assert oracle._kind(name) == dict(_h.combat_kinds())[name]
-
-
 # ── The rows: C against the frozen Python ───────────────────────────────────
 
-def test_every_row_class_holds_the_frozen_facts_over_distinct_values():
+def test_every_row_class_holds_the_recorded_facts_over_distinct_values():
     """Every stock Object class, a posed and an arriving ship, and every
     engine subsystem class: the row holds what the frozen `_flags` answers.
     Each fact that a class can move takes at least two values over the set
     (weapon_kind every kind 0..8, power_kind every kind -1..3), so a fact
     written from the wrong source, or not written, cannot match."""
-    objects = _stock_objects()
+    # The classes engine code makes at run time (a `<locals>` qualname)
+    # are the process's history, so the recorded facts are asked of the
+    # module-level classes only (test_every_engine_object_class_is_covered
+    # still builds every class).
+    objects = [o for o in _stock_objects()
+               if "<locals>" not in type(o).__qualname__]
     posed, arriving = _posed_ship(), _arriving_ship()
     # Their state was made after their registration: written again here.
     for ship in (posed, arriving):
         _h.class_facts_write(ship, handle_of(ship))
-    subs = _engine_subsystems()
+    subs = [o for o in _engine_subsystems()
+            if "<locals>" not in type(o).__qualname__]
     seen = {}
     for obj in objects + [posed, arriving] + subs:
         got, want = _row_facts(obj)
         assert got == want, type(obj).__name__
         assert tuple(want) == (OBJECT_FACTS if obj in objects + [posed, arriving]
                                else SUBSYSTEM_FACTS), type(obj).__name__
-        for k, v in want.items():
+        # Not vacuous: the values the C wrote (live) move class to class.
+        for k, v in got.items():
             seen.setdefault(k, set()).add(v)
     for k in OBJECT_FACTS + SUBSYSTEM_FACTS:
         assert len(seen[k]) >= 2, (k, seen[k])
@@ -187,24 +278,25 @@ def test_every_row_class_holds_the_frozen_facts_over_distinct_values():
     assert len(subs) >= 20
 
 
-def test_every_engine_subsystem_class_answers_as_the_frozen_python():
+def test_every_engine_subsystem_class_answers_as_recorded():
     """The per-type answers over every engine ShipSubsystem class (and
     two that are none), class for class."""
     from engine.appc.objects import ObjectClass
-    classes = _engine_subsystem_classes() + [ObjectClass, object]
+    classes = [c for c in _engine_subsystem_classes()
+               if "<locals>" not in c.__qualname__] + [ObjectClass, object]
     values = {k: set() for k in CLASS_ANSWERS}
     for cls in classes:
-        want = _oracle_answers(cls)
-        assert _h.test_class_facts_of_class(cls) == want, cls
+        want = ans.plain(ans.want("answers " + _qualname(cls)))
+        got = _h.test_class_facts_of_class(cls)
+        assert got == want, cls
         assert _h.weapon_kind_of_class(cls) == want["weapon_kind"], cls
-        for k, v in want.items():
+        # Not vacuous: the C's answers (live) move class to class.
+        for k, v in got.items():
             values[k].add(v)
     assert all(len(v) >= 2 for v in values.values()), values
 
 
 def test_a_non_class_raises_issubclass_s_type_error():
-    with pytest.raises(TypeError, match="issubclass"):
-        oracle._weapon_kind_of_class(5)
     with pytest.raises(TypeError, match="issubclass"):
         _h.weapon_kind_of_class(5)
 
@@ -219,7 +311,6 @@ def test_a_row_of_no_fact_kind_is_written_nothing():
     nc.register(prop, "Property")
     for obj in (SetClass(), TorpedoAmmoType("Facts photon"), prop):
         h = handle_of(obj)
-        assert oracle._flags(obj, h) == {}
         before = _h.combat_dump(h)
         _h.class_facts_write(obj, h)
         assert _h.combat_dump(h) == before, type(obj).__name__

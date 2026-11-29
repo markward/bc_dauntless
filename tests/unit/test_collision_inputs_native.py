@@ -363,7 +363,10 @@ def test_an_offmain_sdk_collision_write_is_queued_for_the_drain():
 def test_a_store_write_refuses_during_the_released_walk(door):
     """The collision store's own writers (engine calls, main thread) refuse
     while a compute is released (the compute tripwire): a write from
-    another thread then raises and changes nothing."""
+    another thread then raises and changes nothing. That thread is named
+    the main thread for the write, so the tripwire is what refuses: off the
+    main thread each writer refuses first, before the tripwire (the hygiene
+    phase's slice 1.2; tests/unit/test_kernel_drivers_native.py OFF_MAIN)."""
     a, _b, _c = _head_on()
     kind, key = collision_state.key_of(a)
     writes = {
@@ -379,7 +382,14 @@ def test_a_store_write_refuses_during_the_released_walk(door):
         "clear": lambda: _h.combat_coll_clear(),
     }
     before = (_h.combat_coll_get(kind, key), _h.combat_test_coll_pieces(key))
-    out = _held(_begin, writes[door])
+
+    def as_main():
+        main_thread.set_ident(threading.get_ident())
+        try:
+            return writes[door]()
+        finally:
+            main_thread.set_ident(None)
+    out = _held(_begin, as_main)
     assert isinstance(out.get("error"), RuntimeError), out
     assert "released compute" in str(out["error"]), out
     assert (_h.combat_coll_get(kind, key),

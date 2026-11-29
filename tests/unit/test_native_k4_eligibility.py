@@ -5,9 +5,10 @@ Task 2; spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md
 `damage_eligibility.update` asks the kernel for the eligible ships
 (`native_combat.k4_update`), over the per-step ship scan
 (`native_combat.step_scan`) and the Set rows' frames (Stage 11+12 Task
-A3). The answer must be the SAME id set K4's frozen oracle (tests/helpers/oracle_k4.py, `select_eligible` as it
-stood; native App layer Stage 3b, Task 5) returns at the max_count the
-kernel reads, for every scene. K4 always decides (Stage 3b spec 2026-11-13 §4.4): what it
+A3). The answer must be the SAME id set K4's frozen oracle (`select_eligible`
+as it stood; native App layer Stage 3b, Task 5) returned at the max_count
+the kernel reads, for every scene: its verdicts are recorded (hygiene slice
+2.6, the `_want` calls). K4 always decides (Stage 3b spec 2026-11-13 §4.4): what it
 cannot decide exactly (a non-finite radius, position or score, a player
 with no row) is a counted refusal, `k4_refusals`, whose outcome is NO ship
 eligible (hull only); a ship the step scan cannot represent (a duplicate)
@@ -22,8 +23,8 @@ The scan takes no list (native App layer Stage 11+12 Task B2): it reads
 the Ships roster, every ShipClass member of every set in the set manager.
 So each scene is STAGED (`_stage`): the scene's ships are put in their home
 sets (in the scene's order) and every other ship of the test taken out, the
-manager holding only this file's sets (`_anchors`), and the oracle is asked
-about the list the scan read (`_StepScan.ships`). A ship in no set, or in a
+manager holding only this file's sets (`_anchors`), and the recorded verdict
+is the oracle's on the list the scan read (`_StepScan.ships`). A ship in no set, or in a
 set outside the manager, is never in the roster (as in the host), so a
 player "outside the list" is one in such a set.
 """
@@ -51,7 +52,7 @@ from engine.appc.sets import SetClass  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.core import ids  # noqa: E402
 from engine.systems import frames, region_hooks, resolve  # noqa: E402
-from tests.helpers import oracle_k4  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
 
 # set name -> (system, anchor_gu); a set in this table is mapped.
 ANCHORS = {
@@ -162,11 +163,46 @@ def _kw():
     return _Cut()
 
 
+# ── K4's frozen oracle's verdicts, recorded (hygiene slice 2.6) ───────────
+# Each `_want` is the deleted frozen oracle's verdict (oracle_k4.py,
+# select_eligible at the max_count the kernel reads) on the list asked
+# about, recorded (c70b36b90, at fa2dd0039): the next one this test's case
+# of tests/fixtures/k4_eligibility_vectors.json.gz holds
+# (tests/helpers/beam_vectors.py Wants). An id() is process history, so a
+# verdict is stored by places in the list: "P" the player, an index a ship
+# whose score no other listed ship shares, and ("tie", indices, rank) a
+# ship of an exact score tie by its rank in id() order inside it (the
+# oracle breaks a tie by id(), the lower first, so the ranks a verdict
+# holds are the same in every process).
+
+_WANTS = []
+
+
+@pytest.fixture(autouse=True)
+def _oracle_answers(request):
+    from tests.helpers import contract_vectors as cv
+    # Closed only if the test passed (a failed one said why: one
+    # report; a skipped or xfailed one asked an unknown part).
+    yield from cv.stream(request, _WANTS, bv.Wants("k4_eligibility"))
+
+
+def _decoded(player, ships, places):
+    out = set()
+    for e in places:
+        if e == "P":
+            out.add(id(player))
+        elif isinstance(e, int):
+            out.add(id(ships[e]))
+        else:
+            _tie, at, rank = e
+            out.add(id(sorted((ships[i] for i in at), key=id)[rank]))
+    return frozenset(out)
+
+
 def _want(player, ships):
-    """The reference: K4's frozen oracle at the max_count the kernel
-    reads."""
-    return oracle_k4.select_eligible(player, ships,
-                                     max_count=_kw()["max_count"])
+    """The reference: K4's frozen oracle's verdict at the max_count the
+    kernel reads, recorded."""
+    return _decoded(player, list(ships), _WANTS[-1]("select_eligible"))
 
 
 def _scanned():
@@ -470,7 +506,8 @@ def test_k4_duplicate_ship_is_left_out(pool, monkeypatch):
 
 
 # The engine's select_eligible and _radius were deleted in Stage 3b Task 6
-# (the oracle holds them): hasattr leaves them out.
+# (the frozen oracle held them until hygiene slice 2.6): hasattr leaves
+# them out.
 _PATCH_TARGETS = tuple((m, n) for m, n in (
     (de, "select_eligible"), (de, "_radius"), (frames, "system_distance"),
     (frames, "offset_between"), (frames, "frame_of"),

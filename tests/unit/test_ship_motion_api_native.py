@@ -10,8 +10,8 @@ TurnToward*) are method-table C functions (methods/ship.def) over the
 ship's motion state; the turn math is kernel M's own steer
 (native/src/combat motion_step.h ``motion_law``), which also hands back the
 primary and roll angles the ETA is made of. The Python copies are gone
-(the motion law's frozen reference is tests/helpers/ship_motion_oracle.py;
-the steer's, tests/helpers/oracle_motion.py). The helm
+(the motion law's and the steer's answers are recorded vectors,
+tests/fixtures/motion_kernel_vectors.json.gz). The helm
 (host_loop._PlayerControl) flies through the same C law
 (``_dauntless_host.helm_fly``); its key reading stays Python.
 

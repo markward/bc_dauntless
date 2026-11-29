@@ -7,8 +7,8 @@ so without this step a scripted rock never moves.
 
 The integration is kernel M's drift step (native_motion.drift_rocks). The
 Python drift step was deleted in native App layer Stage 3e Task 11 (no
-engine caller); its frozen copy is tests/helpers/oracle_motion.py
-``drift_step``.
+engine caller); its answers are recorded in
+tests/fixtures/motion_kernel_vectors.json.gz.
 """
 
 

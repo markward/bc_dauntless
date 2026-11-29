@@ -6,9 +6,10 @@ live in C++ (`dauntless::InterpBuffer` behind the host's `interp_*`
 bindings), keyed by render instance id and fed by one frame-end capture from
 the live transform store. This keeps only the Python-side set of tracked
 iids, so `has()` and `prune()` cost no boundary crossing, and gives `sample()`
-the same `(TGPoint3, TGMatrix3) | None` shape as
-`tests/helpers/transform_buffer_oracle.TransformBuffer.sample`, the frozen
-pure-Python twin oracle. `advance_ticks` drives `roll()` and
+the same `(TGPoint3, TGMatrix3) | None` shape as the deleted pure-Python
+twin's `TransformBuffer.sample` (its lerp's answers are recorded test
+vectors, tests/fixtures/transform_buffer_vectors.json.gz). `advance_ticks`
+drives `roll()` and
 `reseat_from_live()`.
 """
 

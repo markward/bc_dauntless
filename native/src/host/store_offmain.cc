@@ -109,6 +109,14 @@ void require_main(const char* door) {
                                  ": off the main thread (the main thread)");
 }
 
+int check_main(const char* door) {
+    const int main = on_main_thread();
+    if (main < 0) return -1;
+    if (main == 1) return 0;
+    PyErr_Format(PyExc_RuntimeError, "%s: off the main thread (the main thread)", door);
+    return -1;
+}
+
 void queue_position(std::uint32_t index, std::uint32_t generation, double x, double y,
                     double z) {
     push(Record{Kind::Position, index, generation, {x, y, z, 0, 0, 0, 0, 0, 0}});

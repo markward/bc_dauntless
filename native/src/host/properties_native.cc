@@ -947,6 +947,8 @@ PyObject* property_torpedo_script(PyObject*, PyObject* const* args, Py_ssize_t n
 // rule first (the caller, the launch cache's push_slot0, refuses off the main thread, so
 // off it nothing gets here).
 PyObject* property_set_slot0(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // The thread before the arity check too (slice 1.3).
+    if (dauntless::host::store_offmain::check_main("property_set_slot0") < 0) return nullptr;
     if (nargs != 3) {
         PyErr_SetString(PyExc_TypeError, "property_set_slot0(prop, state, speed)");
         return nullptr;

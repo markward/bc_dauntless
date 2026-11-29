@@ -46,7 +46,7 @@ def _place_player(set_name):
 @pytest.fixture
 def world(monkeypatch):
     # Object ids come off a process-wide counter, and the AI's update phase
-    # is derived from them (ai_optimized._phase_factor), so without a fixed
+    # is derived from them (aitree.cc phase_factor), so without a fixed
     # start the result depends on how many objects earlier tests made.
     from engine.core import ids as _ids
     monkeypatch.setattr(obj_ids.COUNTER, "next", 900_000_000)
@@ -1873,7 +1873,7 @@ def _round_point_oracle(ship, station, lane, exit_end):
     return tuple(ci + sign * r * bi for ci, bi in zip(c, side))
 
 
-def test_the_round_point_is_the_deleted_pythons_bit_for_bit(world):
+def test_the_round_point_is_the_recorded_point_bit_for_bit(world):
     """T19b S7b: the C _start_departing's round point against the deleted
     Python's arithmetic, over random shuttle positions round Starbase 12
     and station radii either side of _STATION_CLEAR_GU."""
@@ -2344,7 +2344,7 @@ def test_the_bay_owner_is_a_step_every_tick_and_binding_call_goes_through(
     assert ss._player_owns_bay() == "yes"
 
 
-def test_the_bay_mouth_distance_is_the_deleted_pythons_bit_for_bit(world):
+def test_the_bay_mouth_distance_is_the_recorded_distance_bit_for_bit(world):
     """_player_owns_bay's mouth test is `(p.x - loc.x) ** 2 + ... <=
     _BAY_NEAR_GU * _BAY_NEAR_GU` with CPython's float ** (libm pow), left to
     right: points within an ulp of the edge, where ** 2 and x * x answer

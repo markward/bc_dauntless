@@ -1,10 +1,12 @@
 """The rock break-up and its ghosting are C (T20 slice 20-R3a;
 native/src/host/rocks_native.h THE BREAK-UP, rock_ghosts.h THE GHOSTING):
-the deleted Python (tests/helpers/rock_breakup_oracle.py, frozen) is the
-specification, diffed scene for scene on everything the break-up made.
+the deleted Python (tests/helpers/rock_breakup_oracle.py, frozen, deleted
+since) is the specification: its scenes, everything the break-up made,
+were recorded as tests/fixtures/rock_plan_vectors.json.gz (one stream per
+test, tests/helpers/answer_stream.py; C runtime phase 2 hygiene slice
+2.12), and
+the C break-up is held to them scene for scene.
 """
-import math
-
 import pytest
 
 import _dauntless_host as _h
@@ -12,12 +14,31 @@ import _dauntless_host as _h
 import App
 from engine.appc import collision_state
 from engine.appc.math import TGMatrix3, TGPoint3
-from tests.helpers import rock_breakup_oracle as oracle
+from tests.helpers import answer_stream as ans
 from tests.helpers import rock_members
 from tests.helpers import swallow_observer
 from tests.unit.test_rock_class import _make
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_rock_breakup_native.py::"
+    "test_break_up_is_the_recorded_break_up_scene_for_scene":
+        "test_rock_breakup_native.py::"
+        "test_break_up_is_the_deleted_python_scene_for_scene",
+    "test_rock_breakup_native.py::test_the_ghosting_is_the_recorded_ghosting":
+        "test_rock_breakup_native.py::"
+        "test_the_ghosting_is_the_deleted_python",
+})
+
 _SET = "RockBreakNative"
+
+
+@pytest.fixture(autouse=True)
+def _stream(request):
+    yield from ans.stream(request, "rock_plan", "break-up")
 
 
 @pytest.fixture(autouse=True)
@@ -74,7 +95,8 @@ def _hex(v):
     return v
 
 
-def _trace(monkeypatch, break_up, scene):
+def _trace(monkeypatch, scene):
+    """The C break-up of `scene()`'s rock: everything it made, in order."""
     from engine.rocks import death, minors
     rows = []
     with monkeypatch.context() as mp:
@@ -84,7 +106,7 @@ def _trace(monkeypatch, break_up, scene):
         death.drain_death_vfx()
         rock, pSet, name, killer = scene()
         before = {id(o) for o in pSet.GetObjectList()}
-        break_up(rock, pSet, name, killer)
+        _h.rock_death_break_up(rock, pSet, name, killer)
     made = [o for o in pSet.GetObjectList() if id(o) not in before]
     labels = {id(rock): "rock", id(killer): "killer"}
     for i, p in enumerate(made):
@@ -194,19 +216,17 @@ _SCENES = {
 
 
 @pytest.mark.parametrize("scene", sorted(_SCENES))
-def test_break_up_is_the_deleted_python_scene_for_scene(monkeypatch, scene):
-    from engine.rocks import death
-    want = _trace(monkeypatch, oracle._break_up, _SCENES[scene])
-    death.reset()
-    _drop_set()
-    got = _trace(monkeypatch, _h.rock_death_break_up, _SCENES[scene])
-    assert got == want
+def test_break_up_is_the_recorded_break_up_scene_for_scene(monkeypatch, scene):
+    got = _trace(monkeypatch, _SCENES[scene])
+    ans.hold("trace", got)
 
 
-def _ghost_trace(ghost, make):
+def _ghost_trace(make):
+    """death._ghost (the C body) over `make()`'s objects: the masks and
+    the ghost table."""
     from engine.rocks import death
     objs = make()
-    ghost(objs)
+    death._ghost(objs)
     labels = {id(o): "o%d" % i for i, o in enumerate(objs)}
     ids = {o.GetObjID(): labels[id(o)] for o in objs if hasattr(o, "GetObjID")}
     rows = [sorted(ids.get(i, i) for i in collision_state.disabled_ids(o))
@@ -222,13 +242,9 @@ def _ghost_objs():
     return rocks + [Planet(10.0)]
 
 
-def test_the_ghosting_is_the_deleted_python():
-    from engine.rocks import death
-    want = _ghost_trace(oracle._ghost, _ghost_objs)
-    death.reset()
-    _drop_set()
-    got = _ghost_trace(death._ghost, _ghost_objs)
-    assert got == want
+def test_the_ghosting_is_the_recorded_ghosting():
+    got = _ghost_trace(_ghost_objs)
+    ans.hold("trace", got)
 
 
 def test_the_names_are_the_c_entries():

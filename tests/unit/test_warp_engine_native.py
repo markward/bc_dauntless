@@ -276,6 +276,37 @@ def test_the_arriving_flag_is_zero_for_what_is_no_ship():
     assert _h.warp_arriving_flag(None) == 0
 
 
+def test_the_arriving_flag_reads_the_ships_real_type_not_the_module_name():
+    """A ship built as a subclass while `engine.appc.ships.ShipClass` is
+    rebound (tests/helpers/built_as.py), then a plain ShipClass: both are
+    ships to the flag. The C once captured the module attribute at its
+    first call, so a first call inside the rebind made every later plain
+    ShipClass no ship (its `arriving` never pushed: hygiene slice 2.4 fix
+    round 1)."""
+    from engine.appc import ships
+    from tests.helpers import built_as
+
+    class _Sub(ShipClass):
+        pass
+
+    def arriving(name):
+        ship = App.ShipClass_Create(name)
+        warp = W("Warp")
+        ship.SetWarpEngineSubsystem(warp)
+        _sm.put(warp, _dewarp_drive=(0.0,) * 6 + IDENT + (0.0,))
+        return ship
+
+    with built_as.constructing(ships, "ShipClass", _Sub):
+        sub = arriving("Sub")
+        assert type(sub) is _Sub
+        assert _h.warp_arriving_flag(sub) == 1
+    plain = arriving("Plain")
+    assert type(plain) is ShipClass
+    assert _h.warp_arriving_flag(plain) == 1
+    nc.push_arriving(plain)
+    assert _row(plain)["arriving"] == 1
+
+
 def test_push_arriving_of_none_is_a_no_op_on_any_thread():
     nc.push_arriving(None)
     assert _off_main(lambda: nc.push_arriving(None)) == []

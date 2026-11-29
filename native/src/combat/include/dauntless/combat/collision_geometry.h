@@ -11,8 +11,9 @@
 // 2026-11-12-native-app-stage1-collisions-design.md sections 2-3). Each
 // function is the C++ twin of the engine/appc/collisions.py helper named in
 // its comment (the pair geometry the deleted Python loop used -- the piece
-// narrow phase, the hull and shield contacts -- is now the frozen test
-// oracle tests/helpers/oracle_collisions.py: T20 slice 20-J), ported
+// narrow phase, the hull and shield contacts -- deleted by T20 slice 20-J;
+// its frozen copy's answers are recorded test vectors, tests/fixtures/
+// collision_geometry_vectors.json.gz), ported
 // statement by statement: double everywhere, the same
 // operand order, py_pow / py_min / py_max for `**` / min / max, every NaN
 // branch as Python's comparison takes it. Pinned bitwise by

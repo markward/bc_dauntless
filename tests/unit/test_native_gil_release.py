@@ -416,7 +416,10 @@ def test_a_row_registered_while_a_compute_is_released_throws(monkeypatch):
     and unregister_row throw std::logic_error (RuntimeError here), so a
     mirror object built or freed by another thread cannot grow or shrink a
     row table under it. The probe holds the tick's first compute call; a
-    thread waits for the compute depth, tries both, then lets it go."""
+    thread waits for the compute depth, tries both, then lets it go. That
+    thread is named the main thread for the two calls, so the tripwire is
+    what refuses: off the main thread the bindings refuse first (the
+    hygiene phase's slice 1.2)."""
     with monkeypatch.context() as mp:
         fight = _Fight(mp)
         spare = _h.combat_register(nc._kind("Set"))   # in no roster
@@ -429,14 +432,19 @@ def test_a_row_registered_while_a_compute_is_released_throws(monkeypatch):
                    and time.monotonic() < until):
                 time.sleep(0.0005)
             out["depth"] = _h.combat_compute_depth()
-            for name, call in (
-                    ("register", lambda: _h.combat_register(nc._kind("Set"))),
-                    ("unregister", lambda: _h.combat_unregister(spare))):
-                try:
-                    call()
-                    out[name] = None
-                except RuntimeError as e:
-                    out[name] = str(e)
+            _h.test_set_main_ident(threading.get_ident())
+            try:
+                for name, call in (
+                        ("register",
+                         lambda: _h.combat_register(nc._kind("Set"))),
+                        ("unregister", lambda: _h.combat_unregister(spare))):
+                    try:
+                        call()
+                        out[name] = None
+                    except RuntimeError as e:
+                        out[name] = str(e)
+            finally:
+                _h.test_set_main_ident(None)
             _h.combat_gil_probe_step()
 
         th = threading.Thread(target=other)

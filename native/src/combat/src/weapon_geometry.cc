@@ -241,7 +241,7 @@ Vec3 _emitter_forward_world(const Mirror& m, int64_t emitter, int64_t ship) {
     return emitter_world_direction(e, ship != -1 ? xform(m, obj(m, ship)).rot : nullptr);
 }
 
-// ── subsystems.py target_offset_world (K1M F11; native-only fire M5) ──────
+// ── target_offset_world (K1M F11; native-only fire M5) ─────────────────────
 
 Vec3 target_offset_world(const Mirror& m, int64_t target, const Vec3& offset,
                          int64_t mount_sub) {
@@ -252,8 +252,9 @@ Vec3 target_offset_world(const Mirror& m, int64_t target, const Vec3& offset,
     // mount's part (part_transform_point BEFORE the scale, MAP P4), and
     // only on a posed target (unposed: the point itself, no slot read). No
     // mount, or an offset merely within 1e-5 of one (C `==` per axis: -0.0
-    // matches 0.0, a NaN never matches; M8.5), is a plain body point:
-    // Python's _is_own_mount. CHANGE BOTH.
+    // matches 0.0, a NaN never matches; M8.5), is a plain body point (the
+    // deleted Python `_is_own_mount`'s rule, held by
+    // tests/fixtures/subsystem_mount_vectors.json.gz).
     Vec3 p = offset;
     if (t.has_posed_parts && mount_sub != kNoMount) {
         if (mount_sub == kRefUnrepresentable)
@@ -265,7 +266,7 @@ Vec3 target_offset_world(const Mirror& m, int64_t target, const Vec3& offset,
             const PartPose* pose = nullptr;
             const SlotState st = slot_pose(m, t, ms, &pose);
             if (st == SlotState::stale) fall_back_as<PartStale>("part_stale");
-            // The pose carries the OFFSET (Python's `point`), not
+            // The pose carries the OFFSET (the deleted Python's `point`), not
             // `_position`: -0.0 == 0.0 matched above.
             if (st == SlotState::ok) p = apply_part_pose(*pose, offset);
         }
@@ -273,7 +274,7 @@ Vec3 target_offset_world(const Mirror& m, int64_t target, const Vec3& offset,
     return body_point_world(m, target, p);
 }
 
-// ── subsystems.py body_point_world (P4's tail) ──────────────────────────────
+// ── body_point_world (P4's tail) ────────────────────────────────────────────
 
 Vec3 body_point_world(const Mirror& m, int64_t target, const Vec3& p) {
     const ObjectRow& t = obj(m, target);

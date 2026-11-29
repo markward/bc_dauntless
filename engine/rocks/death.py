@@ -52,7 +52,8 @@ ghost_entries = _h.ghosts_entries
 
 
 #: THE ROCK DEATH (native/src/host/rocks_native.h; T20 slice 20-R2; the
-#: deleted Python is tests/helpers/rock_death_oracle.py): `begin(rock,
+#: deleted Python's answers are recorded test vectors, tests/fixtures/
+#: rock_plan_vectors.json.gz): `begin(rock,
 #: killer=None)` -- the death script (presentation scope), ET_OBJECT_EXPLODING,
 #: collisions off, the lifetime read after the script into the dying table,
 #: then the break-up (or, set-less, a warning once per reset()).
@@ -64,8 +65,9 @@ begin = _h.rock_death_begin_entry
 #: unchanged. A piece born against an immovable killer must not keep flying
 #: into it: its next contact would be lethal too.
 _strip_inward = _h.rock_strip_inward
-#: THE DEBRIS (rocks_native.h; the deleted Python is tests/helpers/
-#: oracle_rocks.py debris_specs): `debris_specs(name, pieces, at, loc,
+#: THE DEBRIS (rocks_native.h; the deleted Python debris_specs' answers are
+#: recorded test vectors, tests/fixtures/rock_plan_vectors.json.gz):
+#: `debris_specs(name, pieces, at, loc,
 #: parent_v, vels, R, centre=None)` -> the dead rock's free-cloud debris
 #: (minor-rocks spec §4): every "chunk" piece, then round(debris_gravel_per_gu
 #: x R) gravel pieces from a private C generator seeded by crc32(name +
@@ -74,7 +76,8 @@ debris_specs = _h.rock_debris_specs
 
 
 #: THE BREAK-UP (native/src/host/rocks_native.h; T20 slice 20-R3a; the
-#: deleted Python is tests/helpers/rock_breakup_oracle.py) is C, called by
+#: deleted Python's scenes are recorded test vectors, tests/fixtures/
+#: rock_plan_vectors.json.gz) is C, called by
 #: the C begin: the VFX queued, the plan, every major piece a real rock
 #: (RockClass_Create) added to the parent's set, the group ghosted, then the
 #: free minor cloud (minors.register_free_cloud).

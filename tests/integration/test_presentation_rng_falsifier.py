@@ -24,10 +24,10 @@ final state of both gameplay streams, they must be equal. Before the
 presentation generator existed, all of those cosmetic draws came from the
 gameplay streams and the second arm fought a different fight.
 
-The fight is the Python reference (the K1 differential's oracle arm,
-k1_fight.ORACLE: the kernels' frozen oracles and the Python damage path;
-there is no switch since Stage 3b): this phase is arm-independent, and the
-native arm is the differentials' business.
+The fight is the native one (k1_fight.ON: every kernel native, as in the
+game). This phase is arm-independent; until hygiene slice 2.3 it fought the
+K1 differential's reference arm (the kernels' frozen oracles and the
+Python damage path), deleted there with its plumbing.
 """
 import random
 
@@ -115,9 +115,9 @@ def _arm(monkeypatch, ticks=TICKS, noisy=False):
 
 def _arm_body(monkeypatch, ticks, noisy):
     with monkeypatch.context() as mp:
-        scene = _Scene(mp, k1d.ORACLE)
+        scene = _Scene(mp, k1d.ON)
         loop = game_loop.GameLoop()
-        assert scene.oracle and nc._h.combat_live()
+        assert scene.native and nc._h.combat_live()
         k1d._deterministic_loop(mp)
         for ship in scene.ships:
             hull = ship.GetHull()
@@ -185,6 +185,10 @@ def test_cosmetic_noise_never_changes_the_fight(monkeypatch):
     for i, (x, y) in enumerate(zip(ref.events, noisy.events)):
         assert x == y, "event %d differs:\n quiet %r\n noisy %r" % (i, x, y)
     assert len(ref.events) == len(noisy.events)
+    # Both arms' K1 scene fires no owned watcher, and neither lost its
+    # fire observer (effect_split.Queued.assert_observed; E10).
+    ref.queued.assert_observed(owned=False)
+    noisy.queued.assert_observed(owned=False)
     assert ref.queued.rows == noisy.queued.rows
     compare_calls(ref.calls, noisy.calls)
     assert ref.streams[0] == noisy.streams[0], "S1 ends elsewhere"

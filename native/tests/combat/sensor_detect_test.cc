@@ -540,7 +540,7 @@ TEST(SensorDetect, OcclusionCacheFrozenWithinOneGameTime) {
     EXPECT_FALSE(occ_blocked(w.m, o, t, 2.0));
 }
 
-TEST(SensorDetect, OcclusionRockRulesFollowPython) {
+TEST(SensorDetect, OcclusionFollowsTheMajorRockRules) {
     World w;
     int64_t o = w.ship(0, 0, 0, 1000.0);
     int64_t t = w.ship(100, 0, 0);
@@ -562,6 +562,11 @@ TEST(SensorDetect, OcclusionRockRulesFollowPython) {
     w.move(o, 49, 0, 0);
     EXPECT_FALSE(occ_blocked(w.m, o, t, 5.0));
     w.move(o, 0, 0, 0);
+    // So is a TARGET inside it (the segment ends 0.5 past the rock's
+    // centre, inside its sphere).
+    w.move(t, 50.5, 0, 0);
+    EXPECT_FALSE(occ_blocked(w.m, o, t, 5.5));
+    w.move(t, 100, 0, 0);
     // The rock never occludes itself.
     EXPECT_FALSE(occ_blocked(w.m, o, r, 6.0));
     // An observer in no set is never blocked.

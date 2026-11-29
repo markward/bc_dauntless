@@ -177,18 +177,6 @@ def _member(name, key=None, cls_name="ObjectClass"):
     return entry
 
 
-def _delete_me(obj):
-    """SetDeleteMe's flag (the record's); another object's instance dict."""
-    from engine.appc import c_getters
-    if isinstance(obj, c_getters.class_of("ObjectClass")):
-        from _dauntless_host import object_delete_me
-        return object_delete_me(obj)
-    try:
-        return obj.__dict__["_delete_me"]
-    except KeyError:
-        raise AttributeError("_delete_me") from None
-
-
 # ── Task 9: subsystems (state, power, shields, cloak) ───────────────────────
 # A ShipSubsystem's members are its NATIVE RECORD's since Task 9
 # (native/src/host/subsystems_native.h): read through the C read of the
@@ -217,23 +205,20 @@ def _sub(name, then=None):
     return entry
 
 
-_register(("_obj_id", "_xform"))
-REGISTRY["_radius"] = _sub("_radius", _member("_radius"))
-for _n in ("_scale", "_angular_space"):
-    REGISTRY[_n] = _member(_n)
+# (`_obj_id`, `_xform`, `_radius`, `_scale`, `_dying`, `_dead`,
+# `_delete_me`, the sets' `_sets` / `_objects` / `_lights` / `_backdrops`
+# and the events' `_event_type` / `_destination` / `_source` left with the
+# frozen getter and host-walk oracles that read them, deleted by hygiene
+# slice 2.11: no reader is left.)
+REGISTRY["_angular_space"] = _member("_angular_space")
 for _n in ("_velocity", "_angular_velocity"):
     REGISTRY[_n] = _member(_n, cls_name="PhysicsObjectClass")
-for _n in ("_dying", "_life_time", "_dead"):
-    REGISTRY[_n] = _member(_n, cls_name="DamageableObject")
-REGISTRY["_delete_me"] = _delete_me
-# The set manager's sets, a set's objects, lights and backdrops.
-_register(("_sets", "_objects", "_lights", "_backdrops"))
-# TGEvent / _TGTypedEvent (oracle_slot_getters' bodies).
-_register(("_event_type", "_destination", "_source"))
+REGISTRY["_life_time"] = _member("_life_time", cls_name="DamageableObject")
 
 # ── Tasks 9-10: subsystems (state, power, shields, cloak, repair, tractor) ──
-_register(("_condition", "_max_condition", "_disabled_percentage",
-           "_property", "_children", "_threshold_state"), _sub)
+_register(("_condition", "_children", "_threshold_state"), _sub)
+# (`_max_condition`, `_disabled_percentage` and `_property` left with the
+# frozen condition getters, hygiene slice 2.11.)
 # The repair queue's membership flag: a record member since Task 10.
 REGISTRY["_in_repair_queue"] = _sub("_in_repair_queue")
 # Watchers: a subsystem's (instance dict), and any watcher's value and owner.
@@ -301,8 +286,8 @@ _register(("_target", "_target_offset", "_fire_timer", "_depleted",
           _sub)
 _register(("_loop_handle",), _dict)
 # Torpedo tubes.
-_register(("_reload_timers", "_last_fire_time", "_num_ready", "_max_ready",
-           "_reload_advanced_at", "_reload_delay"), _sub)
+_register(("_reload_timers", "_last_fire_time", "_reload_advanced_at"),
+          _sub)
 # Torpedoes.
 # Their record's since Task 11c (torpedoes_native.h): a Torpedo's member
 # through the C read (`torpedo_member`), any other object's as its entry
@@ -310,10 +295,13 @@ _register(("_reload_timers", "_last_fire_time", "_num_ready", "_max_ready",
 # weapon's, `_damage_radius_factor` and `_max_angular_accel` a
 # subsystem's: Tasks 8-9, 11). `_is_disruptor` stays a Python-object slot.
 _register(("_source_ship", "_target_ship", "_damage", "_ttl", "_age",
-           "_guidance_lifetime", "_guidance_initial", "_mount_key",
+           "_guidance_lifetime", "_mount_key",
            "_last_seen_target_pos", "_last_target_vel"))
 _register(("_damage_radius_factor", "_max_angular_accel"), _sub)
 _register(("_is_disruptor",))
+# A registered torpedo's torpedo-table row (projectiles.register's instance
+# attribute; k3_fight.guide hands it to the C guidance).
+_register(("_k3_row",), _dict)
 
 
 def _torp(name, then):
@@ -329,7 +317,7 @@ def _torp(name, then):
 
 
 for _n in ("_source_ship", "_target_ship", "_damage", "_ttl", "_age",
-           "_guidance_lifetime", "_guidance_initial", "_mount_key",
+           "_guidance_lifetime", "_mount_key",
            "_last_seen_target_pos", "_last_target_vel",
            "_damage_radius_factor", "_max_angular_accel", "_velocity",
            "_target_offset"):
@@ -356,13 +344,9 @@ def _ship(name, then=None):
     return entry
 
 
-_register(("_ai", "_shield_subsystem", "_hull", "_cloaking_subsystem",
-           "_powered_consumers"), _ship)
-# The weapon slots, also of a ship with no native record (oracle_k0's walk
-# of a test's forget_row'd ship, whose C getters refuse: ruling T14-1): the
-# record's raw read.
-_register(("_phaser_system", "_pulse_weapon_system", "_tractor_beam_system",
-           "_torpedo_system"), _ship)
+_register(("_powered_consumers",), _ship)
+# (`_ai`, `_shield_subsystem`, `_hull` and `_cloaking_subsystem` left with
+# the frozen slot and row getters, hygiene slice 2.11.)
 # `_target`: a ship's record's; a weapon's its own record member (Task 11).
 REGISTRY["_target"] = _ship("_target", REGISTRY["_target"])
 # Ship motion (Task 14). The speed record, the setpoints, the turn goal and
@@ -432,7 +416,6 @@ def _consumed(obj):
 
 REGISTRY["_insystem_warp_transit"] = _flight
 REGISTRY["_warp_consumed"] = _consumed
-_register(("_doing_in_system_warp",), _dict)
 # The flight itself (_dauntless_host.WarpFlight's read-only fields).
 _register(("target", "speed_policy", "_parts_hold", "_held"))
 # A warp engine's dewarp drive and transition: its kind record's members
@@ -486,8 +469,9 @@ REGISTRY["_transition_remaining"] = _remaining
 # Articulation (Task 16): a ship's poses and transitions -- its native
 # record's members since Task 16 (native/src/host/articulation_native.h), a
 # fresh read-only mapping as the deleted OwnedPoseMap read gave, absent
-# (AttributeError) when unset -- and a part's authored poses, angles and
-# hinge, its native template record's (art_part_members).
+# (AttributeError) when unset. (A part's authored poses, angles and hinge
+# were read here for the frozen articulation oracle's pose_for, deleted in
+# hygiene slice 2.9: no reader is left.)
 def _art_state(name, read):
     def entry(obj):
         from types import MappingProxyType
@@ -496,16 +480,6 @@ def _art_state(name, read):
             raise AttributeError(name)
         return MappingProxyType(v)
     entry.__name__ = "art" + name
-    return entry
-
-
-def _art_part(name, key):
-    def entry(obj):
-        from _dauntless_host import ArticulatedPartBase, art_part_members
-        if not isinstance(obj, ArticulatedPartBase):
-            return getattr(obj, name)
-        return art_part_members(obj)[key]
-    entry.__name__ = "artpart" + name
     return entry
 
 
@@ -530,10 +504,6 @@ REGISTRY["_articulation_poses"] = _art_state("_articulation_poses",
                                              _art_poses)
 REGISTRY["_articulation_transitions"] = _art_state(
     "_articulation_transitions", _art_transitions)
-for _n, _k in (("_poses", "poses"), ("_angles", "angles"),
-               ("_pivot", "pivot"), ("_axis", "axis")):
-    REGISTRY[_n] = _art_part(_n, _k)
-del _n, _k
 # A ship's saved sensor range inside a nebula (Task 16; the phase 2
 # nebula contract, tests/helpers/p2_parts_scenes.py): the ship's native
 # record members since Task 16 (native/src/host/nebula_sensor.h), read from
@@ -571,9 +541,9 @@ def _ai_member(name):
 
 
 # (`_ship` left with ArtificialIntelligence.GetShip's frozen slot-getter
-# body, oracle_slot_getters.py: GetShip is a C method since Task 17, and
-# nothing else reads the member through the probe.)
-_register(("_has_focus", "_paused", "_interruptable"), _ai_member)
+# body: GetShip is a C method since Task 17; `_has_focus`, `_paused` and
+# `_interruptable` with the frozen node getters, hygiene slice 2.11: nothing
+# else reads them through the probe.)
 # A preprocessor node's SDK script instance (instance dict).
 _register(("pCodeAI",), _dict)
 # A node's external-function registry (a slot: the instance dict's) and a
