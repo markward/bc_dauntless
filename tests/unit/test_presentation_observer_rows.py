@@ -146,18 +146,28 @@ def _damage_table(request):
     case = bv.case_name("damage_for_tick")
     target = bv.path("k2_kernel")
     _TABLE["recording"] = cv.recording(target)
+    _TABLE["has_case"] = False
     if not _TABLE["recording"]:
         doc = cv.load_cases(target)
         stored = doc["cases"].get(case)
+        _TABLE["has_case"] = stored is not None
         _TABLE["stored"] = {_key_of(k): v for k, v in (stored or [])}
     _TABLE["seen"] = {}
     yield
     seen = sorted(_TABLE["seen"].items())
     # A test that failed already said why: one report, not a teardown error
     # (a skipped or xfailed one asked an unknown part of its case).
-    if seen and cv.passed(request):
+    if not cv.passed(request):
+        return
+    if seen:
         # Every answer the test used is in its case (and nothing else).
         bv.answers("k2_kernel", case, seen)
+    else:
+        # A stored case the test no longer asks is unchecked, so it fails
+        # (as contract_vectors.Wants.close does).
+        assert not _TABLE["has_case"], (
+            "k2_kernel_vectors.json.gz case %s is stored but the test "
+            "asked no answer" % case)
 
 
 def _key_of(k):
