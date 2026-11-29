@@ -98,6 +98,11 @@ nebula_radiation_oracle.py):
 * ``environment_step``: ``environment_step_vectors.json.gz`` (cloak, warp
   states, nebula, radiation).
 
+Slice 2.13 adds the in-system warp planner's family (warp_path_oracle.py):
+
+* ``warp_path``: ``warp_path_vectors.json.gz`` (the planner's answers:
+  plans, line_clear, drop_out, the margins).
+
 Two kinds of case:
 
 * a SCENE (:func:`hold`): a scene stepped tick by tick, laid out as the
@@ -128,7 +133,7 @@ FAMILIES = ("k2_kernel", "beam_blocker", "weapon_geometry", "k3_kernel",
             "subsystem_mount", "sensor", "getter", "class_fact",
             "sdk_route", "torpedo_visual", "collision_geometry",
             "rock_plan", "debris_spawn", "proximity_candidates",
-            "transform_buffer", "environment_step")
+            "transform_buffer", "environment_step", "warp_path")
 
 
 def path(family: str):
