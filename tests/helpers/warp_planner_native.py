@@ -2,15 +2,23 @@
 engine/systems/warp_path.py named it, over the NATIVE port (C runtime
 phase 2 Task 15: native/src/combat warp_path.h; its bindings in
 native/src/host/travel_native.h). The tests that drove the Python module
-drive the C here; the frozen Python is tests/helpers/warp_path_oracle.py
-(the differential, tests/unit/test_warp_path_native.py).
+drive the C here; the C is held to the frozen Python's recorded answers
+by tests/unit/test_warp_path_native.py (tests/fixtures/
+warp_path_vectors.json.gz).
 
 An obstacle is any (name, centre, radius) sequence; ``Obstacle`` is the
-oracle's NamedTuple, which is one.
+deleted module's NamedTuple, which is one.
 """
+from typing import NamedTuple
+
 import _dauntless_host as _h
 
-from tests.helpers.warp_path_oracle import Obstacle  # noqa: F401 (the shape)
+
+class Obstacle(NamedTuple):
+    name: str
+    center: tuple
+    radius_gu: float
+
 
 plan_path = _h.warp_plan_path
 line_clear = _h.warp_line_clear

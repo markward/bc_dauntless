@@ -6,7 +6,7 @@ Python oracle becomes a recorded vector (tests/helpers/contract_vectors.py
 ``oracle_case``) and is then deleted. `_ORACLES_LEFT` names the ones still
 on disk. A slice that retires one removes its name here; nothing is ever
 added (a new frozen copy of moved engine logic is a recorded vector from the
-start). Slice 2.14 empties the set.
+start). Slice 2.13 emptied the set.
 
 An oracle file is a ``tests/`` or ``tools/`` module named ``oracle_*.py``
 or ``*_oracle.py`` (test files excepted), or one of `_NAMED_ORACLES`.
@@ -40,11 +40,10 @@ _NAMED_ORACLES = frozenset()
 #: singletons' oracles, oracle_collisions.py, oracle_rocks.py,
 #: rock_breakup_oracle.py, rock_death_oracle.py, debris_spawn_oracle.py,
 #: proximity_oracle.py, transform_buffer_oracle.py, cloak_warp_oracle.py and
-#: nebula_radiation_oracle.py).
+#: nebula_radiation_oracle.py; 0 after slice 2.13 deleted the warp path
+#: planner's, warp_path_oracle.py).
 #: Shrink only.
-_ORACLES_LEFT = frozenset({
-    "tests/helpers/warp_path_oracle.py",
-})
+_ORACLES_LEFT = frozenset()
 
 
 def _oracle_files():
@@ -75,7 +74,7 @@ def test_no_stale_entry():
 
 
 #: The list's ceiling: it only goes down (a retiring slice lowers it).
-_CEILING = 1
+_CEILING = 0
 
 
 def test_the_list_only_shrinks():

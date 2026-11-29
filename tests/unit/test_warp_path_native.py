@@ -1,8 +1,8 @@
 """THE PLANNER VECTORS (C runtime phase 2 Task 15; hygiene Task 2 slice
 2.13): the native in-system warp planner (native/src/combat warp_path.h,
 through _dauntless_host's bindings) held, BIT FOR BIT, to the answers of the
-frozen Python it replaced (tests/helpers/warp_path_oracle.py), recorded in
-tests/fixtures/warp_path_vectors.json.gz (family ``warp_path``,
+frozen Python it replaced (tests/helpers/warp_path_oracle.py, deleted since),
+recorded in tests/fixtures/warp_path_vectors.json.gz (family ``warp_path``,
 tests/helpers/beam_vectors.py) while the two agreed. The geometries reach
 every branch (the straight line, the smooth curve at the comfort and at the
 hard margin, a re-plan's pinned curve, the routed planner with and without
@@ -18,7 +18,7 @@ Cases: each seeded random loop is a scene of its 700 geometries in the
 order the seed draws them (seeds 1, 2, 3; a geometry per tick, stored as
 the sha256 of its answers except the first, the last and every 60th:
 Ruling H-11); the fixed geometries, the shipped maps and the margins are
-answer lists.
+answer lists. REPLAY ONLY: a re-record needs Mark's consent.
 """
 import random
 
@@ -32,12 +32,6 @@ from tests.helpers import warp_planner_native as wp
 
 _FAMILY = "warp_path"
 _FRACTIONS = [i / 32.0 for i in range(33)]
-
-
-def _oracle():
-    """The frozen Python, only while recording."""
-    from tests.helpers import warp_path_oracle
-    return warp_path_oracle
 
 
 def _hx(v):
@@ -55,28 +49,26 @@ def _answers(p):
             [_hx(p.tangent_at(s)) for s in (-1.0, L + 5.0)])
 
 
-def _plan(plan, *args, **kw):
+def _plan(*args, **kw):
     try:
-        return _answers(plan(*args, **kw))
+        return _answers(wp.plan_path(*args, **kw))
     except Exception as e:  # noqa: BLE001 - the raise IS the answer
         return ("raise", type(e).__name__)
 
 
-def _drop(fn, start, d, speed, obs):
-    got = fn(start, d, speed, obs, lambda o: o.radius_gu * 2.5)
+def _drop(start, d, speed, obs):
+    got = wp.drop_out(start, d, speed, obs, lambda o: o.radius_gu * 2.5)
     return None if got is None else _hx(got)
 
 
-def _geometry_answers(pl, start, end, obs, end_dir=None, start_dir=None):
-    """Every answer of planner `pl` (the C, or the frozen Python) for one
-    geometry: the plan, line_clear in its four modes, drop_out at three
-    speeds."""
-    plan = _plan(pl.plan_path, start, end, obs, end_dir=end_dir,
-                 start_dir=start_dir)
-    lines = [bool(pl.line_clear(start, end, obs, comfort, hold))
+def _geometry_answers(start, end, obs, end_dir=None, start_dir=None):
+    """Every answer of the C planner for one geometry: the plan,
+    line_clear in its four modes, drop_out at three speeds."""
+    plan = _plan(start, end, obs, end_dir=end_dir, start_dir=start_dir)
+    lines = [bool(wp.line_clear(start, end, obs, comfort, hold))
              for comfort in (True, False) for hold in (False, True)]
     d = tuple(end[i] - start[i] for i in range(3))
-    drops = [_drop(pl.drop_out, start, d, speed, obs)
+    drops = [_drop(start, d, speed, obs)
              for speed in (400.0, 1e4, 1e6)]
     return [plan, lines, drops]
 
@@ -91,11 +83,8 @@ def _kind(answers):
 def _hold_answers(case, geometries):
     """Hold the C's answers for `geometries` [(start, end, obs, end_dir,
     start_dir)] to case `case`; the C's answers, returned."""
-    got = [_geometry_answers(wp, *g) for g in geometries]
-    want = None
-    if bv.recording(_FAMILY):
-        want = [_geometry_answers(_oracle(), *g) for g in geometries]
-    bv.answers(_FAMILY, case, got, want)
+    got = [_geometry_answers(*g) for g in geometries]
+    bv.answers(_FAMILY, case, got)
     return got
 
 
@@ -128,20 +117,17 @@ def test_random_geometries_are_bit_identical(seed):
     geometries = [_geometry(rng) for _ in range(700)]
     kinds = set()
 
-    def run(pl, seen=None):
+    def run():
         rows = []
         for g in geometries:
-            answers = _geometry_answers(pl, *g)
+            answers = _geometry_answers(*g)
             rows.append(answers)
-            if seen is not None:
-                seen.add(_kind(answers))
+            kinds.add(_kind(answers))
         trace = fv.Trace()
         trace.per_tick("geometry", rows, first=0)
         return trace
 
-    bv.hold(_FAMILY, bv.case_name(), lambda: run(wp, kinds),
-            (lambda: run(_oracle())) if bv.recording(_FAMILY) else None,
-            digested=True)
+    bv.hold(_FAMILY, bv.case_name(), run, digested=True)
     # Coverage (the C's own answers): the straight line, the comfortable
     # curve, the curve at the hard margin and the routed planner (an
     # arrival direction dropped).
@@ -195,26 +181,21 @@ def test_the_shipped_maps_are_bit_identical(system):
     _hold_answers(bv.case_name(), geometries)
 
 
-def _margin_answers(pl, heading, lookahead):
+def _margin_answers():
     out = []
     for r in (0.1, 100.0, 1800.0, 4000.0, 8000.0, 10000.0, 40000.0):
-        out.append(pl.clearance_gu(r).hex())
-        out.append(pl.comfort_gu(r).hex())
+        out.append(wp.clearance_gu(r).hex())
+        out.append(wp.comfort_gu(r).hex())
         for near in (r * 0.5, r * 1.5, r * 50.0):
             for comfort in (False, True):
-                k = pl.keep_out_gu(r, near, comfort)
+                k = wp.keep_out_gu(r, near, comfort)
                 out.append(None if k is None else k.hex())
     for length in (0.0, 1000.0, 20000.0, 200000.0, 5e6):
-        out.append(pl.set_course_speed(length).hex())
-    out.append(float(heading).hex())
-    out.append(float(lookahead).hex())
+        out.append(wp.set_course_speed(length).hex())
+    out.append(float(_h.WARP_HEADING_DASH_GUPS).hex())
+    out.append(float(_h.WARP_DROP_LOOKAHEAD_S).hex())
     return out
 
 
 def test_the_margins_and_speed_are_identical():
-    got = _margin_answers(wp, _h.WARP_HEADING_DASH_GUPS, _h.WARP_DROP_LOOKAHEAD_S)
-    want = None
-    if bv.recording(_FAMILY):
-        o = _oracle()
-        want = _margin_answers(o, o.HEADING_DASH_GUPS, o.DROP_LOOKAHEAD_S)
-    bv.answers(_FAMILY, bv.case_name(), got, want)
+    bv.answers(_FAMILY, bv.case_name(), _margin_answers())

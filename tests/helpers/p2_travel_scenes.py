@@ -156,7 +156,7 @@ def _line_clear(start, end, obstacles):
 
 
 def _obs(name, c, r):
-    from tests.helpers.warp_path_oracle import Obstacle
+    from tests.helpers.warp_planner_native import Obstacle
     return Obstacle(name, tuple(float(v) for v in c), float(r))
 
 
@@ -707,7 +707,7 @@ def _set_course(d, w):
 
 
 def _full_stop(d, w):
-    from engine.appc import dash, warp, warp_button
+    from engine.appc import warp, warp_button
     from engine.host_loop import _PlayerControl
     from tests.helpers.p2_motion_scenes import Reader
     from engine.input_map import InputMap
