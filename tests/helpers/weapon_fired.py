@@ -1,9 +1,10 @@
 """The Python ET_WEAPON_FIRED producer the effect-queue tests drive.
 
-Moved verbatim from engine/appc/weapon_subsystems.py (checkpoint A sweep A3,
-m8; ruling OD-R10): the engine's only WEAPON_FIRED producers are C (K1's
+Moved from engine/appc/weapon_subsystems.py (checkpoint A sweep A3, m8;
+ruling OD-R10): the engine's only WEAPON_FIRED producers are C (K1's
 entries and a SPAWN delivery, weapons_native.cc), so this test-only caller
-lives here, frozen. It reaches the same C delivery the engine's do.
+lives here. It holds no copy of engine logic: it is one call of the same C
+delivery the engine's producers reach.
 """
 import _dauntless_host as _host_mod
 

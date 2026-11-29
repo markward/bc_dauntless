@@ -1,6 +1,8 @@
 """The state probe (tests/helpers/state_probe.py): the ONE place the golden
-harness, the motion recorder, the scenes they run and the frozen oracles
-read an engine object's private state through (C runtime phase 2, Task 1).
+harness, the motion recorder and the scenes they run read an engine
+object's private state through (C runtime phase 2, Task 1; the frozen
+oracles that read it too are recorded vectors and deleted since C runtime
+phase 2 hygiene Task 2: tests/unit/test_no_frozen_oracles.py).
 
 Later tasks move these fields into C++ members, and tools/golden_ab.py runs
 EACH tree's own golden_fight.py, so a tree whose field has moved must still
@@ -17,7 +19,6 @@ and nothing else.
   registry holds no entry they never read.
 """
 import ast
-import glob
 import math
 import os
 
@@ -97,7 +98,7 @@ NOT_ON_A_K1_WORLD = frozenset((
     "_part_gen"))
 
 #: Scene helpers: their own `self` is the helper's object, never engine
-#: state. Oracles: `self` is the engine object a frozen body was a method of.
+#: state.
 _SCENE_FILES = ("golden_fight.py", "motion_fight.py", "k1_fight.py",
                 "k3_fight.py", "posed_fight.py", "subsystems_scene.py",
                 "effect_split.py", "host_frame_fight.py",
@@ -110,9 +111,6 @@ _SCENE_FILES = ("golden_fight.py", "motion_fight.py", "k1_fight.py",
                 "p2_world.py", "p2_motion_scenes.py", "p2_travel_scenes.py",
                 "p2_parts_scenes.py", "p2_ai_scenes.py",
                 "p2_object_scenes.py", "p2_small_scenes.py")
-_ORACLE_FILES = tuple(sorted(
-    os.path.basename(p) for p in glob.glob(os.path.join(_HELPERS,
-                                                        "oracle_*.py"))))
 
 #: Files whose `self` is the file's own object (a scene).
 _OWN_SELF = _SCENE_FILES
@@ -393,7 +391,7 @@ def _same(a, b):
 
 
 def _pool(scene):
-    """Every engine object of the stepped world a recorder or oracle reads."""
+    """Every engine object of the stepped world a recorder reads."""
     from engine.appc import projectiles
     from engine.appc.subsystems import iter_subsystems
     out = [App.g_kSetManager]
@@ -511,7 +509,7 @@ def _direct_reads(fname):
             if (fname, src) not in _ALLOWED]
 
 
-@pytest.mark.parametrize("fname", _SCENE_FILES + _ORACLE_FILES)
+@pytest.mark.parametrize("fname", _SCENE_FILES)
 def test_helper_reads_no_private_field_directly(fname):
     assert _direct_reads(fname) == []
 
@@ -539,7 +537,7 @@ _OTHER_READERS = ("death_schedule_diff.py",
 
 def test_every_entry_is_read_somewhere_and_every_read_is_registered():
     constants = set()
-    for fname in _SCENE_FILES + _ORACLE_FILES + _OTHER_READERS:
+    for fname in _SCENE_FILES + _OTHER_READERS:
         constants |= _read_names(fname)
         tree = ast.parse(open(os.path.join(_HELPERS, fname),
                               encoding="utf-8").read())

@@ -1,86 +1,90 @@
-"""The frozen oracles only ever leave: a shrink-only list.
+"""No frozen Python oracle exists: the recorded vectors are the reference.
 
 C runtime phase 2 hygiene, Task 2 (plan
 docs/superpowers/plans/2026-11-27-c-runtime-p2-hygiene.md): every frozen
-Python oracle becomes a recorded vector (tests/helpers/contract_vectors.py
-``oracle_case``) and is then deleted. `_ORACLES_LEFT` names the ones still
-on disk. A slice that retires one removes its name here; nothing is ever
-added (a new frozen copy of moved engine logic is a recorded vector from the
-start). Slice 2.13 emptied the set.
+Python copy of moved engine logic became a recorded vector
+(tests/helpers/contract_vectors.py, one format) and was deleted, slice by
+slice, the shrink-only list of the ones left emptying at slice 2.13. Slice
+2.14 retired that list into this guard: a new frozen copy of moved logic
+is a recorded vector from the start, never an oracle file.
 
-An oracle file is a ``tests/`` or ``tools/`` module named ``oracle_*.py``
-or ``*_oracle.py`` (test files excepted), or one of `_NAMED_ORACLES`.
+An oracle file is a ``tests/`` or ``tools/`` module, test files excepted,
+whose name says it is one (``oracle`` in it) or a reference (``reference``
+in it, or ending ``_ref``: ``k1_reference.py`` was an oracle). None may
+exist but the named exceptions of :data:`_KEPT`, each with its reason. A
+kept copy whose file name does not say so is named there too, by file and
+definition, so a reader finds every Python reference in one place.
 """
+import ast
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-#: Oracles whose file name does not say so.
-_NAMED_ORACLES = frozenset()
+#: The Python references that stay, by ``<path>`` or ``<path>::<name>``
+#: (a module-level definition in it), each with its reason.
+_KEPT = {
+    "tests/helpers/game_rng_ref.py":
+        "CPython's own random.Random, the spec the C game generator "
+        "matches draw for draw: the standard library, not a frozen copy of "
+        "deleted engine code",
+    "tests/unit/test_py15_stock_oracle.py":
+        "the py15 lifter's stock-corpus oracle (the install's .pyc against "
+        "the SDK source): unrelated to the C runtime (a test file, so "
+        "outside the name rule; listed for the reader)",
+    "tests/helpers/collision_diff.py::iter_collidables":
+        "the C collidables roster's reference: it reads only live engine "
+        "state (the sets in order, a class filter, ObjectClass's own C "
+        "GetRadius), so it is the roster's definition, not a copy of a "
+        "deleted body",
+    "tests/helpers/handover_smoother.py::HandoverSmoother":
+        "the handover blend's Python twin, its blend the native lerp "
+        "(tests/helpers/native_lerp.py), its answers recorded in "
+        "tests/fixtures/transform_buffer_vectors.json.gz; no consumer but "
+        "its own unit test: the dead-code task's to delete (hygiene 2.12 m5)",
+}
 
-#: Every frozen oracle still on disk (49 at slice 2.0's HEAD f0759a835: 32
-#: ``oracle_*.py``, 16 ``*_oracle.py`` and k1_reference.py; 44 after slice
-#: 2.1 deleted the text oracles; 43 after slice 2.2 deleted the event bus's;
-#: 42 after slice 2.4 deleted K0's; 38 after slice 2.5 deleted K2's, the
-#: blockers' and the strip and weapon geometry's; 33 after slice 2.6
-#: deleted K3's, K4's, the incoming torpedo test's, the target-dead rule
-#: and k1_reference.py; 31 after slice 2.7 deleted the damage oracles,
-#: oracle_apply_hit.py and oracle_death.py; 28 after slice 2.8 deleted the
-#: motion oracles, oracle_motion.py, ship_motion_oracle.py and
-#: impulse_oracle.py; 23 after slice 2.9 deleted the articulation and
-#: posed-part oracles, oracle_articulation.py, oracle_push_all.py,
-#: oracle_part_pose.py, oracle_part_slots.py and oracle_subsystem_mount.py;
-#: 18 after slice 2.10 deleted the sensor oracles, oracle_sensor_detection.py,
-#: oracle_sensor_occlusion.py, oracle_sensor_bands.py,
-#: oracle_sensor_contacts.py and oracle_perception.py; 10 after slice 2.11
-#: deleted the getter, fact and route oracles, oracle_app_getters.py,
-#: oracle_slot_getters.py, oracle_class_facts.py, method_flag_oracle.py,
-#: oracle_globals.py, oracle_host_walks.py, oracle_sdk_routes.py and
-#: oracle_torpedo_visual.py; 1 after slice 2.12 deleted the world
-#: singletons' oracles, oracle_collisions.py, oracle_rocks.py,
-#: rock_breakup_oracle.py, rock_death_oracle.py, debris_spawn_oracle.py,
-#: proximity_oracle.py, transform_buffer_oracle.py, cloak_warp_oracle.py and
-#: nebula_radiation_oracle.py; 0 after slice 2.13 deleted the warp path
-#: planner's, warp_path_oracle.py).
-#: Shrink only.
-_ORACLES_LEFT = frozenset()
+
+def _says_oracle(name: str) -> bool:
+    stem = name[:-3] if name.endswith(".py") else name
+    return "oracle" in stem or "reference" in stem or stem.endswith("_ref")
 
 
 def _oracle_files():
     found = set()
     for top in ("tests", "tools"):
         for p in (ROOT / top).rglob("*.py"):
-            n = p.name
-            if n.startswith("test_"):
+            if p.name.startswith("test_") or "__pycache__" in p.parts:
                 continue
-            if n.startswith("oracle_") or n.endswith("_oracle.py"):
+            if _says_oracle(p.name):
                 found.add(p.relative_to(ROOT).as_posix())
-    for rel in _NAMED_ORACLES:
-        if (ROOT / rel).is_file():
-            found.add(rel)
     return found
 
 
-def test_no_new_frozen_oracle():
-    new = sorted(_oracle_files() - _ORACLES_LEFT)
-    assert not new, ("a frozen oracle not in _ORACLES_LEFT (the list only "
-                     "shrinks: record a vector instead): %s" % new)
+def test_no_frozen_oracle():
+    kept = {k.split("::")[0] for k in _KEPT}
+    new = sorted(_oracle_files() - kept)
+    assert not new, ("a frozen oracle file (record a vector instead: "
+                     "tests/helpers/contract_vectors.py), or a kept "
+                     "reference missing from _KEPT with its reason: %s" % new)
 
 
-def test_no_stale_entry():
-    gone = sorted(_ORACLES_LEFT - _oracle_files())
-    assert not gone, ("retired oracles still listed in _ORACLES_LEFT "
-                      "(remove them): %s" % gone)
-
-
-#: The list's ceiling: it only goes down (a retiring slice lowers it).
-_CEILING = 0
-
-
-def test_the_list_only_shrinks():
-    assert len(_ORACLES_LEFT) <= _CEILING, (
-        "_ORACLES_LEFT grew past its ceiling: an oracle is never added")
-    assert _NAMED_ORACLES <= _ORACLES_LEFT
+def test_every_kept_reference_exists():
+    gone = []
+    for key, reason in sorted(_KEPT.items()):
+        assert reason.strip(), key
+        path, _, name = key.partition("::")
+        p = ROOT / path
+        if not p.is_file():
+            gone.append(key)
+            continue
+        if name:
+            tree = ast.parse(p.read_text(encoding="utf-8"), str(p))
+            top = {n.name for n in tree.body
+                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                     ast.ClassDef))}
+            if name not in top:
+                gone.append(key)
+    assert not gone, "_KEPT names what no longer exists (remove it): %s" % gone
 
 
 #: Python copies of moved logic that left engine/ (slice 2.0: the mount
@@ -92,7 +96,6 @@ _ENGINE_COPIES = frozenset({"target_offset_world", "body_point_world",
 
 
 def _defined_names(tree):
-    import ast
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
                              ast.ClassDef)):
@@ -104,13 +107,14 @@ def _defined_names(tree):
                 for n in ast.walk(t):
                     if isinstance(n, ast.Name):
                         yield node.lineno, n.id
-        elif isinstance(node, ast.ImportFrom):
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            # `import x as target_offset_world` binds the name too (hygiene
+            # 2.0 m-6).
             for a in node.names:
-                yield node.lineno, a.asname or a.name
+                yield node.lineno, a.asname or a.name.split(".")[0]
 
 
 def test_engine_defines_no_moved_python_copy():
-    import ast
     bad = []
     for path in sorted((ROOT / "engine").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
@@ -118,3 +122,11 @@ def test_engine_defines_no_moved_python_copy():
             if name in _ENGINE_COPIES:
                 bad.append("%s:%d %s" % (path.relative_to(ROOT), line, name))
     assert not bad, "a Python copy of moved logic in engine/:\n" + "\n".join(bad)
+
+
+def test_the_name_guard_sees_an_import_alias():
+    """m-6: an import alias is a definition (the guard can fail)."""
+    tree = ast.parse("import math as _phase_key\n"
+                     "from os import path as body_point_world\n")
+    assert {n for _l, n in _defined_names(tree)} >= {"_phase_key",
+                                                     "body_point_world"}

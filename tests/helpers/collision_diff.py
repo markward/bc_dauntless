@@ -10,7 +10,7 @@ test_native_collisions_differential.py) were RETIRED with Stage 11+12 Task
 C4 (ruling 24: freeze -> record -> retire); the scenes were recorded into
 ``tests/fixtures/collision_vectors.json.gz`` first (Task 0), and the
 vectors are now the reference. What stays: the scene builders
-(:data:`VECTOR_CASES`), ``fresh_world``, the frozen roster walk
+(:data:`VECTOR_CASES`), ``fresh_world``, the roster walk
 (:func:`iter_collidables`, the labels' first-seen order), the frame driver
 and the recorder (:func:`record`), and the damage observer
 (:func:`observe_damage`), retargeted by C4 to the native stop loop.
@@ -84,7 +84,11 @@ def fresh_world() -> None:
 
 
 def iter_collidables():
-    """THE FROZEN ROSTER WALK (kept from the retired oracle, verbatim): every
+    """THE ROSTER WALK, the C roster's reference (kept from the retired
+    oracle; a named exception of tests/unit/test_no_frozen_oracles.py: it
+    reads only live engine state, the sets in order, a class filter and
+    ObjectClass's own C GetRadius, so it is the roster's definition, not a
+    copy of a deleted body): every
     collidable across all active sets -- ships and asteroids (ShipClass)
     plus planets/moons/suns (Planet) with GetRadius() > 0.0, set by set in
     set order -- then the live debris chunks. The native roster
