@@ -20,6 +20,29 @@ from engine.appc import sensor_dials
 from engine.appc import weapon_subsystems as ws
 from tests.helpers import answer_stream as ans
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_mirror_globals_native.py::"
+    "test_the_dials_then_the_modules_are_read_in_the_recorded_order":
+        "test_mirror_globals_native.py::"
+        "test_the_dials_then_the_modules_are_read_in_the_python_order",
+    "test_mirror_globals_native.py::"
+    "test_the_keys_are_the_recorded_dicts_in_its_order":
+        "test_mirror_globals_native.py::"
+        "test_the_keys_are_the_python_dicts_in_its_order",
+    "test_mirror_globals_native.py::"
+    "test_the_phaser_table_is_read_as_recorded":
+        "test_mirror_globals_native.py::"
+        "test_the_phaser_table_is_read_as_the_python_read_it",
+    "test_mirror_globals_native.py::"
+    "test_the_push_stores_the_recorded_globals":
+        "test_mirror_globals_native.py::"
+        "test_the_push_stores_what_the_frozen_python_stores",
+})
+
 
 @pytest.fixture(autouse=True)
 def _answers(request):
@@ -72,7 +95,7 @@ def _expanded(keys):
     return out
 
 
-def test_the_keys_are_the_python_dicts_in_its_order():
+def test_the_keys_are_the_recorded_dicts_in_its_order():
     assert _expanded(_h.test_globals_keys()) == list(_frozen("_globals"))
 
 
@@ -164,7 +187,7 @@ def _assert_stores(frozen, native):
 
 
 @pytest.mark.parametrize("bits", BITS, ids=["dev_enhanced", "dev_occ"])
-def test_the_push_stores_what_the_frozen_python_stores(monkeypatch, bits):
+def test_the_push_stores_the_recorded_globals(monkeypatch, bits):
     """Every source patched to a distinct value, read at the push: the C
     push leaves the mirror's globals exactly as storing the frozen Python's
     dict does (the bits in two patterns: BITS)."""
@@ -268,7 +291,7 @@ class _CountingTable:
 
 
 @pytest.mark.parametrize("values", [(0.5, 0.75, 1.0), (0.5,), ()])
-def test_the_phaser_table_is_read_as_the_python_read_it(monkeypatch, values):
+def test_the_phaser_table_is_read_as_recorded(monkeypatch, values):
     """len(table) before each entry and once for the length; table[i] only
     where i < len: the C reads the counting table as the frozen Python."""
     native = []
@@ -279,7 +302,7 @@ def test_the_phaser_table_is_read_as_the_python_read_it(monkeypatch, values):
     assert native.count("len") == 4
 
 
-def test_the_dials_then_the_modules_are_read_in_the_python_order(
+def test_the_dials_then_the_modules_are_read_in_the_recorded_order(
         monkeypatch):
     """By-name spies on the getters the table calls: the dials first, in
     order, then conceal_cap, then enabled. dev_mode.is_enabled is never

@@ -272,7 +272,7 @@ _WANT = {"chosen": "shield", "no_back_link": "shield", "no_change": "shield",
 
 
 @pytest.mark.parametrize("scene", SCENES)
-def test_sync_effects_match_the_oracle(scene):
+def test_sync_effects_are_the_recorded_effects(scene):
     engine = _case(scene, _build(scene), _sync_act)
     want = _WANT.get(scene)
     lock = engine["outcome"][1][0]

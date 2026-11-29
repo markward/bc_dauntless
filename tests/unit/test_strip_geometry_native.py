@@ -22,6 +22,17 @@ from tests.helpers import sub_members as _sm
 from tests.unit.test_native_beam_geometry import (  # noqa: F401 (fixtures)
     NAN, SEED, _hx, _mount_random, _place, _switch, world)
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_strip_geometry_native.py::"
+    "test_the_strip_and_the_mount_are_the_recorded_ones":
+        "test_strip_geometry_native.py::"
+        "test_the_strip_and_the_mount_are_the_frozen_python",
+})
+
 CASES = 1500
 
 # ── The frozen oracle's answers, recorded (hygiene slice 2.5) ──────────────
@@ -75,7 +86,7 @@ def _cases(w, rng):
         yield mode, bank, tw
 
 
-def test_the_strip_and_the_mount_are_the_frozen_python(world):
+def test_the_strip_and_the_mount_are_the_recorded_ones(world):
     w, rng = world, random.Random(SEED + 7)
     seen = set()
     for mode, bank, tw in _cases(w, rng):

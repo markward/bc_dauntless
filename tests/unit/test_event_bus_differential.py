@@ -223,17 +223,17 @@ def test_fuzz_is_deterministic_per_impl():
                      "live vs live, seed %d" % seed)
 
 
-#: The seeds test_fuzz_oracle_matches_live replays (every recorded one).
+#: The seeds test_fuzz_seeds_hold_their_recorded_traces replays (every recorded one).
 _FUZZ_SEEDS = ebv.SEEDS
 
 
-def test_fuzz_oracle_matches_live():
+def test_fuzz_seeds_hold_their_recorded_traces():
     """Each recorded seed's trace (the frozen bus's) is today's C trace."""
     for seed in _FUZZ_SEEDS:
         ebv.hold_seed(seed)
 
 
-def test_oracle_matches_live_under_a_forced_tag_failure():
+def test_recorded_traces_hold_under_a_forced_tag_failure():
     """With every type version tag 0 (instance_dict.h's probe-failure path,
     forced: TEST ONLY) the bus's per-type memo (the event getters' C
     functions) never hits and decides afresh on every call; the answers
@@ -328,12 +328,12 @@ _UNRESOLVABLE = [False, True]
 
 
 @pytest.mark.parametrize("name", _NAMED)
-def test_named_case_oracle_matches_live(name):
+def test_named_case_holds_its_recorded_trace(name):
     ebv.hold_case(name)
 
 
 @pytest.mark.parametrize("name", _DEEP_CASES)
-def test_deep_case_oracle_matches_live_in_a_subprocess(name):
+def test_deep_case_holds_its_recorded_trace_in_a_subprocess(name):
     """The deep case's recorded trace is the C's, held in a child
     interpreter."""
     out = _in_subprocess("""
@@ -515,7 +515,7 @@ def test_rf5_recursion_depth_class(unresolvable):
            "recursion against its own limit, so the C bus's nested-post depth "
            "no longer reads against the Python frame limit (rf5's ratio test "
            "still bounds it)")
-def test_nested_add_event_depth_matches_the_oracle_at_the_default_limit():
+def test_nested_add_event_depth_is_the_recorded_depth_at_the_default_limit():
     """AddEvent nested in AddEvent (a broadcast handler posting the next
     event) reaches the same depth as the frozen Python bus did (recorded)
     under the interpreter's own default recursion limit (Task 3 review M4).

@@ -37,6 +37,21 @@ from tests.helpers import sub_members as _sm
 from tests.helpers.rocks import make_major_rock
 from tests.helpers.rowless import forget_row
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_sensor_rowless_counter.py::"
+    "test_concealment_argument_is_answered_as_recorded":
+        "test_sensor_rowless_counter.py::"
+        "test_concealment_argument_matches_the_oracle",
+    "test_sensor_rowless_counter.py::"
+    "test_non_finite_nebula_noise_raises_as_recorded":
+        "test_sensor_rowless_counter.py::"
+        "test_non_finite_nebula_noise_raises_as_the_python_did",
+})
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 #: (name, call(a, b), the refusal's answer, the answer for the stock pair).
@@ -266,7 +281,7 @@ def test_a_kernel_refusal_is_logged_once_per_reason(monkeypatch):
 @pytest.mark.parametrize("bad,error", ((float("nan"), ValueError),
                                        (float("inf"), OverflowError)),
                          ids=("nan", "inf"))
-def test_non_finite_nebula_noise_raises_as_the_python_did(bad, error):
+def test_non_finite_nebula_noise_raises_as_recorded(bad, error):
     """Not a refusal: Python's math.floor raised on a non-finite value in
     the noise (ruling R5), and so does the entry, with the same type and
     message as the frozen oracle (recorded)."""
@@ -342,7 +357,7 @@ def test_an_int_no_double_holds_is_not_rounded_onto_the_range():
 
 
 @pytest.mark.parametrize("conceal", (0, 1, True, False, 0.1, 0.27, 0.5))
-def test_concealment_argument_matches_the_oracle(conceal):
+def test_concealment_argument_is_answered_as_recorded(conceal):
     _s, a, b = _pair()
     got = [sd.can_detect(a, b, concealment=conceal)]
     b.SetTranslateXYZ(1900.0, 0.0, 0.0)             # the range scaling bites

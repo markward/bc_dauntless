@@ -43,6 +43,17 @@ from tests.helpers import beam_vectors as bv
 from tests.helpers import fight_vectors as fv
 from tests.helpers import ship_members
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_stage4d_nebula_tracker.py::"
+    "test_the_native_step_is_the_recorded_step":
+        "test_stage4d_nebula_tracker.py::"
+        "test_the_native_step_equals_the_oracle",
+})
+
 DT = 1.0 / 60.0
 
 # ── The recording: one log, objects named by the label they were built with
@@ -307,7 +318,7 @@ def _compare(seed):
 
 
 @pytest.mark.parametrize("seed", range(40))
-def test_the_native_step_equals_the_oracle(seed):
+def test_the_native_step_is_the_recorded_step(seed):
     frames = _compare(seed)
     assert frames
 

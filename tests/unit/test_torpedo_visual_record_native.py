@@ -22,6 +22,21 @@ pytestmark = pytest.mark.skipif(
 
 from tests.helpers import answer_stream as ans  # noqa: E402
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_torpedo_visual_record_native.py::"
+    "test_the_c_record_is_the_recorded_one":
+        "test_torpedo_visual_record_native.py::"
+        "test_the_c_record_is_the_frozen_python",
+    "test_torpedo_visual_record_native.py::"
+    "test_the_reads_are_made_in_the_recorded_order":
+        "test_torpedo_visual_record_native.py::"
+        "test_the_reads_are_made_in_the_python_order",
+})
+
 
 @pytest.fixture(autouse=True)
 def _answers(request):
@@ -109,7 +124,7 @@ _SHAPES = {
 
 
 @pytest.mark.parametrize("shape", sorted(_SHAPES))
-def test_the_c_record_is_the_frozen_python(shape):
+def test_the_c_record_is_the_recorded_one(shape):
     t = _torp(**_SHAPES[shape])
     ans.hold("the record", _norm(_h.test_torpedo_visual_record(t)))
 
@@ -141,7 +156,7 @@ def _run(fn, t):
 @pytest.mark.parametrize("raise_at", [
     None, "_core_texture", "_flares_texture", "_glow_color", "_num_flares",
     "_is_disruptor", "_bolt_width", "_glow_size_b"])
-def test_the_reads_are_made_in_the_python_order(raise_at, monkeypatch):
+def test_the_reads_are_made_in_the_recorded_order(raise_at, monkeypatch):
     """CC-5: each attribute is read where the Python read it -- the
     textures (each resolved by name, engine.paths.game_asset, before the
     next read), the colours (each colour's own reads in their set's order),

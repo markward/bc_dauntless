@@ -76,7 +76,7 @@ def _scene_run(seed):
 
 @pytest.mark.parametrize("scenario", sorted(fire_diff.SCENARIOS))
 @pytest.mark.parametrize("kind", sorted(_KINDS))
-def test_oracle_runs_equal_the_live_python(scenario, kind):
+def test_scenario_runs_hold_their_recorded_effects(scenario, kind):
     scenario_case(scenario, kind)
 
 
@@ -86,7 +86,7 @@ _SCENE_SEEDS = range(32)
 
 
 @pytest.mark.parametrize("seed", _SCENE_SEEDS)
-def test_seeded_fire_scene_oracle_equals_live(seed):
+def test_seeded_fire_scene_holds_its_recorded_effects(seed):
     build = fire_diff.fire_scene(seed)
     act = fire_diff.fire_scene_steps(40)
     fire_vectors.run_case(

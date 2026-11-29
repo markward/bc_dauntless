@@ -249,7 +249,7 @@ Docs and guards are Task 14. Mark's checks are Task 15.
   - The golden fight's `python_motion` arm becomes `oracle_motion.install`. Its recorded invariants must not move.
 - [ ] **Step 4:** Build. Run:
   - the test list;
-  - `tests/integration/test_golden_fights.py::test_motion_branches` and `::test_motion_branches_python_motion_arm`;
+  - `tests/integration/test_golden_fights.py::test_motion_branches` and `::test_motion_branches_rows_are_the_recorded_rows`;
   - `test_tractor_in_motion_stage.py`, `test_native_gil_release.py`, `test_native_off_lock_stress.py`;
   - every test file that greps for `DAUNTLESS_NATIVE_MOTION`, `patched_stages`, `_stock_holds` or `motion_stock`.
 

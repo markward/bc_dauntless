@@ -287,13 +287,30 @@ def oracle_case(target: Path, name: str, fmt: str, live,
 # :func:`stream`.
 
 
+#: ``<file>::<new test>`` -> ``<file>::<old test>``: a renamed test's cases
+#: stay keyed by its old name (:func:`replays_old_names`).
+_OLD_NAMES: dict = {}
+
+
+def replays_old_names(names: dict) -> None:
+    """Renamed tests (``<file>::<new>`` -> ``<file>::<old>``, both written
+    out literally in the test module) keep replaying the cases stored under
+    their old node ids, so a rename is no re-record."""
+    _OLD_NAMES.update(names)
+
+
 def node_id() -> str:
-    """The running test's node id, file basename first (``<file>::<test>[...]``)."""
+    """The running test's node id, file basename first (``<file>::<test>[...]``),
+    a renamed test's old one (:func:`replays_old_names`)."""
     import os
     node = os.environ.get("PYTEST_CURRENT_TEST", "").rsplit(" (", 1)[0]
     if not node:
         raise AssertionError("a vector case named outside a pytest test")
-    return node.split("/")[-1]
+    node = node.split("/")[-1]
+    cut = node.find("[")
+    head = node if cut < 0 else node[:cut]
+    old = _OLD_NAMES.get(head)
+    return node if old is None else old + node[len(head):]
 
 
 def node_case(suffix: str) -> str:

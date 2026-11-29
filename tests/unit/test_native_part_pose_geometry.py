@@ -40,6 +40,21 @@ from tests.helpers import mount_answers as ma  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_part_pose_geometry.py::"
+    "test_target_offset_is_the_recorded_offset":
+        "test_native_part_pose_geometry.py::"
+        "test_target_offset_matches_python",
+    "test_native_part_pose_geometry.py::"
+    "test_the_production_mount_is_the_recorded_mount":
+        "test_native_part_pose_geometry.py::"
+        "test_the_production_mount_is_the_deleted_pythons",
+})
+
 SEED = 20261101
 CASES = 2000
 DT = 1.0 / 60.0
@@ -279,7 +294,7 @@ def _mounted(ship):
             if handle_of(s) is not None]
 
 
-def test_target_offset_matches_python(scene):
+def test_target_offset_is_the_recorded_offset(scene):
     bop, galaxy = scene
     rng = random.Random(SEED + 1)
     mounts = _mounted(bop)
@@ -553,7 +568,7 @@ def _paths():
     return dict(_h.test_mount_fallbacks())
 
 
-def test_the_production_mount_is_the_deleted_pythons(scene):
+def test_the_production_mount_is_the_recorded_mount(scene):
     bop, galaxy = scene
     rng = random.Random(SEED + 500)
     subs = _walk(bop)

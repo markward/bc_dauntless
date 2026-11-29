@@ -16,6 +16,17 @@ from tests.helpers import answer_stream as ans
 from tests.helpers.chunk_parent import chunk_parent
 from tests.helpers.viewed_set import release_viewed_set
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_debris_spawn_native.py::"
+    "test_spawn_is_the_recorded_spawn_record_for_record":
+        "test_debris_spawn_native.py::"
+        "test_spawn_is_the_deleted_python_record_for_record",
+})
+
 
 @pytest.fixture(autouse=True)
 def _stream(request):
@@ -80,7 +91,7 @@ _CASES = [
 
 
 @pytest.mark.parametrize("case", range(len(_CASES)))
-def test_spawn_is_the_deleted_python_record_for_record(case):
+def test_spawn_is_the_recorded_spawn_record_for_record(case):
     from engine.appc import debris_chunk
     loc, vel, ang, scale, cells, centroid, radius, mass, total = _CASES[case]
 

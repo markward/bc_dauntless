@@ -17,6 +17,18 @@ import _dauntless_host as _h
 from engine.appc import part_pose
 from tests.helpers import beam_vectors as bv
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_part_pose_native.py::test_gimbal_lock_and_nan_hold_their_recording":
+        "test_part_pose_native.py::test_gimbal_lock_and_nan_follow_python",
+    "test_part_pose_native.py::"
+    "test_the_c_math_is_the_recorded_math_bit_for_bit":
+        "test_part_pose_native.py::test_the_c_math_is_the_python_bit_for_bit",
+})
+
 _NAMES = ("euler_to_matrix", "matrix_to_euler", "pose_from6", "pose_to6",
           "apply", "apply_vector", "inverse_apply", "is_identity",
           "hinge_pose", "interpolate", "matrix4_model")
@@ -89,7 +101,7 @@ def test_every_function_is_the_c_body():
 
 
 @pytest.mark.parametrize("seed", range(60))
-def test_the_c_math_is_the_python_bit_for_bit(seed):
+def test_the_c_math_is_the_recorded_math_bit_for_bit(seed):
     _hold([_outcome(getattr(part_pose, name), *args)
            for name, args in _cases(seed)])
 
@@ -105,7 +117,7 @@ def test_the_raising_inputs_raise_alike(name, args):
     _hold([_outcome(getattr(part_pose, name), *args)])
 
 
-def test_gimbal_lock_and_nan_follow_python():
+def test_gimbal_lock_and_nan_hold_their_recording():
     rots = [part_pose.euler_to_matrix(12.0, ry, -33.0) for ry in (90.0, -90.0)]
     nan_pose = ((part_pose.IDENTITY[0]), (math.nan, 0.0, 0.0))
     _hold([_hex(part_pose.matrix_to_euler(R)) for R in rots]

@@ -560,7 +560,7 @@ def test_unimportable_pulse_module_does_not_fire(monkeypatch):
     control native only, M8.3: _refresh_stale_launches) as unresolved, so
     the cannon does not fire -- a counted no-fire (pulse_module, logged
     once), nothing raised, no bolt. (One merely unloaded from sys.modules
-    is imported again: test_unloaded_pulse_module_reimports_like_python.)"""
+    is imported again: test_unloaded_pulse_module_is_reimported_as_recorded.)"""
     ships = (("Vorcha", "vorcha", (0.0, 0.0, 0.0), 0.0),
              ("Galaxy", "galaxy", (40.0, 220.0, 12.0), math.pi))
     w = World(monkeypatch, True, ships, "k1_mod_on")
@@ -632,7 +632,7 @@ _DUEL = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
          ("Vorcha", "vorcha", (0.0, 240.0, 0.0), math.pi))
 
 
-def test_unloaded_pulse_module_reimports_like_python(monkeypatch):
+def test_unloaded_pulse_module_is_reimported_as_recorded(monkeypatch):
     """The cannons' projectile module leaves sys.modules mid-fight (an SDK
     reload): Python's decide simply imported it again, and K1 re-reads it
     at its next entry (M8.3) -- equal to the recorded Python, bolts still
@@ -1571,7 +1571,7 @@ def test_spawn_is_where_the_ship_was_at_fire_time(monkeypatch):
     assert counts["k1_logged"]["tube_launch"] >= 3, counts
 
 
-def test_last_round_debits_like_python(monkeypatch):
+def test_last_round_debits_as_recorded(monkeypatch):
     """Review Focus 2. A finite magazine down to its last rounds: the ammo
     debit, `_num_ready`, the slot cooldown and the fire stamps are Python's
     exactly (recorded), the magazine ends empty, and the player's
@@ -1802,7 +1802,7 @@ def test_launch_modules_are_released_when_their_rows_go(monkeypatch):
         # unreachable.)
 
 
-def test_native_dumb_fire_matches_python(monkeypatch):
+def test_native_dumb_fire_holds_its_recording(monkeypatch):
     """A torpedo system held with no target: every walk's try_fire fails
     its timer gate and the tubes dumb-fire (Weapon.FireDumb) -- decided
     natively now: the launch with no target, no FIRE_DUMB record."""

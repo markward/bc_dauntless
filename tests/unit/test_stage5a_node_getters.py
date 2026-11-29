@@ -37,6 +37,15 @@ from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
 from tests.helpers import ai_fields
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_stage5a_node_getters.py::test_each_is_the_recorded_answer":
+        "test_stage5a_node_getters.py::test_each_matches_the_frozen_body",
+})
+
 _PAIRS = [("IsInterruptable", "_interruptable"), ("HasFocus", "_has_focus"),
           ("IsPaused", "_paused")]
 _US_ACTIVE = ArtificialIntelligence.US_ACTIVE
@@ -136,7 +145,7 @@ class _Truth:
 @pytest.mark.parametrize("value", [True, False, 0, 1, 2, "", "x", None, 0.0,
                                    float("nan"), [], [0], _Truth(True),
                                    _Truth(False)])
-def test_each_matches_the_frozen_body(method, attr, value):
+def test_each_is_the_recorded_answer(method, attr, value):
     node = _node()
     _write(node, attr, value)
     got = getattr(node, method)()

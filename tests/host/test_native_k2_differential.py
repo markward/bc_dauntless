@@ -975,7 +975,7 @@ def _calls(scene, kind):
 # ── The differential ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_k2_matches_the_oracle_with_real_instances(monkeypatch, host,
+def test_k2_holds_its_recorded_fight_with_real_instances(monkeypatch, host,
                                                    ticks_per_frame):
     t0 = time.perf_counter()
     nat = _native(monkeypatch, host, "host/tpf%d" % ticks_per_frame,
@@ -1051,7 +1051,7 @@ def test_k2_matches_the_oracle_with_real_instances(monkeypatch, host,
     assert hits and all(e[4] is not None for e in hits)
 
 
-def test_no_host_bindings_matches_the_oracle(monkeypatch, host):
+def test_no_host_bindings_holds_its_recorded_fight(monkeypatch, host):
     """host_io._h None (Ruling C2, item 3) with REAL instances: Python's
     ray_trace_mesh then traces nothing, so every beam on a realized hull
     takes the sphere tier, though the kernel's installed hooks could still

@@ -249,14 +249,14 @@ def _assert_native_ran(native):
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 6))
 @pytest.mark.parametrize("seed", range(6))
-def test_k0_matches_the_oracle_walk(monkeypatch, seed, ticks_per_frame):
+def test_k0_holds_the_recorded_walk(monkeypatch, seed, ticks_per_frame):
     native = _native(monkeypatch, "walk/seed%d/tpf%d" % (seed, ticks_per_frame),
                      seed, ticks_per_frame, ALL_OPS)
     assert native[1], "the op stream produced no events to compare"
     _assert_native_ran(native)
 
 
-def test_script_recharge_all_matches_the_oracle(monkeypatch):
+def test_script_recharge_all_holds_the_recorded_walk(monkeypatch):
     """A mission refilling every bank (a same-value write on the full ones);
     a drained bank recharges on the same ticks as the oracle's walk."""
     kinds = ("drain", "drain", "drain", "recharge_all")

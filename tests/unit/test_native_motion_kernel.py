@@ -54,6 +54,20 @@ from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers import fight_vectors as fv  # noqa: E402
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_motion_kernel.py::"
+    "test_nan_setpoint_takes_the_recorded_branch":
+        "test_native_motion_kernel.py::"
+        "test_nan_setpoint_takes_pythons_branch",
+    "test_native_motion_kernel.py::"
+    "test_twin_constants_equal_the_recorded_values":
+        "test_native_motion_kernel.py::test_twin_constants_equal_pythons",
+})
+
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
 NAN = float("nan")
@@ -662,7 +676,7 @@ def test_arriving_skips():
 
 # ── Odd values ───────────────────────────────────────────────────────────────
 
-def test_nan_setpoint_takes_pythons_branch():
+def test_nan_setpoint_takes_the_recorded_branch():
     """Review Focus 4: a NaN commanded speed, direction component or
     angular setpoint takes the branch Python's comparisons take (a NaN
     compares False everywhere) and gives the same bits."""
@@ -1046,7 +1060,7 @@ def test_setpointless_drift_with_angular_space_absent():
     assert _moved(before, ship) == (True, True)
 
 
-def test_twin_constants_equal_pythons():
+def test_twin_constants_equal_the_recorded_values():
     """motion_step.h's kFallbackMaxAccel / kBcImpulseTau are twins of
     the Python law's FALLBACK_MAX_ACCEL / BC_IMPULSE_TAU (recorded): pinned
     by value."""

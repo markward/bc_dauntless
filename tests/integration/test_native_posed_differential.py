@@ -73,7 +73,7 @@ def _needs_assets_and_hermetic_mods(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_posed_fight_matches_python(monkeypatch, ticks_per_frame):
+def test_posed_fight_holds_its_recording(monkeypatch, ticks_per_frame):
     t0 = time.perf_counter()
     nat = native(monkeypatch, "headless/tpf%d" % ticks_per_frame,
                  ticks_per_frame, SEED)

@@ -38,6 +38,16 @@ from tests.helpers.native_push import setattr_pushed
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 from tests.helpers.sensor_scene import set_local_density
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_perception_native.py::test_the_direct_entries_answer_as_recorded":
+        "test_perception_native.py::"
+        "test_the_direct_entries_answer_as_the_python",
+})
+
 pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 _C_ENTRIES = ("perceived_by", "_identity_verdict", "target_verdict", "_surface_gu",
@@ -297,7 +307,7 @@ def test_no_observer_and_an_observer_in_no_set():
     assert got[7] == (14.0 ** 0.5).hex() and got[10] == 0.0.hex()
 
 
-def test_the_direct_entries_answer_as_the_python():
+def test_the_direct_entries_answer_as_recorded():
     def scene(w):
         near = w.ship("near", (11.0, 2.0, 3.0), radius=2.5, known=True)
         cloaked = w.ship("cloaked", (21.0, 2.0, 3.0), known=True, cloaked=True)

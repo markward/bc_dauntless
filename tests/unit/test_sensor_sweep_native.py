@@ -45,6 +45,16 @@ from tests.helpers.rocks import make_major_rock, occlusion_enabled  # noqa: F401
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 from tests.helpers.sensor_scene import set_local_density
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_sensor_sweep_native.py::test_the_direct_entries_answer_as_recorded":
+        "test_sensor_sweep_native.py::"
+        "test_the_direct_entries_answer_as_the_python",
+})
+
 pytestmark = pytest.mark.usefixtures("occlusion_enabled", "no_sensor_refusals")
 
 _C_ENTRIES = ("tick", "_sweep", "_lose_track", "_scan_blocked", "is_concealed")
@@ -632,7 +642,7 @@ def test_a_failing_helm_callout_is_logged_and_the_track_is_still_lost():
     assert _last_state(trace)["known"] == []
 
 
-def test_the_direct_entries_answer_as_the_python():
+def test_the_direct_entries_answer_as_recorded():
     def scene(w):
         bird = w.ship("bird", 500.0)
         clear = w.ship("clear", 500.0, y=400.0)

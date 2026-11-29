@@ -28,6 +28,21 @@ from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import ship_members
 from tests.helpers import beam_vectors as bv
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_torpedo_scan_conformance.py::"
+    "test_the_one_torpedo_test_answers_as_recorded":
+        "test_torpedo_scan_conformance.py::"
+        "test_the_one_torpedo_test_answers_what_the_deleted_python_answered",
+    "test_torpedo_scan_conformance.py::"
+    "test_the_one_torpedo_test_is_the_recorded_answer_on_the_boundary":
+        "test_torpedo_scan_conformance.py::"
+        "test_the_one_torpedo_test_is_the_python_on_the_boundary",
+})
+
 try:
     import _dauntless_host as _h
 except ImportError:
@@ -254,7 +269,7 @@ def _one(observer, t, threshold, firing, match):
 
 
 @pytest.mark.parametrize("seed", range(6))
-def test_the_one_torpedo_test_answers_what_the_deleted_python_answered(space, seed):
+def test_the_one_torpedo_test_answers_as_recorded(space, seed):
     # Distinct values per seed: every torpedo against every observer, every
     # threshold and both filter states, through the SDK entry point.
     rng = random.Random(1000 + seed)
@@ -279,7 +294,7 @@ def test_the_one_torpedo_test_answers_what_the_deleted_python_answered(space, se
     assert seen[0] and seen[1]  # both answers were exercised
 
 
-def test_the_one_torpedo_test_is_the_python_on_the_boundary(space):
+def test_the_one_torpedo_test_is_the_recorded_answer_on_the_boundary(space):
     rng = random.Random(4242)
     observer = _ship(space, -2.75, 1.125, 0.5, vel=(0.9, 0.2, -1.3))
     torps = [_torp(space, tuple(rng.uniform(-400, 400) for _ in range(3)),

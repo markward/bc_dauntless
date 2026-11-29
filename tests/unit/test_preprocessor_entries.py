@@ -163,7 +163,7 @@ def test_the_factories_want_classes():
 
 # ── GetTargetRating against its recorded answers ────────────────────────────
 
-def test_target_rating_equals_the_oracle_on_random_scenes(memos):
+def test_target_rating_is_the_recorded_rating_on_random_scenes(memos):
     rng = random.Random(20261122)
     scene = rating_scenes._Scene(rng)
     native = 0
@@ -331,7 +331,7 @@ def _engine_course(inst):
     return _course_calls(inst, lambda: inst.TestCourseOverride())
 
 
-def test_test_course_override_equals_the_oracle_on_crowded_scenes(memos):
+def test_test_course_override_is_the_recorded_course_on_crowded_scenes(memos):
     rng = random.Random(20261122)
     ship, others = _crowd(rng)
     fired = native = 0
@@ -348,7 +348,7 @@ def test_test_course_override_equals_the_oracle_on_crowded_scenes(memos):
     assert native == 60, native
 
 
-def test_test_course_override_early_returns_match_the_oracle():
+def test_test_course_override_early_returns_are_the_recorded_ones():
     """No ship, and a ship in no set: (None, None), nothing counted."""
     for which, ship in (("no_ship", None),
                         ("no_set", avoid_scenes._ship(1.0))):

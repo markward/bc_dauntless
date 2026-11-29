@@ -171,7 +171,7 @@ def _drain(bank):
 
 
 @pytest.mark.parametrize("kind", [PHASER, PULSE, TRACTOR])
-def test_update_charge_equals_the_frozen_oracle(monkeypatch, kind):
+def test_update_charge_is_the_recorded_run(monkeypatch, kind):
     """Thirty UpdateCharge calls on every weapon of one group: the charge,
     firing and depleted flags after each, and the event log, held to the
     frozen oracle's recorded run (case ``update_charge/<group>`` of

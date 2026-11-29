@@ -146,7 +146,7 @@ WRITERS = [
     # (Fire is no Python writer of the lists any more: the kernel's launch
     # writes them in the mirror and logs them -- fire control native only,
     # M3; K1Launch.TubeLaunchIsLoggedWritesAndASpawnEntry and the dispatch
-    # recording test_last_round_debits_like_python.)
+    # recording test_last_round_debits_as_recorded.)
     ("_sync_slots_to_num_ready demote", _setup_loaded,
      lambda t, c: (c(3.25), t.SetNumReady(0))),
     ("_sync_slots_to_num_ready promote", _setup_cooling_progress,

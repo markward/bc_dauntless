@@ -131,7 +131,7 @@ def _gates_called(seen):
 
 @pytest.mark.parametrize("kind", sorted(_KINDS))
 @pytest.mark.parametrize("scenario", sorted(fire_diff.SCENARIOS))
-def test_kind_and_gate_match_the_oracle(kind, scenario):
+def test_kind_and_gate_hold_their_recorded_effects(kind, scenario):
     seen = _Seen()
     # The scenario table's case (tests/unit/test_stage5b_oracles.py's too).
     _pair("start_firing/%s/%s" % (kind, scenario),
@@ -452,7 +452,7 @@ _OWNER = {"phaser": "_HeldFireWeaponSystem", "pulse": "_HeldFireWeaponSystem",
 
 @pytest.mark.parametrize("kind", sorted(_KINDS))
 @pytest.mark.parametrize("shape", sorted(_SHAPES))
-def test_descriptor_call_shapes_match_the_oracle(kind, shape):
+def test_descriptor_call_shapes_hold_their_recorded_effects(kind, shape):
     def act_of(seen):
         def act(w, mp):
             cls = getattr(ws, _OWNER[kind])

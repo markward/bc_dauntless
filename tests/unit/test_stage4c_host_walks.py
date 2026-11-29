@@ -38,6 +38,23 @@ from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass_Create
 from tests.helpers import answer_stream as ans
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_stage4c_host_walks.py::"
+    "test_active_set_is_the_recorded_answer_across_set_moves":
+        "test_stage4c_host_walks.py::"
+        "test_active_set_equals_the_oracle_across_set_moves",
+    "test_stage4c_host_walks.py::test_deletion_pass_is_the_recorded_pass":
+        "test_stage4c_host_walks.py::test_deletion_pass_equals_the_oracle",
+    "test_stage4c_host_walks.py::"
+    "test_one_flagged_object_held_by_two_sets_goes_as_recorded":
+        "test_stage4c_host_walks.py::"
+        "test_one_flagged_object_held_by_two_sets_goes_as_the_oracle",
+})
+
 
 @pytest.fixture(autouse=True)
 def _answers(request):
@@ -323,7 +340,7 @@ def _run(seed, sweep, *, effects=True):
 
 
 @pytest.mark.parametrize("seed", range(12))
-def test_deletion_pass_equals_the_oracle(scene, spies, seed):
+def test_deletion_pass_is_the_recorded_pass(scene, spies, seed):
     """Same removals, silences, broadcasts and in-pass ops, in the same
     order, and the same sets after, as the old pass, with Python flagging,
     unflagging, adding, removing, overwriting, hiding and re-ordering sets
@@ -405,7 +422,7 @@ def test_review_focus_5_flagged_ahead_of_the_pass_goes_in_the_old_order(
     assert ans.canon(got) == want
 
 
-def test_one_flagged_object_held_by_two_sets_goes_as_the_oracle(
+def test_one_flagged_object_held_by_two_sets_goes_as_recorded(
         scene, spies):
     """Final review: one flagged object held by two sets (and under two
     names in the first) is ONE count in the index but a flagged identifier
@@ -662,7 +679,7 @@ class _LitWorld:
 
 
 @pytest.mark.parametrize("seed", range(6))
-def test_active_set_equals_the_oracle_across_set_moves(scene, seed):
+def test_active_set_is_the_recorded_answer_across_set_moves(scene, seed):
     """After every seeded op (enter, a second name, leave, move, overwrite
     the player's entry, hide, relight, re-order or alias _sets, an explicit
     rendered set), the index answer is the oracle's, for the player and for

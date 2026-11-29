@@ -578,7 +578,7 @@ def _old_align_duration(ship, heading):
 
 
 @pytest.mark.parametrize("max_av", [None, 0.0, 0.05, 0.3, 2.0, 1e4])
-def test_the_align_duration_is_the_deleted_pythons(max_av):
+def test_the_align_duration_is_the_recorded_duration(max_av):
     from engine.appc import warp
     from engine.appc.subsystems import ImpulseEngineSubsystem
     ship = _ship("W", _set("S"))

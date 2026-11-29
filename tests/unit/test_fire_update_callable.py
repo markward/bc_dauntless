@@ -228,7 +228,7 @@ def _both(name, build, act, seed):
 
 
 @pytest.mark.parametrize("shape", _SHAPES)
-def test_call_shapes_match_the_oracle(shape):
+def test_call_shapes_hold_their_recorded_effects(shape):
     for seed in range(2):
         got = _both("shape/%s/%d" % (shape, seed),
                     fire_diff.fire_scene(seed), _shape_steps(shape), seed)

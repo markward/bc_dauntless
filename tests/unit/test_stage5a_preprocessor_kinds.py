@@ -333,7 +333,7 @@ def _c_first(obj_id, delay=0.25):
 
 
 @pytest.mark.parametrize("obj_id", [0, 1, 7, 37, 2**31 - 1, 2**31, 2**40, -5])
-def test_the_native_phase_factor_matches_python(obj_id):
+def test_the_native_phase_factor_is_the_recorded_factor(obj_id):
     """The walk's first interval, held to the frozen Python factor's
     (ai_phase_vectors case ``factor/<id>``)."""
     node, wrapped = _phased()
@@ -342,7 +342,7 @@ def test_the_native_phase_factor_matches_python(obj_id):
              lambda: cv.hexify(_first_interval(node, wrapped, pcodeai)))
 
 
-def test_a_seeded_sweep_of_ten_thousand_ids_matches_python():
+def test_a_seeded_sweep_of_ten_thousand_ids_is_the_recorded_sweep():
     """5a plan, Task 5 (phase factor): the native hash against the Python one over a seeded
     sweep, small and strided ids, negatives, and ids wider than 64 bits (the
     mask)."""
@@ -388,7 +388,7 @@ class _NotCallable:
     object(),                      # no GetShip at all
 ], ids=["absent", "none", "shipless", "bool", "float", "none_id", "getship_raises",
         "getobjid_raises", "not_callable", "no_getship"])
-def test_the_fallback_counter_advances_like_python(monkeypatch, request, pcodeai):
+def test_the_fallback_counter_advances_as_recorded(monkeypatch, request, pcodeai):
     """No key: the walk draws the next fallback ordinal (41 -> 42), held to
     the frozen Python's (ai_phase_vectors case ``fallback/<kind>``)."""
     counter = [41]

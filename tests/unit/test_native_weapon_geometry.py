@@ -43,6 +43,25 @@ from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_weapon_geometry.py::"
+    "test_phaser_bank_can_hit_is_the_recorded_answer":
+        "test_native_weapon_geometry.py::"
+        "test_phaser_bank_can_hit_matches_the_oracle",
+    "test_native_weapon_geometry.py::"
+    "test_calculate_rough_direction_is_the_recorded_direction":
+        "test_native_weapon_geometry.py::"
+        "test_calculate_rough_direction_matches_the_oracle",
+    "test_native_weapon_geometry.py::"
+    "test_phaser_can_engage_is_the_recorded_answer":
+        "test_native_weapon_geometry.py::"
+        "test_phaser_can_engage_matches_the_oracle",
+})
+
 SEED = 20261031
 CASES = 2000
 NAN = float("nan")
@@ -834,7 +853,7 @@ def test_bank_aim_world_with_memo_matches(world):
 # the deleted Python helpers did: each against the frozen oracle's
 # recorded answers.
 
-def test_calculate_rough_direction_matches_the_oracle(world):
+def test_calculate_rough_direction_is_the_recorded_direction(world):
     w, rng = world, random.Random(SEED + 41)
     for i in range(200):
         _place(rng, w.galaxy)
@@ -844,7 +863,7 @@ def test_calculate_rough_direction_matches_the_oracle(world):
         assert _hx(em.CalculateRoughDirection()) == want, i
 
 
-def test_phaser_bank_can_hit_matches_the_oracle(world):
+def test_phaser_bank_can_hit_is_the_recorded_answer(world):
     """CanHit(point): in the bank's arc (the oracle's _emitter_in_arc of the
     unit aim from the bank's world mount) and within its max damage
     distance."""
@@ -878,7 +897,7 @@ def test_phaser_bank_can_hit_matches_the_oracle(world):
     assert seen[0] > 20 and seen[1] > 20
 
 
-def test_phaser_can_engage_matches_the_oracle(world):
+def test_phaser_can_engage_is_the_recorded_answer(world):
     w, rng = world, random.Random(SEED + 47)
     ph = w.galaxy.GetPhaserSystem()
     seen = {True: 0, False: 0}

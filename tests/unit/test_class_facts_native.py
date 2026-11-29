@@ -27,6 +27,21 @@ from tests.helpers import answer_stream as ans
 from tests.helpers import art_members
 from tests.helpers import sub_members
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_class_facts_native.py::"
+    "test_every_engine_subsystem_class_answers_as_recorded":
+        "test_class_facts_native.py::"
+        "test_every_engine_subsystem_class_answers_as_the_frozen_python",
+    "test_class_facts_native.py::"
+    "test_every_row_class_holds_the_recorded_facts_over_distinct_values":
+        "test_class_facts_native.py::"
+        "test_every_row_class_holds_the_frozen_facts_over_distinct_values",
+})
+
 #: The facts a row holds, in the deleted dict's order. (The dict's
 #: nebula_stock, warp_lookup_stock, def_ship_stock, warp_hold_stock and
 #: is_warping_stock are no row fields since T20 slice 20-G5b -- three were
@@ -229,7 +244,7 @@ def test_the_python_class_fact_code_is_gone():
 
 # ── The rows: C against the frozen Python ───────────────────────────────────
 
-def test_every_row_class_holds_the_frozen_facts_over_distinct_values():
+def test_every_row_class_holds_the_recorded_facts_over_distinct_values():
     """Every stock Object class, a posed and an arriving ship, and every
     engine subsystem class: the row holds what the frozen `_flags` answers.
     Each fact that a class can move takes at least two values over the set
@@ -263,7 +278,7 @@ def test_every_row_class_holds_the_frozen_facts_over_distinct_values():
     assert len(subs) >= 20
 
 
-def test_every_engine_subsystem_class_answers_as_the_frozen_python():
+def test_every_engine_subsystem_class_answers_as_recorded():
     """The per-type answers over every engine ShipSubsystem class (and
     two that are none), class for class."""
     from engine.appc.objects import ObjectClass

@@ -74,7 +74,7 @@ def _trace(rows):
     return tr
 
 
-def test_the_c_pose_tables_and_slots_are_the_frozen_python(monkeypatch):
+def test_the_c_pose_tables_and_slots_are_the_recorded_ones(monkeypatch):
     got = {}
 
     def live():

@@ -540,7 +540,7 @@ TEST(SensorDetect, OcclusionCacheFrozenWithinOneGameTime) {
     EXPECT_FALSE(occ_blocked(w.m, o, t, 2.0));
 }
 
-TEST(SensorDetect, OcclusionRockRulesFollowPython) {
+TEST(SensorDetect, OcclusionFollowsTheMajorRockRules) {
     World w;
     int64_t o = w.ship(0, 0, 0, 1000.0);
     int64_t t = w.ship(100, 0, 0);

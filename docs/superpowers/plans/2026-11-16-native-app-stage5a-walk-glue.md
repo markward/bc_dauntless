@@ -160,7 +160,7 @@ uv run pytest tests/unit/test_ai_walk_differential.py -k "not k1_gameloop and no
                                          ("HasFocus", "_has_focus"), ("IsPaused", "_paused")])
 def test_each_is_a_fixed_c_descriptor_and_its_body_is_gone(method, attr): ...
 @pytest.mark.parametrize("value", [True, False, 0, 1, 2, "", "x", None, 0.0])
-def test_each_matches_the_frozen_body(method, attr, value):
+def test_each_is_the_recorded_answer(method, attr, value):
     node.__dict__[attr] = value
     got = getattr(node, method)(); assert got == NODE_GETTERS[method](node) and type(got) is int
 def test_a_missing_attribute_raises_like_the_body(): ...        # AttributeError text equal
@@ -331,8 +331,8 @@ def test_a_patched_sdk_avoid_update_is_what_runs(monkeypatch): ...      # Review
 def test_an_instance_level_update_is_still_called(): ...                 # Review Focus 3
 def test_ps_done_maps_to_normal_without_python(): ...                     # node stays ACTIVE, _last_preprocess_status == PS_NORMAL
 @pytest.mark.parametrize("obj_id", [0, 1, 7, 37, 2**31 - 1, 2**31, 2**40, -5])
-def test_the_native_phase_factor_matches_python(obj_id): ...             # first interval == delay * ai_optimized._phase_factor(twin)
-def test_the_fallback_counter_advances_like_python(): ...                 # no pCodeAI / bool id / raising GetShip
+def test_the_native_phase_factor_is_the_recorded_factor(obj_id): ...             # first interval == delay * ai_optimized._phase_factor(twin)
+def test_the_fallback_counter_advances_as_recorded(): ...                 # no pCodeAI / bool id / raising GetShip
 def test_only_the_first_reschedule_is_phased(): ...
 def test_manage_power_makes_no_python_call(): ...                         # setprofile: 0 entries; due += 3.0; PS_NORMAL
 def test_the_ai_avoid_scope_is_recorded_when_profiling(monkeypatch): ...  # frame_profiler._enabled True -> "ai.avoid" counted

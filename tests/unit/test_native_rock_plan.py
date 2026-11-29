@@ -13,6 +13,22 @@ from engine.rocks import breakup, death
 from engine.rocks import minor_dials as md
 from tests.helpers import answer_stream as ans
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_rock_plan.py::test_strip_inward_is_the_recorded_answer":
+        "test_native_rock_plan.py::test_strip_inward_is_the_deleted_pythons",
+    "test_native_rock_plan.py::test_the_debris_is_the_recorded_debris":
+        "test_native_rock_plan.py::test_the_debris_is_the_deleted_pythons",
+    "test_native_rock_plan.py::test_the_plan_is_the_recorded_plan":
+        "test_native_rock_plan.py::test_the_plan_is_the_deleted_pythons",
+    "test_native_rock_plan.py::test_the_plan_takes_its_arguments_as_recorded":
+        "test_native_rock_plan.py::"
+        "test_the_plan_takes_its_arguments_as_python_did",
+})
+
 
 @pytest.fixture(autouse=True)
 def _stream(request):
@@ -51,7 +67,7 @@ def test_the_module_names_are_the_c_bindings():
 
 
 @pytest.mark.parametrize("generation", [0, 1, 2])
-def test_the_plan_is_the_deleted_pythons(generation):
+def test_the_plan_is_the_recorded_plan(generation):
     n = 0
     for name in _NAMES:
         for r in _RADII:
@@ -61,7 +77,7 @@ def test_the_plan_is_the_deleted_pythons(generation):
     assert n > 1000
 
 
-def test_the_plan_takes_its_arguments_as_python_did():
+def test_the_plan_takes_its_arguments_as_recorded():
     a = breakup.plan(parent_name="Rock", parent_radius_gu=5.0, generation=1)
     ans.hold("plan by keyword", [_enc_piece(p) for p in a])
     ans.hold("plan of ints", [_enc_piece(p) for p in breakup.plan(7, 2)])
@@ -72,7 +88,7 @@ def test_the_plan_takes_its_arguments_as_python_did():
 
 
 @pytest.mark.parametrize("centre", [None, (3.0, -2.0, 1.0), (0.0, 0.0, 0.0)])
-def test_the_debris_is_the_deleted_pythons(centre):
+def test_the_debris_is_the_recorded_debris(centre):
     for name in _NAMES[::3]:
         for r in (0.6, 2.0, 7.44, 12.0):
             pieces = breakup.plan(name, r, 1)
@@ -121,7 +137,7 @@ def test_the_debris_leaves_the_builtins_module_alone():
             ns.pop("__builtins__", None)
 
 
-def test_strip_inward_is_the_deleted_pythons():
+def test_strip_inward_is_the_recorded_answer():
     cases = [((1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (5.0, 0.0, 0.0)),
              ((-1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (5.0, 0.0, 0.0)),
              ((0.3, 0.7, -0.2), (1.0, 1.0, 1.0), (1.0, 1.0, 1.0)),

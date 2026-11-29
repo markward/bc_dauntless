@@ -524,7 +524,7 @@ BRANCHES = (
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
+def test_k3_k4_hold_their_recorded_torpedo_fight(monkeypatch, odd_hull_box,
                                                ticks_per_frame):
     t0 = time.perf_counter()
     nat = _native(monkeypatch, odd_hull_box=odd_hull_box,

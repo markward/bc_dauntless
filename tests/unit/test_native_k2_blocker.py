@@ -53,6 +53,29 @@ from engine.appc.subsystems import (  # noqa: E402
 from tests.helpers.beams import prime_lit_banks  # noqa: E402
 from tests.helpers import beam_vectors as bv  # noqa: E402
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_k2_blocker.py::"
+    "test_hidden_planet_never_blocks_and_holds_its_recording":
+        "test_native_k2_blocker.py::"
+        "test_hidden_planet_never_blocks_native_equals_python",
+    "test_native_k2_blocker.py::test_planet_blocker_holds_its_recording":
+        "test_native_k2_blocker.py::test_planet_blocker_native_equals_python",
+    "test_native_k2_blocker.py::test_shielded_blocker_holds_its_recording":
+        "test_native_k2_blocker.py::"
+        "test_shielded_blocker_native_equals_python",
+    "test_native_k2_blocker.py::"
+    "test_two_banks_one_blocker_holds_its_recording":
+        "test_native_k2_blocker.py::"
+        "test_two_banks_one_blocker_native_equals_python",
+    "test_native_k2_blocker.py::test_unshielded_pair_holds_its_recording":
+        "test_native_k2_blocker.py::"
+        "test_unshielded_pair_native_equals_python",
+})
+
 DT = 1.0 / 60.0
 HULL = 1000.0
 SHIELD = 1000.0
@@ -272,7 +295,7 @@ def _shooter_blocker_target(s, blocker_at=(0.0, 50.0, 0.0), blocker_cls=None):
     return shooter, blocker, target
 
 
-def test_shielded_blocker_native_equals_python():
+def test_shielded_blocker_holds_its_recording():
     ne, nt, counts = _replay(_shooter_blocker_target)
     assert ne, "the step landed no hit"
     assert {e[0] for e in ne} == {"Blocker"}, ne
@@ -282,7 +305,7 @@ def test_shielded_blocker_native_equals_python():
     assert counts["k2_blocked"]["ship"] > 0, counts
 
 
-def test_planet_blocker_native_equals_python():
+def test_planet_blocker_holds_its_recording():
     def build(s):
         _shooter_blocker_target(s, blocker_at=(500.0, 500.0, 0.0))
         planet = Planet()
@@ -297,7 +320,7 @@ def test_planet_blocker_native_equals_python():
     assert counts["k2_blocked"]["planet"] > 0, counts
 
 
-def test_hidden_planet_never_blocks_native_equals_python():
+def test_hidden_planet_never_blocks_and_holds_its_recording():
     """Spec section 4.1: a hidden planet in the line never blocks. The
     feeder carries planet.IsHidden() in the planet row (combat_k2_planets),
     so the kernel skips it with no refusal and the target takes the hits."""
@@ -379,7 +402,7 @@ def test_friendly_fire_on_a_blocker_counts_pulses_not_frames(monkeypatch):
     assert counts["k2_blocked"]["ship"] > 0, counts
 
 
-def test_two_banks_one_blocker_native_equals_python():
+def test_two_banks_one_blocker_holds_its_recording():
     def build(s):
         left = s.add("Left", (-10.0, 0.0, 0.0))
         right = s.add("Right", (10.0, 0.0, 0.0))
@@ -444,7 +467,7 @@ def test_no_blocker_records_unchanged():
     assert counts["k2_blocked"] == {"ship": 0, "planet": 0}, counts
 
 
-def test_unshielded_pair_native_equals_python():
+def test_unshielded_pair_holds_its_recording():
     """No shields, so every pulse reaches the hull and the subsystems and
     the death cascade draws App.g_kSystemWrapper's RNG: the run agrees with
     the recorded Python only because _arm seeds the RNGs and clears the

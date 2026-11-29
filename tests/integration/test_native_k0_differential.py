@@ -445,7 +445,7 @@ def _check_native_ran(nat, ticks=TICKS):
 
 @pytest.mark.parametrize("seed", (k1d.SEED, k1d.SEED + 7))
 @pytest.mark.parametrize("ticks_per_frame", (1, 6))
-def test_k0_matches_python_in_a_fight(monkeypatch, ticks_per_frame, seed):
+def test_k0_holds_its_recorded_fight(monkeypatch, ticks_per_frame, seed):
     nat = _native(monkeypatch, "fight/tpf%d/seed%d" % (ticks_per_frame, seed),
                   ticks_per_frame, seed)
     _check_native_ran(nat)

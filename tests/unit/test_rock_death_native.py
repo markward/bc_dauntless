@@ -20,6 +20,17 @@ from tests.helpers import beam_vectors as bv
 from tests.helpers import swallow_observer
 from tests.unit.test_rock_class import _make
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_rock_death_native.py::"
+    "test_begin_is_the_recorded_begin_scene_for_scene":
+        "test_rock_death_native.py::"
+        "test_begin_is_the_deleted_python_scene_for_scene",
+})
+
 _SETS = ("RockNative", "RockNative 2")
 
 
@@ -208,7 +219,7 @@ _SCENES = {
 
 
 @pytest.mark.parametrize("scene", sorted(_SCENES))
-def test_begin_is_the_deleted_python_scene_for_scene(monkeypatch, scene):
+def test_begin_is_the_recorded_begin_scene_for_scene(monkeypatch, scene):
     got = _trace(monkeypatch, _SCENES[scene])
     ans.hold("trace", got)
 

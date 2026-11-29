@@ -36,6 +36,25 @@ from engine.appc.transform_store import StaleHandleError, get_store
 from tests.helpers import answer_stream as ans
 from tests.helpers.unstored_body import UnstoredBody
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_proximity_cached_candidates.py::"
+    "test_cached_line_query_is_the_recorded_answer_on_random_scenes":
+        "test_proximity_cached_candidates.py::"
+        "test_cached_line_query_equals_oracle_on_random_scenes",
+    "test_proximity_cached_candidates.py::"
+    "test_cached_near_query_is_the_recorded_answer_on_random_scenes":
+        "test_proximity_cached_candidates.py::"
+        "test_cached_near_query_equals_oracle_on_random_scenes",
+    "test_proximity_cached_candidates.py::"
+    "test_sized_torpedo_set_takes_python_path_and_holds_the_recording":
+        "test_proximity_cached_candidates.py::"
+        "test_sized_torpedo_set_takes_python_path_and_matches_oracle",
+})
+
 
 @pytest.fixture(autouse=True)
 def _stream(request):
@@ -246,14 +265,14 @@ def _run_scenes(check_one, seed=20261103, scenes=200, steps=12):
     projectiles._active.clear()
 
 
-def test_cached_near_query_equals_oracle_on_random_scenes():
+def test_cached_near_query_is_the_recorded_answer_on_random_scenes():
     def one(scene):
         for _ in range(3):
             _assert_near_matches(scene, *scene.query_point_and_radius())
     _run_scenes(one)
 
 
-def test_cached_line_query_equals_oracle_on_random_scenes():
+def test_cached_line_query_is_the_recorded_answer_on_random_scenes():
     def one(scene):
         for _ in range(3):
             rng = scene.rng
@@ -279,7 +298,7 @@ def test_query_after_remove_in_same_tick_excludes_the_object():
     assert _near(pm) == [a]
 
 
-def test_sized_torpedo_set_takes_python_path_and_matches_oracle(monkeypatch):
+def test_sized_torpedo_set_takes_python_path_and_holds_the_recording(monkeypatch):
     pSet = App.SetClass_Create()
     a = _ship(pSet, "A")
     t = Torpedo()

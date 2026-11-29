@@ -309,7 +309,7 @@ def _check_delivered(effects, scopes):
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 6))
-def test_combat_step_matches_the_oracles(monkeypatch, ticks_per_frame):
+def test_combat_step_holds_its_recorded_fight(monkeypatch, ticks_per_frame):
     got = {}
 
     def live():

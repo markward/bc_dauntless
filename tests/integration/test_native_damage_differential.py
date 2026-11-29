@@ -640,7 +640,7 @@ def _blasts(w):
             if k[0] == "death cascade blast"}
 
 
-def test_native_damage_matches_python_for_every_non_kernel_caller(
+def test_native_damage_holds_its_recording_for_every_non_kernel_caller(
         monkeypatch):
     got = {}
 

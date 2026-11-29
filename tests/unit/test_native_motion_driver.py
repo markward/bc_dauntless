@@ -64,6 +64,17 @@ from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers import fight_vectors as fv  # noqa: E402
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_motion_driver.py::"
+    "test_nan_speed_flies_natively_with_the_recorded_bits":
+        "test_native_motion_driver.py::"
+        "test_nan_speed_flies_natively_with_pythons_bits",
+})
+
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
 NO_ROW = {"no_row": 0, "dropped_ref": 0}
@@ -594,7 +605,7 @@ def test_odd_value_encodings():
             type(obj_members.get(ship, "_angular_space")) is int, value
 
 
-def test_nan_speed_flies_natively_with_pythons_bits():
+def test_nan_speed_flies_natively_with_the_recorded_bits():
     def build():
         pSet = _set("S")
         ship = _ship("Nan", pSet, (0.01, 0.0, 0.0))
@@ -622,7 +633,7 @@ def _mixed_scene():
     return ships
 
 
-def test_kernel_m_runs_the_mixed_stage_as_python_did(monkeypatch):
+def test_kernel_m_runs_the_mixed_stage_as_recorded(monkeypatch):
     """The mixed scene (30 ticks): kernel M runs the stage, one kernel call
     a tick, and equals, bit for bit, the stage all in Python (the frozen
     oracle's run, recorded under the oracle's own test's name, which this

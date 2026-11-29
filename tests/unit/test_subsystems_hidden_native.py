@@ -288,7 +288,7 @@ _SCENES = ("no_field", "sphere_inside", "sphere_ramp", "sphere_outside", "belt",
 
 
 @pytest.mark.parametrize("scene", _SCENES)
-def test_native_equals_the_oracle(scene, sets, monkeypatch):
+def test_native_is_the_recorded_answer(scene, sets, monkeypatch):
     targets, want = _scene(scene, sets, monkeypatch)
     before = _fallbacks()
     answers = []

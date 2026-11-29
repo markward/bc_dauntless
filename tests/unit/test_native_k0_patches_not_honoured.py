@@ -284,7 +284,7 @@ def test_a_patched_k0_method_is_not_honoured(monkeypatch, patch):
 
 
 @pytest.mark.parametrize("patch", sorted(FROZEN))
-def test_a_patched_frozen_method_is_seen_by_neither_arm(monkeypatch, patch):
+def test_a_patched_k0_method_is_not_seen(monkeypatch, patch):
     """K0 runs its C step: it never calls the class's patched UpdateCharge
     / StopFiring, and the run equals the recorded one."""
     calls = _run(monkeypatch, "frozen/" + patch, FROZEN[patch])

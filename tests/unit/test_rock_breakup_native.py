@@ -19,6 +19,20 @@ from tests.helpers import rock_members
 from tests.helpers import swallow_observer
 from tests.unit.test_rock_class import _make
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_rock_breakup_native.py::"
+    "test_break_up_is_the_recorded_break_up_scene_for_scene":
+        "test_rock_breakup_native.py::"
+        "test_break_up_is_the_deleted_python_scene_for_scene",
+    "test_rock_breakup_native.py::test_the_ghosting_is_the_recorded_ghosting":
+        "test_rock_breakup_native.py::"
+        "test_the_ghosting_is_the_deleted_python",
+})
+
 _SET = "RockBreakNative"
 
 
@@ -202,7 +216,7 @@ _SCENES = {
 
 
 @pytest.mark.parametrize("scene", sorted(_SCENES))
-def test_break_up_is_the_deleted_python_scene_for_scene(monkeypatch, scene):
+def test_break_up_is_the_recorded_break_up_scene_for_scene(monkeypatch, scene):
     got = _trace(monkeypatch, _SCENES[scene])
     ans.hold("trace", got)
 
@@ -228,7 +242,7 @@ def _ghost_objs():
     return rocks + [Planet(10.0)]
 
 
-def test_the_ghosting_is_the_deleted_python():
+def test_the_ghosting_is_the_recorded_ghosting():
     got = _ghost_trace(_ghost_objs)
     ans.hold("trace", got)
 

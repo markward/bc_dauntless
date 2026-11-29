@@ -418,7 +418,7 @@ def _vis_hex(rec):
         type(rec).__name__, rec)
 
 
-def test_the_scene_visual_records_are_the_frozen_python(torpedo_scene):
+def test_the_scene_visual_records_are_the_recorded_ones(torpedo_scene):
     """THE VISUAL RECORD is C (torpedoes_native.cc; T20 slice 20-I2a,
     Ruling T20-9 I2-3): for every torpedo of the feed scene the C record,
     the one cached at its Create*Model and the frozen Python's agree, float
@@ -743,6 +743,17 @@ from tests.host.test_native_beam_feed import (  # noqa: E402
     _record_or_check, golden_beam_frame)
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import art_members
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_torpedo_feed.py::"
+    "test_the_scene_visual_records_are_the_recorded_ones":
+        "test_native_torpedo_feed.py::"
+        "test_the_scene_visual_records_are_the_frozen_python",
+})
 
 
 def _golden_lights(scene):

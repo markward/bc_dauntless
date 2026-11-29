@@ -92,7 +92,7 @@ def _watch(w, cannon, fraction=0.6):
 
 # ── The per-tick differential ────────────────────────────────────────────────
 
-def test_k0_matches_python_per_tick(monkeypatch):
+def test_k0_holds_its_recorded_walk_per_tick(monkeypatch):
     """A Galaxy and a Vor'cha trade fire: phaser banks drain, deplete and
     recharge (power level 0 discharge, a TurnOff, damage), one pulse cannon
     with watcher checks and one without, tubes reloading with a finite

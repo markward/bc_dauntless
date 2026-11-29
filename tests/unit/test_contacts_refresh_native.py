@@ -22,6 +22,17 @@ import App
 from engine.appc.perception import Contact
 from tests.helpers import contact_refresh_scenes as scenes
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_contacts_refresh_native.py::"
+    "test_a_split_distance_refresh_takes_pow_not_sqrt":
+        "test_contacts_refresh_native.py::"
+        "test_a_split_distance_refresh_is_the_deleted_pythons",
+})
+
 
 def _scene():
     w = scenes.World()
@@ -255,7 +266,7 @@ def test_a_field_entry_is_held_across_its_kind_read():
         _end()
 
 
-def test_a_split_distance_refresh_is_the_deleted_pythons():
+def test_a_split_distance_refresh_takes_pow_not_sqrt():
     """The clean-frame refresh's surface distance (contacts_refresh.cc
     surface_gu) is `dist_sq ** 0.5` as the deleted Python's `_surface_gu`
     (cb::py_pow), never a sqrt fold: at a point whose squared length splits

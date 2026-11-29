@@ -53,6 +53,17 @@ from tests.helpers import beam_vectors as bv
 from tests.helpers import fight_vectors as fv
 from tests.helpers import sub_members as _sm
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_stage4d_radiation_driver.py::"
+    "test_the_native_step_is_the_recorded_step":
+        "test_stage4d_radiation_driver.py::"
+        "test_the_native_step_equals_the_oracle",
+})
+
 try:
     import _dauntless_host as _h
 except ImportError:  # pragma: no cover - the suite needs the native module
@@ -416,7 +427,7 @@ def _as_trace(frames):
 
 
 @pytest.mark.parametrize("seed", range(40))
-def test_the_native_step_equals_the_oracle(seed, monkeypatch):
+def test_the_native_step_is_the_recorded_step(seed, monkeypatch):
     """The native run of `seed` held to the oracle's recorded one."""
     spec = _script(seed)
     anchor, star = _use_profile(monkeypatch, spec["rows"])

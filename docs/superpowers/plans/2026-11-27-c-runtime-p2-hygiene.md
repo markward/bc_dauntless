@@ -397,7 +397,7 @@ def load_cases(target: Path) -> dict: ...   # per-process cache of {"format", "c
 **Fixtures:**
 - `motion_kernel_vectors.json.gz`;
 - `impulse_vectors.json.gz`;
-- `golden_motion_branches_vectors.json.gz`. This is the `python_motion` arm's rows for `motion_branches`, a new fixture, not a golden. `test_motion_branches_python_motion_arm` becomes the native arm replayed against it. The golden A/B (native arm only) is untouched.
+- `golden_motion_branches_vectors.json.gz`. This is the `python_motion` arm's rows for `motion_branches`, a new fixture, not a golden. `test_motion_branches_rows_are_the_recorded_rows` becomes the native arm replayed against it. The golden A/B (native arm only) is untouched.
 
 **Mutants:** `motion_step.cc`, `impulse.cc`.
 

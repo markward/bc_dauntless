@@ -43,6 +43,21 @@ from tests.helpers import ship_members
 from tests.helpers import state_probe
 from tests.helpers import sub_members as _sm
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_stage4d_warp_state_step.py::"
+    "test_the_native_step_is_the_recorded_step_at_a_60hz_tick":
+        "test_stage4d_warp_state_step.py::"
+        "test_the_native_step_equals_the_oracle_at_a_60hz_tick",
+    "test_stage4d_warp_state_step.py::"
+    "test_the_native_step_is_the_recorded_step_at_random_dt":
+        "test_stage4d_warp_state_step.py::"
+        "test_the_native_step_equals_the_oracle_at_random_dt",
+})
+
 W = WarpEngineSubsystem
 DT = 1.0 / 60.0
 
@@ -286,7 +301,7 @@ def _differential(seed, fixed):
 
 
 @pytest.mark.parametrize("block", range(10))
-def test_the_native_step_equals_the_oracle_at_a_60hz_tick(block):
+def test_the_native_step_is_the_recorded_step_at_a_60hz_tick(block):
     """dt = 1/60: a slide lands on its 120th tick (2.0 - 2e-15 >= 2.0 -
     1e-9), bit for bit as the oracle lands it."""
     for seed in range(block * 10, block * 10 + 10):
@@ -294,7 +309,7 @@ def test_the_native_step_equals_the_oracle_at_a_60hz_tick(block):
 
 
 @pytest.mark.parametrize("block", range(10))
-def test_the_native_step_equals_the_oracle_at_random_dt(block):
+def test_the_native_step_is_the_recorded_step_at_random_dt(block):
     for seed in range(1000 + block * 10, 1000 + block * 10 + 10):
         _differential(seed, fixed=False)
 

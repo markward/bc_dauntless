@@ -31,6 +31,24 @@ import pytest
 _resolve_bank_aim_world = _h.weapon_bank_aim_world
 from tests.helpers.art_ship import ArtShip
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_bank_aim_world.py::"
+    "test_a_bank_with_no_native_row_is_answered_through_its_mount":
+        "test_bank_aim_world.py::"
+        "test_a_bank_with_no_native_row_is_answered_as_the_python_answered",
+    "test_bank_aim_world.py::test_the_aim_length_is_a_power_not_a_sqrt":
+        "test_bank_aim_world.py::"
+        "test_the_aim_length_is_the_pythons_power_not_a_sqrt",
+    "test_bank_aim_world.py::"
+    "test_the_production_aim_is_the_recorded_aim_bit_for_bit":
+        "test_bank_aim_world.py::"
+        "test_the_production_aim_is_the_deleted_pythons_bit_for_bit",
+})
+
 # ── The frozen oracle's answers, recorded (hygiene slice 2.5) ──────────────
 # Each `_want("<name>")` is the deleted frozen oracle's answer to that call,
 # recorded (92038ae6f, at 31ce25623): the next one this test's case of
@@ -159,7 +177,7 @@ def _placed_bank(loc, rot=None):
     return bank, ship
 
 
-def test_the_production_aim_is_the_deleted_pythons_bit_for_bit():
+def test_the_production_aim_is_the_recorded_aim_bit_for_bit():
     """weapon_bank_aim_world (weapons_native.cc geom::bank_aim_world) against
     the frozen oracle's recorded answers (tests/fixtures/
     weapon_geometry_vectors.json.gz; the oracle is deleted), distinct
@@ -188,7 +206,7 @@ def test_the_production_aim_is_the_deleted_pythons_bit_for_bit():
         _want("_resolve_bank_aim_world"))
 
 
-def test_a_bank_with_no_native_row_is_answered_as_the_python_answered():
+def test_a_bank_with_no_native_row_is_answered_through_its_mount():
     """A real bank whose row was taken back (a test's forget_rows) is
     answered as the deleted Python answered it -- through its
     `_emitter_world_position`, THE MOUNT's port -- never refused (T20 slice
@@ -253,7 +271,7 @@ def test_the_aim_read_holds_nothing_a_collection_can_change():
     assert got == want
 
 
-def test_the_aim_length_is_the_pythons_power_not_a_sqrt():
+def test_the_aim_length_is_a_power_not_a_sqrt():
     """The deleted Python normalised by `** 0.5` (libm pow), which is one
     ulp off a sqrt for some lengths: this target is one (found by search
     for the identity-posed Galaxy dorsal mount (0, 1.27, 0.5))."""

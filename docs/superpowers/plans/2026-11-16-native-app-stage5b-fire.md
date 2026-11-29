@@ -64,7 +64,7 @@
    - Keywords `target=` / `offset=`.
    - A missing or extra argument raises `TypeError`.
    - An offset that is not a `TGPoint3` (None, a tuple) takes the setattr path.
-   - Task 3, `test_descriptor_call_shapes_match_the_oracle`.
+   - Task 3, `test_descriptor_call_shapes_hold_their_recorded_effects`.
 2. **Python other than 3.11 / memos off.** The C `Update` asks `ai_native.preprocessor_is_stock` and `_fire_surface_globals` on every call and still matches. Task 5, `test_update_with_memos_forced_off_matches`.
 3. **An exception inside the native chain.**
    - An SDK torpedo script raising inside `fire::update`.
@@ -157,11 +157,11 @@ def test_oracle_bodies_match_the_live_python():
 
 @pytest.mark.parametrize("scenario", sorted(fire_diff.SCENARIOS))
 @pytest.mark.parametrize("kind", ["phaser", "pulse", "torpedo", "tractor"])
-def test_oracle_runs_equal_the_live_python(scenario, kind):
+def test_scenario_runs_hold_their_recorded_effects(scenario, kind):
     assert fire_diff.run("oracle", ...) == fire_diff.run("engine", ...)
 
 @pytest.mark.parametrize("seed", range(64))
-def test_seeded_fire_scene_oracle_equals_live(seed): ...   # FireScript.Update over 40 steps
+def test_seeded_fire_scene_holds_its_recorded_effects(seed): ...   # FireScript.Update over 40 steps
 
 @pytest.mark.parametrize("mutation", [
     {"WeaponSystem.StartFiring": [("self._fire_held = True", "pass")]},
@@ -307,14 +307,14 @@ ctest --test-dir build -R k1
 ```python
 @pytest.mark.parametrize("kind", ["phaser", "pulse", "torpedo", "tractor"])
 @pytest.mark.parametrize("scenario", sorted(fire_diff.SCENARIOS))
-def test_kind_and_gate_match_the_oracle(kind, scenario): ...   # effects equal
+def test_kind_and_gate_hold_their_recorded_effects(kind, scenario): ...   # effects equal
 @pytest.mark.parametrize("scene", ["rowless_system", "rowless_ship",
     "rowless_target", "pending_push", "probe_walk", "audit", "rowless_parent"])
 def test_fallback_scenes_match_and_are_counted(scene):
     # effects equal; nc.counts()["fire_fallbacks"][<the prescan key>] == 1, the rest 0
 def test_stock_scenes_count_no_fallback(): ...                  # every key 0
 def test_torpedo_empty_finite_ammo_posts_cant_fire_and_writes_nothing(): ...
-def test_descriptor_call_shapes_match_the_oracle(): ...          # Review Focus 1
+def test_descriptor_call_shapes_hold_their_recorded_effects(): ...          # Review Focus 1
 def test_non_ship_and_setless_targets_match(): ...               # Review Focus 4
 def test_owned_writes_equal_python_descriptor_writes(): ...      # B5: combat_dump + __dict__ after each write order per kind
 def test_start_firing_enters_no_python_frame_on_a_stock_ship():
@@ -453,7 +453,7 @@ def test_update_is_the_c_callable_with_the_sdk_signature():
     assert type(upd).__name__ == "FireUpdate" and upd._dauntless_native_entry is True
     assert list(inspect.signature(upd).parameters) == ["self", "dEndTime"]
 @pytest.mark.parametrize("shape", ["positional", "keyword", "none", "two", "bad_kw"])
-def test_call_shapes_match_the_oracle(shape): ...
+def test_call_shapes_hold_their_recorded_effects(shape): ...
 def test_force_python_and_mod_override_run_the_sdk_update(): ...
 def test_memo_hit_miss_and_counters_match(): ...
 def test_update_with_memos_forced_off_matches(): ...              # Review Focus 2: _h.ai_memo_force_off(True), finally False
@@ -542,7 +542,7 @@ def test_pushed_belt_equals_the_cache_after_every_fill(): ...
 @pytest.mark.parametrize("scene", ["no_field", "sphere_inside", "sphere_ramp",
     "sphere_outside", "belt", "other_set_with_offset", "other_set_no_offset",
     "cutscene_view", "cloaked_target", "dial_min", "dial_max"])
-def test_native_equals_the_oracle(scene):
+def test_native_is_the_recorded_answer(scene):
     assert _h.combat_subsystems_hidden_native(t) == fire_glue_oracle.subsystems_hidden_py(t)
 @pytest.mark.parametrize("seed", range(128))
 def test_seeded_points_match_bit_for_bit(seed): ...              # float.hex of field_strength
@@ -596,7 +596,7 @@ uv run pytest tests/unit/test_subsystems_hidden_native.py tests/unit/test_field_
 @pytest.mark.parametrize("scene", ["chosen", "stale_id", "dead_id",
     "other_ships_subsystem", "no_back_link", "cloaked_target",
     "medium_hidden_target", "no_change", "not_a_firescript"])
-def test_sync_effects_match_the_oracle(scene): ...
+def test_sync_effects_are_the_recorded_effects(scene): ...
 def test_sync_with_missing_code_ai_or_freed_id_matches(): ...   # Review Focus 5
 def test_sync_is_a_builtin_under_its_name():
     assert ai_driver._sync_fire_script_target_subsystem is _h.fire_sync_target_subsystem

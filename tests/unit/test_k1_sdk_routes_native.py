@@ -28,6 +28,19 @@ from tests.helpers import answer_stream as ans  # noqa: E402
 from tests.helpers import sub_members as _sm  # noqa: E402
 from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_k1_sdk_routes_native.py::"
+    "test_a_stale_target_is_resolved_by_the_entry_as_recorded":
+        "test_k1_sdk_routes_native.py::"
+        "test_a_stale_target_is_resolved_by_the_entry_as_the_frozen_python",
+    "test_k1_sdk_routes_native.py::test_the_routes_are_the_recorded_trace":
+        "test_k1_sdk_routes_native.py::test_the_routes_are_the_frozen_python",
+})
+
 _SHIPS = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
           ("Vorcha", "vorcha", (10.0, 240.0, 5.0), math.pi))
 
@@ -181,7 +194,7 @@ def _run(monkeypatch, routes, tag):
 
 @pytest.mark.parametrize("routes", [_production, _methods],
                          ids=["bindings", "sdk_methods"])
-def test_the_routes_are_the_frozen_python(monkeypatch, routes):
+def test_the_routes_are_the_recorded_trace(monkeypatch, routes):
     got = _run(monkeypatch, routes(), "k1_sdk_routes_prod")
     want = ans.want("the trace")
     live = ans.canon(got)
@@ -312,7 +325,7 @@ def _posed_fire(monkeypatch, fire, tag):
             w.close()
 
 
-def test_a_stale_target_is_resolved_by_the_entry_as_the_frozen_python(
+def test_a_stale_target_is_resolved_by_the_entry_as_recorded(
         monkeypatch):
     got = _posed_fire(monkeypatch, _h.combat_k1_sdk_fire, "k1_routes_posed")
     ans.hold("the posed fire", got)

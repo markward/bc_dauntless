@@ -404,3 +404,17 @@ def test_every_node_keyed_case_names_a_test_that_exists():
     assert not orphans, ("stored cases whose test is gone (delete the case "
                          "only with Mark's consent: it is a re-record):\n"
                          + "\n".join(orphans[:40]))
+
+
+def test_a_renamed_test_replays_its_old_node_id(monkeypatch):
+    """A renamed test's case is its OLD node id, parameters kept; another
+    test's is its own."""
+    monkeypatch.setitem(cv._OLD_NAMES, "test_x.py::test_new",
+                        "test_x.py::test_old")
+    monkeypatch.setenv("PYTEST_CURRENT_TEST",
+                       "tests/unit/test_x.py::test_new[7-a] (call)")
+    assert cv.node_id() == "test_x.py::test_old[7-a]"
+    assert cv.node_case("s1") == "test_x.py::test_old[7-a]/s1"
+    monkeypatch.setenv("PYTEST_CURRENT_TEST",
+                       "tests/unit/test_x.py::test_newer (call)")
+    assert cv.node_id() == "test_x.py::test_newer"

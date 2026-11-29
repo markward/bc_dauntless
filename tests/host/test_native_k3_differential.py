@@ -351,7 +351,7 @@ def _native(monkeypatch, r, case, ticks_per_frame, ticks=TICKS):
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_k3_matches_the_oracle_with_real_instances(monkeypatch, host,
+def test_k3_holds_its_recorded_fight_with_real_instances(monkeypatch, host,
                                                    ticks_per_frame):
     t0 = time.perf_counter()
     nat = _native(monkeypatch, host, "host/tpf%d" % ticks_per_frame,

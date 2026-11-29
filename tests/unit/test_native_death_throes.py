@@ -26,6 +26,34 @@ from engine.appc.subsystems import HullSubsystem
 from tests.helpers import beam_vectors as bv
 from tests.helpers import event_posts
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_death_throes.py::"
+    "test_a_split_distance_splash_is_the_recorded_splash":
+        "test_native_death_throes.py::"
+        "test_a_split_distance_splash_matches_the_python",
+    "test_native_death_throes.py::test_the_blast_scale_is_the_recorded_scale":
+        "test_native_death_throes.py::"
+        "test_the_blast_scale_matches_the_python",
+    "test_native_death_throes.py::test_the_duration_is_the_recorded_duration":
+        "test_native_death_throes.py::test_the_duration_matches_the_python",
+    "test_native_death_throes.py::test_the_plan_is_the_recorded_plan":
+        "test_native_death_throes.py::test_the_plan_matches_the_python",
+    "test_native_death_throes.py::"
+    "test_the_plan_on_bc_stream_draws_as_recorded":
+        "test_native_death_throes.py::"
+        "test_the_plan_on_bc_stream_draws_as_the_python",
+    "test_native_death_throes.py::test_the_splash_is_the_recorded_splash":
+        "test_native_death_throes.py::test_the_splash_matches_the_python",
+    "test_native_death_throes.py::"
+    "test_the_splash_weight_is_the_recorded_weight":
+        "test_native_death_throes.py::"
+        "test_the_splash_weight_matches_the_python",
+})
+
 _WANTS = []
 
 
@@ -111,7 +139,7 @@ def test_the_names_are_the_c_bindings():
 
 @pytest.mark.parametrize("duration", [0.0, 0.1, 4.0, 5.0, 9.97, 15.0])
 @pytest.mark.parametrize("values", [[0], [1], [3, 0, 2, 1], [2, 3]])
-def test_the_plan_matches_the_python(duration, values):
+def test_the_plan_is_the_recorded_plan(duration, values):
     a = _Script(values)
     got = death_cascade.plan(duration, a)
     want, calls = _want("plan")
@@ -119,7 +147,7 @@ def test_the_plan_matches_the_python(duration, values):
     assert tuple(a.calls) == tuple(calls)
 
 
-def test_the_plan_on_bc_stream_draws_as_the_python():
+def test_the_plan_on_bc_stream_draws_as_recorded():
     App.g_kSystemWrapper.SetRandomSeed(7)
     got = death_cascade.plan(12.5)
     want = _want("plan")
@@ -128,7 +156,7 @@ def test_the_plan_on_bc_stream_draws_as_the_python():
 
 @pytest.mark.parametrize("values", [[0, 0], [599, 1000], [600, 7], [899, 500],
                                     [900, 1], [999, 1000]])
-def test_the_blast_scale_matches_the_python(values):
+def test_the_blast_scale_is_the_recorded_scale(values):
     a = _Script(values)
     got = death_cascade.roll_blast_scale(a)
     want, calls = _want("roll_blast_scale")
@@ -148,7 +176,7 @@ def test_the_blast_scale_reads_the_dial_at_use():
 
 
 @pytest.mark.parametrize("life", [None, 4.0, 1.0e6, 1.0e6 + 1.0])
-def test_the_duration_matches_the_python(life):
+def test_the_duration_is_the_recorded_duration(life):
     ship = _ship("Doomed")
     if life is not None:
         ship.SetLifeTime(life)
@@ -162,12 +190,12 @@ def test_the_duration_matches_the_python(life):
 @pytest.mark.parametrize("args", [(0.3, 0.15, 0.0), (0.3, 0.15, 0.375),
                                   (0.3, 0.15, 0.45), (0.0, 0.2, 0.1),
                                   (0.5, 0.0, 0.1), (1.7, 3.3, 2.9)])
-def test_the_splash_weight_matches_the_python(args):
+def test_the_splash_weight_is_the_recorded_weight(args):
     want = _want("splash_weight")
     assert _h.death_splash_weight(*args).hex() == want.hex()
 
 
-def test_the_splash_matches_the_python(monkeypatch):
+def test_the_splash_is_the_recorded_splash(monkeypatch):
     """The C splash hits through combat.apply_hit (by name), held to the
     frozen Python's hits (recorded) with every argument by .hex()."""
     src = _ship("Source", 0.0)
@@ -195,7 +223,7 @@ def test_the_splash_matches_the_python(monkeypatch):
 
 @pytest.mark.parametrize("x", [3.0000112999999815, 3.0000497999999185],
                          ids=["impact_point", "splash_band"])
-def test_a_split_distance_splash_matches_the_python(monkeypatch, x):
+def test_a_split_distance_splash_is_the_recorded_splash(monkeypatch, x):
     """The splash band's distance and the impact point's are `** 0.5` as the
     deleted Python's (cb::py_pow), never a sqrt fold: at a distance whose
     libm pow and sqrt differ by an ulp (d2 = x**2 + 1) the hit's amount and
@@ -451,7 +479,7 @@ def _final_effects(monkeypatch, log, level):
 @pytest.mark.parametrize("level,count", [
     (App.EffectController.LOW, 2), (App.EffectController.MEDIUM, 4),
     (App.EffectController.HIGH, 4)])
-def test_the_final_barrage_calls_in_the_python_bodys_order(
+def test_the_final_barrage_calls_in_the_pinned_order(
         monkeypatch, level, count):
     """The deleted Python _fire_final, call for call: the radius, the set's
     effect root, the level, then in the presentation scope the sparks and

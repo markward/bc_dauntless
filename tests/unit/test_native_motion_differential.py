@@ -61,6 +61,17 @@ from tests.helpers import beam_vectors as bv  # noqa: E402
 from tests.helpers import fight_vectors as fv  # noqa: E402
 from tests.helpers import sub_members as _sm
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_motion_differential.py::"
+    "test_native_holds_the_recorded_runs_of_random_scripted_ships":
+        "test_native_motion_differential.py::"
+        "test_native_equals_python_on_random_scripted_ships",
+})
+
 SEEDS = range(20261104, 20261104 + 40)
 TICKS = 180
 SHIPS = 10
@@ -312,7 +323,7 @@ def _hold(case, native):
     bv.hold("motion_kernel", case, lambda: _trace(native), digested=True)
 
 
-def test_native_equals_python_on_random_scripted_ships():
+def test_native_holds_the_recorded_runs_of_random_scripted_ships():
     totals = {"native_calls": 0, "motion_warp_rows": 0, "steered": 0}
     for seed in SEEDS:
         native, counts = _run(seed)

@@ -249,7 +249,7 @@ def _release_order(impl, n, raise_at=None):
 
 
 @pytest.mark.parametrize("n", [1, 2, 5, 9])
-def test_a_walk_releases_its_timers_in_the_oracles_order(n):
+def test_a_walk_releases_its_timers_in_the_recorded_order(n):
     """Every timer is a one-shot that finishes, so the walk's snapshot is
     the last holder of each: they are freed in the oracle's order."""
     live, _ = _release_order("live", n)
@@ -259,7 +259,7 @@ def test_a_walk_releases_its_timers_in_the_oracles_order(n):
 
 
 @pytest.mark.parametrize("raise_at", [0, 2, 4])
-def test_an_aborted_walk_releases_its_timers_in_the_oracles_order(raise_at):
+def test_an_aborted_walk_releases_its_timers_in_the_recorded_order(raise_at):
     """A delivery raises: the walk stops (T9), the timers not yet stepped
     stay in the table, the finished ones die. The oracle's went with its
     traceback, ours at once (spec §3.1, platform); the ORDER is the

@@ -12,7 +12,7 @@ skipped subsystem-stage piece.
 
 The scenes are code; nothing is recorded. tools/golden_ab.py compares a
 scene's rows across commits (on demand, never in a gate), and
-``test_motion_branches_python_motion_arm`` holds the native motion arm to
+``test_motion_branches_rows_are_the_recorded_rows`` holds the native motion arm to
 the Python motion arm's recorded rows (a vector, not a golden).
 
 Convention (spec §5): a commit that changes gameplay describes its change in
@@ -146,7 +146,7 @@ def _rows_trace(rows):
     return trace
 
 
-def test_motion_branches_python_motion_arm():
+def test_motion_branches_rows_are_the_recorded_rows():
     """The native motion arm held to the recorded rows of the same scene
     with the motion stage in Python (tests/fixtures/
     golden_motion_branches_vectors.json.gz, per-tick digests): kernel M is

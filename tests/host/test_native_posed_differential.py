@@ -144,7 +144,7 @@ def learn_model(scene):
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_posed_fight_matches_python_with_real_instances(
+def test_posed_fight_holds_its_recording_with_real_instances(
         monkeypatch, host, ticks_per_frame):
     t0 = time.perf_counter()
     nat = native(monkeypatch, "host/tpf%d" % ticks_per_frame,

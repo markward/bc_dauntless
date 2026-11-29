@@ -33,6 +33,16 @@ from tests.helpers import row_growth, swallow_observer
 from tests.helpers import sub_members as _sm
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_sensor_band_methods_native.py::test_the_c_answers_as_recorded":
+        "test_sensor_band_methods_native.py::"
+        "test_the_c_answers_as_the_frozen_python_did",
+})
+
 pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 MOVED = ("GetIdentificationTime", "GetSensorRange", "IsObjectNear",
@@ -318,7 +328,7 @@ def _spent(before, after):
     return [b - a for a, b in zip(before, after)]
 
 
-def test_the_c_answers_as_the_frozen_python_did():
+def test_the_c_answers_as_recorded():
     """Random scenes (12 scenes of seed 4219: two sets, probes in either,
     sensors on and off, the dial moved): every band answer and the
     sensor-query counts it cost, held to the frozen Python's (recorded in
