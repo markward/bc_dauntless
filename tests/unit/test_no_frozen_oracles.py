@@ -10,10 +10,16 @@ is a recorded vector from the start, never an oracle file.
 
 An oracle file is a ``tests/`` or ``tools/`` module, test files excepted,
 whose name says it is one (``oracle`` in it) or a reference (``reference``
-in it, or ending ``_ref``: ``k1_reference.py`` was an oracle). None may
-exist but the named exceptions of :data:`_KEPT`, each with its reason. A
-kept copy whose file name does not say so is named there too, by file and
-definition, so a reader finds every Python reference in one place.
+in it, or ending ``_ref``: ``k1_reference.py`` was an oracle). The rule
+checks MODULE NAMES only. None may exist but the named exceptions of
+:data:`_KEPT`, each with its reason; a helper module's definition that the
+review sweep found to be a kept reference is named there too, by file and
+definition. Outside the rule, and not listed: a test's own private
+reference written inside a test file (tests/unit/test_proximity_table.py
+``_reference_pass``, a three-line loop over the live proximity checks the
+C pass is held to), and a test-only audit key that is the audit's own
+design, not a copy of engine logic (tests/helpers/proximity_pass_diff.py
+``_audit_key``; the engine has had no key since 8c.2).
 """
 import ast
 import pathlib
@@ -32,10 +38,10 @@ _KEPT = {
         "the SDK source): unrelated to the C runtime (a test file, so "
         "outside the name rule; listed for the reader)",
     "tests/helpers/collision_diff.py::iter_collidables":
-        "the C collidables roster's reference: it reads only live engine "
-        "state (the sets in order, a class filter, ObjectClass's own C "
-        "GetRadius), so it is the roster's definition, not a copy of a "
-        "deleted body",
+        "the C collidables roster's reference: it began as the retired "
+        "collision oracle's walk and is kept because it reads only live "
+        "engine state (the sets in order, a class filter, ObjectClass's own "
+        "C GetRadius), so it is the roster's independent definition",
     "tests/helpers/handover_smoother.py::HandoverSmoother":
         "the handover blend's Python twin, its blend the native lerp "
         "(tests/helpers/native_lerp.py), its answers recorded in "

@@ -84,11 +84,12 @@ def fresh_world() -> None:
 
 
 def iter_collidables():
-    """THE ROSTER WALK, the C roster's reference (kept from the retired
-    oracle; a named exception of tests/unit/test_no_frozen_oracles.py: it
-    reads only live engine state, the sets in order, a class filter and
-    ObjectClass's own C GetRadius, so it is the roster's definition, not a
-    copy of a deleted body): every
+    """THE ROSTER WALK, the C roster's reference. It began as the retired
+    collision oracle's walk and is kept (a named exception of
+    tests/unit/test_no_frozen_oracles.py) because it reads only live engine
+    state -- the sets in order, a class filter and ObjectClass's own C
+    GetRadius -- so it is the roster's independent definition, not a frozen
+    body that can drift from deleted engine code: every
     collidable across all active sets -- ships and asteroids (ShipClass)
     plus planets/moons/suns (Planet) with GetRadius() > 0.0, set by set in
     set order -- then the live debris chunks. The native roster

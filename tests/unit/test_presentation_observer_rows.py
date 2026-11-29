@@ -50,6 +50,7 @@ from engine.systems import frames  # noqa: E402
 from tests.helpers import k2_rest_scenes as scenes  # noqa: E402
 from tests.helpers import k1_fight  # noqa: E402
 from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import contract_vectors as cv  # noqa: E402
 from tests.helpers.headless_models import Models  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
     BEAM_CONTACT_KW, HIT_VFX_KW, RestRow, ShieldedContact, hx, split_calls,
@@ -144,9 +145,9 @@ def _damage_table(request):
     _TABLE.clear()
     case = bv.case_name("damage_for_tick")
     target = bv.path("k2_kernel")
-    _TABLE["recording"] = bv.cv.recording(target)
+    _TABLE["recording"] = cv.recording(target)
     if not _TABLE["recording"]:
-        doc = bv.cv.load_cases(target)
+        doc = cv.load_cases(target)
         stored = doc["cases"].get(case)
         _TABLE["stored"] = {_key_of(k): v for k, v in (stored or [])}
     _TABLE["seen"] = {}
@@ -154,7 +155,7 @@ def _damage_table(request):
     seen = sorted(_TABLE["seen"].items())
     # A test that failed already said why: one report, not a teardown error
     # (a skipped or xfailed one asked an unknown part of its case).
-    if seen and bv.cv.passed(request):
+    if seen and cv.passed(request):
         # Every answer the test used is in its case (and nothing else).
         bv.answers("k2_kernel", case, seen)
 

@@ -86,15 +86,19 @@ def _oracle_answers(request):
         wants = _WANTS.pop()
         refs = _REFS.pop()
         # Each stream is closed only if the test passed (a failed test said
-        # why: one report). Every close runs, and the FIRST error is the
-        # one raised, so a later close cannot mask an earlier one.
-        errors = []
-        closes = [wants.close, refs.close] if cv.passed(request) else []
-        closes.append(lambda: next(mounts, None))   # the mount stream's own
-        for close in closes:
+        # why: one report). Whatever any step raises, every step runs (the
+        # mount stream's own close pops its entry off mount_answers._STACK
+        # last) and the FIRST error is the one re-raised, so a later close
+        # cannot mask an earlier one.
+        errors, ok = [], []
+        steps = (lambda: ok.append(cv.passed(request)),
+                 lambda: ok and ok[0] and wants.close(),
+                 lambda: ok and ok[0] and refs.close(),
+                 lambda: next(mounts, None))    # the mount stream's own
+        for step in steps:
             try:
-                close()
-            except AssertionError as e:
+                step()
+            except BaseException as e:      # noqa: BLE001 - re-raised below
                 errors.append(e)
         if errors:
             raise errors[0]
