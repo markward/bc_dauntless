@@ -165,6 +165,56 @@ def test_load_cases_keeps_only_the_last_few_files(monkeypatch, tmp_path):
     assert len(cv._CASES) <= kept
 
 
+class _Item:
+    def __init__(self, path):
+        self.path = path
+
+
+def _conftest_teardown_hook(request):
+    """tests/conftest.py's ``pytest_runtest_teardown`` (the real one, as
+    registered)."""
+    from pathlib import Path
+    want = Path(__file__).resolve().parents[1] / "conftest.py"
+    for plugin in request.config.pluginmanager.get_plugins():
+        if (getattr(plugin, "__file__", None)
+                and Path(plugin.__file__).resolve() == want):
+            hook = getattr(plugin, "pytest_runtest_teardown", None)
+            assert hook is not None, "tests/conftest.py has no teardown hook"
+            return hook
+    raise AssertionError("tests/conftest.py is not a registered plugin")
+
+
+def _run_teardown_wrapper(hook, item, nextitem):
+    gen = hook(item, nextitem)
+    next(gen)
+    with pytest.raises(StopIteration):
+        gen.send(None)
+
+
+def test_parsed_files_are_dropped_when_their_test_module_ends(
+        monkeypatch, tmp_path, request):
+    """The gate's GC slowdown: a parsed vector file is millions of
+    GC-tracked objects, and every later full collection walks them (the
+    test_ai* files ran 465 s -> 1653 s behind two cached files). The
+    conftest's teardown hook keeps the cache within a test module (its tests
+    don't re-parse per test) and empties it after the module's last test
+    (fixture finalizers included); a file read again parses to the same
+    document."""
+    t = tmp_path / "selftest_vectors.json.gz"
+    _record(monkeypatch, t, "one", lambda: _case(0.1), lambda: _case(0.1))
+    first = cv.load_cases(t)
+    hook = _conftest_teardown_hook(request)
+    here = _Item(tmp_path / "test_a.py")
+    _run_teardown_wrapper(hook, here, _Item(tmp_path / "test_a.py"))
+    assert cv.load_cases(t) is first                  # same module: kept
+    _run_teardown_wrapper(hook, here, _Item(tmp_path / "test_b.py"))
+    assert cv._CASES == {}                            # next module: dropped
+    again = cv.load_cases(t)
+    assert again is not first and again == first
+    _run_teardown_wrapper(hook, here, None)
+    assert cv._CASES == {}                            # the session's last
+
+
 def test_recording_into_a_file_of_another_format_fails(monkeypatch, target):
     """Review m-4 (slice 2.0): a record never re-labels a file. A case
     recorded into an existing file of another format FAILS, naming both
