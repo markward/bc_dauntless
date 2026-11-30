@@ -985,6 +985,17 @@ def pytest_runtest_makereport(item, call):
         call.when] = outcome.get_result()
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    """After a test's teardown (its fixture finalizers included, so a vector
+    stream closing there is done): when it was its module's last test, drop
+    the parsed vector files (tests/helpers/contract_vectors.py
+    ``drop_cases_after``: kept for the process, every full GC walked them)."""
+    yield
+    from tests.helpers import contract_vectors
+    contract_vectors.drop_cases_after(item, nextitem)
+
+
 def pytest_collection_modifyitems(config, items):
     """Mark the full-gate-only tests `deep` (spec
     docs/superpowers/specs/2026-11-06-two-tier-test-gate-design.md).

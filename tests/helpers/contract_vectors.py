@@ -197,14 +197,27 @@ CASES_KEPT = 4
 
 #: str(target) -> its document, least recently read first. Nothing is
 #: pending in it: a record writes its file at once and drops the entry.
+#: Emptied when a test module ends (:func:`drop_cases_after`).
 _CASES: dict = {}
+
+
+def drop_cases_after(item, nextitem) -> None:
+    """At the end of `item`'s teardown (tests/conftest.py's
+    ``pytest_runtest_teardown``): when it was its module's last test
+    (`nextitem` is None or in another file), every parsed file is dropped.
+    A parsed file is millions of GC-tracked objects and every later full
+    collection walks them: kept for the process, they slowed the full
+    gate's test_ai* files 465 s -> 1653 s. Within a module the cache
+    stands, so its tests don't re-parse per test."""
+    if nextitem is None or nextitem.path != item.path:
+        _CASES.clear()
 
 
 def load_cases(target: Path) -> dict:
     """`target`'s ``{"format", "cases"}`` document, parsed once while it is
-    among the :data:`CASES_KEPT` files read most recently (a dropped file
-    is parsed again, to the same document). A missing file raises (never
-    skips)."""
+    among the :data:`CASES_KEPT` files read most recently in this test
+    module (a dropped file is parsed again, to the same document). A
+    missing file raises (never skips)."""
     key = str(target)
     doc = _CASES.pop(key, None)
     if doc is None:
