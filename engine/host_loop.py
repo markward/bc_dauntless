@@ -7315,6 +7315,10 @@ def reset_mission_state(renderer=None) -> None:
     hum_allocator.mark_dirty()
     from engine.appc import ai_native
     ai_native.reset_stats()
+    # The AI script-error dedup log: node ids recur across missions, so a
+    # stale (node id, exception type) would swallow the new mission's report.
+    from engine.appc import ai_driver as _ai_driver
+    _ai_driver.reset_script_error_log()
     from engine.appc import sensor_detection as _sensor_detection
     _sensor_detection.reset_counts()
     # The player's contact manager (bands, pending identifications, the

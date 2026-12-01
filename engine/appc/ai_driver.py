@@ -165,9 +165,9 @@ def reset_script_error_log() -> None:
 
     node ids are recycled across missions (ArtificialIntelligence._next_id is
     process-lifetime but test/mission-scoped node objects are not), so a
-    stale entry could suppress a genuinely new error's dev-mode print after a
-    mission swap. Called from tests/conftest.py's autouse
-    _reset_leakable_engine_globals."""
+    stale entry could suppress a genuinely new error's report after a
+    mission swap. Called from engine.host_loop.reset_mission_state, which
+    both the mission swap and tests/conftest.py's per-test reset run."""
     _reported_script_errors.clear()
 
 

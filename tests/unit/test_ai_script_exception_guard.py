@@ -291,3 +291,25 @@ def test_a_script_raising_from_c_reports_its_header_and_exception_line(capfd):
     err = capfd.readouterr().err
     assert "[ai] A node 'Arity' raised TypeError: " in err
     assert "\nTypeError: " in err and "missing 1 required positional argument" in err
+
+
+def test_a_mission_swap_forgets_which_errors_were_reported(capfd):
+    # The dedup log is mission state: after a swap (reset_mission_state, the
+    # one list the swap and the per-test reset share) the same (node id,
+    # exception type) is reported again instead of being silently swallowed.
+    from engine import host_loop
+    App.g_kSetManager._sets.clear()
+    pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
+    ship = _ship(pSet, "A")
+    plain = PlainAI_Create(ship, "Boom")
+    ai_fields.set(plain, "_script_instance", _Boom())
+    tick_ai(plain, 0.0)
+    assert "raised RuntimeError" in capfd.readouterr().err
+    tick_ai(plain, 0.0)
+    assert capfd.readouterr().err == ""          # deduplicated
+
+    host_loop.reset_mission_state(None)
+
+    tick_ai(plain, 0.0)
+    assert ("[ai] A node 'Boom' raised RuntimeError: scripted failure"
+            in capfd.readouterr().err)
