@@ -22,7 +22,6 @@ import pytest
 from engine.appc.hull_bounds import (
     cache_hull_bound_spheres,
     hull_spheres_world,
-    point_is_inside_hull,
 )
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
@@ -100,41 +99,6 @@ def test_pieces_scale_with_getscale():
 
     assert center.x == pytest.approx(100.0 * BC_MODEL_SCALE * 2.0)
     assert radius == pytest.approx(50.0 * BC_MODEL_SCALE * 2.0)
-
-
-# ── The concavity that a single sphere cannot express ────────────────────────
-
-def _starbase_with_a_bay():
-    """Two hull pieces either side of a gap. Anything in the gap is inside the
-    model's overall bound but inside neither piece — a docking bay."""
-    s = 1.0 / 0.01     # keep the arithmetic in round world units
-    return _ship_with_pieces([
-        ((0.0, 120.0 * s, 0.0), 40.0 * s),
-        ((0.0, -120.0 * s, 0.0), 40.0 * s),
-    ])
-
-
-def test_a_point_in_the_bay_is_not_inside_the_hull():
-    """THE case. The origin sits between the two pieces: well within any
-    model-wide bound, inside neither piece."""
-    assert point_is_inside_hull(_starbase_with_a_bay(), TGPoint3(0.0, 0.0, 0.0)) is False
-
-
-def test_a_point_inside_a_piece_is_inside_the_hull():
-    assert point_is_inside_hull(_starbase_with_a_bay(),
-                                TGPoint3(0.0, 120.0, 0.0)) is True
-
-
-def test_a_point_well_outside_everything_is_not_inside_the_hull():
-    assert point_is_inside_hull(_starbase_with_a_bay(),
-                                TGPoint3(0.0, 5000.0, 0.0)) is False
-
-
-def test_a_ship_with_no_cached_pieces_is_never_inside():
-    """Fail OPEN, not closed: with no bound data we must not claim the point is
-    inside a hull we know nothing about — that would resurrect the very
-    false-positive this replaces."""
-    assert point_is_inside_hull(ShipClass(), TGPoint3(0.0, 0.0, 0.0)) is False
 
 
 # ── Culling: a hull is up to kMaxHullBoundLeaves pieces ──────────────────────

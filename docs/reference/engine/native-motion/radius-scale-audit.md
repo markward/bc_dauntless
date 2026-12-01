@@ -736,7 +736,7 @@ Snapshot: `project/combat_threading` @ `2369cba41`. Read-only.
 | file:line | function | computes | after |
 |---|---|---|---|
 | engine/appc/combat.py:313-341 | `_hull_box_for(ship)` (**HELPER**) | cached `_shield_hull_box` (centre, half) x `GetScale()` | unchanged (hull box, not radius). Callers (7 Python): combat.`shield_bubble_entry:428`, `_shield_face_from_hit_point:565`, `bubble_bound_radius:982`; collisions.`_bubble_contact:470`, `resolve_collisions:1178`; cameras/zoom_fit.`target_extent:37`; native guard lists native_combat.py:4715/5799/6251. |
-| engine/appc/hull_bounds.py:150 | `hull_spheres_world` | piece centre and piece radius x scale | unchanged (hull-piece cache, not `_radius`). Caller: `point_is_inside_hull:241`. |
+| engine/appc/hull_bounds.py:150 | `hull_spheres_world` | piece centre and piece radius x scale | unchanged (hull-piece cache, not `_radius`). Caller: none left in the engine (tests only, since hygiene slice 4.1). |
 | engine/appc/hull_bounds.py:201 | `hull_spheres_near` | same, body-frame cull | unchanged. Caller: collisions.py:376/380 (collision_avoidance.py, deleted 2026-11-21, was the other). |
 | engine/appc/hull_bounds.py:343-369 | `bound_radius` | memoised piece reach x scale | unchanged (piece-derived, not GetRadius). |
 | engine/host_loop.py:6616-6645 | `_ship_world_matrix(ship, natural_scale)` | render matrix scale `natural_scale * GetScale()` | unchanged. Callers host_loop.py:7098, :8403 (`BC_MODEL_SCALE`). |

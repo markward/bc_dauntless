@@ -505,7 +505,7 @@ void note_delivery_error(Host& h, PyObject* body, PyObject* x) {
     if (PyErr_Occurred()) throw py::error_already_set();
 }
 
-// ── The run (_run_k1) ─────────────────────────────────────────────────────
+// ── The run ───────────────────────────────────────────────────────────────
 
 // combat_applier_install(ctx): the previous context (owned).
 Ref set_applier(PyObject* ctx) {

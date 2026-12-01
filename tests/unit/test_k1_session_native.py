@@ -2,8 +2,8 @@
 superpowers/specs/2026-11-16-native-app-stage5b-fire-design.md B4, B11, B12;
 plan Task 2).
 
-native_combat's k1_system, k1_tractor_start, _k1_entry, run_k1 and _run_k1,
-with effect_queue.session / session_ended around the run, are one C body
+native_combat's k1_system, k1_tractor_start, _k1_entry and run_k1, with
+effect_queue.session / session_ended around the run, are one C body
 (host_bindings.cc, namespace k1session); the Python names are one-statement
 forwarders. The frozen Python bodies were the reference: each scene's
 effects -- rows, ``__dict__``s, events in order, counters, both RNG streams
@@ -133,7 +133,7 @@ class _Owner:
 # ── The forwarders ──────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("name", ["k1_system", "k1_tractor_start",
-                                  "_k1_entry", "run_k1", "_run_k1"])
+                                  "_k1_entry", "run_k1"])
 def test_the_python_names_are_one_statement_forwarders(name):
     tree = ast.parse(textwrap.dedent(inspect.getsource(getattr(nc, name))))
     body = tree.body[0].body

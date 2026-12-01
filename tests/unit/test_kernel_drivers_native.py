@@ -288,7 +288,7 @@ OFF_MAIN = [
     ("combat_defensive_cloak_step",
      lambda: _h.combat_defensive_cloak_step(_DT, False)),
     ("combat_warp_states_step", lambda: _h.combat_warp_states_step(_DT)),
-    ("combat_subsys_run", lambda: _h.combat_subsys_run([], _DT, None, False)),
+    ("combat_subsys_run", lambda: _h.combat_subsys_run([], _DT, None)),
     ("combat_nebula_step",
      lambda: _h.combat_nebula_step(_armed_profiles.set, _DT)),
     ("combat_radiation_step",

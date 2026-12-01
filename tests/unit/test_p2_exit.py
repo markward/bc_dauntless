@@ -490,8 +490,6 @@ NATIVE_COMBAT_SURVIVORS = {
     # k1_sdk_routes.h; k1_pump stays while host_loop calls it) ──
     "_k1_entry": "k1_pump's session entry",
     "run_k1": "k1_pump's session run",
-    "_run_k1": "TEST-FACING: the K1 session's forwarder pins read it "
-               "(test_k1_session_native, test_stage5b_fire_pin)",
     "k1_pump": "host_loop._pump_held_weapons calls it (it stays while "
                "host_loop does)",
     "k1_system": "TEST-FACING: the K1 session tests call it (their cases "
@@ -564,8 +562,6 @@ NATIVE_COMBAT_SURVIVORS = {
     "TIMER_WARP_STATES": "native_motion's site_compute_taken",
     "TIMER_NEBULA": "nebula_runtime's site_compute_taken",
     "TIMER_RADIATION": "radiation's site_compute_taken",
-    "TIMER_TRACTORS": "TEST-FACING: the tractor stage's timer (C reads its "
-                      "own constant)",
     "TIMER_COLLISIONS": "native_collisions' site_compute_taken",
     "TIMER_PROX_REPORT": "loop.py's site_compute_taken",
     # ── The torpedo table's aliases ──

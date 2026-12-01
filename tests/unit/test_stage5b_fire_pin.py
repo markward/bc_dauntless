@@ -127,7 +127,6 @@ FIVE_B_NAMES = frozenset({
     (_NC, "k1_tractor_start"),
     (_NC, "_k1_entry"),
     (_NC, "run_k1"),
-    (_NC, "_run_k1"),
     (_NC, "_k1_clocks"),
     (_NC, "now"),
     (_NC, "drain"),

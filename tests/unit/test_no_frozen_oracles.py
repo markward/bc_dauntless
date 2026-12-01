@@ -42,11 +42,6 @@ _KEPT = {
         "collision oracle's walk and is kept because it reads only live "
         "engine state (the sets in order, a class filter, ObjectClass's own "
         "C GetRadius), so it is the roster's independent definition",
-    "tests/helpers/handover_smoother.py::HandoverSmoother":
-        "the handover blend's Python twin, its blend the native lerp "
-        "(tests/helpers/native_lerp.py), its answers recorded in "
-        "tests/fixtures/transform_buffer_vectors.json.gz; no consumer but "
-        "its own unit test: the dead-code task's to delete (hygiene 2.12 m5)",
 }
 
 

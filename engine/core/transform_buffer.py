@@ -7,7 +7,7 @@ transform_buffer_vectors.json.gz).
 """
 
 
-def advance_ticks(buf, n, tick, live_poses=None) -> None:
+def advance_ticks(buf, n, tick) -> None:
     """Run `n` sim ticks (`tick()`), keeping `buf`'s prev snapshots exactly
     ONE tick behind the cur the caller records afterwards.
 
@@ -19,21 +19,13 @@ def advance_ticks(buf, n, tick, live_poses=None) -> None:
     whenever the frame rate dips under 60 Hz while interpolation draws a ship
     (E1M1's undock at ~20 ms frames).
 
-    `live_poses()` -> iterable of (iid, loc, rot) for the objects the buffer
-    may track; called only on multi-tick frames, just before the last tick,
-    and only iids already tracked are re-seated. A buffer with
-    `reseat_from_live()` (engine.core.native_transform_buffer: the host's
-    native buffer) re-seats itself from the live store there instead, and
-    `live_poses` is never called. 0 ticks: nothing runs."""
+    On a multi-tick frame, just before the last tick, `buf.reseat_from_live()`
+    (engine.core.native_transform_buffer: the host's native buffer) re-seats
+    the tracked instances' prev from the live store. 0 ticks: nothing runs."""
     if n <= 0:
         return
     buf.roll()
-    reseat = getattr(buf, "reseat_from_live", None)
     for i in range(n):
         if i == n - 1 and n > 1:
-            if reseat is not None:
-                reseat()
-            else:
-                for iid, loc, rot in live_poses():
-                    buf.set_previous(iid, loc, rot)
+            buf.reseat_from_live()
         tick()

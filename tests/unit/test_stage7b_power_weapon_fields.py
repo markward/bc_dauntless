@@ -79,20 +79,6 @@ def _live():
     nc.reset()
 
 
-def _off_main(fn):
-    err = []
-
-    def run():
-        try:
-            fn()
-        except BaseException as e:  # noqa: BLE001 - reported below
-            err.append(e)
-    th = threading.Thread(target=run)
-    th.start()
-    th.join()
-    assert not err, err
-
-
 def _row(o):
     return handle_of(o)
 

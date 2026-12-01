@@ -16,7 +16,6 @@ from tests.helpers import sub_members as _sm
 from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import inspect
-import threading
 
 import pytest
 
@@ -63,20 +62,6 @@ def _subclasses():
             if issubclass(cls, ShipSubsystem) and cls not in out:
                 out.append(cls)
     return out
-
-
-def _off_main(fn):
-    err = []
-
-    def run():
-        try:
-            fn()
-        except BaseException as e:  # noqa: BLE001 - reported below
-            err.append(e)
-    th = threading.Thread(target=run)
-    th.start()
-    th.join()
-    assert not err, err
 
 
 # ── the declarations ──────────────────────────────────────────────────────

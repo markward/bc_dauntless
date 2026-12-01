@@ -2808,61 +2808,6 @@ PyObject* py_attribution_forget(PyObject*, PyObject* const* args, Py_ssize_t nar
     Py_RETURN_NONE;
 }
 
-// art_part_members(part): TEST ONLY, the template's record as a dict
-// (the deleted `_poses`, `_angles`, `_pivot`, `_axis`, ...).
-PyObject* py_part_members(PyObject*, PyObject* part) {
-    const PartRecord* r = rec_of(part);
-    if (r == nullptr) return nullptr;
-    PyObject* poses = PyDict_New();
-    PyObject* angles = PyDict_New();
-    if (poses == nullptr || angles == nullptr) {
-        Py_XDECREF(poses);
-        Py_XDECREF(angles);
-        return nullptr;
-    }
-    for (int s = 0; s < kStates; ++s) {
-        if (r->pose_set[s]) {
-            const double* p = r->pose6[s];
-            PyObject* v = Py_BuildValue("(dddddd)", p[0], p[1], p[2], p[3], p[4], p[5]);
-            if (v == nullptr || PyDict_SetItemString(poses, kStateNames[s], v) < 0) {
-                Py_XDECREF(v);
-                Py_DECREF(poses);
-                Py_DECREF(angles);
-                return nullptr;
-            }
-            Py_DECREF(v);
-        }
-        if (r->angle_set[s]) {
-            PyObject* v = PyFloat_FromDouble(r->angle[s]);
-            if (v == nullptr || PyDict_SetItemString(angles, kStateNames[s], v) < 0) {
-                Py_XDECREF(v);
-                Py_DECREF(poses);
-                Py_DECREF(angles);
-                return nullptr;
-            }
-            Py_DECREF(v);
-        }
-    }
-    PyObject* anchor = Py_None;
-    Py_INCREF(anchor);
-    if (r->anchor_set) {
-        Py_DECREF(anchor);
-        anchor = make_v3(r->anchor);
-    }
-    PyObject* detach = Py_None;
-    Py_INCREF(detach);
-    if (r->detach_set) {
-        Py_DECREF(detach);
-        detach = PyFloat_FromDouble(r->detach);
-    }
-    PyObject* out = Py_BuildValue("{s:s#,s:(ddd),s:(ddd),s:N,s:N,s:N,s:N,s:d}", "name",
-                                  r->name.data(), static_cast<Py_ssize_t>(r->name.size()), "pivot",
-                                  r->pivot[0], r->pivot[1], r->pivot[2], "axis", r->axis[0],
-                                  r->axis[1], r->axis[2], "poses", poses, "angles", angles,
-                                  "anchor", anchor, "detach", detach, "transition", r->transition);
-    return out;
-}
-
 PyMethodDef kMethods[] = {
     // part_pose
     {"part_pose_euler_to_matrix", cxx_errors::meth<&py_euler_to_matrix>(), METH_FASTCALL | METH_KEYWORDS,
@@ -2963,8 +2908,6 @@ PyMethodDef kMethods[] = {
     {"art_mount_parts", cxx_errors::meth<&py_mount_parts>(), METH_NOARGS, "art_mount_parts(): the cached answers."},
     {"art_attribution_forget", cxx_errors::meth<&py_attribution_forget>(), METH_FASTCALL | METH_KEYWORDS,
      "art_attribution_forget(models=True, mounts=True, boxes=False, leaf=None) (TEST seam)."},
-    {"art_part_members", cxx_errors::meth<&py_part_members>(), METH_O,
-     "art_part_members(part): the template's record (TEST ONLY)."},
     {nullptr, nullptr, 0, nullptr},
 };
 

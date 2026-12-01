@@ -1577,19 +1577,6 @@ def _region_menu_path(dest_module, course_menu):
     return _walk(course_menu)
 
 
-def placement_name_for_destination(dest_module, course_menu):
-    """The arrival placement a mission has linked to `dest_module`, or the
-    default when it has not linked one.
-
-    Fail-soft. Every caller is on the warp path, where the sane degradation is
-    BC's own default arrival rather than an exception — the same reason
-    WarpSequence_Create's `placement` argument has a default at all.
-    """
-    from engine.appc.tg_ui.st_widgets import DEFAULT_ARRIVAL_PLACEMENT
-    menu = region_menu_for_destination(dest_module, course_menu)
-    return menu.GetPlacementName() if menu else DEFAULT_ARRIVAL_PLACEMENT
-
-
 def execute_warp(button, event=None):
     """Builds and plays the warp spine for the button's destination.
 

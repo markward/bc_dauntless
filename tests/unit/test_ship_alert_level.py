@@ -1,4 +1,4 @@
-"""ShipClass alert level — defaults, accessors, and display formatting.
+"""ShipClass alert level — defaults and accessors.
 
 BC's alert system: GREEN (powered-down), YELLOW (shields up, defensive),
 RED (shields + weapons up, combat). The SDK calls
@@ -8,7 +8,6 @@ RED (shields + weapons up, combat). The SDK calls
 downstream in the XO menu chain — not in scope for this shim.
 """
 from engine.appc.ships import ShipClass
-from engine.host_loop import _format_alert_level
 
 
 def test_default_alert_level_is_red():
@@ -27,13 +26,3 @@ def test_set_alert_level_persists():
     assert s.GetAlertLevel() == ShipClass.RED_ALERT
     s.SetAlertLevel(ShipClass.GREEN_ALERT)
     assert s.GetAlertLevel() == ShipClass.GREEN_ALERT
-
-
-def test_format_alert_level_maps_constants_to_names():
-    assert _format_alert_level(ShipClass.GREEN_ALERT) == "Green"
-    assert _format_alert_level(ShipClass.YELLOW_ALERT) == "Yellow"
-    assert _format_alert_level(ShipClass.RED_ALERT) == "Red"
-
-
-def test_format_alert_level_handles_unknown():
-    assert _format_alert_level(99) == "---"

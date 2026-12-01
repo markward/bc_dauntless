@@ -8712,7 +8712,7 @@ PyMethodDef g_row_object_def = {
 }  // namespace
 
 // ── The K1 session, natively (engine/appc/native_combat.py; Stage 5b B4) ────
-// native_combat's k1_system, k1_tractor_start, _k1_entry, run_k1 and _run_k1
+// native_combat's k1_system, k1_tractor_start, _k1_entry and run_k1
 // with effect_queue.session / session_ended around the run, statement for
 // statement (the deleted Python's effects are recorded in tests/fixtures/
 // fire_glue_vectors.json.gz, k1/*; the Python names are one-statement
@@ -8838,7 +8838,8 @@ Ref system_ships(Host& h, PyObject* sys, PyObject* members) {
     return ships;
 }
 
-// _run_k1(system): the walk's pins, the applier, the session whole.
+// The session run's body for `system`: the walk's pins, the applier, the
+// session whole.
 Ref body(Host& h, PyObject* sys) {
     Ref pins = own(PyDict_New());
     if (sys != nullptr) {   // walk.pin(system)
@@ -17371,7 +17372,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     // TEST-ONLY: the render interpolation twins (dauntless/interp_buffer.h),
     // so tests/host/test_native_interp_twin.py can pin them against the
-    // deleted Python lerp's and handover_smoother.py's recorded answers
+    // deleted Python lerp's and handover smoother's recorded answers
     // (tests/fixtures/transform_buffer_vectors.json.gz) element for element.
     m.def("_test_only_interp_lerp",
           [](const std::array<double, 3>& prev_pos,
@@ -24772,10 +24773,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               "reset_defensive_cloak_state: every row's controller state "
               "cleared.");
-        m.def("combat_defensive_cloak_tracked",
-              [] { return cb::mirror().defensive_tracked(); },
-              "The Object handles on the controller's tracked list (rows "
-              "that held state at their last write; tests).");
         // ── The warp-state step (warp_in_step.h; native App layer Stage 4d
         // Task 5) ─────────────────────────────────────────────────────────
         // warp_state.tick_warp_states at gl.warp_states: the warp_active
@@ -25915,7 +25912,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "set left); _END drops the walk.");
         m.def("combat_subsys_run",
               [](const std::optional<std::vector<std::int64_t>>& given,
-                 double dt, py::object dmg_ctx, bool articulate) {
+                 double dt, py::object dmg_ctx) {
                   // THE MAIN-THREAD RULE first (CPA-53; final review m2).
                   dauntless::host::store_offmain::require_main("combat_subsys_run");
                   // None: the set the stage's roster reached
@@ -25934,8 +25931,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   // below are CPython and keep the GIL.
                   cb::SubsystemSession s = released_compute(
                       ComputeSite::Subsystems, [&] {
-                          return cb::subsystems::run(cb::mirror(), ships, dt,
-                                                     articulate);
+                          return cb::subsystems::run(cb::mirror(), ships, dt);
                       });
                   // THE ENTRIES, in walk order: their state is already in
                   // the mirror (the rows own it), so they are queued now,
@@ -25967,14 +25963,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return s;
               },
               py::arg("ships"), py::arg("dt"), py::arg("dmg_ctx"),
-              py::arg("articulate") = true,
               "One subsystem stage over `ships` (Object handles in roster "
               "order, -1 for a ship with no row; None: the set the stage's "
               "native roster reached, combat_subsys_roster) for a tick of "
               "`dt`: the "
-              "whole walk (each ship's articulation piece last; "
-              "`articulate=False` leaves it out -- the frozen oracle's arm "
-              "only), its entries appended to the effect queue in walk "
+              "whole walk (each ship's articulation piece last), its entries appended to the effect queue in walk "
               "order, then the repair piece's condition entries queued "
               "under `dmg_ctx` (native_combat._dmg_context()); the rows "
               "already own the condition values (Stage 3d).");
@@ -27831,17 +27824,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("emit_reg"), py::arg("refresh"),
               py::arg("detached"), py::arg("python_body"), py::arg("warp_of"),
               py::arg("record") = py::none());
-        // Test only: set an instance's severed structure-part mask, as the
-        // renderer's part severance does (Instance::severed_parts).
-        m.def("render_feed_test_set_severed",
-              [](scenegraph::InstanceId id, std::uint32_t mask) {
-                  auto* inst = g_world.get(id);
-                  if (inst == nullptr)
-                      throw py::value_error("render_feed_test_set_severed: "
-                                            "no such instance");
-                  inst->severed_parts = mask;
-              },
-              py::arg("iid"), py::arg("mask"));
         // The per-category light budget (torpedo_feed.h budget_lights) +
         // set_dynamic_lights, with the explosion and torpedo groups the
         // lights the combat_torpedo_feed just before this call built (the

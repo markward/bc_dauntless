@@ -48,7 +48,8 @@ private:
     std::unordered_map<Key, Entry> entries_;
 };
 
-// tests/helpers/handover_smoother.py:HandoverSmoother's twin: blend from a
+// The deleted Python handover smoother's twin (its answers recorded in
+// tests/fixtures/transform_buffer_vectors.json.gz): blend from a
 // frozen pose to the true one over kHandoverSeconds, smoothstep-eased.
 inline constexpr double kHandoverSeconds = 0.36;
 

@@ -285,7 +285,7 @@ _REQUIRED_BINDINGS = (
     # The native defensive-cloak controller (Stage 4d Task 3).
     "combat_defensive_cloak_step", "combat_defensive_cloak_state",
     "combat_defensive_cloak_set", "combat_defensive_cloak_reset",
-    "combat_defensive_cloak_tracked", "aitree_is_defensive",
+    "aitree_is_defensive",
     # The native warp-state step (Stage 4d Task 5).
     "combat_warp_states_step", "combat_warp_sub_step",
     "combat_warp_in_constants",
@@ -301,8 +301,8 @@ _REQUIRED_BINDINGS = (
     # THE ROW OBJECT TABLE (Stage 7e Task 3).
     "combat_row_bind", "combat_row_object", "combat_row_objects",
     "combat_row_forget", "combat_rows_clear",
-    # The K1 session in C (Stage 5b Task 2): run_k1, _run_k1, _k1_entry,
-    # k1_system and k1_tractor_start forward to these.
+    # The K1 session in C (Stage 5b Task 2): run_k1, _k1_entry, k1_system
+    # and k1_tractor_start forward to these.
     "combat_k1_session_system", "combat_k1_session_tractor",
     "combat_k1_session_run", "combat_k1_session_entry",
     # StartFiring as one C body (Stage 5b Task 3): the descriptors'
@@ -1306,7 +1306,6 @@ TIMER_CLOAK = _h.TIMER_CLOAK
 TIMER_WARP_STATES = _h.TIMER_WARP_STATES
 TIMER_NEBULA = _h.TIMER_NEBULA
 TIMER_RADIATION = _h.TIMER_RADIATION
-TIMER_TRACTORS = _h.TIMER_TRACTORS
 TIMER_COLLISIONS = _h.TIMER_COLLISIONS
 TIMER_PROX_REPORT = _h.TIMER_PROX_REPORT
 
@@ -1419,15 +1418,6 @@ def run_k1(dt, system=None) -> int:
     deleted Python's effects are recorded in tests/fixtures/
     fire_glue_vectors.json.gz (k1/*)."""
     return _h.combat_k1_session_run(dt, system)
-
-
-def _run_k1(system) -> int:
-    """run_k1's body (C since Stage 5b Task 2): the session run whole for
-    `system`, opening its own compute row and deferral as run_k1 does.
-    Nothing in the engine calls it any more (the frozen oracle that
-    installed over it is deleted: C runtime phase 2 hygiene Task 2 slice
-    2.1)."""
-    return _h.combat_k1_session_run(0.0, system)
 
 
 def _k1_entry(ships) -> tuple:

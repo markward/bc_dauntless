@@ -92,20 +92,6 @@ def _no_owned_name_in_dict(o):
     assert not leaked, sorted(leaked)
 
 
-def _off_main(fn):
-    err = []
-
-    def run():
-        try:
-            fn()
-        except BaseException as e:  # noqa: BLE001 - reported below
-            err.append(e)
-    th = threading.Thread(target=run)
-    th.start()
-    th.join()
-    assert not err, err
-
-
 def _state(o, name):
     return ("ok", repr(ship_members.get(o, name)))
 
