@@ -850,14 +850,27 @@ void unpark_refs(PyObject* o, std::int64_t h) noexcept {
 
 namespace {
 
+// `d` read again from `o` (exact_dict), held. A replaced hold is retired,
+// not released: its release may drop the old dict's last reference and run
+// Python (its values' deallocs) before the caller's next store.
+void reread_dict(PyObject* o, Ref& d, std::vector<Ref>& retired) {
+    PyObject* now = exact_dict(o);
+    if (now == d.get()) return;
+    retired.push_back(std::move(d));
+    d = Ref(Py_XNewRef(now));
+}
+
 void park_refs_body(PyObject* o, const Row& live, Row& parked) {
-    PyObject* d = exact_dict(o);
     // `d` held: a keep's store below may drop the last reference to its
     // old value, whose dealloc may run Python that replaces `o.__dict__`
-    // (the old dict's last owner gone). Held, the later stores land in the
-    // dict this park read, never a freed one (checkpoint A sweep A6-1's I2
-    // shape; CPA borrowed-across-Python; 20-M M3).
-    Ref dhold(Py_XNewRef(d));
+    // (the old dict's last owner gone). Held, no store meets a freed dict
+    // (checkpoint A sweep A6-1's I2 shape; CPA borrowed-across-Python;
+    // 20-M M3). And `d` is read again after each store or allocation that
+    // can run Python, as unpark_refs_body does, so the later stores land in
+    // the dict the object has then (hygiene 5.1, 20-M m-3). The holds a
+    // re-read replaces are released at the end, after the last store.
+    std::vector<Ref> retired;
+    Ref d(Py_XNewRef(exact_dict(o)));
     // A keep's store below replaces its old value: dropping the last
     // reference to it may run Python (a dealloc) that grows the object
     // table and moves the row (OD-R7), so the row is fetched again after
@@ -875,10 +888,11 @@ void park_refs_body(PyObject* o, const Row& live, Row& parked) {
             // answered by the keep its write left.
             PyObject* obj = rowobj::borrowed(h);
             p = -1;
-            if (obj != nullptr && d != nullptr && PyDict_SetItem(d, *r.keep, obj) == 0)
+            if (obj != nullptr && d && PyDict_SetItem(d.get(), *r.keep, obj) == 0)
                 p = -2;
-            else if (d != nullptr && PyDict_GetItemWithError(d, *r.keep) != nullptr)
+            else if (d && PyDict_GetItemWithError(d.get(), *r.keep) != nullptr)
                 p = -2;
+            reread_dict(o, d, retired);
             rp = oh >= 0 ? mirror().object(oh) : nullptr;
             if (rp == nullptr) return;  // the row went with the dealloc: nothing more to keep
         }
@@ -889,22 +903,23 @@ void park_refs_body(PyObject* o, const Row& live, Row& parked) {
     parked.has_ai = row.has_ai;
     // The consumers: every member unnamed (-2), in order. Their keep holds
     // every member its last write wrote (a member's row may go first).
+    // `side` and `kept` held before the list's allocation: a collection
+    // there may run a finaliser that drops their dict entries (CPA-66).
     const std::vector<std::int64_t> ids = row._powered_consumers;
-    PyObject* side = d != nullptr ? PyDict_GetItemWithError(d, n.consumers_unnamed) : nullptr;
-    PyObject* kept = d != nullptr ? PyDict_GetItemWithError(d, n.consumers_keep) : nullptr;
-    PyObject* members = kept != nullptr && PyTuple_Check(kept) &&
-                                PyTuple_GET_SIZE(kept) == static_cast<Py_ssize_t>(ids.size())
-                            ? PySequence_List(kept)
+    Ref side(d ? Py_XNewRef(PyDict_GetItemWithError(d.get(), n.consumers_unnamed)) : nullptr);
+    Ref kept(d ? Py_XNewRef(PyDict_GetItemWithError(d.get(), n.consumers_keep)) : nullptr);
+    PyObject* members = kept && PyTuple_Check(kept.get()) &&
+                                PyTuple_GET_SIZE(kept.get()) == static_cast<Py_ssize_t>(ids.size())
+                            ? PySequence_List(kept.get())
                             : PyList_New(0);
-    if (members != nullptr && PyList_GET_SIZE(members) > 0) side = nullptr;  // taken whole
     Py_ssize_t next = 0;
-    const bool whole = members != nullptr && PyList_GET_SIZE(members) > 0;
+    const bool whole = members != nullptr && PyList_GET_SIZE(members) > 0;  // side unread
     for (std::int64_t t : ids) {
         if (members == nullptr || whole) break;
         PyObject* x = nullptr;
         if (t == cb::kRefUnrepresentable) {
-            if (side != nullptr && PyList_Check(side) && next < PyList_GET_SIZE(side))
-                x = PyList_GET_ITEM(side, next++);
+            if (side && PyList_Check(side.get()) && next < PyList_GET_SIZE(side.get()))
+                x = PyList_GET_ITEM(side.get(), next++);
         } else {
             x = rowobj::borrowed(t);
         }
@@ -913,11 +928,12 @@ void park_refs_body(PyObject* o, const Row& live, Row& parked) {
     parked._powered_consumers.assign(
         members != nullptr ? static_cast<size_t>(PyList_GET_SIZE(members)) : 0,
         cb::kRefUnrepresentable);
-    if (d != nullptr && members != nullptr && PyList_GET_SIZE(members) > 0) {
-        PyDict_SetItem(d, n.consumers_unnamed, members);
-        PyObject* t = PyList_AsTuple(members);
-        if (t != nullptr) PyDict_SetItem(d, n.consumers_keep, t);
-        Py_XDECREF(t);
+    if (members != nullptr && PyList_GET_SIZE(members) > 0) {
+        Ref t(PyList_AsTuple(members));
+        reread_dict(o, d, retired);  // after the allocations, which may collect
+        if (d) PyDict_SetItem(d.get(), n.consumers_unnamed, members);
+        reread_dict(o, d, retired);  // the old side list's drop may run Python
+        if (d && t) PyDict_SetItem(d.get(), n.consumers_keep, t.get());
     }
     Py_XDECREF(members);
 }
