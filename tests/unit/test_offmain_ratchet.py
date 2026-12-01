@@ -584,7 +584,7 @@ GIL = (
     "callable on any thread holding the GIL (a finalizer's, the SDK's ProximityCheck writers); no released compute reads what it writes (the hygiene phase, Ruling H-5)")
 
 ALLOWLIST = {
-    # READ (522)
+    # READ (520)
     'DamageableObject_Cast': READ,
     'DamageableObject_GetObjectByID': READ,
     'ObjectClass_Cast': READ,
@@ -1181,7 +1181,7 @@ ALLOWLIST = {
     'point_make': PURE,
     'rock_debris_specs': PURE,
     'rock_strip_inward': PURE,
-    # RENDER (419)
+    # RENDER (418)
     '_debug_bridge_node_anim_active_count': RENDER,
     '_test_only_breach_events': RENDER,
     '_test_only_damage_decals': RENDER,
@@ -1273,6 +1273,8 @@ ALLOWLIST = {
     'dof_set_enabled': RENDER,
     'dof_set_params': RENDER,
     'drain_text_events': RENDER,
+    # TEST-ONLY (Task 4 exit, s4.3 review m3): a drawn-frame renderer
+    # write like set_hit_vfx; its only users are tests/host/test_dust_bindings.py.
     'dust_set_density': RENDER,
     'dust_set_enabled': RENDER,
     'dynamic_lights_debug': RENDER,

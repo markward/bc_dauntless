@@ -21111,8 +21111,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (g_dust_pass) g_dust_pass->set_density(count);
           },
           py::arg("count"),
-          "Reseed the dust particle buffer with `count` particles "
-          "(clamped to [0, 50000]).");
+          "TEST-ONLY (no engine caller since renderer.set_dust_density "
+          "went; tests/host/test_dust_bindings.py): reseed the dust "
+          "particle buffer with `count` particles (clamped to [0, 50000]).");
 
     m.def("model_aabb",
           [](scenegraph::ModelHandle h)
