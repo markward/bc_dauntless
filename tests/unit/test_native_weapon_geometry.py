@@ -1098,6 +1098,64 @@ def test_the_mount_on_an_explicit_rowless_ship_takes_the_port(world):
         want.x.hex(), want.y.hex(), want.z.hex())
 
 
+def _port_in_the_window(sub, ship):
+    """THE PORT's mount of (sub, ship): asked inside the published-pose
+    read window, where the twin never answers (counted "window")."""
+    _h.combat_motion_publish([_slot(ship)] if ship is not None else [], 1)
+    try:
+        before = _paths()
+        got = _h.subsystem_world_position(sub, ship)
+        assert _grew(before, _paths()) == {"window": 1}
+    finally:
+        _h.combat_motion_published_close()
+    return got
+
+
+def test_the_mount_on_another_posed_ship_takes_the_port_stale_owner(world):
+    """A rowed bank asked on an explicit posed ship that is not its own:
+    the twin's slot-owner check refuses (PartStale), counted "stale_owner",
+    never "stale_slot", and THE PORT answers, as it does inside the read
+    window (hygiene 5.1; 20-M review m-2)."""
+    from engine.appc import articulation, part_pose
+    w, rng = world, random.Random(SEED + 89)
+    bank = w.phasers[0]
+    _place(rng, w.galaxy)
+    _place(rng, w.vorcha)
+    hinge = part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 15.0)
+    articulation.force_part_pose(w.vorcha, "TestPart", hinge)
+    try:
+        before = _paths()
+        got = _h.subsystem_world_position(bank, w.vorcha)
+        assert _grew(before, _paths()) == {"stale_owner": 1}
+        assert _hexes(got) == _hexes(_port_in_the_window(bank, w.vorcha))
+    finally:
+        articulation.force_pose(w.vorcha, None)
+
+
+def test_the_mount_of_a_bank_whose_ship_lost_its_row_takes_the_port_invalid(
+        world):
+    """THE MOUNT asked with no ship (the binding's None, the bank's
+    _emitter_world_position) climbs to the bank's own ship; that ship
+    row-less (via forget_rows, 3e Task 6), the twin's climb refuses
+    (std::invalid_argument, no PartStale), counted "invalid", and THE PORT
+    answers, as it does inside the read window (hygiene 5.1; 20-M review
+    m-2)."""
+    from tests.helpers.rowless import forget_row
+    w, rng = world, random.Random(SEED + 97)
+    bank = w.phasers[0]
+    _place(rng, w.galaxy)
+    forget_row(w.galaxy)
+    assert _h.handle_of(w.galaxy) is None
+    assert _h.handle_of(bank) is not None
+    before = _paths()
+    got = _h.subsystem_world_position(bank, None)
+    assert _grew(before, _paths()) == {"invalid": 1}
+    assert _hexes(got) == _hexes(_port_in_the_window(bank, None))
+    before = _paths()
+    assert _hexes(bank._emitter_world_position()) == _hexes(got)
+    assert _grew(before, _paths()) == {"invalid": 1}
+
+
 # ShipSubsystem.GetWorldLocation takes its mount from THE MOUNT too
 # (checkpoint A sweep A5a, m11; T20 slice 20-Xb X-1b).
 
