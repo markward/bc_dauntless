@@ -17,10 +17,8 @@ No Python rule answers anything: the static test at the end fails if a
 ``_py_*`` sensor name comes back in engine/ or native/src.
 """
 from tests.helpers import main_thread
-import contextlib
 import pathlib
 import re
-import threading
 
 import pytest
 
@@ -427,15 +425,6 @@ def test_a_clock_that_raises_reads_zero_and_an_interrupt_propagates(
 
 # ── main thread only, the thread FIRST (Ruling CPA-48 N-3) ──────────────────
 
-@contextlib.contextmanager
-def _off_main(monkeypatch):
-    """Inside: every thread is off the main one, this one included
-    (tests/unit/test_ab2_task12_offmain.py)."""
-    with monkeypatch.context() as mp:
-        main_thread.name_main(mp, threading.get_ident() + 1)
-        yield
-
-
 #: entry -> (arguments no conversion accepts, good arguments).
 def _entries(a, b):
     junk = object()
@@ -467,7 +456,8 @@ def test_the_entries_are_main_thread_only_the_thread_first(monkeypatch, name):
     def state():
         return (sd.counts(), sd._latched(a, b), _h.sensor_occ_state())
     before = state()
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         for args in (bad, good):
             with pytest.raises(RuntimeError) as e:
                 getattr(_h, name)(*args)
@@ -562,7 +552,8 @@ def test_the_hidden_step_off_main_is_refused_first(monkeypatch, target):
                 _h.sensor_query_counts(), _h.fire_native_counts(),
                 _h.fire_fallback_counts())
     before = state()
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         for entry in (_h.combat_subsystems_hidden,
                       _h.combat_subsystems_hidden_native):
             with pytest.raises(RuntimeError) as e:

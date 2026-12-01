@@ -18,8 +18,6 @@
 Both writers are main thread only, the thread checked first.
 """
 from tests.helpers import main_thread
-import contextlib
-import threading
 
 import pytest
 
@@ -66,13 +64,6 @@ def _pair(distance=100.0):
 
 def _latched(a, b):
     return _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b))
-
-
-@contextlib.contextmanager
-def _off_main(monkeypatch):
-    with monkeypatch.context() as mp:
-        main_thread.name_main(mp, threading.get_ident() + 1)
-        yield
 
 
 # ── the local-concealment override ──────────────────────────────────────────
@@ -171,7 +162,8 @@ def test_the_writers_are_main_thread_only_the_thread_first(monkeypatch, name):
            "sensor_test_clear": ()}[name]
     good = {"sensor_test_set_local_concealment": (b, 0.25),
             "sensor_test_clear": ()}[name]
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         for args in (bad, good):
             with pytest.raises(RuntimeError) as e:
                 getattr(_h, name)(*args)

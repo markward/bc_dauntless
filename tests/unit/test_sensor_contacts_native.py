@@ -78,10 +78,6 @@ def _sweep_due_put(value):
     _h.sensor_contacts_test_put("next_sweep", None, value)
 
 
-def _off_main(monkeypatch):
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
-
-
 # ── The names ───────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("name", _ENTRIES)
@@ -423,7 +419,7 @@ def test_a_writer_refuses_off_the_main_thread_first(which, monkeypatch):
     counting = _Counting()
     call = _writers(a, counting)[which]
     before = _state()
-    _off_main(monkeypatch)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="off the main thread"):
         call()
     main_thread.set_ident(None)
@@ -438,7 +434,7 @@ def test_the_readers_answer_off_the_main_thread(monkeypatch):
     s, player, sensors = _world()
     a = _ship(s, "a", 1500.0)
     _fill(a)
-    _off_main(monkeypatch)
+    main_thread.off_main(monkeypatch)
     assert sc.is_pending(a) is True
     assert sc.concealed_since(a) == 3.0
     assert sc.current_player() is player
@@ -649,7 +645,7 @@ def test_sensors_that_are_no_sensor_subsystem_know_nothing_and_are_counted(monke
     assert refusals() == (start[0] + 1, start[1])
     assert sc.shows_identity(a, sensors=player) is False     # a ship is no array
     assert refusals() == (start[0] + 2, start[1])
-    _off_main(monkeypatch)
+    main_thread.off_main(monkeypatch)
     assert sc.shows_identity(a, sensors=Fake()) is False
     assert refusals() == (start[0] + 2, start[1])
 

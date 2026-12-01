@@ -10,7 +10,6 @@ Python tick had no thread check, and its swallow covered only its `try`
 body, after the `enabled` early-out. The check sits before both, so the
 refusal propagates (nothing printed, nothing recorded)."""
 from tests.helpers import main_thread
-import threading
 
 import pytest
 
@@ -31,10 +30,6 @@ def _snapshot():
             sorted(_sets_holding_shuttles()))
 
 
-def _off_main(monkeypatch):
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
-
-
 def _flying(world):
     s = _only_the_first()
     _sim(5.0)
@@ -46,7 +41,7 @@ def test_off_main_tick_refuses_first(world, monkeypatch, capsys):
     _flying(world)
     capsys.readouterr()
     before = _snapshot()
-    _off_main(monkeypatch)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         ss.tick(1.0)
     monkeypatch.undo()
@@ -58,7 +53,7 @@ def test_off_main_tick_refuses_even_switched_off(world, monkeypatch):
     """Before the `enabled` early-out: the thread is checked first."""
     try:
         ss.set_enabled(False)
-        _off_main(monkeypatch)
+        main_thread.off_main(monkeypatch)
         with pytest.raises(RuntimeError, match="main thread"):
             ss.tick(1.0)
         monkeypatch.undo()
@@ -70,7 +65,7 @@ def test_off_main_reset_refuses_first(world, monkeypatch):
     _flying(world)
     before = _snapshot()
     assert before[0] and before[3]
-    _off_main(monkeypatch)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         ss.reset()
     monkeypatch.undo()
@@ -80,7 +75,7 @@ def test_off_main_reset_refuses_first(world, monkeypatch):
 def test_off_main_set_enabled_refuses_first(world, monkeypatch):
     _flying(world)
     before = _snapshot()
-    _off_main(monkeypatch)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         ss.set_enabled(False)
     monkeypatch.undo()
@@ -94,7 +89,7 @@ def test_off_main_on_region_built_refuses_first(world, monkeypatch):
     ss.reset()
     assert ss.roster() == []
     pSet = App.g_kSetManager.GetSet("Starbase12")
-    _off_main(monkeypatch)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         ss.on_region_built(pSet, "Starbase12")
     monkeypatch.undo()

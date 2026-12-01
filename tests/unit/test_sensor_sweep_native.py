@@ -18,7 +18,6 @@ Two kinds of test:
     by-name callouts read at each call, the C functions called directly).
 """
 from tests.helpers import main_thread
-import threading
 import types
 
 import pytest
@@ -758,10 +757,6 @@ def test_the_c_sweep_calls_c_and_never_a_patched_name(monkeypatch):
     assert _last_state(plain)["known"] == ["far", "near"]
 
 
-def _off_main(monkeypatch):
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
-
-
 class _Counting:
     def __init__(self):
         self.asked = 0
@@ -792,7 +787,7 @@ def test_an_entry_refuses_off_the_main_thread_first(which, monkeypatch):
     before = _h.sensor_contacts_state()
     queries = _h.sensor_query_counts()
     del w.trace[:]
-    _off_main(monkeypatch)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="off the main thread"):
         call()
     main_thread.set_ident(None)

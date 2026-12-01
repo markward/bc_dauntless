@@ -1357,12 +1357,6 @@ def test_a_done_root_on_a_ship_without_clear_ai_fires_ai_done_through_c(
 # off main (condition_set_active, `_dispatch_lost_focus`, the detach, the
 # mutators) are the off-main paths, above.
 
-def _off_main(mp):
-    import threading
-    from engine.appc import native_combat as nc
-    main_thread.name_main(mp, threading.get_ident() + 1)
-
-
 def _walked_tree(log):
     cond = _named_cond("C", log)
     leaf = _focus_leaf("leaf", log)
@@ -1377,7 +1371,7 @@ def test_a_walk_off_the_main_thread_raises_before_anything_runs(entry):
     root, cond, leaf = _walked_tree(log)
     d0 = _h.aitree_bridge_counts()
     with pytest.MonkeyPatch.context() as mp:
-        _off_main(mp)
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="main thread"):
             getattr(ai_driver, entry)(root, 0.0)
     assert log == []
@@ -1397,7 +1391,7 @@ def test_the_roster_off_the_main_thread_raises_before_any_ship_walks(
     s.SetAI(root)
     roster_sets(monkeypatch, [("S", [s])])
     with pytest.MonkeyPatch.context() as mp:
-        _off_main(mp)
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="main thread"):
             ai_driver.tick_all_ai(0.0)
     assert log == [] and not ai_fields.attr(leaf, "_is_active_in_tree")

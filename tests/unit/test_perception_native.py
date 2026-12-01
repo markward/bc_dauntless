@@ -15,7 +15,6 @@ Two kinds of test:
     check, the refusal of what has no record, no row held across Python).
 """
 from tests.helpers import main_thread
-import threading
 
 import pytest
 
@@ -444,10 +443,6 @@ def test_with_the_contest_off_a_known_contact_is_still_sampled_once(monkeypatch)
     assert after["concealment_at"] - before["concealment_at"] == 1
 
 
-def _off_main(monkeypatch):
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
-
-
 def _thread_calls(w, near):
     return {
         "perceived_by": lambda: perception.perceived_by(w.player),
@@ -472,7 +467,7 @@ def test_an_entry_refuses_off_the_main_thread_first(which, monkeypatch):
                         lambda *a, **k: asked.append(a) or hidden(*a, **k))
     call = _thread_calls(w, near)[which]
     counts, queries = _h.sensor_counts(), _h.sensor_query_counts()
-    _off_main(monkeypatch)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="off the main thread"):
         call()
     main_thread.set_ident(None)
