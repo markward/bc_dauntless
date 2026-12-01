@@ -11,8 +11,10 @@ formula and cache, ``state()``, the test-only script (exactly
 with) and the test-only draw log (``contract_vectors.p_event``'s events, in
 call order, whoever draws).
 """
+import gc
 import math
 import random
+import sys
 import warnings
 
 import pytest
@@ -346,3 +348,49 @@ def test_install_p_log_records_p_events_through_the_native_log():
     assert _h.presrng_test_hooks() == (None, None)
     prng.reset()
     assert prng.rand(1000) == _Ref().below(1000)        # the real generator
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+def test_the_hooks_read_is_the_state_before_any_python_runs():
+    """CPA-66 (hygiene 5.1, s1.1 m-3): presrng_test_hooks copies the script
+    before it allocates; a collection's callback that sets another script
+    meanwhile does not reach the answer, which is the script as the read
+    began, its log too. (Thirty values: a tuple past the free list's 20 is
+    a fresh allocation, so it may collect.)"""
+    was, now = tuple(range(30)), tuple(range(100, 130))
+    log_was, log_now = (lambda *a: None), (lambda *a: None)
+    _h.presrng_script(was)
+    _h.presrng_set_log(log_was)
+    ran = []
+
+    def write_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            _h.presrng_script(now)
+            _h.presrng_set_log(log_now)
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        gc.callbacks.append(write_meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = _h.presrng_test_hooks()
+    finally:
+        gc.disable()
+        if write_meanwhile in gc.callbacks:
+            gc.callbacks.remove(write_meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+        del hold
+    try:
+        assert ran == ["start"]
+        assert got == (log_was, was)
+        assert _h.presrng_test_hooks() == (log_now, now)
+    finally:
+        _h.presrng_script(None)
+        _h.presrng_set_log(None)

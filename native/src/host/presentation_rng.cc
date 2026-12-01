@@ -321,10 +321,14 @@ PyObject* set_log_fn(PyObject*, PyObject* fn) {
 }
 
 PyObject* test_hooks_fn(PyObject*, PyObject*) {
+    // The log held and the script copied before anything allocates: an
+    // allocation may collect, and a collection's callback may set another
+    // log or script (CPA-66).
+    Ref log(Py_NewRef(g_log ? g_log : Py_None));
     const bool scripted = gen().scripted();
-    Ref script(scripted ? PyTuple_New(static_cast<Py_ssize_t>(gen().script().size())) : nullptr);
+    const std::vector<std::int64_t> vals = scripted ? gen().script() : std::vector<std::int64_t>{};
+    Ref script(scripted ? PyTuple_New(static_cast<Py_ssize_t>(vals.size())) : nullptr);
     if (scripted) {
-        const std::vector<std::int64_t>& vals = gen().script();
         if (!script) return nullptr;
         for (std::size_t k = 0; k < vals.size(); ++k) {
             PyObject* v = PyLong_FromLongLong(vals[k]);
@@ -332,7 +336,7 @@ PyObject* test_hooks_fn(PyObject*, PyObject*) {
             PyTuple_SET_ITEM(script.get(), static_cast<Py_ssize_t>(k), v);
         }
     }
-    return PyTuple_Pack(2, g_log ? g_log : Py_None, script ? script.get() : Py_None);
+    return PyTuple_Pack(2, log.get(), script ? script.get() : Py_None);
 }
 
 PyObject* scope_enter_fn(PyObject*, PyObject*) {
