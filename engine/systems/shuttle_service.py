@@ -196,12 +196,11 @@ Shuttle = _h.ShuttleRecord
 # roster() returns that list), the losses (losses(): every shuttle lost
 # since the last reset() (mission change), oldest first, a copy; a loss
 # during a Quick Battle is never recorded), the printed tick failures
-# (`_tick_errors`), the running Quick Battle and the flags. set_rng(r)
-# copies random.Random r's state into the service's own stream (Ruling
-# T19b-1), which reset() never touches.
+# (`_tick_errors`), the running Quick Battle and the flags.
+# `_h.shuttle_set_rng(r)` (tests only) copies random.Random r's state into
+# the service's own stream (Ruling T19b-1), which reset() never touches.
 roster = _h.shuttle_roster
 losses = _h.shuttle_losses
-set_rng = _h.shuttle_set_rng
 _roster = roster()
 _tick_errors = _h.shuttle_tick_errors()
 
@@ -409,7 +408,7 @@ _exit_point = _h.shuttle_exit_point
 # step "enter" of the TEST-ONLY step observer
 # (tests/helpers/shuttle_steps.py). The bindings below are those a test
 # still calls; the dock choice draws from the service's own stream
-# (set_rng).
+# (seeded by `_h.shuttle_set_rng`).
 _release_bay = _h.shuttle_release_bay
 _plain = _h.shuttle_plain
 _start_departing = _h.shuttle_start_departing

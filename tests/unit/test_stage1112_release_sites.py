@@ -703,9 +703,9 @@ def test_prox_report_throw_abandons_cleanly(prox):
     """A probe throw inside the released report: RuntimeError reaches
     Python with the GIL held again, no compute is open, no row ran; the
     table is kept and the next pass runs it."""
-    from engine.appc import planet, proximity_table
+    from engine.appc import planet
     reports, fired = prox
-    held = proximity_table.reusable_table()
+    held = _h.proximity_reusable_table()
     assert held is not None
     _h.combat_gil_probe_arm(True, throw_site=PROX_SITE)
     try:
@@ -719,7 +719,7 @@ def test_prox_report_throw_abandons_cleanly(prox):
     assert _h.combat_gil_probe_check() == 1
     assert _h.combat_compute_depth() == 0
     assert fired == [] and reports == []
-    assert proximity_table.reusable_table() == held
+    assert _h.proximity_reusable_table() == held
     planet.evaluate_proximity_checks()
     assert len(fired) == 1
 

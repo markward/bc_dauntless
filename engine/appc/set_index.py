@@ -218,12 +218,6 @@ def _torpedo_class():
     return _TORPEDO[0]
 
 
-def targeted_by_count(pSet, target) -> int:
-    """Entries of `pSet` whose ship currently targets `target`. Target
-    membership in `pSet` is irrelevant: the key is the target's GetObjID()."""
-    return _h.set_index_targeted_by(pSet, target_id(target))
-
-
 def targeting(pSet, target) -> list:
     """The ships of `pSet` targeting `target`, in set order, one per entry
     (an object under two identifiers is listed twice, as it is counted)."""

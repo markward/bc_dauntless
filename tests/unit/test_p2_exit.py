@@ -464,9 +464,6 @@ NATIVE_COMBAT_SURVIVORS = {
     # ── The off-main queue and deferred frees (F2) ──
     "drain": "host_loop, loop.py, mission_change (THE DRAIN's binding)",
     "defer_free": "_take_back_rows (THE DRAIN's defer)",
-    "pending_frees": "TEST-FACING: THE DRAIN's list read (12 files)",
-    "pending_pushes": "TEST-FACING: THE OFF-MAIN QUEUE's read (14 files)",
-    "unregister_handle": "TEST-FACING: THE DRAIN's free alias (6 files)",
     # ── Registration (E) ──
     "register": "the four App constructors call native_combat.register",
     # ── The damage glue (D5; called by name from C and combat.py) ──
@@ -490,13 +487,8 @@ NATIVE_COMBAT_SURVIVORS = {
     # k1_sdk_routes.h; k1_pump stays while host_loop calls it) ──
     "_k1_entry": "k1_pump's session entry",
     "run_k1": "k1_pump's session run",
-    "_run_k1": "TEST-FACING: the K1 session's forwarder pins read it "
-               "(test_k1_session_native, test_stage5b_fire_pin)",
     "k1_pump": "host_loop._pump_held_weapons calls it (it stays while "
                "host_loop does)",
-    "k1_system": "TEST-FACING: the K1 session tests call it (their cases "
-                 "are tests/fixtures/fire_glue_vectors.json.gz's k1/*)",
-    "k1_tractor_start": "TEST-FACING: as k1_system",
     # ── Driver aliases (CC-1) ──
     "k0_weapons": "host_loop", "tractor_force_step": "tractor.py",
     "k2_phasers": "host_loop", "run_k3": "projectiles.update_all",
@@ -505,31 +497,15 @@ NATIVE_COMBAT_SURVIVORS = {
     "k4_clear_marks": "damage_eligibility", "beam_feed": "host_loop",
     "torpedo_feed": "host_loop", "vfx_feed": "host_loop",
     "beam_feed_counts": "frame_profiler", "torpedo_feed_counts":
-    "frame_profiler", "vfx_feed_counts": "TEST-FACING: the VFX feed's "
-    "tally read", "reset_beam_feed_counts": "reset()",
+    "frame_profiler", "reset_beam_feed_counts": "reset()",
     "reset_torpedo_feed_counts": "reset()", "reset_vfx_feed_counts": "reset()",
-    "_BEAM_SKIPS": "TEST-FACING: the beam feed's skip names",
-    "_TORP_SKIPS": "TEST-FACING: the torpedo feed's skip names",
     # ── Launch, part and set aliases (I2 / I3) ──
     "push_ammo_launch": "weapon_subsystems", "mark_pulse_stale":
     "weapon_subsystems", "refresh_stale_pulse_params": "loop.py",
-    "part_gen": "native_render_feed", "bump_part_gen": "TEST-FACING: the "
-    "part generation's bump (12 files)", "push_set_frame": "region_hooks, "
+    "part_gen": "native_render_feed", "push_set_frame": "region_hooks, "
     "sets", "repush_set_frames": "resolve.reset_cache", "push_globals":
     "sensor_dials, dev_nebula_dials, sensor_occlusion", "push_player":
-    "engine/core/game.py", "push_arriving": "TEST-FACING: the warp-in "
-    "flag's door (7 files)", "push_posed_parts": "TEST-FACING: the pose "
-    "table's push (6 files)", "push_mount_order": "TEST-FACING: the mount "
-    "order's push (8 files)", "resolve_part_slots": "TEST-FACING: the part "
-    "resolution (4 files)", "resolve_stale_part_slots": "TEST-FACING: the "
-    "part sweep (16 files)",
-    "_k3_table_current": "TEST-FACING: the torpedo table read (4 files)",
-    "_StaleReferent": "TEST-FACING: the torpedo table's refusal type",
-    "FRAME_OWN": "TEST-FACING: the Set row frame constant",
-    "FRAME_UNRESOLVED": "TEST-FACING: the Set row frame constant (5 files)",
-    # ── Counters and timers ──
-    "setter_refusals": "TEST-FACING: THE COUNTER's read (refusals.h; 18 "
-                       "files)",
+    "engine/core/game.py",
     # ── The damage glue's privates (fix round 1, review Y I-2: no prefix
     # family, each name explicit) ──
     "_dmg_call": "the damage glue: a binding under the reused context",
@@ -564,15 +540,10 @@ NATIVE_COMBAT_SURVIVORS = {
     "TIMER_WARP_STATES": "native_motion's site_compute_taken",
     "TIMER_NEBULA": "nebula_runtime's site_compute_taken",
     "TIMER_RADIATION": "radiation's site_compute_taken",
-    "TIMER_TRACTORS": "TEST-FACING: the tractor stage's timer (C reads its "
-                      "own constant)",
     "TIMER_COLLISIONS": "native_collisions' site_compute_taken",
     "TIMER_PROX_REPORT": "loop.py's site_compute_taken",
     # ── The torpedo table's aliases ──
     "torpedo_table_clear": "reset() and forget_rows",
-    "torpedo_table_mark_dirty": "TEST-FACING: the table's dirty mark",
-    "torpedo_table_rebuild": "TEST-FACING: the table's reorder "
-                             "(tests/helpers/rowless.py, 14 files)",
     "site_compute_taken": "the environment stages' drivers (loop.py, "
                           "radiation, native_motion, defensive_cloak, "
                           "native_collisions, nebula_runtime)",

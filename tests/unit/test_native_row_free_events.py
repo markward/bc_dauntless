@@ -113,7 +113,7 @@ def _slot_live(xform):
 
 
 def _pending(h):
-    return h in [e[0] for e in nc.pending_frees()]
+    return h in [e[0] for e in _h.combat_pending_frees()]
 
 
 def _assert_recorded_not_applied(h, xform):
@@ -400,7 +400,7 @@ def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
     # pending entries, on the main thread (THE DRAIN is C since T20 slice
     # 20-F2: a spy on native_combat._h logged the one unregister before;
     # fix round 1, review Y m-5).
-    pending = nc.pending_frees()
+    pending = _h.combat_pending_frees()
     assert [e[0] for e in pending if e[0] is not None] == [h_after]
     main, off = _applied()
     nc.drain()

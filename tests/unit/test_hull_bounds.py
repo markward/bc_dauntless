@@ -1,28 +1,17 @@
-"""Per-shape hull bounds — the pieces a hull is actually made of.
+"""Per-piece hull bounds — the pieces a hull is actually made of.
 
-A BC model carries one authored bounding sphere per NiTriShape and nothing
-else: no collision mesh, no node-level bounding volumes. Those spheres are what
-a shape-aware collision test descends, and the reason it matters is CONCAVITY.
-
-A starbase's docking bay is a void BETWEEN hull pieces. Measured against the
-real geometry: FinishedUndocking leaves the ship ~125 GU from the starbase
-centre while its model-wide bound is ~150 GU, so with a single sphere the ship
-reads as *inside the station* the whole way out. the AvoidObstacles scan then flags
-it every tick (anything already within personal_space + radius is flagged) and since you cannot steer out of
-something you are inside, the evasive scorer picks an arbitrary heading and
-commands AVOID_SAFE_SPEED (full impulse). Live symptom: undock from Starbase 12
-and the ship is yanked around by an invisible obstacle, lurching to 3969 kph
-and at one point moving back TOWARD the starbase.
-
-Against the pieces there is no such problem and no special case: the bay is
-empty space, so a ship parked in it is inside none of them.
+The pieces are cached in world units at GetScale() == 1 and put in world
+space on read: the ship's position, rotation and scale apply to every piece
+(`hull_spheres_world`), and `hull_spheres_near` returns exactly the pieces
+that filtering that full set would, culled in the ship's body frame first.
+Why the pieces matter (concavity: a starbase's docking bay is a void between
+them) is engine/appc/hull_bounds.py's module docstring.
 """
 import pytest
 
 from engine.appc.hull_bounds import (
     cache_hull_bound_spheres,
     hull_spheres_world,
-    point_is_inside_hull,
 )
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
@@ -100,41 +89,6 @@ def test_pieces_scale_with_getscale():
 
     assert center.x == pytest.approx(100.0 * BC_MODEL_SCALE * 2.0)
     assert radius == pytest.approx(50.0 * BC_MODEL_SCALE * 2.0)
-
-
-# ── The concavity that a single sphere cannot express ────────────────────────
-
-def _starbase_with_a_bay():
-    """Two hull pieces either side of a gap. Anything in the gap is inside the
-    model's overall bound but inside neither piece — a docking bay."""
-    s = 1.0 / 0.01     # keep the arithmetic in round world units
-    return _ship_with_pieces([
-        ((0.0, 120.0 * s, 0.0), 40.0 * s),
-        ((0.0, -120.0 * s, 0.0), 40.0 * s),
-    ])
-
-
-def test_a_point_in_the_bay_is_not_inside_the_hull():
-    """THE case. The origin sits between the two pieces: well within any
-    model-wide bound, inside neither piece."""
-    assert point_is_inside_hull(_starbase_with_a_bay(), TGPoint3(0.0, 0.0, 0.0)) is False
-
-
-def test_a_point_inside_a_piece_is_inside_the_hull():
-    assert point_is_inside_hull(_starbase_with_a_bay(),
-                                TGPoint3(0.0, 120.0, 0.0)) is True
-
-
-def test_a_point_well_outside_everything_is_not_inside_the_hull():
-    assert point_is_inside_hull(_starbase_with_a_bay(),
-                                TGPoint3(0.0, 5000.0, 0.0)) is False
-
-
-def test_a_ship_with_no_cached_pieces_is_never_inside():
-    """Fail OPEN, not closed: with no bound data we must not claim the point is
-    inside a hull we know nothing about — that would resurrect the very
-    false-positive this replaces."""
-    assert point_is_inside_hull(ShipClass(), TGPoint3(0.0, 0.0, 0.0)) is False
 
 
 # ── Culling: a hull is up to kMaxHullBoundLeaves pieces ──────────────────────

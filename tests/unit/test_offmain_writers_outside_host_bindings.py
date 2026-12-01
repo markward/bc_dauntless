@@ -13,8 +13,6 @@ ratchet's REFUSES shape.
 
 Off the main thread is faked through tests/helpers/main_thread.py: the C
 test reads it at each call."""
-import contextlib
-import threading
 
 import pytest
 
@@ -23,21 +21,14 @@ import _dauntless_host as _h
 from tests.helpers import main_thread
 
 
-@contextlib.contextmanager
-def _off_main(monkeypatch):
-    """Inside: every thread is off the main one, this one included."""
-    with monkeypatch.context() as mp:
-        main_thread.name_main(mp, threading.get_ident() + 1)
-        yield
-
-
 def _refused(monkeypatch, door, call, readback, message=None):
     """`call()` off the main thread: RuntimeError led by `door` (and
     `message`, default the shared "off the main thread"), `readback()`
     unchanged; then on the main thread `call()` lands: `readback()`
     moves."""
     before = readback()
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError) as e:
             call()
     want = "%s: %s" % (door, message or "off the main thread (the main thread)")
@@ -218,7 +209,8 @@ def test_delete_set_refuses_off_the_main_thread_before_dropping_the_set(
     try:
         for call in (lambda: App.g_kSetManager.DeleteSet("OffMainDelete"),
                      App.g_kSetManager.DeleteAllSets):
-            with _off_main(monkeypatch):
+            with monkeypatch.context() as mp:
+                main_thread.off_main(mp)
                 with pytest.raises(RuntimeError, match="^SetManager.delete_sets: "
                                    "off the main thread"):
                     call()
@@ -307,7 +299,8 @@ def test_the_helm_doors_refuse_off_the_main_thread_first(monkeypatch):
            _Num(0.0), None, _Num(0))
     _refused(monkeypatch, "ShipClass.helm_fly", lambda: _h.helm_fly(*fly),
              state, _RECORD)
-    with _off_main(monkeypatch):                  # before the arity check
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)                  # before the arity check
         for door in ("helm_fly", "helm_seed_ship"):
             with pytest.raises(RuntimeError, match="^NoneType.%s: %s" % (
                     door, _RECORD)):
@@ -360,7 +353,8 @@ def test_the_torpedo_doors_refuse_off_the_main_thread_first(monkeypatch):
                  _RECORD)
     finally:
         _h.torpedo_expire(t)
-    with _off_main(monkeypatch):                  # before the arity check
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)                  # before the arity check
         for door, call in (
                 ("Torpedo.torpedo_park", lambda: _h.torpedo_park(t, -1)),
                 ("Torpedo.torpedo_unpark", lambda: _h.torpedo_unpark(t, -1)),
@@ -390,7 +384,8 @@ def test_the_system_bodies_refuse_off_the_main_thread_first(monkeypatch):
              lambda: _h.dash_start_set_course(None, None, None, None)),
             ("warp_silence_ship_weapons",
              lambda: _h.warp_silence_ship_weapons(None))):
-        with _off_main(monkeypatch):
+        with monkeypatch.context() as mp:
+            main_thread.off_main(mp)
             with pytest.raises(RuntimeError, match="^%s: off the main "
                                "thread" % door):
                 call()
@@ -408,7 +403,8 @@ def test_the_watcher_raw_write_refuses_off_the_main_thread_first(monkeypatch):
              lambda: _h.watcher_set_members(w, value=9.0),
              lambda: _h.watcher_members(w)["value"],
              "a watcher is written on the main thread only")
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="main thread"):
             _h.watcher_set_members()              # no argument: the thread
 

@@ -76,7 +76,7 @@ def _sets():
 def torps():
     nc.reset()
     nc.configure({})
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     yield
     for t in list(projectiles._active):
         projectiles.expire(t)

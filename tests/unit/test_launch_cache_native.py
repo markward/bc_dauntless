@@ -375,7 +375,7 @@ def test_k2_closes_the_window_between_its_drain_and_its_part_resolve(
     k2_before = _h.test_part_resolve_sites()["k2"]
     drains, resolves = [], []
     owner = _spy_drain("k2", drains, lambda st: st["sites"]["refresh_all"])
-    real = nc.resolve_stale_part_slots
+    real = _h.part_resolve_stale
 
     def resolve(*args, **kw):
         if _h.test_part_resolve_sites()["k2"] > k2_before:
@@ -402,12 +402,12 @@ def test_the_k1_entry_drains_then_refreshes_the_launches_then_resolves(
     nc.refresh_stale_pulse_params()
     nc.mark_pulse_stale()
     nc.defer_free()                         # a free naming nothing
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     n = _h.test_launch_cache()["sites"]["compare"]
     drains, resolves = [], []
     gate = lambda st: st["sites"]["compare"]  # noqa: E731
     owner = _spy_drain("k1_entry", drains, gate)
-    real = nc.resolve_stale_part_slots
+    real = _h.part_resolve_stale
 
     def resolve(ships):
         st = _h.test_launch_cache()

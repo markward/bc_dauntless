@@ -90,8 +90,8 @@ def _arriving(ship):
 class _MountPushes:
     """The mount-order pushes a slot write makes, read from THE PART
     STATE's TEST-ONLY record (part_slots.h: ships_native.cc's slot write
-    calls the C push directly since T20 slice 20-I3a, so a patch of
-    `native_combat.push_mount_order` sees nothing; the warp slot's arriving
+    calls the C push directly since T20 slice 20-I3a, so a patch of the
+    Python push would see nothing; the warp slot's arriving
     flag is C since Ruling CPA-76, read through `_arriving`). Compared as
     the old spy's list of ("mount", ship): the number of pushes since the
     last `del side_effects[:]` (the counter is process-wide, so the test
@@ -207,10 +207,10 @@ def test_a_slot_written_off_main_is_refused(side_effects):
 def test_the_warp_slot_pushes_arriving(side_effects):
     """Every warp-slot write re-reads the ship row's arriving flag: the C
     push (Ruling CPA-76: ships_native.cc calls travel's push_arriving
-    directly, never `native_combat.push_arriving`, so a patch of that name
-    sees nothing). Seen in the row: a slide on the engine reads 1 after the
-    write, and after the slide is gone (a raw write, no push) the next
-    write of the SAME engine (no mount push) reads 0."""
+    directly, never a Python name, so no patch sees it). Seen in the row: a
+    slide on the engine reads 1 after the write, and after the slide is gone
+    (a raw write, no push) the next write of the SAME engine (no mount push)
+    reads 0."""
     ship = App.ShipClass_Create()
     warp = WarpEngineSubsystem("Warp")
     _sm.put(warp, _dewarp_drive=(0.0,) * 6 + (
@@ -231,7 +231,7 @@ def _dewarping(ship):
     warp = ship.GetWarpEngineSubsystem()
     _sm.put(warp, _dewarp_drive=(0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
             + (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) + (0.0,))
-    nc.push_arriving(ship)
+    _h.warp_push_arriving(ship)
     return warp
 
 
@@ -335,10 +335,10 @@ def test_the_hull_box_takes_none_or_the_exact_shape(value, want):
 def test_the_hull_box_refuses_anything_else_counted(bad):
     ship = App.ShipClass_Create()
     ship_members.put(ship, _shield_hull_box=((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
-    before = nc.setter_refusals().get("_shield_hull_box", 0)
+    before = _h.setter_refusals().get("_shield_hull_box", 0)
     with pytest.raises(TypeError):
         ship_members.put(ship, _shield_hull_box=bad)
-    assert nc.setter_refusals().get("_shield_hull_box", 0) == before + 1
+    assert _h.setter_refusals().get("_shield_hull_box", 0) == before + 1
     assert ship_members.get(ship, '_shield_hull_box') == ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
 
 

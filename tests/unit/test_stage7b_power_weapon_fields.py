@@ -79,20 +79,6 @@ def _live():
     nc.reset()
 
 
-def _off_main(fn):
-    err = []
-
-    def run():
-        try:
-            fn()
-        except BaseException as e:  # noqa: BLE001 - reported below
-            err.append(e)
-    th = threading.Thread(target=run)
-    th.start()
-    th.join()
-    assert not err, err
-
-
 def _row(o):
     return handle_of(o)
 
@@ -337,7 +323,7 @@ def test_each_sdk_int_setter_takes_a_float():
     tube = TorpedoTube()
     tube.SetSkewFire(1)
     assert _sm.get(tube, '_skew_fire') is True and tube.IsSkewFire() == 1
-    assert nc.setter_refusals() == {}
+    assert _h.setter_refusals() == {}
 
 
 # ── the selected slot (an owned int or None) ──────────────────────────────

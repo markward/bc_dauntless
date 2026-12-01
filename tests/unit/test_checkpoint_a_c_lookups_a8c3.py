@@ -497,7 +497,7 @@ def _k3():
     from engine.appc import native_combat as nc, projectiles
     nc.reset()
     nc.configure({})
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     yield projectiles
     for t in list(projectiles._active):
         projectiles.expire(t)

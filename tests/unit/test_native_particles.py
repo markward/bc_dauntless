@@ -307,7 +307,7 @@ def test_an_emitter_in_an_unresolved_frame_is_dropped_and_counted(
         P.register(c)
     assert native_combat.vfx_feed() is True
     assert len(_h.particle_emitters_debug()) == 1
-    skips = native_combat.vfx_feed_counts()["skips"]
+    skips = _h.combat_vfx_feed_counts()["skips"]
     assert {k: v for k, v in skips.items() if v} == {"particles_frames": 1}
 
 
@@ -443,7 +443,7 @@ def test_an_emitter_whose_object_has_a_bad_instance_is_dropped_and_counted():
     assert native_combat.vfx_feed() is True
     assert [p["emit_pos"] for p in _h.particle_emitters_debug()] == [
         (2.0, 0.0, 0.0)]
-    skips = native_combat.vfx_feed_counts()["skips"]
+    skips = _h.combat_vfx_feed_counts()["skips"]
     assert {k: v for k, v in skips.items() if v} == {"particles_iid": 1}
     del inst
 

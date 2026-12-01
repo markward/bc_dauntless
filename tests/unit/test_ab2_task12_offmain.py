@@ -13,11 +13,9 @@ SetCondition and SetMaxCondition are deferred to the main thread's drain as
 before; DestroySystem and AddDamage are now deferred WHOLE (the condition
 write, the destroyed flag, the hole and the hit together), in order.
 
-Off the main thread is faked through tests/helpers/main_thread.py (test_shuttle_offmain.py
-`_off_main`): the C test reads it at each call."""
+Off the main thread is faked through tests/helpers/main_thread.py
+(`off_main`): the C test reads it at each call."""
 from tests.helpers import main_thread
-import contextlib
-import threading
 
 import pytest
 
@@ -26,19 +24,12 @@ from engine.appc import native_combat as nc
 from tests.helpers.live_flag import LIVE
 
 
-@contextlib.contextmanager
-def _off_main(monkeypatch):
-    """Inside: every thread is off the main one, this one included."""
-    with monkeypatch.context() as mp:
-        main_thread.name_main(mp, threading.get_ident() + 1)
-        yield
-
-
 def _refused(monkeypatch, name, args, readback):
     """`name(*args)` off the main thread: RuntimeError, the entry leading
     its message, and `readback()` unchanged."""
     before = readback()
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError) as e:
             getattr(_h, name)(*args)
     assert str(e.value).startswith(name + ":"), e.value
@@ -228,7 +219,8 @@ def test_damage_system_destroy_system_and_conditions_still_queue_off_main(
     before = state()
     off0 = nc.damage_python_calls()["off_main"]
     try:
-        with _off_main(monkeypatch):
+        with monkeypatch.context() as mp:
+            main_thread.off_main(mp)
             call(ship, sensor)
         assert nc.damage_python_calls()["off_main"] == off0 + 1
         assert state() == before
@@ -251,12 +243,13 @@ def test_the_whole_call_queues_raise_before_configure_off_main(
     nc.configure({})
     try:
         monkeypatch.setattr(LIVE, "live", False)
-        pending = len(nc.pending_pushes())
+        pending = len(_h.offmain_pending())
         off0 = nc.damage_python_calls()["off_main"]
-        with _off_main(monkeypatch):
+        with monkeypatch.context() as mp:
+            main_thread.off_main(mp)
             with pytest.raises(RuntimeError, match="configure"):
                 call(ship, sensor)
-        assert len(nc.pending_pushes()) == pending
+        assert len(_h.offmain_pending()) == pending
         assert nc.damage_python_calls()["off_main"] == off0
     finally:
         monkeypatch.undo()
@@ -272,7 +265,8 @@ def test_an_off_main_add_damage_snapshots_its_point(monkeypatch):
     nc.configure({})
     try:
         p = _point(0.0, 1.0, 0.0)
-        with _off_main(monkeypatch):
+        with monkeypatch.context() as mp:
+            main_thread.off_main(mp)
             ship.AddDamage(p, 0.5, 40.0)
         p.x, p.y, p.z = 9.0, 9.0, 9.0
         nc.drain()
@@ -304,7 +298,8 @@ def test_an_off_main_add_damage_checks_configure_before_it_reads_the_point(
 
     try:
         monkeypatch.setattr(LIVE, "live", False)
-        with _off_main(monkeypatch):
+        with monkeypatch.context() as mp:
+            main_thread.off_main(mp)
             with pytest.raises(RuntimeError, match="configure"):
                 ship.AddDamage(Point(), 0.5, 40.0)
         assert reads == []
@@ -323,7 +318,8 @@ def test_an_off_main_flush_is_refused_before_its_argument_is_read(monkeypatch):
             asked.append(1)
             return True
 
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="effect_drain.*main thread"):
             _h.effect_drain(Boundary())
     assert asked == []
@@ -433,7 +429,8 @@ def test_the_final_barrage_body_refuses_off_main(monkeypatch, doomed):
     (body,) = bodies
     rand = _script([0])
     before = _death_readback(ship, rand, events)
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="fire_final_body.*main thread"):
             body(ship)
     assert _death_readback(ship, rand, events) == before
@@ -445,7 +442,8 @@ def test_add_object_damage_volume_refuses_off_main(monkeypatch, doomed):
     queued), naming the class and the method."""
     ship, _sub, _events = doomed
     before = _h.dq_vd_rows()
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="AddObjectDamageVolume.*main thread"):
             ship.AddObjectDamageVolume(1.0, 0.0, 0.0, 0.5, 300.0)
@@ -522,7 +520,8 @@ def test_hit_present_install_refuses_off_main(monkeypatch):
     def spy(*a, **k):
         calls.append(1)
         return real(*a, **k)
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="hit_present_install.*main thread"):
             _h.hit_present_install((), {}, (), (), None, None, ())
@@ -552,7 +551,8 @@ def test_the_effect_drain_refuses_off_main(monkeypatch):
             before = readback()
             for flush, entry in ((eq.flush, "effect_drain"),
                                  (eq.boundary, "effect_boundary")):
-                with _off_main(monkeypatch):
+                with monkeypatch.context() as off_mp:
+                    main_thread.off_main(off_mp)
                     with pytest.raises(RuntimeError,
                                        match=entry + ".*main thread"):
                         flush()
@@ -574,7 +574,8 @@ def test_effect_deliver_now_refuses_off_main(monkeypatch):
         stub_every_delivery(
             mp, lambda kind, ops: delivered.append(eq.KIND_NAMES[kind]))
         for kind in (eq.SPLASH, eq.HIT_PRESENT):
-            with _off_main(monkeypatch):
+            with monkeypatch.context() as off_mp:
+                main_thread.off_main(off_mp)
                 with pytest.raises(RuntimeError,
                                    match="effect_deliver_now.*main thread"):
                     _h.effect_deliver_now(kind, ship)
@@ -590,7 +591,8 @@ def test_the_boundary_refuses_off_main_while_deferring(monkeypatch):
     epoch = _h.effect_scope_enter()
     try:
         assert eq.deferring()
-        with _off_main(monkeypatch):
+        with monkeypatch.context() as mp:
+            main_thread.off_main(mp)
             with pytest.raises(RuntimeError,
                                match="effect_boundary.*main thread"):
                 eq.boundary()
@@ -646,7 +648,8 @@ def test_the_import_installs_refuse_off_main(monkeypatch, name):
     from engine.appc import effect_queue as eq
     junk = {} if name != "effect_drain_install" else object()
     try:
-        with _off_main(monkeypatch):
+        with monkeypatch.context() as mp:
+            main_thread.off_main(mp)
             with pytest.raises(RuntimeError) as e:
                 getattr(_h, name)(junk)
         assert str(e.value).startswith(name + ":"), e.value
@@ -751,7 +754,8 @@ def test_particle_record_methods_refuse_off_main(monkeypatch, name):
                     plume=name == "SetUpRandomVelocity")
     args = PARTICLE_METHODS[name]
     before = _record_readback(c)
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match=name + ".*main thread"):
             getattr(c, name)(*args)
     assert _record_readback(c) == before
@@ -772,7 +776,8 @@ def test_particle_record_setters_refuse_off_main(monkeypatch, field):
     value's conversion."""
     c = _controller()
     before = _record_readback(c)
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match=field + ".*main thread"):
             setattr(c._prec, field, PARTICLE_FIELDS[field])
         with pytest.raises(RuntimeError, match=field + ".*main thread"):
@@ -866,7 +871,8 @@ def test_chunk_writers_refuse_off_main_outside_a_compute(monkeypatch, name):
         c = _chunk()
         before = (_h.chunk_row(c), _h.chunks_live(), c.__dict__.get("_cset"))
         call, entry = CHUNK_WRITERS[name]
-        with _off_main(monkeypatch):
+        with monkeypatch.context() as mp:
+            main_thread.off_main(mp)
             with pytest.raises(RuntimeError,
                                match=entry + ".*main thread"):
                 call(c)
@@ -887,7 +893,8 @@ def test_chunk_spawn_refuses_off_main(monkeypatch):
         viewed_set()                                  # sets are main-only
         iid, parent = _h.create_instance(0), _parent()
         before = _h.rng_state()
-        with _off_main(monkeypatch):
+        with monkeypatch.context() as mp:
+            main_thread.off_main(mp)
             # The thread first (T20 slice 20-R1): refused before the parent
             # is read or the tumble drawn.
             with pytest.raises(RuntimeError,
@@ -923,7 +930,8 @@ def test_activate_builder_refuses_off_main_before_any_builder_runs(
     monkeypatch.setitem(sys.modules, "_ab2_builder", mod)
     builder = BuilderAI_Create(ShipClass(), "R", "_ab2_builder")
     builder.AddAIBlock("A", "BuilderCreate1")
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match=r"aitree_activate_builder: off the main "
                                  r"thread \(the main thread\); "

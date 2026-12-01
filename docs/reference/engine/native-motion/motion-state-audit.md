@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 4):** `native_combat.push_arriving` is deleted (slice 4.3): the arriving flag's push is C (travel_native.h), its binding `_dauntless_host.warp_push_arriving`.
+
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** `engine/appc/ship_motion.py` (`SM` below) is deleted: the law is C (`native/src/combat/src/motion_step.cc`; ShipClass's motion API `native/src/host/ship_motion_native.{h,cc}`), frozen in `tests/helpers/ship_motion_oracle.py` (recorded as `tests/fixtures/motion_kernel_vectors.json.gz` and deleted by hygiene slice 2.8). No descriptor exists (T20 slice 20-G1; `FrozenField` with it): kernel M's fields are the ship record's members (`ship_motion_native.h` THE MOTION STATE), and a `__dict__` read of one finds nothing.
 
 > **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.

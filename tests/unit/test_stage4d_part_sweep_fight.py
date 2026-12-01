@@ -1,10 +1,10 @@
 """The part-slot sweep in a real fight (native App layer Stage 4d Task 8).
 
-native_combat.resolve_stale_part_slots runs at every K1, K2, step and beam
-feed boundary, several times a tick. It visits -- calls resolve_part_slots
-for -- only the ships of the tick's list whose part slots may be stale, found
-by one native pass over the list (THE PART STATE's sweep, part_slots.h; the
-deleted combat_part_stale_ships). Through the
+The C part sweep (`_dauntless_host.part_resolve_stale`) runs at every K1,
+K2, step and beam feed boundary, several times a tick. It visits -- calls
+resolve_part_slots for -- only the ships of the tick's list whose part slots
+may be stale, found by one native pass over the list (THE PART STATE's
+sweep, part_slots.h; the deleted combat_part_stale_ships). Through the
 host's own frame entry (tests/helpers/host_frame_fight; combat_stress, 8 AI
 ships and the player, a real fight):
 
@@ -62,7 +62,7 @@ def fight(monkeypatch):
         monkeypatch, types.SimpleNamespace(player=player), loop)
     hff.drive(ctx, (1,), WARM_UP_FRAMES)
     visits = []
-    real = nc.resolve_part_slots
+    real = _h.part_resolve
 
     def spy(ship):
         visits.append(ship)
@@ -93,7 +93,7 @@ def test_a_bump_visits_every_listed_ship_once_then_none(fight):
     ctx, visits = fight
     ships = _listed_with_rows()
     assert len(ships) == 9
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     hff.drive(ctx, (1,), 1)
     assert [id(s) for s in visits] == [id(s) for s in ships]
     visits.clear()

@@ -46,7 +46,7 @@
 //     nothing at <= 0; else damage_queues.h ib_push.
 //   THE DETACHED PARTS (part_severance.detached_parts / is_detached; carry
 //     T16): the ship's `_parts_detached` set (a Python-object slot), made on
-//     first use with the bridge's two pushes (native_combat.push_posed_parts
+//     first use with the bridge's two pushes (part_slots.h push_posed_parts
 //     / push_art_detached); a ship refusing the write answers a fresh set.
 //     articulation_native.cc asks is_detached directly (no lookup by name).
 //

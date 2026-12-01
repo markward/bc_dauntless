@@ -6,6 +6,7 @@ E1M1 tutorial loading and running with the service present.
 import pytest
 
 pytest.importorskip("_dauntless_host")
+import _dauntless_host  # noqa: E402
 
 from tests.helpers import headless_mission as hm  # noqa: E402
 from tests.integration.test_home_stations_free_roam import (  # noqa: E402
@@ -24,7 +25,7 @@ def _seed_dock_picks():
     (tests/helpers/in_flight.py TEST_SEAMS). No assertion here reads the
     pick, but arrival times follow it: seeded, every run is the same run."""
     import random
-    _ss().set_rng(random.Random(1701))
+    _dauntless_host.shuttle_set_rng(random.Random(1701))
 
 
 def _ss():

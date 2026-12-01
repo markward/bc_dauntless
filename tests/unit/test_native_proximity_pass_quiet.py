@@ -106,7 +106,7 @@ def test_the_loop_call_is_the_c_entry():
 def test_a_quiet_pass_makes_no_python_call(manager, fires):
     _quiet_scene(manager)
     planet.evaluate_proximity_checks()              # builds the table
-    t = proximity_table.reusable_table()
+    t = _h.proximity_reusable_table()
     rows = _h.proximity_table_rows()
     assert t is not None and len(rows) == N_CHECKS * N_WATCHED
     assert {r[5] for r in rows} == {proximity_table._WANT_INSIDE}
@@ -129,7 +129,7 @@ def test_a_quiet_pass_makes_no_python_call(manager, fires):
     assert inner[:-1] == []
     assert fires == []
     assert _h.proximity_always_rows() == always
-    assert proximity_table.reusable_table() == t      # never rebuilt
+    assert _h.proximity_reusable_table() == t      # never rebuilt
 
 
 def test_reported_rows_run_through_the_installed_callables(manager, fires):
@@ -201,7 +201,7 @@ def test_the_build_reads_the_managers_set_dict(manager):
     planet.evaluate_proximity_checks()
     assert _h.proximity_builds() == builds + 1
     serial, levels = _h.proximity_table_levels()
-    assert serial == proximity_table.reusable_table()
+    assert serial == _h.proximity_reusable_table()
     assert [lv[0] for lv in levels] == [s, other]
     assert levels[0][1] is s.GetProximityManager()._proximity_checks
     assert [c for c, _a in levels[0][1]] == checks
@@ -288,11 +288,11 @@ def test_a_touch_releases_the_held_table(manager):
     a, b = _body(s, "A", 0.0), _body(s, "B", 500.0)
     _check(s, a, [b], 10.0)
     planet.evaluate_proximity_checks()
-    assert proximity_table.reusable_table() is not None
+    assert _h.proximity_reusable_table() is not None
     ref = weakref.ref(s)
     manager.DeleteSet("Gone")
     del s, a, b
-    assert proximity_table.reusable_table() is None
+    assert _h.proximity_reusable_table() is None
     gc.collect()
     assert ref() is None
 
@@ -318,14 +318,14 @@ def test_a_check_door_releases_both_holds_of_the_table(manager):
     c = _check(s, a, [loose], 10.0)
     planet.evaluate_proximity_checks()
     rows = _h.proximity_table_rows()
-    assert proximity_table.reusable_table() is not None
+    assert _h.proximity_reusable_table() is not None
     assert any(r[1] is loose for r in rows)
     del rows
     ref = weakref.ref(loose)
     c.RemoveObjectFromCheckList(loose)      # a door: touch()
     del loose
     gc.collect()
-    assert proximity_table.reusable_table() is None
+    assert _h.proximity_reusable_table() is None
     assert _h.proximity_table_rows() is None
     assert ref() is None
 
@@ -391,7 +391,7 @@ anchor.AttachObject(c)
 w = Watched()
 c.AddObjectToCheckList(w, 0)
 planet.evaluate_proximity_checks()
-assert proximity_table.reusable_table() is not None
+assert _h.proximity_reusable_table() is not None
 rows = _h.proximity_table_rows()
 assert any(r[1] is w for r in rows)
 # Behind every door (no touch): the table is now the only holder of w.

@@ -218,7 +218,7 @@ def test_the_vfx_feeds_refuse_a_set_outside_the_manager(view, how,
     assert native_combat.torpedo_feed(None, {}, None) is True
     assert len(_h.hit_vfx_debug()) == len(_h.shockwaves_debug()) == \
         len(_h.warp_in_flashes_debug()) == len(_h.dynamic_lights_debug()) == 1
-    skips = native_combat.vfx_feed_counts()["skips"]
+    skips = _h.combat_vfx_feed_counts()["skips"]
     assert {k: v for k, v in skips.items() if v} == {
         "hit_vfx_frames": 1, "shockwaves_frames": 1, "warp_in_frames": 1,
         "explosion_frames": 1}
@@ -241,7 +241,7 @@ def test_the_particle_feed_refuses_a_set_outside_the_manager(
         native_combat.reset_vfx_feed_counts()
         assert native_combat.vfx_feed() is True
         got = [d["emit_pos"] for d in _h.particle_emitters_debug()]
-        skips = native_combat.vfx_feed_counts()["skips"]
+        skips = _h.combat_vfx_feed_counts()["skips"]
     finally:
         P.reset()
     assert got == [A]

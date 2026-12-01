@@ -903,6 +903,7 @@ def test_the_report_says_whether_the_native_feeds_ran(monkeypatch):
     were native every frame, and every item they skipped, by reason (only
     the reasons that were counted)."""
     from engine import host_io
+    import _dauntless_host as _h
     from engine.appc import native_combat as nc
     monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
     monkeypatch.setattr(
@@ -911,10 +912,11 @@ def test_the_report_says_whether_the_native_feeds_ran(monkeypatch):
     )
     monkeypatch.setattr(nc, "beam_feed_counts", lambda: {
         "native": 118,
-        "skips": dict(dict.fromkeys(nc._BEAM_SKIPS, 0), frames=2,
-                      part_stale=3)})
+        "skips": dict(dict.fromkeys(_h.combat_beam_skip_names(), 0),
+                      frames=2, part_stale=3)})
     monkeypatch.setattr(nc, "torpedo_feed_counts", lambda: {
-        "native": 120, "skips": dict.fromkeys(nc._TORP_SKIPS, 0)})
+        "native": 120,
+        "skips": dict.fromkeys(_h.combat_torpedo_skip_names(), 0)})
     fp.set_enabled(True, native=False)
     fp.begin_frame(); fp.mark("p"); fp.end_frame()
 

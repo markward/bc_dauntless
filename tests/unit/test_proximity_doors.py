@@ -270,9 +270,9 @@ def test_a_manager_swap_rebuilds_from_the_new_managers_dict(scene, monkeypatch):
     empty = SetManager()
     planet.evaluate_proximity_checks()
     assert n.builds == 1
-    assert proximity_table.reusable_table() is not None
+    assert _h.proximity_reusable_table() is not None
     monkeypatch.setattr(App, "g_kSetManager", other)
-    assert proximity_table.reusable_table() is None
+    assert _h.proximity_reusable_table() is None
     planet.evaluate_proximity_checks()
     assert n.builds == 2
     planet.evaluate_proximity_checks()

@@ -1,8 +1,10 @@
 """THE DRAIN is C (native/src/host/combat_drain.h; C runtime phase 2, T20
 slice 20-F2 commit C3; Rulings T20-3 F-2, F-8, CPA-82).
 
-native_combat.drain, defer_free, pending_frees, pending_pushes and
-unregister_handle are aliases of the C entries (CC-1). The drain follows the
+native_combat.drain and defer_free are aliases of the C entries (CC-1);
+the tests read the pending frees and THE OFF-MAIN QUEUE and free through
+their bindings (combat_pending_frees, offmain_pending,
+combat_unregister_handle). The drain follows the
 deleted Python statement for statement (CC-5): off the main thread nothing;
 the transform store's, the set order's and the proximity retrigger's
 off-main records, unconditionally; nothing pending: done; a kernel session
@@ -92,11 +94,7 @@ def _spy(monkeypatch, name, fn):
 def test_the_drain_and_the_frees_are_c_entries():
     assert nc.drain is _h.combat_drain
     assert nc.defer_free is _h.combat_defer_free
-    assert nc.pending_frees is _h.combat_pending_frees
-    assert nc.pending_pushes is _h.offmain_pending
-    assert nc.unregister_handle is _h.combat_unregister_handle
-    for fn in (nc.drain, nc.defer_free, nc.pending_frees,
-               nc.unregister_handle):
+    for fn in (nc.drain, nc.defer_free):
         assert getattr(fn, "__code__", None) is None, fn
     for name in ("_apply_free", "_apply_batch", "_free_entry",
                  "_discard_pending_rows", "_warn_pending_frees",
@@ -158,7 +156,7 @@ def test_a_warning_that_raises_an_exception_is_swallowed(monkeypatch):
     once_log.observe(monkeypatch, boom)
     _h.test_set_pending_frees_warn(0)
     nc.defer_free()                     # no raise
-    assert len(nc.pending_frees()) == 1
+    assert len(_h.combat_pending_frees()) == 1
 
 
 def test_defer_free_takes_a_row_and_a_transform_slot():
@@ -167,11 +165,11 @@ def test_defer_free_takes_a_row_and_a_transform_slot():
     i, g = _h.transform_alloc()
     live = store.live_count()
     nc.defer_free(None, (i, g))
-    nc.unregister_handle(None)
-    assert nc.pending_frees() == [(None, (store, (i, g))), (None, None)]
+    _h.combat_unregister_handle(None)
+    assert _h.combat_pending_frees() == [(None, (store, (i, g))), (None, None)]
     nc.drain()
     assert store.live_count() == live - 1
-    assert nc.pending_frees() == []
+    assert _h.combat_pending_frees() == []
 
 
 # ── The thread, the off-main drains, the early outs (CC-5 1-4) ──────────────
@@ -238,7 +236,7 @@ def test_the_off_main_drains_run_before_the_early_out(monkeypatch):
     main_thread.off_main(monkeypatch)
     _h.transform_free(i, g)
     main_thread.restore()
-    assert nc.pending_frees() == [] and nc.pending_pushes() == []
+    assert _h.combat_pending_frees() == [] and _h.offmain_pending() == []
     nc.drain()
     assert _h.transform_offmain_pending() == 0
 
@@ -349,7 +347,7 @@ def test_the_applied_hook_runs_past_the_session_check_before_the_frees(
     seen = []
     driver_hooks.hook(monkeypatch, "drain.applied",
                       lambda: seen.append((_row_live(h),
-                                           len(nc.pending_frees()))))
+                                           len(_h.combat_pending_frees()))))
     nc.drain()
     assert seen == [(True, 1)]
     assert not _row_live(h)
@@ -445,9 +443,9 @@ def test_a_raising_entry_puts_the_tail_back_in_front_and_propagates(
     finally:
         main_thread.restore()
     assert moved == ["pending_frees"]
-    assert [e[0] for e in nc.pending_frees()] == [hs[1], hs[2], None]
+    assert [e[0] for e in _h.combat_pending_frees()] == [hs[1], hs[2], None]
     assert all(_row_live(h) for h in hs)
-    assert seen == [] and len(nc.pending_pushes()) == 1
+    assert seen == [] and len(_h.offmain_pending()) == 1
     # The consumed, raising entry is not counted applied (fix round 1,
     # review Y m-2); the three left are, at the next drain.
     assert _h.combat_row_free_counts()["applied_main"] == applied
@@ -455,7 +453,7 @@ def test_a_raising_entry_puts_the_tail_back_in_front_and_propagates(
     assert _h.combat_row_free_counts()["applied_main"] == applied + 3
     assert _row_live(hs[0])                 # consumed, never freed
     assert not _row_live(hs[1]) and not _row_live(hs[2])
-    assert nc.pending_frees() == [] and seen == [1]
+    assert _h.combat_pending_frees() == [] and seen == [1]
 
 
 def test_a_raising_entry_has_freed_its_slot_first(monkeypatch):
@@ -486,7 +484,7 @@ def test_a_raising_entry_has_freed_its_slot_first(monkeypatch):
     # The consumed entry's slot free was made (queued off "main"), before
     # its forget raised; the two left wait in the list.
     assert _h.transform_offmain_pending() == 1
-    assert [e[0] for e in nc.pending_frees()] == hs[1:]
+    assert [e[0] for e in _h.combat_pending_frees()] == hs[1:]
     nc.drain()
     assert _h.transform_offmain_pending() == 0
     assert store.live_count() == held - 3
@@ -553,7 +551,7 @@ def test_a_replay_that_records_a_free_leaves_it_for_the_next_drain():
     owner = _Owner()
     _h.offmain_defer_call(owner, lambda o, a: nc.defer_free(h), None, "f")
     nc.drain()
-    assert [e[0] for e in nc.pending_frees()] == [h] and _row_live(h)
+    assert [e[0] for e in _h.combat_pending_frees()] == [h] and _row_live(h)
     nc.drain()
     assert not _row_live(h)
 
@@ -566,9 +564,9 @@ def test_a_replay_that_records_a_record_leaves_it_for_the_next_drain():
         _h.offmain_defer_call(o, lambda o2, a2: seen.append(a2), a + 1, "n")
     _h.offmain_defer_call(owner, again, 1, "first")
     nc.drain()
-    assert seen == [1] and nc.pending_pushes() == [(owner, "n")]
+    assert seen == [1] and _h.offmain_pending() == [(owner, "n")]
     nc.drain()
-    assert seen == [1, 2] and nc.pending_pushes() == []
+    assert seen == [1, 2] and _h.offmain_pending() == []
 
 
 def test_a_replay_that_re_enters_the_drain_applies_a_free_recorded_before_it():
@@ -590,8 +588,8 @@ def test_a_replay_that_re_enters_the_drain_applies_a_free_recorded_before_it():
         seen.append(_row_live(h))
     _h.offmain_defer_call(owner, nested, None, "nested")
     nc.drain()
-    assert seen == ["outer", "again", False] and nc.pending_frees() == []
-    assert nc.pending_pushes() == []
+    assert seen == ["outer", "again", False] and _h.combat_pending_frees() == []
+    assert _h.offmain_pending() == []
 
 
 # ── The call sites (TEST-ONLY test_drain_sites) ─────────────────────────────
@@ -669,12 +667,12 @@ def test_a_pending_frees_read_is_the_record_before_any_python_runs():
     for k in range(50):
         nc.defer_free(k + 1)
     nc.defer_free(None, (i, g))
-    was = nc.pending_frees()
+    was = _h.combat_pending_frees()
     got = _collect_meanwhile(_h.combat_pending_frees,
                              lambda: nc.defer_free(999))
     assert got == was
     assert got[-1] == (None, (get_store(), (i, g)))
-    assert nc.pending_frees()[-1] == (999, None)
+    assert _h.combat_pending_frees()[-1] == (999, None)
     _h.combat_discard_pending_rows()
 
 
@@ -683,13 +681,13 @@ def test_a_pending_pushes_read_is_the_record_before_any_python_runs():
     owners = [_Owner() for _ in range(50)]
     for k, o in enumerate(owners):
         _h.offmain_defer_call(o, lambda o2, a: None, None, "r%d" % k)
-    was = nc.pending_pushes()
+    was = _h.offmain_pending()
     extra = _Owner()
     got = _collect_meanwhile(
         _h.offmain_pending,
         lambda: _h.offmain_defer_call(extra, lambda o, a: None, None, "x"))
     assert got == was
-    assert nc.pending_pushes()[-1] == (extra, "x")
+    assert _h.offmain_pending()[-1] == (extra, "x")
 
 
 @_PY311
@@ -711,7 +709,7 @@ def test_the_discard_clears_the_queue_and_frees_only_the_slots():
     live = store.live_count()
     applied = _h.combat_row_free_counts()["applied_main"]
     _h.combat_discard_pending_rows()
-    assert nc.pending_frees() == [] and nc.pending_pushes() == []
+    assert _h.combat_pending_frees() == [] and _h.offmain_pending() == []
     assert seen == [] and _row_live(h)
     assert store.live_count() == live - 1
     assert _h.combat_row_free_counts()["applied_main"] == applied
@@ -726,4 +724,4 @@ def test_the_discard_checks_the_thread_first(monkeypatch):
                        match="^combat_discard_pending_rows: off the main"):
         _h.combat_discard_pending_rows()
     main_thread.restore()
-    assert len(nc.pending_frees()) == 1 and len(nc.pending_pushes()) == 1
+    assert len(_h.combat_pending_frees()) == 1 and len(_h.offmain_pending()) == 1

@@ -435,7 +435,6 @@ def test_a_rowless_set_is_a_counted_refusal(hl, session):
     20-Xb X-2, Ruling T20-26: frames_rows.h offset_between_sets), so it
     shares no frame with anything -- its objects are not in the view -- and
     the refusal is said once (native_combat._log_once)."""
-    from engine.appc import native_combat as nc
     from tests.helpers.rowless import forget_row
     sess, r = session
     s = _make_set("S")
@@ -464,7 +463,6 @@ def test_an_unresolved_frame_is_its_own_counted_refusal(hl, session,
     rowless_offsets, logged once under its OWN reason "unresolved" (not
     "rowless") -- and its objects are not in the view (never at a zero
     offset, in the viewed set's coordinates)."""
-    from engine.appc import native_combat as nc
     from tests.helpers.unresolved_frame import unresolve_frame
     sess, r = session
     s = _make_set("S")
@@ -474,7 +472,7 @@ def test_an_unresolved_frame_is_its_own_counted_refusal(hl, session,
     stray = _add_ship(broken, "Stray", (5.0, 0.0, 0.0))
     _set_player(p)
     unresolve_frame(monkeypatch, broken)
-    assert _h.frame_of_set(_h.handle_of(broken))[0] == nc.FRAME_UNRESOLVED
+    assert _h.frame_of_set(_h.handle_of(broken))[0] == _h.FRAME_UNRESOLVED
     once_log.forget()
     before = _h.render_reconcile_counts()["rowless_offsets"]
     hl._reconcile_runtime_instances(sess, r)

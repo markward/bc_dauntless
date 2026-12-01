@@ -174,12 +174,12 @@ def test_the_row_frame_is_written_between_the_two_frame_of_calls(monkeypatch):
     h = handle_of(pSet)
     want = _h.frame_of_set(h)
     assert want[0] >= 0
-    _h.test_set_row_put(pSet, frame=(nc.FRAME_UNRESOLVED, ZERO))
-    assert _h.frame_of_set(h)[0] == nc.FRAME_UNRESOLVED
+    _h.test_set_row_put(pSet, frame=(_h.FRAME_UNRESOLVED, ZERO))
+    assert _h.frame_of_set(h)[0] == _h.FRAME_UNRESOLVED
     seen = []
     _spy(monkeypatch, frames, "frame_of", seen, lambda: _h.frame_of_set(h)[0])
     nc.push_set_frame(pSet)
-    assert seen == [("frame_of", nc.FRAME_UNRESOLVED), ("frame_of", want[0])]
+    assert seen == [("frame_of", _h.FRAME_UNRESOLVED), ("frame_of", want[0])]
 
 
 def test_the_bodies_are_pushed_inside_the_row_frame_before_the_resolve(
@@ -190,8 +190,8 @@ def test_the_bodies_are_pushed_inside_the_row_frame_before_the_resolve(
     h = handle_of(pSet)
     sys_id = _h.frame_of_set(h)[0]
     _h.warp_set_system_bodies(sys_id, [])
-    _h.test_set_row_put(pSet, frame=(nc.FRAME_UNRESOLVED, ZERO))
-    assert _h.frame_of_set(h)[0] == nc.FRAME_UNRESOLVED
+    _h.test_set_row_put(pSet, frame=(_h.FRAME_UNRESOLVED, ZERO))
+    assert _h.frame_of_set(h)[0] == _h.FRAME_UNRESOLVED
     seen = []
     bodies = len(resolve.map_of("Vesuvi").bodies)
     assert bodies > 0
@@ -199,7 +199,7 @@ def test_the_bodies_are_pushed_inside_the_row_frame_before_the_resolve(
          lambda: (_h.frame_of_set(h)[0], len(_h.test_warp_system_bodies(
              sys_id))))
     nc.push_set_frame(pSet)
-    assert seen == [("map_of", (nc.FRAME_UNRESOLVED, 0)),
+    assert seen == [("map_of", (_h.FRAME_UNRESOLVED, 0)),
                     ("map_of", (sys_id, bodies))]
 
 
@@ -248,7 +248,7 @@ def test_an_own_frame_set_asks_no_map(monkeypatch):
     _spy(monkeypatch, frames, "frame_of", seen, lambda: None)
     nc.push_set_frame(pSet)
     assert [s[0] for s in seen] == ["frame_of", "frame_of"]
-    assert _h.frame_of_set(handle_of(pSet))[0] == nc.FRAME_OWN
+    assert _h.frame_of_set(handle_of(pSet))[0] == _h.FRAME_OWN
     assert _row(pSet)["profile"] == -1
 
 
@@ -303,7 +303,7 @@ def test_a_raising_frame_of_unresolves_the_row_and_logs_once(monkeypatch):
     key = ("frame_of_raised", "KeyError", "'no frame'")
     assert logged == [key, key]
     assert key in once_log.keys()
-    assert _h.frame_of_set(h)[0] == nc.FRAME_UNRESOLVED
+    assert _h.frame_of_set(h)[0] == _h.FRAME_UNRESOLVED
     assert _row(pSet)["profile"] == nc.REF_UNREPRESENTABLE
 
 
@@ -319,7 +319,7 @@ def test_a_body_that_raises_while_building_unresolves_the_row(monkeypatch):
         raise ValueError("no map")
     monkeypatch.setattr(resolve, "map_of", boom)
     nc.push_set_frame(pSet)
-    assert _h.frame_of_set(h)[0] == nc.FRAME_UNRESOLVED
+    assert _h.frame_of_set(h)[0] == _h.FRAME_UNRESOLVED
     assert ("frame_of_raised", "ValueError", "no map") in once_log.keys()
     assert _row(pSet)["profile"] == nc.REF_UNREPRESENTABLE
 
@@ -327,7 +327,7 @@ def test_a_body_that_raises_while_building_unresolves_the_row(monkeypatch):
 def _freeing(h):
     """Whether row `h`'s free is recorded (THE DRAIN's pending-free list,
     combat_drain.h)."""
-    return h in [e[0] for e in nc.pending_frees()]
+    return h in [e[0] for e in _h.combat_pending_frees()]
 
 
 def test_a_replace_re_pushes_each_other_set_finding_the_new_row(monkeypatch):
@@ -465,7 +465,7 @@ def test_the_stale_profile_retry_checks_the_thread_before_the_entry_leaves(
     X m-3): refused, the old entry stays in the table."""
     first, second = _mapped(), _mapped()
     old = _h.test_profiles()["Vesuvi"]
-    nc.unregister_handle(old)
+    _h.combat_unregister_handle(old)
     nc.drain()
     real = frames.frame_of
     calls = []
@@ -492,7 +492,7 @@ def test_the_stale_profile_retry_frees_and_replaces(monkeypatch):
     entry and registers a new row, re-pushing the system's sets."""
     first, second = _mapped(), _mapped()
     old = _h.test_profiles()["Vesuvi"]
-    nc.unregister_handle(old)
+    _h.combat_unregister_handle(old)
     nc.drain()
     replaces = _h.test_set_frame_counts()["replaces"]
     nc.push_set_frame(second)
@@ -593,7 +593,7 @@ def test_a_body_position_that_is_no_3_vector_unresolves_the_row_frame(
         nc.push_set_frame(pSet)
         assert logged == [("frame_of_raised", "ValueError",
                            "expected a 3-vector")]
-        assert _h.frame_of_set(h)[0] == nc.FRAME_UNRESOLVED
+        assert _h.frame_of_set(h)[0] == _h.FRAME_UNRESOLVED
         assert _row(pSet)["set_in_manager"] == 1          # carried on
         # The resolve: the star (the 2-float body first, its orbits None)
         # unpacks 2 values -> UNRESOLVABLE (-2), as the Python's try did.
@@ -742,7 +742,7 @@ def test_a_push_that_does_not_raise_logs_nothing(monkeypatch):
     once_log.observe(monkeypatch, lambda key, msg: logged.append(key))
     nc.push_set_frame(pSet)
     assert logged == []
-    assert _h.frame_of_set(handle_of(pSet))[0] != nc.FRAME_UNRESOLVED
+    assert _h.frame_of_set(handle_of(pSet))[0] != _h.FRAME_UNRESOLVED
 
 
 def test_the_membership_is_pushed_after_a_raising_frame_of(monkeypatch):
@@ -760,7 +760,7 @@ def test_the_membership_is_pushed_after_a_raising_frame_of(monkeypatch):
             raise KeyError("no frame")
         monkeypatch.setattr(frames, "frame_of", boom)
         nc.push_set_frame(pSet)
-        assert _h.frame_of_set(handle_of(pSet))[0] == nc.FRAME_UNRESOLVED
+        assert _h.frame_of_set(handle_of(pSet))[0] == _h.FRAME_UNRESOLVED
         assert _row(pSet)["set_in_manager"] == 1          # carried on
     finally:
         App.g_kSetManager.DeleteSet("Vesuvi4")

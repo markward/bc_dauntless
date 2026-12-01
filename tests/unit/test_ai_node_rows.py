@@ -63,7 +63,7 @@ class _Inst:
 
 
 def _pending_handles() -> list:
-    return [h for h, _slot in native_combat.pending_frees()]
+    return [h for h, _slot in _h.combat_pending_frees()]
 
 
 def slot_of_freed_node() -> int:

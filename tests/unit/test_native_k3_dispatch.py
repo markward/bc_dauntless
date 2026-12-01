@@ -783,7 +783,7 @@ def test_step_scan_rebuilds_a_dirty_torpedo_table(monkeypatch):
         w = World(mp, GALAXY_VORCHA, "k3_dirty_scan")
         try:
             _volley(w, 0)
-            nc.torpedo_table_mark_dirty()
+            _h.torpedo_table_mark_dirty()
             assert nc._h.torpedo_table_is_dirty()
             st = nc.step_scan()
             assert st.ok
@@ -836,7 +836,7 @@ def test_the_k3_driver_drains_then_takes_the_scan_then_the_table(
             _volley(w, 0)
             nc.clear_step()
             events = []
-            real_resolve = nc.resolve_stale_part_slots
+            real_resolve = _h.part_resolve_stale
             at = _h.test_part_resolve_sites()["step_scan"]
             drained_at = _h.test_drain_sites()["k3"]
 
@@ -855,7 +855,7 @@ def test_the_k3_driver_drains_then_takes_the_scan_then_the_table(
                                    _h.torpedo_table_is_dirty()))
                 return real_resolve(ships)
             driver_hooks.hook(mp, "parts.resolve_stale", resolve)
-            nc.torpedo_table_mark_dirty()
+            _h.torpedo_table_mark_dirty()
             assert nc.run_k3(DT, w.listed, None) == []
             assert events == [("drain",), ("resolve", True)], events
             assert not _h.torpedo_table_is_dirty()
@@ -1469,7 +1469,7 @@ def test_an_unknown_mount_is_refused_steer_point(monkeypatch):
                          if s is not None and s is not v.GetHull())
             _sm.put(first, _children=[_Unnamed((31.5, 32.5, 33.5))] + list(
                 _sm.get(first, '_children')))
-            nc.push_mount_order(v)
+            _h.part_push_mount_order(v)
             w.fire(g, (-0.5, 4.0, 0.0), (-3.0, 59.5, 1.0), target=v,
                    offset=v.GetShields().GetPosition())
 

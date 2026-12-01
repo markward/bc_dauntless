@@ -193,6 +193,11 @@ def hull_spheres_world(ship) -> list:
     without that every piece sits in the wrong place the moment a ship turns.
     Scale is applied to both centre and radius: DockWithStarbase shrinks the
     player to fit through the bay doors, and the pieces must shrink with it.
+
+    No engine caller is left (collision runs the C port of
+    `hull_spheres_near`, collision_geometry.cc): this is the world-frame
+    full set the tests hold `hull_spheres_near`'s body-frame cull and
+    `bound_radius` against.
     """
     cached = ship.__dict__.get(_ATTR)
     if not cached:
@@ -281,22 +286,6 @@ def hull_spheres_near(ship, center, radius) -> list:
         v.MultMatrixLeft(R)                    # body -> world
         out.append((TGPoint3(loc.x + v.x, loc.y + v.y, loc.z + v.z), r * scale))
     return out
-
-
-def point_is_inside_hull(ship, point) -> bool:
-    """Whether `point` (world space) lies inside any of `ship`'s hull pieces.
-
-    Fails OPEN — a ship with no cached bounds returns False. Claiming a point
-    is inside a hull we have no data for would resurrect exactly the
-    false-positive this exists to remove.
-    """
-    for center, radius in hull_spheres_world(ship):
-        dx = point.x - center.x
-        dy = point.y - center.y
-        dz = point.z - center.z
-        if (dx * dx + dy * dy + dz * dz) <= radius * radius:
-            return True
-    return False
 
 
 def _rig_parts_by_name(ship, cached) -> dict:

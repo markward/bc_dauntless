@@ -6,7 +6,7 @@ TransitionToState, is_dewarp_driving and _end_dewarp_drive are C functions
 over the engine's kind record (SubsystemWarp); the slide's begin (the hold,
 the arriving push, the weapons' stop) is C inside TransitionToState; the
 ship row's `arriving` flag is `_dauntless_host.warp_push_arriving` /
-`warp_arriving_flag` (native_combat.push_arriving is its alias). No
+`warp_arriving_flag`. No
 descriptor holds the four members. Option A: native code ignores a Python
 override; a Python caller still sees a patch."""
 import threading
@@ -98,7 +98,6 @@ def test_the_python_slide_bodies_are_gone():
     for name in ("_begin_dewarp_drive", "_hold_ship", "_stop_ship_weapons"):
         assert not hasattr(W, name), name
     assert not hasattr(nc, "_arriving_flag")
-    assert nc.push_arriving is _h.warp_push_arriving
 
 
 def test_a_fresh_engine_holds_the_init_defaults():
@@ -267,7 +266,7 @@ def test_the_arriving_flag_reads_the_slot_never_a_patched_getter():
     _sm.put(warp, _dewarp_drive=(0.0,) * 6 + IDENT + (0.0,))
     ship.GetWarpEngineSubsystem = lambda: None     # instance patch
     assert _h.warp_arriving_flag(ship) == 1
-    nc.push_arriving(ship)
+    _h.warp_push_arriving(ship)
     assert _row(ship)["arriving"] == 1
 
 
@@ -303,13 +302,13 @@ def test_the_arriving_flag_reads_the_ships_real_type_not_the_module_name():
     plain = arriving("Plain")
     assert type(plain) is ShipClass
     assert _h.warp_arriving_flag(plain) == 1
-    nc.push_arriving(plain)
+    _h.warp_push_arriving(plain)
     assert _row(plain)["arriving"] == 1
 
 
 def test_push_arriving_of_none_is_a_no_op_on_any_thread():
-    nc.push_arriving(None)
-    assert _off_main(lambda: nc.push_arriving(None)) == []
+    _h.warp_push_arriving(None)
+    assert _off_main(lambda: _h.warp_push_arriving(None)) == []
 
 
 def test_push_arriving_off_main_is_refused_and_queues_nothing():
@@ -317,15 +316,15 @@ def test_push_arriving_off_main_is_refused_and_queues_nothing():
     warp = W("Warp")
     ship.SetWarpEngineSubsystem(warp)
     _sm.put(warp, _dewarp_drive=(0.0,) * 6 + IDENT + (0.0,))
-    errors = _off_main(lambda: nc.push_arriving(ship))
+    errors = _off_main(lambda: _h.warp_push_arriving(ship))
     assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
     assert _row(ship)["arriving"] == 0
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
 
 
 def test_push_arriving_refuses_what_is_no_object():
     with pytest.raises(RuntimeError):
-        nc.push_arriving(W("Warp"))
+        _h.warp_push_arriving(W("Warp"))
 
 
 # ── The slide's weapon stop ─────────────────────────────────────────────────

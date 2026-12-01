@@ -101,13 +101,13 @@ def test_an_off_main_set_on_is_a_typed_record_applied_at_the_drain(
     a, _b = _pair()
     seen = _observe()
     _offmain(monkeypatch, lambda: a.SetCollisionsOn(0))
-    assert nc.pending_pushes() == [(a, "SetCollisionsOn")]
+    assert _h.offmain_pending() == [(a, "SetCollisionsOn")]
     assert _state(a)[4] is True                     # nothing written there
     assert seen == []
     nc.drain()
     assert _state(a)[4] is False
     assert seen == [("SetCollisionsOn", a)]
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
 
 
 def test_an_off_main_pair_mask_is_a_typed_record_applied_at_the_drain(
@@ -115,7 +115,7 @@ def test_an_off_main_pair_mask_is_a_typed_record_applied_at_the_drain(
     a, b = _pair()
     seen = _observe()
     _offmain(monkeypatch, lambda: a.EnableCollisionsWith(b, 0))
-    assert nc.pending_pushes() == [(a, "EnableCollisionsWith")]
+    assert _h.offmain_pending() == [(a, "EnableCollisionsWith")]
     assert _state(a)[5] == ()
     nc.drain()
     assert _state(a)[5] == (b.GetObjID(),)
@@ -130,7 +130,7 @@ def test_the_door_checks_the_thread_before_configure(monkeypatch):
     _offmain(monkeypatch, lambda: collision_state.set_collisions_on(a, 0))
     _offmain(monkeypatch, lambda: collision_state.set_collision_with(
         a, b.GetObjID(), 0))
-    assert nc.pending_pushes() == [(a, "SetCollisionsOn"),
+    assert _h.offmain_pending() == [(a, "SetCollisionsOn"),
                                    (a, "EnableCollisionsWith")]
 
 
@@ -153,11 +153,11 @@ def test_the_peer_id_is_converted_at_the_call_on_any_thread(monkeypatch):
     with pytest.raises(OverflowError):
         _offmain(monkeypatch,
                  lambda: collision_state.set_collision_with(a, 1 << 80, 0))
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     _offmain(monkeypatch,
              lambda: collision_state.set_collision_with(a, _Index(), 0))
     assert ran == [threading.get_ident()]
-    assert nc.pending_pushes() == [(a, "EnableCollisionsWith")]
+    assert _h.offmain_pending() == [(a, "EnableCollisionsWith")]
     nc.drain()
     assert _state(a)[5] == (7,)
 
@@ -167,14 +167,14 @@ def test_an_object_no_weak_reference_can_hold_is_refused_off_main(
     with pytest.raises(TypeError):
         _offmain(monkeypatch,
                  lambda: collision_state.set_collisions_on(object(), 0))
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
 
 
 def test_a_none_object_is_never_queued_it_is_refused(monkeypatch):
     keyless = collision_state.refusals()["keyless"]
     _offmain(monkeypatch,
              lambda: collision_state.set_collisions_on(None, 0))
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     assert collision_state.refusals()["keyless"] == keyless + 1
 
 
@@ -189,7 +189,7 @@ def test_a_none_object_pair_mask_is_never_queued_it_is_refused(
         _offmain(monkeypatch, call)
     else:
         call()
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     assert collision_state.refusals()["keyless"] == keyless + 1
 
 
@@ -203,10 +203,10 @@ def test_the_record_holds_its_owner_weakly(monkeypatch):
     ids.unregister(obj.GetObjID())
     del obj
     gc.collect()
-    assert nc.pending_pushes() == [(None, "SetCollisionsOn")]
+    assert _h.offmain_pending() == [(None, "SetCollisionsOn")]
     nc.drain()
     assert seen == []                                # never applied
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     assert _h.combat_coll_get(*k)[4] is True
 
 
@@ -382,7 +382,7 @@ def test_a_raising_apply_is_reported_with_its_typed_site(monkeypatch):
     assert reported == [("offmain_queue.coll_on", "SetCollisionsOn",
                          "ValueError")]
     assert _state(a)[4] is True
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
 
 
 # ── On the main thread ───────────────────────────────────────────────────────

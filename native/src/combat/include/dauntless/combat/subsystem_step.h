@@ -245,9 +245,7 @@
 // was its view; the articulation methods read it in C, articulation_native.h).
 // A ship with no row is the driver's
 // articulation refusal (a NO_ROW skip's ship: articulation_refusals no_row;
-// native App layer Stage 3e Task 6). `articulate` false (the frozen
-// articulation oracle's arm only; no caller since hygiene slice 2.9) leaves
-// the piece out.
+// native App layer Stage 3e Task 6).
 
 namespace dauntless::combat {
 
@@ -342,12 +340,11 @@ struct SubsystemSession {
 namespace subsystems {
 
 // One stage over `ship_handles` (roster order; -1: a ship with no row) for
-// a tick of `dt`: the whole walk, every ship's five pieces (articulation
-// left out when `articulate` is false: the oracle arm). Writes the mirror
+// a tick of `dt`: the whole walk, every ship's five pieces. Writes the mirror
 // (the owned fields); queues nothing itself (the binding appends `entries`
 // and `dmg`'s entries).
 SubsystemSession run(Mirror& m, std::span<const int64_t> ship_handles,
-                     double dt, bool articulate = true);
+                     double dt);
 
 // THE SKIPS, process-wide: how many of (piece, reason) since the last
 // reset_skip_counts().

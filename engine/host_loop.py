@@ -1877,36 +1877,6 @@ def _all_ships_for_tick() -> list:
     return _native_host.combat_roster_object_list("ships")
 
 
-def _extract_ypr(R) -> tuple:
-    """Yaw/pitch/roll in degrees from a BC column-vector TGMatrix3
-    (see CLAUDE.md ↦ "Rotation matrix convention").
-
-    BC convention: Col 0 = right, Col 1 = forward (Y), Col 2 = up (Z).
-
-    Sign convention for the displayed numbers (chosen to preserve the
-    HUD readings the user had before the row/column unification):
-      Yaw +θ = MakeZRotation(+θ).  Pitch +θ = MakeXRotation(-θ).
-      Roll +θ = MakeYRotation(-θ).
-    Under right-hand rule with col-vector matrices these are the
-    "inverse" rotations, so the formulas negate the relevant signs.
-    """
-    fwd = R.GetCol(1)
-    up  = R.GetCol(2)
-    rgt = R.GetCol(0)
-    yaw_deg   = _math.degrees(_math.atan2(-fwd.x, fwd.y))
-    pitch_deg = _math.degrees(_math.asin(max(-1.0, min(1.0, -fwd.z))))
-    roll_deg  = _math.degrees(_math.atan2(rgt.z, up.z))
-    return yaw_deg, pitch_deg, roll_deg
-
-
-_ALERT_LEVEL_NAMES = {0: "Green", 1: "Yellow", 2: "Red"}
-
-
-def _format_alert_level(level: int) -> str:
-    """Map ShipClass.{GREEN,YELLOW,RED}_ALERT to a display string."""
-    return _ALERT_LEVEL_NAMES.get(int(level), "---")
-
-
 def _shift_held(h) -> bool:
     """True if either shift key is held. Tolerates older bindings that
     didn't expose the shift keys — returns False there so the alert
@@ -4682,15 +4652,6 @@ def _iter_planets(*, verbose: bool = False) -> Iterable:
                 yield obj
 
 
-def _iter_suns() -> Iterable:
-    """Walk every Sun in the viewed set (see _live_sets)."""
-    from engine.appc.planet import Sun
-    for pSet in _live_sets():
-        for obj in _iter_set_objects(pSet):
-            if isinstance(obj, Sun):
-                yield obj
-
-
 def _aggregate_suns() -> list:
     """Collect sun render descriptors in BC native world units."""
     from engine.appc.planet import aggregate_suns_for_renderer
@@ -7354,6 +7315,10 @@ def reset_mission_state(renderer=None) -> None:
     hum_allocator.mark_dirty()
     from engine.appc import ai_native
     ai_native.reset_stats()
+    # The AI script-error dedup log: node ids recur across missions, so a
+    # stale (node id, exception type) would swallow the new mission's report.
+    from engine.appc import ai_driver as _ai_driver
+    _ai_driver.reset_script_error_log()
     from engine.appc import sensor_detection as _sensor_detection
     _sensor_detection.reset_counts()
     # The player's contact manager (bands, pending identifications, the

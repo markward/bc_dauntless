@@ -91,9 +91,9 @@
 //   deleted set_index.on_target_changed); the target menu's rows (SetTarget's
 //   headless fallback, swallowed); the projectile
 //   modules (`__import__`, GetName / GetLaunchSpeed / GetPowerCost); the
-//   subsystem, weapon and ObjectEmitter constructors; native_combat's
-//   push_mount_order / push_arriving / push_posed_parts (the bridge, Task
-//   20); events._resolve_handler and
+//   subsystem, weapon and ObjectEmitter constructors (the bridge's
+//   mount-order, arriving and posed-parts pushes, Task 20, are C:
+//   part_slots.h, travel_native.h); events._resolve_handler and
 //   the death script. (A swallow logs through the C log_swallowed,
 //   dev_log.h: Ruling OVR-1 slice 4f, no lookup. SetAI / ClearAI's retired
 //   tree is released by the C release_tree, ai_teardown_native.h, since

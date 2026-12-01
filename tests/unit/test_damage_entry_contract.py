@@ -33,7 +33,6 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import effect_queue as eq  # noqa: E402
 from engine.appc import hit_feedback  # noqa: E402
-from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import ship_death, subsystem_cascade  # noqa: E402
 from engine.appc.combat import apply_hit  # noqa: E402
 from engine.appc.events import WeaponHitEvent  # noqa: E402
@@ -443,7 +442,7 @@ def test_a_kernel_entry_whose_subjects_row_was_freed_is_skipped(monkeypatch):
                                     handle_of(ship))
         _popped = handle_of(ship)
         native_set_handle(ship, -1)
-        nc.unregister_handle(_popped)    # its row freed
+        _h.combat_unregister_handle(_popped)    # its row freed
         eq.boundary()
     finally:
         _h._test_death_spy(None)

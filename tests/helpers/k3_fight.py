@@ -442,7 +442,7 @@ def guide(t, dt):
             from tests.helpers import obj_members
             obj_members.set_containing_set(t, at)
     if state_probe.read(t, "_k3_row", None) is None:
-        nc.torpedo_table_rebuild(projectiles._active)
+        _h.torpedo_table_rebuild(projectiles._active)
     drift, occ = _h.sensor_clocks()
     r = _h.combat_test_guide_torpedo(state_probe.read(t, "_k3_row"), dt,
                                      False, drift, occ)

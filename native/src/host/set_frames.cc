@@ -47,7 +47,7 @@ const char* const kFrames = "engine.systems.frames";
 const char* const kResolve = "engine.systems.resolve";
 
 // SetRow.set_frame_sys's non-system values (mirror.h kFrameOwn /
-// kFrameUnresolved): native_combat.FRAME_OWN / FRAME_UNRESOLVED.
+// kFrameUnresolved): _dauntless_host.FRAME_OWN / FRAME_UNRESOLVED.
 constexpr std::int64_t kFrameOwn = cb::kFrameOwn;
 constexpr std::int64_t kFrameUnresolved = cb::kFrameUnresolved;
 constexpr std::int64_t kRefNone = -1;

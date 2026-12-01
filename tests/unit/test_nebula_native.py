@@ -124,10 +124,10 @@ def test_the_default_fbm_dials_are_read_by_name_at_each_init(monkeypatch):
 
 def test_a_default_fbm_the_record_cannot_hold_is_refused(monkeypatch):
     monkeypatch.setattr(nebula_mod, "DEFAULT_FBM_DIALS", (1.0, 2.0))
-    n = nc.setter_refusals().get("_fbm", 0)
+    n = _h.setter_refusals().get("_fbm", 0)
     with pytest.raises(TypeError, match="_fbm cannot hold 'tuple'"):
         _neb()
-    assert nc.setter_refusals().get("_fbm", 0) == n + 1
+    assert _h.setter_refusals().get("_fbm", 0) == n + 1
 
 
 # ── AddNebulaSphere / GetNebulaSpheres ─────────────────────────────────────
@@ -178,7 +178,7 @@ def test_an_off_main_sphere_add_is_refused():
     assert [type(e) for e in errs] == [RuntimeError, RuntimeError]
     assert all("main thread" in str(e) for e in errs)
     assert neb.GetNebulaSpheres() == []
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     nc.drain()
     assert neb.GetNebulaSpheres() == []
 
@@ -447,13 +447,13 @@ def test_a_refused_raw_write_raises_is_counted_and_writes_nothing(
     neb = _neb()
     neb.AddNebulaSphere(1, 2, 3, 4)
     before = _snap(neb)
-    n = nc.setter_refusals().get(name, 0)
+    n = _h.setter_refusals().get(name, 0)
     with pytest.raises(TypeError) as e:
         obj_members.put(neb, **{name: bad})
     assert str(e.value).startswith("%s cannot hold '%s': "
                                    % (name, type(bad).__name__))
     assert why in str(e.value)
-    assert nc.setter_refusals().get(name, 0) == n + 1
+    assert _h.setter_refusals().get(name, 0) == n + 1
     assert _snap(neb) == before
 
 

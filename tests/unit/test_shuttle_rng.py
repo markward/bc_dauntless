@@ -1,6 +1,6 @@
 """The shuttle service's own random stream is C (C runtime phase 2 T19b S7a,
 Ruling T19b-1; native/src/host/shuttle_native.h): a private game_rng Stream.
-`set_rng(r)` COPIES `r.getstate()` into it, and the dock pick
+`_h.shuttle_set_rng(r)` COPIES `r.getstate()` into it, and the dock pick
 (`random.Random.choice`) is `list[_h.shuttle_rng_choice_index(len(list))]`,
 so a seeded run draws exactly as the deleted module-global Random did."""
 from tests.helpers import main_thread
@@ -30,7 +30,7 @@ def test_the_choice_index_is_randoms_draw_for_draw(seed, pre):
     """200 draws for n in 1..4 equal a copy's `_randbelow(n)` (choice's
     index). 400 pre-draws (800 words) load a mid-buffer index."""
     r = _primed(seed, pre)
-    ss.set_rng(r)
+    _h.shuttle_set_rng(r)
     ref = copy.deepcopy(r)
     got = [_h.shuttle_rng_choice_index(n) for _ in range(50) for n in (1, 2, 3, 4)]
     want = [ref._randbelow(n) for _ in range(50) for n in (1, 2, 3, 4)]
@@ -43,7 +43,7 @@ def test_a_one_element_choice_still_draws(seed):
     one-element choice moves the stream: the draws after it match a
     reference that made the same one-element draws."""
     r = random.Random(seed)
-    ss.set_rng(r)
+    _h.shuttle_set_rng(r)
     ref = copy.deepcopy(r)
     assert [_h.shuttle_rng_choice_index(1) for _ in range(5)] == [0] * 5
     for _ in range(5):
@@ -58,7 +58,7 @@ def test_the_stream_is_a_copy():
     """C draws never move the Random handed in."""
     r = random.Random(1701)
     before = r.getstate()
-    ss.set_rng(r)
+    _h.shuttle_set_rng(r)
     for _ in range(25):
         _h.shuttle_rng_choice_index(3)
     assert r.getstate() == before
@@ -70,7 +70,7 @@ def test_the_gauss_cache_loads():
     r = random.Random(42)
     r.gauss(0.0, 1.0)
     assert r.getstate()[2] is not None
-    ss.set_rng(r)
+    _h.shuttle_set_rng(r)
     ref = copy.deepcopy(r)
     assert [_h.shuttle_rng_choice_index(3) for _ in range(30)] == \
         [ref._randbelow(3) for _ in range(30)]
@@ -79,7 +79,7 @@ def test_the_gauss_cache_loads():
 def test_reset_leaves_the_stream_alone():
     """reset() (a mission change) never reseeds: the stream carries on."""
     r = random.Random(5)
-    ss.set_rng(r)
+    _h.shuttle_set_rng(r)
     ref = copy.deepcopy(r)
     got = [_h.shuttle_rng_choice_index(3) for _ in range(4)]
     ss.reset()
@@ -104,10 +104,10 @@ class _State:
 ], ids=["version", "size", "index", "not-a-tuple", "not-a-state"])
 def test_a_bad_state_raises_and_keeps_the_stream(bad, exc):
     r = random.Random(9)
-    ss.set_rng(r)
+    _h.shuttle_set_rng(r)
     ref = copy.deepcopy(r)
     with pytest.raises(exc):
-        ss.set_rng(_State(bad))
+        _h.shuttle_set_rng(_State(bad))
     assert [_h.shuttle_rng_choice_index(4) for _ in range(10)] == \
         [ref._randbelow(4) for _ in range(10)]
 
@@ -118,15 +118,15 @@ def test_an_empty_choice_raises():
 
 
 def test_off_main_set_rng_refuses_and_keeps_the_stream(monkeypatch):
-    """D7-4: the thread FIRST. Off the main thread set_rng
+    """D7-4: the thread FIRST. Off the main thread shuttle_set_rng
     raises before it reads the new Random, and the stream is as it was."""
     r = random.Random(11)
-    ss.set_rng(r)
+    _h.shuttle_set_rng(r)
     ref = copy.deepcopy(r)
     other = random.Random(12)
     main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
-        ss.set_rng(other)
+        _h.shuttle_set_rng(other)
     monkeypatch.undo()
     assert [_h.shuttle_rng_choice_index(4) for _ in range(10)] == \
         [ref._randbelow(4) for _ in range(10)]
@@ -137,7 +137,7 @@ def test_off_main_choice_index_refuses_and_draws_nothing(monkeypatch, n):
     """The thread before the argument: a length that is no number is still
     the refusal, not its TypeError."""
     r = random.Random(13)
-    ss.set_rng(r)
+    _h.shuttle_set_rng(r)
     ref = copy.deepcopy(r)
     main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):

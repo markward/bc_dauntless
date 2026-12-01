@@ -184,7 +184,7 @@ def _drive(w, launches, routes, mp):
 
 def _run(monkeypatch, routes, tag):
     with monkeypatch.context() as mp:
-        w = k1.World(mp, True, _SHIPS, tag, player="Galaxy")
+        w = k1.World(mp, _SHIPS, tag, player="Galaxy")
         launches = k1._Launches(w)
         try:
             return _drive(w, launches, routes, mp)
@@ -257,7 +257,7 @@ def test_the_routes_never_call_a_python_override(monkeypatch):
     non-tube's Fire -- as the method table's C functions; an instance's
     Python override of any of them is never called."""
     with monkeypatch.context() as mp:
-        w = k1.World(mp, True, _SHIPS, "k1_sdk_routes_option_a",
+        w = k1.World(mp, _SHIPS, "k1_sdk_routes_option_a",
                      player="Galaxy")
         try:
             galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
@@ -294,7 +294,7 @@ def _posed_fire(monkeypatch, fire, tag):
     must hold the TARGET for its part sweep (review Y m-5)."""
     from engine.appc import articulation
     with monkeypatch.context() as mp:
-        w = k1.World(mp, True, _POSED, tag, player="Galaxy")
+        w = k1.World(mp, _POSED, tag, player="Galaxy")
         launches = k1._Launches(w)
         try:
             galaxy, bop = w.ships["Galaxy"], w.ships["BoP"]
@@ -303,13 +303,13 @@ def _posed_fire(monkeypatch, fire, tag):
             off = port.GetPosition()
             tube = k1._weapons(galaxy.GetTorpedoSystem())[0]
             _h.combat_k1_reset_counts()
-            nc.bump_part_gen()
+            _h.part_bump_gen()
             sites = _h.test_part_resolve_sites()["k1_entry"]
             swept = []
 
             def sweep(ships):           # the entry's sweep, its list seen
                 swept.append([w.label(x) for x in ships])
-                nc.resolve_stale_part_slots(ships)
+                _h.part_resolve_stale(ships)
             _h.test_set_driver_hook("parts.resolve_stale", sweep)
             try:
                 got = fire(tube, bop, TGPoint3(off.x, off.y, off.z))
@@ -342,7 +342,7 @@ def test_the_routes_hold_no_reference_per_call(monkeypatch):
     import sys
     names = ("_climb_to_ship", "GetTarget", "no_row", "_target_keep")
     with monkeypatch.context() as mp:
-        w = k1.World(mp, True, _SHIPS, "k1_sdk_routes_refs", player="Galaxy")
+        w = k1.World(mp, _SHIPS, "k1_sdk_routes_refs", player="Galaxy")
         try:
             galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
             vorcha.SetTarget(galaxy)

@@ -142,12 +142,11 @@ def test_target_offset_uses_locked_subsystems_parent():
     import App
     import _dauntless_host as _h
     from _dauntless_host import handle_of
-    from engine.appc import native_combat
     ship = _real_bop()
     try:
         core = ship.GetPowerSubsystem()
         physical_parents.property_of(core).SetPhysicalParent("left wing")
-        native_combat.resolve_stale_part_slots([ship])
+        _h.part_resolve_stale([ship])
         p = core.GetPosition()
         mount = (p.x, p.y, p.z)
         expected = part_pose.apply(

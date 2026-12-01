@@ -157,7 +157,7 @@ class World:
 def world():
     nc.configure({})
     assert nc._h.combat_live()
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     w = World()
     w.sets = {name: _make_set(name) for name in SET_NAMES}
     a1, a2, b = (w.sets[n] for n in ("K3GeoA1", "K3GeoA2", "K3GeoB"))

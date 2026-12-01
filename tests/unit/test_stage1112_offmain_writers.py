@@ -228,9 +228,9 @@ def test_offmain_retrigger_never_patches_a_report_in_flight(prox):
           lambda: chk.SetTriggerType(b, 1), PROX_TIMER)
     assert reports[0] == (0, (0,)), reports
     assert _wants() == [proximity_table._WANT_INSIDE]
-    assert proximity_table.reusable_table() is not None
+    assert _h.proximity_reusable_table() is not None
     nc.drain()
-    assert proximity_table.reusable_table() is None
+    assert _h.proximity_reusable_table() is None
     del reports[:]
     planet.evaluate_proximity_checks()
     assert _wants() == [proximity_table._WANT_OUTSIDE]
@@ -240,10 +240,10 @@ def test_offmain_retrigger_never_patches_a_report_in_flight(prox):
 def test_main_thread_retrigger_still_patches_in_place(prox):
     from engine.appc import proximity_table
     chk, b, _reports = prox
-    held = proximity_table.reusable_table()
+    held = _h.proximity_reusable_table()
     chk.SetTriggerType(b, 1)
     assert _wants() == [proximity_table._WANT_OUTSIDE]
-    assert proximity_table.reusable_table() == held
+    assert _h.proximity_reusable_table() == held
 
 
 # ── the step scan's writers: refused off the main thread ────────────────────

@@ -56,8 +56,7 @@ RELEASED = {
                   "rows, player, dt, begin, resume)"),
     # The subsystem stage's walk (native App layer Stage 3d, Task 5).
     "combat_subsys_run": (
-        "Subsystems", "cb::subsystems::run(cb::mirror(), ships, dt, "
-                      "articulate)"),
+        "Subsystems", "cb::subsystems::run(cb::mirror(), ships, dt)"),
     # The environment stages (native App layer Stage 11+12 Task B1, spec
     # 2026-11-20 §5.2 B1): gather, ONE release around the library call,
     # apply.

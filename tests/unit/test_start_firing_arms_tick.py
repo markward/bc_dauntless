@@ -22,8 +22,7 @@ def test_start_firing_arms_and_fires_via_force_update():
     sys_.TurnOn()
     # The immediate update is a native K1 system session (fire control
     # native only, M3), run by StartFiring's C body (Stage 5b Task 3): one
-    # more K1 record, counted by the kernel (state, not a patch of
-    # native_combat.k1_system: B3).
+    # more K1 record, counted by the kernel (state, not a patch: B3).
     records = native_combat.counts()["k1_records"]
     target = _LiveTarget()
     sys_.StartFiring(target, None)

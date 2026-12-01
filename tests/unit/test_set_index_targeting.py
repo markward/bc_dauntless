@@ -12,6 +12,8 @@ from pathlib import Path
 import App
 import pytest
 
+import _dauntless_host as _h
+
 from engine.appc import set_index
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass, ShipClass_Create
@@ -41,7 +43,7 @@ def _ship(name):
 
 
 def _count(pSet, target):
-    return set_index.targeted_by_count(pSet, target)
+    return _h.set_index_targeted_by(pSet, set_index.target_id(target))
 
 
 # ── the stock loop, transcribed ──────────────────────────────────────────────

@@ -169,7 +169,7 @@ def test_the_arriving_flag_reads_the_warp_engine_slot():
     ship.SetWarpEngineSubsystem(warp)
     sub_members.put(warp, _dewarp_drive=(0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
                     + tuple(TGMatrix3().MakeIdentity().as_tuple()) + (0.0,))
-    nc.push_arriving(ship)
+    _h.warp_push_arriving(ship)
     assert _h.combat_dump(_h.handle_of(ship))["arriving"] == 1
     assert _h.warp_arriving_flag(ship) == 1
     assert ship.GetWarpEngineSubsystem() is None

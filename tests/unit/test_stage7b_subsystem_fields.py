@@ -16,7 +16,6 @@ from tests.helpers import sub_members as _sm
 from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import inspect
-import threading
 
 import pytest
 
@@ -63,20 +62,6 @@ def _subclasses():
             if issubclass(cls, ShipSubsystem) and cls not in out:
                 out.append(cls)
     return out
-
-
-def _off_main(fn):
-    err = []
-
-    def run():
-        try:
-            fn()
-        except BaseException as e:  # noqa: BLE001 - reported below
-            err.append(e)
-    th = threading.Thread(target=run)
-    th.start()
-    th.join()
-    assert not err, err
 
 
 # ── the declarations ──────────────────────────────────────────────────────
@@ -324,8 +309,8 @@ def test_a_registered_pulse_cannon_pushes_its_module_from_its_property():
     forget_row(pulse)
     nc.register(pulse, "Subsystem")
     h = handle_of(pulse)
-    ok, speed, life = weapon_subsystems.resolve_pulse_module_params(
-        "Tactical.Projectiles.Disruptor")
+    ok, speed, life = weapon_subsystems._resolve_pulse_module(
+        "Tactical.Projectiles.Disruptor")[1]
     row = _h.combat_dump(h)
     assert (row["module_ok"], row["launch_speed"], row["lifetime"]) == \
         (ok, speed, life)

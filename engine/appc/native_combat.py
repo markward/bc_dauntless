@@ -285,7 +285,7 @@ _REQUIRED_BINDINGS = (
     # The native defensive-cloak controller (Stage 4d Task 3).
     "combat_defensive_cloak_step", "combat_defensive_cloak_state",
     "combat_defensive_cloak_set", "combat_defensive_cloak_reset",
-    "combat_defensive_cloak_tracked", "aitree_is_defensive",
+    "aitree_is_defensive",
     # The native warp-state step (Stage 4d Task 5).
     "combat_warp_states_step", "combat_warp_sub_step",
     "combat_warp_in_constants",
@@ -301,8 +301,9 @@ _REQUIRED_BINDINGS = (
     # THE ROW OBJECT TABLE (Stage 7e Task 3).
     "combat_row_bind", "combat_row_object", "combat_row_objects",
     "combat_row_forget", "combat_rows_clear",
-    # The K1 session in C (Stage 5b Task 2): run_k1, _run_k1, _k1_entry,
-    # k1_system and k1_tractor_start forward to these.
+    # The K1 session in C (Stage 5b Task 2): run_k1 and _k1_entry forward
+    # to these (StartFiring's C reaches the system and tractor bodies
+    # directly).
     "combat_k1_session_system", "combat_k1_session_tractor",
     "combat_k1_session_run", "combat_k1_session_entry",
     # StartFiring as one C body (Stage 5b Task 3): the descriptors'
@@ -351,7 +352,8 @@ _REQUIRED_BINDINGS = (
     # off-main proximity retrigger (proximity_pass.h).
     "set_index_offmain_drain", "proximity_offmain_drain",
     # THE DRAIN and the deferred frees (T20 slice 20-F2, combat_drain.h):
-    # drain, defer_free, unregister_handle and pending_frees are these.
+    # drain and defer_free are these (the tests read the list and free
+    # through the bindings themselves).
     "combat_drain", "combat_defer_free", "combat_unregister_handle",
     "combat_pending_frees", "combat_discard_pending_rows",
 )
@@ -806,8 +808,8 @@ REF_UNREPRESENTABLE = -2
 # Every value a setter refused (Stage 7b, spec 2026-11-18 §5.2, the Q4
 # ruling): {member name: count} since the last reset(), a fresh dict; stock
 # reads empty. The counter is C state since T20 slice 20-G1 (native/src/host/
-# refusals.h THE COUNTER): the C setters count there, and this is its read.
-setter_refusals = _h.setter_refusals
+# refusals.h THE COUNTER): the C setters count there, and
+# `_h.setter_refusals()` is its read.
 
 
 # (The pulse cannon's charge watcher machinery -- ChargeWatcherField, the
@@ -962,15 +964,15 @@ def forget_rows() -> None:
 #   session check are gone.)
 #
 # drain() applies them, frees first, each in recorded order. It is C, THE
-# DRAIN (native/src/host/combat_drain.h; T20 slice 20-F2), as are
-# defer_free, pending_frees and forget_rows' discard; the names here are its
+# DRAIN (native/src/host/combat_drain.h; T20 slice 20-F2), as are defer_free,
+# the pending-free list and forget_rows' discard; the names here are its
 # bindings. Drain points: the start of each kernel session (no-op while one
 # is open: a nested session's start never frees under its parent; the K1
-# entry and the K0, K2 and K3 drivers call the C directly), host_loop's
-# tick boundary, the GameLoop's own end-of-tick, a paused frame
-# (host_loop.run), both mission swaps and reset(). forget_rows() (run
-# BEFORE a test's combat_clear rebuilds the mirror) applies no pending row
-# free or push, only the transform-slot frees.
+# entry and the K0, K2 and K3 drivers call the C directly), host_loop's tick
+# boundary, the GameLoop's own end-of-tick, a paused frame (host_loop.run),
+# both mission swaps and reset(). forget_rows() (run BEFORE a test's
+# combat_clear rebuilds the mirror) applies no pending row free or push, only
+# the transform-slot frees.
 #
 # A queued push that raises at the drain is logged (once per site) and the
 # drain carries on, as the push did inside the __del__ that made it (Python
@@ -998,13 +1000,11 @@ _log_once = _h.combat_log_once
 # (CC-1). defer_free(h=None, xform=None) records a free (row `h`,
 # transform slot `xform` = (index, generation)) and logs once past
 # PENDING_FREES_WARN (the C constant, _h.PENDING_FREES_WARN);
-# unregister_handle(h) is defer_free(h); pending_frees() reads the list
-# as (row or None, (store, (index, generation)) or None); pending_pushes()
-# reads THE OFF-MAIN QUEUE as (owner or None, label).
+# _h.combat_unregister_handle(h) is defer_free(h);
+# _h.combat_pending_frees() reads the list as (row or None, (store,
+# (index, generation)) or None); _h.offmain_pending() reads THE OFF-MAIN
+# QUEUE as (owner or None, label).
 defer_free = _h.combat_defer_free
-unregister_handle = _h.combat_unregister_handle
-pending_frees = _h.combat_pending_frees
-pending_pushes = _h.offmain_pending
 
 
 # (The drain's report of a queued record whose apply raised -- one line and
@@ -1042,9 +1042,8 @@ drain = _h.combat_drain
 # push_posed_parts (the ship's has_posed_parts flag and its pose table,
 # re-pushed from its pose state: a Python write of its poses, SetupProperties
 # just gave it a script, a part severed or the severed parts forgotten) is
-# C: native/src/host/part_slots.h (T20 slice 20-I3a). The name stays bound
-# to the C body (CC-1): art_members and the tests call it by attribute.
-push_posed_parts = _h.part_push_posed
+# C: native/src/host/part_slots.h (T20 slice 20-I3a); art_members and the
+# tests call its binding, `_h.part_push_posed`.
 
 
 # ── Posed parts: pose tables, part slots, mount order ────────────────────────
@@ -1073,8 +1072,8 @@ push_posed_parts = _h.part_push_posed
 # `_part_pending`, `_part_leafed` held weakly, `_part_swept`), and their
 # transitions (`_forget_part_caches`, `_part_mark`, `_part_registered`,
 # `_part_prune`, `_art_leaf_written`), each in the deleted Python's
-# statement order. Every write refuses off the main thread first. These
-# names stay bound to the C entries (CC-1).
+# statement order. Every write refuses off the main thread first. part_gen
+# stays bound to the C entry (CC-1); the bump is `_h.part_bump_gen`.
 #
 # THE PENDING SET (phase 6 A3): resolve_stale_part_slots runs ~4x a tick, and
 # almost always finds nothing stale, so it skips its scan of `ships` unless a
@@ -1088,7 +1087,6 @@ push_posed_parts = _h.part_push_posed
 # a freed row). A handle leaves the pending set only when its resolution
 # stamps it fresh, a sweep finds it already fresh, or it can do nothing.
 part_gen = _h.part_gen
-bump_part_gen = _h.part_bump_gen
 
 
 # THE POSE TABLE, THE RESOLUTION and THE MOUNT ORDER are C too
@@ -1100,18 +1098,15 @@ bump_part_gen = _h.part_bump_gen
 # recorded vectors: tests/fixtures/part_pose_vectors.json.gz). What stays
 # Python is called BY
 # NAME at the call (Ruling T20-13 I3-1): physical_parents.property_of and
-# hull_bounds.sync_native_pieces. These names stay bound to the C bodies
-# (CC-1).
-resolve_part_slots = _h.part_resolve
-push_mount_order = _h.part_push_mount_order
+# hull_bounds.sync_native_pieces. Their bindings are `_h.part_resolve` and
+# `_h.part_push_mount_order`.
 
 
 # THE SWEEP (resolve_stale_part_slots: at a step boundary, every ship of
 # `ships` whose slots are stale, found by one C pass) is C as well
 # (part_slots.h; T20 slice 20-I3a C3). The K1 entry and the K2, beam-feed
-# and step-scan drivers call it directly; this name stays bound to it for
-# the Python callers (CC-1).
-resolve_stale_part_slots = _h.part_resolve_stale
+# and step-scan drivers call it directly; its binding is
+# `_h.part_resolve_stale`.
 
 
 # ── THE LAUNCH CACHE (native/src/host/launch_cache.h; T20 slice 20-I2a) ─────
@@ -1136,9 +1131,8 @@ refresh_stale_pulse_params = _h.launch_refresh_stale
 # The ship row's `arriving` flag (Weapon.FireDumb's warp-in hold) is C since
 # T20 slice 20-WE (native/src/host/travel_native.h push_arriving /
 # arriving_flag): the read is the ship's warp slot's record, the write THE
-# MAIN-THREAD RULE first (refused off it, nothing queued). This name stays as
-# the alias ships_native.cc's slot write calls by name (20-I3 repoints it).
-push_arriving = _h.warp_push_arriving
+# MAIN-THREAD RULE first (refused off it, nothing queued). ships_native.cc's
+# slot write calls the C directly; the binding is `_h.warp_push_arriving`.
 
 
 # THE PUSH -- the row's class facts, then its kind's extras (a ship's
@@ -1173,10 +1167,8 @@ push_arriving = _h.warp_push_arriving
 push_set_frame = _h.set_frame_push
 repush_set_frames = _h.set_frames_repush
 
-#: SetRow.set_frame_sys's non-system values (mirror.h kFrameOwn /
-#: kFrameUnresolved), the C constants.
-FRAME_OWN = _h.FRAME_OWN
-FRAME_UNRESOLVED = _h.FRAME_UNRESOLVED
+# SetRow.set_frame_sys's non-system values (mirror.h kFrameOwn /
+# kFrameUnresolved) are the C constants `_h.FRAME_OWN` / `_h.FRAME_UNRESOLVED`.
 
 
 # THE GLOBALS TABLE is C since T20 slice 20-I3b (native/src/host/
@@ -1258,18 +1250,14 @@ push_player = _h.player_push
 # `_k3_row` only while its row is pushed. The row IS the torpedo's record
 # while it has one (torpedoes_native.h); a row-less torpedo's record is
 # parked on its native base. A row whose referent has a stale handle is
-# refused (_StaleReferent, once: the torpedo stays row-less until the table
-# is cleared). What stays here is name bindings: the visual record is C too
-# (torpedoes_native.cc THE VISUAL RECORD; T20 slice 20-I2a, the deleted
-# DEFAULT_TORPEDO_VISUAL / _color_tuple / _resolve_game_texture /
+# refused (_h.TorpedoStaleReferent, once: the torpedo stays row-less until
+# the table is cleared). What stays here is a name binding: the visual record
+# is C too (torpedoes_native.cc THE VISUAL RECORD; T20 slice 20-I2a, the
+# deleted DEFAULT_TORPEDO_VISUAL / _color_tuple / _resolve_game_texture /
 # _torp_visual_record / torpedo_visual_changed's answers recorded test
 # vectors, tests/fixtures/torpedo_visual_vectors.json.gz).
 
-_StaleReferent = _h.TorpedoStaleReferent
-torpedo_table_mark_dirty = _h.torpedo_table_mark_dirty
 torpedo_table_clear = _h.torpedo_table_clear
-torpedo_table_rebuild = _h.torpedo_table_rebuild
-_k3_table_current = _h.torpedo_table_current
 
 
 # ── The compute timers (kernels off the lock, Task 1) ──────────────────────
@@ -1306,7 +1294,6 @@ TIMER_CLOAK = _h.TIMER_CLOAK
 TIMER_WARP_STATES = _h.TIMER_WARP_STATES
 TIMER_NEBULA = _h.TIMER_NEBULA
 TIMER_RADIATION = _h.TIMER_RADIATION
-TIMER_TRACTORS = _h.TIMER_TRACTORS
 TIMER_COLLISIONS = _h.TIMER_COLLISIONS
 TIMER_PROX_REPORT = _h.TIMER_PROX_REPORT
 
@@ -1391,8 +1378,9 @@ def _applier_context(walk) -> tuple:
 
 
 def run_k1(dt, system=None) -> int:
-    """Run the kernel's top session (begun by k1_pump, k1_system,
-    k1_tractor_start or THE SDK ROUTES, k1_sdk_routes.h) whole: its writes are made in the
+    """Run the kernel's top session (begun by k1_pump, StartFiring's system
+    or tractor session, or THE SDK ROUTES, k1_sdk_routes.h) whole: its
+    writes are made in the
     row only (Stage 3b: the row owns every field it writes) and its queue
     entries appended, their operands resolved through the session's applier
     context ((pins, None): the row object table; the previous context --
@@ -1421,15 +1409,6 @@ def run_k1(dt, system=None) -> int:
     return _h.combat_k1_session_run(dt, system)
 
 
-def _run_k1(system) -> int:
-    """run_k1's body (C since Stage 5b Task 2): the session run whole for
-    `system`, opening its own compute row and deferral as run_k1 does.
-    Nothing in the engine calls it any more (the frozen oracle that
-    installed over it is deleted: C runtime phase 2 hygiene Task 2 slice
-    2.1)."""
-    return _h.combat_k1_session_run(0.0, system)
-
-
 def _k1_entry(ships) -> tuple:
     """Every K1 session's start: the drain point (ruling R2), a stale
     launch cache re-pushed (M8.3: a mission swap's reset, a re-imported
@@ -1455,32 +1434,6 @@ def k1_pump(ships, dt) -> None:
         _h.combat_k2_scan_rows(ships, _kind("Object"), _KIND_SHIFT),
         dt, t, use_memo, drift)
     run_k1(dt)
-
-
-def k1_system(system, dt) -> None:
-    """WeaponSystem.StartFiring's immediate update (dt 0) as one native
-    session. A system with no Subsystem row does not fire (k1_no_fire
-    no_row, logged once). The session walk reads the parent ship's part
-    slots and, aiming at a posed target's offset, the target's: those ships
-    are resolved at the entry when the slots are stale. C since Stage 5b
-    Task 2 (run_k1's docstring)."""
-    return _h.combat_k1_session_system(system, dt)
-
-
-def k1_tractor_start(system, target, offset) -> None:
-    """TractorBeamSystem.StartFiring after its gates (fire control native
-    only, M4; k1_fire_control.h, THE TRACTOR WALK): the engage intent is
-    recorded first (`_add_target`, `_fire_held`, `_held_target`,
-    `_held_offset`, each the weapon system record's C write, which refuses
-    a non-subsystem), before the engage-range
-    check -- so the pump re-acquires when the geometry allows -- and the
-    engage itself is a native system session: the range check, the engage
-    at `offset`, the firing edge's event (an effect-queue entry, ruling
-    R8). Every write the kernel writes lands in the rows (a projector's
-    `_firing`). A system with no mirror row engages nothing (k1_no_fire
-    tractor_row, logged once). C since Stage 5b Task 2 (run_k1's
-    docstring)."""
-    return _h.combat_k1_session_tractor(system, target, offset)
 
 
 # THE SDK ROUTES (Weapon.FireDumb, Fire, CanFire; fire control native only,
@@ -1640,11 +1593,11 @@ k2_phasers = _h.combat_k2_phasers
 beam_feed = _h.combat_beam_feed_frame
 beam_feed_counts = _h.combat_beam_feed_counts
 reset_beam_feed_counts = _h.combat_beam_feed_reset_counts
-#: The beam feed's skip reasons, in order: the binding's (beam_feed.h,
-#: BeamSkip), then "view_row" (the viewed set has no Set row: nothing is
-#: drawn that frame). "blocker" drops nothing: the beam was drawn to its
-#: target's endpoint because the mirror could not answer its blocker check.
-_BEAM_SKIPS = tuple(_h.combat_beam_skip_names())
+# The beam feed's skip reasons, in order (_h.combat_beam_skip_names()): the
+# binding's (beam_feed.h, BeamSkip), then "view_row" (the viewed set has no
+# Set row: nothing is drawn that frame). "blocker" drops nothing: the beam
+# was drawn to its target's endpoint because the mirror could not answer
+# its blocker check.
 
 
 # ── The torpedo render feed (phase 6 follow-up 1b) ──────────────────────────
@@ -1669,10 +1622,10 @@ _BEAM_SKIPS = tuple(_h.combat_beam_skip_names())
 torpedo_feed = _h.combat_torpedo_feed_frame
 torpedo_feed_counts = _h.combat_torpedo_feed_counts
 reset_torpedo_feed_counts = _h.combat_torpedo_feed_reset_counts
-#: The torpedo feed's skip reasons, in order: the binding's (torpedo_feed.h,
-#: TorpedoSkip), then "duplicate" (a repeat of a torpedo listed twice) and
-#: "view_row" (the viewed set has no Set row: nothing is drawn that frame).
-_TORP_SKIPS = tuple(_h.combat_torpedo_skip_names())
+# The torpedo feed's skip reasons, in order
+# (_h.combat_torpedo_skip_names()): the binding's (torpedo_feed.h,
+# TorpedoSkip), then "duplicate" (a repeat of a torpedo listed twice) and
+# "view_row" (the viewed set has no Set row: nothing is drawn that frame).
 
 
 # ── The VFX feeds (native App layer Stage 9+10 Task D2) ─────────────────────
@@ -1682,7 +1635,8 @@ _TORP_SKIPS = tuple(_h.combat_torpedo_skip_names())
 # natively from the native VFX tables and pushed into the renderer's lists,
 # with no Python copy. An entry the Set rows' frames cannot answer (a set
 # with no Set row; a set outside the set manager; a set whose frame is
-# unresolved: Stage 11+12 Task A3) is skipped and counted (vfx_feed_counts),
+# unresolved: Stage 11+12 Task A3) is skipped and counted
+# (_h.combat_vfx_feed_counts),
 # its reason logged once; every other entry is drawn. The explosion lights
 # are built by torpedo_feed's binding (they blend with its lights) and their
 # skips counted here too. The particle emitters (Task D3,
@@ -1692,7 +1646,6 @@ _TORP_SKIPS = tuple(_h.combat_torpedo_skip_names())
 # (CC-1). The TEST-ONLY readers of both are _h.vfx_feeds_debug() and
 # _h.particles_feed_debug() (no ctx: this frame's view).
 vfx_feed = _h.combat_vfx_feed_frame
-vfx_feed_counts = _h.combat_vfx_feed_counts
 reset_vfx_feed_counts = _h.combat_vfx_feed_reset_counts
 
 

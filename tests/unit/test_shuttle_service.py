@@ -11,6 +11,7 @@ import random
 import pytest
 
 import App
+import _dauntless_host
 from engine.appc import collisions, warp_state
 from engine.core.loop import GameLoop
 from engine.systems import owners, shuttle_service as ss
@@ -55,7 +56,7 @@ def world(monkeypatch):
     # are the AI's own draws (update cadences, avoidance and warp-direction
     # searches), from the shim's unseeded system wrapper: seed it too, or
     # the run depends on what every earlier test drew.
-    ss.set_rng(random.Random(1701))
+    _dauntless_host.shuttle_set_rng(random.Random(1701))
     App.g_kSystemWrapper.SetRandomSeed(1701)
     player = _place_player("Starbase12")
     yield player
@@ -960,12 +961,12 @@ def test_the_dock_is_chosen_at_random(world):
         chosen.append(s.dock_name)
     assert set(chosen) == {"Dry Dock", "Dry Dock3"}
     # The service's own Random: the same seed, the same choices.
-    ss.set_rng(random.Random(7))
+    _dauntless_host.shuttle_set_rng(random.Random(7))
     first = []
     for _ in range(10):
         _arrive_far(s)
         first.append(s.dock_name)
-    ss.set_rng(random.Random(7))
+    _dauntless_host.shuttle_set_rng(random.Random(7))
     again = []
     for _ in range(10):
         _arrive_far(s)

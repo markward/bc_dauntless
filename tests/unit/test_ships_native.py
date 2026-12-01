@@ -293,7 +293,8 @@ def test_set_target_order_and_reentrancy():
 
     def handler(obj, evt):
         # The set index was told BEFORE the event (review M3).
-        seen.append((ship.GetTarget(), set_index.targeted_by_count(pSet, prey)))
+        seen.append((ship.GetTarget(), _h.set_index_targeted_by(
+            pSet, set_index.target_id(prey))))
         obj.CallNextHandler(evt)
 
     ship.AddPythonFuncHandlerForInstance(App.ET_TARGET_WAS_CHANGED,

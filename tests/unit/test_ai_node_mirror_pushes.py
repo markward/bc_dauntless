@@ -208,7 +208,7 @@ def test_add_ai_with_an_int_priority_never_refuses():
     p.AddAI(PlainAI(), 2.0)                 # AddAI's int(priority)
     p.AddAI(PlainAI(), True)
     assert ids(p, "ain_ais_priority") == [1, 2]
-    assert native_combat.setter_refusals().get("_ais", 0) == 0
+    assert _h.setter_refusals().get("_ais", 0) == 0
 
 
 # ── conditions ───────────────────────────────────────────────────────────────

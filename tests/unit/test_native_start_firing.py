@@ -104,7 +104,7 @@ def _scene(scenario, *more):
         w = _World(mp)
         # The part slots resolved, as after a step boundary: the K1
         # session's ship list (GetParentShip, Task 2) is then not built.
-        nc.resolve_stale_part_slots(list(w.ships))
+        _h.part_resolve_stale(list(w.ships))
         _SCENARIOS[scenario](w, mp)
         for fn in more:
             fn(w, mp)
@@ -564,7 +564,7 @@ def test_held_can_engage_still_calls_get_parent_ship():
     def build(*more):
         def b(mp):
             w = _World(mp, kinds=("Vorcha", "Galaxy"))
-            nc.resolve_stale_part_slots(list(w.ships))
+            _h.part_resolve_stale(list(w.ships))
             for fn in more:
                 fn(w, mp)
             return w
@@ -635,8 +635,8 @@ def test_entries_and_system_sessions_are_counted(scenario, session):
     fire_native_counts()["start_firing"], gated out or not; each K1 system
     session it (or anything) starts counts in ["system_session"]. The K1
     fights read these: StartFiring is a C descriptor and fire::update calls
-    the body directly, so a patch of StartFiring or nc.k1_system sees
-    neither (spec B1)."""
+    the body directly, so a patch of StartFiring sees neither (spec
+    B1)."""
     got = fire_diff.run(_scene(scenario),
               _counted(_PHASERS, _VORCHA))
     assert got["outcome"] == ("ok", [("int", 1), ("int", session)]), \

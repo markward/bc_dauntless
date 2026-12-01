@@ -85,7 +85,7 @@ def forget_row(*objs, pending_ok: bool = False) -> None:
     # The torpedo table was emptied (forget_rows): rows again for the
     # torpedoes in flight, as K3's next read would make them.
     from engine.appc import projectiles
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
 
 
 def ship_before_configure(name: str):

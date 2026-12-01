@@ -263,7 +263,7 @@ def test_a_banks_pulse_inputs_are_mirrored():
 
 def test_a_torpedos_hit_inputs_are_mirrored():
     from engine.appc import projectiles
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     t = projectiles.Torpedo()
     projectiles.register(t)
     try:

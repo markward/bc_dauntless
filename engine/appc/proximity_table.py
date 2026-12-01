@@ -138,14 +138,6 @@ def _finish_old_way(check, obj, anchor, rest, checks, ci, later_sets) -> None:
             c.Evaluate(a)
 
 
-def reusable_table():
-    """The build serial of the table the next pass reuses, or None when it
-    rebuilds: C's answer (it holds a table, no door has moved the epoch
-    since its build and App.g_kSetManager's set dict is still the one it
-    was built from). Its rows: `_h.proximity_table_rows()`."""
-    return _h.proximity_reusable_table()
-
-
 def install_pass(observe=None) -> None:
     """Register the C pass's callables as this module holds them NOW:
     `_run` and `_finish_old_way`. Called once, below. The differential

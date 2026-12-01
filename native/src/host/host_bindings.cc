@@ -5325,8 +5325,8 @@ void damage_point(const py::object& o, bool& has, dauntless::combat::Vec3& v) {
 
 // ── Instance-dict reads (K0's and K2's scans) ─────────────────────────────
 // These scans run no Python bytecode and allocate nothing GC-tracked (a
-// GC-tracked allocation can run cyclic GC, whose weakref.finalize ->
-// native_combat.unregister_handle frees mirror rows): they never BUILD an
+// GC-tracked allocation can run cyclic GC, whose finalizers free mirror
+// rows through THE DRAIN's defer_free): they never BUILD an
 // instance dict (k1_built_dict).
 
 // `o`'s instance dict, borrowed, if it already exists as a dict; nullptr
@@ -8536,7 +8536,7 @@ inline void count(Key k) { ++counts()[static_cast<std::size_t>(k)]; }
 // start_firing, every kind, gated out or not); system_session: K1 system
 // sessions begun (k1session::system). The K1 fights count StartFiring and
 // its sessions with these: the descriptor and fire::update's direct call
-// see no patch of StartFiring or nc.k1_system (B1).
+// see no patch of StartFiring (B1).
 enum class Native : int {
     target_visible_native, hidden_native, start_firing, system_session, kCount
 };
@@ -8712,10 +8712,11 @@ PyMethodDef g_row_object_def = {
 }  // namespace
 
 // ── The K1 session, natively (engine/appc/native_combat.py; Stage 5b B4) ────
-// native_combat's k1_system, k1_tractor_start, _k1_entry, run_k1 and _run_k1
-// with effect_queue.session / session_ended around the run, statement for
+// native_combat's deleted k1_system and k1_tractor_start (their bindings
+// below are called directly), _k1_entry and run_k1 with
+// effect_queue.session / session_ended around the run, statement for
 // statement (the deleted Python's effects are recorded in tests/fixtures/
-// fire_glue_vectors.json.gz, k1/*; the Python names are one-statement
+// fire_glue_vectors.json.gz, k1/*; _k1_entry and run_k1 stay one-statement
 // forwarders to the bindings below). Python is
 // called only when there is work:
 //   * the entry: RuntimeError unless `_enabled` is exactly True (configured,
@@ -8838,7 +8839,8 @@ Ref system_ships(Host& h, PyObject* sys, PyObject* members) {
     return ships;
 }
 
-// _run_k1(system): the walk's pins, the applier, the session whole.
+// The session run's body for `system`: the walk's pins, the applier, the
+// session whole.
 Ref body(Host& h, PyObject* sys) {
     Ref pins = own(PyDict_New());
     if (sys != nullptr) {   // walk.pin(system)
@@ -8914,7 +8916,7 @@ Ref run_session(PyObject* sys) {
 
 // ── The bodies ────────────────────────────────────────────────────────────
 
-// k1_system(system, dt).
+// combat_k1_session_system(system, dt).
 void system(PyObject* sys, double dt) {
     // THE MAIN-THREAD RULE first (CPA-53; final review I1): the system
     // session count, a row-less system's no-fire count and once line, and
@@ -8937,7 +8939,7 @@ void system(PyObject* sys, double dt) {
     run_session(sys);
 }
 
-// k1_tractor_start(system, target, offset).
+// combat_k1_session_tractor(system, target, offset).
 void tractor_start(PyObject* sys, PyObject* target, PyObject* offset) {
     const nativectx::Scope scope(nativectx::kEngine);
     Host& h = host();
@@ -9316,14 +9318,19 @@ PyObject* entry_fn(PyObject*, PyObject* ships) {
 PyMethodDef system_def = {
     "combat_k1_session_system",
     cxx_errors::meth<&system_fn>(), METH_FASTCALL,
-    "combat_k1_session_system(system, dt): native_combat.k1_system's body (its deleted "
-    "Python's effects: tests/fixtures/fire_glue_vectors.json.gz): StartFiring's immediate "
-    "update as one session."};
+    "combat_k1_session_system(system, dt): WeaponSystem.StartFiring's immediate update "
+    "(dt 0) as one session (the deleted Python's effects: tests/fixtures/"
+    "fire_glue_vectors.json.gz). A system with no Subsystem row does not fire (k1_no_fire "
+    "no_row, logged once); the ships whose part slots the walk reads are resolved at the "
+    "entry when stale."};
 PyMethodDef tractor_def = {
     "combat_k1_session_tractor",
     cxx_errors::meth<&tractor_fn>(), METH_FASTCALL,
-    "combat_k1_session_tractor(system, target, offset): native_combat.k1_tractor_start's "
-    "body: the engage intent written, then the engage session."};
+    "combat_k1_session_tractor(system, target, offset): TractorBeamSystem.StartFiring "
+    "after its gates: the engage intent written (refusing a non-subsystem), then the "
+    "engage as one system session (the range check, the engage at `offset`, the firing "
+    "edge's event). A system with no row engages nothing (k1_no_fire tractor_row, logged "
+    "once)."};
 PyMethodDef run_def = {
     "combat_k1_session_run",
     cxx_errors::meth<&run_fn>(),
@@ -17371,7 +17378,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     // TEST-ONLY: the render interpolation twins (dauntless/interp_buffer.h),
     // so tests/host/test_native_interp_twin.py can pin them against the
-    // deleted Python lerp's and handover_smoother.py's recorded answers
+    // deleted Python lerp's and handover smoother's recorded answers
     // (tests/fixtures/transform_buffer_vectors.json.gz) element for element.
     m.def("_test_only_interp_lerp",
           [](const std::array<double, 3>& prev_pos,
@@ -21104,8 +21111,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (g_dust_pass) g_dust_pass->set_density(count);
           },
           py::arg("count"),
-          "Reseed the dust particle buffer with `count` particles "
-          "(clamped to [0, 50000]).");
+          "TEST-ONLY (no engine caller since renderer.set_dust_density "
+          "went; tests/host/test_dust_bindings.py): reseed the dust "
+          "particle buffer with `count` particles (clamped to [0, 50000]).");
 
     m.def("model_aabb",
           [](scenegraph::ModelHandle h)
@@ -24772,10 +24780,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               "reset_defensive_cloak_state: every row's controller state "
               "cleared.");
-        m.def("combat_defensive_cloak_tracked",
-              [] { return cb::mirror().defensive_tracked(); },
-              "The Object handles on the controller's tracked list (rows "
-              "that held state at their last write; tests).");
         // ── The warp-state step (warp_in_step.h; native App layer Stage 4d
         // Task 5) ─────────────────────────────────────────────────────────
         // warp_state.tick_warp_states at gl.warp_states: the warp_active
@@ -25915,7 +25919,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "set left); _END drops the walk.");
         m.def("combat_subsys_run",
               [](const std::optional<std::vector<std::int64_t>>& given,
-                 double dt, py::object dmg_ctx, bool articulate) {
+                 double dt, py::object dmg_ctx) {
                   // THE MAIN-THREAD RULE first (CPA-53; final review m2).
                   dauntless::host::store_offmain::require_main("combat_subsys_run");
                   // None: the set the stage's roster reached
@@ -25934,8 +25938,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   // below are CPython and keep the GIL.
                   cb::SubsystemSession s = released_compute(
                       ComputeSite::Subsystems, [&] {
-                          return cb::subsystems::run(cb::mirror(), ships, dt,
-                                                     articulate);
+                          return cb::subsystems::run(cb::mirror(), ships, dt);
                       });
                   // THE ENTRIES, in walk order: their state is already in
                   // the mirror (the rows own it), so they are queued now,
@@ -25967,14 +25970,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return s;
               },
               py::arg("ships"), py::arg("dt"), py::arg("dmg_ctx"),
-              py::arg("articulate") = true,
               "One subsystem stage over `ships` (Object handles in roster "
               "order, -1 for a ship with no row; None: the set the stage's "
               "native roster reached, combat_subsys_roster) for a tick of "
-              "`dt`: the "
-              "whole walk (each ship's articulation piece last; "
-              "`articulate=False` leaves it out -- the frozen oracle's arm "
-              "only), its entries appended to the effect queue in walk "
+              "`dt`: the whole walk (each ship's articulation piece last), "
+              "its entries appended to the effect queue in walk "
               "order, then the repair piece's condition entries queued "
               "under `dmg_ctx` (native_combat._dmg_context()); the rows "
               "already own the condition values (Stage 3d).");
@@ -27831,17 +27831,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("emit_reg"), py::arg("refresh"),
               py::arg("detached"), py::arg("python_body"), py::arg("warp_of"),
               py::arg("record") = py::none());
-        // Test only: set an instance's severed structure-part mask, as the
-        // renderer's part severance does (Instance::severed_parts).
-        m.def("render_feed_test_set_severed",
-              [](scenegraph::InstanceId id, std::uint32_t mask) {
-                  auto* inst = g_world.get(id);
-                  if (inst == nullptr)
-                      throw py::value_error("render_feed_test_set_severed: "
-                                            "no such instance");
-                  inst->severed_parts = mask;
-              },
-              py::arg("iid"), py::arg("mask"));
         // The per-category light budget (torpedo_feed.h budget_lights) +
         // set_dynamic_lights, with the explosion and torpedo groups the
         // lights the combat_torpedo_feed just before this call built (the

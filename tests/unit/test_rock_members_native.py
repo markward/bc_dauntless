@@ -78,10 +78,11 @@ def test_the_members_park_with_the_record():
     ("rock_test_set_generation", (2,)),
 ])
 def test_the_writers_refuse_off_main_first(monkeypatch, name, args):
-    from tests.unit.test_ab2_task12_offmain import _off_main
+    from tests.helpers import main_thread
     rock = _make(App.GENUS_ASTEROID)
     before = (rock_members.family(rock), rock_members.generation(rock))
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError) as e:
             getattr(_h, name)(rock, *args)
         # The thread first: refused before the arguments are looked at.

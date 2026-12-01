@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 4):** `native_combat.k1_system` is deleted (slice 4.3): StartFiring's C runs the system session directly; its binding is `_dauntless_host.combat_k1_session_system`.
+
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** there is no `DAUNTLESS_NATIVE_AUDIT` audit mode (T20 slice 20-A) and no descriptor (slice 20-G1): every weapon field below is a member of the subsystem's native record.
 
 > **Superseded in part (2026-11-22, C runtime phase 2 Task 11c slice 3):** TorpedoAmmoType is native (`native/src/host/ammo_native.{h,cc}`): its counts (`_unlimited`, `_available`, `_max_torpedoes`) are its Ammo row's, or its parked record's (`native_base::Object::ammo_parked`) while it has none, and its App methods are C (`methods/weapon.def`). The three `OwnedScalar` descriptors are deleted; native readers of `_unlimited` (the launch, the fire gates, startfire's fallback) read the record through `ammo::unlimited`.

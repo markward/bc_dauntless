@@ -235,7 +235,7 @@ def test_mount_matches_subsystem_world_position(scene):
     mid = 0
     for _ in range(120):
         step_articulation(bop, DT)
-        nc.resolve_stale_part_slots([bop])
+        _h.part_resolve_stale([bop])
         if _h.part_posed_flag(bop):
             moved += _compare_mounts(bop, subs)
             mid += bool(articulation.transitions_of(bop))
@@ -250,7 +250,7 @@ def test_mount_matches_subsystem_world_position(scene):
             part_severance.sever(bop, None, rng.choice(WINGS))
             assert any(e[3] for e in _row(bop)["part_poses"])
             detached_cases += 1
-        nc.resolve_stale_part_slots([bop])
+        _h.part_resolve_stale([bop])
         # One random subsystem per case (every one on a tenth of them).
         pick = subs if case % 10 == 0 else [rng.choice(subs)]
         moved += _compare_mounts(bop, pick)
@@ -278,7 +278,7 @@ def test_identity_mount_keeps_negative_zero(scene):
             bop, {WINGS[0]: ident,
                   WINGS[1]: part_pose.hinge_pose((0.0, 0.0, 0.0),
                                                  (1.0, 0.0, 0.0), 15.0)})
-        nc.resolve_stale_part_slots([bop])
+        _h.part_resolve_stale([bop])
         assert _row(sub)["part_slot"] == 0          # on the identity wing
         want = ma.mount(sub, None)
         assert all(math.copysign(1.0, c) == -1.0
@@ -299,7 +299,7 @@ def test_target_offset_is_the_recorded_offset(scene):
     rng = random.Random(SEED + 1)
     mounts = _mounted(bop)
     articulation.force_pose(bop, "cruise")
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     on_wing = [(s, p) for s, p in mounts if _row(s)["part_slot"] >= 0]
     assert mounts and on_wing
     moved = scaled = unposed = 0
@@ -316,7 +316,7 @@ def test_target_offset_is_the_recorded_offset(scene):
             if sever:
                 part_severance.sever(bop, None, rng.choice(WINGS))
             bop.SetScale(scale)
-            nc.resolve_stale_part_slots([bop])
+            _h.part_resolve_stale([bop])
             sub, point = rng.choice(on_wing if rng.random() < 0.7
                                     else mounts)
             want = ma.offset(bop, sub)
@@ -364,7 +364,7 @@ def test_scaled_posed_target_poses_before_scale(scene):
     bop, _galaxy = scene
     articulation.force_pose(bop, "cruise")
     bop.SetScale(3.0)
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     sub, point = next((s, p) for s, p in _mounted(bop)
                       if _row(s)["part_slot"] >= 0)
     want = ma.offset(bop, sub)
@@ -397,7 +397,7 @@ def test_non_mount_offset_on_posed_target_is_body_point(scene):
     articulation.force_pose(bop, "cruise")
     _place(random.Random(SEED + 3), bop)
     bop.SetScale(1.5)
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     picks = [_wing_pick(bop, w, f) for w in WINGS
              for f in ((0.5, 0.5, 0.5), (0.25, 0.75, 0.5))]
     for p in picks:
@@ -424,7 +424,7 @@ def test_mount_on_posed_part_still_follows_pose(scene):
     bop, _galaxy = scene
     articulation.force_pose(bop, "cruise")
     _place(random.Random(SEED + 4), bop)
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     on_wing = [(s, p) for s, p in _mounted(bop) if _row(s)["part_slot"] >= 0]
     assert on_wing
     moved = 0
@@ -449,7 +449,7 @@ def test_near_mount_offset_is_plain_point(scene):
     plain point in both copies (native no longer hands it back)."""
     bop, _galaxy = scene
     articulation.force_pose(bop, "cruise")
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     sub, point = next((s, p) for s, p in _mounted(bop)
                       if _row(s)["part_slot"] >= 0)
     near = (point[0] + 1e-6, point[1], point[2])
@@ -482,18 +482,18 @@ def test_stale_slot_raises_part_stale(scene):
     # Never resolved: every slot is stamped 0.
     with pytest.raises(ValueError, match="part_stale"):
         _h.combat_test_mount_position(_slot(sub), -1)
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     _h.combat_test_mount_position(_slot(sub), -1)
     _h.combat_test_target_offset_world(_slot(bop), point, _slot(sub))
     # A trigger bumps the generation: stale until re-resolved.
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     with pytest.raises(ValueError, match="part_stale"):
         _h.combat_test_mount_position(_slot(sub), -1)
     with pytest.raises(ValueError, match="part_stale"):
         _h.combat_test_target_offset_world(_slot(bop), point, _slot(sub))
     # The mount memo keeps nothing from a throw.
     assert _h.combat_test_mount_memo_size() == 0
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     want = ma.mount(sub, None)
     assert _hx(_h.combat_test_mount_position(_slot(sub), -1)) == _hx(want)
 
@@ -503,7 +503,7 @@ def test_slot_past_the_table_raises_part_stale(scene):
     once posed again, an index past the table never reads blindly."""
     bop, _galaxy = scene
     articulation.force_pose(bop, "cruise")
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     sub, _point = next((s, p) for s, p in _mounted(bop)
                        if _row(s)["part_slot"] >= 0)
     # The table emptied under the slots (the TEST-ONLY pose-table push with
@@ -577,9 +577,9 @@ def test_the_production_mount_is_the_recorded_mount(scene):
     for case in range(300):
         _place(rng, bop)
         _pose_wings(rng, bop)
-        nc.resolve_stale_part_slots([bop])
+        _h.part_resolve_stale([bop])
         if case % 2:
-            nc.bump_part_gen()                    # every slot stale: the port
+            _h.part_bump_gen()                    # every slot stale: the port
         sub = rng.choice(subs)
         for ship_arg in (None, bop):
             want = ma.world(sub, ship_arg)
@@ -624,7 +624,7 @@ def test_an_unencodable_pose_table_is_counted_and_the_port_answers(
     # reads part_pose.IDENTITY for it, so with IDENTITY broken every push
     # fails (a real case (2), not a one-off test push).
     art_members.put(bop, poses={WINGS[0]: _rand_pose(rng)})
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     h = _h.handle_of(bop)
     names = tuple(_h.part_pose_names(bop))
     with monkeypatch.context() as mp:
@@ -655,8 +655,8 @@ def test_a_mount_read_holds_nothing_a_collection_can_change(scene, which):
     rng = random.Random(SEED + 600)
     _place(rng, bop)
     _pose_wings(rng, bop)
-    nc.resolve_stale_part_slots([bop])
-    nc.bump_part_gen()                            # the port: getters, allocations
+    _h.part_resolve_stale([bop])
+    _h.part_bump_gen()                            # the port: getters, allocations
     subs = _walk(bop)
     sub, other = subs[1], subs[-1]
     loc = TGPoint3(12.0, -7.0, 4.5)

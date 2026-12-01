@@ -798,7 +798,7 @@ void articulation_piece(SubsystemSession& s, Mirror& m, size_t i) {
 }  // namespace
 
 SubsystemSession run(Mirror& m, std::span<const int64_t> ship_handles,
-                     double dt, bool articulate) {
+                     double dt) {
     SubsystemSession s;
     s.ships.assign(ship_handles.begin(), ship_handles.end());
     s.dt = dt;
@@ -817,7 +817,7 @@ SubsystemSession run(Mirror& m, std::span<const int64_t> ship_handles,
         power_piece(s, m, i);
         cloak_piece(s, m, i);
         repair_piece(s, m, i);
-        if (articulate) articulation_piece(s, m, i);
+        articulation_piece(s, m, i);
     }
     return s;
 }

@@ -134,12 +134,6 @@ class NativeTransformStore:
         return self._h.transform_proximity_report(anchors, objects, r2, want,
                                                   start)
 
-    def sweep_candidates(self, starts, seg_lens, skips, centres, bounds) -> list:
-        """sweep_candidates: Buffers cross as they
-        are (array("d") x4 and array("i"))."""
-        return self._h.transform_sweep_candidates(starts, seg_lens, skips,
-                                                  centres, bounds)
-
 
 _STORE = None
 

@@ -33,18 +33,17 @@ def test_configure_pushes_the_part_generation_under_its_new_name():
     pushed at configure (`_push_mirror_state`) through combat_push_part_gen,
     the engine-called binding renamed off the generic combat_set_ prefix."""
     assert not hasattr(_h, "combat_set_part_gen")
-    nc.bump_part_gen()
-    nc.bump_part_gen()
+    _h.part_bump_gen()
+    _h.part_bump_gen()
     _h.combat_clear()                       # the mirror's own state emptied
     nc.configure({})
     assert _h.combat_part_gen() == nc.part_gen() > 1
 
 
 def test_the_names_are_the_c_entries_and_the_python_state_is_gone():
-    """CC-1: part_gen and bump_part_gen stay bound to the C entries; the
-    module state and the transitions it held are gone."""
+    """CC-1: part_gen stays bound to the C entry; the module state and the
+    transitions it held are gone."""
     assert nc.part_gen is _h.part_gen
-    assert nc.bump_part_gen is _h.part_bump_gen
     for gone in ("_part_gen", "_slot_names", "_resolved_gen", "_part_pending",
                  "_part_leafed", "_part_swept", "_part_epoch",
                  "_forget_part_caches", "_part_mark", "_part_registered",
@@ -60,20 +59,20 @@ def test_the_generation_is_counted_before_configure_and_pushed_by_it():
         assert _h.combat_part_gen() == 1        # the cleared mirror's
         gen = nc.part_gen()
         assert gen > 1
-        nc.bump_part_gen()
+        _h.part_bump_gen()
         assert nc.part_gen() == gen + 1
         assert _h.test_part_state()["gen"] == gen + 1
         assert _h.combat_part_gen() == 1        # not pushed
     finally:
         nc.configure({})
     assert _h.combat_part_gen() == nc.part_gen()
-    nc.bump_part_gen()                          # live: pushed at once
+    _h.part_bump_gen()                          # live: pushed at once
     assert _h.combat_part_gen() == nc.part_gen()
 
 
 def test_a_bump_moves_the_generation_and_the_epoch():
     st = _h.test_part_state()
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     after = _h.test_part_state()
     assert (after["gen"], after["epoch"]) == (st["gen"] + 1, st["epoch"] + 1)
 
@@ -174,7 +173,7 @@ def test_clear_resolved_makes_a_resolved_ship_stale_again():
     again")."""
     ship = _leafed("Stamped")
     h = handle_of(ship)
-    nc.resolve_stale_part_slots([ship])
+    _h.part_resolve_stale([ship])
     assert _h.test_part_state()["resolved"].get(h) == nc.part_gen()
     st = _h.test_part_state()
     _h.test_part_state(clear_resolved=True)
@@ -408,9 +407,6 @@ def _spy(monkeypatch, module, name, see):
 
 
 def test_the_c2_names_are_the_c_bodies():
-    assert nc.push_posed_parts is _h.part_push_posed
-    assert nc.resolve_part_slots is _h.part_resolve
-    assert nc.push_mount_order is _h.part_push_mount_order
     for gone in ("_posed_flag", "_leaf_learned", "_repush_leaf_table",
                  "_leaf_known", "_pose_names", "_pose_table",
                  "_push_pose_table", "_slot_subsystems", "_part_slot",
@@ -444,7 +440,7 @@ def test_push_posed_writes_the_flag_before_the_table(monkeypatch):
     log = _spy(monkeypatch, "engine.appc.hull_bounds", "sync_native_pieces",
                lambda s, n: (_h.combat_dump(h)["has_posed_parts"],
                              len(_h.combat_dump(h)["part_poses"]), n))
-    nc.push_posed_parts(ship)
+    _h.part_push_posed(ship)
     names = _h.part_pose_names(ship)
     assert log == [(1, len(names), names)]
 
@@ -481,10 +477,10 @@ def test_a_resolution_reads_the_generation_after_its_push():
     bumps the generation; the slots and the stamp are the NEW generation's
     (`gen` is read after the push)."""
     ship, h = _rigged_with_hull()
-    nc.resolve_stale_part_slots([ship])
+    _h.part_resolve_stale([ship])
     _h.test_part_state(set_slot_names={h: ("another", "order")})
     gen = nc.part_gen()
-    nc.resolve_part_slots(ship)
+    _h.part_resolve(ship)
     assert nc.part_gen() == gen + 1
     st = _h.test_part_state()
     assert st["resolved"][h] == gen + 1 and h not in st["pending"]
@@ -499,17 +495,17 @@ def test_a_bump_during_the_resolution_leaves_the_ship_unstamped(
     from inside physical_parents.property_of, called by name) leaves the
     ship pending and unstamped."""
     ship, h = _rigged_with_hull()
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     _h.test_part_state(add_pending=h)
     bumped = []
 
     def see(sub):
         if not bumped:
             bumped.append(nc.part_gen())
-            nc.bump_part_gen()
+            _h.part_bump_gen()
         return None
     _spy(monkeypatch, "engine.appc.physical_parents", "property_of", see)
-    nc.resolve_part_slots(ship)
+    _h.part_resolve(ship)
     st = _h.test_part_state()
     assert bumped and st["resolved"].get(h) != nc.part_gen()
     assert h in st["pending"]
@@ -520,7 +516,7 @@ def test_a_resolution_with_no_leaf_drops_the_pending_handle():
     ship = ShipClass()
     h = handle_of(ship)
     _h.test_part_state(add_pending=h)
-    nc.resolve_part_slots(ship)
+    _h.part_resolve(ship)
     assert h not in _h.test_part_state()["pending"]
 
 
@@ -529,13 +525,13 @@ def test_the_mount_order_is_read_before_it_is_pushed_then_the_bump(
     """push_mount_order: the order read (engine.core.ids.implements by name
     for each subsystem), pushed, the ship's stamp dropped, THEN the bump."""
     ship, h = _rigged()
-    nc.resolve_stale_part_slots([ship])
+    _h.part_resolve_stale([ship])
     gen, pushes = nc.part_gen(), _h.test_part_state()["mount_pushes"]
     log = _spy(monkeypatch, "engine.core.ids", "implements",
                lambda obj, name: (nc.part_gen(),
                                   _h.test_part_state()["resolved"].get(h),
                                   _h.test_part_state()["mount_pushes"]))
-    nc.push_mount_order(ship)
+    _h.part_push_mount_order(ship)
     assert log and set(log) == {(gen, gen, pushes)}
     st = _h.test_part_state()
     assert st["gen"] == gen + 1 and h not in st["resolved"]
@@ -799,7 +795,6 @@ def test_push_art_detached_checks_the_thread_before_its_handle():
 # ── THE SWEEP (commit C3) ───────────────────────────────────────────────────
 
 def test_the_sweep_is_the_c_entry_and_the_python_scan_is_gone():
-    assert nc.resolve_stale_part_slots is _h.part_resolve_stale
     for gone in ("part_tx_epoch", "part_tx_stale_ships", "part_tx_resolved",
                  "part_tx_sweep_end", "combat_part_stale_ships"):
         assert not hasattr(_h, gone), gone
@@ -811,30 +806,30 @@ def test_a_ship_listed_twice_is_resolved_once(monkeypatch):
     first entry's resolution stamped is passed over."""
     from tests.helpers import driver_hooks
     ship, h = _rigged_with_hull("Twice")
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     seen = []
-    real = nc.resolve_part_slots
+    real = _h.part_resolve
 
     def spy(s):
         seen.append(s)
         return real(s)
     driver_hooks.hook(monkeypatch, "parts.resolve", spy)
-    nc.resolve_stale_part_slots([ship, ship])
+    _h.part_resolve_stale([ship, ship])
     assert seen == [ship]
     assert _h.test_part_state()["resolved"][h] == nc.part_gen()
 
 
 def test_the_sweep_takes_any_iterable_as_a_list():
     ship, h = _rigged_with_hull("Iterable")
-    nc.bump_part_gen()
-    nc.resolve_stale_part_slots(iter([ship]))
+    _h.part_bump_gen()
+    _h.part_resolve_stale(iter([ship]))
     assert _h.test_part_state()["resolved"][h] == nc.part_gen()
 
 
 def test_the_drivers_count_each_resolve_and_the_k1_entry_its_own():
     """test_part_resolve_sites counts each native driver's step-boundary
     resolve: the K1 entry's (made only when parts are stale) among them."""
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     before = _h.test_part_resolve_sites()
     nc._k1_entry([])
     after = _h.test_part_resolve_sites()
@@ -853,12 +848,12 @@ def test_a_driver_resolve_is_interposed_and_a_direct_call_is_not(
 
     def spy(ships):
         calls.append(list(ships))
-        return nc.resolve_stale_part_slots(ships)
+        return _h.part_resolve_stale(ships)
     driver_hooks.hook(monkeypatch, "parts.resolve_stale", spy)
-    nc.bump_part_gen()
-    nc.resolve_stale_part_slots([])
+    _h.part_bump_gen()
+    _h.part_resolve_stale([])
     assert calls == []
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     nc._k1_entry([])
     assert calls == [[]]
 
@@ -876,7 +871,7 @@ def test_a_resolve_sites_read_is_the_record_before_any_python_runs():
     def resolve_meanwhile(phase, _info):
         if phase == "start" and not ran:
             ran.append(phase)
-            nc.bump_part_gen()
+            _h.part_bump_gen()
             nc._k1_entry([])           # the K1 entry's counter moves
 
     was_enabled, threshold = gc.isenabled(), gc.get_threshold()
@@ -904,17 +899,17 @@ def test_the_sweep_checks_the_thread_before_its_early_out():
     """The sweep's thread check is its FIRST statement: off the main thread
     it refuses even when nothing is stale (its early out would have
     returned; the Python sweep returned there, with no check)."""
-    nc.resolve_stale_part_slots([])                  # the generation swept
+    _h.part_resolve_stale([])                  # the generation swept
     for h in list(_h.test_part_state()["pending"]):
         _h.test_part_state(discard_pending=h)
     st = _h.test_part_state()
     assert st["swept"] == st["gen"] and st["pending"] == set()
-    nc.resolve_stale_part_slots([])                  # nothing stale: a no-op
+    _h.part_resolve_stale([])                  # nothing stale: a no-op
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
                            match="^resolve_stale_part_slots: off the main thread"):
-            nc.resolve_stale_part_slots([])
+            _h.part_resolve_stale([])
     finally:
         _h.test_set_main_ident(None)
 

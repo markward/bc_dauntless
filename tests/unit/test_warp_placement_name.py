@@ -69,60 +69,6 @@ def test_warp_button_placement_name_roundtrips():
     assert b.GetPlacementName() == "PlayerSpecialStart"
 
 
-# ── Lookup: destination module -> the menu that owns it ──────────────────────
-
-def _course_tree():
-    """The Set Course subtree shape HelmMenuHandlers builds: a menu of
-    per-system SortedRegionMenus, each carrying its destination module."""
-    root = SortedRegionMenu_CreateW("Set Course")
-    sb12 = SortedRegionMenu_CreateW("Starbase 12", "Systems.Starbase12.Starbase12")
-    vesuvi = SortedRegionMenu_CreateW("Vesuvi", "Systems.Vesuvi.Vesuvi")
-    root.AddChild(sb12)
-    root.AddChild(vesuvi)
-    return root, sb12, vesuvi
-
-
-def test_placement_lookup_finds_the_menu_for_a_destination_module():
-    root, sb12, _vesuvi = _course_tree()
-    sb12.SetPlacementName("PlayerSpecialStart")
-    assert warp.placement_name_for_destination(
-        "Systems.Starbase12.Starbase12", root) == "PlayerSpecialStart"
-
-
-def test_placement_lookup_is_per_destination_not_global():
-    """Overriding one system must not move the arrival point of another."""
-    root, sb12, _vesuvi = _course_tree()
-    sb12.SetPlacementName("PlayerSpecialStart")
-    assert warp.placement_name_for_destination(
-        "Systems.Vesuvi.Vesuvi", root) == DEFAULT
-
-
-def test_placement_lookup_searches_nested_region_menus():
-    """LinkMenuToPlacement takes a region as well as a system
-    (GetSystemOrRegionMenu), so the owning menu can be one level down."""
-    root = SortedRegionMenu_CreateW("Set Course")
-    system = SortedRegionMenu_CreateW("Vesuvi", "Systems.Vesuvi.Vesuvi")
-    region = SortedRegionMenu_CreateW("Vesuvi 4", "Systems.Vesuvi.Vesuvi4")
-    region.SetPlacementName("PlayerEnterVesuvi4")
-    system.AddChild(region)
-    root.AddChild(system)
-    assert warp.placement_name_for_destination(
-        "Systems.Vesuvi.Vesuvi4", root) == "PlayerEnterVesuvi4"
-
-
-def test_placement_lookup_falls_back_to_default_for_unknown_module():
-    root, _sb12, _vesuvi = _course_tree()
-    assert warp.placement_name_for_destination("Systems.Nowhere.Nowhere",
-                                               root) == DEFAULT
-
-
-def test_placement_lookup_tolerates_no_course_menu():
-    """Before the bridge builds its menus there is nothing to search; the warp
-    must still work off the default rather than raise."""
-    assert warp.placement_name_for_destination("Systems.Vesuvi.Vesuvi",
-                                               None) == DEFAULT
-
-
 # ── execute_warp honours the button ──────────────────────────────────────────
 
 class _RecordingSequence:

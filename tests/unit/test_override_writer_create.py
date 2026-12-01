@@ -6,6 +6,7 @@ exist, and the override block is skipped. An articulated part is new, so
 without this the whole feature writes files that do nothing.
 """
 from engine.appc import hardpoint_override_writer as w
+from tests.helpers import override_source
 
 
 def test_a_part_edit_emits_a_find_or_CREATE_block():
@@ -39,5 +40,5 @@ def test_a_part_edit_round_trips_through_read_models():
     w.set_part(models, "birdofprey", "left wing",
                [("SetStateAngle", ("cruise", 45.0))])
     text = w.emit(models)
-    again = w.read_models_from_source(text)
+    again = override_source.read_models_from_source(text)
     assert "left wing" in again.get("birdofprey", {}).get("__parts__", {})

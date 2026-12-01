@@ -176,12 +176,12 @@ Ref tick_ships_now() {
     return ships;
 }
 
-// The torpedo table made current (_k3_table_current: torpedo_table_current's
-// body, its own main-thread check included). A raw C-API body called
-// directly, outside its cxx_errors::meth trampoline: its C++ exceptions reach
-// the nearest boundary, the calling binding's pybind11 m.def, whose
-// translator is the one the trampoline would use (as k3_walk's
-// py_rows_objects / expire_torpedo below).
+// The torpedo table made current (torpedo_table_current's body, its own
+// main-thread check included). A raw C-API body called directly, outside
+// its cxx_errors::meth trampoline: its C++ exceptions reach the nearest
+// boundary, the calling binding's pybind11 m.def, whose translator is the
+// one the trampoline would use (as k3_walk's py_rows_objects /
+// expire_torpedo below).
 void table_current() {
     own(dauntless::host::torpedoes::reg::py_table_current(nullptr, nullptr));
 }

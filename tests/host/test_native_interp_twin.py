@@ -2,8 +2,8 @@
 
 `dauntless::lerp_pose` must match the deleted Python `lerp_transform`
 (tests/helpers/transform_buffer_oracle.py, deleted since) and
-`dauntless::HandoverBlend` the Python `HandoverSmoother`
-(tests/helpers/handover_smoother.py, its lerp then the deleted one) element
+`dauntless::HandoverBlend` the deleted Python handover smoother
+(tests/helpers/handover_smoother.py, which keeps only its window) element
 for element (|native - python| <= 1e-12), on random poses
 and on every degenerate input `tests/unit/test_interpolate.py` pins. The
 Python answers were recorded as tests/fixtures/transform_buffer_vectors.json.gz

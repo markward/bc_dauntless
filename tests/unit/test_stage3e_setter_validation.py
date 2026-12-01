@@ -203,7 +203,7 @@ def test_a_ship_setter_refuses_and_changes_nothing(case, row):
     assert (h is not None) == row
     before = _snap(getattr(ship, getter)())
     dump = repr(_h.combat_dump(h)) if row else None
-    refusals = nc.setter_refusals()
+    refusals = _h.setter_refusals()
     with pytest.raises(err) as info:
         getattr(ship, setter)(bad)
     assert type(info.value) is err
@@ -215,7 +215,7 @@ def test_a_ship_setter_refuses_and_changes_nothing(case, row):
     if counted is not None:
         want[counted] = want.get(counted, 0) + 1
         assert counted in str(info.value)
-    assert nc.setter_refusals() == want
+    assert _h.setter_refusals() == want
 
 
 # (test_a_total_encoding_validates_before_any_write left with C runtime

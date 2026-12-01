@@ -39,7 +39,7 @@ def _reset():
 def live():
     """The mirror live, with a clean (rebuilt) torpedo table."""
     nc.configure({})
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     yield
     nc.reset()
 

@@ -17,6 +17,15 @@ The scene (tests/helpers/row_order_scene.py) runs in a fresh interpreter:
 in this process the values would depend on every test that ran before. A
 difference here is a moved handle order: it is not re-recorded to make the
 test pass (spec §10: a moved order is a stop, Mark rules).
+
+The literals were re-recorded ONCE, on 2026-12-01, by Mark's ruling, when
+the scene began controlling the cyclic collector (``gc.collect();
+gc.disable()`` before it builds anything). A freed ship is a reference
+cycle, so the order its rows die in, and so the free lists' order, had
+been decided by when the collector last ran: import allocation counts and
+.pyc cache state moved it with no change to registration. The values that
+re-record changed are the C ship's property templates, three of its
+weapon systems, and the rows that carry them.
 """
 import json
 import os
@@ -81,8 +90,8 @@ EXPECTED = {
             ('Cond', 504403158265495552), ('C', 8589934593), ('C/Sensors', 72057602627862532),
             ('C/Impulse', 72057602627862528), ('C/Shields', 72057602627862530),
             ('C/Power', 72057602627862531), ('C/Hull', 72057602627862537),
-            ('C/prop:Mass', 144115196665790465), ('C/prop:Hull', 144115196665790468),
-            ('C/prop:Shields', 144115196665790466), ('C/prop:Sensors', 144115196665790469),
+            ('C/prop:Mass', 144115196665790468), ('C/prop:Hull', 144115196665790466),
+            ('C/prop:Shields', 144115196665790465), ('C/prop:Sensors', 144115196665790469),
             ('C/prop:Power', 144115196665790467), ('C/prop:Impulse', 144115196665790464),
             ('Loose2', 8589934595), ('LooseSub2', 72057602627862550),
             ('Ammo2', 360287978779574272),
@@ -100,13 +109,13 @@ EXPECTED = {
             ('B/prop:Impulse', 144115188075855883), ('B/Hull', 72057594037927957),
             ('LooseProp', 144115188075855884), ('AI', 432345564227567616),
             ('Cond', 504403158265495552), ('C', 8589934593),
-            ('~TorpedoSystem', 72057602627862538), ('~PhaserSystem', 72057602627862536),
-            ('~PulseWeaponSystem', 72057602627862535), ('~TractorBeamSystem', 72057602627862533),
+            ('~TorpedoSystem', 72057602627862536), ('~PhaserSystem', 72057602627862535),
+            ('~PulseWeaponSystem', 72057602627862538), ('~TractorBeamSystem', 72057602627862533),
             ('C/Sensors', 72057602627862532), ('C/Impulse', 72057602627862528),
             ('~WarpEngineSubsystem', 72057602627862529), ('C/Shields', 72057602627862530),
             ('C/Power', 72057602627862531), ('~RepairSubsystem', 72057602627862534),
-            ('C/prop:Mass', 144115196665790465), ('C/prop:Hull', 144115196665790468),
-            ('C/prop:Shields', 144115196665790466), ('C/prop:Sensors', 144115196665790469),
+            ('C/prop:Mass', 144115196665790468), ('C/prop:Hull', 144115196665790466),
+            ('C/prop:Shields', 144115196665790465), ('C/prop:Sensors', 144115196665790469),
             ('C/prop:Power', 144115196665790467), ('C/prop:Impulse', 144115196665790464),
             ('C/Hull', 72057602627862537), ('Loose2', 8589934595),
             ('LooseSub2', 72057602627862550), ('Ammo2', 360287978779574272),
@@ -124,8 +133,8 @@ EXPECTED = {
             ('Cond', 504403158265495552), ('C', 8589934594), ('C/Sensors', 72057602627862545),
             ('C/Impulse', 72057602627862544), ('C/Shields', 72057602627862543),
             ('C/Power', 72057602627862542), ('C/Hull', 72057602627862541),
-            ('C/prop:Mass', 144115196665790465), ('C/prop:Hull', 144115196665790468),
-            ('C/prop:Shields', 144115196665790466), ('C/prop:Sensors', 144115196665790469),
+            ('C/prop:Mass', 144115196665790468), ('C/prop:Hull', 144115196665790466),
+            ('C/prop:Shields', 144115196665790465), ('C/prop:Sensors', 144115196665790469),
             ('C/prop:Power', 144115196665790467), ('C/prop:Impulse', 144115196665790464),
             ('Loose2', 17179869185), ('LooseSub2', 72057602627862540),
             ('Ammo2', 360287987369508864),
@@ -135,8 +144,8 @@ EXPECTED = {
             ('B/prop:Shields', 144115188075855880), ('B/prop:Sensors', 144115188075855881),
             ('B/prop:Power', 144115188075855882), ('B/prop:Impulse', 144115188075855883),
             ('LooseProp', 144115188075855884), ('AI', 432345564227567616),
-            ('Cond', 504403158265495552), ('C/prop:Mass', 144115196665790465),
-            ('C/prop:Hull', 144115196665790468), ('C/prop:Shields', 144115196665790466),
+            ('Cond', 504403158265495552), ('C/prop:Mass', 144115196665790468),
+            ('C/prop:Hull', 144115196665790466), ('C/prop:Shields', 144115196665790465),
             ('C/prop:Sensors', 144115196665790469), ('C/prop:Power', 144115196665790467),
             ('C/prop:Impulse', 144115196665790464), ('Set', 216172790703718401),
             ('B', 17179869187), ('B/Sensors', 72057611217797142),
@@ -169,8 +178,8 @@ EXPECTED = {
             ('~ShipProperty', 144115188075855878), ('~HullProperty', 144115188075855879),
             ('~ShieldProperty', 144115188075855880), ('~SensorProperty', 144115188075855881),
             ('~PowerProperty', 144115188075855882),
-            ('~ImpulseEngineProperty', 144115188075855883), ('~ShipProperty', 144115196665790465),
-            ('~HullProperty', 144115196665790468), ('~ShieldProperty', 144115196665790466),
+            ('~ImpulseEngineProperty', 144115188075855883), ('~ShipProperty', 144115196665790468),
+            ('~HullProperty', 144115196665790466), ('~ShieldProperty', 144115196665790465),
             ('~SensorProperty', 144115196665790469), ('~PowerProperty', 144115196665790467),
             ('~ImpulseEngineProperty', 144115196665790464), ('LooseProp', 144115196665790476),
             ('AI', 432345572817502208), ('Cond', 504403166855430144),

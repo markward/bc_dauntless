@@ -223,7 +223,7 @@ def test_an_off_main_door_on_an_object_is_refused_before_any_effect():
             assert contact_index.ships_in(pSet) == ()
             assert _row(pSet) == ([], [])
             assert ship.GetContainingSet() is None
-            assert [label for o, label in nc.pending_pushes()
+            assert [label for o, label in _h.offmain_pending()
                     if o is pSet] == []
     pSet.AddObjectToSet(ship, "On")
     for door in (lambda: pSet.RemoveObjectFromSet("On"),
@@ -263,7 +263,7 @@ def test_an_off_main_hide_queues_one_push():
     out = _on_thread(lambda: contact_index.forget_set(pSet))
     assert "error" not in out, out
     assert _row(pSet) == ([_slot(ship)], [])
-    assert [label for o, label in nc.pending_pushes()
+    assert [label for o, label in _h.offmain_pending()
             if o is pSet] == ["push_set_members"]
     nc.drain()
     assert _row(pSet) == ([], [])
@@ -271,7 +271,7 @@ def test_an_off_main_hide_queues_one_push():
     out = _on_thread(contact_index.reset)
     assert "error" not in out, out
     assert _row(pSet) == ([_slot(ship)], [])
-    assert [label for o, label in nc.pending_pushes()
+    assert [label for o, label in _h.offmain_pending()
             if o is pSet] == ["push_set_members"]
     nc.drain()
     assert _row(pSet) == ([], [])

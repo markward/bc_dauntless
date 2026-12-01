@@ -164,13 +164,9 @@ class _Ship:
         self.x += 1.0
         self.rig.place(7, TGPoint3(self.x, 0.0, 0.0))
 
-    def poses(self):
-        raise AssertionError("the native buffer re-seats from the live "
-                             "store: live_poses is never walked")
-
 
 def _frame(rig, ship, n):
-    advance_ticks(rig.buf, n, ship.tick, ship.poses)
+    advance_ticks(rig.buf, n, ship.tick)
     if n:
         rig.set_current(7, TGPoint3(ship.x, 0.0, 0.0), _ident())
 
@@ -222,7 +218,7 @@ def test_untracked_live_poses_are_ignored(rig):
     manually-flown player) must not start tracking it: the multi-tick
     re-seat reads only tracked instances."""
     rig.place(9, TGPoint3(1.0, 0.0, 0.0))
-    advance_ticks(rig.buf, 2, lambda: None, None)
+    advance_ticks(rig.buf, 2, lambda: None)
     assert not rig.has(9)
     assert _h.interp_sample(rig.iid(9), 0.5) is None
 
@@ -231,7 +227,7 @@ def test_untracked_live_poses_are_ignored(rig):
 
 class _ReseatBuf:
     """Records the calls advance_ticks makes on a buffer that re-seats from
-    the live store itself (NativeTransformBuffer): no live_poses() walk."""
+    the live store itself (NativeTransformBuffer)."""
 
     def __init__(self, log):
         self._log = log
@@ -242,20 +238,14 @@ class _ReseatBuf:
     def reseat_from_live(self):
         self._log.append("reseat")
 
-    def set_previous(self, *_a):
-        raise AssertionError("a reseating buffer must not be fed live poses")
-
 
 def test_advance_ticks_reseats_from_live_once_on_multi_tick_frames():
     log = []
-
-    def live_poses():
-        raise AssertionError("live_poses must not be walked")
-    advance_ticks(_ReseatBuf(log), 3, lambda: log.append("tick"), live_poses)
+    advance_ticks(_ReseatBuf(log), 3, lambda: log.append("tick"))
     assert log == ["roll", "tick", "tick", "reseat", "tick"]
 
 
 def test_advance_ticks_never_reseats_a_one_tick_frame():
     log = []
-    advance_ticks(_ReseatBuf(log), 1, lambda: log.append("tick"), None)
+    advance_ticks(_ReseatBuf(log), 1, lambda: log.append("tick"))
     assert log == ["roll", "tick"]

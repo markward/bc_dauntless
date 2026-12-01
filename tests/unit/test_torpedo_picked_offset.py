@@ -123,10 +123,9 @@ def _steer(t, target, shift=None):
     attributed to the mount part_severance.authored_mount_subsystem finds
     there (as its first guided tick does), moved by `shift` (None: same
     set)."""
-    from engine.appc import native_combat
     # The step boundary's sweep: a posed target's part slots resolved, as
     # every guided tick finds them.
-    native_combat.resolve_stale_part_slots([target])
+    _h.part_resolve_stale([target])
     o = _sm.get(t, '_target_offset', None)
     offset = mount = None
     if isinstance(o, TGPoint3):

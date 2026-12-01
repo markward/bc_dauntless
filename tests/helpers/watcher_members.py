@@ -10,7 +10,7 @@ attribute nothing reads. ``get`` is the read (``_dauntless_host.
 watcher_members``: a fresh dict, the adoption keys named as the deleted
 attributes were), ``put`` the raw write (``watcher_set_members``: the main
 thread first, a value the struct cannot hold refused and counted in
-``native_combat.setter_refusals()``, no side effect, no record write).
+``_dauntless_host.setter_refusals()``, no side effect, no record write).
 ``put`` refuses ``checks`` (AddRangeCheck / RemoveRangeCheck write them)
 and the adoption (C adopts). Production code calls the App methods; only
 tests use these.

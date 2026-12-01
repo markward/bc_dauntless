@@ -245,7 +245,7 @@ def test_parent_child_same_point_picks_parent(scene):
     # the wrong pick would pose the offset differently.
     parent.GetProperty().SetPhysicalParent("left wing")
     child.GetProperty().SetPhysicalParent("left wing01")
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     slots = (_row(parent)["part_slot"], _row(child)["part_slot"])
     names = articulation.posed_part_names(bop)
     assert slots == (names.index("left wing"), names.index("left wing01"))
@@ -323,7 +323,7 @@ def test_unnamed_subsystem_before_a_match_asks(scene):
     ghost_at = (31.5, 32.5, 33.5)
     ghost = _Unnamed(ghost_at)
     _sm.put(first, _children=[ghost] + list(_sm.get(first, '_children')))    # a whole write
-    nc.push_mount_order(galaxy)
+    _h.part_push_mount_order(galaxy)
     order = _row(galaxy)["mount_order"]
     assert order[0] == _slot(first) and order[1] == ASK
 

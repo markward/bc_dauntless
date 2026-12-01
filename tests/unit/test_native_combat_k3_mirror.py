@@ -50,7 +50,7 @@ def on():
     """Native on, with a clean (rebuilt) torpedo table."""
     nc.configure({})
     assert nc._h.combat_live()
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     assert not nc._h.torpedo_table_is_dirty()
 
 
@@ -151,11 +151,11 @@ def test_dirty_table_reorders_and_keeps_rows(on, mutate):
     mutate(projectiles._active, torps)
     assert nc._h.torpedo_table_is_dirty()
     # A dirty table KEEPS its rows, with the values they own; nothing reads
-    # it before the reorder (_k3_table_current, the feed).
+    # it before the reorder (torpedo_table_current, the feed).
     assert _h.combat_torp_size() == 3
     # A write while dirty reaches the torpedo's row.
     _sm.put(torps[1], _age=2.5)
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     assert not nc._h.torpedo_table_is_dirty()
     assert _order() == _active_rows()
     for t in projectiles._active:
@@ -181,7 +181,7 @@ def test_a_rowless_torpedo_moves_its_values_into_its_new_row(on):
     wait in its parked record (C runtime phase 2 Task 11c), and the rebuild
     moves exactly those values into its new row."""
     _fire()
-    nc.torpedo_table_mark_dirty()
+    _h.torpedo_table_mark_dirty()
     t = Torpedo()
     obj_members.put(t, _velocity=TGPoint3(0.0, 7.0, 0.0))
     _sm.put(t, _age=1.5)
@@ -189,7 +189,7 @@ def test_a_rowless_torpedo_moves_its_values_into_its_new_row(on):
     projectiles.register(t)
     assert "_k3_row" not in t.__dict__
     assert _sm.get(t, "_age") == 1.5     # the parked record
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     d = _row(t)
     assert d["age"].hex() == (1.5).hex()
     assert _vec(d["vel"]) == _hex(0.0, 7.0, 0.0)
@@ -203,7 +203,7 @@ def test_append_twice_marks_dirty(on):
     t = _fire()
     projectiles._active.append(t)
     assert nc._h.torpedo_table_is_dirty()
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     assert nc._h.torpedo_table_is_dirty()                     # see the duplicate test below
     assert _h.combat_torp_size() == 1       # its row kept, unordered
 
@@ -215,21 +215,21 @@ def test_duplicate_in_active_leaves_the_table_dirty(on):
     copy is removed, the next rebuild succeeds."""
     a, t = _fire(), _fire()
     projectiles._active.insert(0, t)        # [t, a, t]
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     assert nc._h.torpedo_table_is_dirty()
     assert _h.combat_torp_size() == 2
     assert "_k3_row" in t.__dict__ and "_k3_row" in a.__dict__
     projectiles._active.remove(t)           # [a, t]: one copy left
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     assert not nc._h.torpedo_table_is_dirty()
     assert _order() == [a.__dict__["_k3_row"], t.__dict__["_k3_row"]]
 
 
 def test_mark_dirty_and_rebuild_are_public(on):
     a, b = _fire(), _fire()
-    nc.torpedo_table_mark_dirty()
+    _h.torpedo_table_mark_dirty()
     assert nc._h.torpedo_table_is_dirty()
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     assert _order() == _active_rows()
 
 
@@ -505,14 +505,14 @@ def test_a_rebuilt_table_keeps_visual_records(on):
     projectiles.register(b)
     c = _fire()
     old = [t.__dict__["_k3_row"] for t in (a, b, c)]
-    nc.torpedo_table_mark_dirty()
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_mark_dirty()
+    _h.torpedo_table_rebuild(projectiles._active)
     assert [t.__dict__["_k3_row"] for t in (a, b, c)] == old   # rows kept
     _expect_visual(a, _row(a)["visual"])
     _expect_visual(b, _row(b)["visual"])
     # A full clear (go-live, reset): new rows, the records pushed again.
     nc.torpedo_table_clear()
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     assert [t.__dict__["_k3_row"] for t in (a, b, c)] != old   # new handles
     _expect_visual(a, _row(a)["visual"])
     _expect_visual(b, _row(b)["visual"])
@@ -545,7 +545,7 @@ def test_a_model_made_before_the_mirror_is_live_is_recorded_in_flight():
     assert "_vis_native" in t.__dict__
     assert "_k3_row" not in t.__dict__
     nc.configure({})
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     _expect_visual(t, _row(t)["visual"])
 
 

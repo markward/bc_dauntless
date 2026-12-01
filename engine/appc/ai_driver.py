@@ -34,7 +34,6 @@ from engine.appc.ai import (
     ArtificialIntelligence, PlainAI, PriorityListAI, SequenceAI,
     ConditionalAI, PreprocessingAI, BuilderAI, RandomAI,
 )
-from engine.appc import sensor_media
 # Read by name by the C activation (ai_mutators.cc: `gc_freeze.note_growth()`).
 from engine.core import gc_freeze  # noqa: F401
 
@@ -166,9 +165,9 @@ def reset_script_error_log() -> None:
 
     node ids are recycled across missions (ArtificialIntelligence._next_id is
     process-lifetime but test/mission-scoped node objects are not), so a
-    stale entry could suppress a genuinely new error's dev-mode print after a
-    mission swap. Called from tests/conftest.py's autouse
-    _reset_leakable_engine_globals."""
+    stale entry could suppress a genuinely new error's report after a
+    mission swap. Called from engine.host_loop.reset_mission_state, which
+    both the mission swap and tests/conftest.py's per-test reset run."""
     _reported_script_errors.clear()
 
 
@@ -359,11 +358,7 @@ _MEMO_KEY_TYPES = (bool, int, float, str, type(None))
 # other diagnostic (test_ai_driver_subsystem_target_sync.py); the AI
 # Inspector reports target_subsystem per ship on demand. Bound through
 # _aitree, the module's one stale-binding helper (defined here, above its
-# first use). The module's `from engine.appc import sensor_media` (top of
-# file) was read only by the frozen oracle sync (recorded and deleted in
-# hygiene slice 2.1); nothing reads it now. It stays: the C imports
-# sensor_media lazily, so dropping it would move the module's first import
-# (dead code, for the dead-code task).
+# first use).
 #
 # The host module's natives (the sync; the AI tree engine's native half,
 # native/src/host/aitree.{h,cc}). A host module without one of its names is

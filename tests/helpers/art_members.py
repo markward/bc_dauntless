@@ -44,7 +44,7 @@ def put(obj, poses=_UNSET, transitions=_UNSET) -> None:
     """Whole-value writes of the ship's poses ({name: (R rows, t)}) and
     transitions ({name: (pose0, state, u, duration)}); None is absent. A
     poses write re-derives the flag and the pose table
-    (native_combat.push_posed_parts), as the deleted OwnedPoseMap setter
+    (_dauntless_host.part_push_posed), as the deleted OwnedPoseMap setter
     did. A value the state cannot hold raises TypeError, nothing written."""
     _need_object(obj, "put")
     kw = {}
@@ -54,8 +54,7 @@ def put(obj, poses=_UNSET, transitions=_UNSET) -> None:
         kw["transitions"] = transitions
     _h.art_state_put(obj, **kw)
     if poses is not _UNSET:
-        from engine.appc import native_combat
-        native_combat.push_posed_parts(obj)
+        _h.part_push_posed(obj)
 
 
 def poses(obj):

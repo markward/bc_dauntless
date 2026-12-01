@@ -89,7 +89,7 @@ def test_a_torpedo_tube_aims_at_the_DRAWN_cannon():
     import App
     import _dauntless_host as _h
     from _dauntless_host import handle_of
-    from engine.appc import native_combat, physical_parents
+    from engine.appc import physical_parents
     bop = App.ShipClass_Create("BoP1")
     bop.SetScript("ships.BirdOfPrey")
     mod_name = "ships.Hardpoints.birdofprey"
@@ -103,7 +103,7 @@ def test_a_torpedo_tube_aims_at_the_DRAWN_cannon():
         bop.SetupProperties()
         place(bop, TARGET_POS)
         articulation.force_pose(bop, "cruise")
-        native_combat.resolve_stale_part_slots([bop])
+        _h.part_resolve_stale([bop])
         cannons = bop.GetPulseWeaponSystem()
         cannon = next(c for c in (cannons.GetWeapon(i) for i in range(
             cannons.GetNumChildSubsystems())) if c.GetName() == "Star Cannon")

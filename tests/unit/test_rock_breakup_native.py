@@ -312,11 +312,12 @@ def test_an_override_on_the_rock_is_not_asked():
 def test_break_up_refuses_off_main(monkeypatch):
     """The thread first, in each entry, before anything is read or made."""
     from engine.rocks import death, minors
-    from tests.unit.test_ab2_task12_offmain import _off_main
+    from tests.helpers import main_thread
     rock, pSet = _rock(radius=4.0, name="Off Rock")
     clouds = len(minors._pending_free)
     assert death.drain_death_vfx() == []
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         for call, entry in (
                 (lambda: _h.rock_death_break_up(rock, pSet, "Off Rock", None),
                  "rock death break-up"),

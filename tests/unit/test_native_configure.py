@@ -171,9 +171,9 @@ def test_lock_latch_has_one_owner():
 
 
 def test_tractors_are_native(monkeypatch):
-    """A tractor is fire control (k1_tractor_start, tractor_force_step): the
-    Galaxy's StartFiring engages natively, the pump sustains the beam and
-    the native force pulls the Vor'cha in."""
+    """A tractor is fire control (the K1 tractor session,
+    tractor_force_step): the Galaxy's StartFiring engages natively, the
+    pump sustains the beam and the native force pulls the Vor'cha in."""
     from engine.appc import tractor
     from engine.appc import weapon_subsystems as ws
     from tests.helpers.k0_fight import World

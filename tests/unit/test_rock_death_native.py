@@ -292,12 +292,13 @@ def test_a_rock_that_is_no_object_class_is_refused():
 
 def test_begin_refuses_off_main_before_anything(monkeypatch):
     from engine.rocks import death
-    from tests.unit.test_ab2_task12_offmain import _off_main
+    from tests.helpers import main_thread
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 1")
     seen = []
     event_posts.observe(monkeypatch, lambda evt, body: seen.append(evt))
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="rock_death.begin.*main thread"):
             death.begin(rock)
     assert seen == [] and death.entries() == []

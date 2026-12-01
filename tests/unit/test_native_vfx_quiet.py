@@ -240,12 +240,12 @@ def test_an_entry_in_an_unresolved_frame_is_skipped_and_counted(monkeypatch):
     assert native_combat.torpedo_feed(None, {}, None) is True
     assert len(_h.hit_vfx_debug()) == len(_h.shockwaves_debug()) == \
         len(_h.warp_in_flashes_debug()) == len(_h.dynamic_lights_debug()) == 1
-    skips = native_combat.vfx_feed_counts()["skips"]
+    skips = _h.combat_vfx_feed_counts()["skips"]
     assert {k: v for k, v in skips.items() if v} == {
         "hit_vfx_frames": 1, "shockwaves_frames": 1, "warp_in_frames": 1,
         "explosion_frames": 1}
     native_combat.reset_vfx_feed_counts()
-    assert not any(native_combat.vfx_feed_counts()["skips"].values())
+    assert not any(_h.combat_vfx_feed_counts()["skips"].values())
 
 
 def test_the_frames_skip_is_logged_as_an_unresolved_frame(capsys,

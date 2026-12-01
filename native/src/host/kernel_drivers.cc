@@ -40,8 +40,7 @@ namespace dauntless::host::kernel_drivers {
 namespace {
 
 // The tractor stage's compute timer (compute_kernel; exported below as
-// _dauntless_host.TIMER_TRACTORS, which native_combat.TIMER_TRACTORS
-// aliases).
+// _dauntless_host.TIMER_TRACTORS).
 constexpr int kTimerTractors = 11;
 
 namespace py = pybind11;

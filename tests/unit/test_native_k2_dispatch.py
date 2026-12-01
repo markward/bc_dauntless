@@ -1625,7 +1625,7 @@ def test_stale_slot_is_refused_part_stale(monkeypatch, case):
     # The C driver's step boundary resolves the slots (by name), then its
     # TEST-ONLY hook point "k2.after_part_resolve" bumps the generation:
     # every slot K2 reads is stale again (kernel_drivers.h, THE K2 STEP 6).
-    _driver_hook(monkeypatch, "k2.after_part_resolve", nc.bump_part_gen)
+    _driver_hook(monkeypatch, "k2.after_part_resolve", _h.part_bump_gen)
 
     def script(w, t):
         g, v, bop = w.ships["Galaxy"], w.ships["Vorcha"], w.ships["BoP"]
@@ -1663,28 +1663,28 @@ def test_resolve_runs_at_step_boundary(monkeypatch):
 
     def update_then_bump(*a, **kw):
         hits = update_all(*a, **kw)
-        nc.bump_part_gen()          # between K3 and the K1 pump
+        _h.part_bump_gen()          # between K3 and the K1 pump
         return hits
 
     def pump_then_bump(*a, **kw):
         pump(*a, **kw)
-        nc.bump_part_gen()          # between the K1 pump and K2
+        _h.part_bump_gen()          # between the K1 pump and K2
 
     monkeypatch.setattr(projectiles, "update_all", update_then_bump)
     monkeypatch.setattr(host_loop, "_pump_held_weapons", pump_then_bump)
 
     def script(w, t):
         v, bop = w.ships["Vorcha"], w.ships["BoP"]
-        nc.bump_part_gen()          # before the step scan
+        _h.part_bump_gen()          # before the step scan
         if t == 0:
             articulation.force_pose(bop, "cruise")
             v.SetTarget(bop)
             v.SetTargetSubsystem(_port_cannon(bop))
-            nc.bump_part_gen()      # before a StartFiring session
+            _h.part_bump_gen()      # before a StartFiring session
             v.GetPhaserSystem().StartFiring(bop)
             cannons = bop.GetPulseWeaponSystem()
             cannons.SetSingleFire(0)
-            nc.bump_part_gen()
+            _h.part_bump_gen()
             cannons.StartFiring(v)
 
     nat, counts = _replay(monkeypatch, LOCK_ON_BOP, script, 120)
@@ -1771,7 +1771,7 @@ def test_a_generation_bump_before_the_step_heals(monkeypatch):
     bumps = []
 
     def bump_then_k2(*a, **kw):
-        nc.bump_part_gen()
+        _h.part_bump_gen()
         bumps.append(1)
         return real(*a, **kw)
     monkeypatch.setattr(nc, "k2_phasers", bump_then_k2)

@@ -391,7 +391,7 @@ def test_the_feed_counts_native_frames_and_skips(beam_scene, monkeypatch):
     import types
     from engine.core.tracked_instances import TrackedInstances
     bs = beam_scene
-    zero = dict.fromkeys(nc._BEAM_SKIPS, 0)
+    zero = dict.fromkeys(tuple(_h.combat_beam_skip_names()), 0)
     assert nc.beam_feed_counts() == {"native": 0, "skips": zero}
     assert type(bs.ship_instances) is TrackedInstances
     ok, *want = _native_feed(bs.ships, bs.ship_instances)
@@ -429,7 +429,7 @@ def _own_resolve(monkeypatch, then=None):
     the beam feed's OWN call only (its C call-site counter has moved), and
     the callouts the real resolve makes are not recorded (`inside`)."""
     start = _h.test_part_resolve_sites()["beam_feed"]
-    real = nc.resolve_stale_part_slots
+    real = _h.part_resolve_stale
     inside = [False]
 
     def spy(ships):

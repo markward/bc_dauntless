@@ -1232,12 +1232,6 @@ TEST(ArticulationPiece, RiggedShipsAreSteppedAndListedInRosterOrder) {
     EXPECT_EQ(w.m.get_i(rigged, Field::has_posed_parts), 1);
     EXPECT_EQ(w.m.get_i(later, Field::has_posed_parts), 1);
     EXPECT_EQ(w.m.get_i(rigless, Field::has_posed_parts), 0);
-    // The oracle's arm leaves the piece out.
-    const SubsystemSession t =
-        subsystems::run(w.m, std::vector<int64_t>{rigless, rigged}, kHalf,
-                        false);
-    EXPECT_EQ(t.art_stepped, 0);
-    EXPECT_TRUE(t.pose_changed.empty());
 }
 
 TEST(ArticulationPiece, ANoRowShipIsOnlyANoRowSkip) {

@@ -126,10 +126,10 @@ def test_a_finalized_row_stays_valid_until_the_drain():
     del obj
     gc.collect()
     assert _live(h)                         # recorded, not freed
-    assert h in [e[0] for e in nc.pending_frees()]
+    assert h in [e[0] for e in _h.combat_pending_frees()]
     nc.drain()
     assert not _live(h)
-    assert nc.pending_frees() == []
+    assert _h.combat_pending_frees() == []
 
 
 def test_a_pending_handle_is_not_reused_before_the_drain():
@@ -237,16 +237,16 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
     _queue_collisions_off(b)
     _queue_collisions_off(a)
     assert log == []                                # not yet
-    assert nc.pending_pushes() == [
+    assert _h.offmain_pending() == [
         (b, "SetCollisionsOn"), (a, "SetCollisionsOn")]
     assert collision_state.collisions_on(a)         # nothing written there
     collision_state.set_collisions_on(c, 0)         # main thread: direct
     assert not collision_state.collisions_on(c)     # landed at once ...
-    assert log == [] and len(nc.pending_pushes()) == 2   # ... unqueued
+    assert log == [] and len(_h.offmain_pending()) == 2   # ... unqueued
     nc.drain()
     assert log == [("push", hb), ("push", ha)]
     assert hc not in [e[1] for e in log]
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     assert not collision_state.collisions_on(a)
     assert not collision_state.collisions_on(b)
 
@@ -275,7 +275,7 @@ def test_an_off_main_push_with_no_real_caller_is_refused():
     _in_thread(push)
     assert len(errs) == 1 and "launch_push_slot0" in errs[0]
     assert "off the main thread" in errs[0]
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     assert _h.combat_dump(h)["slot0_launch_speed"] == before
     prop.SetTorpedoScript(0, "Tactical.Projectiles.KlingonTorpedo")  # direct
     direct = _h.combat_dump(h)["slot0_launch_speed"]
@@ -290,7 +290,7 @@ def test_an_off_main_push_with_no_real_caller_is_refused():
         except RuntimeError as e:
             errs.append(e)
     _in_thread(off_main)
-    assert len(errs) == 1 and nc.pending_pushes() == []
+    assert len(errs) == 1 and _h.offmain_pending() == []
     assert _h.combat_dump(h)["MaxCondition_set"] == 0
 
 
@@ -338,15 +338,15 @@ def test_a_queued_push_for_a_collected_object_is_skipped(monkeypatch):
     _h.offmain_set_apply_observer(lambda label, o, landed: ran.append(o))
     keyless = collision_state.refusals()
     _queue_collisions_off(obj)                      # a real queued record
-    assert nc.pending_pushes() == [(obj, "SetCollisionsOn")]
+    assert _h.offmain_pending() == [(obj, "SetCollisionsOn")]
     _forget(obj)
     del obj
     gc.collect()
-    assert nc.pending_pushes() == [(None, "SetCollisionsOn")]
+    assert _h.offmain_pending() == [(None, "SetCollisionsOn")]
     nc.drain()                                      # must not raise
     assert ran == []                                # skipped: never run
     assert collision_state.refusals() == keyless
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
 
 
 def test_a_drain_off_the_main_thread_applies_nothing():
@@ -372,7 +372,7 @@ def test_a_main_thread_push_is_direct():
     h = handle_of(obj)
     obj_members.put(obj, _radius=4.0)
     assert _h.combat_dump(h)["_radius"] == 4.0
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
 
 
 def test_a_main_thread_del_push_is_direct():
@@ -390,7 +390,7 @@ def test_a_main_thread_del_push_is_direct():
     del p
     gc.collect()
     assert _h.combat_dump(h)["_radius"] == 9.0
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
 
 
 def test_frees_drain_before_pushes():
@@ -456,13 +456,13 @@ def test_reset_drains_the_pending_lists():
     h = handle_of(obj)
     keep = _queued_ship("Keep")
     _queue_collisions_off(keep)                     # a real queued record
-    assert nc.pending_pushes() == [(keep, "SetCollisionsOn")]
+    assert _h.offmain_pending() == [(keep, "SetCollisionsOn")]
     _forget(obj)
     del obj
     gc.collect()
     nc.reset()
     assert not _live(h)
-    assert nc.pending_frees() == [] and nc.pending_pushes() == []
+    assert _h.combat_pending_frees() == [] and _h.offmain_pending() == []
 
 
 def test_forget_rows_applies_no_stale_row_free_to_a_rebuilt_mirror():
@@ -478,8 +478,8 @@ def test_forget_rows_applies_no_stale_row_free_to_a_rebuilt_mirror():
     _forget(obj)
     del obj
     gc.collect()
-    assert nc.pending_pushes() == [(keep, "SetCollisionsOn")]
-    assert len(nc.pending_frees()) == 1
+    assert _h.offmain_pending() == [(keep, "SetCollisionsOn")]
+    assert len(_h.combat_pending_frees()) == 1
     before = store.live_count()
     applied = _h.combat_row_free_counts()["applied_main"]
     log = []
@@ -491,7 +491,7 @@ def test_forget_rows_applies_no_stale_row_free_to_a_rebuilt_mirror():
     nc.drain()
     assert log == []                        # no push replayed
     assert _h.combat_row_free_counts()["applied_main"] == applied  # no free
-    assert nc.pending_frees() == [] and nc.pending_pushes() == []
+    assert _h.combat_pending_frees() == [] and _h.offmain_pending() == []
     assert store.live_count() == before - 1  # the transform slot is freed
 
 
@@ -522,7 +522,7 @@ def test_the_dev_mission_swap_drains():
     gc.collect()
     _dev_swap()
     assert not _live(h)
-    assert nc.pending_frees() == []
+    assert _h.combat_pending_frees() == []
 
 
 def test_the_dev_mission_swap_drains_what_its_resets_free(monkeypatch):
@@ -545,7 +545,7 @@ def test_the_dev_mission_swap_drains_what_its_resets_free(monkeypatch):
     monkeypatch.setattr(hl, "reset_mission_state", reset)
     _dev_swap()
     assert not _live(h)
-    assert nc.pending_frees() == []
+    assert _h.combat_pending_frees() == []
 
 
 def test_a_mission_change_drains():
@@ -563,7 +563,7 @@ def test_a_mission_change_drains():
         gc.collect()
         assert mission_change.change(mission="_t.New") is True
         assert not _live(h)
-        assert nc.pending_frees() == []
+        assert _h.combat_pending_frees() == []
     finally:
         _forget_world()
 
@@ -586,7 +586,7 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
     _h.offmain_defer_call(obj, boom, 2, "boom")
     nc.drain()
     assert applied == [(obj, 3)]            # the push between them landed
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     err = capsys.readouterr().err
     assert err.count("[native-combat]") == 1, err
     assert "boom" in err and "RuntimeError" in err
@@ -638,7 +638,7 @@ def test_a_long_pending_free_list_is_logged_once(monkeypatch, capsys):
     assert err.count("[native-combat]") == 1, err
     assert "pending" in err
     nc.drain()
-    assert nc.pending_frees() == []
+    assert _h.combat_pending_frees() == []
 
 
 def test_a_drain_skipped_at_the_tick_boundary_by_an_open_session_is_logged(

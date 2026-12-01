@@ -115,11 +115,11 @@ def test_a_value_the_record_cannot_hold_is_refused_and_counted(name, bad):
     w = WarpEngineSubsystem("Warp")
     _sm.put(w, _warp_state=4, _transition_remaining=1.5, _dewarp_drive=DRIVE)
     row = repr(_row(w))
-    before = nc.setter_refusals().get(name, 0)
+    before = _h.setter_refusals().get(name, 0)
     with pytest.raises(TypeError) as e:
         _sm.put(w, **{name: bad})
     assert str(e.value).startswith("%s cannot hold " % name), e.value
-    assert nc.setter_refusals().get(name, 0) == before + 1
+    assert _h.setter_refusals().get(name, 0) == before + 1
     assert repr(_row(w)) == row
 
 

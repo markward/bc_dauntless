@@ -262,12 +262,6 @@ def _reset_projectile_module_cache() -> None:
 LAUNCH_UNCACHED, LAUNCH_CACHED, LAUNCH_UNRESOLVED = range(3)
 
 
-def resolve_pulse_module_params(script) -> tuple:
-    """A pulse script's (module_ok, launch_speed, lifetime), freshly
-    resolved (the launch cache's params, uncached)."""
-    return _resolve_pulse_module(script)[1]
-
-
 def _resolve_pulse_module(script) -> tuple:
     """(the module or None, (module_ok, launch_speed, lifetime)) for
     `script`, imported as the cannon's decision imported it."""

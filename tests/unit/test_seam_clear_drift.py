@@ -93,7 +93,6 @@ ALLOWLIST = {
                                 "(death.reset) and between a test's arms "
                                 "(IN_FLIGHT_RESETS, T20 slice 20-Xb)",
     "explosion_lights_test_set_age": "per record (explosion_lights.reset)",
-    "render_feed_test_set_severed": "per instance",
     # Counters production also advances (their tests restore them).
     "ids_set_next": "a counter production advances",
     "torpedo_set_next_id": "a counter production advances",

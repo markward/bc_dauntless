@@ -1,5 +1,5 @@
-"""TransformStore.sweep_candidates: which (torpedo, ship) pairs are close
-enough for projectiles.update_all's narrow hit tests.
+"""_dauntless_host.transform_sweep_candidates: which (torpedo, ship) pairs
+are close enough for projectiles.update_all's narrow hit tests.
 
 Torpedo t's tick segment starts at starts[3t:3t+3] and is seg_lens[t] long;
 ship s is a sphere of radius bounds[s] at centres[3s:3s+3]. The pair is a
@@ -24,18 +24,8 @@ except ImportError:
 _HAS_NATIVE = _h is not None and hasattr(_h, "transform_sweep_candidates")
 
 
-def _native():
-    from engine.appc.transform_store import NativeTransformStore
-    return NativeTransformStore(_h)
-
-
 pytestmark = pytest.mark.skipif(
     not _HAS_NATIVE, reason="native transform_sweep_candidates not built")
-
-
-@pytest.fixture
-def store():
-    return _native()
 
 
 def _pack(torps, ships):
@@ -66,43 +56,45 @@ def _expected(torps, ships):
     return out
 
 
-def test_lists_the_pairs_within_reach_in_torpedo_then_ship_order(store):
+def test_lists_the_pairs_within_reach_in_torpedo_then_ship_order():
     ships = [((0.0, 0.0, 0.0), 4.0), ((100.0, 0.0, 0.0), 4.0),
              ((10.0, 0.0, 0.0), 4.0)]
     torps = [((7.0, 0.0, 0.0), 1.0, -1),     # ship 2 only (ship 0 is 7 > 5)
              ((50.0, 0.0, 0.0), 1.0, -1),    # meets nothing
              ((98.0, 0.0, 0.0), 0.5, -1)]    # meets ship 1
-    got = store.sweep_candidates(*_pack(torps, ships))
+    got = _h.transform_sweep_candidates(*_pack(torps, ships))
     assert list(got) == [0, 2, 2, 1]
 
 
-def test_never_pairs_a_torpedo_with_its_skip_ship(store):
+def test_never_pairs_a_torpedo_with_its_skip_ship():
     ships = [((0.0, 0.0, 0.0), 4.0), ((1.0, 0.0, 0.0), 4.0)]
     torps = [((0.0, 0.0, 0.0), 1.0, 0)]
-    assert list(store.sweep_candidates(*_pack(torps, ships))) == [0, 1]
+    assert list(_h.transform_sweep_candidates(*_pack(torps, ships))) == [0, 1]
 
 
-def test_a_pair_exactly_at_reach_is_a_candidate(store):
+def test_a_pair_exactly_at_reach_is_a_candidate():
     ships = [((3.0, 4.0, 0.0), 4.0)]
     torps = [((0.0, 0.0, 0.0), 1.0, -1)]          # distance 5 == 4 + 1
-    assert list(store.sweep_candidates(*_pack(torps, ships))) == [0, 0]
+    assert list(_h.transform_sweep_candidates(*_pack(torps, ships))) == [0, 0]
 
 
-def test_a_nan_distance_stays_a_candidate(store):
+def test_a_nan_distance_stays_a_candidate():
     ships = [((math.nan, 0.0, 0.0), 4.0)]
     torps = [((0.0, 0.0, 0.0), 1.0, -1)]
-    assert list(store.sweep_candidates(*_pack(torps, ships))) == [0, 0]
+    assert list(_h.transform_sweep_candidates(*_pack(torps, ships))) == [0, 0]
 
 
-def test_no_torpedoes_or_no_ships(store):
-    assert list(store.sweep_candidates(*_pack([], [((0, 0, 0), 1.0)]))) == []
-    assert list(store.sweep_candidates(*_pack([((0, 0, 0), 1.0, -1)], []))) == []
+def test_no_torpedoes_or_no_ships():
+    assert list(_h.transform_sweep_candidates(
+        *_pack([], [((0, 0, 0), 1.0)]))) == []
+    assert list(_h.transform_sweep_candidates(
+        *_pack([((0, 0, 0), 1.0, -1)], []))) == []
 
 
 @pytest.mark.parametrize("seed", range(6))
-def test_matches_the_python_compare_on_the_boundary(store, seed):
+def test_matches_the_python_compare_on_the_boundary(seed):
     """Spheres placed on and just around reach, in awkward doubles: the
-    store must agree with CPython's own arithmetic pair for pair."""
+    binding must agree with CPython's own arithmetic pair for pair."""
     rng = random.Random(seed)
     ships = [((rng.uniform(-500, 500), rng.uniform(-500, 500),
                rng.uniform(-50, 50)), rng.uniform(0.5, 9.0))
@@ -117,5 +109,5 @@ def test_matches_the_python_compare_on_the_boundary(store, seed):
         r = reach * rng.choice([1.0, 1.0 - 1e-15, 1.0 + 1e-15, 0.5, 1.5])
         p = tuple(c[i] - u[i] / m * r for i in range(3))
         torps.append((p, n, rng.choice([-1, rng.randrange(len(ships))])))
-    got = store.sweep_candidates(*_pack(torps, ships))
+    got = _h.transform_sweep_candidates(*_pack(torps, ships))
     assert list(got) == _expected(torps, ships)

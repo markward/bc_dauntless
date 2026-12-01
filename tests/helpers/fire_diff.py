@@ -276,7 +276,7 @@ def _dewarping(w, mp):
             + (0.0,))
     # The ship row's `arriving` flag, as the slide's real writer
     # (WarpEngineSubsystem._begin_dewarp_drive) pushes it.
-    nc.push_arriving(w.firer)
+    _h.warp_push_arriving(w.firer)
 
 
 def _undetectable(w, mp):

@@ -231,7 +231,7 @@ def test_a_refused_hit_changes_nothing_natively(monkeypatch):
     ship = _ship()
     nc.configure({})
     forget_row(ship.GetSensorSubsystem())
-    nc.push_mount_order(ship)
+    _h.part_push_mount_order(ship)
     assert nc.REF_UNREPRESENTABLE in _h.combat_dump(
         handle_of(ship))["mount_order"]
     with pytest.raises(RuntimeError):
@@ -240,7 +240,7 @@ def test_a_refused_hit_changes_nothing_natively(monkeypatch):
                                   "damage_systems": 0, "fallbacks": 0}
     assert ship.GetHull().GetCondition() == 500.0
     eq.boundary()
-    nc.push_mount_order(ship)
+    _h.part_push_mount_order(ship)
 
 
 def test_no_hit_point_runs_the_reference():

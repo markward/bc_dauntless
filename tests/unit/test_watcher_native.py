@@ -452,14 +452,13 @@ def test_put_refuses_the_checks_and_the_adoption():
 
 
 def test_put_counts_a_value_it_cannot_hold():
-    from engine.appc import native_combat as nc
     w = FloatRangeWatcher(1.0)
-    before = nc.setter_refusals().get("value", 0)
+    before = _h.setter_refusals().get("value", 0)
     with pytest.raises(TypeError, match="value cannot hold 'str'"):
         watcher_members.put(w, value="0.5")
     with pytest.raises(TypeError, match="next_id cannot hold 'float'"):
         watcher_members.put(w, next_id=1.5)
-    assert nc.setter_refusals().get("value", 0) == before + 1
+    assert _h.setter_refusals().get("value", 0) == before + 1
     assert watcher_members.get(w)["value"] == 1.0
 
 

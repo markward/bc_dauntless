@@ -3,6 +3,7 @@
 import App
 
 from engine.appc import hardpoint_override_writer as w
+from tests.helpers import override_source
 
 
 def test_marker_is_a_real_int_not_a_stub():
@@ -29,7 +30,7 @@ def test_part_block_uses_the_marker_guard():
 def test_part_round_trips_through_read_models_with_the_new_guard():
     models = {}
     w.set_part(models, "birdofprey", "left wing", [("SetTransitionSeconds", (2.0,))])
-    again = w.read_models_from_source(w.emit(models))
+    again = override_source.read_models_from_source(w.emit(models))
     assert again["birdofprey"]["__parts__"]["left wing"] == [("SetTransitionSeconds", (2.0,))]
 
 
