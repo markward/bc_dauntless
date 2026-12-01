@@ -99,10 +99,11 @@ def test_rock_death_reset_empties_the_ring():
     ("rock_death_reset", ()),
 ])
 def test_the_ring_refuses_off_main_first(monkeypatch, name, args):
-    from tests.unit.test_ab2_task12_offmain import _off_main
+    from tests.helpers import main_thread
     held = object()
     _h.rock_death_test_push_vfx(held)
-    with _off_main(monkeypatch):
+    with monkeypatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError) as e:
             getattr(_h, name)(*args)
     assert str(e.value).startswith(name + ":"), e.value
