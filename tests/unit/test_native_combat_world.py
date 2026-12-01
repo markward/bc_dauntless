@@ -302,7 +302,7 @@ def test_a_profile_row_freed_under_the_system_is_replaced_for_every_set():
     for s in (first, second, third):
         region_hooks.mark_mapped(s)
     old = _dump(first)["profile"]
-    nc.unregister_handle(old)                   # freed, still in _profiles
+    _h.combat_unregister_handle(old)                   # freed, still in _profiles
     nc.drain()
     assert [_dump(s)["profile"] for s in (first, second, third)] == \
         [-1, -1, -1]

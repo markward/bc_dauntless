@@ -83,8 +83,8 @@
 // none counted row-less only when `getattr(ship, "GetTractorBeamSystem",
 // None) is not None` -- an attribute read on a non-row object, kept);
 // combat_tractor_force_step(handles, dt), the compute taken after it raised
-// or not (site_compute_taken(TIMER_TRACTORS)'s body, TIMER_TRACTORS read
-// by name); then THE DRIVER'S NO-FIRES' C (kernel_session.h k1_no_fire;
+// or not (site_compute_taken(TIMER_TRACTORS)'s body, the constexpr
+// kTimerTractors); then THE DRIVER'S NO-FIRES' C (kernel_session.h k1_no_fire;
 // the deleted native_combat._k1_no_fire) under "tractor_row" once per
 // row-less ship (the driver's and the roster's), and THE ONCE TABLE's line
 // "tractor_force_skipped" when a tractor was skipped.

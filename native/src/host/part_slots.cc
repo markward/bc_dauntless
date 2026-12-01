@@ -962,8 +962,8 @@ void install(py::module_& m) {
           "native_combat.part_gen (its alias): the current part-map generation (part_slots.h "
           "THE GENERATION).");
     m.def("part_bump_gen", [] { bump(); },
-          "native_combat.bump_part_gen (its alias): the generation and the epoch moved; the "
-          "mirror's copy pushed while the mirror is live (THE LIVE FLAG).");
+          "The generation and the epoch moved; the mirror's copy pushed while the mirror "
+          "is live (THE LIVE FLAG).");
     m.def("part_forget",
           [](py::object h) {
               if (h.is_none())
@@ -1024,8 +1024,8 @@ void install(py::module_& m) {
           "deleted native_combat._leaf_known).");
     // THE POSE TABLE, THE RESOLUTION, THE MOUNT ORDER (C2).
     m.def("part_push_posed", [](py::handle ship) { push_posed(ship.ptr()); }, py::arg("ship"),
-          "native_combat.push_posed_parts (its alias): the row's has_posed_parts flag and its "
-          "pose table re-pushed from the ship's pose state.");
+          "The row's has_posed_parts flag and its pose table re-pushed from the ship's "
+          "pose state.");
     m.def("part_posed_flag", [](py::handle ship) { return posed_flag(ship.ptr()); },
           py::arg("ship"),
           "1 while some part of `ship` is drawn off its NIF pose, else 0 (the deleted "
@@ -1046,16 +1046,15 @@ void install(py::module_& m) {
           "The ship row `h`'s pose table pushed (empty while `flag` is 0), its names recorded; "
           "False when it could not be encoded (the deleted native_combat._push_pose_table).");
     m.def("part_resolve", [](py::handle ship) { resolve(ship.ptr()); }, py::arg("ship"),
-          "native_combat.resolve_part_slots (its alias): every subsystem's part slot resolved "
-          "and pushed, stamped with the generation.");
+          "Every subsystem's part slot resolved and pushed, stamped with the "
+          "generation.");
     m.def("part_push_art_detached", [](py::handle ship) { push_art_detached(ship.ptr()); },
           py::arg("ship"),
           "The ship's severed part names (`_parts_detached`) into its Object row (the deleted "
           "native_combat.push_art_detached): the main thread only.");
     m.def("part_push_mount_order", [](py::handle ship) { push_mount_order(ship.ptr()); },
           py::arg("ship"),
-          "native_combat.push_mount_order (its alias): the ship's mount order pushed, its "
-          "stamp dropped, then a bump.");
+          "The ship's mount order pushed, its stamp dropped, then a bump.");
     m.def("part_after_step",
           [](py::handle ship, std::int64_t h, bool flipped) {
               after_step(ship.ptr(), h, flipped);
@@ -1102,8 +1101,8 @@ void install(py::module_& m) {
           "deleted native_combat._part_slot).");
     m.def("part_resolve_stale", [](py::handle ships) { resolve_stale(ships.ptr()); },
           py::arg("ships"),
-          "native_combat.resolve_stale_part_slots (its alias): at a step boundary, every ship "
-          "of `ships` whose slots are stale resolved (THE PENDING SET's sweep).");
+          "At a step boundary, every ship of `ships` whose slots are stale resolved (THE "
+          "PENDING SET's sweep).");
 }
 
 }  // namespace dauntless::host::part_slots

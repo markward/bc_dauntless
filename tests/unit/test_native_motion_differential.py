@@ -259,7 +259,7 @@ def _drop_scene(refs):
     nc.drain()
     gc.collect()
     assert [r().GetName() for r in refs if r() is not None] == []
-    assert nc.pending_frees() == []
+    assert _h.combat_pending_frees() == []
 
 
 def _run(seed):

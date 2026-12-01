@@ -126,7 +126,7 @@ def test_a_dropped_motion_scene_frees_its_ships():
     assert len(_alive(refs)) == md.SHIPS
     _drop_scene()
     assert _alive(refs) == []
-    assert nc.pending_frees() == []
+    assert _h.combat_pending_frees() == []
 
 
 def test_the_effect_queue_holds_a_subject_until_the_boundary():
@@ -152,7 +152,7 @@ def test_a_dropped_k2_scene_frees_its_ships(monkeypatch):
     refs, _ = _k2_scene(monkeypatch)
     _drop_scene()
     assert _alive(refs) == []
-    assert nc.pending_frees() == []
+    assert _h.combat_pending_frees() == []
 
 
 def test_a_ship_the_test_still_holds_stays_alive_and_readable(monkeypatch):

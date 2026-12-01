@@ -274,7 +274,7 @@ def test_the_ship_handles_are_read_before_the_part_resolve(scene, nexts,
     forget_row(late)
     scene.fire(shooter, target)
     k2_start = _h.test_part_resolve_sites()["k2"]
-    real = nc.resolve_stale_part_slots
+    real = _h.part_resolve_stale
     given = []
 
     def resolve(ships, *a, **kw):

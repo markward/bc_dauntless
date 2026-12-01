@@ -237,16 +237,14 @@ class World:
     same way as the recordings' Python runs, so labels (ship name /
     subsystem name) line up. A script (e.g. "ships.BirdOfPrey") lets
     articulation resolve the ship's hardpoint leaf, so a posed ship's part
-    slots can be resolved. `native` must be True: fire control has no other
-    copy (M3); the argument stays for the call sites' shape."""
+    slots can be resolved. Fire control has no other copy than the native
+    one (M3), so there is no arm to choose."""
 
-    def __init__(self, mp, native, ships, tag, player=None):
-        assert native, "fire control is native only"
+    def __init__(self, mp, ships, tag, player=None):
         self.mp = mp        # the arm's patches (undone when the arm ends)
         nc.reset()
         nc.configure({})
         assert nc._h.combat_live()
-        self.native = True
         # The game clock itself (plan P2): the K1 session reads it in C.
         self.clock = game_clock.pin(mp, 100.0)
         self.set = App.SetClass_Create()
@@ -370,7 +368,7 @@ def _both(monkeypatch, ships, script, ticks, player=None):
     compare with the recorded Python run. Returns (world, world, counts):
     the native world stands for the reference too, being equal to it."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, ships, "k1_1", player=player)
+        w = World(mp, ships, "k1_1", player=player)
         try:
             for t in range(ticks):
                 w.tick(before=lambda w, t=t: script(w, t))
@@ -580,7 +578,7 @@ def test_unimportable_pulse_module_does_not_fire(monkeypatch):
     is imported again: test_unloaded_pulse_module_is_reimported_as_recorded.)"""
     ships = (("Vorcha", "vorcha", (0.0, 0.0, 0.0), 0.0),
              ("Galaxy", "galaxy", (40.0, 220.0, 12.0), math.pi))
-    w = World(monkeypatch, True, ships, "k1_mod_on")
+    w = World(monkeypatch, ships, "k1_mod_on")
     try:
         for _ in range(3):
             w.tick()
@@ -665,7 +663,7 @@ def test_unloaded_pulse_module_is_reimported_as_recorded(monkeypatch):
         if t % 30 == 15:
             name = _h.test_pulse_module_script(cannons.GetWeapon(0))
             monkeypatch.delitem(sys.modules, name, raising=False)
-            seen.setdefault(w.native, []).append(t)
+            seen.setdefault(True, []).append(t)
 
     ref, _nat, counts = _both(monkeypatch, ships, script, 240)
     assert _norm(seen[True]) == recorded_side("seen", seen[True])
@@ -709,7 +707,7 @@ def test_pulse_params_refresh_across_a_mission_swap_reset(monkeypatch):
         galaxy.SetTranslateXYZ(p.x + 2.0 * DT, p.y - 1.0 * DT, p.z + 0.5 * DT)
         now[0] = t
         if t == 0:
-            bolts[w.native] = []
+            bolts[True] = []
             register_spy.before(monkeypatch, register)
             cannons.StartFiring(galaxy)
         elif t == swap_at:
@@ -726,8 +724,7 @@ def test_pulse_params_refresh_across_a_mission_swap_reset(monkeypatch):
         elif t == ticks - 1:
             monkeypatch.undo()                      # and swap back
             ws._reset_projectile_module_cache()
-        if w.native:
-            nc.refresh_stale_pulse_params()         # what GameLoop.tick does
+        nc.refresh_stale_pulse_params()             # what GameLoop.tick does
 
     try:
         _ref, _nat, counts = _both(monkeypatch, ships, script, ticks)
@@ -970,7 +967,7 @@ def test_offset_value_matches_live_held_offset(monkeypatch):
     without a manual offset (held), and a firing ship that is not a
     ShipClass (held, whatever its row says)."""
     from engine.appc.objects import DamageableObject
-    w = World(monkeypatch, True, _DUEL, "k1_offset")
+    w = World(monkeypatch, _DUEL, "k1_offset")
     try:
         galaxy = w.ships["Galaxy"]
         torps = galaxy.GetTorpedoSystem()
@@ -1047,9 +1044,9 @@ def test_beam_edge_is_logged_writes_and_entries(monkeypatch):
 
     def script(w, t):
         if t == 0:
-            sounds[w.native] = []
+            sounds[True] = []
 
-            def sfx(self, _log=sounds[w.native], _w=w):
+            def sfx(self, _log=sounds[True], _w=w):
                 _log.append((_w.n, _w.label(self)))
                 return real(self)
             hit_present_spy.on_fire_sound(monkeypatch, sfx)
@@ -1083,9 +1080,9 @@ def test_firing_bank_stop_is_logged_with_its_loop_stop(monkeypatch):
 
     def script(w, t):
         if t == 0:
-            stops[w.native] = []
+            stops[True] = []
 
-            def sfx(self, _log=stops[w.native], _w=w):
+            def sfx(self, _log=stops[True], _w=w):
                 self._loop_handle = _Loop(_log, (_w.n, _w.label(self)))
             hit_present_spy.on_fire_sound(monkeypatch, sfx)
         _phaser_duel(w, t)
@@ -1124,7 +1121,7 @@ def test_bank_fired_natively_and_stopped_from_python_plays_then_stops(
         self._loop_handle = _Loop(sounds, ("stop", self.GetName()))
     hit_present_spy.on_fire_sound(monkeypatch, sfx)
     with monkeypatch.context() as mp:
-        w = World(mp, True, _DUEL, "k1_eq_stop")
+        w = World(mp, _DUEL, "k1_eq_stop")
         try:
             g = w.ships["Galaxy"].GetPhaserSystem()
             before = nc.counts()["k1_records"]
@@ -1157,7 +1154,7 @@ def test_tube_launch_events_keep_bcs_order_at_the_boundary(monkeypatch):
     ships = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
              ("Ahead", "vorcha", (10.0, 240.0, 5.0), math.pi))
     with monkeypatch.context() as mp:
-        w = World(mp, True, ships, "k1_eq_tube", player="Galaxy")
+        w = World(mp, ships, "k1_eq_tube", player="Galaxy")
         alive = []
 
         def hook(evt):
@@ -1199,7 +1196,7 @@ def test_a_failing_delivery_still_delivers_the_rest(monkeypatch):
         played.append(self.GetName())
     hit_present_spy.on_fire_sound(monkeypatch, sfx)
     with monkeypatch.context() as mp:
-        w = World(mp, True, _DUEL, "k1_eq_raise")
+        w = World(mp, _DUEL, "k1_eq_raise")
         try:
             g = w.ships["Galaxy"].GetPhaserSystem()
             with pytest.raises(Boom):
@@ -1242,7 +1239,7 @@ def test_ai_session_fire_failed_then_launch_keep_emission_order(monkeypatch):
     logs, depth_at_post = {}, {}
     for native in (True,):
         with monkeypatch.context() as mp:
-            w = World(mp, native, ships, "k1_ai_order_%d" % native)
+            w = World(mp, ships, "k1_ai_order_1")
             seen = depth_at_post[native] = []
             w.hooks.append(lambda evt: seen.append(_h.combat_k1_depth())
                            if evt.GetEventType() in _EVENT_NAMES else None)
@@ -1276,7 +1273,7 @@ def test_session_started_by_a_delivery_delivers_nested_in_order(
     logs = {}
     for native in (True,):
         with monkeypatch.context() as mp:
-            w = World(mp, native, _DUEL, "k1_nested_%d" % native)
+            w = World(mp, _DUEL, "k1_nested_1")
             started = []
 
             def hook(evt, w=w, started=started):
@@ -1447,7 +1444,7 @@ def _launch_arms(monkeypatch, script, ticks, *, ships=_LAUNCH_SHIPS,
     `recorded` False: no recording (a scene whose Python is no reference
     any more, the test's own assertions stand alone)."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, ships, "k1_launch_1", player=player)
+        w = World(mp, ships, "k1_launch_1", player=player)
         launches = _Launches(w)
         try:
             if learn:
@@ -1538,7 +1535,7 @@ def test_a_launcher_freed_before_the_boundary_still_spawns(monkeypatch):
     nothing is skipped."""
     from engine.appc import effect_queue as eq
     with monkeypatch.context() as mp:
-        w = World(mp, True, _LAUNCH_SHIPS, "k1_freed_launcher",
+        w = World(mp, _LAUNCH_SHIPS, "k1_freed_launcher",
                   player="Galaxy")
         launches = _Launches(w)
         freed = []
@@ -1607,7 +1604,7 @@ def test_last_round_debits_as_recorded(monkeypatch):
             tube_rows.append((_t(_sm.get(tube, '_num_ready')), _t(_sm.get(tube, '_last_fire_time')),
                               [x.hex() for x in _sm.get(tube, '_reload_timers')],
                               [x.hex() for x in _sm.get(tube, '_reload_advanced_at')]))
-        state.setdefault(w.native, []).append((
+        state.setdefault(True, []).append((
             _t(torps.GetCurrentAmmoType().GetAvailable()),
             _t(_sm.get(torps, '_last_system_fire_time')), tube_rows))
 

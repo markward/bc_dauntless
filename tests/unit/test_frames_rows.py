@@ -215,7 +215,7 @@ def test_a_broken_map_is_logged_once_at_the_door(monkeypatch, capsys):
         capsys.readouterr()
         nc.push_set_frame(ona1)
         nc.push_set_frame(ona1)
-        assert _h.frame_of_set(_handle(ona1))[0] == nc.FRAME_UNRESOLVED
+        assert _h.frame_of_set(_handle(ona1))[0] == _h.FRAME_UNRESOLVED
         lines = [ln for ln in capsys.readouterr().err.splitlines()
                  if "AB-3 probe" in ln]
         assert len(lines) == 1, lines

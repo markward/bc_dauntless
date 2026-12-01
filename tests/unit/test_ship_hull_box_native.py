@@ -88,13 +88,13 @@ def test_the_setter_writes_the_record_and_the_reads_answer_it(value, want):
 def test_anything_else_is_refused_counted_and_writes_nothing(bad, via):
     ship = _ship()
     ship._set_shield_hull_box(BOX)
-    before = nc.setter_refusals().get("_shield_hull_box", 0)
+    before = _h.setter_refusals().get("_shield_hull_box", 0)
     with pytest.raises(TypeError, match="_shield_hull_box cannot hold"):
         if via == "setter":
             ship._set_shield_hull_box(bad)
         else:
             ship_members.put(ship, _shield_hull_box=bad)
-    assert nc.setter_refusals().get("_shield_hull_box", 0) == before + 1
+    assert _h.setter_refusals().get("_shield_hull_box", 0) == before + 1
     assert _row_box(ship) == (1, BOX[0], BOX[1])
 
 
@@ -114,7 +114,7 @@ def test_an_off_main_write_refuses_first_and_writes_nothing(via):
     ship._set_shield_hull_box(BOX)
     ship_members.put(ship, _ai_next_walk_due=4.5)
     before = repr(sorted(_dump(ship).items()))
-    counted = dict(nc.setter_refusals())
+    counted = dict(_h.setter_refusals())
     errors = []
 
     def off():
@@ -136,7 +136,7 @@ def test_an_off_main_write_refuses_first_and_writes_nothing(via):
     if via == "setter":
         assert str(errors[0]).startswith("ShipClass._set_shield_hull_box:")
     assert asked == []
-    assert dict(nc.setter_refusals()) == counted
+    assert dict(_h.setter_refusals()) == counted
     nc.drain()                  # nothing was queued
     assert repr(sorted(_dump(ship).items())) == before
     # Off the main thread the READS answer (no thread check).

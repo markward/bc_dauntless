@@ -192,7 +192,7 @@ def test_a_deferred_object_row_is_freed_with_it():
     ids.unregister(obj.GetObjID())
     del obj
     gc.collect()
-    assert h in [f[0] for f in nc.pending_frees()]
+    assert h in [f[0] for f in _h.combat_pending_frees()]
     nc.drain()
     with pytest.raises(ValueError):
         _h.combat_dump(h)
@@ -230,7 +230,7 @@ def test_configure_after_combat_clear_pushes_the_mirror_state_again():
     ship = _ship("Rigged", "birdofprey", "ships.BirdOfPrey")
     assert "birdofprey" in articulated_part.snapshot()
     nc.configure({})
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     nc.forget_rows()
     _h.combat_clear()
     assert _h.art_rig_pushed("birdofprey") is None
@@ -390,7 +390,7 @@ def test_a_registration_that_fails_at_the_bind_frees_its_row():
     finally:
         _h.cxx_set_fault(None)
     gc.collect()
-    frees = [f[0] for f in nc.pending_frees() if f[0] is not None]
+    frees = [f[0] for f in _h.combat_pending_frees() if f[0] is not None]
     assert len(frees) == 1
     lost = frees[0]
     assert lost != h_probe and (lost >> nc._KIND_SHIFT) == nc._kind("Subsystem")

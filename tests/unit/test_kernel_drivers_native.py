@@ -36,13 +36,10 @@ def test_the_engine_names_are_the_native_drivers():
     assert nc.beam_feed is _h.combat_beam_feed_frame
     assert nc.beam_feed_counts is _h.combat_beam_feed_counts
     assert nc.reset_beam_feed_counts is _h.combat_beam_feed_reset_counts
-    assert nc._BEAM_SKIPS == tuple(_h.combat_beam_skip_names())
     assert nc.torpedo_feed is _h.combat_torpedo_feed_frame
     assert nc.torpedo_feed_counts is _h.combat_torpedo_feed_counts
     assert nc.reset_torpedo_feed_counts is _h.combat_torpedo_feed_reset_counts
-    assert nc._TORP_SKIPS == tuple(_h.combat_torpedo_skip_names())
     assert nc.vfx_feed is _h.combat_vfx_feed_frame
-    assert nc.vfx_feed_counts is _h.combat_vfx_feed_counts
     assert nc.reset_vfx_feed_counts is _h.combat_vfx_feed_reset_counts
     for gone in ("run_k2", "_run_k2", "_K2PhaserContext", "_K2Walk",
                  "_k2_player_handle", "_k2_send_present_constants",
@@ -808,7 +805,7 @@ def _armed_parts():
     art_members.set_leaf(ship, "birdofprey")
     h = nc._h.handle_of(ship)
     _armed_parts.ship, _armed_parts.h = ship, h   # released at the test's end
-    nc.resolve_stale_part_slots([ship])            # stamped, swept
+    _h.part_resolve_stale([ship])            # stamped, swept
     _h.test_part_state(set_slot_names={h: ("armed",)}, add_pending=h)
     st = _h.test_part_state()
     assert h in st["pending"] and st["leafed"][h] is ship
@@ -903,7 +900,7 @@ def _launch_read():
 
 def _feed_counts():
     return (nc.beam_feed_counts(), nc.torpedo_feed_counts(),
-            nc.vfx_feed_counts())
+            _h.combat_vfx_feed_counts())
 
 
 def _count_a_skip():
@@ -1014,7 +1011,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
                             "armed")
     _h.test_set_pending_frees_warn(1000)
     nc.defer_free()
-    frees, pushes = nc.pending_frees(), nc.pending_pushes()
+    frees, pushes = _h.combat_pending_frees(), _h.offmain_pending()
     assert frees and pushes and len(frees) < 999
     drains = _h.test_drain_sites()
     # (After _count_a_skip and its feed counts: the torpedo frame entry
@@ -1100,8 +1097,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _h.test_set_driver_hook("k2.next", None) is _noop
     assert _h.test_drain_sites() == drains
     # (A collection meanwhile may record more frees: behind these.)
-    assert nc.pending_frees()[:len(frees)] == frees
-    assert nc.pending_pushes() == pushes
+    assert _h.combat_pending_frees()[:len(frees)] == frees
+    assert _h.offmain_pending() == pushes
     logged = []
     once_log.observe(monkeypatch, lambda k, m: logged.append(k))
     nc.defer_free()                         # the bound still 1000
@@ -1248,7 +1245,7 @@ def test_a_feed_tally_read_is_the_record_before_any_python_runs(feed):
     """CPA-66: a feed's counts read copies its tally before it allocates; a
     collection's callback that resets the tally meanwhile does not reach
     the answer, which is the tally as the read began."""
-    read = getattr(nc, "%s_feed_counts" % feed)
+    read = getattr(_h, "combat_%s_feed_counts" % feed)
     reset = getattr(nc, "reset_%s_feed_counts" % feed)
     reset()
     _count_a_skip()
@@ -1401,7 +1398,7 @@ def test_the_debug_readers_take_this_frames_view_and_count_nothing(
     assert _h.test_feed_ctx()["view"] == -1
     assert _h.vfx_feeds_debug()[0] == []
     assert _h.particles_feed_debug() == []
-    assert not any(nc.vfx_feed_counts()["skips"].values())
+    assert not any(_h.combat_vfx_feed_counts()["skips"].values())
     assert ("vfx feed", "view_row") in once_log.keys()
     assert capsys.readouterr().err.count(
         "vfx feed: an item the mirror cannot answer was skipped "

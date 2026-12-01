@@ -101,11 +101,11 @@ def _refused(o, name, bad):
     and changes nothing (the read and the row). The deleted descriptor's
     refusal counter (setter_refusals) is no production path any more: the
     test-only write counts nothing (T20 slice 20-M1)."""
-    before = dict(nc.setter_refusals())
+    before = dict(_h.setter_refusals())
     was, row = _state(o, name), _dump(o)
     with pytest.raises(TypeError):
         ship_members.put(o, **{name: bad})
-    assert nc.setter_refusals() == before, (name, bad)
+    assert _h.setter_refusals() == before, (name, bad)
     assert _state(o, name) == was, (name, bad)
     assert repr(_dump(o)) == repr(row), (name, bad)
 
@@ -273,9 +273,9 @@ def test_set_target_tells_the_set_index_once_per_change():
     pset.AddObjectToSet(ship, "Ship")
     pset.AddObjectToSet(target, "Target")
     tid = target.GetObjID()
-    assert set_index.targeted_by_count(pset, target) == 0
+    assert _h.set_index_targeted_by(pset, set_index.target_id(target)) == 0
     ship.SetTarget(target)
-    assert set_index.targeted_by_count(pset, target) == 1
+    assert _h.set_index_targeted_by(pset, set_index.target_id(target)) == 1
     # A Python write of the key, then the same target again: no write.
     _h.set_index_set_target(ship, -1)
     assert _h.set_index_targeted_by(pset, tid) == 0
@@ -295,10 +295,10 @@ def test_a_target_with_no_truth_value_is_refused():
             raise ValueError("no truth")
     ship, target = _ship(), _ship("Target")
     ship.SetTarget(target)
-    before = nc.setter_refusals().get("_target", 0)
+    before = _h.setter_refusals().get("_target", 0)
     with pytest.raises(TypeError, match="no truth value"):
         ship.SetTarget(Bad())
-    assert nc.setter_refusals().get("_target", 0) == before + 1
+    assert _h.setter_refusals().get("_target", 0) == before + 1
     assert ship_members.get(ship, "_target") is target
     assert _dump(ship)["ship_target"] == _row(target)
     assert _dump(ship)["has_target"] == 1
@@ -380,10 +380,10 @@ def test_an_int_field_refuses_what_int_refuses(setter, name, bad, err,
     int()'s error, or OverflowError past int64; nothing written.)"""
     ship = _ship()
     was, row = ship_members.get(ship, name), _dump(ship)
-    before = nc.setter_refusals().get(name, 0)
+    before = _h.setter_refusals().get(name, 0)
     with pytest.raises(err):
         getattr(ship, setter)(bad)
-    assert nc.setter_refusals().get(name, 0) == before + counted
+    assert _h.setter_refusals().get(name, 0) == before + counted
     assert ship_members.get(ship, name) == was
     assert repr(_dump(ship)) == repr(row)
     with pytest.raises(raw_err):
@@ -448,7 +448,7 @@ def test_the_engine_writers_never_refuse():
     ship.SetAlertLevel(True)
     ship.UseTargetOffsetTG(1)
     ship.set_manual_target_offset(TGPoint3(1, 2, 3))
-    assert nc.setter_refusals() == {}
+    assert _h.setter_refusals() == {}
 
 
 def test_a_str_speed_still_raises_in_set_speed():
@@ -457,7 +457,7 @@ def test_a_str_speed_still_raises_in_set_speed():
     ship = _ship()
     with pytest.raises(ValueError):
         ship.SetSpeed("fast", TGPoint3(0, 1, 0), 0)
-    assert nc.setter_refusals() == {}
+    assert _h.setter_refusals() == {}
 
 
 # ── the views' shapes (spec §4.2-4.3) ─────────────────────────────────────

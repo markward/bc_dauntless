@@ -1,21 +1,11 @@
-"""Per-shape hull bounds — the pieces a hull is actually made of.
+"""Per-piece hull bounds — the pieces a hull is actually made of.
 
-A BC model carries one authored bounding sphere per NiTriShape and nothing
-else: no collision mesh, no node-level bounding volumes. Those spheres are what
-a shape-aware collision test descends, and the reason it matters is CONCAVITY.
-
-A starbase's docking bay is a void BETWEEN hull pieces. Measured against the
-real geometry: FinishedUndocking leaves the ship ~125 GU from the starbase
-centre while its model-wide bound is ~150 GU, so with a single sphere the ship
-reads as *inside the station* the whole way out. the AvoidObstacles scan then flags
-it every tick (anything already within personal_space + radius is flagged) and since you cannot steer out of
-something you are inside, the evasive scorer picks an arbitrary heading and
-commands AVOID_SAFE_SPEED (full impulse). Live symptom: undock from Starbase 12
-and the ship is yanked around by an invisible obstacle, lurching to 3969 kph
-and at one point moving back TOWARD the starbase.
-
-Against the pieces there is no such problem and no special case: the bay is
-empty space, so a ship parked in it is inside none of them.
+The pieces are cached in world units at GetScale() == 1 and put in world
+space on read: the ship's position, rotation and scale apply to every piece
+(`hull_spheres_world`), and `hull_spheres_near` returns exactly the pieces
+that filtering that full set would, culled in the ship's body frame first.
+Why the pieces matter (concavity: a starbase's docking bay is a void between
+them) is engine/appc/hull_bounds.py's module docstring.
 """
 import pytest
 

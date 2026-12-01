@@ -117,14 +117,14 @@ def test_a_class_constant_the_record_cannot_hold_is_refused_at_init():
 
     class BadDrain(CloakingSubsystem):
         CLOAK_RESERVE_DRAIN_PER_SECOND = "fast"
-    n = nc.setter_refusals()
+    n = _h.setter_refusals()
     with pytest.raises(TypeError,
                        match="POWER_MODE cannot hold 'float': not integral"):
         Bad("B")
     with pytest.raises(TypeError, match="CLOAK_RESERVE_DRAIN_PER_SECOND "
                                         "cannot hold 'str': not a number"):
         BadDrain("B")
-    got = nc.setter_refusals()
+    got = _h.setter_refusals()
     assert got.get("POWER_MODE", 0) == n.get("POWER_MODE", 0) + 1
     assert got.get("CLOAK_RESERVE_DRAIN_PER_SECOND", 0) == \
         n.get("CLOAK_RESERVE_DRAIN_PER_SECOND", 0) + 1
@@ -188,13 +188,13 @@ def test_a_refused_raw_write_raises_is_counted_and_writes_nothing(
         name, bad, why):
     c = CloakingSubsystem("C")
     before = repr(_h.combat_dump(_h.handle_of(c)))
-    n = nc.setter_refusals().get(name, 0)
+    n = _h.setter_refusals().get(name, 0)
     with pytest.raises(TypeError) as e:
         _sm.put(c, **{name: bad})
     assert str(e.value).startswith("%s cannot hold '%s': "
                                    % (name, type(bad).__name__))
     assert why in str(e.value)
-    assert nc.setter_refusals().get(name, 0) == n + 1
+    assert _h.setter_refusals().get(name, 0) == n + 1
     assert repr(_h.combat_dump(_h.handle_of(c))) == before
 
 
@@ -203,7 +203,7 @@ def test_an_off_main_raw_write_is_refused_first():
     errs = _off_main(lambda: _sm.put(c, POWER_MODE="bad"))
     assert [type(e) for e in errs] == [RuntimeError]
     assert "main thread" in str(errs[0])
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
 
 
 def test_only_a_powered_record_answers_the_power_members():

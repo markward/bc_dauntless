@@ -11,7 +11,7 @@ these. A ship's row-backed state (``_hull``, ``_target``, ...) is
 tests/helpers/ship_members.py's (T20 slice 20-S): ``put`` / ``get`` hand it
 there. A MetaNebula's ``_spheres``, ``_fbm``, ``_seed`` and ``_damage`` are
 its record's (T20 slice 20-NC): ``put`` validates them as the deleted
-descriptors did (a refusal counted in ``native_combat.setter_refusals()``).
+descriptors did (a refusal counted in ``_dauntless_host.setter_refusals()``).
 """
 import _dauntless_host as _h
 

@@ -44,12 +44,13 @@ recorded by ``python -m tests.helpers.p2_small_scenes --record``:
   the ET_ENVIRONMENT_DAMAGE count, the faces, the hull, the outages.
 
 SEAMS -- BINDING on Task 19: the recorder calls ``sensor_contacts.tick`` /
-``shows_identity`` / ``is_pending``; ``shuttle_service.reset`` /
-``set_rng`` / ``roster`` (each shuttle's public ``name`` / ``phase`` /
-``ship``); ``sim_restore.condition_of`` / ``apply_condition``;
-``promotion.tick`` / ``promoted`` / ``reset`` with the renderer stand-in's
-``far_enabled`` / ``rockfield_query_large`` / ``rockfield_set_promoted``,
-and replaces ``engine.rocks.far_tier.frame_for`` (looked up at call time);
+``shows_identity`` / ``is_pending``; ``shuttle_service.reset`` / ``roster``
+(each shuttle's public ``name`` / ``phase`` / ``ship``) and
+``_dauntless_host.shuttle_set_rng``; ``sim_restore.condition_of`` /
+``apply_condition``; ``promotion.tick`` / ``promoted`` / ``reset`` with the
+renderer stand-in's ``far_enabled`` / ``rockfield_query_large`` /
+``rockfield_set_promoted``, and replaces ``engine.rocks.far_tier.frame_for``
+(looked up at call time);
 ``RadiationDriver(sample_for, rng=)`` / ``update`` / ``active_outages``
 (keys are ``id(subsystem)``, mapped back to the subsystem here) and
 ``engine.systems.profile.sample_for_object``; the Vesuvi map's ``profile``
@@ -97,6 +98,7 @@ import random
 import sys
 
 import App
+import _dauntless_host
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import p2_surface as ps
@@ -171,7 +173,7 @@ def _shuttles(mp):
     import Systems.DryDock.DryDock as dd
     sb.Initialize()
     dd.Initialize()
-    ss.set_rng(random.Random(1701))
+    _dauntless_host.shuttle_set_rng(random.Random(1701))
     App.g_kSystemWrapper.SetRandomSeed(1701)
     w = pw.World(mp, None)
     home = App.g_kSetManager.GetSet("Starbase12")

@@ -804,7 +804,7 @@ def _lights(w):
     ship. Item E: emitter lights (point, strip, cone) on the player, the
     flickering ship and the Bird of Prey (one on the swinging wing) from
     frame 1."""
-    from engine.appc import native_combat
+    import _dauntless_host as _h
     s = make_set("Lights")
     App.g_kSetManager.MakeRenderedSet("Lights")
     p = add_ship(w, s, "Player", (0.0, 0.0, 0.0),
@@ -833,7 +833,7 @@ def _lights(w):
         if f == 12:
             a.GetPowerSubsystem().SetCondition(1000.0)
             a.SetDying(1)
-        native_combat.resolve_stale_part_slots(list(w.session.ship_instances))
+        _h.part_resolve_stale(list(w.session.ship_instances))
     return beat
 
 

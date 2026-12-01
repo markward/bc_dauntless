@@ -777,7 +777,7 @@ class PosedFight:
                 # destroyed subsystem, say): what the next boundary does.
                 assert "part_stale" in str(e), e
                 self.stats["record_resolves"] += 1
-                nc.resolve_stale_part_slots([bop])
+                _h.part_resolve_stale([bop])
                 got = _h.combat_test_mount_position(*args)
             assert tuple(c.hex() for c in got) == _hexes(want), (
                 self.tick, sub.GetName(), got, want)

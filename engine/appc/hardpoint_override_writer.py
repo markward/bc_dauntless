@@ -27,7 +27,6 @@ import ast
 import json
 import keyword
 import sys
-import types
 
 # Setters whose first argument is a region index (so an edit targets one index).
 _INDEXED_PREFIX = "SetGlowRegion"
@@ -233,14 +232,6 @@ def read_models(module) -> dict:
     {leaf: {..., "__parts__": {part_name: [(setter, args), ...]}}}.
     """
     return dict((leaf, record_fn(fn)) for leaf, fn in module.OVERRIDES.items())
-
-
-def read_models_from_source(text) -> dict:
-    """read_models, but from emitted source text rather than an already
-    imported module -- what a round-trip (save, then re-read) actually has."""
-    module = types.ModuleType("_hardpoint_overrides_roundtrip")
-    exec(compile(text, "<hardpoint_overrides>", "exec"), module.__dict__)  # noqa: S102
-    return read_models(module)
 
 
 def _replace_key(setter, args):

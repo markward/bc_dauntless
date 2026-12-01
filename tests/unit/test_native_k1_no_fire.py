@@ -87,7 +87,7 @@ def test_no_fire_rolls_back_before_first_shot(monkeypatch):
     (the same list object), the fire timers, the tubes' rounds, the force
     update -- the walk ends there (the second tube is never tried), nothing
     is spawned, and the no-fire is counted (launch, its why launch_other)."""
-    w = k1.World(monkeypatch, True, _TUBES, "k1_nofire_before",
+    w = k1.World(monkeypatch, _TUBES, "k1_nofire_before",
                  player="Galaxy")
     try:
         spawned = _spawned(monkeypatch)
@@ -99,7 +99,7 @@ def test_no_fire_rolls_back_before_first_shot(monkeypatch):
         torps.SetForceUpdate(1)
         lst = _sm.get(torps, '_target_list')
         timers = (_sm.get(a, '_fire_timer'), _sm.get(b, '_fire_timer'))
-        nc.k1_system(torps, 0.0)
+        _h.combat_k1_session_system(torps, 0.0)
         c = nc.counts()
         assert c["k1_no_fire"]["launch"] == 1, c["k1_no_fire"]
         assert c["k1_launch_reasons"]["launch_other"] == 1, c
@@ -114,7 +114,7 @@ def test_no_fire_rolls_back_before_first_shot(monkeypatch):
         # same walk launches, and the spy sees the launch's registration,
         # so `spawned == []` above is a live answer.
         a._resize_slots()
-        nc.k1_system(torps, 0.0)
+        _h.combat_k1_session_system(torps, 0.0)
         assert nc.counts()["k1_logged"]["tube_launch"] >= 1
         assert len(spawned) == nc.counts()["k1_logged"]["tube_launch"]
         assert _sm.get(spawned[0], '_target_ship') is w.ships["Ahead"]
@@ -127,7 +127,7 @@ def test_no_fire_after_shot_keeps_shot(monkeypatch):
     kept -- its torpedo spawned, its round spent, the cursor moved -- and
     the walk ends there (the force update is not consumed); the no-fire is
     counted once."""
-    w = k1.World(monkeypatch, True, _TUBES, "k1_nofire_after",
+    w = k1.World(monkeypatch, _TUBES, "k1_nofire_after",
                  player="Galaxy")
     try:
         spawned = _spawned(monkeypatch)
@@ -153,7 +153,7 @@ def test_fire_no_fire_returns_false_and_never_fires_twice(monkeypatch):
     make the shot afterwards (Task 4 review: a handed-back launch could
     double-fire). The no-fire is counted once per call, its launch why once
     (the FIRE_DUMB hand-back counted it twice)."""
-    w = k1.World(monkeypatch, True, _TUBES, "k1_nofire_fire",
+    w = k1.World(monkeypatch, _TUBES, "k1_nofire_fire",
                  player="Galaxy")
     try:
         spawned = _spawned(monkeypatch)
@@ -180,7 +180,7 @@ def test_no_fire_logged_once_per_reason(monkeypatch, capsys):
     """Every why is logged once per session through `[native-combat]` on
     stderr, the kernel's and the driver's alike; reset() clears the
     logged-once set (the next session logs it again)."""
-    w = k1.World(monkeypatch, True, _TUBES, "k1_nofire_log",
+    w = k1.World(monkeypatch, _TUBES, "k1_nofire_log",
                  player="Galaxy")
     try:
         _torps, a, _b = _two_tubes(w)
@@ -211,7 +211,7 @@ def test_rowless_ship_is_counted_no_fire(monkeypatch):
     """R3: a ship with no row (row-less via forget_rows (3e Task 6)) never
     fires (the pump's no-fire, unslotted_ship), nothing else does
     instead."""
-    w = k1.World(monkeypatch, True, k1._DUEL, "k1_nofire_drop")
+    w = k1.World(monkeypatch, k1._DUEL, "k1_nofire_drop")
     try:
         galaxy = w.ships["Galaxy"]
         g = galaxy.GetPhaserSystem()
@@ -243,7 +243,7 @@ def test_part_resolution_error_retries_each_step(monkeypatch):
     slots are stale: part_stale, logged once), and the resolution is tried
     again at EVERY step boundary -- not only when the part-map generation
     moves -- so the ship fires again as soon as it resolves."""
-    w = k1.World(monkeypatch, True, _BOP, "k1_nofire_parts")
+    w = k1.World(monkeypatch, _BOP, "k1_nofire_parts")
     try:
         bop, v = w.ships["BoP"], w.ships["Vorcha"]
         articulation.force_pose(bop, "cruise")
@@ -293,7 +293,7 @@ def test_pulse_held_target_dying_stops_the_system(monkeypatch):
     `held.IsDead()` gate did (`_fire_held` False, IsFiring 0) -- not left
     held for good behind a pulse_ship_target no-fire every tick (its dead
     target is no live target-list entry, which only the WALK needs)."""
-    w = k1.World(monkeypatch, True, _BOP, "k1_pulse_held_dies")
+    w = k1.World(monkeypatch, _BOP, "k1_pulse_held_dies")
     try:
         bop, v = w.ships["BoP"], w.ships["Vorcha"]
         cannons = bop.GetPulseWeaponSystem()
@@ -318,7 +318,7 @@ def test_walk_offset_value_stamped_natively(monkeypatch):
     3b the bank's row owns `_target_offset` and a read is a fresh TGPoint3
     (spec 2026-11-13 §3.2; ruling P5's one shared OBJECT is gone). No Python
     walk offset method exists to ask."""
-    w = k1.World(monkeypatch, True, k1._DUEL, "k1_walk_offset")
+    w = k1.World(monkeypatch, k1._DUEL, "k1_walk_offset")
     try:
         galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
         g = galaxy.GetPhaserSystem()
@@ -352,7 +352,7 @@ def test_held_planet_stops_the_system(monkeypatch):
     reads as dead too (k1_fire_control.cc object_dead). A phaser system and
     a tractor held on one stop on the next pump: no stub_or_unplaced every
     tick, no tractor rolled back with its beam held (draining power)."""
-    w = k1.World(monkeypatch, True, k1._DUEL, "k1_held_planet")
+    w = k1.World(monkeypatch, k1._DUEL, "k1_held_planet")
     try:
         import App
         galaxy = w.ships["Galaxy"]
@@ -384,7 +384,7 @@ def test_the_pump_reads_each_ships_slot_in_c(monkeypatch):
     handle of another kind (a Subsystem's). Each -1 is the pump's no-fire,
     unslotted_ship."""
     import types
-    w = k1.World(monkeypatch, True, k1._DUEL, "k1_pump_handles")
+    w = k1.World(monkeypatch, k1._DUEL, "k1_pump_handles")
     try:
         galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
         forget_row(vorcha)

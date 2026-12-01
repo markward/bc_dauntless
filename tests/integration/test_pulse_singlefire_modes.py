@@ -12,7 +12,7 @@ from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App  # noqa: F401  (installs the SDK import finder via conftest)
-from engine.appc import native_combat
+import _dauntless_host as _h
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import PulseWeapon, PulseWeaponSystem
@@ -144,7 +144,7 @@ def test_held_tick_blocked_during_cooldown_then_refires():
         parent.StartFiring(target, "hit")
         assert len(_active) == 2
         # Both cannons drained + on cooldown. Tick while on cooldown -> nothing.
-        native_combat.k1_system(parent, 0.34)   # the native walk, dt 0.34 > 0.33
+        _h.combat_k1_session_system(parent, 0.34)   # the native walk, dt 0.34 > 0.33
     assert len(_active) == 2, "tick during cooldown must not spawn new bolts"
 
     # Step enough simulated dt to clear cooldown AND recharge past the
@@ -153,7 +153,7 @@ def test_held_tick_blocked_during_cooldown_then_refires():
         for _ in range(200):
             for i in range(parent.GetNumWeapons()):
                 parent.GetWeapon(i).UpdateCharge(0.1)
-        native_combat.k1_system(parent, 0.34)
+        _h.combat_k1_session_system(parent, 0.34)
     assert len(_active) == 4, f"tick after recharge should re-fire both, got {len(_active)}"
     _active.clear()
 

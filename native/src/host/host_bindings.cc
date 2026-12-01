@@ -5325,8 +5325,8 @@ void damage_point(const py::object& o, bool& has, dauntless::combat::Vec3& v) {
 
 // ── Instance-dict reads (K0's and K2's scans) ─────────────────────────────
 // These scans run no Python bytecode and allocate nothing GC-tracked (a
-// GC-tracked allocation can run cyclic GC, whose weakref.finalize ->
-// native_combat.unregister_handle frees mirror rows): they never BUILD an
+// GC-tracked allocation can run cyclic GC, whose finalizers free mirror
+// rows through THE DRAIN's defer_free): they never BUILD an
 // instance dict (k1_built_dict).
 
 // `o`'s instance dict, borrowed, if it already exists as a dict; nullptr
@@ -8536,7 +8536,7 @@ inline void count(Key k) { ++counts()[static_cast<std::size_t>(k)]; }
 // start_firing, every kind, gated out or not); system_session: K1 system
 // sessions begun (k1session::system). The K1 fights count StartFiring and
 // its sessions with these: the descriptor and fire::update's direct call
-// see no patch of StartFiring or nc.k1_system (B1).
+// see no patch of StartFiring (B1).
 enum class Native : int {
     target_visible_native, hidden_native, start_firing, system_session, kCount
 };
@@ -8712,10 +8712,11 @@ PyMethodDef g_row_object_def = {
 }  // namespace
 
 // ── The K1 session, natively (engine/appc/native_combat.py; Stage 5b B4) ────
-// native_combat's k1_system, k1_tractor_start, _k1_entry and run_k1
-// with effect_queue.session / session_ended around the run, statement for
+// native_combat's deleted k1_system and k1_tractor_start (their bindings
+// below are called directly), _k1_entry and run_k1 with
+// effect_queue.session / session_ended around the run, statement for
 // statement (the deleted Python's effects are recorded in tests/fixtures/
-// fire_glue_vectors.json.gz, k1/*; the Python names are one-statement
+// fire_glue_vectors.json.gz, k1/*; _k1_entry and run_k1 stay one-statement
 // forwarders to the bindings below). Python is
 // called only when there is work:
 //   * the entry: RuntimeError unless `_enabled` is exactly True (configured,
@@ -8915,7 +8916,7 @@ Ref run_session(PyObject* sys) {
 
 // ── The bodies ────────────────────────────────────────────────────────────
 
-// k1_system(system, dt).
+// combat_k1_session_system(system, dt).
 void system(PyObject* sys, double dt) {
     // THE MAIN-THREAD RULE first (CPA-53; final review I1): the system
     // session count, a row-less system's no-fire count and once line, and
@@ -8938,7 +8939,7 @@ void system(PyObject* sys, double dt) {
     run_session(sys);
 }
 
-// k1_tractor_start(system, target, offset).
+// combat_k1_session_tractor(system, target, offset).
 void tractor_start(PyObject* sys, PyObject* target, PyObject* offset) {
     const nativectx::Scope scope(nativectx::kEngine);
     Host& h = host();
@@ -9317,14 +9318,19 @@ PyObject* entry_fn(PyObject*, PyObject* ships) {
 PyMethodDef system_def = {
     "combat_k1_session_system",
     cxx_errors::meth<&system_fn>(), METH_FASTCALL,
-    "combat_k1_session_system(system, dt): native_combat.k1_system's body (its deleted "
-    "Python's effects: tests/fixtures/fire_glue_vectors.json.gz): StartFiring's immediate "
-    "update as one session."};
+    "combat_k1_session_system(system, dt): WeaponSystem.StartFiring's immediate update "
+    "(dt 0) as one session (the deleted Python's effects: tests/fixtures/"
+    "fire_glue_vectors.json.gz). A system with no Subsystem row does not fire (k1_no_fire "
+    "no_row, logged once); the ships whose part slots the walk reads are resolved at the "
+    "entry when stale."};
 PyMethodDef tractor_def = {
     "combat_k1_session_tractor",
     cxx_errors::meth<&tractor_fn>(), METH_FASTCALL,
-    "combat_k1_session_tractor(system, target, offset): native_combat.k1_tractor_start's "
-    "body: the engage intent written, then the engage session."};
+    "combat_k1_session_tractor(system, target, offset): TractorBeamSystem.StartFiring "
+    "after its gates: the engage intent written (refusing a non-subsystem), then the "
+    "engage as one system session (the range check, the engage at `offset`, the firing "
+    "edge's event). A system with no row engages nothing (k1_no_fire tractor_row, logged "
+    "once)."};
 PyMethodDef run_def = {
     "combat_k1_session_run",
     cxx_errors::meth<&run_fn>(),
@@ -25966,8 +25972,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "One subsystem stage over `ships` (Object handles in roster "
               "order, -1 for a ship with no row; None: the set the stage's "
               "native roster reached, combat_subsys_roster) for a tick of "
-              "`dt`: the "
-              "whole walk (each ship's articulation piece last), its entries appended to the effect queue in walk "
+              "`dt`: the whole walk (each ship's articulation piece last), "
+              "its entries appended to the effect queue in walk "
               "order, then the repair piece's condition entries queued "
               "under `dmg_ctx` (native_combat._dmg_context()); the rows "
               "already own the condition values (Stage 3d).");

@@ -28,7 +28,7 @@ import pytest
 
 import App
 import _dauntless_host as _h
-from engine.appc import articulation, combat, native_combat
+from engine.appc import articulation, combat
 from engine.appc.combat import apply_hit
 from _dauntless_host import subsystem_world_position
 from engine.appc.math import TGPoint3
@@ -288,7 +288,7 @@ def test_an_articulated_splash_reaches_the_cannon_where_its_wing_carries_it(
     # The step boundary's part-slot resolution (resolve_stale_part_slots):
     # until it runs, the posed ship's slots are stale and the native hit
     # refuses the mount (part_stale).
-    native_combat.resolve_part_slots(ship)
+    _h.part_resolve(ship)
     drawn = subsystem_world_position(cannon, ship)
     assert _dist(rest, drawn) > 0.5        # the wing really moved it
     if where == "drawn":

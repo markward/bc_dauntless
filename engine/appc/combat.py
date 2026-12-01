@@ -441,7 +441,7 @@ def apply_hit(ship, damage: float, hit_point, source, **kwargs) -> None:
 
     A POSED SHIP'S PART SLOTS must be current: a hit on a ship posed in the
     same step, before the step boundary has resolved its part slots again
-    (native_combat.resolve_part_slots), is refused -- it raises, naming
+    (_dauntless_host.part_resolve), is refused -- it raises, naming
     part_stale. In play the boundary runs first; a test that poses a ship
     and hits it at once resolves the slots itself
     (tests/integration/test_splash_attribution_galaxy.py).

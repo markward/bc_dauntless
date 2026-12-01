@@ -32,17 +32,17 @@ def test_dust_toggle_after_init_does_not_crash():
 def test_renderer_facade_exposes_dust_helpers():
     from engine import renderer
     assert hasattr(renderer, "set_dust_enabled")
-    assert hasattr(renderer, "set_dust_density")
 
 
 def test_renderer_facade_callable_after_init():
     os.environ["OPEN_STBC_HOST_HEADLESS"] = "1"
+    import _dauntless_host
     from engine import renderer
     renderer.init(64, 64, "test_dust_facade")
     try:
         renderer.set_dust_enabled(False)
         renderer.set_dust_enabled(True)
-        renderer.set_dust_density(2048)
+        _dauntless_host.dust_set_density(2048)
     finally:
         renderer.shutdown()
 

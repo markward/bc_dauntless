@@ -543,7 +543,7 @@ void install(py::module_& m) {
           "native_combat.reset_beam_feed_counts (its alias): the beam feed's tally zeroed.");
     m.def("combat_beam_skip_names", [] { return names_of(beam()); },
           "The beam feed's skip reasons, in order: the binding's (beam_feed.h BeamSkip), then "
-          "\"view_row\" (native_combat._BEAM_SKIPS).");
+          "\"view_row\".");
     m.def("combat_torpedo_feed_frame",
           [](py::handle si, py::handle ship_emitters, py::handle player) {
               return py::reinterpret_steal<py::object>(
@@ -565,13 +565,13 @@ void install(py::module_& m) {
           "zeroed.");
     m.def("combat_torpedo_skip_names", [] { return names_of(torp()); },
           "The torpedo feed's skip reasons, in order: the binding's (torpedo_feed.h "
-          "TorpedoSkip), then \"duplicate\" and \"view_row\" (native_combat._TORP_SKIPS).");
+          "TorpedoSkip), then \"duplicate\" and \"view_row\".");
     m.def("combat_vfx_feed_frame", [] { return py::reinterpret_steal<py::object>(vfx_feed()); },
           "native_combat.vfx_feed (its alias): this frame's hit-VFX, shockwave, warp-in flash "
           "and particle-emitter feeds, built natively and pushed: True; False only when "
           "host_io has no native module. native/src/host/render_feeds.h, THE VFX FEED.");
     m.def("combat_vfx_feed_counts", [] { return counts_of(vfx()); },
-          "native_combat.vfx_feed_counts (its alias): {\"native\": frames pushed, "
+          "{\"native\": frames pushed, "
           "\"skips\": {reason: entries skipped}} since the last reset.");
     m.def("combat_vfx_feed_reset_counts",
           [] {

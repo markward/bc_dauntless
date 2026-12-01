@@ -48,7 +48,8 @@
 // (native_combat.set_condition / set_max_condition: the damage queue's
 // off-main deferral and the applier context), FloatRangeWatcher, the mount
 // helper (subsystems.subsystem_world_position),
-// subsystem_types.ct_for_subsystem, native_combat.push_mount_order. The live
+// subsystem_types.ct_for_subsystem (the mount order's push is C: part_slots.h
+// push_mount_order_c). The live
 // impulse limits read impulse.cc's walk (cb::impulse_fractions) directly.
 //
 // THREADS. Every record write is refused off the main thread, FIRST, before

@@ -153,7 +153,7 @@ def test_the_dev_mission_swap_forgets_torpedoes_in_flight():
     table merely marked dirty)."""
     pSet, refs = _region("Old")
     projectiles._scan_rebuild()
-    nc.torpedo_table_rebuild(projectiles._active, dedupe=True)
+    _h.torpedo_table_rebuild(projectiles._active, dedupe=True)
     assert len(nc._h.torpedo_registry_probe()["k3_rows"]) == 1 and not nc._h.torpedo_table_is_dirty()
     del pSet
     _dev_swap()

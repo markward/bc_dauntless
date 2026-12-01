@@ -283,7 +283,7 @@ def test_a_pending_row_free_takes_no_fallback(kind):
         inner = _act(kind, seen=seen)
 
         def act(w, mp):
-            pending.append([e[0] for e in nc.pending_frees()])
+            pending.append([e[0] for e in _h.combat_pending_frees()])
             return inner(w, mp)
         return act
     seen = _Seen()

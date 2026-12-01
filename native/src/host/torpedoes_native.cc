@@ -1344,7 +1344,7 @@ PyObject* g_k3_rows = nullptr;
 WeakList g_k3_refused;
 // Torpedoes with a radius > 0, anywhere (the deleted _sized; weak).
 WeakList g_sized;
-// native_combat._StaleReferent: a ValueError subclass.
+// _dauntless_host.TorpedoStaleReferent: a ValueError subclass.
 PyObject* g_stale_referent = nullptr;
 
 PyObject* g_list_append = nullptr;  // list.append ... (the base methods)
@@ -1723,7 +1723,7 @@ int scan_id(PyObject* t, std::optional<std::int64_t>* out) {
 
 // A new row for `t`: its parked record moves in (unpark, every reference
 // re-derived from its keep), then its visual record. A stale referent: the
-// row dropped, `t` refused, _StaleReferent raised from the ValueError.
+// row dropped, `t` refused, TorpedoStaleReferent raised from the ValueError.
 int torp_put(PyObject* t) {
     std::int64_t xi = -1, xg = -1;
     PyObject* xf = dict_get(t, n.xform);
@@ -2437,7 +2437,7 @@ int install(PyObject* module) {
     g_stale_referent = PyErr_NewExceptionWithDoc(
         "_dauntless_host.TorpedoStaleReferent",
         "A torpedo's referent (its target, source, mount or set) has a stale handle: the\n"
-        "new K3 row is refused and the torpedo stays row-less (native_combat._StaleReferent).",
+        "new K3 row is refused and the torpedo stays row-less.",
         PyExc_ValueError, nullptr);
     if (g_stale_referent == nullptr) return -1;
     if (PyModule_AddObject(module, "TorpedoStaleReferent", Py_NewRef(g_stale_referent)) < 0)

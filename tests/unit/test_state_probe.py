@@ -158,7 +158,7 @@ def test_the_part_gen_entry_reads_the_c_generation():
     from engine.appc import native_combat as nc
     assert not hasattr(nc, "_part_gen")
     assert state_probe.read(nc, "_part_gen") == _h.part_gen()
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     assert state_probe.read(nc, "_part_gen") == _h.test_part_state()["gen"]
 
 

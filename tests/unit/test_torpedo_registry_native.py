@@ -39,7 +39,7 @@ def _reset():
 def live():
     """The mirror live, with a clean (rebuilt) torpedo table."""
     nc.configure({})
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     yield
     nc.reset()
 
@@ -85,10 +85,8 @@ def test_the_list_type_and_the_registry_functions_are_c():
                  "_scan_mark_dirty", "_scan_rebuild"):
         assert isinstance(getattr(projectiles, name),
                           types.BuiltinFunctionType), name
-    for name in ("torpedo_table_mark_dirty", "torpedo_table_clear",
-                 "torpedo_table_rebuild", "_k3_table_current"):
-        assert isinstance(getattr(nc, name), types.BuiltinFunctionType), name
-    assert issubclass(nc._StaleReferent, ValueError)
+    assert isinstance(nc.torpedo_table_clear, types.BuiltinFunctionType)
+    assert issubclass(_h.TorpedoStaleReferent, ValueError)
     # No Python copy of the moved bookkeeping is left.
     for name in ("_scan_gen", "_scan_dirty", "_groups", "_sized",
                  "_scan_put", "_scan_follow", "_scan_regroup", "_scan_add",
@@ -105,7 +103,7 @@ def test_the_list_type_and_the_registry_functions_are_c():
 def test_an_append_and_a_removal_keep_both_tables_clean(scene):
     pset, src = scene
     projectiles._scan_rebuild()
-    nc._k3_table_current()
+    _h.torpedo_table_current()
     a = _torp(pset, src)
     b = _torp(pset, src)
     p = _probe()
@@ -131,7 +129,7 @@ def test_a_reshaping_mutation_marks_both_tables_dirty(scene, op):
     pset, src = scene
     projectiles._scan_rebuild()
     a, b = _torp(pset, src), _torp(pset, src)
-    nc._k3_table_current()
+    _h.torpedo_table_current()
     rows = _probe()["k3_rows"]
     active = projectiles._active
     if op == "sort":
@@ -153,7 +151,7 @@ def test_a_reshaping_mutation_marks_both_tables_dirty(scene, op):
     assert p["groups"] == {}
     assert p["k3_rows"].keys() >= {h for h, t in rows.items()
                                    if t in active}
-    nc._k3_table_current()
+    _h.torpedo_table_current()
     assert not _probe()["k3_dirty"]
     assert list(_h.combat_torp_handles()) == [
         t.__dict__["_k3_row"] for t in active]
@@ -164,7 +162,7 @@ def test_a_plain_list_in_its_place_is_rebuilt_at_every_read(scene,
     pset, src = scene
     a = _torp(pset, src)
     monkeypatch.setattr(projectiles, "_active", [a])
-    nc._k3_table_current()
+    _h.torpedo_table_current()
     assert list(_probe()["k3_rows"].values()) == [a]
     projectiles.incoming_ids(src, 1.0, 0, False)
     assert _probe()["scan_dirty"] is False      # rebuilt for the query
@@ -239,7 +237,7 @@ _ENTRY_POINTS = {
     "torpedo_scan_rebuild": lambda t, src: projectiles._scan_rebuild(),
     "torpedo_incoming_ids": lambda t, src: projectiles.incoming_ids(
         src, 1.0, 0, False),
-    "torpedo_table_mark_dirty": lambda t, src: nc.torpedo_table_mark_dirty(),
+    "torpedo_table_mark_dirty": lambda t, src: _h.torpedo_table_mark_dirty(),
     "torpedo_table_clear": lambda t, src: nc.torpedo_table_clear(),
     "torpedo_row_push_visual": lambda t, src: _h.torpedo_row_push_visual(t),
 }
@@ -255,7 +253,7 @@ def test_a_registry_entry_point_is_refused_off_main_first(scene, name,
     pset, src = scene
     t = _torp(pset, src)
     projectiles._scan_rebuild()
-    nc._k3_table_current()
+    _h.torpedo_table_current()
     if name == "torpedo_incoming_ids":
         projectiles._scan_mark_dirty()      # a query would rebuild it
     # (The by-name native_combat.available callout this spied on is gone:

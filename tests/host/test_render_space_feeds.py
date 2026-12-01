@@ -210,6 +210,7 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
     # built natively and written into the render feeds
     # (native_combat.torpedo_feed, beam_feed, vfx_feed): read back from
     # there.
+    import _dauntless_host as _h
     from engine.appc import native_combat
     native_combat.reset_torpedo_feed_counts()
     native_combat.reset_beam_feed_counts()
@@ -243,7 +244,7 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
     assert native_combat.beam_feed_counts()["native"] == 1
     assert not any(native_combat.beam_feed_counts()["skips"].values())
     assert not any(native_combat.torpedo_feed_counts()["skips"].values())
-    assert not any(native_combat.vfx_feed_counts()["skips"].values())
+    assert not any(_h.combat_vfx_feed_counts()["skips"].values())
     positions = {
         "set_torpedoes": [tuple(t[0]) for t in torps],
         "set_dynamic_lights": [tuple(l[0]) for l in lights],

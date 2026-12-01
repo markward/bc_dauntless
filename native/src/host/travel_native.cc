@@ -2268,8 +2268,8 @@ int arriving_flag(PyObject* ship) {
                : 0;
 }
 
-// native_combat.push_arriving(ship): the ship row's `arriving` flag
-// re-read (the slide began or ended). None: nothing, on any thread. THE
+// push_arriving(ship) (bound as warp_push_arriving): the ship row's
+// `arriving` flag re-read (the slide began or ended). None: nothing, on any thread. THE
 // MAIN-THREAD RULE (refused off it, nothing queued: AB-2), then what is no
 // ObjectClass raises RuntimeError; an ObjectClass with no row: nothing.
 // 0, or -1 with the error.
@@ -2279,12 +2279,12 @@ int push_arriving(PyObject* ship) {
     if (on < 0) return -1;
     if (on == 0) {
         PyErr_SetString(PyExc_RuntimeError,
-                        "native_combat.push_arriving: a ship's arriving flag is written on the "
+                        "push_arriving: a ship's arriving flag is written on the "
                         "main thread only; nothing was written");
         return -1;
     }
     if (objects::is_object_class(ship) != 1) {
-        PyErr_Format(PyExc_RuntimeError, "native_combat.push_arriving: %.200s is no ObjectClass",
+        PyErr_Format(PyExc_RuntimeError, "push_arriving: %.200s is no ObjectClass",
                      Py_TYPE(ship)->tp_name);
         return -1;
     }
@@ -2295,7 +2295,7 @@ int push_arriving(PyObject* ship) {
     const std::int64_t h = native_base::handle_of(ship, cb::Kind::Object);
     if (h < 0) return 0;
     try {
-        cb::refuse_during_compute("native_combat.push_arriving");
+        cb::refuse_during_compute("push_arriving");
         cb::mirror().set_i(h, cb::Field::arriving, flag);
     } catch (...) {
         cxx_errors::set_from_current();
@@ -2893,8 +2893,8 @@ void install(py::module_& m) {
               if (push_arriving(ship.ptr()) < 0) throw py::error_already_set();
           },
           py::arg("ship"),
-          "native_combat.push_arriving: the ship row's `arriving` flag re-read (its warp "
-          "engine's slide began or ended); None: nothing. Main thread only.");
+          "The ship row's `arriving` flag re-read (its warp engine's slide began or "
+          "ended); None: nothing. Main thread only.");
     m.def("warp_silence_ship_weapons",
           [](py::object ship) {
               dauntless::host::store_offmain::require_main("warp_silence_ship_weapons");

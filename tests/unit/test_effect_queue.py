@@ -267,7 +267,7 @@ def test_freed_or_unregistered_handle_is_skipped_and_counted(calls):
         _popped = handle_of(stale)
         native_set_handle(stale, -1)
         h = _popped
-        nc.unregister_handle(h)
+        _h.combat_unregister_handle(h)
     assert calls == [("play", "A")]
     assert eq.counts() == {"delivered": 1, "skipped_gone": 2,
                            "failed": 0, "damage": 0}

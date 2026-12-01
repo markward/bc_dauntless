@@ -699,15 +699,7 @@ def handler_arm(monkeypatch, env, ticks_per_frame, stats):
             scene = _Scene(mp, env)
             _HANDLER.clear()
             _HANDLER.update(scene=(scene, random.Random(SEED + 1)),
-                            depth=0, calls=0, in_delivery=0,
-                            k1_in_delivery=0)
-            k1_system = nc.k1_system
-
-            def counting_k1_system(system, dt, _orig=k1_system):
-                if _h.effect_drain_state()["draining"]:
-                    _HANDLER["k1_in_delivery"] += 1
-                return _orig(system, dt)
-            mp.setattr(nc, "k1_system", counting_k1_system)
+                            depth=0, calls=0, in_delivery=0)
             for et in events:
                 App.g_kEventManager.AddBroadcastPythonFuncHandler(
                     et, scene.player, name)
@@ -810,8 +802,8 @@ def _loop_setup(mp, env, owns_boundary=True):
         turned[0].GetWorldRotation().MultMatrix(half_turn))
     # scene.starts / scene.k1_systems count from here, natively (Stage 5b):
     # StartFiring is a C descriptor and fire::update calls the start-firing
-    # body directly (spec B1), so a patch of StartFiring or nc.k1_system
-    # would see none of them.
+    # body directly (spec B1), so a patch of StartFiring would see none of
+    # them.
     scene._fire_counts0 = _h.fire_native_counts()
     _seed_every_rng(SEED)       # the AI draws on all of them
     return scene, loop

@@ -108,7 +108,7 @@ def _armed(w):
 
 
 def _refused_once(torps):
-    nc.k1_system(torps, 0.0)
+    _h.combat_k1_session_system(torps, 0.0)
     c = nc.counts()["k1_no_fire"]
     assert c.get("property_value", 0) == 1, c
     assert sum(c.values()) == 1, c
@@ -117,7 +117,7 @@ def _refused_once(torps):
 def test_bad_groups_property_is_refused_not_dropped(monkeypatch):
     """A tube's Groups mask the row cannot hold (past int64): the row stays
     (groups_ok 0), and its system does not fire, counted."""
-    w = k1.World(monkeypatch, True, _TUBES, "prop_ok_groups",
+    w = k1.World(monkeypatch, _TUBES, "prop_ok_groups",
                  player="Galaxy")
     try:
         torps, tubes = _armed(w)
@@ -141,7 +141,7 @@ def test_bad_groups_property_is_refused_not_dropped(monkeypatch):
 
 def test_stock_properties_set_every_ok_flag(monkeypatch):
     """Every Property row of two stock ships reads all three flags 1."""
-    w = k1.World(monkeypatch, True, _TUBES, "prop_ok_stock",
+    w = k1.World(monkeypatch, _TUBES, "prop_ok_stock",
                  player="Galaxy")
     try:
         # The two ships' own templates (C runtime phase 2 Task 7: a template

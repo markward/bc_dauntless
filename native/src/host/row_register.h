@@ -66,7 +66,7 @@
 //       profile rows exist before an object names its set; a stable
 //       partition, so each group keeps its order), THE PUSH (step 10) for
 //       each row still bound to its object; then
-//       for each ShipClass row `native_combat.push_mount_order(obj)` and
+//       for each ShipClass row part_slots.h's push_mount_order_c(obj) and
 //       its `arriving` flag (travel_native.h push_arriving), each only
 //       while the handle is still the object's.
 //   combat_pending_clear()            every pending entry dropped

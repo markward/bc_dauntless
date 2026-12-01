@@ -149,7 +149,7 @@ def test_the_scan_resolves_the_part_slots_before_it_is_held(two_ships,
     ships = nc.tick_ships()
     old = nc.step_scan()
     seen = []
-    real = nc.resolve_stale_part_slots
+    real = _h.part_resolve_stale
     at = _h.test_part_resolve_sites()["step_scan"]
 
     def spy(arg):

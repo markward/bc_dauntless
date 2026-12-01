@@ -6,9 +6,9 @@ attribute at every refusal, and `native_combat._children_gen` a Python int
 the subsystem record bumped by attribute. Both are C state now:
 
 - `_dauntless_host.setter_refusals()` is a FRESH dict {member name: count}
-  in first-refusal order; `native_combat.setter_refusals` is that binding;
-  `setter_refusals_clear()` empties it, `native_combat.reset()` and the
-  per-test reset (tests/helpers/in_flight.py IN_FLIGHT_RESETS) call it;
+  in first-refusal order; `setter_refusals_clear()` empties it,
+  `native_combat.reset()` and the per-test reset (tests/helpers/
+  in_flight.py IN_FLIGHT_RESETS) call it;
 - `_dauntless_host.children_gen()` is the count of `_children` writes: the
   glow item's re-check key (native_render_feed.glow passes it).
 
@@ -62,10 +62,9 @@ def test_the_read_is_a_fresh_dict():
 
 
 def test_native_combat_reads_the_c_counter():
-    assert nc.setter_refusals is _h.setter_refusals
     assert not hasattr(nc, "_setter_refusals")
     _refuse("POWER_MODE", "x")
-    assert nc.setter_refusals() == {"POWER_MODE": 1}
+    assert _h.setter_refusals() == {"POWER_MODE": 1}
 
 
 def test_the_clear_and_the_reset_empty_it():

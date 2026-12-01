@@ -20,6 +20,7 @@ import pytest
 
 from engine.appc import articulation, part_pose
 from engine.appc import hardpoint_override_writer as writer
+from tests.helpers import override_source
 from engine.appc.articulated_part import STATES
 from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
@@ -602,7 +603,7 @@ def test_save_emits_only_the_new_calls_and_round_trips(make_panel):
     calls = part_edits[0][2]
     models = {}
     writer.set_part(models, leaf, "left wing", calls)
-    again = writer.read_models_from_source(writer.emit(models))
+    again = override_source.read_models_from_source(writer.emit(models))
     assert again[leaf]["__parts__"]["left wing"] == [
         (s, tuple(a)) for (s, a) in calls]
 
@@ -684,7 +685,7 @@ def _roundtrip(models, edits, leaf):
     for name, _tag, calls in edits:
         writer.set_part(models, leaf, name, calls)
     text = writer.emit(models)
-    return text, writer.read_models_from_source(text)
+    return text, override_source.read_models_from_source(text)
 
 
 def test_emptying_a_baked_part_deletes_its_block(make_panel):

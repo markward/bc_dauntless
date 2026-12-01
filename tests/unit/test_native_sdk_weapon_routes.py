@@ -137,7 +137,7 @@ def test_can_fire_is_native_and_clears_depleted(monkeypatch):
     answer and every latch equal the recorded Python rule's, the mirror
     agrees, and every call was the native one."""
     with monkeypatch.context() as mp:
-        w = k1.World(mp, True, k1._PULSE_SHIPS, "k1_canfire_1")
+        w = k1.World(mp, k1._PULSE_SHIPS, "k1_canfire_1")
         try:
             _h.combat_k1_reset_counts()
             nat = k1._norm(_can_fire_sweep(w))
@@ -248,7 +248,7 @@ def test_reimported_pulse_module_repushed_not_no_fire(monkeypatch):
     every later bolt carries -- not a hand-back, not a no-fire, not
     counted."""
     with monkeypatch.context() as mp:
-        w = k1.World(mp, True, k1._PULSE_SHIPS, "k1_reimport",
+        w = k1.World(mp, k1._PULSE_SHIPS, "k1_reimport",
                      player="Vorcha")
         launches = k1._Launches(w)
         try:
@@ -292,7 +292,7 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
     next K1 entry, which re-reads every type -- its launch native, not
     handed back uncached, not a no-fire, not counted."""
     with monkeypatch.context() as mp:
-        w = k1.World(mp, True, k1._LAUNCH_SHIPS, "k1_reset_window",
+        w = k1.World(mp, k1._LAUNCH_SHIPS, "k1_reset_window",
                      player="Galaxy")
         launches = k1._Launches(w)
         try:

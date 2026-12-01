@@ -193,6 +193,11 @@ def hull_spheres_world(ship) -> list:
     without that every piece sits in the wrong place the moment a ship turns.
     Scale is applied to both centre and radius: DockWithStarbase shrinks the
     player to fit through the bay doors, and the pieces must shrink with it.
+
+    No engine caller is left (collision runs the C port of
+    `hull_spheres_near`, collision_geometry.cc): this is the world-frame
+    full set the tests hold `hull_spheres_near`'s body-frame cull and
+    `bound_radius` against.
     """
     cached = ship.__dict__.get(_ATTR)
     if not cached:

@@ -42,7 +42,7 @@ def _switch():
     nc.reset()
     nc.configure({})
     assert nc._h.combat_live()
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     if _h.combat_k3_open():
         _h.combat_k3_abandon()
     yield
@@ -121,7 +121,7 @@ def test_reshape_keeps_owned_values(src):
     before = {id(t): (_hex(_sm.get(t, '_age')), _hex(_sm.get(t, '_velocity'))) for t in (b, c)}
     del projectiles._active[0]          # a reshape: the table goes dirty
     assert nc._h.torpedo_table_is_dirty()
-    nc._k3_table_current()
+    _h.torpedo_table_current()
     assert not nc._h.torpedo_table_is_dirty()
     for t in (b, c):
         assert t.__dict__["_k3_row"] == handles[id(t)]    # the row kept

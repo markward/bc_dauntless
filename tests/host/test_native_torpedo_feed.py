@@ -456,7 +456,7 @@ def test_a_skipped_torpedo_drops_only_itself_and_its_light(torpedo_scene,
     assert ok
     assert (torps, lights) == want
     assert nc.torpedo_feed_counts()["skips"] == dict(
-        dict.fromkeys(nc._TORP_SKIPS, 0), frames=1)
+        dict.fromkeys(_h.combat_torpedo_skip_names(), 0), frames=1)
     # host_loop's frame is the native feed's.
     _h.set_torpedoes([SENTINEL_T])
     _h.set_dynamic_lights([SENTINEL_L])
@@ -490,10 +490,12 @@ def test_skip_counts_reach_the_profiler_line(torpedo_scene, monkeypatch):
                         ts.ship_instances) is True
     assert nc.torpedo_feed_counts() == {
         "native": 2,
-        "skips": dict(dict.fromkeys(nc._TORP_SKIPS, 0), frames=1)}
+        "skips": dict(dict.fromkeys(_h.combat_torpedo_skip_names(), 0),
+                      frames=1)}
     assert nc.beam_feed_counts() == {
         "native": 1,
-        "skips": dict(dict.fromkeys(nc._BEAM_SKIPS, 0), ship_row=2)}
+        "skips": dict(dict.fromkeys(_h.combat_beam_skip_names(), 0),
+                      ship_row=2)}
     monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
@@ -513,9 +515,10 @@ def test_skip_counts_reach_the_profiler_line(torpedo_scene, monkeypatch):
 
 def test_the_skip_reason_lists_are_the_bindings_plus_the_python_ones():
     native = _h.combat_feed_skip_reasons()
-    assert nc._BEAM_SKIPS == tuple(native["beam"]) + ("view_row",)
-    assert nc._TORP_SKIPS == tuple(native["torpedo"]) + (
-        "duplicate", "view_row")
+    assert tuple(_h.combat_beam_skip_names()) == tuple(native["beam"]) + (
+        "view_row",)
+    assert tuple(_h.combat_torpedo_skip_names()) == tuple(
+        native["torpedo"]) + ("duplicate", "view_row")
 
 
 def test_a_torpedo_without_create_model_draws_the_default_record(
@@ -699,7 +702,8 @@ def test_a_repeat_is_counted_only_while_a_set_is_viewed(torpedo_scene,
             assert nc.torpedo_feed(ts.ship_instances, {}, None) is True
         assert nc.torpedo_feed_counts() == {
             "native": 2,
-            "skips": dict(dict.fromkeys(nc._TORP_SKIPS, 0), duplicate=1)}
+            "skips": dict(dict.fromkeys(_h.combat_torpedo_skip_names(), 0),
+                          duplicate=1)}
     finally:
         projectiles._active.remove(t)
 
@@ -719,14 +723,14 @@ def test_the_vfx_feed_reads_the_view_then_the_origin(monkeypatch):
 
     def origin():
         log.append("render_origin")
-        assert nc.vfx_feed_counts()["skips"]["view_row"] == 1
+        assert _h.combat_vfx_feed_counts()["skips"]["view_row"] == 1
         return real_origin()
     monkeypatch.setattr(frames, "viewing_set", view)
     monkeypatch.setattr(frames, "render_origin", origin)
     nc.reset_vfx_feed_counts()
     assert nc.vfx_feed() is True
     assert log == ["viewing_set", "render_origin"], log
-    counts = nc.vfx_feed_counts()
+    counts = _h.combat_vfx_feed_counts()
     assert counts == {"native": 1, "skips": dict(
         dict.fromkeys(counts["skips"], 0), view_row=1)}
 
@@ -1030,7 +1034,7 @@ def _edge_frames(ts):
             assert (at.x, at.y, at.z) != rest, \
                 "premise: the pose moves the locked mount"
             seen["posed_lock"] += 1
-            nc.bump_part_gen()
+            _h.part_bump_gen()
         if k >= BARE_FROM:
             seen["bare"] += bare in projectiles._active
         f = golden_beam_frame(list(iter_ships()), ts.ship_instances)

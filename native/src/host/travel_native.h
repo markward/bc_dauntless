@@ -77,7 +77,7 @@ PyObject* we_end_dewarp_drive(PyObject* self, PyObject*);
 // warp engine with a slide), -1 with an error; push_arriving(ship) writes
 // it (None: nothing; off the main thread RuntimeError, nothing queued; no
 // ObjectClass RuntimeError; no row: nothing), 0 or -1. Bound as
-// warp_arriving_flag / warp_push_arriving (native_combat.push_arriving).
+// warp_arriving_flag / warp_push_arriving.
 int arriving_flag(PyObject* ship);
 int push_arriving(PyObject* ship);
 // warp._silence_ship_weapons(ship) (T20 slice 20-WE, the T15 carry): every

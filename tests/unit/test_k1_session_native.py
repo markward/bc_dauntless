@@ -2,9 +2,11 @@
 superpowers/specs/2026-11-16-native-app-stage5b-fire-design.md B4, B11, B12;
 plan Task 2).
 
-native_combat's k1_system, k1_tractor_start, _k1_entry and run_k1, with
+The K1 session's system, tractor, entry and run steps, with
 effect_queue.session / session_ended around the run, are one C body
-(host_bindings.cc, namespace k1session); the Python names are one-statement
+(host_bindings.cc, namespace k1session): the scenes call
+`_dauntless_host.combat_k1_session_system` / `combat_k1_session_tractor`
+directly, and native_combat's `_k1_entry` and `run_k1` are one-statement
 forwarders. The frozen Python bodies were the reference: each scene's
 effects -- rows, ``__dict__``s, events in order, counters, both RNG streams
 (tests/helpers/fire_diff.py) -- and its effect-queue state (the C drain's
@@ -132,8 +134,7 @@ class _Owner:
 
 # ── The forwarders ──────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("name", ["k1_system", "k1_tractor_start",
-                                  "_k1_entry", "run_k1"])
+@pytest.mark.parametrize("name", ["_k1_entry", "run_k1"])
 def test_the_python_names_are_one_statement_forwarders(name):
     tree = ast.parse(textwrap.dedent(inspect.getsource(getattr(nc, name))))
     body = tree.body[0].body
@@ -159,8 +160,8 @@ def test_the_bindings_are_required_and_the_ship_list_helper_is_gone():
 def test_idle_system_session_matches():
     def act(w, mp):
         ph = w.firer.GetPhaserSystem()
-        nc.k1_system(ph, 0.0)
-        nc.k1_system(ph, 0.0)
+        _h.combat_k1_session_system(ph, 0.0)
+        _h.combat_k1_session_system(ph, 0.0)
         return nc.counts()["k1_records"]
     run = _pair("idle_system_session", _world(), act)
     assert _result(run)[0] == ("int", 2)
@@ -178,7 +179,7 @@ def test_pending_push_and_free_are_drained_first():
         _h.offmain_defer_call(owner, push, "queued", "test")
         nc.defer_free()                         # a free naming nothing
         w.firer.GetPhaserSystem().StartFiring(w.target)
-        return seen, len(nc.pending_frees()), len(nc.pending_pushes())
+        return seen, len(_h.combat_pending_frees()), len(_h.offmain_pending())
     run = _pair("pending_push_and_free", _world(), act)
     # Drained at the entry, before the session opened anything.
     assert _result(run)[0] == ([(("str", "queued"), ("int", 0), ("int", 0),
@@ -218,10 +219,10 @@ def test_stale_part_slots_are_resolved():
     def act(w, mp):
         ph = w.firer.GetPhaserSystem()
         ph.StartFiring(w.target)
-        nc.bump_part_gen()
+        _h.part_bump_gen()
         # THE PART STATE is C (part_slots.h; T20 slice 20-I3a).
         before = _h.test_part_state()["swept"] == nc.part_gen()
-        nc.k1_system(ph, 0.0)
+        _h.combat_k1_session_system(ph, 0.0)
         st = _h.test_part_state()
         return before, st["swept"] == nc.part_gen(), len(st["pending"])
     run = _pair("stale_part_slots", _world(), act)
@@ -430,8 +431,8 @@ def test_no_row_system_is_a_logged_no_fire():
         mp.setattr(sys, "stderr", err)
         loose = ws.PhaserSystem("Loose")
         native_set_handle(loose, -1)    # row-less (its row let go of)
-        nc.k1_system(loose, 0.0)
-        nc.k1_system(loose, 0.0)
+        _h.combat_k1_session_system(loose, 0.0)
+        _h.combat_k1_session_system(loose, 0.0)
         return err.getvalue(), nc.counts()["k1_no_fire"]["no_row"]
     run = _pair("no_row_system", _world(), act, session=False)
     text, count = _result(run)[0]
@@ -449,8 +450,8 @@ def test_a_session_before_configure_raises():
     phasers = ws.PhaserSystem("Phasers")
     tractor = ws.TractorBeamSystem("Tractors")
     target = object()
-    for call in (lambda: nc.k1_system(phasers, 0.0),
-                 lambda: nc.k1_tractor_start(tractor, target, None),
+    for call in (lambda: _h.combat_k1_session_system(phasers, 0.0),
+                 lambda: _h.combat_k1_session_tractor(tractor, target, None),
                  lambda: nc._k1_entry([])):
         with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
             call()
@@ -467,7 +468,7 @@ def test_the_flag_down_is_not_configured_on_either_side():
     nc._unconfigure()
     phasers = ws.PhaserSystem("Phasers")
     with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
-        nc.k1_system(phasers, 0.0)
+        _h.combat_k1_session_system(phasers, 0.0)
 
 
 def test_tractor_start_writes_intent_before_the_session():
@@ -480,8 +481,8 @@ def test_tractor_start_writes_intent_before_the_session():
             seen.append((_sm.get(tractor, '_fire_held'), _sm.get(tractor, '_held_target'),
                          _sm.get(tractor, '_held_offset'), _h.combat_k1_depth()))
         _h.offmain_defer_call(owner, push, None, "test")
-        nc.k1_tractor_start(tractor, w.target, TGPoint3(1.0, 2.0, 3.0))
-        nc.k1_tractor_start(tractor, w.target, None)
+        _h.combat_k1_session_tractor(tractor, w.target, TGPoint3(1.0, 2.0, 3.0))
+        _h.combat_k1_session_tractor(tractor, w.target, None)
         # A row-less tractor (its row let go of, as forget_rows leaves an
         # engine object): its intent is written to its record, then it
         # engages nothing, counted k1_no_fire tractor_row.
@@ -489,7 +490,7 @@ def test_tractor_start_writes_intent_before_the_session():
         native_set_handle(loose, -1)    # row-less (its row let go of)
         no_row = nc.counts()["k1_no_fire"]["tractor_row"]
         raised = _raised(
-            lambda: nc.k1_tractor_start(loose, w.target, (1, 2, 3)))
+            lambda: _h.combat_k1_session_tractor(loose, w.target, (1, 2, 3)))
         intent = (_sm.get(loose, '_fire_held'), _sm.get(loose, '_held_target') is w.target,
                   nc.counts()["k1_no_fire"]["tractor_row"] - no_row)
         return (seen, list(_sm.get(tractor, '_target_list')), _sm.get(tractor, '_held_offset'),
@@ -518,7 +519,7 @@ def test_a_non_subsystem_tractor_is_refused_before_any_write(target):
     duck = _DuckTractors()
     aim = object() if target == "object" else None
     with pytest.raises(TypeError, match="not a ShipSubsystem"):
-        nc.k1_tractor_start(duck, aim, TGPoint3(1.0, 2.0, 3.0))
+        _h.combat_k1_session_tractor(duck, aim, TGPoint3(1.0, 2.0, 3.0))
     assert vars(duck) == {}
 
 
@@ -623,7 +624,7 @@ def test_the_k1_session_body_runs_under_engine(monkeypatch):
     before the kernel). Its ET_WEAPON_FIRED deliveries run under the
     innermost "delivery" (the test above); this pins the body's own push."""
     seen = []
-    real = nc.resolve_stale_part_slots
+    real = _h.part_resolve_stale
 
     def resolve(ships):
         seen.append(_h.native_context())

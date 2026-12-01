@@ -5,10 +5,10 @@ docs/reference/engine/native-combat/k1-retirement-map.md §3).
 
 A tractor's fire decisions are K1's (k1_fire_control.h, THE TRACTOR WALK):
 StartFiring's engage is a native system session
-(native_combat.k1_tractor_start), the held-weapon pump's sustain, its
-drop-out-of-arc and re-acquire and the emitter round robin are the pump's
-tractor walk. K0 stops a holding beam on power loss or starvation. The
-force is its own native step (tractor_force.h, native_combat.
+(_dauntless_host.combat_k1_session_tractor), the held-weapon pump's sustain,
+its drop-out-of-arc and re-acquire and the emitter round robin are the
+pump's tractor walk. K0 stops a holding beam on power loss or starvation.
+The force is its own native step (tractor_force.h, native_combat.
 tractor_force_step), and ET_TRACTOR_BEAM_STARTED_FIRING / _STOPPED_FIRING
 are effect-queue entries, delivered at the boundary.
 

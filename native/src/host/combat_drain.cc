@@ -366,12 +366,11 @@ void install(py::module_& m) {
     m.def("combat_unregister_handle",
           [](py::object h) { defer_free_or_throw(as_handle(h.ptr()), -1, -1); },
           py::arg("h"),
-          "Record the free of row `h` (native_combat.unregister_handle is "
-          "this): a replaced Profile row, which has no object to record it.");
+          "Record the free of row `h` (defer_free(h)): a replaced Profile "
+          "row, which has no object to record it.");
     m.def("combat_pending_frees", &pending_frees,
           "(row handle or None, (store, (index, generation)) or None) per "
-          "pending free, in recorded order (native_combat.pending_frees is "
-          "this).");
+          "pending free, in recorded order.");
     m.def("combat_discard_pending_rows", &discard_pending_rows,
           "forget_rows: THE OFF-MAIN QUEUE dropped unapplied, and every "
           "recorded free's transform slot freed, its row free dropped (the "

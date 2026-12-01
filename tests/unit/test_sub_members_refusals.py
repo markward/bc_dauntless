@@ -35,13 +35,13 @@ def _live():
 def _refused(sub, name, bad, why):
     """Writing `bad` raises the counted TypeError with `why`, and the member
     reads as it did."""
-    before = nc.setter_refusals().get(name, 0)
+    before = _h.setter_refusals().get(name, 0)
     was = _sm.get(sub, name)
     with pytest.raises(TypeError) as e:
         _sm.put(sub, **{name: bad})
     assert str(e.value) == "%s cannot hold %r: %s" % (
         name, type(bad).__name__, why), str(e.value)
-    assert nc.setter_refusals().get(name, 0) == before + 1, name
+    assert _h.setter_refusals().get(name, 0) == before + 1, name
     assert _sm.get(sub, name) == was, (name, bad)
 
 
@@ -107,10 +107,10 @@ def test_a_float_list_past_a_double_raises_float_s_overflow_uncounted():
     """OwnedFloatList caught TypeError only: float()'s OverflowError went
     through, counted nowhere, nothing written."""
     sub = _shields()
-    before = dict(nc.setter_refusals())
+    before = dict(_h.setter_refusals())
     with pytest.raises(OverflowError):
         _sm.put(sub, _max_shields=[1.0, BIG ** 20, 1.0, 1.0, 1.0, 1.0])
-    assert nc.setter_refusals() == before
+    assert _h.setter_refusals() == before
 
 
 def test_a_tube_s_slot_lists_are_float_lists_too():
@@ -224,14 +224,14 @@ def test_a_slot_map_unpacks_each_pair_as_the_deleted_kind_did():
             return self.pairs
     _sm.put(system, _ammo_by_slot=Pairs([[2, ammo]]))
     assert _sm.get(system, "_ammo_by_slot") == {2: ammo}
-    before = dict(nc.setter_refusals())
+    before = dict(_h.setter_refusals())
     with pytest.raises(ValueError, match=r"^too many values to unpack "
                                          r"\(expected 2\)$"):
         _sm.put(system, _ammo_by_slot=Pairs([(3, ammo, 3)]))
     with pytest.raises(ValueError, match=r"^not enough values to unpack "
                                          r"\(expected 2, got 1\)$"):
         _sm.put(system, _ammo_by_slot=Pairs([(3,)]))
-    assert nc.setter_refusals() == before
+    assert _h.setter_refusals() == before
     assert _sm.get(system, "_ammo_by_slot") == {2: ammo}
     _refused(system, "_ammo_by_slot", Pairs([5]),
              "cannot unpack non-iterable int object")
@@ -260,7 +260,7 @@ def test_a_slot_map_takes_a_mapping_of_int_slots():
 def test_off_the_main_thread_a_bad_value_is_the_thread_s_refusal(make, name,
                                                                  bad):
     sub = make()
-    before = dict(nc.setter_refusals())
+    before = dict(_h.setter_refusals())
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
@@ -270,7 +270,7 @@ def test_off_the_main_thread_a_bad_value_is_the_thread_s_refusal(make, name,
             _sm.put(sub, **{name: bad})
     finally:
         _h.test_set_main_ident(None)
-    assert nc.setter_refusals() == before
+    assert _h.setter_refusals() == before
 
 
 # ── THE MAIN-THREAD RULE: checked before any value is converted ─────────────

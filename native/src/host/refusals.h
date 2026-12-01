@@ -9,10 +9,10 @@
 // THE COUNTER is C state (C runtime phase 2 Task 20 slice 20-G1, decision
 // G1-1; refusals.cc): {member name: refusals since the last clear}, in
 // first-refusal order. `_dauntless_host.setter_refusals()` reads it as a
-// fresh dict (native_combat.setter_refusals is that binding);
-// `setter_refusals_clear()` empties it (native_combat.reset() and the
-// per-test reset), THE MAIN-THREAD RULE first. A count is written with the
-// GIL held, by a setter's refusal; no released compute reads the counter.
+// fresh dict; `setter_refusals_clear()` empties it (native_combat.reset()
+// and the per-test reset), THE MAIN-THREAD RULE first. A count is written
+// with the GIL held, by a setter's refusal; no released compute reads the
+// counter.
 // Whether a refusing setter checks the main thread before its value check
 // is that setter's own order (77 call sites, not audited one by one: the
 // T21 review's M2 softening; tests/unit/test_offmain_ratchet.py proves the

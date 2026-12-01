@@ -97,7 +97,7 @@ def _forget_id(obj):
 
 
 def _pending(h):
-    return h in [e[0] for e in nc.pending_frees()]
+    return h in [e[0] for e in _h.combat_pending_frees()]
 
 
 # ── The base type ───────────────────────────────────────────────────────────
@@ -305,7 +305,7 @@ def test_an_object_slot_is_freed_with_its_row(no_auto_gc):
     live = store.live_count()
     _forget_id(obj)
     del obj
-    assert (h, (store, xform)) in nc.pending_frees()
+    assert (h, (store, xform)) in _h.combat_pending_frees()
     nc.drain()
     assert store.live_count() == live - 1
 

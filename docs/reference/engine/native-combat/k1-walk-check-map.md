@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 4):** `native_combat.unregister_handle` is deleted (slice 4.3): row frees go through THE DRAIN's C defer (combat_drain.h), and the binding is `_dauntless_host.combat_unregister_handle`.
+
 > **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
 
 # K1 walk check — code map, and moving it to the step boundary

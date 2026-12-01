@@ -41,7 +41,7 @@ def _answers(request):
 def _live():
     nc.reset()
     nc.configure({})
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     yield
     nc.drain()
     for t in list(projectiles._active):

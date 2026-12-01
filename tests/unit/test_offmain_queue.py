@@ -70,7 +70,6 @@ def test_records_apply_in_recorded_order_across_kinds_and_leave_after():
     assert _h.offmain_pending() == [
         (owner, "first"), (pSet, "push_set_members"), (owner, "last")]
     assert _h.offmain_queue_size() == 3
-    assert nc.pending_pushes() == _h.offmain_pending()
     nc.drain()
     # The last one saw itself still queued (a record leaves AFTER it ran)
     # and the two before it gone.
@@ -232,9 +231,9 @@ def _gen_epoch():
 
 def test_bump_part_gen_is_refused_off_main_and_counts_nothing():
     gen, epoch = _gen_epoch()
-    _refused(nc.bump_part_gen)
+    _refused(_h.part_bump_gen)
     assert _gen_epoch() == (gen, epoch)
-    nc.bump_part_gen()
+    _h.part_bump_gen()
     assert nc.part_gen() == gen + 1
 
 

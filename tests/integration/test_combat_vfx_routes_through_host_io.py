@@ -55,7 +55,7 @@ def test_advance_combat_publishes_every_vfx_feed(monkeypatch):
     # The native feeds ran, and pushed (True: a native host).
     assert native == ["torpedo_feed", "vfx_feed", "beam_feed"]
     assert native_combat.torpedo_feed_counts()["native"] == 1
-    assert native_combat.vfx_feed_counts()["native"] == 1
+    assert _h().combat_vfx_feed_counts()["native"] == 1
     assert native_combat.beam_feed_counts()["native"] == 1
 
 

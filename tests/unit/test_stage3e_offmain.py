@@ -171,7 +171,7 @@ def test_unencodable_pose_table_keeps_the_row(monkeypatch):
     assert _h.test_push_pose_table(ship, h, 1, ("wing", "no pose")) is False
     # Slots resolved against the table last pushed read stale now.
     assert nc.part_gen() == gen + 1
-    nc.push_posed_parts(ship)
+    _h.part_push_posed(ship)
     _assert_kept(ship, h)
     assert _h.combat_dump(h)["has_posed_parts"] == 1
 
@@ -376,7 +376,7 @@ def test_push_set_frame_is_queued_off_the_main_thread():
         main = _frames_row(pSet)
         # The row disturbed, so only a body that runs can restore it.
         _h.test_set_row_put(
-            pSet, frame=(nc.FRAME_UNRESOLVED, (0.0, 0.0, 0.0)),
+            pSet, frame=(_h.FRAME_UNRESOLVED, (0.0, 0.0, 0.0)),
             profile_frame=(nc.REF_UNREPRESENTABLE, (0.0, 0.0, 0.0),
                            (0.0, 0.0, 0.0)))
         disturbed = _frames_row(pSet)
@@ -394,13 +394,13 @@ def test_push_set_frame_is_queued_off_the_main_thread():
         # The drain ran the body once, on the main thread.
         assert _h.test_set_frame_counts()["pushes"] == after["pushes"] + 1
         assert _frames_row(pSet) == main
-        assert nc.pending_pushes() == []
+        assert _h.offmain_pending() == []
         # The real caller: a rename on another thread.
         out = _on_thread(lambda: pSet.SetName("stage3e_offmain_set"))
         assert "error" not in out, out
-        assert nc.pending_pushes() == [(pSet, "push_set_frame")]
+        assert _h.offmain_pending() == [(pSet, "push_set_frame")]
         nc.drain()
-        assert nc.pending_pushes() == []
+        assert _h.offmain_pending() == []
     finally:
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 
@@ -418,11 +418,11 @@ def test_push_arriving_is_refused_off_the_main_thread():
         _sm.put(warp, _dewarp_drive=(0.0,) * 6 + (
             1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) + (0.0,))
         nc.drain()
-        out = _on_thread(lambda: nc.push_arriving(ship))
+        out = _on_thread(lambda: _h.warp_push_arriving(ship))
         assert type(out.get("error")) is RuntimeError, out
-        assert nc.pending_pushes() == []
+        assert _h.offmain_pending() == []
         assert _h.combat_dump(_slot(ship))["arriving"] == 0
-        nc.push_arriving(ship)
+        _h.warp_push_arriving(ship)
         assert _h.combat_dump(_slot(ship))["arriving"] == 1
     finally:
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
@@ -465,7 +465,7 @@ _TSET = "stage3e_offmain_torps"
 def torps():
     from engine.appc import projectiles
     from engine.appc.sets import SetClass
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     s = SetClass()
     s.SetName(_TSET)
     App.g_kSetManager._sets[_TSET] = s
@@ -522,7 +522,7 @@ def test_an_off_main_torpedo_write_is_refused_nothing_queued(
     assert isinstance(out.get("error"), RuntimeError), out
     assert "main thread" in str(out["error"])
     assert _thread_writes(rec) == []
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     nc.drain()
     assert _torp_row(t) == before
 
@@ -545,7 +545,7 @@ def test_an_off_main_table_append_or_remove_is_refused(
     obj_members.put(b, _velocity=TGPoint3(0.0, 5.0, 0.0))
     if op == "remove":
         projectiles.register(b)
-    nc._k3_table_current()
+    _h.torpedo_table_current()
     projectiles.incoming_ids(src, 1.0, 0, False)     # the scan live
     before = (list(projectiles._active), list(_h.combat_torp_handles()),
               _h.torpedo_registry_probe())
@@ -557,7 +557,7 @@ def test_an_off_main_table_append_or_remove_is_refused(
     assert isinstance(out.get("error"), RuntimeError), out
     assert "main thread" in str(out["error"])
     assert _thread_writes(rec) == []
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     after = (list(projectiles._active), list(_h.combat_torp_handles()),
              _h.torpedo_registry_probe())
     assert after == before

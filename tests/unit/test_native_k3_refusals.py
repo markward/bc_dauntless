@@ -329,7 +329,7 @@ def test_refused_hit_spends_the_torpedo(monkeypatch):
                      if s is not None and s is not v.GetHull())
         _sm.put(first, _children=[_Unnamed((31.5, 32.5, 33.5))] + list(
             _sm.get(first, '_children')))
-        nc.push_mount_order(v)
+        _h.part_push_mount_order(v)
 
     def script(w, t):
         if t == 0:
@@ -370,7 +370,7 @@ def test_k3_walk_makes_no_python_call(monkeypatch):
                      if s is not None and s is not v.GetHull())
         _sm.put(first, _children=[_Unnamed((31.5, 32.5, 33.5))] + list(
             _sm.get(first, '_children')))
-        nc.push_mount_order(v)
+        _h.part_push_mount_order(v)
         # The driver is C (T20 slice 20-I2b): its "k3.next" / "k3.end" hook
         # points stand where it calls the bindings (on top of the World's
         # hit spy, k3_fight.spy_k3_hits, armed at "k3.next").

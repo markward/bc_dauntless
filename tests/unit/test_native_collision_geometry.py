@@ -361,7 +361,7 @@ def test_piece_overlap_posed_and_detached():
     rng = random.Random(1234)
     ship = _rigged(rng)
     _pose(ship, 0.7)
-    nc.push_posed_parts(ship)
+    _h.part_push_posed(ship)
     h = handle_of(ship)
     assert _h.part_posed_flag(ship) == 1
     assert any(p[4] >= 0 for p in _h.combat_test_coll_pieces(h))

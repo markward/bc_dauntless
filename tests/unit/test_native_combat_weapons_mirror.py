@@ -368,7 +368,7 @@ def test_target_list_order_follows_append_and_prune(arena):
     # Pruning (the walk's, native: fire control native only, M3) rebinds
     # the list without the dead.
     vorcha.SetDead(1)
-    nc.k1_system(phasers, 0.0)
+    _h.combat_k1_session_system(phasers, 0.0)
     assert list(_sm.get(phasers, '_target_list')) == [warbird]
     assert _dump(phasers)["_target_list"] == [_slot(warbird)]
     phasers.StopFiring()
@@ -554,7 +554,7 @@ def test_posed_flag_does_not_cache_a_rigless_leaf_for_a_scriptless_ship():
     ship = App.ShipClass_Create("Scriptless")
     assert art_members.leaf(ship) is None
     assert _h.part_posed_flag(ship) == 0
-    nc.push_posed_parts(ship)
+    _h.part_push_posed(ship)
     assert art_members.leaf(ship) is None
 
 
@@ -602,7 +602,7 @@ def test_dropped_ammo_row_reads_unrepresentable_in_the_slot_table(arena):
 
 def _fresh_pulse(cannon):
     from engine.appc import weapon_subsystems as ws
-    return ws.resolve_pulse_module_params(_h.test_pulse_module_script(cannon))
+    return ws._resolve_pulse_module(_h.test_pulse_module_script(cannon))[1]
 
 
 def _pulse_record(cannon):

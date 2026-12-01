@@ -4,13 +4,13 @@
 Pins: the TypeError text is the deleted native_combat._cannot_hold's,
 `"%s cannot hold %r: %s" % (name, type(value).__name__, why)` (the type name
 QUOTED, as %r printed it), for the ship setters and the AI node members
-alike; each refusal is counted once in native_combat.setter_refusals()
+alike; each refusal is counted once in _dauntless_host.setter_refusals()
 under the field's name; and a speed setpoint whose frame is no exact double
 (ShipClass.SetSpeed) is a counted refusal too.
 """
 import pytest
 
-from engine.appc import native_combat as nc
+import _dauntless_host as _h
 from engine.appc.ai import PlainAI
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
@@ -18,7 +18,7 @@ from tests.helpers import ai_fields
 
 
 def _count(name):
-    return nc.setter_refusals().get(name, 0)
+    return _h.setter_refusals().get(name, 0)
 
 
 def test_a_ship_int_field_refusal_quotes_the_type_and_counts():

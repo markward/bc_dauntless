@@ -53,7 +53,7 @@ B8 = ("_spheres", "_fbm", "_seed", "_damage")
 def _live():
     nc.reset()
     nc.configure({})
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     yield
     nc.drain()
     for t in list(projectiles._active):
@@ -368,7 +368,7 @@ def test_an_off_main_sphere_add_is_refused():
     _off_main(work)
     assert len(errs) == 1 and "main thread" in str(errs[0])
     assert neb.GetNebulaSpheres() == []
-    assert nc.pending_pushes() == []
+    assert _h.offmain_pending() == []
     nc.drain()
     assert neb.GetNebulaSpheres() == []
 
@@ -418,10 +418,10 @@ def test_a_refused_nebula_value_raises_and_is_counted(name, bad):
     """The record's test-only raw write validates as the deleted
     descriptors did (T20 slice 20-NC), counted under the name."""
     neb = App.MetaNebula_Create()
-    n = nc.setter_refusals().get(name, 0)
+    n = _h.setter_refusals().get(name, 0)
     with pytest.raises(TypeError):
         obj_members.put(neb, **{name: bad})
-    assert nc.setter_refusals().get(name, 0) == n + 1
+    assert _h.setter_refusals().get(name, 0) == n + 1
     assert name not in neb.__dict__
 
 
@@ -442,8 +442,8 @@ def test_the_discharge_reads_a_none_damage_as_no_damage():
 def test_a_put_that_meets_a_stale_referent_leaves_the_torpedo_rowless():
     """Task 5 review L2: a new row whose `_target_ship` push meets a stale
     referent handle (a test bug: spec §8 item 6) is dropped before the
-    `_StaleReferent` escapes, nothing moved: the torpedo stays row-less,
-    every value in its parked record (§5.1; Task 11c)."""
+    `TorpedoStaleReferent` escapes, nothing moved: the torpedo stays
+    row-less, every value in its parked record (§5.1; Task 11c)."""
     target = App.ShipClass_Create("B7StaleReferent")
     t = Torpedo()                               # row-less: the parked record
     t.SetDamage(140.0)
@@ -451,7 +451,7 @@ def test_a_put_that_meets_a_stale_referent_leaves_the_torpedo_rowless():
     _sm.put(t, _target_ship=target)
     _h.combat_unregister(handle_of(target))     # its handle: stale
     rows = _h.combat_torp_size()
-    with pytest.raises(nc._StaleReferent):
+    with pytest.raises(_h.TorpedoStaleReferent):
         projectiles.register(t)
     assert "_k3_row" not in t.__dict__
     assert _h.combat_torp_size() == rows
@@ -464,27 +464,27 @@ def test_a_put_that_meets_a_stale_referent_leaves_the_torpedo_rowless():
 
 
 def test_a_stale_referent_put_raises_once_not_at_every_rebuild():
-    """Task 5 re-review N-b: the torpedo L2 leaves row-less is not put
-    again by every table rebuild (K3's and the render feed's,
-    `_k3_table_current`), so `_StaleReferent` is raised once, as before
-    L2. It stays row-less, every value in its dict, until the table is
-    cleared (forget_rows, reset): then a rebuild tries again, and a target
-    that is no longer stale gives it a row."""
+    """Task 5 re-review N-b: the torpedo L2 leaves row-less is not put again
+    by every table rebuild (K3's and the render feed's,
+    `torpedo_table_current`), so `TorpedoStaleReferent` is raised once, as
+    before L2. It stays row-less, every value in its dict, until the table
+    is cleared (forget_rows, reset): then a rebuild tries again, and a
+    target that is no longer stale gives it a row."""
     target = App.ShipClass_Create("B7StaleOnce")
     t = Torpedo()
     t.SetDamage(140.0)
     _sm.put(t, _target_ship=target)
     _h.combat_unregister(handle_of(target))     # its handle: stale
-    with pytest.raises(nc._StaleReferent):
+    with pytest.raises(_h.TorpedoStaleReferent):
         projectiles.register(t)
     for _ in range(3):
-        nc.torpedo_table_rebuild(projectiles._active)
-        nc._k3_table_current()
+        _h.torpedo_table_rebuild(projectiles._active)
+        _h.torpedo_table_current()
     assert "_k3_row" not in t.__dict__
     assert t.GetDamage() == 140.0 and _sm.get(t, '_target_ship') is target
     native_set_handle(target, -1)       # no row: the target is -2 now
     nc.torpedo_table_clear()
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     assert "_k3_row" in t.__dict__
     assert _sm.get(t, '_target_ship') is target and t.GetDamage() == 140.0
 

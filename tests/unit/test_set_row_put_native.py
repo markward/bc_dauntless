@@ -36,11 +36,11 @@ def test_it_writes_each_member_by_name():
     assert _row(s)["set_in_manager"] == 0
     _h.test_set_row_put(s, set_in_manager=1)
     assert _row(s)["set_in_manager"] == 1
-    _h.test_set_row_put(s, frame=(nc.FRAME_UNRESOLVED, (1.0, 2.0, 3.0)))
+    _h.test_set_row_put(s, frame=(_h.FRAME_UNRESOLVED, (1.0, 2.0, 3.0)))
     row = _row(s)
     assert (row["set_frame_sys"], row["set_frame_anchor"]) == (
-        nc.FRAME_UNRESOLVED, (1.0, 2.0, 3.0))
-    assert _h.frame_of_set(handle_of(s)) == (nc.FRAME_UNRESOLVED, 1.0, 2.0, 3.0)
+        _h.FRAME_UNRESOLVED, (1.0, 2.0, 3.0))
+    assert _h.frame_of_set(handle_of(s)) == (_h.FRAME_UNRESOLVED, 1.0, 2.0, 3.0)
     _h.test_set_row_put(s, profile_frame=(nc.REF_UNREPRESENTABLE,
                                           (4.0, 5.0, 6.0), (7.0, 8.0, 9.0)))
     row = _row(s)
@@ -80,8 +80,8 @@ def test_a_bad_frame_system_refuses_with_nothing_written():
     with pytest.raises(ValueError, match="below -2"):
         _h.test_set_row_put(s, set_in_manager=1, frame=(-5, (1.0, 2.0, 3.0)))
     assert _row(s) == before
-    _h.test_set_row_put(s, frame=(nc.FRAME_UNRESOLVED, ZERO))   # -2 taken
-    assert _row(s)["set_frame_sys"] == nc.FRAME_UNRESOLVED
+    _h.test_set_row_put(s, frame=(_h.FRAME_UNRESOLVED, ZERO))   # -2 taken
+    assert _row(s)["set_frame_sys"] == _h.FRAME_UNRESOLVED
 
 
 def test_an_object_with_no_set_row_or_a_dead_profile_is_value_error():
@@ -100,7 +100,7 @@ def test_off_the_main_thread_nothing_is_written():
         with pytest.raises(RuntimeError,
                            match="^test_set_row_put: off the main thread"):
             _h.test_set_row_put(s, set_in_manager=1,
-                                frame=(nc.FRAME_UNRESOLVED, ZERO))
+                                frame=(_h.FRAME_UNRESOLVED, ZERO))
     finally:
         _h.test_set_main_ident(None)
     assert _row(s) == before

@@ -251,12 +251,12 @@ def test_the_whole_call_queues_raise_before_configure_off_main(
     nc.configure({})
     try:
         monkeypatch.setattr(LIVE, "live", False)
-        pending = len(nc.pending_pushes())
+        pending = len(_h.offmain_pending())
         off0 = nc.damage_python_calls()["off_main"]
         with _off_main(monkeypatch):
             with pytest.raises(RuntimeError, match="configure"):
                 call(ship, sensor)
-        assert len(nc.pending_pushes()) == pending
+        assert len(_h.offmain_pending()) == pending
         assert nc.damage_python_calls()["off_main"] == off0
     finally:
         monkeypatch.undo()

@@ -47,7 +47,7 @@ _REQUIRED_BINDINGS = frozenset({
     "consume_mouse_delta", "create_bridge_instance", "create_comm_instance",
     "create_instance", "damage_decals_tick",
     "destroy_instance", "dof_enabled", "dof_set_enabled", "dof_set_params",
-    "dust_set_density", "dust_set_enabled", "filmic_enabled",
+    "dust_set_enabled", "filmic_enabled",
     "filmic_set_enabled", "frame", "get_instance_bounds",
     "get_instance_head_center", "hdr_lens_flare_enabled",
     "hdr_lens_flare_set_enabled", "hdr_set_enabled",
@@ -545,12 +545,6 @@ def set_nebula_lightning_enabled(enabled: bool) -> None:
 def set_dust_enabled(enabled: bool) -> None:
     """Toggle the space-dust pass. Default: on after init()."""
     _h.dust_set_enabled(enabled)
-
-
-def set_dust_density(count: int) -> None:
-    """Reseed the dust particle buffer with `count` particles
-    (clamped to [0, 50000])."""
-    _h.dust_set_density(count)
 
 
 def set_dust_planets(planets: list) -> None:

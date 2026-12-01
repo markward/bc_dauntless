@@ -309,8 +309,8 @@ def test_a_registered_pulse_cannon_pushes_its_module_from_its_property():
     forget_row(pulse)
     nc.register(pulse, "Subsystem")
     h = handle_of(pulse)
-    ok, speed, life = weapon_subsystems.resolve_pulse_module_params(
-        "Tactical.Projectiles.Disruptor")
+    ok, speed, life = weapon_subsystems._resolve_pulse_module(
+        "Tactical.Projectiles.Disruptor")[1]
     row = _h.combat_dump(h)
     assert (row["module_ok"], row["launch_speed"], row["lifetime"]) == \
         (ok, speed, life)

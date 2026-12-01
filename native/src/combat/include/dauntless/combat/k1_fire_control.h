@@ -162,7 +162,7 @@
 //       out of range: the sync; one still firing: the sync; else the engage
 //       at the walk's offset and the sync
 //   begin_tractor -- StartFiring after its gates and its intent writes
-//       (Python's, native_combat.k1_tractor_start): the range check, the
+//       (combat_k1_session_tractor's): the range check, the
 //       engage at StartFiring's offset, then the sync
 //   the engage     single fire: from `_next_emitter_index % n`, the first
 //       in-arc projector whose CanFire holds fires (the beam's Fire: its

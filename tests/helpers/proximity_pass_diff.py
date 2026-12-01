@@ -86,7 +86,7 @@ ones again. Stage 11+12 B3: THE BUILD IS C too, so its ``("build", ...)``
 row is logged from C's readbacks (``_h.proximity_table_levels()`` /
 ``_h.proximity_table_rows()``) at the first report after it, the next
 thing a pass does once it has built (nothing runs in between). Live's audit
-reads C's held table through ``proximity_table.reusable_table()`` (its
+reads C's held table through ``_h.proximity_reusable_table()`` (its
 build serial) and ``_h.proximity_table_rows()``, and the epoch through
 ``proximity_table.epoch()`` (all C's), and the fuzz asserts that the audit
 really checked (``audit:checked`` > 0; 8c.1 review M1).
@@ -336,7 +336,7 @@ class _Live(_TableImpl):
     def fresh_table(self):
         """The build serial of the table the next pass reuses (8c.2: no
         door since its build, and the same manager set dict)."""
-        return proximity_table.reusable_table()
+        return _h.proximity_reusable_table()
 
     def epoch(self):
         return proximity_table.epoch()

@@ -47,7 +47,7 @@ def _switch():
     nc.reset()
     nc.configure({})
     assert nc._h.combat_live()
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     if _h.combat_k3_open():
         _h.combat_k3_abandon()
     _h.combat_k3_reset_counts()
@@ -226,7 +226,7 @@ def test_an_unattributable_steer_point_is_refused(world):
     sensor = SensorSubsystem("Unnamed")
     w.x.SetSensorSubsystem(sensor)
     forget_row(sensor)
-    nc.push_mount_order(w.x)
+    _h.part_push_mount_order(w.x)
     assert _h.combat_dump(_slot(w.x))["mount_order"][0] == \
         nc.REF_UNREPRESENTABLE
     t = _fire(w, (0.0, -100.0, 0.0), (0.0, 60.0, 0.0), target=w.x)

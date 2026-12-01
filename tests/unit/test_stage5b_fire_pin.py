@@ -123,8 +123,6 @@ FIVE_B_NAMES = frozenset({
     (_WS, "PhaserSystem._target_in_system_range"),
     (_WS, "_target_within_range_gu"),
     ("engine.appc.subsystems", "_is_offline"),
-    (_NC, "k1_system"),
-    (_NC, "k1_tractor_start"),
     (_NC, "_k1_entry"),
     (_NC, "run_k1"),
     (_NC, "_k1_clocks"),

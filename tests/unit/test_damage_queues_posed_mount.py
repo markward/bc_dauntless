@@ -28,7 +28,6 @@ import App
 import _dauntless_host as _h
 from engine.appc import articulation, internal_blast, part_severance
 from engine.appc import physical_parents, warp_core_breach
-from engine.appc import native_combat as nc
 from engine.appc.math import TGPoint3
 from tests.helpers.damage_queue_rig import rig as _rig
 from tests.helpers import mount_answers as ma
@@ -94,15 +93,15 @@ def _stale(ship, sub):
     mount's slot is stale, and the native mount refuses it."""
     articulation.force_pose(ship, "cruise")
     assert _h.part_posed_flag(ship) == 1
-    nc.resolve_stale_part_slots([ship])
-    nc.bump_part_gen()
+    _h.part_resolve_stale([ship])
+    _h.part_bump_gen()
     with pytest.raises(ValueError, match="part_stale"):
         _h.combat_test_mount_position(handle_of(sub),
                                       handle_of(ship))
 
 
 def _current(ship):
-    nc.resolve_stale_part_slots([ship])
+    _h.part_resolve_stale([ship])
 
 
 def _unposed(sub, ship):

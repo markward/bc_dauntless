@@ -59,7 +59,7 @@ def test_stock_scene_refuses_nothing(scene):
     assert c["k3_view_offset_skips"] == 0, c["k3_view_offset_skips"]
     # (The owned ref lists' side-list mismatch count, "owned_refs", went
     # with the descriptors: T20 slice 20-G1.) No setter refused a value.
-    assert nc.setter_refusals() == {}, nc.setter_refusals()
+    assert _h.setter_refusals() == {}, _h.setter_refusals()
     # The fire path's hand-backs to Python (Stage 5b, spec B13: the
     # start-firing prescan, the K1 session's target-list read, TargetVisible
     # and subsystems_hidden): none on a stock scene. (hidden_belt_fill, a

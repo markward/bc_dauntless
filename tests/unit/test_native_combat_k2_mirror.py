@@ -147,10 +147,10 @@ def test_k2_fields_write_through(arena):
     for bad in (((1.0, 2.0), (3.0, 4.0, 5.0)), (1.0, 2.0),
                 ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 9.0)),
                 ((1.0, "x", 3.0), (4.0, 5.0, 6.0))):
-        n = nc.setter_refusals().get("_shield_hull_box", 0)
+        n = _h.setter_refusals().get("_shield_hull_box", 0)
         with pytest.raises(TypeError):
             ship_members.put(galaxy, _shield_hull_box=bad)
-        assert nc.setter_refusals().get("_shield_hull_box", 0) == n + 1, bad
+        assert _h.setter_refusals().get("_shield_hull_box", 0) == n + 1, bad
         assert _dump(galaxy)["hull_box_set"] == 1, bad
     ship_members.put(galaxy, _shield_hull_box=None)
     assert _dump(galaxy)["hull_box_set"] == 0

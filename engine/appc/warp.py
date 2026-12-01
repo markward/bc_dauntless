@@ -1528,9 +1528,10 @@ def _inherited_name(path, getter):
     return ""
 
 
-def region_menu_for_destination(dest_module, course_menu):
-    """The live SortedRegionMenu offering `dest_module`, or None when the Set
-    Course subtree has no such entry (or doesn't exist yet).
+def _region_menu_path(dest_module, course_menu):
+    """The SortedRegionMenus from the outermost down to the one offering
+    `dest_module`, or [] when none does (or the Set Course subtree doesn't
+    exist yet).
 
     BC keeps the mission's arrival/mission/episode overrides on the menu, not
     on the destination: MissionLib.LinkMenuToPlacement resolves a system (or a
@@ -1544,13 +1545,6 @@ def region_menu_for_destination(dest_module, course_menu):
     Recursive: a system menu can hold per-region submenus, and
     GetSystemOrRegionMenu links either level.
     """
-    path = _region_menu_path(dest_module, course_menu)
-    return path[-1] if path else None
-
-
-def _region_menu_path(dest_module, course_menu):
-    """The SortedRegionMenus from the outermost down to the one offering
-    `dest_module` (see region_menu_for_destination), or [] when none does."""
     from engine.appc.tg_ui.st_widgets import SortedRegionMenu
     if not dest_module or course_menu is None:
         return []

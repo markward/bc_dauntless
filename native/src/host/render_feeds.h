@@ -24,13 +24,14 @@
 //
 // THE BEAM FEED, combat_beam_feed_frame(ships, ship_instances,
 // planet_instances=None) -> bool, in this order: ready (False: return
-// False); `ships` as a list; native_combat.resolve_stale_part_slots(ships)
-// by name (a step boundary, BEFORE the view read); engine.core.step_memo
-// imported when it is not; the view; the context (k2_beams.h K2Context, on
-// the beam's own sent key of THE IIDS CACHE, the view pre-set as the one
-// sent, so no "view_offsets" key while the viewing set reads the same
-// object again) -- "iids" when the key differs (a TrackedInstances' table,
-// or {} once for None) -> "npc_shields_off" (engine.dev_combat_cheats.
+// False); `ships` as a list; the C part sweep over `ships`
+// (kernel_drivers' resolve_stale_parts: a step boundary, BEFORE the view
+// read); engine.core.step_memo imported when it is not; the view; the
+// context (k2_beams.h K2Context, on the beam's own sent key of THE IIDS
+// CACHE, the view pre-set as the one sent, so no "view_offsets" key while
+// the viewing set reads the same object again) -- "iids" when the key
+// differs (a TrackedInstances' table, or {} once for None) ->
+// "npc_shields_off" (engine.dev_combat_cheats.
 // disable_npc_shields_active()) and "player" (the player's Object handle
 // while that flag is on, else -1) -> a second viewing_set() read while the
 // table is truthy; a plain mapping: "iids" built now, the key UNSENT after;

@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 4):** `transform_buffer.advance_ticks` takes no `live_poses` argument any more (slice 4.1), and `host_loop._interp_live_poses` was deleted earlier.
+
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass; hygiene slice 2.8):** `engine/appc/ship_motion.py` is deleted: the law is C (`native/src/combat/src/motion_step.cc`, where `kFallbackMaxAccel` and the branches cited below now live), held to its recorded steps in `tests/fixtures/motion_kernel_vectors.json.gz`. Those steps were recorded from the frozen oracle `tests/helpers/ship_motion_oracle.py`, which hygiene slice 2.8 then deleted along with the golden harness's `python_motion` arm; that arm's `motion_branches` rows are `tests/fixtures/golden_motion_branches_vectors.json.gz`. Where this page says `FALLBACK_MAX_ACCEL` or names a branch in Python, read the C.
 
 # Golden fights for the motion and whole-tick phases
