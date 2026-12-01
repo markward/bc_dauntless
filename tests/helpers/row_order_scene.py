@@ -153,6 +153,10 @@ def main():
     from engine.appc.objects import PhysicsObjectClass
     from engine.appc.weapon_subsystems import TorpedoAmmoType
     assert nc._h.combat_live() is True
+    # A freed ship is a reference cycle: without this, when the collector last
+    # ran (import allocation counts) decides its rows' death and free order.
+    gc.collect()
+    gc.disable()
     out = {}
 
     # 1. live
