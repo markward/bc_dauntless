@@ -4,7 +4,7 @@
 // (checkpoint A sweep A8c-3, H3 / H7; Ruling OVR-1 option A: the bodies are
 // called directly, a patch of the `_dauntless_host` bindings `is_type_of` /
 // `subsystem_is_type_of` is seen by Python callers only). Defined in
-// host_bindings.cc (namespace istype, beside the bindings): each is its
+// geometry_type_bindings.cc (namespace istype, beside the bindings): each is its
 // binding's body, argument check and exception translation included.
 //
 //   is_type_of(obj, cls, cache)   ObjectClass.IsTypeOf (`cache` is

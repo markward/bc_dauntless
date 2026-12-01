@@ -109,7 +109,7 @@ inline PyObject* raise_stale(const char* what) {
 // m02, m10, ..., m22) as nine fresh floats, bit-identical to TGMatrix3() +
 // set_from_tuple(m); no __init__ runs. A new reference, or nullptr with an
 // error set (RuntimeError before engine.appc.math has called
-// matrix_register; MemoryError). Defined in host_bindings.cc beside
+// matrix_register; MemoryError). Defined in geometry_type_bindings.cc beside
 // make_point, its TGPoint3 twin (which throws, for pybind callers; this one
 // is for raw C callers such as the C method getters).
 PyObject* make_matrix(const double m[9]);
@@ -118,12 +118,13 @@ PyObject* make_matrix(const double m[9]);
 // TGPoint3(x, y, z); no __init__ runs. make_point's C-way twin: a new
 // reference, or nullptr with an error set (RuntimeError before
 // engine.appc.math has called point_register; MemoryError), never a C++
-// exception. Defined in host_bindings.cc beside make_point, which throws.
+// exception. Defined in geometry_type_bindings.cc beside make_point, which
+// throws.
 PyObject* make_point_nothrow(double x, double y, double z);
 
 // The classes make_point_nothrow / make_matrix build (point_register /
 // matrix_register's), or nullptr before those ran. Borrowed references
-// (the registrations hold them). Defined in host_bindings.cc.
+// (the registrations hold them). Defined in geometry_type_bindings.cc.
 PyTypeObject* registered_point_type();
 PyTypeObject* registered_matrix_type();
 

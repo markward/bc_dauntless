@@ -4,6 +4,7 @@
 # generates PyInit__dauntless_host, used by both consumers.
 set(HOST_BINDINGS_SOURCES
     host_bindings.cc
+    geometry_type_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

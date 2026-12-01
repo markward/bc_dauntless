@@ -673,7 +673,7 @@ ALLOWLIST = {
     # (Slice 1.3: was PURE) a read-only memoryview of the store's position
     # (bench-only).
     'bench_position_view': READ,
-    # (Slice 1.3: was PURE) host_bindings.cc bench_slots_point_fn: reads
+    # (Slice 1.3: was PURE) geometry_type_bindings.cc bench_slots_point_fn: reads
     # the store's position (bench-only).
     'bench_slots_point': READ,
     'breakup_part_at_rest_point': READ,
@@ -1786,7 +1786,7 @@ ALLOWLIST = {
     'ai_set_release_tree_observer': SEAM,
     'aitree_set_lost_focus_observer': SEAM,
     'aitree_set_walk_observer': SEAM,
-    # (Slice 1.3: was PURE) host_bindings.cc: writes the bench's point
+    # (Slice 1.3: was PURE) geometry_type_bindings.cc: writes the bench's point
     # class global; tools/bench/boundary_bench.py only (no engine caller).
     'bench_set_point_class': SEAM,
     'breakup_set_after_wear_observer': SEAM,

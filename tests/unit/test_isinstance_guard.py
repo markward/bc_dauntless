@@ -105,6 +105,12 @@ ALLOW = {
     (_H + "event_bus.cc", "dispatch_body", "PyObject_IsInstance",
      'dest, cls'):
         (1, "a destination's ProcessEvent is called by attribute"),
+    (_H + "geometry_type_bindings.cc", "resolved_verdict", "PyObject_IsInstance",
+     'obj, c'):
+        (1, "IsTypeOf's verdict: Python's isinstance is the answer"),
+    (_H + "geometry_type_bindings.cc", "subsystem_is_type_of", "PyObject_IsInstance",
+     'obj, target'):
+        (1, "IsTypeOf's verdict: Python's isinstance is the answer"),
     (_H + "host_bindings.cc", "combat_dmg_damage_system", "PyObject_IsInstance",
      'sub, ship_subsystem'):
         (1, "the damage chain's fallback after PyObject_TypeCheck said no: the row is "
@@ -122,16 +128,10 @@ ALLOW = {
      'obj, classes[i].ptr()'):
         (1, "a wrapper call: re-tests one object against the set index's class buckets "
             "(identity keys, no record)"),
-    (_H + "host_bindings.cc", "resolved_verdict", "PyObject_IsInstance",
-     'obj, c'):
-        (1, "IsTypeOf's verdict: Python's isinstance is the answer"),
     (_H + "host_bindings.cc", "scan", "PyObject_IsInstance",
      'o, r.physics_cls.ptr()'):
         (1, "NeedToAvoid's physics test: read_velocity checks the real type itself "
             "(torpedoes::is_torpedo / objects::record_of) and else reads the attribute"),
-    (_H + "host_bindings.cc", "subsystem_is_type_of", "PyObject_IsInstance",
-     'obj, target'):
-        (1, "IsTypeOf's verdict: Python's isinstance is the answer"),
     (_H + "host_bindings.cc", "torpedo_script", "PyObject_IsInstance",
      'name.ptr(), reinterpret_cast<PyObject*>(&PyUnicode_Type)'):
         (1, "the SDK loader's isinstance(n, str) before import_module(n): a CPython "

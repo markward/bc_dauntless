@@ -146,8 +146,8 @@ _THRESHOLD_DESTROYED   = 2
 
 
 # The host extension is required (engine.core.ids imports c_getters, which
-# imports it), so the type test is always the native one (host_bindings.cc
-# istype::).
+# imports it), so the type test is always the native one
+# (geometry_type_bindings.cc istype::).
 import _dauntless_host as _host_mod
 
 

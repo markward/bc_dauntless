@@ -341,7 +341,7 @@ struct Own {
 PyObject* read_xform(PyObject* self);
 bool exact_handle(PyObject* x, std::uint32_t* i, std::uint32_t* g);
 PyObject* store_failed(const std::exception& e);
-// `_dauntless_host.transform_point(*args)`'s body (host_bindings.cc), for
+// `_dauntless_host.transform_point(*args)`'s body (geometry_type_bindings.cc), for
 // the store getters' generic route (checkpoint A sweep A8c-3, H13: called
 // directly, never fetched by name): a fresh TGPoint3, or nullptr with its
 // RuntimeError (stale) / TypeError (arguments) / SystemError. No C++
