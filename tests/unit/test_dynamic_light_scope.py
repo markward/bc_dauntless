@@ -19,10 +19,11 @@ import ast
 import pathlib
 import re
 
+from tests.helpers import host_sources
+
 _ROOT = pathlib.Path(__file__).resolve().parents[2]
 _HOST_LOOP = _ROOT / "engine" / "host_loop.py"
 _NATIVE_COMBAT = _ROOT / "engine" / "appc" / "native_combat.py"
-_HOST_BINDINGS = _ROOT / "native" / "src" / "host" / "host_bindings.cc"
 
 
 # ── explosion lights reach the frame ─────────────────────────────────────
@@ -105,7 +106,7 @@ def test_explosion_lights_are_concatenated_into_set_dynamic_lights():
     """The explosion group of the blend is the native table's: built by
     combat_torpedo_feed, consumed by set_dynamic_lights_budgeted, which no
     longer takes a Python explosion list."""
-    src = _HOST_BINDINGS.read_text(encoding="utf-8")
+    src = host_sources.text()
     assert src.count("vfx::explosion_light_descriptors(") == 1
     assert re.search(r"budget_lights\(\s*g_explosion_lights_pending\.size\(\)",
                      src)
@@ -147,7 +148,7 @@ def _render_space_geometry_calls(src):
 def test_every_geometry_call_states_its_light_list():
     """`dyn_lights` is a required parameter precisely so no call site can
     inherit the global by accident."""
-    calls = _render_space_geometry_calls(_HOST_BINDINGS.read_text(encoding="utf-8"))
+    calls = _render_space_geometry_calls(host_sources.text())
     # The lambda's own definition reads `auto render_space_geometry = [&](`,
     # which this pattern deliberately does not match -- so these are the call
     # sites only.
@@ -162,7 +163,7 @@ def test_viewscreen_renders_pass_no_dynamic_lights():
     """Emitter, torpedo and explosion lights are all suppressed on the
     viewscreen feed; only the sun remains (a separate pass plus the
     directionals, neither of which is a dynamic light)."""
-    calls = _render_space_geometry_calls(_HOST_BINDINGS.read_text(encoding="utf-8"))
+    calls = _render_space_geometry_calls(host_sources.text())
     viewscreen = [a for a in calls if "g_viewscreen_hdr" in a]
     assert len(viewscreen) == 2, (
         f"expected 2 viewscreen render calls, found {len(viewscreen)}"
@@ -179,7 +180,7 @@ def test_viewscreen_renders_pass_no_dynamic_lights():
 def test_main_view_renders_keep_their_dynamic_lights():
     """The suppression must be scoped to the viewscreen — the exterior view
     still gets every emitter."""
-    calls = _render_space_geometry_calls(_HOST_BINDINGS.read_text(encoding="utf-8"))
+    calls = _render_space_geometry_calls(host_sources.text())
     main = [a for a in calls if "g_viewscreen_hdr" not in a]
     assert len(main) == 2, f"expected 2 main-view render calls, found {len(main)}"
     for args in main:

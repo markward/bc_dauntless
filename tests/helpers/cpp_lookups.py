@@ -50,6 +50,13 @@ of the same function, the nearest preceding function of that name in the
 file, a function of an included header, one of another file in the
 caller's own namespace, and for a qualified call (`callout::mod_attr`,
 `mt::call_native`, aliases resolved) the helper whose qualified name ends so.
+
+"The file" for the split set (tests/helpers/host_sources.SPLIT: the files
+host_bindings.cc is split into) is the WHOLE set, read as one Source
+(host_sources' concatenation; Ruling H-28): a name bound or a helper
+defined in one of its files resolves from any other, as it did while they
+were one file. Each site, helper and problem still names its own file and
+line (Source.rel_at / Source.line).
 """
 from __future__ import annotations
 
@@ -58,6 +65,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from tests.helpers import host_sources
 from tests.helpers.cpp_rows import close_of, split_top, strip
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -381,10 +389,18 @@ def _scan_scopes(bt: str) -> list[Scope]:
 
 
 class Source:
-    """One file's raw, stripped and comment-free text, and its scopes."""
+    """One file's raw, stripped and comment-free text, and its scopes; or
+    the split set's (`spans` = host_sources.joined()'s: each file's body in
+    `raw`), keyed by its first file's `rel` and reporting each position's
+    own file and line."""
 
-    def __init__(self, rel: str, raw: str):
+    def __init__(self, rel: str, raw: str, spans=None):
         self.rel = rel
+        # [(file rel, its body's start)] in raw; one file when not the set.
+        self._files = ([(rel, 0)] if spans is None else
+                       [(host_sources.rel(n), a) for n, a, _b in spans])
+        self._starts = [a for _r, a in self._files]
+        self.rels = tuple(r for r, _a in self._files)
         self.raw = raw
         self.st = strip(raw)
         self.ct = _code_text(raw, self.st)
@@ -422,8 +438,16 @@ class Source:
     def from_path(cls, path: Path) -> "Source":
         return cls(path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8"))
 
+    def _file_at(self, pos: int):
+        return self._files[max(bisect.bisect_right(self._starts, pos) - 1, 0)]
+
+    def rel_at(self, pos: int) -> str:
+        """The file `pos` is in (the split set's member, else rel)."""
+        return self._file_at(pos)[0]
+
     def line(self, pos: int) -> int:
-        return self.raw.count("\n", 0, pos) + 1
+        """`pos`'s line in its own file."""
+        return self.raw.count("\n", self._file_at(pos)[1], pos) + 1
 
     def fn_names(self) -> set:
         if self._fn_names is None:
@@ -1081,7 +1105,8 @@ def _sig(d) -> H:
 class _Scanner:
     def __init__(self, sources):
         self.sources = list(sources)
-        self.by_rel = {s.rel: s for s in self.sources}
+        # Every file's Source: the split set's files all map to its one.
+        self.by_rel = {r: s for s in self.sources for r in s.rels}
         self.res = {s.rel: _Resolver(s) for s in self.sources}
         returns: dict = {}
         for r in self.res.values():
@@ -1102,7 +1127,7 @@ class _Scanner:
             j = close_of(src.st, i)
             if j < 0:
                 src.problems.append("%s:%d %s( with no closing parenthesis" % (
-                    src.rel, src.line(m.start()), name))
+                    src.rel_at(m.start()), src.line(m.start()), name))
                 continue
             args = split_top(src.st, i + 1, j)
             if name == "attr":
@@ -1116,7 +1141,7 @@ class _Scanner:
             kind, ri, ni = PRIMS[name]
             if len(args) <= max(x for x in (ri, ni) if x is not None):
                 src.problems.append("%s:%d %s: %d argument(s): the guard cannot read it" % (
-                    src.rel, src.line(m.start()), name, len(args)))
+                    src.rel_at(m.start()), src.line(m.start()), name, len(args)))
                 continue
             via = {"import": "py::module_::import", "getattr": "py::getattr",
                    "hasattr": "py::hasattr"}.get(name, name)
@@ -1231,7 +1256,11 @@ class _Scanner:
             for inc in self.by_rel[r].includes:
                 rel = r.rsplit("/", 1)[0] + "/" + inc if "/" in r else inc
                 todo.append(rel)
-        return [self.by_rel[r] for r in seen]
+        out = []
+        for r in seen:  # (the split set's files are one Source: once)
+            if self.by_rel[r] not in out:
+                out.append(self.by_rel[r])
+        return out
 
     def helper_for(self, src: Source, fname: str, pos: int, qualified, _hops=0):
         """The helper `fname` names at `pos` in `src`, as (key, H, scope), or
@@ -1248,7 +1277,7 @@ class _Scanner:
             return None
         _fn, _inner, outer = src.where(pos)
         q = (qualified or "").replace(" ", "").rstrip(":")
-        vis = [s.rel for s in self.visible(src)]
+        vis = [r for s in self.visible(src) for r in s.rels]
         if not q and fname not in src.fn_names():
             # A name the file has no function of, brought in by `using
             # ns::fn;` (the file's own, else a header's it includes, which
@@ -1283,7 +1312,7 @@ class _Scanner:
                     if got is not None:
                         return got
             return None
-        local = [c for c in cands if c[0][0] == src.rel]
+        local = [c for c in cands if c[0][0] in src.rels]
         for c in local:
             if c[2].kind != "lambda":
                 continue
@@ -1322,7 +1351,7 @@ class _Scanner:
 
     @staticmethod
     def _nearest(cands, src, pos):
-        same = [c for c in cands if c[0][0] == src.rel]
+        same = [c for c in cands if c[0][0] in src.rels]
         before = [c for c in same if c[2].open < pos]
         if before:
             return max(before, key=lambda c: c[2].open)
@@ -1476,7 +1505,7 @@ class _Scanner:
             if mo is not None and mo[0] == "sysmodules" and name_hit:
                 # `sys.modules.get(name)`: an import of the parameter.
                 sig["mod"], sig["name"] = sig["name"], None
-            elif mo is None and (src.rel, inner.qual) not in GLOBALS_READERS:
+            elif mo is None and (src.rel_at(inner.open), inner.qual) not in GLOBALS_READERS:
                 return None, None  # a dict read, not a module's
             elif mo is None:
                 # A module-globals reader: the dict is a module's __dict__
@@ -1484,7 +1513,7 @@ class _Scanner:
                 # a receiver object.
                 sig.pop("obj", None)
                 sig["module"] = "?"
-                return (src.rel, inner.qual), sig
+                return (src.rel_at(inner.open), inner.qual), sig
         if name_hit and not mod_hit:
             if r.modlit is not None:
                 sig["module"] = r.modlit
@@ -1494,7 +1523,7 @@ class _Scanner:
                 sig["module"] = "?"
         if fields != [None, None]:
             sig["rows"] = tuple(fields)
-        return (src.rel, inner.qual), sig
+        return (src.rel_at(inner.open), inner.qual), sig
 
     def helper_calls(self, src: Source) -> list[_Raw]:
         out = []
@@ -1516,7 +1545,7 @@ class _Scanner:
             if h is None:
                 continue
             key, sig, scope = h
-            if scope.kind == "fn" and src.rel == key[0] and _is_header_of(src, scope, pos):
+            if scope.kind == "fn" and key[0] in src.rels and _is_header_of(src, scope, pos):
                 continue
             j = close_of(src.st, i)
             if j < 0:
@@ -1525,7 +1554,7 @@ class _Scanner:
             need = max(x for x in (sig.obj, sig.mod) + sig.names if x is not None)
             if len(args) <= need:
                 src.problems.append("%s:%d %s(): %d argument(s), the helper's signature %s "
-                                    "needs %d" % (src.rel, src.line(pos), fname,
+                                    "needs %d" % (src.rel_at(pos), src.line(pos), fname,
                                                   len(args), sig, need + 1))
                 continue
             recv = args[sig.obj] if sig.obj is not None else None
@@ -1558,7 +1587,7 @@ class _Scanner:
             f = split_top(src.st, x + 1, close_of(src.st, x))
             if max(v for v in (mf, nf) if v is not None) >= len(f):
                 src.problems.append("%s:%d %s(): a table row with %d field(s)" % (
-                    src.rel, src.line(pos), fname, len(f)))
+                    src.rel_at(pos), src.line(pos), fname, len(f)))
                 continue
             if sig.names:
                 out.append(_Raw(src, pos, fname, "attr", None, f[nf],
@@ -1607,7 +1636,7 @@ class _Scanner:
         out = []
         for name in (names or [None]):
             m = name if kind == "import" else module
-            out.append(Site(src.rel, src.line(r.pos), fn or "<file>",
+            out.append(Site(src.rel_at(r.pos), src.line(r.pos), fn or "<file>",
                             inner.qual if inner else (fn or "<file>"), r.via, kind, m, name,
                             src.text(*r.name) if r.name else "", param, r.helper, r.pos,
                             on_module and kind != "import"))
@@ -1622,9 +1651,26 @@ def scan(sources) -> Scan:
     return _Scanner(sources).run()
 
 
-def sources() -> list[Source]:
+def split_source(texts=None) -> Source:
+    """The split set (host_sources.SPLIT) as one Source; `texts` =
+    [(name, text)] replaces it (a self-test's own split)."""
+    joined, spans = host_sources.joined(texts)
+    return Source(host_sources.rel(spans[0][0]), joined, spans)
+
+
+def sources(split=None) -> list[Source]:
+    """Every file of native/src/host, the split set's files as ONE Source
+    (split_source; `split` as its `texts`) in its first file's place."""
+    whole = split_source(split)
     files = sorted(list(HOST.glob("*.cc")) + list(HOST.glob("*.h")) + list(HOST.glob("*.inc")))
-    return [Source.from_path(p) for p in files]
+    out = []
+    for p in files:
+        rel = p.relative_to(ROOT).as_posix()
+        if rel == whole.rel:
+            out.append(whole)
+        elif rel not in whole.rels:
+            out.append(Source.from_path(p))
+    return out
 
 
 def method_names() -> set:

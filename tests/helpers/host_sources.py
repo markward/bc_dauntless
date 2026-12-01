@@ -1,0 +1,101 @@
+"""The host bindings' source files, read as ONE text (C runtime phase 2
+hygiene, Task 3; Ruling H-28).
+
+native/src/host/host_bindings.cc is being split into per-system translation
+units. The source guards that read it read the split set instead, through
+this module, so a slice that moves code only appends its new file to
+``SPLIT``:
+
+- ``text()`` is every file of ``SPLIT`` concatenated in order, each preceded
+  by a ``// FILE: <name>`` marker line. A count, an absence check or a
+  unique match reads it and means the same before and after a move.
+- ``read(name)`` is one file. A check that depends on order or position
+  within a file ("the next m.def after this one", "defined before the
+  module") reads the file it names, never the concatenation.
+- ``spans()`` / ``locate(pos)`` map an offset of ``text()`` back to its file
+  and line, so a scanner that resolves names across the whole set (the
+  lookup guard, tests/helpers/cpp_lookups.py) still reports and keys every
+  site by its real file.
+
+``SPLIT`` holds .cc and .h names alike (a family's header goes in when a
+slice adds it), in the order the slices add them.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HOST = ROOT / "native" / "src" / "host"
+
+#: The split set: native/src/host file names, in order. Each split slice
+#: appends the file(s) it creates.
+SPLIT = ("host_bindings.cc",)
+
+#: The line that starts each file in text(); a // comment, so every C
+#: scanner blanks it.
+MARKER = "// FILE: %s\n"
+
+
+def rel(name: str) -> str:
+    """`name`'s path relative to the project root, '/'-separated."""
+    return (HOST / name).relative_to(ROOT).as_posix()
+
+
+def rels() -> tuple:
+    """Every file of SPLIT as rel()."""
+    return tuple(rel(n) for n in SPLIT)
+
+
+def paths() -> tuple:
+    """Every file of SPLIT as an absolute Path, in order."""
+    return tuple(HOST / n for n in SPLIT)
+
+
+def read(name: str) -> str:
+    """One file of the split set."""
+    if name not in SPLIT:
+        raise ValueError("%s is not in host_sources.SPLIT" % name)
+    return (HOST / name).read_text(encoding="utf-8")
+
+
+def _join(texts) -> tuple:
+    """(the concatenation, [(name, body start, body end)]) of (name, text)
+    pairs. A file not ending in a newline gets one, so the next marker
+    starts its own line."""
+    out, spans, at = [], [], 0
+    for name, body in texts:
+        if body and not body.endswith("\n"):
+            body += "\n"
+        head = MARKER % name
+        out.append(head + body)
+        spans.append((name, at + len(head), at + len(head) + len(body)))
+        at += len(head) + len(body)
+    return "".join(out), tuple(spans)
+
+
+def text() -> str:
+    """Every file of SPLIT, concatenated in order, each after its marker."""
+    return _join((n, read(n)) for n in SPLIT)[0]
+
+
+def joined(texts=None) -> tuple:
+    """(text(), spans()) in one read; `texts` = [(name, text)] replaces the
+    files on disk (a scanner's self-test builds a split set of its own)."""
+    if texts is None:
+        texts = [(n, read(n)) for n in SPLIT]
+    return _join(texts)
+
+
+def spans() -> tuple:
+    """[(name, start, end)]: each file's body (after its marker) in text()."""
+    return joined()[1]
+
+
+def locate(pos: int, joined_=None) -> tuple:
+    """(file name, 1-based line in that file) of the offset `pos` of a
+    joined() text (default: the files on disk)."""
+    full, spans_ = joined() if joined_ is None else joined_
+    for name, a, b in spans_:
+        if a <= pos <= b:
+            return name, full.count("\n", a, pos) + 1
+    raise ValueError("offset %d is in no file's body (a marker line?)" % pos)

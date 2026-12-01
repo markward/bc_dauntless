@@ -21,6 +21,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from tests.helpers import host_sources
+
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "native" / "src"
 SUFFIXES = {".cc", ".h", ".cpp", ".hpp", ".mm", ".inc", ".def"}
@@ -35,7 +37,9 @@ _NOT_A_FUNCTION = re.compile(r"(namespace|struct|class|enum|union|using|typedef|
 #: The functions that ask isinstance for their CALLER, with the class as a
 #: parameter: (file, name). A call of one is a site like the isinstance
 #: inside it -- which class it is asked about, and what the caller reads
-#: next, is decided at the call (A9d fix round 1, I2).
+#: next, is decided at the call (A9d fix round 1, I2). A call is matched in
+#: the wrapper's file; one of the split set's (host_sources.SPLIT: the files
+#: host_bindings.cc is split into) in any of them (Ruling H-28).
 WRAPPERS = {
     ("native/src/host/ships_native.cc", "isa"),
     ("native/src/host/collision_stops.cc", "is_chunk"),
@@ -113,7 +117,9 @@ def scan_text(path, text, wrappers=WRAPPERS):
     """(sites, problems) of one file's text."""
     code = blank(text)
     funcs = functions(code)
-    mine = {name for (file, name) in wrappers if file == path}
+    split = set(host_sources.rels())
+    mine = {name for (file, name) in wrappers
+            if file == path or (file in split and path in split)}
     names = _NAME if not mine else re.compile(
         r"\b(PyObject_IsInstance|isinstance|%s)\b" % "|".join(sorted(mine)))
     sites, problems = [], []

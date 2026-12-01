@@ -33,7 +33,7 @@ from engine.appc import ai as ai_mod
 from engine.appc import properties as P
 from engine.appc.objects import DamageableObject
 from engine.appc.ships import ShipClass
-from tests.helpers import isinstance_sites
+from tests.helpers import host_sources, isinstance_sites
 
 # ── THE SOURCE GUARD ────────────────────────────────────────────────────────
 
@@ -391,7 +391,8 @@ def test_every_listed_reason_says_something():
 def test_the_scan_reads_the_host_sources():
     paths = {p.relative_to(isinstance_sites.ROOT).as_posix()
              for p in isinstance_sites.files()}
-    assert _H + "host_bindings.cc" in paths
+    for rel in host_sources.rels():   # host_bindings.cc and its split files
+        assert rel in paths, rel
     assert _H + "native_base.h" in paths
     assert any(p.startswith("native/src/combat/") for p in paths)
 

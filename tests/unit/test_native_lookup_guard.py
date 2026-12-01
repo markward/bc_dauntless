@@ -23,7 +23,10 @@ and every call of a lookup HELPER (a function that passes one of its own
 parameters to a primitive as the name: HELPERS below, re-derived from the
 source on every run, so the class cannot regrow behind a new wrapper). A
 name is a string literal or an identifier traced in its file to one; any
-other name is UNRESOLVED and fails unless UNRESOLVED_ALLOW says why.
+other name is UNRESOLVED and fails unless UNRESOLVED_ALLOW says why. The
+files host_bindings.cc is split into (tests/helpers/host_sources.SPLIT)
+count as ONE file for that tracing (Ruling H-28), but each site is still
+keyed by the file it is in.
 
 It fails CLOSED: an unclassified site fails; a helper the source has that
 HELPERS lacks, or the other way round, fails; an ALLOW / UNRESOLVED_ALLOW

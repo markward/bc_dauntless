@@ -74,6 +74,7 @@ import pytest
 import App
 import _dauntless_host as _h
 
+from tests.helpers import host_sources
 from tests.helpers import sdk_ai_world
 from tests.helpers import ai_fields
 
@@ -527,7 +528,6 @@ def test_an_edge_only_walk_with_no_sdk_hook_makes_no_python_call():
 
 _ROOT = Path(__file__).resolve().parents[2]
 _AITREE_CC = _ROOT / "native" / "src" / "host" / "aitree.cc"
-_HOST_BINDINGS_CC = _ROOT / "native" / "src" / "host" / "host_bindings.cc"
 _WRITE_APPLY_H = _ROOT / "native" / "src" / "host" / "combat_write_apply.h"
 #: The CPython C API's call entries (abstract.h / ceval.h / methodobject.h).
 _CALL = re.compile(
@@ -575,7 +575,7 @@ def test_every_call_into_python_in_the_host_walk_is_counted():
     # `registered`) makes NO call since Stage 7e Task 3: it reads the row
     # object table in C (combat_write_apply.h `rowobj`), whose lookups make
     # none either. (Until then it was `_registry.get`, counted.)
-    hb = _code(_HOST_BINDINGS_CC.read_text(encoding="utf-8"))
+    hb = _code(host_sources.text())   # (the split set: host_sources.SPLIT)
     body = hb[hb.index("PyObject* registered(std::int64_t handle)"):]
     body = body[:body.index("\n}\n")]
     assert "rowobj::get(" in body

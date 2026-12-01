@@ -31,12 +31,15 @@ The behavioural half (the release really happens; a throw re-acquires) is
 tests/unit/test_native_gil_release.py.
 """
 import re
-from pathlib import Path
 
 import pytest
 
-BINDINGS = (Path(__file__).resolve().parents[2] / "native" / "src" / "host"
-            / "host_bindings.cc")
+from tests.helpers import host_sources
+
+HOST = host_sources.HOST
+# The file that holds namespace kbind (_kbind_body reads its span in that
+# one file; a split slice that moves kbind names its new file here).
+_KBIND_FILE = "host_bindings.cc"
 
 # binding -> (its ComputeSite, the one compute call the release wraps)
 RELEASED = {
@@ -147,7 +150,10 @@ def _call_span(code, start):
 
 @pytest.fixture(scope="module")
 def source():
-    text = BINDINGS.read_text()
+    """The split set (host_sources.SPLIT: every file host_bindings.cc is
+    split into) as one text, raw and stripped: a count or a unique match
+    reads the same wherever a slice moved the code."""
+    text = host_sources.text()
     return text, _strip(text)
 
 
@@ -177,8 +183,9 @@ def _bindings(source):
 
 def _kbind_body(source, name):
     """(code, raw) of the kernel binding body `name`'s definition in
-    namespace kbind (host_bindings.cc), stripped and raw."""
-    text, code = source
+    namespace kbind (_KBIND_FILE, read on its own: the namespace's span is
+    one file's), stripped and raw."""
+    text, code = _source_of(_KBIND_FILE)
     ns = code.index("namespace dauntless::host::kbind {")
     # (The closing comment is blanked in `code`; the offsets are equal.)
     end = text.index("}  // namespace dauntless::host::kbind", ns)
@@ -269,7 +276,7 @@ def test_the_collision_walks_two_callers_step_through_the_shared_function(
     assert "released_compute" not in binding
     assert len(re.findall(r"released_compute\(\s*ComputeSite::Collisions\b",
                           code)) == 2
-    stops = (BINDINGS.parent / "collision_stops.cc").read_text()
+    stops = (HOST / "collision_stops.cc").read_text()
     assert "coll_next_step()" in stops
     assert "released_compute" not in stops
 
@@ -429,7 +436,7 @@ def test_no_other_combat_binding_releases_the_gil(source):
         if name not in RELEASED:
             assert "released_compute" not in code, name
     # The public sensor entries (raw, their own file) keep the GIL too.
-    entries = _strip((BINDINGS.parent / "sensor_queries.cc").read_text())
+    entries = _strip((HOST / "sensor_queries.cc").read_text())
     assert "py_can_detect" in entries and "cb::can_detect" in entries
     for token in _RELEASE_TOKENS + ("released_compute",):
         assert token not in entries, token
@@ -811,7 +818,7 @@ _SOURCES = {}
 def _source_of(file):
     """(raw, stripped) of native/src/host/<file>, read once."""
     if file not in _SOURCES:
-        text = (BINDINGS.parent / file).read_text()
+        text = (HOST / file).read_text()
         _SOURCES[file] = (text, _strip(text))
     return _SOURCES[file]
 
