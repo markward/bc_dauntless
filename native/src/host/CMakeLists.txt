@@ -5,6 +5,8 @@
 set(HOST_BINDINGS_SOURCES
     host_bindings.cc
     geometry_type_bindings.cc
+    damage_bindings.cc
+    host_bindings_shared.cc
     aitree.cc
     method_getters.cc
     method_table.cc

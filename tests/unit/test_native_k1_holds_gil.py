@@ -717,18 +717,19 @@ _MAIN_FIRST_FUNCTIONS.update({
 # P's reseed (presentation_rng.h): before the seed's conversion.
 _MAIN_FIRST_FUNCTIONS[("presentation_rng.cc", "reset_fn")] = (
     (), 'if (!main_first("presrng_reset")) return nullptr;')
-# (The hygiene phase's slice 1.2, CPA-53) host_bindings.cc's raw writers:
-# the three fast damage entries (before their arity check and any
-# conversion), the field counts' reset and the FireScript sync.
+# (The hygiene phase's slice 1.2, CPA-53) the host bindings' raw writers:
+# the three fast damage entries (damage_bindings.cc; before their arity
+# check and any conversion), the field counts' reset and the FireScript sync.
 _MAIN_FIRST_FUNCTIONS.update({
-    ("host_bindings.cc", fn): (
+    (file, fn): (
         (), 'if (!main_first("%s")) return nullptr;' % door)
-    for fn, door in (
-        ("combat_dmg_set_condition", "combat_dmg_set_condition"),
-        ("combat_dmg_damage_system", "combat_dmg_damage_system"),
-        ("combat_dmg_set_max_condition", "combat_dmg_set_max_condition"),
-        ("reset_counts_fn", "combat_field_reset_counts"),
-        ("sync_fn", "fire_sync_target_subsystem"))})
+    for file, fn, door in (
+        ("damage_bindings.cc", "combat_dmg_set_condition", "combat_dmg_set_condition"),
+        ("damage_bindings.cc", "combat_dmg_damage_system", "combat_dmg_damage_system"),
+        ("damage_bindings.cc", "combat_dmg_set_max_condition",
+         "combat_dmg_set_max_condition"),
+        ("host_bindings.cc", "reset_counts_fn", "combat_field_reset_counts"),
+        ("host_bindings.cc", "sync_fn", "fire_sync_target_subsystem"))})
 
 # (The hygiene phase's slice 1.3, Ruling H-3) the two ObjectClass methods
 # that draw the C game stream: the check before the presentation-scope

@@ -95,6 +95,11 @@ ALLOW = {
      'pset.ptr(), set_cls.ptr()'):
         (1, "SetClass is a Python class (its members are its dict's): the roster is "
             "looked up by the set's identity"),
+    (_H + "damage_bindings.cc", "combat_dmg_damage_system", "PyObject_IsInstance",
+     'sub, ship_subsystem'):
+        (1, "the damage chain's fallback after PyObject_TypeCheck said no: the row is "
+            "then looked up by native_base::handle_of(kind), which answers 'no row' for "
+            "an object that is no native subsystem"),
     (_H + "death_native.cc", "add_damage", "PyObject_IsInstance",
      'self, cls'):
         (1, "AddDamage: a ship also gets combat.apply_hit, a Python call"),
@@ -111,11 +116,6 @@ ALLOW = {
     (_H + "geometry_type_bindings.cc", "subsystem_is_type_of", "PyObject_IsInstance",
      'obj, target'):
         (1, "IsTypeOf's verdict: Python's isinstance is the answer"),
-    (_H + "host_bindings.cc", "combat_dmg_damage_system", "PyObject_IsInstance",
-     'sub, ship_subsystem'):
-        (1, "the damage chain's fallback after PyObject_TypeCheck said no: the row is "
-            "then looked up by native_base::handle_of(kind), which answers 'no row' for "
-            "an object that is no native subsystem"),
     (_H + "host_bindings.cc", "create_bucket", "is_instance",
      'o.ptr(), cls'):
         (1, "a wrapper call: fills a class bucket of the set index by Python's "

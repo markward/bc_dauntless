@@ -30,7 +30,9 @@ HOST = ROOT / "native" / "src" / "host"
 
 #: The split set: native/src/host file names, in order. Each split slice
 #: appends the file(s) it creates.
-SPLIT = ("host_bindings.cc", "geometry_type_bindings.cc", "geometry_type_bindings.h")
+SPLIT = ("host_bindings.cc", "geometry_type_bindings.cc", "geometry_type_bindings.h",
+         "damage_bindings.cc", "damage_bindings.h",
+         "host_bindings_shared.cc", "host_bindings_shared.h")
 
 #: The line that starts each file in text(); a // comment, so every C
 #: scanner blanks it.

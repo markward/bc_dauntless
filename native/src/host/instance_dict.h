@@ -1,9 +1,9 @@
 // native/src/host/instance_dict.h
 //
-// Instance-dict reads shared by the native combat scans (K0/K1/K2 and
-// native damage, host_bindings.cc) and the C method getters
-// (method_getters.cc). Moved here unchanged from host_bindings.cc so both
-// read a dict through the ONE version-aware helper (native App layer
+// Instance-dict reads shared by the native combat scans (K0/K1/K2,
+// host_bindings.cc; native damage, damage_bindings.cc) and the C method
+// getters (method_getters.cc). Moved here unchanged from host_bindings.cc
+// so both read a dict through the ONE version-aware helper (native App layer
 // Stage 4a, spec 2026-11-15-native-app-stage4a-getters-design.md §2.3).
 // GIL held.
 #pragma once

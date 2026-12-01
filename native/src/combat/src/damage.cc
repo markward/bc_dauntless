@@ -644,7 +644,7 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
         // bypass_shields first: the native shields_block is pure, so asking
         // it only when the hit does not bypass changes no answer (and a
         // generator the mirror cannot name is never asked: THE DAMAGE
-        // ENTRY decided it, host_bindings.cc hit_entry).
+        // ENTRY decided it, damage_bindings.cc hit_entry).
         const bool shields_online =
             ship_rules && !in.bypass_shields &&
             shields_block(m, ship, ctx.npc_shields_off, ctx.player);

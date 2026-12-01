@@ -154,13 +154,13 @@ namespace dauntless::host::collision_stops {
 // steps through it too. Throws as the walk throws (pybind translates).
 std::optional<dauntless::combat::CollRecord> coll_next_step();
 
-// THE DAMAGE ENTRY for a C caller (host_bindings.cc hit_entry): a debris
+// THE DAMAGE ENTRY for a C caller (damage_bindings.cc hit_entry): a debris
 // chunk or torpedo `target` reported row-less, else its Object row's
 // representability and damage.h apply_hit, under the applier context
 // `ctx` (installed for the call, the previous one restored and the pins
 // emptied after; dmg_fast_run). `in.ship` is set from `target`. True or
 // "no_row": a new reference; nullptr with a Python error set (a fallback
-// raises). Defined in host_bindings.cc beside the fast damage entries.
+// raises). Defined in damage_bindings.cc beside the fast damage entries.
 PyObject* apply_hit_native(const dauntless::combat::HitInput& in,
                            const dauntless::combat::DamageContext& dc,
                            PyObject* target, PyObject* source, PyObject* ctx);
