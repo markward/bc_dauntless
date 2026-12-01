@@ -12,10 +12,11 @@ this module, so a slice that moves code only appends its new file to
 - ``read(name)`` is one file. A check that depends on order or position
   within a file ("the next m.def after this one", "defined before the
   module") reads the file it names, never the concatenation.
-- ``spans()`` / ``locate(pos)`` map an offset of ``text()`` back to its file
-  and line, so a scanner that resolves names across the whole set (the
-  lookup guard, tests/helpers/cpp_lookups.py) still reports and keys every
-  site by its real file.
+- ``joined()`` is ``text()`` with each file's span, and ``locate(pos,
+  joined)`` maps an offset back to its file and line, so a scanner that
+  resolves names across the whole set (the lookup guard, tests/helpers/
+  cpp_lookups.py) still reports and keys every site by its real file.
+  ``joined(texts)`` takes a self-test's own split set.
 
 ``SPLIT`` holds .cc and .h names alike (a family's header goes in when a
 slice adds it), in the order the slices add them.
@@ -84,11 +85,6 @@ def joined(texts=None) -> tuple:
     if texts is None:
         texts = [(n, read(n)) for n in SPLIT]
     return _join(texts)
-
-
-def spans() -> tuple:
-    """[(name, start, end)]: each file's body (after its marker) in text()."""
-    return joined()[1]
 
 
 def locate(pos: int, joined_=None) -> tuple:

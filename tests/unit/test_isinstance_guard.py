@@ -391,8 +391,8 @@ def test_every_listed_reason_says_something():
 def test_the_scan_reads_the_host_sources():
     paths = {p.relative_to(isinstance_sites.ROOT).as_posix()
              for p in isinstance_sites.files()}
-    for rel in host_sources.rels():   # host_bindings.cc and its split files
-        assert rel in paths, rel
+    for p in host_sources.paths():   # host_bindings.cc and its split files
+        assert p.relative_to(isinstance_sites.ROOT).as_posix() in paths, p
     assert _H + "native_base.h" in paths
     assert any(p.startswith("native/src/combat/") for p in paths)
 
@@ -415,6 +415,27 @@ def _sites(text, wrappers=frozenset()):
 def _fail(text, allow, wrappers=frozenset()):
     sites, problems = _scan(text, wrappers)
     return _failures(sites, problems, allow, wrappers)
+
+
+def test_a_split_set_wrappers_callers_are_sites_in_any_of_its_files(monkeypatch):
+    """A WRAPPER of the split set (host_sources.SPLIT, Ruling H-28) is
+    matched in every split file: its callers stay sites when a slice moves
+    it away from them. Outside the split set, only in its own file."""
+    monkeypatch.setattr(host_sources, "SPLIT", ("split_a.cc", "split_b.cc"))
+    a, b = host_sources.rel("split_a.cc"), host_sources.rel("split_b.cc")
+    wrappers = {(a, "is_instance")}
+    defined = "bool is_instance(PyObject* o, PyObject* cls) {\n" \
+              "    return PyObject_IsInstance(o, cls) == 1;\n}\n"
+    caller = "int f(PyObject* o) {\n    return is_instance(o, g_cls);\n}\n"
+    sites, problems = isinstance_sites.scan_text(a, defined, wrappers)
+    assert problems == [] and [(s.function, s.call) for s in sites] == [
+        ("is_instance", "PyObject_IsInstance")]
+    sites, problems = isinstance_sites.scan_text(b, caller, wrappers)
+    assert problems == []
+    assert [(s.path, s.line, s.function, s.call, s.args) for s in sites] == [
+        (b, 2, "f", "is_instance", "o, g_cls")]
+    sites, _problems = isinstance_sites.scan_text(_X, caller, wrappers)
+    assert sites == []
 
 
 def test_an_unlisted_site_fails():

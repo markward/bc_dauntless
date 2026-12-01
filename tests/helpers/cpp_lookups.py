@@ -46,8 +46,9 @@ several -- a ternary, a table -- is one Site per name):
 Two different literals for one binding = UNRESOLVED.
 
 Helpers are looked up as C++ would find them, approximately: a named lambda
-of the same function, the nearest preceding function of that name in the
-file, a function of an included header, one of another file in the
+of the same function, a function of that name in the file in the innermost
+enclosing namespace that has one or re-exports one by `using` (the nearest
+preceding of them), a function of an included header, one of another file in the
 caller's own namespace, and for a qualified call (`callout::mod_attr`,
 `mt::call_native`, aliases resolved) the helper whose qualified name ends so.
 
@@ -56,7 +57,11 @@ host_bindings.cc is split into) is the WHOLE set, read as one Source
 (host_sources' concatenation; Ruling H-28): a name bound or a helper
 defined in one of its files resolves from any other, as it did while they
 were one file. Each site, helper and problem still names its own file and
-line (Source.rel_at / Source.line).
+line (Source.rel_at / Source.line). That is wider than C++ in one way: a
+file outside the set that includes one of its headers sees the whole set
+(visible() returns the one Source), where C++ sees that header only. An
+unqualified call still resolves by namespace (_in_scope), so the offset
+order of the set (SPLIT order) never picks another namespace's helper.
 """
 from __future__ import annotations
 
@@ -1116,6 +1121,7 @@ class _Scanner:
             r.global_returns = returns
         self._globals: dict = {}
         self._mod_cache: dict = {}
+        self._pending: dict = {}   # _in_scope's problems, keyed so each is once
         self.out = Scan()
 
     # -- primitives
@@ -1168,9 +1174,9 @@ class _Scanner:
         a, b = span
         e = _strip_expr(src.st[a:b])
         off = a + src.st[a:b].find(e[:1]) if e else a
-        m = re.fullmatch(r"(?:[\w]+\s*::\s*)*(\w+)\s*\((.*)\)", e, re.S)
+        m = re.fullmatch(r"((?:[\w]+\s*::\s*)*)(\w+)\s*\((.*)\)", e, re.S)
         if m:
-            fname = m.group(1)
+            fname = m.group(2)
             p = off + e.index("(")
             q = close_of(src.st, p)
             args = split_top(src.st, p + 1, q) if q > 0 else []
@@ -1184,7 +1190,7 @@ class _Scanner:
             if fname in ("PyImport_ImportModule", "PyImport_GetModule", "PyImport_Import",
                          "import") and args:
                 return self._modname(src, args[0], pos)
-            h = self.helper_for(src, fname, pos, qualified=None)
+            h = self.helper_for(src, fname, pos, qualified=m.group(1).replace(" ", "") or None)
             if h is not None and h[1].mod is not None and h[1].name is None and args:
                 if len(args) > h[1].mod:
                     return self._modname(src, args[h[1].mod], pos)
@@ -1264,9 +1270,9 @@ class _Scanner:
 
     def helper_for(self, src: Source, fname: str, pos: int, qualified, _hops=0):
         """The helper `fname` names at `pos` in `src`, as (key, H, scope), or
-        None. Unqualified: a named lambda of the same function, else the
-        nearest preceding function of that name in the file, else one of a
-        header the file includes. Qualified (`callout::mod_attr`,
+        None. Unqualified: a named lambda of the same function, else a
+        function of that name in the file by namespace (_in_scope), else one
+        of a header the file includes. Qualified (`callout::mod_attr`,
         `mt::call_native`, aliases resolved): a helper whose qualified name
         ends so, in the file, an included header or the .cc behind one; else
         the helper a visible `using a::fname;` in that namespace re-exports
@@ -1323,7 +1329,7 @@ class _Scanner:
                 return c
         fns = [c for c in local if c[2].kind in ("fn", "macro")]
         if fns:
-            return self._nearest(fns, src, pos)
+            return self._in_scope(fns, src, fname, pos, _hops)
         if fname in src.fn_names():
             return None  # the file's own function of that name (no helper) shadows
         for c in cands:
@@ -1349,6 +1355,43 @@ class _Scanner:
                 out.append(q)
         return out
 
+    def _in_scope(self, fns, src: Source, fname: str, pos: int, _hops=0):
+        """An unqualified call's helper among the file's functions `fns`, as
+        C++ finds it: from the innermost namespace enclosing the call
+        outward, the first that defines a helper of that name (the nearest
+        preceding of them) or re-exports one by `using a::fname;` (that
+        helper). None of them: a problem (the call would reach another
+        namespace's helper only through the offset order, which over the
+        split set is SPLIT order, not C++'s lookup). Two of one namespace's
+        in different files of the split set with different signatures: a
+        problem too."""
+        here = _namespaces_at(src, pos)
+        where = "%s:%d %s()" % (src.rel_at(pos), src.line(pos), fname)
+        for k in range(len(here), -1, -1):
+            ns = here[:k]
+            inside = [c for c in fns if c[0][1].split("::")[:-1] == ns]
+            if inside:
+                if len({c[0][0] for c in inside}) > 1 and len({c[1] for c in inside}) > 1:
+                    self._pending[(where, "two")] = (
+                        "%s: helpers of that name in two files of the split set with "
+                        "different signatures (%s): rename one" % (
+                            where, ", ".join(sorted("%s %s" % (c[0][0], c[1])
+                                                    for c in inside))))
+                    return None
+                return self._nearest(inside, src, pos)
+            for v in self.visible(src):
+                tgt = v.ns_usings.get(("::".join(ns), fname))
+                if tgt is not None and _hops < 4:
+                    t = tgt.split("::")
+                    t[0] = v.aliases.get(t[0], t[0])
+                    return self.helper_for(src, fname, pos, "::".join(t) + "::",
+                                           _hops=_hops + 1)
+        self._pending[(where, "outside")] = (
+            "%s: an unqualified call whose only helpers of that name (%s) are outside its "
+            "namespace (%s): qualify the call" % (
+                where, ", ".join(sorted({c[0][1] for c in fns})), "::".join(here) or "<global>"))
+        return None
+
     @staticmethod
     def _nearest(cands, src, pos):
         same = [c for c in cands if c[0][0] in src.rels]
@@ -1368,6 +1411,9 @@ class _Scanner:
         calls: dict[str, list[_Raw]] = {s.rel: [] for s in self.sources}
         for _round in range(10):
             changed = False
+            # _in_scope's problems: only the last round's count (an earlier
+            # round may not have derived the caller's own helper yet).
+            self._pending = {}
             for src in self.sources:
                 for r in raws[src.rel] + calls[src.rel]:
                     key, sig = self._derive(src, r)
@@ -1441,6 +1487,7 @@ class _Scanner:
                 self.out.sites.extend(self.site(src, r))
             self.out.problems.extend(dict.fromkeys(src.problems))
         self.out.problems.extend(sorted(conflicts))
+        self.out.problems.extend(sorted(set(self._pending.values())))
         self.out.sites.sort(key=lambda s: (s.path, s.pos))
         return self.out
 
@@ -1643,6 +1690,13 @@ class _Scanner:
         return out
 
 
+def _namespaces_at(src: Source, pos: int) -> list:
+    """The namespaces enclosing `pos`, outermost first (dauntless, host and
+    anonymous ones dropped, as in a Scope's qual)."""
+    return [p for s in src.chain(pos) if s.kind == "ns" for p in s.name.split("::")
+            if p and p not in ("dauntless", "host")]
+
+
 def _is_header_of(src: Source, scope: Scope, pos: int) -> bool:
     return pos < scope.open and src.st.rfind(";", 0, scope.open) < pos
 
@@ -1658,10 +1712,10 @@ def split_source(texts=None) -> Source:
     return Source(host_sources.rel(spans[0][0]), joined, spans)
 
 
-def sources(split=None) -> list[Source]:
+def sources() -> list[Source]:
     """Every file of native/src/host, the split set's files as ONE Source
-    (split_source; `split` as its `texts`) in its first file's place."""
-    whole = split_source(split)
+    (split_source) in its first file's place."""
+    whole = split_source()
     files = sorted(list(HOST.glob("*.cc")) + list(HOST.glob("*.h")) + list(HOST.glob("*.inc")))
     out = []
     for p in files:

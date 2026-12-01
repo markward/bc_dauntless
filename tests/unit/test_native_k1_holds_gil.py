@@ -40,6 +40,8 @@ HOST = host_sources.HOST
 # The file that holds namespace kbind (_kbind_body reads its span in that
 # one file; a split slice that moves kbind names its new file here).
 _KBIND_FILE = "host_bindings.cc"
+# The file that holds namespace k1session (the same kind of read).
+_K1SESSION_FILE = "host_bindings.cc"
 
 # binding -> (its ComputeSite, the one compute call the release wraps)
 RELEASED = {
@@ -284,14 +286,16 @@ def test_the_collision_walks_two_callers_step_through_the_shared_function(
 def test_k1s_two_callers_step_through_the_shared_function(source):
     """combat_k1_next and the C K1 session (k1session) both run the session
     through k1_step, and K1's compute site is released nowhere else."""
-    text, code = source
+    _text, code = source
     binding, _raw = _bindings(source)["combat_k1_next"]
     assert "k1_step()" in binding and "released_compute" not in binding
-    m = re.search(r"\bnamespace k1session \{", code)
+    # The namespace's span, in the one file that holds it (_K1SESSION_FILE).
+    own_text, own_code = _source_of(_K1SESSION_FILE)
+    m = re.search(r"\bnamespace k1session \{", own_code)
     assert m, "no k1session namespace"
     # Its end is marked by a comment: found in the raw text (the stripped
     # code is the same length).
-    session = code[m.end():text.index("}  // namespace k1session")]
+    session = own_code[m.end():own_text.index("}  // namespace k1session", m.end())]
     assert "k1_step()" in session
     assert "released_compute" not in session
     # (compute_kernel's table also names the site: only releases count.)

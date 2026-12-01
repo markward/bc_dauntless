@@ -676,6 +676,87 @@ def test_self_the_honour_list_parser_reads_only_method_names():
     assert got == {"probe.cc": {"GetName", "ProcessEvent", "GetTranslate"}}, got
 
 
+# The split set (host_sources.SPLIT, Ruling H-28): the files host_bindings.cc
+# is split into are read as one text, so a name bound or a helper defined in
+# one resolves from another; each site still names its own file and line.
+_SPLIT_A = ('namespace {\nnamespace avoid {\n'
+            'struct Host { PyObject* s_obj_id; };\n'
+            'Host& host() { static Host h; return h; }\n'
+            'void init(Host& h) { h.s_obj_id = PyUnicode_InternFromString("_obj_id"); }\n'
+            '}  // namespace avoid\n}  // namespace\n'
+            'namespace {\nnamespace fire {\n'
+            'PyObject* attr_of(PyObject* o, PyObject* name) { return PyObject_GetAttr(o, name); }\n'
+            '}  // namespace fire\n}  // namespace\n')
+_SPLIT_B = ('namespace {\nnamespace fire {\n'
+            'PyObject* obj_id(PyObject* o) {\n'
+            '    return attr_of(o, avoid::host().s_obj_id);\n'
+            '}\n'
+            '}  // namespace fire\n}  // namespace\n')
+
+
+def test_self_a_split_set_resolves_across_its_files_and_keys_each_by_its_own():
+    found = cl.scan([cl.split_source([("split_a.cc", _SPLIT_A), ("split_b.cc", _SPLIT_B)])])
+    site = next(s for s in found.sites if s.function == "fire::obj_id")
+    assert (site.path, site.line, site.via, site.name) == (
+        _HB + "split_b.cc", 4, "attr_of", "_obj_id"), site
+    assert site.helper == (_HB + "split_a.cc", "fire::attr_of")
+    assert list(found.helpers) == [(_HB + "split_a.cc", "fire::attr_of")]
+    assert found.problems == []
+    # (Read as two separate files, the member's binding is not found.)
+    apart = cl.scan([cl.Source(_HB + "split_a.cc", _SPLIT_A),
+                     cl.Source(_HB + "split_b.cc", _SPLIT_B)])
+    assert [s.name for s in apart.sites if s.function == "fire::obj_id"] == [None]
+
+
+_GATED_CALL1 = ('namespace {\nnamespace fire {\n'
+                'PyObject* call1(PyObject* o, PyObject* name) {\n'
+                '    if (resolve_fixed(o)) return nullptr;\n'
+                '    return PyObject_CallMethodNoArgs(o, name);\n}\n'
+                '}  // namespace fire\n}  // namespace\n')
+_CALLERS = ('namespace {\nnamespace rating {\n'
+            'PyObject* call1(PyObject* o, PyObject* name);\n'
+            'PyObject* rate(PyObject* o) { return call1(o, intern("GetName")); }\n'
+            '}  // namespace rating\n'
+            'namespace other {\n'
+            'PyObject* stray(PyObject* o) { return call1(o, intern("GetName")); }\n'
+            '}  // namespace other\n}  // namespace\n')
+_RATING_CALL1 = ('namespace {\nnamespace rating {\n'
+                 'PyObject* call1(PyObject* o, PyObject* name) {\n'
+                 '    return PyObject_CallMethodNoArgs(o, name);\n}\n'
+                 '}  // namespace rating\n}  // namespace\n')
+
+
+def test_self_an_unqualified_call_in_the_split_set_finds_its_own_namespaces_helper():
+    """The split set's offset order is SPLIT order: a family's helper in a
+    later file (its header) than its callers must still win over another
+    namespace's same-named helper earlier in the set -- here a GATED one,
+    whose callers are exempt from R2. A call no enclosing namespace has a
+    helper for is a problem, never another namespace's pick."""
+    found = cl.scan([cl.split_source([("split_fire.cc", _GATED_CALL1),
+                                      ("split_rating.cc", _CALLERS),
+                                      ("split_rating.h", _RATING_CALL1)])])
+    rate = [s for s in found.sites if s.function == "rating::rate"]
+    assert [(s.path, s.line, s.name, s.helper) for s in rate] == [
+        (_HB + "split_rating.cc", 4, "GetName", (_HB + "split_rating.h", "rating::call1"))]
+    assert not [s for s in found.sites if s.function == "other::stray"]
+    assert len(found.problems) == 1, found.problems
+    assert found.problems[0].startswith(_HB + "split_rating.cc:7 call1(): ")
+    assert "outside its namespace (other)" in found.problems[0]
+
+
+def test_self_one_namespaces_same_named_helpers_in_two_split_files_must_agree():
+    other_sig = ('namespace {\nnamespace rating {\n'
+                 'PyObject* call1(PyObject* name, PyObject* o) {\n'
+                 '    return PyObject_CallMethodNoArgs(o, name);\n}\n'
+                 '}  // namespace rating\n}  // namespace\n')
+    found = cl.scan([cl.split_source([("split_rating.cc", _CALLERS.split("namespace other")[0]
+                                       + "}  // namespace\n"),
+                                      ("split_rating.h", _RATING_CALL1),
+                                      ("split_rating2.h", other_sig)])])
+    assert any("in two files of the split set with different signatures" in p
+               for p in found.problems), found.problems
+
+
 # ── The tree: tables ────────────────────────────────────────────────────────
 
 _HB = "native/src/host/"
@@ -847,7 +928,11 @@ HELPERS = {
     (_HB + "host_bindings.cc", "rating::ncall1"): H(name=2, gated=True),
     (_HB + "host_bindings.cc", "rating::number_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "startfire::attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "startfire::gate"): H(name=0),
+    # (Slice 3.0 fix round 1) its `global(host().ws_d, name)` is pyhelp::global
+    # (startfire's `using pyhelp::global;`): a name read off weapon_subsystems'
+    # globals, a module the guard cannot name. The scanner read fire::global
+    # until it resolved unqualified calls by namespace.
+    (_HB + "host_bindings.cc", "startfire::gate"): H(name=0, module='?'),
     (_HB + "host_bindings.cc", "startfire::has"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "startfire::host::h::globals_of"): H(mod=0),
     (_HB + "host_bindings.cc", "startfire::method"): H(name=1),
