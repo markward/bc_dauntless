@@ -430,6 +430,10 @@ def test_update_with_memos_forced_off_matches(one_fire):
     ``_fire_surface_globals`` on every call, and the seeded scene matches
     its recorded cases."""
     scene = one_fire()
+    # Warm: the class verdict decided once. The counts below are a warm
+    # class's; run alone, a cold ai_native._pp_cache would add one
+    # _verdict_pp to the first count (it was warmed by an earlier test).
+    scene.update(1)
     seen = {}
     contexts = set()
     _h.ai_memo_force_off(True)
