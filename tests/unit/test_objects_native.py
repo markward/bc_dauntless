@@ -400,9 +400,9 @@ def test_the_raw_record_writers_are_refused_off_main():
 
 
 def test_an_off_main_construction_is_refused_every_time():
-    """Construction allocates the transform slot first, refused off main
-    (transform_alloc); object_init, the record's making, is refused off main
-    too (a re-init writes nothing)."""
+    """Construction checks the main thread first (ObjectClass.__init__,
+    before the id entry and the transform slot); object_init, the record's
+    making, is refused off main too (a re-init writes nothing)."""
     for cls in (ObjectClass, PhysicsObjectClass, DamageableObject):
         for _ in range(3):
             how, err = _in_thread(lambda: cls())
@@ -416,6 +416,37 @@ def test_an_off_main_construction_is_refused_every_time():
         assert "ShipClass.object_init" in str(err), err
     assert o.GetRadius() == 4.0                 # no re-init happened
     assert isinstance(DamageableObject(), DamageableObject)  # main: fine
+
+
+@pytest.mark.parametrize("create", ("ShipClass_Create", "SetClass_Create"))
+def test_an_off_main_create_leaves_no_id_entry(create):
+    """The main-thread check is the constructor's FIRST step, before the id
+    registry's strong entry (hygiene 5.1, the off-main Create leak): 20
+    refused creates leave the strong table as it was. Only the message
+    leaves the thread, so no traceback keeps a half-built object alive."""
+    fn = getattr(App, create)
+
+    def message():
+        out = []
+
+        def run():
+            try:
+                fn()
+                out.append("made")
+            except RuntimeError as e:
+                out.append(str(e))
+        import threading
+        t = threading.Thread(target=run)
+        t.start()
+        t.join()
+        return out[0]
+
+    gc.collect()
+    before = _h.ids_strong_count()
+    for _ in range(20):
+        assert "off the main thread" in message()
+    gc.collect()
+    assert _h.ids_strong_count() == before
 
 
 # ── (The generic mirror writers' off-main refusals, fix round 1 I3) ─────────

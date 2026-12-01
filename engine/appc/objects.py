@@ -103,6 +103,13 @@ class ObjectClass(TGEventHandlerObject):
     method (or the `_dauntless_host.object_*` engine reads)."""
 
     def __init__(self):
+        # THE MAIN THREAD FIRST, before the id registry's strong entry
+        # (TGObject's C __init__): a refused create leaves nothing behind
+        # (hygiene 5.1; a later refusal left the half-built object there).
+        if not _host_mod.is_main_thread():
+            raise RuntimeError(
+                "%s.__init__: off the main thread (the main thread only); "
+                "nothing was written" % type(self).__name__)
         super().__init__()
         # The transform slot is owned by the object's NATIVE BASE
         # (_dauntless_host.NativeBase, native/src/host/native_base.h; C
@@ -122,10 +129,11 @@ class ObjectClass(TGEventHandlerObject):
         try:
             native_combat.register(self, "Object")
         except BaseException:
-            # A register that raises (off the main thread) frees the slot,
-            # and the row if one was made before the raise, now: the
-            # half-built object may stay reachable (the id registry holds
-            # it). Only for a slot made by THIS call.
+            # A register that raises (a row it could not make or push; off
+            # the main thread never gets here) frees the slot, and the row
+            # if one was made before the raise, now: the half-built object
+            # stays reachable (the id registry holds it). Only for a slot
+            # made by THIS call.
             if fresh:
                 _host_mod.native_release(self)
             raise

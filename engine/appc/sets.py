@@ -153,6 +153,13 @@ class SetClass(TGEventHandlerObject):
     _app_stub_factory = staticmethod(_renderer_stub_method)
 
     def __init__(self):
+        # THE MAIN THREAD FIRST, before the id registry's strong entry
+        # (TGObject's C __init__): a refused create leaves nothing behind
+        # (hygiene 5.1; register's refusal below came too late).
+        if not _h.is_main_thread():
+            raise RuntimeError(
+                "%s.__init__: off the main thread (the main thread only); "
+                "nothing was written" % type(self).__name__)
         super().__init__()
         self._name: str = ""
         # The members, {identifier: object} in slot order: a read-only
