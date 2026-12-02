@@ -1399,8 +1399,8 @@ PyObject* descriptor_fn(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 
 #define DAUNTLESS_STARTFIRING_DOC(what)                                              \
     "StartFiring($self, /, target=None, offset=None)\n--\n\n" what                     \
-    " (one C body: host_bindings.cc, namespace startfire; the deleted Python "         \
-    "bodies' effects: tests/fixtures/fire_effect_vectors.json.gz)."
+    " (one C body: k1_session_bindings.cc, namespace startfire; the deleted "        \
+    "Python bodies' effects: tests/fixtures/fire_effect_vectors.json.gz)."
 
 PyMethodDef descriptor_defs[kKinds] = {
     {"StartFiring",

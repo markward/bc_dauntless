@@ -2784,8 +2784,8 @@ bool ready() {
     t.tp_basicsize = sizeof(FireUpdate);
     t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_HAVE_VECTORCALL |
                  Py_TPFLAGS_METHOD_DESCRIPTOR;
-    t.tp_doc = "FireScript's Update for the engine's FireScript class (host_bindings.cc, "
-               "namespace fireupd; the deleted Python's effects: "
+    t.tp_doc = "FireScript's Update for the engine's FireScript class "
+               "(fire_script_bindings.cc, namespace fireupd; the deleted Python's effects: "
                "tests/fixtures/fire_glue_vectors.json.gz).";
     t.tp_vectorcall_offset = offsetof(FireUpdate, vectorcall);
     t.tp_call = PyVectorcall_Call;

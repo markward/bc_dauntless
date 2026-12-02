@@ -585,13 +585,13 @@ bool ready() {
     if (done) return true;
     if (!ready_one(RatingType, "_dauntless_host.TargetRating",
                    "SelectTarget's GetTargetRating for the engine's SelectTarget class "
-                   "(host_bindings.cc, namespace ppentry; the deleted Python's answers: "
-                   "tests/fixtures/fire_glue_vectors.json.gz)."))
+                   "(preprocessor_entry_bindings.cc, namespace ppentry; the deleted "
+                   "Python's answers: tests/fixtures/fire_glue_vectors.json.gz)."))
         return false;
     if (!ready_one(CourseType, "_dauntless_host.CourseOverride",
                    "AvoidObstacles' TestCourseOverride for the engine's AvoidObstacles class "
-                   "(host_bindings.cc, namespace ppentry; the deleted Python's answers: "
-                   "tests/fixtures/fire_glue_vectors.json.gz)."))
+                   "(preprocessor_entry_bindings.cc, namespace ppentry; the deleted "
+                   "Python's answers: tests/fixtures/fire_glue_vectors.json.gz)."))
         return false;
     done = true;
     return true;
