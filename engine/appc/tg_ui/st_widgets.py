@@ -143,7 +143,7 @@ class STWarpButton(STButton):
     # deliberately barred warp, so the engine is what held the invariant.
     #
     # Unimplemented, the button was live with no course plotted. Clicking it
-    # greyed the Helm menu (host_loop.engage_warp, matching WarpPressed) while
+    # greyed the Helm menu (warp_button.engage, matching WarpPressed) while
     # execute_warp no-opped for want of a destination — and the re-enable is
     # scheduled INSIDE the warp sequence, so the menu never came back.
     #

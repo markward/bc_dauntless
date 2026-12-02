@@ -99,8 +99,8 @@ def _list_entry(obj) -> int:
 
 def test_set_row_lists_equal_contact_index_after_add_remove_kill():
     """A set's record ships and nebulae lists are exactly
-    contact_index.ships_in / nebulae_in (the order occlusion iterates) after
-    every membership change: add, remove, delete (the kill path) and a
+    contact_index.ships_in / _h.set_index_nebulae (the order occlusion
+    iterates) after every membership change: add, remove, delete (the kill path) and a
     row-less member (-2, keeping its place). What the deleted mirror
     audit's set check compared (T20 slice 20-A)."""
     nc.configure({})
@@ -111,7 +111,7 @@ def test_set_row_lists_equal_contact_index_after_add_remove_kill():
         assert row["ships"] == [_list_entry(o) for o in
                                 contact_index.ships_in(pSet)]
         assert row["nebulae"] == [_list_entry(o) for o in
-                                  contact_index.nebulae_in(pSet)]
+                                  _h.set_index_nebulae(pSet)]
         return row
 
     a, b, c = (App.ShipClass_Create(n) for n in ("LA", "LB", "LC"))
@@ -200,11 +200,11 @@ def test_nebula_spheres_and_seed():
     early.AddNebulaSphere(500, 600, 700, 10)
     assert _hex(_dump(early)["_seed"]) == _hex(s0)
 
-    # In a set: the nebula list follows contact_index.nebulae_in.
+    # In a set: the nebula list follows _h.set_index_nebulae.
     pSet = _set("world_nebula")
     pSet.AddObjectToSet(neb, "Neb")
     pSet.AddObjectToSet(early, "Early")
-    assert _dump(pSet)["nebulae"] == _slots(contact_index.nebulae_in(pSet))
+    assert _dump(pSet)["nebulae"] == _slots(_h.set_index_nebulae(pSet))
     assert _dump(pSet)["nebulae"] == _slots([neb, early])
     pSet.RemoveObjectFromSet("Neb")
     assert _dump(pSet)["nebulae"] == _slots([early])

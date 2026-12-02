@@ -5734,10 +5734,6 @@ def _resolve_active_set(player):
     return None
 
 
-# Back-compat alias — existing lighting tests reference this name.
-_resolve_active_lighting_set = _resolve_active_set
-
-
 def _aggregate_lights(pSet, player=None):
     """Thin wrapper over engine.appc.lights.aggregate_for_renderer that
     plugs in this module's DEFAULT_AMBIENT / DEFAULT_DIRECTIONALS. Kept
@@ -10065,21 +10061,6 @@ def _drive_star_map(star_map_panel, framebuffer_size, cef_view_h) -> None:
     host_io.starmap_set_camera(_cam.eye(), _cam.target, _cam.up(),
                                _cam.fov_y_rad, _cam.near, _cam.far)
     host_io.starmap_set_scene(*_starmap_buffers(star_map_panel.scene))
-
-
-def engage_warp(button, controller) -> None:
-    """Helm "Warp" click -> run the warp spine. Module scope so it is testable.
-
-    Thin wrapper over engine.appc.warp_button.engage — that module is now the
-    single body shared by this direct call and the ET_WARP_BUTTON_PRESSED
-    engine step (warp_button.engine_warp_step), see spec §1. `controller` is
-    unused: the player fallback it used to supply
-    (`controller.session.player`) is now `engine.appc.warp._player_hook`,
-    configured in `run()` by the same `configure_warp_hooks(current_player=...)`
-    call that wires the render hooks — confirmed still wired there.
-    """
-    from engine.appc import warp_button
-    warp_button.engage(button)
 
 
 def record_course_selection(module) -> None:

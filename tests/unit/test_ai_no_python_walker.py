@@ -94,9 +94,9 @@ def test_the_walker_names_only_forward_to_native():
 
 
 def test_the_native_gate_names_survive():
-    for name in ("_DISPATCH_BY_TYPE", "_resolve_dispatch", "_run_script_step",
+    for name in ("_DISPATCH_BY_TYPE", "_resolve_dispatch",
                  "_report_script_error",
-                 "_activate_builder", "_ensure_select_target_initialized",
+                 "_ensure_select_target_initialized",
                  "_sync_fire_script_target_subsystem", "fire_ai_done",
                  "_dispatch_lost_focus",
                  "_memoisable_evalfunc", "_MEMO_KEY_TYPES",

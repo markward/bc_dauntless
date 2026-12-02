@@ -16,7 +16,7 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   is listed twice, as the scan lists it.
 - **Removal timing.** The removal doors run their handlers BEFORE
   `_objects.pop`. `_h.set_door_leaving` (before the handlers) hides the
-  entry from the contact view (`ships_in`, `nebulae_in`, `sets_holding`)
+  entry from the contact view (`ships_in`, the nebulae, `sets_holding`)
   only; `_h.set_door_pop` (after them) pops it from the dicts and takes it
   out of the class lists. So a handler reading `GetClassObjectList` during an
   ET_EXITED_SET broadcast still sees the leaving object (SDK
@@ -242,21 +242,6 @@ def ships_in(pSet) -> tuple:
     return _h.set_index_ships(pSet)
 
 
-def ship_positions_in(pSet) -> tuple:
-    """((ship, (x, y, z)), ...) for ships_in(pSet), in one native call. A
-    stale transform handle raises StaleHandleError, as get_positions does."""
-    try:
-        return _h.set_index_ship_positions(pSet)
-    except (RuntimeError, TypeError) as exc:
-        from engine.appc.transform_store import StaleHandleError
-        raise StaleHandleError(str(exc)) from exc
-
-
-def nebulae_in(pSet) -> tuple:
-    """Distinct Nebula members of `pSet` not leaving, first-entry order."""
-    return _h.set_index_nebulae(pSet)
-
-
 def sets_holding(obj) -> list:
     """Every set holding `obj` under an entry that is not leaving."""
     return _h.set_index_sets_holding(obj)
@@ -292,7 +277,7 @@ def entry_count(pSet) -> int:
 
 
 def hide_contacts(pSet) -> None:
-    """Empty `pSet`'s contact view (ships_in, nebulae_in, sets_holding) while
+    """Empty `pSet`'s contact view (ships_in, the nebulae, sets_holding) while
     its class lists and counts stay equal to its `_objects`. A later add shows
     its member. This is what a mission swap and a carry-over mission change
     do to a set that may still be alive. The binding writes the Set row

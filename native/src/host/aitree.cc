@@ -1140,7 +1140,7 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
 //    native bodies directly, with no lookup of their module globals (Stage
 //    5a Task 6a, spec R1 / R8 class i), and a node's handler is its row's
 //    kind (Stage 5c P5); glue whose body is C runs that C function
-//    directly (`_activate_builder` since Stage 9+10 Task B5, ai_mutators.h;
+//    directly (the BuilderAI activation since Stage 9+10 Task B5, ai_mutators.h;
 //    `_ensure_select_target_initialized` and `fire_ai_done` since Ruling
 //    OVR-1, ai_native_objects.h; `_sync_fire_script_target_subsystem`
 //    since OVR-1 slice 3e, host_bindings.h fire_sync), and glue with a
@@ -1801,7 +1801,7 @@ using dauntless::host::walk_support::while_handling;
 
 // The end of a script step (native App layer Stage 5a Task 4; our design):
 // `result` is what calling the SDK script entry point returned (owned, or
-// nullptr with the error set). This is `_run_script_step`'s `except
+// nullptr with the error set). This is the former `_run_script_step`'s `except
 // Exception as exc:` with no Python frame of ours: an error that is not an
 // Exception propagates as is; one that is gets its traceback attached, is
 // made the exception being handled (the thread's topmost exc_info item:
@@ -1830,7 +1830,7 @@ PyObject* script_step_result(const Ctx& c, PyObject* ai, PyObject* result) {
     Py_RETURN_NONE;
 }
 
-// `_run_script_step(ai, call)`'s statement, made natively: `call()` under
+// The former `_run_script_step(ai, call)`'s statement, made natively: `call()` under
 // the script-step policy (script_step_result). Owned.
 PyObject* run_script_step(const Ctx& c, PyObject* ai, PyObject* call) {
     return script_step_result(c, ai, py_call(PyObject_CallNoArgs(call)));
@@ -3424,9 +3424,9 @@ int HostBridge::activate_builder(std::int64_t node) {
     if (pin_held() < 0) return -1;
     Ref ai(live_object(node));
     if (!ai) return -1;
-    // _activate_builder(ai): its body is C since Stage 9+10 Task B5
-    // (ai_mutators.h), run directly: a patch of the ai_driver name is not
-    // seen (as B3's `_memoisable_evalfunc`). Counted as the one Python call
+    // The BuilderAI activation: its body is C since Stage 9+10 Task B5
+    // (ai_mutators.h), run directly (ai_driver has no Python name for it
+    // since hygiene Task 5). Counted as the one Python call
     // the op made before (THE PYTHON CALL COUNT): its body calls the SDK's
     // BuilderCreateN functions.
     ++g_python_calls;

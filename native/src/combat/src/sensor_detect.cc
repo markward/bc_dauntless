@@ -331,7 +331,7 @@ double _local_concealment(const Mirror& m, int64_t ship, double now) {
     const auto loc = _get_xyz(m, o);  // GetWorldLocation
     const double t = now;             // _game_time()
     double best = 0.0;
-    for (int64_t e : m.set(pSet)->nebulae) {  // contact_index.nebulae_in
+    for (int64_t e : m.set(pSet)->nebulae) {  // set_index_nebulae
         const ObjectRow* nr =
             list_entry(m, e, sensor_skips().concealment_nebulae);
         if (!nr) continue;  // unnamed: conceals nothing
@@ -570,7 +570,7 @@ bool jammed(const Mirror& m, int64_t observer, int64_t target) {
     const Answered answered(sensor_query_counts().jammed);
     const int64_t pset = GetContainingSet(m, obj(m, observer));
     if (pset == -1) return false;
-    for (int64_t e : m.set(pset)->nebulae) {  // contact_index.nebulae_in
+    for (int64_t e : m.set(pset)->nebulae) {  // set_index_nebulae
         const ObjectRow* nr = list_entry(m, e, sensor_skips().jammed_nebulae);
         if (!nr) continue;  // unnamed: jams nothing
         const ObjectRow& neb = *nr;

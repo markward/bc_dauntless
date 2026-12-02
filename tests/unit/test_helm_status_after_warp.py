@@ -97,12 +97,12 @@ def test_the_warp_engage_path_actually_calls_it(monkeypatch):
 
     This used to scrape host_loop.py's source, because on_warp_engage was a
     closure inside run() and could not be imported. It is module-scope now
-    (host_loop.engage_warp), so call it and assert the Helm status really is
+    (engine.appc.warp_button.engage), so call it and assert the Helm status really is
     cleared — before execute_warp, matching BC's order in WarpPressed.
     """
     import App
-    from engine import bridge_officers, host_loop
-    from engine.appc import warp as _warp
+    from engine import bridge_officers
+    from engine.appc import warp as _warp, warp_button
     from engine.appc import warp_gates as _wg
 
     # The gate runs first and denies with no player; without this the call
@@ -119,6 +119,6 @@ def test_the_warp_engage_path_actually_calls_it(monkeypatch):
     btn.SetDestination("Systems.Vesuvi.Vesuvi4")
     App.SortedRegionMenu_SetWarpButton(btn)
 
-    host_loop.engage_warp(btn, None)
+    warp_button.engage(btn)
 
     assert order == ["announce", "execute_warp"]

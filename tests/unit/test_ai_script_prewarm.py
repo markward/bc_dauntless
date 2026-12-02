@@ -123,7 +123,7 @@ CASES = (
 
 def test_prewarm_covers_stock_combat_compounds(clean_ai_modules):
     from engine import host_loop
-    from engine.appc import ai_driver
+    import _dauntless_host
     from engine.core.game import (
         Game, Episode, Mission, Game_GetCurrentGame, _set_current_game)
     from engine.appc.subsystems import CloakingSubsystem
@@ -152,7 +152,7 @@ def test_prewarm_covers_stock_combat_compounds(clean_ai_modules):
                 ship.SetCloakingSubsystem(CloakingSubsystem("Cloak"))
             mod = importlib.import_module("AI.Compound." + module)
             tree = mod.CreateAI(ship, "Target", **kwargs)
-            ai_driver._activate_builder(tree)
+            _dauntless_host.aitree_activate_builder(tree)
             sdk_ai_world.retire_previous_side()
     finally:
         sdk_ai_world.retire_previous_side()

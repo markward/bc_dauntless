@@ -2,7 +2,7 @@
 native-app-stage6b-gc §3).
 
 An AI tree built at engagement is the growth a refreeze is for:
-``ai_driver._activate_builder`` notes it. A refreeze must not pin a tree
+the BuilderAI activation (``aitree_activate_builder``) notes it. A refreeze must not pin a tree
 that is later replaced: the SDK lifetime fixes release a replaced tree by
 refcount (tests/unit/test_ai_tree_release_on_replace.py), and a frozen
 object still dies by refcount. Only what a released tree leaves as a cycle

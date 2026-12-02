@@ -19,7 +19,7 @@ from engine.appc.target_menu import _reset_target_menu_singleton
 from engine.appc.tg_ui import st_widgets
 from engine.appc.windows import TacticalControlWindow
 from engine.core.game import Episode, Game, Mission, _set_current_game
-from engine.sdk_ui.widgets.ship_display import _reset_create_count as _reset_ship_display
+from engine.sdk_ui.widgets.ship_display import _reset_for_bridge_teardown as _reset_ship_display
 from tests.helpers import ship_members
 
 

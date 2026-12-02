@@ -6,8 +6,8 @@ E2 and §9 R5).
 ``surface_gu`` from the transform store and builds each new record the way
 ``dataclasses.replace`` would. These pin what the native builder rests on
 (``Contact``'s shape), and what it returns: an absent ship's record is the
-SAME object, a planet's record is KEPT (today's ``ship_positions_in`` lists
-ships only; Mark ruling M1), a measured record equals ``replace``'s in every
+SAME object, a planet's record is KEPT (the set's ship positions list ships
+only; Mark ruling M1), a measured record equals ``replace``'s in every
 field and type.
 """
 from __future__ import annotations

@@ -46,7 +46,7 @@ dict and the index together (Stage 7d), so there is no second write to
 miss. `_objects` is a read-only `_h.SetMembers` (every Python mutator
 raises), and the writer guard in tests/unit/test_set_index.py catches a
 `dict.__setitem__` bypass or a rebinding. Three call sites still bypass
-the view and read the set's members directly instead of `nebulae_in` —
+the view and read the set's members directly instead of the view's nebulae —
 host_loop.py (nebula rendering, twice, `GetClassObjectList(App.CT_NEBULA)`)
 and the native nebula tracker (native/src/combat nebula_track.h, the set
 index's members) — so they agree with it only because that invariant holds. A second write path into `_objects` would desync
@@ -77,35 +77,6 @@ def ships_in(pSet) -> tuple:
     """Ships currently in *pSet*, in first-entry order. Empty for an unknown
     set."""
     return set_index.ships_in(pSet)
-
-
-def ship_positions_in(pSet) -> tuple:
-    """(ship, (x, y, z)) for every ship in *pSet*, same order as ships_in.
-
-    Every listed ship is a ShipClass, so every one carries a transform-store
-    handle. This still reads positions through to the object at query time,
-    per the module docstring above — the only change is one bulk
-    transform-store call for the whole set instead of one per ship, for
-    callers that walk every ship in a set once per call.
-
-    `perception.perceived_by` was that caller; it is C since T19b part B
-    slice S5 and reads the same ships and store positions itself
-    (native/src/host/perception_native.h), so no production code calls this
-    any more: it serves tests and the frozen reference Python."""
-    from engine.appc.transform_store import NativeTransformStore, get_store
-    store = get_store()
-    if type(store) is NativeTransformStore:
-        return set_index.ship_positions_in(pSet)
-    ships = ships_in(pSet)
-    if not ships:
-        return ()
-    return tuple(zip(ships, store.get_positions([s._xform for s in ships])))
-
-
-def nebulae_in(pSet) -> tuple:
-    """Nebulae currently in *pSet*, in first-entry order. Empty for an
-    unknown set or a set with none."""
-    return set_index.nebulae_in(pSet)
 
 
 def sets_holding(obj) -> list:

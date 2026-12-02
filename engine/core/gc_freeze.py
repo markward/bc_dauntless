@@ -40,9 +40,10 @@ by ``arm()``, removed by ``disarm()``) only FLAGS a finished gen-2 pass; it
 never collects or freezes inside the collector (collector internals;
 3.14.0-.4's incremental GC). The next ``service()`` consumes the flag and,
 when a load freeze is in force, no load request is pending or ready, an AI
-tree was built since the last freeze (``note_growth()``, from
-``ai_driver._activate_builder``), ``gc.get_count()[2] == 0`` (nothing
-promoted into gen 2 since the pass swept it) and fewer than ``REFREEZE_CAP``
+tree was built since the last freeze (``note_growth()``, from the BuilderAI
+activation, ``_dauntless_host.aitree_activate_builder``),
+``gc.get_count()[2] == 0`` (nothing promoted into gen 2 since the pass swept
+it) and fewer than ``REFREEZE_CAP``
 refreezes ran since the load, runs ``gc.collect(1); gc.freeze()`` (a young
 sweep, no full pass) under the same ``gc.freeze`` profiler scope. This
 module's own collects never count as a pass. Later passes then walk only new
@@ -160,7 +161,7 @@ def request() -> None:
 
 
 def note_growth() -> None:
-    """An AI tree was built (ai_driver._activate_builder): the heap grew
+    """An AI tree was built (aitree_activate_builder): the heap grew
     in a way the next automatic full pass may refreeze."""
     global _growth
     _growth = True

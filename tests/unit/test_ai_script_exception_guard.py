@@ -80,8 +80,8 @@ def test_raising_preprocessor_does_not_stop_the_other_ship(capfd):
 
 # ── Stage 5a Task 4: the walk calls the script itself; Python only reports ──
 #
-# The native walk calls each SDK script entry point directly (no
-# `_run_script_step` frame) and enters Python only to report an `Exception`,
+# The native walk calls each SDK script entry point directly (no Python
+# frame of ours) and enters Python only to report an `Exception`,
 # through `ai_driver._report_script_error` looked up by module-global name.
 # Today's policy is unchanged (our design): record, dedup, header, traceback.
 
@@ -103,10 +103,6 @@ def _plain(ship_name="A", node_name="Boom", inst=None, cls=PlainAI):
     return node
 
 
-def _raise(*_a, **_k):
-    raise AssertionError("the walk entered _run_script_step")
-
-
 def test_the_traceback_shows_the_script_frame(capfd):
     plain = _plain()
     tick_ai(plain, 0.0)
@@ -116,8 +112,7 @@ def test_the_traceback_shows_the_script_frame(capfd):
     assert 'raise RuntimeError("scripted failure")' in err
 
 
-def test_the_walk_does_not_enter_run_script_step(monkeypatch, capfd):
-    monkeypatch.setattr(ai_driver, "_run_script_step", _raise)
+def test_the_walk_calls_the_script_and_goes_on(capfd):
     raising = _plain()
     assert tick_ai(raising, 0.0) == ArtificialIntelligence.US_ACTIVE
     assert raising._script_instance.calls == 1
@@ -228,37 +223,14 @@ def test_a_raising_got_focus_is_reported_once(capfd):
     assert "in GotFocus" in err
 
 
-def test_run_script_step_keeps_the_policy_for_python_callers(capfd):
-    plain = _plain()
-    assert ai_driver._run_script_step(plain, lambda: 7) == 7
-    assert ai_driver._run_script_step(plain, plain._script_instance.Update) is None
-    assert plain._last_script_error == ("RuntimeError", "scripted failure")
-    err = capfd.readouterr().err
-    assert "[ai] A node 'Boom' raised RuntimeError: scripted failure — continuing" in err
-    assert 'raise RuntimeError("scripted failure")' in err
-    assert "in _run_script_step" in err
-    with pytest.raises(_Stop):
-        ai_driver._run_script_step(plain, lambda: (_ for _ in ()).throw(_Stop()))
-
-
-def test_run_script_step_reports_through_report_script_error(monkeypatch):
-    seen = []
-    monkeypatch.setattr(ai_driver, "_report_script_error",
-                        lambda ai, t, e, tb: seen.append((ai, t, e, tb)))
-    plain = _plain()
-    assert ai_driver._run_script_step(plain, plain._script_instance.Update) is None
-    [(ai, t, e, tb)] = seen
-    assert ai is plain and t is RuntimeError and tb is e.__traceback__
-
-
 def test_a_report_inside_a_generator_leaves_its_handled_exception_empty():
     """The walk saves and restores the thread's topmost exc_info item
     itself. A generator running under an outer `except` has its OWN item,
     empty: PyErr_GetHandledException would read through it to the outer
     exception and PyErr_SetHandledException would then write that into the
     generator's item, which the generator would carry past the outer
-    `except` (Python's `except` block in `_run_script_step` restores the
-    item it found: empty)."""
+    `except` (a Python `except` block restores the item it found:
+    empty)."""
     plain = _plain()
 
     def walker():

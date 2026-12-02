@@ -48,7 +48,7 @@ PyObject* name_of(PyObject*& slot, const char* text) {
     return slot;
 }
 
-// `ship`'s transform-store position, as contact_index.ship_positions_in
+// `ship`'s transform-store position, as _h.set_index_ship_positions
 // reads it: `self._xform`, then the store (never an overriding
 // GetWorldLocation). A stale handle raises StaleHandleError, as the
 // bulk read did. (Edge, P-22: a NON-exact `_xform` handle goes through

@@ -1,4 +1,6 @@
 """ContactIndex buckets ShipClass objects by the set that contains them."""
+import _dauntless_host as _h
+
 from engine.appc import contact_index
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
@@ -118,7 +120,7 @@ def test_ship_positions_in_matches_individual_reads_in_order():
     for s in (a, b, c):
         _add(pSet, s)
 
-    result = contact_index.ship_positions_in(pSet)
+    result = _h.set_index_ship_positions(pSet)
 
     assert tuple(ship for ship, _ in result) == (a, b, c)
     for ship, pos in result:
@@ -128,7 +130,7 @@ def test_ship_positions_in_matches_individual_reads_in_order():
 
 def test_ship_positions_in_empty_set_is_empty():
     contact_index.reset()
-    assert contact_index.ship_positions_in(SetClass()) == ()
+    assert _h.set_index_ship_positions(SetClass()) == ()
 
 
 def test_ship_positions_in_is_one_native_call_with_unchanged_values(monkeypatch):
@@ -148,20 +150,20 @@ def test_ship_positions_in_is_one_native_call_with_unchanged_values(monkeypatch)
         raise AssertionError("the Python get_positions was called")
 
     monkeypatch.setattr(type(store), "get_positions", boom)
-    got = contact_index.ship_positions_in(pSet)
+    got = _h.set_index_ship_positions(pSet)
 
     assert got == reference
     assert all(type(p) is tuple and all(type(v) is float for v in p)
                for _, p in got)
 
 
-def test_ship_positions_in_stale_handle_raises_like_get_positions():
-    from engine.appc.transform_store import StaleHandleError, get_store
+def test_ship_positions_in_stale_handle_raises():
+    from engine.appc.transform_store import get_store
     contact_index.reset()
     pSet = SetClass()
     s = _ship("Stale")
     _add(pSet, s)
     get_store().free(*s._xform)
     import pytest
-    with pytest.raises(StaleHandleError):
-        contact_index.ship_positions_in(pSet)
+    with pytest.raises(RuntimeError):
+        _h.set_index_ship_positions(pSet)

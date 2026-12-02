@@ -110,7 +110,7 @@ def test_a_hide_on_an_instance_outside_the_roster_holds_nothing():
     m = _roster(5)
     hull_visibility.begin_frame()
     hull_visibility.hide(6, "bridge")
-    assert hull_visibility.hidden_iids() == frozenset()
+    assert _h.hide_hidden_iids(()) == frozenset()
     del m
 
 
@@ -184,7 +184,7 @@ def test_cloaking_ship_is_hidden_by_the_cloak_reason():
     tick_subsystem(c, _sm.get(c, '_transition_duration') * 0.5)
     hull_visibility.begin_frame()
     host_loop._push_cloak_refraction(r, s, None)
-    assert hull_visibility.hidden_iids() == frozenset({4})
+    assert _h.hide_hidden_iids(()) == frozenset({4})
     _flush(r)
     assert r.last(4) is False
 
@@ -265,9 +265,9 @@ def test_running_lights_hidden_excludes_cloak():
     m = _roster(5, 6)
     hull_visibility.begin_frame()
     hull_visibility.hide(5, "cloak")
-    assert hull_visibility.hidden_iids(exclude=("cloak",)) == frozenset()
+    assert _h.hide_hidden_iids(("cloak",)) == frozenset()
     hull_visibility.hide(6, "bridge")
-    assert hull_visibility.hidden_iids(exclude=("cloak",)) == frozenset({6})
+    assert _h.hide_hidden_iids(("cloak",)) == frozenset({6})
     del m
 
 
@@ -475,7 +475,7 @@ def test_reset_mission_state_clears_hull_visibility():
     hull_visibility.hide(5, "warp")
     _flush(r)
     host_loop.reset_mission_state()
-    assert hull_visibility.hidden_iids() == frozenset()
+    assert _h.hide_hidden_iids(()) == frozenset()
     assert _h.hide_last_flush() == []
     m[k] = 5                                        # back through the door
     hull_visibility.begin_frame()
@@ -501,5 +501,5 @@ def test_the_mask_doors_refuse_off_the_main_thread(monkeypatch):
         with pytest.raises(RuntimeError, match="main thread"):
             door()
     monkeypatch.undo()
-    assert hull_visibility.hidden_iids() == frozenset()
+    assert _h.hide_hidden_iids(()) == frozenset()
     del m

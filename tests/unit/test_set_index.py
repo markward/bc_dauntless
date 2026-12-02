@@ -845,7 +845,7 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
 
     def spy(pSet):
         ships = contact_index.ships_in(pSet)
-        nebulae = contact_index.nebulae_in(pSet)
+        nebulae = _h.set_index_nebulae(pSet)
         seen.append((pSet.GetName(), [o.GetName() for o in ships],
                      [o.GetName() for o in nebulae]))
         if handle_of(pSet) is not None:

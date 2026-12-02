@@ -19,7 +19,7 @@
 //   per record IN ORDER:
 //     its ship a member of the set's contact view (the DISTINCT live ships,
 //     first-entry order: native_roster.h contact_ships), positions read from
-//     the transform store by `_xform` as contact_index.ship_positions_in
+//     the transform store by `_xform` as _h.set_index_ship_positions
 //     reads them (never through an overriding GetWorldLocation): a NEW
 //     record, built as dataclasses.replace builds it (Contact.__new__, the
 //     dataclass fields copied, surface_gu replaced: Contact has no
@@ -33,7 +33,7 @@
 //       instance GetRadius changes Python callers only); anything else
 //       (fallback: not an ObjectClass) its GetRadius() by attribute when
 //       its class implements it, else 0.0;
-//     any other record (a planet: ship_positions_in lists ships only; a
+//     any other record (a planet: the set's positions list ships only; a
 //     ship of another set; one that left the set): the SAME record object.
 //   The result is a new tuple (the same objects where kept).
 //
@@ -59,8 +59,8 @@ void install(pybind11::module_& m);
 // runtime phase 2 T19b part B slice S5). The GIL held; no C++ exception
 // leaves either; -1 has the Python error set.
 
-// `ship`'s transform-store position, as contact_index.ship_positions_in
-// read it (`_xform`, then the store; a stale handle is StaleHandleError).
+// `ship`'s transform-store position, as _h.set_index_ship_positions
+// reads it (`_xform`, then the store; a stale handle is StaleHandleError).
 int position_of(PyObject* ship, double out[3]);
 
 // perception._surface_gu(dist_sq, ship): `d - r if d > r else 0.0`, d =

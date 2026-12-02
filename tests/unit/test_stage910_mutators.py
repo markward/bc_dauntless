@@ -14,9 +14,8 @@ capture"). Our design unless labelled.
   frozen below as the ORACLE (``_Old``), on the C fast path and on every
   path the C hands to the descriptors (no row, off the main thread, a class
   with its own ``__setattr__`` or descriptor, a -2 member, None);
-* ``ai_driver._activate_builder`` forwards to ``aitree_activate_builder``,
-  which the walk runs directly (a patch of the name is not seen), and
-  which does what the old body did: the Kahn order, the module lookup, the
+* ``aitree_activate_builder``, which the walk runs directly, does what the
+  old body did: the Kahn order, the module lookup, the
   builder looked up per block at call time, the SDK call
   ``fn(ship, *dep_args, **kwargs)``, the error capture (messages included),
   ``gc_freeze.note_growth()`` by name, a BaseException propagating.
@@ -569,21 +568,11 @@ def test_a_priority_too_large_for_the_row_is_refused_as_before():
 
 # ── the BuilderAI activation ─────────────────────────────────────────────────
 
-def test_activate_builder_is_a_forwarder():
-    code = ai_driver._activate_builder.__code__
-    assert "_aitree_activate_builder" in code.co_names
-    assert ai_driver._aitree_activate_builder is _h.aitree_activate_builder
-
-
-def test_the_walk_runs_the_builder_body_directly(monkeypatch):
-    calls = []
+def test_the_walk_runs_the_builder_body_directly():
     mod = _module(BuilderCreate1=lambda ship: _plain("built"))
-    monkeypatch.setattr(ai_driver, "_activate_builder",
-                        lambda a: calls.append(a))
     b = ai.BuilderAI_Create(ShipClass(), "R", mod)
     b.AddAIBlock("A", "BuilderCreate1")
     ai_driver.tick_ai(b, 0.01)
-    assert calls == []
     assert ai_fields.attr(b, "_activated") and ai_fields.attr(b, "_contained_ai").GetName() == "built"
 
 
@@ -647,7 +636,7 @@ def _builder_case(blocks, deps=(), objs=(), funcs=None, module=None,
 def _same_builder(scenario):
     old, _x = _run(lambda made: scenario(made, _Old.activate_builder), False)
     new, extra = _run(
-        lambda made: scenario(made, ai_driver._activate_builder), False)
+        lambda made: scenario(made, _h.aitree_activate_builder), False)
     assert new == old
     return extra
 
@@ -747,7 +736,7 @@ def test_each_builder_is_looked_up_at_its_call(monkeypatch):
     b.AddAIBlock("A", "BuilderCreate1")
     b.AddAIBlock("B", "BuilderCreate2")
     b.AddDependency("B", "A")
-    ai_driver._activate_builder(b)
+    _h.aitree_activate_builder(b)
     assert called == ["replacement"] and ai_fields.attr(b, "_contained_ai").GetName() == "R2"
 
 
@@ -759,7 +748,7 @@ def test_a_dotted_module_not_imported_is_imported_by_name(monkeypatch):
         seen.append((name, a, k))
         return real(name, *a, **k)
     monkeypatch.setattr(builtins, "__import__", spy)
-    for activate in (_Old.activate_builder, ai_driver._activate_builder):
+    for activate in (_Old.activate_builder, _h.aitree_activate_builder):
         sys.modules.pop("_b5_not_a_pkg.sub", None)
         sys.modules.setdefault("_b5_not_a_pkg",
                                types.ModuleType("_b5_not_a_pkg"))
@@ -791,7 +780,7 @@ def test_import_sys_is_the_first_statement(case, monkeypatch):
     elif case == "unpack_int":
         k["mutate"] = lambda b: b._dependencies.append(7)
     logs = []
-    for activate in (_Old.activate_builder, ai_driver._activate_builder):
+    for activate in (_Old.activate_builder, _h.aitree_activate_builder):
         during = []
 
         def traced(b, _activate=activate, _during=during):
@@ -817,7 +806,7 @@ def test_an_error_importing_sys_propagates_and_sets_nothing(monkeypatch):
         if name == "sys":
             raise ImportError("no sys")
         return real(name, *a, **k)
-    for activate in (_Old.activate_builder, ai_driver._activate_builder):
+    for activate in (_Old.activate_builder, _h.aitree_activate_builder):
         b = BuilderAI(_ship(), "R", _module(
             BuilderCreate1=lambda s: PlainAI(s, "x")))
         b.AddAIBlock("A", "BuilderCreate1")
@@ -836,11 +825,11 @@ def test_note_growth_is_called_by_name_once_on_success(monkeypatch):
     ok = _module(BuilderCreate1=lambda s: PlainAI(s, "x"))
     b = BuilderAI(_ship(), "R", ok)
     b.AddAIBlock("A", "BuilderCreate1")
-    ai_driver._activate_builder(b)
+    _h.aitree_activate_builder(b)
     assert log == ["grow"]
     bad = BuilderAI(_ship(), "R", _module())
     bad.AddAIBlock("A", "BuilderCreate1")
-    ai_driver._activate_builder(bad)
+    _h.aitree_activate_builder(bad)
     assert log == ["grow"] and ai_fields.attr(bad, "_activation_failed")
 
 
@@ -848,7 +837,7 @@ def test_a_raising_note_growth_is_captured(monkeypatch):
     def boom():
         raise OSError("grow")
 
-    for activate in (_Old.activate_builder, ai_driver._activate_builder):
+    for activate in (_Old.activate_builder, _h.aitree_activate_builder):
         monkeypatch.setattr(ai_driver, "gc_freeze",
                             types.SimpleNamespace(note_growth=boom))
         b = BuilderAI(_ship(), "R", _module(
@@ -867,7 +856,7 @@ def test_a_base_exception_propagates_and_sets_nothing():
     def stop(ship):
         raise Stop("out")
 
-    for activate in (_Old.activate_builder, ai_driver._activate_builder):
+    for activate in (_Old.activate_builder, _h.aitree_activate_builder):
         b = BuilderAI(_ship(), "R", _module(BuilderCreate1=stop))
         b.AddAIBlock("A", "BuilderCreate1")
         with pytest.raises(Stop):
@@ -890,7 +879,7 @@ def test_the_capture_runs_as_an_except_block():
         raise Odd()
 
     results = []
-    for activate in (_Old.activate_builder, ai_driver._activate_builder):
+    for activate in (_Old.activate_builder, _h.aitree_activate_builder):
         b = BuilderAI(_ship(), "R", _module(BuilderCreate1=odd))
         b.AddAIBlock("A", "BuilderCreate1")
         with pytest.raises(LookupError) as info:
@@ -908,7 +897,7 @@ def test_the_root_writes_are_native(host_calls):
     b.AddAIBlock("A", "BuilderCreate1")
     PlainAI(None, "warm")               # its type's row plan, made once
     host_calls.calls.clear()
-    ai_driver._activate_builder(b)
+    _h.aitree_activate_builder(b)
     # The block's PlainAI construction is its C __init__ (C runtime phase 2
     # Task 17: no host call by name), and the root's `_contained_ai` and
     # `_activated` writes make none.
@@ -927,7 +916,7 @@ def test_the_activation_off_the_main_thread_is_refused(monkeypatch):
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="main thread"):
-            ai_driver._activate_builder(b)
+            _h.aitree_activate_builder(b)
     assert ai_fields.get(b, "_activated") is False
     assert ai_fields.get(b, "_contained_ai") is None
 

@@ -67,7 +67,7 @@ def _entry(obj) -> int:
 def _expected(pSet):
     """The deleted native_combat._members, frozen."""
     return ([_entry(o) for o in contact_index.ships_in(pSet)],
-            [_entry(o) for o in contact_index.nebulae_in(pSet)])
+            [_entry(o) for o in _h.set_index_nebulae(pSet)])
 
 
 def _nebula(name):

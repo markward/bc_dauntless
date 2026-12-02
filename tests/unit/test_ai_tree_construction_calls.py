@@ -79,6 +79,7 @@ again: with each entry put back as the calls the deleted Python made
 for call, and every digest below is asserted on that form.
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
+import _dauntless_host  # noqa: E402
 import collections
 import gc
 import hashlib
@@ -87,7 +88,7 @@ import re
 import pytest
 
 from engine.appc import ai
-from engine.appc import ai_driver
+from engine.appc import ai_driver  # noqa: F401 (installs the builder globals)
 from engine.appc.ai import PlainAI, TGCondition
 from engine.appc import native_combat as nc
 from tests.helpers import answer_stream as ans
@@ -476,7 +477,7 @@ def _build_fed_attack(monkeypatch):
     try:
         build = sdk_ai_world.compound("AI.Compound.FedAttack", "Target")
         builder = build(ships[0], target)
-        ai_driver._activate_builder(builder)
+        _dauntless_host.aitree_activate_builder(builder)
     finally:
         gc.enable()
         real.register_set_push_observer(previous)

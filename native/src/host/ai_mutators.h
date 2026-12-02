@@ -10,9 +10,8 @@
 // C, below), the method-name table and the BuilderAI activation.
 //
 // THE BUILDER. `aitree_activate_builder(ai)` (the walk's `activate_builder`
-// op calls `activate_builder` directly; ai_driver._activate_builder is a
-// forwarder, so a patch of the name is not seen by the walk, as B3's
-// `_memoisable_evalfunc`): `import sys` FIRST and outside the error capture,
+// op calls `activate_builder` directly; ai_driver has no Python name for
+// it since hygiene Task 5): `import sys` FIRST and outside the error capture,
 // as the old body's first statement was outside its `try:` (B5 review L1:
 // a patched `__import__` sees 'sys' before anything else on every path,
 // and an error importing it propagates), then the old body's statements

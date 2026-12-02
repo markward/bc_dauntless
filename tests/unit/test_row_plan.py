@@ -273,12 +273,11 @@ def test_a_built_trees_hook_kinds_and_flags_follow_its_instances(
     its `_instance`'s; a node's focus flags are its focus instance's and its
     script instance's presence and address its `_script_instance`'s."""
     import importlib
-    from engine.appc import ai_driver
     from tests.helpers import sdk_ai_world
     sdk_ai_world.retire_previous_side()
     (ours,), _target = sdk_ai_world.world()
     tree = importlib.import_module(module).CreateAI(ours, "Target")
-    ai_driver._activate_builder(tree)
+    _h.aitree_activate_builder(tree)
     nodes = tree.GetAllAIsInTree()
     conds = [c for n in nodes if isinstance(n, ConditionalAI)
              for c in n.GetConditions()]
