@@ -194,14 +194,16 @@ def test_the_entry_kinds_are_the_queues_stage_kinds():
     kinds, by the same name, and each is delivered (effect_queue._DELIVER);
     there is no mid-walk event handler left (Stage 3a)."""
     from engine.appc import effect_queue
+    import _dauntless_host as _h
     effects = native_subsystems._EFFECTS
-    stage = {effect_queue.KIND_NAMES[k] for k in effect_queue.STAGE_KINDS}
+    stage_kinds = _h.effect_kind_families()["stage"]
+    stage = {effect_queue.KIND_NAMES[k] for k in stage_kinds}
     assert set(effects) == stage == {
         "SHIELD_CROSS", "BATTERY_CROSS", "BREACH", "DECLOAK", "CLOAK_DONE",
         "REPAIR_CANNOT", "REPAIR_DONE"}
     # Each is delivered by its native body (C runtime phase 2 Task 10,
     # subsystem_deliveries.h): its _DELIVER slot only says so.
-    for k in effect_queue.STAGE_KINDS:
+    for k in stage_kinds:
         name = effect_queue.KIND_NAMES[k]
         with pytest.raises(RuntimeError, match="delivered natively"):
             effect_queue._DELIVER[k]()

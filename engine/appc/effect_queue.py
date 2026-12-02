@@ -176,10 +176,12 @@ each write's, then HIT_PRESENT, then WEAPON_HIT:
                               destroyed-plant trigger's (R9)
   SPLASH(ship)                appended by ship_death.begin after its
                               ET_OBJECT_EXPLODING: the death splash
-  HIT_PRESENT(*HIT_PRESENT_FIELDS)  the hit's presentation, delivered
+  HIT_PRESENT(...)            the hit's presentation (35 operands,
+                              hit_present_operands' layout), delivered
                               natively (native/src/host/hit_present.h;
                               severance included)
-  WEAPON_HIT(*WEAPON_HIT_FIELDS)    ET_WEAPON_HIT
+  WEAPON_HIT(...)             ET_WEAPON_HIT (14 operands,
+                              weapon_hit_operands' layout)
 ZERO_CROSS, SPLASH and WEAPON_HIT are delivered by native bodies
 (native/src/host/subsystem_deliveries.h THE DAMAGE KINDS' BODIES, C runtime
 phase 2 Task 12), HIT_PRESENT by hit_present.h.
@@ -287,14 +289,14 @@ _logger = logging.getLogger(__name__)
 KIND_NAMES = ("FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
               "TORPEDO_FIRED", "AMMO_CONSUMED", "TORPEDO_RELOAD", "WATCH",
               "SPAWN", "TRACTOR_STARTED", "TRACTOR_STOPPED",
-              # The subsystem stage's kinds (STAGE_KINDS).
+              # The subsystem stage's kinds (the "stage" family).
               "SHIELD_CROSS", "BATTERY_CROSS", "BREACH", "DECLOAK",
               "CLOAK_DONE", "REPAIR_CANNOT", "REPAIR_DONE",
-              # The nebula tracker's kinds (NEBULA_KINDS).
+              # The nebula tracker's kinds (the "nebula" family).
               "NEB_ENTER", "NEB_ENV", "NEB_EXIT", "NEB_RESTORE",
-              # The radiation driver's kind (RADIATION_KINDS).
+              # The radiation driver's kind (the "radiation" family).
               "RAD_ENV",
-              # The defensive-cloak controller's kinds (CLOAK_KINDS).
+              # The defensive-cloak controller's kinds (the "cloak" family).
               "CLOAK_BEGIN", "DECLOAK_BEGIN", "DEF_LOG",
               # The damage kinds (THE DAMAGE KINDS above).
               "COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
@@ -305,32 +307,16 @@ KIND_NAMES = ("FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
  REPAIR_DONE, NEB_ENTER, NEB_ENV, NEB_EXIT, NEB_RESTORE, RAD_ENV,
  CLOAK_BEGIN, DECLOAK_BEGIN, DEF_LOG, COND_WATCH, SUBSYS_EVENT, REPAIR_ADD,
  ZERO_CROSS, SPLASH, HIT_PRESENT, WEAPON_HIT) = range(len(KIND_NAMES))
-# The kind families are the C drain's (effect_drain_core.h), read once here,
-# never kept twice (Stage 9+10 Task D4).
-_FAMILIES = _h.effect_kind_families()
-#: The subsystem stage's kinds (native App layer Stage 3a): the SDK-visible
-#: events its walk reports. Delivered on ANY flush like the weapon kinds,
-#: never held for a boundary (our design); a stage entry whose ship is gone
-#: is skipped like a damage kind (the gone rule).
-STAGE_KINDS = _FAMILIES["stage"]
-#: The nebula tracker's kinds (native App layer Stage 4d Task 1; THE NEBULA
-#: KINDS in the module docstring): delivered on ANY flush like the stage
-#: kinds, never held for a boundary, and never skipped for a deleted ship.
-NEBULA_KINDS = _FAMILIES["nebula"]
-#: The radiation driver's kind (native App layer Stage 4d Task 2; THE
-#: RADIATION KIND in the module docstring): delivered on ANY flush like the
-#: stage kinds, never held for a boundary, skipped when its ship is deleted.
-RADIATION_KINDS = _FAMILIES["radiation"]
-#: The defensive-cloak controller's kinds (native App layer Stage 4d Task 3;
-#: THE DEFENSIVE-CLOAK KINDS in the module docstring): delivered on ANY flush
-#: like the stage kinds, never held for a boundary, skipped when the ship
-#: (the cloak's, for the first two) is deleted.
-CLOAK_KINDS = _FAMILIES["cloak"]
-#: THE DAMAGE KINDS (the module docstring): held for a boundary.
-DAMAGE_KINDS = _FAMILIES["damage"]
-#: The kinds whose first operand is a subsystem, not a ship (the gone rule
-#: reads its ship).
-_SUBSYSTEM_SUBJECT_KINDS = _FAMILIES["subsystem_subject"]
+# The kind families (stage, nebula, radiation, cloak, damage and
+# subsystem_subject) are the C drain's (effect_drain_core.h,
+# _dauntless_host.effect_kind_families()), never kept twice here (Stage
+# 9+10 Task D4). The stage kinds (native App layer Stage 3a: the SDK-visible
+# events the subsystem walk reports), the nebula, radiation and cloak kinds
+# are delivered on ANY flush like the weapon kinds, never held for a
+# boundary (our design); THE DAMAGE KINDS are held for one. The gone rule
+# skips a stage, radiation, cloak or damage entry whose ship is deleted (a
+# subsystem_subject kind's first operand is a subsystem: it reads its ship);
+# it never skips a nebula entry.
 
 # ── The damage kinds' code operands (combat_effect_queue.h's enums, by the
 # same names: combat_effect_codes) ──
@@ -348,40 +334,10 @@ TRANSITION_NONE, TRANSITION_DISABLED, TRANSITION_DESTROYED = 0, 1, 2
 #: WEAPON_HIT's weapon_type: the WeaponHitEvent id (events.WeaponHitEvent).
 (WEAPON_HIT_NON_WEAPON, WEAPON_HIT_PHASER, WEAPON_HIT_TORPEDO,
  WEAPON_HIT_TRACTOR_BEAM) = (-1, 0, 1, 2)
-CODE_NAMES = (
-    "WATCH_CONDITION", "WATCH_COMBINED",
-    "SUBSYS_DESTROYED", "SUBSYS_DISABLED", "SUBSYS_OPERATIONAL",
-    "TRANSITION_NONE", "TRANSITION_DISABLED", "TRANSITION_DESTROYED",
-    "HIT_WEAPON_NONE", "HIT_WEAPON_PHASER", "HIT_WEAPON_TORPEDO",
-    "HIT_WEAPON_TRACTOR", "HIT_WEAPON_COLLISION",
-    "WEAPON_HIT_NON_WEAPON", "WEAPON_HIT_PHASER", "WEAPON_HIT_TORPEDO",
-    "WEAPON_HIT_TRACTOR_BEAM")
 _TRANSITIONS = (None, "disabled", "destroyed")
 _TRANSITION_CODES = {t: i for i, t in enumerate(_TRANSITIONS)}
 _HIT_WEAPONS = (None, "phaser", "torpedo", "tractor", "collision")
 _HIT_WEAPON_CODES = {w: i for i, w in enumerate(_HIT_WEAPONS)}
-
-#: HIT_PRESENT's operands, in order: the hit's presentation inputs, points
-#: spelled as xyz behind a presence flag (hit_present_operands).
-HIT_PRESENT_FIELDS = (
-    "ship", "source", "has_instances",
-    "point_x", "point_y", "point_z",
-    "has_normal", "normal_x", "normal_y", "normal_z",
-    "damage", "subsystem",
-    "absorbed_shields", "absorbed_subsystem", "absorbed_hull",
-    "sub_transition", "weapon_type", "radius",
-    "persist_decal", "allow_structural_wear",
-    "has_shield_point", "shield_point_is_point",
-    "shield_point_x", "shield_point_y", "shield_point_z",
-    "has_tangent", "tangent_x", "tangent_y", "tangent_z",
-    "has_decal_radius", "decal_radius", "decal_dent", "single_impact",
-    "has_shield_radius", "shield_radius")
-#: WEAPON_HIT's operands, in order: the WeaponHitEvent combat.apply_hit
-#: posts (weapon_hit_operands).
-WEAPON_HIT_FIELDS = (
-    "ship", "source", "damage", "hit_x", "hit_y", "hit_z",
-    "has_normal", "normal_x", "normal_y", "normal_z", "radius",
-    "subsystem", "weapon_type", "is_hull_hit")
 
 #: Each damage or stage kind's frozen layout (combat_effect_queue.h
 #: effect_kind_operands; see THE DAMAGE KINDS): R a reference (handle), H a
@@ -544,7 +500,7 @@ def hit_present_operands(*, ship, source, point, normal, damage, subsystem,
                          persist_decal, allow_structural_wear, shield_point,
                          tangent, decal_radius, decal_dent, single_impact,
                          shield_radius) -> tuple:
-    """HIT_PRESENT's operands (HIT_PRESENT_FIELDS) from a hit's inputs: the
+    """HIT_PRESENT's operands (35, in this order) from a hit's inputs: the
     encoding the native body (hit_present.h) decodes. `has_instances`: the
     hit was given an instances map (delivery reads the ship row's obj_iid,
     not a carried map). A weapon type with no code is HIT_WEAPON_NONE: the
@@ -571,7 +527,7 @@ def hit_present_operands(*, ship, source, point, normal, damage, subsystem,
 
 def weapon_hit_operands(*, ship, source, damage, hit_point, normal, radius,
                         subsystem, weapon_type, is_hull_hit) -> tuple:
-    """WEAPON_HIT's operands (WEAPON_HIT_FIELDS): the encoding _weapon_hit
+    """WEAPON_HIT's operands (14, in this order): the encoding _weapon_hit
     decodes. `weapon_type` is the WeaponHitEvent id (WEAPON_HIT_*)."""
     return ((ship, source, float(damage)) + _xyz(hit_point)
             + (normal is not None,) + _xyz(normal)

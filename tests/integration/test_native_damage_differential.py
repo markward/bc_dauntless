@@ -234,7 +234,8 @@ class _World:
         # SUBSYS_EVENT and REPAIR_ADD are delivered in C), through the
         # drain's TEST-ONLY delivery log; HIT_PRESENT below.
         from tests.helpers.hit_present_spy import on_delivery
-        damage = {eq.KIND_NAMES[k] for k in eq.DAMAGE_KINDS} - {"HIT_PRESENT"}
+        damage = {eq.KIND_NAMES[k]
+                  for k in _h.effect_kind_families()["damage"]} - {"HIT_PRESENT"}
 
         def seen(name, ops):
             if name in damage:
@@ -657,7 +658,8 @@ def test_native_damage_holds_its_recording_for_every_non_kernel_caller(
     assert [n for n, _ in nat.rows] == [n for n, _ in STEPS]
     # The script reached what it claims to.
     kinds = {k for _s, k, _o in nat.entries}
-    assert kinds == set(eq.KIND_NAMES[k] for k in eq.DAMAGE_KINDS), kinds
+    assert kinds == set(eq.KIND_NAMES[k]
+                        for k in _h.effect_kind_families()["damage"]), kinds
     deaths = [o for s, k, o in nat.entries if k == "SPLASH"]
     assert len(deaths) >= 2, "the splash chain killed a second ship"
     # The native chain ran, for every caller, and never handed back.

@@ -118,20 +118,21 @@ def test_kind_tables_agree():
 
 
 def test_kind_classes_are_named_not_ranges():
-    assert eq.STAGE_KINDS == frozenset(getattr(eq, n) for n in STAGE_KINDS)
-    assert not (eq.STAGE_KINDS & eq.DAMAGE_KINDS)
-    assert eq.NEBULA_KINDS == frozenset(
+    # The C drain's kind families (effect_drain_core.h).
+    fam = _h.effect_kind_families()
+    stage, damage = fam["stage"], fam["damage"]
+    nebula, radiation, cloak = fam["nebula"], fam["radiation"], fam["cloak"]
+    assert stage == frozenset(getattr(eq, n) for n in STAGE_KINDS)
+    assert not (stage & damage)
+    assert nebula == frozenset(
         getattr(eq, n) for n in ("NEB_ENTER", "NEB_ENV", "NEB_EXIT",
                                  "NEB_RESTORE"))
-    assert not (eq.NEBULA_KINDS & (eq.STAGE_KINDS | eq.DAMAGE_KINDS))
-    assert eq.RADIATION_KINDS == frozenset((eq.RAD_ENV,))
-    assert not (eq.RADIATION_KINDS & (eq.STAGE_KINDS | eq.DAMAGE_KINDS
-                                      | eq.NEBULA_KINDS))
-    assert eq.CLOAK_KINDS == frozenset((eq.CLOAK_BEGIN, eq.DECLOAK_BEGIN,
-                                        eq.DEF_LOG))
-    assert not (eq.CLOAK_KINDS & (eq.STAGE_KINDS | eq.DAMAGE_KINDS
-                                  | eq.NEBULA_KINDS | eq.RADIATION_KINDS))
-    assert eq.DAMAGE_KINDS == frozenset(
+    assert not (nebula & (stage | damage))
+    assert radiation == frozenset((eq.RAD_ENV,))
+    assert not (radiation & (stage | damage | nebula))
+    assert cloak == frozenset((eq.CLOAK_BEGIN, eq.DECLOAK_BEGIN, eq.DEF_LOG))
+    assert not (cloak & (stage | damage | nebula | radiation))
+    assert damage == frozenset(
         getattr(eq, n) for n in ("COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD",
                                  "ZERO_CROSS", "SPLASH", "HIT_PRESENT",
                                  "WEAPON_HIT"))

@@ -4,7 +4,7 @@
 // docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §7.2 D5,
 // §15 items 1 and 5). The effect drain (effect_drain.h) calls the body with
 // the entry's operand tuple, already resolved (effect_queue.
-// HIT_PRESENT_FIELDS: no Python decode). What the deleted hit_feedback.present
+// hit_present_operands' layout: no Python decode). What the deleted hit_feedback.present
 // -> dispatch did, in its order:
 //
 //   1. classify: CRITICAL when a transition was given and the primary

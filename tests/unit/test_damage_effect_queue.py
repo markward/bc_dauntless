@@ -38,6 +38,8 @@ from engine.appc.subsystems import (HullSubsystem, PowerSubsystem,  # noqa: E402
 from tests.helpers.subsystem_stage import tick_subsystem
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import event_posts  # noqa: E402
+from tests.unit.test_damage_entry_contract import (  # noqa: E402
+    HIT_PRESENT_FIELDS, WEAPON_HIT_FIELDS)
 
 DAMAGE_KINDS = ("COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
                 "SPLASH", "HIT_PRESENT", "WEAPON_HIT")
@@ -203,12 +205,12 @@ def test_each_kind_carries_its_contract_fields():
         entries.setdefault(kind, ops)
     assert entries["COND_WATCH"] == (hull, eq.WATCH_COMBINED, 1.0, 0.2)
     assert entries["ZERO_CROSS"] == (ship, sensor, True, killer)
-    present = dict(zip(eq.HIT_PRESENT_FIELDS, entries["HIT_PRESENT"]))
+    present = dict(zip(HIT_PRESENT_FIELDS, entries["HIT_PRESENT"]))
     assert present["ship"] is ship and present["source"] is killer
     assert present["absorbed_hull"] == 800.0
     assert present["subsystem"] is sensor
     assert present["weapon_type"] == eq.HIT_WEAPON_PHASER
-    hit = dict(zip(eq.WEAPON_HIT_FIELDS, entries["WEAPON_HIT"]))
+    hit = dict(zip(WEAPON_HIT_FIELDS, entries["WEAPON_HIT"]))
     assert hit["ship"] is ship and hit["source"] is killer
     assert hit["damage"] == 800.0
     assert (hit["hit_x"], hit["hit_y"], hit["hit_z"]) == (0.0, 10.0, 0.0)

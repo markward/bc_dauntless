@@ -124,9 +124,9 @@ enum class EffectKind : int {
                          //  boundary death check (death_native.h)
     SPLASH,              // R (ship)               its death splash
     HIT_PRESENT,         // 35 operands: hit_feedback.dispatch's inputs,
-                         //  points as xyz (effect_queue.HIT_PRESENT_FIELDS)
+                         //  points as xyz (effect_queue.hit_present_operands)
     WEAPON_HIT,          // 14 operands: the WeaponHitEvent's fields
-                         //  (effect_queue.WEAPON_HIT_FIELDS)
+                         //  (effect_queue.weapon_hit_operands)
     kCount
 };
 const char* effect_kind_name(EffectKind k);

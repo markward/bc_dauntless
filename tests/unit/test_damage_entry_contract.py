@@ -48,6 +48,39 @@ from tests.helpers import fight_vectors as fv  # noqa: E402
 
 _PY_TYPES = {"D": float, "I": int, "B": bool}
 
+# The named code operands shared with C++ (combat_effect_queue.h's enums,
+# _dauntless_host.combat_effect_codes()), each an effect_queue constant.
+CODE_NAMES = (
+    "WATCH_CONDITION", "WATCH_COMBINED",
+    "SUBSYS_DESTROYED", "SUBSYS_DISABLED", "SUBSYS_OPERATIONAL",
+    "TRANSITION_NONE", "TRANSITION_DISABLED", "TRANSITION_DESTROYED",
+    "HIT_WEAPON_NONE", "HIT_WEAPON_PHASER", "HIT_WEAPON_TORPEDO",
+    "HIT_WEAPON_TRACTOR", "HIT_WEAPON_COLLISION",
+    "WEAPON_HIT_NON_WEAPON", "WEAPON_HIT_PHASER", "WEAPON_HIT_TORPEDO",
+    "WEAPON_HIT_TRACTOR_BEAM")
+# HIT_PRESENT's operands, in order (effect_queue.hit_present_operands; the
+# native body's decode, hit_present.h): points spelled as xyz behind a
+# presence flag. test_damage_effect_queue.py reads it from here too.
+HIT_PRESENT_FIELDS = (
+    "ship", "source", "has_instances",
+    "point_x", "point_y", "point_z",
+    "has_normal", "normal_x", "normal_y", "normal_z",
+    "damage", "subsystem",
+    "absorbed_shields", "absorbed_subsystem", "absorbed_hull",
+    "sub_transition", "weapon_type", "radius",
+    "persist_decal", "allow_structural_wear",
+    "has_shield_point", "shield_point_is_point",
+    "shield_point_x", "shield_point_y", "shield_point_z",
+    "has_tangent", "tangent_x", "tangent_y", "tangent_z",
+    "has_decal_radius", "decal_radius", "decal_dent", "single_impact",
+    "has_shield_radius", "shield_radius")
+# WEAPON_HIT's operands, in order: the WeaponHitEvent combat.apply_hit
+# posts (effect_queue.weapon_hit_operands).
+WEAPON_HIT_FIELDS = (
+    "ship", "source", "damage", "hit_x", "hit_y", "hit_z",
+    "has_normal", "normal_x", "normal_y", "normal_z", "radius",
+    "subsystem", "weapon_type", "is_hull_hit")
+
 
 @pytest.fixture(autouse=True)
 def _clean():
@@ -196,19 +229,20 @@ def test_the_layouts_are_the_native_ones():
     native = _h.combat_effect_operands()
     assert native == {eq.KIND_NAMES[k]: layout
                       for k, layout in eq.OPERANDS.items()}
-    assert len(eq.HIT_PRESENT_FIELDS) == len(eq.OPERANDS[eq.HIT_PRESENT])
-    assert len(eq.WEAPON_HIT_FIELDS) == len(eq.OPERANDS[eq.WEAPON_HIT])
+    assert len(HIT_PRESENT_FIELDS) == len(eq.OPERANDS[eq.HIT_PRESENT])
+    assert len(WEAPON_HIT_FIELDS) == len(eq.OPERANDS[eq.WEAPON_HIT])
     # every kind with a frozen layout: the damage kinds, the subsystem
     # stage's, the nebula tracker's (Stage 4d Task 1), the radiation
     # driver's (Task 2) and the defensive-cloak controller's (Task 3)
-    assert set(eq.OPERANDS) == set(eq.DAMAGE_KINDS | eq.STAGE_KINDS
-                                   | eq.NEBULA_KINDS | eq.RADIATION_KINDS
-                                   | eq.CLOAK_KINDS)
+    fam = _h.effect_kind_families()
+    assert set(eq.OPERANDS) == set(fam["damage"] | fam["stage"]
+                                   | fam["nebula"] | fam["radiation"]
+                                   | fam["cloak"])
 
 
 def test_the_code_operands_are_the_native_constants():
     assert _h.combat_effect_codes() == {
-        name: getattr(eq, name) for name in eq.CODE_NAMES}
+        name: getattr(eq, name) for name in CODE_NAMES}
     assert eq.WEAPON_HIT_PHASER == WeaponHitEvent.PHASER
     assert eq.WEAPON_HIT_TORPEDO == WeaponHitEvent.TORPEDO
     assert eq.WEAPON_HIT_TRACTOR_BEAM == WeaponHitEvent.TRACTOR_BEAM
@@ -279,7 +313,7 @@ def test_an_unknown_weapon_type_is_presented_as_none(presented):
     apply_hit(_ship(), 10.0, TGPoint3(0, 10, 0), source=None,
               weapon_type="photonic_death_ray")
     (kind, ops), = [e for e in _taken() if e[0] == eq.HIT_PRESENT]
-    fields = dict(zip(eq.HIT_PRESENT_FIELDS, ops))
+    fields = dict(zip(HIT_PRESENT_FIELDS, ops))
     assert fields["weapon_type"] == eq.HIT_WEAPON_NONE
 
 

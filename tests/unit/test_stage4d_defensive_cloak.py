@@ -788,14 +788,15 @@ def test_the_entries_and_their_layouts():
     code and the hull fraction (RID); the first two are subsystem-subject
     kinds (the gone rule reads the cloak's ship), DEF_LOG ship-subject."""
     k = effect_queue
+    fam = _h.effect_kind_families()
     assert k.OPERANDS[k.CLOAK_BEGIN] == "R"
     assert k.OPERANDS[k.DECLOAK_BEGIN] == "R"
     assert k.OPERANDS[k.DEF_LOG] == "RID"
-    assert k.CLOAK_KINDS == frozenset((k.CLOAK_BEGIN, k.DECLOAK_BEGIN,
-                                       k.DEF_LOG))
-    assert k.CLOAK_BEGIN in k._SUBSYSTEM_SUBJECT_KINDS
-    assert k.DECLOAK_BEGIN in k._SUBSYSTEM_SUBJECT_KINDS
-    assert k.DEF_LOG not in k._SUBSYSTEM_SUBJECT_KINDS
+    assert fam["cloak"] == frozenset((k.CLOAK_BEGIN, k.DECLOAK_BEGIN,
+                                      k.DEF_LOG))
+    assert k.CLOAK_BEGIN in fam["subsystem_subject"]
+    assert k.DECLOAK_BEGIN in fam["subsystem_subject"]
+    assert k.DEF_LOG not in fam["subsystem_subject"]
 
 
 def test_start_and_stop_cloaking_are_unchanged():

@@ -3,7 +3,7 @@ Python per-tick shield, power, cloak and repair code is gone, the switch
 that chose it has no effect, and the power draw program with it.
 
 What stays is SDK-facing or is delivered for the native stage's queued
-entries (engine/appc/effect_queue.py STAGE_KINDS): the breach trigger, the
+entries (the effect queue's stage kinds): the breach trigger, the
 forced decloak (kept for its Python callers; the stage's own snaps the state
 natively), the subsystem events, the steals, _wants_power (the engineering
 panel).
