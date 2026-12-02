@@ -618,7 +618,14 @@ def test_sites_enum_matches_timer_rows(source):
 # stage (an empty roster writes nothing either way).
 # (file, binding): the m.def("<binding>", ...) lambda in that file
 # (native/src/host/; the hygiene phase's slice 1.1).
-_MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
+# The combat mirror scope's bindings by file (the hygiene phase's Task 3
+# slice 3.12 split the scope per system); a name not listed here is still
+# in host_bindings.cc.
+_SCOPE_FILE = {n: f for f, names in (
+    ("mirror_store_bindings.cc", (
+        "combat_register", "combat_unregister", "combat_row_bind")),
+) for n in names}
+_MAIN_FIRST_LAMBDAS = tuple((_SCOPE_FILE.get(n, "host_bindings.cc"), n) for n in (
     "combat_k0_next", "combat_k1_next", "combat_k2_next", "combat_k3_begin",
     "combat_k3_next", "combat_k3_apply_hits", "combat_k4_eligible",
     "combat_tractor_force_step", "combat_coll_begin", "combat_coll_next",

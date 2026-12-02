@@ -18,6 +18,8 @@ set(HOST_BINDINGS_SOURCES
     kernel_bindings.cc
     transform_bindings.cc
     torpedo_scan_bindings.cc
+    mirror_store_bindings.cc
+    articulation_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc
