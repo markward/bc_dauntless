@@ -135,7 +135,9 @@ def _install() -> None:
         nonfed = None
     for module in {id(m): m for m in (nonfed, sys.modules.get("NonFedAttack"))
                    if m is not None}.values():
-        orig = module.CreateAI
+        orig = getattr(module, "CreateAI", None)
+        if orig is None:        # a mod's NonFedAttack without one: leave it
+            continue
 
         def CreateAI(pShip, *targets, _orig=orig, **kw):
             top = _top()
@@ -147,15 +149,23 @@ def _install() -> None:
 
     def ConditionScript_Create(module_name, *args, **kw):
         top = _top()
+        # ("ConditionInRange", distance, target, owner): only the owner's
+        # own conditions -- an AI built for another ship inside this scope
+        # without a scope of its own keeps stock distances.
         if (top is not None and top[1] is not None and module_name == IN_RANGE
-                and len(args) >= 2 and not isinstance(args[1], bool)
+                and len(args) >= 4 and args[3] == top[0]
+                and not isinstance(args[1], bool)
                 and isinstance(args[1], (int, float))):
             args = (args[0], args[1] * top[2]) + args[2:]
         return create(module_name, *args, **kw)
 
     def BuilderAI_Create(*args, **kw):
         node = builder(*args, **kw)
-        _built.append(node)
+        top = _top()
+        # Only the profiled ship's own builders are built early.
+        if (top is not None and top[1] is not None and args
+                and _name(args[0]) == top[0]):
+            _built.append(node)
         return node
 
     App.ConditionScript_Create = ConditionScript_Create

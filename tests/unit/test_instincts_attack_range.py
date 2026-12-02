@@ -119,11 +119,11 @@ def _in_range(calls):
 def test_close_scales_every_in_range_distance(monkeypatch, created, attacks):
     _species(monkeypatch, "Klingon")
     with attack_range.building(_Ship(phasers=(40.0,))):
-        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "S")
-        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 200.0, "T", "S")
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "Ship 1")
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 200.0, "T", "Ship 1")
     assert _in_range(created) == [50.0, 100.0]
     # Outside the build: stock again.
-    App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "S")
+    App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "Ship 1")
     assert _in_range(created)[-1] == 100.0
 
 
@@ -214,8 +214,8 @@ def test_nested_build_same_ship_scales_once(monkeypatch, created, attacks):
     ship = _Ship(phasers=(40.0,))
     with attack_range.building(ship):
         with attack_range.building(ship):
-            App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "S")
-        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 200.0, "T", "S")
+            App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "Ship 1")
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 200.0, "T", "Ship 1")
     assert _in_range(created) == [50.0, 100.0]
 
 
@@ -246,14 +246,14 @@ def test_lazy_builder_blocks_are_built_inside_the_scope(monkeypatch, created, at
 
     def activate(node):
         activated.append(node.name)
-        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "S")
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "Ship 1")
         if node.name == "outer":
-            App.BuilderAI_Create(None, "inner", "m")
+            App.BuilderAI_Create(_Ship(), "inner", "m")
 
     monkeypatch.setattr(App, "BuilderAI_Create", _Builder)
     monkeypatch.setattr(attack_range, "_activate", activate)
     with attack_range.building(_Ship(phasers=(40.0,))):
-        App.BuilderAI_Create(None, "outer", "m")
+        App.BuilderAI_Create(_Ship(), "outer", "m")
         assert activated == []
     assert activated == ["outer", "inner"]
     assert _in_range(created) == [50.0, 50.0]
@@ -276,3 +276,33 @@ def test_keep_gu():
     assert attack_range.keep_gu(("keep", 0.9 * 180 / 127.5)) == pytest.approx(162.0)
     assert attack_range.keep_gu(("close", 0.5)) is None
     assert attack_range.keep_gu(None) is None
+
+
+def test_another_ships_conditions_inside_the_scope_are_stock(monkeypatch, created, attacks):
+    # An AI built for another ship inside this scope, with no scope of its
+    # own (a mod or event handler), keeps stock distances.
+    _species(monkeypatch, "Klingon")
+    with attack_range.building(_Ship("K", phasers=(40.0,))):
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "Other")
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "K")
+    assert _in_range(created) == [100.0, 50.0]
+
+
+def test_only_the_profiled_ships_builders_are_built_early(monkeypatch, created, attacks):
+    _species(monkeypatch, "Klingon")
+    activated = []
+    monkeypatch.setattr(attack_range, "_activate", activated.append)
+    monkeypatch.setattr(App, "BuilderAI_Create", lambda pShip, *a: ("builder", pShip.GetName()))
+    with attack_range.building(_Ship("K", phasers=(40.0,))):
+        App.BuilderAI_Create(_Ship("Other"), "AlertLevel Builder", "M")
+        App.BuilderAI_Create(_Ship("K"), "AlertLevel Builder", "M")
+    assert activated == [("builder", "K")]
+
+
+def test_nonfedattack_without_createai_is_left_alone(monkeypatch, created, attacks):
+    _species(monkeypatch, "Ferengi")
+    del attacks.nonfed.CreateAI
+    real_create = App.ConditionScript_Create
+    with attack_range.building(_Ship("F", phasers=(100.0,))):
+        assert not hasattr(attacks.nonfed, "CreateAI")
+    assert App.ConditionScript_Create is real_create
