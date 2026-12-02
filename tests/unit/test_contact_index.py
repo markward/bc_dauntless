@@ -24,7 +24,7 @@ def test_added_ship_appears_in_its_set_bucket():
 
     _add(pSet, ship)
 
-    assert contact_index.ships_in(pSet) == (ship,)
+    assert _h.set_index_ships(pSet) == (ship,)
 
 
 def test_removed_ship_leaves_the_bucket():
@@ -35,7 +35,7 @@ def test_removed_ship_leaves_the_bucket():
 
     pSet.RemoveObjectFromSet("Dauntless")
 
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()
 
 
 def test_buckets_are_independent():
@@ -47,8 +47,8 @@ def test_buckets_are_independent():
     _add(deep_space, a)
     _add(vesuvi, b)
 
-    assert contact_index.ships_in(deep_space) == (a,)
-    assert contact_index.ships_in(vesuvi) == (b,)
+    assert _h.set_index_ships(deep_space) == (a,)
+    assert _h.set_index_ships(vesuvi) == (b,)
 
 
 def test_insertion_order_is_preserved():
@@ -59,7 +59,7 @@ def test_insertion_order_is_preserved():
     for s in (a, b, c):
         _add(pSet, s)
 
-    assert contact_index.ships_in(pSet) == (a, b, c)
+    assert _h.set_index_ships(pSet) == (a, b, c)
 
 
 def test_non_ships_never_enter_a_bucket():
@@ -72,12 +72,12 @@ def test_non_ships_never_enter_a_bucket():
 
     pSet.AddObjectToSet(not_a_ship, "Waypoint")
 
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()
 
 
 def test_unknown_set_reads_empty():
     contact_index.reset()
-    assert contact_index.ships_in(SetClass()) == ()
+    assert _h.set_index_ships(SetClass()) == ()
 
 
 def test_double_add_does_not_duplicate():
@@ -90,14 +90,14 @@ def test_double_add_does_not_duplicate():
     _add(pSet, ship)
     _add(pSet, ship)
 
-    assert contact_index.ships_in(pSet) == (ship,)
+    assert _h.set_index_ships(pSet) == (ship,)
 
 
 def test_remove_of_absent_ship_is_silent():
     contact_index.reset()
     pSet = SetClass()
     pSet.RemoveObjectFromSet("Ghost")  # must not raise
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()
 
 
 def test_reset_clears_every_bucket():
@@ -107,7 +107,7 @@ def test_reset_clears_every_bucket():
 
     contact_index.reset()
 
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()
 
 
 def test_ship_positions_in_matches_individual_reads_in_order():

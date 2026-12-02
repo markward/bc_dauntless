@@ -6,11 +6,11 @@
 // engine/appc/sensor_detection.py's and sensor_occlusion.py's public names
 // (`can_detect`, `in_reach`, `jammed`, `concealment_at`,
 // `effective_sensor_range`, `is_hidden_by_cloak`, `blocked`, `begin_tick`,
-// `reset`, `reset_concealment_state`, `counts`, `reset_counts`, `_latched`,
-// `_set_latched`) are bound to the functions installed here. There is ONE
-// rule, the kernel's (native/src/combat sensor_detect.h); the Python copies
-// are deleted (their answers recorded for the differentials in
-// tests/fixtures/sensor_vectors.json.gz).
+// `reset`, `reset_concealment_state`, `counts`, `reset_counts`,
+// `_set_latched`; the latch read is `sensor_latched` only) are bound to the
+// functions installed here. There is ONE rule, the kernel's (native/src/combat
+// sensor_detect.h); the Python copies are deleted (their answers recorded for
+// the differentials in tests/fixtures/sensor_vectors.json.gz).
 //
 // Each entry resolves its objects itself, by REAL TYPE: the Object row
 // handle a NativeBase carries (native_base::handle_of(obj, Kind::Object)).

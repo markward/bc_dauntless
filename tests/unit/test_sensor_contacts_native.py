@@ -32,9 +32,9 @@ from tests.unit.test_sensor_contacts import _ship, _world
 
 pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
-_ENTRIES = ("reset", "is_pending", "current_player", "_sensors_of", "player_knows",
-            "shows_identity", "concealed_since", "schedule_scan", "on_exited_set",
-            "_sync_player")
+_ENTRIES = ("reset", "current_player", "_sensors_of", "player_knows",
+            "shows_identity", "concealed_since", "schedule_scan",
+            "on_exited_set")
 _GONE = ("_near", "_far", "_pending", "_concealed_since", "_scanned_at", "_shown_real",
          "_next_sweep_gt", "_player_ref", "_now", "_clear_continuity")
 
@@ -150,7 +150,8 @@ def test_a_contact_showing_its_identity_is_not_armed():
     sc.schedule_scan(b, 4.0, 0.0)            # the twin: an unknown one is
     sc.schedule_scan(None, 4.0, 0.0)
     assert _pending() == [b]
-    assert sc.is_pending(b) is True and sc.is_pending(a) is False
+    assert _h.sensor_contacts_is_pending(b) is True
+    assert _h.sensor_contacts_is_pending(a) is False
 
 
 # ── weak, by object ─────────────────────────────────────────────────────────
@@ -227,7 +228,7 @@ def test_a_reused_address_is_not_the_old_contact():
     else:
         raise AssertionError("no address was reused in 200 tries")
     assert _held(fresh) == dict.fromkeys(_TABLES)
-    assert sc.is_pending(fresh) is False
+    assert _h.sensor_contacts_is_pending(fresh) is False
     assert sc.concealed_since(fresh) is None
     _put("pending", fresh, (9.0, False))
     assert _state()["pending"] == [(fresh, 9.0, False)]
@@ -248,7 +249,7 @@ def test_a_rowless_real_object_can_be_a_contact_and_row_churn_keeps_the_state():
 
 
 def test_is_pending_is_false_and_concealed_since_refuses_what_cannot_be_weak():
-    assert sc.is_pending(7) is False
+    assert _h.sensor_contacts_is_pending(7) is False
     with pytest.raises(TypeError, match="weak reference"):
         sc.concealed_since(7)
     with pytest.raises(TypeError, match="weak reference"):
@@ -272,15 +273,15 @@ def test_the_first_player_keeps_what_was_armed_and_a_swap_wipes_it():
     _fill(a)
     _sweep_due_put(8.0)
     assert _state()["player_recorded"] is False
-    sc._sync_player(None)                    # nothing to record
+    _h.sensor_contacts_sync_player(None)  # nothing to record
     assert _state()["player_recorded"] is False
-    sc._sync_player(player)                  # first sight: nothing wiped
+    _h.sensor_contacts_sync_player(player)  # first sight: nothing wiped
     st = _state()
     assert st["player_recorded"] is True and st["player"] is player
     assert _held(a) == _VALUES and st["next_sweep"] == 8.0
-    sc._sync_player(player)                  # the same player: nothing wiped
+    _h.sensor_contacts_sync_player(player)  # the same player: nothing wiped
     assert _held(a) == _VALUES
-    sc._sync_player(other)                   # a swap
+    _h.sensor_contacts_sync_player(other)  # a swap
     st = _state()
     assert st["player"] is other
     assert _held(a) == dict.fromkeys(_TABLES) and st["next_sweep"] is None
@@ -289,9 +290,9 @@ def test_the_first_player_keeps_what_was_armed_and_a_swap_wipes_it():
 def test_a_swap_to_no_player_wipes_and_forgets_the_record():
     s, player, sensors = _world()
     a = _ship(s, "a", 1500.0)
-    sc._sync_player(player)
+    _h.sensor_contacts_sync_player(player)
     _fill(a)
-    sc._sync_player(None)
+    _h.sensor_contacts_sync_player(None)
     st = _state()
     assert st["player_recorded"] is False and st["player"] is None
     assert _held(a) == dict.fromkeys(_TABLES)
@@ -301,16 +302,16 @@ def test_a_dead_recorded_player_is_a_swap_but_not_for_no_player():
     s, player, sensors = _world()
     a = _ship(s, "a", 1500.0)
     doomed = _Weakable()
-    sc._sync_player(doomed)
+    _h.sensor_contacts_sync_player(doomed)
     del doomed
     gc.collect()
     st = _state()
     assert st["player_recorded"] is True and st["player"] is None
     _fill(a)
-    sc._sync_player(None)                    # the dead ref reads None: no swap
+    _h.sensor_contacts_sync_player(None)  # the dead ref reads None: no swap
     assert _held(a) == _VALUES
     assert _state()["player_recorded"] is True
-    sc._sync_player(player)                  # a recorded, dead player: a swap
+    _h.sensor_contacts_sync_player(player)  # a recorded, dead player: a swap
     assert _held(a) == dict.fromkeys(_TABLES)
     assert _state()["player"] is player
 
@@ -318,19 +319,20 @@ def test_a_dead_recorded_player_is_a_swap_but_not_for_no_player():
 def test_the_drop_seam_makes_the_record_dead():
     s, player, sensors = _world()
     a = _ship(s, "a", 1500.0)
-    sc._sync_player(player)
+    _h.sensor_contacts_sync_player(player)
     _fill(a)
     _h.sensor_contacts_test_drop_player_ref()
     st = _state()
     assert st["player_recorded"] is True and st["player"] is None
-    sc._sync_player(player)                  # the same ship, but the record died
+    # the same ship, but the record died
+    _h.sensor_contacts_sync_player(player)
     assert _held(a) == dict.fromkeys(_TABLES)
 
 
 def test_reset_undoes_everything_the_seams_included():
     s, player, sensors = _world()
     a = _ship(s, "a", 1500.0)
-    sc._sync_player(player)
+    _h.sensor_contacts_sync_player(player)
     _fill(a)
     _sweep_due_put(8.0)
     _h.sensor_contacts_test_set_scanned(a, 5.0)
@@ -349,7 +351,7 @@ def test_the_mission_swaps_reset_clears_the_manager():
     from engine import host_loop
     s, player, sensors = _world()
     a = _ship(s, "a", 1500.0)
-    sc._sync_player(player)
+    _h.sensor_contacts_sync_player(player)
     _fill(a)
     host_loop._reset_sensor_state()
     st = _state()
@@ -365,7 +367,7 @@ def test_the_per_test_reset_empties_the_manager():
     import tests.conftest as conftest
     s, player, sensors = _world()
     a = _ship(s, "a", 1500.0)
-    sc._sync_player(player)
+    _h.sensor_contacts_sync_player(player)
     _fill(a)
     _sweep_due_put(8.0)
     _h.sensor_contacts_test_set_scanned(a, 5.0)
@@ -396,7 +398,7 @@ def _writers(a, counting):
         "reset": lambda: sc.reset(),
         "schedule_scan": lambda: sc.schedule_scan(a, counting, counting),
         "on_exited_set": lambda: sc.on_exited_set(None, a),
-        "_sync_player": lambda: sc._sync_player(a),
+        "_sync_player": lambda: _h.sensor_contacts_sync_player(a),
         "test_put": lambda: _put("scanned_at", a, counting),
         "test_put (a drop)": lambda: _put("pending", a, None),
         "test_put (the sweep time)": lambda: _sweep_due_put(counting),
@@ -410,7 +412,7 @@ def test_a_writer_refuses_off_the_main_thread_first(which, monkeypatch):
     s, player, sensors = _world()
     a, b = _ship(s, "a", 1500.0), _ship(s, "b", 1500.0)
     sensors.AddKnownObject(b)
-    sc._sync_player(player)
+    _h.sensor_contacts_sync_player(player)
     _fill(b)
     _put("pending", a, (3.0, True))
     _sweep_due_put(8.0)
@@ -435,7 +437,7 @@ def test_the_readers_answer_off_the_main_thread(monkeypatch):
     a = _ship(s, "a", 1500.0)
     _fill(a)
     main_thread.off_main(monkeypatch)
-    assert sc.is_pending(a) is True
+    assert _h.sensor_contacts_is_pending(a) is True
     assert sc.concealed_since(a) == 3.0
     assert sc.current_player() is player
     assert _get("near", a) is True
@@ -754,7 +756,7 @@ def test_a_callout_that_rearms_the_contact_is_read_afresh(monkeypatch):
     monkeypatch.setattr(contact_refresh, "mark_dirty", lambda why: [
         _put("pending", c, (1.0, True)) for c in crowd])
     sc.on_exited_set(s, a)
-    assert sc.is_pending(a) is False
+    assert _h.sensor_contacts_is_pending(a) is False
     assert _pending() == crowd
     monkeypatch.setattr(unknown_labels, "release",
                         lambda obj: sc.schedule_scan(obj, 4.0, 0.0))
@@ -766,7 +768,7 @@ def test_the_player_leaving_wipes_the_lot(monkeypatch):
     s, player, sensors = _world()
     a = _ship(s, "a", 1500.0)
     sensors.AddKnownObject(a)
-    sc._sync_player(player)
+    _h.sensor_contacts_sync_player(player)
     _fill(a)
     resets = []
     monkeypatch.setattr(unknown_labels, "reset", lambda: resets.append(_state()["near"]))

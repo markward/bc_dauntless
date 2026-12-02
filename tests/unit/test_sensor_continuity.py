@@ -312,7 +312,7 @@ def test_no_passive_identification_inside_a_field(monkeypatch, helm):
     for t in range(0, 11):
         sensor_contacts.tick(player, float(t))
         assert sensors.IsObjectKnown(bird) == 0, t
-        assert sensor_contacts.is_pending(bird) is False, t
+        assert _h.sensor_contacts_is_pending(bird) is False, t
 
 
 def test_no_passive_identification_behind_a_rock(helm):
@@ -329,7 +329,7 @@ def test_passive_commit_drops_when_concealed_by_the_time_it_falls_due(monkeypatc
     bird = _ship(s, "Bird", 500.0)
     field = _field(monkeypatch, bird, 0.0)
     sensor_contacts.tick(player, 0.0)
-    assert sensor_contacts.is_pending(bird) is True   # armed in clear space
+    assert _h.sensor_contacts_is_pending(bird) is True   # armed in clear space
     field["v"] = 1.0                                  # drifts into a field
     sensor_contacts.tick(player, 4.0)
     assert sensors.IsObjectKnown(bird) == 0
@@ -345,7 +345,7 @@ def test_scan_in_field_gives_exactly_one_window_then_display_reverts(monkeypatch
     _field(monkeypatch, bird, 1.0)
     game_clock.pin(monkeypatch, 0.0)
     sensors.IdentifyObject(bird)                     # dwell 4.0 from t=0
-    assert sensor_contacts.is_pending(bird) is True
+    assert _h.sensor_contacts_is_pending(bird) is True
     for t in (0.0, 1.0, 2.0, 3.0):
         sensor_contacts.tick(player, t)
         assert sensors.IsObjectKnown(bird) == 0, t
@@ -407,11 +407,12 @@ def test_scan_of_a_rock_blocked_target_does_nothing(monkeypatch, helm):
     make_major_rock(s, "Rock", at=(250.0, 0.0, 0.0), radius_gu=3.0)
     game_clock.pin(monkeypatch, 0.0)
     sensors.IdentifyObject(bird)
-    assert sensor_contacts.is_pending(bird) is True
+    assert _h.sensor_contacts_is_pending(bird) is True
     for t in range(0, 8):
         sensor_contacts.tick(player, float(t))
     assert sensors.IsObjectKnown(bird) == 0
-    assert sensor_contacts.is_pending(bird) is False      # dropped, not deferred
+    # dropped, not deferred
+    assert _h.sensor_contacts_is_pending(bird) is False
     assert sensor_contacts.shows_identity(bird, 7.0) is False
 
 
@@ -596,7 +597,7 @@ def test_rescan_armed_while_known_still_commits_after_the_track_is_lost(monkeypa
     sensor_contacts.tick(player, 1.0)
     game_clock.pin(monkeypatch, 2.0)
     sensors.IdentifyObject(bird)                     # dwell 4.0 -> due t=6
-    assert sensor_contacts.is_pending(bird) is True
+    assert _h.sensor_contacts_is_pending(bird) is True
     sensor_contacts.tick(player, 2.0)
     for t in (3.0, 4.0):
         sensor_contacts.tick(player, t)
@@ -631,7 +632,7 @@ def test_rescan_of_a_known_ship_restarts_the_glimpse_without_a_second_identified
     assert sensor_contacts.concealed_since(bird) is None
     game_clock.pin(monkeypatch, 2.0)
     sensors.IdentifyObject(bird)
-    assert sensor_contacts.is_pending(bird) is True
+    assert _h.sensor_contacts_is_pending(bird) is True
     for t in (2.0, 3.0, 4.0, 5.0):
         sensor_contacts.tick(player, t)
         assert sensor_contacts.shows_identity(bird, t) is False, t
@@ -655,7 +656,7 @@ def test_scan_of_a_known_ship_that_shows_identity_stays_a_noop(helm):
     bird = _ship(s, "Bird", 500.0)
     sensors.AddKnownObject(bird)
     sensors.IdentifyObject(bird)
-    assert sensor_contacts.is_pending(bird) is False
+    assert _h.sensor_contacts_is_pending(bird) is False
 
 
 def test_rescan_of_a_known_ship_behind_a_rock_is_dropped(monkeypatch, helm):
@@ -665,7 +666,7 @@ def test_rescan_of_a_known_ship_behind_a_rock_is_dropped(monkeypatch, helm):
     _field(monkeypatch, bird, 1.0)
     make_major_rock(s, "Rock", at=(250.0, 0.0, 0.0), radius_gu=3.0)
     sensor_contacts.schedule_scan(bird, 1.0, now_gt=0.0)
-    assert sensor_contacts.is_pending(bird) is True
+    assert _h.sensor_contacts_is_pending(bird) is True
     sensor_contacts.tick(player, 1.0)
     assert bird not in _state()["scanned_at"]
     assert sensor_contacts.shows_identity(bird, 1.0) is False

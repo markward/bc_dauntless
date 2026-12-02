@@ -62,7 +62,6 @@ from tests.helpers import combat_geometry_twins as geo_twins
 from engine.appc import damage_eligibility
 from engine.appc import native_combat as nc
 from engine.appc import projectiles
-from engine.appc import sensor_detection as sd
 from engine.appc import torpedo_scan
 from engine.appc import weapon_subsystems as ws
 from engine.appc.events import WeaponHitEvent
@@ -894,7 +893,7 @@ class Recorder:
                             for f in range(6))))
         row.append(("eligible",) + self.eligible)
         row.append(("bounds", [self.bound(s) for s in self.ships]))
-        latched = [sd._latched(a, b) for a in self.ships
+        latched = [_h.sensor_latched(a, b) for a in self.ships
                    for b in self.ships if a is not b]
         self.latched += sum(1 for v in latched if v)
         row.append(("latched", latched))

@@ -23,6 +23,7 @@ an empty tuple and every "not perceivable" assertion would pass for the
 wrong reason.)
 `test_the_contacts_are_really_indexed` pins that they are.
 """
+import _dauntless_host as _h
 from tests.helpers import sub_members as _sm
 import pytest
 
@@ -99,7 +100,7 @@ def test_the_contacts_are_really_indexed():
     assertion below is a real answer and not an empty tuple."""
     pSet, observer, hidden, clear = _scene()
 
-    assert contact_index.ships_in(pSet) == (observer, hidden, clear)
+    assert _h.set_index_ships(pSet) == (observer, hidden, clear)
     assert len(perceived_by(observer)) == 2
     assert sd.concealment_at(hidden) > 0.5
     assert sd.concealment_at(clear) == 0.0
@@ -195,7 +196,7 @@ def test_toggle_off_leaves_the_hysteresis_latch_untouched_by_the_ui(monkeypatch)
     _pSet, observer, hidden, _clear = _scene()
 
     perceived_by(observer)
-    assert sd._latched(observer, hidden) is False
+    assert _h.sensor_latched(observer, hidden) is False
 
 
 def _pre_stage_4_rule(observer, ship):
@@ -259,7 +260,8 @@ def test_toggle_off_agrees_with_the_pre_stage_4_rule_everywhere(monkeypatch,
     # And the UI wrote nothing to the shared latch while doing it (the
     # nebula-core contact is the one a concealment gate would have latched).
     for rec in records:
-        assert sd._latched(observer, rec.ship) is False, rec.ship.GetName()
+        assert _h.sensor_latched(observer, rec.ship) is False, \
+            rec.ship.GetName()
 
 
 # ── Cloak reaches the UI too (the other half of dropping is_hidden_by_cloak) ──

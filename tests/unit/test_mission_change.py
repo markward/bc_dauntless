@@ -1,5 +1,6 @@
 # tests/unit/test_mission_change.py
 """Mission change with carry-over (spec §2)."""
+import _dauntless_host as _h
 import sys
 import App
 from engine.core import mission_change
@@ -240,7 +241,6 @@ def test_the_kept_bridge_keeps_its_tactical_window_and_menus():
 
 
 def test_kept_sets_keep_their_contacts_and_waypoints():
-    from engine.appc import contact_index
     from engine.appc.placement import Waypoint_Create, _waypoint_registry
     game, player, _ = _world()
     _install("_t.Old", Terminate=lambda m: None)
@@ -248,9 +248,9 @@ def test_kept_sets_keep_their_contacts_and_waypoints():
     kept_wp = Waypoint_Create("Warp Point", "warp")
     Waypoint_Create("Beol Point", "Beol4")
     warp_set = App.g_kSetManager.GetSet("warp")
-    assert player in contact_index.ships_in(warp_set)
+    assert player in _h.set_index_ships(warp_set)
     assert mission_change.change(mission="_t.New") is True
-    assert player in contact_index.ships_in(warp_set)
+    assert player in _h.set_index_ships(warp_set)
     assert _waypoint_registry.get("Warp Point") is kept_wp
     assert "Beol Point" not in _waypoint_registry
 

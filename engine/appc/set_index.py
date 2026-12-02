@@ -16,7 +16,8 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   is listed twice, as the scan lists it.
 - **Removal timing.** The removal doors run their handlers BEFORE
   `_objects.pop`. `_h.set_door_leaving` (before the handlers) hides the
-  entry from the contact view (`ships_in`, the nebulae, `sets_holding`)
+  entry from the contact view (`set_index_ships`, the nebulae,
+  `set_index_sets_holding`)
   only; `_h.set_door_pop` (after them) pops it from the dicts and takes it
   out of the class lists. So a handler reading `GetClassObjectList` during an
   ET_EXITED_SET broadcast still sees the leaving object (SDK
@@ -212,11 +213,6 @@ def class_objects(pSet, cls: type) -> list:
     return _h.set_index_class_objects(pSet, cls)
 
 
-def ships_in(pSet) -> tuple:
-    """Distinct ShipClass members of `pSet` not leaving, first-entry order."""
-    return _h.set_index_ships(pSet)
-
-
 def held_sets(obj) -> list:
     """Every set holding `obj`, LEAVING entries included (an entry stays in
     `_objects` until its removal door pops it, and while a mission swap has
@@ -242,7 +238,8 @@ def flagged_identifiers(pSet) -> list:
 
 
 def hide_contacts(pSet) -> None:
-    """Empty `pSet`'s contact view (ships_in, the nebulae, sets_holding) while
+    """Empty `pSet`'s contact view (set_index_ships, the nebulae,
+    set_index_sets_holding) while
     its class lists and counts stay equal to its `_objects`. A later add shows
     its member. This is what a mission swap and a carry-over mission change
     do to a set that may still be alive. The binding writes the Set row

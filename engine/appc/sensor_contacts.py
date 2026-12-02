@@ -79,14 +79,15 @@ import _dauntless_host as _h
 # tests/fixtures/sensor_vectors.json.gz) and no Python door into the
 # state. The names below are bound to the C functions: native code calls
 # those functions, never these names, so a patch of one is seen by Python
-# callers only. The clock is the sensor queries' (float(App.g_kUtopiaModule.
-# GetGameTime()), 0.0 on any Exception).
+# callers only. The pending check and the player sync have no Python name
+# (sensor_contacts_is_pending / sensor_contacts_sync_player). The clock is
+# the sensor queries' (float(App.g_kUtopiaModule.GetGameTime()), 0.0 on any
+# Exception).
 #
 # `_helm_exited_set` and `_scan_menu` stay Python: they are the SDK
 # callouts, which the C calls BY NAME at each call (a test's patch of one
 # is seen).
 reset = _h.sensor_contacts_reset
-is_pending = _h.sensor_contacts_is_pending
 current_player = _h.sensor_contacts_current_player
 _sensors_of = _h.sensor_contacts_sensors_of
 player_knows = _h.sensor_contacts_player_knows
@@ -95,7 +96,6 @@ is_concealed = _h.sensor_contacts_is_concealed
 concealed_since = _h.sensor_contacts_concealed_since
 schedule_scan = _h.sensor_contacts_schedule_scan
 on_exited_set = _h.sensor_contacts_on_exited_set
-_sync_player = _h.sensor_contacts_sync_player
 _lose_track = _h.sensor_contacts_lose_track
 _scan_blocked = _h.sensor_contacts_scan_blocked
 _sweep = _h.sensor_contacts_sweep

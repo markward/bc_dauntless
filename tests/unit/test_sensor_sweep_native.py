@@ -706,7 +706,7 @@ def _lost_track_scene(w, built=lambda: None):
 
 
 #: The manager's own names the C sweep must never look up.
-_NEVER_ASKED = ("is_pending", "_sync_player", "_sensors_of", "is_concealed",
+_NEVER_ASKED = ("_sensors_of", "is_concealed",
                 "_scan_blocked", "_lose_track", "_sweep", "current_player",
                 "concealed_since", "on_exited_set", "reset", "shows_identity",
                 "player_knows")

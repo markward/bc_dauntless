@@ -121,7 +121,7 @@ int set_order(std::vector<PyObject*>& out);
 void set_ships(PyObject* set, std::vector<PyObject*>& out);
 
 // The contact view's ships (Stage 11+12 Task E2, contacts_refresh.h):
-// contact_index.ships_in(set) -- the DISTINCT live ShipClass members not
+// set_index_ships(set) -- the DISTINCT live ShipClass members not
 // leaving, first-entry order -- from the index, NEW references in `out`
 // (nothing for an unknown set). A set's contact bucket is rebuilt when a
 // raising class test erased it, as the view's own read does (Python may

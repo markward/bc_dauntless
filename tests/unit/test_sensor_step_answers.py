@@ -165,10 +165,10 @@ def test_a_repeat_is_idempotent_across_the_latch(latched, offset):
     # A given concealment is never memoised: each call runs the rule.
     asked = _h.sensor_query_counts()["effective_sensor_range"]
     first = sd.can_detect(obs, tgt, concealment=conceal)
-    after_first = sd._latched(obs, tgt)
+    after_first = _h.sensor_latched(obs, tgt)
     second = sd.can_detect(obs, tgt, concealment=conceal)
     assert second == first
-    assert sd._latched(obs, tgt) == after_first
+    assert _h.sensor_latched(obs, tgt) == after_first
     assert _h.sensor_query_counts()["effective_sensor_range"] - asked == 2
     # Not vacuous: the band's two sides answer and latch differently.
     assert first is (conceal < sd.LOCK_BREAK_T

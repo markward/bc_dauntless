@@ -156,9 +156,9 @@ def test_conftest_reset_keeps_the_mirror_live(monkeypatch):
 
 def test_lock_latch_has_one_owner():
     """A pair's broken-lock latch is the native one (one latch exists since
-    T20 slice 20k-c: sensor_detection._latched / _set_latched ARE its C
-    entries), so a lock _set_latched breaks is the one K1 reads, and the
-    other way round."""
+    T20 slice 20k-c: _dauntless_host.sensor_latched /
+    sensor_detection._set_latched ARE its C entries), so a lock
+    _set_latched breaks is the one K1 reads, and the other way round."""
     from tests.unit import test_native_can_detect as ncd
     from engine.appc import sensor_detection as sd
     ncd._fresh()
@@ -167,7 +167,7 @@ def test_lock_latch_has_one_owner():
     sd._set_latched(a, b, True)
     assert _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b)) is True
     _h.sensor_kernel_set_latched(nc._h.handle_of(a), nc._h.handle_of(b), False)
-    assert sd._latched(a, b) is False
+    assert _h.sensor_latched(a, b) is False
 
 
 def test_tractors_are_native(monkeypatch):

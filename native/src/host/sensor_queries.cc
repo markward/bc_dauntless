@@ -365,7 +365,7 @@ PyObject* py_is_hidden_by_cloak(PyObject*, PyObject* const* args, Py_ssize_t nar
     return PyBool_FromLong(got);
 }
 
-// ── The latch (sensor_detection._latched / _set_latched) ────────────────────
+// ── The latch (sensor_latched / sensor_detection._set_latched) ─────────────
 
 // _latched(observer, target): the kernel's latch for a pair with rows;
 // False for any other pair (a row-less or stale one has no latch).

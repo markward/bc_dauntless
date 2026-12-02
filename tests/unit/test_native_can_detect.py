@@ -550,19 +550,19 @@ def test_reset_concealment_state_clears_native_latch():
 
 
 def test_python_latch_writes_reach_the_native_latch():
-    """_latched/_set_latched ARE the native latch (one latch exists); a
+    """sensor_latched / _set_latched ARE the native latch (one latch exists); a
     pair without rows has none."""
     _fresh()
     s = _set()
     a, b = _ship(s, "A", 0.0), _bare(s, "B", 10.0)
     sd._set_latched(a, b, True)
     assert _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b)) is True
-    assert sd._latched(a, b) is True
+    assert _h.sensor_latched(a, b) is True
     sd._set_latched(a, b, False)
     assert _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b)) is False
     fake = _Fake(s, 0.0)
     sd._set_latched(a, fake, True)
-    assert sd._latched(a, fake) is False
+    assert _h.sensor_latched(a, fake) is False
     assert sd.counts()["python_rowless"] == 1
 
 

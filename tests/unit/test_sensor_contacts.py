@@ -152,7 +152,7 @@ def test_exit_set_mid_dwell_never_identifies():
     bird = _ship(s, "Bird", 500.0)
     sensor_contacts.tick(player, 0.0)
     s.RemoveObjectFromSet("Bird")
-    assert sensor_contacts.is_pending(bird) is False
+    assert _h.sensor_contacts_is_pending(bird) is False
     s.AddObjectToSet(bird, "Bird")            # back, but the old dwell is gone
     sensor_contacts.tick(player, 4.0)
     assert _of(App.ET_SENSORS_SHIP_IDENTIFIED) == []
@@ -173,7 +173,7 @@ def test_player_leaving_its_set_wipes_everything():
     sensor_contacts.tick(player, 0.0)
     s.RemoveObjectFromSet("player")
     assert sensors.IsObjectKnown(bird) == 0
-    assert sensor_contacts.is_pending(bird) is False
+    assert _h.sensor_contacts_is_pending(bird) is False
 
 
 def test_a_new_player_starts_with_a_clean_manager():
@@ -258,10 +258,10 @@ def test_scheduled_scan_before_first_tick_still_commits(monkeypatch):
                                               # picked up by the passive sweep
     game_clock.pin(monkeypatch, 100.0)
     sc.schedule_scan(bird, 4.0)              # due at 104.0, before any tick
-    assert sc.is_pending(bird) is True
+    assert _h.sensor_contacts_is_pending(bird) is True
     # First tick ever, due time not yet reached: still armed.
     sc.tick(player, 103.0)
-    assert sc.is_pending(bird) is True
+    assert _h.sensor_contacts_is_pending(bird) is True
     assert sensors.IsObjectKnown(bird) == 0
     # Due time reached: the scan commits unconditionally (by_scan=True),
     # even though bird is in the far band, not the near band.

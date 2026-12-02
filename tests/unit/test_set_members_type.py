@@ -532,4 +532,4 @@ def test_a_raise_in_the_non_torpedo_rebuild_leaves_no_entry_out_of_its_buckets()
         _RaisingHash.armed = False
     assert s._objects["Slot"] is ship
     assert s.GetClassObjectList(App.CT_SHIP) == [ship]
-    assert set_index.ships_in(s) == (ship,)
+    assert _h.set_index_ships(s) == (ship,)

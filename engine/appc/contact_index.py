@@ -73,12 +73,6 @@ from __future__ import annotations
 from engine.appc import set_index
 
 
-def ships_in(pSet) -> tuple:
-    """Ships currently in *pSet*, in first-entry order. Empty for an unknown
-    set."""
-    return set_index.ships_in(pSet)
-
-
 def reset() -> None:
     """Empty every set's view. Called on mission swap and between tests."""
     set_index.hide_all_contacts()

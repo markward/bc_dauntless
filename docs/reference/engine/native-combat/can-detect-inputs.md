@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `contact_index.ships_in` / `set_index.ships_in` and `sensor_detection._latched` are deleted (slice 5L-5): the bindings are `_dauntless_host.set_index_ships` / `sensor_latched`.
+
 > **Superseded in part (hygiene Task 5):** `contact_index.ship_positions_in` / `nebulae_in` and their `set_index` twins are deleted (slice 5L-3): the views are `_dauntless_host.set_index_ship_positions` / `set_index_nebulae`.
 
 > **Superseded in part (hygiene Task 5):** `objects.LIFETIME_UNSET` is deleted (slice 5L-2): the "not set" life time is objects_native.cc's family default, 1.0e30.

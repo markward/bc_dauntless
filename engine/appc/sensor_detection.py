@@ -252,9 +252,8 @@ is_hidden_by_cloak = _h.sensor_is_hidden_by_cloak
 # to re-acquire. The kernel's (sensor_state.h), keyed by mirror handles, which
 # are generation-checked and never reused: a dead pair's entry can never be
 # inherited by a new object, and an unregistered row drops its pairs. A pair
-# without rows has no latch (`_latched` False; `_set_latched` a counted
-# refusal).
-_latched = _h.sensor_latched
+# without rows has no latch (its read, _dauntless_host.sensor_latched, no
+# Python name: False; `_set_latched` a counted refusal).
 _set_latched = _h.sensor_set_latched
 
 # Clear every lock-break latch. Called on mission swap (host_loop) so a new
