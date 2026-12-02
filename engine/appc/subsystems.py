@@ -700,7 +700,7 @@ class CloakingSubsystem(PoweredSubsystem):
     ``_transition_duration`` the machine snaps to CLOAKED / DECLOAKED and
     broadcasts the matching completion event (ET_CLOAK_COMPLETED /
     ET_DECLOAK_COMPLETED) via ``App.g_kEventManager`` — the same emission path
-    used by ship_death._broadcast_destroyed.
+    used by the C death_broadcast_destroyed.
 
     A disabled / destroyed cloaking device (PoweredSubsystem.IsDisabled() /
     IsDestroyed()) cannot hold or finish a cloak: while disabled it is forced

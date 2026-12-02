@@ -445,7 +445,7 @@ def test_shockwaves_by_frame(world):
 def test_a_breach_shockwave_records_the_ships_set(world):
     """The native detonation (Stage 9+10 Task C3) spawns into the native
     shockwave table with the ship's containing set (its owned reference)."""
-    from engine.appc import shockwaves, warp_core_breach
+    from engine.appc import shockwaves
     from engine.appc.subsystems import PowerSubsystem
     ona1, ona2, *_ = world
     ship = App.ShipClass_Create()
@@ -454,7 +454,7 @@ def test_a_breach_shockwave_records_the_ships_set(world):
     ona2.AddObjectToSet(ship, "Doomed")
     shockwaves.reset()
     try:
-        warp_core_breach.detonate(ship)
+        _h.dq_breach_detonate(ship)
         assert [e["set"] for e in shockwaves.render_data()] == [ona2]
     finally:
         shockwaves.reset()

@@ -67,8 +67,8 @@ def _ignores_env_damage(ship):
 # CoreDamage reacting to the events.
 #
 # This replaced a continuous `per-second × dt` drain to everyone inside,
-# which had the player in E3M2 losing 150 hull a second.
-ENV_DAMAGE_EVENT_HZ = 16.0
+# which had the player in E3M2 losing 150 hull a second. The 16 Hz rate is
+# nebula_track.h's kEnvDamageEventHz (no Python name).
 ENV_DAMAGE_FRACTION = 1.0 / 16.0
 ENV_SHIELD_HIT_THRESHOLD = 100.0
 

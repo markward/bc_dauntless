@@ -1,9 +1,9 @@
 """Camera shake — energy pool + decaying-noise perturbation.
 
-Energy accumulates via apply_kick(damage), decays each tick via
-update(dt), and produces a per-tick (yaw, pitch, lateral) perturbation
-via perturb(eye, target, up). Up vector is left unchanged to keep the
-horizon stable.
+Energy accumulates via the kick (camera_shake_apply_kick), decays each
+tick via update(dt), and produces a per-tick (yaw, pitch, lateral)
+perturbation via perturb(eye, target, up). Up vector is left unchanged to
+keep the horizon stable.
 
 Waveform: sum of two incommensurate sinusoids per axis. Deterministic
 (no RNG), reset()-able.
@@ -52,10 +52,10 @@ set_enabled = _h.camera_shake_set_enabled
 #: ``reset()``: zero the energy pool and the phase accumulator (tests;
 #: host_loop on view-mode transitions).
 reset = _h.camera_shake_reset
-#: ``apply_kick(damage)``: inject energy proportional to `damage`, clamped
-#: per hit to MAX_KICK_ENERGY and in total to MAX_ENERGY; nothing for
-#: damage <= 0 or while disabled.
-apply_kick = _h.camera_shake_apply_kick
+#: The kick (``camera_shake_apply_kick(damage)``, no Python name; C callers
+#: use vfx_bindings.h camera_kick): inject energy proportional to `damage`,
+#: clamped per hit to MAX_KICK_ENERGY and in total to MAX_ENERGY; nothing
+#: for damage <= 0 or while disabled.
 #: ``update(dt)``: exponential decay of the energy; the phase advances by
 #: dt (nothing for dt <= 0).
 update = _h.camera_shake_update

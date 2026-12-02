@@ -186,7 +186,8 @@ ZERO_CROSS, SPLASH and WEAPON_HIT are delivered by native bodies
 (native/src/host/subsystem_deliveries.h THE DAMAGE KINDS' BODIES, C runtime
 phase 2 Task 12), HIT_PRESENT by hit_present.h.
 THEIR ENTRIES ARE A FROZEN CONTRACT (I4) the native arm reproduces: one
-layout per kind (OPERANDS, the C++ effect_kind_operands), one letter per
+layout per kind (the C++ effect_kind_operands; tests/helpers/
+effect_operands.py OPERANDS), one letter per
 operand -- R an object reference (a kernel's mirror handle, -1 None; the
 entry's SUBJECT is one), H an object the entry holds (a hit's source, a
 death's killer), D a float, I an int code (the named constants below,
@@ -229,7 +230,7 @@ False while the queue drains), ``_DELIVER[kind](*ops)`` looked up at that
 delivery, under the "delivery" native context (the drain was a Stage 4 exit
 DRIVER: its deliveries are the ("<native>", "delivery") driver's). The gone
 rule reads the Object row's ``obj_deleted`` and, failing that, the
-``__dict__["_deleted"]`` mark (objects._mark_deleted writes both). A kernel
+``__dict__["_deleted"]`` mark (object_mark_gone writes both). A kernel
 entry naming an object freed or unregistered by the time its batch is taken
 is skipped and counted ("skipped_gone"). A live object never loses its row
 (Stage 3e deleted native_combat._drop and the rebind that went with it), and
@@ -338,34 +339,6 @@ TRANSITION_NONE, TRANSITION_DISABLED, TRANSITION_DESTROYED = 0, 1, 2
 _TRANSITIONS = (None, "disabled", "destroyed")
 _HIT_WEAPONS = (None, "phaser", "torpedo", "tractor", "collision")
 _HIT_WEAPON_CODES = {w: i for i, w in enumerate(_HIT_WEAPONS)}
-
-#: Each damage or stage kind's frozen layout (combat_effect_queue.h
-#: effect_kind_operands; see THE DAMAGE KINDS): R a reference (handle), H a
-#: held object, D float, I int, B bool.
-OPERANDS = {
-    SHIELD_CROSS: "RIDD",       # generator, shield index 0-6, old, new
-    BATTERY_CROSS: "RIDD",      # plant, 0 main / 1 backup, old, new
-    BREACH: "R",                # plant
-    DECLOAK: "RB",              # cloak, was cloaked
-    CLOAK_DONE: "RB",           # cloak, 1 cloaked / 0 decloaked
-    REPAIR_CANNOT: "RR",        # bay, member
-    REPAIR_DONE: "RR",          # bay, item
-    NEB_ENTER: "RRBDD",         # nebula, ship, first sighting, hull, shield
-    NEB_ENV: "RR",              # nebula, ship
-    NEB_EXIT: "RR",             # nebula, ship
-    NEB_RESTORE: "R",           # ship
-    RAD_ENV: "RDD",             # ship, r, m
-    CLOAK_BEGIN: "R",           # cloak
-    DECLOAK_BEGIN: "R",         # cloak
-    DEF_LOG: "RID",             # ship, defensive_cloak.h DefensiveLog, hull
-    COND_WATCH: "RIDD",
-    SUBSYS_EVENT: "RI",
-    REPAIR_ADD: "R",
-    ZERO_CROSS: "RRBH",
-    SPLASH: "R",
-    HIT_PRESENT: "RHBDDDBDDDDRDDDIIDBBBBDDDBDDDBDDBBD",
-    WEAPON_HIT: "RHDDDDBDDDDRIB",
-}
 
 # ── The drain: C (native/src/host/effect_drain.h; Stage 9+10 Task D4) ─────────
 # The state the deleted module globals held (depth, sessions, draining,

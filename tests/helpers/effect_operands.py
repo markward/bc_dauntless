@@ -1,5 +1,5 @@
 """HIT_PRESENT's and WEAPON_HIT's operand encoders, for a test that posts
-the kind itself.
+the kind itself, and every kind's frozen layout (OPERANDS).
 
 The damage entry posts both kinds natively (native/src/combat/src/damage.cc,
 native/src/host/combat_effect_queue.h); no engine code builds these operands
@@ -7,10 +7,42 @@ any more, so the encoders moved here out of engine/appc/effect_queue.py
 (hygiene Task 5, unchanged: weapon_hit_operands in slice 5L-3,
 hit_present_operands in slice 5L-4).
 """
+from engine.appc import effect_queue as _eq
 from engine.appc.effect_queue import (_HIT_WEAPON_CODES, _TRANSITIONS,
                                       HIT_WEAPON_NONE)
 
 _TRANSITION_CODES = {t: i for i, t in enumerate(_TRANSITIONS)}
+
+#: Each damage or stage kind's frozen layout (combat_effect_queue.h
+#: effect_kind_operands; effect_queue.py's THE DAMAGE KINDS): R a reference
+#: (handle), H a held object, D float, I int, B bool. No engine code reads
+#: it, so it moved here out of engine/appc/effect_queue.py (hygiene Task 5,
+#: slice 5L-5, unchanged); test_damage_entry_contract.py holds it to
+#: _dauntless_host.combat_effect_operands().
+OPERANDS = {
+    _eq.SHIELD_CROSS: "RIDD",   # generator, shield index 0-6, old, new
+    _eq.BATTERY_CROSS: "RIDD",  # plant, 0 main / 1 backup, old, new
+    _eq.BREACH: "R",            # plant
+    _eq.DECLOAK: "RB",          # cloak, was cloaked
+    _eq.CLOAK_DONE: "RB",       # cloak, 1 cloaked / 0 decloaked
+    _eq.REPAIR_CANNOT: "RR",    # bay, member
+    _eq.REPAIR_DONE: "RR",      # bay, item
+    _eq.NEB_ENTER: "RRBDD",     # nebula, ship, first sighting, hull, shield
+    _eq.NEB_ENV: "RR",          # nebula, ship
+    _eq.NEB_EXIT: "RR",         # nebula, ship
+    _eq.NEB_RESTORE: "R",       # ship
+    _eq.RAD_ENV: "RDD",         # ship, r, m
+    _eq.CLOAK_BEGIN: "R",       # cloak
+    _eq.DECLOAK_BEGIN: "R",     # cloak
+    _eq.DEF_LOG: "RID",         # ship, defensive_cloak.h DefensiveLog, hull
+    _eq.COND_WATCH: "RIDD",
+    _eq.SUBSYS_EVENT: "RI",
+    _eq.REPAIR_ADD: "R",
+    _eq.ZERO_CROSS: "RRBH",
+    _eq.SPLASH: "R",
+    _eq.HIT_PRESENT: "RHBDDDBDDDDRDDDIIDBBBBDDDBDDDBDDBBD",
+    _eq.WEAPON_HIT: "RHDDDDBDDDDRIB",
+}
 
 
 def _xyz(p):

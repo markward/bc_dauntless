@@ -97,7 +97,7 @@ void hit_spawn_body(pybind11::handle position, pybind11::handle normal,
                     pybind11::handle weapon_kind, pybind11::handle spark_count,
                     pybind11::handle pset);
 
-// camera_shake.apply_kick(damage) for a C caller (Stage 9+10 Task D5:
+// camera_shake_apply_kick(damage) for a C caller (Stage 9+10 Task D5:
 // HIT_PRESENT's player kick).
 void camera_kick(double damage);
 

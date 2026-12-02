@@ -1,7 +1,7 @@
 """camera_shake — energy decay + perturbation math.
 
 API:
-    apply_kick(damage: float) -> None
+    _dauntless_host.camera_shake_apply_kick(damage: float) -> None
     update(dt: float) -> None
     perturb(eye, target, up) -> (eye, target, up)
     enabled() -> bool  /  set_enabled(on: bool) -> None
@@ -22,7 +22,7 @@ def test_apply_kick_increases_energy():
     so this measures the DAMAGE_PER_UNIT_ENERGY ratio, not the clamp."""
     from engine.appc import camera_shake
     camera_shake.reset()
-    camera_shake.apply_kick(10.0)
+    _h.camera_shake_apply_kick(10.0)
     assert _h.camera_shake_energy() == pytest.approx(0.2)   # 10 / DAMAGE_PER_UNIT_ENERGY=50
 
 
@@ -30,21 +30,21 @@ def test_apply_kick_clamped_to_max_kick_energy():
     """A single 10000-damage hit injects at most MAX_KICK_ENERGY = 0.5."""
     from engine.appc import camera_shake
     camera_shake.reset()
-    camera_shake.apply_kick(10000.0)
+    _h.camera_shake_apply_kick(10000.0)
     assert _h.camera_shake_energy() == pytest.approx(0.5)
 
 
 def test_zero_damage_apply_kick_is_noop():
     from engine.appc import camera_shake
     camera_shake.reset()
-    camera_shake.apply_kick(0.0)
+    _h.camera_shake_apply_kick(0.0)
     assert _h.camera_shake_energy() == 0.0
 
 
 def test_energy_decays_monotonically():
     from engine.appc import camera_shake
     camera_shake.reset()
-    camera_shake.apply_kick(100.0)
+    _h.camera_shake_apply_kick(100.0)
     last = _h.camera_shake_energy()
     for _ in range(60):
         camera_shake.update(1.0 / 60.0)
@@ -59,7 +59,7 @@ def test_energy_decays_to_one_percent_in_half_a_second():
     and the spec's '~0.5s' target."""
     from engine.appc import camera_shake
     camera_shake.reset()
-    camera_shake.apply_kick(100.0)
+    _h.camera_shake_apply_kick(100.0)
     peak = _h.camera_shake_energy()
     one_pct = 0.01 * peak
     t = 0.0
@@ -74,7 +74,7 @@ def test_sustained_fire_clamped_to_max_energy():
     from engine.appc import camera_shake
     camera_shake.reset()
     for _ in range(100):
-        camera_shake.apply_kick(1000.0)   # each kick clamps to 0.5
+        _h.camera_shake_apply_kick(1000.0)   # each kick clamps to 0.5
     assert _h.camera_shake_energy() <= 1.0 + 1e-9   # MAX_ENERGY
 
 
@@ -95,7 +95,7 @@ def test_perturb_identity_when_energy_zero():
 def test_perturb_keeps_up_vector_unchanged():
     from engine.appc import camera_shake
     camera_shake.reset()
-    camera_shake.apply_kick(100.0)
+    _h.camera_shake_apply_kick(100.0)
     eye = (0.0, 0.0, 100.0)
     target = (0.0, 0.0, 0.0)
     up = (0.0, 1.0, 0.0)
@@ -109,7 +109,7 @@ def test_perturb_peak_yaw_within_expected_range():
     8x reduction of the energy ceilings (2026-08-30)."""
     from engine.appc import camera_shake
     camera_shake.reset()
-    camera_shake.apply_kick(100.0)
+    _h.camera_shake_apply_kick(100.0)
     eye = (0.0, 0.0, 100.0)
     target = (0.0, 0.0, 0.0)
     up = (0.0, 1.0, 0.0)
@@ -133,7 +133,7 @@ def test_perturb_is_deterministic_across_resets():
 
     def _run():
         camera_shake.reset()
-        camera_shake.apply_kick(50.0)
+        _h.camera_shake_apply_kick(50.0)
         outs = []
         for _ in range(30):
             outs.append(camera_shake.perturb((0.0, 0.0, 100.0),
@@ -152,7 +152,7 @@ def test_yaw_crosses_zero_multiple_times_in_decay_window():
     sign at least 4 times during the first 0.3s after a kick."""
     from engine.appc import camera_shake
     camera_shake.reset()
-    camera_shake.apply_kick(100.0)
+    _h.camera_shake_apply_kick(100.0)
 
     eye = (0.0, 0.0, 100.0)
     target = (0.0, 0.0, 0.0)
@@ -184,7 +184,7 @@ def test_disabled_apply_kick_injects_no_energy():
     camera_shake.reset()
     camera_shake.set_enabled(False)
     try:
-        camera_shake.apply_kick(500.0)
+        _h.camera_shake_apply_kick(500.0)
         assert _h.camera_shake_energy() == 0.0
     finally:
         camera_shake.set_enabled(True)
@@ -196,7 +196,7 @@ def test_disabling_drops_shake_already_in_flight():
     worked, so disabling stops the camera immediately."""
     from engine.appc import camera_shake
     camera_shake.reset()
-    camera_shake.apply_kick(500.0)
+    _h.camera_shake_apply_kick(500.0)
     assert _h.camera_shake_energy() > 0.0
     camera_shake.set_enabled(False)
     try:
@@ -213,6 +213,6 @@ def test_re_enabling_allows_kicks_again():
     camera_shake.set_enabled(False)
     camera_shake.set_enabled(True)
     camera_shake.reset()
-    camera_shake.apply_kick(500.0)
+    _h.camera_shake_apply_kick(500.0)
     assert _h.camera_shake_energy() > 0.0
     camera_shake.reset()

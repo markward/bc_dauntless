@@ -7,6 +7,7 @@ itself reads the ships' rows and traces the REAL mesh, so it runs on real
 ships with real headless instances (tests/helpers/damage_queue_rig.py). The
 exact rows, the cap's evicted end and the swallowed part check are R7's
 (tests/unit/test_damage_queue_vectors.py "internal_blast")."""
+import _dauntless_host as _h
 from tests.helpers import sub_members as _sm
 import pytest
 
@@ -94,7 +95,8 @@ def test_unrealized_ship_waits_then_ages_out():
 
 def test_hole_grows_the_deeper_the_hull_sits_inside_the_blast():
     R = 0.4
-    grazing, mid, deep = (ib.hole_radius(R, d) for d in (0.99 * R, 0.5 * R, 0.1 * R))
+    grazing, mid, deep = (_h.dq_ib_hole_radius(R, d)
+                          for d in (0.99 * R, 0.5 * R, 0.1 * R))
     assert grazing == pytest.approx(R * ib.HOLE_MIN)
     assert grazing < mid < deep
     assert deep == pytest.approx(R * ib.HOLE_K * (0.9 ** 0.5))

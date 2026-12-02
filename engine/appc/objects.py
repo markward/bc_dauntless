@@ -364,12 +364,13 @@ ObjectGroupWithInfo_Cast = _host_mod.ObjectGroupWithInfo_Cast
 # signatures, answers (a cast returns the SAME object) and call order. Each
 # engine module they reach is called by module attribute at the call.
 
-#: _mark_deleted(obj): THE GONE-OBJECT RULE's one marker (an effect-queue
-#: entry naming `obj` is skipped at delivery): an ObjectClass's native record
-#: bit `obj_deleted` (objects_native.h), which the effect drain
-#: (native/src/host/effect_drain.cc) and warp read; any other object's
-#: ``__dict__["_deleted"] = True`` (one with no ``__dict__`` is left alone).
-_mark_deleted = _host_mod.object_mark_gone
+#: THE GONE-OBJECT RULE's one marker (an effect-queue entry naming `obj` is
+#: skipped at delivery) has no Python name: _dauntless_host.
+#: object_mark_gone(obj) sets an ObjectClass's native record bit
+#: `obj_deleted` (objects_native.h), which the effect drain
+#: (native/src/host/effect_drain.cc) and warp read; on any other object it
+#: sets ``__dict__["_deleted"] = True`` (one with no ``__dict__`` is left
+#: alone).
 
 #: broadcast_object_deleted(obj): BC's "this object is leaving the world"
 #: notice. Marks it gone, posts ET_DELETE_OBJECT_PUBLIC (source ==

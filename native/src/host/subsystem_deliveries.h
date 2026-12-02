@@ -34,7 +34,7 @@
 //                     ship's DestroySystem, the C method since Task 12
 //                     slice 3, or the death bodies' TEST seam).
 //   THE DAMAGE KINDS' BODIES (Task 12, carry T10-1)  ZERO_CROSS (THE CHECK,
-//                     death_native.h), SPLASH (ship_death.deliver_splash) and
+//                     death_native.h), SPLASH (death_deliver_splash) and
 //                     WEAPON_HIT (the deleted combat.post_weapon_hit: a
 //                     WeaponHitEvent posted through the event manager).
 //
@@ -47,7 +47,7 @@
 // crossings are its C walk, watcher_native.h fire_crossed, whose posts run
 // the SDK's range handlers), contact_refresh.mark_dirty,
 // objects' IsTargetable fallback, the sound
-// manager, ship_death.deliver_splash, events.WeaponHitEvent,
+// manager, death_deliver_splash, events.WeaponHitEvent,
 // engine.core.ids.implements, print. The swallow log and the --developer
 // flag are C (dev_log.h log_swallowed / developer_mode; Ruling OVR-1 slice
 // 4f: no lookup), and so is every event post: the C AddEvent, event_bus.h

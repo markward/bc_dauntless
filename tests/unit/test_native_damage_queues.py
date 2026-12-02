@@ -45,10 +45,10 @@ def rig(monkeypatch):
 
 def test_the_per_frame_entry_points_are_c_builtins():
     for fn in (warp_core_breach.arm, warp_core_breach.advance,
-               warp_core_breach.detonate, warp_core_breach.reset,
+               _h.dq_breach_detonate, warp_core_breach.reset,
                visible_damage.advance, visible_damage.clear_for,
                visible_damage.reset, internal_blast.advance,
-               internal_blast.reset, internal_blast.hole_radius):
+               internal_blast.reset, _h.dq_ib_hole_radius):
         assert type(fn).__name__ == "builtin_function_or_method", fn
 
 

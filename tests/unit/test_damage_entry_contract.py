@@ -8,9 +8,9 @@ entries must encode natively:
 * every operand is an object reference (a mirror handle natively), a
   double, an int code or a bool -- with the same Python types once
   delivered, so the comparison is exact without a normalisation layer;
-* each kind has ONE layout (effect_queue.OPERANDS, the C++
-  effect_kind_operands), and the code operands are named constants shared
-  with C++ (combat_effect_codes);
+* each kind has ONE layout (tests/helpers/effect_operands.py OPERANDS,
+  the C++ effect_kind_operands), and the code operands are named constants
+  shared with C++ (combat_effect_codes);
 * HIT_PRESENT carries no instances dict (delivery looks the map up), an int
   weapon code and points spelled as xyz, with a flag for the hit point
   standing in for the shield point (DM H14);
@@ -45,6 +45,7 @@ from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import event_posts  # noqa: E402
 from tests.helpers import contract_vectors as cv  # noqa: E402
 from tests.helpers import fight_vectors as fv  # noqa: E402
+from tests.helpers.effect_operands import OPERANDS
 
 _PY_TYPES = {"D": float, "I": int, "B": bool}
 
@@ -171,7 +172,7 @@ def _check(watcher):
 
 
 def _assert_fits(kind, ops):
-    layout = eq.OPERANDS[kind]
+    layout = OPERANDS[kind]
     assert len(ops) == len(layout), (eq.KIND_NAMES[kind], ops)
     for i, (letter, v) in enumerate(zip(layout, ops)):
         want = _PY_TYPES.get(letter)
@@ -202,7 +203,7 @@ def _as_delivered(kind, ops):
     """A native entry's operands as delivery reads them: a reference or a
     held object with no object (-1) is None (_as_native's inverse)."""
     return [None if letter in "RH" and type(v) is int and v == -1 else v
-            for letter, v in zip(eq.OPERANDS[kind], ops)]
+            for letter, v in zip(OPERANDS[kind], ops)]
 
 
 def _unlabelled(ship, entries):
@@ -228,14 +229,14 @@ def _unlabelled(ship, entries):
 def test_the_layouts_are_the_native_ones():
     native = _h.combat_effect_operands()
     assert native == {eq.KIND_NAMES[k]: layout
-                      for k, layout in eq.OPERANDS.items()}
-    assert len(HIT_PRESENT_FIELDS) == len(eq.OPERANDS[eq.HIT_PRESENT])
-    assert len(WEAPON_HIT_FIELDS) == len(eq.OPERANDS[eq.WEAPON_HIT])
+                      for k, layout in OPERANDS.items()}
+    assert len(HIT_PRESENT_FIELDS) == len(OPERANDS[eq.HIT_PRESENT])
+    assert len(WEAPON_HIT_FIELDS) == len(OPERANDS[eq.WEAPON_HIT])
     # every kind with a frozen layout: the damage kinds, the subsystem
     # stage's, the nebula tracker's (Stage 4d Task 1), the radiation
     # driver's (Task 2) and the defensive-cloak controller's (Task 3)
     fam = _h.effect_kind_families()
-    assert set(eq.OPERANDS) == set(fam["damage"] | fam["stage"]
+    assert set(OPERANDS) == set(fam["damage"] | fam["stage"]
                                    | fam["nebula"] | fam["radiation"]
                                    | fam["cloak"])
 
@@ -297,7 +298,7 @@ def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set):
     taken_splash = []
     _h.effect_drain_set_test_body(
         eq.SPLASH, lambda *ops: (taken_splash.append(ops),
-                                 ship_death.deliver_splash(*ops)))
+                                 _h.death_deliver_splash(*ops)))
     try:
         eq.boundary()
     finally:
@@ -359,7 +360,7 @@ def test_hit_present_without_the_optional_inputs_delivers_none(presented):
 
 def _as_native(kind, ops):
     """`ops` (Python's entry) posted as a kernel would: subjects by handle."""
-    layout = eq.OPERANDS[kind]
+    layout = OPERANDS[kind]
     out = []
     for letter, v in zip(layout, ops):
         if letter == "R":
@@ -467,12 +468,12 @@ def test_a_kernel_entry_whose_subjects_row_was_freed_is_skipped(monkeypatch):
     try:
         # The seam sees a live subject's SPLASH (so the empty list below is
         # the skip, not a seam that never fires).
-        _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
+        _h.combat_effect_post_typed(eq.SPLASH, OPERANDS[eq.SPLASH],
                                     handle_of(ship))
         eq.boundary()
         assert splashed == [(ship,)]
         del splashed[:]
-        _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
+        _h.combat_effect_post_typed(eq.SPLASH, OPERANDS[eq.SPLASH],
                                     handle_of(ship))
         _popped = handle_of(ship)
         native_set_handle(ship, -1)

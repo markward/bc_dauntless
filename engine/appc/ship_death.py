@@ -49,7 +49,7 @@ from engine.appc import explosion_lights
 # Stage 9+10 Task C1; spec 2026-11-19-native-app-stage9-10-design.md §6.2):
 # native/src/host/death_walk{,_core}.h own the table and walk it at
 # advance()'s call site (cb.death, before K1 / K2): per blast the C
-# _fire_blast, the C final barrage (death_cascade._fire_final's body), and, at the
+# _fire_blast, the C final barrage (death_fire_final's body), and, at the
 # throes' end, _mark_dead's sequence (SetDead, the AI teardown with
 # the C release_tree, _end_in_system_warp, the C _broadcast_destroyed)
 # and the lock scan in C; the C _remove for an evicted hulk. Every callout
@@ -81,10 +81,10 @@ from engine.appc import explosion_lights
 #   attribution, MissionLib.ObjectStartedExploding); then SPLASH queued, so
 #   every death splashes once AFTER its EXPLODING handlers ran (native
 #   damage M2).
-# deliver_splash(ship): SPLASH's delivery, splash_damage.apply raise-safe.
+# SPLASH's delivery (death_deliver_splash(ship), no Python name):
+#   splash_damage.apply raise-safe.
 _out_of_action = _h.death_out_of_action
 begin = _h.death_ship_begin
-deliver_splash = _h.death_deliver_splash
 
 
 def _clear_target_locks(dying) -> None:
@@ -162,10 +162,10 @@ def is_targetable_wreck(ship) -> bool:
 
 #: _broadcast_exploding(ship, killer=None): ET_OBJECT_EXPLODING the instant
 #: the throes begin (source == destination == ship; the killer's GetObjID,
-#: else App.NULL_ID, as the firing player). _broadcast_destroyed(ship):
-#: ET_OBJECT_DESTROYED at removal. Both raise-safe; C (death_native.h).
+#: else App.NULL_ID, as the firing player). ET_OBJECT_DESTROYED at removal
+#: is death_broadcast_destroyed(ship) (no Python name). Both raise-safe; C
+#: (death_native.h).
 _broadcast_exploding = _h.death_broadcast_exploding
-_broadcast_destroyed = _h.death_broadcast_destroyed
 
 
 def reset() -> None:

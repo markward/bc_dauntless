@@ -53,6 +53,7 @@ from tests.helpers import beam_vectors as bv
 from tests.helpers import fight_vectors as fv
 
 from tests.helpers import contract_vectors as _cv
+from tests.helpers.effect_operands import OPERANDS
 
 # Renamed tests replay the cases stored under their old names (no
 # re-record).
@@ -789,9 +790,9 @@ def test_the_entries_and_their_layouts():
     kinds (the gone rule reads the cloak's ship), DEF_LOG ship-subject."""
     k = effect_queue
     fam = _h.effect_kind_families()
-    assert k.OPERANDS[k.CLOAK_BEGIN] == "R"
-    assert k.OPERANDS[k.DECLOAK_BEGIN] == "R"
-    assert k.OPERANDS[k.DEF_LOG] == "RID"
+    assert OPERANDS[k.CLOAK_BEGIN] == "R"
+    assert OPERANDS[k.DECLOAK_BEGIN] == "R"
+    assert OPERANDS[k.DEF_LOG] == "RID"
     assert fam["cloak"] == frozenset((k.CLOAK_BEGIN, k.DECLOAK_BEGIN,
                                       k.DEF_LOG))
     assert k.CLOAK_BEGIN in fam["subsystem_subject"]

@@ -2,7 +2,7 @@
 """Warp-core breach shockwave registry.
 
 A transient, age-driven world-VFX registry beside engine/appc/hit_vfx.py.
-warp_core_breach.detonate spawns one shockwave at the warp core's world
+A warp-core breach's detonation spawns one shockwave at the warp core's world
 position; host_loop ages the registry each tick and the native render feed
 (native_combat.vfx_feed) draws it. The native ShockwavePass draws a
 camera-facing ring + core flash whose size/animation derive from

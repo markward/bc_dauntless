@@ -58,6 +58,7 @@ import gc
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import effect_operands
+from tests.helpers.effect_operands import OPERANDS
 from tests.helpers import ship_members
 
 FORMAT = 1
@@ -230,7 +231,7 @@ def do(w, op):
         _h.combat_effect_post(k, *ops)
     elif kind == "native":
         k, ops = w.operands(op[1], op[2:])
-        layout = eq.OPERANDS.get(k)
+        layout = OPERANDS.get(k)
         out = []
         for i, v in enumerate(ops):
             if layout is not None and layout[i] in "RH" or (

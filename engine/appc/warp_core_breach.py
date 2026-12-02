@@ -3,7 +3,7 @@
 (PowerSubsystem) condition crosses from >0 to 0.
 
 Armed once per ship by the objects.py zero-crossing hook (direct core kill,
-hull-death cascade, or a neighbour's breach). detonate() -- driven from
+hull-death cascade, or a neighbour's breach). The detonation -- driven from
 advance() -- spawns a shockwave ring and starts the hull wound: three Internal
 hull-damage records growing at the core (t = 0, 0.5, 1.0 s; 0.4, 0.7, 1.0 x
 R, R = clamp(0.25 x GetRadius(), 0.1, 1.2) GU, wear 10), then the part check.
@@ -20,10 +20,10 @@ The earlier artistic AoE (centre damage = core max condition over 40 GU) was
 removed in favour of that faithful mechanism.
 
 The queue, the breached set and the wounds are NATIVE (native App layer
-Stage 9+10 Task C3; native/src/host/damage_queues.h): ``arm``, ``advance``,
-``detonate`` and ``reset`` ARE the C bindings (no Python frame). The drain
-calls the C detonate directly (Ruling OVR-1 option A): a patch of the
-module's ``detonate`` is seen by Python callers only; the part check is
+Stage 9+10 Task C3; native/src/host/damage_queues.h): ``arm``, ``advance``
+and ``reset`` ARE the C bindings (no Python frame); the detonation is
+``_dauntless_host.dq_breach_detonate`` (no Python name). The drain calls
+the C detonate directly (Ruling OVR-1 option A); the part check is
 ``hull_breakup.after_wear``'s C body, called directly, too; the
 shockwave goes into the native VFX table (shockwaves.py). ``armed()``,
 ``breached()`` and ``growing()`` are readbacks.
@@ -61,10 +61,9 @@ arm = _h.dq_breach_arm
 #: may arm further ships (chains), drained in the same call; the breached set
 #: guarantees termination.
 advance = _h.dq_breach_advance
-#: ``detonate(ship, ship_instances=None)``: the shockwave ring at the core's
-#: world position and the hull wound. No damage (splash_damage owns
-#: collateral). Raise-safe.
-detonate = _h.dq_breach_detonate
+#: The detonation (``dq_breach_detonate(ship, ship_instances=None)``, no
+#: Python name): the shockwave ring at the core's world position and the
+#: hull wound. No damage (splash_damage owns collateral). Raise-safe.
 #: ``reset()``: clear the armed queue, breached set and open wounds (mission
 #: swap / test teardown).
 reset = _h.dq_breach_reset

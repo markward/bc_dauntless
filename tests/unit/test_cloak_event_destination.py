@@ -1,5 +1,5 @@
 """CloakingSubsystem._fire routes cloak events to the OWNING SHIP as both
-source and destination — mirroring ship_death._broadcast_destroyed.
+source and destination — mirroring the C death_broadcast_destroyed.
 
 Why the destination matters: SelectTarget registers its cloak-drop handler with
 

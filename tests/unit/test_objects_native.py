@@ -502,8 +502,8 @@ def test_the_id_registry_is_c():
     from engine.core.ids import TGObject
     from tests.helpers import obj_ids
     assert type(vars(TGObject)["__init__"]).__name__ == "method_descriptor"
-    for name in ("get_object_by_id", "unregister", "register", "clear_weak",
-                 "hold_weakly", "hold_tree_weakly", "allocate_id"):
+    for name in ("get_object_by_id", "unregister", "register",
+                 "hold_weakly", "hold_tree_weakly"):
         assert type(getattr(ids, name)).__name__ == \
             "builtin_function_or_method", name
     assert not hasattr(ids, "_registry") and not hasattr(ids, "_counter")
@@ -534,7 +534,7 @@ def test_deletion_is_marked_noticed_then_forgotten_in_order():
     from engine.core import ids
     for name in ("broadcast_object_deleted", "forget_deleted",
                  "forget_deleted_all", "forget_deleted_with_sets",
-                 "release_ids", "_mark_deleted"):
+                 "release_ids"):
         assert type(getattr(objects, name)).__name__ == \
             "builtin_function_or_method", name
     ship = App.ShipClass_Create("Gone")

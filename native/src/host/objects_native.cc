@@ -3063,7 +3063,7 @@ PyObject* py_delete_me(PyObject*, PyObject* o) {
 }
 
 // object_mark_deleted(obj) / object_is_deleted(obj): THE GONE-OBJECT RULE's
-// mark (objects._mark_deleted): the record's obj_deleted.
+// mark (object_mark_gone): the record's obj_deleted.
 // object_main_only(obj, method): THE MAIN-THREAD RULE's check for a Python
 // door that will write `obj`'s record later in its body (the set doors:
 // their rename and broadcasts come first), so it refuses BEFORE its first
@@ -3243,7 +3243,7 @@ PyObject* py_damageable_by_id(PyObject*, PyObject* const* args, Py_ssize_t nargs
 // module they reached is called at the call, by module attribute (a patch
 // of a callee is seen).
 
-// _mark_deleted(obj): THE GONE-OBJECT RULE's one marker -- an ObjectClass's
+// object_mark_gone(obj): THE GONE-OBJECT RULE's one marker -- an ObjectClass's
 // record bit, any other object's `__dict__["_deleted"] = True` (one with no
 // `__dict__` is left alone). 0, or -1.
 int mark_gone(PyObject* obj) {

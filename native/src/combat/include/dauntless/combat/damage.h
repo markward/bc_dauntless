@@ -32,7 +32,7 @@
 // no write is delivered to Python: each is a mirror write with an undo
 // entry. What Python must be told is returned in a DamageOut:
 //   entries  the damage kinds' effect-queue entries (combat_effect_queue.h,
-//            THE FROZEN ENTRY CONTRACT, effect_queue.py OPERANDS), in the
+//            THE FROZEN ENTRY CONTRACT, effect_kind_operands), in the
 //            Python reference's emission order: per condition write
 //            COND_WATCH (combined, then condition), SUBSYS_EVENT,
 //            REPAIR_ADD, ZERO_CROSS; per hit the hull's, then each

@@ -54,6 +54,7 @@ from tests.helpers import fight_vectors as fv
 from tests.helpers import sub_members as _sm
 
 from tests.helpers import contract_vectors as _cv
+from tests.helpers.effect_operands import OPERANDS
 
 # Renamed tests replay the cases stored under their old names (no
 # re-record).
@@ -850,7 +851,7 @@ def test_the_native_entries_have_their_frozen_layout(monkeypatch):
     for kind, native, ops in taken:
         assert native
         assert [type(v) for v in ops] == [int, float, float]
-        assert effect_queue.OPERANDS[kind] == "RDD"
+        assert OPERANDS[kind] == "RDD"
     assert taken[0][2] == (handle_of(a), 0.5, 0.5)
 
 
@@ -907,9 +908,11 @@ def test_reset_takes_no_native_entry(monkeypatch):
 
 
 def test_the_native_event_rate_is_the_pythons():
-    """radiation_step.h's kEventHz is radiation.EVENT_HZ's twin: the native
-    step emits RAD_ENV at kEventHz while apply_chunk sizes each chunk from
-    EVENT_HZ, so one edited alone would silently change the drain rate
-    (final review I3). And the frozen oracle's copy (recorded) agrees."""
-    assert _h.combat_env_event_hz()[0] == radiation.EVENT_HZ
+    """radiation_step.h's kEventHz is the 16 Hz event rate: the native step
+    emits RAD_ENV at kEventHz while a chunk is sized for 16 Hz, so one
+    edited alone would silently change the drain rate (final review I3;
+    its Python twin radiation.EVENT_HZ, read by no engine code, moved here
+    as a literal in hygiene Task 5). And the frozen oracle's copy
+    (recorded) agrees."""
+    assert _h.combat_env_event_hz()[0] == 16.0
     ans.hold("the deleted Python's rate", _h.combat_env_event_hz()[0])

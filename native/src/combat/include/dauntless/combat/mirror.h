@@ -620,7 +620,7 @@ enum class Field : int32_t {
     // mutating door: -1 no entry (or a None value), an InstanceId as
     // (index << 32) | generation, -2 a value that is not an InstanceId
     // (K2's iids rule: the sphere tier). obj_deleted: 1 once
-    // objects._mark_deleted marked the object gone (THE GONE-OBJECT RULE;
+    // object_mark_gone marked the object gone (THE GONE-OBJECT RULE;
     // the `__dict__["_deleted"]` key stays for Python readers).
     // obj_eligible: K4's verdict (native_combat.k4_update), 1 while the
     // object is in damage_eligibility's eligible set.

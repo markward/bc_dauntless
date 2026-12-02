@@ -23,7 +23,7 @@
 //          all (else None, never gone). Gone = the ship's Object row says
 //          `obj_deleted`, or -- for any object the row does not say so of,
 //          a row-less one or a row made after the mark (A+B review carry)
-//          -- its `__dict__["_deleted"] is True` (objects._mark_deleted
+//          -- its `__dict__["_deleted"] is True` (object_mark_gone
 //          writes both). No Python frame runs (our design: a state read;
 //          a patched `_owning_ship` is not seen).
 //   DELIVER  under the "delivery" native context (native_context.h): the

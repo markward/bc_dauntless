@@ -37,6 +37,7 @@ from engine.appc.subsystems import iter_subsystems  # noqa: E402
 from engine.core import loop as game_loop  # noqa: E402
 from tests.helpers import bc_assets, headless_mission  # noqa: E402
 from tests.helpers import event_posts  # noqa: E402
+from tests.helpers.effect_operands import OPERANDS  # noqa: E402
 
 STAGE_KINDS = ("SHIELD_CROSS", "BATTERY_CROSS", "BREACH", "DECLOAK",
                "CLOAK_DONE", "REPAIR_CANNOT", "REPAIR_DONE")
@@ -70,7 +71,7 @@ def _h_of(obj):
 def _post(kind, *ops):
     """A kernel-shaped entry, typed by the kind's frozen layout."""
     k = getattr(eq, kind)
-    _h.combat_effect_post_typed(k, eq.OPERANDS[k], *ops)
+    _h.combat_effect_post_typed(k, OPERANDS[k], *ops)
 
 
 def _breach_log(kinds=("BREACH", "ZERO_CROSS")):
@@ -227,8 +228,7 @@ def test_entry_for_a_deleted_ship_is_skipped(monkeypatch):
     ship.SetShieldSubsystem(gen)
     ship.SetPowerSubsystem(plant)
     def first(w, old, new, body):
-        from engine.appc import objects
-        objects._mark_deleted(ship)     # THE GONE-OBJECT RULE's one marker
+        _h.object_mark_gone(ship)     # THE GONE-OBJECT RULE's one marker
     _h.watcher_set_fire_observer(first)    # the watcher's C walk (20-W)
     calls = _breach_log(kinds=("BREACH",))
     _post("SHIELD_CROSS", _h_of(gen), 0, 0.6, 0.4)

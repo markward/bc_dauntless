@@ -493,8 +493,9 @@ void hit_spawn_body(py::handle position, py::handle normal, py::handle severity,
 }
 
 // shockwaves.spawn(center, max_radius, lifetime, pSet) for a C caller (Stage
-// 9+10 Task C3: warp_core_breach.detonate): the values already converted, the
-// set as its row handle (-1 None, -2 no row), the tint white (None).
+// 9+10 Task C3: the breach's detonate, dq_breach_detonate): the values already
+// converted, the set as its row handle (-1 None, -2 no row), the tint white
+// (None).
 void shockwave_spawn(const std::array<double, 3>& center, double max_radius,
                      double lifetime, std::int64_t set) {
     Shockwave s;

@@ -97,7 +97,7 @@ struct NebulaSession {
         refusals{};
 };
 
-// ENV_DAMAGE_EVENT_HZ (nebula_runtime.py): the environment event's rate.
+// The environment event's rate (no Python twin since hygiene Task 5).
 constexpr double kEnvDamageEventHz = 16.0;
 
 // One NebulaTracker.update over `members` (a set's, in `_objects` order).

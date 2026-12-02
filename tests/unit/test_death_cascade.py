@@ -259,7 +259,7 @@ def _seeded(seed=7):
 def test_blast_scale_follows_the_tier_table():
     """60% small (0.7-1.0), 30% larger (1.0-1.6), 10% big (1.8-2.6)."""
     rand = _seeded()
-    ms = [death_cascade.roll_blast_scale(rand) for _ in range(20000)]
+    ms = [_h.death_roll_blast_scale(rand) for _ in range(20000)]
     small = sum(1 for m in ms if 0.7 <= m < 1.0) / len(ms)
     mid = sum(1 for m in ms if 1.0 <= m <= 1.6) / len(ms)
     big = sum(1 for m in ms if 1.8 <= m <= 2.6) / len(ms)
@@ -495,7 +495,7 @@ def test_the_final_barrage_builds_in_the_scope_and_plays_outside(monkeypatch):
     log = _scope_recording_effects(monkeypatch)
     ship = FakeShip()
     ship._set.GetEffectRoot = lambda: None
-    death_cascade._fire_final(ship)
+    _h.death_fire_final(ship)
     built = [inside for what, inside in log if what.endswith("built")]
     played = [inside for what, inside in log if what.endswith("played")]
     assert built and all(built), log

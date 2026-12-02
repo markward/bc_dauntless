@@ -493,7 +493,7 @@ int b_zero_cross(PyObject* ops) {
 }
 
 // SPLASH(ship): the death splash's delivery (death_native.h THE THROES,
-// raise-safe), a C call: a patched ship_death.deliver_splash is never called.
+// raise-safe), a C call (death_deliver_splash has no Python name).
 int b_splash(PyObject* ops) {
     if (need(ops, 1, "SPLASH") < 0) return -1;
     return death::deliver_splash(op(ops, 0));

@@ -73,7 +73,7 @@ can hold a stock ConditionTimer and ConditionAttacked).
 
 WHAT A PORT CHANGES: the table reads (:func:`tables`), the walks
 (:func:`tick`) and the spies (:func:`install`). C1's walk calls C only:
-the blast, ``ship_death._broadcast_destroyed`` / ``_remove`` since Task 12
+the blast, the ET_OBJECT_DESTROYED broadcast / ``_remove`` since Task 12
 slice 3d, ``dev_mode.log_swallowed`` since Ruling OVR-1 slice 4c, the final
 barrage since slice 4d and ``ai_teardown.release_tree`` since slice 4e-ii
 (which SetAI / ClearAI and tear_down call too), each observed at its

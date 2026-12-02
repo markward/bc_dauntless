@@ -156,15 +156,15 @@ PUFFS_MAX = _h.DEATH_PUFFS_MAX  # (5) vary between small pops and fuller bursts
 # rand=None) (DEATH_BLAST_SPACING_UNIT x rand(DEATH_BLAST_SPACING_STEPS), at
 # most DEATH_MAX_BLASTS), begin(ship, duration, rand=None) (the plan
 # ship_death.begin hands the walk),
-# roll_blast_scale(rand) (two draws against BLAST_SIZE_TIERS, read at use)
-# and _fire_blast(ship, sound_ok, rand=None) (one blast: the damage roll
-# first, the point, the size, AddDamage under the hole scale, then this
-# module's _debris_explosion / _light / _death_sound by name; raise-safe).
-# `rand` None is BC's stream (the C GetRandomNumber).
+# the blast scale (death_roll_blast_scale(rand), no Python name: two draws
+# against BLAST_SIZE_TIERS, read at use) and _fire_blast(ship, sound_ok,
+# rand=None) (one blast: the damage roll first, the point, the size, AddDamage
+# under the hole scale, then this module's _debris_explosion / _light /
+# _death_sound by name; raise-safe). `rand` None is BC's stream (the C
+# GetRandomNumber).
 roll_duration = _h.death_roll_duration
 plan = _h.death_plan
 begin = _h.death_begin_plan
-roll_blast_scale = _h.death_roll_blast_scale
 _fire_blast = _h.death_fire_blast
 
 
@@ -173,8 +173,8 @@ _fire_blast = _h.death_fire_blast
 # fresh points, two more above the MEDIUM effect level, built in the
 # presentation scope and played outside it, then this module's _tune /
 # _light / _death_sound by name; raise-safe ("death cascade final barrage").
-# The death walk calls the C function; this name is its binding.
-_fire_final = _h.death_fire_final
+# The death walk calls the C function; its binding is
+# _dauntless_host.death_fire_final (no Python name).
 
 
 def _debris_explosion(ship, point, size, rand=None) -> None:

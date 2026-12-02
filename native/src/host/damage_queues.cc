@@ -530,8 +530,7 @@ struct BreachHooks {
             return 0;
         }
         // The C detonate, called directly (Ruling OVR-1 option A; fix round
-        // 2 F4c): a patch of warp_core_breach.detonate is seen by Python
-        // callers only.
+        // 2 F4c; the binding dq_breach_detonate has no Python name).
         dq::detonate(ship, si);
         return 0;
     }

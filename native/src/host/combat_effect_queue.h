@@ -112,8 +112,8 @@ enum class EffectKind : int {
     // minus nesting. Unlike the weapon kinds they are queued in both switch
     // states and, outside the tick scope, held for the next BOUNDARY
     // (effect_queue.boundary), never delivered by a session's end. Their
-    // operand layouts are FROZEN (effect_kind_operands; effect_queue.py's
-    // OPERANDS and *_FIELDS name each operand):
+    // operand layouts are FROZEN (effect_kind_operands; the tests'
+    // effect_operands.py OPERANDS and *_FIELDS name each operand):
     COND_WATCH,          // RIDD (subsystem, which CondWatch, old, new)
                          //  crossed checks
     SUBSYS_EVENT,        // RI (subsystem, which SubsysEvent)
