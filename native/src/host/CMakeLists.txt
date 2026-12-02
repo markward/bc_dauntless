@@ -25,6 +25,10 @@ set(HOST_BINDINGS_SOURCES
     k0_charging_bindings.cc
     roster_bindings.cc
     collision_bindings.cc
+    defensive_cloak_bindings.cc
+    warp_state_bindings.cc
+    environment_bindings.cc
+    sensor_kernel_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

@@ -643,6 +643,16 @@ _SCOPE_FILE = {n: f for f, names in (
         "combat_coll_reset_frame_skips", "combat_coll_set_disabled",
         "combat_coll_set_on", "combat_coll_set_overlay",
         "combat_coll_set_pieces")),
+    ("defensive_cloak_bindings.cc", (
+        "combat_defensive_cloak_step",)),
+    ("warp_state_bindings.cc", (
+        "combat_warp_states_step",)),
+    ("environment_bindings.cc", (
+        "combat_nebula_step", "combat_radiation_step")),
+    ("sensor_kernel_bindings.cc", (
+        "combat_sensor_reset_skip_counts", "sensor_kernel_can_detect",
+        "sensor_kernel_latch_restore", "sensor_kernel_occ_blocked",
+        "sensor_kernel_set_latched", "combat_memo_clear")),
 ) for n in names}
 _MAIN_FIRST_LAMBDAS = tuple((_SCOPE_FILE.get(n, "host_bindings.cc"), n) for n in (
     "combat_k0_next", "combat_k1_next", "combat_k2_next", "combat_k3_begin",
