@@ -932,7 +932,10 @@ void park_refs_body(PyObject* o, const Row& live, Row& parked) {
         Ref t(PyList_AsTuple(members));
         reread_dict(o, d, retired);  // after the allocations, which may collect
         if (d) PyDict_SetItem(d.get(), n.consumers_unnamed, members);
-        reread_dict(o, d, retired);  // the old side list's drop may run Python
+        // Read again: the store may drop a side list `side` does not hold
+        // (the entry of a dict the collection above put in place), and
+        // that drop may run Python. `side`'s own list drops at exit.
+        reread_dict(o, d, retired);
         if (d && t) PyDict_SetItem(d.get(), n.consumers_keep, t.get());
     }
     Py_XDECREF(members);

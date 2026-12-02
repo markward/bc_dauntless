@@ -855,12 +855,18 @@ def test_park_holds_the_consumers_entries_across_its_list_allocation(entry):
             self.me = self      # a cycle: only a collection finalises it
 
         def __del__(self):
+            # The entry's holders as it is dropped: the dict, `v`, the
+            # call's argument, and the park's `side` / `kept` hold once
+            # the park has read it. Without that last one the collection
+            # ran before the read, and the keep case would pass anyway
+            # (its members rebuilt from the consumer's row).
+            v = ship.__dict__.get(name)
+            state["refs"] = sys.getrefcount(v) if v is not None else 0
             state["dropped"] = ship.__dict__.pop(name, None) is not None
 
     def hook():
         # Run during the target keep's store, before the consumers: the
         # garbage made, then the next allocation (the members list) collects.
-        state["hold"] = [[i] for i in range(200)]
         _DropsTheEntry()
         gc.set_threshold(1)
         gc.enable()
@@ -880,8 +886,8 @@ def test_park_holds_the_consumers_entries_across_its_list_allocation(entry):
         gc.set_threshold(*threshold)
         if was_enabled:
             gc.enable()
-        state.pop("hold", None)
     assert state.get("dropped") is True
+    assert state.get("refs") == 4, "dropped before the park held it"
     assert _h.handle_of(ship) is None
     assert ship.__dict__.get("_powered_consumers_keep") == (consumer,)
     assert ship.__dict__.get("_powered_consumers_unnamed") == [consumer]
