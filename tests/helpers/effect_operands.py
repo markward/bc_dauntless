@@ -45,6 +45,31 @@ OPERANDS = {
 }
 
 
+#: HIT_PRESENT's operands, in order (hit_present_operands below; the native
+#: body's decode, hit_present.h): points spelled as xyz behind a presence
+#: flag. test_damage_entry_contract.py and test_damage_effect_queue.py read
+#: it.
+HIT_PRESENT_FIELDS = (
+    "ship", "source", "has_instances",
+    "point_x", "point_y", "point_z",
+    "has_normal", "normal_x", "normal_y", "normal_z",
+    "damage", "subsystem",
+    "absorbed_shields", "absorbed_subsystem", "absorbed_hull",
+    "sub_transition", "weapon_type", "radius",
+    "persist_decal", "allow_structural_wear",
+    "has_shield_point", "shield_point_is_point",
+    "shield_point_x", "shield_point_y", "shield_point_z",
+    "has_tangent", "tangent_x", "tangent_y", "tangent_z",
+    "has_decal_radius", "decal_radius", "decal_dent", "single_impact",
+    "has_shield_radius", "shield_radius")
+#: WEAPON_HIT's operands, in order: the WeaponHitEvent combat.apply_hit
+#: posts (weapon_hit_operands below).
+WEAPON_HIT_FIELDS = (
+    "ship", "source", "damage", "hit_x", "hit_y", "hit_z",
+    "has_normal", "normal_x", "normal_y", "normal_z", "radius",
+    "subsystem", "weapon_type", "is_hull_hit")
+
+
 def _xyz(p):
     return (0.0, 0.0, 0.0) if p is None else (float(p.x), float(p.y),
                                                float(p.z))

@@ -4,6 +4,7 @@ import json
 import pytest
 
 from engine.planets import atmosphere as atmo
+from tests.helpers.planet_stems import STOCK_STEMS
 
 
 def _write(tmp_path, monkeypatch, data):
@@ -16,18 +17,6 @@ def _write(tmp_path, monkeypatch, data):
 
 GAS = {"color": "#FF9A96", "thickness": 0.06, "density": 1.4, "limb": 1.0}
 
-# The 31 stock planet NIF stems the shipped catalogue (native/assets/planets/
-# atmospheres.json) must cover. test_planet_surface_catalogue.py reads it too.
-STOCK_STEMS = (
-    "pinkgasplanet", "bluewhitegasplanet", "tangasplanet", "gasgiant",
-    "greenpurpleplanet", "purpleplanet", "purplewhiteplanet", "aquaplanet", "planet",
-    "brownblueplanet", "snowplanet", "greenplanet", "slimegreenplanet",
-    "bluegrayplanet", "bluetanplanet", "turquoiseplanet", "brightgreenplanet",
-    "earth", "lavenderplanet",
-    "bluerockyplanet", "brownplanet", "dryplanet", "iceplanet", "redplanet",
-    "sulfurplanet", "rootbeerplanet", "redswirlplanet",
-    "moon", "rockyplanet", "grayplanet", "tanplanet",
-)
 
 
 def test_nif_stem_casefolds_and_drops_extension():

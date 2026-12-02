@@ -5,7 +5,7 @@ import pytest
 
 from engine.planets import atmosphere as atmo
 from engine.planets import surface as surf
-from tests.unit.test_planet_atmosphere_catalogue import STOCK_STEMS
+from tests.helpers.planet_stems import STOCK_STEMS
 
 
 @pytest.fixture

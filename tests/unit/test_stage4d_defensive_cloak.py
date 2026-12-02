@@ -824,16 +824,9 @@ def test_start_and_stop_cloaking_are_unchanged():
 def test_the_tunables_are_the_header_constants():
     """The five tunables, as the step's constants in defensive_cloak.h, keep
     the values the controller was designed with (spec 2026-07-07 cloak
-    survival; the Python twins were deleted in hygiene Task 5)."""
-    import pathlib
-    import re
-    root = pathlib.Path(__file__).resolve().parents[2]
-    text = (root / "native" / "src" / "combat" / "include" / "dauntless" /
-            "combat" / "defensive_cloak.h").read_text()
-
-    def const(name):
-        return float(re.search(r"constexpr double %s = ([0-9.]+);" % name,
-                               text).group(1))
+    survival; the Python twins were deleted in hygiene Task 5). The other
+    cloak tests read them through the same helper."""
+    from tests.helpers.defensive_cloak_tunables import header_constant as const
     assert const("kCloakHullThreshold") == 0.35      # hide below
     assert const("kFitToFightThreshold") == 0.70     # re-engage at/above
     assert const("kReentryReserveFraction") == 0.5   # of the backup limit

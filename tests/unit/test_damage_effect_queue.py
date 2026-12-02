@@ -38,9 +38,8 @@ from engine.appc.subsystems import (HullSubsystem, PowerSubsystem,  # noqa: E402
 from tests.helpers.subsystem_stage import tick_subsystem
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import event_posts  # noqa: E402
-from tests.unit.test_damage_entry_contract import (  # noqa: E402
-    HIT_PRESENT_FIELDS, WEAPON_HIT_FIELDS)
-from tests.helpers.effect_operands import OPERANDS
+from tests.helpers.effect_operands import (HIT_PRESENT_FIELDS, OPERANDS,
+                                          WEAPON_HIT_FIELDS)
 
 DAMAGE_KINDS = ("COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
                 "SPLASH", "HIT_PRESENT", "WEAPON_HIT")

@@ -14,9 +14,8 @@ from engine.appc.ai import ArtificialIntelligence
 from engine.appc.subsystems import CloakingSubsystem, HullSubsystem, PowerSubsystem
 from engine.appc.properties import PowerProperty
 from tests.helpers import ai_fields
-
 # The native step's re-engage threshold (defensive_cloak.h kFitToFightThreshold).
-FIT_TO_FIGHT_THRESHOLD = 0.70
+from tests.helpers.defensive_cloak_tunables import FIT_TO_FIGHT_THRESHOLD
 
 
 class _InertAI(ArtificialIntelligence):

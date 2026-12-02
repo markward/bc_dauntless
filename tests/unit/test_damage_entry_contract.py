@@ -45,7 +45,8 @@ from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import event_posts  # noqa: E402
 from tests.helpers import contract_vectors as cv  # noqa: E402
 from tests.helpers import fight_vectors as fv  # noqa: E402
-from tests.helpers.effect_operands import OPERANDS
+from tests.helpers.effect_operands import (HIT_PRESENT_FIELDS, OPERANDS,
+                                          WEAPON_HIT_FIELDS)
 
 _PY_TYPES = {"D": float, "I": int, "B": bool}
 
@@ -59,28 +60,6 @@ CODE_NAMES = (
     "HIT_WEAPON_TRACTOR", "HIT_WEAPON_COLLISION",
     "WEAPON_HIT_NON_WEAPON", "WEAPON_HIT_PHASER", "WEAPON_HIT_TORPEDO",
     "WEAPON_HIT_TRACTOR_BEAM")
-# HIT_PRESENT's operands, in order (tests/helpers/effect_operands.py
-# hit_present_operands; the native body's decode, hit_present.h): points
-# spelled as xyz behind a presence flag. test_damage_effect_queue.py reads it from here too.
-HIT_PRESENT_FIELDS = (
-    "ship", "source", "has_instances",
-    "point_x", "point_y", "point_z",
-    "has_normal", "normal_x", "normal_y", "normal_z",
-    "damage", "subsystem",
-    "absorbed_shields", "absorbed_subsystem", "absorbed_hull",
-    "sub_transition", "weapon_type", "radius",
-    "persist_decal", "allow_structural_wear",
-    "has_shield_point", "shield_point_is_point",
-    "shield_point_x", "shield_point_y", "shield_point_z",
-    "has_tangent", "tangent_x", "tangent_y", "tangent_z",
-    "has_decal_radius", "decal_radius", "decal_dent", "single_impact",
-    "has_shield_radius", "shield_radius")
-# WEAPON_HIT's operands, in order: the WeaponHitEvent combat.apply_hit
-# posts (tests/helpers/effect_operands.py weapon_hit_operands).
-WEAPON_HIT_FIELDS = (
-    "ship", "source", "damage", "hit_x", "hit_y", "hit_z",
-    "has_normal", "normal_x", "normal_y", "normal_z", "radius",
-    "subsystem", "weapon_type", "is_hull_hit")
 
 
 @pytest.fixture(autouse=True)

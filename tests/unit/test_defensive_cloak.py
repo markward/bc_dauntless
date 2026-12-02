@@ -10,15 +10,11 @@ from engine.appc import defensive_cloak
 from engine.appc.defensive_cloak import (
     tick_defensive_cloak, is_defensive, reset_defensive_cloak_state,
 )
-
-# The native step's tunables (native/src/combat/include/dauntless/combat/
-# defensive_cloak.h): kCloakHullThreshold, kFitToFightThreshold,
-# kReentryReserveFraction, kTimeoutS, kCooldownS.
-CLOAK_HULL_THRESHOLD = 0.35
-FIT_TO_FIGHT_THRESHOLD = 0.70
-CLOAK_REENTRY_RESERVE_FRACTION = 0.5
-DEFENSIVE_CLOAK_TIMEOUT_S = 60.0
-DEFENSIVE_CLOAK_COOLDOWN_S = 60.0
+# The native step's tunables (defensive_cloak.h).
+from tests.helpers.defensive_cloak_tunables import (
+    CLOAK_HULL_THRESHOLD, CLOAK_REENTRY_RESERVE_FRACTION,
+    DEFENSIVE_CLOAK_COOLDOWN_S, DEFENSIVE_CLOAK_TIMEOUT_S,
+    FIT_TO_FIGHT_THRESHOLD)
 
 
 def _reset():
