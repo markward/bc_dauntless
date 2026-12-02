@@ -2075,7 +2075,6 @@ def _clip_duration(renderer, rel_path) -> float:
 
 
 # v1 ship-gate selections — Task 25 pins these from the pick_*.py scan results.
-SHIP_GATE_MISSION = "Custom.Tutorial.Episode.M2Objects.M2Objects"
 DEFAULT_TEXTURE_SEARCH = "data/Models/SharedTextures/FedShips/High"
 DEFAULT_PLANET_TEXTURE_SEARCH = "data/Models/Environment"
 
@@ -11385,7 +11384,7 @@ def run(mission_name: Optional[str] = None,
     Mission resolution: an explicit ``mission_name`` argument loads that single
     mission (byte-for-byte the existing path); with no mission name the host
     boots the REAL SDK QuickBattle entry cascade to an auto-started player-only
-    battle. ``SHIP_GATE_MISSION`` is still available to callers that pass it.
+    battle.
 
     Debug knobs (env vars):
       OPEN_STBC_HOST_HEADLESS=1     — hide the window (used by tests).
@@ -11401,8 +11400,7 @@ def run(mission_name: Optional[str] = None,
     # No mission name => boot the REAL SDK QuickBattle entry cascade (auto-start
     # player-only battle). A caller that passes an explicit mission_name (the
     # test harness, dev mission picker, every existing mission) keeps the
-    # single-mission path byte-for-byte. SHIP_GATE_MISSION stays available for
-    # callers that want it explicitly.
+    # single-mission path byte-for-byte.
     # DAUNTLESS_MISSION picks the boot mission when the caller passed none.
     # dauntless.exe's main() calls run() with no arguments, so without this
     # there is no way to launch the binary into anything but QuickBattle --
