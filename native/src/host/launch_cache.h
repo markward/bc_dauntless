@@ -38,8 +38,8 @@
 // object; through the object resolved, never a fresh sys.modules lookup).
 //
 // THE DOORS (each refuses off the main thread FIRST, store_offmain.h
-// require_main, RuntimeError "<door>: off the main thread", before any
-// read or write; CPA-53):
+// require_main's RuntimeError naming the door, before any read or write;
+// CPA-53):
 //   launch_push_pulse(bank)       a pulse cannon's module, module_ok, then
 //                                 launch_speed and lifetime (each only while
 //                                 the bank still has its row); the window

@@ -200,7 +200,8 @@ void install_dump(py::module_& m) {
                   // (Mirror::clear): its slot-0 launch module stays with it.
                   k1_launch_modules_clear(/*keep_properties=*/true);
               },
-              "Drop every row (tests only; rows normally live as long as their "
+              "Drop every row (tests only, through the test-only "
+              "native_combat._unconfigure; rows normally live as long as their "
               "Python object). A property template's record is not a row: it "
               "stays (mirror.h THE NATIVE PROPERTY OBJECT).");
         m.def("combat_epoch", [] { return cb::mirror().epoch(); });

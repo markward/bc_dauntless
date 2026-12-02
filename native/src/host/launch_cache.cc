@@ -733,21 +733,24 @@ void install(py::module_& m) {
     m.def("launch_push_pulse", [](py::handle bank) { push_pulse(bank.ptr()); },
           py::arg("bank"),
           "A pulse cannon's projectile module, module_ok, launch_speed and lifetime into its "
-          "row (native_combat.push_pulse_params; launch_cache.h).");
+          "row (the deleted native_combat.push_pulse_params; the row register and "
+          "PulseWeapon.SetProperty call the C directly; launch_cache.h).");
     m.def("launch_push_ammo", [](py::handle ammo) { push_ammo(ammo.ptr()); }, py::arg("ammo"),
           "native_combat.push_ammo_launch (its alias): an ammo type's launch, its script's "
           "cached first (launch_cache.h).");
     m.def("launch_push_slot0", [](py::handle prop) { push_slot0(prop.ptr()); },
           py::arg("prop"),
           "A weapon system template's slot-0 launch, its script's cached first, into its "
-          "record (native_combat.push_slot0_launch; launch_cache.h).");
+          "record (the deleted native_combat.push_slot0_launch; SetTorpedoScript(0, ...) "
+          "calls the C directly; launch_cache.h).");
     m.def("launch_mark_stale", [] { mark_stale(); },
           "native_combat.mark_pulse_stale (its alias): THE P6 WINDOW opened.");
     m.def("launch_refresh_stale", [] { refresh_stale(); },
           "native_combat.refresh_stale_pulse_params (its alias): the window closed with every "
           "built bank, ammo type and reachable template re-read.");
     m.def("launch_refresh_stale_launches", [] { refresh_stale_launches(); },
-          "The K1 entry's refresh (native_combat._refresh_stale_launches): the window closed, "
+          "The K1 entry's refresh (the deleted native_combat._refresh_stale_launches; the "
+          "kernel session's entry calls the C directly): the window closed, "
           "then every pulse module no longer sys.modules' re-read and its cannons re-pushed.");
     m.def("launch_close_window", [] { close_window(); },
           "native_combat.reset's: the window closed with no resolve.");

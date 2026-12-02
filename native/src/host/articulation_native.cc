@@ -2801,7 +2801,7 @@ PyMethodDef kMethods[] = {
     {"part_pose_euler_to_matrix", cxx_errors::meth<&py_euler_to_matrix>(), METH_FASTCALL | METH_KEYWORDS,
      "euler_to_matrix(rx, ry, rz): R = Rz . Ry . Rx, degrees (part_pose.py)."},
     {"part_pose_matrix_to_euler", cxx_errors::meth<&py_matrix_to_euler>(), METH_O,
-     "matrix_to_euler(R): its inverse, degrees (part_pose.py)."},
+     "matrix_to_euler(R): euler_to_matrix's inverse, degrees (no Python name)."},
     {"part_pose_from6", cxx_errors::meth<&py_pose_from6>(), METH_O, "pose_from6(p6) (part_pose.py)."},
     {"part_pose_to6", cxx_errors::meth<&py_pose_to6>(), METH_O, "pose_to6(pose) (part_pose.py)."},
     {"part_pose_apply", cxx_errors::meth<&py_apply>(), METH_FASTCALL | METH_KEYWORDS,
@@ -2834,7 +2834,8 @@ PyMethodDef kMethods[] = {
     {"art_set_dev_override", cxx_errors::meth<&py_set_dev_override>(), METH_O, "set_dev_override(state)."},
     {"art_dev_override", cxx_errors::meth<&py_dev_override>(), METH_NOARGS, "dev_override()."},
     {"art_dev_override_code", cxx_errors::meth<&py_dev_override_code>(), METH_NOARGS,
-     "The dev override as the mirror's global holds it (-1: none)."},
+     "The dev override's state index (-1: none): this module's C global, which "
+     "push_dev_override copies into the mirror's art_dev_override global."},
     {"art_leaf", cxx_errors::meth<&py_leaf>(), METH_O, "art_leaf(ship): the ship's leaf as written, or None."},
     {"art_set_leaf", cxx_errors::meth<&py_set_leaf>(), METH_FASTCALL,
      "art_set_leaf(ship, leaf): the ship's leaf (None: not resolved)."},
