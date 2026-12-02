@@ -9,8 +9,6 @@ test_vec_tuple_refusals, test_ids_refusals, test_slot_map_refusals_and_
 round_trip) and OwnedFloatList's `_floats` rule. Before this, a 3-number
 colour was taken and read None, a "1" component was taken, a float list of
 strs raised ValueError, an id or slot of 2**70 leaked OverflowError."""
-import re
-
 import pytest
 
 import App
@@ -264,9 +262,8 @@ def test_off_the_main_thread_a_bad_value_is_the_thread_s_refusal(make, name,
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match=re.escape("subsystem_set_members: off the "
-                                           "main thread; nothing was "
-                                           "written")):
+                           match=main_thread.refusal(
+                               type(sub).__name__ + ".subsystem_set_members")):
             _sm.put(sub, **{name: bad})
     assert _h.setter_refusals() == before
 
@@ -326,9 +323,8 @@ def test_off_the_main_thread_no_value_is_converted(arm):
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match=re.escape("subsystem_set_members: off the "
-                                           "main thread; nothing was "
-                                           "written")):
+                           match=main_thread.refusal(
+                               type(sub).__name__ + ".subsystem_set_members")):
             _sm.put(sub, **{name: value})
     assert ran == []
     assert _read(sub, name) == before

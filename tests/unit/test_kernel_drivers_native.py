@@ -200,6 +200,12 @@ OFF_MAIN = [
      lambda: _h.test_set_row_put(_armed_profiles.set, set_in_manager=7)),
     ("combat_k1_clear_depleted",
      lambda: _h.combat_k1_clear_depleted(_h.handle_of(_armed_facts.bank))),
+    # (Task 5 slice 5H: the twin in test_sub_members_refusals.py, folded in
+    # now that its refusal has the one shape) the subsystem record's
+    # TEST-ONLY raw writer, its door the record's <Type>.<method>: the
+    # armed latch (_facts_read) would read False.
+    ("PhaserBank.subsystem_set_members",
+     lambda: _h.subsystem_set_members(_armed_facts.bank, _depleted=False)),
     # (T20 slice 20-J) the collision step's refusal counters' reset, and
     # THE OFF-MAIN QUEUE's TEST-ONLY apply observer.
     ("combat_coll_reset_refusals", lambda: _h.combat_coll_reset_refusals()),
@@ -1060,7 +1066,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^%s: off the main thread" % door):
+                           match=main_thread.refusal(door)):
             call()
     after_writers = _writers_read()
     tractor_calls = _h.combat_compute_take(_h.TIMER_TRACTORS)[1]
@@ -1386,7 +1392,7 @@ def test_a_feed_door_checks_the_thread_before_configure(door, call):
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^%s: off the main thread" % door):
+                           match=main_thread.refusal(door)):
             call()
 
 
