@@ -14,9 +14,8 @@
 namespace transform_bindings {
 // transform_alloc, transform_free, transform_get_position,
 // transform_set_position, transform_get_rotation, transform_set_rotation,
-// then store_offmain::install (is_main_thread, main_thread_ident,
-// test_set_main_ident, transform_offmain_*; it captures the main thread's
-// ident).
+// then store_offmain::install (its bindings are listed in
+// store_offmain.h).
 void install_store(pybind11::module_& m);
 // transform_get_rotation_col, transform_get_positions.
 void install_reads(pybind11::module_& m);

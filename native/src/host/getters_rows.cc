@@ -392,8 +392,8 @@ PyObject* get_life_time(PyObject* self, PyObject*) {
 // at call time, as the body's IMPORT_NAME / LOAD_ATTR), else
 // `target.GetObjID()` (the one C function, object_ids.h obj_id).
 // Errors propagate. No override is looked for (the Appc contract). Our design: the native
-// weapon_too_dangerous loop (host_bindings.cc) calls it once per torpedo in
-// the target's set, as the SDK's Preprocessors.py:707 does.
+// weapon_too_dangerous loop (fire_script_bindings.cc) calls it once per
+// torpedo in the target's set, as the SDK's Preprocessors.py:707 does.
 PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
     static PyObject* s_app = nullptr;
     static PyObject* s_null_id = nullptr;

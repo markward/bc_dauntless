@@ -121,7 +121,6 @@ void install_begin(py::module_& m) {
         //       handle or -1, cx, cy, cz, radius, planet_instances value,
         //       hidden) -- the value as "iids"', hidden planet.IsHidden() as
         //       a bool ([])
-        auto k2_apply_ctx = &dauntless::host::kbind::k2_apply_ctx;
         m.def("combat_k2_kinds", [] {
             py::dict d;
             for (int i = 0; i < static_cast<int>(cb::K2Kind::kCount); ++i)

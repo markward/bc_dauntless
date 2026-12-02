@@ -338,9 +338,8 @@ namespace {
 // THE MAIN-THREAD RULE for the three entries below (CPA-53; the hygiene
 // phase's slice 1.2): main_first (host_bindings_shared.h), the first
 // statement, before the arity check and any conversion. native_combat's
-// callers defer an
-// off-main call before they reach the binding (OFF THE MAIN THREAD), so
-// only a direct off-main call is refused.
+// callers defer an off-main call before they reach the binding (OFF THE
+// MAIN THREAD), so only a direct off-main call is refused.
 // combat_dmg_set_condition(sub, value, killer, ship, ctx):
 // native_combat.set_condition(sub, value, killer, ship).
 PyObject* combat_dmg_set_condition(PyObject*, PyObject* const* args,

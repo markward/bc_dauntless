@@ -3,7 +3,7 @@
 // What a C reader of an App object's native state needs without running
 // Python: the object's combat-mirror row handle (the handle its native base
 // carries, native_base.h), the transform store's stale-handle error, and a fresh
-// TGMatrix3 to return. Shared by the native combat scans (host_bindings.cc,
+// TGMatrix3 to return. Shared by the native combat scans (kernel_bindings.cc,
 // where the handle readers were file-local until Stage 4b) and the C method
 // getters (method_getters.cc; native App layer Stage 4b, spec
 // docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md

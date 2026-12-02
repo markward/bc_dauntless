@@ -2,13 +2,13 @@
 //
 // THE DAMAGE FAMILY (damage_bindings.cc; C runtime phase 2 hygiene, Task 3
 // slice 3.2): native damage's helpers, THE FAST DAMAGE ENTRIES and THE
-// DAMAGE ENTRY. What the code left in host_bindings.cc uses (the kernel
-// bindings' bodies `kbind`, and the combat mirror scope: the subsystem
-// stage, combat_apply_hit, combat_damage_system, and the install of the
-// three combat_dmg_* registrations) is declared here; the types and
-// templates it needs are defined here whole. Global, as they were
-// (anonymous) in host_bindings.cc, so every moved and every remaining
-// reference resolves as before.
+// DAMAGE ENTRY. What other files use (the kernel bindings' bodies `kbind`,
+// kernel_bindings.cc; the subsystem stage, subsystem_stage_bindings.cc;
+// combat_apply_hit and combat_damage_system, effect_queue_bindings.cc; the
+// install of the three combat_dmg_* registrations, host_bindings.cc) is
+// declared here; the types and templates it needs are defined here whole.
+// File-private in host_bindings.cc until the Task 3 split; external now
+// (Task 5 narrows it).
 //
 // It carries template bodies: never include it from a
 // DAUNTLESS_HOST_EXACT_FP_SOURCES file (one COMDAT under two flag sets).
@@ -31,6 +31,8 @@
 #include "dauntless/combat/k2_beams.h"   // K2PulseCtx
 #include "dauntless/combat/mirror.h"     // Vec3
 
+// The alias the global-scope declarations below name (the family has no
+// namespace of its own to hold it until Task 5 narrows it).
 namespace py = pybind11;
 
 // The DamageOut buffers damage_run reuses: one per nesting depth (the

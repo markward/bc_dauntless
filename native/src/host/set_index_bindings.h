@@ -6,13 +6,13 @@
 // (`roster`), the AI roster's ship list (native_roster.h), the rock flag's
 // index copy (rocks_native.h), SDK set iteration (set_iteration.h), the set
 // index's C API (set_index.h) and an object's containing set (`cset`).
-// What other files' families use is declared here: SelectTarget's rating,
-// the kernel bindings' bodies, the transform store's install and the combat
-// mirror scope's per-system files (Task 3 slice 3.12), and the field
-// strength family (field_strength_bindings.cc). The types they need are
-// defined here whole. Global, as the namespaces were (anonymous) in
-// host_bindings.cc, so every moved and every remaining reference resolves as
-// before.
+// What other files' families use is declared here: the AI memo family
+// (ai_memo_bindings.cc), the kernel bindings' bodies (kernel_bindings.cc),
+// PYBIND11_MODULE's off-main SetContacts apply (host_bindings.cc), the
+// combat mirror scope's per-system files (Task 3 slice 3.12) and the
+// field strength family (field_strength_bindings.cc). The types they need
+// are defined here whole. File-private in host_bindings.cc until the Task 3
+// split; external now (Task 5 narrows it).
 //
 // It carries inline bodies (roster::Cursor, roster::Lazy): never include it
 // from a DAUNTLESS_HOST_EXACT_FP_SOURCES file (one COMDAT under two flag
@@ -33,10 +33,9 @@
 #include "gil_guard.h"   // DAUNTLESS_REQUIRE_GIL
 #include "dauntless/combat/set_index.h"
 
-namespace py = pybind11;
-
 // THE NATIVE SET INDEX (set_index_bindings.cc "The native set index").
 namespace si {
+namespace py = pybind11;   // Host's and the declarations' own (no header-scope alias)
 using Key = std::uintptr_t;
 
 struct Host {
@@ -72,6 +71,7 @@ void write_contacts(Host& h, py::handle set);
 // THE NATIVE ROSTERS (set_index_bindings.cc "The native rosters": the rules
 // a roster reads the index by).
 namespace roster {
+namespace py = pybind11;   // the cursors' own (no header-scope alias)
 
 enum class Kind : int {
     Ships = 0,

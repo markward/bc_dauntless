@@ -150,7 +150,7 @@ PyObject* object_init(PyObject* self, PyObject* kind);
 PyObject* set_object_named(PyObject* pset, PyObject* name);
 
 // `ObjectGroupWithInfo_Cast(o)`'s body (the target rating's priority read,
-// host_bindings.cc; checkpoint A sweep A8c-4, M20): `o` if it is an
+// ai_memo_bindings.cc; checkpoint A sweep A8c-4, M20): `o` if it is an
 // ObjectGroupWithInfo, else None. NEW, or nullptr.
 PyObject* with_info_cast(PyObject* o);
 

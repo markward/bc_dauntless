@@ -112,8 +112,9 @@ int offmain_drain();
 
 // The store's report over a table's arrays from `start`, appended to `out`,
 // with the GIL released (ComputeSite::ProxReport). Defined in
-// proximity_query_bindings.cc (released_compute: compute_release.h). False with a Python error set
-// (RuntimeError, or MemoryError) when the compute threw.
+// proximity_query_bindings.cc (released_compute: compute_release.h). False
+// with a Python error set (RuntimeError, or MemoryError) when the compute
+// threw.
 bool report_released(const std::uint32_t* anchors, const std::uint32_t* objects,
                      const double* r2, const std::uint8_t* want, std::size_t n,
                      std::size_t start, std::vector<std::uint32_t>& out);

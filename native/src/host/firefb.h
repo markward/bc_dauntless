@@ -9,7 +9,8 @@
 // answers. The two keys and the inline count() on each moved here whole,
 // unchanged (an inline function is defined where it is called); counts()
 // and native_counts() hold the one set of counters, defined in
-// k1_session_bindings.cc. A global namespace in host_bindings.cc already.
+// k1_session_bindings.cc. File-private in host_bindings.cc until the Task 3
+// split; external now (Task 5 narrows it).
 #pragma once
 
 #include <cstddef>

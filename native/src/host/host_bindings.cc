@@ -11,26 +11,15 @@
 
 #include "host_bindings.h"
 #include "aitree.h"
-#include "native_roster.h"
-#include "combat_effect_queue.h"
 #include "collision_stops.h"
-#include "combat_write_apply.h"
 #include "event_bus.h"
-#include "gil_guard.h"
-#include "app_rows.h"
 #include "instance_dict.h"
 #include "method_getters.h"
 #include "method_table.h"
 #include "proximity_pass.h"
 #include "set_members.h"
-#include "set_iteration.h"
 #include "refusals.h"
-#include "getters_internal.h"  // str_keys_only (cset::read)
 #include "native_context.h"
-#include "pyhelp.h"
-#include "kernel_session.h"
-#include "k1_sdk_routes.h"
-#include "callout.h"
 #include "kernel_drivers.h"
 #include "render_feeds.h"
 #include "launch_cache.h"
@@ -80,7 +69,6 @@
 #include "collision_doors.h"
 #include "combat_drain.h"
 #include "row_register.h"
-#include "store_offmain.h"
 #include "frames_rows.h"
 #include "vfx_bindings.h"
 #include "hit_present.h"
@@ -100,21 +88,13 @@
 #include "render_reconcile.h"
 #include "audio_attach.h"
 #include "contacts_refresh.h"
-#include "is_type_of.h"
 #include "geometry_type_bindings.h"
 #include "damage_bindings.h"
-#include "compute_release.h"
 #include "ai_memo_bindings.h"
 #include "fire_script_bindings.h"
-#include "typefacts.h"
 #include "proximity_query_bindings.h"
 #include "set_index_bindings.h"
-#include "firefb.h"
-#include "startfire.h"
-#include "owned.h"
-#include "k1session.h"
 #include "k1_session_bindings.h"
-#include "k1_step.h"
 #include "kernel_bindings.h"
 #include "render_host_state.h"
 #include "field_strength_bindings.h"
@@ -154,44 +134,10 @@
 #include <structmember.h>
 #include <pybind11/stl.h>
 #include <audio/python_binding.h>
-#include "dauntless/combat/ai_avoid.h"
-#include "dauntless/combat/ai_rating.h"
-#include "dauntless/combat/ai_fire.h"
-#include "dauntless/combat/beam_feed.h"
-#include "dauntless/combat/torpedo_feed.h"
-#include "dauntless/combat/beam_geometry.h"
 #include "dauntless/combat/beam_trace.h"
-#include "dauntless/combat/damage.h"
-#include "dauntless/combat/fire_gates.h"
-#include "dauntless/combat/field_strength.h"
-#include "dauntless/combat/k0_charging.h"
-#include "dauntless/combat/k1_fire_control.h"
-#include "dauntless/combat/k2_beams.h"
-#include "dauntless/combat/k3_projectiles.h"
-#include "dauntless/combat/k4_eligibility.h"
 #include "dauntless/combat/mirror.h"
-#include "dauntless/combat/nebula_density.h"
-#include "dauntless/combat/profile_eval.h"
-#include "dauntless/combat/projectile_geometry.h"
-#include "dauntless/combat/py_math.h"
-#include "dauntless/combat/sensor_detect.h"
-#include "dauntless/combat/set_index.h"
-#include "dauntless/combat/impulse.h"
-#include "dauntless/combat/motion_step.h"
 #include "dauntless/combat/published_poses.h"
 #include "dauntless/combat/render_feed.h"
-#include "dauntless/combat/articulation_step.h"
-#include "dauntless/combat/subsystem_step.h"
-#include "dauntless/combat/nebula_track.h"
-#include "dauntless/combat/radiation_step.h"
-#include "dauntless/combat/defensive_cloak.h"
-#include "dauntless/combat/warp_in_step.h"
-#include "dauntless/combat/tractor_force.h"
-#include "dauntless/combat/collision_frames.h"
-#include "dauntless/combat/collision_geometry.h"
-#include "dauntless/combat/collision_step.h"
-#include "dauntless/combat/collision_store.h"
-#include "dauntless/combat/weapon_geometry.h"
 #include "dauntless/interp_buffer.h"
 #include "dauntless/transform_store.h"
 #include "platform/relaunch.h"
@@ -339,8 +285,6 @@
 static std::string g_frame_png_path;
 
 namespace py = pybind11;
-// THE GUARD (cxx_errors.h): every raw entry below registers through it.
-namespace cxx_errors = ::dauntless::host::cxx_errors;
 
 // Toggle for the HDR resolve pass. Defined in frame.cc (librenderer).
 // Forward-declared here (before the anonymous namespace) so frame() inside
@@ -618,6 +562,8 @@ std::vector<renderer::TorpedoDescriptor>   g_torpedoes;
 namespace {
 std::unique_ptr<renderer::TorpedoPass>     g_torpedo_pass;
 }  // namespace
+// (Outside the anonymous namespace since Task 3 slice 3.1: the kernel
+// bindings write these feeds, render_host_state.h.)
 // Full-replace per-frame dynamic-light list (Task 10). Empty in production
 // until Task 11 wires a real emitter (torpedo glow); consumed only by the
 // Space-pass opaque submit below.
@@ -3360,9 +3306,9 @@ static void apply_glow_impulse(scenegraph::InstanceId id, int region_index,
 // Python's float arguments. `log`, a list or None: one tuple per op, in
 // engine.renderer's argument order (the differential's record).
 void apply_glow_ops(const std::vector<dauntless::combat::GlowOp>& ops,
-                           const std::vector<scenegraph::InstanceId>& ids,
-                           const std::vector<py::handle>& objs,
-                           const py::object& log) {
+                    const std::vector<scenegraph::InstanceId>& ids,
+                    const std::vector<py::handle>& objs,
+                    const py::object& log) {
     namespace cb = dauntless::combat;
     const bool record = !log.is_none();
     const cb::GlowTwins tw = cb::glow_twins();
@@ -3413,9 +3359,9 @@ void apply_glow_ops(const std::vector<dauntless::combat::GlowOp>& ops,
 // / interp_set_live bindings. ids[op.row] is the instance, objs[op.row] its
 // Python iid; `log` (a list, or None in production) gets one tuple per op.
 void apply_ship_ops(const std::vector<dauntless::combat::ShipOp>& ops,
-                           const std::vector<scenegraph::InstanceId>& ids,
-                           const std::vector<py::handle>& objs,
-                           const py::object& log) {
+                    const std::vector<scenegraph::InstanceId>& ids,
+                    const std::vector<py::handle>& objs,
+                    const py::object& log) {
     namespace cb = dauntless::combat;
     const bool record = !log.is_none();
     for (const cb::ShipOp& op : ops) {
@@ -4224,18 +4170,6 @@ BodyFramePoint to_body_frame(const scenegraph::Instance& inst,
 // 3.1).
 
 namespace {
-
-// ── Instance-dict reads (K0's and K2's scans) ─────────────────────────────
-// These scans run no Python bytecode and allocate nothing GC-tracked (a
-// GC-tracked allocation can run cyclic GC, whose finalizers free mirror
-// rows through THE DRAIN's defer_free): they never BUILD an
-// instance dict (k1_built_dict).
-
-// `o`'s instance dict, borrowed, if it already exists as a dict; nullptr
-// (no error set) otherwise -- WITHOUT building one (the managed-dict slot
-// read per CPython version): instance_dict.h, shared with the C method
-// getters.
-using dauntless::host::k1_built_dict;
 
 // combat_motion_step's modes (kMotionWalk*): motion_bindings.h (Task 3
 // slice 3.12).
@@ -10117,7 +10051,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     dauntless::audio::register_python_bindings(m);
 
-    // ── Transform store ──────────────────────────────────────────────────────
+    // ── The runtime families: the transform store's doors first ──────────────
     // The store's doors and THE OFF-MAIN RULE's bindings (so::install):
     // transform_bindings.h.
     transform_bindings::install_store(m);
@@ -10360,7 +10294,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // (set_index_bindings.h).
     set_index_bindings::install_upkeep(m);
 
-    // ── Native combat: the mirror store ─────────────────────────────────────
+    // ── Native combat: the mirror store, then each system's installs ────────
     // Rows Python keeps in sync and the detection kernel reads (spec §7.1).
     // Handles are generation-checked int64; a stale or wrong-kind handle
     // raises ValueError (std::invalid_argument).

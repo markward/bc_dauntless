@@ -794,9 +794,9 @@ struct SlotsScope {
 // as every stage reading the native roster does through
 // sets.current_manager_sync() (the motion, rock drift, tractor and publish
 // rosters too: set_index_bindings.h roster::Cursor::begin and
-// roster::Lazy::begin call this through sets_manager_sync; the roster below syncs again at its
-// first next(), which is the dict test alone once this call registered the
-// manager). The identity test is made here with dict reads only (no Python
+// roster::Lazy::begin call this through sets_manager_sync; the roster below
+// syncs again at its first next(), which is the dict test alone once this
+// call registered the manager). The identity test is made here with dict reads only (no Python
 // call in the usual case): App.g_kSetManager against sets._current_manager. Anything this cannot read as plain module dicts
 // (a stand-in App object, no g_kSetManager in its dict) calls the Python
 // function, which decides. Not in the oracle: its roster reads the Python

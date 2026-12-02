@@ -66,7 +66,10 @@
 // queued FREES (a stale one skipped), so a slot freed off the main thread
 // is never leaked by a swap (Track A+B fix round 1, A-m4).
 //
-// Bindings (install):
+// Bindings (install; it captures the main thread's ident first):
+//   is_main_thread() -> bool             THE main-thread test
+//   main_thread_ident() -> int           the ident it compares with
+//   test_set_main_ident(ident | None)    a test's override of that ident
 //   transform_offmain_pending() -> int   the queued records (tests)
 //   transform_offmain_drain() -> int     apply them in order (main thread):
 //                                        the number applied

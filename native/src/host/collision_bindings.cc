@@ -66,7 +66,7 @@ bool g_coll_roster_held = false;
 // Collisions, timer 12; C1's one release per segment, ruling 5). Its two
 // callers: the C stop loop (collisions_run) and the combat_coll_next
 // binding. (Declared in collision_stops.h, so defined outside this file's
-// anonymous namespace, which is closed and reopened around it.)
+// anonymous namespace, which closes above.)
 namespace dauntless::host::collision_stops {
 // THE "coll.snapshot" FAULT POINT (TEST ONLY; T20 slice 20-J): the collision
 // step's snapshot probe (collision_step.h set_snapshot_probe), reached inside
