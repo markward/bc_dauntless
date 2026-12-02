@@ -242,7 +242,7 @@ def test_a_route_refuses_off_the_main_thread_first():
                 ("combat_k1_sdk_dumb_fire",
                  lambda: _h.combat_k1_sdk_dumb_fire(bank))):
             with pytest.raises(RuntimeError,
-                               match="^%s: off the main thread" % door):
+                               match=main_thread.refusal(door)):
                 call()
     after = nc.counts()
     assert after["k1_no_fire"] == before["k1_no_fire"]

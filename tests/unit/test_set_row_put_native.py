@@ -98,7 +98,7 @@ def test_off_the_main_thread_nothing_is_written():
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^test_set_row_put: off the main thread"):
+                           match=main_thread.refusal("test_set_row_put")):
             _h.test_set_row_put(s, set_in_manager=1,
                                 frame=(_h.FRAME_UNRESOLVED, ZERO))
     assert _row(s) == before
@@ -109,5 +109,5 @@ def test_the_thread_is_checked_before_configure():
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^test_set_row_put: off the main thread"):
+                           match=main_thread.refusal("test_set_row_put")):
             _h.test_set_row_put(object(), set_in_manager=1)

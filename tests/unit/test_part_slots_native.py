@@ -268,7 +268,7 @@ def test_a_part_door_checks_the_thread_before_configure(door, call):
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^%s: off the main thread" % door):
+                           match=main_thread.refusal(door)):
             call()
     assert _h.test_part_state() == st
 
@@ -778,10 +778,10 @@ def test_push_art_detached_checks_the_thread_before_its_handle():
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^push_art_detached: off the main thread"):
+                           match=main_thread.refusal("part_push_art_detached")):
             _h.part_push_art_detached(object())     # no row: the early out
         with pytest.raises(RuntimeError,
-                           match="^push_player: off the main thread"):
+                           match=main_thread.refusal("push_player")):
             nc.push_player()                        # unconfigured
 
 
@@ -901,7 +901,7 @@ def test_the_sweep_checks_the_thread_before_its_early_out():
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^part_resolve_stale: off the main thread"):
+                           match=main_thread.refusal("part_resolve_stale")):
             _h.part_resolve_stale([])
 
 

@@ -785,7 +785,7 @@ void push_mount_order(PyObject* ship) {
 // ship.__dict__.get("_parts_detached") or ()`; `[str(n) for n in names]`,
 // [] on a TypeError; the row write.
 void push_art_detached(PyObject* ship) {
-    main_only("push_art_detached");
+    main_only("part_push_art_detached");
     st().art_detached_pushes += 1;
     const std::int64_t h = dauntless::host::native_base::handle_of(ship);
     if (h < 0 || !cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Object))) return;

@@ -368,9 +368,9 @@ std::int64_t make_row(PyObject* obj, PyObject* kind, PyObject* dict) {
     return h;
 }
 
-// 1: `obj` is on the main thread's side of THE MAIN-THREAD RULE; 0 with
+// 1: the call is on the main thread's side of THE MAIN-THREAD RULE; 0 with
 // register's RuntimeError; -1 with another error.
-int main_only(PyObject*, PyObject*) {
+int main_only() {
     const int main = store_offmain::on_main_thread();
     if (main != 0) return main;
     PyErr_SetString(PyExc_RuntimeError,
@@ -386,7 +386,7 @@ PyObject* native_register(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     }
     PyObject* obj = args[0];
     PyObject* kind = args[1];
-    if (main_only(obj, kind) <= 0) return nullptr;  // first: nothing made yet
+    if (main_only() <= 0) return nullptr;  // first: nothing made yet
     PyObject* dict_name = callout::name("__dict__");
     PyObject* dict = dict_name != nullptr ? PyObject_GetAttr(obj, dict_name) : nullptr;
     if (dict == nullptr) return nullptr;

@@ -178,7 +178,7 @@ OFF_MAIN = [
     ("push_globals", lambda: _h.globals_push()),
     # The player and the severed names (T20 slice 20-I3b commit C6).
     ("push_player", lambda: _h.player_push()),
-    ("push_art_detached", lambda: _h.part_push_art_detached(_armed_parts.ship)),
+    ("part_push_art_detached", lambda: _h.part_push_art_detached(_armed_parts.ship)),
     # THE DRAIN's clear and its bound's TEST-ONLY setter (combat_drain.h;
     # T20 slice 20-F2). (The drain itself is no refusal: off the main thread
     # it returns, nothing run -- tests/unit/test_combat_drain_native.py.)

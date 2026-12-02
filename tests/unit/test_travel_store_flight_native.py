@@ -59,7 +59,7 @@ def test_off_the_main_thread_nothing_is_written():
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^test_travel_store_flight: off the main thread"):
+                           match=main_thread.refusal("test_travel_store_flight")):
             _h.test_travel_store_flight(ship, None)
     assert ship.__dict__["_insystem_warp_flight"] is flight
     assert _transit(ship) == 1
@@ -70,5 +70,5 @@ def test_the_thread_is_checked_before_configure():
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^test_travel_store_flight: off the main thread"):
+                           match=main_thread.refusal("test_travel_store_flight")):
             _h.test_travel_store_flight(object(), None)

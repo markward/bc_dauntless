@@ -572,7 +572,7 @@ def test_a_writer_checks_the_thread_before_configure(door):
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^%s: off the main thread" % door):
+                           match=main_thread.refusal(door)):
             call()
 
 

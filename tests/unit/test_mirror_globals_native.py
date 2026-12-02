@@ -395,7 +395,7 @@ def test_push_globals_checks_the_thread_before_configure():
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^push_globals: off the main thread"):
+                           match=main_thread.refusal("push_globals")):
             nc.push_globals()
 
 

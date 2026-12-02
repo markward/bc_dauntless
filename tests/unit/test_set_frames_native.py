@@ -447,7 +447,7 @@ def test_the_replace_re_push_is_the_main_threads_only(monkeypatch):
     monkeypatch.setattr(frames, "frame_of", spy)
     try:
         with pytest.raises(RuntimeError,
-                           match="^push_set_frame: off the main thread"):
+                           match=main_thread.refusal("push_set_frame")):
             nc.push_set_frame(second)
     finally:
         _h.test_set_main_ident(None)
@@ -481,7 +481,7 @@ def test_the_stale_profile_retry_checks_the_thread_before_the_entry_leaves(
     monkeypatch.setattr(frames, "frame_of", spy)
     try:
         with pytest.raises(RuntimeError,
-                           match="^push_set_frame: off the main thread"):
+                           match=main_thread.refusal("push_set_frame")):
             nc.push_set_frame(second)
     finally:
         _h.test_set_main_ident(None)
@@ -532,7 +532,7 @@ def test_repush_checks_the_thread_before_its_early_out(monkeypatch):
         for door, call in (("repush_set_frames", _h.set_frames_repush),
                            ("set_frames_forget", _h.set_frames_forget)):
             with pytest.raises(RuntimeError,
-                               match="^%s: off the main thread" % door):
+                               match=main_thread.refusal(door)):
                 call()
     _h.set_frames_repush()          # the main thread: the early out
     assert _h.test_set_frame_counts()["repushes"] == before + 1
