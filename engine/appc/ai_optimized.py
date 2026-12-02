@@ -269,10 +269,10 @@ _AVOID_METHODS = ("TestCourseOverride", "NeedToAvoid", "AvoidObjects")
 # A decision that reads something no tag covers (an SDK function with a
 # `_dauntless_wraps` link, a module global bound to a non-module) is decided
 # every call. On a Python where the host memos are off (any but 3.11, or a
-# failed self-test; native/src/host/host_bindings.cc, `aimemo`) every call
+# failed self-test; native/src/host/ai_memo_bindings.cc, `aimemo`) every call
 # decides: slower, still exact.
 
-#: The host's surface memo (host_bindings.cc, `surfacememo`): (tags, get,
+#: The host's surface memo (ai_memo_bindings.cc, `surfacememo`): (tags, get,
 #: put), () without the host; looked up on first use.
 _SURFACE_MEMO = [None]
 _SURFACE_MISS = object()

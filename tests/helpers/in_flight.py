@@ -211,7 +211,7 @@ TEST_SEAMS = (
     # clear_resolved, forget_test_writes)
     ("test_part_state", (None, None, None, False, True)),
     # The forced flags: type_tag's probe failure (method_getters.cc), the
-    # AI memos' "ask Python" (host_bindings.cc), the GIL probe (armed,
+    # AI memos' "ask Python" (ai_memo_bindings.cc), the GIL probe (armed,
     # holds, throw site: off clears all three).
     ("_type_tag_force_fail", (False,)),
     ("ai_memo_force_off", (False,)),

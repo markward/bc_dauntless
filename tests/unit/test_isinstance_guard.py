@@ -128,7 +128,7 @@ ALLOW = {
      'obj, classes[i].ptr()'):
         (1, "a wrapper call: re-tests one object against the set index's class buckets "
             "(identity keys, no record)"),
-    (_H + "host_bindings.cc", "scan", "PyObject_IsInstance",
+    (_H + "ai_memo_bindings.cc", "scan", "PyObject_IsInstance",
      'o, r.physics_cls.ptr()'):
         (1, "NeedToAvoid's physics test: read_velocity checks the real type itself "
             "(torpedoes::is_torpedo / objects::record_of) and else reads the attribute"),

@@ -44,7 +44,7 @@ How the decision is made and kept (the model as shipped):
 * PYTHON decides. ``preprocessor_is_stock`` is the only place the rule is
   written; it runs once per class VERSION.
 * C++ memoises. The host remembers the class verdict keyed on the type's
-  version tag (``stockmemo`` in native/src/host/host_bindings.cc), which
+  version tag (``stockmemo`` in native/src/host/ai_memo_bindings.cc), which
   CPython renews on any attribute change of the type or of a base, and answers
   the next call itself, instance ``__dict__`` check included. The SDK
   environment a native body reads (the SDK module's App, math and
@@ -255,7 +255,7 @@ def _build_pp(cls, sdk_class_name, methods):
             _verdict_pp(base, methods, marked, resolved)]
 
 
-#: The host's memo of the class verdict (native/src/host/host_bindings.cc,
+#: The host's memo of the class verdict (native/src/host/ai_memo_bindings.cc,
 #: `stockmemo`): (check, tag, remember), () without the host. Looked up on
 #: first use (the host is not importable when this module is).
 _MEMO = [None]

@@ -10,6 +10,7 @@ set(HOST_BINDINGS_SOURCES
     proximity_query_bindings.cc
     field_strength_bindings.cc
     set_index_bindings.cc
+    ai_memo_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

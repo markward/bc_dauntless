@@ -764,6 +764,14 @@ _HB = "native/src/host/"
 # Every lookup helper (re-derived from the source on each run: a helper
 # missing here, or listed here and gone, fails).
 HELPERS = {
+    # ai_memo_bindings.cc
+    (_HB + "ai_memo_bindings.cc", "avoid::float_attr"): H(obj=0, name=1),
+    (_HB + "ai_memo_bindings.cc", "rating::app_call"): H(obj=0, name=1),
+    (_HB + "ai_memo_bindings.cc", "rating::attr"): H(obj=0, name=1),
+    (_HB + "ai_memo_bindings.cc", "rating::call1"): H(obj=0, name=1),
+    (_HB + "ai_memo_bindings.cc", "rating::ncall0"): H(name=2, gated=True),
+    (_HB + "ai_memo_bindings.cc", "rating::ncall1"): H(name=2, gated=True),
+    (_HB + "ai_memo_bindings.cc", "rating::number_attr"): H(obj=0, name=1),
     # ai_mutators.cc
     (_HB + "ai_mutators.cc", "ai_mutators::class_method_flag_c"): H(obj=0, name=1),
     (_HB + "ai_mutators.cc", "ai_mutators::member_or_attr"): H(obj=0, name=1),
@@ -868,7 +876,6 @@ HELPERS = {
     (_HB + "hit_present.cc", "hit_present::lookup"): H(mod=0, name=0),
     (_HB + "hit_present.cc", "hit_present::tunable"): H(name=0, module='?'),
     # host_bindings.cc
-    (_HB + "host_bindings.cc", "avoid::float_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fire::app_call"): H(obj=0, name=1),
     # THE SDK ROUTES (T20 slice 20-Z2 A4, k1_sdk_routes.h): the glue's
     # attribute call and hasattr under Option A (resolve_native first, the
@@ -896,7 +903,6 @@ HELPERS = {
     (_HB + "host_bindings.cc", "ppentry::call_on_class"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "ppentry::ncall"): H(name=2, gated=True),
     (_HB + "host_bindings.cc", "ppentry::sdk_call"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "rating::app_call"): H(obj=0, name=1),
     (_HB + "kernel_session.cc", "kernel_session::call_global"): H(name=1, module='?'),
     # set_frames.cc (T20 slice 20-I3b): `o.name` of engine Python data (a
     # frame, a map, a body, a Profile and its rows), the deleted Python's
@@ -921,11 +927,6 @@ HELPERS = {
     (_HB + "kernel_drivers.cc", "kernel_drivers::mod_attr"): H(mod=0, name=1),
     (_HB + "pyhelp.h", "pyhelp::global"): H(name=1, module='?'),
     (_HB + "pyhelp.h", "pyhelp::lookup_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "rating::attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "rating::call1"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "rating::ncall0"): H(name=2, gated=True),
-    (_HB + "host_bindings.cc", "rating::ncall1"): H(name=2, gated=True),
-    (_HB + "host_bindings.cc", "rating::number_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "startfire::attr"): H(obj=0, name=1),
     # (Slice 3.0 fix round 1) its `global(host().ws_d, name)` is pyhelp::global
     # (startfire's `using pyhelp::global;`): a name read off weapon_subsystems'
@@ -1305,7 +1306,7 @@ ALLOW = {
     (_HB + "sensor_queries.cc", "sensor_queries::drift_now"): (("GetGameTime",), _CLOCK),
     (_HB + "sensor_queries.cc", "sensor_queries::occ_now"): (("GetGameTime",), _CLOCK),
     # host_bindings.cc: the native SDK-script stand-ins (OD-C8) and their clocks (OD-C7)
-    (_HB + "host_bindings.cc", "avoid::filtered_live"): (("IsTypeOf",), _SDK),
+    (_HB + "ai_memo_bindings.cc", "avoid::filtered_live"): (("IsTypeOf",), _SDK),
     (_HB + "kernel_session.cc", "kernel_session::weapons_now"): (("GetGameTime",), _CLOCK),
     (_HB + "host_bindings.cc", "k1session::system_ships"): (("GetParentShip",), _SDK),
     (_HB + "host_bindings.cc", "startfire::base_python"): (
@@ -1572,7 +1573,7 @@ UNRESOLVED_ALLOW = {
         ("g_ship_dict.name_str",), "the instance-dict field name (data attribute)"),
     (_HB + "getters_rows.cc", "method_getters::detail::is_doing_in_system_warp"): (
         ("get",), "dict.get on the instance dict"),
-    (_HB + "host_bindings.cc", "rating::rate"): (
+    (_HB + "ai_memo_bindings.cc", "rating::rate"): (
         ("h.s_weights[i]",), "SelectTarget's rating weight attributes (data)"),
     (_HB + "host_bindings.cc", "fire::exact_matrix"): (
         ("h.s_m[i]",), "TGMatrix3's element attributes (data)"),
