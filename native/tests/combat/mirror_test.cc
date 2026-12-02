@@ -1244,9 +1244,9 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     EXPECT_TRUE(f.m.object(o2)->_speed_setpoint.empty());
 }
 
-// A point-or-none vector: 0 doubles is None (state 0), 3 a TGPoint3 (1), 4
-// a value the mirror cannot hold (2, the vector zero). get_fv reads back what
-// was set; the state is read-only except through set_fv.
+// A point-or-none vector: 0 doubles is None (state 0), 3 a TGPoint3 (1).
+// get_fv reads back what was set; the state is read-only except through
+// set_fv.
 TEST(Mirror, PointOrNoneState) {
     Fixture f;
     int64_t o = f.m.register_row(Kind::Object);
@@ -1257,8 +1257,6 @@ TEST(Mirror, PointOrNoneState) {
         EXPECT_TRUE(f.m.get_fv(o, v).empty());
         f.m.set_fv(o, v, {1.0, -0.0, 2.0});
         EXPECT_TRUE(same_bits(f.m.get_fv(o, v), {1.0, -0.0, 2.0}));
-        f.m.set_fv(o, v, {0.0, 0.0, 0.0, 0.0});
-        EXPECT_EQ(f.m.get_fv(o, v), (std::vector<double>{0, 0, 0, 0}));
         f.m.set_fv(o, v, {});
         EXPECT_TRUE(f.m.get_fv(o, v).empty());
         EXPECT_THROW(f.m.set_fv(o, v, {1.0, 2.0}), std::invalid_argument);
@@ -1266,9 +1264,6 @@ TEST(Mirror, PointOrNoneState) {
     f.m.set_fv(o, Field::_drift_velocity, {3.0, 4.0, 5.0});
     EXPECT_EQ(r->_drift_velocity_state, 1);
     EXPECT_EQ(f.m.get_i(o, Field::_drift_velocity_state), 1);
-    f.m.set_fv(o, Field::_drift_velocity, {9.0, 9.0, 9.0, 9.0});
-    EXPECT_EQ(r->_drift_velocity_state, 2);
-    EXPECT_EQ(r->_drift_velocity, (Vec3{0, 0, 0}));
     f.m.set_fv(o, Field::_drift_velocity, {});
     EXPECT_EQ(r->_drift_velocity_state, 0);
     EXPECT_EQ(r->_drift_velocity, (Vec3{0, 0, 0}));

@@ -1546,14 +1546,12 @@ void Mirror::set_fv(int64_t h, Field f, const std::vector<double>& v) {
                      f == Field::_held_offset || f == Field::_target_offset ||
                      f == Field::_manual_target_offset);
     if (point_or_none(f)) {
-        // 0 doubles: None (state 0); 3: a TGPoint3 (1); 4: unrepresentable
-        // (2), the vector reads zero.
-        if (!(v.empty() || v.size() == 3 || v.size() == 4))
-            bad("expected 0, 3 or 4 doubles", f);
+        // 0 doubles: None (state 0, the vector zero); 3: a TGPoint3 (1).
+        if (!(v.empty() || v.size() == 3)) bad("expected 0 or 3 doubles", f);
         ObjectRow& row = checked(objects_, h, Kind::Object);
         Vec3* p = vptr(row, f);
         *p = v.size() == 3 ? Vec3{v[0], v[1], v[2]} : Vec3{0, 0, 0};
-        *point_state(row, f) = v.empty() ? 0 : (v.size() == 3 ? 1 : 2);
+        *point_state(row, f) = v.empty() ? 0 : 1;
         ++epoch_;
         return;
     }
@@ -1976,7 +1974,6 @@ std::vector<double> Mirror::get_fv(int64_t h, Field f) const {
             if (point_or_none(f)) {
                 int64_t state = *point_state(row, f);
                 if (state == 0) return {};
-                if (state == 2) return {0.0, 0.0, 0.0, 0.0};
             }
         }
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, SubsystemRow>) {

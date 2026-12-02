@@ -198,15 +198,12 @@ CollBody coll_snapshot(const CollCtx& c, int kind, int64_t key) {
             if (o._velocity_state != 1) fall_back("_velocity is not a TGPoint3");
             v = o._velocity;
             // getattr(obj, "_current_angular_velocity", None): body frame
-            // (owned by this row since Stage 3c: state 2 only from a
-            // direct native write).
+            // (owned by this row since Stage 3c: state 0 None, 1 the point).
             const int64_t st = o._current_angular_velocity_state;
             if (st == 1) {
                 const Vec3& cav = o._current_angular_velocity;
                 if (cav[0] != 0.0 || cav[1] != 0.0 || cav[2] != 0.0)
                     w = mult_matrix_left(xform(c.m, o).rot, cav);
-            } else if (st != 0) {
-                fall_back("_current_angular_velocity is not a TGPoint3");
             }
         } else {
             b.inv_mass = 0.0;

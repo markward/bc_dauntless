@@ -266,9 +266,8 @@ enum class Field : int32_t {
     // four TGPoint3-or-None vectors (ShipClass._current_angular_velocity,
     // _drift_velocity, _target_angular_velocity_setpoint and
     // PhysicsObjectClass._angular_velocity), each with its read-only
-    // <name>_state beside it (0 None or absent, 1 a TGPoint3, 2 anything
-    // else: unrepresentable, kernel M refuses the row; an owned
-    // point's setter never writes it), written by set_fv from 0, 3 or 4
+    // <name>_state beside it (0 None or absent, 1 a TGPoint3; an owned
+    // point's setter never writes it), written by set_fv from 0 or 3
     // doubles; _speed_setpoint as a FloatList ([] None, or [speed, dx, dy,
     // dz, frame]; owned since Stage 7c, its setter refuses anything else:
     // native_combat.OwnedSpeedSetpoint);
@@ -1399,9 +1398,9 @@ public:
     // reset by clear()), so two nodes or two generations never collide.
     static int64_t next_ais_version();
     // 3 doubles; an empty vector clears _fbm / _seed / _held_offset /
-    // _target_offset to "unset". A point-or-none field (kernel M's four
-    // vectors) takes 0 (state 0), 3 (state 1) or 4 (state 2, the vector
-    // reads zero) doubles and sets its <name>_state.
+    // _target_offset to "unset". A point-or-none field (kernel M's
+    // vectors) takes 0 (state 0) or 3 (state 1) doubles and sets its
+    // <name>_state.
     void set_fv(int64_t handle, Field f, const std::vector<double>& v);
     // THE OFFSET SOURCE (SubsystemRow): `bank`'s _target_offset now holds
     // system `sys`'s _held_offset object as of `stamp`. Throws
@@ -1498,7 +1497,7 @@ public:
     int64_t get_ref(int64_t handle, Field f) const;
     std::vector<int64_t> get_ids(int64_t handle, Field f) const;
     // Empty for an unset _fbm / _seed. A point-or-none field reads by its
-    // state: empty (0), its 3 doubles (1), or 4 zeros (2) -- what was set.
+    // state: empty (0) or its 3 doubles (1) -- what was set.
     std::vector<double> get_fv(int64_t handle, Field f) const;
     std::vector<std::vector<int64_t>> get_id_lists(int64_t handle,
                                                    Field f) const;
