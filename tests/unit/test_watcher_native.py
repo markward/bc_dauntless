@@ -281,7 +281,7 @@ def test_an_owned_watcher_defers_inside_the_scope(monkeypatch):
         assert w.GetWatchedVariable() == 0.25 and mgr.fired == []
         taken = _h.combat_effect_take()
         assert [(k, ops) for k, _n, ops in taken] == [(eq.WATCH, (w, 1.0, 0.25))]
-        eq.post(eq.WATCH, w, 1.0, 0.25)
+        _h.combat_effect_post(eq.WATCH, w, 1.0, 0.25)
     assert mgr.fired == [("below", 0.25)]
 
 

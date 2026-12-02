@@ -106,11 +106,11 @@ def test_order_across_native_and_python_appends(calls):
     """Python and kernel appends share ONE emission order."""
     a, b, c = _bank("A"), _bank("B"), _bank("C")
     with eq.scope():
-        eq.post(eq.FIRE_SOUND, a)
+        _h.combat_effect_post(eq.FIRE_SOUND, a)
         _post_native(eq.FIRE_SOUND, handle_of(b))
-        eq.post(eq.LOOP_STOP, a)
+        _h.combat_effect_post(eq.LOOP_STOP, a)
         _post_native(eq.LOOP_STOP, handle_of(b))
-        eq.post(eq.FIRE_SOUND, c)
+        _h.combat_effect_post(eq.FIRE_SOUND, c)
         assert calls == []
     assert calls == [("play", "A"), ("play", "B"), ("stop", "A"),
                      ("stop", "B"), ("play", "C")]
@@ -164,7 +164,7 @@ def test_nested_scope_flushes_once_at_the_outermost_exit(calls):
     a = _bank("A")
     with eq.scope():
         with eq.scope():
-            eq.post(eq.FIRE_SOUND, a)
+            _h.combat_effect_post(eq.FIRE_SOUND, a)
         assert calls == []
         assert eq.deferring()
     assert calls == [("play", "A")]
@@ -174,7 +174,7 @@ def test_scope_flushes_when_its_body_raises(calls):
     a = _bank("A")
     with pytest.raises(KeyError):
         with eq.scope():
-            eq.post(eq.FIRE_SOUND, a)
+            _h.combat_effect_post(eq.FIRE_SOUND, a)
             raise KeyError("boom")
     assert calls == [("play", "A")]
     assert not eq.deferring()
@@ -192,7 +192,7 @@ def test_delivery_acts_at_once(monkeypatch, events):
         seen.append(len(events))
     hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
-        eq.post(eq.FIRE_SOUND, bank)
+        _h.combat_effect_post(eq.FIRE_SOUND, bank)
     assert seen == [False, 1]
 
 
@@ -260,7 +260,7 @@ def test_freed_or_unregistered_handle_is_skipped_and_counted(calls):
     with eq.scope():
         _post_native(eq.FIRE_SOUND, handle_of(gone))
         _post_native(eq.FIRE_SOUND, handle_of(stale))
-        eq.post(eq.FIRE_SOUND, a)
+        _h.combat_effect_post(eq.FIRE_SOUND, a)
         _free(gone)
         del gone
         gc.collect()
@@ -293,7 +293,7 @@ def test_a_row_forgotten_by_a_delivery_keeps_its_later_entries(monkeypatch):
             forget_row(b)
     hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
-        eq.post(eq.FIRE_SOUND, a)
+        _h.combat_effect_post(eq.FIRE_SOUND, a)
         _post_native(eq.FIRE_SOUND, handle_of(b))
     assert handle_of(b) is None
     assert log == [("play", "A"), ("play", "B")]
@@ -316,16 +316,16 @@ def test_a_reset_by_a_delivery_stops_its_batch(monkeypatch):
             eq.reset()
     hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
-        eq.post(eq.FIRE_SOUND, a)
+        _h.combat_effect_post(eq.FIRE_SOUND, a)
         _post_native(eq.FIRE_SOUND, handle_of(b))
-        eq.post(eq.FIRE_SOUND, c)
+        _h.combat_effect_post(eq.FIRE_SOUND, c)
     assert log == [("play", "A")]
     assert not eq.deferring() and _h.combat_effect_take() == []
 
 
 def test_python_reference_keeps_its_object_alive(calls):
     with eq.scope():
-        eq.post(eq.FIRE_SOUND, _bank("Held"))
+        _h.combat_effect_post(eq.FIRE_SOUND, _bank("Held"))
         gc.collect()
     assert calls == [("play", "Held")]
 
@@ -351,7 +351,7 @@ def test_play_logs_a_failing_entry_and_carries_on(monkeypatch, caplog):
     with caplog.at_level(logging.ERROR, logger=eq.__name__):
         with eq.scope():
             for name in "ABCD":
-                eq.post(eq.FIRE_SOUND, _bank(name))
+                _h.combat_effect_post(eq.FIRE_SOUND, _bank(name))
     assert log == ["A", "D"]
     assert eq.counts() == {"delivered": 4, "skipped_gone": 0,
                            "failed": 2, "damage": 0}
@@ -367,7 +367,7 @@ def test_strict_delivers_the_rest_then_raises_the_first(monkeypatch):
     with pytest.raises(_Boom) as info:
         with eq.scope():
             for name in "ABCD":
-                eq.post(eq.FIRE_SOUND, _bank(name))
+                _h.combat_effect_post(eq.FIRE_SOUND, _bank(name))
     assert log == ["A", "D"]
     assert str(info.value) == "bank B"
     notes = getattr(info.value, "__notes__", [])
@@ -410,8 +410,8 @@ def test_a_session_started_by_a_delivery_delivers_at_its_end(monkeypatch):
     a, b, c = _bank("A"), _bank("B"), _bank("C")
     _session([handle_of(b)], monkeypatch, log)
     with eq.scope():
-        eq.post(eq.FIRE_SOUND, a)
-        eq.post(eq.FIRE_SOUND, c)
+        _h.combat_effect_post(eq.FIRE_SOUND, a)
+        _h.combat_effect_post(eq.FIRE_SOUND, c)
     assert log == [("play", "A"), ("play", "B"), ("play", "C")]
     assert _h.combat_effect_take() == []
 
@@ -432,8 +432,8 @@ def test_a_nested_session_error_is_raised_by_the_outermost_flush(
     monkeypatch.setattr(eq, "_strict", lambda: True)
     with pytest.raises(_Boom, match="nested"):
         with eq.scope():
-            eq.post(eq.FIRE_SOUND, a)
-            eq.post(eq.FIRE_SOUND, c)
+            _h.combat_effect_post(eq.FIRE_SOUND, a)
+            _h.combat_effect_post(eq.FIRE_SOUND, c)
     assert log == [("play", "A"), ("play", "C")]
     assert eq.counts()["failed"] == 1
 
@@ -512,12 +512,12 @@ def test_a_session_started_by_a_delivery_defers_then_delivers_nested(
             with eq.session():
                 assert eq.deferring()
                 _post_native(eq.FIRE_SOUND, handle_of(b))
-                eq.post(eq.FIRE_SOUND, d)       # Python: queued too
+                _h.combat_effect_post(eq.FIRE_SOUND, d)       # Python: queued too
                 assert len(log) == 1        # nothing delivered mid-session
     hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
-        eq.post(eq.FIRE_SOUND, a)
-        eq.post(eq.FIRE_SOUND, c)
+        _h.combat_effect_post(eq.FIRE_SOUND, a)
+        _h.combat_effect_post(eq.FIRE_SOUND, c)
     assert log == [("play", "A", False), ("play", "B", False),
                    ("play", "D", False), ("play", "C", False)]
     assert _h.combat_effect_take() == []
@@ -552,7 +552,7 @@ def test_a_raising_tick_keeps_its_error_and_notes_the_delivery_errors(
     with pytest.raises(KeyError) as info:
         with eq.scope():
             for name in "ABCD":
-                eq.post(eq.FIRE_SOUND, _bank(name))
+                _h.combat_effect_post(eq.FIRE_SOUND, _bank(name))
             raise KeyError("tick")
     assert log == ["A", "D"]
     notes = info.value.__notes__
@@ -570,7 +570,7 @@ def test_clear_releases_the_dropped_references():
     bank = _bank("Dropped")
     _free(bank)
     ref = weakref.ref(bank)
-    eq.post(eq.FIRE_SOUND, bank)
+    _h.combat_effect_post(eq.FIRE_SOUND, bank)
     del bank
     gc.collect()
     assert ref() is not None            # the queue holds it
@@ -583,14 +583,14 @@ def test_reset_clears_the_queue_and_the_scope(calls):
     """native_combat.reset() drops what is queued, undelivered, and closes
     the scope; the scope it closed exits doing nothing."""
     with eq.scope():
-        eq.post(eq.FIRE_SOUND, _bank("A"))
+        _h.combat_effect_post(eq.FIRE_SOUND, _bank("A"))
         nc.reset()
         assert not eq.deferring()
         assert _h.combat_effect_take() == []
         assert eq.counts() == {"delivered": 0, "skipped_gone": 0,
                                "failed": 0, "damage": 0}
         with eq.scope():                    # a fresh one opens and flushes
-            eq.post(eq.FIRE_SOUND, _bank("B"))
+            _h.combat_effect_post(eq.FIRE_SOUND, _bank("B"))
         assert calls == [("play", "B")]
     assert not eq.deferring() and _h.effect_drain_state()["depth"] == 0
     with eq.scope():
@@ -607,7 +607,7 @@ def _deferred(fn, *args):
         taken = _h.combat_effect_take()
         for kind, native, ops in taken:      # put them back, as they were
             assert not native
-            eq.post(kind, *ops)
+            _h.combat_effect_post(kind, *ops)
     return [(k, ops) for k, _n, ops in taken]
 
 
@@ -621,7 +621,7 @@ def _beam_edge(bank, target):
     _sm.put(bank, _firing=True)
     _sm.put(bank, _target=target)
     if eq.deferring():
-        eq.post(eq.FIRE_SOUND, bank)
+        _h.combat_effect_post(eq.FIRE_SOUND, bank)
     else:
         _h.effect_deliver_now(eq.FIRE_SOUND, bank)  # the C delivery, now
     return True
@@ -798,7 +798,7 @@ def test_watcher_commits_at_once_and_fires_at_delivery(monkeypatch):
         taken = _h.combat_effect_take()
         assert [(k, ops) for k, _n, ops in taken] == [
             (eq.WATCH, (w, 1.0, 0.25))]
-        eq.post(eq.WATCH, w, 1.0, 0.25)
+        _h.combat_effect_post(eq.WATCH, w, 1.0, 0.25)
     assert fired == [("below", 0.25)]
 
 

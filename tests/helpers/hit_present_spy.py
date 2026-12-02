@@ -135,9 +135,10 @@ def present(*, ship, source=None, point, normal=None, damage,
     map, HIT_PRESENT queued, then the boundary."""
     from engine.appc import effect_queue as eq
     from tests.helpers import fake_instances
+    from tests.helpers.effect_operands import hit_present_operands
     if ship_instances is not None:
         fake_instances.make(dict(ship_instances))
-    eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(
+    _h.combat_effect_post(eq.HIT_PRESENT, *hit_present_operands(
         ship=ship, source=source, point=point, normal=normal, damage=damage,
         subsystem=subsystem, absorbed_shields=absorbed_shields,
         absorbed_subsystem=absorbed_subsystem, absorbed_hull=absorbed_hull,

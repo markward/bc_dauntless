@@ -58,9 +58,9 @@ CODE_NAMES = (
     "HIT_WEAPON_TRACTOR", "HIT_WEAPON_COLLISION",
     "WEAPON_HIT_NON_WEAPON", "WEAPON_HIT_PHASER", "WEAPON_HIT_TORPEDO",
     "WEAPON_HIT_TRACTOR_BEAM")
-# HIT_PRESENT's operands, in order (effect_queue.hit_present_operands; the
-# native body's decode, hit_present.h): points spelled as xyz behind a
-# presence flag. test_damage_effect_queue.py reads it from here too.
+# HIT_PRESENT's operands, in order (tests/helpers/effect_operands.py
+# hit_present_operands; the native body's decode, hit_present.h): points
+# spelled as xyz behind a presence flag. test_damage_effect_queue.py reads it from here too.
 HIT_PRESENT_FIELDS = (
     "ship", "source", "has_instances",
     "point_x", "point_y", "point_z",
@@ -291,7 +291,7 @@ def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set):
         _as_native(kind, ops)
     for kind, ops in _unlabelled(ship, want):     # Python's, as recorded
         _assert_fits(kind, ops)
-        eq.post(kind, *ops)
+        _h.combat_effect_post(kind, *ops)
     # SPLASH's delivery is native (C runtime phase 2 Task 12): the drain's
     # TEST-ONLY body records its operands, then runs the delivery.
     taken_splash = []
@@ -381,7 +381,7 @@ def test_a_native_entry_delivers_what_the_python_one_does(presented,
     entries = [(k, ops) for k, ops in _taken()
                if k in (eq.HIT_PRESENT, eq.WEAPON_HIT)]
     for kind, ops in entries:
-        eq.post(kind, *ops)
+        _h.combat_effect_post(kind, *ops)
     eq.boundary()
     for kind, ops in entries:
         _as_native(kind, ops)
@@ -425,7 +425,7 @@ def test_an_entry_whose_ship_was_deleted_is_skipped_in_both_arms(
         if native:
             _as_native(kind, ops)
         else:
-            eq.post(kind, *ops)
+            _h.combat_effect_post(kind, *ops)
     scratch_set.DeleteObjectFromSet("Keldon")    # leaves the world
     eq.boundary()
     assert not ship.IsDying()
@@ -444,7 +444,7 @@ def test_an_entry_whose_ship_still_lives_is_delivered_in_both_arms(
     ship.GetHull().SetCondition(0.0)
     entries = _taken()
     for kind, ops in entries:
-        eq.post(kind, *ops)
+        _h.combat_effect_post(kind, *ops)
     for kind, ops in entries:
         _as_native(kind, ops)
     scratch_set.RemoveObjectFromSet("Keldon")

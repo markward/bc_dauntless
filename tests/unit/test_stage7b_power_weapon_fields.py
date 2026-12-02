@@ -176,7 +176,7 @@ def test_the_repair_queue_writes_are_whole_and_mark_membership():
     bay.HandleIncreasePriority(c)
     assert _sm.get(bay, "_queue") == (a, b, c)
     # completion (the native piece's REPAIR_DONE delivery)
-    effect_queue.emit(effect_queue.REPAIR_DONE, bay, b)
+    _h.combat_effect_post(effect_queue.REPAIR_DONE, bay, b)
     effect_queue.flush(boundary=False)
     assert _sm.get(bay, "_queue") == (a, c)
     assert list(_ids(bay, "_queue")) == [_row(a), _row(c)]

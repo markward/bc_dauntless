@@ -79,8 +79,8 @@ And the tractor's two events (fire control native only, ruling R8; spec
                               system, destination its ship: K1's (its
                               tractor walk, k1_fire_control.h) or the tractor
                               system's C StopFiring (the same firing-edge
-                              sync). They are ALWAYS appended
-                              (``emit``), never acted on at once: outside the
+                              sync). They are ALWAYS appended (the C
+                              append), never acted on at once: outside the
                               tick scope one waits for the next flush (a
                               session's end delivers it, as any weapon kind)
                               or boundary, and one a delivered handler
@@ -177,8 +177,8 @@ each write's, then HIT_PRESENT, then WEAPON_HIT:
   SPLASH(ship)                appended by ship_death.begin after its
                               ET_OBJECT_EXPLODING: the death splash
   HIT_PRESENT(...)            the hit's presentation (35 operands,
-                              hit_present_operands' layout), delivered
-                              natively (native/src/host/hit_present.h;
+                              tests/helpers/effect_operands.py's layout),
+                              delivered natively (hit_present.h;
                               severance included)
   WEAPON_HIT(...)             ET_WEAPON_HIT (14 operands,
                               tests/helpers/effect_operands.py's layout)
@@ -195,16 +195,17 @@ arms once taken, so the two compare without normalising. HIT_PRESENT
 spells its points as xyz with presence flags, its weapon type as a code,
 carries no instances map (delivery reads the ship row's obj_iid, the
 session map's) and flags its shield point standing for the hit point
-itself (DM H14) (hit_present_operands and the native body's decode are the
-encoding's two halves). ONE GONE-OBJECT RULE (I4):
+itself (DM H14) (damage.cc's post and hit_present.h's decode are the
+encoding's two halves; tests/helpers/effect_operands.py spells it).
+ONE GONE-OBJECT RULE (I4):
 an entry whose subject -- its ship, or for COND_WATCH / SUBSYS_EVENT /
 REPAIR_ADD and the seven stage kinds its subsystem's ship -- has left the world (objects.
 broadcast_object_deleted: DeleteObjectFromSet, a death's linger end, the
 SetDeleteMe sweep) by its delivery is skipped and counted "skipped_gone",
 whichever arm emitted it; a kernel's whose subject's row was freed is
 skipped the same way.
-Unlike the weapon kinds they are queued in BOTH switch states (``emit``),
-and outside the tick scope they are HELD for the next BOUNDARY
+Unlike the weapon kinds they are queued in BOTH switch states (the C
+append), and outside the tick scope they are HELD for the next BOUNDARY
 (``boundary()``: each tick's combat flush, the host's frame-end drain, a
 host-less GameLoop tick's end), never delivered at the end of the call: a
 script that zeroes a hull and only then makes the ship invincible (E3M5's
@@ -335,7 +336,6 @@ TRANSITION_NONE, TRANSITION_DISABLED, TRANSITION_DESTROYED = 0, 1, 2
 (WEAPON_HIT_NON_WEAPON, WEAPON_HIT_PHASER, WEAPON_HIT_TORPEDO,
  WEAPON_HIT_TRACTOR_BEAM) = (-1, 0, 1, 2)
 _TRANSITIONS = (None, "disabled", "destroyed")
-_TRANSITION_CODES = {t: i for i, t in enumerate(_TRANSITIONS)}
 _HIT_WEAPONS = (None, "phaser", "torpedo", "tractor", "collision")
 _HIT_WEAPON_CODES = {w: i for i, w in enumerate(_HIT_WEAPONS)}
 
@@ -480,51 +480,6 @@ def session():
             session_ended()
 
 
-def emit(kind: int, *operands) -> None:
-    """A damage kind's producer (see THE DAMAGE KINDS), or a tractor
-    event's: append, in both switch states, wherever it runs -- in the
-    scope, outside it (held for the next flush) or during a delivery
-    (delivered in the same flush). A damage kind's operands fit its layout
-    (OPERANDS), Python types exact."""
-    _h.combat_effect_post(kind, *operands)
-
-
-def _xyz(p):
-    return (0.0, 0.0, 0.0) if p is None else (float(p.x), float(p.y),
-                                               float(p.z))
-
-
-def hit_present_operands(*, ship, source, point, normal, damage, subsystem,
-                         absorbed_shields, absorbed_subsystem, absorbed_hull,
-                         sub_transition, has_instances, weapon_type, radius,
-                         persist_decal, allow_structural_wear, shield_point,
-                         tangent, decal_radius, decal_dent, single_impact,
-                         shield_radius) -> tuple:
-    """HIT_PRESENT's operands (35, in this order) from a hit's inputs: the
-    encoding the native body (hit_present.h) decodes. `has_instances`: the
-    hit was given an instances map (delivery reads the ship row's obj_iid,
-    not a carried map). A weapon type with no code is HIT_WEAPON_NONE: the
-    body only ever compares it with "phaser", "torpedo" and "collision", so
-    any other string acts as None does (as WEAPON_HIT's id makes it
-    NON_WEAPON)."""
-    weapon = _HIT_WEAPON_CODES.get(weapon_type, HIT_WEAPON_NONE)
-    return ((ship, source, bool(has_instances)) + _xyz(point)
-            + (normal is not None,) + _xyz(normal)
-            + (float(damage), subsystem, float(absorbed_shields),
-               float(absorbed_subsystem), float(absorbed_hull),
-               _TRANSITION_CODES[sub_transition], weapon, float(radius),
-               bool(persist_decal), bool(allow_structural_wear),
-               shield_point is not None,
-               shield_point is not None and shield_point is point)
-            + _xyz(shield_point)
-            + (tangent is not None,) + _xyz(tangent)
-            + (decal_radius is not None,
-               0.0 if decal_radius is None else float(decal_radius),
-               float(decal_dent), bool(single_impact),
-               shield_radius is not None,
-               0.0 if shield_radius is None else float(shield_radius)))
-
-
 def check_acting_directly(what: str) -> None:
     """For a producer that posts a queued kind directly, by design only
     where nothing defers (TorpedoSystem._post_cant_fire: ET_CANT_FIRE is
@@ -534,11 +489,6 @@ def check_acting_directly(what: str) -> None:
     if deferring() and _strict():
         raise AssertionError(
             "combat effect queue: %s posted directly while deferring" % what)
-
-
-def post(kind: int, *operands) -> None:
-    """Append Python's entry (the caller checked deferring())."""
-    _h.combat_effect_post(kind, *operands)
 
 
 def _strict(modules=None) -> bool:

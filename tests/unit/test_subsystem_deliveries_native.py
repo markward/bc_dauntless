@@ -144,7 +144,7 @@ def test_repair_done_discards_and_unmarks(monkeypatch):
     bay.AddToRepairList(a)
     eq.boundary()           # the damage kinds `a`'s writes queued
     fired.clear()
-    eq.emit(eq.REPAIR_DONE, bay, a)
+    _h.combat_effect_post(eq.REPAIR_DONE, bay, a)
     eq.flush()
     assert bay._repair_queue() == ()
     assert _sm.get(a, "_in_repair_queue") is False
@@ -208,7 +208,7 @@ def test_a_replaced_deliver_slot_is_not_called(monkeypatch):
     table = list(eq._DELIVER)
     table[eq.CLOAK_DONE] = lambda *ops: called.append(ops)
     monkeypatch.setattr(eq, "_DELIVER", tuple(table))
-    eq.emit(eq.CLOAK_DONE, cloak, True)
+    _h.combat_effect_post(eq.CLOAK_DONE, cloak, True)
     eq.flush()
     assert called == []
     assert _types(fired) == [App.ET_CLOAK_COMPLETED]
@@ -219,8 +219,8 @@ def test_the_tractor_events_are_posted_natively(monkeypatch):
     fired = _events(monkeypatch)
     ship = ShipClass()
     system = TractorBeamSystem("Tractors")
-    eq.emit(eq.TRACTOR_STARTED, system, ship)
-    eq.emit(eq.TRACTOR_STOPPED, system, ship)
+    _h.combat_effect_post(eq.TRACTOR_STARTED, system, ship)
+    _h.combat_effect_post(eq.TRACTOR_STOPPED, system, ship)
     eq.flush()
     assert _types(fired) == [App.ET_TRACTOR_BEAM_STARTED_FIRING,
                              App.ET_TRACTOR_BEAM_STOPPED_FIRING]
@@ -238,8 +238,8 @@ def test_the_defensive_trace_line_is_native(monkeypatch, capsys):
     ship.SetName("Warbird 2")
     # DEF_LOG's codes: defensive_cloak.h DefensiveLog REPAIRED and HIDE.
     log_repaired, log_hide = 1, 3
-    eq.emit(eq.DEF_LOG, ship, log_repaired, 0.75)
-    eq.emit(eq.DEF_LOG, ship, log_hide, 0.3)
+    _h.combat_effect_post(eq.DEF_LOG, ship, log_repaired, 0.75)
+    _h.combat_effect_post(eq.DEF_LOG, ship, log_hide, 0.3)
     eq.flush()
     out = capsys.readouterr().out.splitlines()
     assert out == ["[cloak] Warbird 2 -> re-engaging (repaired 75%)",
@@ -321,6 +321,6 @@ def test_a_cloak_event_marks_the_contact_list_dirty_first(monkeypatch):
     ship = ShipClass()
     cloak = CloakingSubsystem("Cloak")
     ship.SetCloakingSubsystem(cloak)
-    eq.emit(eq.CLOAK_DONE, cloak, False)
+    _h.combat_effect_post(eq.CLOAK_DONE, cloak, False)
     eq.flush(boundary=False)
     assert order == [("dirty", "cloak"), ("post", App.ET_DECLOAK_COMPLETED)]

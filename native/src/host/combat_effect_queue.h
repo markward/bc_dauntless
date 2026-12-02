@@ -124,7 +124,7 @@ enum class EffectKind : int {
                          //  boundary death check (death_native.h)
     SPLASH,              // R (ship)               its death splash
     HIT_PRESENT,         // 35 operands: hit_feedback.dispatch's inputs,
-                         //  points as xyz (effect_queue.hit_present_operands)
+                         //  points as xyz (tests/helpers/effect_operands.py)
     WEAPON_HIT,          // 14 operands: the WeaponHitEvent's fields
                          //  (tests/helpers/effect_operands.py)
     kCount

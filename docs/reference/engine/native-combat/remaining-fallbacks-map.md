@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `hit_feedback.classify` / `spark_params` are deleted (slice 5L-4): the rules are the bindings `_dauntless_host.hit_present_classify` / `hit_present_spark_params`.
+
 > **Superseded in part (hygiene Task 5):** `part_severance.ATTRIBUTION_MARGIN` is deleted (slice 5L-2): the margin is articulation_native.cc's `kAttributionMargin` (5.0).
 
 > **Superseded in part (hygiene Task 4):** `native_combat.k1_system` and `resolve_stale_part_slots` are deleted (slice 4.3): the part sweep is C (part_slots.h, binding `_dauntless_host.part_resolve_stale`), and the system session's binding is `_dauntless_host.combat_k1_session_system`.

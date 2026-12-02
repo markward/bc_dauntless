@@ -53,6 +53,8 @@ from engine.appc import (hit_feedback, hull_breakup, hull_hit_smoke,  # noqa: E4
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers import contract_vectors as cv  # noqa: E402
+from tests.helpers.effect_operands import (  # noqa: E402
+    hit_present_operands as _operands)
 from tests.helpers import game_clock  # noqa: E402
 from tests.helpers import part_check  # noqa: E402
 from tests.helpers import hit_present_corpus as corpus  # noqa: E402
@@ -103,12 +105,12 @@ def test_a_hit_with_no_gate_open_enters_no_python(monkeypatch, weapon):
         monkeypatch.setattr(hit_feedback, "_play_audio",
                             lambda *a: played.append(a))
         game_clock.set_time(1.0)
-        eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(
+        _h.combat_effect_post(eq.HIT_PRESENT, *_operands(
             **_hit(w, "F", "hull", weapon)))
         first = _python_calls(eq.boundary)
         assert "<lambda>" in first, first     # the audio edge's callout
         game_clock.set_time(1.05)
-        eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(
+        _h.combat_effect_post(eq.HIT_PRESENT, *_operands(
             **_hit(w, "F", "hull", weapon)))
         second = _python_calls(eq.boundary)
         assert second == [], second
@@ -541,8 +543,8 @@ def test_an_empty_flush_after_a_reset_in_a_delivery_drops_the_errors(
             return None
         return NotImplemented
     stub_every_delivery(monkeypatch, stub)
-    eq.post(eq.FIRE_SOUND, None)
-    eq.post(eq.LOOP_STOP, None)
+    _h.combat_effect_post(eq.FIRE_SOUND, None)
+    _h.combat_effect_post(eq.LOOP_STOP, None)
     eq.flush()                          # no stale error raised
     assert _h.effect_drain_state()["errors"] == 0
     nc.reset()

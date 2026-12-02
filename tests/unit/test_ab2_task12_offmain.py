@@ -543,7 +543,7 @@ def test_the_effect_drain_refuses_off_main(monkeypatch):
         with monkeypatch.context() as mp:
             stub_every_delivery(
                 mp, lambda kind, ops: delivered.append(eq.KIND_NAMES[kind]))
-            eq.emit(eq.SPLASH, ship)
+            _h.combat_effect_post(eq.SPLASH, ship)
 
             def readback():
                 return (list(delivered), _h.effect_drain_state(),
@@ -624,7 +624,7 @@ def test_the_drain_scopes_sessions_and_reset_refuse_off_main(
     scope = _h.effect_scope_enter()
     session = _h.effect_session_enter()
     try:
-        eq.emit(eq.SPLASH, ship)
+        _h.combat_effect_post(eq.SPLASH, ship)
         epoch = scope if name == "effect_scope_exit" else session
         args = EFFECT_WRITERS[name](epoch)
         _refused(monkeypatch, name, args,
@@ -655,7 +655,7 @@ def test_the_import_installs_refuse_off_main(monkeypatch, name):
         assert str(e.value).startswith(name + ":"), e.value
         ship, _sensor = _real_ship()
         eq.reset()
-        eq.emit(eq.SPLASH, ship)
+        _h.combat_effect_post(eq.SPLASH, ship)
         seen = []
         with monkeypatch.context() as mp:
             from tests.helpers.hit_present_spy import stub_every_delivery

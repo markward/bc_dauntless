@@ -315,7 +315,7 @@ def _failing_delivery(mp):
         raise KeyError("delivery " + ops[0].GetName())
     hit_present_spy.stub_every_delivery(mp, play)
     bank = ws.PhaserBank("Bad bank")
-    effect_queue.post(effect_queue.FIRE_SOUND, bank)
+    _h.combat_effect_post(effect_queue.FIRE_SOUND, bank)
     return bank
 
 

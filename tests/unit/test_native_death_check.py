@@ -205,7 +205,7 @@ def test_the_breach_delivery_takes_the_one_death_path():
     from tests.helpers import sub_members as _sm
     ship, _hull, plant = _ship()
     _sm.put(plant, _condition=0.0)     # raw: no write of its own reported
-    effect_queue.emit(effect_queue.BREACH, plant)
+    _h.combat_effect_post(effect_queue.BREACH, plant)
     effect_queue.boundary()
     assert warp_core_breach.armed() == [ship]
     assert _dying(ship)

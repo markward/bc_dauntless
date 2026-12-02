@@ -225,9 +225,10 @@ def test_g6_hit_present_leaves_pending_wear_and_stamps():
     import _dauntless_host as _h
     from engine.appc import effect_queue as eq
     from tests.helpers.sdk_ai_world import _equipped_ship
+    from tests.helpers.effect_operands import hit_present_operands
     from engine.appc.math import TGPoint3
     ship = _equipped_ship(0.0, 0.0)
-    eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(
+    _h.combat_effect_post(eq.HIT_PRESENT, *hit_present_operands(
         ship=ship, source=None, point=TGPoint3(0.0, 0.0, 0.0),
         normal=TGPoint3(0.0, 0.0, 1.0), damage=1.0, subsystem=None,
         absorbed_shields=0.0, absorbed_subsystem=0.0, absorbed_hull=1.0,

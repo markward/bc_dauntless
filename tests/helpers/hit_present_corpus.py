@@ -11,8 +11,8 @@ only at today's callouts (``_play_audio`` on an audio edge,
 ``_emit_smoke`` on a passing smoke roll, ``hull_breakup.after_wear``,
 ``part_severance.record_hit``, ``dev_mode.log_swallowed``). This records
 today's ``hit_feedback.dispatch`` over a corpus of hits (:data:`CASES`),
-each delivered the way a hit is (``effect_queue.emit(HIT_PRESENT, ...)``
-then the tick boundary).
+each delivered the way a hit is (HIT_PRESENT posted with
+``_dauntless_host.combat_effect_post``, then the tick boundary).
 
 P IS SCRIPTED (decision 3: P is re-sequenced by D1, so no P value is ever
 recorded). P's draws are scripted with :class:`ScriptedP`'s values (since D1
@@ -65,6 +65,7 @@ from __future__ import annotations
 import contextlib
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import effect_operands
 
 FORMAT = 1
 
@@ -163,8 +164,10 @@ def deliver(w, inputs) -> None:
     """One hit, as combat.apply_hit hands it over: HIT_PRESENT queued and
     delivered at the boundary (D5: the native body reads the ship row's
     obj_iid, written by the session map's door; no map handover)."""
+    import _dauntless_host as _h
     from engine.appc import effect_queue as eq
-    eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(**inputs))
+    _h.combat_effect_post(eq.HIT_PRESENT,
+                          *effect_operands.hit_present_operands(**inputs))
     eq.boundary()
 
 

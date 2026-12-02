@@ -162,7 +162,7 @@ int is_critical(PyObject* sub) {
     return truthy_call(sub, "IsCritical");
 }
 
-// ZERO_CROSS(ship, sub, crossed, killer) appended (effect_queue.emit).
+// ZERO_CROSS(ship, sub, crossed, killer) appended (the effect queue's post).
 int emit_zero_cross(PyObject* ship, PyObject* sub, bool crossed, PyObject* killer) {
     void* ptrs[4] = {Py_NewRef(ship), Py_NewRef(sub), Py_NewRef(crossed ? Py_True : Py_False),
                      Py_NewRef(killer)};

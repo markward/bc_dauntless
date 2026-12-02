@@ -126,8 +126,9 @@ def test_no_parent_ship_does_not_raise():
     power.SetProperty(prop)
     power.SetCondition(0.0)
     # The BREACH record's C body (subsystem_deliveries.h), delivered.
+    import _dauntless_host as _h
     from engine.appc import effect_queue as eq
-    eq.emit(eq.BREACH, power)
+    _h.combat_effect_post(eq.BREACH, power)
     eq.flush(boundary=False)  # must not raise
 
 

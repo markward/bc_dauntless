@@ -194,7 +194,7 @@ def test_a_delivery_reads_the_watcher_slot_not_an_attribute(monkeypatch):
     decoy = [FloatRangeWatcher() for _ in range(7)]
     monkeypatch.setattr(ShieldSubsystem, "_shield_watchers",
                         property(lambda self: decoy), raising=False)
-    eq.emit(eq.SHIELD_CROSS, gen, 3, 0.6, 0.4)
+    _h.combat_effect_post(eq.SHIELD_CROSS, gen, 3, 0.6, 0.4)
     eq.flush(boundary=False)
     assert seen == [(w, 0.6, 0.4)]
 

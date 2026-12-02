@@ -7,7 +7,18 @@ Severity rule (spec §3.1):
 """
 import pytest
 
-from engine.appc.hit_feedback import Severity, classify
+import _dauntless_host as _h
+from engine.appc.hit_feedback import Severity
+
+
+def classify(*, absorbed_shields, absorbed_subsystem, absorbed_hull,
+             sub_transition, subsystem, hull) -> Severity:
+    """The native body's classify (hit_present.h): any transition given
+    counts (the body reads HIT_PRESENT's code, nonzero for one)."""
+    return Severity(_h.hit_present_classify(
+        0 if sub_transition is None else 1, subsystem, hull,
+        float(absorbed_shields), float(absorbed_subsystem),
+        float(absorbed_hull)))
 
 
 class _Sub:

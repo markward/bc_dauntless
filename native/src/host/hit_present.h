@@ -3,8 +3,8 @@
 // HIT_PRESENT delivered natively (native App layer Stage 9+10 Task D5; spec
 // docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §7.2 D5,
 // §15 items 1 and 5). The effect drain (effect_drain.h) calls the body with
-// the entry's operand tuple, already resolved (effect_queue.
-// hit_present_operands' layout: no Python decode). What the deleted hit_feedback.present
+// the entry's operand tuple, already resolved (the layout of tests/helpers/
+// effect_operands.py hit_present_operands: no Python decode). What the deleted hit_feedback.present
 // -> dispatch did, in its order:
 //
 //   1. classify: CRITICAL when a transition was given and the primary
