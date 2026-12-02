@@ -50,10 +50,6 @@ void subsys_append_entries(
 // (beyond kernel_drivers.h, which the drivers read).
 namespace dauntless::host::kbind {
 
-// K2's per-step context dict, parsed into the kernel's K2Context
-// (combat_k2_begin, combat_beam_feed and combat_k3_begin share it).
-void k2_apply_ctx(dauntless::combat::K2Context& c, const pybind11::dict& d);
-
 // The hit tiers' names, by K2/K3 HitTier (K2's and K3's records).
 constexpr const char* kK2Tiers[] = {"mesh", "sphere", "fallback", "origin"};
 

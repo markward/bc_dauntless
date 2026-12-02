@@ -591,6 +591,8 @@ PyObject* k2_ship_handles(PyObject* ships) {
     return r;
 }
 
+namespace {
+
 // K2's per-step context dict, parsed into the kernel's K2Context
 // (combat_k2_begin, combat_beam_feed and combat_k3_begin share it).
 void k2_apply_ctx(cb::K2Context& c, const py::dict& d) {
@@ -657,6 +659,8 @@ void k2_apply_ctx(cb::K2Context& c, const py::dict& d) {
         c.planets = std::move(planets);
     }
 }
+
+}  // namespace
 
 // THE BLOCKER's planets: (sets, rows) (the binding combat_k2_planets).
 py::tuple k2_planets(py::handle ships, py::handle planet_instances) {
