@@ -55,15 +55,7 @@ namespace {
 // the main thread; off it -1 with RuntimeError naming
 // `entry`, before the record is looked up, an argument converted or the
 // delete check made (OD-T6). Every writer below calls it first.
-int main_first(const char* entry) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (the main thread); nothing was written",
-                 entry);
-    return -1;
-}
+int main_first(const char* entry) { return store_offmain::check_main(entry); }
 
 // A record setter's: "ParticleRecord.<field>" first (the getset closure or
 // the literal name).
@@ -71,9 +63,7 @@ int setter_first(const char* field) {
     const int main = store_offmain::on_main_thread();
     if (main < 0) return -1;
     if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "ParticleRecord.%s: off the main thread (the main thread); nothing "
-                 "was written",
+    PyErr_Format(PyExc_RuntimeError, "ParticleRecord.%s: off the main thread; nothing was written",
                  field);
     return -1;
 }

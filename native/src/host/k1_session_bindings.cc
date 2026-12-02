@@ -658,12 +658,7 @@ std::int64_t weapon_target(std::int64_t weapon) {
 // combat_k1_clear_depleted(h): THE MAIN-THREAD RULE first, then a released
 // compute's refusal, then the weapon row's `_depleted` := 0.
 void clear_depleted(std::int64_t weapon) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) throw py::error_already_set();
-    if (main == 0)
-        throw std::runtime_error(
-            "combat_k1_clear_depleted: off the main thread (the main "
-            "thread only); nothing was written");
+    dauntless::host::store_offmain::require_main("combat_k1_clear_depleted");
     cb::refuse_during_compute("combat_k1_clear_depleted");
     cb::mirror().set_i(weapon, cb::Field::_depleted, 0);
 }

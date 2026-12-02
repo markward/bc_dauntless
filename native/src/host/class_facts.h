@@ -65,8 +65,8 @@
 // ask decides and writes nothing.
 //
 // THE MAIN-THREAD RULE: write() and forget() refuse off the main thread
-// FIRST: RuntimeError "<door>: off the main thread (the main thread only);
-// nothing was written". The per-type reader writes no state off it.
+// FIRST: RuntimeError "<door>: off the main thread; nothing was written".
+// The per-type reader writes no state off it.
 //
 // CPA-66: no table pointer or row reference is held across Python; a row's
 // facts are read back into locals right before the pose table's push.

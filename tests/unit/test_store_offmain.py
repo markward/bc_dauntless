@@ -153,8 +153,8 @@ def test_offmain_alloc_raises():
     out = _on_thread(_h.transform_alloc)
     err = out.get("error")
     assert isinstance(err, RuntimeError), out
-    assert str(err) == ("transform_alloc: off the main thread "
-                        "(the main thread)")
+    assert str(err) == ("transform_alloc: off the main thread; "
+                        "nothing was written")
     assert _h.transform_live_count() == live
     assert _h.transform_offmain_pending() == 0
 

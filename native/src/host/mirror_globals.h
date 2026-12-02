@@ -27,8 +27,8 @@
 //     into the mirror's player global.
 //
 // THE MAIN-THREAD RULE: every write refuses off the main thread FIRST
-// (RuntimeError "<door>: off the main thread (the main thread only);
-// nothing was written"), before `_enabled` is read.
+// (RuntimeError "<door>: off the main thread; nothing was written"),
+// before `_enabled` is read.
 //
 // Every function: the GIL held.
 #pragma once

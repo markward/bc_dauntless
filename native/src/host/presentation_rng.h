@@ -5,8 +5,9 @@
 // §7.2 D1, decision 3: re-sequenced, not an MT19937 port). ONE process-wide
 // presrng::Generator (presentation_rng_core.h), main thread only, the GIL
 // held: each draw binding (rand, random, uniform, gauss, randrange) raises
-// RuntimeError "presentation_rng: main thread only" on a thread other than
-// the main thread (store_offmain.h), before it logs or draws (Stage 11+12 Task A2,
+// RuntimeError "presentation_rng: off the main thread; nothing was written"
+// on a thread other than the main thread (store_offmain.h), before it logs
+// or draws (Stage 11+12 Task A2,
 // spec 2026-11-20 ruling 7; the C draws below are the main thread's
 // callers', unchecked). engine/appc/presentation_rng.py's draws ARE these bindings (no
 // Python frame); its scope() / in_scope() / check_gameplay stay Python.

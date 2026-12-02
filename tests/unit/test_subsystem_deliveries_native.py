@@ -167,7 +167,7 @@ def test_an_off_main_add_is_refused_first_with_nothing_written():
     t.start()
     t.join()
     assert len(errors) == 2, errors
-    assert all("main thread only" in e and "nothing was written" in e
+    assert all("off the main thread" in e and "nothing was written" in e
                for e in errors)
     assert bay._repair_queue() == ()
     assert _sm.get(a, "_in_repair_queue") is False

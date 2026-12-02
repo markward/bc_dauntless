@@ -33,15 +33,7 @@ namespace mt = dauntless::host::method_table;
 // the main thread; off it -1 with RuntimeError naming
 // `entry`, before any argument is converted, any table read or written, or
 // the fault point reached (death_native.cc main_first's shape).
-int main_first(const char* entry) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (the main thread); nothing was written",
-                 entry);
-    return -1;
-}
+int main_first(const char* entry) { return store_offmain::check_main(entry); }
 
 // BREAKUP_CHECK_INTERVAL; part_severance.MODEL_TO_SHIP (=
 // BC_MODEL_SCALE: a MODEL-units value x this is SHIP units).

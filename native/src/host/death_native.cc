@@ -69,15 +69,7 @@ PyObject* g_stream = nullptr;
 // the main thread; off it -1 with RuntimeError naming
 // `entry`, before any argument is converted, any draw made or anything read
 // or written (main_first below is retire's, with its own text).
-int entry_first(const char* entry) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (the main thread); nothing was written",
-                 entry);
-    return -1;
-}
+int entry_first(const char* entry) { return store_offmain::check_main(entry); }
 
 
 // `module.attr`, NEW, read at each call (callout.h).
@@ -1601,9 +1593,7 @@ int main_first(const char* method) {
     const int main = store_offmain::on_main_thread();
     if (main < 0) return -1;
     if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "death.%s: an object is retired on the main thread only "
-                 "(the main thread); nothing was written",
+    PyErr_Format(PyExc_RuntimeError, "death.%s: off the main thread; nothing was written",
                  method);
     return -1;
 }

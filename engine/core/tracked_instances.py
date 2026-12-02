@@ -160,9 +160,8 @@ def _require_main(door: str) -> None:
     nc = _nc()
     if not nc._h.is_main_thread():
         raise RuntimeError(
-            "TrackedInstances.%s: off the main thread "
-            "(the main thread): the render roster is the native "
-            "render feeds' input" % door)
+            "TrackedInstances.%s: off the main thread; nothing was written"
+            % door)
 
 
 def _take_over(new) -> None:

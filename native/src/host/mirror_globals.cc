@@ -39,17 +39,9 @@ using ks::borrow;
 using ks::own;
 using ks::Ref;
 
-// THE MAIN-THREAD RULE: the refusal's text (the deleted
-// native_combat._refuse_off_main's).
+// THE MAIN-THREAD RULE (mirror_globals.h): store_offmain::check_main's refusal, thrown.
 void main_only(const char* door) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) throw py::error_already_set();
-    if (main == 0) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "%s: off the main thread (the main thread only); nothing was written",
-                     door);
-        throw py::error_already_set();
-    }
+    if (dauntless::host::store_offmain::check_main(door) < 0) throw py::error_already_set();
 }
 
 // `o.name` (a module's, a class's or the game's attribute: engine Python

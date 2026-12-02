@@ -559,8 +559,7 @@ def test_registration_refuses_off_the_main_thread_before_anything_else():
         message = str(e.value)
         del e
         assert message == (
-            "native_combat.register(PhysicsObjectClass, 'Object') off the main "
-            "thread: mirror objects are built on the main thread")
+            "native_combat.register: off the main thread; nothing was written")
         with pytest.raises(RuntimeError, match="off the main thread"):
             nc.register(rowed, "Subsystem")
         for door, args in (("combat_register_pending", ()),

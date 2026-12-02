@@ -158,8 +158,8 @@ class SetClass(TGEventHandlerObject):
         # (hygiene 5.1; register's refusal below came too late).
         if not _h.is_main_thread():
             raise RuntimeError(
-                "%s.__init__: off the main thread (the main thread only); "
-                "nothing was written" % type(self).__name__)
+                "%s.__init__: off the main thread; nothing was written"
+                % type(self).__name__)
         super().__init__()
         self._name: str = ""
         # The members, {identifier: object} in slot order: a read-only
@@ -944,7 +944,8 @@ class SetManager:
         release, objects.forget_deleted_with_sets, is the main thread's)."""
         if not _h.is_main_thread():
             raise RuntimeError(
-                "SetManager.delete_sets: off the main thread (the main thread)")
+                "SetManager.delete_sets: off the main thread; nothing was "
+                "written")
         gone = []
         for name in names:
             pSet = self._sets.pop(name, None)

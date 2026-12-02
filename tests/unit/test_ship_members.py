@@ -93,7 +93,7 @@ def test_an_off_main_write_refuses_and_queues_nothing(name, value):
     t = threading.Thread(target=off)
     t.start()
     t.join()
-    assert len(errors) == 1 and "main thread only" in errors[0], errors
+    assert len(errors) == 1 and "off the main thread" in errors[0], errors
     assert errors[0].startswith("ShipClass.ship_set_members:"), errors
     native_combat.drain()       # nothing was queued: the drain changes nothing
     assert repr((sorted(_h.combat_dump(h).items()), ship.__dict__)) == before
@@ -130,7 +130,7 @@ def test_the_off_main_refusal_comes_before_any_argument_is_read(name):
     t = threading.Thread(target=off)
     t.start()
     t.join()
-    assert len(errors) == 1 and "main thread only" in errors[0], errors
+    assert len(errors) == 1 and "off the main thread" in errors[0], errors
     assert asked == []
 
 
@@ -383,7 +383,7 @@ def test_an_off_main_motion_write_refuses_before_reading_the_value(name):
     t = threading.Thread(target=off)
     t.start()
     t.join()
-    assert len(errors) == 1 and "main thread only" in errors[0], errors
+    assert len(errors) == 1 and "off the main thread" in errors[0], errors
     if name != "_turn_goal":
         # (A goal's conversion never asks the value for a number or a
         # truth: for it the unchanged record below is the whole pin.)

@@ -12,15 +12,9 @@
 
 // THE MAIN-THREAD RULE for a raw binding (CPA-53; Ruling T20-48): the
 // first statement, before its arity check and any conversion. False with
-// RuntimeError "<door>: off the main thread (the main thread)" off it.
+// RuntimeError "<door>: off the main thread; nothing was written" off it.
 // Its checked raw bindings: the K1 session's, the fast damage entries
 // (damage_bindings.cc), the field counts' reset and the FireScript sync.
 bool main_first(const char* door) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) return false;
-    if (main == 0) {
-        PyErr_Format(PyExc_RuntimeError, "%s: off the main thread (the main thread)", door);
-        return false;
-    }
-    return true;
+    return dauntless::host::store_offmain::check_main(door) == 0;
 }

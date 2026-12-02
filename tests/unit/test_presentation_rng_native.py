@@ -223,7 +223,7 @@ def test_draw_off_main_raises():
     t = threading.Thread(target=other)
     t.start()
     t.join(5.0)
-    assert out == {name: "presentation_rng: main thread only"
+    assert out == {name: "presentation_rng: off the main thread; nothing was written"
                    for name in ("rand", "random", "uniform", "gauss",
                                 "randrange")}
     assert seen == []
@@ -254,8 +254,8 @@ def test_reset_off_main_raises():
     t = threading.Thread(target=other)
     t.start()
     t.join(5.0)
-    assert out == {args: "RuntimeError: presrng_reset: off the main thread "
-                         "(the main thread)"
+    assert out == {args: "RuntimeError: presrng_reset: off the main thread; "
+                         "nothing was written"
                    for args in ((), (5,), ("not an int",))}
     assert _h.presrng_state() == moved
     prng.reset()                            # the main thread still reseeds

@@ -616,8 +616,7 @@ int main_first(const char* method) {
     if (main < 0) return -1;
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
-                 "ai_teardown.%s: an AI tree is released on the main thread only "
-                 "(the main thread); nothing was written",
+                 "ai_teardown.%s: off the main thread; nothing was written",
                  method);
     return -1;
 }

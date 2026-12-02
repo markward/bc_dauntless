@@ -733,14 +733,7 @@ PyObject* set_translate_xyz(PyObject* self, PyObject* const* args,
                             Py_ssize_t nargs, PyObject* kwnames) {
     // AB-2 (checkpoint A sweep A10): the thread FIRST, before the
     // arguments are bound or converted and before the compute check.
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return nullptr;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "DebrisChunk.SetTranslateXYZ: off the main thread "
-                        "(the main thread); nothing was written");
-        return nullptr;
-    }
+    if (store_offmain::check_main("DebrisChunk.SetTranslateXYZ") < 0) return nullptr;
     static const char* const names[3] = {"x", "y", "z"};
     PyObject* v[3] = {nullptr, nullptr, nullptr};
     if (nargs > 3) {

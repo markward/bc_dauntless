@@ -47,12 +47,9 @@ void install_store(py::module_& m) {
         if (main < 0) throw py::error_already_set();
         return main == 1;
     };
-    m.def("transform_alloc", [main_thread]() {
+    m.def("transform_alloc", []() {
               dauntless::combat::refuse_during_compute("transform_alloc");
-              if (!main_thread())
-                  throw std::runtime_error(
-                      "transform_alloc: off the main thread "
-                      "(the main thread)");
+              so::require_main("transform_alloc");
               return dauntless::transform_store().alloc();
           },
           "Allocate a transform slot. Returns (index, generation). Main thread "

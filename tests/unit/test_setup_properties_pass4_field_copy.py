@@ -183,6 +183,6 @@ def test_a_child_weapon_lookalike_is_not_written_as_a_record(monkeypatch, parent
     ps = ship.GetPropertySet()
     ps.AddToSet("Scene Root", parent())
     ps.AddToSet("Scene Root", prop("Child"))
-    with pytest.raises(RuntimeError, match="main thread only") as err:
+    with pytest.raises(RuntimeError, match="off the main thread") as err:
         ship.SetupProperties()
     assert ".AddChildSubsystem:" in str(err.value), err.value

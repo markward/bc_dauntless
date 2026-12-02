@@ -1275,15 +1275,7 @@ PyObject* g_breakup_observer = nullptr;
 PyObject* g_ghost_observer = nullptr;
 
 // The thread first (AB-2): 0, or -1 with RuntimeError off the main thread.
-int main_first(const char* entry) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (the main thread); nothing was written",
-                 entry);
-    return -1;
-}
+int main_first(const char* entry) { return store_offmain::check_main(entry); }
 
 // An observer's setter: fn=None (None, or no argument: off). A non-callable
 // is refused here: set, it would raise only at the C call, inside the

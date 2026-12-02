@@ -244,16 +244,7 @@ int bump_part_gen() { return part_slots::bump_c(); }
 
 // THE MAIN-THREAD RULE for a write that is no object's (the store, the dev
 // override, the attribution table): RuntimeError "<door>: ..." off it.
-int main_only_door(const char* door) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main == 1) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: articulation's state is written on the main thread only "
-                 "(the main thread); nothing was written",
-                 door);
-    return -1;
-}
+int main_only_door(const char* door) { return store_offmain::check_main(door); }
 
 // ── THE POSE MATH (part_pose.py) ────────────────────────────────────────────
 

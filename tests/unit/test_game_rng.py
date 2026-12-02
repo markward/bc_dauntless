@@ -177,7 +177,7 @@ def test_get_random_number_and_set_random_seed_refuse_off_the_main_thread():
     t.join(5.0)
     assert out == {
         "GetRandomNumber":
-            "rng_get_random_number: off the main thread (the main thread)",
+            "rng_get_random_number: off the main thread; nothing was written",
         "SetRandomSeed": "rng_seed: off the main thread (the main thread)"}
     assert _h.rng_state() == before
     App.g_kSystemWrapper.GetRandomNumber(10)

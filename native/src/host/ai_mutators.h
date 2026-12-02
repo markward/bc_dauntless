@@ -78,7 +78,7 @@ PyObject* method_name_of(std::int64_t id);
 // THREADS (AB-2; checkpoint A sweep A10, tracks56 M-5): the binding
 // aitree_activate_builder refuses off the main thread FIRST, before any
 // block is read or builder called: RuntimeError "aitree_activate_builder:
-// off the main thread (the main thread); nothing was run". The
+// off the main thread; nothing was written". The
 // walk's op calls activate_builder only on the main thread. The install
 // (aitree_builder_install) refuses off it first too, before the held
 // globals are replaced (A10 fix round 1 m2).

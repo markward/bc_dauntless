@@ -114,9 +114,7 @@ int main_only(PyObject* self, const char* method) {
     const int on = so::on_main_thread();
     if (on < 0) return -1;
     if (on == 0) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "%.200s.%s: a subsystem's record is written on the main thread only "
-                     "(the main thread); nothing was written",
+        PyErr_Format(PyExc_RuntimeError, "%.200s.%s: off the main thread; nothing was written",
                      Py_TYPE(self)->tp_name, method);
         return -1;
     }
@@ -4157,8 +4155,7 @@ int sensor_scan_main_only(const char* method) {
     if (on < 0) return -1;
     if (on == 0) {
         PyErr_Format(PyExc_RuntimeError,
-                     "SensorSubsystem.%s: off the main thread (the main thread)",
-                     method);
+                     "SensorSubsystem.%s: off the main thread; nothing was written", method);
         return -1;
     }
     return 0;

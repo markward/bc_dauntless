@@ -31,14 +31,8 @@ namespace cb = dauntless::combat;
 // drain's state. 0 on the main thread; off it -1 with
 // RuntimeError naming `entry`, before any state is read, an argument parsed
 // or a batch taken.
-int main_first(const char* entry = "effect_drain", const char* what = "delivered") {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (the main thread); nothing was %s", entry,
-                 what);
-    return -1;
+int main_first(const char* entry = "effect_drain") {
+    return store_offmain::check_main(entry);
 }
 
 // An owned reference (moved, never copied).
@@ -448,31 +442,31 @@ int epoch_arg(PyObject* arg, std::uint64_t* out) {
 }
 
 PyObject* py_scope_enter(PyObject*, PyObject*) {
-    if (main_first("effect_scope_enter", "written") < 0) return nullptr;
+    if (main_first("effect_scope_enter") < 0) return nullptr;
     return PyLong_FromUnsignedLongLong(ed::scope_enter(state()));
 }
 
 PyObject* py_scope_exit(PyObject*, PyObject* arg) {
-    if (main_first("effect_scope_exit", "written") < 0) return nullptr;
+    if (main_first("effect_scope_exit") < 0) return nullptr;
     std::uint64_t epoch = 0;
     if (epoch_arg(arg, &epoch) < 0) return nullptr;
     return PyBool_FromLong(ed::scope_exit(state(), epoch) ? 1 : 0);
 }
 
 PyObject* py_session_enter(PyObject*, PyObject*) {
-    if (main_first("effect_session_enter", "written") < 0) return nullptr;
+    if (main_first("effect_session_enter") < 0) return nullptr;
     return PyLong_FromUnsignedLongLong(session_enter());
 }
 
 PyObject* py_session_exit(PyObject*, PyObject* arg) {
-    if (main_first("effect_session_exit", "written") < 0) return nullptr;
+    if (main_first("effect_session_exit") < 0) return nullptr;
     std::uint64_t epoch = 0;
     if (epoch_arg(arg, &epoch) < 0) return nullptr;
     return PyBool_FromLong(session_exit(epoch) ? 1 : 0);
 }
 
 PyObject* py_reset(PyObject*, PyObject*) {
-    if (main_first("effect_reset", "written") < 0) return nullptr;
+    if (main_first("effect_reset") < 0) return nullptr;
     Hooks h;
     ed::reset(state(), h);
     Py_RETURN_NONE;
@@ -614,7 +608,7 @@ PyObject* py_families(PyObject*, PyObject*) {
 }
 
 PyObject* py_install(PyObject*, PyObject* module) {
-    if (main_first("effect_drain_install", "written") < 0) return nullptr;
+    if (main_first("effect_drain_install") < 0) return nullptr;
     if (intern_all() < 0) return nullptr;
     Py_XSETREF(g_module, Py_NewRef(module));
     Py_RETURN_NONE;

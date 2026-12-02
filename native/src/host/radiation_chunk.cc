@@ -228,14 +228,7 @@ int apply_chunk(PyObject* ship, double radiation, double mult, PyObject* rng) {
 
 PyObject* py_apply_chunk(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     // The thread FIRST: nothing drained, nothing drawn.
-    const int on = store_offmain::on_main_thread();
-    if (on < 0) return nullptr;
-    if (on == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "radiation_apply_chunk: the main thread only (the main thread); "
-                        "nothing was drained");
-        return nullptr;
-    }
+    if (store_offmain::check_main("radiation_apply_chunk") < 0) return nullptr;
     if (nargs != 4) {
         PyErr_Format(PyExc_TypeError,
                      "radiation_apply_chunk(ship, radiation, mult, rng): 4 arguments, %zd given",
@@ -254,7 +247,8 @@ PyObject* py_set_timing(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (store_offmain::on_main_thread() != 1) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_RuntimeError,
-                            "radiation_chunk_set_outage_timing: the main thread only");
+                            "radiation_chunk_set_outage_timing: off the main thread; nothing "
+                            "was written");
         return nullptr;
     }
     if (nargs != 3) {

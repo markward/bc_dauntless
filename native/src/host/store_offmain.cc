@@ -106,14 +106,14 @@ void require_main(const char* door) {
     if (main < 0) throw py::error_already_set();
     if (main == 0)
         throw std::runtime_error(std::string(door) +
-                                 ": off the main thread (the main thread)");
+                                 ": off the main thread; nothing was written");
 }
 
 int check_main(const char* door) {
     const int main = on_main_thread();
     if (main < 0) return -1;
     if (main == 1) return 0;
-    PyErr_Format(PyExc_RuntimeError, "%s: off the main thread (the main thread)", door);
+    PyErr_Format(PyExc_RuntimeError, "%s: off the main thread; nothing was written", door);
     return -1;
 }
 
@@ -258,12 +258,7 @@ void install(py::module_& m) {
           "(store_offmain.h; tests).");
     m.def("transform_offmain_drain",
           []() {
-              const int main = on_main_thread();
-              if (main < 0) throw py::error_already_set();
-              if (main == 0)
-                  throw std::runtime_error(
-                      "transform_offmain_drain: off the main thread "
-                      "(the main thread)");
+              require_main("transform_offmain_drain");
               return drain();
           },
           "Apply the transform store's off-main records in order (main thread; "

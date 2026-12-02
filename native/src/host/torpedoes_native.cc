@@ -1358,9 +1358,7 @@ int list_main_only(const char* method) {
     const int main = so::on_main_thread();
     if (main < 0) return -1;
     if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "_ActiveList.%s: the torpedo registry is written on the main thread only "
-                 "(the main thread); nothing was written",
+    PyErr_Format(PyExc_RuntimeError, "_ActiveList.%s: off the main thread; nothing was written",
                  method);
     return -1;
 }
@@ -1368,16 +1366,7 @@ int list_main_only(const char* method) {
 // The registry's other writers (torpedo_scan_* / torpedo_table_mark_dirty /
 // _clear / torpedo_row_push_visual / torpedo_incoming_ids; Task 11 fix
 // round 2, AB-2): the same rule, checked FIRST, the function named.
-int entry_main_only(const char* fn) {
-    const int main = so::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: the torpedo registry is written on the main thread only "
-                 "(the main thread); nothing was written",
-                 fn);
-    return -1;
-}
+int entry_main_only(const char* fn) { return so::check_main(fn); }
 
 // projectiles._active, read at call time (a test replaces it). NEW.
 PyObject* active() { return mod_attr(kProj, "_active"); }

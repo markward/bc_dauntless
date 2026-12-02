@@ -200,7 +200,7 @@ def test_a_slot_written_off_main_is_refused(side_effects):
             err.append(e)
     _off_main(write)
     nc.drain()
-    assert len(err) == 1 and "main thread only" in str(err[0])
+    assert len(err) == 1 and "off the main thread" in str(err[0])
     assert side_effects == [] and ship.GetHull() is None
 
 
@@ -296,7 +296,7 @@ def test_an_off_main_consumer_attach_is_refused_and_writes_nothing():
             err.append(e)
     _off_main(write)
     nc.drain()
-    assert err and "main thread only" in str(err[0])
+    assert err and "off the main thread" in str(err[0])
     assert tuple(ship_members.get(ship, "_powered_consumers")) == before
     assert a.GetParentShip() is None
 

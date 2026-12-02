@@ -108,8 +108,8 @@ class ObjectClass(TGEventHandlerObject):
         # (hygiene 5.1; a later refusal left the half-built object there).
         if not _host_mod.is_main_thread():
             raise RuntimeError(
-                "%s.__init__: off the main thread (the main thread only); "
-                "nothing was written" % type(self).__name__)
+                "%s.__init__: off the main thread; nothing was written"
+                % type(self).__name__)
         super().__init__()
         # The transform slot is owned by the object's NATIVE BASE
         # (_dauntless_host.NativeBase, native/src/host/native_base.h; C

@@ -264,9 +264,9 @@ def test_off_the_main_thread_a_bad_value_is_the_thread_s_refusal(make, name,
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match=re.escape("subsystem_set_members: a "
-                                           "subsystem's record is written "
-                                           "on the main thread only")):
+                           match=re.escape("subsystem_set_members: off the "
+                                           "main thread; nothing was "
+                                           "written")):
             _sm.put(sub, **{name: bad})
     assert _h.setter_refusals() == before
 
@@ -326,9 +326,9 @@ def test_off_the_main_thread_no_value_is_converted(arm):
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match=re.escape("subsystem_set_members: a "
-                                           "subsystem's record is written "
-                                           "on the main thread only")):
+                           match=re.escape("subsystem_set_members: off the "
+                                           "main thread; nothing was "
+                                           "written")):
             _sm.put(sub, **{name: value})
     assert ran == []
     assert _read(sub, name) == before

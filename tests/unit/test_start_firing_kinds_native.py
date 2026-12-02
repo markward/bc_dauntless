@@ -639,7 +639,7 @@ def test_owned_writes_off_the_main_thread_are_refused_first():
     assert before["after"] == before["w"]       # nothing written
     kind, exc, msg = run["outcome"]
     assert (kind, exc) == ("raise", "RuntimeError"), run["outcome"]
-    assert "main thread only" in msg and "nothing was written" in msg, msg
+    assert "off the main thread" in msg and "nothing was written" in msg, msg
 
 
 # ── No Python frame on a stock ship ─────────────────────────────────────────

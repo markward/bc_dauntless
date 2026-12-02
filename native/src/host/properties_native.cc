@@ -169,10 +169,8 @@ int main_only(PyObject* self, const char* method) {
     if (main) return 0;
     PyObject* cls = PyType_GetName(Py_TYPE(self));
     if (cls == nullptr) return -1;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%U.%s: a property template's record is written on the main "
-                 "thread only (the main thread); nothing was written",
-                 cls, method);
+    PyErr_Format(PyExc_RuntimeError, "%U.%s: off the main thread; nothing was written", cls,
+                 method);
     Py_DECREF(cls);
     return -1;
 }

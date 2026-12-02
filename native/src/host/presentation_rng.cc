@@ -161,29 +161,15 @@ int raise_range(Range r, std::int64_t start, std::int64_t stop) {
 // 7): each draw binding refuses a thread other than
 // the main thread (store_offmain::on_main_thread)
 // with RuntimeError, before it logs or draws. 0, or -1 with an error.
-int require_main() {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError, "presentation_rng: main thread only");
-        return -1;
-    }
-    return 0;
-}
+int require_main() { return dauntless::host::store_offmain::check_main("presentation_rng"); }
 
 // THE MAIN-THREAD RULE for a writer of P's state (CPA-53; the hygiene
 // phase's slice 1.1): the first statement, before its arity check and any
-// conversion. False with RuntimeError "<door>: off the main thread (the
-// main thread)" off it. (The scope's enter / exit need none: the depth is
+// conversion. False with RuntimeError "<door>: off the main thread; nothing
+// was written" off it. (The scope's enter / exit need none: the depth is
 // this thread's own, t_scope_depth.)
 bool main_first(const char* door) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) return false;
-    if (main == 0) {
-        PyErr_Format(PyExc_RuntimeError, "%s: off the main thread (the main thread)", door);
-        return false;
-    }
-    return true;
+    return dauntless::host::store_offmain::check_main(door) == 0;
 }
 
 // ── The bindings ────────────────────────────────────────────────────────────

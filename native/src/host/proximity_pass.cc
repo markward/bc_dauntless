@@ -960,14 +960,7 @@ PyObject* retrigger_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // proximity_offmain_drain(): an off-main retrigger is settled -- the table
 // dropped (the epoch moves), the next pass rebuilds. Main thread only.
 PyObject* offmain_drain_fn(PyObject*, PyObject*) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) return nullptr;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "proximity_offmain_drain: off the main thread "
-                        "(the main thread)");
-        return nullptr;
-    }
+    if (dauntless::host::store_offmain::check_main("proximity_offmain_drain") < 0) return nullptr;
     if (!g_offmain_retrigger) Py_RETURN_FALSE;
     g_offmain_retrigger = false;
     touch();

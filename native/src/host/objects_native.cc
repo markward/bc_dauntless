@@ -218,10 +218,8 @@ int refuse_off_main(PyObject* self, const char* method) {
     if (const char* dot = std::strrchr(method, '.')) method = dot + 1;
     PyObject* cls = PyType_GetName(Py_TYPE(self));
     if (cls == nullptr) return -1;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%U.%s: an object's record is written on the main thread only "
-                 "(the main thread); nothing was written",
-                 cls, method);
+    PyErr_Format(PyExc_RuntimeError, "%U.%s: off the main thread; nothing was written", cls,
+                 method);
     Py_DECREF(cls);
     return -1;
 }
@@ -3773,14 +3771,7 @@ PyObject* py_row_capacity(PyObject*, PyObject* hv) {
 // checked first. TEST ONLY: a one-shot action, no state to clear -- a
 // vector with no spare capacity is a state production reaches by itself.
 PyObject* py_row_table_shrink(PyObject*, PyObject* hv) {
-    const int main = so::on_main_thread();
-    if (main < 0) return nullptr;
-    if (!main) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "combat_row_table_shrink: a row table is written on the main "
-                        "thread only; nothing was written");
-        return nullptr;
-    }
+    if (so::check_main("combat_row_table_shrink") < 0) return nullptr;
     long long h = 0;
     const int live = live_row(hv, &h);
     if (live < 0) return nullptr;
@@ -3800,14 +3791,7 @@ PyObject* py_set_iid(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "object_set_iid(obj_or_h, code)");
         return nullptr;
     }
-    const int main = so::on_main_thread();
-    if (main < 0) return nullptr;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "object_set_iid: off the main thread (the main thread only); nothing "
-                        "was written");
-        return nullptr;
-    }
+    if (so::check_main("object_set_iid") < 0) return nullptr;
     auto as_int64 = [](PyObject* v, const char* what, std::int64_t* out) {
         int overflow = 0;
         const long long x = PyLong_Check(v) ? PyLong_AsLongLongAndOverflow(v, &overflow) : 0;

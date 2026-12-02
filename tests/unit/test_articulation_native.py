@@ -323,8 +323,7 @@ def test_the_rig_push_and_the_leaf_seams_refuse_off_the_main_thread_first(
         with pytest.raises(RuntimeError) as e:
             call()
         assert str(e.value).startswith(
-            door + ": articulation's state is written on the main thread "
-            "only"), e.value
+            door + ": off the main thread; nothing was written"), e.value
     assert _h.art_rig_pushed(LEAF) is None
     assert _h.combat_dump_globals()["art_dev_override"] == -1
     assert _h.art_leaf_model(leaf) == 41

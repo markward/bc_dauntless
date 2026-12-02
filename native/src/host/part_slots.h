@@ -46,8 +46,8 @@
 // for a test double; Option A).
 //
 // THE MAIN-THREAD RULE: every write refuses off the main thread FIRST
-// (RuntimeError "<door>: off the main thread (the main thread only);
-// nothing was written", the deleted Python refusal's text), before a
+// (RuntimeError "<door>: off the main thread; nothing was written"),
+// before a
 // handle is read or a counter moves (CPA-53). A read answers anywhere (the
 // GIL is held).
 //

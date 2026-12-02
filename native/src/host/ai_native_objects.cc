@@ -282,8 +282,7 @@ int main_only(PyObject* self, const char* method) {
     if (main < 0) return -1;
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
-                 "%.200s.%s: an AI node or condition is written on the main thread "
-                 "only (the main thread); nothing was written",
+                 "%.200s.%s: off the main thread; nothing was written",
                  Py_TYPE(self)->tp_name, method);
     return -1;
 }

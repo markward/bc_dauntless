@@ -934,8 +934,7 @@ def test_activate_builder_refuses_off_main_before_any_builder_runs(
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match=r"aitree_activate_builder: off the main "
-                                 r"thread \(the main thread\); "
-                                 r"nothing was run"):
+                                 r"thread; nothing was written"):
             _h.aitree_activate_builder(builder)
     assert calls == []
     assert ai_fields.attr(builder, "_activation_failed") is False

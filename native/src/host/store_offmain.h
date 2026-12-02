@@ -11,7 +11,7 @@
 //       queue a record (index, generation, values);
 //   transform_free off the main thread is deferred to the same queue;
 //   transform_alloc off the main thread raises RuntimeError
-//       "transform_alloc: off the main thread (the main thread)"
+//       "transform_alloc: off the main thread; nothing was written"
 //       (a handle cannot be queued: the caller needs it now; as
 //       native_combat.register does, Stage 3e spec §2.5).
 //
@@ -94,13 +94,14 @@ int on_main_thread();
 // A host-only door the engine calls on the main thread only (Track A+B fix
 // round 1, ruling AB-2: a write to data a released compute reads, with no
 // real off-main caller): off the main thread, RuntimeError "<door>: off
-// the main thread (the main thread)"; pybind11::error_already_set
+// the main thread; nothing was written" (THE ONE SHAPE every off-main
+// refusal has, the door first); pybind11::error_already_set
 // on a Python error. The GIL held.
 void require_main(const char* door);
 
 // require_main for a raw PyMethodDef entry (or any C caller that must not
 // throw): 0 on the main thread; off it -1 with the same RuntimeError
-// "<door>: off the main thread (the main thread)" set; -1 with the error
+// "<door>: off the main thread; nothing was written" set; -1 with the error
 // on a failed test. The GIL held; no Python runs. (The hygiene phase,
 // slice 1.3: `if (check_main("<door>") < 0) return nullptr;`, the entry's
 // first statement.)

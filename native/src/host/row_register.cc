@@ -370,16 +370,11 @@ std::int64_t make_row(PyObject* obj, PyObject* kind, PyObject* dict) {
 
 // 1: `obj` is on the main thread's side of THE MAIN-THREAD RULE; 0 with
 // register's RuntimeError; -1 with another error.
-int main_only(PyObject* obj, PyObject* kind) {
+int main_only(PyObject*, PyObject*) {
     const int main = store_offmain::on_main_thread();
     if (main != 0) return main;
-    PyObject* tn = PyType_GetName(Py_TYPE(obj));
-    if (tn == nullptr) return -1;
-    PyErr_Format(PyExc_RuntimeError,
-                 "native_combat.register(%U, %R) off the main thread: mirror objects are built "
-                 "on the main thread",
-                 tn, kind);
-    Py_DECREF(tn);
+    PyErr_SetString(PyExc_RuntimeError,
+                    "native_combat.register: off the main thread; nothing was written");
     return 0;
 }
 
@@ -482,14 +477,7 @@ void push_pending(const py::list& in) {
 
 // combat_live_write(flag): THE MAIN-THREAD RULE first.
 PyObject* py_set_live(PyObject*, PyObject* flag) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return nullptr;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "combat_live_write: off the main thread (the main thread); the "
-                        "live flag is unchanged");
-        return nullptr;
-    }
+    if (store_offmain::check_main("combat_live_write") < 0) return nullptr;
     if (!PyBool_Check(flag)) {
         PyErr_Format(PyExc_TypeError, "combat_live_write(flag): a bool, not %.100s",
                      Py_TYPE(flag)->tp_name);
@@ -502,14 +490,7 @@ PyObject* py_set_live(PyObject*, PyObject* flag) {
 PyObject* py_live(PyObject*, PyObject*) { return PyBool_FromLong(g_live ? 1 : 0); }
 
 PyObject* py_set_push_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    {
-        const int main = store_offmain::on_main_thread();
-        if (main < 0) return nullptr;
-        if (main == 0) {
-            PyErr_SetString(PyExc_RuntimeError, "register_set_push_observer: off the main thread (the main thread)");
-            return nullptr;
-        }
-    }
+    if (store_offmain::check_main("register_set_push_observer") < 0) return nullptr;
     if (nargs > 1) {
         PyErr_SetString(PyExc_TypeError, "register_set_push_observer(fn_or_None=None)");
         return nullptr;

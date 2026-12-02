@@ -2257,14 +2257,7 @@ int arriving_flag(PyObject* ship) {
 // 0, or -1 with the error.
 int push_arriving(PyObject* ship) {
     if (ship == Py_None) return 0;
-    const int on = store_offmain::on_main_thread();
-    if (on < 0) return -1;
-    if (on == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "push_arriving: a ship's arriving flag is written on the "
-                        "main thread only; nothing was written");
-        return -1;
-    }
+    if (store_offmain::check_main("push_arriving") < 0) return -1;
     if (objects::is_object_class(ship) != 1) {
         PyErr_Format(PyExc_RuntimeError, "push_arriving: %.200s is no ObjectClass",
                      Py_TYPE(ship)->tp_name);

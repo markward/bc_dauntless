@@ -149,7 +149,7 @@ def test_off_main_writes_are_refused_first_nothing_written():
     t.start()
     t.join()
     assert len(errors) == len(calls), errors
-    assert all("main thread only" in e for e in errors)
+    assert all("off the main thread" in e for e in errors)
     assert asked == []
     assert _h.subsystem_members(s) == before
 

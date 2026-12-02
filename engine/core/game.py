@@ -13,8 +13,7 @@ def _require_main(what: str) -> None:
     20-F1 fix round 1, Ruling CPA-84; no off-main caller exists)."""
     if not _h.is_main_thread():
         raise RuntimeError(
-            "%s: off the main thread (the main thread only); nothing was "
-            "written" % what)
+            "%s: off the main thread; nothing was written" % what)
 
 
 def Game_GetCurrentGame() -> "Game | None":

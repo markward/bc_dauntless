@@ -697,14 +697,7 @@ PyObject* compile_unpacker(const char* src, const char* fn) {
 PyObject* py_activate_builder(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     // AB-2 (checkpoint A sweep A10; tracks56 M-5): the thread FIRST, before
     // any block, dependency or builder is read or called.
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return nullptr;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "aitree_activate_builder: off the main thread "
-                        "(the main thread); nothing was run");
-        return nullptr;
-    }
+    if (store_offmain::check_main("aitree_activate_builder") < 0) return nullptr;
     if (nargs != 1) {
         PyErr_SetString(PyExc_TypeError, "aitree_activate_builder(ai)");
         return nullptr;
@@ -722,15 +715,7 @@ PyObject* py_activate_builder(PyObject*, PyObject* const* args, Py_ssize_t nargs
 // THE MAIN-THREAD RULE for the installs (AB-2; A10 fix round 1 m2): 0 on
 // the main thread; off it -1 with RuntimeError naming
 // `entry`, before the arguments are read and the held globals replaced.
-int install_first(const char* entry) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (the main thread); nothing was written",
-                 entry);
-    return -1;
-}
+int install_first(const char* entry) { return store_offmain::check_main(entry); }
 
 PyObject* py_builder_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (install_first("aitree_builder_install") < 0) return nullptr;

@@ -165,7 +165,7 @@ def test_an_off_main_write_is_refused_and_writes_nothing(call):
     t.start()
     t.join()
     assert len(errors) == 1, errors
-    assert "main thread only" in errors[0] and "nothing was written" in \
+    assert "off the main thread" in errors[0] and "nothing was written" in \
         errors[0]
     assert repr((sorted(_h.combat_dump(h).items()), ship.__dict__)) == before
 

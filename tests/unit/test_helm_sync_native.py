@@ -218,7 +218,7 @@ def test_off_the_main_thread_each_refuses_first_with_nothing_written(name):
     t = threading.Thread(target=off)
     t.start()
     t.join()
-    assert len(errors) == 1 and "main thread only" in errors[0], errors
+    assert len(errors) == 1 and "off the main thread" in errors[0], errors
     assert errors[0].startswith("ShipClass.%s:" % name), errors
     assert asked == []
     nc.drain()                  # nothing was queued: the drain changes nothing

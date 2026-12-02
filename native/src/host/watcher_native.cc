@@ -112,9 +112,7 @@ PyObject* none_or(PyObject* o) { return Py_NewRef(o != nullptr ? o : Py_None); }
 
 int not_main(const char* what) {
     PyErr_Format(PyExc_RuntimeError,
-                 "FloatRangeWatcher.%s: a watcher is written on the main thread only "
-                 "(the main thread); nothing was written",
-                 what);
+                 "FloatRangeWatcher.%s: off the main thread; nothing was written", what);
     return -1;
 }
 

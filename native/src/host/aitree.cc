@@ -458,9 +458,7 @@ int require_main_walk() {
     const int main = on_descriptor_main_thread();
     if (main < 0) return -1;
     if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "aitree: the AI tree walk runs on the main thread only "
-                        "(the main thread)");
+        PyErr_SetString(PyExc_RuntimeError, "aitree: off the main thread; nothing was written");
         return -1;
     }
     return 0;
@@ -2023,9 +2021,7 @@ int lost_focus_call(const Ctx& c, PyObject* node) {
 // written on the main thread only -- the descriptors used to queue it):
 // RuntimeError naming `what`, made FIRST, so nothing runs or is written.
 PyObject* refuse_off_main(PyObject* o, const char* what) {
-    PyErr_Format(PyExc_RuntimeError,
-                 "%.200s.%s: an AI node or condition is written on the main thread only "
-                 "(the main thread); nothing was written",
+    PyErr_Format(PyExc_RuntimeError, "%.200s.%s: off the main thread; nothing was written",
                  o != nullptr ? Py_TYPE(o)->tp_name : "AI", what);
     return nullptr;
 }
@@ -4227,9 +4223,7 @@ int off_main_set_active(PyObject* cond, bool on, int) {
     // A condition is a native object since C runtime phase 2 Task 17: its
     // `_active` is a record member, written on the main thread only (AB-2:
     // refused, nothing written).
-    PyErr_Format(PyExc_RuntimeError,
-                 "%.200s.%s: an AI node or condition is written on the main thread only "
-                 "(the main thread); nothing was written",
+    PyErr_Format(PyExc_RuntimeError, "%.200s.%s: off the main thread; nothing was written",
                  Py_TYPE(cond)->tp_name, on ? "SetActive" : "SetInactive");
     return -1;
 }

@@ -251,12 +251,7 @@ std::int64_t view_handle() {
 // Set row, or whose row is gone, is ValueError.
 void set_row_put(py::handle set, const py::object& in_manager, const py::object& frame,
                  const py::object& profile_frame) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) throw py::error_already_set();
-    if (main == 0)
-        throw std::runtime_error(
-            "test_set_row_put: off the main thread (the main thread only); nothing was "
-            "written");
+    dauntless::host::store_offmain::require_main("test_set_row_put");
     const std::int64_t h = dauntless::host::native_base::handle_of(set.ptr(), cb::Kind::Set);
     if (h < 0)
         throw std::invalid_argument("test_set_row_put: the object has no Set row");
