@@ -111,7 +111,7 @@ _event_counts: dict = {}
 _START, _NEXT, _END = 0, 1, 3
 
 
-#: The walk's compute timer (host_bindings_shared.h THE COMPUTE TIMERS): the
+#: The walk's compute timer (compute_release.h THE COMPUTE TIMERS): the
 #: subsystem stage's own accumulator (Stage 3d Task 5).
 _KERNEL_SUBSYSTEMS = 6
 

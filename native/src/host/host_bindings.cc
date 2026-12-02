@@ -103,7 +103,7 @@
 #include "is_type_of.h"
 #include "geometry_type_bindings.h"
 #include "damage_bindings.h"
-#include "host_bindings_shared.h"
+#include "compute_release.h"
 #include "ai_memo_bindings.h"
 #include "fire_script_bindings.h"
 #include "typefacts.h"
@@ -4435,19 +4435,6 @@ struct K2Delivering {
 };
 
 }  // namespace
-
-// Kernel `kernel`'s compute since the last take, then zeroed: the one
-// read-and-reset, for combat_compute_take and the C kernel sessions'
-// compute rows (Stage 5b; kernel_session.h). `kernel` 0 <= k <
-// kComputeKernels (the caller checks).
-namespace dauntless::host::kernel_session {
-ComputeTaken compute_take(int kernel) {
-    ComputeTimer& t = compute_timers()[static_cast<size_t>(kernel)];
-    const ComputeTimer taken = t;
-    t = ComputeTimer{};
-    return {static_cast<double>(taken.ns) / 1e6, taken.calls};
-}
-}  // namespace dauntless::host::kernel_session
 
 namespace {
 

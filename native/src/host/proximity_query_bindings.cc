@@ -25,7 +25,7 @@
 #include "app_rows.h"              // stale_handle_error, set_stale_from_pending
 #include "avoid.h"                 // the avoidance scan's radius readers
 #include "cxx_errors.h"            // THE GUARD: every raw entry registered through it
-#include "host_bindings_shared.h"  // released_compute (THE COMPUTE RELEASE)
+#include "compute_release.h"       // released_compute (THE COMPUTE RELEASE)
 #include "instance_dict.h"         // k0_dict_of, type_tag
 #include "proximity_pass.h"        // proxpass::report_released
 #include "pyhelp.h"                // K0_INLINE

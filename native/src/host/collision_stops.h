@@ -150,7 +150,7 @@ namespace dauntless::host::collision_stops {
 
 // One segment of the pair walk, up to the next stop or the end, with the
 // GIL released (released_compute at ComputeSite::Collisions). Defined in
-// host_bindings.cc (released_compute: host_bindings_shared.h); the combat_coll_next binding
+// host_bindings.cc (released_compute: compute_release.h); the combat_coll_next binding
 // steps through it too. Throws as the walk throws (pybind translates).
 std::optional<dauntless::combat::CollRecord> coll_next_step();
 

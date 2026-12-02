@@ -7,6 +7,7 @@ set(HOST_BINDINGS_SOURCES
     geometry_type_bindings.cc
     damage_bindings.cc
     host_bindings_shared.cc
+    compute_release.cc
     proximity_query_bindings.cc
     field_strength_bindings.cc
     set_index_bindings.cc
