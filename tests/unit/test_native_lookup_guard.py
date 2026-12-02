@@ -895,12 +895,9 @@ HELPERS = {
     (_HB + "hit_present.cc", "hit_present::call"): H(mod=0, name=0),
     (_HB + "hit_present.cc", "hit_present::lookup"): H(mod=0, name=0),
     (_HB + "hit_present.cc", "hit_present::tunable"): H(name=0, module='?'),
-    # host_bindings.cc
-    # THE SDK ROUTES (T20 slice 20-Z2 A4, k1_sdk_routes.h): the glue's
-    # attribute call and hasattr under Option A (resolve_native first, the
-    # attribute only for an object no App class declares the name on).
-    (_HB + "host_bindings.cc", "k1session::fixed_call"): H(name=1, gated=True),
-    (_HB + "host_bindings.cc", "k1session::has_attr"): H(obj=0, name=1, gated=True),
+    # moved out of host_bindings.cc before Task 3: kernel_session.cc,
+    # set_frames.cc, mirror_globals.cc, class_facts.cc, kernel_drivers.cc,
+    # pyhelp.h
     (_HB + "kernel_session.cc", "kernel_session::call_global"): H(name=1, module='?'),
     # set_frames.cc (T20 slice 20-I3b): `o.name` of engine Python data (a
     # frame, a map, a body, a Profile and its rows), the deleted Python's
@@ -925,15 +922,21 @@ HELPERS = {
     (_HB + "kernel_drivers.cc", "kernel_drivers::mod_attr"): H(mod=0, name=1),
     (_HB + "pyhelp.h", "pyhelp::global"): H(name=1, module='?'),
     (_HB + "pyhelp.h", "pyhelp::lookup_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "startfire::attr"): H(obj=0, name=1),
+    # k1_session_bindings.cc
+    # THE SDK ROUTES (T20 slice 20-Z2 A4, k1_sdk_routes.h): the glue's
+    # attribute call and hasattr under Option A (resolve_native first, the
+    # attribute only for an object no App class declares the name on).
+    (_HB + "k1_session_bindings.cc", "k1session::fixed_call"): H(name=1, gated=True),
+    (_HB + "k1_session_bindings.cc", "k1session::has_attr"): H(obj=0, name=1, gated=True),
+    (_HB + "k1_session_bindings.cc", "startfire::attr"): H(obj=0, name=1),
     # (Slice 3.0 fix round 1) its `global(host().ws_d, name)` is pyhelp::global
     # (startfire's `using pyhelp::global;`): a name read off weapon_subsystems'
     # globals, a module the guard cannot name. The scanner read fire::global
     # until it resolved unqualified calls by namespace.
-    (_HB + "host_bindings.cc", "startfire::gate"): H(name=0, module='?'),
-    (_HB + "host_bindings.cc", "startfire::has"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "startfire::host::h::globals_of"): H(mod=0),
-    (_HB + "host_bindings.cc", "startfire::method"): H(name=1),
+    (_HB + "k1_session_bindings.cc", "startfire::gate"): H(name=0, module='?'),
+    (_HB + "k1_session_bindings.cc", "startfire::has"): H(obj=0, name=1),
+    (_HB + "k1_session_bindings.cc", "startfire::host::h::globals_of"): H(mod=0),
+    (_HB + "k1_session_bindings.cc", "startfire::method"): H(name=1),
     # method_getters.cc
     (_HB + "method_getters.cc", "method_getters::dict_ok"): H(obj=0, name=0),
     (_HB + "method_getters.cc", "method_getters::from_dict"): H(obj=0, name=0),
@@ -1311,10 +1314,10 @@ ALLOW = {
     # and their clocks (OD-C7)
     (_HB + "ai_memo_bindings.cc", "avoid::filtered_live"): (("IsTypeOf",), _SDK),
     (_HB + "kernel_session.cc", "kernel_session::weapons_now"): (("GetGameTime",), _CLOCK),
-    (_HB + "host_bindings.cc", "k1session::system_ships"): (("GetParentShip",), _SDK),
-    (_HB + "host_bindings.cc", "startfire::base_python"): (
+    (_HB + "k1_session_bindings.cc", "k1session::system_ships"): (("GetParentShip",), _SDK),
+    (_HB + "k1_session_bindings.cc", "startfire::base_python"): (
         ("GetParentShip", "_can_engage"), _SDK),
-    (_HB + "host_bindings.cc", "startfire::fallback"): (
+    (_HB + "k1_session_bindings.cc", "startfire::fallback"): (
         ("GetCurrentAmmoType", "GetAvailable"), _SDK),
     (_HB + "fire_script_bindings.cc", "fire::get_target"): (("ObjectClass_GetObject",), _SDK),
     (_HB + "fire_script_bindings.cc", "fire::predict_after_cast"): (

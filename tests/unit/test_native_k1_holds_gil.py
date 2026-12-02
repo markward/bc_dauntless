@@ -41,7 +41,7 @@ HOST = host_sources.HOST
 # one file; a split slice that moves kbind names its new file here).
 _KBIND_FILE = "host_bindings.cc"
 # The file that holds namespace k1session (the same kind of read).
-_K1SESSION_FILE = "host_bindings.cc"
+_K1SESSION_FILE = "k1_session_bindings.cc"
 
 # binding -> (its ComputeSite, the one compute call the release wraps)
 RELEASED = {
@@ -93,7 +93,7 @@ RELEASED = {
 
 # free function -> (its ComputeSite, the one compute call the release
 # wraps): the shared steps the bindings call (Stage 5b: K1's step serves
-# combat_k1_next and the C K1 session, host_bindings.cc k1session).
+# combat_k1_next and the C K1 session, k1_session_bindings.cc k1session).
 FUNCTIONS = {
     "k1_step": ("K1", "cb::k1_kernel().next()"),
     # One segment of the collision walk (Stage 11+12 Task C4): the C stop
@@ -693,13 +693,13 @@ _MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
 # (its file, raw function) -> (the statements allowed before the check, the
 # check's normalised text)
 _MAIN_FIRST_FUNCTIONS = {
-    ("host_bindings.cc", "system_fn"): (
+    ("k1_session_bindings.cc", "system_fn"): (
         (), 'if (!main_first("combat_k1_session_system")) return nullptr;'),
-    ("host_bindings.cc", "run_fn"): (
+    ("k1_session_bindings.cc", "run_fn"): (
         (), 'if (!main_first("combat_k1_session_run")) return nullptr;'),
     # (Slice 1.1) before its arity check; tractor_start's first write (the
     # engage intent) checked only inside the record's own writer before.
-    ("host_bindings.cc", "tractor_fn"): (
+    ("k1_session_bindings.cc", "tractor_fn"): (
         (), 'if (!main_first("combat_k1_session_tractor")) return nullptr;'),
     ("collision_stops.cc", "run"): (
         (), 'store_offmain::require_main("collisions_run");'),

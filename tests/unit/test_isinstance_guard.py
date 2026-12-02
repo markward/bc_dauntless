@@ -136,12 +136,12 @@ ALLOW = {
      'name.ptr(), reinterpret_cast<PyObject*>(&PyUnicode_Type)'):
         (1, "the SDK loader's isinstance(n, str) before import_module(n): a CPython "
             "builtin's Python-level isinstance; no native record"),
-    (_H + "host_bindings.cc", "tractor_start", "PyObject_IsInstance",
+    (_H + "k1_session_bindings.cc", "tractor_start", "PyObject_IsInstance",
      'offset, point_cls.p'):
         (1, "a tractor offset's x / y / z: attribute reads and Python calls only"),
     # THE SDK ROUTES (k1_sdk_routes.h; T20 slice 20-Z2 A4): the deleted
     # k1_fire's isinstance(offset, TGPoint3), as tractor_start's.
-    (_H + "host_bindings.cc", "sdk_fire", "PyObject_IsInstance",
+    (_H + "k1_session_bindings.cc", "sdk_fire", "PyObject_IsInstance",
      'offset, point_cls.p'):
         (1, "a Fire offset's x / y / z: attribute reads and Python calls only"),
     (_H + "fire_script_bindings.cc", "weapon_too_dangerous", "PyObject_IsInstance",

@@ -245,7 +245,7 @@ int member_set(PyObject* sub, const char* name, PyObject* value);
 // double is asked by attribute). NEW, or nullptr with the error.
 PyObject* module_script(PyObject* bank);
 
-// ── Shared with host_bindings.cc's StartFiring (namespace startfire) ──────
+// ── Shared with k1_session_bindings.cc's StartFiring (namespace startfire) 
 // The engage's writes, on a ShipSubsystem's record (refused off the main
 // thread first): 0, or -1 with a Python error.
 namespace shared {

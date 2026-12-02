@@ -1,7 +1,7 @@
 // native/src/host/startfire.h
 //
-// STARTFIRING'S READERS (`startfire`, host_bindings.cc "StartFiring";
-// C runtime phase 2 hygiene, Task 3 slices 3.10 and 3.6; Ruling H-30: the
+// STARTFIRING'S READERS (`startfire`, k1_session_bindings.cc "StartFiring";
+// C runtime phase 2 hygiene, Task 3 slices 3.10, 3.6 and 3.8; Ruling H-30: the
 // K1 session family owns them). What another file's family calls is
 // declared here: the field strength family (field_strength_bindings.cc)
 // and FireScript's Update (`fire`, fire_script_bindings.cc). Kind and Host
@@ -27,7 +27,7 @@ namespace cb = dauntless::combat;
 
 enum class Kind : int { Base, Held, Torpedo, Tractor };
 
-// The interned names and module state StartFiring reads (host_bindings.cc).
+// The interned names and module state StartFiring reads (k1_session_bindings.cc).
 struct Host {
     PyObject* ws_d;     // weapon_subsystems' globals (the old body's)
     PyObject *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;

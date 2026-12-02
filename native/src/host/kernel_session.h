@@ -2,7 +2,7 @@
 //
 // THE KERNEL SESSION, shared (T20 slice 20-I1a, commit 1; Ruling T20-6
 // I1-2): what every native kernel driver reuses -- the K1 session
-// (host_bindings.cc, namespace k1session; Stage 5b Task 2) first, the K2,
+// (k1_session_bindings.cc, namespace k1session; Stage 5b Task 2) first, the K2,
 // K0 and tractor drivers (kernel_drivers.h) after it. Moved out of
 // k1session unchanged ("never a new per-file copy"):
 //   * the error plumbing: rethrow_as_python, caught, chain, kernel,

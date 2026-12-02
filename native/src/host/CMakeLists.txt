@@ -13,6 +13,7 @@ set(HOST_BINDINGS_SOURCES
     ai_memo_bindings.cc
     preprocessor_entry_bindings.cc
     fire_script_bindings.cc
+    k1_session_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

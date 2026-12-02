@@ -1399,7 +1399,7 @@ def run_k1(dt, system=None) -> int:
     On any exception the session is abandoned (the kernel undoes what it
     wrote) and the exception re-raised.
 
-    The body is C since Stage 5b Task 2 (host_bindings.cc, namespace
+    The body is C since Stage 5b Task 2 (k1_session_bindings.cc, namespace
     k1session; spec 2026-11-16-native-app-stage5b-fire-design.md B4): the
     compute timers (THE K1 COMPUTE STACK), the deferral and the run in one
     call, the

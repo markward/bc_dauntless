@@ -1,11 +1,12 @@
 // native/src/host/owned.h
 //
-// WEAPONSYSTEM'S STARTFIRING WRITES (`owned`, host_bindings.cc
+// WEAPONSYSTEM'S STARTFIRING WRITES (`owned`, k1_session_bindings.cc
 // "WeaponSystem's StartFiring writes"; C runtime phase 2 hygiene, Task 3
-// slice 3.6; Ruling H-30: the K1 session family owns them). What another
-// file's family calls is declared here: FireScript's Update (`fire`,
-// fire_script_bindings.cc). File-private in host_bindings.cc until the
-// Task 3 split; external now (Task 5 narrows it). Declarations only.
+// slices 3.6 and 3.8; Ruling H-30: the K1 session family owns them).
+// What another file's family calls is declared here: FireScript's Update
+// (`fire`, fire_script_bindings.cc). File-private in host_bindings.cc
+// until the Task 3 split; external now (Task 5 narrows it). Declarations
+// only.
 #pragma once
 
 #include <Python.h>

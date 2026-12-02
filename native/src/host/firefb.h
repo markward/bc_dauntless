@@ -1,14 +1,15 @@
 // native/src/host/firefb.h
 //
-// THE FIRE PATH'S FALLBACK COUNTERS (`firefb`, host_bindings.cc "The fire
-// path's fallbacks, counted"; C runtime phase 2 hygiene, Task 3 slice 3.10;
-// Ruling H-30: the K1 session family owns them). What another file's
-// family calls is here: the field strength family's subsystems_hidden
-// (field_strength_bindings.cc) counts its fallbacks and native answers.
-// The two keys and the inline count() on each moved here whole, unchanged
-// (an inline function is defined where it is called); counts() and
-// native_counts() hold the one set of counters, defined in
-// host_bindings.cc. Global, as the namespace was (anonymous) there.
+// THE FIRE PATH'S FALLBACK COUNTERS (`firefb`, k1_session_bindings.cc "The
+// fire path's fallbacks, counted"; C runtime phase 2 hygiene, Task 3
+// slices 3.10 and 3.8; Ruling H-30: the K1 session family owns them). What
+// another file's family calls is here: the field strength family's
+// subsystems_hidden (field_strength_bindings.cc) counts its fallbacks and
+// native answers, FireScript's Update (fire_script_bindings.cc) its native
+// answers. The two keys and the inline count() on each moved here whole,
+// unchanged (an inline function is defined where it is called); counts()
+// and native_counts() hold the one set of counters, defined in
+// k1_session_bindings.cc. A global namespace in host_bindings.cc already.
 #pragma once
 
 #include <cstddef>
@@ -25,7 +26,7 @@ enum class Key : int {
     kCount
 };
 
-// The fallback counters, one per Key (host_bindings.cc).
+// The fallback counters, one per Key (k1_session_bindings.cc).
 std::uint64_t* counts();
 
 inline void count(Key k) { ++counts()[static_cast<std::size_t>(k)]; }
@@ -44,7 +45,7 @@ enum class Native : int {
     target_visible_native, hidden_native, start_firing, system_session, kCount
 };
 
-// The native-answer counters, one per Native (host_bindings.cc).
+// The native-answer counters, one per Native (k1_session_bindings.cc).
 std::uint64_t* native_counts();
 
 inline void count(Native k) { ++native_counts()[static_cast<std::size_t>(k)]; }
