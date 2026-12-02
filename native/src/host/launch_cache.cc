@@ -769,7 +769,10 @@ void install(py::module_& m) {
           [](py::handle mod) {
               return py::reinterpret_steal<py::tuple>(tube_launch_params(mod.ptr()).release());
           },
-          py::arg("mod"), "TEST-ONLY: weapon_subsystems.tube_launch_params(mod), the C port.");
+          py::arg("mod"),
+          "TEST-ONLY: tube_launch_params(mod), the launch cache's (launch_cache.h; the deleted "
+          "weapon_subsystems.tube_launch_params): a resolved torpedo module's (state, launch "
+          "speed).");
 }
 
 }  // namespace dauntless::host::launch_cache

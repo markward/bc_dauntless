@@ -1000,7 +1000,7 @@ PyObject* py_motion_body_rate(PyObject*, PyObject* ship) {
 PyMethodDef kMethods[] = {
     {"motion_body_rate", cxx_errors::meth<&py_motion_body_rate>(), METH_O,
      "motion_body_rate(obj) -> (x, y, z) or None: its record's body rate (body frame); None "
-     "when unset, as for every object but a ship (a ship's is set from creation and "
+     "when unset (every object but a ship starts unset; a ship's is set from creation and "
      "cannot be unset)."},
     {"helm_seed_ship", cxx_errors::meth<&py_helm_seed_ship>(), METH_FASTCALL,
      "helm_seed_ship(player, speed, pitch, yaw, roll): the manual -> AI hand-off's ship "

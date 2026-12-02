@@ -43,7 +43,7 @@
 //   launch_push_pulse(bank)       a pulse cannon's module, module_ok, then
 //                                 launch_speed and lifetime (each only while
 //                                 the bank still has its row); the window
-//                                 closed first (native_combat.
+//                                 closed first (the deleted native_combat.
 //                                 push_pulse_params);
 //   launch_push_ammo(ammo)        the window closed first, the script's
 //                                 launch cached (a learnt launch re-pushes
@@ -62,7 +62,8 @@
 //   launch_refresh_stale_launches() the K1 entry's: the window closed, then
 //                                 every pulse module no longer sys.modules'
 //                                 dropped from both caches and every cannon
-//                                 of it re-pushed (_refresh_stale_launches);
+//                                 of it re-pushed (the deleted
+//                                 _refresh_stale_launches);
 //   launch_close_window()         reset()'s: the window closed with no
 //                                 resolve (each live template re-reads the
 //                                 cache as it stands) while native_combat.

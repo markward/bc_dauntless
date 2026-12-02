@@ -9,7 +9,7 @@
 //
 // Global: file-private in host_bindings.cc until the Task 3 split; external
 // since, on purpose: another file uses each name declared here (Task 5 slice
-// 5O kept it all).
+// 5O made k2_apply_ctx file-private and kept the rest).
 //
 // Declarations only, no inline or template body (one constexpr table).
 #pragma once

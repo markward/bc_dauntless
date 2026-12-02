@@ -112,7 +112,8 @@
 // delivery posts its ET_WEAPON_FIRED once the bolt exists (M4). The SPAWN's
 // module is the cannon's own (the one its P6 params were read from, held by
 // the bindings per row); a module re-imported since is re-read at the next
-// K1 entry (native_combat._refresh_stale_launches, M8.3).
+// K1 entry (launch_cache.h refresh_stale_launches, the deleted
+// native_combat._refresh_stale_launches; M8.3).
 //
 // THE P6 WINDOW. A cannon's launch speed and module are read when its
 // params are pushed (SetProperty, a mission swap's refresh); an ammo type's

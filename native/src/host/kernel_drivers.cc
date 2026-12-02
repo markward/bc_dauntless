@@ -1018,7 +1018,7 @@ void install(py::module_& m) {
           [](py::handle weapon, py::handle si) { return as_obj(kdmg_ctx(weapon.ptr(), si.ptr())); },
           py::arg("weapon"), py::arg("ship_instances"),
           "The kernels' damage context for a `weapon` (\"phaser\" / \"torpedo\") step: the "
-          "dict K2's \"pulse\" and K3's apply_hits read (native_combat._kdmg_ctx's).");
+          "dict K2's \"pulse\" and K3's apply_hits read, computed now (kernel_drivers.h).");
     m.def("test_kdmg_ctx",
           [](py::handle weapon, py::handle si) { return as_obj(kdmg_ctx(weapon.ptr(), si.ptr())); },
           py::arg("weapon"), py::arg("ship_instances"),

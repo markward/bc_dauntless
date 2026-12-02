@@ -125,9 +125,10 @@ void install(py::module_& m) {
                                                           ship, false));
               },
               py::arg("sub"), py::arg("ship"),
-              "subsystems._subsystem_world_position, unmemoised (ship -1 = "
-              "None). ValueError 'part_stale' when a posed ship's part slot "
-              "is not current.");
+              "A subsystem's world mount, weapon_geometry.h "
+              "subsystem_world_position, unmemoised (ship -1 = None). "
+              "ValueError 'part_stale' when a posed ship's part slot is not "
+              "current.");
         m.def("combat_test_resolve_torpedo_aim_point",
               [opt_vec](std::int64_t tube, std::int64_t target) {
                   return opt_vec(cb::_resolve_torpedo_aim_point(cb::mirror(),
