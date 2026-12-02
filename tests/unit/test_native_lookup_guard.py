@@ -900,9 +900,6 @@ HELPERS = {
     (_HB + "host_bindings.cc", "fireupd::attr_of"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fireupd::getattr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fireupd::mod_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "ppentry::call_on_class"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "ppentry::ncall"): H(name=2, gated=True),
-    (_HB + "host_bindings.cc", "ppentry::sdk_call"): H(obj=0, name=1),
     (_HB + "kernel_session.cc", "kernel_session::call_global"): H(name=1, module='?'),
     # set_frames.cc (T20 slice 20-I3b): `o.name` of engine Python data (a
     # frame, a map, a body, a Profile and its rows), the deleted Python's
@@ -961,6 +958,10 @@ HELPERS = {
     (_HB + "particle_records.cc", "particles::class_from"): H(mod=0, name=1),
     (_HB + "particle_records.cc", "particles::has_attr"): H(obj=0, name=1),
     (_HB + "particle_records.cc", "particles::lookup_attr"): H(obj=0, name=1),
+    # preprocessor_entry_bindings.cc
+    (_HB + "preprocessor_entry_bindings.cc", "ppentry::call_on_class"): H(obj=0, name=1),
+    (_HB + "preprocessor_entry_bindings.cc", "ppentry::ncall"): H(name=2, gated=True),
+    (_HB + "preprocessor_entry_bindings.cc", "ppentry::sdk_call"): H(obj=0, name=1),
     # promotion_native.cc
     (_HB + "promotion_native.cc", "promotion_native::call"): H(name=1, gated=True),
     (_HB + "promotion_native.cc", "promotion_native::call_attr"): H(obj=0, name=1),
@@ -1326,7 +1327,7 @@ ALLOW = {
         ("keys",), "python callee: dict.keys of dTargetSubsystemRating (the name is also a "
                    "host export)"),
     (_HB + "host_bindings.cc", "fireupd::call_base"): (("Update",), _SDK),
-    (_HB + "host_bindings.cc", "ppentry::names"): (
+    (_HB + "preprocessor_entry_bindings.cc", "ppentry::names"): (
         ("count",), "python callee: a Python module's `count` function (the name collides "
                     "with TimeSliceProcessManager.count)"),
     (_HB + "host_bindings.cc", "firesync::in_subsystems"): (

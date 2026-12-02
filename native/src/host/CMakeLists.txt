@@ -11,6 +11,7 @@ set(HOST_BINDINGS_SOURCES
     field_strength_bindings.cc
     set_index_bindings.cc
     ai_memo_bindings.cc
+    preprocessor_entry_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

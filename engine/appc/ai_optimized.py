@@ -225,7 +225,7 @@ _PHASE_FALLBACK = [0]
 # Phase 6 AI part 2, Task 2. NeedToAvoid was 19% of AI time at 128 ships
 # (SIG-205). The engine TestCourseOverride is a C callable (C runtime phase 2
 # Task 18: ``_dauntless_host.make_test_course_override``; native/src/host/
-# host_bindings.cc, namespace ``ppentry``): the stock decision below, then the
+# preprocessor_entry_bindings.cc, namespace ``ppentry``): the stock decision below, then the
 # SDK's body (AI/Preprocessors.py:1713-1767) with ONE change: the while loop
 # over the near objects is the native scan (``avoid::scan``, also the
 # ``combat_ai_avoid_scan`` binding), which returns the SDK loop's
@@ -716,7 +716,7 @@ def _wrap_non_lethal(instance):
 # Phase 6 AI part 2, Task 3. GetTargetRating was 20.7% of AI time at 128 ships
 # (SIG-205), mostly its popularity loop over every ship in the set. The engine
 # subclass overrides that one method, with a C callable (C runtime phase 2
-# Task 18; ``_dauntless_host.make_target_rating``, host_bindings.cc namespace
+# Task 18; ``_dauntless_host.make_target_rating``, preprocessor_entry_bindings.cc namespace
 # ``ppentry``): for an instance the SDK would run unchanged it rates natively
 # (the ``rating`` namespace, also the ``combat_ai_target_rating`` binding;
 # the sum in native/src/combat/include/dauntless/combat/ai_rating.h),
@@ -793,7 +793,7 @@ def _native_select_class(base: type) -> type:
         return cached
 
     # The SDK's GetTargetRating, native for a stock instance: a C callable
-    # (host_bindings.cc, namespace ppentry; C runtime phase 2 Task 18) that
+    # (preprocessor_entry_bindings.cc, namespace ppentry; C runtime phase 2 Task 18) that
     # decides stock (_SELECT_METHODS, _select_surface_app), rates natively
     # (the `rating` namespace) and runs `base`'s for anything else, bound
     # like a function, carrying the SDK method's wraps metadata.

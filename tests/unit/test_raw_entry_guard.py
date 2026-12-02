@@ -52,7 +52,7 @@ ALLOW = {
         "make_def's PyMethodDef{..., fn, ...}: `fn` is a parameter; its sources "
         "(kTrampolines, kCallTrampolines, a table entry's impl.fn) are guarded where "
         "they are made (the pool check below, the METHOD macro check)",
-    ("native/src/host/host_bindings.cc", "vc"):
+    ("native/src/host/preprocessor_entry_bindings.cc", "vc"):
         "make()'s `e->vectorcall = vc`: `vc` is a parameter; both callers pass a "
         "guarded<> (the make() check below)",
 }

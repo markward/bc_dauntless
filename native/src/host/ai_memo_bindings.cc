@@ -54,7 +54,6 @@ namespace {
 
 using dauntless::host::k0_dict_of;
 
-
 // `t`'s version tag, assigned if it has none (0: none can be): the one
 // version-aware reader, instance_dict.h's type_tag (Stage 4c).
 unsigned int k0_type_tag(PyTypeObject* t) { return dauntless::host::type_tag(t); }
