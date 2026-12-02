@@ -6,10 +6,10 @@
 // family names through k1session:: is declared here: the field strength
 // family (field_strength_bindings.cc), FireScript's Update (`fire`,
 // fire_script_bindings.cc) and the combat mirror scope's
-// combat_k1_clear_depleted (host_bindings.cc). The three using-declarations
-// are THE KERNEL SESSION's (kernel_session.h), named in k1session as in its
-// file. File-private in host_bindings.cc until the Task 3 split; external
-// now (Task 5 narrows it). Declarations only.
+// combat_k1_clear_depleted (k1_fire_control_bindings.cc). The three using-
+// declarations are THE KERNEL SESSION's (kernel_session.h), named in
+// k1session as in its file. File-private in host_bindings.cc until the Task
+// 3 split; external now (Task 5 narrows it). Declarations only.
 #pragma once
 
 #include <cstdint>

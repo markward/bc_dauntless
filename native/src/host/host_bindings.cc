@@ -10364,6 +10364,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // Rows Python keeps in sync and the detection kernel reads (spec §7.1).
     // Handles are generation-checked int64; a stale or wrong-kind handle
     // raises ValueError (std::invalid_argument).
+    // Each system's bindings live in its own <system>_bindings.cc (Task 3
+    // slice 3.12, split per system); these installs keep the registration
+    // order the one scope had. The alias serves the K2 trace-hook install.
     {
         namespace cb = dauntless::combat;
         // The mirror store's registration (mirror_store_bindings.h).

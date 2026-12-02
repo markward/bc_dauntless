@@ -7,11 +7,12 @@
 // index copy (rocks_native.h), SDK set iteration (set_iteration.h), the set
 // index's C API (set_index.h) and an object's containing set (`cset`).
 // What other files' families use is declared here: SelectTarget's rating,
-// the kernel bindings' bodies, the transform store's install and the
-// combat mirror scope (host_bindings.cc), and the field strength family
-// (field_strength_bindings.cc). The types they need are defined here
-// whole. Global, as the namespaces were (anonymous) in host_bindings.cc, so
-// every moved and every remaining reference resolves as before.
+// the kernel bindings' bodies, the transform store's install and the combat
+// mirror scope's per-system files (Task 3 slice 3.12), and the field
+// strength family (field_strength_bindings.cc). The types they need are
+// defined here whole. Global, as the namespaces were (anonymous) in
+// host_bindings.cc, so every moved and every remaining reference resolves as
+// before.
 //
 // It carries inline bodies (roster::Cursor, roster::Lazy): never include it
 // from a DAUNTLESS_HOST_EXACT_FP_SOURCES file (one COMDAT under two flag

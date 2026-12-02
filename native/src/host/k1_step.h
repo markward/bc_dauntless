@@ -4,7 +4,7 @@
 // phase 2 hygiene, Task 3 slice 3.8). Its owner is K1's step itself: it
 // sits beside the K1 launch modules and append entries it calls, and moved
 // with them to kernel_bindings.cc (slice 3.1). Its two callers:
-// combat_k1_next (the combat mirror scope, host_bindings.cc) and the K1
+// combat_k1_next (k1_fire_control_bindings.cc) and the K1
 // session (k1session, k1_session_bindings.cc). K1Step moved here whole; the
 // two functions are declared, defined in kernel_bindings.cc.
 // File-private in host_bindings.cc until the Task 3 split; external now

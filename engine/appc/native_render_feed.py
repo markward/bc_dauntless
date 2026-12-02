@@ -43,7 +43,7 @@ ITEMS = ("cloak", "running_lights", "ships", "glow", "emitters")
 # session map's doors (engine/core/tracked_instances.py) in the map's
 # order: no (ship, iid) pair list is built here per frame. Each item's
 # per-ship split (_split_rowed / _glow_split / _emit_split before D1) is
-# host_bindings.cc's, and so are note_path's path byte and log-once mark per
+# render_feed_bindings.cc's, and so are note_path's path byte and log-once mark per
 # entry and the counts and refusals below (the roster's). An object that
 # leaves the map leaves the roster: its paths go with it (forget() before
 # D1), and so does its instance's native state.

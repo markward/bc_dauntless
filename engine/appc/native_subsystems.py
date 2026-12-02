@@ -105,7 +105,7 @@ _ART_REFUSAL_TEXT = {
 #: The entries the walks queued, by kind name (event_counts()).
 _event_counts: dict = {}
 
-#: combat_subsys_roster's modes (host_bindings.cc kMotionWalk*): begin the
+#: combat_subsys_roster's modes (motion_bindings.h kMotionWalk*): begin the
 #: stage's walk and reach its first set; reach the next set; drop a walk a
 #: raise left behind.
 _START, _NEXT, _END = 0, 1, 3

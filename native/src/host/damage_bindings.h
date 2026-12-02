@@ -162,7 +162,7 @@ DmgRun hit_entry(dauntless::combat::HitInput in,
 // The family's module-body block: THE FAST DAMAGE ENTRIES' three
 // registrations (combat_dmg_set_condition, combat_dmg_damage_system,
 // combat_dmg_set_max_condition), called at their old place inside
-// PYBIND11_MODULE's combat mirror scope (host_bindings.cc). A global
+// PYBIND11_MODULE's combat mirror installs (host_bindings.cc). A global
 // namespace named after the file (Ruling H-32).
 namespace damage_bindings {
 void install(pybind11::module_& m);

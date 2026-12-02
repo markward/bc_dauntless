@@ -283,7 +283,7 @@ def tick_tractors(dt: float) -> None:
         tractor.advance_tractors(None, dt)
 
 
-# combat_rock_drift_step's modes (host_bindings.cc kMotionWalk*): begin the
+# combat_rock_drift_step's modes (motion_bindings.h kMotionWalk*): begin the
 # stage's walk; drop a walk a raise left behind.
 _START, _END = 0, 3
 

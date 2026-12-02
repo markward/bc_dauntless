@@ -8,7 +8,7 @@
 // its write half is deleted. What stays resolves the handles a kernel's or
 // a damage call's queue entries name into the objects the entries hold from
 // emission: K1Held (a launch's operands), in kernel_bindings.cc,
-// k2_present_rest (a drained resting contact), in host_bindings.cc, and
+// k2_present_rest (a drained resting contact), in k2_beam_bindings.cc, and
 // damage_append_entries (the damage kinds' R operands), in
 // damage_bindings.cc. The file keeps its name (renaming is churn with no
 // gain).

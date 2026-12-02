@@ -1263,7 +1263,7 @@ torpedo_table_clear = _h.torpedo_table_clear
 # ── The compute timers (kernels off the lock, Task 1) ──────────────────────
 #
 # The binding times exactly each kernel's compute call (ComputeSpan in
-# host_bindings.cc: K0-K3's next(), K3's apply_hits, K4's k4_eligible) into
+# compute_release.h: K0-K3's next(), K3's apply_hits, K4's k4_eligible) into
 # one accumulator per kernel; combat_compute_take(k) reads and zeroes it.
 # K0-K3 compute with the GIL released (THE GIL RELEASE there: kernels off
 # the lock, Task 3). Each driver takes its kernel's once a session (K3: once

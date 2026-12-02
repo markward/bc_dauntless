@@ -9,7 +9,7 @@
 //   * K1's step (k1_step.h; combat_k1_next and the C K1 session);
 //   * THE KERNEL BINDINGS' BODIES (namespace dauntless::host::kbind,
 //     declared in kernel_drivers.h), the step scan's and K3's included.
-// Their m.defs stay in host_bindings.cc's combat mirror scope (slice 3.12).
+// Their m.defs are in the combat mirror scope's per-system files (slice 3.12).
 // What other files call is declared in kernel_bindings.h; the renderer
 // feeds the bodies write are the renderer host's (render_host_state.h).
 //

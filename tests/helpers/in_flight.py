@@ -220,7 +220,7 @@ TEST_SEAMS = (
     # session's.
     ("radiation_chunk_set_outage_timing", _outage_timing),
     # The sensor kernel's local-concealment values and its answer counts
-    # (host_bindings.cc; sensor_test_set_local_concealment's off).
+    # (sensor_kernel_bindings.cc; sensor_test_set_local_concealment's off).
     ("sensor_test_clear", ()),
 )
 

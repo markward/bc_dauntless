@@ -4,8 +4,8 @@
 // hygiene, Task 3 slice 3.1; Ruling H-30: their owner is the kernel
 // bindings, kernel_bindings.cc, which defines them). The bodies themselves
 // (namespace dauntless::host::kbind) are declared in kernel_drivers.h; K1's
-// step in k1_step.h. Callers here: the combat mirror scope's bindings and
-// combat_drain::unregister_row (host_bindings.cc).
+// step in k1_step.h. Callers here: the combat mirror scope's per-system
+// binding files and combat_drain::unregister_row (mirror_store_bindings.cc).
 //
 // Global: file-private in host_bindings.cc until the Task 3 split; external
 // now (Task 5 narrows it).
