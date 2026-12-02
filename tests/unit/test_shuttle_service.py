@@ -12,6 +12,7 @@ import pytest
 
 import App
 import _dauntless_host
+import _dauntless_host as _h
 from engine.appc import collisions, warp_state
 from engine.core.loop import GameLoop
 from engine.systems import owners, shuttle_service as ss
@@ -92,7 +93,7 @@ def test_both_regions_get_a_lane_point(world):
         st = pSet.GetObject(station)
         assert lane is not None and st is not None
         if set_name == "Starbase12":
-            b, fwd, _up = ss._hardpoint_world(st, "Docking Exit End")
+            b, fwd, _up = _h.shuttle_hardpoint_world(st, "Docking Exit End")
         else:
             b, fwd = st.GetWorldLocation(), st.GetWorldRotation().GetCol(1)
         a = lane.GetWorldLocation()
@@ -147,13 +148,13 @@ def test_starbase_12_is_behind_a_shuttle_leaving_for_its_lane(world):
     """From the bay's clearance point, every shuttle's own lane point lies
     away from the station's centre: BC's Intercept only detours round a ship
     ahead of it (Intercept.py:275)."""
-    st = ss._home_station()
-    ss._exit_point(st)
+    st = _h.shuttle_home_station()
+    _h.shuttle_exit_point(st)
     pSet = App.g_kSetManager.GetSet("Starbase12")
     p = pSet.GetObject("SB12 Shuttle Exit").GetWorldLocation()
     c = st.GetWorldLocation()
     for s in ss.roster():
-        q = pSet.GetObject(ss._lane_name(s)).GetWorldLocation()
+        q = pSet.GetObject(_h.shuttle_lane_name(s)).GetWorldLocation()
         assert ((c.x - p.x) * (q.x - p.x) + (c.y - p.y) * (q.y - p.y)
                 + (c.z - p.z) * (q.z - p.z)) < 0.0, s.name
 
@@ -171,7 +172,7 @@ def test_each_shuttle_has_its_own_lane_point_in_both_regions(world):
         start = pSet.GetObject("Player Start").GetWorldLocation()
         points = []
         for s in ss.roster():
-            wp = pSet.GetObject(ss._lane_name(s))
+            wp = pSet.GetObject(_h.shuttle_lane_name(s))
             assert wp is not None, (set_name, s.name)
             p = wp.GetWorldLocation()
             assert _gap(p, centre) < 100.0
@@ -444,7 +445,7 @@ def _arrive_home(s):
     if s.ship is None:
         ss._launch(s)
     ship = s.ship
-    ss._release_bay(s)
+    _h.shuttle_release_bay(s)
     ship.ClearAI()
     home = _home()
     held = ship.GetContainingSet()
@@ -452,18 +453,18 @@ def _arrive_home(s):
         if held is not None:
             held.RemoveObjectFromSet(s.name)
         home.AddObjectToSet(ship, s.name)
-    lane = home.GetObject(ss._lane_name(s))
+    lane = home.GetObject(_h.shuttle_lane_name(s))
     rot = lane.GetWorldRotation()
     ship.SetTranslate(lane.GetWorldLocation())
     ship.AlignToVectors(rot.GetCol(1), rot.GetCol(2))
     ship.SetVelocity(App.TGPoint3(0.0, 0.0, 0.0))
     ship.UpdateNodeOnly()
-    ss._enter(s, ss.Phase.APPROACHING)
+    _h.shuttle_enter(s, ss.Phase.APPROACHING)
 
 
 def test_a_shuttle_undocks_and_reaches_the_lane(world):
     s = ss.roster()[0]
-    lane = _home().GetObject(ss._lane_name(s))
+    lane = _home().GetObject(_h.shuttle_lane_name(s))
     seen, closest = set(), [1e9]
 
     def watch(_hits):
@@ -531,7 +532,7 @@ def test_a_shuttle_warps_to_the_dry_docks_lane(world):
     far = App.g_kSetManager.GetSet("DryDock")
     assert s.ship.GetContainingSet() is far
     assert not warp_state.is_ship_warping(s.ship)
-    assert _dist(s.ship, far.GetObject(ss._lane_name(s))) < 15.0
+    assert _dist(s.ship, far.GetObject(_h.shuttle_lane_name(s))) < 15.0
 
 
 def test_an_arriving_shuttle_enters_the_bay_and_docks(world):
@@ -567,9 +568,9 @@ def test_an_approach_with_no_starbase_waits_at_the_lane(world):
     leg the avoided intercept to its own lane point)."""
     s = ss.roster()[0]
     ss._launch(s)
-    ss._release_bay(s)
+    _h.shuttle_release_bay(s)
     _starbase().SetDead(1)
-    ss._enter(s, ss.Phase.APPROACHING)
+    _h.shuttle_enter(s, ss.Phase.APPROACHING)
     assert s.phase is ss.Phase.WAITING and s.leg is ss.Phase.WAITING
     assert s.ai is s.ship.GetAI() and s.ai.GetName() == "SB12ShuttleAvoid"
     assert s.bay_station is None and not s.held
@@ -624,7 +625,7 @@ def test_starbase_destroyed_shuttles_wait(world, capsys):
     _sim(5.0)
     _starbase().SetDead(1)
     _sim(120.0)
-    lane = _home().GetObject(ss._lane_name(s))
+    lane = _home().GetObject(_h.shuttle_lane_name(s))
     assert s.phase is ss.Phase.WAITING
     assert s.ship.GetContainingSet() is _home()
     assert _dist(s.ship, lane) < 20.0
@@ -654,7 +655,7 @@ def test_player_docking_pushes_a_shuttle_and_it_recovers(world, capsys):
     assert _dist(s.ship, _home().GetObject("Docking Entry")) >= 299.0
     # The player now sits at the bay mouth: the bay is the player's, so the
     # pushed shuttle goes back out to its clearance point and holds there.
-    assert ss._player_owns_bay()
+    assert _h.shuttle_player_owns_bay()
     seen = []
     _sim(90.0, each=lambda _h: seen.append(s.phase))
     assert ss.Phase.APPROACHING in seen
@@ -692,7 +693,7 @@ def test_varying_tick_failures_are_bounded(world, monkeypatch, capsys):
     printed = capsys.readouterr().out.count("[shuttles] tick failed")
     assert n[0] == 600
     assert 1 <= printed <= ss._TICK_ERRORS_MAX
-    assert len(ss._tick_errors) <= ss._TICK_ERRORS_MAX
+    assert len(_h.shuttle_tick_errors()) <= ss._TICK_ERRORS_MAX
 
 
 # ── The bay is the player's while the player docks, is docked or undocks ────
@@ -706,7 +707,7 @@ def _assert_holding(s):
     """At its own point round the outside clearance point, stopped,
     collisions with the station back on."""
     assert s.phase is ss.Phase.APPROACHING
-    approach = _home().GetObject(ss._approach_name(s))
+    approach = _home().GetObject(_h.shuttle_approach_name(s))
     assert _dist(s.ship, approach) <= 15.0
     assert s.ship.GetVelocityTG().Length() < 0.5
     assert _starbase().GetObjID() not in \
@@ -716,7 +717,7 @@ def _assert_holding(s):
 @pytest.fixture
 def bay_flag(monkeypatch):
     # The step "player_owns_bay" stands in for every call, the C tick's
-    # included (a module patch of `_player_owns_bay` reaches only Python).
+    # included.
     flag = [False]
     shuttle_steps.intercept(monkeypatch, "player_owns_bay", lambda: flag[0])
     return flag
@@ -724,23 +725,23 @@ def bay_flag(monkeypatch):
 
 def test_the_bay_is_the_players_while_docking_docked_or_undocking(
         world, monkeypatch):
-    assert not ss._player_owns_bay()          # free roam at Player Start
+    assert not _h.shuttle_player_owns_bay()    # free roam at Player Start
     sb = _starbase()
     import AI.Compound.UndockFromStarbase as undock
     world.SetAI(undock.CreateAI(world, sb))
-    assert ss._player_owns_bay()
+    assert _h.shuttle_player_owns_bay()
     import AI.Compound.DockWithStarbase as dock
     # Graff's docked scene needs the bridge set, which a headless world lacks;
     # the rest of the tree is BC's own.
     monkeypatch.setattr(dock, "CreatePlayerDockAction", lambda *_a:
                         App.TGScriptAction_Create("MissionLib", "FadeIn"))
     world.SetAI(dock.CreateAI(world, sb))
-    assert ss._player_owns_bay()
+    assert _h.shuttle_player_owns_bay()
     intercept = App.PlainAI_Create(world, "Elsewhere")
     intercept.SetScriptModule("Intercept")
     intercept.GetScriptInstance().SetTargetObjectName(ss.LANE_NAME)
     world.SetAI(intercept)
-    assert not ss._player_owns_bay()
+    assert not _h.shuttle_player_owns_bay()
     world.ClearAI()
     # At the bay mouth with no docking AI (just undocked and coasting out,
     # or parked there): still the player's.
@@ -751,9 +752,9 @@ def test_the_bay_is_the_players_while_docking_docked_or_undocking(
     pos.Add(sb.GetWorldLocation())
     world.SetTranslate(pos)
     world.UpdateNodeOnly()
-    assert ss._player_owns_bay()
+    assert _h.shuttle_player_owns_bay()
     _to_player_start(world)
-    assert not ss._player_owns_bay()
+    assert not _h.shuttle_player_owns_bay()
 
 
 def test_a_due_shuttle_waits_docked_while_the_player_owns_the_bay(
@@ -800,10 +801,10 @@ def test_an_entering_shuttle_backs_out_when_the_player_takes_the_bay(
 def test_each_shuttle_holds_at_its_own_point_outside_the_bay(world):
     """R6: the hold points round the bay's outside clearance point are one
     per shuttle, at least 30 GU apart, all well clear of Starbase 12."""
-    ss._entry_points(_starbase())
+    _h.shuttle_entry_points(_starbase())
     centre = _home().GetObject("SB12 Shuttle Approach").GetWorldLocation()
     sb = _starbase().GetWorldLocation()
-    points = [_home().GetObject(ss._approach_name(s)).GetWorldLocation()
+    points = [_home().GetObject(_h.shuttle_approach_name(s)).GetWorldLocation()
               for s in ss.roster()]
     assert min(_gap(p, q) for i, p in enumerate(points)
                for q in points[i + 1:]) >= 30.0
@@ -916,7 +917,7 @@ def _arrive_far(s):
     if s.ship is None:
         ss._launch(s)
     ship = s.ship
-    ss._release_bay(s)
+    _h.shuttle_release_bay(s)
     ship.ClearAI()
     far = _far()
     held = ship.GetContainingSet()
@@ -924,13 +925,13 @@ def _arrive_far(s):
         if held is not None:
             held.RemoveObjectFromSet(s.name)
         far.AddObjectToSet(ship, s.name)
-    lane = far.GetObject(ss._lane_name(s))
+    lane = far.GetObject(_h.shuttle_lane_name(s))
     rot = lane.GetWorldRotation()
     ship.SetTranslate(lane.GetWorldLocation())
     ship.AlignToVectors(rot.GetCol(1), rot.GetCol(2))
     ship.SetVelocity(App.TGPoint3(0.0, 0.0, 0.0))
     ship.UpdateNodeOnly()
-    ss._enter(s, ss.Phase.TO_DOCK)
+    _h.shuttle_enter(s, ss.Phase.TO_DOCK)
 
 
 def _swept(prev, ship, dock):
@@ -986,7 +987,7 @@ def test_orbit_bands_come_from_the_dock_layout(world):
     others = DOCKS + ("Station",)
     outer = {}
     for name in DOCKS:
-        bands = ss._bands(name)
+        bands = _h.shuttle_bands(name)
         assert bands, name
         floor = max(2.0 * _far().GetObject(name).GetHull().GetRadius(), 20.0)
         cap = min(_gap(_loc(name), _loc(o)) for o in others if o != name) \
@@ -1002,10 +1003,11 @@ def test_orbit_bands_come_from_the_dock_layout(world):
         for b in DOCKS[i + 1:]:
             assert outer[a] + outer[b] + 10.0 <= _gap(_loc(a), _loc(b))
     # The two docks 89 GU apart have room for two orbits each.
-    assert len(ss._bands("Dry Dock")) == len(ss._bands("Dry Dock3")) == 2
+    assert (len(_h.shuttle_bands("Dry Dock"))
+            == len(_h.shuttle_bands("Dry Dock3")) == 2)
     # A dock destroyed frees its neighbours' room.
     _far().GetObject("Dry Dock3").SetDead(1)
-    assert len(ss._bands("Dry Dock")) > 2
+    assert len(_h.shuttle_bands("Dry Dock")) > 2
 
 
 def _occupy(s, dock, slot):
@@ -1014,7 +1016,7 @@ def _occupy(s, dock, slot):
     s.dock_name, s.orbit_slot = dock, slot
     s.bearing_accum, s.bearing_prev = 0.0, None
     s.leave_at = ss.CIRCLES * 2.0 * math.pi
-    ss._enter(s, ss.Phase.CIRCLING)
+    _h.shuttle_enter(s, ss.Phase.CIRCLING)
 
 
 def test_a_full_house_holds_at_the_lane(world):
@@ -1024,22 +1026,23 @@ def test_a_full_house_holds_at_the_lane(world):
         o.timer = 1e9
     shuttles = iter(ss.roster())
     for name in DOCKS:
-        for slot in range(len(ss._bands(name))):
+        for slot in range(len(_h.shuttle_bands(name))):
             _occupy(next(shuttles), name, slot)
     waiting = next(shuttles)
     _arrive_far(waiting)
     assert waiting.phase is ss.Phase.TO_DOCK and waiting.dock_name is None
     _sim(10.0)
     assert waiting.phase is ss.Phase.TO_DOCK and waiting.dock_name is None
-    assert _dist(waiting.ship, _far().GetObject(ss._lane_name(waiting))) < 15.0
+    assert _dist(waiting.ship,
+                 _far().GetObject(_h.shuttle_lane_name(waiting))) < 15.0
     assert waiting.ship.GetVelocityTG().Length() < 0.5
     # The outermost orbit on Dry Dock2 frees: it goes there.
     leaver = next(o for o in ss.roster() if o.dock_name == "Dry Dock2"
-                  and o.orbit_slot == len(ss._bands("Dry Dock2")) - 1)
-    ss._dock(leaver)
+                  and o.orbit_slot == len(_h.shuttle_bands("Dry Dock2")) - 1)
+    _h.shuttle_dock(leaver)
     _sim(DT)
     assert waiting.dock_name == "Dry Dock2"
-    assert waiting.orbit_slot == len(ss._bands("Dry Dock2")) - 1
+    assert waiting.orbit_slot == len(_h.shuttle_bands("Dry Dock2")) - 1
 
 
 def test_orbits_fill_outward_and_empty_inward(world):
@@ -1058,15 +1061,15 @@ def test_orbits_fill_outward_and_empty_inward(world):
     _arrive_far(c)
     assert {b.dock_name, c.dock_name} == {"Dry Dock2", "Dry Dock3"}
     # `a` inside `b`: `a` may not leave until `b` has gone.
-    ss._dock(c)
+    _h.shuttle_dock(c)
     _occupy(b, "Dry Dock", 1)
     _occupy(a, "Dry Dock", 0)
     a.bearing_accum = a.leave_at
-    a.bearing_prev = ss._radial(a.ship, _far().GetObject("Dry Dock"))
+    a.bearing_prev = _h.shuttle_radial(a.ship, _far().GetObject("Dry Dock"))
     _sim(DT)
     assert a.phase is ss.Phase.CIRCLING
     assert a.leave_at == pytest.approx((ss.CIRCLES + 1) * 2.0 * math.pi)
-    ss._dock(b)
+    _h.shuttle_dock(b)
     a.bearing_accum = a.leave_at
     _sim(DT)
     assert a.phase is ss.Phase.LEAVING_DOCKS
@@ -1092,7 +1095,7 @@ def test_neighbouring_docks_keep_their_shuttles_apart(world):
                 and s.ship.GetContainingSet() is _far()]
         for i, s in enumerate(live):
             if s.phase is ss.Phase.CIRCLING:
-                near, far = ss._bands(s.dock_name)[s.orbit_slot]
+                near, far = _h.shuttle_bands(s.dock_name)[s.orbit_slot]
                 d = _dist(s.ship, _far().GetObject(s.dock_name))
                 if not near - BAND_SLACK_IN <= d <= far + BAND_SLACK_OUT:
                     state["out_of_band"].append((s.name, s.orbit_slot, d))
@@ -1153,7 +1156,7 @@ def test_circles_twice_then_leaves(world):
     assert took is not None, (s.phase, s.bearing_accum)
     # It left on the tick its real motion completed two turns.
     assert 4 * math.pi <= state["at_leave"] < 4 * math.pi + 0.1
-    near, far = ss._bands(s.dock_name)[s.orbit_slot]
+    near, far = _h.shuttle_bands(s.dock_name)[s.orbit_slot]
     assert near - BAND_SLACK_IN <= state["dmin"]
     assert state["dmax"] <= far + BAND_SLACK_OUT
     assert state["hits"] == []
@@ -1188,8 +1191,8 @@ def test_warps_back_to_starbase_12(world):
     s = _only_the_first()
     _arrive_far(s)
     assert _sim(120.0, until=lambda: s.phase is ss.Phase.CIRCLING) is not None
-    ss._enter(s, ss.Phase.LEAVING_DOCKS)
-    far_lane = _far().GetObject(ss._lane_name(s))
+    _h.shuttle_enter(s, ss.Phase.LEAVING_DOCKS)
+    far_lane = _far().GetObject(_h.shuttle_lane_name(s))
     seen, closest = set(), [1e9]
 
     def watch(_h):
@@ -1203,7 +1206,7 @@ def test_warps_back_to_starbase_12(world):
     assert closest[0] < 15.0           # left from its own lane point
     assert s.ship.GetContainingSet() is _home()
     assert not warp_state.is_ship_warping(s.ship)
-    assert _dist(s.ship, _home().GetObject(ss._lane_name(s))) < 15.0
+    assert _dist(s.ship, _home().GetObject(_h.shuttle_lane_name(s))) < 15.0
     # Then Task 2's legs take it into the bay.
     assert _sim(300.0, until=lambda: s.phase is ss.Phase.DOCKED) is not None
 
@@ -1211,7 +1214,7 @@ def test_warps_back_to_starbase_12(world):
 def test_a_refused_warp_back_leaves_the_docks_again(world):
     s = _only_the_first()
     _arrive_far(s)
-    ss._enter(s, ss.Phase.LEAVING_DOCKS)
+    _h.shuttle_enter(s, ss.Phase.LEAVING_DOCKS)
     assert _sim(120.0, until=lambda: s.phase is ss.Phase.WARPING_BACK) \
         is not None
     s.ship.ClearAI()                  # the Warp AI dropped, still in DryDock
@@ -1241,7 +1244,7 @@ def test_a_destroyed_dock_mid_circle(world, capsys):
     # removed from the set outright: the last one is chosen.
     third = next(n for n in DOCKS if n not in (first, second))
     for _ in range(50):
-        ss._enter(s, ss.Phase.TO_DOCK)
+        _h.shuttle_enter(s, ss.Phase.TO_DOCK)
         if s.dock_name == second:
             break
     assert s.dock_name == second
@@ -1267,7 +1270,7 @@ def test_a_circling_shuttle_whose_ai_dropped_circles_on_with_its_count(world):
     s = _only_the_first()
     _occupy(s, "Dry Dock", 0)
     s.bearing_accum = 1.0
-    s.bearing_prev = ss._radial(s.ship, _far().GetObject("Dry Dock"))
+    s.bearing_prev = _h.shuttle_radial(s.ship, _far().GetObject("Dry Dock"))
     old = s.ai
     s.ship.ClearAI()
     _sim(DT)
@@ -1313,7 +1316,7 @@ def test_the_settle_speed_ends_only_on_a_script_that_has_it(world, capsys):
         # Half a turn in one tick from a standing start: settling ends.
         s.ai = _Ai(script)
         s.bearing_accum = 0.0
-        r = ss._radial(s.ship, dock)
+        r = _h.shuttle_radial(s.ship, dock)
         s.bearing_prev = (-r[0], -r[1], -r[2])
         _sim(DT)
 
@@ -1339,12 +1342,12 @@ def test_entering_a_phase_with_no_leg_only_sets_it(world):
     s = _only_the_first()
     _occupy(s, "Dry Dock", 0)
     ai = s.ai
-    ss._enter(s, ss.Phase.LOST)
+    _h.shuttle_enter(s, ss.Phase.LOST)
     assert s.phase is ss.Phase.LOST
     assert s.ai is ai and s.leg is ss.Phase.CIRCLING
     assert s.ship.GetAI() is ai
     with pytest.raises(TypeError):
-        ss._enter(s, ss.Phase.CIRCLING.value)
+        _h.shuttle_enter(s, ss.Phase.CIRCLING.value)
     assert s.phase is ss.Phase.LOST
 
 
@@ -1370,13 +1373,13 @@ def test_every_enter_goes_through_the_step_observer(world, monkeypatch):
     _sim(DT)
     assert seen == [(s, ss.Phase.TO_DOCK), (s, ss.Phase.LEAVING_DOCKS)]
     assert s.phase is ss.Phase.LEAVING_DOCKS and s.dock_name is None
-    ss._enter(s, ss.Phase.LOST)
+    _h.shuttle_enter(s, ss.Phase.LOST)
     assert seen[-1] == (s, ss.Phase.LOST) and s.phase is ss.Phase.LOST
     stood_in = []
     shuttle_steps.intercept(monkeypatch, "enter",
                             lambda sh, ph: stood_in.append((sh, ph)))
     ai = s.ai
-    ss._enter(s, ss.Phase.TO_DOCK)
+    _h.shuttle_enter(s, ss.Phase.TO_DOCK)
     assert stood_in == [(s, ss.Phase.TO_DOCK)]
     assert len(seen) == 3                 # the newest spy is outermost
     assert s.phase is ss.Phase.LOST and s.ai is ai
@@ -1553,7 +1556,7 @@ def test_shrunk_orbit_bands_choose_again_instead_of_raising(world, capsys):
     from engine.systems import home_stations as hs
     s = _only_the_first()
     _far().GetObject("Dry Dock3").SetDead(1)
-    wide = len(ss._bands("Dry Dock"))
+    wide = len(_h.shuttle_bands("Dry Dock"))
     assert wide > 2
     _occupy(s, "Dry Dock", wide - 1)
     assert s.phase is ss.Phase.CIRCLING
@@ -1563,13 +1566,14 @@ def test_shrunk_orbit_bands_choose_again_instead_of_raising(world, capsys):
     _far().RemoveObjectFromSet("Dry Dock3")
     hs.forget_destroyed(row)
     hs.place_for_set(_far(), "DryDock")
-    assert len(ss._bands("Dry Dock")) == 2
+    assert len(_h.shuttle_bands("Dry Dock")) == 2
     _sim(DT)
     assert s.phase is ss.Phase.TO_DOCK
-    assert s.dock_name is None or s.orbit_slot < len(ss._bands(s.dock_name))
+    assert (s.dock_name is None
+            or s.orbit_slot < len(_h.shuttle_bands(s.dock_name)))
     # Started on a slot that no longer exists (a hand-over): the same.
     s.dock_name, s.orbit_slot = "Dry Dock", wide - 1
-    ss._enter(s, ss.Phase.CIRCLING)
+    _h.shuttle_enter(s, ss.Phase.CIRCLING)
     assert s.phase is ss.Phase.TO_DOCK
     assert s.ship.GetContainingSet() is _far()
     assert "[shuttles]" not in capsys.readouterr().out
@@ -1779,7 +1783,7 @@ def _player_docks(world):
     own MakeWaypoints reuses a same-named waypoint from the global registry,
     which an earlier test's set may have left there."""
     import AI.Compound.DockWithStarbase as dock
-    ss._entry_points(_starbase())
+    _h.shuttle_entry_points(_starbase())
     dock.MakeWaypoints(_starbase())
     dock.SetupDockPositions(world, "Starbase 12")
 
@@ -1836,7 +1840,7 @@ def test_a_shuttle_pushed_behind_the_station_goes_round_it(world):
     _sim(5.0)
     _player_docks(world)
     p, c = s.ship.GetWorldLocation(), _starbase().GetWorldLocation()
-    lane = _home().GetObject(ss._lane_name(s)).GetWorldLocation()
+    lane = _home().GetObject(_h.shuttle_lane_name(s)).GetWorldLocation()
     behind = ((c.x - p.x) * (lane.x - p.x) + (c.y - p.y) * (lane.y - p.y)
               + (c.z - p.z) * (lane.z - p.z))
     assert behind > 0.0, "the push left the station behind the shuttle"
@@ -1881,7 +1885,7 @@ def test_the_round_point_is_the_recorded_point_bit_for_bit(world):
     s = _only_the_first()
     ss._launch(s)
     sb = _starbase()
-    lane = _home().GetObject(ss._lane_name(s))
+    lane = _home().GetObject(_h.shuttle_lane_name(s))
     rng = random.Random(20261123)
     c = sb.GetWorldLocation()
     rounds = straight = 0
@@ -1891,9 +1895,9 @@ def test_the_round_point_is_the_recorded_point_bit_for_bit(world):
                                c.y + rng.uniform(-450.0, 450.0),
                                c.z + rng.uniform(-450.0, 450.0))
         s.ship.UpdateNodeOnly()
-        want = _round_point_oracle(s.ship, sb, lane,
-                                   ss._hardpoint_world(sb, "Docking Exit End"))
-        ss._start_departing(s)
+        exit_end = _h.shuttle_hardpoint_world(sb, "Docking Exit End")
+        want = _round_point_oracle(s.ship, sb, lane, exit_end)
+        _h.shuttle_start_departing(s)
         if want is None:
             assert s.ai.GetName() == "SB12ShuttleAvoid", i
             straight += 1
@@ -1926,7 +1930,7 @@ def test_a_warp_engine_double_claiming_the_class_is_not_one(world):
             calls.append("GetWarpEngineSubsystem")
             return Claims()
     assert isinstance(Claims(), WarpEngineSubsystem)   # Python's would pass
-    assert ss._stop_warp(Ship()) is None
+    assert _h.shuttle_stop_warp(Ship()) is None
     assert calls == ["GetWarpEngineSubsystem"]
 
 def test_bc_never_teleports_a_shuttle_back_after_the_player_undocks(world):
@@ -1946,7 +1950,7 @@ def test_bc_never_teleports_a_shuttle_back_after_the_player_undocks(world):
     dock.g_kRestoreTranslateDict[world.GetObjID()] = record
     try:
         ss.tick(DT)
-        assert ss._player_owns_bay()
+        assert _h.shuttle_player_owns_bay()
         assert dock.g_kRestoreTranslateDict[world.GetObjID()] == {
             other.GetObjID(): there}
     finally:
@@ -2037,7 +2041,7 @@ def test_a_launch_takes_the_ship_out_of_any_set_still_holding_it(world):
     s = _only_the_first()
     _sim(DT)
     ship = s.ship
-    ss._dock(s)
+    _h.shuttle_dock(s)
     warp.WarpSequence_GetWarpSet().AddObjectToSet(ship, s.name)
     s.timer = 0.0
     _sim(DT)
@@ -2101,7 +2105,7 @@ def test_a_departing_shuttle_avoids_a_ship_on_its_line(world):
         is not None
     s.ship.SetRadius(SHUTTLE_RADIUS)
     a = s.ship.GetWorldLocation()
-    b = _home().GetObject(ss._lane_name(s)).GetWorldLocation()
+    b = _home().GetObject(_h.shuttle_lane_name(s)).GetWorldLocation()
     d = _gap(a, b)
     k = (d - 60.0) / d
     obstacle = App.ShipClass_Create("Freighter")
@@ -2145,7 +2149,7 @@ def test_the_target_dock_is_out_of_avoidance_on_the_docks_legs(world):
     _sim(10.0, each=watch)
     assert {m for p, m in masked if p in (ss.Phase.TO_DOCK,
                                            ss.Phase.CIRCLING)} == {True}
-    ss._enter(s, ss.Phase.LEAVING_DOCKS)
+    _h.shuttle_enter(s, ss.Phase.LEAVING_DOCKS)
     assert dock.GetObjID() not in collision_state.disabled_ids(s.ship)
     assert s.dock_mask is None
 
@@ -2158,7 +2162,6 @@ def test_a_cxx_error_in_a_shuttles_step_parks_it(world, capsys):
     MemoryError carries pybind's text, std::bad_alloc's what():
     "std::bad_alloc" (libc++ / libstdc++) or "bad allocation" (MSVC)
     (checkpoint A sweep A7b C1b: THE PATTERN is pybind's translation)."""
-    import _dauntless_host as _h
     first, second = ss.roster()[0], ss.roster()[1]
     second.timer = 0.0                      # due too: its step must still run
     capsys.readouterr()
@@ -2323,7 +2326,7 @@ def test_a_base_exception_in_the_frame_propagates_out_of_tick(
     with pytest.raises(KeyboardInterrupt):
         ss.tick(DT)
     assert "[shuttles]" not in capsys.readouterr().out
-    assert len(ss._tick_errors) == 0
+    assert len(_h.shuttle_tick_errors()) == 0
 
 
 def test_the_bay_owner_is_a_step_every_tick_and_binding_call_goes_through(
@@ -2339,10 +2342,10 @@ def test_the_bay_owner_is_a_step_every_tick_and_binding_call_goes_through(
     ss.tick(DT)
     ss.tick(DT)
     assert seen == [(), ()]
-    assert ss._player_owns_bay() is False
+    assert _h.shuttle_player_owns_bay() is False
     assert seen == [(), (), ()]
     shuttle_steps.intercept(monkeypatch, "player_owns_bay", lambda: "yes")
-    assert ss._player_owns_bay() == "yes"
+    assert _h.shuttle_player_owns_bay() == "yes"
 
 
 def test_the_bay_mouth_distance_is_the_recorded_distance_bit_for_bit(world):
@@ -2354,7 +2357,7 @@ def test_the_bay_mouth_distance_is_the_recorded_distance_bit_for_bit(world):
     pSet = _home()
     mouth = pSet.GetObject(ss._ENTRY)
     loc = mouth.GetWorldLocation() if mouth is not None else \
-        ss._hardpoint_world(_starbase(), "Docking Entry Start")[0]
+        _h.shuttle_hardpoint_world(_starbase(), "Docking Entry Start")[0]
     lim = ss._BAY_NEAR_GU * ss._BAY_NEAR_GU
     r = random.Random(5)
     split = 0
@@ -2372,5 +2375,5 @@ def test_the_bay_mouth_distance_is_the_recorded_distance_bit_for_bit(world):
         naive = ((p.x - loc.x) * (p.x - loc.x) + (p.y - loc.y) * (p.y - loc.y)
                  + (p.z - loc.z) * (p.z - loc.z) <= lim)
         split += want != naive
-        assert ss._player_owns_bay() is want, (p.x, p.y, p.z)
+        assert _h.shuttle_player_owns_bay() is want, (p.x, p.y, p.z)
     assert split >= 5

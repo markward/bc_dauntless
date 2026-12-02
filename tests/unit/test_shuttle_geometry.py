@@ -10,6 +10,7 @@ import random
 
 import pytest
 
+import _dauntless_host as _h
 from engine.systems import shuttle_service as ss
 
 
@@ -97,7 +98,7 @@ def test_radial_is_the_pythons_bit_for_bit(seed):
     for _ in range(3000):
         rot = _Rot([_point(rng), _point(rng), _point(rng)])
         ship, dock = _Obj(_point(rng)), _Obj(_point(rng), rot)
-        got = ss._radial(ship, dock)
+        got = _h.shuttle_radial(ship, dock)
         assert type(got) is tuple and got == _radial(ship, dock)
 
 

@@ -53,16 +53,17 @@ def _into_set(s, set_name):
     ss = _ss()
     if s.ship is None:
         ss._launch(s)
-    ss._release_bay(s)
+    _dauntless_host.shuttle_release_bay(s)
     ship = s.ship
     held = ship.GetContainingSet()
     dest = App.g_kSetManager.GetSet(set_name)
     if held is not dest:
         held.RemoveObjectFromSet(s.name)
         dest.AddObjectToSet(ship, s.name)
-    ship.SetTranslate(dest.GetObject(ss._lane_name(s)).GetWorldLocation())
+    lane = dest.GetObject(_dauntless_host.shuttle_lane_name(s))
+    ship.SetTranslate(lane.GetWorldLocation())
     ship.UpdateNodeOnly()
-    ss._enter(s, ss.Phase.TO_DOCK)
+    _dauntless_host.shuttle_enter(s, ss.Phase.TO_DOCK)
 
 
 def _kill(ship, killer):

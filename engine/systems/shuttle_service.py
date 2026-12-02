@@ -196,13 +196,13 @@ Shuttle = _h.ShuttleRecord
 # roster() returns that list), the losses (losses(): every shuttle lost
 # since the last reset() (mission change), oldest first, a copy; a loss
 # during a Quick Battle is never recorded), the printed tick failures
-# (`_tick_errors`), the running Quick Battle and the flags.
+# (`_h.shuttle_tick_errors()`, the C-owned set), the running Quick Battle
+# and the flags.
 # `_h.shuttle_set_rng(r)` (tests only) copies random.Random r's state into
 # the service's own stream (Ruling T19b-1), which reset() never touches.
 roster = _h.shuttle_roster
 losses = _h.shuttle_losses
 _roster = roster()
-_tick_errors = _h.shuttle_tick_errors()
 
 # enabled() / set_enabled(flag): the dev-only off switch, for a with/without
 # cost capture (DAUNTLESS_DEV_RENDER_OFF=shuttle_service,
@@ -223,19 +223,16 @@ reset = _h.shuttle_reset
 # ── Lanes ────────────────────────────────────────────────────────────────────
 
 # The lane helpers are C (shuttle_native.h, THE HELPERS): _lane_name(s),
-# _approach_name(s) (_add_lane, _both_regions and _lane_axis are
-# C-internal).
-_lane_name = _h.shuttle_lane_name
-_approach_name = _h.shuttle_approach_name
+# _approach_name(s) (bindings shuttle_lane_name / shuttle_approach_name;
+# _add_lane, _both_regions and _lane_axis are C-internal).
 
 # C (shuttle_native.h, S7d): on_region_built(pSet, set_name), called by
 # region_hooks after a region set is built, adds the lane point; a Tau Ceti
 # set built again while the service runs replaces the old set object, so
 # the shuttles that were in the old one are docked; the service starts
-# once both regions are there (_restart: every shuttle docked, staggered
-# one a minute from the first).
+# once both regions are there (_restart, binding shuttle_restart: every
+# shuttle docked, staggered one a minute from the first).
 on_region_built = _h.shuttle_on_region_built
-_restart = _h.shuttle_restart
 
 
 # ── Docking in and out of the world ──────────────────────────────────────────
@@ -243,18 +240,16 @@ _restart = _h.shuttle_restart
 # C (shuttle_native.h, S7b): _stop_warp(ship) stops the NPC warp `ship`
 # is flying, if any (its WarpSequence aborted, any warp-in slide ended,
 # the flythrough released); _dock(shuttle) takes the shuttle out of its
-# set, drops its AI and stops any warp it is flying: it waits DOCK_S.
-_stop_warp = _h.shuttle_stop_warp
-_dock = _h.shuttle_dock
+# set, drops its AI and stops any warp it is flying: it waits DOCK_S
+# (bindings shuttle_stop_warp / shuttle_dock).
 
 
 # C (shuttle_native.h): _home_station() -> Starbase 12 if it is in its set
 # and alive, else None; _hardpoint_world(station, hardpoint) -> world
 # (location, forward, up) of a position / orientation hardpoint, the way
 # DockWithStarbase.MakeWaypoints turns a bay point into a pose
-# (AttributeError when the station has none).
-_home_station = _h.shuttle_home_station
-_hardpoint_world = _h.shuttle_hardpoint_world
+# (AttributeError when the station has none). Bindings
+# shuttle_home_station / shuttle_hardpoint_world.
 
 
 # C (S7b): _launch(shuttle) creates (first time) or re-adds the shuttle at
@@ -393,9 +388,8 @@ def install(qb) -> bool:
 # station's radius) and round it one approach / holding point per shuttle;
 # _exit_point(station) the clearance point _CLEAR_GU beyond "Docking Exit
 # End". (_placement, which gets or creates a waypoint as
-# DockWithStarbase.MakeWaypoints does, is C-internal since S7b.)
-_entry_points = _h.shuttle_entry_points
-_exit_point = _h.shuttle_exit_point
+# DockWithStarbase.MakeWaypoints does, is C-internal since S7b.) Bindings
+# shuttle_entry_points / shuttle_exit_point.
 
 
 # ── Legs ─────────────────────────────────────────────────────────────────────
@@ -404,25 +398,22 @@ _exit_point = _h.shuttle_exit_point
 # dock collision masks, the AI builders, the bay legs, the bay queue) and
 # the Dry Docks half (S7c: to a random dock with a free orbit, the circles,
 # out to the lane), with the phase dispatch: `_enter(s, phase)` moves to
-# `phase` and starts its leg. Every enter, C's and this binding's, is the
-# step "enter" of the TEST-ONLY step observer
-# (tests/helpers/shuttle_steps.py). The bindings below are those a test
-# still calls; the dock choice draws from the service's own stream
-# (seeded by `_h.shuttle_set_rng`).
-_release_bay = _h.shuttle_release_bay
+# `phase` and starts its leg. Every enter, C's and the binding's
+# (shuttle_enter), is the step "enter" of the TEST-ONLY step observer
+# (tests/helpers/shuttle_steps.py). The bay's release and the departure's
+# start are bindings too (shuttle_release_bay / shuttle_start_departing);
+# the dock choice draws from the service's own stream (seeded by
+# `_h.shuttle_set_rng`).
 _plain = _h.shuttle_plain
-_start_departing = _h.shuttle_start_departing
-_enter = _h.shuttle_enter
 
 # C (shuttle_native.h): _bands(dock_name) -> the dock's orbit bands, (near,
 # far) innermost first (see _ORBIT_FLOOR_GU): disjoint, and none reaching
 # half way to another standing station. Empty for a dock that is not
 # standing. _distance(a, b) the world distance between two objects;
 # _radial(ship, dock) dock -> ship in the dock's frame; _turned(a, b) the
-# angle between directions a and b, 0..pi.
-_bands = _h.shuttle_bands
+# angle between directions a and b, 0..pi. (_bands and _radial are
+# bindings shuttle_bands / shuttle_radial.)
 _distance = _h.shuttle_distance
-_radial = _h.shuttle_radial
 _turned = _h.shuttle_turned
 
 
@@ -432,9 +423,8 @@ _turned = _h.shuttle_turned
 # docking at, docked in or undocking from Starbase 12: in its set and
 # either flying a docking/undocking tree (a RunScript PlainAI whose script
 # module is AI.Compound.DockWithStarbase or UndockFromStarbase) or within
-# _BAY_NEAR_GU of the bay mouth. The step "player_owns_bay" of the
-# TEST-ONLY step observer.
-_player_owns_bay = _h.shuttle_player_owns_bay
+# _BAY_NEAR_GU of the bay mouth (binding shuttle_player_owns_bay). The step
+# "player_owns_bay" of the TEST-ONLY step observer.
 
 # tick(dt): never raises an Exception (it runs inside the unguarded
 # GameLoop.tick). Pause rule: only a player in a system other than Tau

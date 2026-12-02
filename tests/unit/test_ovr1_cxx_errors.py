@@ -292,9 +292,10 @@ def test_a_cxx_exception_in_a_shuttle_entry_is_a_memory_error(fault):
     """T19b S7a, D7-11: the shuttle service's raw entries
     (shuttle_native.cc) run inside THE GUARD (cxx_errors.h; the file-local
     guard and "shuttle.entry" were absorbed, checkpoint A sweep A7b C3):
-    `_bands` is METH_O, so its trampoline point is "entry.cfunction"."""
-    from engine.systems import shuttle_service as ss
-    bands = ss._bands
+    `shuttle_bands` is METH_O, so its trampoline point is
+    "entry.cfunction"."""
+    from engine.systems import shuttle_service  # noqa: F401 (installed)
+    bands = _h.shuttle_bands
     fault("entry.cfunction")
     with pytest.raises(MemoryError):
         bands("Dry Dock")
@@ -319,7 +320,7 @@ def test_a_cxx_exception_in_the_shuttle_tick_is_its_tick_failure(fault, capsys):
                  for w in ("std::bad_alloc", "bad allocation")}
         line = out[:-1]
         assert line in lines and out == line + "\n"
-        assert set(ss._tick_errors) == {line}
+        assert set(_h.shuttle_tick_errors()) == {line}
         ss.tick(1.0 / 60.0)                 # one shot: disarmed
         assert capsys.readouterr().out == ""
     finally:
