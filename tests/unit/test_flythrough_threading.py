@@ -62,7 +62,7 @@ def test_off_the_main_thread_nothing_is_written(door, monkeypatch):
     ships = [_flying("A"), _flying("B")]
     before = _snapshot(ships)
     assert before == (ships, [WARPING, WARPING])
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         _DOORS[door]()
     monkeypatch.undo()

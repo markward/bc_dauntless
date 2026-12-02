@@ -420,14 +420,13 @@ def test_dispatch_lost_focus_off_the_main_thread_is_refused(monkeypatch):
     """AB-2 (C runtime phase 2 Task 17): refused FIRST off the main thread
     (RuntimeError): no LostFocus, the latches untouched (the descriptors
     used to queue them)."""
-    import threading
     from engine.appc import native_combat as nc
     log = []
     leaf = _leaf(_Hooks("leaf", log), "leaf")
     ai_driver.tick_ai(leaf, 0.0)
     del log[:]
     key = "ain_has_focus"
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         ai_driver._dispatch_lost_focus(leaf)
     assert log == []

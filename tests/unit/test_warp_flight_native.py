@@ -604,7 +604,7 @@ def test_the_align_duration_answers_off_the_main_thread(monkeypatch):
     heading = (0.3, 0.9, 0.1)
     want = warp._align_duration(ship, heading)
     assert 0.5 < want < 8.0
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+    main_thread.off_main(monkeypatch)
     got = warp._align_duration(ship, heading)
     monkeypatch.undo()
     assert got.hex() == want.hex()

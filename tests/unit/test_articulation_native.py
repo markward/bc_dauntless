@@ -18,7 +18,6 @@ The behaviour contract is tests/fixtures/p2_articulation_queries_vectors
 """
 from tests.helpers import main_thread
 import sys
-import threading
 
 import pytest
 
@@ -52,7 +51,7 @@ def _ship(leaf=LEAF, parts=None):
 @pytest.fixture
 def off_main(monkeypatch):
     def go():
-        main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+        main_thread.off_main(monkeypatch)
     return go
 
 

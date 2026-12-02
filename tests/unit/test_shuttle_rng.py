@@ -6,7 +6,6 @@ so a seeded run draws exactly as the deleted module-global Random did."""
 from tests.helpers import main_thread
 import copy
 import random
-import threading
 
 import pytest
 
@@ -124,7 +123,7 @@ def test_off_main_set_rng_refuses_and_keeps_the_stream(monkeypatch):
     _h.shuttle_set_rng(r)
     ref = copy.deepcopy(r)
     other = random.Random(12)
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         _h.shuttle_set_rng(other)
     monkeypatch.undo()
@@ -139,7 +138,7 @@ def test_off_main_choice_index_refuses_and_draws_nothing(monkeypatch, n):
     r = random.Random(13)
     _h.shuttle_set_rng(r)
     ref = copy.deepcopy(r)
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         _h.shuttle_rng_choice_index(n)
     monkeypatch.undo()

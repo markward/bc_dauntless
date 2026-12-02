@@ -28,7 +28,6 @@ import builtins
 import itertools
 import re
 import sys
-import threading
 import types
 
 import pytest
@@ -926,7 +925,7 @@ def test_the_activation_off_the_main_thread_is_refused(monkeypatch):
     b = BuilderAI(_ship(), "R", mod)
     b.AddAIBlock("A", "BuilderCreate1")
     with pytest.MonkeyPatch.context() as mp:
-        main_thread.name_main(mp, threading.get_ident() + 1)
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="main thread"):
             ai_driver._activate_builder(b)
     assert ai_fields.get(b, "_activated") is False
