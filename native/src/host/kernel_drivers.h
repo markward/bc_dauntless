@@ -149,7 +149,7 @@
 
 #include "pyhelp.h"
 
-// The kernel bindings' C bodies (host_bindings.cc, namespace kbind: each
+// The kernel bindings' C bodies (kernel_bindings.cc, namespace kbind: each
 // binding IS its function). The drivers call these, never the binding by
 // its Python name.
 namespace dauntless::host::kbind {

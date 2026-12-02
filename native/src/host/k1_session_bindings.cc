@@ -9,8 +9,9 @@
 // the shared registration loop held their defs in PYBIND11_MODULE: Ruling
 // H-26a REVISED). firefb.h, owned.h, k1session.h and startfire.h declare
 // what another file's family calls. K1's step (k1_step.h) and the K1
-// launch modules and append entries stay in host_bindings.cc, as do the
-// combat_k1_* bindings of the combat mirror scope. Not on
+// launch modules and append entries are kernel_bindings.cc's (slice 3.1);
+// the combat_k1_* bindings of the combat mirror scope stay in
+// host_bindings.cc. Not on
 // DAUNTLESS_HOST_EXACT_FP_SOURCES, as host_bindings.cc is not.
 #include "k1_session_bindings.h"
 

@@ -15,6 +15,7 @@ set(HOST_BINDINGS_SOURCES
     preprocessor_entry_bindings.cc
     fire_script_bindings.cc
     k1_session_bindings.cc
+    kernel_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

@@ -39,7 +39,7 @@ from tests.helpers import host_sources
 HOST = host_sources.HOST
 # The file that holds namespace kbind (_kbind_body reads its span in that
 # one file; a split slice that moves kbind names its new file here).
-_KBIND_FILE = "host_bindings.cc"
+_KBIND_FILE = "kernel_bindings.cc"
 # The file that holds namespace k1session (the same kind of read).
 _K1SESSION_FILE = "k1_session_bindings.cc"
 
