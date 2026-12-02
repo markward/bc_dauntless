@@ -95,7 +95,7 @@ ALLOWED = {
     # left this list with the field ids: T20 slice 20-G5b.)
     # (The owned descriptors' once-per-process `OwnedField._arm` left this
     # list with the descriptors: T20 slice 20-G1.)
-    # The C FireScript Update (5b Task 5, host_bindings.cc fireupd): the
+    # The C FireScript Update (5b Task 5, fire_script_bindings.cc fireupd): the
     # stock rule and the module surface are memoised on type version tags
     # (3.11, the stockmemo / surfacememo), so each is asked once per process
     # and FireScript class; the first callable resolves the module surface.

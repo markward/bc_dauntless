@@ -105,7 +105,8 @@ int init_names();
 // it: the owned-read helpers the C getters use (spec 4b §2.2): the row while
 // the object has one, else the dict (no mirror flag: an object carries a
 // row handle only while its row is pushed, Stage 7a D1; native_base.h). For the native AI readers in
-// host_bindings.cc (avoid::read_velocity, fire::read_acceleration). 1: the
+// ai_memo_bindings.cc and fire_script_bindings.cc (avoid::read_velocity,
+// fire::read_acceleration). 1: the
 // row's value (three doubles in xyz; the
 // tuple's floats in *vals, non-empty); 0: the value the read gave, a new
 // reference in *obj (None, the dict's value, or what PyObject_GetAttr

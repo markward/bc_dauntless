@@ -11,8 +11,8 @@
 #include <optional>
 
 // What another file's family calls (Ruling H-30: this family owns it): the
-// FireScript sync (`firesync`, host_bindings.cc). Global, as the namespace
-// was (anonymous) in host_bindings.cc.
+// FireScript sync (`firesync`, fire_script_bindings.cc). File-private in
+// host_bindings.cc until the Task 3 split; external now (Task 5 narrows it).
 namespace fieldstr {
 // sensor_media.subsystems_hidden(obj). `probe`: nullopt where a fallback
 // would be taken, and none is taken or counted (the test binding).

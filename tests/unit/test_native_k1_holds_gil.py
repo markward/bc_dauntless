@@ -732,7 +732,7 @@ _MAIN_FIRST_FUNCTIONS.update({
         ("damage_bindings.cc", "combat_dmg_set_max_condition",
          "combat_dmg_set_max_condition"),
         ("field_strength_bindings.cc", "reset_counts_fn", "combat_field_reset_counts"),
-        ("host_bindings.cc", "sync_fn", "fire_sync_target_subsystem"))})
+        ("fire_script_bindings.cc", "sync_fn", "fire_sync_target_subsystem"))})
 
 # (The hygiene phase's slice 1.3, Ruling H-3) the two ObjectClass methods
 # that draw the C game stream: the check before the presentation-scope

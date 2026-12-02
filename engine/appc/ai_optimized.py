@@ -482,7 +482,7 @@ def _replace_manage_power(instance):
 #
 # Phase 6 AI part 2, Task 4. FireScript was 11.1% of AI time at 128 ships
 # (SIG-205). Its Update -- and every FireScript method it reaches -- runs as
-# one ``combat_ai_fire_update`` call (native/src/host/host_bindings.cc, the
+# one ``combat_ai_fire_update`` call (native/src/host/fire_script_bindings.cc, the
 # ``fire`` namespace; the arithmetic in native/src/combat/include/dauntless/
 # combat/ai_fire.h), statement for statement: every call the SDK makes, its
 # side effects above all, is the same Python call in the same order, and the
@@ -498,7 +498,7 @@ def _replace_manage_power(instance):
 # and sums, a subsystem's GetObjID; the RNG draws, the fuzzy logic and the
 # torpedo scripts stay the SDK's Python calls, in its order. The stock
 # decision before it and the PS_DONE -> PS_NORMAL mapping after it are the
-# host's FireScript Update (_non_lethal_class; host_bindings.cc, namespace
+# host's FireScript Update (_non_lethal_class; fire_script_bindings.cc, namespace
 # fireupd), so a stock Update enters no Python frame of ours.
 
 def GetChildTargets(self, pSubsystem):
@@ -655,7 +655,7 @@ def _non_lethal_class(base: type) -> type:
 
     if base.__name__ == "FireScript":
         # FireScript's Update is native for a stock instance: the host's C
-        # callable (host_bindings.cc, namespace fireupd; Stage 5b B6) is the
+        # callable (fire_script_bindings.cc, namespace fireupd; Stage 5b B6) is the
         # closure above with the stock decision in front of it -- the shape
         # check, ai_native.preprocessor_is_stock (memoised in C, the rule
         # still Python's) and the module surface, then the native body
@@ -832,7 +832,7 @@ def _wrap_select_target(instance):
 OPTIMIZED_PREPROCESSORS: dict = {
     "ManagePower": _replace_manage_power,     # real replacement (SDK body is a stub)
     # PS_DONE de-fanged; the Update a C callable, native for a stock instance
-    # (host_bindings.cc fireupd, Stage 5b).
+    # (fire_script_bindings.cc fireupd, Stage 5b).
     "FireScript": _wrap_non_lethal,
     # SDK scan, PS_DONE de-fanged, plus the phase offset and evading cadence.
     # This entry has always done TWO jobs and only one of them was the problem:

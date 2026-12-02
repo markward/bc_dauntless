@@ -16,5 +16,6 @@ namespace k1session {
 namespace ks = dauntless::host::kernel_session;
 using ks::host;
 using ks::import_app;
+using ks::rethrow_as_python;
 
 }  // namespace k1session

@@ -424,7 +424,7 @@ class _Base:
 
 def test_a_vectorcall_slot_runs_in_its_trampoline(fault):
     """entry.vectorcall through a FireUpdate's per-object vectorcall
-    (host_bindings.cc fireupd): its wrong-arity error is not reached."""
+    (fire_script_bindings.cc fireupd): its wrong-arity error is not reached."""
     fu = _h.make_fire_update(_Base)
     with pytest.raises(TypeError):
         fu()

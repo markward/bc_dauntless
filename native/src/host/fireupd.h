@@ -1,9 +1,9 @@
 // native/src/host/fireupd.h
 //
 // FIRESCRIPT'S UPDATE AS A C CALLABLE: ITS NAMES AND HELPERS (`fireupd`,
-// host_bindings.cc "FireScript's Update as a C callable"; C runtime phase 2
-// hygiene, Task 3 slice 3.7; Ruling H-30: the fire script family owns
-// them). What another file's family calls is declared here: the
+// fire_script_bindings.cc "FireScript's Update as a C callable"; C runtime
+// phase 2 hygiene, Task 3 slices 3.7 and 3.6; Ruling H-30: the fire script
+// family owns them). What another file's family calls is declared here: the
 // GetTargetRating / TestCourseOverride C callables (`ppentry`,
 // preprocessor_entry_bindings.cc). Names is defined here whole: ppentry
 // reads its members. File-private in host_bindings.cc until the Task 3

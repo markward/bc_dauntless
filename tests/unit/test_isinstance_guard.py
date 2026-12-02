@@ -132,7 +132,7 @@ ALLOW = {
      'o, r.physics_cls.ptr()'):
         (1, "NeedToAvoid's physics test: read_velocity checks the real type itself "
             "(torpedoes::is_torpedo / objects::record_of) and else reads the attribute"),
-    (_H + "host_bindings.cc", "torpedo_script", "PyObject_IsInstance",
+    (_H + "fire_script_bindings.cc", "torpedo_script", "PyObject_IsInstance",
      'name.ptr(), reinterpret_cast<PyObject*>(&PyUnicode_Type)'):
         (1, "the SDK loader's isinstance(n, str) before import_module(n): a CPython "
             "builtin's Python-level isinstance; no native record"),
@@ -144,7 +144,7 @@ ALLOW = {
     (_H + "host_bindings.cc", "sdk_fire", "PyObject_IsInstance",
      'offset, point_cls.p'):
         (1, "a Fire offset's x / y / z: attribute reads and Python calls only"),
-    (_H + "host_bindings.cc", "weapon_too_dangerous", "PyObject_IsInstance",
+    (_H + "fire_script_bindings.cc", "weapon_too_dangerous", "PyObject_IsInstance",
      'name.ptr(), reinterpret_cast<PyObject*>(&PyUnicode_Type)'):
         (1, "the SDK loader's isinstance(n, str) before import_module(n): a CPython "
             "builtin's Python-level isinstance; no native record"),

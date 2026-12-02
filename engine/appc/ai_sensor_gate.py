@@ -20,7 +20,7 @@ TO INTERCEPT THE PREDICATE IN A TEST, PATCH ``ai_sensor_gate.can_detect``, not
 import (``from ... import can_detect``), where before the split the wrappers
 resolved it out of sensor_detection's own globals, so patching it there no
 longer reaches them. ⚠️ A stock FireScript's native Update runs the
-TargetVisible gate in C (host_bindings.cc ``fire::target_visible``, native App
+TargetVisible gate in C (fire_script_bindings.cc ``fire::target_visible``, native App
 layer Stage 5b B7): its can_detect is the C entry's body for EVERY pair and
 the patch is NOT seen (B3: engine internals are not patchable; a ship or
 target with no mirror row is that entry's counted refusal, not visible --

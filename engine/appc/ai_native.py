@@ -142,7 +142,7 @@ def _unwrap(fn):
     cycle.
 
     A wrapper from the gate file therefore counts as stock. That is safe
-    because the native FireScript Update (host_bindings.cc
+    because the native FireScript Update (fire_script_bindings.cc
     ``fire::target_visible``, Stage 5b B7) reimplements ``TargetVisible`` only
     for THE gate (by identity) and the SDK's own stub (no
     ``_dauntless_wraps`` link); any other wrapper, one from the gate file

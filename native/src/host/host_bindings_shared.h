@@ -30,7 +30,7 @@ namespace py = pybind11;
 // first statement, before its arity check and any conversion. False with
 // RuntimeError "<door>: off the main thread (the main thread)" off it.
 // Its callers: the K1 session's raw entries, the field counts' reset and
-// the FireScript sync (host_bindings.cc) and the fast damage entries
+// the FireScript sync (fire_script_bindings.cc) and the fast damage entries
 // (damage_bindings.cc).
 bool main_first(const char* door);
 

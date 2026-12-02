@@ -38,7 +38,8 @@ SPLIT = ("host_bindings.cc", "geometry_type_bindings.cc", "geometry_type_binding
          "firefb.h", "startfire.h", "k1session.h",
          "set_index_bindings.cc", "set_index_bindings.h",
          "ai_memo_bindings.cc", "ai_memo_bindings.h", "typefacts.h", "rating.h",
-         "preprocessor_entry_bindings.cc", "preprocessor_entry_bindings.h", "fireupd.h")
+         "preprocessor_entry_bindings.cc", "preprocessor_entry_bindings.h", "fireupd.h",
+         "fire_script_bindings.cc", "fire_script_bindings.h", "owned.h")
 
 #: The line that starts each file in text(); a // comment, so every C
 #: scanner blanks it.

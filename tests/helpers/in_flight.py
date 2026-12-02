@@ -153,7 +153,7 @@ TEST_SEAMS = (
     # The C release_tree's (ai_teardown_native.h; the death-schedule
     # recorder, the teardown tests).
     ("ai_set_release_tree_observer", ()),
-    # The FireScript sync's (host_bindings.cc; METH_O).
+    # The FireScript sync's (fire_script_bindings.cc; METH_O).
     ("fire_sync_set_observer", (None,)),
     # The native App-call observer (method_table::call_native).
     ("method_table_set_call_observer", (None,)),

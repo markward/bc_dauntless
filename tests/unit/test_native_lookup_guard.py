@@ -858,6 +858,26 @@ HELPERS = {
     (_HB + "field_strength_bindings.cc", "fieldstr::host::h::cls"): H(mod=0, name=1),
     (_HB + "field_strength_bindings.cc", "fieldstr::host::h::globals_of"): H(mod=0),
     (_HB + "field_strength_bindings.cc", "fieldstr::host::h::module"): H(mod=0),
+    # fire_script_bindings.cc
+    (_HB + "fire_script_bindings.cc", "fire::app_call"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fire::attr"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fire::call0"): H(name=1, gated=True),
+    (_HB + "fire_script_bindings.cc", "fire::call1"): H(name=1, gated=True),
+    (_HB + "fire_script_bindings.cc", "fire::exact_float_attr"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fire::global"): H(name=1),
+    (_HB + "fire_script_bindings.cc", "fire::host::h::globals_of"): H(mod=0),
+    (_HB + "fire_script_bindings.cc", "fire::method_of"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fire::ncall"): H(name=1, gated=True),
+    (_HB + "fire_script_bindings.cc", "fire::ps"): H(name=1),
+    (_HB + "fire_script_bindings.cc", "fire::read_attr_point"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "firesync::attr"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "firesync::call0"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "firesync::host::h::cls"): H(mod=0, name=1),
+    (_HB + "fire_script_bindings.cc", "firesync::lookup"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fireupd::ao_global"): H(name=1, module='?'),
+    (_HB + "fire_script_bindings.cc", "fireupd::attr_of"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fireupd::getattr"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fireupd::mod_attr"): H(obj=0, name=1),
     # getters_internal.h
     (_HB + "getters_internal.h", "method_getters::detail::calls_own_fixed"): H(obj=0, name=2, gated=True),
     (_HB + "getters_internal.h", "method_getters::detail::decide"): H(obj=0, name=1),
@@ -876,30 +896,11 @@ HELPERS = {
     (_HB + "hit_present.cc", "hit_present::lookup"): H(mod=0, name=0),
     (_HB + "hit_present.cc", "hit_present::tunable"): H(name=0, module='?'),
     # host_bindings.cc
-    (_HB + "host_bindings.cc", "fire::app_call"): H(obj=0, name=1),
     # THE SDK ROUTES (T20 slice 20-Z2 A4, k1_sdk_routes.h): the glue's
     # attribute call and hasattr under Option A (resolve_native first, the
     # attribute only for an object no App class declares the name on).
     (_HB + "host_bindings.cc", "k1session::fixed_call"): H(name=1, gated=True),
     (_HB + "host_bindings.cc", "k1session::has_attr"): H(obj=0, name=1, gated=True),
-    (_HB + "host_bindings.cc", "fire::attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fire::call0"): H(name=1, gated=True),
-    (_HB + "host_bindings.cc", "fire::call1"): H(name=1, gated=True),
-    (_HB + "host_bindings.cc", "fire::exact_float_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fire::global"): H(name=1),
-    (_HB + "host_bindings.cc", "fire::host::h::globals_of"): H(mod=0),
-    (_HB + "host_bindings.cc", "fire::method_of"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fire::ncall"): H(name=1, gated=True),
-    (_HB + "host_bindings.cc", "fire::ps"): H(name=1),
-    (_HB + "host_bindings.cc", "fire::read_attr_point"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "firesync::attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "firesync::call0"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "firesync::host::h::cls"): H(mod=0, name=1),
-    (_HB + "host_bindings.cc", "firesync::lookup"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fireupd::ao_global"): H(name=1, module='?'),
-    (_HB + "host_bindings.cc", "fireupd::attr_of"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fireupd::getattr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fireupd::mod_attr"): H(obj=0, name=1),
     (_HB + "kernel_session.cc", "kernel_session::call_global"): H(name=1, module='?'),
     # set_frames.cc (T20 slice 20-I3b): `o.name` of engine Python data (a
     # frame, a map, a body, a Profile and its rows), the deleted Python's
@@ -1306,7 +1307,8 @@ ALLOW = {
     # delegate / are gone)
     (_HB + "sensor_queries.cc", "sensor_queries::drift_now"): (("GetGameTime",), _CLOCK),
     (_HB + "sensor_queries.cc", "sensor_queries::occ_now"): (("GetGameTime",), _CLOCK),
-    # host_bindings.cc: the native SDK-script stand-ins (OD-C8) and their clocks (OD-C7)
+    # host_bindings.cc and its split files: the native SDK-script stand-ins (OD-C8)
+    # and their clocks (OD-C7)
     (_HB + "ai_memo_bindings.cc", "avoid::filtered_live"): (("IsTypeOf",), _SDK),
     (_HB + "kernel_session.cc", "kernel_session::weapons_now"): (("GetGameTime",), _CLOCK),
     (_HB + "host_bindings.cc", "k1session::system_ships"): (("GetParentShip",), _SDK),
@@ -1314,32 +1316,32 @@ ALLOW = {
         ("GetParentShip", "_can_engage"), _SDK),
     (_HB + "host_bindings.cc", "startfire::fallback"): (
         ("GetCurrentAmmoType", "GetAvailable"), _SDK),
-    (_HB + "host_bindings.cc", "fire::get_target"): (("ObjectClass_GetObject",), _SDK),
-    (_HB + "host_bindings.cc", "fire::predict_after_cast"): (
+    (_HB + "fire_script_bindings.cc", "fire::get_target"): (("ObjectClass_GetObject",), _SDK),
+    (_HB + "fire_script_bindings.cc", "fire::predict_after_cast"): (
         ("Add",), "python callee: TGPoint3.Add (engine/appc/math.py); the name collides with "
                   "TimeSliceProcessManager.Add"),
-    (_HB + "host_bindings.cc", "fire::predict_after_ship"): (("PhysicsObjectClass_Cast",), _SDK),
-    (_HB + "host_bindings.cc", "fire::predict_target_location"): (
+    (_HB + "fire_script_bindings.cc", "fire::predict_after_ship"): (("PhysicsObjectClass_Cast",), _SDK),
+    (_HB + "fire_script_bindings.cc", "fire::predict_target_location"): (
         ("PhysicsObjectClass_Cast",), _SDK),
-    (_HB + "host_bindings.cc", "fire::child_targets"): (("GetNumChildSubsystems",), _SDK),
-    (_HB + "host_bindings.cc", "fire::rate_subsystem"): (("IsHittableFromLocation",), _SDK),
-    (_HB + "host_bindings.cc", "fire::choose_by_rating"): (
+    (_HB + "fire_script_bindings.cc", "fire::child_targets"): (("GetNumChildSubsystems",), _SDK),
+    (_HB + "fire_script_bindings.cc", "fire::rate_subsystem"): (("IsHittableFromLocation",), _SDK),
+    (_HB + "fire_script_bindings.cc", "fire::choose_by_rating"): (
         ("keys",), "python callee: dict.keys of dTargetSubsystemRating (the name is also a "
                    "host export)"),
-    (_HB + "host_bindings.cc", "fireupd::call_base"): (("Update",), _SDK),
+    (_HB + "fire_script_bindings.cc", "fireupd::call_base"): (("Update",), _SDK),
     (_HB + "preprocessor_entry_bindings.cc", "ppentry::names"): (
         ("count",), "python callee: a Python module's `count` function (the name collides "
                     "with TimeSliceProcessManager.count)"),
-    (_HB + "host_bindings.cc", "firesync::in_subsystems"): (
+    (_HB + "fire_script_bindings.cc", "firesync::in_subsystems"): (
         ("GetSubsystems",), "fallback: the target is no ShipClass (is_a(target, "
                             "h.ShipClass) false; plan §1.2 (iii) target helpers)"),
-    (_HB + "host_bindings.cc", "firesync::belongs_to"): (
+    (_HB + "fire_script_bindings.cc", "firesync::belongs_to"): (
         ("_climb_to_ship",), "fallback: a getattr probe after the native climb_to_ship "
                              "(plan §1.2 (iii) target helpers)"),
-    (_HB + "host_bindings.cc", "firesync::get_target"): (
+    (_HB + "fire_script_bindings.cc", "firesync::get_target"): (
         ("GetTarget",), "fallback: the ship is no ShipClass (ship_class false; plan §1.2 "
                         "(iii) target helpers)"),
-    (_HB + "host_bindings.cc", "firesync::sync"): (
+    (_HB + "fire_script_bindings.cc", "firesync::sync"): (
         ("GetShip", "SetTargetSubsystem", "GetTargetSubsystem"),
         "fallback: pCodeAI is no AI (is_a(code_ai, h.AI) false) / the ship is no ShipClass "
         "(ship_class false) / a getattr probe of the setter (plan §1.2 (iii) target helpers)"),
@@ -1576,11 +1578,11 @@ UNRESOLVED_ALLOW = {
         ("get",), "dict.get on the instance dict"),
     (_HB + "ai_memo_bindings.cc", "rating::rate"): (
         ("h.s_weights[i]",), "SelectTarget's rating weight attributes (data)"),
-    (_HB + "host_bindings.cc", "fire::exact_matrix"): (
+    (_HB + "fire_script_bindings.cc", "fire::exact_matrix"): (
         ("h.s_m[i]",), "TGMatrix3's element attributes (data)"),
-    (_HB + "host_bindings.cc", "fire::vec_op"): (
+    (_HB + "fire_script_bindings.cc", "fire::vec_op"): (
         ("op_name(op)",), "TGPoint3's Add / Subtract / Scale by op (engine Python math)"),
-    (_HB + "host_bindings.cc", "fire::rate_subsystem"): (
+    (_HB + "fire_script_bindings.cc", "fire::rate_subsystem"): (
         ("h.s_ct_rows[i]",), "the CT_ class constants FireScript rates (module attributes)"),
     (_HB + "method_getters.cc", "method_getters::trampoline"): (
         ("g_slots[N]",), "a SLOT row's attribute (the getter pool, method_getters.cc)"),
