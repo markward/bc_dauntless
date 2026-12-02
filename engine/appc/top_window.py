@@ -575,11 +575,6 @@ def keyboard_input_enabled() -> bool:
     return _the_top_window._keyboard_input_enabled
 
 
-def mouse_input_enabled() -> bool:
-    """Reserved for a future mouse-event trampoline. No consumer today."""
-    return _the_top_window._mouse_input_enabled
-
-
 def _default_toggle_handler(_dispatcher, _event) -> None:
     """Bottom-of-chain default for ET_INPUT_TOGGLE_BRIDGE_AND_TACTICAL.
     Runs synchronously inside CallNextHandler — E1M1's TacticalToggleHandler

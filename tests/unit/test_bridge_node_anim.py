@@ -1,7 +1,11 @@
 import math
 from engine.bridge_node_anim import (
-    BridgeNodeAnimController, mat_mul, mat_inverse_rigid, identity4,
+    BridgeNodeAnimController, mat_mul, mat_inverse_rigid,
 )
+
+
+def identity4():
+    return [1.0, 0, 0, 0,  0, 1.0, 0, 0,  0, 0, 1.0, 0,  0, 0, 0, 1.0]
 
 
 def _rot_z(deg):

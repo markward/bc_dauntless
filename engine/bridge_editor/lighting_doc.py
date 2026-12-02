@@ -715,36 +715,3 @@ def fold_into_textures(doc, meshes) -> dict:
     if not doc["textures"]:
         del doc["textures"]
     return report
-
-
-def bind_textures(doc, meshes) -> list:
-    """One-off conversion (Mark 2026-10-11: a material belongs to one
-    texture): record each material's texture from the objects using it. A
-    material used across textures splits -- the texture with the most users
-    (a tie: the lowest block) keeps the name, each other texture's objects
-    move to a copy `<name> (<texture>)`. Texture-mapped materials take their
-    mapping's texture; unused materials are left without one. Mutates
-    `doc`; returns one line per split."""
-    matched, _ = match_shapes(doc, meshes)
-    by_mesh = {m["mesh"]: m for m in meshes}
-    users = {}
-    for key in sorted(matched, key=lambda k: (doc["objects"][k]["block"], k)):
-        name = doc["objects"][key].get("material")
-        tex = mesh_texture(by_mesh[matched[key]])
-        if name and tex:
-            users.setdefault(name, {}).setdefault(texture_key(tex), (tex, []))[1].append(key)
-    for tkey, name in doc.get("textures", {}).items():
-        doc["materials"][name]["texture"] = tkey
-    splits = []
-    for name, by_tex in sorted(users.items()):
-        order = sorted(by_tex, key=lambda t: -len(by_tex[t][1]))   # stable: block order on a tie
-        doc["materials"][name]["texture"] = order[0]
-        for tkey in order[1:]:
-            tex, keys = by_tex[tkey]
-            copy_name = free_name(doc, f"{name} ({texture_stem(tex)})")
-            doc["materials"][copy_name] = json.loads(json.dumps(doc["materials"][name]))
-            doc["materials"][copy_name]["texture"] = tkey
-            for key in keys:
-                doc["objects"][key]["material"] = copy_name
-            splits.append(f"{name}: {texture_stem(tex)} objects moved to {copy_name!r}")
-    return splits

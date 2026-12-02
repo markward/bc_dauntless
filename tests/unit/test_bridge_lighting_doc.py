@@ -398,24 +398,6 @@ def test_resolve_honours_a_link_only_on_its_own_texture():
         "10:a: material 'Map 19 2' is for map 19.tga, the object uses map 13.tga; ignored"]
 
 
-def test_bind_textures_records_each_materials_texture_and_splits_a_spanning_one():
-    d = ld.empty_doc("x")
-    d["materials"] = {"roof": {"roughness": 0}, "Map 13": {}}
-    d["textures"] = {"map 13.tga": "Map 13"}
-    meshes = [_tex_mesh(0, 76, "", "Map 5.tga"), _tex_mesh(1, 84, "", "Map 5.tga"),
-              _tex_mesh(2, 87, "", "Map 13.tga")]
-    for b in (76, 84, 87):
-        ld.object_entry(d, b, "")["material"] = "roof"
-    splits = ld.bind_textures(d, meshes)
-    ld.validate(d)
-    assert d["materials"]["roof"] == {"roughness": 0, "texture": "map 5.tga"}   # most users
-    assert d["objects"]["87:"]["material"] == "roof (Map 13)"
-    assert d["materials"]["roof (Map 13)"] == {"roughness": 0, "texture": "map 13.tga"}
-    assert d["materials"]["Map 13"] == {"texture": "map 13.tga"}
-    assert splits == ["roof: Map 13 objects moved to 'roof (Map 13)'"]
-
-
-
 # ── format 2 -> 3 (Mark 2026-10-12: Emission is a Finish level; Emitter ->
 #    State; strength folded into levels; fade -> Transition) ────────────────
 

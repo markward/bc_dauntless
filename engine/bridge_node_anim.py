@@ -20,10 +20,6 @@ import logging
 _logger = logging.getLogger(__name__)
 
 
-def identity4():
-    return [1.0, 0, 0, 0,  0, 1.0, 0, 0,  0, 0, 1.0, 0,  0, 0, 0, 1.0]
-
-
 def mat_mul(a, b):
     """Row-major 4x4 multiply (a · b)."""
     out = [0.0] * 16
