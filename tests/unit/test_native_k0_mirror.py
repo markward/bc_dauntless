@@ -19,7 +19,6 @@ each such writer pushes after mutating (the `_add_target` + `push_field`
 precedent). Floats compare by float.hex(), -0.0 included.
 """
 from tests.helpers import watcher_members
-from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -35,15 +34,11 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from tests.helpers.torpedo_fixtures import reload_step  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
-    PhaserBank, PhaserSystem, PulseWeapon, PulseWeaponSystem, TorpedoSystem,
-    TorpedoTube,
+    PulseWeapon, PulseWeaponSystem,
 )
-
-SLOT_FIELDS = ("_reload_timers", "_reload_advanced_at")
 
 
 @pytest.fixture(autouse=True)
@@ -53,131 +48,12 @@ def _switch():
     nc.reset()
 
 
-@pytest.fixture
-def clock():
-    """The game clock UpdateReload reads (App.g_kTimerManager._time)."""
-    App.g_kTimerManager._time = 0.0
-
-    def _set(t: float) -> None:
-        App.g_kTimerManager._time = float(t)
-
-    yield _set
-    App.g_kTimerManager._time = 0.0
-
-
-def _tube(max_ready: int = 2, reload_delay: float = 40.0) -> TorpedoTube:
-    from tests.helpers.torpedo_fixtures import arm
-    system = TorpedoSystem("Torpedoes")
-    arm(system)     # a ship and a slot-0 script: the tube's Fire launches
-    system.TurnOn()
-    tube = TorpedoTube("Forward Torpedo 1")
-    _sm.put(tube, _reload_delay=reload_delay)
-    _sm.put(tube, _max_ready=max_ready)
-    _sm.put(tube, _num_ready=max_ready)
-    tube._resize_slots()
-    system.AddChildSubsystem(tube)
-    return tube
-
-
 def _slot(obj):
     return handle_of(obj)
 
 
 def _dump(obj):
     return _h.combat_dump(_slot(obj))
-
-
-def _hexes(values):
-    return [float(v).hex() for v in values]
-
-
-def _assert_lists(tube):
-    row = _dump(tube)
-    for f in SLOT_FIELDS:
-        got = row.get(f)
-        want = getattr(tube, f)
-        assert got is not None and _hexes(got) == _hexes(want), (
-            f"{f}: mirror {got!r} != python {want!r}")
-
-
-def _assert_scalar(obj, field):
-    got = _dump(obj).get(field)
-    want = getattr(obj, field)
-    if isinstance(want, float):
-        assert got is not None and float(got).hex() == want.hex(), (
-            field, got, want)
-    else:
-        assert got == want, (field, got, want)
-
-
-# ── The slot-list writers ────────────────────────────────────────────────────
-
-def _cool_both(tube, clock):
-    clock(1.0)
-    tube.SetNumReady(0)             # both slots cooling from t = 1
-
-
-def _setup_loaded(tube, clock):
-    clock(0.5)
-
-
-def _setup_cooling_progress(tube, clock):
-    _cool_both(tube, clock)
-    clock(6.0)
-    # 5 s banked, nothing reloads (delay 40): the reload step, the C K0
-    # step of the tube's ship (TorpedoTube.UpdateReload left the engine in
-    # Stage 3b; K0 is the reload step's only engine writer, in the mirror).
-    reload_step(tube, 0.0)
-
-
-def _setup_capacity(tube, clock):
-    # A capacity change resizes both lists in the setter (Stage 3b,
-    # OwnedMaxReady since 7b: never a desynced length), all loaded; one
-    # then cools.
-    _sm.put(tube, _max_ready=3)
-    assert len(_sm.get(tube, '_reload_timers')) == len(_sm.get(tube, '_reload_advanced_at')) == 3
-    tube._set_slot(2, 1.5, 4.0)
-
-
-# (id, setup(tube, clock), write(tube, clock))
-WRITERS = [
-    ("_start_slot_cooldown", _setup_loaded,
-     lambda t, c: t._start_slot_cooldown(12.5)),
-    # (Fire is no Python writer of the lists any more: the kernel's launch
-    # writes them in the mirror and logs them -- fire control native only,
-    # M3; K1Launch.TubeLaunchIsLoggedWritesAndASpawnEntry and the dispatch
-    # recording test_last_round_debits_as_recorded.)
-    ("_sync_slots_to_num_ready demote", _setup_loaded,
-     lambda t, c: (c(3.25), t.SetNumReady(0))),
-    ("_sync_slots_to_num_ready promote", _setup_cooling_progress,
-     lambda t, c: t.SetNumReady(1)),
-    ("DecNumReady", _setup_loaded,
-     lambda t, c: (c(4.75), t.DecNumReady())),
-    ("_resize_slots", _setup_capacity,
-     lambda t, c: t._resize_slots()),
-    ("ReloadTorpedo", _setup_cooling_progress,
-     lambda t, c: t.ReloadTorpedo()),
-    ("UnloadTorpedo", _setup_loaded,
-     lambda t, c: (c(9.5), t.UnloadTorpedo())),
-]
-
-
-
-
-
-
-
-
-
-
-# ── Review Focus 5: the mirror made live after in-place writes ───────────────
-
-
-
-# ── The audit sees a missed push ─────────────────────────────────────────────
-
-
-
 
 
 # ── The pulse watcher's check count ──────────────────────────────────────────
