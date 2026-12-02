@@ -80,9 +80,11 @@ def _strays():
                              enemies=[V("e", 50)])
 
 
-def test_klingon_never_withdraws():
+def test_klingon_never_withdraws_and_swarms_the_weakest_outnumbered():
+    # Outnumbered: swarm_weakest's 0.4 x 3 beats disable's 1.3 x 0.2 (Mark's
+    # 2026-12-02 play test: Klingons went weapons-first on a Galaxy).
     assert _pick(_withdraw, "Default") == "withdraw"
-    assert _pick(_withdraw, "Klingon") == "disable"
+    assert _pick(_withdraw, "Klingon") == "swarm_weakest"
 
 
 def test_dominion_never_withdraws():
