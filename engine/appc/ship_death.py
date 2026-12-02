@@ -41,8 +41,8 @@ WRECK_LINGER_DURATION = 0.0   # kept as a name for callers that drive a death
 # cost per frame, though: every hulk is a full hull draw plus collision pairs.
 # Hence a cap rather than true permanence; a long fight cannot grow the scene
 # without limit. This is a deliberate DEVIATION from BC, not recovered
-# behaviour. The C walk's constant (death_walk_core.h kMaxHulks).
-MAX_HULKS = _h.DEATH_MAX_HULKS
+# behaviour. The C walk's constant (death_walk_core.h kMaxHulks), read as
+# _dauntless_host.DEATH_MAX_HULKS.
 
 # The longest throes BC can roll. Callers that need to drive a death to
 # completion (tests, teardown) advance by this rather than by a per-ship value
@@ -108,7 +108,7 @@ def _clear_target_locks(dying) -> None:
 # entry that expires becomes a hulk on the spot: the death-marker fires,
 # every lock on it is released (V7: the target and reticule clear on the
 # same sample as BC's removal), and the hull stays in its set as scenery
-# until evicted (MAX_HULKS, oldest first, through _remove). The walk is C
+# until evicted (DEATH_MAX_HULKS, oldest first, through _remove). The walk is C
 # (death_walk_core.h advance, the deleted body statement for statement).
 advance = _h.death_advance
 

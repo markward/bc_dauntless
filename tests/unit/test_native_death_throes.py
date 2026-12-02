@@ -132,7 +132,7 @@ def test_the_names_are_the_c_bindings():
     assert not hasattr(visible_damage, "hole_scale")
     assert type(DamageableObject.__dict__["AddDamage"]).__name__ == \
         "method_descriptor"
-    assert death_cascade.THROES_MIN == 5.0 and death_cascade.MAX_BLASTS == 200
+    assert _h.DEATH_THROES_MIN == 5.0 and _h.DEATH_MAX_BLASTS == 200
 
 
 # ── Draw for draw against the frozen Python ─────────────────────────────────

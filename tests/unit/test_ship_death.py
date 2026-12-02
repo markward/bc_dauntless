@@ -3,6 +3,7 @@
 from tests.helpers import sub_members as _sm
 import pytest
 
+import _dauntless_host as _h
 from engine.appc import death_cascade, effect_queue, ship_death
 from tests.helpers import ai_fields
 from tests.helpers import event_posts
@@ -75,7 +76,7 @@ def test_begin_is_idempotent():
     ship_death.begin(ship)
     ship_death.begin(ship)  # second call must not double-register
     # Advance just short of the throes window: still exactly one entry, alive.
-    ship_death.advance(death_cascade.THROES_MIN - 0.01)
+    ship_death.advance(_h.DEATH_THROES_MIN - 0.01)
     assert ship.IsDead() == 0
 
 
@@ -106,7 +107,7 @@ def test_wreck_becomes_a_persistent_hulk_when_the_throes_end():
 def test_advance_does_not_kill_before_throes_elapse():
     ship = FakeShip()
     ship_death.begin(ship)
-    ship_death.advance(death_cascade.THROES_MIN / 2.0)
+    ship_death.advance(_h.DEATH_THROES_MIN / 2.0)
     assert ship.IsDead() == 0
     assert ship.IsDying() == 1
 
@@ -121,7 +122,7 @@ def test_evicted_hulk_entry_is_pruned_and_never_removed_twice():
     ship_death.advance(ship_death.WRECK_LINGER_DURATION)   # -> hulk
 
     # Push it past the cap with fresher deaths.
-    for i in range(ship_death.MAX_HULKS):
+    for i in range(_h.DEATH_MAX_HULKS):
         other = FakeShip(name=f"Other{i}")
         ship_death.begin(other)
         ship_death.advance(ship_death.MAX_THROES_DURATION)
@@ -153,7 +154,7 @@ def test_locks_clear_when_the_throes_end():
     try:
         shooter.SetTarget(victim)
         ship_death.begin(victim)
-        ship_death.advance(death_cascade.THROES_MIN / 2.0)
+        ship_death.advance(_h.DEATH_THROES_MIN / 2.0)
         assert shooter.GetTarget() is victim    # mid-throes: still locked
         ship_death.advance(ship_death.MAX_THROES_DURATION)
         assert shooter.GetTarget() is None      # cleared at throes end
@@ -791,7 +792,7 @@ def test_death_explosion_tuning_matches_bc(monkeypatch):
     # and tests/unit/test_death_cascade_fireball.py.
     assert d["emit_life"] == death_cascade.PUFF_LIFE
 
-    size = radius * death_cascade.BLAST_SIZE_FRACTION          # BC: fRadius / 4
+    size = radius * _h.DEATH_BLAST_SIZE_FRACTION          # BC: fRadius / 4
     assert size == 2.0
     # BC's authored curve: 0.1, 0.5, 1.6, 2.0 times fSize.
     assert [v for _t, v in d["size_keys"]] == pytest.approx(
@@ -864,7 +865,7 @@ def test_locks_held_through_throes_and_released_at_finish():
         bystander.SetTarget(other)             # unrelated lock must survive
 
         ship_death.begin(victim)
-        ship_death.advance(death_cascade.THROES_MIN / 2.0)
+        ship_death.advance(_h.DEATH_THROES_MIN / 2.0)
         # Mid-throes: still locked on the dying ship.
         assert attacker.GetTarget() is victim
         assert attacker.GetTargetSubsystem() is not None
@@ -933,7 +934,7 @@ def test_explosion_light_radius_follows_the_fireball_size(monkeypatch):
     explosion_lights.advance(1.0 / 60.0)
 
     # BC's per-blast fireball size: a quarter of the ship radius.
-    expected_size = 20.0 * death_cascade.BLAST_SIZE_FRACTION
+    expected_size = 20.0 * _h.DEATH_BLAST_SIZE_FRACTION
     assert explosion_lights.render_data()[0]["radius"] == pytest.approx(
         expected_size * explosion_lights.RADIUS_FACTOR)
 
@@ -1037,7 +1038,7 @@ def _run_full_death(ship, seconds=None):
 #
 # n // 4 gives: rand(4) -> 1 (spacing 0.15s/step -- brisk but not degenerate;
 # 0 would collapse every blast onto the same instant), and critically
-# rand(10) -> 2, which satisfies `< DAMAGE_CHANCE_IN_10` (3) -- so EVERY
+# rand(10) -> 2, which satisfies `< DEATH_DAMAGE_CHANCE_IN_10` (3) -- so EVERY
 # blast carves, deterministically, not merely "very likely". Ordinary
 # fixture: n // 2, used elsewhere (test_death_cascade_fireball.py's `mid`)
 # for pure-timing tests, cannot be reused here -- rand(10) -> 5 fails `< 3`,
@@ -1061,7 +1062,7 @@ def test_throes_duration_varies_per_ship():
     ship_death.reset()
     assert len(durations) > 1, "every ship got an identical death window"
     from engine.appc import death_cascade
-    assert min(durations) >= death_cascade.THROES_MIN
+    assert min(durations) >= _h.DEATH_THROES_MIN
     assert max(durations) < death_cascade.THROES_MAX
 
 
@@ -1091,8 +1092,8 @@ def test_death_carves_holes_through_the_dying_hull(monkeypatch):
     assert len(ship.damage_calls) >= 3, (
         f"a full death only carved {len(ship.damage_calls)} times")
     for _pt, radius, strength in ship.damage_calls:
-        assert radius == pytest.approx(4.0 * death_cascade.DAMAGE_RADIUS_FRACTION)
-        assert strength == pytest.approx(death_cascade.DAMAGE_STRENGTH)
+        assert radius == pytest.approx(4.0 * _h.DEATH_DAMAGE_RADIUS_FRACTION)
+        assert strength == pytest.approx(_h.DEATH_DAMAGE_STRENGTH)
 
 
 def test_carves_are_spread_over_the_hull(monkeypatch):

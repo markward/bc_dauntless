@@ -8,13 +8,14 @@ evicted hulk, a ship deleted at End Combat, a ship that warped away) stayed a
 manager entry and AI nearby-object queries kept returning it: a ghost
 (docs/reference/engine/native-motion/proximity-membership-map.md s2). Leaving
 the set now also drops it from that set's manager list. Hulks still in the set
-(up to ship_death.MAX_HULKS) are members and stay returned.
+(up to _dauntless_host.DEATH_MAX_HULKS) are members and stay returned.
 """
 import gc
 
 import pytest
 
 import App
+import _dauntless_host as _h
 from engine.appc import projectiles
 from engine.appc import ship_death
 from engine.appc.math import TGPoint3
@@ -59,7 +60,7 @@ def _nine_hulks():
     pSet = App.SetClass_Create()
     pm = pSet.GetProximityManager()
     ships = [_qb_ship(pSet, "Hulk%d" % i, (100.0 * i, 0.0, 0.0))
-             for i in range(ship_death.MAX_HULKS + 1)]
+             for i in range(_h.DEATH_MAX_HULKS + 1)]
     for s in ships:
         _kill_to_hulk(s)
         _near(pm)                       # a cache is built between deaths

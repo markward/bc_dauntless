@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `ship_death.MAX_HULKS` is deleted (slice 5L-1): the cap is `_dauntless_host.DEATH_MAX_HULKS`.
+
 > **Superseded in part (hygiene Task 4):** `native_combat._k3_table_current` is deleted (slice 4.3): the binding is `_dauntless_host.torpedo_table_current`.
 
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** rows are pushed by C (THE PUSH, `native/src/host/row_register.h`; the deleted `native_combat._push_all`). §4's `location_is_stored` rule is deleted with the Python build (Stage 11+12 B3): the C build's `location_is_stored` (`native/src/host/proximity_pass.cc`) is a TYPE question -- an ObjectClass with a record (its row or its parked one) has its location in the store whatever its class or instance says `GetWorldLocation` is (option A); anything else (a DebrisChunk, a subsystem, a bridge object, a stale handle) is asked.

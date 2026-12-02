@@ -66,18 +66,15 @@ import _dauntless_host as _h
 from engine.appc import presentation_rng
 
 # ── BC constants (Effects.py): their C home is death_native.cc ──────────────
-THROES_MIN = _h.DEATH_THROES_MIN  # random(100)/10.0 + 5.0 -> [5.0, 15.0)
+# Read as _dauntless_host's: DEATH_THROES_MIN (random(100)/10.0 + 5.0 ->
+# [5.0, 15.0)); DEATH_BLAST_SPACING_UNIT (fExplosionTime += random(4) *
+# 0.15) and DEATH_BLAST_SPACING_STEPS (GetRandomNumber(4) -> 0..3);
+# DEATH_DAMAGE_CHANCE_IN_10 (if random(10) < 3),
+# DEATH_DAMAGE_RADIUS_FRACTION (fRadius / 4.0), DEATH_DAMAGE_STRENGTH (the
+# "major hull breach" authored tier); DEATH_BLAST_SIZE_FRACTION
+# (CreateDebrisExplosion(fRadius * 0.25, ...)).
 THROES_MAX = 15.0
 LIFETIME_UNSET = _h.DEATH_LIFETIME_UNSET  # BC's "lifetime has not been set yet" sentinel
-
-BLAST_SPACING_UNIT = _h.DEATH_BLAST_SPACING_UNIT  # fExplosionTime += random(4) * 0.15
-BLAST_SPACING_STEPS = _h.DEATH_BLAST_SPACING_STEPS  # GetRandomNumber(4) -> 0..3
-
-DAMAGE_CHANCE_IN_10 = _h.DEATH_DAMAGE_CHANCE_IN_10  # if random(10) < 3
-DAMAGE_RADIUS_FRACTION = _h.DEATH_DAMAGE_RADIUS_FRACTION  # fRadius / 4.0
-DAMAGE_STRENGTH = _h.DEATH_DAMAGE_STRENGTH  # the "major hull breach" authored tier
-
-BLAST_SIZE_FRACTION = _h.DEATH_BLAST_SIZE_FRACTION  # CreateDebrisExplosion(fRadius * 0.25, ...)
 
 # ── Blast size tiers: a DELIBERATE departure from BC (Ruling 5, 2026-10-21) ──
 # BC sizes every blast at fRadius * 0.25 and every hole at 600; Mark found the
@@ -151,16 +148,17 @@ FINAL_BARRAGE_LEAD = _h.DEATH_FINAL_BARRAGE_LEAD
 
 # A zero roll from GetRandomNumber(4) advances BC's loop by nothing, so its
 # worst case is unbounded. BC tolerates that; we cap it. The cap is ~3x the
-# expected count for the longest window (15 s / 0.225 s mean ~= 67).
-MAX_BLASTS = _h.DEATH_MAX_BLASTS
+# expected count for the longest window (15 s / 0.225 s mean ~= 67): C,
+# _dauntless_host.DEATH_MAX_BLASTS.
 
 
 # THE BODIES ARE C (C runtime phase 2 Task 12 slice 3; native/src/host/
 # death_native.h THE THROES), statement for statement, on the same streams
 # in the same order: roll_duration(ship, rand=None) (a set lifetime <= 1e6
-# honoured, else rand(100) / 10 + THROES_MIN), plan(duration, rand=None)
-# (BLAST_SPACING_UNIT x rand(BLAST_SPACING_STEPS), at most MAX_BLASTS),
-# begin(ship, duration, rand=None) (the plan ship_death.begin hands the walk),
+# honoured, else rand(100) / 10 + DEATH_THROES_MIN), plan(duration,
+# rand=None) (DEATH_BLAST_SPACING_UNIT x rand(DEATH_BLAST_SPACING_STEPS), at
+# most DEATH_MAX_BLASTS), begin(ship, duration, rand=None) (the plan
+# ship_death.begin hands the walk),
 # roll_blast_scale(rand) (two draws against BLAST_SIZE_TIERS, read at use)
 # and _fire_blast(ship, sound_ok, rand=None) (one blast: the damage roll
 # first, the point, the size, AddDamage under the hole scale, then this

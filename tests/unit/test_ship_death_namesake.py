@@ -7,6 +7,7 @@ hull may still sit in the death table (`ship_death.entries()`). When the hulk ca
 import pytest
 
 import App
+import _dauntless_host as _h
 from engine.appc import ship_death
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
@@ -53,7 +54,7 @@ def test_evicting_a_hulk_leaves_its_namesake():
     pSet.AddObjectToSet(new, "A")
     # The dead hull still believes it belongs to the set.
     obj_members.set_containing_set(old, pSet)
-    for i in range(ship_death.MAX_HULKS):
+    for i in range(_h.DEATH_MAX_HULKS):
         other = _ship()
         pSet.AddObjectToSet(other, "H%d" % i)
         _kill(other)

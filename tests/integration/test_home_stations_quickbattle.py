@@ -9,7 +9,7 @@ station itself before the battle starts.
 """
 import pytest
 
-pytest.importorskip("_dauntless_host")
+_h = pytest.importorskip("_dauntless_host")
 
 from tests.helpers.headless_mission import no_logged_failures  # noqa: E402,F401
 from tests.integration.test_quickbattle_setup_e2e import (  # noqa: E402,F401
@@ -344,7 +344,7 @@ def test_a_station_destroyed_in_battle_comes_back(world):
     assert _loc(new) == pytest.approx(saved, abs=1e-6)
     assert _rot(new) == pytest.approx(saved_rot, abs=1e-6)
     assert hs.is_standing(row)
-    for i in range(ship_death.MAX_HULKS + 1):
+    for i in range(_h.DEATH_MAX_HULKS + 1):
         hulk = loadspacehelper.CreateShip("Galor", pSet, "Hulk %d" % i, "")
         ship_death.begin(hulk)
         ship_death.advance(ship_death.MAX_THROES_DURATION + 0.1)

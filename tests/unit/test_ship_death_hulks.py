@@ -15,7 +15,8 @@ This is a deliberate deviation from BC, not recovered behaviour.
 """
 import pytest
 
-from engine.appc import death_cascade, ship_death
+import _dauntless_host as _h
+from engine.appc import ship_death
 
 
 class FakeSet:
@@ -86,7 +87,7 @@ def test_hulk_drops_out_of_the_target_list_when_the_throes_end():
     scenery."""
     ship = FakeShip()
     ship_death.begin(ship)
-    ship_death.advance(death_cascade.THROES_MIN / 2.0)
+    ship_death.advance(_h.DEATH_THROES_MIN / 2.0)
     assert ship_death.is_targetable_wreck(ship) is True    # dying: selectable
     ship_death.advance(ship_death.MAX_THROES_DURATION)
     assert ship_death.is_targetable_wreck(ship) is False   # hulk: not
@@ -95,7 +96,7 @@ def test_hulk_drops_out_of_the_target_list_when_the_throes_end():
 def test_oldest_hulk_is_evicted_at_the_cap():
     """Bounded worst case: a massacre cannot grow the scene without limit."""
     sets = []
-    for i in range(ship_death.MAX_HULKS + 1):
+    for i in range(_h.DEATH_MAX_HULKS + 1):
         s = FakeSet()
         sets.append(s)
         _kill(FakeShip(name=f"Wreck{i}", containing_set=s))
@@ -107,12 +108,12 @@ def test_oldest_hulk_is_evicted_at_the_cap():
 
 def test_cap_holds_across_many_deaths():
     sets = []
-    for i in range(ship_death.MAX_HULKS * 3):
+    for i in range(_h.DEATH_MAX_HULKS * 3):
         s = FakeSet()
         sets.append(s)
         _kill(FakeShip(name=f"Wreck{i}", containing_set=s))
     still_present = sum(1 for s in sets if not s.removed)
-    assert still_present == ship_death.MAX_HULKS
+    assert still_present == _h.DEATH_MAX_HULKS
 
 
 def test_reset_clears_hulks():
