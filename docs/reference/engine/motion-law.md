@@ -227,8 +227,8 @@ then `tick_transition`, whose frozen copy's runs are recorded test vectors
 - A slide's native end writes the warp engine's `_placement` -1 with no
   Python; back under the GIL the step drops its `_placement_keep` (the
   referent the record cannot name) for each such ship, in roster order
-  (`warp_state_bindings.cc`, the warp-states driver; T20 slice 20-Xa fix round
-  1).
+  (`warp_state_bindings.cc`, the warp-states driver; T20 slice 20-Xa fix
+  round 1).
 
 ## Acceleration is the controller's output (designed — Mark, 2026-11-06)
 

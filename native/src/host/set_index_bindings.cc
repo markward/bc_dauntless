@@ -636,8 +636,9 @@ py::tuple door_pop(py::handle set, py::handle name_h, py::handle absent) {
 //    REACHES that set: a set a Python stop changes before the walk gets
 //    there is read as changed, the set being walked is not;
 //  - a member is a row when its class flags admit it -- a ship (Kind::Ships,
-//    iter_ships) or a ship that is not a rock (Kind::NonRockShips,
-//    iter_non_rock_ships), or a rock (Kind::Rocks, iter_rocks) -- read from
+//    ship_iter.iter_ships) or a ship that is not a rock (Kind::NonRockShips;
+//    tests/helpers/rosters.py iter_non_rock_ships is its test twin), or a
+//    rock (Kind::Rocks; rosters.py iter_rocks) -- read from
 //    the index (pushed at add, the rock flag by its writer, never an
 //    isinstance here) when the row is scanned. Stage 4c (spec
 //    2026-11-15-native-app-stage4c-rosters section 2.1, our design) adds
@@ -750,8 +751,8 @@ bool warp_pending(std::int64_t h) {
 bool admits_flags(Kind kind, const Member& mb) {
     switch (kind) {
         case Kind::Ships: return mb.ship;                       // iter_ships
-        case Kind::NonRockShips: return mb.ship && !mb.rock;    // iter_non_rock_ships
-        case Kind::Rocks: return mb.ship && mb.rock;            // iter_rocks
+        case Kind::NonRockShips: return mb.ship && !mb.rock;    // rosters.py twin
+        case Kind::Rocks: return mb.ship && mb.rock;            // rosters.py twin
         case Kind::Planets: return mb.planet;                   // isinstance Planet
         case Kind::PlanetsNoSun: return mb.planet && !mb.sun;
         case Kind::Collidables: return mb.ship || mb.planet;    // (ShipClass, Planet)

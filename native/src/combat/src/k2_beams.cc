@@ -115,7 +115,8 @@ enum class St : int32_t {
     SHIELDS,            //   bubble_entry = (... if (aim_unit is not None and
                         //       combat.shields_block(target)) else None)
     BUBBLE,             //   combat.shield_bubble_entry(target, emitter_pos,
-                        //       aim_unit, dist * 1.5)
+                        //       aim_unit, dist * 1.5) (deleted: C
+                        //       shield_bubble_entry)
     BLOCK,              //   if aim_unit is not None: b = beam_blockers.
                         //       first_blocker(ship, target, emitter_pos,
                         //       aim_unit, contact_distance(...), ...)
@@ -1071,6 +1072,8 @@ K2Record Walker::run() {
 
             // combat.shield_bubble_entry(target, emitter_pos, aim_unit,
             //     dist * 1.5)                         (HL:1277: 1.5)
+            // (The Python is deleted: beam_geometry.h shield_bubble_entry,
+            // its test twin tests/helpers/combat_geometry_twins.py.)
             // One the mirror cannot answer: the pulse misses (refusal
             // bubble).
             case St::BUBBLE: {

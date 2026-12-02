@@ -19,8 +19,9 @@ is the mod path. The three entry points (FireScript's ``Update``, Stage 5b;
 SelectTarget's ``GetTargetRating`` and AvoidObstacles' ``TestCourseOverride``,
 C runtime phase 2 Task 18) are C callables in the host (namespaces
 ``fireupd``, fire_script_bindings.cc, and ``ppentry``,
-preprocessor_entry_bindings.cc) that ask this module's rule on a memo miss. These checks are about SDK code [SDK-forced: the native code
-stands in for an SDK body, so it may only while that body is the stock one].
+preprocessor_entry_bindings.cc) that ask this module's rule on a memo miss.
+These checks are about SDK code [SDK-forced: the native code stands in for
+an SDK body, so it may only while that body is the stock one].
 
 The App methods the native code reproduces (GetWorldLocation, GetRadius,
 GetTarget, IsOn, ...) are NOT checked (native App layer Stage 4b, spec

@@ -14,10 +14,12 @@
 #include <pybind11/pybind11.h>
 
 // IsTypeOf's own namespace (file-private in host_bindings.cc until the Task
-// 3 split; external now, Task 5 narrows it). ShipSubsystem.IsTypeOf's body,
-// which FireScript's Update (`fire`, fire_script_bindings.cc) calls
-// directly: a new reference (int 0 / 1), or nullptr with a Python error; it
-// may throw py::error_already_set (its host's first import).
+// 3 split; external since, on purpose: another file uses each name declared
+// here, and Task 5 slice 5O made the family's other names file-private).
+// ShipSubsystem.IsTypeOf's body, which FireScript's Update (`fire`,
+// fire_script_bindings.cc) calls directly: a new reference (int 0 / 1), or
+// nullptr with a Python error; it may throw py::error_already_set (its
+// host's first import).
 namespace istype {
 PyObject* subsystem_is_type_of(PyObject* obj, PyObject* cls);
 }  // namespace istype

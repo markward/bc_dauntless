@@ -251,9 +251,10 @@ enum class K1NoFire : int32_t {
     Reseed,           // single fire's reseed, a child unnamed: skipped
     Retry,            // a retry entry the mirror cannot read: treated as gone
     IsDead,           // a retry entry whose IsDead it cannot answer: gone
-    PropertyValue,    // a Property value the row could not hold: the
-                      // system's chains (chains_ok 0) or a weapon's
-                      // Groups (groups_ok 0); Stage 3e, our design
+    PropertyValue,    // a Property value the row could not hold: a
+                      // weapon's Groups (groups_ok 0); Stage 3e, our
+                      // design (the system's chains_ok 0 refusal left
+                      // with Task 5 slice 5G)
     kCount
 };
 const char* k1_no_fire_name(K1NoFire w);

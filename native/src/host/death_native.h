@@ -116,11 +116,11 @@
 // on the production path.
 //
 // Main thread, the GIL held. THREADS (AB-2; checkpoint A sweep A10):
-// off the main thread (the main thread) every module binding
-// here that writes refuses FIRST, before its arguments are bound or a draw
-// is made (death_queue_*, the throes' begin / blast / final barrage and its
-// observer body fire_final_body / splash / broadcasts / remove, and the
-// rolls: a draw is a write of its stream), RuntimeError naming the entry;
+// off the main thread every module binding here that writes refuses
+// FIRST, before its arguments are bound or a draw is made (death_queue_*,
+// the throes' begin / blast / final barrage and its observer body
+// fire_final_body / splash / broadcasts / remove, and the rolls: a draw is
+// a write of its stream), RuntimeError naming the entry;
 // AddObjectDamageVolume refuses as an object method (objects::main_only).
 // death_hole_scale is checked too (it writes the hole scale). The reads
 // and the TEST-ONLY seams are not checked; death_detached_parts' lazy

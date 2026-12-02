@@ -133,6 +133,8 @@ std::optional<BeamBlocker> walk(const BeamBlockInputs& in, int64_t shooter,
         // b = None
         // if combat.shields_block(c):
         //     b = combat.shield_bubble_entry(c, emitter, aim_unit, contact_dist)
+        // (that Python is deleted too: beam_geometry.h shield_bubble_entry,
+        // its test twin tests/helpers/combat_geometry_twins.py)
         std::optional<Vec3> b;
         if (candidate_shields_block(in, c))
             b = shield_bubble_entry(m, c, emitter, aim_unit, contact_dist);

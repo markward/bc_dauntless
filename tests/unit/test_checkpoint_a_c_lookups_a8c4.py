@@ -459,7 +459,7 @@ def test_a_failed_delete_broadcast_is_logged_under_the_c_name(monkeypatch):
     assert logged == ["ET_DELETE_OBJECT_PUBLIC -> A8c4 Deleted"]
 
 
-# ── M19: REPAIR_ADD (subsystem_deliveries.cc ncall1) ────────────────────────
+# ── M19: REPAIR_ADD (subsystem_deliveries.cc method_table::ncall) ───────────
 
 def test_repair_add_enqueues_through_call_native(monkeypatch):
     ship = ShipClass_Create("A8c4 Repair")

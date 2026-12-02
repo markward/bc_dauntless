@@ -805,7 +805,7 @@ py::object scan(PyObject* inst, PyObject* ship, PyObject* psr_obj, PyObject* nea
 //     objects -- GetName, GetTarget, GetShields().GetShieldPercentage(),
 //     the StartGetSubsystemMatch(CT_WEAPON_SYSTEM) walk and each system's
 //     GetCombinedConditionPercentage(), GetHull(), GetContainingSet -- as
-//     their C functions (ncall0 / ncall1: method_table::call_native; C
+//     their C functions (rating.h ncall: method_table::call_native; C
 //     runtime phase 2 Task 18, method_table.h THE RULE), so a Python
 //     override or patch of one reaches Python callers only; the AI node's
 //     GetShip too (ppentry's AI_NODE_GETSHIP); App's functions and

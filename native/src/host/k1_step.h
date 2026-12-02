@@ -7,8 +7,9 @@
 // combat_k1_next (k1_fire_control_bindings.cc) and the K1
 // session (k1session, k1_session_bindings.cc). K1Step moved here whole; the
 // two functions are declared, defined in kernel_bindings.cc.
-// File-private in host_bindings.cc until the Task 3 split; external now
-// (Task 5 narrows it).
+// File-private in host_bindings.cc until the Task 3 split; external since,
+// on purpose: another file uses each name declared here (Task 5 slice 5O
+// kept it all).
 #pragma once
 
 #include <cstdint>

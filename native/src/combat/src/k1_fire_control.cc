@@ -797,12 +797,12 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
 
     // GetFiringChains: the property (None reads []); group ids >= 0 (a
     // negative id raises in IsMemberOfGroup's shift). (A chains_ok 0 refusal
-    // stood here until Task 5 slice 5G: every Property row's chains_ok is 1
-    // -- fresh() and the chain setter write it, nothing else does -- so it
-    // never fired. The flag and K1NoFire::PropertyValue stay: the weapons'
-    // groups_ok still refuses, and recorders keep their keys.) Checked here
-    // only: no Python runs inside a session, so the flag cannot change
-    // before the group mask reads it.
+    // stood here until Task 5 slice 5G: every template's record has
+    // chains_ok 1 -- fresh() and the chain setter write it, nothing else
+    // does -- so it never fired. The flag and K1NoFire::PropertyValue stay:
+    // the weapons' groups_ok still refuses, and recorders keep their keys.)
+    // Checked here only: no Python runs inside a session, so the flag
+    // cannot change before the group mask reads it.
     if (s->_property != -1) {
         const PropertyRecord* p = m_.property(s->_property);
         if (!p) return K1NoFire::StaleRow;

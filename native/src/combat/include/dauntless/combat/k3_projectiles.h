@@ -244,7 +244,8 @@ public:
     // `keep_iids`: ctx.iids is replaced by the previous context's table.
     // `scan_serial`: the StepScan::serial of the scan the driver took this
     // step. Counts begin's per-torpedo and per-ship refusals (table,
-    // unrepresentable, stale_ref, torpedo_xform, ship_cache). Throws
+    // stale_ref, torpedo_xform, ship_cache; unrepresentable is never
+    // counted since Task 5 slice 5G). Throws
     // std::logic_error (a protocol error: the driver re-scans and rebuilds
     // first) when a session is open, no scan was taken this step, the scan
     // is not `scan_serial`, or the table holds more rows than `_active`.

@@ -7,8 +7,9 @@
 // combat_apply_hit and combat_damage_system, effect_queue_bindings.cc; the
 // install of the three combat_dmg_* registrations, host_bindings.cc) is
 // declared here; the types and templates it needs are defined here whole.
-// File-private in host_bindings.cc until the Task 3 split; external now
-// (Task 5 narrows it).
+// File-private in host_bindings.cc until the Task 3 split; external since,
+// on purpose: another file uses each name declared here (Task 5 slice 5O
+// kept it all).
 //
 // It carries template bodies: never include it from a
 // DAUNTLESS_HOST_EXACT_FP_SOURCES file (one COMDAT under two flag sets).
@@ -32,7 +33,7 @@
 #include "dauntless/combat/mirror.h"     // Vec3
 
 // The alias the global-scope declarations below name (the family has no
-// namespace of its own to hold it until Task 5 narrows it).
+// namespace of its own to hold it).
 namespace py = pybind11;
 
 // The DamageOut buffers damage_run reuses: one per nesting depth (the

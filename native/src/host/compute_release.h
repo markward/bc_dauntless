@@ -9,7 +9,8 @@
 // walk's segment) and THE PROXIMITY REPORT (proximity_query_bindings.cc).
 // compute_timers() and gil_probe() are defined, once, in compute_release.cc.
 // Global: file-private in host_bindings.cc until the Task 3 split; external
-// now (Task 5 narrows it).
+// since, on purpose: another file uses each name declared here (Task 5 slice
+// 5O kept it all).
 //
 // It carries inline and template bodies: never include it from a
 // DAUNTLESS_HOST_EXACT_FP_SOURCES file (one COMDAT under two flag sets).

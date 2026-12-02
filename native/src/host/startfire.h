@@ -8,7 +8,10 @@
 // are defined here whole, and reads_of (K0_INLINE: an inline function is
 // defined where it is called; its one table, as an inline function's
 // static is one object), moved unchanged. File-private in host_bindings.cc
-// until the Task 3 split; external now (Task 5 narrows it).
+// before Task 3 (an earlier slice of the split made it global there, then
+// slice 3.8 moved it here); external, on purpose: another file uses each
+// name declared here (Task 5 slice 5O made the family's other names
+// file-private).
 #pragma once
 
 #include <Python.h>

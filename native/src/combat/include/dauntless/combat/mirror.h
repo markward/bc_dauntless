@@ -436,11 +436,13 @@ enum class Field : int32_t {
     // (float(MaxCondition) converts, or it is unset), groups_ok
     // (int(_groups) fits int64), chains_ok (every chain's ids fit: since C
     // runtime phase 2 Task 7 the C parser keeps single digits, so a
-    // template's chains always do; a gtest writes it 0). A value that does
-    // not is stored neutral (0.0 / 0 / no chains) with its flag 0, and the
-    // row is kept: every native reader of it refuses, counted (the damage
-    // chain's `unrepresentable`; the max-condition readers' UnnamedRef;
-    // fire control's K1NoFire::PropertyValue). 1 for every stock hardpoint.
+    // template's chains always do; no native code reads it since Task 5
+    // slice 5G). A value that does not fit is stored neutral (0.0 / 0 / no
+    // chains) with its flag 0, and the row is kept: every native reader of
+    // MaxCondition_ok or groups_ok refuses, counted (the damage chain's
+    // `unrepresentable`; the max-condition readers' UnnamedRef; fire
+    // control's K1NoFire::PropertyValue on groups_ok). 1 for every stock
+    // hardpoint.
     MaxCondition_ok, groups_ok, chains_ok,
     // Stage 4d Task 1 (spec 2026-11-16-native-app-stage4d-main §2.1; the
     // native nebula tracker, nebula_track.h). Object: a MetaNebula's
@@ -1088,9 +1090,9 @@ struct PropertyRecord {
     double MaxRepairPoints = 0.0;
     int64_t NumRepairTeams = 0, repair_props_ok = 0;
     // Stage 3e Task 3 (Field comment above). 0 in a record default-built
-    // (a gtest's register_row: it refuses until written); a template's
-    // record starts with all three 1 (properties_native.cc: nothing set
-    // reads neutral).
+    // (a gtest's register_row: MaxCondition_ok and groups_ok refuse until
+    // written; chains_ok has no reader); a template's record starts with
+    // all three 1 (properties_native.cc: nothing set reads neutral).
     int64_t MaxCondition_ok = 0, groups_ok = 0, chains_ok = 0;
     // Every other typed member (no kernel reads them).
     PropertyMembers members;
