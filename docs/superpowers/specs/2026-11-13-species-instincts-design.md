@@ -1,6 +1,6 @@
 # Species instincts — design
 
-Date: 2026-11-13. Status: Phase 1 built on feat/species-instincts-p1, not yet live-verified; later phases not built. Builds on the wing leaders
+Date: 2026-11-13. Status: Phase 1 built on feat/species-instincts-p1, first live play test 2026-12-02 (tuned); Phase 1b (§10) added after it; later phases not built. Builds on the wing leaders
 programme (`2026-11-09-wing-leaders-programme-design.md` and phases A-D),
 which is merged.
 
@@ -333,3 +333,82 @@ part of this work and must keep the native preprocessor A/B
 8. The long-tail species map in §6.2.
 9. Default is today's behaviour exactly, ship level included (§4).
 10. SelectTarget weights follow each ship's own species (§4).
+
+## 10. Phase 1b: preferred range and the Ferengi sacrifice (Mark, 2026-12-02)
+
+Added after Mark's first play test (4 Birds of Prey, then 3 Marauders). Wing
+members only, like Phase 1 (a lone ship fights stock); Quick Battle only;
+nothing changes with instincts Off or for a Default temperament.
+
+### 10.1 Preferred range
+
+Mark: "Klingons and Cardassians should prefer close range, Romulans medium
+range, Ferengi long distance."
+
+Today BC decides range per ship at AI creation. `BasicAttack.CreateAI` picks
+`FedAttack` for Federation ships and `NonFedAttack` for everyone else
+(`AI/Compound/BasicAttack.py:36-49` in the SDK); a cloaking ship goes
+through `CloakAttackWrapper`, which builds BasicAttack again plus
+`CloakAttack`.
+- `NonFedAttack` closes in: close band ~100 GU (circle), mid ~200 (follow),
+  long (move in).
+- `FedAttack` keeps a distance: backs off inside ~50 GU (too close), closes
+  beyond ~100 GU (too far), with close/mid bands at ~150/200.
+- Every one of these distances reaches the tree through one call,
+  `App.ConditionScript_Create("Conditions.ConditionInRange", ..., <distance>,
+  ...)`, created during that ship's CreateAI (`CloakAttack` has its own
+  fixed 200/50/100 the same way).
+
+A temperament may carry a `range` entry:
+- `{"style": "close", "scale": s}`: every ConditionInRange distance created
+  while that ship's AI is built is multiplied by `s`. Klingon and Cardassian
+  `s = 0.5` (NonFedAttack circles inside ~50 GU, ~9 km).
+- `{"style": "keep", "reach": r}`: the ship is built with `FedAttack` in place
+  of `NonFedAttack` (same arguments; both are `CreateAI(pShip, *lpTargets,
+  **dKeywords)`), and every ConditionInRange distance is multiplied by
+  `s = r x longest / 100`, where `longest` is the ship's LONGEST phaser or
+  pulse bank max-damage distance (torpedoes and tractors excluded). So
+  FedAttack's "too far" lands on `r x longest` and "too close" on half of
+  it, keeping BC's own ratios. Romulan `r = 0.7`, Ferengi `r = 0.9`. A ship
+  with no phaser or pulse bank keeps stock distances (logged).
+
+**Claude's call (ruling 2026-12-02):** distances are relative to each ship's
+own weapon reach, not fixed kilometres. The first proposal (Ferengi at
+35-45 km) sat outside a Marauder's 180 GU (~31 km) reach: it would never
+fire. Galor beams reach 40 GU, Keldon 80, Warbird and Marauder 180.
+
+Wing attack slots (focus_face, envelop, disable) set their own standoff
+(`attack.holder_standoff`: 0.8 x the SHORTEST beam, clamped to
+[attack_standoff_min_gu, attack_standoff_gu]). For a `keep` member the slot
+standoff is instead the middle of its band, `0.75 x r x longest`, so a slot
+does not drag a Ferengi into brawling range. `close` members keep today's
+slot standoff (it is already close).
+
+Mechanism: the wings already wrap each member's QB AI module CreateAI
+(`engine/quickbattle/wings_qb.py:_create_ai`, which swaps
+`App.ObjectGroup_FromModule` for the call). The range change is applied in
+the same place, for the duration of that one call only, restored on any
+exception, and logged once per ship:
+`[instincts] <ship> range <style> x<s> (longest <g> GU)`.
+SDK scripts stay unedited.
+
+### 10.2 The Ferengi sacrifice
+
+Mark: "trigger the flee behaviour in the Ferengi ships when one of their
+number is getting hammered (like a sacrifice play to let the other ships
+get away)."
+
+A new wing dial `sacrifice` (0 or 1; default 0, Ferengi 1). With it on,
+Withdraw also triggers when a member that is NOT the commander is getting
+hammered: an attacker within engage_gu and at least heavy_fire_frac of its
+strength lost in the heavy-fire window (real damage; the attacker count
+alone does not count). The withdraw is the existing one (score 2.5, the
+same end rules, cooldown and player-command rules), except:
+- the hammered ship stays behind and keeps fighting: it is not a
+  withdrawer, and the wing target group holds the enemies attacking it so
+  its stock AI has someone to shoot;
+- it is logged `[wings] <wing> sacrifice <ship>`.
+
+**Claude's call:** the commander is never the sacrifice. A hammered
+Ferengi commander gets no special treatment; the ordinary withdraw rule
+still applies to the whole wing.
