@@ -288,7 +288,7 @@ def test_a_stale_set_handle_raises_after_a_consistent_state():
         _h.set_door_add(pSet, "Stale", ship, set_index.record_args(ship))
     assert list(pSet._objects.items()) == [("Stale", ship)]
     assert list(pSet._non_torpedo.items()) == [("Stale", ship)]
-    assert set_index.entry_count(pSet) == 1
+    assert _h.set_index_entry_count(pSet) == 1
     assert set_index.class_objects(pSet, ShipClass) == [ship]
     assert contact_index.ships_in(pSet) == (ship,)
     assert _slot(pSet) == h         # the set keeps its handle

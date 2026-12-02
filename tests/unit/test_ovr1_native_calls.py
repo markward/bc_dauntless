@@ -780,7 +780,7 @@ def test_a_patched_release_tree_is_not_called_by_its_native_callers(
     assert c._script_instance is None and ship.GetAI() is None
     d = _released_leaf(ship, "D")
     ship.SetAI(d)
-    ship_death._mark_dead(ship)
+    _h.death_mark_dead(ship)
     assert release_seen[3:] == [(d, None)]
     assert d._script_instance is None
     assert patched == []
@@ -1035,7 +1035,7 @@ def test_the_death_walk_calls_the_c_set_dead_and_lock_pair(monkeypatch):
         return body(obj, *args)
     _h.method_table_set_call_observer(observe)   # the conftest reset clears it
     ship_death._clear_target_locks(dying)
-    ship_death._mark_dead(dying)
+    _h.death_mark_dead(dying)
     assert seen == [("SetTarget", other, (None,)),
                     ("SetTargetSubsystem", other, (None,)),
                     ("SetDead", dying, ())]

@@ -79,7 +79,7 @@ def test_the_ai_root_is_freed_after_the_destroyed_broadcast(
         lambda ctx, e, body: log.append("swallowed"))
     ship = _Ship(log)
     ship._ai = _Root(log)
-    ship_death._mark_dead(ship)
+    _h.death_mark_dead(ship)
     assert ship._ai is None
     assert [x for x in log if x != "swallowed"] == [
         "SetDead", "release", "destroyed", "root freed"]
@@ -112,7 +112,7 @@ def test_a_raising_deactivate_is_swallowed_and_the_teardown_goes_on(
     _release_stub(lambda: log.append("release"))
     ship = _Ship(log)
     ship._ai = _RaisingRoot(log)
-    ship_death._mark_dead(ship)
+    _h.death_mark_dead(ship)
     assert _swallows == [("deactivate AI tree on death", "RuntimeError")]
     assert patched == []                 # option A: the walk calls C
     assert log == ["SetDead", "release", "root freed"]

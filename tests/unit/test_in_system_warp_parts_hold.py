@@ -150,7 +150,7 @@ def _abort_complete_stop(ship, target):
 
 def _abort_death(ship, target):
     from engine.appc import ship_death
-    ship_death._mark_dead(ship)
+    _h.death_mark_dead(ship)
 
 
 def _abort_target_lost(ship, target):

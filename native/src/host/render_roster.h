@@ -10,8 +10,8 @@
 // object: an InstanceId, or a test's int), the Object row handle the door
 // read (`native_combat.slot`), the value's code (tracked_instances._code:
 // -1 None, -2 not an InstanceId, else (index << 32) | generation), and per
-// render item a PATH byte and a log-once mark (native_render_feed's
-// note_path, which lived in Python keyed by id(ship)).
+// render item a PATH byte and a log-once mark (note_path, below, which
+// lived in Python keyed by id(ship)).
 //
 // ORDER: the owner map's, kept by its doors (engine/core/tracked_
 // instances.py, the one writer): render_roster_set appends a new key and
@@ -158,9 +158,14 @@ std::int64_t slot_of(PyObject* obj);
 // value.
 bool forced(const Entry& e);
 
-// note_path (native_render_feed's docstring): true on a change from the
-// last frame's path; counts; logs once per entry and item on the Python
-// path, unless `quiet`.
+// note_path: true on a change from the last frame's path (the caller resets
+// that item's state); the first sighting is not a change. Counts the change;
+// logs once per entry and item on the Python path, unless `quiet` (our
+// design): a routine, transient Python frame (a rig whose pose table is not
+// in its order yet, a part severed or detached, stale part slots) is no path
+// change in either direction and never logs, so a later real native ->
+// Python change still counts. Real changes (a binding fallback, the forced
+// preview) stay loud (spec §6 call 8); `reason` is logged with the first.
 bool note_path(Entry& e, Item item, bool native, bool quiet = false,
                const std::string& reason = std::string());
 // Mark the transition's reset (items A and B): AWAITING, counted once.

@@ -5,8 +5,8 @@
 // §6.2 C1). The table and its rules are death_walk_core.h (Python-free,
 // gtested); this file owns the ONE process-wide table and binds it into
 // _dauntless_host, where engine/appc/ship_death.py takes its functions
-// (names kept: advance, forget, entries, is_targetable_wreck, _mark_dead,
-// _clear_target_locks):
+// (names kept: advance, forget, entries, is_targetable_wreck,
+// _clear_target_locks; tests call death_mark_dead itself):
 //
 //   (No install: every callout is a C call -- the blast, the final
 //   barrage, the ET_OBJECT_DESTROYED broadcast and an evicted hulk's removal

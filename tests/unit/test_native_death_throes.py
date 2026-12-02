@@ -525,7 +525,7 @@ def test_the_final_barrage_draws_only_the_presentation_stream(monkeypatch):
     logged = []
     _h.dev_set_swallow_observer(lambda ctx, e, body: logged.append((ctx, e)))
     before = _h.rng_state()
-    p_before = presentation_rng.state()
+    p_before = _h.presrng_state()
     try:
         death_cascade._fire_final(ship)
     finally:
@@ -533,7 +533,7 @@ def test_the_final_barrage_draws_only_the_presentation_stream(monkeypatch):
         App.g_kSetManager.DeleteSet("throes_final")
     assert logged == []
     assert _h.rng_state() == before
-    assert presentation_rng.state() != p_before
+    assert _h.presrng_state() != p_before
 
 
 def test_the_final_barrage_is_the_c_function():

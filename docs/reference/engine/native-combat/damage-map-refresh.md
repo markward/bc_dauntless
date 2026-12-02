@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** the `ship_death._mark_dead` name is deleted (slice 5L-4): the sequence is C (`death_walk.h`), its binding `_dauntless_host.death_mark_dead`.
+
 > **Superseded in part (hygiene Task 5):** `subsystem_cascade.CASCADE_DELAY` is deleted (slice 5L-1): the delay is `_dauntless_host.SUBSYS_CASCADE_DELAY`.
 
 > **Superseded in part (hygiene Task 4):** `push_posed_parts` is no `native_combat` name any more (slice 4.3): the pose table's push is C (part_slots.h), its binding `_dauntless_host.part_push_posed`.

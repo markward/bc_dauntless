@@ -296,7 +296,7 @@ def test_set_lists_survive_a_collection_inside_the_binding():
             drain = [[] for _ in range(200)]  # the list freelist, emptied
             gc.set_threshold(1, 10, 10)
             gc.enable()
-            got = set_index.sets_holding(x)
+            got = _h.set_index_sets_holding(x)
             gc.set_threshold(700, 10, 10)
             still = _h.set_index_tracked()["sets"] - base
             assert len(got) <= still, (trial, len(got), still)
@@ -532,7 +532,7 @@ def test_a_write_around_the_doors_is_refused():
             members.clear()
     assert list(s._objects.items()) == [("A", a), ("Torp", torp)]
     assert list(s._non_torpedo.items()) == [("A", a)]
-    assert set_index.entry_count(s) == 2
+    assert _h.set_index_entry_count(s) == 2
     assert s.GetClassObjectList(App.CT_SHIP) == [a]
 
 
@@ -900,7 +900,7 @@ def test_drift_case_an_overwritten_identifier_drops_the_old_ship():
     s.AddObjectToSet(old, "Slot")
     s.AddObjectToSet(new, "Slot")
     assert contact_index.ships_in(s) == (new,)
-    assert contact_index.sets_holding(old) == []
+    assert _h.set_index_sets_holding(old) == []
 
 
 def test_drift_case_an_object_under_a_second_identifier_stays_listed():
@@ -912,7 +912,7 @@ def test_drift_case_an_object_under_a_second_identifier_stays_listed():
     s.AddObjectToSet(a, "Two")
     s.RemoveObjectFromSet("One")
     assert contact_index.ships_in(s) == (a,)
-    assert contact_index.sets_holding(a) == [s]
+    assert _h.set_index_sets_holding(a) == [s]
     s.RemoveObjectFromSet("Two")
     assert contact_index.ships_in(s) == ()
 

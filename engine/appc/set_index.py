@@ -181,12 +181,6 @@ def _handle(obj) -> int:
     return -1 if h is None else h
 
 
-def handles(pSet) -> list:
-    """Each entry's handle as the index holds it, in `_objects` order
-    (tests compare them with `_handle`)."""
-    return _h.set_index_handles(pSet)
-
-
 def _delete_me(obj) -> bool:
     """The SetDeleteMe flag: the native record's (objects_native.h; C
     runtime phase 2 Task 8), False for an object that is no ObjectClass."""
@@ -212,19 +206,6 @@ def _torpedo_class():
     return _TORPEDO[0]
 
 
-def targeting(pSet, target) -> list:
-    """The ships of `pSet` targeting `target`, in set order, one per entry
-    (an object under two identifiers is listed twice, as it is counted)."""
-    return _h.set_index_targeting(pSet, target_id(target))
-
-
-def popularity(pSet, rater, target) -> float:
-    """The stock GetTargetRating fPopularity: other entries of `pSet`
-    targeting `target`, the rater's own entries skipped. A float, as the SDK
-    loop sums 1.0s."""
-    return float(_h.set_index_popularity(pSet, rater, target_id(target)))
-
-
 def class_objects(pSet, cls: type) -> list:
     """Members of `pSet` that are instances of `cls`, in `_objects` order, as
     a NEW list. The bucket is created on first use."""
@@ -234,11 +215,6 @@ def class_objects(pSet, cls: type) -> list:
 def ships_in(pSet) -> tuple:
     """Distinct ShipClass members of `pSet` not leaving, first-entry order."""
     return _h.set_index_ships(pSet)
-
-
-def sets_holding(obj) -> list:
-    """Every set holding `obj` under an entry that is not leaving."""
-    return _h.set_index_sets_holding(obj)
 
 
 def held_sets(obj) -> list:
@@ -263,11 +239,6 @@ def flagged_identifiers(pSet) -> list:
     o.__dict__.get("_delete_me", False)]``, read from the index (Stage 4c
     Task 6). [] for a set the index does not hold."""
     return _h.set_index_flagged_identifiers(pSet)
-
-
-def entry_count(pSet) -> int:
-    """Entries the index holds for `pSet`: len(pSet._objects) when in step."""
-    return _h.set_index_entry_count(pSet)
 
 
 def hide_contacts(pSet) -> None:

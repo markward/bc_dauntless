@@ -3,6 +3,7 @@
 Nothing outside ships.py touched the AI slot, so a destroyed ship's Warp
 leaf never ran LostFocus (which re-enables collisions) and its tree stayed
 installed on a hulk."""
+import _dauntless_host as _h
 import App
 from engine.appc import ship_death
 from engine.appc.ai import PlainAI_Create
@@ -35,7 +36,7 @@ def test_marking_a_ship_dead_dispatches_lost_focus_and_detaches_the_tree():
     w.SetPyWrapper(_Rec())
     App.g_kEventManager.AddBroadcastPythonMethodHandler(App.ET_AI_DONE, w, "Done", ship)
 
-    ship_death._mark_dead(ship)
+    _h.death_mark_dead(ship)
 
     assert leaf.lost == 1, "LostFocus never reached the leaf"
     assert ship.GetAI() is None
@@ -63,7 +64,7 @@ def test_a_dying_ships_condition_timers_stop_at_death_not_at_gc():
     assert timer_id in App.g_kTimerManager._timers
     gc.disable()
     try:
-        ship_death._mark_dead(ship)
+        _h.death_mark_dead(ship)
         assert timer_id not in App.g_kTimerManager._timers
     finally:
         gc.enable()

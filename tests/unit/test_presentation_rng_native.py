@@ -98,11 +98,11 @@ def test_the_python_generator_is_gone():
 
 def test_the_native_default_seed_is_presentation_seed():
     _h.presrng_reset()
-    native_default = prng.state()
+    native_default = _h.presrng_state()
     prng.reset()
-    assert prng.state() == native_default
+    assert _h.presrng_state() == native_default
     prng.reset(prng.PRESENTATION_SEED + 1)
-    assert prng.state() != native_default
+    assert _h.presrng_state() != native_default
 
 
 def test_the_stream_is_xoshiro256starstar_seeded_by_splitmix64():
@@ -135,9 +135,9 @@ def test_uniform_and_gauss_take_pythons_formulas():
 def test_rand_has_get_random_number_semantics():
     assert prng.rand(0) == 0
     assert prng.rand(-3) == 0
-    s = prng.state()
+    s = _h.presrng_state()
     prng.rand(0)
-    assert prng.state() == s                # no draw for n <= 0
+    assert _h.presrng_state() == s                # no draw for n <= 0
     for _ in range(50):
         n = prng.rand(10)
         assert type(n) is int and 0 <= n < 10
@@ -185,18 +185,18 @@ def test_randrange_takes_one_to_three_arguments():
 
 
 def test_state_moves_with_a_draw_and_never_with_a_gameplay_draw():
-    fresh = prng.state()
+    fresh = _h.presrng_state()
     assert isinstance(fresh, tuple) and all(type(x) is int for x in fresh)
     App.g_kSystemWrapper.GetRandomNumber(1000)          # S1, outside a scope
     random.random()                                     # S2
-    assert prng.state() == fresh
+    assert _h.presrng_state() == fresh
     prng.rand(1000)
-    assert prng.state() != fresh
+    assert _h.presrng_state() != fresh
     prng.reset()
-    assert prng.state() == fresh
+    assert _h.presrng_state() == fresh
     with prng.scope():
         App.g_kSystemWrapper.GetRandomNumber(1000)      # P, inside a scope
-    assert prng.state() != fresh
+    assert _h.presrng_state() != fresh
 
 
 def test_draw_off_main_raises():
@@ -207,7 +207,7 @@ def test_draw_off_main_raises():
     import threading
     seen = []
     _h.presrng_set_log(lambda method, args: seen.append(method))
-    fresh = prng.state()
+    fresh = _h.presrng_state()
     out = {}
 
     def other():
@@ -227,7 +227,7 @@ def test_draw_off_main_raises():
                    for name in ("rand", "random", "uniform", "gauss",
                                 "randrange")}
     assert seen == []
-    assert prng.state() == fresh
+    assert _h.presrng_state() == fresh
     prng.rand(10)                           # the main thread still draws
     assert seen == ["rand"]
 
@@ -240,7 +240,7 @@ def test_reset_off_main_raises():
     exit stay callable on any thread."""
     import threading
     prng.rand(10)                           # P away from any seed's state
-    moved = prng.state()
+    moved = _h.presrng_state()
     out = {}
 
     def other():
@@ -257,9 +257,9 @@ def test_reset_off_main_raises():
     assert out == {args: "RuntimeError: presrng_reset: off the main thread "
                          "(the main thread)"
                    for args in ((), (5,), ("not an int",))}
-    assert prng.state() == moved
+    assert _h.presrng_state() == moved
     prng.reset()                            # the main thread still reseeds
-    assert prng.state() != moved
+    assert _h.presrng_state() != moved
 
 
 # ── The test-only script ────────────────────────────────────────────────────

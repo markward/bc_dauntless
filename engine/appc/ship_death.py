@@ -109,30 +109,18 @@ def _clear_target_locks(dying) -> None:
 advance = _h.death_advance
 
 
-def _mark_dead(ship) -> None:
-    """End of throes: mark the ship dead and broadcast ET_OBJECT_DESTROYED so
-    mission logic and ship_lifecycle.publish_destroyed (fired by SetDead) run
-    on schedule.
-
-    Also tears down the ship's AI tree (spec #15): nothing outside ships.py
-    ever touches the AI slot, so a destroyed ship's tree otherwise stays
-    installed on the hulk forever, and its Warp leaf never runs LostFocus
-    (which re-enables the collisions it disabled) — a killed ship mid-warp
-    would end up permanently non-collidable.
-
-    Tear the AI down the way ClearAI does — LostFocus down the tree (Warp's
-    re-enables collisions, FireScript's stops firing) and detach — but
-    WITHOUT ET_AI_DONE: that event means "the tree finished", and missions
-    gate beats on it. A ship that died did not finish its orders. Then the
-    tree is released here, as the delete does (the C release_tree):
-    until a collection, a dead tree's ConditionTimers (each in a cycle with
-    its condition) kept firing ET_AI_TIMER
-    (tests/integration/test_presentation_rng_falsifier.py).
-
-    Native (Stage 9+10 Task C1, death_walk.h _MARK_DEAD): SetDead, the
-    tree's deactivation (aitree's detach), release_tree, `_ai = None`, the
-    in-system warp's abort, ET_OBJECT_DESTROYED."""
-    _h.death_mark_dead(ship)
+# _mark_dead's sequence (C: death_walk.h _MARK_DEAD, the binding
+#   death_mark_dead): end of throes -- SetDead (so ship_lifecycle.
+#   publish_destroyed runs on schedule), the AI tree's deactivation (aitree's
+#   detach), release_tree, `_ai = None`, the in-system warp's abort, then
+#   ET_OBJECT_DESTROYED. The tree is torn down (spec #15) because nothing
+#   outside ships.py touches the AI slot: a hulk would keep its tree forever,
+#   and a Warp leaf that never runs LostFocus leaves a ship killed mid-warp
+#   non-collidable. Torn down the way ClearAI does (LostFocus down the tree,
+#   then detach) but WITHOUT ET_AI_DONE: that event means "the tree
+#   finished", and missions gate beats on it. Released as the delete does:
+#   until a collection a dead tree's ConditionTimers kept firing ET_AI_TIMER
+#   (tests/integration/test_presentation_rng_falsifier.py).
 
 
 # _remove(ship): end of linger -- every lock on the wreck released, the

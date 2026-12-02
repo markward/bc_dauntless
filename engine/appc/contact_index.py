@@ -79,14 +79,6 @@ def ships_in(pSet) -> tuple:
     return set_index.ships_in(pSet)
 
 
-def sets_holding(obj) -> list:
-    """Every set whose ship or nebula view lists *obj*. For native_combat,
-    when *obj*'s mirror row is dropped."""
-    if not set_index._is_contact(obj):
-        return []
-    return set_index.sets_holding(obj)
-
-
 def reset() -> None:
     """Empty every set's view. Called on mission swap and between tests."""
     set_index.hide_all_contacts()

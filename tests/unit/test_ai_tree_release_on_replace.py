@@ -17,6 +17,7 @@ grafts it into a new tree), so that call releases nothing.
 Our design: the tree builder is ``tests/helpers/sdk_ai_world.py``, which
 boots no mission.
 """
+import _dauntless_host as _h
 import gc
 import sys
 import weakref
@@ -288,7 +289,7 @@ def test_the_memo_keeps_are_released_on_replace_and_on_death():
     ship_death.reset()
     dying = _fedattack(ship, target, t0=1.0)
     assert kept(dying) != []
-    ship_death._mark_dead(ship)
+    _h.death_mark_dead(ship)
     assert kept(dying) == []
 
 
@@ -350,7 +351,7 @@ def test_a_death_after_a_swap_releases_each_tree_once(unraisable):
     _fedattack(ship, target)
     _fedattack(ship, target, t0=1.0)          # SetAI over the first
     assert _torps_entries() == {TORPS_KEY: 2}
-    ship_death._mark_dead(ship)
+    _h.death_mark_dead(ship)
     assert _torps_entries() == {}
     assert unraisable == []
 
@@ -373,7 +374,7 @@ def test_the_fleet_override_idiom_then_death_releases_the_graft_once(
     for i in range(10):
         ai_driver.tick_all_ai(1.0 + (i + 1) / 60.0)
     assert _torps_entries() == {TORPS_KEY: 2}
-    ship_death._mark_dead(ship)
+    _h.death_mark_dead(ship)
     assert _torps_entries() == {}
     assert unraisable == []
 

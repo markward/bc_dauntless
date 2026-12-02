@@ -174,7 +174,7 @@ def test_a_door_accepts_a_set_members_subclass():
     assert list(s._objects.items()) == [("A", a), ("B", b)]
     assert s.RemoveObjectFromSet("A") is a
     assert list(s._objects.items()) == [("B", b)]
-    assert set_index.entry_count(s) == 1
+    assert _h.set_index_entry_count(s) == 1
 
 
 # ── The door flags (spec §2.2) ──────────────────────────────────────────────
@@ -242,7 +242,7 @@ def test_the_removal_doors_flags():
     assert _h.set_door_pop(s, "T", absent) == (absent, 0)
     assert _h.set_door_pop(s, None, absent) == (absent, 0)
     assert _h.set_door_pop(s, 7, absent) == (absent, 0)
-    assert len(s._objects) == 0 == set_index.entry_count(s)
+    assert len(s._objects) == 0 == _h.set_index_entry_count(s)
     s.AddObjectToSet(ship, "R")
     # Popped while visible: the contact view changes at the pop.
     assert _h.set_door_pop(s, "R", absent) == (
@@ -323,7 +323,7 @@ def _agree(s):
     objs = list(s._objects.items())
     if _h.set_index_handles(s) != [set_index._handle(o) for _k, o in objs]:
         return False
-    if set_index.entry_count(s) != len(objs):
+    if _h.set_index_entry_count(s) != len(objs):
         return False
     want = [(k, o) for k, o in objs if not isinstance(o, Torpedo)]
     have = list(s._non_torpedo.items())
@@ -483,7 +483,7 @@ def test_removing_an_absent_unencodable_name_is_a_silent_no_op():
     assert s.RemoveObjectFromSet("\ud800") is None
     assert s.DeleteObjectFromSet("\ud800") is None
     assert list(s._objects) == ["A"] == list(s._non_torpedo)
-    assert set_index.entry_count(s) == 1
+    assert _h.set_index_entry_count(s) == 1
 
 
 class _Logged:

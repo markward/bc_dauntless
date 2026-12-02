@@ -207,7 +207,7 @@ def test_render_roster_cleared_by_reset():
             fake_instances.make({s: iid})
             assert _h.render_roster_entries() == [(handle_of(s), iid)]
             assert _h.render_roster_force_python([iid]) == [(s, iid)]
-            nrf.note_path(s, "cloak", False)
+            _h.render_roster_note_path(s, "cloak", False)
             assert nrf.counts()["cloak"]["python_ships"] == 1
             reset()
             assert _h.render_roster_entries() == []

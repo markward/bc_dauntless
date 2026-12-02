@@ -4,6 +4,7 @@ Task A3). (The per-item getter gate was
 removed 2026-11-13: SIG-235, the Appc-contract ruling.) A ship's path is
 its render roster entry's since Stage 11+12 Task D1 (render_roster.h): the
 ships here are keys of the session map's owner."""
+import _dauntless_host as _h
 import pytest
 
 from engine.appc import native_combat, native_render_feed as nrf
@@ -44,8 +45,8 @@ _owner: list = []
 
 def test_a_ship_outside_the_roster_is_counted_and_keeps_no_path():
     ship = _Ship(_stock_cloak())
-    assert nrf.note_path(ship, "cloak", True) is False
-    assert nrf.note_path(ship, "cloak", False) is False   # no path kept
+    assert _h.render_roster_note_path(ship, "cloak", True) is False
+    assert _h.render_roster_note_path(ship, "cloak", False) is False   # no path kept
     assert nrf.counts()["cloak"] == {"native_ships": 1, "python_ships": 1,
                                      "path_changes": 0}
 
@@ -70,10 +71,10 @@ def test_no_frames_table_is_built_per_frame(monkeypatch):
 
 def test_path_change_counted_once():
     ship = _entry()
-    assert nrf.note_path(ship, "cloak", True) is False      # first sight
-    assert nrf.note_path(ship, "cloak", True) is False
-    assert nrf.note_path(ship, "cloak", False) is True
-    assert nrf.note_path(ship, "cloak", False) is False
+    assert _h.render_roster_note_path(ship, "cloak", True) is False      # first sight
+    assert _h.render_roster_note_path(ship, "cloak", True) is False
+    assert _h.render_roster_note_path(ship, "cloak", False) is True
+    assert _h.render_roster_note_path(ship, "cloak", False) is False
     c = nrf.counts()
     assert c["cloak"]["path_changes"] == 1
 
@@ -82,29 +83,29 @@ def test_quiet_python_frames_are_not_path_changes(capsys):
     """Our design: a routine transient Python frame logs nothing and turns
     native with no counted change."""
     ship = _entry()
-    assert nrf.note_path(ship, "emitters", False, quiet=True) is False
-    assert nrf.note_path(ship, "emitters", False, quiet=True) is False
-    assert nrf.note_path(ship, "emitters", True) is False
-    assert nrf.note_path(ship, "emitters", True) is False
+    assert _h.render_roster_note_path(ship, "emitters", False, quiet=True) is False
+    assert _h.render_roster_note_path(ship, "emitters", False, quiet=True) is False
+    assert _h.render_roster_note_path(ship, "emitters", True) is False
+    assert _h.render_roster_note_path(ship, "emitters", True) is False
     assert capsys.readouterr().err == ""
     assert nrf.counts()["emitters"]["path_changes"] == 0
 
 
 def test_real_change_after_a_quiet_frame_still_counts():
     ship = _entry()
-    nrf.note_path(ship, "emitters", True)
-    nrf.note_path(ship, "emitters", False, quiet=True)
-    nrf.note_path(ship, "emitters", True)
+    _h.render_roster_note_path(ship, "emitters", True)
+    _h.render_roster_note_path(ship, "emitters", False, quiet=True)
+    _h.render_roster_note_path(ship, "emitters", True)
     assert nrf.counts()["emitters"]["path_changes"] == 0
-    assert nrf.note_path(ship, "emitters", False, reason="why") is True
+    assert _h.render_roster_note_path(ship, "emitters", False, reason="why") is True
     assert nrf.counts()["emitters"]["path_changes"] == 1
 
 
 def test_loud_python_frame_logs_once_and_counts_once(capsys):
     ship = _entry()
-    nrf.note_path(ship, "emitters", True)
+    _h.render_roster_note_path(ship, "emitters", True)
     for _ in range(3):
-        nrf.note_path(ship, "emitters", False)
+        _h.render_roster_note_path(ship, "emitters", False)
     err = capsys.readouterr().err
     assert err.count("Python path for") == 1
     assert nrf.counts()["emitters"]["path_changes"] == 1
@@ -112,11 +113,11 @@ def test_loud_python_frame_logs_once_and_counts_once(capsys):
 
 def test_counts_reset_per_mission():
     ship = _entry()
-    nrf.note_path(ship, "cloak", False)
+    _h.render_roster_note_path(ship, "cloak", False)
     nrf.counts()["cloak"]["native_ships"] = 9   # a copy: the roster's stay
     from engine import host_loop
     for _ in range(4):
-        nrf.note_path(ship, "cloak", True)
+        _h.render_roster_note_path(ship, "cloak", True)
     assert nrf.counts()["cloak"]["native_ships"] == 4
     host_loop.reset_mission_state()
     assert nrf.counts()["cloak"] == {"native_ships": 0, "python_ships": 0,
@@ -128,8 +129,8 @@ def test_profiler_line():
     assert frame_profiler._render_feed_native_lines() == []
     ship = _entry()
     for _ in range(3):
-        nrf.note_path(ship, "cloak", True)
-    nrf.note_path(ship, "cloak", False)     # 3 native, 1 Python, 1 change
+        _h.render_roster_note_path(ship, "cloak", True)
+    _h.render_roster_note_path(ship, "cloak", False)     # 3 native, 1 Python, 1 change
     assert frame_profiler._render_feed_native_lines() == [
         "  render feed native: cloak 3/1 (1 changes)"]
 

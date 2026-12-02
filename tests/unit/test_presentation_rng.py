@@ -14,6 +14,7 @@ import threading
 import pytest
 
 import App
+import _dauntless_host as _h
 
 from engine.appc import presentation_rng as prng
 
@@ -85,9 +86,9 @@ def test_get_random_number_answers_from_p_inside_the_scope():
     assert got == [prng.rand(1000) for _ in range(5)]
 
     prng.reset()
-    p = prng.state()
+    p = _h.presrng_state()
     App.g_kSystemWrapper.GetRandomNumber(1000)
-    assert prng.state() == p
+    assert _h.presrng_state() == p
     assert _s1_state() != s1
 
 
@@ -174,11 +175,11 @@ def test_random_point_on_model_draws_the_game_stream_outside():
     """Outside a scope the point is gameplay: the C game stream (C runtime
     phase 2 Task 4), never P nor the module random."""
     obj = _object()
-    p = prng.state()
+    p = _h.presrng_state()
     s2 = random.getstate()
     App.g_kSystemWrapper.SetRandomSeed(5)
     a = obj.GetRandomPointOnModel()
-    assert prng.state() == p
+    assert _h.presrng_state() == p
     assert random.getstate() == s2
     App.g_kSystemWrapper.SetRandomSeed(5)
     b = obj.GetRandomPointOnModel()
@@ -197,14 +198,14 @@ def test_random_point_on_model_surface_pick_follows_the_scope(monkeypatch):
                             lambda iid: [(float(i), 0.0, 0.0)
                                          for i in range(100)])
         s1 = _s1_state()
-        p = prng.state()
+        p = _h.presrng_state()
         with prng.scope():
             obj.GetRandomPointOnModel()
         assert _s1_state() == s1
-        assert prng.state() != p
-        p = prng.state()
+        assert _h.presrng_state() != p
+        p = _h.presrng_state()
         obj.GetRandomPointOnModel()
-        assert prng.state() == p
+        assert _h.presrng_state() == p
         assert _s1_state() != s1
     finally:
         render_instances.reset()
@@ -232,11 +233,11 @@ def test_random_unit_vector_draws_p_inside_the_scope():
 
 def test_random_unit_vector_draws_its_own_generator_outside():
     from engine.appc import math as appc_math
-    p = prng.state()
+    p = _h.presrng_state()
     appc_math.reset_random_unit_vector_rng()
     unit = appc_math._unit_vector_rng.getstate()
     App.TGPoint3_GetRandomUnitVector()
-    assert prng.state() == p
+    assert _h.presrng_state() == p
     assert appc_math._unit_vector_rng.getstate() != unit
 
 
@@ -301,10 +302,10 @@ def test_every_seed_every_rng_copy_resets_p(which):
     presentation draw could differ between them."""
     seed = _seed_copies()[which]
     prng.reset()
-    fresh = prng.state()
+    fresh = _h.presrng_state()
     prng.rand(1000)
     seed(0)
-    assert prng.state() == fresh
+    assert _h.presrng_state() == fresh
 
 
 # ── Mission swap ────────────────────────────────────────────────────────────
@@ -349,12 +350,12 @@ def test_mission_swap_reseeds_p_and_rearms_the_hit_sound(monkeypatch):
             damage=1.0, absorbed_hull=1.0)
     assert _dauntless_host.hit_present_throttles()["audio"]
     prng.reset()
-    fresh = prng.state()
+    fresh = _h.presrng_state()
     prng.rand(1000)
 
     _swap()
 
-    assert prng.state() == fresh
+    assert _h.presrng_state() == fresh
     assert _dauntless_host.hit_present_throttles()["audio"] == {}
 
 
