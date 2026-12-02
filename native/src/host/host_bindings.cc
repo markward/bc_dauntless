@@ -20,6 +20,7 @@
 #include "set_members.h"
 #include "refusals.h"
 #include "native_context.h"
+#include "pyhelp.h"
 #include "kernel_drivers.h"
 #include "render_feeds.h"
 #include "launch_cache.h"
@@ -10118,9 +10119,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // The K1 session in C (Stage 5b B4): k1_session_bindings.h.
     k1_session_bindings::install_session(m);
     // The native context stack (Stage 5b B11): native_context.h.
-    m.add_object(nativectx::native_context_def.ml_name,
-                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                     &nativectx::native_context_def, nullptr, m.attr("__name__").ptr())));
+    pyhelp::add_method_defs(m, {&nativectx::native_context_def});
     // StartFiring's descriptors and the fire path's fallback counters (B1,
     // B13): k1_session_bindings.h.
     k1_session_bindings::install_start_firing(m);

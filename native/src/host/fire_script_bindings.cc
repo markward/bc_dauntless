@@ -3174,23 +3174,12 @@ int dauntless::host::fire_sync::sync_target_subsystem(PyObject* inst) {
 namespace fire_script_bindings {
 
 void install_fireupd(py::module_& m) {
-    for (PyMethodDef* def : {&fireupd::make_def, &fireupd::rng_draws_def})
-        m.add_object(def->ml_name,
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         def, nullptr, m.attr("__name__").ptr())));
+    pyhelp::add_method_defs(m, {&fireupd::make_def, &fireupd::rng_draws_def});
 }
 
 void install_firesync(py::module_& m) {
-    m.add_object(firesync::set_sync_observer_def.ml_name,
-                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                     &firesync::set_sync_observer_def, nullptr, m.attr("__name__").ptr())));
-    m.add_object(firesync::sync_def.ml_name,
-                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                     &firesync::sync_def, nullptr, m.attr("__name__").ptr())));
-    m.add_object(firesync::test_object_by_id_def.ml_name,
-                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                     &firesync::test_object_by_id_def, nullptr,
-                     m.attr("__name__").ptr())));
+    pyhelp::add_method_defs(m, {&firesync::set_sync_observer_def, &firesync::sync_def,
+                                &firesync::test_object_by_id_def});
 }
 
 void install_update(py::module_& m) {

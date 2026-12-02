@@ -654,10 +654,7 @@ PyMethodDef make_course_def = {
 namespace preprocessor_entry_bindings {
 
 void install(py::module_& m) {
-    for (PyMethodDef* def : {&ppentry::make_rating_def, &ppentry::make_course_def})
-        m.add_object(def->ml_name,
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         def, nullptr, m.attr("__name__").ptr())));
+    pyhelp::add_method_defs(m, {&ppentry::make_rating_def, &ppentry::make_course_def});
 }
 
 }  // namespace preprocessor_entry_bindings

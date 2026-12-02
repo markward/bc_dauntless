@@ -120,4 +120,16 @@ PyObject* boundary(F&& f) {
     }
 }
 
+// Each PyMethodDef registered on `m`, in order: a builtin whose __module__
+// is m's __name__, added with m.add_object. The families' one registration
+// loop (C runtime phase 2 hygiene, Task 5 slice 5T). As the loops it
+// replaced: PyCFunction_NewEx's result is not checked here (add_object is
+// handed what it returned).
+inline void add_method_defs(py::module_& m, std::initializer_list<PyMethodDef*> defs) {
+    for (PyMethodDef* def : defs)
+        m.add_object(def->ml_name,
+                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                         def, nullptr, m.attr("__name__").ptr())));
+}
+
 }  // namespace pyhelp

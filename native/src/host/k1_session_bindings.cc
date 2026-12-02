@@ -1533,28 +1533,19 @@ PyMethodDef test_kind_of_def = {
 namespace k1_session_bindings {
 
 void install_session(py::module_& m) {
-    for (PyMethodDef* def : {&k1session::system_def, &k1session::tractor_def,
-                             &k1session::run_def, &k1session::entry_def,
-                             &k1session::sdk_dumb_fire_def, &k1session::sdk_fire_def,
-                             &k1session::sdk_can_fire_def})
-        m.add_object(def->ml_name,
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         def, nullptr, m.attr("__name__").ptr())));
+    pyhelp::add_method_defs(m, {&k1session::system_def, &k1session::tractor_def,
+                                &k1session::run_def, &k1session::entry_def,
+                                &k1session::sdk_dumb_fire_def, &k1session::sdk_fire_def,
+                                &k1session::sdk_can_fire_def});
 }
 
 void install_start_firing(py::module_& m) {
-    for (PyMethodDef* def : {&startfire::install_def, &startfire::test_kind_of_def})
-        m.add_object(def->ml_name,
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         def, nullptr, m.attr("__name__").ptr())));
+    pyhelp::add_method_defs(m, {&startfire::install_def, &startfire::test_kind_of_def});
 }
 
 void install_fallbacks(py::module_& m) {
-    for (PyMethodDef* def : {&firefb::counts_def, &firefb::reset_def,
-                             &firefb::native_counts_def})
-        m.add_object(def->ml_name,
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         def, nullptr, m.attr("__name__").ptr())));
+    pyhelp::add_method_defs(m, {&firefb::counts_def, &firefb::reset_def,
+                                &firefb::native_counts_def});
 }
 
 }  // namespace k1_session_bindings
