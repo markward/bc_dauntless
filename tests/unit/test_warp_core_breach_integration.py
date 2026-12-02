@@ -6,6 +6,7 @@ with combat.apply_hit captured."""
 from tests.helpers import sub_members as _sm
 import pytest
 
+import _dauntless_host as _h
 from engine.appc.objects import DamageableObject
 from engine.appc import warp_core_breach, subsystem_cascade, ship_death
 from engine.appc.math import TGMatrix3, TGPoint3
@@ -120,7 +121,7 @@ def test_critical_death_splashes_neighbour_breach_is_vfx_only(monkeypatch):
     # The hull-death cascade arms the warp-core breach; draining it must add NO
     # further damage (breach is VFX-only now).
     n_before = len(hits)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY * 2.0)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY * 2.0)
     effect_queue.boundary()             # the cascade's warp-core crossing arms here
     warp_core_breach.advance(0.0)
     assert len(hits) == n_before

@@ -219,7 +219,7 @@ def test_the_cascade_destroys_through_c_never_a_patched_method():
     seen = []
     ship.DestroySystem = lambda s: seen.append(s)      # Python callers only
     subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY + 0.1)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY + 0.1)
     assert seen == []
     for s in (hull, plant, sensors):
         assert s.GetCondition() == 0.0 and s.IsDestroyed(), s.GetName()
@@ -230,7 +230,7 @@ def test_the_recorder_seam_stands_in_for_the_cascade_destroy():
     calls = []
     _h._test_death_spy(lambda kind, *args: calls.append((kind,) + args))
     subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY + 0.1)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY + 0.1)
     assert calls[:2] == [("DestroySystem", ship, hull),
                          ("DestroySystem", ship, plant)]
     assert hull.GetCondition() == 100.0          # the seam replaced the write

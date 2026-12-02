@@ -10,7 +10,7 @@ Spec: docs/superpowers/specs/2026-09-11-breakable-hull-components-design.md
 every PIECE the wear has cut from the main body -- the structure parts that
 leave together, as one chunk (Ruling 4) -- hiding them on the parent and
 instancing a chunk that draws only them. The check is not free, so it is
-throttled per ship to `kBreakupCheckInterval`: wear that lands inside the
+throttled per ship to `BREAKUP_CHECK_INTERVAL` (C): wear that lands inside the
 window marks the ship *pending* rather than being dropped, and `drain()`,
 called once per frame from host_loop, runs the deferred check as soon as the
 window has elapsed. A sever detected half a second late is invisible.
@@ -40,7 +40,7 @@ import _dauntless_host as _h
 #   a hull larger than a Galor), a rock (rocks crumble: engine.rocks.death)
 #   or a rigged ship (articulation: its parts leave through part_severance,
 #   or the same nacelle would sever twice). Inside the ship's throttle
-#   window (kBreakupCheckInterval, game time from damage_decals) the wear
+#   window (BREAKUP_CHECK_INTERVAL, game time from damage_decals) the wear
 #   is marked pending; else the check. Returns the DebrisChunks this call
 #   spawned: in the running game the first answer is the worker's None, so
 #   spawns arrive through drain().
@@ -67,7 +67,6 @@ import _dauntless_host as _h
 #   (a failed lookup is asked again next time).
 # forget_instance(iid): drop iid's cached labels (a recycled id starts
 #   clean). reset(): the mission swap.
-kBreakupCheckInterval = _h.BREAKUP_CHECK_INTERVAL   # s; the full BFS is the worst case
 after_wear = _h.breakup_after_wear
 drain = _h.breakup_drain
 reset = _h.breakup_reset

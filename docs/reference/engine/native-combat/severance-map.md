@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `hull_breakup.kBreakupCheckInterval` is deleted (slice 5L-1): the throttle is `_dauntless_host.BREAKUP_CHECK_INTERVAL`.
+
 > **Superseded in part (hygiene Task 4):** `native_combat.push_posed_parts` is deleted (slice 4.3): the C pushes the pose table itself (part_slots.h); its binding is `_dauntless_host.part_push_posed`.
 
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** `host_io.model_nearest_part` (cited below) is gone: the nearest-part query is C only (`mesh_queries::nearest_part`).

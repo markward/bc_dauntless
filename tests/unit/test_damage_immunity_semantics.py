@@ -17,6 +17,7 @@ from tests.helpers import sub_members as _sm
 import pytest
 
 import App
+import _dauntless_host as _h
 
 from engine.appc import effect_queue, ship_death, subsystem_cascade, warp_core_breach
 from engine.appc.combat import apply_hit
@@ -241,7 +242,7 @@ def test_hull_restored_before_the_boundary_does_not_die():
     effect_queue.boundary()
     assert ship.IsDying() == 0
     assert subsystem_cascade.entries() == []
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY + 0.5)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY + 0.5)
     effect_queue.boundary()
     assert ship.GetHull().GetCondition() == 500.0
     assert ship.IsDying() == 0

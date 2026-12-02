@@ -257,7 +257,7 @@ def test_the_cascade_destroys_every_subsystem_once_through_the_ship():
     _h._test_death_spy(lambda kind, s, sub: seen.append(sub))
     try:
         subsystem_cascade.schedule(ship)
-        subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY + 0.1)
+        subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY + 0.1)
     finally:
         _h._test_death_spy(None)
     assert seen[0] is ship.GetHull()

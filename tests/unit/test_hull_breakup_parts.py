@@ -3,7 +3,7 @@
 host_io.hull_split_parts (native) finds the severed parts, hides each on the
 parent and instances its chunk; hull_breakup.after_wear gives each chunk its
 body (debris_chunk.spawn, mass by voxel fraction) and destroys the subsystems
-inside the part. Throttled per ship (kBreakupCheckInterval).
+inside the part. Throttled per ship (BREAKUP_CHECK_INTERVAL).
 """
 import pytest
 
@@ -145,7 +145,7 @@ def test_wear_inside_the_throttle_window_is_drained_later(monkeypatch, spawns):
     assert calls == [11], "throttled: one native check per window"
     hull_breakup.drain(now=10.3)
     assert calls == [11]
-    hull_breakup.drain(now=10.0 + hull_breakup.kBreakupCheckInterval)
+    hull_breakup.drain(now=10.0 + _h.BREAKUP_CHECK_INTERVAL)
     assert calls == [11, 11], "the deferred check runs once the window elapses"
     hull_breakup.drain(now=20.0)
     assert calls == [11, 11]
@@ -305,7 +305,7 @@ def test_a_running_check_does_not_restart_the_wear_throttle(monkeypatch, spawns)
     hull_breakup.after_wear(ship, 11, now=10.2)      # inside the window
     hull_breakup.drain(now=10.3)                     # the job lands: []
     assert asked == [11, 11]
-    hull_breakup.drain(now=10.0 + hull_breakup.kBreakupCheckInterval)
+    hull_breakup.drain(now=10.0 + _h.BREAKUP_CHECK_INTERVAL)
     assert asked == [11, 11, 11], "the pending wear check ran on the original window"
 
 

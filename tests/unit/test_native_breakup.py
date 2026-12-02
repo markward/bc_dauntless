@@ -47,7 +47,7 @@ def test_the_names_are_the_c_bindings():
     assert hull_breakup.part_at_rest_point is _h.breakup_part_at_rest_point
     assert hull_breakup.severed_mask is _h.breakup_severed_mask
     assert hull_breakup.on_severed_part is _h.breakup_on_severed_part
-    assert hull_breakup.kBreakupCheckInterval == 0.5
+    assert _h.BREAKUP_CHECK_INTERVAL == 0.5
     assert ps.record_hit is _h.severance_record_hit
     assert ps.sever is _h.severance_sever
     assert ps.damage_on is _h.severance_damage_on

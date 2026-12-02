@@ -303,8 +303,8 @@ def test_cascades_with_nothing_due_walk_without_python():
     assert _python_frames(
         functools.partial(subsystem_cascade.advance, 0.25)) == []
     assert subsystem_cascade.entries() == [
-        {"ship": a, "time_left": subsystem_cascade.CASCADE_DELAY - 0.25},
-        {"ship": b, "time_left": subsystem_cascade.CASCADE_DELAY - 0.25}]
+        {"ship": a, "time_left": _h.SUBSYS_CASCADE_DELAY - 0.25},
+        {"ship": b, "time_left": _h.SUBSYS_CASCADE_DELAY - 0.25}]
 
 
 def test_a_due_cascade_calls_fire_by_name_with_no_native_context(
@@ -327,7 +327,7 @@ def test_a_due_cascade_calls_fire_by_name_with_no_native_context(
             seen.append((s, _h.native_context()))
     a = Doomed()
     subsystem_cascade.schedule(a)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY)
     assert seen == [(hull, _h.native_context()), (plant, _h.native_context())]
     assert subsystem_cascade.entries() == []
 
