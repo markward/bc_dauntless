@@ -670,8 +670,8 @@ ALLOWLIST = {
     # (Slice 1.3: was PURE) reads the transform store's position (bench-only).
     'bench_new_point': READ,
     'bench_noop': READ,
-    # (Slice 1.3: was PURE) a read-only memoryview of the store's position
-    # (bench-only).
+    # (Slice 1.3: was PURE) a read-only memoryview of the store's positions:
+    # a live view, bench-only (it outlives a store reallocation).
     'bench_position_view': READ,
     # (Slice 1.3: was PURE) geometry_type_bindings.cc bench_slots_point_fn: reads
     # the store's position (bench-only).
