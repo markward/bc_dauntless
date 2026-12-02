@@ -96,7 +96,7 @@ PyTypeObject* registered_point_type() { return point_layout().type; }
 
 // New reference. Throws std::runtime_error (pybind: RuntimeError) when no
 // type is registered; a Python error from allocation becomes error_already_set.
-PyObject* make_point(double x, double y, double z) {
+static PyObject* make_point(double x, double y, double z) {
     if (!point_layout().type)
         throw std::runtime_error("make_point: no TGPoint3 registered");
     PyObject* obj = make_point_nothrow(x, y, z);

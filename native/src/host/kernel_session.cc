@@ -244,10 +244,10 @@ PyObject* profiler() {
 
 // A one-shot stand-in for the next K1 take (TEST ONLY: test_k1_compute's
 // `take`, consumed inside that call).
-std::optional<ComputeTaken> g_take_once;
+static std::optional<ComputeTaken> g_take_once;
 
 // combat_compute_take(1).
-ComputeTaken take_k1() {
+static ComputeTaken take_k1() {
     if (g_take_once) {
         const ComputeTaken t = *g_take_once;
         g_take_once.reset();
@@ -264,13 +264,13 @@ bool profiler_off(Host& h) {
 }
 
 // frame_profiler._enabled, truthy.
-bool profiler_on(Host& h) {
+static bool profiler_on(Host& h) {
     Ref en = own(PyObject_GetAttr(profiler(), h.s_enabled));
     return truth(en.p);
 }
 
 // frame_profiler.open_scope().
-Ref open_scope(Host& h) { return own(PyObject_CallMethodNoArgs(profiler(), h.s_open_scope)); }
+static Ref open_scope(Host& h) { return own(PyObject_CallMethodNoArgs(profiler(), h.s_open_scope)); }
 
 // `_compute_record(k, where, ms, n)`: `if n and _prof._enabled`, the row
 // `k<k>.compute` under its home scope, else `k<k>.compute@<where>`.

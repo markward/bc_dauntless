@@ -76,7 +76,7 @@ namespace dauntless::host::collision_stops {
 // the seam's bookkeeping and its exception thrown there (a
 // std::invalid_argument is the twins' refusal: the body is left out of the
 // frame; any other propagates out of begin).
-void coll_snapshot_probe() {
+static void coll_snapshot_probe() {
     if (cxx_errors::g_fault == nullptr) return;
     const py::gil_scoped_acquire gil;
     cxx_errors::fault_point("coll.snapshot");
