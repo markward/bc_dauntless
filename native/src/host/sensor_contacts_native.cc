@@ -250,17 +250,9 @@ int snapshot(const Table& t, LiveList* out) {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-// The thread FIRST: nothing read, nothing written. 0, or -1.
-int main_only(const char* door) {
-    const int on = store_offmain::on_main_thread();
-    if (on < 0) return -1;
-    if (on == 0) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "%s: off the main thread (the main thread)", door);
-        return -1;
-    }
-    return 0;
-}
+// The thread FIRST: nothing read, nothing written. 0, or -1 (store_offmain.h;
+// Task 5 slice 5G: its copy here was the same).
+using store_offmain::check_main;
 
 // The error pending is an Exception (not a KeyboardInterrupt / SystemExit):
 // cleared, true. Else left pending, false.
@@ -271,22 +263,8 @@ bool swallow_exception() {
 }
 
 // `except Exception as e: dev_mode.log_swallowed(what, e)` for the pending
-// error: an Exception is taken and logged by the C log (dev_log.h; no
-// lookup), 0. Anything else is left pending, -1 (as the logger's own error).
-int log_swallowed(const char* what) {
-    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
-    PyObject *t, *e, *tb;
-    PyErr_Fetch(&t, &e, &tb);
-    PyErr_NormalizeException(&t, &e, &tb);
-    if (tb != nullptr) PyException_SetTraceback(e, tb);
-    Py_XDECREF(t);
-    Py_XDECREF(tb);
-    PyObject* w = PyUnicode_FromString(what);
-    const int rc = w == nullptr ? -1 : dev_log::log_swallowed(w, e);
-    Py_XDECREF(w);
-    Py_DECREF(e);
-    return rc;
-}
+// error: the C log's one copy (dev_log.h; Task 5 slice 5G).
+using dev_log::log_swallowed_pending;
 
 // `obj.<name>(*args)` by the C function of obj's real class (a patch, an
 // override and an instance attribute are never consulted). *found is false
@@ -488,7 +466,7 @@ PyObject* shows_identity(PyObject* obj, PyObject* now_gt, PyObject* sensors,
 // already shows its identity; a KNOWN contact reading Unknown in a medium is
 // armed again, and its commit restarts the glimpse.
 int schedule_scan(PyObject* obj, PyObject* delay_s, PyObject* now_gt) {
-    if (main_only("sensor_contacts_schedule_scan") < 0) return -1;
+    if (check_main("sensor_contacts_schedule_scan") < 0) return -1;
     if (obj == Py_None) return 0;
     {
         Ref shown(shows_identity(obj, Py_None, Py_None, Py_None));
@@ -564,7 +542,7 @@ int post_identified(PyObject* obj) {
 // callout or the synchronous post that comes back into the manager, moves
 // the rows or swaps the player is safe.
 int identify_one(PyObject* sensors, PyObject* obj) {
-    if (main_only("sensor_contacts_identify_one") < 0) return -1;
+    if (check_main("sensor_contacts_identify_one") < 0) return -1;
     if (sensors == Py_None || obj == Py_None) return 0;
     bool found = false;
     {
@@ -581,7 +559,7 @@ int identify_one(PyObject* sensors, PyObject* obj) {
         // The display name before the contact gets a Hail button / target
         // row (objects made after the mission-load batch pass).
         Ref named(callout::call_mod("engine.appc.display_names", "apply_display_name", {obj}));
-        if (!named && log_swallowed("identify display-name") < 0) return -1;
+        if (!named && log_swallowed_pending("identify display-name") < 0) return -1;
     }
     {
         Ref added(fixed(sensors, "AddKnownObject", &obj, 1, &found));
@@ -596,9 +574,10 @@ int identify_one(PyObject* sensors, PyObject* obj) {
         if (!marked) return -1;
     }
     if (rename_and_release(sensors, obj) < 0 &&
-        log_swallowed("identify unknown-label rename") < 0)
+        log_swallowed_pending("identify unknown-label rename") < 0)
         return -1;
-    if (post_identified(obj) < 0 && log_swallowed("sensor identify broadcast") < 0) return -1;
+    if (post_identified(obj) < 0 && log_swallowed_pending("sensor identify broadcast") < 0)
+        return -1;
     return 1;
 }
 
@@ -631,7 +610,7 @@ namespace {
 // kept the dead player's near / far membership across the swap, and the
 // new player's sweep saw no crossing to post.
 int sync_player(PyObject* player) {
-    if (main_only("sensor_contacts_sync_player") < 0) return -1;
+    if (check_main("sensor_contacts_sync_player") < 0) return -1;
     if (!st().player_recorded) {
         if (player == Py_None) return 0;
         PyObject* wr = PyWeakref_NewRef(player, nullptr);  // can run a collection
@@ -717,13 +696,13 @@ int concealed_body(PyObject* player, PyObject* obj) {
 // "sensor_contacts.is_concealed" and answers no. The main thread FIRST (the
 // queries count, and a refusal writes the swallow log). 1 / 0, or -1.
 int is_concealed(PyObject* player, PyObject* obj) {
-    if (main_only("sensor_contacts_is_concealed") < 0) return -1;
+    if (check_main("sensor_contacts_is_concealed") < 0) return -1;
     if (player == Py_None || obj == Py_None) return 0;
     const int ship = is_ship(obj);
     if (ship <= 0) return ship;
     const int r = concealed_body(player, obj);
     if (r >= 0) return r;
-    return log_swallowed("sensor_contacts.is_concealed") < 0 ? -1 : 0;
+    return log_swallowed_pending("sensor_contacts.is_concealed") < 0 ? -1 : 0;
 }
 
 // Does `obj` read Unknown by medium? Ships only. It gates the passive
@@ -735,7 +714,7 @@ int unknown_by_medium(PyObject* obj) {
     Ref unknown(callout::call_mod("engine.appc.sensor_media", "medium_unknown", {obj}));
     const int t = unknown ? PyObject_IsTrue(unknown.get()) : -1;
     if (t >= 0) return t;
-    return log_swallowed("sensor_contacts._unknown_by_medium") < 0 ? -1 : 0;
+    return log_swallowed_pending("sensor_contacts._unknown_by_medium") < 0 ? -1 : 0;
 }
 
 // Concealed for the whole window: the identity is forgotten and the Hail
@@ -743,20 +722,21 @@ int unknown_by_medium(PyObject* obj) {
 // NAME at this call). Never an ET_EXITED_SET: the contact is still in the
 // set. The main thread FIRST. 0, or -1.
 int lose_track(PyObject* sensors, PyObject* obj) {
-    if (main_only("sensor_contacts_lose_track") < 0) return -1;
+    if (check_main("sensor_contacts_lose_track") < 0) return -1;
     {
         bool found = false;
         Ref removed(fixed(sensors, "RemoveKnownObject", &obj, 1, &found));
         if (!found) {
             if (refuse_sensors() < 0) return -1;  // no record to forget from: counted
         } else if (!removed &&
-                   log_swallowed("sensor_contacts lost-track RemoveKnownObject") < 0) {
+                   log_swallowed_pending("sensor_contacts lost-track RemoveKnownObject") < 0) {
             return -1;
         }
     }
     {
         Ref left(callout::call_mod("engine.appc.sensor_contacts", "_helm_exited_set", {obj}));
-        if (!left && log_swallowed("sensor_contacts lost-track Helm ExitedSet") < 0) return -1;
+        if (!left && log_swallowed_pending("sensor_contacts lost-track Helm ExitedSet") < 0)
+            return -1;
     }
     drop(&State::concealed_since, obj);
     drop(&State::scanned_at, obj);
@@ -771,7 +751,7 @@ int lose_track(PyObject* sensors, PyObject* obj) {
 // the module attribute read at this call (the kernel reads its own pushed
 // copy), and only then the occlusion query. 1 / 0, or -1.
 int scan_blocked(PyObject* player, PyObject* obj) {
-    if (main_only("sensor_contacts_scan_blocked") < 0) return -1;
+    if (check_main("sensor_contacts_scan_blocked") < 0) return -1;
     Ref contest(callout::mod_attr("engine.appc.sensor_detection", "ENHANCED_SENSOR_CONTEST"));
     if (!contest) return -1;
     const int on = PyObject_IsTrue(contest.get());
@@ -1093,7 +1073,7 @@ int sync_science_label(PyObject* obj, double now) {
         if (!known_to_player) return 0;
     }
     if (label_body(obj, want_real == 1) < 0 &&
-        log_swallowed("sensor_contacts science label sync") < 0)
+        log_swallowed_pending("sensor_contacts science label sync") < 0)
         return -1;
     return 0;
 }
@@ -1105,7 +1085,7 @@ int sync_science_label(PyObject* obj, double now) {
 // known contact or the passive arming of an unknown one, then the Science
 // label. Then the contact list is marked dirty. The main thread FIRST.
 int sweep(PyObject* player, PyObject* sensors, double now) {
-    if (main_only("sensor_contacts_sweep") < 0) return -1;
+    if (check_main("sensor_contacts_sweep") < 0) return -1;
     ++g_sweeps_run;
     double range;
     if (sensor_queries::effective_sensor_range_of(player, &range) < 0) return -1;
@@ -1176,7 +1156,7 @@ int sweep(PyObject* player, PyObject* sensors, double now) {
 // and, every sweep_period_s (the dial read when a sweep is due), the sweep.
 // A player without sensors only marks the contact list dirty, every tick.
 int tick(PyObject* player, PyObject* now_gt) {
-    if (main_only("sensor_contacts_tick") < 0) return -1;
+    if (check_main("sensor_contacts_tick") < 0) return -1;
     const double now = PyFloat_AsDouble(now_gt);
     if (now == -1.0 && PyErr_Occurred()) return -1;
     if (sensor_queries::begin_tick(now) < 0) return -1;
@@ -1213,7 +1193,7 @@ namespace {
 // ── The entries ─────────────────────────────────────────────────────────────
 
 PyObject* py_reset(PyObject*, PyObject*) {
-    if (main_only("sensor_contacts_reset") < 0) return nullptr;
+    if (check_main("sensor_contacts_reset") < 0) return nullptr;
     do_reset();
     Py_RETURN_NONE;
 }
@@ -1254,7 +1234,7 @@ PyObject* py_concealed_since(PyObject*, PyObject* obj) {
 
 PyObject* py_schedule_scan(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                            PyObject* kwnames) {
-    if (main_only("sensor_contacts_schedule_scan") < 0) return nullptr;
+    if (check_main("sensor_contacts_schedule_scan") < 0) return nullptr;
     static const char* const params[] = {"obj", "delay_s", "now_gt"};
     PyObject* a[3];
     if (parse("schedule_scan", args, nargs, kwnames, params, 3, 3, 2, a) < 0) return nullptr;
@@ -1264,7 +1244,7 @@ PyObject* py_schedule_scan(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 
 PyObject* py_identify_one(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                           PyObject* kwnames) {
-    if (main_only("sensor_contacts_identify_one") < 0) return nullptr;
+    if (check_main("sensor_contacts_identify_one") < 0) return nullptr;
     static const char* const params[] = {"sensors", "obj"};
     PyObject* a[2];
     if (parse("_identify_one", args, nargs, kwnames, params, 2, 2, 2, a) < 0) return nullptr;
@@ -1286,7 +1266,7 @@ PyObject* py_identify_one(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 // table step after one is a fresh lookup.
 PyObject* py_on_exited_set(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                            PyObject* kwnames) {
-    if (main_only("sensor_contacts_on_exited_set") < 0) return nullptr;
+    if (check_main("sensor_contacts_on_exited_set") < 0) return nullptr;
     static const char* const params[] = {"pSet", "obj"};
     PyObject* a[2];
     if (parse("on_exited_set", args, nargs, kwnames, params, 2, 2, 2, a) < 0) return nullptr;
@@ -1336,7 +1316,7 @@ PyObject* py_sync_player(PyObject*, PyObject* player) {
 // that call them. Each: the main thread FIRST, before any argument is read.
 
 PyObject* py_tick(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
-    if (main_only("sensor_contacts_tick") < 0) return nullptr;
+    if (check_main("sensor_contacts_tick") < 0) return nullptr;
     static const char* const params[] = {"player", "now_gt"};
     PyObject* a[2];
     if (parse("tick", args, nargs, kwnames, params, 2, 2, 2, a) < 0) return nullptr;
@@ -1345,7 +1325,7 @@ PyObject* py_tick(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* 
 }
 
 PyObject* py_sweep(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
-    if (main_only("sensor_contacts_sweep") < 0) return nullptr;
+    if (check_main("sensor_contacts_sweep") < 0) return nullptr;
     static const char* const params[] = {"player", "sensors", "now_gt"};
     PyObject* a[3];
     if (parse("_sweep", args, nargs, kwnames, params, 3, 3, 3, a) < 0) return nullptr;
@@ -1357,7 +1337,7 @@ PyObject* py_sweep(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject*
 
 PyObject* py_lose_track(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                         PyObject* kwnames) {
-    if (main_only("sensor_contacts_lose_track") < 0) return nullptr;
+    if (check_main("sensor_contacts_lose_track") < 0) return nullptr;
     static const char* const params[] = {"player", "sensors", "obj"};
     PyObject* a[3];
     if (parse("_lose_track", args, nargs, kwnames, params, 3, 3, 3, a) < 0) return nullptr;
@@ -1367,7 +1347,7 @@ PyObject* py_lose_track(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 
 PyObject* py_scan_blocked(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                           PyObject* kwnames) {
-    if (main_only("sensor_contacts_scan_blocked") < 0) return nullptr;
+    if (check_main("sensor_contacts_scan_blocked") < 0) return nullptr;
     static const char* const params[] = {"player", "obj"};
     PyObject* a[2];
     if (parse("_scan_blocked", args, nargs, kwnames, params, 2, 2, 2, a) < 0) return nullptr;
@@ -1378,7 +1358,7 @@ PyObject* py_scan_blocked(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 
 PyObject* py_is_concealed(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                           PyObject* kwnames) {
-    if (main_only("sensor_contacts_is_concealed") < 0) return nullptr;
+    if (check_main("sensor_contacts_is_concealed") < 0) return nullptr;
     static const char* const params[] = {"player", "obj"};
     PyObject* a[2];
     if (parse("is_concealed", args, nargs, kwnames, params, 2, 2, 2, a) < 0) return nullptr;
@@ -1435,7 +1415,7 @@ int arity(const char* fn, Py_ssize_t nargs, Py_ssize_t want) {
 // time (obj ignored; None clears it). The main thread FIRST.
 // sensor_contacts.reset() undoes all of it.
 PyObject* py_test_put(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (main_only("sensor_contacts_test_put") < 0) return nullptr;
+    if (check_main("sensor_contacts_test_put") < 0) return nullptr;
     if (arity("sensor_contacts_test_put", nargs, 3) < 0) return nullptr;
     const char* name = PyUnicode_Check(args[0]) ? PyUnicode_AsUTF8(args[0]) : nullptr;
     if (name == nullptr && PyErr_Occurred()) return nullptr;
@@ -1556,7 +1536,7 @@ PyObject* py_sweeps_run(PyObject*, PyObject*) {
 
 // TEST ONLY: scanned_at[obj] = t (sensor_contacts.reset() clears it).
 PyObject* py_test_set_scanned(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (main_only("sensor_contacts_test_set_scanned") < 0) return nullptr;
+    if (check_main("sensor_contacts_test_set_scanned") < 0) return nullptr;
     if (arity("sensor_contacts_test_set_scanned", nargs, 2) < 0) return nullptr;
     const double t = PyFloat_AsDouble(args[1]);
     if (t == -1.0 && PyErr_Occurred()) return nullptr;
@@ -1567,7 +1547,7 @@ PyObject* py_test_set_scanned(PyObject*, PyObject* const* args, Py_ssize_t nargs
 // TEST ONLY: the player record made "recorded, and dead" (what a collected
 // player leaves; sensor_contacts.reset() clears it).
 PyObject* py_test_drop_player_ref(PyObject*, PyObject*) {
-    if (main_only("sensor_contacts_test_drop_player_ref") < 0) return nullptr;
+    if (check_main("sensor_contacts_test_drop_player_ref") < 0) return nullptr;
     State& s = st();
     PyObject* wr = s.player_wr;
     s.player_wr = nullptr;
@@ -1636,7 +1616,7 @@ PyMethodDef g_defs[] = {
 int install(PyObject* module) { return PyModule_AddFunctions(module, g_defs); }
 
 // What perception_native.cc shares with this file (the header's last block).
-int require_main(const char* door) { return main_only(door); }
+int require_main(const char* door) { return check_main(door); }
 
 int sensors_know(PyObject* sensors, PyObject* obj) { return known(sensors, obj); }
 

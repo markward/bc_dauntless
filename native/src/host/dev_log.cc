@@ -377,6 +377,21 @@ int log_swallowed(PyObject* context, PyObject* exc) {
     return 0;
 }
 
+int log_swallowed_pending(const char* what) {
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+    PyObject *t, *e, *tb;
+    PyErr_Fetch(&t, &e, &tb);
+    PyErr_NormalizeException(&t, &e, &tb);
+    if (tb != nullptr) PyException_SetTraceback(e, tb);
+    Py_XDECREF(t);
+    Py_XDECREF(tb);
+    PyObject* w = PyUnicode_FromString(what);
+    const int rc = w == nullptr ? -1 : log_swallowed(w, e);
+    Py_XDECREF(w);
+    Py_DECREF(e);
+    return rc;
+}
+
 int log_once(PyObject* key, PyObject* message) {
     if (g_once_observer != nullptr) {
         PyObject* fn = Py_NewRef(g_once_observer);  // the call may clear the hook

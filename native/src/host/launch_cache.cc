@@ -594,7 +594,7 @@ void clear_body() {
     replace(&st().tube, own(PyDict_New()).release());
 }
 
-void main_only(const char* door) { dauntless::host::store_offmain::require_main(door); }
+using dauntless::host::store_offmain::require_main;  // THE MAIN-THREAD RULE (store_offmain.h)
 
 template <class F>
 int c_api(F&& f) {
@@ -658,42 +658,42 @@ void write_state(PyObject* d) {
 // ── The doors ──────────────────────────────────────────────────────────────
 
 void push_pulse(PyObject* bank) {
-    main_only("launch_push_pulse");
+    require_main("launch_push_pulse");
     push_pulse_body(ks::host(), bank);
 }
 
 void push_ammo(PyObject* ammo) {
-    main_only("launch_push_ammo");
+    require_main("launch_push_ammo");
     push_ammo_body(ks::host(), ammo);
 }
 
 void push_slot0(PyObject* prop) {
-    main_only("launch_push_slot0");
+    require_main("launch_push_slot0");
     push_slot0_body(ks::host(), prop);
 }
 
 void mark_stale() {
-    main_only("launch_mark_stale");
+    require_main("launch_mark_stale");
     st().stale = true;
 }
 
 void refresh_stale() {
-    main_only("launch_refresh_stale");
+    require_main("launch_refresh_stale");
     refresh_stale_body(ks::host());
 }
 
 void refresh_stale_launches() {
-    main_only("launch_refresh_stale_launches");
+    require_main("launch_refresh_stale_launches");
     refresh_stale_launches_body(ks::host());
 }
 
 void close_window() {
-    main_only("launch_close_window");
+    require_main("launch_close_window");
     close_window_body(ks::host());
 }
 
 void clear() {
-    main_only("launch_cache_clear");
+    require_main("launch_cache_clear");
     clear_body();
 }
 
@@ -756,7 +756,7 @@ void install(py::module_& m) {
           "weapon_subsystems._reset_projectile_module_cache's: the three caches emptied.");
     m.def("test_launch_cache",
           [](py::object set) -> py::object {
-              main_only("test_launch_cache");
+              require_main("test_launch_cache");
               if (set.is_none()) return read_state();
               write_state(set.ptr());
               return py::none();

@@ -3721,21 +3721,9 @@ namespace {
 PyObject* obj_id_of(PyObject* obj) { return object_ids::obj_id(obj); }
 
 // `dev_mode.log_swallowed(what, e)` for the pending Exception (taken):
-// 0, or -1 with the logger's error. The C log (dev_log.h; Ruling OVR-1
-// slice 4f: no lookup).
-int log_swallowed(const char* what) {
-    PyObject *t, *e, *tb;
-    PyErr_Fetch(&t, &e, &tb);
-    PyErr_NormalizeException(&t, &e, &tb);
-    if (tb != nullptr) PyException_SetTraceback(e, tb);
-    Py_XDECREF(t);
-    Py_XDECREF(tb);
-    PyObject* w = PyUnicode_FromString(what);
-    const int rc = w == nullptr ? -1 : dauntless::host::dev_log::log_swallowed(w, e);
-    Py_XDECREF(w);
-    Py_DECREF(e);
-    return rc;
-}
+// 0, or -1 with the logger's error. The C log's one copy (dev_log.h; Task 5
+// slice 5G); every caller here checks the error is an Exception first.
+using dauntless::host::dev_log::log_swallowed_pending;
 
 // The id of `obj` for a known-set write of `method`: 1 with `*oid`; 0 when
 // GetObjID raised an Exception (swallowed and logged as `method`, as the
@@ -3745,7 +3733,7 @@ int known_id(PyObject* obj, const char* method, std::int64_t* oid) {
     PyObject* id = obj_id_of(obj);
     if (id == nullptr) {
         if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
-        return log_swallowed(method) < 0 ? -1 : 0;
+        return log_swallowed_pending(method) < 0 ? -1 : 0;
     }
     const int rc = to_int64(id, oid);
     Py_DECREF(id);
@@ -3971,7 +3959,7 @@ int sensor_object_xyz(PyObject* o, double out[3]) {
             if (rc == 0) return 0;
         }
         if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
-        if (log_swallowed(kWhat[k]) < 0) return -1;
+        if (log_swallowed_pending(kWhat[k]) < 0) return -1;
     }
     out[0] = out[1] = out[2] = 0.0;
     return 0;
@@ -4237,8 +4225,9 @@ PyObject* sn_scan_all_objects(PyObject* self, PyObject*) {
     }
     int rc = 0;
     if (ship != Py_None && scan_add_action(seq, ship) < 0) {
-        rc = PyErr_ExceptionMatches(PyExc_Exception) ? log_swallowed("ScanAllObjects build")
-                                                     : -1;
+        rc = PyErr_ExceptionMatches(PyExc_Exception)
+                 ? log_swallowed_pending("ScanAllObjects build")
+                 : -1;
     }
     Py_DECREF(ship);
     if (rc < 0) {

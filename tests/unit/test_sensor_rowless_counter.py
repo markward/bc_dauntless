@@ -511,7 +511,7 @@ def test_every_c_body_checks_the_thread_first():
                       if ln.strip() and not ln.strip().startswith("//")]
         while re.fullmatch(r"\*\w+ = [\w.]+;", statements[0]):
             statements.pop(0)
-        assert re.match(r'if \(main_only\("sensor_\w+"\) < 0\) return -1;',
+        assert re.match(r'if \(check_main\("sensor_\w+"\) < 0\) return -1;',
                         statements[0]), (name, statements[0])
 
 

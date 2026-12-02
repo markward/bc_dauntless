@@ -88,6 +88,13 @@ int install(PyObject* module);
 // or -1 with a Python error (the logger's, the observer's).
 int log_swallowed(PyObject* context, PyObject* exc);
 
+// `except Exception as e: dev_mode.log_swallowed(what, e)` for the PENDING
+// error: an Exception is taken (fetched, normalised, its traceback set on
+// it) and logged by log_swallowed above, 0, or -1 with the log's own error;
+// anything else (KeyboardInterrupt, SystemExit) is left pending, -1. The
+// families' one copy (C runtime phase 2 hygiene, Task 5 slice 5G).
+int log_swallowed_pending(const char* what);
+
 // The --developer flag as the log reads it: `bool(getattr(_dauntless_host,
 // "developer_mode", False))` at each call, 1 / 0 / -1 (a raising __bool__).
 // dev_mode.is_enabled reads the same attribute; native code that asked
