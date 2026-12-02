@@ -237,7 +237,7 @@ def test_a_bad_instance_keeps_the_old_swallow_scope(monkeypatch):
         _deliver(_hit(w, "P", "hull", "torpedo"))
         assert logged == [("hit_feedback.dispatch", "TypeError")]
         assert events == ["hit_present", "hit_present_done"], events
-        assert camera_shake.get_energy() == 0.0
+        assert _h.camera_shake_energy() == 0.0
         del events[:], logged[:]
         _deliver(_hit(w, "P", "hull_big", "torpedo"))
         assert logged == [("hit_feedback.dispatch", "TypeError")]
@@ -248,7 +248,7 @@ def test_a_bad_instance_keeps_the_old_swallow_scope(monkeypatch):
         _deliver(_hit(w, "P", "hull_big", "torpedo", normal=None))
         assert logged == []
         assert events == ["hit_present", "hit_vfx", "audio", "hit_present_done"]
-        assert camera_shake.get_energy() > 0.0
+        assert _h.camera_shake_energy() > 0.0
 
 
 def test_a_raising_callout_ends_the_body_but_not_the_drain(monkeypatch):
@@ -278,7 +278,7 @@ def test_a_raising_callout_ends_the_body_but_not_the_drain(monkeypatch):
         assert patched == []
         assert "hit_vfx" in events and events[-1] == "hit_present_done"
         assert "damage_decal_add" not in events
-        assert camera_shake.get_energy() == 0.0
+        assert _h.camera_shake_energy() == 0.0
 
 
 # ── The VIEW shift (the deleted _mesh_xyz) ───────────────────────────────────

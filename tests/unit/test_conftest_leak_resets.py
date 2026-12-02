@@ -30,15 +30,14 @@ def test_a2_leaves_hit_vfx_and_a_shockwave_and_a_kick():
     shockwaves.spawn((0.0, 0.0, 0.0), 4.0, 1.0)
     camera_shake.apply_kick(20.0)
     assert _h.hit_vfx_rows() and _h.shockwaves_rows()
-    assert camera_shake.get_energy() > 0.0
+    assert _h.camera_shake_energy() > 0.0
 
 
 def test_b2_the_native_vfx_tables_did_not_leak():
     import _dauntless_host as _h
-    from engine.appc import camera_shake
     assert _h.hit_vfx_rows() == []
     assert _h.shockwaves_rows() == []
-    assert camera_shake.get_energy() == 0.0
+    assert _h.camera_shake_energy() == 0.0
 
 
 def test_a3_leaves_the_presentation_rng_test_hooks_set():

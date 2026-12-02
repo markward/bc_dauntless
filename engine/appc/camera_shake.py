@@ -52,8 +52,6 @@ set_enabled = _h.camera_shake_set_enabled
 #: ``reset()``: zero the energy pool and the phase accumulator (tests;
 #: host_loop on view-mode transitions).
 reset = _h.camera_shake_reset
-#: ``get_energy()``: introspection for tests.
-get_energy = _h.camera_shake_energy
 #: ``apply_kick(damage)``: inject energy proportional to `damage`, clamped
 #: per hit to MAX_KICK_ENERGY and in total to MAX_ENERGY; nothing for
 #: damage <= 0 or while disabled.

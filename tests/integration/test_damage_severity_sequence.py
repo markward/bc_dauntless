@@ -8,6 +8,7 @@ impact) and asserts the severity sequence.
 """
 import pytest
 
+import _dauntless_host as _h
 from engine.appc import combat, hit_feedback, hit_vfx, camera_shake
 from engine.appc.hit_feedback import Severity
 from engine.appc.math import TGPoint3
@@ -191,7 +192,7 @@ def test_camera_shake_fires_only_when_target_is_player(monkeypatch):
             combat.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
                              source=None, normal=None)
             effect_queue.boundary()             # the tick boundary
-        energy_when_player = camera_shake.get_energy()
+        energy_when_player = _h.camera_shake_energy()
         assert energy_when_player > 0.0
 
         # Now point player to someone else.
@@ -201,6 +202,6 @@ def test_camera_shake_fires_only_when_target_is_player(monkeypatch):
             combat.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
                              source=None, normal=None)
             effect_queue.boundary()             # the tick boundary
-        assert camera_shake.get_energy() == 0.0
+        assert _h.camera_shake_energy() == 0.0
     finally:
         set_player(None)

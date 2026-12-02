@@ -347,6 +347,7 @@ def inputs_of(w, h) -> dict:
 
 def run(mp, steps) -> list:
     import App
+    import _dauntless_host as _h
     from engine.core.game import Game, _set_current_game
     from tests.helpers import game_clock
     from tests.helpers.headless_models import Models
@@ -371,7 +372,7 @@ def run(mp, steps) -> list:
                     w.log.append(["hit", k, cv.hexf(t), cv.hexify(h)])
                     deliver(w, inputs_of(w, h))
                     w.log.append(["camera",
-                                  cv.hexf(camera_shake.get_energy())])
+                                  cv.hexf(_h.camera_shake_energy())])
                 elif kind == "drain":
                     game_clock.set_time(step[1])
                     w.log.append(["drain", k, cv.hexf(step[1])])
