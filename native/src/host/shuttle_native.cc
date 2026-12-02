@@ -1193,7 +1193,8 @@ int turned(PyObject* a, PyObject* b, double* out) {
 
 constexpr int kDocked = 1, kUndocking = 2, kDeparting = 3, kWarpingOut = 4, kToDock = 5,
               kCircling = 6, kLeavingDocks = 7, kWarpingBack = 8, kApproaching = 9,
-              kEntering = 10, kWaiting = 11;
+              kEntering = 10, kWaiting = 11, kLost = 12;
+static_assert(kLost == kPhases, "LOST is the last phase code");
 
 // Interned names and strings the legs use (shuttle_native.h, S7b).
 struct LegNames {
@@ -2565,7 +2566,7 @@ int or_park(PyObject* shp, Fn&& body) {
 // `s.phase not in (Phase.DOCKED, Phase.LOST)`.
 bool flying(PyObject* shp) {
     const int ph = rec(shp)->phase;
-    return ph != kDocked && ph != kPhases;
+    return ph != kDocked && ph != kLost;
 }
 
 // set_enabled(flag). 0, or -1.
@@ -2653,7 +2654,7 @@ int restart() {
         Ref o(roster_item(i));
         if (need_record(o.get()) < 0) return -1;
         Record* r = rec(o.get());
-        if (r->phase == kPhases) continue;   // LOST
+        if (r->phase == kLost) continue;
         if (r->phase != kDocked && dock(o.get()) < 0) return -1;
         r->timer = static_cast<double>(r->index - 1) * kStaggerS;
         r->bearing_accum = 0.0;
@@ -2794,7 +2795,7 @@ int lose(PyObject* shp) {
     Ref pset(call(ship.get(), n.GetContainingSet));
     if (!pset) return -1;
     if (release_bay(shp) < 0 || release_dock(shp) < 0) return -1;
-    r->phase = kPhases;   // LOST
+    r->phase = kLost;
     put(r->ship, Py_None);
     put(r->ai, Py_None);
     r->leg = 0;
@@ -2824,7 +2825,7 @@ int on_lifecycle(PyObject* event, PyObject* ship) {
     for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
         Ref o(roster_item(i));
         if (need_record(o.get()) < 0) return -1;
-        if (rec(o.get())->ship == ship && rec(o.get())->phase != kPhases) return lose(o.get());
+        if (rec(o.get())->ship == ship && rec(o.get())->phase != kLost) return lose(o.get());
     }
     return 0;
 }
@@ -2896,7 +2897,7 @@ int battle_started() {
         Ref o(roster_item(i));
         if (need_record(o.get()) < 0) return -1;
         Record* r = rec(o.get());
-        if (is_none(r->ship) || r->phase == kPhases) continue;
+        if (is_none(r->ship) || r->phase == kLost) continue;
         if (g.battle_start == nullptr) {
             PyErr_SetString(PyExc_AttributeError, "'NoneType' object has no attribute 'start'");
             return -1;
