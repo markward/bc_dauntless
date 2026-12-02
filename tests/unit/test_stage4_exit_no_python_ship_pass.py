@@ -351,8 +351,6 @@ NATIVE_ENTRIES = (
 WALK_PRIMITIVES = (
     ("engine/appc/ship_iter.py", "iter_set_objects"),
     ("engine/appc/ship_iter.py", "iter_ships"),
-    ("engine/appc/ship_iter.py", "iter_non_rock_ships"),
-    ("engine/appc/ship_iter.py", "iter_rocks"),
     ("engine/appc/ship_iter.py", "iter_active_ships"),
     ("engine/appc/sets.py", "SetClass.GetObjectList"),
     ("engine/appc/sets.py", "SetClass.GetNebula"),

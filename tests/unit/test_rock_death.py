@@ -220,7 +220,8 @@ def test_big_rock_spawns_named_major_pieces_without_death_script():
 
 
 def test_piece_hull_scales_from_parent_max():
-    from engine.rocks import breakup, death, stats
+    from engine.rocks import breakup, death
+    from tests.helpers import rock_stats_twins
     rock = _make(App.GENUS_ASTEROID)
     rock.SetRadius(4.0)
     # Through the property, the way E1M2 CreateDebris sets an asteroid's HP:
@@ -231,9 +232,9 @@ def test_piece_hull_scales_from_parent_max():
     majors = [p for p in breakup.plan("Asteroid 5b", 4.0) if p.tier == "major"]
     first = pSet.GetObject("Asteroid 5b - Remnant")   # majors[0] is the remnant
     assert abs(first.GetHull().GetMaxCondition()
-               - stats.piece_hull(8000.0, majors[0].v_ratio)) < 1e-6
+               - rock_stats_twins.piece_hull(8000.0, majors[0].v_ratio)) < 1e-6
     assert abs(first.GetMass()
-               - stats.piece_mass(rock.GetMass(), majors[0].v_ratio)) < 1e-6
+               - rock_stats_twins.piece_mass(rock.GetMass(), majors[0].v_ratio)) < 1e-6
 
 
 def test_free_cloud_and_vfx_are_queued(monkeypatch):
@@ -897,7 +898,7 @@ def test_remnant_of_a_2p5_gu_parent_is_not_targetable():
 def test_destroying_a_generation_one_remnant_creates_no_target():
     """The generation cap means a remnant breaks into chunks and dust only,
     so destroying the targetable remnant never spawns a new target."""
-    from engine.appc.ship_iter import iter_rocks
+    from tests.helpers.rosters import iter_rocks
     from engine.rocks import death
     rock = _make(App.GENUS_ASTEROID)
     rock.SetRadius(7.4)

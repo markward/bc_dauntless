@@ -179,7 +179,7 @@ void clear_death_vfx();
 // breakup.kTumbleRate; a major: its name ("<name> - Remnant" or
 // "<name>-<i>"), skipped and logged "rock piece name collision" when the
 // set holds it, engine.rocks.rock.RockClass_Create (a Python callee read
-// at the call) with the piece hull and mass (stats.piece_hull / piece_mass
+// at the call) with the piece hull and mass (tests/helpers/rock_stats_twins.py
 // in C), its generation (the parent's + 1, THE ROCK MEMBERS), the
 // IsTargetable / IsScannable / IsHailable
 // copies, SetTargetable(0) unless the remnant's BUILT radius reaches

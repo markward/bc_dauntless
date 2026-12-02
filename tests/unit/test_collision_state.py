@@ -4,6 +4,7 @@ import gc
 
 import pytest
 
+from tests.helpers import collision_twins
 from engine.appc import collision_state as cs
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
@@ -23,7 +24,7 @@ def test_overlay_absent_until_added():
 
 def test_add_overlay_is_x_plus_dx():
     s = ShipClass()
-    cs.set_overlay(s, TGPoint3(0.1, 0.2, 0.3))
+    collision_twins.set_overlay(s, TGPoint3(0.1, 0.2, 0.3))
     cs.add_overlay(s, -(0.7 * 0.3), 0.0, 0.0)
     assert cs.overlay(s).x == 0.1 + -(0.7 * 0.3)
 

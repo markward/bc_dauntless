@@ -124,7 +124,7 @@ std::optional<BeamBlocker> walk(const BeamBlockInputs& in, int64_t shooter,
         if (r._hidden) continue;
         // if frames.containing_set(c) is not shooter_set: continue
         if (containing_set(m, r) != shooter_set) continue;
-        // bound = combat.bubble_bound_radius(c)
+        // bound = bubble_bound_radius(c)
         const double bound = bubble_bound_radius(m, c);
         // if not _in_reach(c, emitter, aim_unit, contact_dist, bound): continue
         if (!in_reach(world_location(m, r), emitter, aim_unit, contact_dist,

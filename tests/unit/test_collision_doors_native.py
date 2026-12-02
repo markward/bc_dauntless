@@ -485,7 +485,7 @@ def test_the_keyless_refusal_is_c_and_says_its_line_once(monkeypatch):
     doors): counted (refusals()["keyless"] reads the C count), said once
     under ("collision_state", "keyless") with the deleted body's text and
     the object's type name, and the engine's own store writers reach the
-    same C (set_overlay's refusal counts there too)."""
+    same C (add_overlay's refusal counts there too)."""
     from tests.helpers import once_log
 
     class _Keyless:
@@ -496,7 +496,7 @@ def test_the_keyless_refusal_is_c_and_says_its_line_once(monkeypatch):
     once_log.observe(monkeypatch, lambda k, m: seen.append((k, m)))
     before = collision_state.refusals()["keyless"]
     collision_state.set_collisions_on(_Keyless(), 0)
-    collision_state.set_overlay(_Keyless(), None)
+    collision_state.add_overlay(_Keyless(), 0.0, 0.0, 0.0)
     assert collision_state.refusals() == {"keyless": before + 2}
     assert nc._h.coll_keyless_refusals() == before + 2
     assert seen[0] == (("collision_state", "keyless"),

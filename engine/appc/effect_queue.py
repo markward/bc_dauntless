@@ -181,7 +181,7 @@ each write's, then HIT_PRESENT, then WEAPON_HIT:
                               natively (native/src/host/hit_present.h;
                               severance included)
   WEAPON_HIT(...)             ET_WEAPON_HIT (14 operands,
-                              weapon_hit_operands' layout)
+                              tests/helpers/effect_operands.py's layout)
 ZERO_CROSS, SPLASH and WEAPON_HIT are delivered by native bodies
 (native/src/host/subsystem_deliveries.h THE DAMAGE KINDS' BODIES, C runtime
 phase 2 Task 12), HIT_PRESENT by hit_present.h.
@@ -523,15 +523,6 @@ def hit_present_operands(*, ship, source, point, normal, damage, subsystem,
                float(decal_dent), bool(single_impact),
                shield_radius is not None,
                0.0 if shield_radius is None else float(shield_radius)))
-
-
-def weapon_hit_operands(*, ship, source, damage, hit_point, normal, radius,
-                        subsystem, weapon_type, is_hull_hit) -> tuple:
-    """WEAPON_HIT's operands (14, in this order): the encoding _weapon_hit
-    decodes. `weapon_type` is the WeaponHitEvent id (WEAPON_HIT_*)."""
-    return ((ship, source, float(damage)) + _xyz(hit_point)
-            + (normal is not None,) + _xyz(normal)
-            + (float(radius), subsystem, int(weapon_type), bool(is_hull_hit)))
 
 
 def check_acting_directly(what: str) -> None:

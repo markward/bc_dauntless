@@ -43,7 +43,8 @@ the GIL held and every later pair reads what they changed. Then the
 native step (native/src/combat/src/collision_step.cc):
 
 * ``combat_coll_begin`` applies and decays every overlay, then snapshots
-  the bodies of the entries whose ``_collisions_enabled`` twin holds;
+  the bodies of the entries whose collisions-on flag holds and that are
+  not warping;
 * ``_dauntless_host.collisions_run(dt, ship_instances, objects)`` (Stage
   11+12 Task C4, the stage's cut line; native/src/host/collision_stops.h)
   walks every pair (i < k) in roster order, segment by segment

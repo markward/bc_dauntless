@@ -27,10 +27,12 @@ import App
 import pytest
 
 import _dauntless_host as _h
+from tests.helpers import collision_twins
 from engine.appc import collision_state
 from engine.appc import collisions as C
 from tests.helpers import answer_stream as ans
 from engine.appc import hull_bounds as hb
+from tests.helpers import hull_bounds_twins as twin
 from engine.appc import native_collisions
 from engine.appc import native_combat as nc
 from engine.appc.debris_chunk import DebrisChunk
@@ -155,11 +157,11 @@ def _spin(rng):
 def _maybe_overlay(rng, obj):
     u = rng.random()
     if u < 0.4:
-        collision_state.set_overlay(obj, None)
+        collision_twins.set_overlay(obj, None)
     elif u < 0.5:
-        collision_state.set_overlay(obj, TGPoint3(0.0, -0.0, 0.0))
+        collision_twins.set_overlay(obj, TGPoint3(0.0, -0.0, 0.0))
     else:
-        collision_state.set_overlay(obj, TGPoint3(*_r3(rng, -3.0, 3.0)))
+        collision_twins.set_overlay(obj, TGPoint3(*_r3(rng, -3.0, 3.0)))
 
 
 def _ship(rng, pos=None, rock=False, immobile=False):
@@ -365,7 +367,7 @@ def test_piece_overlap_posed_and_detached():
     h = handle_of(ship)
     assert _h.part_posed_flag(ship) == 1
     assert any(p[4] >= 0 for p in _h.combat_test_coll_pieces(h))
-    wing_rest = hb.hull_spheres_world(ship)
+    wing_rest = twin.hull_spheres_world(ship)
 
     def _probe(tag):
         hits = 0
@@ -385,7 +387,7 @@ def test_piece_overlap_posed_and_detached():
     assert _probe("posed") > 0
     assert ps.sever(ship, None, "left wing") == "left wing"
     assert len(_h.combat_test_coll_pieces(h)) == 1
-    assert len(hb.hull_spheres_world(ship)) == len(wing_rest) - 1
+    assert len(twin.hull_spheres_world(ship)) == len(wing_rest) - 1
     assert _probe("detached") > 0
 
 
@@ -524,7 +526,7 @@ def test_all_pieces_severed_is_a_miss_not_broad_phase():
     (_c, _r, part), = ship.__dict__["_hull_bound_spheres"]
     assert part == "left wing"
     assert ps.sever(ship, None, part) == part
-    assert hb.has_hull_bounds(ship)
+    assert ship.__dict__["_hull_bound_spheres"]
     other = _plain_ship((0.5, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     for a, b in ((ship, other), (other, ship)):
         assert _check_overlap(a, b, ZERO, "severed") == ()

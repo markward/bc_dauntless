@@ -20,7 +20,6 @@ after BC's Initialize() -- a cache would have to know that; a lookup does not.
 """
 from __future__ import annotations
 
-import math
 from typing import NamedTuple
 
 from engine.appc import bridge_set, sets
@@ -124,17 +123,6 @@ def view_to_render(p):
     return (p[0] - o[0], p[1] - o[1], p[2] - o[2])
 
 
-def render_to_view(p):
-    """Inverse of view_to_render: a render-space point back in view
-    coordinates."""
-    if p is None:
-        return None
-    o = _render_origin
-    if o == _ZERO:
-        return p
-    return (p[0] + o[0], p[1] + o[1], p[2] + o[2])
-
-
 def to_render(view, pSet, x, y, z):
     """(x, y, z) of a point in pSet's set-local coordinates, in RENDER space
     (in_view minus the render origin) -- or None exactly when in_view is None
@@ -190,23 +178,12 @@ def local_in(set_a, obj):
     return (x + off[0], y + off[1], z + off[2])
 
 
-def same_frame(a, b) -> bool:
-    return offset_between(containing_set(a), containing_set(b)) is not None
-
-
 def system_position(obj):
     f = frame_of_object(obj)
     if f is None:
         return None
     x, y, z = _xyz(obj)
     return (f.key, x + f.anchor_gu[0], y + f.anchor_gu[1], z + f.anchor_gu[2])
-
-
-def system_distance(a, b) -> float:
-    pb = local_in(containing_set(a), b)
-    if pb is None:
-        return math.inf
-    return math.dist(_xyz(a), pb)
 
 
 # "No `view` given": the aggregators that take an optional view keyword

@@ -32,6 +32,7 @@ from engine.systems import frames, map as system_map
 import engine.host_loop as host_loop
 from tests.helpers import bc_assets, native_render_feeds
 from tests.helpers.bc_assets import require_game_asset
+from tests.helpers import system_frames
 from tests.helpers.mapped_regions import load_region
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers import obj_members  # noqa: E402
@@ -121,7 +122,7 @@ def test_collisions_never_pair_across_frames(world):
     # deleted the Python pair loop this drove with iter_collidables()).
     hits = stage.frame()
     for a_obj, b_obj, _c, _v in hits:
-        assert frames.same_frame(a_obj, b_obj), (
+        assert system_frames.same_frame(a_obj, b_obj), (
             "a collision paired two objects in different frames")
     xi_sentinel = sentinels["XiEntrades4"]
     ona1_body = bodies["Ona1"]
@@ -201,7 +202,7 @@ def test_splash_touches_no_ship_outside_its_frame(world, monkeypatch):
 
     assert victim in struck, "splash never reached its own frame"
     for ship in struck:
-        assert frames.same_frame(ship, dying), (
+        assert system_frames.same_frame(ship, dying), (
             "splash reached a ship outside the dying ship's frame")
     for name in ("Ona2", "Ona3", "XiEntrades4", "Starbase12"):
         assert sentinels[name] not in struck

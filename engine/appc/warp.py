@@ -505,7 +505,8 @@ class _WarpVfxBeginAction(TGAction):
                 pass
         # Enter BC's warp FSM. This is the state BC's own scripts read
         # (WarpSequence.py:638, HelmMenuHandlers.py:2465), and it is what makes
-        # the ship non-collidable for the flight (collisions._collisions_enabled).
+        # the ship non-collidable for the flight (the collision step's warping
+        # gate).
         try:
             from engine.appc import warp_state
             from engine.appc.subsystems import WarpEngineSubsystem

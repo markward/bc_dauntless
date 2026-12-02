@@ -162,7 +162,7 @@ def _stage_world(mp):
     import random
 
     import App
-    from engine.appc.ship_iter import iter_non_rock_ships
+    from tests.helpers.rosters import iter_non_rock_ships
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
     mp.setenv("DAUNTLESS_COMBAT_SHIPS", "2")

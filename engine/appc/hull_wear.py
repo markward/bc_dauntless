@@ -47,16 +47,6 @@ MERGE_FACTOR = 0.5
 _SURFACE = 1
 
 
-def wear_for_hit(weapon_type, absorbed_hull, decal_dent=0.0):
-    """The wear a hit's real hull damage lands: the native body's rule
-    (hit_present.h), PHASER_RATE / COLLISION_MIN_HULL_DAMAGE read at use."""
-    from engine.appc import effect_queue
-    return _h.hit_present_wear_for_hit(
-        effect_queue._HIT_WEAPON_CODES.get(weapon_type,
-                                           effect_queue.HIT_WEAPON_NONE),
-        float(absorbed_hull), float(decal_dent))
-
-
 #: drain(now=None): per frame, send every pending entry whose throttle
 #: window (hit_feedback.DECAL_EMIT_INTERVAL) has elapsed, so wear held after
 #: a beam stops is never stranded. Native (THE PENDING TABLE).

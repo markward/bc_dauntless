@@ -149,9 +149,9 @@ def test_torpedo_hits_a_scaled_rock_at_its_visible_surface():
 
 
 def test_bubble_bound_covers_a_scaled_hull_sphere():
-    from engine.appc import combat
+    from tests.helpers import combat_geometry_twins as geo_twins
     rock = _rock(1.0, 5.0)
-    assert combat.bubble_bound_radius(rock) >= 5.0
+    assert geo_twins.bubble_bound_radius(rock) >= 5.0
 
 
 def test_splash_reach_uses_the_scaled_target_radius(monkeypatch):

@@ -20,7 +20,7 @@ import pytest
 from engine.appc import articulation, effect_queue
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
-from engine.appc.ship_iter import iter_non_rock_ships
+from tests.helpers.rosters import iter_non_rock_ships
 import _dauntless_host as _h
 from engine.appc.subsystems import ShipSubsystem, iter_subsystems
 from engine.core import loop as game_loop

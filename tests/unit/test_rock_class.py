@@ -119,5 +119,6 @@ def test_loops_skip_rocks(monkeypatch):
     rock = _make(App.GENUS_ASTEROID)
     ship = _make(App.GENUS_SHIP)
     monkeypatch.setattr(ship_iter, "iter_ships", lambda **kw: iter([rock, ship]))
-    assert list(ship_iter.iter_non_rock_ships()) == [ship]
-    assert list(ship_iter.iter_rocks()) == [rock]
+    from tests.helpers import rosters
+    assert list(rosters.iter_non_rock_ships()) == [ship]
+    assert list(rosters.iter_rocks()) == [rock]

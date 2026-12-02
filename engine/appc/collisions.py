@@ -29,7 +29,6 @@ import _dauntless_host as _h
 from engine.appc import collision_state
 from engine.appc.math import TGPoint3
 from engine.systems.frames import shifted as _shifted
-from engine.appc.warp_state import is_ship_warping
 
 # -- Tuning constants (single home; see spec §9) --
 COLLISION_RESTITUTION = 0.2      # bounciness e; mostly inelastic crunch
@@ -210,29 +209,6 @@ def _overlay_vec(obj):
     __dict__ is never seen. Go through collision_state.
     """
     return collision_state.overlay(obj)
-
-
-def _collisions_enabled(obj):
-    """Whether this object takes part in collision resolution.
-
-    Two independent gates, which COMPOSE (neither overrides the other):
-
-    1. The SDK's per-object DamageableObject.SetCollisionsOn flag; default True.
-       Read through collision_state.collisions_on, which owns the flag
-       (default True, also for objects that never had it set, e.g. Planet).
-
-    2. Engine warp suppression: a ship in warp is non-collidable. Our flythrough
-       flies the ship through populated sets at 100x max speed, where a contact
-       is instantly lethal (_ke_damage is quadratic in closing speed) and the
-       sphere broadphase can tunnel clean through a hull. BC never had this
-       problem — it teleports the warping ship into an isolated warp set — so
-       suppression restores BC's outcome, not a new behaviour.
-       warp_state.is_ship_warping is isinstance(ShipClass)-guarded: do not
-       inline it as a getattr probe, or every planet becomes non-collidable.
-    """
-    if not collision_state.collisions_on(obj):
-        return False
-    return not is_ship_warping(obj)
 
 
 def _resolve_body(obj, position: TGPoint3 = None) -> "_Body":

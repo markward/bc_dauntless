@@ -32,7 +32,7 @@ from tests.helpers.subsystem_stage import ship_for  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_subsystems  # noqa: E402
-from engine.appc.ship_iter import iter_non_rock_ships  # noqa: E402
+from tests.helpers.rosters import iter_non_rock_ships  # noqa: E402
 from engine.appc.subsystems import iter_subsystems  # noqa: E402
 from engine.core import loop as game_loop  # noqa: E402
 from tests.helpers import bc_assets, headless_mission  # noqa: E402
@@ -800,7 +800,6 @@ def test_a_row_less_ship_is_walked_as_a_no_row_skip(capsys):
 
 _ROSTER_TARGETS = (
     "engine.appc.ship_iter.iter_ships",
-    "engine.appc.ship_iter.iter_non_rock_ships",
     "engine.appc.ship_iter.iter_set_objects",
     "engine.appc.ship_iter.iter_non_rock_ship_sets",
     "engine.core.loop.iter_non_rock_ships",

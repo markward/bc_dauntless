@@ -6231,7 +6231,7 @@ def _cache_ship_hull_pieces(ship, handle, r_, iid=None) -> None:
     ONE helper for BOTH realize sites (realize_set_objects and
     _MissionLoader._realize_session). Live 2026-09-21 the second site had
     never called this: every ship realized through the mission controller
-    collided as a 2x-inflated whole-body sphere (hull_piece_count == 0),
+    collided as a 2x-inflated whole-body sphere (no cached pieces),
     so collision scuffs were zero-energy sphere kisses.
 
     Called DIRECTLY, not through a getattr guard. model_bounds is in
@@ -11114,7 +11114,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # BC's warp FSM (dewarp transitions + warp-in slides) advances
         # on game time inside GameLoop.tick (warp_state.tick_warp_states),
         # which runs above, before collisions: a ship in warp is
-        # non-collidable (collisions._collisions_enabled), so a dewarp
+        # non-collidable (the collision step's warping gate), so a dewarp
         # that completes this frame is collidable THIS frame, not next.
         # sync_flythrough is the leak guard — once the warp animator is
         # inactive the flythrough ship cannot still read as warping,

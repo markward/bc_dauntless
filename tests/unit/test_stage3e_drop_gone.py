@@ -21,6 +21,7 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_register"),
     reason="native combat bindings not built")
 
+from tests.helpers import collision_twins  # noqa: E402
 from engine.appc import collision_state as cs  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 
@@ -93,7 +94,7 @@ def test_keyless_object_reads_defaults_and_refuses_writes(capsys):
     assert cs.key_of(o) is None
     cs.clear()
     cs.add_overlay(o, 1.0, 0.0, 0.0)
-    cs.set_overlay(o, None)
+    collision_twins.set_overlay(o, None)
     cs.set_collisions_on(o, False)
     cs.set_collision_with(o, 7, False)
     assert o.__dict__ == {}

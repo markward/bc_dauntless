@@ -130,7 +130,7 @@ void turn(const TorpedoRow& row, double dt, double speed, const Vec3& torp_pos,
 
 }  // namespace
 
-// ── combat.py:916 bubble_bound_radius (K3M B1) ──────────────────────────────
+// ── bubble_bound_radius (K3M B1; tests/helpers/combat_geometry_twins.py) ──
 
 double bubble_bound_radius(const Mirror& m, int64_t ship) {
     const ObjectRow& o = obj(m, ship);
@@ -160,7 +160,7 @@ double bubble_bound_radius(const Mirror& m, int64_t ship) {
     return py_max(radius, centre_len + max_semi);
 }
 
-// ── combat.py:14 sphere_hit (K3M A8) ────────────────────────────────────────
+// ── sphere_hit (K3M A8; tests/helpers/combat_geometry_twins.py) ────────────
 
 bool sphere_hit(const Vec3& p, const Vec3& c, double r) {
     const double dx = p[0] - c[0];

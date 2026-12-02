@@ -34,14 +34,15 @@
 
 namespace dauntless::combat {
 
-// combat.bubble_bound_radius (B1), world_radius's and _hull_box_for's rules
-// included. Throws for a ship with no live Object row (Python's unreadable
+// bubble_bound_radius (B1; Python reference:
+// tests/helpers/combat_geometry_twins.py), world_radius's and _hull_box_for's
+// rules included. Throws for a ship with no live Object row (Python's unreadable
 // radius drops the row: the step scan leaves such a ship out), and for
 // a row that is not a ShipClass (world_radius's DebrisChunk rule and a stub
 // GetScale are not mirrored; the step scan admits only ShipClass rows).
 double bubble_bound_radius(const Mirror& m, int64_t ship);
 
-// combat.sphere_hit (A8): squared distance <= r * r (NaN -> false).
+// sphere_hit (A8; the same reference): squared distance <= r * r (NaN -> false).
 bool sphere_hit(const Vec3& p, const Vec3& c, double r);
 
 // update_all's advance (A1-A6) of one torpedo from `prev` (its GetTranslate)

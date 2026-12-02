@@ -90,13 +90,13 @@ public:
     // A new chunk key (never reissued in this process).
     int64_t add_chunk();
     // Hull pieces per mirror Object handle. `has_bounds` is
-    // hull_bounds.has_hull_bounds (the cache is non-empty): false erases;
+    // whether hull_bounds' cache is non-empty: false erases;
     // true keeps the entry even when `pieces` is empty (every cached piece
     // is on a severed part, so none is pushed -- a narrow-phase miss, not
     // "no pieces").
     void set_pieces(int64_t handle, std::vector<HullPiece> pieces,
                     bool has_bounds);
-    // nullptr when the object has no hull bounds (has_hull_bounds false);
+    // nullptr when the object has no hull bounds (an empty cache);
     // possibly empty when it has bounds but every piece is severed.
     const std::vector<HullPiece>* pieces(int64_t handle) const;
     // Debris chunk records, by chunk key, and THE LIVE ORDER (spawn order,

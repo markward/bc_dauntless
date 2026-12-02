@@ -126,7 +126,7 @@ enum class EffectKind : int {
     HIT_PRESENT,         // 35 operands: hit_feedback.dispatch's inputs,
                          //  points as xyz (effect_queue.hit_present_operands)
     WEAPON_HIT,          // 14 operands: the WeaponHitEvent's fields
-                         //  (effect_queue.weapon_hit_operands)
+                         //  (tests/helpers/effect_operands.py)
     kCount
 };
 const char* effect_kind_name(EffectKind k);

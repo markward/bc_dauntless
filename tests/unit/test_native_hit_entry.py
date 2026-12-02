@@ -324,7 +324,8 @@ def test_weapon_hit_posts_the_event_from_c(monkeypatch):
     fired = _events(monkeypatch)
     ship = App.ShipClass_Create()
     src = App.ShipClass_Create()
-    eq.emit(eq.WEAPON_HIT, *eq.weapon_hit_operands(
+    from tests.helpers.effect_operands import weapon_hit_operands
+    eq.emit(eq.WEAPON_HIT, *weapon_hit_operands(
         ship=ship, source=src, damage=2.5, hit_point=TGPoint3(1, 2, 3),
         normal=None, radius=0.25, subsystem=None,
         weapon_type=App.WeaponHitEvent.TORPEDO, is_hull_hit=False))

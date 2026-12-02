@@ -46,17 +46,17 @@ fixtures, recorded by ``python -m tests.helpers.p2_object_scenes
   every object's ``GetContainingSet`` / ``GetName`` / ``GetTarget`` /
   ``IsDying`` and whether it behaves as a rock (p2_damage_scenes'
   ``rock_behaviour``: SetAI ignored, shields zeroed, Cast), and the
-  engine's rosters (``ship_iter.iter_ships`` / ``iter_non_rock_ships`` /
-  ``iter_rocks``). Ops: add, overwrite an identifier, a second identifier,
-  remove, re-add, move, delete, SetDeleteMe and the sweep, a ship
+  rosters (``ship_iter.iter_ships``, tests/helpers/rosters.py's
+  ``iter_non_rock_ships`` / ``iter_rocks``). Ops: add, overwrite an
+  identifier, a second identifier, remove, re-add, move, delete, SetDeleteMe and the sweep, a ship
   targeting the rock and the rock leaving, a set deleted, and an
   ET_EXITED_SET handler that reads membership and moves the object again.
 
 SEAMS -- BINDING on Task 8 (objects, groups, sets) and Task 12 (rocks):
 events through ``App.g_kEventManager.AddEvent`` (looked up at each post);
 the group ``ET_OBJECT_GROUP_CHANGED`` drained by ``GameLoop.tick``; the
-rosters read through ``engine.appc.ship_iter`` (``iter_ships``,
-``iter_non_rock_ships``, ``iter_rocks``); a rock recognised by
+rosters read through ``engine.appc.ship_iter.iter_ships`` (and
+tests/helpers/rosters.py's ``iter_non_rock_ships``, ``iter_rocks``); a rock recognised by
 ``p2_damage_scenes.rock_behaviour`` (App calls only); SDK handlers by
 module-function name (``AddBroadcastPythonFuncHandler`` /
 ``AddPythonFuncHandlerForInstance``). A task that moves these keeps them
@@ -473,6 +473,7 @@ def _is_rock(obj, labels):
 def _doors_snap(sc, idents):
     def snap():
         from engine.appc import ship_iter
+        from tests.helpers import rosters
         lab = sc.labels
         sets = []
         for s in sc.sets:
@@ -496,8 +497,8 @@ def _doors_snap(sc, idents):
                 for o in sc.objects]
         rosters = [sorted(str(x) for x in ps.enc(list(fn()), lab))
                    for fn in (ship_iter.iter_ships,
-                              ship_iter.iter_non_rock_ships,
-                              ship_iter.iter_rocks)]
+                              rosters.iter_non_rock_ships,
+                              rosters.iter_rocks)]
         return [sets, objs, rosters, _sensing(sc)]
     return snap
 

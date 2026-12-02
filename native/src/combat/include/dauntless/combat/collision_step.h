@@ -33,7 +33,8 @@
 //     overlay * dt, overlay *= exp(-dt / tau); a chunk's into its pose row),
 //     then, unless !resolve_pairs (the dev Disable Collisions toggle: the
 //     overlays still decay), the snapshot: collisions._resolve_body of each
-//     entry whose _collisions_enabled twin holds (the collisions-on flag and
+//     entry whose collisions_enabled twin (tests/helpers/collision_twins.py)
+//     holds (the collisions-on flag and
 //     !coll_is_warping), in roster order. A body the snapshot cannot take (a
 //     twin's std::invalid_argument) is LEFT OUT OF THE FRAME (T20 slice
 //     20-J, spec §10 ruling 23, decision J-6): it meets nothing this frame,

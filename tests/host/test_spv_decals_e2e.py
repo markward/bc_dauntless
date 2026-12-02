@@ -34,6 +34,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.host_loop import BC_MODEL_SCALE, _world_matrix_from
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers.art_ship import ArtShip
+from tests.helpers.decal_chirality import chirality_ok
 
 GAME_DATA = bc_assets.GAME_ROOT / "data"
 AMB_DIR = "data/Models/Ships/Ambassador"
@@ -231,7 +232,7 @@ def test_spv_decal_authoring_end_to_end(tmp_path, monkeypatch):
             assert got == pytest.approx(want, abs=1e-2)
         for got, want in zip(bottom.normal, BOTTOM_BODY_NORMAL):
             assert got == pytest.approx(want, abs=1e-3)
-        assert decal_editor.chirality_ok(bottom)
+        assert chirality_ok(bottom)
         assert bottom.shape == "", "the Ambassador has no rig: no shape fill"
         assert host.instance_decal_override_size(iid) == 2
 
@@ -321,6 +322,6 @@ def test_a_hull_click_lands_on_the_hull_under_a_view_offset(monkeypatch):
         assert abs(got[0] - want[0]) < 5.0 and abs(got[1] - want[1]) < 5.0, got
         assert abs(got[2] - want[2]) < 20.0, got
         assert pl.normal[2] > 0.8, pl.normal
-        assert decal_editor.chirality_ok(pl)
+        assert chirality_ok(pl)
     finally:
         host.shutdown()

@@ -17,9 +17,10 @@
 //       first radius, then Python truthiness (0.0 and -0.0 -> 1.0);
 //   E2  size = r / max_r; with a player score = prox_w * prox + size_w *
 //       size, prox = 1.0 / (1.0 + d), else size_w * size;
-//   E3  d = frames.system_distance(s, player): dist3 (CPython's math.dist)
-//       of the ship's position and the player's position + offset_between(
-//       ship's set, player's set), inf when that offset is None;
+//   E3  d = system_distance(s, player) (tests/helpers/system_frames.py):
+//       dist3 (CPython's math.dist) of the ship's position and the
+//       player's position + offset_between(ship's set, player's set), inf
+//       when that offset is None;
 //   E4  sorted by (-score, py_id), the first max_count - (player ? 1 : 0).
 // The ships are the step scan's KEPT ones: a ship the scan left out
 // (step_scan.h EXCLUSION) is never eligible and takes no part in E1.

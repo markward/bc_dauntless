@@ -78,7 +78,8 @@ std::optional<Box> hull_box_for(const ObjectRow& o) {
                {hh[0] * scale, hh[1] * scale, hh[2] * scale}};
 }
 
-// combat.py bubble_bound_radius.
+// bubble_bound_radius (its Python reference:
+// tests/helpers/combat_geometry_twins.py).
 double bubble_bound_radius(const CollCtx& c, int64_t ship) {
     const double radius = world_radius(c.m, ship);
     const auto box = hull_box_for(obj(c.m, ship));
@@ -103,7 +104,8 @@ bool shielded_against_rocks(const CollCtx& c, int kind, int64_t key) {
     return shields_block(c.m, key, c.npc_shields_off, c.player);
 }
 
-// hull_bounds.py hull_spheres_near(ship, center, radius): the ship's
+// hull_spheres_near(ship, center, radius) (its Python reference:
+// tests/helpers/hull_bounds_twins.py): the ship's
 // pieces reaching within `radius` of world point `center`, in world space.
 using Piece = std::pair<Vec3, double>;
 std::vector<Piece> hull_spheres_near(const CollCtx& c, int64_t ship,

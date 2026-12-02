@@ -56,7 +56,7 @@ def test_nothing_comes_back_to_python():
     each rigged ship is articulated natively every stage (there is no
     Python tick_ship: Stage 3e Task 11), and nothing is skipped or
     refused."""
-    from engine.appc.ship_iter import iter_non_rock_ships
+    from tests.helpers.rosters import iter_non_rock_ships
     with pytest.MonkeyPatch.context() as mp:
         _world(mp)
         names = [s.GetName() for s in iter_non_rock_ships()]
@@ -90,7 +90,7 @@ def test_a_ship_that_loses_a_subsystem_after_the_walk(monkeypatch):
     cloak is mid-transition and the bay has work: both moved in that tick's
     walk, neither moves the next tick, and nothing is skipped (a None ref
     is no call)."""
-    from engine.appc.ship_iter import iter_non_rock_ships
+    from tests.helpers.rosters import iter_non_rock_ships
     with pytest.MonkeyPatch.context() as mp:
         _world(mp)
         ships = list(iter_non_rock_ships())
@@ -131,7 +131,7 @@ def test_a_dropped_row_skips_its_pieces(capsys):
     later ship's: nothing is skipped that tick (the walk was over), and
     both are NO_ROW the next (no Python runs inside a walk, so no row is
     ever lost mid-walk)."""
-    from engine.appc.ship_iter import iter_non_rock_ships
+    from tests.helpers.rosters import iter_non_rock_ships
     with pytest.MonkeyPatch.context() as mp:
         _world(mp)
         ships = list(iter_non_rock_ships())
@@ -176,7 +176,7 @@ def test_a_skip_is_counted():
     (forget_rows) reads unrepresentable from its ship (a REF skip) and from
     the plant's consumer list (the whole plant is a CONSUMER skip), and the
     stage never calls a Python copy for either."""
-    from engine.appc.ship_iter import iter_non_rock_ships
+    from tests.helpers.rosters import iter_non_rock_ships
     with pytest.MonkeyPatch.context() as mp:
         _world(mp)
         ship = list(iter_non_rock_ships())[1]

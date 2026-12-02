@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `combat.sphere_hit` / `bubble_bound_radius` and `frames.system_distance` left the engine (slice 5L-3): their Python references are `tests/helpers/combat_geometry_twins.py` and `tests/helpers/system_frames.py`.
+
 > **Superseded in part (hygiene Task 5):** the `projectiles._scan_rebuild` name is deleted (slice 5L-1): the table's rebuild is `_dauntless_host.torpedo_scan_rebuild`.
 
 > **Superseded in part (hygiene Task 4):** `TransformStore.sweep_candidates` (the Python wrapper) and `native_combat._k3_table_current` / `push_posed_parts` are deleted (slice 4.3): the broadphase is the binding `_dauntless_host.transform_sweep_candidates` (K3 calls the C free function), the table read `_dauntless_host.torpedo_table_current`, the pose push `_dauntless_host.part_push_posed`.

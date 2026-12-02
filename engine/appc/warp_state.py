@@ -11,8 +11,8 @@ A Planet has no GetWarpEngineSubsystem of its own, but it is a BC name, so
 the class carries an explicit stub (engine/core/app_surface.py, Stage 4d)
 that returns a truthy _Stub when called, and `_Stub != WES_NOT_WARPING` is
 True (App.py:1955) — duck-typing here would mark every planet, moon and sun in
-the game as warping, and (via collisions._collisions_enabled) make them all
-non-collidable.
+the game as warping, and (via the collision step's warping gate) make them
+all non-collidable.
 
 Spec: docs/superpowers/specs/2026-07-13-warp-collision-suppression-design.md
 """

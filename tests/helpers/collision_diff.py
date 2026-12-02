@@ -23,6 +23,7 @@ import random
 
 import App
 
+from tests.helpers import collision_twins
 from engine.appc import collision_state, collisions, native_collisions
 from engine.appc.math import TGPoint3
 from tests.helpers import ship_members
@@ -436,7 +437,7 @@ def _v_chunk(parent, s, label, pos, vel, ang, n):
                     TGPoint3(*pos), TGMatrix3(), TGPoint3(*vel),
                     TGPoint3(*ang), 0x7C100000 + n)
     _sm.put(c, _containing_set=s)
-    collision_state.set_overlay(c, None)
+    collision_twins.set_overlay(c, None)
     return c
 
 
@@ -752,7 +753,7 @@ def _v_masks(rng, mp):
     off = _v_ship(s, "Off", (0.0, 30.0, 0.0), (2.0, 0.0, 0.0))
     peer = _v_ship(s, "Peer", (3.0, 30.0, 0.0), (-2.0, 0.0, 0.0))
     off.SetCollisionsOn(0)
-    collision_state.set_overlay(off, TGPoint3(0.5, 0.0, 0.0))
+    collision_twins.set_overlay(off, TGPoint3(0.5, 0.0, 0.0))
     c = _v_ship(s, "C", (0.0, 60.0, 0.0), (2.0, 0.0, 0.0))
     d = _v_ship(s, "D", (3.0, 60.0, 0.0), (-2.0, 0.0, 0.0))
     objs = [a, b, off, peer, c, d]

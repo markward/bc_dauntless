@@ -555,7 +555,8 @@ void set_max_condition(Mirror& m, int64_t subsystem, double value,
 namespace {
 
 // The hit's report, steps 4 and 5 of combat._apply_hit: HIT_PRESENT
-// (effect_queue.hit_present_operands) then WEAPON_HIT (weapon_hit_operands),
+// (effect_queue.hit_present_operands) then WEAPON_HIT (the layout of
+// tests/helpers/effect_operands.py weapon_hit_operands),
 // `target` the hit's R operand (a row's handle, or Target: the row-less
 // target the caller holds).
 void emit_report(Session& S, DamageOperand target, const HitInput& in,
@@ -598,7 +599,7 @@ void emit_report(Session& S, DamageOperand target, const HitInput& in,
         num_op(in.has_shield_radius ? in.shield_radius : 0.0);
     S.emit(p);
 
-    // 5. WEAPON_HIT (effect_queue.weapon_hit_operands).
+    // 5. WEAPON_HIT (tests/helpers/effect_operands.py's layout).
     DamageEntry h;
     h.kind = DamageKind::WEAPON_HIT;
     h.ops[h.count++] = target;

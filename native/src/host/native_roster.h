@@ -5,7 +5,7 @@
 // host_bindings.cc holds, for aitree.cc's roster. Defined in
 // host_bindings.cc, beside the motion walk's cursor (roster::Cursor), whose
 // rules it shares (our design: the order the AI roster ran in when Python
-// built the list, engine/appc/ship_iter.iter_non_rock_ships, exactly):
+// built the list, now tests/helpers/rosters.py iter_non_rock_ships, exactly):
 //  - the sets in g_kSetManager._sets order as the roster begins (pushed by
 //    every write of that dict; copied, owned);
 //  - each set's _objects entries in dict slot order, with multiplicity (a

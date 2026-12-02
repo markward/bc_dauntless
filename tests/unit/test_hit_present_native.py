@@ -57,6 +57,7 @@ from tests.helpers import game_clock  # noqa: E402
 from tests.helpers import part_check  # noqa: E402
 from tests.helpers import hit_present_corpus as corpus  # noqa: E402
 from tests.helpers import presentation_observer  # noqa: E402
+from tests.helpers.hull_wear_twin import wear_for_hit  # noqa: E402
 
 
 #: The R9 corpus' World, nothing spied (hit_present_corpus.world).
@@ -372,13 +373,13 @@ def test_drain_keeps_insertion_order(monkeypatch):
 def test_the_developer_wear_knobs_are_read_at_use(monkeypatch):
     """hull_wear.PHASER_RATE / COLLISION_MIN_HULL_DAMAGE (Developer Options
     -> Hull damage) are read from the module at each hit, never pushed."""
-    assert hull_wear.wear_for_hit("phaser", 50.0) == pytest.approx(0.1)
+    assert wear_for_hit("phaser", 50.0) == pytest.approx(0.1)
     monkeypatch.setattr(hull_wear, "PHASER_RATE", 2.0)
-    assert hull_wear.wear_for_hit("phaser", 50.0) == pytest.approx(0.2)
-    assert hull_wear.wear_for_hit("collision", 150.0, 1.0) == pytest.approx(
+    assert wear_for_hit("phaser", 50.0) == pytest.approx(0.2)
+    assert wear_for_hit("collision", 150.0, 1.0) == pytest.approx(
         0.3)
     monkeypatch.setattr(hull_wear, "COLLISION_MIN_HULL_DAMAGE", 200.0)
-    assert hull_wear.wear_for_hit("collision", 150.0, 1.0) == 0.0
+    assert wear_for_hit("collision", 150.0, 1.0) == 0.0
 
 
 # ── The throttles ────────────────────────────────────────────────────────────

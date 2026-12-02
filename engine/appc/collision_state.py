@@ -66,17 +66,6 @@ def overlay(obj):
     return TGPoint3(st[1], st[2], st[3])
 
 
-def set_overlay(obj, p) -> None:
-    k = key_of(obj)
-    if k is None:
-        _refuse(obj, "overlay")
-        return
-    if p is None:
-        _h().combat_coll_set_overlay(k[0], k[1], False, 0.0, 0.0, 0.0)
-    else:
-        _h().combat_coll_set_overlay(k[0], k[1], True, p.x, p.y, p.z)
-
-
 def add_overlay(obj, dx, dy, dz) -> None:
     """overlay += (dx, dy, dz) (x = x + dx), creating a zero overlay first."""
     k = key_of(obj)
@@ -113,14 +102,6 @@ def disabled_ids(obj) -> frozenset:
         return _EMPTY
     ids = _h().combat_coll_get(*k)[5]
     return frozenset(ids) if ids else _EMPTY
-
-
-def set_disabled_ids(obj, ids) -> None:
-    k = key_of(obj)
-    if k is None:
-        _refuse(obj, "disabled-ids")
-        return
-    _h().combat_coll_set_disabled(k[0], k[1], sorted(ids))
 
 
 def clear() -> None:

@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `hull_wear.wear_for_hit` left the engine (slice 5L-3): it is `tests/helpers/hull_wear_twin.py`; the rule is `_dauntless_host.hit_present_wear_for_hit`.
+
 > **Superseded in part (hygiene Task 5):** `part_severance.ATTRIBUTION_MARGIN` is deleted (slice 5L-2): the margin is articulation_native.cc's `kAttributionMargin` (5.0).
 
 > **Superseded in part (hygiene Task 5):** `hull_breakup.kBreakupCheckInterval` is deleted (slice 5L-1): the throttle is `_dauntless_host.BREAKUP_CHECK_INTERVAL`.

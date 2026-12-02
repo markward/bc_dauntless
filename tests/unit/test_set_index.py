@@ -1097,7 +1097,8 @@ def test_replacing_the_current_manager_pushes_its_order(monkeypatch):
 # (R1: each roster equals the Python walk it replaces, in order and
 # multiplicity; R2: a lazy roster skips a collected ship). Each kind is
 # compared with the Python scan it stands for:
-#   ships / non_rock_ships / rocks  ship_iter.iter_ships / _non_rock / _rocks
+#   ships / non_rock_ships / rocks  ship_iter.iter_ships, rosters'
+#                                   iter_non_rock_ships / iter_rocks
 #   collidables     tests/helpers/collision_diff.iter_collidables' class filter, BEFORE its
 #                   GetRadius() > 0 filter (the radius is read per row by
 #                   the consumer, Task 3) and without the debris-chunk tail
@@ -1141,12 +1142,13 @@ def _admits(kind, obj):
 def _python_scan(kind):
     """The Python walk `kind` replaces, whole (no Python between members)."""
     from engine.appc import ship_iter
+    from tests.helpers import rosters
     if kind == "ships":
         return list(ship_iter.iter_ships())
     if kind == "non_rock_ships":
-        return list(ship_iter.iter_non_rock_ships())
+        return list(rosters.iter_non_rock_ships())
     if kind == "rocks":
-        return list(ship_iter.iter_rocks())
+        return list(rosters.iter_rocks())
     if kind == "delete_me":
         # host_loop._process_object_deletions' doomed lists, set by set.
         out = []
@@ -1169,12 +1171,13 @@ def _python_gen(kind):
     set's members when the walk reaches it, the class test when it reaches
     the member."""
     from engine.appc import ship_iter
+    from tests.helpers import rosters
     if kind == "ships":
         return ship_iter.iter_ships()
     if kind == "non_rock_ships":
-        return ship_iter.iter_non_rock_ships()
+        return rosters.iter_non_rock_ships()
     if kind == "rocks":
-        return ship_iter.iter_rocks()
+        return rosters.iter_rocks()
 
     def gen():
         for _name, pSet in list(App.g_kSetManager._sets.items()):
@@ -1562,8 +1565,8 @@ def test_review_focus_3_named_mid_walk_cases(_own_sets):
         s2.RemoveObjectFromSet("E")   # D was re-added last: E after it again
         s2.AddObjectToSet(e, "E")
 
-    from engine.appc import ship_iter
-    want = walk(ship_iter.iter_non_rock_ships())
+    from tests.helpers import rosters
+    want = walk(rosters.iter_non_rock_ships())
     assert want == ["A", "C", "E", "Ahead"]
     restore()
     assert [o.GetName() for o, _ in _h.combat_roster_objects(

@@ -75,7 +75,7 @@ HIT_PRESENT_FIELDS = (
     "has_decal_radius", "decal_radius", "decal_dent", "single_impact",
     "has_shield_radius", "shield_radius")
 # WEAPON_HIT's operands, in order: the WeaponHitEvent combat.apply_hit
-# posts (effect_queue.weapon_hit_operands).
+# posts (tests/helpers/effect_operands.py weapon_hit_operands).
 WEAPON_HIT_FIELDS = (
     "ship", "source", "damage", "hit_x", "hit_y", "hit_z",
     "has_normal", "normal_x", "normal_y", "normal_z", "radius",

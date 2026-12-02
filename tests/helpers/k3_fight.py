@@ -58,6 +58,7 @@ except ImportError:
     _h = None
 
 from engine.appc import combat
+from tests.helpers import combat_geometry_twins as geo_twins
 from engine.appc import damage_eligibility
 from engine.appc import native_combat as nc
 from engine.appc import projectiles
@@ -70,6 +71,7 @@ from engine.appc.projectiles import Torpedo
 from engine.appc.sets import SetClass
 from engine.appc.subsystems import ShipSubsystem
 from engine.systems import frames
+from tests.helpers import system_frames
 from tests.helpers import effect_split
 from tests.helpers import register_spy
 from tests.helpers import state_probe
@@ -187,7 +189,7 @@ def _k4_scores(player, ships):
     for s in ships:
         if id(s) == id(player):
             continue
-        prox = 1.0 / (1.0 + frames.system_distance(s, player))
+        prox = 1.0 / (1.0 + system_frames.system_distance(s, player))
         out[id(s)] = (damage_eligibility.PROX_WEIGHT * prox
                       + damage_eligibility.SIZE_WEIGHT * (_radius(s) / max_r))
     return out
@@ -224,7 +226,7 @@ def eligibility_view(player, ships, eligible, label):
     cut = max_count - 1         # the player's slot first
     tie = 0 < cut < len(ordered) and ordered[cut - 1] == ordered[cut]
     cross = sum(1 for s in ships if id(s) in scores
-                and frames.system_distance(s, player) == math.inf)
+                and system_frames.system_distance(s, player) == math.inf)
     return view, tie, cross
 
 
@@ -829,12 +831,13 @@ class Recorder:
     # ── Record ───────────────────────────────────────────────────────────────
 
     def bound(self, ship):
-        """The ship's broadphase bound: Python's bubble_bound_radius, or in
+        """The ship's broadphase bound: the Python reference's
+        (tests/helpers/combat_geometry_twins.py bubble_bound_radius), or in
         the native arm the KERNEL's (the value its ship cache holds; the
         broadphase is conservative, so a bound one ulp off would never show
         in a hit -- it is compared here instead)."""
         if not self.native:
-            return hx(combat.bubble_bound_radius(ship))
+            return hx(geo_twins.bubble_bound_radius(ship))
         try:
             return hx(_h.combat_test_bubble_bound_radius(nc._h.handle_of(ship)))
         except ValueError:

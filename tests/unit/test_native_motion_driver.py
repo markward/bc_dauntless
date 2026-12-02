@@ -49,7 +49,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import once_log
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import native_motion  # noqa: E402
-from engine.appc.ship_iter import iter_non_rock_ships  # noqa: E402
+from tests.helpers.rosters import iter_non_rock_ships  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.objects import PhysicsObjectClass  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402

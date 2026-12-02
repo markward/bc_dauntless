@@ -37,31 +37,6 @@ def decal_radius_scale(weapon_class: int) -> float:
     return _RADIUS_SCALE.get(weapon_class, 0.5)
 
 
-def weapon_class_for(weapon_type):
-    """Map a weapon_type string ("phaser" / "torpedo" / "collision" / ...) to a
-    decal class.
-
-    "phaser" -> transient heat-glow; "collision" -> scuff (collisions.py passes
-    it explicitly so a scrape never inherits the torpedo ember); everything
-    else (torpedo, disruptor, None, unknown) -> persistent scorch.
-    """
-    if weapon_type == "phaser":
-        return WEAPON_CLASS_HEAT_GLOW
-    if weapon_type == "collision":
-        return WEAPON_CLASS_SCUFF
-    return WEAPON_CLASS_SCORCH
-
-
-def decal_intensity(absorbed_hull: float) -> float:
-    """Map hull damage actually dealt to a clamped [0,1] decal intensity.
-
-    Monotonic in absorbed_hull, saturating at INTENSITY_REFERENCE_DAMAGE.
-    """
-    if absorbed_hull <= 0.0:
-        return 0.0
-    return min(1.0, float(absorbed_hull) / INTENSITY_REFERENCE_DAMAGE)
-
-
 def _game_time_source() -> float:
     """Read the canonical game clock. Isolated so tests can monkeypatch it."""
     import App
