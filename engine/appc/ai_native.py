@@ -17,9 +17,9 @@ Python body only for an instance the SDK would have run UNCHANGED. "Stock"
 Anything else runs the SDK Python for that call. That fallback is permanent: it
 is the mod path. The three entry points (FireScript's ``Update``, Stage 5b;
 SelectTarget's ``GetTargetRating`` and AvoidObstacles' ``TestCourseOverride``,
-C runtime phase 2 Task 18) are C callables in the host (host_bindings.cc,
-namespaces ``fireupd`` and ``ppentry``) that ask this module's rule on a memo
-miss. These checks are about SDK code [SDK-forced: the native code
+C runtime phase 2 Task 18) are C callables in the host (namespaces
+``fireupd``, fire_script_bindings.cc, and ``ppentry``,
+preprocessor_entry_bindings.cc) that ask this module's rule on a memo miss. These checks are about SDK code [SDK-forced: the native code
 stands in for an SDK body, so it may only while that body is the stock one].
 
 The App methods the native code reproduces (GetWorldLocation, GetRadius,

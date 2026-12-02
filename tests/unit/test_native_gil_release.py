@@ -260,7 +260,7 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
           "K1 sessions:", k1_sessions)
     # Every binding call made one compute call, and each ran released. K1
     # is not seen through its binding: since native App layer Stage 5b
-    # (Task 2) every K1 session runs in C through host_bindings.cc's shared
+    # (Task 2) every K1 session runs in C through kernel_bindings.cc's shared
     # k1_step(), so production never calls combat_k1_next. Each session's
     # one compute returns one DONE record, so the kernel's session count
     # (k1_records) is K1's call count (test_native_write_apply's

@@ -387,8 +387,8 @@ _PHASED_AVOIDANCE_CLASSES: dict = {}
 def _phased_avoidance_class(base: type) -> type:
     """Non-lethal `base` plus the one-off first-schedule phase offset, and
     the native obstacle scan for a stock instance (``TestCourseOverride``,
-    a C callable marked ``_dauntless_native_entry``; host_bindings.cc,
-    namespace ppentry).
+    a C callable marked ``_dauntless_native_entry``;
+    preprocessor_entry_bindings.cc, namespace ppentry).
 
     The offset and the evading cadence below were once applied only to the
     removed opt-in engine scan; they belong to this default path.
@@ -411,10 +411,10 @@ def _phased_avoidance_class(base: type) -> type:
 
     # The SDK's TestCourseOverride with its obstacle loop native, for a
     # stock instance; otherwise `non_lethal`'s (the SDK's), resolved at call
-    # time so a patch is seen. A C callable (host_bindings.cc, namespace
-    # ppentry; C runtime phase 2 Task 18), bound like a function, carrying
-    # the SDK method's wraps metadata. Marked: the stock rule checks the SDK
-    # base's TestCourseOverride instead.
+    # time so a patch is seen. A C callable (preprocessor_entry_bindings.cc,
+    # namespace ppentry; C runtime phase 2 Task 18), bound like a function,
+    # carrying the SDK method's wraps metadata. Marked: the stock rule checks
+    # the SDK base's TestCourseOverride instead.
     import _dauntless_host as h
     TestCourseOverride = h.make_test_course_override(base, non_lethal)
     sdk_course = getattr(base, "TestCourseOverride", None)
@@ -514,7 +514,7 @@ def GetChildTargets(self, pSubsystem):
     Disable*). Without it: AttributeError out of the AI tick.
 
     FireScript's engine class carries this one function (_non_lethal_class);
-    the native Update runs its statements itself (host_bindings.cc,
+    the native Update runs its statements itself (fire_script_bindings.cc,
     fire::child_targets): change one, change the other. It is engine code,
     so a patch or override of it does not steer the native Update (the Appc
     contract; Stage 4b spec 2026-11-15 §2.5).
