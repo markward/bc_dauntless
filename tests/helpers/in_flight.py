@@ -153,7 +153,7 @@ TEST_SEAMS = (
     # The C release_tree's (ai_teardown_native.h; the death-schedule
     # recorder, the teardown tests).
     ("ai_set_release_tree_observer", ()),
-    # The FireScript sync's (host_bindings.cc; METH_O).
+    # The FireScript sync's (fire_script_bindings.cc; METH_O).
     ("fire_sync_set_observer", (None,)),
     # The native App-call observer (method_table::call_native).
     ("method_table_set_call_observer", (None,)),
@@ -211,7 +211,7 @@ TEST_SEAMS = (
     # clear_resolved, forget_test_writes)
     ("test_part_state", (None, None, None, False, True)),
     # The forced flags: type_tag's probe failure (method_getters.cc), the
-    # AI memos' "ask Python" (host_bindings.cc), the GIL probe (armed,
+    # AI memos' "ask Python" (ai_memo_bindings.cc), the GIL probe (armed,
     # holds, throw site: off clears all three).
     ("_type_tag_force_fail", (False,)),
     ("ai_memo_force_off", (False,)),
@@ -220,7 +220,7 @@ TEST_SEAMS = (
     # session's.
     ("radiation_chunk_set_outage_timing", _outage_timing),
     # The sensor kernel's local-concealment values and its answer counts
-    # (host_bindings.cc; sensor_test_set_local_concealment's off).
+    # (sensor_kernel_bindings.cc; sensor_test_set_local_concealment's off).
     ("sensor_test_clear", ()),
 )
 

@@ -31,7 +31,7 @@ name: QuickBattle renames a set in place when reloading a region
 
 Whenever a set's MEMBERSHIP (visibility) changes, the membership door (or
 hide) that changed it writes the set's ship and nebula ids into the native combat mirror
-itself (host_bindings.cc si::write_contacts; native App layer Stage 7d,
+itself (set_index_bindings.cc si::write_contacts; native App layer Stage 7d,
 spec 2026-11-18 section 2.3), in the view's order at that moment (occlusion
 iterates it). A change of ORDER alone, with every member still visible,
 writes no row, so the row can keep an old order (the stale-order family:

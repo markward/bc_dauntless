@@ -5,7 +5,7 @@
 // §4.2 A2, ruling 6; our design). The Stage 3e / 7b off-main rule (a write
 // made on a thread other than the main thread is queued for the
 // main thread's drain, never applied there) extended to the transform
-// store's doors (host_bindings.cc):
+// store's doors (transform_bindings.cc):
 //
 //   transform_set_position / transform_set_rotation off the main thread
 //       queue a record (index, generation, values);
@@ -48,8 +48,8 @@
 // main_thread() there; the C ident is not). on_main_thread() compares
 // PyThread_get_thread_ident() with it and runs no Python; it is THE
 // main-thread test, the one every C writer makes first (aitree.cc
-// on_descriptor_main_thread, host_bindings.cc si::on_main_thread and
-// articulation_native.cc main_only_door are calls of it) and the one engine
+// on_descriptor_main_thread, set_index_bindings.cc si::on_main_thread
+// and articulation_native.cc main_only_door are calls of it) and the one engine
 // Python makes (`_dauntless_host.is_main_thread()`). The deleted
 // native_combat `_MAIN_IDENT` global was read by name at each call. A test
 // fakes off-main through the TEST-ONLY `test_set_main_ident(ident | None)`
@@ -66,7 +66,10 @@
 // queued FREES (a stale one skipped), so a slot freed off the main thread
 // is never leaked by a swap (Track A+B fix round 1, A-m4).
 //
-// Bindings (install):
+// Bindings (install; it captures the main thread's ident first):
+//   is_main_thread() -> bool             THE main-thread test
+//   main_thread_ident() -> int           the ident it compares with
+//   test_set_main_ident(ident | None)    a test's override of that ident
 //   transform_offmain_pending() -> int   the queued records (tests)
 //   transform_offmain_drain() -> int     apply them in order (main thread):
 //                                        the number applied

@@ -2,7 +2,7 @@
 Task 3; spec docs/superpowers/specs/2026-11-16-native-app-stage5b-fire-
 design.md B1, B2, B3, B5): WeaponSystem, _HeldFireWeaponSystem,
 TorpedoSystem and TractorBeamSystem each have a C method descriptor
-`StartFiring` (host_bindings.cc, namespace startfire). Every comparison
+`StartFiring` (k1_session_bindings.cc, namespace startfire). Every comparison
 here is by EFFECT (tests/helpers/fire_diff.py): rows, `__dict__`s, events,
 counters, RNG streams and the can_detect latch, held to the frozen Python
 bodies' effects, recorded as cases of tests/fixtures/fire_effect_vectors.

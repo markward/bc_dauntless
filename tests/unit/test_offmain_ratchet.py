@@ -661,8 +661,8 @@ ALLOWLIST = {
     'art_time_to_reach': READ,
     'art_transitions': READ,
     'art_transitions_of': READ,
-    # (Slice 1.3: was PURE) host_bindings.cc: reads the transform store's
-    # position (bench-only; the point it fills is the caller's own).
+    # (Slice 1.3: was PURE) geometry_type_bindings.cc: reads the transform
+    # store's position (bench-only; the point it fills is the caller's own).
     'bench_fill_point': READ,
     'bench_get_pos_tuple': READ,
     # (Slice 1.3: was PURE) reads the transform store's position (bench-only).
@@ -673,7 +673,7 @@ ALLOWLIST = {
     # (Slice 1.3: was PURE) a read-only memoryview of the store's position
     # (bench-only).
     'bench_position_view': READ,
-    # (Slice 1.3: was PURE) host_bindings.cc bench_slots_point_fn: reads
+    # (Slice 1.3: was PURE) geometry_type_bindings.cc bench_slots_point_fn: reads
     # the store's position (bench-only).
     'bench_slots_point': READ,
     'breakup_part_at_rest_point': READ,
@@ -752,7 +752,7 @@ ALLOWLIST = {
     'combat_motion_constants': READ,
     'combat_motion_published': READ,
     # published_poses.h:65 `bool is_open() const { return open_; }`: the
-    # read window's flag, read; the binding (host_bindings.cc) writes nothing.
+    # read window's flag, read; the binding (motion_bindings.cc) writes nothing.
     'combat_motion_published_open': READ,
     'combat_nebula_inside_any': READ,
     'combat_nebula_ships_in_armed': READ,
@@ -1786,7 +1786,7 @@ ALLOWLIST = {
     'ai_set_release_tree_observer': SEAM,
     'aitree_set_lost_focus_observer': SEAM,
     'aitree_set_walk_observer': SEAM,
-    # (Slice 1.3: was PURE) host_bindings.cc: writes the bench's point
+    # (Slice 1.3: was PURE) geometry_type_bindings.cc: writes the bench's point
     # class global; tools/bench/boundary_bench.py only (no engine caller).
     'bench_set_point_class': SEAM,
     'breakup_set_after_wear_observer': SEAM,

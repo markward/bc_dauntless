@@ -14,7 +14,7 @@
 
 #include <pybind11/pybind11.h>
 
-// The per-object helpers are forced inline (host_bindings.cc says why).
+// The per-object helpers are forced inline (kernel_bindings.cc says why).
 #ifndef K0_INLINE
 #if defined(__clang__) || defined(__GNUC__)
 #define K0_INLINE inline __attribute__((always_inline))

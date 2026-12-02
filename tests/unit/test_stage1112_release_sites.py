@@ -41,7 +41,7 @@ from engine.appc.subsystems import (CloakingSubsystem, HullSubsystem,
 
 DT = 1.0 / 60.0
 
-# host_bindings.cc ComputeSite, in enum order (the probe's index) -> its
+# compute_release.h ComputeSite, in enum order (the probe's index) -> its
 # compute timer (compute_kernel; the frame profiler's COMPUTE_ROWS).
 SITE_INDEX = {"cloak": 8, "warp_states": 9, "nebula": 10, "radiation": 11,
               "tractors": 12, "k4": 7}

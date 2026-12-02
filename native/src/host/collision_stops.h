@@ -150,23 +150,24 @@ namespace dauntless::host::collision_stops {
 
 // One segment of the pair walk, up to the next stop or the end, with the
 // GIL released (released_compute at ComputeSite::Collisions). Defined in
-// host_bindings.cc beside released_compute; the combat_coll_next binding
-// steps through it too. Throws as the walk throws (pybind translates).
+// collision_bindings.cc (released_compute: compute_release.h); the
+// combat_coll_next binding steps through it too. Throws as the walk throws
+// (pybind translates).
 std::optional<dauntless::combat::CollRecord> coll_next_step();
 
-// THE DAMAGE ENTRY for a C caller (host_bindings.cc hit_entry): a debris
+// THE DAMAGE ENTRY for a C caller (damage_bindings.cc hit_entry): a debris
 // chunk or torpedo `target` reported row-less, else its Object row's
 // representability and damage.h apply_hit, under the applier context
 // `ctx` (installed for the call, the previous one restored and the pins
 // emptied after; dmg_fast_run). `in.ship` is set from `target`. True or
 // "no_row": a new reference; nullptr with a Python error set (a fallback
-// raises). Defined in host_bindings.cc beside the fast damage entries.
+// raises). Defined in damage_bindings.cc beside the fast damage entries.
 PyObject* apply_hit_native(const dauntless::combat::HitInput& in,
                            const dauntless::combat::DamageContext& dc,
                            PyObject* target, PyObject* source, PyObject* ctx);
 
 // THE WALK COUNTS: a frame whose snapshot took every body (combat_coll_
-// begin, host_bindings.cc).
+// begin, collision_bindings.cc).
 void count_native_frame();
 
 // A stop as the combat_coll_next binding returns it (tests).

@@ -225,7 +225,7 @@ _PHASE_FALLBACK = [0]
 # Phase 6 AI part 2, Task 2. NeedToAvoid was 19% of AI time at 128 ships
 # (SIG-205). The engine TestCourseOverride is a C callable (C runtime phase 2
 # Task 18: ``_dauntless_host.make_test_course_override``; native/src/host/
-# host_bindings.cc, namespace ``ppentry``): the stock decision below, then the
+# preprocessor_entry_bindings.cc, namespace ``ppentry``): the stock decision below, then the
 # SDK's body (AI/Preprocessors.py:1713-1767) with ONE change: the while loop
 # over the near objects is the native scan (``avoid::scan``, also the
 # ``combat_ai_avoid_scan`` binding), which returns the SDK loop's
@@ -269,10 +269,10 @@ _AVOID_METHODS = ("TestCourseOverride", "NeedToAvoid", "AvoidObjects")
 # A decision that reads something no tag covers (an SDK function with a
 # `_dauntless_wraps` link, a module global bound to a non-module) is decided
 # every call. On a Python where the host memos are off (any but 3.11, or a
-# failed self-test; native/src/host/host_bindings.cc, `aimemo`) every call
+# failed self-test; native/src/host/ai_memo_bindings.cc, `aimemo`) every call
 # decides: slower, still exact.
 
-#: The host's surface memo (host_bindings.cc, `surfacememo`): (tags, get,
+#: The host's surface memo (ai_memo_bindings.cc, `surfacememo`): (tags, get,
 #: put), () without the host; looked up on first use.
 _SURFACE_MEMO = [None]
 _SURFACE_MISS = object()
@@ -387,8 +387,8 @@ _PHASED_AVOIDANCE_CLASSES: dict = {}
 def _phased_avoidance_class(base: type) -> type:
     """Non-lethal `base` plus the one-off first-schedule phase offset, and
     the native obstacle scan for a stock instance (``TestCourseOverride``,
-    a C callable marked ``_dauntless_native_entry``; host_bindings.cc,
-    namespace ppentry).
+    a C callable marked ``_dauntless_native_entry``;
+    preprocessor_entry_bindings.cc, namespace ppentry).
 
     The offset and the evading cadence below were once applied only to the
     removed opt-in engine scan; they belong to this default path.
@@ -411,10 +411,10 @@ def _phased_avoidance_class(base: type) -> type:
 
     # The SDK's TestCourseOverride with its obstacle loop native, for a
     # stock instance; otherwise `non_lethal`'s (the SDK's), resolved at call
-    # time so a patch is seen. A C callable (host_bindings.cc, namespace
-    # ppentry; C runtime phase 2 Task 18), bound like a function, carrying
-    # the SDK method's wraps metadata. Marked: the stock rule checks the SDK
-    # base's TestCourseOverride instead.
+    # time so a patch is seen. A C callable (preprocessor_entry_bindings.cc,
+    # namespace ppentry; C runtime phase 2 Task 18), bound like a function,
+    # carrying the SDK method's wraps metadata. Marked: the stock rule checks
+    # the SDK base's TestCourseOverride instead.
     import _dauntless_host as h
     TestCourseOverride = h.make_test_course_override(base, non_lethal)
     sdk_course = getattr(base, "TestCourseOverride", None)
@@ -482,7 +482,7 @@ def _replace_manage_power(instance):
 #
 # Phase 6 AI part 2, Task 4. FireScript was 11.1% of AI time at 128 ships
 # (SIG-205). Its Update -- and every FireScript method it reaches -- runs as
-# one ``combat_ai_fire_update`` call (native/src/host/host_bindings.cc, the
+# one ``combat_ai_fire_update`` call (native/src/host/fire_script_bindings.cc, the
 # ``fire`` namespace; the arithmetic in native/src/combat/include/dauntless/
 # combat/ai_fire.h), statement for statement: every call the SDK makes, its
 # side effects above all, is the same Python call in the same order, and the
@@ -498,7 +498,7 @@ def _replace_manage_power(instance):
 # and sums, a subsystem's GetObjID; the RNG draws, the fuzzy logic and the
 # torpedo scripts stay the SDK's Python calls, in its order. The stock
 # decision before it and the PS_DONE -> PS_NORMAL mapping after it are the
-# host's FireScript Update (_non_lethal_class; host_bindings.cc, namespace
+# host's FireScript Update (_non_lethal_class; fire_script_bindings.cc, namespace
 # fireupd), so a stock Update enters no Python frame of ours.
 
 def GetChildTargets(self, pSubsystem):
@@ -514,7 +514,7 @@ def GetChildTargets(self, pSubsystem):
     Disable*). Without it: AttributeError out of the AI tick.
 
     FireScript's engine class carries this one function (_non_lethal_class);
-    the native Update runs its statements itself (host_bindings.cc,
+    the native Update runs its statements itself (fire_script_bindings.cc,
     fire::child_targets): change one, change the other. It is engine code,
     so a patch or override of it does not steer the native Update (the Appc
     contract; Stage 4b spec 2026-11-15 §2.5).
@@ -655,7 +655,7 @@ def _non_lethal_class(base: type) -> type:
 
     if base.__name__ == "FireScript":
         # FireScript's Update is native for a stock instance: the host's C
-        # callable (host_bindings.cc, namespace fireupd; Stage 5b B6) is the
+        # callable (fire_script_bindings.cc, namespace fireupd; Stage 5b B6) is the
         # closure above with the stock decision in front of it -- the shape
         # check, ai_native.preprocessor_is_stock (memoised in C, the rule
         # still Python's) and the module surface, then the native body
@@ -716,7 +716,7 @@ def _wrap_non_lethal(instance):
 # Phase 6 AI part 2, Task 3. GetTargetRating was 20.7% of AI time at 128 ships
 # (SIG-205), mostly its popularity loop over every ship in the set. The engine
 # subclass overrides that one method, with a C callable (C runtime phase 2
-# Task 18; ``_dauntless_host.make_target_rating``, host_bindings.cc namespace
+# Task 18; ``_dauntless_host.make_target_rating``, preprocessor_entry_bindings.cc namespace
 # ``ppentry``): for an instance the SDK would run unchanged it rates natively
 # (the ``rating`` namespace, also the ``combat_ai_target_rating`` binding;
 # the sum in native/src/combat/include/dauntless/combat/ai_rating.h),
@@ -793,7 +793,7 @@ def _native_select_class(base: type) -> type:
         return cached
 
     # The SDK's GetTargetRating, native for a stock instance: a C callable
-    # (host_bindings.cc, namespace ppentry; C runtime phase 2 Task 18) that
+    # (preprocessor_entry_bindings.cc, namespace ppentry; C runtime phase 2 Task 18) that
     # decides stock (_SELECT_METHODS, _select_surface_app), rates natively
     # (the `rating` namespace) and runs `base`'s for anything else, bound
     # like a function, carrying the SDK method's wraps metadata.
@@ -832,7 +832,7 @@ def _wrap_select_target(instance):
 OPTIMIZED_PREPROCESSORS: dict = {
     "ManagePower": _replace_manage_power,     # real replacement (SDK body is a stub)
     # PS_DONE de-fanged; the Update a C callable, native for a stock instance
-    # (host_bindings.cc fireupd, Stage 5b).
+    # (fire_script_bindings.cc fireupd, Stage 5b).
     "FireScript": _wrap_non_lethal,
     # SDK scan, PS_DONE de-fanged, plus the phase offset and evading cadence.
     # This entry has always done TWO jobs and only one of them was the problem:

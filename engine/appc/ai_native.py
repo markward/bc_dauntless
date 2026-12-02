@@ -17,9 +17,9 @@ Python body only for an instance the SDK would have run UNCHANGED. "Stock"
 Anything else runs the SDK Python for that call. That fallback is permanent: it
 is the mod path. The three entry points (FireScript's ``Update``, Stage 5b;
 SelectTarget's ``GetTargetRating`` and AvoidObstacles' ``TestCourseOverride``,
-C runtime phase 2 Task 18) are C callables in the host (host_bindings.cc,
-namespaces ``fireupd`` and ``ppentry``) that ask this module's rule on a memo
-miss. These checks are about SDK code [SDK-forced: the native code
+C runtime phase 2 Task 18) are C callables in the host (namespaces
+``fireupd``, fire_script_bindings.cc, and ``ppentry``,
+preprocessor_entry_bindings.cc) that ask this module's rule on a memo miss. These checks are about SDK code [SDK-forced: the native code
 stands in for an SDK body, so it may only while that body is the stock one].
 
 The App methods the native code reproduces (GetWorldLocation, GetRadius,
@@ -44,7 +44,7 @@ How the decision is made and kept (the model as shipped):
 * PYTHON decides. ``preprocessor_is_stock`` is the only place the rule is
   written; it runs once per class VERSION.
 * C++ memoises. The host remembers the class verdict keyed on the type's
-  version tag (``stockmemo`` in native/src/host/host_bindings.cc), which
+  version tag (``stockmemo`` in native/src/host/ai_memo_bindings.cc), which
   CPython renews on any attribute change of the type or of a base, and answers
   the next call itself, instance ``__dict__`` check included. The SDK
   environment a native body reads (the SDK module's App, math and
@@ -142,7 +142,7 @@ def _unwrap(fn):
     cycle.
 
     A wrapper from the gate file therefore counts as stock. That is safe
-    because the native FireScript Update (host_bindings.cc
+    because the native FireScript Update (fire_script_bindings.cc
     ``fire::target_visible``, Stage 5b B7) reimplements ``TargetVisible`` only
     for THE gate (by identity) and the SDK's own stub (no
     ``_dauntless_wraps`` link); any other wrapper, one from the gate file
@@ -255,7 +255,7 @@ def _build_pp(cls, sdk_class_name, methods):
             _verdict_pp(base, methods, marked, resolved)]
 
 
-#: The host's memo of the class verdict (native/src/host/host_bindings.cc,
+#: The host's memo of the class verdict (native/src/host/ai_memo_bindings.cc,
 #: `stockmemo`): (check, tag, remember), () without the host. Looked up on
 #: first use (the host is not importable when this module is).
 _MEMO = [None]

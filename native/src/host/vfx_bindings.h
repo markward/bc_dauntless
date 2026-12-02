@@ -31,7 +31,7 @@
 //   hit_vfx_debug / shockwaves_debug / warp_in_flashes_debug: the lists the
 //                          renderer holds, as pushed (floats widened)
 //
-// The explosion lights are built by combat_torpedo_feed (host_bindings.cc)
+// The explosion lights are built by combat_torpedo_feed (kernel_bindings.cc)
 // through explosion_light_descriptors below and blended by
 // set_dynamic_lights_budgeted. Main thread only, the GIL held.
 #pragma once

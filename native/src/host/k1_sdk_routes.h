@@ -8,7 +8,7 @@
 // weapons_native.cc called by name; their glue (_sdk_leaf, _handle_of,
 // _weapon_ship, the GetTarget fallback, weapon_subsystems.
 // _dewarp_blocks_fire and a non-tube's own Fire) is ported statement for
-// statement (CC-5) into host_bindings.cc's k1session, and pinned by
+// statement (CC-5) into k1_session_bindings.cc's k1session, and pinned by
 // tests/unit/test_k1_sdk_routes_native.py against the deleted Python's
 // recorded traces (tests/fixtures/sdk_route_vectors.json.gz).
 //

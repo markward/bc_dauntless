@@ -5,8 +5,8 @@
 // docs/superpowers/specs/2026-11-18-native-app-stage7d-set-membership-design.md
 // section 2.4; our design). methods/set.def names them
 // ("SetClass.GetObject", ...); engine/appc/c_getters.py installs them. They
-// are defined in host_bindings.cc, beside the set index (namespace si) that
-// GetNextObject reads.
+// are defined in set_index_bindings.cc, beside the set index (namespace si)
+// that GetNextObject reads.
 //
 //   get_object(self, name)        METH_O: `self._objects.get(name)`. On the
 //       read-only SetMembers itself (exact type) that is PyDict_GetItemWithError

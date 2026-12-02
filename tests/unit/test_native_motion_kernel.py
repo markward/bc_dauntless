@@ -827,7 +827,7 @@ def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():
         _h.combat_gil_probe_arm(False)
     got = _h.combat_gil_probe_take()
     # Index 6 is the subsystem stage's walk (Stage 3d Task 5), 7-14 the
-    # Stage 11+12 sites (host_bindings.cc ComputeSite): not run.
+    # Stage 11+12 sites (compute_release.h ComputeSite): not run.
     assert got["calls"] == [0, 0, 0, 0, 0, 1] + [0] * 9, got
     assert got["released"] == got["calls"], got
     assert _h.combat_compute_take(5)[1] == 1

@@ -6,8 +6,8 @@
 //
 // Native-reader contract. Keys are BORROWED `PyObject*` addresses: the set's
 // `_objects` dict keeps each member alive and a weakref callback forgets a
-// set as it dies (native/src/host/host_bindings.cc, namespace si). So a key
-// is valid only for as long as no Python can run:
+// set as it dies (native/src/host/set_index_bindings.cc, namespace si). So
+// a key is valid only for as long as no Python can run:
 //  - read the index only under the GIL, on the main thread;
 //  - never hold a key (or a vector of keys) across a call that can run
 //    Python or allocate a Python object: any allocation can run a cyclic

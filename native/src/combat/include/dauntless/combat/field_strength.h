@@ -15,8 +15,8 @@
 // NaN takes Python's branch. The library builds with -ffp-contract=off.
 //
 // A source is what the binding read off a density.DiscSource when far_tier
-// pushed it (host_bindings.cc `fieldstr`): every number an exact int or
-// float in Python, ints within +-2**53 (so int arithmetic and the double
+// pushed it (field_strength_bindings.cc `fieldstr`): every number an exact
+// int or float in Python, ints within +-2**53 (so int arithmetic and the double
 // arithmetic here round alike); anything else is not pushed as a source.
 //
 // WHERE PYTHON RAISES. field_strength_at catches every exception and answers

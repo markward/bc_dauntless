@@ -53,7 +53,8 @@ constexpr const char* kNotConfigured =
     "native combat: configure() has not run (it runs in setup_sdk, before the first "
     "load); every native entry needs the mirror live";
 
-// combat_kinds' names, in Kind order (host_bindings.cc holds the same list).
+// combat_kinds' names, in Kind order (mirror_store_bindings.cc holds the
+// same list).
 constexpr const char* kKindNames[] = {"Object", "Subsystem", "Property", "Set", "Profile",
                                       "Ammo",   "AiNode",    "Condition", "Torpedo", "Chunk"};
 static_assert(std::size(kKindNames) == static_cast<std::size_t>(cb::Kind::kCount));

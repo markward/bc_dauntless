@@ -1,7 +1,7 @@
 """Native App layer Stage 5b, Task 4 (spec docs/superpowers/specs/2026-11-16-
 native-app-stage5b-fire-design.md B1, B7, B11; plan Task 4): FireScript's
-native Update (host_bindings.cc, namespace ``fire``) starts firing and checks
-visibility natively.
+native Update (fire_script_bindings.cc, namespace ``fire``) starts firing
+and checks visibility natively.
 
 * B1: ``fire::fire_system_at_target`` runs ``startfire::start_firing`` with
   the kind ``kind_of`` gives the system's type (isinstance against the four

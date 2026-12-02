@@ -3,7 +3,7 @@
 `SetClass._objects` (a read-only `_h.SetMembers` dict) and this index are
 written together, slot for slot, by the native membership doors
 (native/src/combat/include/dauntless/combat/set_index.h; the doors are
-host_bindings.cc's si::door_*), so that `SetClass.GetClassObjectList` is a
+set_index_bindings.cc's si::door_*), so that `SetClass.GetClassObjectList` is a
 bucket read, not a scan of the whole set, and so the native AI stages can
 ask the same questions without Python.
 
@@ -108,7 +108,7 @@ def target_id(target) -> int:
     return int(target.GetObjID())
 
 
-# The membership doors' flags (host_bindings.cc si::door_*; Stage 7d spec
+# The membership doors' flags (set_index_bindings.cc si::door_*; Stage 7d
 # sections 2.2-2.3): `_non_torpedo` changed (proximity_cache.bump()); the
 # contact view changed (`_push`), the door having written the Set row's
 # ids itself; an off-main door left the Set row to Python (`_defer`).

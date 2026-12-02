@@ -1,9 +1,9 @@
 // native/src/host/instance_dict.h
 //
-// Instance-dict reads shared by the native combat scans (K0/K1/K2 and
-// native damage, host_bindings.cc) and the C method getters
-// (method_getters.cc). Moved here unchanged from host_bindings.cc so both
-// read a dict through the ONE version-aware helper (native App layer
+// Instance-dict reads shared by the native combat scans (K0/K1/K2,
+// kernel_bindings.cc; native damage, damage_bindings.cc) and the C method
+// getters (method_getters.cc). Moved here unchanged from host_bindings.cc
+// so both read a dict through the ONE version-aware helper (native App layer
 // Stage 4a, spec 2026-11-15-native-app-stage4a-getters-design.md §2.3).
 // GIL held.
 #pragma once
@@ -28,7 +28,7 @@ inline PyObject* k2_dict_of(PyObject* o) {
 // ordinary class's instance (Py_TPFLAGS_MANAGED_DICT) keeps its attributes
 // in a values array until something asks for its __dict__, and
 // _PyObject_GetDictPtr (k2_dict_of) then BUILDS the dict: a GC-tracked
-// allocation, which the scans must never make (see host_bindings.cc). The
+// allocation, which the scans must never make (see kernel_bindings.cc). The
 // managed dict slot sits three pointers before the object: 3.11, 3.13 and
 // 3.14 the dict pointer (NULL until built), 3.12 the dict or the values
 // pointer tagged with bit 0 (pycore_object.h MANAGED_DICT_OFFSET; the

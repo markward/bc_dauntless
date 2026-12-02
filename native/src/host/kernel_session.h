@@ -2,7 +2,7 @@
 //
 // THE KERNEL SESSION, shared (T20 slice 20-I1a, commit 1; Ruling T20-6
 // I1-2): what every native kernel driver reuses -- the K1 session
-// (host_bindings.cc, namespace k1session; Stage 5b Task 2) first, the K2,
+// (k1_session_bindings.cc, namespace k1session; Stage 5b Task 2) first, the K2,
 // K0 and tractor drivers (kernel_drivers.h) after it. Moved out of
 // k1session unchanged ("never a new per-file copy"):
 //   * the error plumbing: rethrow_as_python, caught, chain, kernel,
@@ -18,7 +18,7 @@
 //   * the clocks (_k1_clocks' replicas): weapons_now, memo_active,
 //     drift_now;
 //   * the K1 compute stack (_k1_compute_enter / _exit): compute_enter,
-//     compute_exit, over compute_take (host_bindings.cc's accumulators);
+//     compute_exit, over compute_take (compute_release.cc's accumulators);
 //   * the session's own deferral (effect_queue.session / session_ended):
 //     `session(h, body)` runs `body()` inside it;
 //   * set_applier (combat_applier_install).
@@ -218,8 +218,9 @@ Clocks entry(Host& h, ShipsOf&& ships_of) {
 
 // ── The compute timers ─────────────────────────────────────────────────────
 
-// Kernel `kernel`'s compute since the last take, then zeroed (host_bindings.
-// cc's accumulators; combat_compute_take's read). 0 <= kernel < the count.
+// Kernel `kernel`'s compute since the last take, then zeroed
+// (compute_release.cc's accumulators; combat_compute_take's read). 0 <=
+// kernel < the count.
 struct ComputeTaken {
     double ms;
     std::int64_t calls;

@@ -38,7 +38,7 @@ HOME = {0: "sim.weapons", 1: "cb.held_weapons", 2: "cb.phasers",
         3: "cb.projectiles", 4: "cb.eligibility"}
 # The accumulators: K0-K4, kernel M (5), the subsystem stage's walk (6).
 # 0-4 K0-K4, 5 kernel M, 6 the subsystem walk, 7-13 the Stage 11+12 sites
-# (host_bindings.cc compute_kernel; frame_profiler.COMPUTE_ROWS).
+# (compute_release.h compute_kernel; frame_profiler.COMPUTE_ROWS).
 KERNELS = 14
 SUBSYSTEMS = 6
 

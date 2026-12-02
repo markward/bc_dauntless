@@ -31,12 +31,17 @@ The behavioural half (the release really happens; a throw re-acquires) is
 tests/unit/test_native_gil_release.py.
 """
 import re
-from pathlib import Path
 
 import pytest
 
-BINDINGS = (Path(__file__).resolve().parents[2] / "native" / "src" / "host"
-            / "host_bindings.cc")
+from tests.helpers import host_sources
+
+HOST = host_sources.HOST
+# The file that holds namespace kbind (_kbind_body reads its span in that
+# one file; a split slice that moves kbind names its new file here).
+_KBIND_FILE = "kernel_bindings.cc"
+# The file that holds namespace k1session (the same kind of read).
+_K1SESSION_FILE = "k1_session_bindings.cc"
 
 # binding -> (its ComputeSite, the one compute call the release wraps)
 RELEASED = {
@@ -88,7 +93,7 @@ RELEASED = {
 
 # free function -> (its ComputeSite, the one compute call the release
 # wraps): the shared steps the bindings call (Stage 5b: K1's step serves
-# combat_k1_next and the C K1 session, host_bindings.cc k1session).
+# combat_k1_next and the C K1 session, k1_session_bindings.cc k1session).
 FUNCTIONS = {
     "k1_step": ("K1", "cb::k1_kernel().next()"),
     # One segment of the collision walk (Stage 11+12 Task C4): the C stop
@@ -147,7 +152,10 @@ def _call_span(code, start):
 
 @pytest.fixture(scope="module")
 def source():
-    text = BINDINGS.read_text()
+    """The split set (host_sources.SPLIT: every file host_bindings.cc is
+    split into) as one text, raw and stripped: a count or a unique match
+    reads the same wherever a slice moved the code."""
+    text = host_sources.text()
     return text, _strip(text)
 
 
@@ -177,8 +185,9 @@ def _bindings(source):
 
 def _kbind_body(source, name):
     """(code, raw) of the kernel binding body `name`'s definition in
-    namespace kbind (host_bindings.cc), stripped and raw."""
-    text, code = source
+    namespace kbind (_KBIND_FILE, read on its own: the namespace's span is
+    one file's), stripped and raw."""
+    text, code = _source_of(_KBIND_FILE)
     ns = code.index("namespace dauntless::host::kbind {")
     # (The closing comment is blanked in `code`; the offsets are equal.)
     end = text.index("}  // namespace dauntless::host::kbind", ns)
@@ -269,7 +278,7 @@ def test_the_collision_walks_two_callers_step_through_the_shared_function(
     assert "released_compute" not in binding
     assert len(re.findall(r"released_compute\(\s*ComputeSite::Collisions\b",
                           code)) == 2
-    stops = (BINDINGS.parent / "collision_stops.cc").read_text()
+    stops = (HOST / "collision_stops.cc").read_text()
     assert "coll_next_step()" in stops
     assert "released_compute" not in stops
 
@@ -277,14 +286,16 @@ def test_the_collision_walks_two_callers_step_through_the_shared_function(
 def test_k1s_two_callers_step_through_the_shared_function(source):
     """combat_k1_next and the C K1 session (k1session) both run the session
     through k1_step, and K1's compute site is released nowhere else."""
-    text, code = source
+    _text, code = source
     binding, _raw = _bindings(source)["combat_k1_next"]
     assert "k1_step()" in binding and "released_compute" not in binding
-    m = re.search(r"\bnamespace k1session \{", code)
+    # The namespace's span, in the one file that holds it (_K1SESSION_FILE).
+    own_text, own_code = _source_of(_K1SESSION_FILE)
+    m = re.search(r"\bnamespace k1session \{", own_code)
     assert m, "no k1session namespace"
     # Its end is marked by a comment: found in the raw text (the stripped
     # code is the same length).
-    session = code[m.end():text.index("}  // namespace k1session")]
+    session = own_code[m.end():own_text.index("}  // namespace k1session", m.end())]
     assert "k1_step()" in session
     assert "released_compute" not in session
     # (compute_kernel's table also names the site: only releases count.)
@@ -429,7 +440,7 @@ def test_no_other_combat_binding_releases_the_gil(source):
         if name not in RELEASED:
             assert "released_compute" not in code, name
     # The public sensor entries (raw, their own file) keep the GIL too.
-    entries = _strip((BINDINGS.parent / "sensor_queries.cc").read_text())
+    entries = _strip((HOST / "sensor_queries.cc").read_text())
     assert "py_can_detect" in entries and "cb::can_detect" in entries
     for token in _RELEASE_TOKENS + ("released_compute",):
         assert token not in entries, token
@@ -607,15 +618,72 @@ def test_sites_enum_matches_timer_rows(source):
 # stage (an empty roster writes nothing either way).
 # (file, binding): the m.def("<binding>", ...) lambda in that file
 # (native/src/host/; the hygiene phase's slice 1.1).
-_MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
+# The combat mirror scope's bindings by file (the hygiene phase's Task 3
+# slice 3.12 split the scope per system); every name below has one.
+_SCOPE_FILE = {n: f for f, names in (
+    ("mirror_store_bindings.cc", (
+        "combat_register", "combat_unregister", "combat_row_bind")),
+    ("motion_bindings.cc", (
+        "combat_tractor_force_step", "combat_motion_step",
+        "combat_motion_step_rows", "combat_rock_drift_step",
+        "combat_motion_publish", "combat_motion_published_clear",
+        "combat_motion_published_close")),
+    ("subsystem_stage_bindings.cc", (
+        "combat_subsys_run", "combat_subsys_skip_counts_reset",
+        "combat_subsys_roster")),
+    ("k0_charging_bindings.cc", (
+        "combat_k0_next", "combat_k0_begin", "combat_k0_end",
+        "combat_k0_abandon", "combat_k0_reset_counts")),
+    ("roster_bindings.cc", (
+        "combat_coll_roster",)),
+    ("collision_bindings.cc", (
+        "combat_coll_begin", "combat_coll_next", "combat_coll_add_overlay",
+        "combat_coll_clear", "combat_coll_end", "combat_coll_forget",
+        "combat_coll_reset_frame_skips", "combat_coll_set_disabled",
+        "combat_coll_set_on", "combat_coll_set_overlay",
+        "combat_coll_set_pieces")),
+    ("defensive_cloak_bindings.cc", (
+        "combat_defensive_cloak_step",)),
+    ("warp_state_bindings.cc", (
+        "combat_warp_states_step",)),
+    ("environment_bindings.cc", (
+        "combat_nebula_step", "combat_radiation_step")),
+    ("sensor_kernel_bindings.cc", (
+        "combat_sensor_reset_skip_counts", "sensor_kernel_can_detect",
+        "sensor_kernel_latch_restore", "sensor_kernel_occ_blocked",
+        "sensor_kernel_set_latched", "combat_memo_clear")),
+    ("k1_fire_control_bindings.cc", (
+        "combat_k1_next", "combat_k1_begin_pump", "combat_k1_begin_system",
+        "combat_k1_begin_tractor", "combat_k1_begin_dumb",
+        "combat_k1_begin_fire", "combat_k1_end", "combat_k1_abandon",
+        "combat_k1_reset_counts")),
+    ("k2_beam_bindings.cc", (
+        "combat_k2_next", "combat_k2_begin", "combat_k2_end",
+        "combat_k2_abandon", "combat_k2_drain", "combat_k2_take_hits",
+        "combat_k2_reset_counts")),
+    ("k3_torpedo_bindings.cc", (
+        "combat_k3_begin", "combat_k3_next", "combat_k3_apply_hits",
+        "combat_k3_end", "combat_k3_abandon", "combat_k3_reset_counts",
+        "combat_torp_add", "combat_torp_clear", "combat_torp_drop",
+        "combat_torp_reorder", "combat_torp_set_visual")),
+    ("effect_queue_bindings.cc", (
+        "combat_effect_clear", "combat_effect_post",
+        "combat_effect_post_native", "combat_effect_post_typed",
+        "combat_effect_take")),
+    ("step_scan_bindings.cc", (
+        "combat_step_reset_counts",)),
+    ("k4_eligibility_bindings.cc", (
+        "combat_k4_eligible", "combat_k4_reset_counts")),
+    ("compute_release_bindings.cc", (
+        "combat_compute_take",)),
+) for n in names}
+_MAIN_FIRST_LAMBDAS = tuple((_SCOPE_FILE[n], n) for n in (
     "combat_k0_next", "combat_k1_next", "combat_k2_next", "combat_k3_begin",
     "combat_k3_next", "combat_k3_apply_hits", "combat_k4_eligible",
     "combat_tractor_force_step", "combat_coll_begin", "combat_coll_next",
     "combat_motion_step", "combat_motion_step_rows", "combat_rock_drift_step",
     "combat_defensive_cloak_step", "combat_warp_states_step",
     "combat_subsys_run", "combat_nebula_step", "combat_radiation_step",
-    "torpedo_scan_add", "torpedo_scan_remove", "torpedo_scan_set_velocity",
-    "torpedo_scan_set_source", "torpedo_scan_set_group", "torpedo_scan_clear",
     # (The hygiene phase's slice 1.1, CPA-53) the kernel sessions' doors:
     # each opens, pushes or closes a session a released compute runs.
     "combat_k0_begin", "combat_k0_end", "combat_k0_abandon",
@@ -646,11 +714,18 @@ _MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
     "combat_torp_clear", "combat_torp_drop", "combat_torp_reorder",
     "combat_torp_set_visual", "sensor_kernel_can_detect",
     "sensor_kernel_latch_restore", "sensor_kernel_occ_blocked",
-    "sensor_kernel_set_latched", "set_index_forget_set", "set_index_reset",
-    "set_index_set_delete_me", "set_index_write_contacts",
+    "sensor_kernel_set_latched",
     # (Slice 1.3, Ruling H-4) the step memo's native clear: K1 and K2 read
     # and write its maps with the GIL released.
-    "combat_memo_clear")) + (
+    "combat_memo_clear")) + tuple(("set_index_bindings.cc", n) for n in (
+    # (Slice 1.2) the set index's writers (moved by the hygiene phase's
+    # slice 3.4).
+    "set_index_forget_set", "set_index_reset", "set_index_set_delete_me",
+    "set_index_write_contacts")) + tuple(("torpedo_scan_bindings.cc", n) for n in (
+    # The incoming-torpedo table's writers (moved by the hygiene phase's
+    # Task 3, Ruling H-27 (e)).
+    "torpedo_scan_add", "torpedo_scan_remove", "torpedo_scan_set_velocity",
+    "torpedo_scan_set_source", "torpedo_scan_set_group", "torpedo_scan_clear")) + (
     # (Slice 1.2) the drain's presentation constants (k2_present.cc).
     ("k2_present.cc", "combat_k2_present_constants"),) + (
     # (The hygiene phase's slice 1.3, CPA-53) the last UNCHECKED writers'
@@ -679,13 +754,13 @@ _MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
 # (its file, raw function) -> (the statements allowed before the check, the
 # check's normalised text)
 _MAIN_FIRST_FUNCTIONS = {
-    ("host_bindings.cc", "system_fn"): (
+    ("k1_session_bindings.cc", "system_fn"): (
         (), 'if (!main_first("combat_k1_session_system")) return nullptr;'),
-    ("host_bindings.cc", "run_fn"): (
+    ("k1_session_bindings.cc", "run_fn"): (
         (), 'if (!main_first("combat_k1_session_run")) return nullptr;'),
     # (Slice 1.1) before its arity check; tractor_start's first write (the
     # engage intent) checked only inside the record's own writer before.
-    ("host_bindings.cc", "tractor_fn"): (
+    ("k1_session_bindings.cc", "tractor_fn"): (
         (), 'if (!main_first("combat_k1_session_tractor")) return nullptr;'),
     ("collision_stops.cc", "run"): (
         (), 'store_offmain::require_main("collisions_run");'),
@@ -706,18 +781,19 @@ _MAIN_FIRST_FUNCTIONS.update({
 # P's reseed (presentation_rng.h): before the seed's conversion.
 _MAIN_FIRST_FUNCTIONS[("presentation_rng.cc", "reset_fn")] = (
     (), 'if (!main_first("presrng_reset")) return nullptr;')
-# (The hygiene phase's slice 1.2, CPA-53) host_bindings.cc's raw writers:
-# the three fast damage entries (before their arity check and any
-# conversion), the field counts' reset and the FireScript sync.
+# (The hygiene phase's slice 1.2, CPA-53) the host bindings' raw writers:
+# the three fast damage entries (damage_bindings.cc; before their arity
+# check and any conversion), the field counts' reset and the FireScript sync.
 _MAIN_FIRST_FUNCTIONS.update({
-    ("host_bindings.cc", fn): (
+    (file, fn): (
         (), 'if (!main_first("%s")) return nullptr;' % door)
-    for fn, door in (
-        ("combat_dmg_set_condition", "combat_dmg_set_condition"),
-        ("combat_dmg_damage_system", "combat_dmg_damage_system"),
-        ("combat_dmg_set_max_condition", "combat_dmg_set_max_condition"),
-        ("reset_counts_fn", "combat_field_reset_counts"),
-        ("sync_fn", "fire_sync_target_subsystem"))})
+    for file, fn, door in (
+        ("damage_bindings.cc", "combat_dmg_set_condition", "combat_dmg_set_condition"),
+        ("damage_bindings.cc", "combat_dmg_damage_system", "combat_dmg_damage_system"),
+        ("damage_bindings.cc", "combat_dmg_set_max_condition",
+         "combat_dmg_set_max_condition"),
+        ("field_strength_bindings.cc", "reset_counts_fn", "combat_field_reset_counts"),
+        ("fire_script_bindings.cc", "sync_fn", "fire_sync_target_subsystem"))})
 
 # (The hygiene phase's slice 1.3, Ruling H-3) the two ObjectClass methods
 # that draw the C game stream: the check before the presentation-scope
@@ -811,7 +887,7 @@ _SOURCES = {}
 def _source_of(file):
     """(raw, stripped) of native/src/host/<file>, read once."""
     if file not in _SOURCES:
-        text = (BINDINGS.parent / file).read_text()
+        text = (HOST / file).read_text()
         _SOURCES[file] = (text, _strip(text))
     return _SOURCES[file]
 

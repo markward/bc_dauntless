@@ -23,7 +23,10 @@ and every call of a lookup HELPER (a function that passes one of its own
 parameters to a primitive as the name: HELPERS below, re-derived from the
 source on every run, so the class cannot regrow behind a new wrapper). A
 name is a string literal or an identifier traced in its file to one; any
-other name is UNRESOLVED and fails unless UNRESOLVED_ALLOW says why.
+other name is UNRESOLVED and fails unless UNRESOLVED_ALLOW says why. The
+files host_bindings.cc is split into (tests/helpers/host_sources.SPLIT)
+count as ONE file for that tracing (Ruling H-28), but each site is still
+keyed by the file it is in.
 
 It fails CLOSED: an unclassified site fails; a helper the source has that
 HELPERS lacks, or the other way round, fails; an ALLOW / UNRESOLVED_ALLOW
@@ -673,6 +676,87 @@ def test_self_the_honour_list_parser_reads_only_method_names():
     assert got == {"probe.cc": {"GetName", "ProcessEvent", "GetTranslate"}}, got
 
 
+# The split set (host_sources.SPLIT, Ruling H-28): the files host_bindings.cc
+# is split into are read as one text, so a name bound or a helper defined in
+# one resolves from another; each site still names its own file and line.
+_SPLIT_A = ('namespace {\nnamespace avoid {\n'
+            'struct Host { PyObject* s_obj_id; };\n'
+            'Host& host() { static Host h; return h; }\n'
+            'void init(Host& h) { h.s_obj_id = PyUnicode_InternFromString("_obj_id"); }\n'
+            '}  // namespace avoid\n}  // namespace\n'
+            'namespace {\nnamespace fire {\n'
+            'PyObject* attr_of(PyObject* o, PyObject* name) { return PyObject_GetAttr(o, name); }\n'
+            '}  // namespace fire\n}  // namespace\n')
+_SPLIT_B = ('namespace {\nnamespace fire {\n'
+            'PyObject* obj_id(PyObject* o) {\n'
+            '    return attr_of(o, avoid::host().s_obj_id);\n'
+            '}\n'
+            '}  // namespace fire\n}  // namespace\n')
+
+
+def test_self_a_split_set_resolves_across_its_files_and_keys_each_by_its_own():
+    found = cl.scan([cl.split_source([("split_a.cc", _SPLIT_A), ("split_b.cc", _SPLIT_B)])])
+    site = next(s for s in found.sites if s.function == "fire::obj_id")
+    assert (site.path, site.line, site.via, site.name) == (
+        _HB + "split_b.cc", 4, "attr_of", "_obj_id"), site
+    assert site.helper == (_HB + "split_a.cc", "fire::attr_of")
+    assert list(found.helpers) == [(_HB + "split_a.cc", "fire::attr_of")]
+    assert found.problems == []
+    # (Read as two separate files, the member's binding is not found.)
+    apart = cl.scan([cl.Source(_HB + "split_a.cc", _SPLIT_A),
+                     cl.Source(_HB + "split_b.cc", _SPLIT_B)])
+    assert [s.name for s in apart.sites if s.function == "fire::obj_id"] == [None]
+
+
+_GATED_CALL1 = ('namespace {\nnamespace fire {\n'
+                'PyObject* call1(PyObject* o, PyObject* name) {\n'
+                '    if (resolve_fixed(o)) return nullptr;\n'
+                '    return PyObject_CallMethodNoArgs(o, name);\n}\n'
+                '}  // namespace fire\n}  // namespace\n')
+_CALLERS = ('namespace {\nnamespace rating {\n'
+            'PyObject* call1(PyObject* o, PyObject* name);\n'
+            'PyObject* rate(PyObject* o) { return call1(o, intern("GetName")); }\n'
+            '}  // namespace rating\n'
+            'namespace other {\n'
+            'PyObject* stray(PyObject* o) { return call1(o, intern("GetName")); }\n'
+            '}  // namespace other\n}  // namespace\n')
+_RATING_CALL1 = ('namespace {\nnamespace rating {\n'
+                 'PyObject* call1(PyObject* o, PyObject* name) {\n'
+                 '    return PyObject_CallMethodNoArgs(o, name);\n}\n'
+                 '}  // namespace rating\n}  // namespace\n')
+
+
+def test_self_an_unqualified_call_in_the_split_set_finds_its_own_namespaces_helper():
+    """The split set's offset order is SPLIT order: a family's helper in a
+    later file (its header) than its callers must still win over another
+    namespace's same-named helper earlier in the set -- here a GATED one,
+    whose callers are exempt from R2. A call no enclosing namespace has a
+    helper for is a problem, never another namespace's pick."""
+    found = cl.scan([cl.split_source([("split_fire.cc", _GATED_CALL1),
+                                      ("split_rating.cc", _CALLERS),
+                                      ("split_rating.h", _RATING_CALL1)])])
+    rate = [s for s in found.sites if s.function == "rating::rate"]
+    assert [(s.path, s.line, s.name, s.helper) for s in rate] == [
+        (_HB + "split_rating.cc", 4, "GetName", (_HB + "split_rating.h", "rating::call1"))]
+    assert not [s for s in found.sites if s.function == "other::stray"]
+    assert len(found.problems) == 1, found.problems
+    assert found.problems[0].startswith(_HB + "split_rating.cc:7 call1(): ")
+    assert "outside its namespace (other)" in found.problems[0]
+
+
+def test_self_one_namespaces_same_named_helpers_in_two_split_files_must_agree():
+    other_sig = ('namespace {\nnamespace rating {\n'
+                 'PyObject* call1(PyObject* name, PyObject* o) {\n'
+                 '    return PyObject_CallMethodNoArgs(o, name);\n}\n'
+                 '}  // namespace rating\n}  // namespace\n')
+    found = cl.scan([cl.split_source([("split_rating.cc", _CALLERS.split("namespace other")[0]
+                                       + "}  // namespace\n"),
+                                      ("split_rating.h", _RATING_CALL1),
+                                      ("split_rating2.h", other_sig)])])
+    assert any("in two files of the split set with different signatures" in p
+               for p in found.problems), found.problems
+
+
 # ── The tree: tables ────────────────────────────────────────────────────────
 
 _HB = "native/src/host/"
@@ -680,6 +764,14 @@ _HB = "native/src/host/"
 # Every lookup helper (re-derived from the source on each run: a helper
 # missing here, or listed here and gone, fails).
 HELPERS = {
+    # ai_memo_bindings.cc
+    (_HB + "ai_memo_bindings.cc", "avoid::float_attr"): H(obj=0, name=1),
+    (_HB + "ai_memo_bindings.cc", "rating::app_call"): H(obj=0, name=1),
+    (_HB + "ai_memo_bindings.cc", "rating::attr"): H(obj=0, name=1),
+    (_HB + "ai_memo_bindings.cc", "rating::call1"): H(obj=0, name=1),
+    (_HB + "ai_memo_bindings.cc", "rating::ncall0"): H(name=2, gated=True),
+    (_HB + "ai_memo_bindings.cc", "rating::ncall1"): H(name=2, gated=True),
+    (_HB + "ai_memo_bindings.cc", "rating::number_attr"): H(obj=0, name=1),
     # ai_mutators.cc
     (_HB + "ai_mutators.cc", "ai_mutators::class_method_flag_c"): H(obj=0, name=1),
     (_HB + "ai_mutators.cc", "ai_mutators::member_or_attr"): H(obj=0, name=1),
@@ -762,6 +854,30 @@ HELPERS = {
     # event_bus.cc
     (_HB + "event_bus.cc", "event_bus::dispatch_body"): H(obj=2, name=2),
     (_HB + "event_bus.cc", "event_bus::lookup_attr"): H(obj=0, name=1),
+    # field_strength_bindings.cc
+    (_HB + "field_strength_bindings.cc", "fieldstr::host::h::cls"): H(mod=0, name=1),
+    (_HB + "field_strength_bindings.cc", "fieldstr::host::h::globals_of"): H(mod=0),
+    (_HB + "field_strength_bindings.cc", "fieldstr::host::h::module"): H(mod=0),
+    # fire_script_bindings.cc
+    (_HB + "fire_script_bindings.cc", "fire::app_call"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fire::attr"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fire::call0"): H(name=1, gated=True),
+    (_HB + "fire_script_bindings.cc", "fire::call1"): H(name=1, gated=True),
+    (_HB + "fire_script_bindings.cc", "fire::exact_float_attr"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fire::global"): H(name=1),
+    (_HB + "fire_script_bindings.cc", "fire::host::h::globals_of"): H(mod=0),
+    (_HB + "fire_script_bindings.cc", "fire::method_of"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fire::ncall"): H(name=1, gated=True),
+    (_HB + "fire_script_bindings.cc", "fire::ps"): H(name=1),
+    (_HB + "fire_script_bindings.cc", "fire::read_attr_point"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "firesync::attr"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "firesync::call0"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "firesync::host::h::cls"): H(mod=0, name=1),
+    (_HB + "fire_script_bindings.cc", "firesync::lookup"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fireupd::ao_global"): H(name=1, module='?'),
+    (_HB + "fire_script_bindings.cc", "fireupd::attr_of"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fireupd::getattr"): H(obj=0, name=1),
+    (_HB + "fire_script_bindings.cc", "fireupd::mod_attr"): H(obj=0, name=1),
     # getters_internal.h
     (_HB + "getters_internal.h", "method_getters::detail::calls_own_fixed"): H(obj=0, name=2, gated=True),
     (_HB + "getters_internal.h", "method_getters::detail::decide"): H(obj=0, name=1),
@@ -779,41 +895,9 @@ HELPERS = {
     (_HB + "hit_present.cc", "hit_present::call"): H(mod=0, name=0),
     (_HB + "hit_present.cc", "hit_present::lookup"): H(mod=0, name=0),
     (_HB + "hit_present.cc", "hit_present::tunable"): H(name=0, module='?'),
-    # host_bindings.cc
-    (_HB + "host_bindings.cc", "avoid::float_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fieldstr::host::h::cls"): H(mod=0, name=1),
-    (_HB + "host_bindings.cc", "fieldstr::host::h::globals_of"): H(mod=0),
-    (_HB + "host_bindings.cc", "fieldstr::host::h::module"): H(mod=0),
-    (_HB + "host_bindings.cc", "fire::app_call"): H(obj=0, name=1),
-    # THE SDK ROUTES (T20 slice 20-Z2 A4, k1_sdk_routes.h): the glue's
-    # attribute call and hasattr under Option A (resolve_native first, the
-    # attribute only for an object no App class declares the name on).
-    (_HB + "host_bindings.cc", "k1session::fixed_call"): H(name=1, gated=True),
-    (_HB + "host_bindings.cc", "k1session::has_attr"): H(obj=0, name=1, gated=True),
-    (_HB + "host_bindings.cc", "fire::attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fire::call0"): H(name=1, gated=True),
-    (_HB + "host_bindings.cc", "fire::call1"): H(name=1, gated=True),
-    (_HB + "host_bindings.cc", "fire::exact_float_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fire::global"): H(name=1),
-    (_HB + "host_bindings.cc", "fire::host::h::globals_of"): H(mod=0),
-    (_HB + "host_bindings.cc", "fire::method_of"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fire::ncall"): H(name=1, gated=True),
-    (_HB + "host_bindings.cc", "fire::ps"): H(name=1),
-    (_HB + "host_bindings.cc", "fire::read_attr_point"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "firesync::attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "firesync::call0"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "firesync::host::h::cls"): H(mod=0, name=1),
-    (_HB + "host_bindings.cc", "firesync::lookup"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fireupd::ao_global"): H(name=1, module='?'),
-    (_HB + "host_bindings.cc", "fireupd::attr_of"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fireupd::getattr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fireupd::mod_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "ppentry::call_on_class"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "ppentry::ncall"): H(name=2, gated=True),
-    (_HB + "host_bindings.cc", "ppentry::sdk_call"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "proxnear::call_planet"): H(name=0),
-    (_HB + "host_bindings.cc", "proxnear::list_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "rating::app_call"): H(obj=0, name=1),
+    # moved out of host_bindings.cc before Task 3: kernel_session.cc,
+    # set_frames.cc, mirror_globals.cc, class_facts.cc, kernel_drivers.cc,
+    # pyhelp.h
     (_HB + "kernel_session.cc", "kernel_session::call_global"): H(name=1, module='?'),
     # set_frames.cc (T20 slice 20-I3b): `o.name` of engine Python data (a
     # frame, a map, a body, a Profile and its rows), the deleted Python's
@@ -838,16 +922,21 @@ HELPERS = {
     (_HB + "kernel_drivers.cc", "kernel_drivers::mod_attr"): H(mod=0, name=1),
     (_HB + "pyhelp.h", "pyhelp::global"): H(name=1, module='?'),
     (_HB + "pyhelp.h", "pyhelp::lookup_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "rating::attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "rating::call1"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "rating::ncall0"): H(name=2, gated=True),
-    (_HB + "host_bindings.cc", "rating::ncall1"): H(name=2, gated=True),
-    (_HB + "host_bindings.cc", "rating::number_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "startfire::attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "startfire::gate"): H(name=0),
-    (_HB + "host_bindings.cc", "startfire::has"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "startfire::host::h::globals_of"): H(mod=0),
-    (_HB + "host_bindings.cc", "startfire::method"): H(name=1),
+    # k1_session_bindings.cc
+    # THE SDK ROUTES (T20 slice 20-Z2 A4, k1_sdk_routes.h): the glue's
+    # attribute call and hasattr under Option A (resolve_native first, the
+    # attribute only for an object no App class declares the name on).
+    (_HB + "k1_session_bindings.cc", "k1session::fixed_call"): H(name=1, gated=True),
+    (_HB + "k1_session_bindings.cc", "k1session::has_attr"): H(obj=0, name=1, gated=True),
+    (_HB + "k1_session_bindings.cc", "startfire::attr"): H(obj=0, name=1),
+    # (Slice 3.0 fix round 1) its `global(host().ws_d, name)` is pyhelp::global
+    # (startfire's `using pyhelp::global;`): a name read off weapon_subsystems'
+    # globals, a module the guard cannot name. The scanner read fire::global
+    # until it resolved unqualified calls by namespace.
+    (_HB + "k1_session_bindings.cc", "startfire::gate"): H(name=0, module='?'),
+    (_HB + "k1_session_bindings.cc", "startfire::has"): H(obj=0, name=1),
+    (_HB + "k1_session_bindings.cc", "startfire::host::h::globals_of"): H(mod=0),
+    (_HB + "k1_session_bindings.cc", "startfire::method"): H(name=1),
     # method_getters.cc
     (_HB + "method_getters.cc", "method_getters::dict_ok"): H(obj=0, name=0),
     (_HB + "method_getters.cc", "method_getters::from_dict"): H(obj=0, name=0),
@@ -873,6 +962,10 @@ HELPERS = {
     (_HB + "particle_records.cc", "particles::class_from"): H(mod=0, name=1),
     (_HB + "particle_records.cc", "particles::has_attr"): H(obj=0, name=1),
     (_HB + "particle_records.cc", "particles::lookup_attr"): H(obj=0, name=1),
+    # preprocessor_entry_bindings.cc
+    (_HB + "preprocessor_entry_bindings.cc", "ppentry::call_on_class"): H(obj=0, name=1),
+    (_HB + "preprocessor_entry_bindings.cc", "ppentry::ncall"): H(name=2, gated=True),
+    (_HB + "preprocessor_entry_bindings.cc", "ppentry::sdk_call"): H(obj=0, name=1),
     # promotion_native.cc
     (_HB + "promotion_native.cc", "promotion_native::call"): H(name=1, gated=True),
     (_HB + "promotion_native.cc", "promotion_native::call_attr"): H(obj=0, name=1),
@@ -882,6 +975,9 @@ HELPERS = {
     (_HB + "properties_native.cc", "properties::lazy_attr"): H(mod=1, name=2),
     # proximity_pass.cc
     (_HB + "proximity_pass.cc", "proxpass::lookup_attr"): H(obj=0, name=1),
+    # proximity_query_bindings.cc
+    (_HB + "proximity_query_bindings.cc", "proxnear::call_planet"): H(name=0),
+    (_HB + "proximity_query_bindings.cc", "proxnear::list_attr"): H(obj=0, name=1),
     # radiation_chunk.cc
     (_HB + "radiation_chunk.cc", "radiation_chunk::call"): H(name=1, gated=True),
     (_HB + "radiation_chunk.cc", "radiation_chunk::call_attr"): H(obj=0, name=1),
@@ -1214,40 +1310,41 @@ ALLOW = {
     # delegate / are gone)
     (_HB + "sensor_queries.cc", "sensor_queries::drift_now"): (("GetGameTime",), _CLOCK),
     (_HB + "sensor_queries.cc", "sensor_queries::occ_now"): (("GetGameTime",), _CLOCK),
-    # host_bindings.cc: the native SDK-script stand-ins (OD-C8) and their clocks (OD-C7)
-    (_HB + "host_bindings.cc", "avoid::filtered_live"): (("IsTypeOf",), _SDK),
+    # host_bindings.cc and its split files: the native SDK-script stand-ins (OD-C8)
+    # and their clocks (OD-C7)
+    (_HB + "ai_memo_bindings.cc", "avoid::filtered_live"): (("IsTypeOf",), _SDK),
     (_HB + "kernel_session.cc", "kernel_session::weapons_now"): (("GetGameTime",), _CLOCK),
-    (_HB + "host_bindings.cc", "k1session::system_ships"): (("GetParentShip",), _SDK),
-    (_HB + "host_bindings.cc", "startfire::base_python"): (
+    (_HB + "k1_session_bindings.cc", "k1session::system_ships"): (("GetParentShip",), _SDK),
+    (_HB + "k1_session_bindings.cc", "startfire::base_python"): (
         ("GetParentShip", "_can_engage"), _SDK),
-    (_HB + "host_bindings.cc", "startfire::fallback"): (
+    (_HB + "k1_session_bindings.cc", "startfire::fallback"): (
         ("GetCurrentAmmoType", "GetAvailable"), _SDK),
-    (_HB + "host_bindings.cc", "fire::get_target"): (("ObjectClass_GetObject",), _SDK),
-    (_HB + "host_bindings.cc", "fire::predict_after_cast"): (
+    (_HB + "fire_script_bindings.cc", "fire::get_target"): (("ObjectClass_GetObject",), _SDK),
+    (_HB + "fire_script_bindings.cc", "fire::predict_after_cast"): (
         ("Add",), "python callee: TGPoint3.Add (engine/appc/math.py); the name collides with "
                   "TimeSliceProcessManager.Add"),
-    (_HB + "host_bindings.cc", "fire::predict_after_ship"): (("PhysicsObjectClass_Cast",), _SDK),
-    (_HB + "host_bindings.cc", "fire::predict_target_location"): (
+    (_HB + "fire_script_bindings.cc", "fire::predict_after_ship"): (("PhysicsObjectClass_Cast",), _SDK),
+    (_HB + "fire_script_bindings.cc", "fire::predict_target_location"): (
         ("PhysicsObjectClass_Cast",), _SDK),
-    (_HB + "host_bindings.cc", "fire::child_targets"): (("GetNumChildSubsystems",), _SDK),
-    (_HB + "host_bindings.cc", "fire::rate_subsystem"): (("IsHittableFromLocation",), _SDK),
-    (_HB + "host_bindings.cc", "fire::choose_by_rating"): (
+    (_HB + "fire_script_bindings.cc", "fire::child_targets"): (("GetNumChildSubsystems",), _SDK),
+    (_HB + "fire_script_bindings.cc", "fire::rate_subsystem"): (("IsHittableFromLocation",), _SDK),
+    (_HB + "fire_script_bindings.cc", "fire::choose_by_rating"): (
         ("keys",), "python callee: dict.keys of dTargetSubsystemRating (the name is also a "
                    "host export)"),
-    (_HB + "host_bindings.cc", "fireupd::call_base"): (("Update",), _SDK),
-    (_HB + "host_bindings.cc", "ppentry::names"): (
+    (_HB + "fire_script_bindings.cc", "fireupd::call_base"): (("Update",), _SDK),
+    (_HB + "preprocessor_entry_bindings.cc", "ppentry::names"): (
         ("count",), "python callee: a Python module's `count` function (the name collides "
                     "with TimeSliceProcessManager.count)"),
-    (_HB + "host_bindings.cc", "firesync::in_subsystems"): (
+    (_HB + "fire_script_bindings.cc", "firesync::in_subsystems"): (
         ("GetSubsystems",), "fallback: the target is no ShipClass (is_a(target, "
                             "h.ShipClass) false; plan §1.2 (iii) target helpers)"),
-    (_HB + "host_bindings.cc", "firesync::belongs_to"): (
+    (_HB + "fire_script_bindings.cc", "firesync::belongs_to"): (
         ("_climb_to_ship",), "fallback: a getattr probe after the native climb_to_ship "
                              "(plan §1.2 (iii) target helpers)"),
-    (_HB + "host_bindings.cc", "firesync::get_target"): (
+    (_HB + "fire_script_bindings.cc", "firesync::get_target"): (
         ("GetTarget",), "fallback: the ship is no ShipClass (ship_class false; plan §1.2 "
                         "(iii) target helpers)"),
-    (_HB + "host_bindings.cc", "firesync::sync"): (
+    (_HB + "fire_script_bindings.cc", "firesync::sync"): (
         ("GetShip", "SetTargetSubsystem", "GetTargetSubsystem"),
         "fallback: pCodeAI is no AI (is_a(code_ai, h.AI) false) / the ship is no ShipClass "
         "(ship_class false) / a getattr probe of the setter (plan §1.2 (iii) target helpers)"),
@@ -1482,13 +1579,13 @@ UNRESOLVED_ALLOW = {
         ("g_ship_dict.name_str",), "the instance-dict field name (data attribute)"),
     (_HB + "getters_rows.cc", "method_getters::detail::is_doing_in_system_warp"): (
         ("get",), "dict.get on the instance dict"),
-    (_HB + "host_bindings.cc", "rating::rate"): (
+    (_HB + "ai_memo_bindings.cc", "rating::rate"): (
         ("h.s_weights[i]",), "SelectTarget's rating weight attributes (data)"),
-    (_HB + "host_bindings.cc", "fire::exact_matrix"): (
+    (_HB + "fire_script_bindings.cc", "fire::exact_matrix"): (
         ("h.s_m[i]",), "TGMatrix3's element attributes (data)"),
-    (_HB + "host_bindings.cc", "fire::vec_op"): (
+    (_HB + "fire_script_bindings.cc", "fire::vec_op"): (
         ("op_name(op)",), "TGPoint3's Add / Subtract / Scale by op (engine Python math)"),
-    (_HB + "host_bindings.cc", "fire::rate_subsystem"): (
+    (_HB + "fire_script_bindings.cc", "fire::rate_subsystem"): (
         ("h.s_ct_rows[i]",), "the CT_ class constants FireScript rates (module attributes)"),
     (_HB + "method_getters.cc", "method_getters::trampoline"): (
         ("g_slots[N]",), "a SLOT row's attribute (the getter pool, method_getters.cc)"),

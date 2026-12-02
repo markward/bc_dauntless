@@ -1,6 +1,6 @@
 """The stock verdict's native memo (phase 6 AI part 2, Task 4 fix round 1;
 engine/appc/ai_native.py's preprocessor_is_stock, native/src/host/
-host_bindings.cc's `stockmemo`).
+ai_memo_bindings.cc's `stockmemo`).
 
 preprocessor_is_stock is the only place the stock rule is written. Its
 verdict for a class is decided in Python once per class VERSION: the host

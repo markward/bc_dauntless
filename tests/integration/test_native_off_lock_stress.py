@@ -28,7 +28,7 @@ with the same seeds:
   pushers below.) A pusher whose write raises is recorded (`failed`) and
   fails the test: a __del__ swallows its error.
   The switch interval is shortened so the thread takes the GIL
-  at every compute release, and the GIL probe (host_bindings.cc GilProbe)
+  at every compute release, and the GIL probe (compute_release.h GilProbe)
   holds the tick's first compute call until the thread has stepped: it
   provably runs Python while a kernel computes with the GIL released.
 

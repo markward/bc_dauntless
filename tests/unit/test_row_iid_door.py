@@ -184,8 +184,9 @@ def test_a_key_without_a_row_is_kept_and_written_nowhere():
 
 
 def test_a_subclass_of_instance_id_reads_as_one():
-    """K2's rule is isinstance (host_bindings.cc combat_k2_begin): the row
-    agrees, so a subclass is packed, not -2."""
+    """K2's rule is isinstance (combat_k2_begin, k2_beam_bindings.cc; its
+    body kbind's, kernel_bindings.cc): the row agrees, so a subclass is
+    packed, not -2."""
     class _Sub(_h.InstanceId):
         pass
     sub = _Sub()                           # InstanceId() is (0, 0)

@@ -4,7 +4,7 @@ plan Task 2).
 
 The K1 session's system, tractor, entry and run steps, with
 effect_queue.session / session_ended around the run, are one C body
-(host_bindings.cc, namespace k1session): the scenes call
+(k1_session_bindings.cc, namespace k1session): the scenes call
 `_dauntless_host.combat_k1_session_system` / `combat_k1_session_tractor`
 directly, and native_combat's `_k1_entry` and `run_k1` are one-statement
 forwarders. The frozen Python bodies were the reference: each scene's

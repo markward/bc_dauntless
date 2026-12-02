@@ -33,7 +33,7 @@ from engine.appc import ai as ai_mod
 from engine.appc import properties as P
 from engine.appc.objects import DamageableObject
 from engine.appc.ships import ShipClass
-from tests.helpers import isinstance_sites
+from tests.helpers import host_sources, isinstance_sites
 
 # ── THE SOURCE GUARD ────────────────────────────────────────────────────────
 
@@ -95,6 +95,11 @@ ALLOW = {
      'pset.ptr(), set_cls.ptr()'):
         (1, "SetClass is a Python class (its members are its dict's): the roster is "
             "looked up by the set's identity"),
+    (_H + "damage_bindings.cc", "combat_dmg_damage_system", "PyObject_IsInstance",
+     'sub, ship_subsystem'):
+        (1, "the damage chain's fallback after PyObject_TypeCheck said no: the row is "
+            "then looked up by native_base::handle_of(kind), which answers 'no row' for "
+            "an object that is no native subsystem"),
     (_H + "death_native.cc", "add_damage", "PyObject_IsInstance",
      'self, cls'):
         (1, "AddDamage: a ship also gets combat.apply_hit, a Python call"),
@@ -105,46 +110,41 @@ ALLOW = {
     (_H + "event_bus.cc", "dispatch_body", "PyObject_IsInstance",
      'dest, cls'):
         (1, "a destination's ProcessEvent is called by attribute"),
-    (_H + "host_bindings.cc", "combat_dmg_damage_system", "PyObject_IsInstance",
-     'sub, ship_subsystem'):
-        (1, "the damage chain's fallback after PyObject_TypeCheck said no: the row is "
-            "then looked up by native_base::handle_of(kind), which answers 'no row' for "
-            "an object that is no native subsystem"),
-    (_H + "host_bindings.cc", "create_bucket", "is_instance",
+    (_H + "geometry_type_bindings.cc", "resolved_verdict", "PyObject_IsInstance",
+     'obj, c'):
+        (1, "IsTypeOf's verdict: Python's isinstance is the answer"),
+    (_H + "geometry_type_bindings.cc", "subsystem_is_type_of", "PyObject_IsInstance",
+     'obj, target'):
+        (1, "IsTypeOf's verdict: Python's isinstance is the answer"),
+    (_H + "set_index_bindings.cc", "create_bucket", "is_instance",
      'o.ptr(), cls'):
         (1, "a wrapper call: fills a class bucket of the set index by Python's "
             "isinstance (identity keys, no record)"),
-    (_H + "host_bindings.cc", "is_instance", "PyObject_IsInstance",
+    (_H + "set_index_bindings.cc", "is_instance", "PyObject_IsInstance",
      'o, cls'):
         (1, "the set index's class buckets: IsObjectTypeOf membership by Python's "
             "isinstance (identity keys, no record)"),
-    (_H + "host_bindings.cc", "reassess", "is_instance",
+    (_H + "set_index_bindings.cc", "reassess", "is_instance",
      'obj, classes[i].ptr()'):
         (1, "a wrapper call: re-tests one object against the set index's class buckets "
             "(identity keys, no record)"),
-    (_H + "host_bindings.cc", "resolved_verdict", "PyObject_IsInstance",
-     'obj, c'):
-        (1, "IsTypeOf's verdict: Python's isinstance is the answer"),
-    (_H + "host_bindings.cc", "scan", "PyObject_IsInstance",
+    (_H + "ai_memo_bindings.cc", "scan", "PyObject_IsInstance",
      'o, r.physics_cls.ptr()'):
         (1, "NeedToAvoid's physics test: read_velocity checks the real type itself "
             "(torpedoes::is_torpedo / objects::record_of) and else reads the attribute"),
-    (_H + "host_bindings.cc", "subsystem_is_type_of", "PyObject_IsInstance",
-     'obj, target'):
-        (1, "IsTypeOf's verdict: Python's isinstance is the answer"),
-    (_H + "host_bindings.cc", "torpedo_script", "PyObject_IsInstance",
+    (_H + "fire_script_bindings.cc", "torpedo_script", "PyObject_IsInstance",
      'name.ptr(), reinterpret_cast<PyObject*>(&PyUnicode_Type)'):
         (1, "the SDK loader's isinstance(n, str) before import_module(n): a CPython "
             "builtin's Python-level isinstance; no native record"),
-    (_H + "host_bindings.cc", "tractor_start", "PyObject_IsInstance",
+    (_H + "k1_session_bindings.cc", "tractor_start", "PyObject_IsInstance",
      'offset, point_cls.p'):
         (1, "a tractor offset's x / y / z: attribute reads and Python calls only"),
     # THE SDK ROUTES (k1_sdk_routes.h; T20 slice 20-Z2 A4): the deleted
     # k1_fire's isinstance(offset, TGPoint3), as tractor_start's.
-    (_H + "host_bindings.cc", "sdk_fire", "PyObject_IsInstance",
+    (_H + "k1_session_bindings.cc", "sdk_fire", "PyObject_IsInstance",
      'offset, point_cls.p'):
         (1, "a Fire offset's x / y / z: attribute reads and Python calls only"),
-    (_H + "host_bindings.cc", "weapon_too_dangerous", "PyObject_IsInstance",
+    (_H + "fire_script_bindings.cc", "weapon_too_dangerous", "PyObject_IsInstance",
      'name.ptr(), reinterpret_cast<PyObject*>(&PyUnicode_Type)'):
         (1, "the SDK loader's isinstance(n, str) before import_module(n): a CPython "
             "builtin's Python-level isinstance; no native record"),
@@ -391,7 +391,8 @@ def test_every_listed_reason_says_something():
 def test_the_scan_reads_the_host_sources():
     paths = {p.relative_to(isinstance_sites.ROOT).as_posix()
              for p in isinstance_sites.files()}
-    assert _H + "host_bindings.cc" in paths
+    for p in host_sources.paths():   # host_bindings.cc and its split files
+        assert p.relative_to(isinstance_sites.ROOT).as_posix() in paths, p
     assert _H + "native_base.h" in paths
     assert any(p.startswith("native/src/combat/") for p in paths)
 
@@ -414,6 +415,27 @@ def _sites(text, wrappers=frozenset()):
 def _fail(text, allow, wrappers=frozenset()):
     sites, problems = _scan(text, wrappers)
     return _failures(sites, problems, allow, wrappers)
+
+
+def test_a_split_set_wrappers_callers_are_sites_in_any_of_its_files(monkeypatch):
+    """A WRAPPER of the split set (host_sources.SPLIT, Ruling H-28) is
+    matched in every split file: its callers stay sites when a slice moves
+    it away from them. Outside the split set, only in its own file."""
+    monkeypatch.setattr(host_sources, "SPLIT", ("split_a.cc", "split_b.cc"))
+    a, b = host_sources.rel("split_a.cc"), host_sources.rel("split_b.cc")
+    wrappers = {(a, "is_instance")}
+    defined = "bool is_instance(PyObject* o, PyObject* cls) {\n" \
+              "    return PyObject_IsInstance(o, cls) == 1;\n}\n"
+    caller = "int f(PyObject* o) {\n    return is_instance(o, g_cls);\n}\n"
+    sites, problems = isinstance_sites.scan_text(a, defined, wrappers)
+    assert problems == [] and [(s.function, s.call) for s in sites] == [
+        ("is_instance", "PyObject_IsInstance")]
+    sites, problems = isinstance_sites.scan_text(b, caller, wrappers)
+    assert problems == []
+    assert [(s.path, s.line, s.function, s.call, s.args) for s in sites] == [
+        (b, 2, "f", "is_instance", "o, g_cls")]
+    sites, _problems = isinstance_sites.scan_text(_X, caller, wrappers)
+    assert sites == []
 
 
 def test_an_unlisted_site_fails():
