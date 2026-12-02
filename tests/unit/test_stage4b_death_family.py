@@ -39,6 +39,7 @@ from engine.appc import c_getters
 from engine.appc import native_combat as nc
 from engine.appc import objects
 from engine.appc.objects import DamageableObject
+from engine.appc.ships import ShipClass
 from tests.helpers import answer_stream as ans
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
@@ -65,7 +66,6 @@ def _answers(request):
 
 
 def _ship():
-    from engine.appc.ships import ShipClass
     return ShipClass()
 
 
@@ -253,7 +253,6 @@ def test_the_render_feed_sees_each_dying_write():
 # ── the differential, in the four modes ─────────────────────────────────────
 
 def _damageables():
-    from engine.appc.ships import ShipClass
     rock = ShipClass()
     _h._test_set_rock(rock, True)
     return [DamageableObject(), _ship(), rock]

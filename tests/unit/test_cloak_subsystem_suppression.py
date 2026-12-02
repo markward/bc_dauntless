@@ -162,8 +162,9 @@ def test_subsystem_lock_drops_when_target_cloaks_outside_the_bubble():
     sensor_detection.clear_undetectable_player_lock drops the ship-level
     target via SetTarget(None) — but ShipClass.SetTarget keeps the lock on
     a change to no target (it drops it only on a change to a ship it is not
-    on), so nothing else clears the stale subsystem lock either. reconcile_subsystem_lock must catch the target=None case, and
-    that clearing must not leak onto whatever the player targets next.
+    on), so nothing else clears the stale subsystem lock either.
+    reconcile_subsystem_lock must catch the target=None case, and that
+    clearing must not leak onto whatever the player targets next.
     """
     from engine.ui.target_list_view import (
         TargetListView, reconcile_subsystem_lock)
@@ -190,7 +191,7 @@ def test_subsystem_lock_drops_when_target_cloaks_outside_the_bubble():
         enemy.SetTranslateXYZ(0, outside_gu(sensorless_gu()), 0)
         clear_undetectable_player_lock(player)
         assert player.GetTarget() is None
-        assert player.GetTargetSubsystem() is sub  # still dangling, pre-fix
+        assert player.GetTargetSubsystem() is sub  # kept by SetTarget(None)
 
         # Module-level and host-loop-driven: it is a combat rule the weapon
         # aim path reads, so it must not sit behind the panel's 2 Hz poll.

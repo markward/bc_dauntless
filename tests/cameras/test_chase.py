@@ -59,8 +59,8 @@ def test_default_state_matches_bc_chase_framing():
 
     assert CHASE_DEFAULT_POSITION == (0.0, -1.0, 0.1)
     assert (CHASE_MIN_RADII, CHASE_MAX_RADII) == (2.0, 40.0)
-    # BC's authored Distance (CameraModes.Chase, CameraModes.py:12-32).
-    assert CHASE_MIN_RADII <= 4.0 <= CHASE_MAX_RADII
+    # BC's authored Distance, 4.0 (CameraModes.Chase, CameraModes.py:12-32),
+    # lies inside that range.
     assert CHASE_MIN_RADII <= CHASE_DISTANCE_RADII <= CHASE_MAX_RADII
     assert cc.distance        == pytest.approx(CHASE_DISTANCE_RADII)
     assert cc.distance_min    == pytest.approx(2.0)

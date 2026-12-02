@@ -120,7 +120,8 @@ def test_each_delivery_runs_under_the_delivery_context(monkeypatch):
     ship = _ship()
     _h.combat_effect_post(eq.FIRE_SOUND, ship)
     _h.combat_effect_post(eq.SPLASH, ship)
-    _h.combat_effect_post(eq.COND_WATCH, ship.GetSensorSubsystem(), 0, 1.0, 0.5)
+    _h.combat_effect_post(eq.COND_WATCH, ship.GetSensorSubsystem(),
+                          0, 1.0, 0.5)
     assert _h.native_context() is None
     eq.boundary()
     assert [(n, c) for n, c, _ in log] == [
@@ -202,7 +203,8 @@ def test_a_flush_enters_only_the_deliveries(monkeypatch):
     shields = ship.GetShieldSubsystem()
     _h.combat_effect_post(eq.FIRE_SOUND, ship)
     _h.combat_effect_post(eq.SHIELD_CROSS, shields, 2, 0.25, 0.0)
-    _h.combat_effect_post(eq.COND_WATCH, ship.GetSensorSubsystem(), 0, 1.0, 0.5)
+    _h.combat_effect_post(eq.COND_WATCH, ship.GetSensorSubsystem(),
+                          0, 1.0, 0.5)
     _h.combat_effect_post(eq.CLOAK_BEGIN, shields)
     _h.combat_effect_post(eq.RAD_ENV, ship, 0.5, 2.0)
     _h.combat_effect_post_typed(eq.SPLASH, "R", handle_of(ship))
@@ -245,8 +247,10 @@ def test_a_parked_mark_carries_into_the_next_row(monkeypatch):
     assert get_row(handle_of(ship), "obj_deleted") == 1
     assert "_deleted" not in ship.__dict__
     _h.combat_effect_post(eq.SPLASH, ship)
-    _h.combat_effect_post(eq.REPAIR_ADD, ship.GetSensorSubsystem())   # subsystem subject
-    _h.combat_effect_post(eq.NEB_ENV, ship, ship)     # the nebula kinds are never skipped
+    # subsystem subject
+    _h.combat_effect_post(eq.REPAIR_ADD, ship.GetSensorSubsystem())
+    # the nebula kinds are never skipped
+    _h.combat_effect_post(eq.NEB_ENV, ship, ship)
     eq.boundary()
     assert [n for n, _, _ in log] == ["NEB_ENV"]
     assert eq.counts()["skipped_gone"] == 2

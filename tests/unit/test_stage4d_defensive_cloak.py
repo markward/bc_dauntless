@@ -821,7 +821,7 @@ def test_start_and_stop_cloaking_are_unchanged():
     assert [e[:2] for e in _LOG] == [("EVT", "DECLOAK"), ("SFX", "Uncloak")]
 
 
-def test_the_tunables_are_twinned_in_the_header():
+def test_the_tunables_are_the_header_constants():
     """The five tunables, as the step's constants in defensive_cloak.h, keep
     the values the controller was designed with (spec 2026-07-07 cloak
     survival; the Python twins were deleted in hygiene Task 5)."""

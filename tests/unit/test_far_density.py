@@ -226,6 +226,8 @@ def test_profile_belt_carries_belt_noise_dials():
 @pytest.mark.parametrize("a,expected", [
     (0.0, 0.0), (0.5, 0.0), (0.75, 0.5), (1.0, 1.0), (2.0, 1.0)])
 def test_large_ramp_matches_the_native_rule(a, expected):
+    """Runs the test-local reference above; the native rule itself is held
+    to the same points by native/tests/renderer/rock_near_test.cc."""
     assert large_ramp(a, 0.5, 1.0) == pytest.approx(expected)
 
 

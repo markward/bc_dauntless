@@ -93,8 +93,8 @@ def test_whole_death_puff_count_is_bounded():
 
     The RNG is PINNED. Drawing from App.g_kSystemWrapper makes the blast count
     depend on whatever ran before (a zero spacing roll costs no time, so a
-    10 s window can schedule anywhere from ~22 to the cap, DEATH_MAX_BLASTS), which is a
-    property of the test order rather than of this code.
+    10 s window can schedule anywhere from ~22 to the cap, DEATH_MAX_BLASTS),
+    which is a property of the test order rather than of this code.
     """
     mid = lambda n: n // 2                     # spacing 0.3 s, 3 puffs a blast
     _begin(FakeShip(), 10.0, rand=mid)

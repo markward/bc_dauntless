@@ -137,7 +137,6 @@ def test_the_detonate_observer_stands_in_for_each_drain_detonation(rig):
     detonation is ``fn(ship, ship_instances, body)`` in place of the C
     detonate, in drain order; ``body(ship, ship_instances)`` runs the real
     one. Not calling it suppresses the detonation (an intercept)."""
-    import _dauntless_host as _h
     seen = []
 
     def observer(ship, ship_instances, body):

@@ -805,7 +805,7 @@ def _armed_parts():
     art_members.set_leaf(ship, "birdofprey")
     h = nc._h.handle_of(ship)
     _armed_parts.ship, _armed_parts.h = ship, h   # released at the test's end
-    _h.part_resolve_stale([ship])            # stamped, swept
+    _h.part_resolve_stale([ship])                 # stamped, swept
     _h.test_part_state(set_slot_names={h: ("armed",)}, add_pending=h)
     st = _h.test_part_state()
     assert h in st["pending"] and st["leafed"][h] is ship

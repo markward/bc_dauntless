@@ -512,7 +512,7 @@ def test_a_session_started_by_a_delivery_defers_then_delivers_nested(
             with eq.session():
                 assert eq.deferring()
                 _post_native(eq.FIRE_SOUND, handle_of(b))
-                _h.combat_effect_post(eq.FIRE_SOUND, d)       # Python: queued too
+                _h.combat_effect_post(eq.FIRE_SOUND, d)  # Python: queued too
                 assert len(log) == 1        # nothing delivered mid-session
     hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():

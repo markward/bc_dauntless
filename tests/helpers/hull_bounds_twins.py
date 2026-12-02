@@ -7,6 +7,8 @@ hull_spheres_near) over the pieces engine/appc/hull_bounds.py caches and
 pushes; no engine code reads them through Python any more. These are the
 tests' reference: `hull_spheres_world` is the world-frame full set the tests
 hold `hull_spheres_near`'s body-frame cull and `bound_radius` against.
+Twin-only: no test holds `hull_spheres_near` here against the C port, and
+`bound_radius` has no C counterpart (dead logic: it goes with its tests).
 
 `bound_radius` memoised its unscaled answer on the ship (and
 cache_hull_bound_spheres dropped that memo on a re-cache). Here it computes

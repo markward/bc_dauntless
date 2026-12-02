@@ -19,6 +19,9 @@ hull on the long axis:
 
 Facing SELECTION still reads the hull point; moving it to the entry point is a
 gameplay change and lands separately.
+
+The entry tests here run the Python twin (tests/helpers/combat_geometry_twins);
+the C port is held to it by test_native_beam_geometry.py::test_bubble_matches.
 """
 import math
 

@@ -83,7 +83,7 @@ def _offmain(monkeypatch, fn):
 
 # ── The doors are C ──────────────────────────────────────────────────────────
 
-def test_the_python_writers_are_the_c_doors():
+def test_no_python_writer_is_left_beside_the_c_doors():
     for name in ("_MAIN_WRITES", "_main_writes", "_count_main_write",
                  "_set_on", "_set_on_at_drain", "_write_on", "_set_with",
                  "_set_with_at_drain", "_write_with"):

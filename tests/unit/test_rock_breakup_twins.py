@@ -11,7 +11,7 @@ import _dauntless_host as _h
 
 import App
 from engine.appc.ships import ShipClass_Create
-from engine.rocks import breakup, rock as rock_mod, stats
+from engine.rocks import breakup, death, rock as rock_mod, stats
 from tests.unit.test_rock_class import _make
 from tests.helpers import rock_stats_twins
 
@@ -20,7 +20,6 @@ _SET = "RockTwins"
 
 @pytest.fixture(autouse=True)
 def _fresh():
-    from engine.rocks import death
     death.reset()
     yield
     death.reset()
@@ -58,7 +57,6 @@ def _majors(name, radius):
 
 
 def _break(rock, name):
-    from engine.rocks import death
     pSet = _in_set(rock, name)
     _h.rock_death_break_up_body(rock, pSet, name, None)
     return pSet, death.drain_death_vfx()
@@ -95,8 +93,7 @@ def _base_scaled():
 
 
 def _hull_radius_scaled():
-    from tests.unit.test_rock_class import _make as make
-    rock = make(App.GENUS_ASTEROID)       # base 0: the hull's 0.8
+    rock = _make(App.GENUS_ASTEROID)       # base 0: the hull's 0.8
     rock.SetScale(5.5)
     return rock
 

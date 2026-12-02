@@ -1,6 +1,7 @@
 """The C runtime phase 2 travel contracts' recorder (phase 2, Task 3: r4
-A1-A4, A10 T6-P / T6-F / T6-D; plan docs/superpowers/plans/2026-11-21-c-
-runtime-phase2-native-objects.md). Two fixtures, recorded by
+A1-A4, A10 T6-P / T6-F; T6-D's dash fixture is dropped, below; plan
+docs/superpowers/plans/2026-11-21-c-runtime-phase2-native-objects.md).
+Two fixtures, recorded by
 ``python -m tests.helpers.p2_travel_scenes --record``:
 
 * ``p2_warp_path_vectors.json.gz`` (:data:`PATH_CASES`): the pure planner
@@ -31,9 +32,10 @@ runtime-phase2-native-objects.md). Two fixtures, recorded by
   stop-and-callout).
 
 The shipped system maps are not read here: a map edit must not need a
-re-record (Mark 2026-12-02). So no flight crosses a mapped system's
-regions, and the player's dash (which flies only a mapped system) is not
-held by a fixture here.
+re-record (Mark 2026-12-01 for the path cases, 2026-12-02 for the flight
+and dash cases). So no flight crosses a mapped system's regions, and the
+player's dash, whose six recorded cases all flew the shipped Ona regions,
+is not held by a fixture here.
 
 SEAMS -- BINDING on Task 15: the flight recorder reads the ship's
 ``_insystem_warp_transit`` (state probe) for the flight object and its

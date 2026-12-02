@@ -57,7 +57,7 @@ def retire_previous_side():
     # event wrappers among them, and through them the conditions); the
     # per-test reset clears it too.
     obj_ids.strong_clear()
-    _h.ids_clear_weak()        # the conditions' native id entries too (B6)
+    _h.ids_clear_weak()  # the conditions' native id entries too (B6)
     side_counter = obj_ids.COUNTER.next
     obj_ids.COUNTER.next = 10 ** 9
     try:

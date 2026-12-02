@@ -114,7 +114,7 @@ def _unposed(sub, ship):
 
 def _python_mount(sub, ship):
     want = ma.world(sub, ship)
-    assert _hx(want) != _hx(_unposed(sub, ship))     # the pose moves it
+    assert _hx(want) != _hx(_unposed(sub, ship))  # the pose moves it
     return want
 
 

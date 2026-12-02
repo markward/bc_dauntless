@@ -165,8 +165,6 @@ _VALUES = {"near": True, "far": True, "pending": (3.0, True), "concealed_since":
            "scanned_at": 3.0, "shown_real": True}
 
 
-
-
 def _fill(obj):
     for t in _TABLES:
         _put(t, obj, _VALUES[t])

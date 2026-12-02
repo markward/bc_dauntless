@@ -529,7 +529,9 @@ def runs():
     16-ship run -- leafed, their part slots pending, in no list -- and the
     large run measured the small run's leftovers, not its own fleet (Stage
     4d Task 8). A fresh world dropping them left them to the cyclic
-    collector, which freed them inside the large run's window."""
+    collector, which freed them inside the large run's window. After the
+    runs, the last run's sets are deleted too (the tests read only the
+    probes), so no set outlives the module (hygiene 5B D7)."""
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     conftest._reset_leakable_engine_globals()
     mp = pytest.MonkeyPatch()

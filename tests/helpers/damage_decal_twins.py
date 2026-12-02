@@ -1,6 +1,10 @@
 """The decal mappings the hit-present path makes natively
 (native/src/host/hit_present.cc), kept as the tests' independent reference
 (moved out of engine/appc/damage_decals.py in hygiene Task 5, unchanged).
+
+Twin-only: no test holds these against the C. test_damage_decals.py checks
+the twins alone, and test_decal_emission.py checks only that the C path's
+intensity lies in (0, 1].
 """
 from engine.appc.damage_decals import (
     INTENSITY_REFERENCE_DAMAGE, WEAPON_CLASS_HEAT_GLOW, WEAPON_CLASS_SCORCH,

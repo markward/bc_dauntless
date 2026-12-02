@@ -11,7 +11,6 @@ import random
 import pytest
 
 import App
-import _dauntless_host
 import _dauntless_host as _h
 from engine.appc import collisions, warp_state
 from engine.core.loop import GameLoop
@@ -58,7 +57,7 @@ def world(monkeypatch):
     # are the AI's own draws (update cadences, avoidance and warp-direction
     # searches), from the shim's unseeded system wrapper: seed it too, or
     # the run depends on what every earlier test drew.
-    _dauntless_host.shuttle_set_rng(random.Random(1701))
+    _h.shuttle_set_rng(random.Random(1701))
     App.g_kSystemWrapper.SetRandomSeed(1701)
     player = _place_player("Starbase12")
     yield player
@@ -541,7 +540,7 @@ def test_an_arriving_shuttle_enters_the_bay_and_docks(world):
     _arrive_home(s)
     seen = set()
     took = _sim(300.0, until=lambda: s.phase is ss.Phase.DOCKED,
-                each=lambda _h: seen.add(s.phase))
+                each=lambda _hits: seen.add(s.phase))
     assert took is not None, sorted(p.name for p in seen)
     assert ss.Phase.ENTERING in seen
     assert s.ship.GetContainingSet() is None
@@ -658,7 +657,7 @@ def test_player_docking_pushes_a_shuttle_and_it_recovers(world, capsys):
     # pushed shuttle goes back out to its clearance point and holds there.
     assert _h.shuttle_player_owns_bay()
     seen = []
-    _sim(90.0, each=lambda _h: seen.append(s.phase))
+    _sim(90.0, each=lambda _hits: seen.append(s.phase))
     assert ss.Phase.APPROACHING in seen
     assert ss.Phase.ENTERING not in seen
     _assert_holding(s)
@@ -666,7 +665,7 @@ def test_player_docking_pushes_a_shuttle_and_it_recovers(world, capsys):
     _to_player_start(world)
     seen.clear()
     took = _sim(300.0, until=lambda: s.phase is ss.Phase.DOCKED,
-                each=lambda _h: seen.append(s.phase))
+                each=lambda _hits: seen.append(s.phase))
     assert took is not None, sorted({p.name for p in seen})
     assert ss.Phase.ENTERING in seen
     assert "[shuttles]" not in capsys.readouterr().out
@@ -776,12 +775,12 @@ def test_an_approaching_shuttle_holds_until_the_bay_is_free(world, bay_flag):
     s = ss.roster()[0]
     _arrive_home(s)
     seen = set()
-    _sim(120.0, each=lambda _h: seen.add(s.phase))
+    _sim(120.0, each=lambda _hits: seen.add(s.phase))
     assert ss.Phase.ENTERING not in seen
     _assert_holding(s)
     bay_flag[0] = False
     took = _sim(300.0, until=lambda: s.phase is ss.Phase.DOCKED,
-                each=lambda _h: seen.add(s.phase))
+                each=lambda _hits: seen.add(s.phase))
     assert took is not None
     assert ss.Phase.ENTERING in seen
 
@@ -825,7 +824,8 @@ def test_one_shuttle_in_the_bay_at_a_time(world):
     b.timer = 0.0                       # due while `a` enters
     pairs = []
     assert _sim(300.0, until=lambda: b.phase is ss.Phase.UNDOCKING,
-                each=lambda _h: pairs.append((a.phase, b.phase))) is not None
+                each=lambda _hits: pairs.append((a.phase, b.phase))
+                ) is not None
     # `b` stayed docked all the time `a` was entering, and launched only
     # once `a` had docked (on that very tick).
     assert ss.Phase.ENTERING in {pa for pa, _pb in pairs}
@@ -837,7 +837,7 @@ def test_one_shuttle_in_the_bay_at_a_time(world):
     _arrive_home(a)
     both = []
 
-    def watch(_h):
+    def watch(_hits):
         both.append((a.phase, b.phase))
     assert _sim(300.0, until=lambda: b.phase is not ss.Phase.UNDOCKING,
                 each=watch) is not None
@@ -963,12 +963,12 @@ def test_the_dock_is_chosen_at_random(world):
         chosen.append(s.dock_name)
     assert set(chosen) == {"Dry Dock", "Dry Dock3"}
     # The service's own Random: the same seed, the same choices.
-    _dauntless_host.shuttle_set_rng(random.Random(7))
+    _h.shuttle_set_rng(random.Random(7))
     first = []
     for _ in range(10):
         _arrive_far(s)
         first.append(s.dock_name)
-    _dauntless_host.shuttle_set_rng(random.Random(7))
+    _h.shuttle_set_rng(random.Random(7))
     again = []
     for _ in range(10):
         _arrive_far(s)
@@ -1178,7 +1178,7 @@ def test_a_shuttle_held_still_counts_no_turns(world):
     dock = _far().GetObject(s.dock_name)
     state = {"prev": None, "swept": 0.0}
 
-    def watch(_h):
+    def watch(_hits):
         ang, state["prev"] = _swept(state["prev"], s.ship, dock)
         state["swept"] += ang
     _sim(30.0, each=watch)
@@ -1196,7 +1196,7 @@ def test_warps_back_to_starbase_12(world):
     far_lane = _far().GetObject(_h.shuttle_lane_name(s))
     seen, closest = set(), [1e9]
 
-    def watch(_h):
+    def watch(_hits):
         seen.add(s.phase)
         if s.ship.GetContainingSet() is _far():
             closest[0] = min(closest[0], _dist(s.ship, far_lane))
@@ -1715,7 +1715,7 @@ def test_a_held_arrival_enters_before_a_due_launch(world):
     due.timer = 0.0
     order = []
 
-    def watch(_h):
+    def watch(_hits):
         for s in (arrival, due):
             step = (s.name, s.phase)
             if s.phase in (ss.Phase.ENTERING, ss.Phase.UNDOCKING) \
@@ -1749,7 +1749,7 @@ def test_held_arrivals_enter_in_the_order_they_began_holding(world, bay_flag):
     bay_flag[0] = False
     order = []
 
-    def watch(_h):
+    def watch(_hits):
         for s in (first, later):
             if s.phase is ss.Phase.ENTERING and s.name not in order:
                 order.append(s.name)
@@ -1806,7 +1806,7 @@ def test_a_shuttle_pushed_while_undocking_goes_on_its_way(world):
     assert _dist(world, entry) < 1.0
     closest, seen = [1e9], []
 
-    def watch(_h):
+    def watch(_hits):
         seen.append(s.phase)
         if s.ship.GetContainingSet() is _home():
             closest[0] = min(closest[0], _dist(s.ship, world))
@@ -1847,7 +1847,7 @@ def test_a_shuttle_pushed_behind_the_station_goes_round_it(world):
     assert behind > 0.0, "the push left the station behind the shuttle"
     closest = [1e9]
 
-    def watch(_h):
+    def watch(_hits):
         if s.ship.GetContainingSet() is _home():
             closest[0] = min(closest[0], _dist(s.ship, world))
     took = _sim(300.0, until=lambda: s.phase is ss.Phase.WARPING_OUT,
@@ -2142,7 +2142,7 @@ def test_the_target_dock_is_out_of_avoidance_on_the_docks_legs(world):
     dock = _far().GetObject(s.dock_name)
     masked = []
 
-    def watch(_h):
+    def watch(_hits):
         masked.append((s.phase, dock.GetObjID() in
                        collision_state.disabled_ids(s.ship)))
     assert _sim(120.0, until=lambda: s.phase is ss.Phase.CIRCLING,

@@ -3,7 +3,8 @@ runtime phase 2 T19b S7c; Ruling T19b-2 D7-7, Ruling OVR-6's shape).
 
 The shuttle service is C (native/src/host/shuttle_native.h): a C leg enters
 a phase through the C body, and no Python name stands in front of a step
-to patch. A test that must see a step's calls installs a spy here: the TEST-ONLY C step observer
+to patch. A test that must see a step's calls installs a spy here: the
+TEST-ONLY C step observer
 (``_dauntless_host.shuttle_set_step_observer``) hands each call of a named
 step (C's and the binding's alike) to the spies registered for that step,
 with the tuple of arguments the step's body takes.

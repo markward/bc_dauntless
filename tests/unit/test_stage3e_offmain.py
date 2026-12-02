@@ -282,8 +282,8 @@ def _ship_scene():
 # calls the binding set_index_write_contacts, and an off-main door's
 # write is a native record, test_a_deferred_set_row_reads_the_state_at_
 # the_drain.)
-# (push_set_frame is not here: a mod thread's AddSet reaches it, so it
-# is queued, test_push_set_frame_is_queued_off_the_main_thread.)
+# (push_set_frame was never in the list: a mod thread's AddSet reaches
+# it, so it is queued, test_push_set_frame_is_queued_off_the_main_thread.)
 # push_property is gone (C runtime phase 2 Task 7): a property
 # template's C setters write its record at the call (properties_native.h).
 # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
@@ -303,7 +303,6 @@ def _ship_scene():
 # the main thread first --
 # tests/unit/test_kernel_drivers_native.py
 # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
-
 
 
 def _frames_row(pSet):

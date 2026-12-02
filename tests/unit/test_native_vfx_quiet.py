@@ -59,13 +59,11 @@ def test_the_per_frame_entry_points_are_c_bindings():
     for fn in (hit_vfx.spawn, hit_vfx.update_ages, hit_vfx.reset,
                shockwaves.spawn, shockwaves.advance, shockwaves.reset,
                warp_in_flash.advance, warp_in_flash.reset,
-               _h.warp_in_flash_spawned_count,
                explosion_lights.register, explosion_lights.register_at,
                explosion_lights.advance, explosion_lights.reset,
                _h.camera_shake_apply_kick, camera_shake.update,
                camera_shake.perturb, camera_shake.reset,
-               _h.camera_shake_energy, camera_shake.enabled,
-               camera_shake.set_enabled):
+               camera_shake.enabled, camera_shake.set_enabled):
         assert type(fn) is builtin, fn
 
 

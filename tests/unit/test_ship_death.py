@@ -793,7 +793,7 @@ def test_death_explosion_tuning_matches_bc(monkeypatch):
     # and tests/unit/test_death_cascade_fireball.py.
     assert d["emit_life"] == death_cascade.PUFF_LIFE
 
-    size = radius * _h.DEATH_BLAST_SIZE_FRACTION          # BC: fRadius / 4
+    size = radius * _h.DEATH_BLAST_SIZE_FRACTION  # BC: fRadius / 4
     assert size == 2.0
     # BC's authored curve: 0.1, 0.5, 1.6, 2.0 times fSize.
     assert [v for _t, v in d["size_keys"]] == pytest.approx(

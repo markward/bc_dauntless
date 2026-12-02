@@ -395,7 +395,7 @@ def test_unregistered_referent_is_unrepresentable_not_none():
     ship = App.ShipClass_Create("Faked")
     ship_members.put(ship, _sensor_subsystem=_FakeSensors())
     assert _dump(ship)["_sensor_subsystem"] == -2
-    ship_members.put(ship, _sensor_subsystem=object())           # no __dict__ at all
+    ship_members.put(ship, _sensor_subsystem=object())  # no __dict__ at all
     assert _dump(ship)["_sensor_subsystem"] == -2
     ship_members.put(ship, _sensor_subsystem=None)
     assert _dump(ship)["_sensor_subsystem"] == -1
