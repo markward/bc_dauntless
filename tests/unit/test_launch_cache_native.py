@@ -30,6 +30,7 @@ from tests.helpers import driver_hooks  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from tests.helpers.launch_states import (  # noqa: E402
     LAUNCH_CACHED, LAUNCH_UNCACHED, LAUNCH_UNRESOLVED)
+from tests.helpers import main_thread  # noqa: E402
 
 PHOTON = "Tactical.Projectiles.PhotonTorpedo"
 DISRUPTOR = "Tactical.Projectiles.PulseDisruptor"
@@ -210,15 +211,12 @@ LAUNCH_DOORS = [
 def test_a_launch_door_checks_the_thread_before_configure(door, call):
     """No launch door has a configure check (the Python had none); off the
     main thread and unconfigured, each names the thread, first."""
-    import threading
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^%s: off the main thread" % door):
             call()
-    finally:
-        _h.test_set_main_ident(None)
 
 
 # ── CC-5: the window is closed first ────────────────────────────────────────

@@ -13,7 +13,6 @@ are held to them, over values that differ from class to class (a fact read
 from the wrong source, or never written, cannot match by coincidence)."""
 import gc
 import sys
-import threading
 import weakref
 
 import pytest
@@ -28,6 +27,7 @@ from tests.helpers import art_members
 from tests.helpers import sub_members
 
 from tests.helpers import contract_vectors as _cv
+from tests.helpers import main_thread
 
 # Renamed tests replay the cases stored under their old names (no
 # re-record).
@@ -535,16 +535,14 @@ def test_another_thread_s_ask_answers_and_remembers_nothing():
 
     class Local(TractorBeam):
         pass
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         d = _decided()
         assert _h.weapon_kind_of_class(Local) == 7
         assert _h.weapon_kind_of_class(Local) == 7
         # Off the main thread nothing is written, the TEST-ONLY decisions
         # counter included (fix round 1, review X m2).
         assert _decided() == d
-    finally:
-        _h.test_set_main_ident(None)
     d = _decided()
     assert _h.weapon_kind_of_class(Local) == 7
     assert _decided() == d + 1                  # not remembered: decided now
@@ -571,13 +569,11 @@ def test_a_writer_checks_the_thread_before_configure(door):
     call = {"class_facts_write": lambda: _h.class_facts_write(sub, h),
             "class_facts_forget": _h.class_facts_forget}[door]
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^%s: off the main thread" % door):
             call()
-    finally:
-        _h.test_set_main_ident(None)
 
 
 def test_off_the_main_thread_the_write_reads_and_writes_nothing():
@@ -585,12 +581,10 @@ def test_off_the_main_thread_the_write_reads_and_writes_nothing():
     sub, was, _want = _swapped_subsystem()
     nc.reset()                              # the memo empty: a read decides
     d = _decided()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="^class_facts_write: off"):
             _h.class_facts_write(sub, handle_of(sub))
-    finally:
-        _h.test_set_main_ident(None)
     assert _decided() == d
     assert _row_facts(sub)[0] == was
 
@@ -599,12 +593,10 @@ def test_off_the_main_thread_the_forget_keeps_the_memo():
     from engine.appc.weapon_subsystems import PulseWeapon
     _h.weapon_kind_of_class(PulseWeapon)
     d = _decided()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="^class_facts_forget: off"):
             _h.class_facts_forget()
-    finally:
-        _h.test_set_main_ident(None)
     _h.weapon_kind_of_class(PulseWeapon)
     assert _decided() == d                  # still remembered
 

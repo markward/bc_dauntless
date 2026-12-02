@@ -3,7 +3,6 @@
 `obj_iid`, the one write tracked_instances.py's owner doors make (before:
 the generic combat_set_i(h, _fid("obj_iid"), code)). THE MAIN-THREAD RULE
 first, then a released compute's refusal."""
-import threading
 
 import pytest
 
@@ -13,6 +12,7 @@ from _dauntless_host import handle_of
 
 from engine.appc import native_combat as nc
 from engine.core import tracked_instances
+from tests.helpers import main_thread
 
 
 @pytest.fixture(autouse=True)
@@ -73,12 +73,10 @@ def test_a_subsystem_row_s_handle_is_the_mirror_s_value_error():
 def test_off_the_main_thread_nothing_is_written():
     ship = App.ShipClass_Create("Iid Ship")
     _h.object_set_iid(ship, 41)
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="^object_set_iid: off the main thread"):
             _h.object_set_iid(ship, 42)
-    finally:
-        _h.test_set_main_ident(None)
     assert _iid(ship) == 41
 
 
@@ -88,23 +86,19 @@ def test_the_thread_is_checked_before_the_arguments(monkeypatch):
     a handle that is no int -- never its argument's error."""
     from engine.appc.subsystems import HullSubsystem
     hull = HullSubsystem("Iid Hull")
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         for args in ((hull, 1), (0, 2 ** 70), (2 ** 70, 1)):
             with pytest.raises(RuntimeError, match="^object_set_iid: off the main thread"):
                 _h.object_set_iid(*args)
-    finally:
-        _h.test_set_main_ident(None)
 
 
 def test_the_thread_is_checked_before_configure():
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="^object_set_iid: off the main thread"):
             _h.object_set_iid(0, 1)
-    finally:
-        _h.test_set_main_ident(None)
 
 
 def test_the_owner_s_doors_write_through_it(monkeypatch):

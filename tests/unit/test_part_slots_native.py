@@ -8,7 +8,6 @@ the counted-before-configure rule, the weak leafed table, the reads'
 copy-first rule (CPA-66) and the thread check's place."""
 import gc
 import sys
-import threading
 
 import pytest
 
@@ -19,6 +18,7 @@ from _dauntless_host import handle_of
 from engine.appc import native_combat as nc
 from tests.helpers import art_members
 from tests.helpers.fight_vectors import canonical as fv_canonical
+from tests.helpers import main_thread
 
 
 def _leafed(name="Leafed"):
@@ -265,13 +265,11 @@ PART_DOORS = [
 def test_a_part_door_checks_the_thread_before_configure(door, call):
     nc._unconfigure()
     st = _h.test_part_state()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^%s: off the main thread" % door):
             call()
-    finally:
-        _h.test_set_main_ident(None)
     assert _h.test_part_state() == st
 
 
@@ -777,16 +775,14 @@ def test_push_art_detached_writes_the_names_as_strs():
 
 def test_push_art_detached_checks_the_thread_before_its_handle():
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^push_art_detached: off the main thread"):
             _h.part_push_art_detached(object())     # no row: the early out
         with pytest.raises(RuntimeError,
                            match="^push_player: off the main thread"):
             nc.push_player()                        # unconfigured
-    finally:
-        _h.test_set_main_ident(None)
 
 
 # ── THE SWEEP (commit C3) ───────────────────────────────────────────────────
@@ -902,13 +898,11 @@ def test_the_sweep_checks_the_thread_before_its_early_out():
     st = _h.test_part_state()
     assert st["swept"] == st["gen"] and st["pending"] == set()
     _h.part_resolve_stale([])                  # nothing stale: a no-op
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^resolve_stale_part_slots: off the main thread"):
             _h.part_resolve_stale([])
-    finally:
-        _h.test_set_main_ident(None)
 
 
 # ── The part slot's by-name callout position (fix round 1, review Y I-2) ────

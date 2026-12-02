@@ -6,7 +6,6 @@ behaviour is pinned by the K2 dispatch, refusal and differential tests and
 the vectors; this file holds what is the seam's own."""
 import gc
 import sys
-import threading
 import types
 
 import pytest
@@ -23,6 +22,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import once_log
 from tests.helpers import driver_hooks  # noqa: E402
+from tests.helpers import main_thread  # noqa: E402
 
 
 def test_the_engine_names_are_the_native_drivers():
@@ -545,11 +545,9 @@ def _armed_writers(door=None):
     _h.proximity_pass()
     assert _h.proximity_table_rows() is not None
     xf = _h.native_xform_of(_armed_parts.ship)
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:                                       # queued, not written
+    with pytest.MonkeyPatch.context() as mp:   # queued, not written
+        main_thread.off_main(mp)
         _h.transform_set_position(xf[0], xf[1], 1.0, 2.0, 3.0)
-    finally:
-        _h.test_set_main_ident(None)
     _h.sensor_kernel_occ_begin_tick(12.5)
     a, b = _h.handle_of(_armed_facts.ship), _h.handle_of(_armed_marks.ship)
     _armed_writers.latch = (a, b)
@@ -938,7 +936,6 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     session counted, THE LAUNCH CACHE (its caches, its window, its counts)
     as armed, THE STEP STATE (its scan, its roster read, the native serial)
     as held, THE DRAIN's pending free, queued record and bound as armed."""
-    import threading
     # THE COLLISION REFUSALS armed first (a real refused pair and a frame
     # that left a body out; the reset door would zero both; T20 slice
     # 20-J). Its scene's set is deleted before anything below is armed.
@@ -1060,13 +1057,11 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     counts = nc.counts()
     before = (counts["k2_records"], counts["k0_records"]["DONE"],
               counts["k3_runs"], counts["k4_runs"])
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^%s: off the main thread" % door):
             call()
-    finally:
-        _h.test_set_main_ident(None)
     after_writers = _writers_read()
     tractor_calls = _h.combat_compute_take(_h.TIMER_TRACTORS)[1]
     # (Slice 1.2) the window closed, the armed effect entry, row, torpedo
@@ -1387,15 +1382,12 @@ def test_a_feed_door_checks_the_thread_before_configure(door, call):
     """CPA-53: the main-thread check is the FIRST thing a feed door does,
     before even the configure check (render_feeds.h THE FEED CONTEXT):
     off the main thread and unconfigured, it is the thread it names."""
-    import threading
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^%s: off the main thread" % door):
             call()
-    finally:
-        _h.test_set_main_ident(None)
 
 
 def test_the_debug_readers_take_this_frames_view_and_count_nothing(

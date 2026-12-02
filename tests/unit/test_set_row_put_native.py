@@ -6,7 +6,6 @@ THE MAIN-THREAD RULE first, then a released compute's refusal (pinned in
 test_native_motion_kernel.py's
 test_the_new_writer_doors_refuse_during_a_released_compute); every value
 converted and checked before the first write."""
-import threading
 
 import pytest
 
@@ -15,6 +14,7 @@ import _dauntless_host as _h
 from _dauntless_host import handle_of
 
 from engine.appc import native_combat as nc
+from tests.helpers import main_thread
 
 ZERO = (0.0, 0.0, 0.0)
 
@@ -95,23 +95,19 @@ def test_an_object_with_no_set_row_or_a_dead_profile_is_value_error():
 def test_off_the_main_thread_nothing_is_written():
     s = App.SetClass_Create()
     before = _row(s)
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^test_set_row_put: off the main thread"):
             _h.test_set_row_put(s, set_in_manager=1,
                                 frame=(_h.FRAME_UNRESOLVED, ZERO))
-    finally:
-        _h.test_set_main_ident(None)
     assert _row(s) == before
 
 
 def test_the_thread_is_checked_before_configure():
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^test_set_row_put: off the main thread"):
             _h.test_set_row_put(object(), set_in_manager=1)
-    finally:
-        _h.test_set_main_ident(None)

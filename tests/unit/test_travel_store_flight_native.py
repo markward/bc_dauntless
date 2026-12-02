@@ -4,7 +4,6 @@ flight in the ship's instance dict and its presence on the Object row in ONE
 call, for tests/helpers/death_schedule_diff.py's "transit" op (before: the
 dict by hand and the row through the generic combat_set_i). THE MAIN-THREAD
 RULE first."""
-import threading
 
 import pytest
 
@@ -13,6 +12,7 @@ import _dauntless_host as _h
 from _dauntless_host import handle_of
 
 from engine.appc import native_combat as nc
+from tests.helpers import main_thread
 
 
 @pytest.fixture(autouse=True)
@@ -56,23 +56,19 @@ def test_off_the_main_thread_nothing_is_written():
     ship = App.ShipClass_Create("Flight Ship")
     flight = _flight()
     _h.test_travel_store_flight(ship, flight)
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^test_travel_store_flight: off the main thread"):
             _h.test_travel_store_flight(ship, None)
-    finally:
-        _h.test_set_main_ident(None)
     assert ship.__dict__["_insystem_warp_flight"] is flight
     assert _transit(ship) == 1
 
 
 def test_the_thread_is_checked_before_configure():
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^test_travel_store_flight: off the main thread"):
             _h.test_travel_store_flight(object(), None)
-    finally:
-        _h.test_set_main_ident(None)

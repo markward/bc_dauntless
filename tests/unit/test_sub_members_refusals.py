@@ -10,7 +10,6 @@ round_trip) and OwnedFloatList's `_floats` rule. Before this, a 3-number
 colour was taken and read None, a "1" component was taken, a float list of
 strs raised ValueError, an id or slot of 2**70 leaked OverflowError."""
 import re
-import threading
 
 import pytest
 
@@ -19,6 +18,7 @@ import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
 from tests.helpers import sub_members as _sm
+from tests.helpers import main_thread
 
 BIG = 2 ** 70
 
@@ -261,15 +261,13 @@ def test_off_the_main_thread_a_bad_value_is_the_thread_s_refusal(make, name,
                                                                  bad):
     sub = make()
     before = dict(_h.setter_refusals())
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match=re.escape("subsystem_set_members: a "
                                            "subsystem's record is written "
                                            "on the main thread only")):
             _sm.put(sub, **{name: bad})
-    finally:
-        _h.test_set_main_ident(None)
     assert _h.setter_refusals() == before
 
 
@@ -325,15 +323,13 @@ def test_off_the_main_thread_no_value_is_converted(arm):
     sub, name, value = arm(ran)
     before = _read(sub, name)
     assert before and ran == []
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match=re.escape("subsystem_set_members: a "
                                            "subsystem's record is written "
                                            "on the main thread only")):
             _sm.put(sub, **{name: value})
-    finally:
-        _h.test_set_main_ident(None)
     assert ran == []
     assert _read(sub, name) == before
     _sm.put(sub, **{name: value})           # on the main thread: written

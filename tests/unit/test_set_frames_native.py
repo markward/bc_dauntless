@@ -18,6 +18,7 @@ import pytest
 import App
 import _dauntless_host as _h
 from tests.helpers import once_log
+from tests.helpers import main_thread
 from _dauntless_host import handle_of
 
 from engine.appc import native_combat as nc
@@ -526,15 +527,13 @@ def test_repush_checks_the_thread_before_its_early_out(monkeypatch):
     _h.set_frames_repush()                  # live: one pass
     assert _h.test_set_frame_counts()["repushes"] == before + 1
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         for door, call in (("repush_set_frames", _h.set_frames_repush),
                            ("set_frames_forget", _h.set_frames_forget)):
             with pytest.raises(RuntimeError,
                                match="^%s: off the main thread" % door):
                 call()
-    finally:
-        _h.test_set_main_ident(None)
     _h.set_frames_repush()          # the main thread: the early out
     assert _h.test_set_frame_counts()["repushes"] == before + 1
 
