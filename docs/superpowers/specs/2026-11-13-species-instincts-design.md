@@ -430,3 +430,19 @@ same end rules, cooldown and player-command rules), except:
 **Claude's call:** the commander is never the sacrifice. A hammered
 Ferengi commander gets no special treatment; the ordinary withdraw rule
 still applies to the whole wing.
+
+**After Mark's play test (2026-12-02; approved "yes"):** the Ferengi
+withdrew at first contact (withdraw_wing_frac 0.95: 5% lost), nobody was
+hammered yet so nobody stayed, and the 120 s cooldown then locked any
+sacrifice out. Now:
+- Ferengi `withdraw_wing_frac` 0.75: the ordinary withdraw waits for a
+  quarter of the wing's strength gone; the sacrifice is the early way out.
+- A sacrifice may start inside the withdraw cooldown (never under player
+  command). Repeated sacrifices are possible; each costs a ship.
+- A running withdraw with no stayer takes a member hammered later.
+- Hammered needs an attacker within engage_gu of the MEMBER (was: of the
+  anchor), the same reach that releases an idle stayer, so a released
+  stayer is not picked again next tick.
+- New wing dial `withdraw_short_s` (5 s): a withdraw (any temperament)
+  that ends sooner re-arms after that long instead of the whole cooldown
+  (a 1 s Romulan withdraw had spent 2 minutes).

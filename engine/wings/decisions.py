@@ -300,40 +300,44 @@ class Withdraw:
                     or (theirs > 0 and ours >= odds * 1.5 * theirs)):
                 return 0.0
             return 2.5
-        if ctx.player_commands or ctx.now < ctx.withdraw_cooldown_until:
+        if ctx.player_commands:
             return 0.0
-        if ours < odds * theirs:
+        if ctx.now >= ctx.withdraw_cooldown_until and ours < odds * theirs:
             members = sum(assess.strength(m) for m in ctx.members)
             if members < dials.get("withdraw_wing_frac") * ctx.armed_strength:
                 return 2.5
         if _hammered(ctx) is not None and ours < odds * 1.5 * theirs:
-            # A sacrifice its own end rule would end next tick never
-            # starts: it would spend the cooldown on nothing.
+            # A sacrifice starts in the cooldown too: an ordinary withdraw
+            # at first contact must not lock it out (Mark's 2026-12-02 play
+            # test); the stayer is its price. One its own end rule would
+            # end next tick never starts.
             return 2.5
         return 0.0
 
     def choose(self, ctx: Context) -> Choice:
         # Every member withdraws on its own line (brain._apply_moves): no
         # gather, nobody waits for the commander. A sacrifice's stayer is
-        # chosen when the withdraw starts and kept while it runs, unless the
-        # dial is off (a handover to another temperament), it died or it
-        # now commands.
-        if ctx.withdraw_since is None:
+        # kept while the withdraw runs, unless the dial is off (a handover
+        # to another temperament), it died or it now commands; a withdraw
+        # with no stayer takes the most hammered member, at its start or
+        # later (a ship hammered while the wing withdraws cannot get away).
+        stay = ctx.sacrifice if ctx.withdraw_since is not None else None
+        if (stay is not None
+                and (dials.get("sacrifice") < 1 or stay == ctx.anchor.name
+                     or not any(m.name == stay for m in ctx.members))):
+            stay = None
+        if stay is None:
             stay = _hammered(ctx)
-        else:
-            stay = ctx.sacrifice
-            if (dials.get("sacrifice") < 1 or stay == ctx.anchor.name
-                    or not any(m.name == stay for m in ctx.members)):
-                stay = None
         return Choice(None, (), withdraw=True, stay=stay)
 
 
 def _hammered(ctx):
     """The member a sacrifice leaves behind, or None (dial `sacrifice` off,
     or nobody hammered). Hammered: not the commander, an attacker within
-    engage_gu (protect.attackers_of, from the anchor) and at least
-    heavy_fire_frac of its strength lost in the window; the attacker count
-    alone never counts. The most hammered stays (ties by name)."""
+    engage_gu OF THE MEMBER (protect.attackers_of; the reach brain uses to
+    release an idle stayer, so a released one is not picked again) and at
+    least heavy_fire_frac of its strength lost in the window; the attacker
+    count alone never counts. The most hammered stays (ties by name)."""
     if not dials.get("sacrifice"):
         return None
     reach = dials.get("engage_gu")
@@ -343,8 +347,7 @@ def _hammered(ctx):
         rate = ctx.rates.get(m.name, 0.0)
         if m.name == ctx.anchor.name or rate < heavy:
             continue
-        if not protect.attackers_of(m.name, ctx.enemies, ctx.anchor.pos,
-                                    reach):
+        if not protect.attackers_of(m.name, ctx.enemies, m.pos, reach):
             continue
         key = (-rate, m.name)
         if best is None or key < best:

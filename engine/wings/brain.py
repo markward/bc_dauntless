@@ -431,8 +431,6 @@ def _tick_wing(wing, stack) -> None:
     if choice.withdraw and wing.withdraw_since is None:
         wing.withdraw_since = now
         log("%s withdraw" % wing.wing_id)
-        if choice.stay is not None:
-            log("%s sacrifice %s" % (wing.wing_id, choice.stay))
     elif not choice.withdraw and wing.withdraw_since is not None:
         _end_withdraw(wing, now)
 
@@ -447,7 +445,10 @@ def _tick_wing(wing, stack) -> None:
             choice = dataclasses.replace(choice, stay=None)
     if choice.withdraw:
         # The latch follows the choice: released, dead, promoted to
-        # commander or a sacrifice-0 temperament all clear it.
+        # commander or a sacrifice-0 temperament all clear it. A stayer is
+        # logged when picked, at the withdraw's start or later.
+        if choice.stay is not None and choice.stay != wing.sacrifice:
+            log("%s sacrifice %s" % (wing.wing_id, choice.stay))
         wing.sacrifice = choice.stay
     if prios is None and (choice.withdraw or choice.hold_kind == "feint"):
         prios = {}                     # nobody turns back to fight
@@ -1072,7 +1073,13 @@ def _apply_attack(wing, members, enemies, choice, busy, ship_of,
 
 
 def _end_withdraw(wing, now) -> None:
-    wing.withdraw_cooldown_until = now + dials.get("withdraw_cooldown_s")
+    # One that ended within withdraw_short_s (the odds swung straight back)
+    # re-arms after withdraw_short_s, not the whole cooldown (Mark's
+    # 2026-12-02 play test: a 1 s Romulan withdraw spent 2 minutes).
+    ran = now - wing.withdraw_since if wing.withdraw_since is not None else 0.0
+    short = dials.get("withdraw_short_s")
+    wing.withdraw_cooldown_until = now + (
+        short if ran < short else dials.get("withdraw_cooldown_s"))
     wing.withdraw_since = None
     wing.clear_since = None
     wing.sacrifice = None

@@ -387,6 +387,31 @@ def test_sacrifice_stayer_fights_its_attackers_while_the_rest_withdraw(
     assert capsys.readouterr().err.count("[wings] blue sacrifice m2") == 1
 
 
+def test_a_member_hammered_during_a_withdraw_becomes_the_stayer(
+        monkeypatch, now, capsys):
+    """An ordinary Ferengi withdraw with nobody hammered yet: a member
+    hammered later stays behind (Mark's 2026-12-02 play test: the withdraw
+    at first contact had no stayer and its cooldown locked one out)."""
+    monkeypatch.setenv("DAUNTLESS_WINGS_LOG", "1")
+    wing, ships = _sacrifice_scene()
+    for e in ("e1", "e2"):
+        ships[e].SetTarget("")
+    roster.member("m2").strength_hist = []
+    _tick(wing)
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    for e in ("e1", "e2"):
+        ships[e].SetTarget("m2")
+    s = assess.strength(brain.view_of(ships["m2"]))
+    roster.member("m2").strength_hist = [(0.0, 2.0 * s)]
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.decision == "withdraw" and wing.withdraw_since == 0.0
+    assert wing.sacrifice == "m2"
+    assert _status("m2", "withdraw") == 0
+    assert _group(wing) == {"e1": 3.0, "e2": 1.5}
+    assert capsys.readouterr().err.count("[wings] blue sacrifice m2") == 1
+
+
 def test_sacrifice_stayer_keeps_a_target_when_its_attackers_turn_away(now):
     wing, ships = _sacrifice_scene()
     _tick(wing)
@@ -667,8 +692,9 @@ def test_withdraw_ends_when_the_player_takes_command(monkeypatch, now):
     assert wing.commander == "p"
     assert wing.decision != "withdraw"
     assert wing.withdraw_since is None and wing.clear_since is None
+    # Ended 2 s in: the short re-arm, not the whole cooldown.
     assert wing.withdraw_cooldown_until == pytest.approx(
-        2.0 + dials.get("withdraw_cooldown_s"))
+        2.0 + dials.get("withdraw_short_s"))
     assert _status("m1", "withdraw") == 0 and _status("m2", "withdraw") == 0
     assert roster.member("m1").move_point is None
     assert roster.member("m2").move_point is None
@@ -691,9 +717,25 @@ def test_withdraw_ends_when_odds_recover(now):
     now[0] = 3.0
     brain.tick_wing(wing)
     assert wing.decision != "withdraw" and wing.withdraw_since is None
+    # It ran 3 s (the odds swung straight back): it re-arms after
+    # withdraw_short_s, not the whole cooldown (Mark's 2026-12-02 play
+    # test: a 1 s Romulan withdraw spent 2 minutes).
+    assert dials.get("withdraw_short_s") > 3.0
     assert wing.withdraw_cooldown_until == pytest.approx(
-        3.0 + dials.get("withdraw_cooldown_s"))
+        3.0 + dials.get("withdraw_short_s"))
     assert _status("m1", "withdraw") == 0 and _status("m2", "withdraw") == 0
+
+
+def test_a_withdraw_that_ran_its_course_takes_the_whole_cooldown(now):
+    wing, ships = _withdraw_scene()
+    brain.tick_wing(wing)
+    for i in range(2, 9):
+        ships["e%d" % i].SetDead()
+    now[0] = dials.get("withdraw_short_s") + 1.0
+    brain.tick_wing(wing)
+    assert wing.withdraw_since is None
+    assert wing.withdraw_cooldown_until == pytest.approx(
+        now[0] + dials.get("withdraw_cooldown_s"))
 
 
 # ── final review fixes ─────────────────────────────────────────────────────

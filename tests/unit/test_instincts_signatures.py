@@ -38,12 +38,13 @@ def _withdraw():
 
 
 def _ferengi_odds():
-    # ours 2 vs theirs 3 (0.67): above Default's withdraw_odds 0.4 and
-    # wing_frac 0.5 gates, below Ferengi's 0.9 and 0.85.
+    # ours 2 vs theirs 3 (0.67): above Default's withdraw_odds 0.4, below
+    # Ferengi's 0.9; the wing at 2/3 of its armed strength: above Default's
+    # withdraw_wing_frac 0.5, below Ferengi's 0.75.
     ms = [V("a"), V("b", 5)]
     en = [V("x1", 50), V("x2", 60), V("x3", 70)]
     return decisions.Context(members=ms, anchor=ms[0], enemies=en,
-                             armed_strength=2.5, now=100.0)
+                             armed_strength=3.0, now=100.0)
 
 
 def _light_fire():
@@ -185,3 +186,15 @@ def test_default_matches_no_instincts(build):
     ctx = build()
     plain = decisions.pick(ctx).name
     assert _pick(build, "Default") == plain
+
+
+def test_ferengi_stay_on_first_contact():
+    # Outmatched but barely scratched (95% of armed strength): Mark's
+    # 2026-12-02 play test saw them turn tail on contact at 0.95.
+    ms = [V("a", hull=0.95), V("b", 5, hull=0.95)]
+    en = [V("x1", 50), V("x2", 60), V("x3", 70)]
+
+    def build():
+        return decisions.Context(members=ms, anchor=ms[0], enemies=en,
+                                 armed_strength=2.0, now=100.0)
+    assert _pick(build, "Ferengi") != "withdraw"

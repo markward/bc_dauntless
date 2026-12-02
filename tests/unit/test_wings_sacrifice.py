@@ -89,11 +89,33 @@ def test_hammered_commander_keeps_the_ordinary_withdraw_rule():
         assert _withdraw().choose(ctx).stay is None
 
 
-def test_no_sacrifice_in_cooldown_or_under_player_command():
+def test_a_sacrifice_starts_in_the_cooldown_but_never_under_player_command():
+    # Mark's 2026-12-02 play test: an ordinary withdraw at first contact
+    # spent the cooldown and locked the sacrifice out.
     with _ferengi():
         assert _withdraw().score(_ctx()) == 2.5
-        assert _withdraw().score(_ctx(withdraw_cooldown_until=200.0)) == 0.0
+        assert _withdraw().score(_ctx(withdraw_cooldown_until=200.0)) == 2.5
         assert _withdraw().score(_ctx(player_commands=True)) == 0.0
+
+
+def test_the_ordinary_withdraw_still_waits_out_the_cooldown():
+    ms = [V("a", hull=0.2), V("b", 5, hull=0.2)]
+    en = [V("x1", 50), V("x2", 60), V("x3", 70)]
+    ctx = decisions.Context(members=ms, anchor=ms[0], enemies=en,
+                            armed_strength=3.0, now=100.0,
+                            withdraw_cooldown_until=200.0)
+    with _ferengi():
+        assert _withdraw().score(ctx) == 0.0
+
+
+def test_hammered_needs_an_attacker_in_reach_of_itself():
+    # The attacker is within engage_gu (350) of the commander but not of
+    # the member: brain would release such a stayer at once.
+    ms = [V("a"), V("b", -300), V("c", 10)]
+    en = [V("x0", 100, target="b"), V("x1", 60), V("x2", 70)]
+    ctx = _ctx(members=ms, anchor=ms[0], enemies=en, protectees=ms)
+    with _ferengi():
+        assert _withdraw().choose(ctx).stay is None
 
 
 def test_the_most_hammered_stays_ties_by_name():
@@ -120,18 +142,28 @@ def test_a_running_sacrifice_keeps_its_stayer():
         assert _withdraw().choose(ctx).stay == "b"
 
 
-def test_a_running_ordinary_withdraw_never_picks_a_stayer():
+def test_a_running_withdraw_takes_a_member_hammered_later():
     ctx = _ctx(withdraw_since=95.0)
+    with _ferengi():
+        assert _withdraw().choose(ctx).stay == "b"
+    assert _withdraw().choose(ctx).stay is None      # dial off
+
+
+def test_a_running_withdraw_with_nobody_hammered_has_no_stayer():
+    ctx = _ctx(rates={}, withdraw_since=95.0)
     with _ferengi():
         assert _withdraw().choose(ctx).stay is None
 
 
 def test_a_dead_or_promoted_stayer_withdraws_with_the_rest():
     with _ferengi():
-        gone = _ctx(withdraw_since=95.0, sacrifice="z")
+        gone = _ctx(rates={}, withdraw_since=95.0, sacrifice="z")
         assert _withdraw().choose(gone).stay is None
-        cmdr = _ctx(withdraw_since=95.0, sacrifice="a")
+        cmdr = _ctx(rates={}, withdraw_since=95.0, sacrifice="a")
         assert _withdraw().choose(cmdr).stay is None
+        # Another hammered member takes its place.
+        assert _withdraw().choose(
+            _ctx(withdraw_since=95.0, sacrifice="z")).stay == "b"
 
 
 def test_a_held_stayer_is_released_when_the_dial_is_off():
