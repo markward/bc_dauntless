@@ -757,7 +757,6 @@ long sdk_can_fire(PyObject* weapon) {
         r = kernel([&] { return cb::k1_kernel().sdk_can_fire(*w, now); });
     } catch (py::error_already_set& e) {
         if (!e.matches(PyExc_ValueError)) throw;
-        PyErr_Clear();
         sdk_no_fire("sdk_can_fire", "a CanFire the mirror cannot answer");
         return 0;
     }
