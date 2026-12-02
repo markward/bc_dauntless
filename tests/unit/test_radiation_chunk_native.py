@@ -107,12 +107,12 @@ def test_off_main_is_refused_first_nothing_drained_nothing_drawn():
     rng = _Counting(0.0)
     errors = []
 
-    def off():
+    def off(obj):
         try:
-            _h.radiation_apply_chunk(ship, 1.0, 1.0, rng)
+            _h.radiation_apply_chunk(obj, 1.0, 1.0, rng)
         except RuntimeError as e:
             errors.append(str(e))
-    t = threading.Thread(target=off)
+    t = threading.Thread(target=off, args=(ship,))
     t.start()
     t.join()
     assert len(errors) == 1 and "main thread" in errors[0]
@@ -124,12 +124,12 @@ def test_off_main_is_refused_first_nothing_drained_nothing_drawn():
         def IsImmuneToDamage(self):
             asked.append("IsImmuneToDamage")
             return 1
-    t = threading.Thread(target=lambda: errors.append(
-        _h.radiation_apply_chunk(_Spy(), 1.0, 1.0, rng)))
+    t = threading.Thread(target=off, args=(_Spy(),))
     try:
         t.start()
     finally:
         t.join()
+    assert len(errors) == 2 and "main thread" in errors[1]
     assert asked == []
 
 
