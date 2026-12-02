@@ -807,7 +807,7 @@ def test_the_release_tree_observer_sees_the_binding_only_while_set():
 
 
 def test_tear_down_refuses_what_is_no_ship():
-    """The deleted body's `ships._C_GET_AI(ship)`: ShipClass's GetAI
+    """The deleted body's captured GetAI call: ShipClass's GetAI
     descriptor, which refuses any other object."""
     from engine.appc import ai_teardown
     with pytest.raises(TypeError, match="GetAI"):

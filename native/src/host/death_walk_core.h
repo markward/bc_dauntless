@@ -47,7 +47,7 @@
 
 namespace dauntless::host::deathwalk {
 
-// ship_death.MAX_HULKS: dead hulls kept in the world (oldest evicted).
+// DEATH_MAX_HULKS: dead hulls kept in the world (oldest evicted).
 constexpr int kMaxHulks = 8;
 // death_cascade.SOUND_MIN_GAP: one death-explosion sound per 0.4 s.
 constexpr double kSoundMinGap = 0.4;

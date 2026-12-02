@@ -1888,7 +1888,7 @@ bool is_ship(py::handle obj) {
                nullptr;
 }
 
-// warp._align_duration constants (_T_ALIGN_MIN, _T_ALIGN_MAX,
+// warp._align_duration constants (WARP_T_ALIGN_MIN, WARP_T_ALIGN_MAX,
 // _OMEGA_FALLBACK).
 constexpr double kAlignMin = 0.5, kAlignMax = 8.0, kOmegaFallback = 0.5;
 

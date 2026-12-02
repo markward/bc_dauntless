@@ -647,7 +647,7 @@ int bind(const char* fn, PyObject* const* args, Py_ssize_t nargs, PyObject* kwna
 // ── death_cascade ──────────────────────────────────────────────────────────
 
 // roll_duration(ship, rand): a set lifetime (<= 1e6) is honoured, else
-// `float(rand(100)) / 10.0 + THROES_MIN`; a GetLifeTime that raises an
+// `float(rand(100)) / 10.0 + DEATH_THROES_MIN`; a GetLifeTime that raises an
 // Exception reads as unset.
 int roll_duration(PyObject* ship, const Rand& rand, double* out) {
     double life;

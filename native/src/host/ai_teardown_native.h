@@ -53,7 +53,7 @@
 // `g_kAIManager.Remove(proc)`.
 //
 // TEAR_DOWN: ShipClass's C GetAI (a TypeError for any other object, as the
-// deleted body's `ships._C_GET_AI` descriptor); None -> nothing; else
+// deleted body's captured GetAI descriptor); None -> nothing; else
 // release_tree(root) then the C detach (ships_native.h detach_ai: no
 // retirement, no ET_AI_DONE).
 //

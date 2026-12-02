@@ -43,7 +43,7 @@ int main_first(const char* entry) {
     return -1;
 }
 
-// hull_breakup.kBreakupCheckInterval; part_severance.MODEL_TO_SHIP (=
+// BREAKUP_CHECK_INTERVAL; part_severance.MODEL_TO_SHIP (=
 // BC_MODEL_SCALE: a MODEL-units value x this is SHIP units).
 constexpr double kCheckInterval = 0.5;
 constexpr double kModelToShip = 0.01;

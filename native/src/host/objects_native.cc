@@ -3291,7 +3291,7 @@ int is_real_ship(PyObject* o) {
     return t;
 }
 
-// _release_own_ids(obj): the object's own id, and a ship's subsystems'.
+// object_release_own_ids(obj): the object's own id, and a ship's subsystems'.
 int release_own_ids(PyObject* obj) {
     PyObject* ids_mod = PyImport_ImportModule("engine.core.ids");  // the import
     if (ids_mod == nullptr) return -1;
@@ -3328,9 +3328,9 @@ int release_own_ids(PyObject* obj) {
     return rc;
 }
 
-// _release_attached_ids(objs): what is part of one of `objs` and registered
-// on its own -- subsystems a re-run setup replaced (still naming the ship
-// through `_parent_ship`) and proximity checks anchored to it
+// object_release_attached_ids(objs): what is part of one of `objs` and
+// registered on its own -- subsystems a re-run setup replaced (still naming
+// the ship through `_parent_ship`) and proximity checks anchored to it
 // (`_anchor_obj`) -- in ONE scan of the strong table's copy.
 int release_attached_ids(PyObject* objs) {
     PyObject* gone = PySet_New(nullptr);

@@ -4348,7 +4348,7 @@ PyObject* py_refresh_refs(PyObject*, PyObject* sub) {
 }
 
 // subsystem_parent_ship(sub): the raw `_parent_ship` field (no climb):
-// objects._release_attached_ids' owner test.
+// object_release_attached_ids' owner test.
 PyObject* py_parent_ship(PyObject*, PyObject* sub) { return parent_ship_of(sub); }
 // subsystem_parent_subsystem(sub): the `_parent_subsystem` field (a
 // non-ShipSubsystem's attribute, None when it has none).

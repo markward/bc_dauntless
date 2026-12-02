@@ -20,7 +20,7 @@
 //                              append with SUBSYS_CASCADE_DELAY
 //     subsys_cascade_advance(dt), subsys_cascade_reset()
 //     subsys_cascade_entries() [{"ship", "time_left"}], fresh dicts
-//     SUBSYS_CASCADE_DELAY     1.5 (CASCADE_DELAY)
+//     SUBSYS_CASCADE_DELAY     1.5
 //   engine.rocks.death (is_dying_rock, entries; begin and advance stay
 //   Python and call; the ghost pairs, Python here, are rock_ghosts.h since
 //   Stage 11+12 Task C3; the retire is C, death_native.h retire):

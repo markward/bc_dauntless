@@ -744,8 +744,8 @@ int release_tree(PyObject* root, PyObject* spare) {
 
 int tear_down(PyObject* ship) {
     if (main_first("tear_down") < 0) return -1;
-    // The deleted body's `from engine.appc import ships` and
-    // `ships._C_GET_AI(ship)`: ShipClass's GetAI descriptor, which refuses
+    // The deleted body's `from engine.appc import ships` and its captured
+    // GetAI call: ShipClass's GetAI descriptor, which refuses
     // any other object (its TypeError), then the C getter.
     Ref cls(mod_attr("engine.appc.ships", "ShipClass"));
     if (!cls) return -1;

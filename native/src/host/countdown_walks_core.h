@@ -42,7 +42,7 @@
 
 namespace dauntless::host::countdown {
 
-// subsystem_cascade.CASCADE_DELAY: seconds from hull-0 to all-subsystems-0.
+// SUBSYS_CASCADE_DELAY: seconds from hull-0 to all-subsystems-0.
 constexpr double kCascadeDelay = 1.5;
 
 // Replace `live` with `next`; the old contents are released after the table
