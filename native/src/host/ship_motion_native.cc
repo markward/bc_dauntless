@@ -1004,14 +1004,16 @@ PyObject* py_motion_body_rate(PyObject*, PyObject* ship) {
 
 PyMethodDef kMethods[] = {
     {"motion_body_rate", cxx_errors::meth<&py_motion_body_rate>(), METH_O,
-     "motion_body_rate(ship) -> (x, y, z) or None: its body rate (body frame), None when "
-     "unset."},
+     "motion_body_rate(obj) -> (x, y, z) or None: its record's body rate (body frame); None "
+     "when unset, as for every object but a ship (a ship's is set from creation and "
+     "cannot be unset)."},
     {"helm_seed_ship", cxx_errors::meth<&py_helm_seed_ship>(), METH_FASTCALL,
      "helm_seed_ship(player, speed, pitch, yaw, roll): the manual -> AI hand-off's ship "
      "writes (its speed record and, when set, its body rate)."},
     {"helm_sync_from_ship", cxx_errors::meth<&py_helm_sync_from_ship>(), METH_O,
      "helm_sync_from_ship(player) -> (speed, (pitch, yaw, roll) or None): the AI -> manual "
-     "hand-off's ship reads, then its two setpoint clears."},
+     "hand-off's ship reads, then its two setpoint clears. The rates are None only for an "
+     "object whose body rate is unset, never for a ship."},
     {"motion_hold", cxx_errors::meth<&py_motion_hold>(), METH_O,
      "motion_hold(ship): its speed record and body rate zeroed (the warp-in slide's hold)."},
     {"helm_fly", cxx_errors::meth<&py_helm_fly>(),
