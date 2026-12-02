@@ -567,7 +567,7 @@ def _armed_writers(door=None):
     # (Slice 1.1) THE GAME RNG seeded and drawn once: no seed's state (7's
     # included) and not `rng_other`, the snapshot before the draw, which
     # the restore door would put back; every draw moves it.
-    _armed_writers.rng_saved = _h.rng_state()  # restored at the test's end
+    _armed_writers.rng_saved = _h.rng_state()  # _rng_restored puts it back
     _h.rng_seed(4242)
     _armed_writers.rng_other = _h.rng_state()
     _h.rng_randrange(10)
@@ -917,9 +917,20 @@ def _count_a_skip():
 _IDS = ["%s-%d" % (d, i) for i, (d, _c) in enumerate(OFF_MAIN)]
 
 
+@pytest.fixture
+def _rng_restored():
+    """THE GAME RNG as _armed_writers found it, put back however the test
+    ends (conftest does not reseed it per test)."""
+    _armed_writers.rng_saved = None
+    yield
+    if _armed_writers.rng_saved is not None:
+        _h.rng_setstate(_armed_writers.rng_saved)
+        _armed_writers.rng_saved = None
+
+
 @pytest.mark.parametrize("door, call", OFF_MAIN, ids=_IDS)
 def test_every_writer_and_driver_refuses_off_the_main_thread_first(
-        door, call, monkeypatch):
+        door, call, monkeypatch, _rng_restored):
     """CPA-53: off the main thread each refuses with ITS door's RuntimeError
     before anything is written or run: THE IIDS CACHE and every sent key
     unchanged, the armed hook still armed, the drivers' first call (THE
@@ -1140,7 +1151,6 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _armed_drain.owner = None
     _h.tickq_clear("groups")
     _h.torpedo_scan_remove(_ARMED_TORP)
-    _h.rng_setstate(_armed_writers.rng_saved)
     _h.transform_offmain_clear()
     _h.sensor_kernel_set_latched(*_armed_writers.latch, False)
     _armed_writers.group = _armed_writers.latch = None
@@ -1364,8 +1374,11 @@ def test_the_beam_feed_requires_configure_before_any_callout(monkeypatch):
 _RAW_FEED_DOORS = ("combat_beam_feed", "combat_torpedo_feed",
                    "set_dynamic_lights_budgeted", "vfx_feed",
                    "vfx_take_explosion_skips")
+#: The `*_frame` feed doors (each checks configure()) and the raw ones. The
+#: `*_reset_counts` doors are left out: they have no configure check, so
+#: for them this would only repeat the every-door off-main test.
 FEED_DOORS = [d for d in OFF_MAIN if (d[0].startswith("combat_")
-              and "feed" in d[0]) or d[0] in _RAW_FEED_DOORS]
+              and d[0].endswith("_feed_frame")) or d[0] in _RAW_FEED_DOORS]
 
 
 @pytest.mark.parametrize("door, call", FEED_DOORS,
