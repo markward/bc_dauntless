@@ -545,6 +545,10 @@ def runs():
         large = _run(mp, 2 * FLEET)
     finally:
         mp.undo()
+        # The last run's sets go too (the tests read only the probes): a
+        # "bridge" set left alive made a later file's SetPlayer configure
+        # the bridge officers on its bare ship (hygiene 5B D7).
+        App.g_kSetManager.DeleteAllSets()
         conftest._reset_leakable_engine_globals()
     return small, large
 
