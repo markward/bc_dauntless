@@ -430,7 +430,6 @@ def _tick_wing(wing, stack) -> None:
     _track_side(wing, decision.name, choice, now, ctx)
     if choice.withdraw and wing.withdraw_since is None:
         wing.withdraw_since = now
-        wing.sacrifice = choice.stay
         log("%s withdraw" % wing.wing_id)
         if choice.stay is not None:
             log("%s sacrifice %s" % (wing.wing_id, choice.stay))
@@ -439,12 +438,20 @@ def _tick_wing(wing, stack) -> None:
 
     # 5. Apply.
     player_target = _player_target(wing) if player_commands else None
+    prios = None
     if choice.withdraw and choice.stay in members:
-        # A sacrifice: the stayer fights whoever is on it.
-        prios = _sacrifice_priorities(members[choice.stay], enemies)
-    elif choice.withdraw or choice.hold_kind == "feint":
+        # A sacrifice: the stayer fights whoever is near it. With nobody
+        # within engage_gu of it, it is released and withdraws too.
+        prios = _sacrifice_priorities(members[choice.stay], enemies) or None
+        if prios is None:
+            choice = dataclasses.replace(choice, stay=None)
+    if choice.withdraw:
+        # The latch follows the choice: released, dead, promoted to
+        # commander or a sacrifice-0 temperament all clear it.
+        wing.sacrifice = choice.stay
+    if prios is None and (choice.withdraw or choice.hold_kind == "feint"):
         prios = {}                     # nobody turns back to fight
-    else:
+    elif prios is None:
         prios = plans.target_priorities(enemies, anchor, choice, km,
                                         player_target, player_commands)
     _write_group(wing.target_group, prios)
@@ -455,9 +462,12 @@ def _tick_wing(wing, stack) -> None:
     guards, fallers, withdrawers, holders = _apply_moves(
         wing, members, anchor, enemies, near, protectees, choice, now,
         _hold_toward(choice, ctx.allies, near, enemies))
+    # A sacrifice's stayer keeps the group's attackers: never ordered onto
+    # a secondary or a slot.
     busy = ({wing.commander} | guards | fallers | withdrawers | holders
             | {n for n, m in wing.members.items()
-               if m.is_player or m.reserve})
+               if m.is_player or m.reserve}
+            | ({choice.stay} if choice.stay is not None else set()))
     seconds = _assign_secondaries(wing, members, enemies, prios, busy,
                                   ship_of)
     slotted = _apply_attack(wing, members, enemies, choice,
@@ -497,7 +507,7 @@ def _sacrifice_priorities(stayer, enemies):
     attacking the stayer within engage_gu of IT (the commander is pulling
     away), nearest first at 3.0, the next two at 1.5, the rest 0.0. If none
     is on it any more (they turned on the fleeing ships), the enemies within
-    engage_gu of it, so its stock AI always has someone to shoot."""
+    engage_gu of it; {} with nobody there (the brain then releases it)."""
     reach = dials.get("engage_gu")
     near = (protect.attackers_of(stayer.name, enemies, stayer.pos, reach)
             or [e for e in enemies if assess.dist(e.pos, stayer.pos) <= reach])

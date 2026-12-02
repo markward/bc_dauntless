@@ -425,6 +425,84 @@ def test_no_sacrifice_dial_withdraws_everyone_as_before(now):
     assert _group(wing) == {}
 
 
+def test_stayer_with_nobody_in_reach_withdraws_with_the_rest(
+        monkeypatch, now, capsys):
+    monkeypatch.setenv("DAUNTLESS_WINGS_LOG", "1")
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    for i in range(1, 9):                     # every enemy out of reach
+        ships["e%d" % i].SetTranslateXYZ(2000.0 + 10.0 * i, 0.0, 0.0)
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    for n in ("m1", "m2", "m3"):
+        assert _status(n, "withdraw") == 1
+    assert roster.member("m2").move_point is not None
+    assert _group(wing) == {}
+    now[0] = 2.0
+    _tick(wing)
+    assert wing.sacrifice is None and _status("m2", "withdraw") == 1
+    assert capsys.readouterr().err.count("sacrifice") == 1
+
+
+class _FireScript:
+    """The wing FireScript calls _apply_attack makes on a slot-holder."""
+
+    def SetTarget(self, name):
+        self.sTarget = name
+
+    def IgnoreSubsystemTargets(self):
+        pass
+
+    def RestoreSubsystemTargets(self):
+        pass
+
+
+def test_stayer_is_never_ordered_onto_a_secondary(now):
+    wing, ships = _sacrifice_scene()
+    for n in ("m1", "m2", "m3"):
+        roster.member(n).fire_script = _FireScript()
+    dials._dials["secondary_share"] = 1.0     # every free member, any wing
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    assert _group(wing) == {"e1": 3.0, "e2": 1.5}
+    assert wing.secondaries_prev == {}
+    m2 = roster.member("m2")
+    assert m2.slot is None and m2.attack_target is None
+
+
+def test_handover_to_a_no_sacrifice_commander_releases_the_stayer(
+        monkeypatch, now):
+    from engine.instincts import wing as iw
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    monkeypatch.setattr(iw, "temperament_of", lambda ship: "Default")
+    wing.chain = ["m3", "m1", "m2"]
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.commander == "m3" and wing.temperament == "Default"
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    assert _status("m2", "withdraw") == 1
+    assert _group(wing) == {}
+
+
+def test_stayer_promoted_to_commander_clears_the_latch(monkeypatch, now):
+    from engine.instincts import wing as iw
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    monkeypatch.setattr(iw, "temperament_of", lambda ship: "Ferengi")
+    wing.chain = ["m2", "m1", "m3"]
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.commander == "m2" and wing.temperament == "Ferengi"
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    assert _status("m2", "withdraw") == 1
+    assert _group(wing) == {}
+
+
 def test_withdraw_skips_fallback(now):
     wing, ships = _withdraw_scene()
     _set_shields(ships["m2"], 0.1)

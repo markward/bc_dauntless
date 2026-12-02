@@ -315,12 +315,14 @@ class Withdraw:
     def choose(self, ctx: Context) -> Choice:
         # Every member withdraws on its own line (brain._apply_moves): no
         # gather, nobody waits for the commander. A sacrifice's stayer is
-        # chosen when the withdraw starts and kept while it runs.
+        # chosen when the withdraw starts and kept while it runs, unless the
+        # dial is off (a handover to another temperament), it died or it
+        # now commands.
         if ctx.withdraw_since is None:
             stay = _hammered(ctx)
         else:
             stay = ctx.sacrifice
-            if (stay == ctx.anchor.name
+            if (dials.get("sacrifice") < 1 or stay == ctx.anchor.name
                     or not any(m.name == stay for m in ctx.members)):
                 stay = None
         return Choice(None, (), withdraw=True, stay=stay)

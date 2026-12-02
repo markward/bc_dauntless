@@ -132,3 +132,9 @@ def test_a_dead_or_promoted_stayer_withdraws_with_the_rest():
         assert _withdraw().choose(gone).stay is None
         cmdr = _ctx(withdraw_since=95.0, sacrifice="a")
         assert _withdraw().choose(cmdr).stay is None
+
+
+def test_a_held_stayer_is_released_when_the_dial_is_off():
+    # A handover to a commander whose temperament has sacrifice 0.
+    ctx = _ctx(withdraw_since=95.0, sacrifice="b")
+    assert _withdraw().choose(ctx).stay is None
