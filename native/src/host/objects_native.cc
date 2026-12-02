@@ -70,7 +70,7 @@ struct Names {
     PyObject *name, *display_name, *script, *keep, *property_set, *names, *event_flags,
         *default_flags, *info, *x, *y, *z, *as_tuple, *get_name, *get_object, *anchor,
         *GROUP_CHANGED, *setdefault, *update, *discard, *add, *pop, *get, *values, *union_,
-        *GetObjID, *sets;
+        *sets;
 } n{};
 
 PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
@@ -4347,7 +4347,6 @@ int install(PyObject* module) {
         {&n.get, "get"},
         {&n.values, "values"},
         {&n.union_, "union"},
-        {&n.GetObjID, "GetObjID"},
         {&n.sets, "_sets"},
     };
     for (const auto& e : names)

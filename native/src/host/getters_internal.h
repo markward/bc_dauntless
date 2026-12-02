@@ -438,7 +438,6 @@ struct VecFacts {
     PyObject* n_col1[3] = {};
 };
 extern VecFacts g_vec;
-extern TypeVerdicts g_loc_verdicts;  // GetWorldLocation reached (relpos, K2 rows)
 bool point_stock();
 bool point_doubles(PyObject* o, double v[3]);
 PyObject* relpos_register_vectors(PyObject*, PyObject* const* args, Py_ssize_t nargs);
