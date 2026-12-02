@@ -81,8 +81,6 @@ drop_out = _h.dash_drop_out
 abandon = _h.dash_abandon
 _state = _h.dash_state
 
-ARRIVAL_ALIGNED_RAD = _h.DASH_ARRIVAL_ALIGNED_RAD
-
 
 # ── hooks (ruling R3) ──────────────────────────────────────────────────────
 #

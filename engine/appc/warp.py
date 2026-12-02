@@ -138,9 +138,8 @@ _T_MIN, _T_MAX, _T_BASE, _K = 8.0, 40.0, 8.0, 0.08
 # clamped so a near-zero turn still has a brief beat and a 180 isn't endless.
 import _dauntless_host as _h  # noqa: E402 (the align helpers are C)
 # The align clamp (_dauntless_host.WARP_T_ALIGN_MIN / _MAX) and the turn
-# rate with no impulse subsystem (rad/s, ~29 deg/s): the C align's
-# constants (travel_native.h).
-_OMEGA_FALLBACK = _h.WARP_OMEGA_FALLBACK
+# rate with no impulse subsystem (WARP_OMEGA_FALLBACK, rad/s, ~29 deg/s): the
+# C align's constants (travel_native.h).
 
 # When the flash/whoosh occurs inside "Enter Warp.wav" (s from the clip start).
 # The clip is 2.65s; the old fixed-1.5s align stayed in sync, so the flash sits

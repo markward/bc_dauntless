@@ -2078,14 +2078,8 @@ def _clip_duration(renderer, rel_path) -> float:
 DEFAULT_TEXTURE_SEARCH = "data/Models/SharedTextures/FedShips/High"
 DEFAULT_PLANET_TEXTURE_SEARCH = "data/Models/Environment"
 
-# Bridge geometry (PoC: hardcoded DBridge for all ships).
-# On-disk casing is "Dbridge.NIF" — MissionLib references it as
-# "DBridge.nif" but most modern filesystems are case-insensitive; we
-# match the on-disk casing so this works on case-sensitive volumes too.
-DBRIDGE_NIF_REL = "data/Models/Sets/DBridge/Dbridge.NIF"
+# The viewscreen set's texture fallback (DBridge's).
 DBRIDGE_TEX_REL = "data/Models/Sets/DBridge/High"
-EBRIDGE_NIF_REL = "data/Models/Sets/EBridge/EBridge.nif"
-EBRIDGE_TEX_REL = "data/Models/Sets/EBridge/High"
 
 # Bridge geometry renders at world identity: the bridge pass camera works in
 # bridge-local frame, so the bridge's world position is irrelevant.
@@ -4657,11 +4651,7 @@ def _aggregate_suns() -> list:
     return aggregate_suns_for_renderer(_paths.game_root(), _live_sets())
 
 
-# ── Warp-VFX (Stage 2) host helpers: sun dim + cinematic ship turn ──────────
-
-# Fraction of a sun's radius removed at peak streak (streak_intensity == 1.0).
-# 0.7 -> suns shrink to 30% radius at the tunnel's brightest. Tunable.
-_WARP_SUN_DIM = 0.7
+# ── Warp-VFX (Stage 2) host helpers: cinematic ship turn ────────────────────
 
 # Warp ship-speed profile (see engine/warp_vfx.ship_speed for the envelope):
 #   * cruise at impulse level _WARP_ALIGN_IMPULSE_LEVEL while aligning,
@@ -4741,27 +4731,6 @@ def _nebula_clump_rate(neb) -> float:
     such a nebula, counted, so it does no damage; review L1)."""
     damage = neb.GetDamage()
     return 0.0 if damage is None else damage[0]
-
-
-def _dim_suns(suns, streak):
-    """Shrink sun radius/corona_radius by (1 - DIM*streak) for the warp dim.
-
-    The sun render descriptor (engine/appc/planet.aggregate_suns_for_renderer)
-    carries no brightness field; sun_pass scales apparent brightness with the
-    on-screen radius, so radius is the only available dim lever. Returns new
-    dicts (never mutates the aggregated descriptors)."""
-    scale = 1.0 - _WARP_SUN_DIM * float(streak)
-    if scale < 0.0:
-        scale = 0.0
-    out = []
-    for s in suns:
-        d = dict(s)
-        if "radius" in d:
-            d["radius"] = d["radius"] * scale
-        if "corona_radius" in d:
-            d["corona_radius"] = d["corona_radius"] * scale
-        out.append(d)
-    return out
 
 
 def _warp_apply_turn(player, frac, heading):
@@ -5921,13 +5890,6 @@ def _seed_ship_radius(ship, extent: float, sphere_radius: float) -> None:
         ship.SetRadius(r * BC_MODEL_SCALE)
     except Exception as _e:
         dev_mode.log_swallowed("realize ship.SetRadius fallback", _e)
-
-
-def _rot_determinant(rot) -> float:
-    """3x3 determinant of a row-major BC TGMatrix3."""
-    return (rot.m00 * (rot.m11*rot.m22 - rot.m12*rot.m21)
-          - rot.m01 * (rot.m10*rot.m22 - rot.m12*rot.m20)
-          + rot.m02 * (rot.m10*rot.m21 - rot.m11*rot.m20))
 
 
 def _world_matrix_from(loc, rot, s: float) -> list:

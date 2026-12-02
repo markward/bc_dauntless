@@ -197,11 +197,3 @@ def _rim_strength_for(ship) -> float:
     except Exception as _e:  # noqa: BLE001
         dev_mode.log_swallowed("severed chunk rim strength probe", _e)
     return renderer.DEFAULT_RIM_STRENGTH
-
-
-def reattach(ship, iid, part_name) -> bool:
-    """Restore a hidden part. For the dev/mission-reset path only — severance
-    itself is permanent."""
-    if iid is None:
-        return False
-    return host_io.set_instance_node_hidden(iid, part_name, False)

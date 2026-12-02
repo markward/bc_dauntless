@@ -139,12 +139,6 @@ _INIT_BASE, _INIT_HULL, _INIT_POWERED, _INIT_SENSOR, _INIT_IMPULSE = 0, 1, 2, 3,
 _INIT_WARP, _INIT_SHIELD, _INIT_POWER, _INIT_REPAIR, _INIT_CLOAK = 5, 6, 7, 8, 9
 
 
-# Threshold states for the disabled/destroyed/operational event machine.
-_THRESHOLD_OPERATIONAL = 0
-_THRESHOLD_DISABLED    = 1
-_THRESHOLD_DESTROYED   = 2
-
-
 # The host extension is required (engine.core.ids imports c_getters, which
 # imports it), so the type test is always the native one (host_bindings.cc
 # istype::).

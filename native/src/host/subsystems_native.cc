@@ -1014,7 +1014,7 @@ int init_base(PyObject* self, PyObject* name) {
         r->_arc_set = 0;
         r->_critical = 0;
         r->_disabled_percentage = 0.25;
-        r->_threshold_state = 0;  // _THRESHOLD_OPERATIONAL
+        r->_threshold_state = 0;  // operational (damage.cc kOperational)
         r->_repair_complexity = 1.0;
         r->_destroyed = 0;
         r->_invincible = 0;

@@ -1670,8 +1670,8 @@ PyObject* set_delete_me(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
     cb::ObjectRow* r = mrec(self, "SetDeleteMe");
     if (r == nullptr) return nullptr;
     r->members.delete_me = t != 0;
-    // The native DeleteMe roster's flag (set_index.on_delete_me), its C
-    // function (set_index.h; checkpoint A sweep A8c-3, H6).
+    // The native DeleteMe roster's flag, its C function (set_index.h;
+    // checkpoint A sweep A8c-3, H6).
     if (set_index::set_delete_me(self, t != 0) < 0) return nullptr;
     Py_RETURN_NONE;
 }

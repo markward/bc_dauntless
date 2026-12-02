@@ -38,7 +38,7 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   isinstance Planet / Sun, decided at the door (a class fact, never per
   call), and the object's
   SetDeleteMe flag (its native record's, objects_native.h), read at the door and
-  pushed by `on_delete_me` (from ObjectClass.SetDeleteMe, its only writer):
+  pushed by ObjectClass.SetDeleteMe, its only writer (the C set_delete_me):
   the Planets / PlanetsNoSun / Collidables / DeleteMe rosters read them, and
   the host's deletion pass reads the delete-me flag (`delete_me_pending`,
   `flagged_identifiers`; Stage 4c Task 6). A write of ``_delete_me`` that
@@ -191,12 +191,6 @@ def _delete_me(obj) -> bool:
     """The SetDeleteMe flag: the native record's (objects_native.h; C
     runtime phase 2 Task 8), False for an object that is no ObjectClass."""
     return _h.object_delete_me(obj)
-
-
-def on_delete_me(obj) -> None:
-    """SetDeleteMe's flag changed: the DeleteMe
-    roster's flag (a no-op while no set holds `obj`; the door reads it)."""
-    _h.set_index_set_delete_me(obj, _delete_me(obj))
 
 
 def push_set_order(sets: list) -> None:

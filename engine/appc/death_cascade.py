@@ -142,8 +142,6 @@ PUFFS_MAX = _h.DEATH_PUFFS_MAX  # (5) vary between small pops and fuller bursts
 # "don't play a sound for every explosion, or we end up flooding all the 3D
 # sound handles" (0.4 s), and the big finish at fTotalLifeLeft - 2.5: the C
 # walk's constants (death_walk_core.h kSoundMinGap, kFinalBarrageLead).
-SOUND_MIN_GAP = _h.DEATH_SOUND_MIN_GAP
-FINAL_BARRAGE_LEAD = _h.DEATH_FINAL_BARRAGE_LEAD
 
 # A zero roll from GetRandomNumber(4) advances BC's loop by nothing, so its
 # worst case is unbounded. BC tolerates that; we cap it. The cap is ~3x the

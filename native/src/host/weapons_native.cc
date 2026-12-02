@@ -3233,7 +3233,11 @@ PyObject* py_weapon_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
             if (e == nullptr) return nullptr;
             e->_max_charge = e->_min_firing_charge = e->_normal_discharge_rate = 0.0;
             e->_recharge_rate = e->_charge_level = 0.0;
-            e->_power_setting = 1;  // _DEFAULT_POWER_SETTING (MED)
+            // MED (x1.0). ASSUMED, not RE'd: the SDK never calls
+            // EnergyWeapon.SetPowerSetting and the constructor value was not
+            // read from the image; change it with
+            // test_energy_weapon_discharge_source.py.
+            e->_power_setting = 1;
             e->_beam_on_countdown = e->_dwell = 0.0;
             e->_depleted = 0;
             if (kind == kInitPulse) {

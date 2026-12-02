@@ -1112,7 +1112,7 @@ using Mat9 = std::array<double, 9>;
 constexpr const char* kQueueKeys[] = {"before", "before_during", "during", "after_during", "after"};
 // dash._FALLBACK_PLACEMENT
 constexpr const char* kFallbackPlacement = "Player Start";
-// dash.ARRIVAL_ALIGNED_RAD = math.radians(0.5)
+// DASH_ARRIVAL_ALIGNED_RAD: math.radians(0.5)
 constexpr double kArrivalAlignedRad = 0.5 * (kPi / 180.0);
 
 py::object dash_mod() { return py::module_::import("engine.appc.dash"); }
@@ -1889,7 +1889,7 @@ bool is_ship(py::handle obj) {
 }
 
 // warp._align_duration constants (WARP_T_ALIGN_MIN, WARP_T_ALIGN_MAX,
-// _OMEGA_FALLBACK).
+// WARP_OMEGA_FALLBACK).
 constexpr double kAlignMin = 0.5, kAlignMax = 8.0, kOmegaFallback = 0.5;
 
 // warp._align_duration(ship, heading): seconds to swing onto `heading` at

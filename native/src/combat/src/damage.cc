@@ -28,7 +28,7 @@ using detail::obj;
 using detail::sub;
 using detail::xform;
 
-// subsystems._THRESHOLD_*.
+// The threshold states of the disabled/destroyed/operational event machine.
 constexpr int64_t kOperational = 0, kDisabled = 1, kDestroyed = 2;
 constexpr int kNumShields = 6;  // ShieldSubsystem.NUM_SHIELDS
 
