@@ -1156,7 +1156,3 @@ def tick_safely(wing) -> None:
         from engine import dev_mode
         dev_mode.log_swallowed("wings brain tick", exc)
 
-
-def tick_all() -> None:
-    for wing in roster.wings():
-        tick_safely(wing)
