@@ -757,9 +757,10 @@ def test_close_range_halves_every_in_range_distance(world, monkeypatch):
 
 def test_keep_range_builds_fedattack_at_its_reach(world, monkeypatch):
     """Marauders (Ferengi: keep, reach 0.9): FedAttack in place of
-    NonFedAttack, every distance x 0.9 x longest / 100; the slot standoff
+    NonFedAttack, every distance x 0.9 x longest / 127.5; the slot standoff
     reads keep_gu = 0.9 x longest."""
     hl, _c, panel, QB = world
+    from engine.instincts import attack_range
     from engine.wings import tree
     _no_random(monkeypatch)
     marauders = _name_list(_enemies(panel, "Marauder", "Marauder"))
@@ -769,7 +770,7 @@ def test_keep_range_builds_fedattack_at_its_reach(world, monkeypatch):
     assert _attack_modules(ships[lone].GetAI()) == {"NonFedAttack"}
     longest = tree.longest_beam_range(ships[lone])
     assert longest
-    s = 0.9 * longest / 100.0
+    s = 0.9 * longest / attack_range.STOCK_TOO_FAR_GU
     fed = _stock_fed(ships[lone], QB)
     for name in marauders:
         assert _attack_modules(ships[name].GetAI()) == {"FedAttack"}
@@ -785,13 +786,14 @@ def test_keep_range_through_cloak_attack_wrapper(world, monkeypatch):
     hl, _c, panel, QB = world
     import collections
     import AI.Compound.NonFedAttack
+    from engine.instincts import attack_range
     from engine.wings import tree
     _no_random(monkeypatch)
     warbirds = _name_list(_enemies(panel, "Warbird", "Warbird"))
     (lone,) = _name_list(_group(panel, "enemy", "Warbird"))
     _go(hl, panel)
     ships = _ships(QB)
-    s = 0.7 * tree.longest_beam_range(ships[lone]) / 100.0
+    s = 0.7 * tree.longest_beam_range(ships[lone]) / attack_range.STOCK_TOO_FAR_GU
     lone_all = collections.Counter(_in_range(ships[lone].GetAI()))
     nonfed = collections.Counter(_in_range(
         AI.Compound.NonFedAttack.CreateAI(ships[lone], QB.pFriendlies)))

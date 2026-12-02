@@ -103,7 +103,8 @@ def attacks(monkeypatch):
         return m
 
     nonfed = module("AI.Compound.NonFedAttack", 100.0)
-    fed = module("AI.Compound.FedAttack", 100.0)
+    # FedAttack's too-far condition at the stock mean (attack_range.STOCK_TOO_FAR_GU).
+    fed = module("AI.Compound.FedAttack", 127.5)
     return types.SimpleNamespace(nonfed=nonfed, fed=fed, built=built)
 
 
@@ -147,7 +148,7 @@ def test_close_keeps_nonfedattack(monkeypatch, created, attacks):
 def test_keep_builds_fedattack_with_scaled_bands(monkeypatch, created, attacks):
     _species(monkeypatch, "Ferengi")
     ship = _Ship(phasers=(120.0, 180.0), pulses=(150.0,))
-    assert attack_range.profile_for(ship) == ("keep", pytest.approx(1.62))
+    assert attack_range.profile_for(ship) == ("keep", pytest.approx(0.9 * 180 / 127.5))
     with attack_range.building(ship):
         # BasicAttack's `__import__("NonFedAttack").CreateAI(...)`.
         attacks.nonfed.CreateAI(ship, "T", Difficulty=0.5, UseCloaking=0)
@@ -268,10 +269,10 @@ def test_log_line_once_per_ship(monkeypatch, capsys, created, attacks):
     with attack_range.building(ship):
         pass
     err = [ln for ln in capsys.readouterr().err.splitlines() if "Marauder 2" in ln]
-    assert err == ["[instincts] Marauder 2 range keep x1.62 (longest 180 GU)"]
+    assert err == ["[instincts] Marauder 2 range keep x%g (longest 180 GU)" % (0.9 * 180 / 127.5)]
 
 
 def test_keep_gu():
-    assert attack_range.keep_gu(("keep", 1.62)) == pytest.approx(162.0)
+    assert attack_range.keep_gu(("keep", 0.9 * 180 / 127.5)) == pytest.approx(162.0)
     assert attack_range.keep_gu(("close", 0.5)) is None
     assert attack_range.keep_gu(None) is None

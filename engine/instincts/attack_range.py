@@ -7,8 +7,9 @@ attack AI is BUILT; nothing is read at run time:
   distance created while the ship's AI is built is multiplied by `s`.
 - `{"style": "keep", "reach": r}`: the ship is built with FedAttack in place
   of NonFedAttack (same arguments) and every distance is multiplied by
-  `s = r x longest / 100`, `longest` being its longest phaser / pulse bank
-  (engine.wings.tree.longest_beam_range). No such bank: stock (logged).
+  `s = r x longest / STOCK_TOO_FAR_GU`, `longest` being its longest phaser /
+  pulse bank (engine.wings.tree.longest_beam_range), so FedAttack's "too
+  far" lands on r x longest on average. No such bank: stock (logged).
 
 `building(ship)` is the scope, entered by engine.quickbattle.wings_qb around
 one member's QB AI CreateAI. Instincts Off, a Default temperament or no
@@ -50,6 +51,10 @@ IN_RANGE = "Conditions.ConditionInRange"
 _NONFED = "AI.Compound.NonFedAttack"
 _FED = "AI.Compound.FedAttack"
 
+# FedAttack's stock "too far" distance, on average: 100.0 + Random(-15, 10),
+# and the SDK's Random lambda adds |fMin| (GetRandomNumber(25000) / 1000 + 15),
+# so 115-140 GU, mean 127.5 (AI/Compound/FedAttack.py:17 in the SDK).
+STOCK_TOO_FAR_GU = 127.5
 _stack: list = []      # (ship name, style or None, scale), innermost last
 _saved = None          # (App, ConditionScript_Create, BuilderAI_Create,
                        #  [(module, its CreateAI)]) while a scope is open
@@ -95,7 +100,7 @@ def profile_for(ship):
         _log_once(name, "range keep: no phaser or pulse bank, stock distances")
         return None
     else:
-        prof = ("keep", float(rng["reach"]) * longest / 100.0)
+        prof = ("keep", float(rng["reach"]) * longest / STOCK_TOO_FAR_GU)
     _log_once(name, "range %s x%g (longest %s GU)"
               % (prof[0], prof[1], "%g" % longest if longest else "none"))
     return prof
@@ -105,7 +110,7 @@ def keep_gu(profile):
     """A `keep` profile's reach in GU (r x longest), else None."""
     if profile is None or profile[0] != "keep":
         return None
-    return profile[1] * 100.0
+    return profile[1] * STOCK_TOO_FAR_GU
 
 
 def _activate(node) -> None:

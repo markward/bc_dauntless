@@ -366,16 +366,20 @@ A temperament may carry a `range` entry:
 - `{"style": "keep", "reach": r}`: the ship is built with `FedAttack` in place
   of `NonFedAttack` (same arguments; both are `CreateAI(pShip, *lpTargets,
   **dKeywords)`), and every ConditionInRange distance is multiplied by
-  `s = r x longest / 100`, where `longest` is the ship's LONGEST phaser or
-  pulse bank max-damage distance (torpedoes and tractors excluded). So
-  FedAttack's "too far" lands on `r x longest` and "too close" on half of
-  it, keeping BC's own ratios. Romulan `r = 0.7`, Ferengi `r = 0.9`. A ship
+  `s = r x longest / 127.5`, where `longest` is the ship's LONGEST phaser or
+  pulse bank max-damage distance (torpedoes and tractors excluded). 127.5 is
+  FedAttack's stock "too far" on average: `100.0 + Random(-15, 10)`, and the
+  SDK's `Random` lambda adds |fMin|, so 115-140 GU. So FedAttack's "too far"
+  lands on `r x longest` on average, keeping BC's own ratios (Claude's call
+  2026-12-02, after the build found the offset). Romulan `r = 0.7`, Ferengi `r = 0.9`. A ship
   with no phaser or pulse bank keeps stock distances (logged).
 
 **Claude's call (ruling 2026-12-02):** distances are relative to each ship's
 own weapon reach, not fixed kilometres. The first proposal (Ferengi at
-35-45 km) sat outside a Marauder's 180 GU (~31 km) reach: it would never
-fire. Galor beams reach 40 GU, Keldon 80, Warbird and Marauder 180.
+35-45 km) sat far outside a Marauder's reach: it would never fire.
+Longest phaser/pulse reach, measured through the build: Galor 40 GU,
+Warbird 80, Marauder 100 (the 180 GU entries in their hardpoints are not
+phaser or pulse banks).
 
 Wing attack slots (focus_face, envelop, disable) set their own standoff
 (`attack.holder_standoff`: 0.8 x the SHORTEST beam, clamped to
