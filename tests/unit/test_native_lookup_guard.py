@@ -1775,7 +1775,10 @@ _KERNEL_SITE_FLOORS = {
     # calls its `active` through callout.h, no longer through the held
     # globals dict and call_global, so no site reads through a globals
     # reader; host()'s held step_memo import left with it.)
-    "native/src/host/kernel_session.cc": (19, 0),
+    # (Hygiene Task 5 slice 5T: memo_active delegates to sensor_queries.h
+    # memo_active, THE STEP MEMO RULE's one C copy: its two step_memo
+    # sites left.)
+    "native/src/host/kernel_session.cc": (17, 0),
     # (kernel_session.h: T20 slice 20-F2 took its last by-name site, the K1
     # entry's native_combat.drain -- it calls THE DRAIN's C -- so its floor
     # (1, 1) is gone with it.)
