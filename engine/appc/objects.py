@@ -37,12 +37,12 @@ def _point_copy_stale(p):
 
 _point_copy = getattr(_host_mod, "point_copy", _point_copy_stale)
 
-# Lifetime constants (BC DamageableObject). LIFETIME_UNSET is the "not set"
-# sentinel: Effects.py:753 treats GetLifeTime() > 1e6 as unset, so the default
-# sits well above that. DYING_THRESHOLD is BC's g_dyingThreshold (0x8e5c18) —
-# its exact value is unrecovered, so we key it to the same 1e6 boundary: any
-# finite lifetime a script sets is a countdown to death, i.e. "dying".
-LIFETIME_UNSET = 1.0e30
+# Lifetime constants (BC DamageableObject). The "not set" life time is
+# 1.0e30, objects_native.cc's family default: Effects.py:753 treats
+# GetLifeTime() > 1e6 as unset, so the default sits well above that.
+# DYING_THRESHOLD is BC's g_dyingThreshold (0x8e5c18) — its exact value is
+# unrecovered, so we key it to the same 1e6 boundary: any finite lifetime a
+# script sets is a countdown to death, i.e. "dying".
 DYING_THRESHOLD = 1.0e6
 
 

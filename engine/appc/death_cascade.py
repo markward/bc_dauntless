@@ -72,9 +72,8 @@ from engine.appc import presentation_rng
 # DEATH_DAMAGE_CHANCE_IN_10 (if random(10) < 3),
 # DEATH_DAMAGE_RADIUS_FRACTION (fRadius / 4.0), DEATH_DAMAGE_STRENGTH (the
 # "major hull breach" authored tier); DEATH_BLAST_SIZE_FRACTION
-# (CreateDebrisExplosion(fRadius * 0.25, ...)).
-THROES_MAX = 15.0
-LIFETIME_UNSET = _h.DEATH_LIFETIME_UNSET  # BC's "lifetime has not been set yet" sentinel
+# (CreateDebrisExplosion(fRadius * 0.25, ...)); DEATH_LIFETIME_UNSET (BC's
+# "lifetime has not been set yet" sentinel).
 
 # ── Blast size tiers: a DELIBERATE departure from BC (Ruling 5, 2026-10-21) ──
 # BC sizes every blast at fRadius * 0.25 and every hole at 600; Mark found the

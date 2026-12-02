@@ -197,8 +197,8 @@ cb::ObjectRow* rec(PyObject* self) {
             return nullptr;
         }
         // The family default the struct's 0.0 does not carry: object_init
-        // writes LIFETIME_UNSET, and 0.0 would read IsDying() == 1.
-        b->parked->_life_time = 1.0e30;  // objects.LIFETIME_UNSET
+        // writes the unset life time (1e30), and 0.0 would read IsDying() == 1.
+        b->parked->_life_time = 1.0e30;  // the "not set" life time
     }
     return b->parked;
 }
@@ -2870,7 +2870,7 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         r._splash_damage_radius = 0.0;
         r._dying = 0;
         r._dead = 0;
-        r._life_time = 1.0e30;  // objects.LIFETIME_UNSET
+        r._life_time = 1.0e30;  // the "not set" life time
     } else if (std::strcmp(kind, "ship") == 0) {
         r.members.hailable = true;  // ShipClass: hailable by default
         // ShipClass.__init__'s deleted `_articulation_leaf = None` and

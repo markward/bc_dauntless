@@ -172,8 +172,7 @@ int ship_begin(PyObject* ship, PyObject* killer);
 // THE ROCK DEATH; T20 slice 20-R2): the binding death_broadcast_exploding's
 // body, raise-safe as it is. 0, or -1 with a BaseException.
 int broadcast_exploding_entry(PyObject* ship, PyObject* killer);
-// death_cascade.LIFETIME_UNSET (DEATH_LIFETIME_UNSET): BC's 1e6 "lifetime
-// has not been set" sentinel.
+// DEATH_LIFETIME_UNSET: BC's 1e6 "lifetime has not been set" sentinel.
 double lifetime_unset();
 int deliver_splash(PyObject* ship);
 // The death walk's three C calls (death_walk.cc; Task 12 slice 3d: no

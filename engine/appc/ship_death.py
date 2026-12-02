@@ -18,7 +18,10 @@ engine/appc/death_cascade.py.
 
 import _dauntless_host as _h
 
-from engine.appc import death_cascade, explosion_lights
+# death_cascade is loaded here for the C death walk, which calls into it by
+# module name (death_native.cc: _fire_blast, BLAST_SIZE_TIERS).
+from engine.appc import death_cascade  # noqa: F401
+from engine.appc import explosion_lights
 
 # There is no selectable window after the throes. On the original exe the
 # player's target clears and the reticule vanishes on the SAME SAMPLE the
@@ -26,8 +29,6 @@ from engine.appc import death_cascade, explosion_lights
 # second "linger" in which the dead hull stayed in the target list, locks and
 # reticule kept, used to sit here and read live as the reticule hanging on
 # the wreck. The hull itself still stays, as a hulk (below).
-WRECK_LINGER_DURATION = 0.0   # kept as a name for callers that drive a death
-                              # to completion; the phase is gone
 
 # How many dead hulls stay in the world at once. Oldest evicted.
 #
@@ -43,11 +44,6 @@ WRECK_LINGER_DURATION = 0.0   # kept as a name for callers that drive a death
 # without limit. This is a deliberate DEVIATION from BC, not recovered
 # behaviour. The C walk's constant (death_walk_core.h kMaxHulks), read as
 # _dauntless_host.DEATH_MAX_HULKS.
-
-# The longest throes BC can roll. Callers that need to drive a death to
-# completion (tests, teardown) advance by this rather than by a per-ship value
-# they cannot know — the throes are randomised per ship now.
-MAX_THROES_DURATION = death_cascade.THROES_MAX
 
 # The registry of in-progress death sequences is NATIVE (native App layer
 # Stage 9+10 Task C1; spec 2026-11-19-native-app-stage9-10-design.md §6.2):

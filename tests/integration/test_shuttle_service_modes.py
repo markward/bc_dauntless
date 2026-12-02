@@ -9,6 +9,7 @@ pytest.importorskip("_dauntless_host")
 import _dauntless_host  # noqa: E402
 
 from tests.helpers import headless_mission as hm  # noqa: E402
+from tests.helpers.death_throes import MAX_THROES_DURATION  # noqa: E402
 from tests.integration.test_home_stations_free_roam import (  # noqa: E402
     _warp_to_starbase_12)
 from tests.integration.test_home_stations_quickbattle import (  # noqa: E402
@@ -72,7 +73,7 @@ def _kill(ship, killer):
                      weapon_type="phaser")
     effect_queue.boundary()                 # the tick boundary (ruling M5)
     assert ship.IsDying() or ship.IsDead()
-    ship_death.advance(ship_death.MAX_THROES_DURATION + 0.1)
+    ship_death.advance(MAX_THROES_DURATION + 0.1)
     assert ship.IsDead()
 
 

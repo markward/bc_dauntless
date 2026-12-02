@@ -20,6 +20,7 @@ import pytest
 
 import _dauntless_host as _h
 from engine.appc import death_cascade, ship_death
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 # The cascade's tick is native since Stage 9+10 Task C1 (death_walk_core.h
@@ -98,7 +99,7 @@ def test_unset_lifetime_rolls_between_five_and_fifteen_seconds():
     """BC: random(100)/10 + 5. The old engine used a flat 5.0 for every ship."""
     seen = {death_cascade.roll_duration(FakeShip()) for _ in range(200)}
     assert min(seen) >= _h.DEATH_THROES_MIN
-    assert max(seen) < death_cascade.THROES_MAX
+    assert max(seen) < MAX_THROES_DURATION
     assert len(seen) > 1, "must actually vary per ship, not be a constant"
 
 

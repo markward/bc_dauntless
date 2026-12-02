@@ -47,6 +47,7 @@ import gc
 import App
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 FORMAT = 1
 
@@ -342,7 +343,7 @@ def _install_ai(ours, target):
 
 def _advance_to_dead(ours):
     from engine.appc import ship_death
-    ship_death.advance(ship_death.MAX_THROES_DURATION + 1.0)
+    ship_death.advance(MAX_THROES_DURATION + 1.0)
     assert ours.IsDead(), "the throes did not end"
 
 

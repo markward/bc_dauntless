@@ -11,6 +11,7 @@ import pytest
 
 _h = pytest.importorskip("_dauntless_host")
 
+from tests.helpers.death_throes import MAX_THROES_DURATION  # noqa: E402
 from tests.helpers.headless_mission import no_logged_failures  # noqa: E402,F401
 from tests.integration.test_quickbattle_setup_e2e import (  # noqa: E402,F401
     _do, _go, world)
@@ -331,7 +332,7 @@ def test_a_station_destroyed_in_battle_comes_back(world):
     _do(panel, "add:Warbird")
     _go(hl, panel)
     ship_death.begin(station)
-    ship_death.advance(ship_death.MAX_THROES_DURATION + 0.1)
+    ship_death.advance(MAX_THROES_DURATION + 0.1)
     assert station.IsDead()
     assert not hs.is_standing(row)
     _end(hl, QB)
@@ -347,7 +348,7 @@ def test_a_station_destroyed_in_battle_comes_back(world):
     for i in range(_h.DEATH_MAX_HULKS + 1):
         hulk = loadspacehelper.CreateShip("Galor", pSet, "Hulk %d" % i, "")
         ship_death.begin(hulk)
-        ship_death.advance(ship_death.MAX_THROES_DURATION + 0.1)
+        ship_death.advance(MAX_THROES_DURATION + 0.1)
     assert pSet.GetObject("Starbase 12") is new
 
 

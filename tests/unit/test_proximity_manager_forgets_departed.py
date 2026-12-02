@@ -19,6 +19,7 @@ import _dauntless_host as _h
 from engine.appc import projectiles
 from engine.appc import ship_death
 from engine.appc.math import TGPoint3
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +54,7 @@ def _held_by_manager(pm, obj):
 
 def _kill_to_hulk(ship):
     ship_death.begin(ship)
-    ship_death.advance(ship_death.MAX_THROES_DURATION)
+    ship_death.advance(MAX_THROES_DURATION)
 
 
 def _nine_hulks():

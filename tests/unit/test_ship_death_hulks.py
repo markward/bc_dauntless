@@ -17,6 +17,7 @@ import pytest
 
 import _dauntless_host as _h
 from engine.appc import ship_death
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 class FakeSet:
@@ -58,8 +59,8 @@ def _clean():
 def _kill(ship):
     """Run a ship all the way through throes and the selectable-wreck linger."""
     ship_death.begin(ship)
-    ship_death.advance(ship_death.MAX_THROES_DURATION)
-    ship_death.advance(ship_death.WRECK_LINGER_DURATION)
+    ship_death.advance(MAX_THROES_DURATION)
+    ship_death.advance(0.0)   # the 0 s linger (bible §12.2a V7)
 
 
 def test_wreck_stays_in_the_world_after_the_death_sequence():
@@ -89,7 +90,7 @@ def test_hulk_drops_out_of_the_target_list_when_the_throes_end():
     ship_death.begin(ship)
     ship_death.advance(_h.DEATH_THROES_MIN / 2.0)
     assert ship_death.is_targetable_wreck(ship) is True    # dying: selectable
-    ship_death.advance(ship_death.MAX_THROES_DURATION)
+    ship_death.advance(MAX_THROES_DURATION)
     assert ship_death.is_targetable_wreck(ship) is False   # hulk: not
 
 

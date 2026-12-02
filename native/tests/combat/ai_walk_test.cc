@@ -460,7 +460,7 @@ struct AiWalk : ::testing::Test {
     int64_t ship(bool damageable = true) {
         const int64_t h = m.register_row(Kind::Object);
         m.set_i(h, Field::is_damageable, damageable ? 1 : 0);
-        m.set_f(h, Field::_life_time, 1.0e30);  // objects.LIFETIME_UNSET
+        m.set_f(h, Field::_life_time, 1.0e30);  // the "not set" life time
         return h;
     }
     int64_t node(NodeKind kind = kBody, int64_t on_ship = -1) {

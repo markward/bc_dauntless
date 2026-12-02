@@ -11,6 +11,7 @@ from engine.appc.objects import DamageableObject
 from engine.appc import warp_core_breach, subsystem_cascade, ship_death
 from engine.appc.math import TGMatrix3, TGPoint3
 from tests.helpers.one_set import share_one_set
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 _detonated: list = []
@@ -188,7 +189,7 @@ def test_neighbour_breach_does_not_rearm_lingering_wreck(monkeypatch):
         # --- Step 1: put the wreck through ship_death into the linger phase ---
         ship_death.begin(wreck)
         # Advance past the full throes window so the wreck becomes a hulk.
-        ship_death.advance(ship_death.MAX_THROES_DURATION)
+        ship_death.advance(MAX_THROES_DURATION)
 
         def _hulk_entries():
             return [e for e in ship_death.entries() if e["ship"] is wreck]

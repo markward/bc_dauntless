@@ -18,6 +18,7 @@ from engine.core.loop import GameLoop
 from engine.systems import owners, shuttle_service as ss
 from tests.helpers import shuttle_steps
 from tests.helpers.fresh_world import _fresh_world
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 DT = 1.0 / 60.0
 
@@ -1402,7 +1403,7 @@ def _kill(s, killer=None):
     else:
         ship_death.begin(ship)
     assert ship.IsDying() or ship.IsDead()
-    ship_death.advance(ship_death.MAX_THROES_DURATION + 0.1)
+    ship_death.advance(MAX_THROES_DURATION + 0.1)
     assert ship.IsDead()
     return ship
 

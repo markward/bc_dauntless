@@ -142,13 +142,13 @@ def test_a_deferred_object_moves_its_parked_record_into_its_row():
 @pytest.mark.parametrize("kind", ["damageable", "ship"])
 def test_a_bare_new_object_is_not_dying(kind):
     """A subclass whose __init__ never reached ObjectClass's gets its record
-    lazily: that record carries the family default life time (LIFETIME_UNSET,
-    as object_init writes), so it reads alive, not dying."""
+    lazily: that record carries the family default life time (1e30, as
+    object_init writes), so it reads alive, not dying."""
     from engine.appc.ships import ShipClass
     cls = DamageableObject if kind == "damageable" else ShipClass
     o = cls.__new__(cls)
     assert o.IsDying() == 0
-    assert o.GetLifeTime() == objects.LIFETIME_UNSET
+    assert o.GetLifeTime() == 1.0e30   # objects_native.cc's "not set" life time
 
 
 _SHIP_FIELDS = ("ship_target", "has_target", "_target_subsystem", "ai_root",
