@@ -846,6 +846,10 @@ HELPERS = {
     # event_bus.cc
     (_HB + "event_bus.cc", "event_bus::dispatch_body"): H(obj=2, name=2),
     (_HB + "event_bus.cc", "event_bus::lookup_attr"): H(obj=0, name=1),
+    # field_strength_bindings.cc
+    (_HB + "field_strength_bindings.cc", "fieldstr::host::h::cls"): H(mod=0, name=1),
+    (_HB + "field_strength_bindings.cc", "fieldstr::host::h::globals_of"): H(mod=0),
+    (_HB + "field_strength_bindings.cc", "fieldstr::host::h::module"): H(mod=0),
     # getters_internal.h
     (_HB + "getters_internal.h", "method_getters::detail::calls_own_fixed"): H(obj=0, name=2, gated=True),
     (_HB + "getters_internal.h", "method_getters::detail::decide"): H(obj=0, name=1),
@@ -865,9 +869,6 @@ HELPERS = {
     (_HB + "hit_present.cc", "hit_present::tunable"): H(name=0, module='?'),
     # host_bindings.cc
     (_HB + "host_bindings.cc", "avoid::float_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "fieldstr::host::h::cls"): H(mod=0, name=1),
-    (_HB + "host_bindings.cc", "fieldstr::host::h::globals_of"): H(mod=0),
-    (_HB + "host_bindings.cc", "fieldstr::host::h::module"): H(mod=0),
     (_HB + "host_bindings.cc", "fire::app_call"): H(obj=0, name=1),
     # THE SDK ROUTES (T20 slice 20-Z2 A4, k1_sdk_routes.h): the glue's
     # attribute call and hasattr under Option A (resolve_native first, the

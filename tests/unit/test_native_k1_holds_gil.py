@@ -728,7 +728,7 @@ _MAIN_FIRST_FUNCTIONS.update({
         ("damage_bindings.cc", "combat_dmg_damage_system", "combat_dmg_damage_system"),
         ("damage_bindings.cc", "combat_dmg_set_max_condition",
          "combat_dmg_set_max_condition"),
-        ("host_bindings.cc", "reset_counts_fn", "combat_field_reset_counts"),
+        ("field_strength_bindings.cc", "reset_counts_fn", "combat_field_reset_counts"),
         ("host_bindings.cc", "sync_fn", "fire_sync_target_subsystem"))})
 
 # (The hygiene phase's slice 1.3, Ruling H-3) the two ObjectClass methods
