@@ -2435,6 +2435,7 @@ py::object update(PyObject* self, PyObject* globals) {
 // stock rule and the surface included; fire::update pushes "stand-in" under
 // it. Our design, except where marked.
 namespace fireupd {
+namespace {
 
 struct FireUpdate {
     PyObject_HEAD
@@ -2445,6 +2446,8 @@ struct FireUpdate {
 
 Names* g_names = nullptr;
 
+}  // namespace
+
 using pyhelp::intern;
 using pyhelp::truth;
 
@@ -2453,6 +2456,8 @@ PyObject* attr_of(PyObject* module, const char* name) {
     if (o == nullptr) throw py::error_already_set();
     return o;
 }
+
+namespace {
 
 void build(Names* n) {
     n->Update = intern("Update");
@@ -2485,6 +2490,8 @@ void build(Names* n) {
     n->surface_fn = attr_of(n->ao, "_fire_surface_globals");
     n->fire_methods = attr_of(n->ao, "_FIRE_METHODS");
 }
+
+}  // namespace
 
 Names& names() {
     if (g_names != nullptr) return *g_names;
@@ -2581,6 +2588,8 @@ void note(const Names& n, PyObject* kind, PyObject* path, PyObject* reason) {
         if (!up || PyDict_SetItem(r, reason, up.ptr()) < 0) throw py::error_already_set();
     }
 }
+
+namespace {
 
 // base.Update(self, *args, **kwargs): `base.Update` looked up now (a patch
 // is seen), called with the caller's arguments, self first.
@@ -2839,6 +2848,7 @@ PyMethodDef rng_draws_def = {
     "combat_ai_fire_rng_draws(): the subsystem-choice RNG draws the native FireScript "
     "Update made since the module loaded (monotonic; the A/B helper's native count)."};
 
+}  // namespace
 }  // namespace fireupd
 
 // ── The FireScript target-subsystem sync, in C (Stage 5b Task 7, spec B8) ───

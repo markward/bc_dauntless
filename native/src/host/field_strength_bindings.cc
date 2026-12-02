@@ -107,6 +107,8 @@ using pyhelp::call;
 using pyhelp::global;
 using startfire::need;
 
+namespace {
+
 struct Host {
     PyObject *sm_d, *ft_d, *game_d;
     PyObject *SetManager, *SetDict, *SetClass, *BridgeSet, *Game, *ObjectClass, *DiscSource;
@@ -740,6 +742,8 @@ bool concealed(Host& h, const Target& t, double threshold) {
     return c >= threshold;
 }
 
+}  // namespace
+
 // sensor_media.subsystems_hidden(obj). `probe`: nullopt where a fallback
 // would be taken, and none is taken or counted (the test binding).
 std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
@@ -775,6 +779,8 @@ std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
     }
     return concealed(h, t, g.nebula_unknown_threshold);
 }
+
+namespace {
 
 // ── Bindings ────────────────────────────────────────────────────────────────
 
@@ -939,6 +945,7 @@ PyMethodDef field_native_def = {
     "combat_field_strength_native(obj) -> float | None: far_tier.field_strength_at(obj) "
     "natively, None where subsystems_hidden would fall back. For tests."};
 
+}  // namespace
 }  // namespace fieldstr
 
 namespace field_strength_bindings {

@@ -80,6 +80,7 @@ unsigned int k0_type_tag(PyTypeObject* t) { return dauntless::host::type_tag(t);
 #endif
 
 namespace aimemo {
+namespace {
 
 struct State {
     bool ready = false;      // the self-test has run
@@ -166,6 +167,8 @@ void ensure() {
     PyErr_Restore(type, value, tb);
 }
 
+}  // namespace
+
 // Whether the memos may answer. The first call runs the self-test, which
 // allocates: never first from a stretch that must not run Python.
 bool on() {
@@ -173,6 +176,8 @@ bool on() {
     if (!s.ready) ensure();
     return s.self_test && !s.env_off && !s.forced_off;
 }
+
+namespace {
 
 PyObject* status(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
@@ -211,6 +216,7 @@ PyMethodDef kDefs[] = {
      "ai_memo_force_off(flag): with True every memo answers 'ask Python' (tests)."},
 };
 
+}  // namespace
 }  // namespace aimemo
 
 // ── Two facts about a type's layout, shared by the native readers ──────────
@@ -222,6 +228,7 @@ PyMethodDef kDefs[] = {
 // about the class, decided per type version by their callers, never a check
 // of a Python override (the Appc contract; our design).
 namespace typefacts {
+namespace {
 
 struct Host {
     PyObject* s_dict;
@@ -253,6 +260,8 @@ Host& host() {
     }();
     return *h;
 }
+
+}  // namespace
 
 // No Python runs, nothing allocates.
 bool plain_dict(PyTypeObject* t) {
@@ -460,6 +469,8 @@ bool type_reads_row_radius(PyTypeObject* t) {
     return PyType_IsSubtype(t, reinterpret_cast<PyTypeObject*>(h.object_cls)) != 0;
 }
 
+namespace {
+
 // The last type read_radius decided (per version tag): type_reads_row_radius.
 struct RadiusMemo {
     PyTypeObject* type = nullptr;
@@ -503,6 +514,8 @@ bool row_radius(PyObject* o, double& out) {
 #endif
 }
 
+}  // namespace
+
 // ObjectClass.GetRadius: `_radius * _scale` for a positive finite scale,
 // else `_radius`: the row read where the type reads the stock descriptors
 // (row_radius), else the two attributes as plain floats. False (no error
@@ -515,6 +528,8 @@ bool read_radius(PyObject* o, double& out) {
     out = (s > 0.0 && std::isfinite(s)) ? r * s : r;
     return true;
 }
+
+namespace {
 
 long long read_generation() {
     py::object g = own(PyObject_GetAttr(host().object_types, host().s_GENERATION));
@@ -646,6 +661,8 @@ void read_all(Reads& r, PyObject* inst, PyObject* ship, double psr, bool psr_ok)
     r.params_native = pt_ok && psr_ok;
 }
 
+
+}  // namespace
 
 // THE SCAN (combat_ai_avoid_scan; TestCourseOverride's C callable, ppentry):
 // the objects of the GetNearObjects handle `near_iter`, from its cursor,
@@ -814,6 +831,7 @@ py::object scan(PyObject* inst, PyObject* ship, PyObject* psr_obj, PyObject* nea
 // Borrowing: the popularity count is read with keys of objects held here;
 // every other object is a py::object.
 namespace rating {
+namespace {
 
 struct Host {
     PyObject *s_pCodeAI, *s_GetShip, *s_GetTarget, *s_GetName, *s_GetObjID;
@@ -871,6 +889,8 @@ py::object call1(PyObject* o, PyObject* name, PyObject* arg) {
     return avoid::own(PyObject_CallMethodOneArg(o, name, arg));
 }
 
+}  // namespace
+
 // `o.<name>(...)` AS NATIVE CODE CALLS IT (method_table.h THE RULE; C
 // runtime phase 2 Task 18): the C function the method table installed on
 // the first App class of o's MRO that declares `name`, so a Python patch or
@@ -886,6 +906,8 @@ py::object ncall(PyObject* o, const char* name, PyObject* pyname,
     return py::reinterpret_steal<py::object>(res);
 }
 
+namespace {
+
 // `App.<fn>(arg)`, the function read off the module at the call, as the
 // SDK's `App.ShipClass_Cast(pTarget)` reads it. `app` is the caller's: the
 // gated SDK function's __globals__["App"].
@@ -893,6 +915,8 @@ py::object app_call(PyObject* app, PyObject* fn_name, PyObject* arg) {
     py::object fn = attr(app, fn_name);
     return avoid::own(PyObject_CallOneArg(fn.ptr(), arg));
 }
+
+}  // namespace
 
 // `if (a == b):` / `if (a != b):` -- the comparison, then its truth (not
 // PyObject_RichCompareBool, whose identity shortcut Python's `==` lacks).
@@ -917,6 +941,8 @@ bool contains(PyObject* d, PyObject* key) {
     py::object r = call1(d, host().s_contains, key);
     return avoid::truth(r.ptr());
 }
+
+namespace {
 
 py::object getitem(PyObject* d, PyObject* key) { return avoid::own(PyObject_GetItem(d, key)); }
 
@@ -1084,6 +1110,8 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     return py::float_(dauntless::combat::target_rating(in));
 }
 
+}  // namespace
+
 // combat_ai_target_rating's answer (and GetTargetRating's C callable's,
 // ppentry): rate() under the stand-in context, a Python Exception turned
 // into "no_mirror" (the SDK body runs the call again and raises its own).
@@ -1144,6 +1172,7 @@ py::object rate_or_reason(PyObject* inst, PyObject* target, PyObject* app) {
 //    read: one getter call fewer, seen only by a still-stock FireScript
 //    subclass with a bTargetVisible data descriptor.
 namespace stockmemo {
+namespace {
 
 struct Entry {
     PyTypeObject* type;
@@ -1178,6 +1207,8 @@ Entry* find(PyTypeObject* t, PyObject* name, PyObject* methods) {
         if (e.type == t && e.methods == methods && same_name(e.name, name)) return &e;
     return nullptr;
 }
+
+}  // namespace
 
 PyObject* check(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 3 || !PyTuple_CheckExact(args[2])) {
@@ -1218,6 +1249,8 @@ PyObject* check(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     }
     Py_RETURN_TRUE;
 }
+
+namespace {
 
 PyObject* tag(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 1 || !PyType_Check(args[0])) {
@@ -1278,6 +1311,7 @@ PyMethodDef kDefs[] = {
      "verdict, if cls still has the tag it was decided under."},
 };
 
+}  // namespace
 }  // namespace stockmemo
 
 // ── A verdict remembered under the versions of what it read ─────────────────
@@ -1297,6 +1331,7 @@ PyMethodDef kDefs[] = {
 //   ai_memo_get(key, miss) -> the stored answer for `key`, or `miss`
 //   ai_memo_put(key, watched, tags, answer): stored if the tags still hold
 namespace surfacememo {
+namespace {
 
 struct Entry {
     py::object key, watched, answer;
@@ -1366,6 +1401,8 @@ PyObject* tags(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return out;
 }
 
+}  // namespace
+
 PyObject* get(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "ai_memo_get(key, miss)");
@@ -1379,6 +1416,8 @@ PyObject* get(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         }
     return Py_NewRef(args[1]);
 }
+
+namespace {
 
 PyObject* put(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 4 || !PyTuple_CheckExact(args[1]) || !PyTuple_CheckExact(args[2]) ||
@@ -1432,6 +1471,7 @@ PyMethodDef kDefs[] = {
      "tags read before deciding still hold."},
 };
 
+}  // namespace
 }  // namespace surfacememo
 
 namespace ai_memo_bindings {

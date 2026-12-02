@@ -104,6 +104,8 @@ std::uint64_t* native_counts() {
     return c;
 }
 
+namespace {
+
 PyObject* dict_of_counts(const std::uint64_t* c, const char* const* names, std::size_t n) {
     PyObject* d = PyDict_New();
     if (d == nullptr) return nullptr;
@@ -152,6 +154,7 @@ PyMethodDef reset_def = {
     "fire_fallback_reset", cxx_errors::meth<&reset_fn>(), METH_NOARGS,
     "fire_fallback_reset(): zero fire_fallback_counts() and fire_native_counts()."};
 
+}  // namespace
 }  // namespace firefb
 
 // ── WeaponSystem's StartFiring writes ───────────────────────────────────────
@@ -170,7 +173,11 @@ using pyhelp::borrow;
 using pyhelp::own;
 using pyhelp::Ref;
 
+namespace {
+
 enum F : int { kFireHeld, kForceUpdate };
+
+}  // namespace
 
 // `obj.__dict__` for a type whose `__dict__` is CPython's own: the
 // instance dict (built if it was not yet). Null when the type's is not.
@@ -181,6 +188,8 @@ Ref instance_dict(PyObject* o) {
     if (!PyDict_CheckExact(d.p)) return Ref();
     return d;
 }
+
+namespace {
 
 void check(int rc) {
     if (rc < 0) throw py::error_already_set();
@@ -239,6 +248,7 @@ void add_target(PyObject* sys, PyObject* target) {
     check(dauntless::host::weapons::shared::add_target(sys, target));
 }
 
+}  // namespace
 }  // namespace owned
 
 // ── The K1 session, natively (engine/appc/native_combat.py; Stage 5b B4) ────
@@ -319,6 +329,8 @@ using ks::session;
 using ks::set_applier;
 using ks::slot_of;
 using ks::entry;
+
+namespace {
 
 // The row handle `system` carries naming a Subsystem row: true with `*out`.
 bool subsystem_row(Host& h, PyObject* sys, std::int64_t* out) {
@@ -642,6 +654,8 @@ std::int64_t weapon_target(std::int64_t weapon) {
     return kernel([&] { return cb::mirror().get_ref(weapon, cb::Field::_target); });
 }
 
+}  // namespace
+
 // combat_k1_clear_depleted(h): THE MAIN-THREAD RULE first, then a released
 // compute's refusal, then the weapon row's `_depleted` := 0.
 void clear_depleted(std::int64_t weapon) {
@@ -654,6 +668,8 @@ void clear_depleted(std::int64_t weapon) {
     cb::refuse_during_compute("combat_k1_clear_depleted");
     cb::mirror().set_i(weapon, cb::Field::_depleted, 0);
 }
+
+namespace {
 
 // THE MAIN-THREAD RULE (CPA-53; Ruling T20-41, over CC-5 parity with the
 // frozen Python, which had none): a route writes C state (the kernel's
@@ -882,6 +898,7 @@ PyMethodDef sdk_can_fire_def = {
     "combat_k1_sdk_can_fire(weapon) -> int: CanFire's route (k1_sdk_routes.h): the native "
     "rule, its depleted latch cleared in the row."};
 
+}  // namespace
 }  // namespace k1session
 
 // THE SDK ROUTES' C API (k1_sdk_routes.h): weapons_native.cc's Weapon
@@ -962,6 +979,8 @@ constexpr const char* kKindNames[kKinds] = {"base", "held", "torpedo", "tractor"
 // Subsystem weapon_kind codes (mirror.h).
 constexpr std::int64_t kPhaserSystem = 1, kTorpedoSystem = 4;
 
+namespace {
+
 // What install_start_firing set: each kind's class and the qualified name
 // its errors name, TorpedoSystem._post_cant_fire as it was at install.
 struct Installed {
@@ -975,6 +994,8 @@ Installed& installed() {
     static Installed* i = new Installed();
     return *i;
 }
+
+}  // namespace
 
 PyObject* need(PyObject* o) {
     if (o == nullptr) throw py::error_already_set();
@@ -1009,6 +1030,8 @@ Host& host() {
     }();
     return *h;
 }
+
+namespace {
 
 // o.<name>: the instance dict's value for a plain type whose own attribute
 // has no __get__, else the generic read.
@@ -1081,6 +1104,8 @@ struct KindSlot {
 };
 constexpr std::size_t kKindSlots = 64;
 
+}  // namespace
+
 // The kind fire::update runs for a system of type `t`: isinstance against
 // the installed classes, TractorBeamSystem, TorpedoSystem,
 // _HeldFireWeaponSystem, WeaponSystem in that order; nullopt for none.
@@ -1111,11 +1136,15 @@ std::optional<Kind> kind_of(PyTypeObject* t) {
 
 using firefb::Key;
 
+namespace {
+
 // What the rows answered.
 struct Rows {
     std::int64_t sys = -1, ship = -1, target = -1, weapon_kind = 0;
     bool offline = false, cloak = false, dewarp = false, ammo_empty = false;
 };
+
+}  // namespace
 
 bool xform_ok(const cb::Mirror& m, const cb::ObjectRow& o) {
     if (o.xform_index < 0 || o.xform_gen < 0 ||
@@ -1131,6 +1160,8 @@ bool xform_ok(const cb::Mirror& m, const cb::ObjectRow& o) {
 std::int64_t row_of(Host&, PyObject* obj, cb::Kind kind) {
     return dauntless::host::native_base::handle_of(obj, kind);
 }
+
+namespace {
 
 // The rows answer every gate of `kind` (nullopt, `r` filled), or the key
 // of the first thing they cannot answer. Reads only; runs no Python.
@@ -1319,6 +1350,8 @@ void fallback(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind k
     base_python(h, sys, target, offset);
 }
 
+}  // namespace
+
 void start_firing(PyObject* sys, PyObject* target, PyObject* offset, Kind kind) {
     const nativectx::Scope scope(nativectx::kEngine);
     Host& h = host();
@@ -1339,6 +1372,8 @@ void start_firing(PyObject* sys, PyObject* target, PyObject* offset, Kind kind) 
     }
     native(h, sys, target, offset, kind, r);
 }
+
+namespace {
 
 // ── The descriptor ──────────────────────────────────────────────────────────
 
@@ -1495,6 +1530,7 @@ PyMethodDef test_kind_of_def = {
     "_test_start_firing_kind_of(cls): the StartFiring kind fire::update runs for a "
     "system of class `cls` (kind_of), or None. Tests only."};
 
+}  // namespace
 }  // namespace startfire
 
 // ── The registrations (Ruling H-26a REVISED) ─────────────────────────────
