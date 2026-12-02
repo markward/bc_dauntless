@@ -353,6 +353,8 @@ PyObject* store_position_x(PyObject* x);
 // the C function's point would be read back as its slots' doubles; 0 with
 // *point the C function's point (NEW) otherwise; -1 with the error.
 int world_location_doubles(PyObject* self, double v[3], PyObject** point);
+// The same without the point_doubles count (frames_rows.cc's SIM pose read).
+int world_location_read(PyObject* self, double v[3], PyObject** point);
 PyObject* store_rotation_x(PyObject* x);
 PyObject* get_world_location(PyObject* self, PyObject*);
 PyObject* get_translate(PyObject* self, PyObject*);
