@@ -617,14 +617,17 @@ def test_the_session_reads_the_game_clock_not_a_patch(monkeypatch):
 
 
 def test_a_non_int_depth_asks_the_step_memo_sys_modules_holds(monkeypatch):
-    """The memo clock's other path (kernel_session.cc memo_active; hygiene
-    Task 5 slice 5J, T5-35): a `_depth` that is not an exact int is answered
-    by the module's `active()`, called once. Both are read from the module
-    sys.modules holds at the call (callout.h's rule), not from a module
-    held since the session's first use."""
+    """The memo clock's other path (sensor_queries.h memo_active, THE STEP
+    MEMO RULE; hygiene Task 5 slices 5J, T5-35, and 5T): a `_depth` that is
+    not an exact int is answered by the module's `active()`, called once.
+    Both are read from the module sys.modules holds at the call (callout.h's
+    rule), not from a module held since the session's first use: the C path
+    runs once with the real module first, so a module held from that call
+    would be the real one."""
     import types
     from engine.core import step_memo
     game_clock.pin(monkeypatch, 100.0)
+    assert _h.combat_k1_session_entry([])[1] is False   # the real module
     calls = []
 
     def active():

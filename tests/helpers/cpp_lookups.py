@@ -1221,7 +1221,7 @@ class _Scanner:
                 if src.where(i)[2] is not None and not re.match(r"g_|s_|k[A-Z]", V):
                     continue  # another function's local, not a global
                 mm = _GLOBAL_ASSIGN.match(src.st, i + len(V))
-                if mm and re.search(r"Import|import|module|globals_of", mm.group(1)):
+                if mm and re.search(r"Import|import|module", mm.group(1)):
                     r = self._bound(src, mm.start(1) - 1, mm.start(1), depth)
                     if r is not None and r[0] == "lit":
                         self._globals[key] = r

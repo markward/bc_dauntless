@@ -282,7 +282,7 @@ def test_a_kernel_refusal_is_logged_once_per_reason(monkeypatch):
 def test_non_finite_nebula_noise_raises_as_recorded(bad, error):
     """Not a refusal: Python's math.floor raised on a non-finite value in
     the noise (ruling R5), and so does the entry, with the same type and
-    message as the frozen oracle (recorded)."""
+    door as the frozen oracle's recorded raise."""
     s, a, b = _pair()
     neb = App.MetaNebula_Create(0.5, 0.5, 0.7, 145.0, 1.0, "i.tga", "e.tga")
     neb.SetupDamage(0.0, 0.0)

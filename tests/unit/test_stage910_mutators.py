@@ -837,7 +837,15 @@ def test_note_growth_is_reached_through_sys_modules(monkeypatch):
     """Hygiene Task 5 slice 5J (T5-34): `gc_freeze.note_growth()` is a named
     callout through callout.h, so the module sys.modules holds at the call
     is the one found (a module replaced there), not a global of
-    ai_driver's."""
+    ai_driver's. The C path runs once with the real module first, so a
+    module held from that call would be the real one (hygiene Task 5 slice
+    5T)."""
+    real = []
+    monkeypatch.setattr(gc_freeze, "note_growth", lambda: real.append("grow"))
+    first = BuilderAI(_ship(), "R", _module(BuilderCreate1=lambda s: PlainAI(s, "x")))
+    first.AddAIBlock("A", "BuilderCreate1")
+    _h.aitree_activate_builder(first)
+    assert real == ["grow"]
     log = []
     fake = types.ModuleType("engine.core.gc_freeze")
     fake.note_growth = lambda: log.append("grow")
@@ -845,7 +853,7 @@ def test_note_growth_is_reached_through_sys_modules(monkeypatch):
     b = BuilderAI(_ship(), "R", _module(BuilderCreate1=lambda s: PlainAI(s, "x")))
     b.AddAIBlock("A", "BuilderCreate1")
     _h.aitree_activate_builder(b)
-    assert log == ["grow"]
+    assert log == ["grow"] and real == ["grow"]
     assert ai_fields.attr(b, "_activation_failed") is False
 
 
