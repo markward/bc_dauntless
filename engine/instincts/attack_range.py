@@ -30,6 +30,17 @@ on every exit, exceptions included):
   BuilderAI blocks, which our AI walk otherwise runs lazily at the tree's
   first visit, after CreateAI has returned and the scope is gone.
 
+A ship with a cloak flies `CloakAttack` (CloakAttackWrapper runs the
+BasicAttack branch only while the cloak is disabled): a hit-and-run cycle
+that runs in until within 50 GU, breaks off to 100 GU, cloaks and comes
+back (intercepting beyond 200). For a `keep` ship its distances are scaled
+by `keep_gu / CLOAK_NEAR_GU` instead, so the run's nearest point is the
+keep distance (r x longest) and it breaks off to twice that; the reach
+scale would have pulled the run IN (a Warbird's 0.44: 22 / 44 GU, Mark's
+2026-12-02 play test). Told apart by the BuilderAI's module name (the SDK's
+third argument, the calling module's `__name__`); every ConditionInRange
+CloakAttack makes is in its builder blocks. `close` scales it like the rest.
+
 Nested scopes: one for the ship already being built (CloakAttackWrapper
 builds BasicAttack inside BasicAttack for the SAME ship) changes nothing;
 one for another ship applies that ship's own profile (or none) until it
@@ -55,10 +66,17 @@ _FED = "AI.Compound.FedAttack"
 # and the SDK's Random lambda adds |fMin| (GetRandomNumber(25000) / 1000 + 15),
 # so 115-140 GU, mean 127.5 (AI/Compound/FedAttack.py:17 in the SDK).
 STOCK_TOO_FAR_GU = 127.5
+# CloakAttack's nearest stock distance: its torpedo run ends inside 50 GU
+# (AI/Compound/CloakAttack.py BuilderCreate9 in the SDK).
+CLOAK_NEAR_GU = 50.0
+_CLOAK_MODULE = "CloakAttack"
 _stack: list = []      # (ship name, style or None, scale), innermost last
 _saved = None          # (App, ConditionScript_Create, BuilderAI_Create,
                        #  [(module, its CreateAI)]) while a scope is open
-_built: list = []      # BuilderAI nodes made inside the open scopes
+_built: list = []      # (BuilderAI node, its module name) made inside the
+                       # open scopes
+_module_scale = None   # the scale for conditions made while a CloakAttack
+                       # builder of a `keep` ship is activated, else None
 _logged: set = set()   # ship names whose range line was said
 
 
@@ -67,10 +85,11 @@ def reset() -> None:
     _logged.clear()
 
 
-def _log_once(name, msg) -> None:
-    if name in _logged:
+def _log_once(name, msg, key=None) -> None:
+    key = name if key is None else key
+    if key in _logged:
         return
-    _logged.add(name)
+    _logged.add(key)
     switch.log("%s %s" % (name, msg))
 
 
@@ -118,6 +137,30 @@ def _activate(node) -> None:
     ai_driver._activate_builder(node)
 
 
+def _cloak_scale(top, module):
+    """The scale for a `keep` ship's CloakAttack builder, else None."""
+    if top is None or top[1] != "keep" or not isinstance(module, str):
+        return None
+    if module.rsplit(".", 1)[-1] != _CLOAK_MODULE:
+        return None
+    near = keep_gu(top[1:])
+    _log_once(top[0], "cloak attack x%g (nearest %g GU)"
+              % (near / CLOAK_NEAR_GU, near), key=(top[0], "cloak"))
+    return near / CLOAK_NEAR_GU
+
+
+def _activate_recorded(node, module) -> None:
+    global _module_scale
+    outer = _module_scale
+    scale = _cloak_scale(_top(), module)
+    if scale is not None:
+        _module_scale = scale
+    try:
+        _activate(node)
+    finally:
+        _module_scale = outer
+
+
 def _top():
     return _stack[-1] if _stack else None
 
@@ -156,7 +199,8 @@ def _install() -> None:
                 and len(args) >= 4 and args[3] == top[0]
                 and not isinstance(args[1], bool)
                 and isinstance(args[1], (int, float))):
-            args = (args[0], args[1] * top[2]) + args[2:]
+            scale = top[2] if _module_scale is None else _module_scale
+            args = (args[0], args[1] * scale) + args[2:]
         return create(module_name, *args, **kw)
 
     def BuilderAI_Create(*args, **kw):
@@ -165,7 +209,7 @@ def _install() -> None:
         # Only the profiled ship's own builders are built early.
         if (top is not None and top[1] is not None and args
                 and _name(args[0]) == top[0]):
-            _built.append(node)
+            _built.append((node, args[2] if len(args) > 2 else None))
         return node
 
     App.ConditionScript_Create = ConditionScript_Create
@@ -220,7 +264,7 @@ def building(ship):
         yield prof
         i = mark
         while i < len(_built):      # activation may make more builders
-            _activate(_built[i])
+            _activate_recorded(*_built[i])
             i += 1
     finally:
         del _built[mark:]

@@ -782,7 +782,10 @@ def test_keep_range_through_cloak_attack_wrapper(world, monkeypatch):
     """Warbirds (Romulan: keep, reach 0.7) cloak: QuickBattleAI's
     UseCloaking sends BasicAttack to CloakAttackWrapper, which builds
     BasicAttack again (NonFedAttack -> FedAttack) and CloakAttack for the
-    same ship. Every distance of both is scaled once."""
+    same ship. FedAttack's distances take the reach scale, CloakAttack's
+    keep_gu / 50 (its 50 GU nearest point becomes 0.7 x longest), each
+    once (Mark's 2026-12-02 play test: the reach scale pulled the cloaked
+    run in)."""
     hl, _c, panel, QB = world
     import collections
     import AI.Compound.NonFedAttack
@@ -793,17 +796,22 @@ def test_keep_range_through_cloak_attack_wrapper(world, monkeypatch):
     (lone,) = _name_list(_group(panel, "enemy", "Warbird"))
     _go(hl, panel)
     ships = _ships(QB)
-    s = 0.7 * tree.longest_beam_range(ships[lone]) / attack_range.STOCK_TOO_FAR_GU
+    longest = tree.longest_beam_range(ships[lone])
+    s = 0.7 * longest / attack_range.STOCK_TOO_FAR_GU
     lone_all = collections.Counter(_in_range(ships[lone].GetAI()))
     nonfed = collections.Counter(_in_range(
         AI.Compound.NonFedAttack.CreateAI(ships[lone], QB.pFriendlies)))
     cloak = lone_all - nonfed
     assert sum(cloak.values()) and lone_all == cloak + nonfed
-    want = sorted(d * s for d in (cloak + collections.Counter(
-        _stock_fed(ships[lone], QB))).elements())
+    assert min(cloak.elements()) == attack_range.CLOAK_NEAR_GU
+    c = 0.7 * longest / attack_range.CLOAK_NEAR_GU
+    want = sorted([d * c for d in cloak.elements()]
+                  + [d * s for d in _stock_fed(ships[lone], QB)])
     for name in warbirds:
         assert _attack_modules(ships[name].GetAI()) == {"FedAttack"}
-        assert _in_range(ships[name].GetAI()) == [pytest.approx(d) for d in want]
+        got = _in_range(ships[name].GetAI())
+        assert got == [pytest.approx(d) for d in want]
+        assert min(d * c for d in cloak.elements()) == pytest.approx(0.7 * longest)
 
 
 def test_instincts_off_range_is_stock(world, monkeypatch):

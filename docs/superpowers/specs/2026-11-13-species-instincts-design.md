@@ -381,6 +381,20 @@ Longest phaser/pulse reach, measured through the build: Galor 40 GU,
 Warbird 80, Marauder 100 (the 180 GU entries in their hardpoints are not
 phaser or pulse banks).
 
+**A cloaking `keep` ship (fix after Mark's play test, 2026-12-02):** while
+its cloak works it flies `CloakAttack`, not FedAttack (CloakAttackWrapper
+runs the BasicAttack branch only while the cloak is disabled). CloakAttack
+is a hit-and-run cycle: a torpedo run in until within 50 GU, break off to
+100 GU, cloak, come back (intercept beyond 200). The reach scale pulled
+that run IN (Warbird x0.44: 22 / 44 GU; Mark: "the romulans were really
+close most of the battle"). Its distances are instead multiplied by
+`r x longest / 50`, so the run's nearest point is the keep distance and it
+breaks off to twice that (Warbird: 56 / 112 GU). Told apart by the
+BuilderAI's module name; logged once per ship
+`[instincts] <ship> cloak attack x<c> (nearest <g> GU)`. A `close` ship's
+CloakAttack takes its close scale like every other distance (Bird of Prey:
+25 / 50 GU).
+
 Wing attack slots (focus_face, envelop, disable) set their own standoff
 (`attack.holder_standoff`: 0.8 x the SHORTEST beam, clamped to
 [attack_standoff_min_gu, attack_standoff_gu]). For a `keep` member the slot

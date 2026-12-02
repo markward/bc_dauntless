@@ -306,3 +306,82 @@ def test_nonfedattack_without_createai_is_left_alone(monkeypatch, created, attac
     with attack_range.building(_Ship("F", phasers=(100.0,))):
         assert not hasattr(attacks.nonfed, "CreateAI")
     assert App.ConditionScript_Create is real_create
+
+
+def _builder_recorder(monkeypatch, conditions):
+    """Fake BuilderAI_Create + activation: activating a builder makes its
+    module's ConditionInRange distances (`conditions[module]`) for its
+    ship."""
+    class _Builder:
+        def __init__(self, ship, name, module):
+            self.ship, self.module = ship.GetName(), module
+
+    def activate(node):
+        for d in conditions[node.module]:
+            App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", d, "T",
+                                       node.ship)
+
+    monkeypatch.setattr(App, "BuilderAI_Create", _Builder)
+    monkeypatch.setattr(attack_range, "_activate", activate)
+
+
+def test_keep_cloak_attack_runs_in_to_the_keep_distance(monkeypatch, created, attacks):
+    """A cloaking keep ship flies CloakAttack while its cloak works: its
+    50 GU nearest point becomes keep_gu (0.7 x 80 = 56 GU for a Warbird),
+    every CloakAttack distance x keep_gu / 50; FedAttack's keep its reach
+    scale (Mark's 2026-12-02 play test: the reach scale pulled the run in
+    to 22 GU)."""
+    _species(monkeypatch, "Romulan")
+    _builder_recorder(monkeypatch, {
+        "AI.Compound.CloakAttack": (200.0, 50, 100),
+        "AI.Compound.FedAttack": (127.5,)})
+    ship = _Ship("W", pulses=(80.0,))
+    with attack_range.building(ship):
+        App.BuilderAI_Create(ship, "AlertLevel Builder", "AI.Compound.FedAttack")
+        App.BuilderAI_Create(ship, "AlertLevel Builder", "AI.Compound.CloakAttack")
+    assert _in_range(created) == [pytest.approx(56.0), pytest.approx(224.0),
+                                  pytest.approx(56.0), pytest.approx(112.0)]
+
+
+def test_close_cloak_attack_takes_the_close_scale(monkeypatch, created, attacks):
+    _species(monkeypatch, "Klingon")
+    _builder_recorder(monkeypatch, {"AI.Compound.CloakAttack": (200.0, 50, 100)})
+    ship = _Ship("B", pulses=(100.0,))
+    with attack_range.building(ship):
+        App.BuilderAI_Create(ship, "AlertLevel Builder", "AI.Compound.CloakAttack")
+    assert _in_range(created) == [100.0, 25.0, 50.0]
+
+
+def test_cloak_scale_ends_with_its_builder(monkeypatch, created, attacks):
+    """A builder activated after CloakAttack's (here one its blocks made)
+    takes the ship's reach scale again."""
+    _species(monkeypatch, "Romulan")
+    ship = _Ship("W", pulses=(80.0,))
+
+    class _Builder:
+        def __init__(self, ship, name, module):
+            self.module = module
+
+    def activate(node):
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 50.0, "T", "W")
+        if node.module == "AI.Compound.CloakAttack":
+            App.BuilderAI_Create(ship, "inner", "AI.Compound.Parts.EvadeTorps")
+
+    monkeypatch.setattr(App, "BuilderAI_Create", _Builder)
+    monkeypatch.setattr(attack_range, "_activate", activate)
+    with attack_range.building(ship):
+        App.BuilderAI_Create(ship, "AlertLevel Builder", "AI.Compound.CloakAttack")
+    reach = 0.7 * 80 / 127.5
+    assert _in_range(created) == [pytest.approx(56.0), pytest.approx(50.0 * reach)]
+
+
+def test_cloak_attack_log_line(monkeypatch, capsys, created, attacks):
+    monkeypatch.setenv("DAUNTLESS_INSTINCTS_LOG", "1")
+    _species(monkeypatch, "Romulan")
+    _builder_recorder(monkeypatch, {"AI.Compound.CloakAttack": (50,)})
+    ship = _Ship("Warbird 3", pulses=(80.0,))
+    for _ in range(2):
+        with attack_range.building(ship):
+            App.BuilderAI_Create(ship, "AlertLevel Builder", "AI.Compound.CloakAttack")
+    err = [ln for ln in capsys.readouterr().err.splitlines() if "Warbird 3" in ln]
+    assert err[1:] == ["[instincts] Warbird 3 cloak attack x1.12 (nearest 56 GU)"]
