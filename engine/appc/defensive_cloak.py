@@ -42,10 +42,6 @@ except ImportError:  # pragma: no cover - the engine needs the host module
 # cooldown) are the native step's: native/src/combat/include/dauntless/
 # combat/defensive_cloak.h (kCloakHullThreshold ...), with their rationale.
 
-# DEF_LOG's codes (defensive_cloak.h DefensiveLog), each its trace line
-# (subsystem_deliveries.cc b_def_log).
-LOG_FORCED_OUT, LOG_REPAIRED, LOG_TIMEOUT, LOG_HIDE = 0, 1, 2, 3
-
 
 def reset_defensive_cloak_state() -> None:
     """Clear all per-ship state (every row's). For test isolation / mission

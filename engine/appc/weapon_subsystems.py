@@ -153,12 +153,6 @@ BEAM_ON_DELAY_S = 2 * 0.33
 FIRE_TIMER_THRESHOLD = 0.33
 BEAM_DWELL_FLUSH_S = 0.5
 
-# Default PowerSetting.  ASSUMED, not RE'd: the SDK never calls
-# EnergyWeapon.SetPowerSetting (zero call sites) and the constructor value
-# was not read from the image.  MED (×1.0) is the neutral choice — change it
-# here and in test_energy_weapon_discharge_source.py together.
-_DEFAULT_POWER_SETTING = 1
-
 
 # Keys already announced by _announce_once. Per process, never reset on a
 # mission swap: the point is to tell the player once, not once per mission.
@@ -255,11 +249,6 @@ def _reset_projectile_module_cache() -> None:
     # Not re-resolved here (mid mission-swap teardown): banks and ammo types
     # already built re-read their module on the next native push or K1 entry.
     native_combat.mark_pulse_stale()
-
-
-# The launch states (mirror.h ammo_launch_state; the launch cache's,
-# launch_cache.h: tube_launch_params is its C port, T20 slice 20-I2a).
-LAUNCH_UNCACHED, LAUNCH_CACHED, LAUNCH_UNRESOLVED = range(3)
 
 
 def _resolve_pulse_module(script) -> tuple:

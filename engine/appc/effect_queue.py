@@ -357,7 +357,7 @@ OPERANDS = {
     RAD_ENV: "RDD",             # ship, r, m
     CLOAK_BEGIN: "R",           # cloak
     DECLOAK_BEGIN: "R",         # cloak
-    DEF_LOG: "RID",             # ship, defensive_cloak.LOG_* code, hull
+    DEF_LOG: "RID",             # ship, defensive_cloak.h DefensiveLog, hull
     COND_WATCH: "RIDD",
     SUBSYS_EVENT: "RI",
     REPAIR_ADD: "R",

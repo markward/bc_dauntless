@@ -428,14 +428,15 @@ def _rule_color(css, selector):
 
 
 
-def test_the_here_arrow_uses_the_colour_python_declares():
-    from engine.ui.star_map import HERE_MARKER_COLOR
+def test_the_here_arrow_is_the_here_marker_colour():
+    """The you-are-here arrow's fill: a warm tan, lighter than the GL marks
+    because it sits on black (no engine code reads the colour)."""
     css = (ASSETS / "css" / "star_map.css").read_text(encoding="utf-8")
     block = re.search(r"\.sm-here-arrow\s*\{([^}]*)\}", css)
     assert block, "no .sm-here-arrow rule"
     m = re.search(r"border-top\s*:[^;]*?(#[0-9a-fA-F]{3,8})", block.group(1))
     assert m, "the arrow's fill is its border-top colour"
-    assert m.group(1).lower() == HERE_MARKER_COLOR
+    assert m.group(1).lower() == "#d8c1a8"
 
 
 

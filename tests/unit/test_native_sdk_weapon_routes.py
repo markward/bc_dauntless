@@ -40,6 +40,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import effect_queue as eq  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
+from tests.helpers.launch_states import LAUNCH_CACHED  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
@@ -304,7 +305,7 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
             ws._reset_projectile_module_cache()     # between sessions
             assert script not in _h.test_launch_cache()["tube"]
             row = _h.combat_dump(handle_of(ammo))
-            assert row["ammo_launch_state"] == ws.LAUNCH_CACHED  # as it was
+            assert row["ammo_launch_state"] == LAUNCH_CACHED  # as it was
             w.clock[0] += 1.0
             for tube in k1._weapons(torps):
                 tube.SetNumReady(1)
@@ -314,7 +315,7 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
             _pump([galaxy])
             assert script in _h.test_launch_cache()["tube"]  # re-read at the entry
             row = _h.combat_dump(handle_of(ammo))
-            assert row["ammo_launch_state"] == ws.LAUNCH_CACHED
+            assert row["ammo_launch_state"] == LAUNCH_CACHED
             c = nc.counts()
             assert c["k1_logged"]["tube_launch"] == 1, c["k1_logged"]
             assert len(launches.torps) == fired + 1

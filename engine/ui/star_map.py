@@ -147,7 +147,6 @@ GRID_FLOOR_DROP = 20.0    # sit this far below the LOWEST system, so every
 # Fallbacks for an empty model only — never the normal path.
 GRID_Z = 0.0
 GRID_HALF_EXTENT = 400.0
-GRID_STEP = 50.0
 COURSE_COLOR = (1.000, 0.612, 0.000)    # #ff9c00
 
 # Bracket presentation. These live here, beside the MARK_* values they key off,
@@ -159,13 +158,6 @@ MARK_COURSE_COLOR  = COURSE_COLOR           # #ff9c00, as the plotted course
 # Blue against three warm marks, because this is where the mission is sending
 # you: it has to separate from the field it sits in rather than blend with it.
 MARK_MISSION_COLOR = (0.200, 0.600, 1.000)  # #3399ff
-
-# CSS companions, kept HERE so Python owns every colour the map teaches and
-# the stylesheet can be pinned against it. A marker on black and text on a
-# panel want different weights of the same hue, so these are lighter than the
-# GL values rather than equal to them.
-MARK_MISSION_LABEL_COLOR = "#99ccff"   # the objective ROW in the target popup
-HERE_MARKER_COLOR = "#d8c1a8"          # the you-are-here arrow
 
 # Brightness multiplier for a system the mission does not offer a course to.
 # BC's Set Course menu listed ONLY the systems the mission built (E3M2 creates

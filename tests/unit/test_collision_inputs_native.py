@@ -42,7 +42,7 @@ from tests.helpers import collision_diff as cd
 DT = 1.0 / 60.0
 SITE = 13            # host_bindings.cc ComputeSite::Collisions (probe index)
 TIMER = 12           # its compute timer (compute_kernel)
-IMPACT = native_collisions.IMPACT
+IMPACT = 1           # collision_step.h CollRecordKind kCollImpact
 
 _KEEP = []
 

@@ -53,8 +53,8 @@ PyObject* g_observe = nullptr;      // test seam; nullptr in the engine
 // ObjectClass with a record, an explicit anchor), for the perf capture.
 std::uint64_t g_always_rows = 0;
 
-// The want bytes (TransformStore::proximity_report reads them): the
-// deleted Python's _WANT_INSIDE / _WANT_OUTSIDE / _ALWAYS / _NEVER.
+// The want bytes of the table's rows (TransformStore::proximity_report
+// reads them; proximity_table_rows()'s sixth column).
 constexpr std::uint8_t kInside = 0;
 constexpr std::uint8_t kOutside = 1;
 constexpr std::uint8_t kAlways = 2;

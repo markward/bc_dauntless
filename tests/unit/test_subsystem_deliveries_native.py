@@ -236,8 +236,10 @@ def test_the_defensive_trace_line_is_native(monkeypatch, capsys):
     monkeypatch.setattr(dev_mode, "is_enabled", lambda: False)
     ship = ShipClass()
     ship.SetName("Warbird 2")
-    eq.emit(eq.DEF_LOG, ship, defensive_cloak.LOG_REPAIRED, 0.75)
-    eq.emit(eq.DEF_LOG, ship, defensive_cloak.LOG_HIDE, 0.3)
+    # DEF_LOG's codes: defensive_cloak.h DefensiveLog REPAIRED and HIDE.
+    log_repaired, log_hide = 1, 3
+    eq.emit(eq.DEF_LOG, ship, log_repaired, 0.75)
+    eq.emit(eq.DEF_LOG, ship, log_hide, 0.3)
     eq.flush()
     out = capsys.readouterr().out.splitlines()
     assert out == ["[cloak] Warbird 2 -> re-engaging (repaired 75%)",

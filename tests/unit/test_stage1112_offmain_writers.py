@@ -212,6 +212,10 @@ def prox(monkeypatch):
         App.g_kSetManager.DeleteSet("OffMainProx")
 
 
+# The table rows' want bytes (proximity_pass.cc kInside / kOutside).
+_WANT_INSIDE, _WANT_OUTSIDE = 0, 1
+
+
 def _wants():
     return [r[5] for r in _h.proximity_table_rows()]
 
@@ -221,28 +225,27 @@ def test_offmain_retrigger_never_patches_a_report_in_flight(prox):
     the report reads the table's want as built ("inside": B's row is
     reported), the held table is not patched, and the drain drops it; the
     next pass rebuilds it with the re-armed want."""
-    from engine.appc import planet, proximity_table
+    from engine.appc import planet
     chk, b, reports = prox
-    assert _wants() == [proximity_table._WANT_INSIDE]
+    assert _wants() == [_WANT_INSIDE]
     _held(planet.evaluate_proximity_checks,
           lambda: chk.SetTriggerType(b, 1), PROX_TIMER)
     assert reports[0] == (0, (0,)), reports
-    assert _wants() == [proximity_table._WANT_INSIDE]
+    assert _wants() == [_WANT_INSIDE]
     assert _h.proximity_reusable_table() is not None
     nc.drain()
     assert _h.proximity_reusable_table() is None
     del reports[:]
     planet.evaluate_proximity_checks()
-    assert _wants() == [proximity_table._WANT_OUTSIDE]
+    assert _wants() == [_WANT_OUTSIDE]
     assert reports == [(0, ())], reports
 
 
 def test_main_thread_retrigger_still_patches_in_place(prox):
-    from engine.appc import proximity_table
     chk, b, _reports = prox
     held = _h.proximity_reusable_table()
     chk.SetTriggerType(b, 1)
-    assert _wants() == [proximity_table._WANT_OUTSIDE]
+    assert _wants() == [_WANT_OUTSIDE]
     assert _h.proximity_reusable_table() == held
 
 
