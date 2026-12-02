@@ -104,19 +104,9 @@ int call_meth_void(PyObject* obj, const char* meth, std::initializer_list<PyObje
     return 0;
 }
 
-// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (method_table.h THE RULE;
-// checkpoint A sweep A8c-4): the C function of the first App class on
-// obj's MRO that declares `name`, else (none does: a test double) the
-// attribute. A patch or a subclass override is seen by Python callers only.
-// NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    PyObject* pyname = PyUnicode_InternFromString(name);
-    if (pyname == nullptr) return nullptr;
-    PyObject* r = method_table::call_native(obj, name, pyname, args.begin(),
-                                            static_cast<Py_ssize_t>(args.size()));
-    Py_DECREF(pyname);
-    return r;
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using method_table::ncall;
 
 // No keyword is accepted (the deleted methods took none by keyword where the
 // SDK passes none): TypeError naming the first.

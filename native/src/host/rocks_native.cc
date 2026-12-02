@@ -66,13 +66,9 @@ int call_mod_void(const char* module, const char* fn, std::initializer_list<PyOb
     return r ? 0 : -1;
 }
 
-// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE). NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    Ref pyname(PyUnicode_InternFromString(name));
-    if (!pyname) return nullptr;
-    return mt::call_native(obj, name, pyname.get(), args.begin(),
-                           static_cast<Py_ssize_t>(args.size()));
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using mt::ncall;
 
 // `self.__dict__.setdefault(key, value)`: 0, or -1.
 int dict_setdefault(PyObject* self, const char* key, PyObject* value) {

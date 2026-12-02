@@ -95,13 +95,9 @@ PyObject* g_chunk_spawn_body = nullptr;  // chunk_spawn_from_parent, held from i
 // `module.fn(*args)`, NEW, fn read at each call (callout.h).
 using callout::call_mod;
 
-// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE). NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    Ref pyname(PyUnicode_InternFromString(name));
-    if (!pyname) return nullptr;
-    return mt::call_native(obj, name, pyname.get(), args.begin(),
-                           static_cast<Py_ssize_t>(args.size()));
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using mt::ncall;
 
 // hasattr(obj, name): 1 / 0 / -1.
 int has_attr(PyObject* obj, const char* name) {

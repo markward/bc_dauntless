@@ -26,7 +26,7 @@
 #include "native_context.h"        // nativectx::Scope
 #include "object_ids.h"            // obj_id
 #include "pyhelp.h"
-#include "rating.h"                // rating::rate_or_reason, py_eq, py_ne (the rating family)
+#include "rating.h"                // rating::rate_or_reason, ncall, py_eq, py_ne (the rating family)
 
 namespace py = pybind11;
 // THE GUARD (cxx_errors.h): every raw entry below registers through it.
@@ -331,14 +331,9 @@ py::object call_on_class(PyObject* cls, PyObject* name, std::initializer_list<Py
     return py::reinterpret_steal<py::object>(res);
 }
 
-// `o.<name>(*args)` AS NATIVE CODE CALLS IT (method_table::call_native).
-py::object ncall(PyObject* o, const char* name, PyObject* pyname,
-                 std::initializer_list<PyObject*> args) {
-    PyObject* res = dauntless::host::method_table::call_native(
-        o, name, pyname, args.begin(), static_cast<Py_ssize_t>(args.size()));
-    if (res == nullptr) throw py::error_already_set();
-    return py::reinterpret_steal<py::object>(res);
-}
+// `o.<name>(*args)` AS NATIVE CODE CALLS IT (method_table::call_native):
+// the rating family's one ncall (rating.h; Task 5 slice 5G).
+using rating::ncall;
 
 // `o.<name>(*args)` by attribute: an SDK method (NeedToAvoid, AvoidObjects).
 py::object sdk_call(PyObject* o, PyObject* name, std::initializer_list<PyObject*> args) {

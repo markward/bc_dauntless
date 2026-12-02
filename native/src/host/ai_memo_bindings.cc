@@ -875,14 +875,15 @@ py::object call1(PyObject* o, PyObject* name, PyObject* arg) {
 // runtime phase 2 Task 18): the C function the method table installed on
 // the first App class of o's MRO that declares `name`, so a Python patch or
 // override of it is never called; by attribute only for an object no App
-// class of whose declares it (an SDK object, a test double).
-py::object ncall0(PyObject* o, const char* name, PyObject* pyname) {
-    return avoid::own(dauntless::host::method_table::call_native(o, name, pyname, nullptr, 0));
-}
-
-py::object ncall1(PyObject* o, const char* name, PyObject* pyname, PyObject* arg) {
-    PyObject* a[1] = {arg};
-    return avoid::own(dauntless::host::method_table::call_native(o, name, pyname, a, 1));
+// class of whose declares it (an SDK object, a test double). The rating,
+// FireScript (`fire`) and preprocessor entry (`ppentry`) families' one
+// ncall (rating.h; Task 5 slice 5G).
+py::object ncall(PyObject* o, const char* name, PyObject* pyname,
+                 std::initializer_list<PyObject*> args) {
+    PyObject* res = dauntless::host::method_table::call_native(
+        o, name, pyname, args.begin(), static_cast<Py_ssize_t>(args.size()));
+    if (res == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<py::object>(res);
 }
 
 // `App.<fn>(arg)`, the function read off the module at the call, as the
@@ -982,14 +983,14 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     {
         py::object set_ship_target = attr(inst, h.s_bSetShipTarget);
         if (avoid::truth(set_ship_target.ptr())) {
-            py::object ours = ncall0(ship.ptr(), "GetTarget", h.s_GetTarget);
+            py::object ours = ncall(ship.ptr(), "GetTarget", h.s_GetTarget, {});
             if (avoid::truth(ours.ptr())) {
-                py::object a = ncall0(ours.ptr(), "GetName", h.s_GetName);
-                py::object b = ncall0(target, "GetName", h.s_GetName);
+                py::object a = ncall(ours.ptr(), "GetName", h.s_GetName, {});
+                py::object b = ncall(target, "GetName", h.s_GetName, {});
                 if (py_eq(a.ptr(), b.ptr())) in.is_target = 1.0;
             }
         } else {
-            py::object a = ncall0(target, "GetName", h.s_GetName);
+            py::object a = ncall(target, "GetName", h.s_GetName, {});
             py::object b = attr(inst, h.s_sCurrentTarget);
             if (py_eq(a.ptr(), b.ptr())) in.is_target = 1.0;
         }
@@ -999,34 +1000,34 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     py::object as_ship = app_call(app, h.s_ShipClass_Cast, target);
     if (py_ne(as_ship.ptr(), Py_None)) {
         PyObject* s = as_ship.ptr();
-        py::object shields = ncall0(s, "GetShields", h.s_GetShields);
-        py::object pct = ncall0(shields.ptr(), "GetShieldPercentage", h.s_GetShieldPercentage);
+        py::object shields = ncall(s, "GetShields", h.s_GetShields, {});
+        py::object pct = ncall(shields.ptr(), "GetShieldPercentage", h.s_GetShieldPercentage, {});
         if (!number(pct.ptr(), in.shield)) return reason(h.r_no_mirror);
 
         py::object ct = attr(app, h.s_CT_WEAPON_SYSTEM);
-        py::object it = ncall1(s, "StartGetSubsystemMatch", h.s_StartGetSubsystemMatch, ct.ptr());
-        py::object system = ncall1(s, "GetNextSubsystemMatch", h.s_GetNextSubsystemMatch, it.ptr());
+        py::object it = ncall(s, "StartGetSubsystemMatch", h.s_StartGetSubsystemMatch, {ct.ptr()});
+        py::object system = ncall(s, "GetNextSubsystemMatch", h.s_GetNextSubsystemMatch, {it.ptr()});
         double total = 0.0;  // fWeaponsGood, from 0.0
         long long count = 0;  // fTotal
         while (py_ne(system.ptr(), Py_None)) {
             count = count + 1;
-            py::object c = ncall0(system.ptr(), "GetCombinedConditionPercentage", h.s_GetCombinedConditionPercentage);
+            py::object c = ncall(system.ptr(), "GetCombinedConditionPercentage", h.s_GetCombinedConditionPercentage, {});
             double v;
             if (!number(c.ptr(), v)) return reason(h.r_no_mirror);
             total = total + v;
-            system = ncall1(s, "GetNextSubsystemMatch", h.s_GetNextSubsystemMatch, it.ptr());
+            system = ncall(s, "GetNextSubsystemMatch", h.s_GetNextSubsystemMatch, {it.ptr()});
         }
-        ncall1(s, "EndGetSubsystemMatch", h.s_EndGetSubsystemMatch, it.ptr());
+        ncall(s, "EndGetSubsystemMatch", h.s_EndGetSubsystemMatch, {it.ptr()});
         in.weapons_sum = total;
         in.weapons_count = count;
 
-        py::object hull = ncall0(s, "GetHull", h.s_GetHull);
-        py::object hc = ncall0(hull.ptr(), "GetCombinedConditionPercentage", h.s_GetCombinedConditionPercentage);
+        py::object hull = ncall(s, "GetHull", h.s_GetHull, {});
+        py::object hc = ncall(hull.ptr(), "GetCombinedConditionPercentage", h.s_GetCombinedConditionPercentage, {});
         if (!number(hc.ptr(), in.hull)) return reason(h.r_no_mirror);
     }
 
     // fDamageDealt: self.dDamageReceived by pTarget.GetObjID()
-    py::object name = ncall0(target, "GetName", h.s_GetName);  // sTarget
+    py::object name = ncall(target, "GetName", h.s_GetName, {});  // sTarget
     {
         py::object ledger = attr(inst, h.s_dDamageReceived);
         py::object id = avoid::own(dauntless::host::object_ids::obj_id(target));
@@ -1053,7 +1054,7 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     }
 
     // fPopularity
-    py::object pset = ncall0(ship.ptr(), "GetContainingSet", h.s_GetContainingSet);
+    py::object pset = ncall(ship.ptr(), "GetContainingSet", h.s_GetContainingSet, {});
     if (avoid::truth(pset.ptr())) {
         py::object tid = avoid::own(dauntless::host::object_ids::obj_id(target));  // idTargetID
         if (!PyLong_CheckExact(tid.ptr())) return reason(h.r_no_mirror);

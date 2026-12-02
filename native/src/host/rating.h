@@ -12,11 +12,16 @@
 #include <Python.h>
 #include <pybind11/pybind11.h>
 
+#include <initializer_list>
+
 namespace rating {
 
-// `o.<name>()` as native code calls it (method_table.h THE RULE): the C
-// function the method table installed, else by attribute.
-pybind11::object ncall0(PyObject* o, const char* name, PyObject* pyname);
+// `o.<name>(*args)` as native code calls it (method_table.h THE RULE): the
+// C function the method table installed, else by attribute; `pyname` is
+// `name` as a str. Raises (error_already_set) on an error. The rating's,
+// FireScript's and the preprocessor entries' one ncall (Task 5 slice 5G).
+pybind11::object ncall(PyObject* o, const char* name, PyObject* pyname,
+                       std::initializer_list<PyObject*> args);
 
 // `if (a == b):` / `if (a != b):` -- the comparison, then its truth.
 bool py_eq(PyObject* a, PyObject* b);

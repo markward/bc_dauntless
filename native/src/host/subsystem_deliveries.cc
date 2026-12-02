@@ -87,17 +87,6 @@ PyObject* ncall0(PyObject* obj, const char* name) {
     return got == 1 ? out : nullptr;
 }
 
-// `obj.<name>(arg)` AS NATIVE CODE CALLS IT (method_table::call_native, any
-// calling convention; checkpoint A sweep A8c-4, M19, OD-C10): the C function,
-// the attribute only for an object no App class declares `name` on. NEW.
-PyObject* ncall1(PyObject* obj, const char* name, PyObject* arg) {
-    PyObject* pyname = PyUnicode_InternFromString(name);
-    if (pyname == nullptr) return nullptr;
-    PyObject* r = method_table::call_native(obj, name, pyname, &arg, 1);
-    Py_DECREF(pyname);
-    return r;
-}
-
 int has_attr(PyObject* obj, const char* name) {
     PyObject* v = PyObject_GetAttrString(obj, name);
     if (v != nullptr) {
@@ -472,7 +461,10 @@ int b_repair_add(PyObject* ops) {
         if (bay.get() == Py_None) return 0;
         const int has = has_attr(bay.get(), "AddToRepairList");
         if (has <= 0) return has;
-        Ref r(ncall1(bay.get(), "AddToRepairList", sub));
+        // `bay.AddToRepairList(sub)` AS NATIVE CODE CALLS IT (method_table's
+        // ncall: call_native, any calling convention; checkpoint A sweep
+        // A8c-4, M19, OD-C10).
+        Ref r(method_table::ncall(bay.get(), "AddToRepairList", {sub}));
         return r ? 0 : -1;
     };
     return guarded(body(), "repair auto-enqueue");

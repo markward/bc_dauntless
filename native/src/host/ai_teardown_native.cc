@@ -54,14 +54,9 @@ PyObject* getattr_or_none(PyObject* obj, PyObject* name) {
     return Py_NewRef(Py_None);
 }
 
-// `obj.<name>(*args)` as native code calls it (THE RULE, method_table.h):
-// NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    Ref pyname(PyUnicode_InternFromString(name));
-    if (!pyname) return nullptr;
-    return mt::call_native(obj, name, pyname.get(), args.begin(),
-                           static_cast<Py_ssize_t>(args.size()));
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using mt::ncall;
 
 PyObject* dunder_dict() {
     static PyObject* const s = PyUnicode_InternFromString("__dict__");

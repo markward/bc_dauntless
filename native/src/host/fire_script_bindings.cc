@@ -45,7 +45,7 @@
 #include "object_ids.h"              // obj_id, get_object_by_id
 #include "owned.h"                   // owned::instance_dict (the K1 session family)
 #include "pyhelp.h"
-#include "rating.h"                  // rating::ncall0, py_eq, py_ne, contains (the rating family)
+#include "rating.h"                  // rating::ncall, py_eq, py_ne, contains (the rating family)
 #include "sensor_queries.h"          // can_detect_objects
 #include "ships_native.h"            // ships::get_target, get_target_subsystem, ...
 #include "startfire.h"               // startfire::start_firing, kind_of, reads_of (the K1 session family)
@@ -1120,7 +1120,7 @@ bool check_good_shot(const Ctx& c, PyObject* system, PyObject* target, PyObject*
 // objects -- the target's GetContainingSet, each torpedo's GetTargetID and
 // GetDamage, the system's GetCurrentAmmoType, the ammo type's
 // GetTorpedoScript, the subsystem's GetCondition / GetMaxCondition /
-// GetDisabledPercentage -- are their C functions (rating::ncall0:
+// GetDisabledPercentage -- are their C functions (rating::ncall:
 // method_table::call_native; method_table.h THE RULE, Ruling OVR-1/OVR-3):
 // a Python patch or override of one reaches Python callers only. By
 // attribute: the set's GetClassObjectList (no C function in this tree: the
@@ -1132,7 +1132,7 @@ bool weapon_too_dangerous(const Ctx& c, PyObject* system, PyObject* target, PyOb
     if (truth(attr(c.self, h.s_bAttackDisabledSubsystems).ptr())) return false;
     py::object torp = app_call(c, h.s_TorpedoSystem_Cast, system);
     if (!truth(torp.ptr())) return false;
-    py::object pset = rating::ncall0(target, "GetContainingSet", h.s_GetContainingSet);
+    py::object pset = rating::ncall(target, "GetContainingSet", h.s_GetContainingSet, {});
     py::object target_id = avoid::own(dauntless::host::object_ids::obj_id(target));
     if (!truth(pset.ptr())) return false;
     py::object incoming = pyfloat(0.0);
@@ -1143,18 +1143,18 @@ bool weapon_too_dangerous(const Ctx& c, PyObject* system, PyObject* target, PyOb
     py::object it = own(PyObject_GetIter(torps.ptr()));
     while (PyObject* e = PyIter_Next(it.ptr())) {
         py::object t = py::reinterpret_steal<py::object>(e);
-        py::object tid = rating::ncall0(t.ptr(), "GetTargetID", h.s_GetTargetID);
+        py::object tid = rating::ncall(t.ptr(), "GetTargetID", h.s_GetTargetID, {});
         if (eq(tid.ptr(), target_id.ptr())) {
-            py::object dmg = rating::ncall0(t.ptr(), "GetDamage", h.s_GetDamage);
+            py::object dmg = rating::ncall(t.ptr(), "GetDamage", h.s_GetDamage, {});
             incoming = own(PyNumber_Add(incoming.ptr(), dmg.ptr()));
         }
     }
     if (PyErr_Occurred()) throw py::error_already_set();
     py::object torp_damage = pyfloat(0.0);
-    py::object ammo = rating::ncall0(torp.ptr(), "GetCurrentAmmoType", h.s_GetCurrentAmmoType);
+    py::object ammo = rating::ncall(torp.ptr(), "GetCurrentAmmoType", h.s_GetCurrentAmmoType, {});
     // pScript = (lambda n: _sdk_importlib.import_module(n)
     //            if isinstance(n, str) else n)(pAmmoType.GetTorpedoScript())
-    py::object name = rating::ncall0(ammo.ptr(), "GetTorpedoScript", h.s_GetTorpedoScript);
+    py::object name = rating::ncall(ammo.ptr(), "GetTorpedoScript", h.s_GetTorpedoScript, {});
     py::object script;
     const int is_str = PyObject_IsInstance(name.ptr(), reinterpret_cast<PyObject*>(&PyUnicode_Type));
     if (is_str < 0) throw py::error_already_set();
@@ -1166,12 +1166,12 @@ bool weapon_too_dangerous(const Ctx& c, PyObject* system, PyObject* target, PyOb
     }
     if (truth(script.ptr())) torp_damage = call0(script.ptr(), h.s_GetDamage);
     incoming = own(PyNumber_Add(incoming.ptr(), torp_damage.ptr()));
-    py::object cond = rating::ncall0(subsystem, "GetCondition", h.s_GetCondition);
+    py::object cond = rating::ncall(subsystem, "GetCondition", h.s_GetCondition, {});
     py::object resulting = own(PyNumber_Subtract(cond.ptr(), incoming.ptr()));
-    py::object max_cond = rating::ncall0(subsystem, "GetMaxCondition", h.s_GetMaxCondition);
+    py::object max_cond = rating::ncall(subsystem, "GetMaxCondition", h.s_GetMaxCondition, {});
     py::object ratio = own(PyNumber_TrueDivide(resulting.ptr(), max_cond.ptr()));
     py::object disabled =
-        rating::ncall0(subsystem, "GetDisabledPercentage", h.s_GetDisabledPercentage);
+        rating::ncall(subsystem, "GetDisabledPercentage", h.s_GetDisabledPercentage, {});
     return cmp(ratio.ptr(), disabled.ptr(), Py_LT);
 }
 

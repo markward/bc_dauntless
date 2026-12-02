@@ -175,6 +175,7 @@
 #include <Python.h>
 
 #include <cstddef>
+#include <initializer_list>
 #include <span>
 
 namespace dauntless::host::method_table {
@@ -268,6 +269,10 @@ PyObject* call_fixed(const Entry& e, PyObject* obj, PyObject* const* args, Py_ss
 // NEW, or nullptr.
 PyObject* call_native(PyObject* obj, const char* name, PyObject* pyname, PyObject* const* args,
                       Py_ssize_t nargs);
+// call_native with `name` interned here (and released after the call): the
+// families' one `ncall` (C runtime phase 2 hygiene, Task 5 slice 5G; Ruling
+// H-30: method_table owns it, as it owns call_native). NEW, or nullptr.
+PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args);
 
 // The TEST-ONLY App-call observer (OVR-1 slice 3e; the AddEvent seam's
 // shape, Ruling OVR-6): with `fn` set, every call_native call is handed to

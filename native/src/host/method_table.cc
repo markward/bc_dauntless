@@ -708,6 +708,15 @@ PyObject* call_native(PyObject* obj, const char* name, PyObject* pyname, PyObjec
     return r;
 }
 
+PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
+    PyObject* pyname = PyUnicode_InternFromString(name);
+    if (pyname == nullptr) return nullptr;
+    PyObject* r = call_native(obj, name, pyname, args.begin(),
+                              static_cast<Py_ssize_t>(args.size()));
+    Py_DECREF(pyname);
+    return r;
+}
+
 const Entry* find_fixed(const char* id) {
     for (const Entry& e : entries())
         if (e.impl.kind == Kind::kFixed && std::strcmp(e.id, id) == 0) return &e;

@@ -2155,18 +2155,9 @@ struct PyRef {
     explicit operator bool() const { return p != nullptr; }
 };
 
-// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (method_table::call_native:
-// the C function, the attribute only where no App class declares `name`).
-// NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    PyObject* pyname = PyUnicode_InternFromString(name);
-    if (pyname == nullptr) return nullptr;
-    std::vector<PyObject*> v(args);
-    PyObject* r = method_table::call_native(obj, name, pyname, v.data(),
-                                            static_cast<Py_ssize_t>(v.size()));
-    Py_DECREF(pyname);
-    return r;
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using method_table::ncall;
 
 // The deleted `except Exception as _e: dev_mode.log_swallowed(what, _e)`:
 // an Exception is logged (dev_log.h) and cleared, 0; anything else stays

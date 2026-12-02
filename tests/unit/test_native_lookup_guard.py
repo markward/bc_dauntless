@@ -769,8 +769,9 @@ HELPERS = {
     (_HB + "ai_memo_bindings.cc", "rating::app_call"): H(obj=0, name=1),
     (_HB + "ai_memo_bindings.cc", "rating::attr"): H(obj=0, name=1),
     (_HB + "ai_memo_bindings.cc", "rating::call1"): H(obj=0, name=1),
-    (_HB + "ai_memo_bindings.cc", "rating::ncall0"): H(name=2, gated=True),
-    (_HB + "ai_memo_bindings.cc", "rating::ncall1"): H(name=2, gated=True),
+    # (Task 5 slice 5G: ncall0 / ncall1 and ppentry's ncall are this one;
+    # ppentry re-exports it by `using`.)
+    (_HB + "ai_memo_bindings.cc", "rating::ncall"): H(name=2, gated=True),
     (_HB + "ai_memo_bindings.cc", "rating::number_attr"): H(obj=0, name=1),
     # ai_mutators.cc
     (_HB + "ai_mutators.cc", "ai_mutators::class_method_flag_c"): H(obj=0, name=1),
@@ -794,7 +795,6 @@ HELPERS = {
     # ai_teardown_native.cc
     (_HB + "ai_teardown_native.cc", "ai_teardown::getattr_or_empty"): H(obj=0, name=1),
     (_HB + "ai_teardown_native.cc", "ai_teardown::getattr_or_none"): H(obj=0, name=1),
-    (_HB + "ai_teardown_native.cc", "ai_teardown::ncall"): H(name=1, gated=True),
     # aitree.cc
     (_HB + "aitree.cc", "aitree::arity_impl"): H(obj=2, name=2),
     (_HB + "aitree.cc", "aitree::arity_probe"): H(obj=0, name=0),
@@ -816,7 +816,6 @@ HELPERS = {
     # breakup_native.cc
     (_HB + "breakup_native.cc", "breakup::getattr_or_none"): H(obj=0, name=1),
     (_HB + "breakup_native.cc", "breakup::has_attr"): H(obj=0, name=1),
-    (_HB + "breakup_native.cc", "breakup::ncall"): H(name=1, gated=True),
     (_HB + "breakup_native.cc", "breakup::push"): H(mod=1, name=1, rows=(0, 1)),
     # callout.h
     (_HB + "callout.h", "callout::call_mod"): H(mod=0, name=1),
@@ -840,7 +839,6 @@ HELPERS = {
     (_HB + "death_native.cc", "death::getattr_or_none"): H(obj=0, name=1),
     (_HB + "death_native.cc", "death::has_attr"): H(obj=0, name=1),
     (_HB + "death_native.cc", "death::implements"): H(name=1),
-    (_HB + "death_native.cc", "death::ncall"): H(name=1, gated=True),
     (_HB + "death_native.cc", "death::present"): H(name=0),
     (_HB + "death_native.cc", "death::splash_value"): H(obj=0, name=1),
     (_HB + "death_native.cc", "death::truthy_call"): H(name=1, gated=True),
@@ -942,6 +940,10 @@ HELPERS = {
     (_HB + "method_getters.cc", "method_getters::global_call"): H(name=0),
     # method_table.cc
     (_HB + "method_table.cc", "method_table::call_native"): H(name=2, gated=True),
+    # (Task 5 slice 5G: the families' eight raw ncall copies -- ai_teardown,
+    # breakup, death, objects, rocks, torpedoes, travel and subsystem_deliveries'
+    # ncall1 -- are this one; each file re-exports it by `using`.)
+    (_HB + "method_table.cc", "method_table::ncall"): H(name=1, gated=True),
     (_HB + "method_table.cc", "method_table::call_native_body"): H(name=2, gated=True),
     (_HB + "method_table.cc", "method_table::py_call_body"): H(name=0, gated=True),
     # objects_native.cc
@@ -952,7 +954,6 @@ HELPERS = {
     (_HB + "objects_native.cc", "objects::call_meth_void"): H(obj=0, name=1),
     (_HB + "objects_native.cc", "objects::call_mod_none"): H(mod=0, name=1),
     (_HB + "objects_native.cc", "objects::cast_to"): H(name=0, module='engine.appc.objects'),
-    (_HB + "objects_native.cc", "objects::ncall"): H(name=1, gated=True),
     (_HB + "objects_native.cc", "objects::new_event"): H(name=(0, 1), module='App'),
     (_HB + "objects_native.cc", "objects::objects_global"): H(name=0, module='engine.appc.objects'),
     (_HB + "objects_native.cc", "objects::set_get_object"): H(name=2, module='engine.appc.objects'),
@@ -962,7 +963,6 @@ HELPERS = {
     (_HB + "particle_records.cc", "particles::lookup_attr"): H(obj=0, name=1),
     # preprocessor_entry_bindings.cc
     (_HB + "preprocessor_entry_bindings.cc", "ppentry::call_on_class"): H(obj=0, name=1),
-    (_HB + "preprocessor_entry_bindings.cc", "ppentry::ncall"): H(name=2, gated=True),
     (_HB + "preprocessor_entry_bindings.cc", "ppentry::sdk_call"): H(obj=0, name=1),
     # promotion_native.cc
     (_HB + "promotion_native.cc", "promotion_native::call"): H(name=1, gated=True),
@@ -986,7 +986,6 @@ HELPERS = {
     (_HB + "rocks_native.cc", "rocks::any_call"): H(obj=0, name=1, gated=True),
     (_HB + "rocks_native.cc", "rocks::call_mod_void"): H(mod=0, name=1),
     (_HB + "rocks_native.cc", "rocks::module_float"): H(mod=0, name=1),
-    (_HB + "rocks_native.cc", "rocks::ncall"): H(name=1, gated=True),
     # ships_native.cc
     (_HB + "ships_native.cc", "ships::call_attr"): H(obj=0, name=1),
     (_HB + "ships_native.cc", "ships::cattr"): H(obj=0, name=1),
@@ -1009,7 +1008,6 @@ HELPERS = {
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::fire"): H(name=1, module='App'),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::has_attr"): H(obj=0, name=1),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::ncall0"): H(obj=0, name=1, gated=True),
-    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::ncall1"): H(name=1, gated=True),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::post"): H(name=(0, 1), module='App'),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::repair_event"): H(name=1, module='App'),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::threshold_event"): H(name=1, module='App'),
@@ -1051,10 +1049,9 @@ HELPERS = {
     # torpedoes_native.cc
     (_HB + "torpedoes_native.cc", "torpedoes::mcall"): H(mod=0, name=1),
     (_HB + "torpedoes_native.cc", "torpedoes::mod_attr"): H(mod=0, name=1),
-    (_HB + "torpedoes_native.cc", "torpedoes::ncall"): H(name=1, gated=True),
     (_HB + "torpedoes_native.cc", "torpedoes::post_set_transition"): H(name=1, module='App'),
-    # travel_native.cc (T20 slice 20-WE: the warp engine's slide, the silence)
-    (_HB + "travel_native.cc", "travel::ncall"): H(name=1, gated=True),
+    # (travel_native.cc's one helper, ncall, is method_table's since Task 5
+    # slice 5G.)
     # walk_support.h
     (_HB + "walk_support.h", "walk_support::getattr_or_null"): H(obj=0, name=1),
     (_HB + "walk_support.h", "walk_support::present"): H(obj=0, name=1),

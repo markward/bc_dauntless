@@ -162,17 +162,9 @@ PyObject* mcall(const char* mod, const char* fn, std::initializer_list<PyObject*
     return callout::call_mod(mod, fn, args, callout::NoneEntry::kKeep);
 }
 
-// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (method_table.h THE RULE;
-// checkpoint A sweep A8c-4): the C function of the first App class on
-// obj's MRO that declares `name`, else (none does: a test double) the
-// attribute. A patch or a subclass override is seen by Python callers only.
-// NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    Ref pyname(PyUnicode_InternFromString(name));
-    if (!pyname) return nullptr;
-    return method_table::call_native(obj, name, pyname.get(), args.begin(),
-                                     static_cast<Py_ssize_t>(args.size()));
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using method_table::ncall;
 
 const char* kProj = "engine.appc.projectiles";
 
