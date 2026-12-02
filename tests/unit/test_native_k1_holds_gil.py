@@ -624,6 +624,17 @@ def test_sites_enum_matches_timer_rows(source):
 _SCOPE_FILE = {n: f for f, names in (
     ("mirror_store_bindings.cc", (
         "combat_register", "combat_unregister", "combat_row_bind")),
+    ("motion_bindings.cc", (
+        "combat_tractor_force_step", "combat_motion_step",
+        "combat_motion_step_rows", "combat_rock_drift_step",
+        "combat_motion_publish", "combat_motion_published_clear",
+        "combat_motion_published_close")),
+    ("subsystem_stage_bindings.cc", (
+        "combat_subsys_run", "combat_subsys_skip_counts_reset",
+        "combat_subsys_roster")),
+    ("k0_charging_bindings.cc", (
+        "combat_k0_next", "combat_k0_begin", "combat_k0_end",
+        "combat_k0_abandon", "combat_k0_reset_counts")),
 ) for n in names}
 _MAIN_FIRST_LAMBDAS = tuple((_SCOPE_FILE.get(n, "host_bindings.cc"), n) for n in (
     "combat_k0_next", "combat_k1_next", "combat_k2_next", "combat_k3_begin",

@@ -20,6 +20,9 @@ set(HOST_BINDINGS_SOURCES
     torpedo_scan_bindings.cc
     mirror_store_bindings.cc
     articulation_bindings.cc
+    motion_bindings.cc
+    subsystem_stage_bindings.cc
+    k0_charging_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc
