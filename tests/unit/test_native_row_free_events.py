@@ -371,7 +371,8 @@ def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
     # Registration (C) sees another thread: THE main-thread test is
     # told no thread is the main one for exactly the constructor's
     # register call. The C init before it runs as on the main thread,
-    # so the object gets as far as its transform slot.
+    # so the object gets as far as its transform slot. Simulated: a real
+    # off-main construction refuses earlier, before the slot.
     from tests.helpers import main_thread
     real = nc.register
 

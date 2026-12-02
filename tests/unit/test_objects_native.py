@@ -12,6 +12,7 @@ reference to a deleted object still answers.
 """
 import gc
 import sys
+import threading
 
 import pytest
 
@@ -273,7 +274,6 @@ def test_objects_module_keeps_no_python_copy_of_the_bodies():
 # A2-1 / AB-2 rule, as Task 7's templates). Not dependent on a compute.
 
 def _in_thread(fn):
-    import threading
     out = []
 
     def run():
@@ -435,7 +435,6 @@ def test_an_off_main_create_leaves_no_id_entry(create):
                 out.append("made")
             except RuntimeError as e:
                 out.append(str(e))
-        import threading
         t = threading.Thread(target=run)
         t.start()
         t.join()

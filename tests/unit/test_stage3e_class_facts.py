@@ -288,9 +288,11 @@ def _off_main_register(monkeypatch):
 
 def test_a_refused_register_frees_the_transform_slot(monkeypatch):
     """Final fix wave (Task 2 minor): ObjectClass allocates its transform
-    slot before register; a register that raises (off the main thread)
-    frees the slot again (at the next drain, as every slot free), instead
-    of leaking it with no finalizer to release it."""
+    slot before register; a register that raises frees the slot again (at
+    the next drain, as every slot free), instead of leaking it with no
+    finalizer to release it. Simulated: the patched register alone sees
+    another thread (a real off-main construction refuses earlier, before
+    the slot)."""
     import gc
     from engine.appc.nebula import MetaNebula
     from engine.appc.objects import get_store
