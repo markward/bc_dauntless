@@ -867,12 +867,12 @@ def _context_names(node):
     """The `_K...Context`-shaped names `node` makes a class under: a class
     statement, a `type(name, bases, dict)` call's name, an assignment's
     (plain, annotated or augmented) targets, a `for` / `with ... as` /
-    comprehension target, an import's bound name (20-I1b X M-8: a context
-    class need not be a ClassDef).
+    comprehension target, an `except ... as` name, an import's bound name
+    (20-I1b X M-8: a context class need not be a ClassDef).
 
-    Still unseen (none is likely in native_combat): `except ... as`
-    names, `match` captures, `globals()["_K3Context"] = ...`,
-    `setattr(mod, "_K3Context", ...)` and `types.new_class(...)`."""
+    Still unseen (none is likely in native_combat): `match` captures,
+    `globals()["_K3Context"] = ...`, `setattr(mod, "_K3Context", ...)`
+    and `types.new_class(...)`."""
     if isinstance(node, ast.ClassDef):
         yield node.name
     elif isinstance(node, ast.Call):
@@ -890,6 +890,9 @@ def _context_names(node):
     elif isinstance(node, ast.withitem):
         if node.optional_vars is not None:
             yield from _bound_names(node.optional_vars)
+    elif isinstance(node, ast.ExceptHandler):
+        if node.name is not None:
+            yield node.name
     elif isinstance(node, (ast.Import, ast.ImportFrom)):
         for alias in node.names:
             yield alias.asname or alias.name.split(".")[0]
@@ -959,3 +962,12 @@ def test_the_context_scan_sees_a_loop_with_or_comprehension_target():
     assert _kernel_context_classes(src) == [
         "_K3Context", "_K4Context", "_K5Context", "_K6Context",
         "_K7Context"]
+
+
+def test_the_context_scan_sees_an_except_as_name():
+    """5C m-6: an `except ... as` name binds one too; a bare `except` and
+    an `except X` with no name bind nothing."""
+    src = ("try:\n    pass\nexcept Error as _K3Context:\n    pass\n"
+           "try:\n    pass\nexcept _K4Context:\n    pass\n"
+           "try:\n    pass\nexcept:\n    pass\n")
+    assert _kernel_context_classes(src) == ["_K3Context"]

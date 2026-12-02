@@ -165,5 +165,6 @@ def test_ship_positions_in_stale_handle_raises():
     _add(pSet, s)
     get_store().free(*s._xform)
     import pytest
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError,
+                       match=r"^transform handle \(\d+, \d+\) is stale$"):
         _h.set_index_ship_positions(pSet)

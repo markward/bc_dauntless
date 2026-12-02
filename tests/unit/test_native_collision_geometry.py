@@ -380,7 +380,7 @@ def test_piece_overlap_posed_and_detached():
 
     # The posed wing piece really is off its rest centre.
     from engine.appc import articulation
-    (wc, _wr, wpart), = [p for p in ship.__dict__["_hull_bound_spheres"]
+    (wc, _wr, wpart), = [p for p in ship.__dict__[hb._ATTR]
                           if p[2] is not None]
     assert articulation.part_transform_point(ship, wc, part=wpart) != wc
     assert _probe("posed") > 0
@@ -521,10 +521,10 @@ def test_all_pieces_severed_is_a_miss_not_broad_phase():
     art_members.set_leaf(ship, "birdofprey")
     ship.SetRadius(2.0)
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05)]))
-    (_c, _r, part), = ship.__dict__["_hull_bound_spheres"]
+    (_c, _r, part), = ship.__dict__[hb._ATTR]
     assert part == "left wing"
     assert _h.severance_sever(ship, None, part) == part
-    assert ship.__dict__["_hull_bound_spheres"]
+    assert ship.__dict__[hb._ATTR]
     other = _plain_ship((0.5, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     for a, b in ((ship, other), (other, ship)):
         assert _check_overlap(a, b, ZERO, "severed") == ()

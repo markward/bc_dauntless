@@ -886,7 +886,8 @@ def test_park_holds_the_consumers_entries_across_its_list_allocation(entry):
         if was_enabled:
             gc.enable()
     assert state.get("dropped") is True
-    assert state.get("refs") == 4, "dropped before the park held it"
+    assert state.get("refs") == 4, (
+        "refs %r: 3 = dropped before the park held it" % (state.get("refs"),))
     assert _h.handle_of(ship) is None
     assert ship.__dict__.get("_powered_consumers_keep") == (consumer,)
     assert ship.__dict__.get("_powered_consumers_unnamed") == [consumer]
