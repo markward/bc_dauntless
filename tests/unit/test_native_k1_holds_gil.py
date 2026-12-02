@@ -619,8 +619,7 @@ def test_sites_enum_matches_timer_rows(source):
 # (file, binding): the m.def("<binding>", ...) lambda in that file
 # (native/src/host/; the hygiene phase's slice 1.1).
 # The combat mirror scope's bindings by file (the hygiene phase's Task 3
-# slice 3.12 split the scope per system); a name not listed here is still
-# in host_bindings.cc.
+# slice 3.12 split the scope per system); every name below has one.
 _SCOPE_FILE = {n: f for f, names in (
     ("mirror_store_bindings.cc", (
         "combat_register", "combat_unregister", "combat_row_bind")),
@@ -662,8 +661,23 @@ _SCOPE_FILE = {n: f for f, names in (
         "combat_k2_next", "combat_k2_begin", "combat_k2_end",
         "combat_k2_abandon", "combat_k2_drain", "combat_k2_take_hits",
         "combat_k2_reset_counts")),
+    ("k3_torpedo_bindings.cc", (
+        "combat_k3_begin", "combat_k3_next", "combat_k3_apply_hits",
+        "combat_k3_end", "combat_k3_abandon", "combat_k3_reset_counts",
+        "combat_torp_add", "combat_torp_clear", "combat_torp_drop",
+        "combat_torp_reorder", "combat_torp_set_visual")),
+    ("effect_queue_bindings.cc", (
+        "combat_effect_clear", "combat_effect_post",
+        "combat_effect_post_native", "combat_effect_post_typed",
+        "combat_effect_take")),
+    ("step_scan_bindings.cc", (
+        "combat_step_reset_counts",)),
+    ("k4_eligibility_bindings.cc", (
+        "combat_k4_eligible", "combat_k4_reset_counts")),
+    ("compute_release_bindings.cc", (
+        "combat_compute_take",)),
 ) for n in names}
-_MAIN_FIRST_LAMBDAS = tuple((_SCOPE_FILE.get(n, "host_bindings.cc"), n) for n in (
+_MAIN_FIRST_LAMBDAS = tuple((_SCOPE_FILE[n], n) for n in (
     "combat_k0_next", "combat_k1_next", "combat_k2_next", "combat_k3_begin",
     "combat_k3_next", "combat_k3_apply_hits", "combat_k4_eligible",
     "combat_tractor_force_step", "combat_coll_begin", "combat_coll_next",

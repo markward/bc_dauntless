@@ -33,6 +33,11 @@ set(HOST_BINDINGS_SOURCES
     k1_fire_control_bindings.cc
     k2_beam_bindings.cc
     render_feed_bindings.cc
+    k3_torpedo_bindings.cc
+    effect_queue_bindings.cc
+    step_scan_bindings.cc
+    k4_eligibility_bindings.cc
+    compute_release_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc
