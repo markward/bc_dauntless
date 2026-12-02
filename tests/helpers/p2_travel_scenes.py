@@ -12,8 +12,8 @@ runtime-phase2-native-objects.md). Three fixtures, recorded by
   ``comfort_gu`` / ``keep_out_gu``. Inputs: synthetic geometries (straight,
   a body on the line, bodies either side, a body enclosing an endpoint, an
   endpoint inside a margin, a re-plan's start direction, an arrival
-  direction) and every ordered pair of region anchors of the shipped maps
-  Ona, Vesuvi, Tau Ceti and Prendel with the map's bodies.
+  direction). The shipped system maps' region-to-region trips are not held
+  here: a map edit must not need a re-record.
 * ``p2_warp_flight_vectors.json.gz`` (:data:`FLIGHT_CASES`): the AI
   in-system warp (``ShipClass.InSystemWarp`` -> ``warp_flight``) flown by
   the game's loop (``GameLoop.tick``) on stock ships: per tick (thinned,
@@ -241,39 +241,8 @@ def _margins(_mp):
     return out
 
 
-def _system(name):
-    def case(_mp):
-        from engine.systems import resolve
-        m = resolve.map_of(name)
-        obstacles = [_obs(b.name, b.position_gu, b.radius_gu)
-                     for b in m.bodies]
-        anchors = [(r.set_name, tuple(float(v) for v in r.anchor_gu))
-                   for r in m.regions]
-        out = []
-        for a, pa in anchors:
-            for b, pb in anchors:
-                if a == b:
-                    continue
-                out.append([a, b, _geometry((pa, pb, obstacles, None,
-                                             None))])
-        # The heading drop-out from each anchor towards each body.
-        for a, pa in anchors:
-            for o in obstacles:
-                d = [o.center[i] - pa[i] for i in range(3)]
-                wp = _wp()
-                got = wp.drop_out(pa, d, 10000.0, obstacles, _standoff)
-                out.append(["drop", a, o.name,
-                            None if got is None else _hx(list(got))])
-        return out
-    return case
-
-
 PATH_CASES = {"synthetic": ("path", _synthetic_case),
-              "margins": ("path", _margins),
-              "ona": ("path", _system("Ona")),
-              "vesuvi": ("path", _system("Vesuvi")),
-              "tauceti": ("path", _system("TauCeti")),
-              "prendel": ("path", _system("Prendel"))}
+              "margins": ("path", _margins)}
 
 
 # ── the AI flight ───────────────────────────────────────────────────────────
@@ -838,8 +807,6 @@ def check_p2_warp_path(doc):
     assert flags["end_dir"][3] is False, "the routed planner never ran"
     clear = {k: v["clear"] for k, v in syn.items()}
     assert clear["empty"] == [True] * 4 and not any(clear["body_on_line"])
-    for name in ("ona", "vesuvi", "tauceti", "prendel"):
-        assert cases[name], name
 
 
 def check_p2_warp_flight(doc):
