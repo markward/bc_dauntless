@@ -70,6 +70,9 @@ class Wing:
     withdraw_since: float | None = None
     withdraw_cooldown_until: float = -1.0
     clear_since: float | None = None
+    # The member a running sacrifice withdraw left behind to fight
+    # (decisions.Withdraw, Choice.stay); cleared when the withdraw ends.
+    sacrifice: str | None = None
     # name -> time before which a timed-out faller may not fall back again
     # (rotate.fallback_flags owns the rule; one dict per wing across ticks).
     fallback_cooldown: dict = field(default_factory=dict)

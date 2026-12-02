@@ -72,6 +72,9 @@ class Context:
     # Temperament: per-decision score multipliers (decision name -> factor),
     # applied once in pick. Empty = today's behaviour.
     score_mult: Mapping[str, float] = field(default_factory=dict)
+    # The member a running sacrifice withdraw left behind (the wing's
+    # sacrifice latch), or None.
+    sacrifice: Optional[str] = None
 
 
 @dataclass
@@ -91,6 +94,9 @@ class Choice:
     hold_point: Optional[tuple] = None
     hold_kind: Optional[str] = None
     ally: Optional[str] = None
+    # A sacrifice withdraw (spec §10.2): the member that stays and fights
+    # while the rest withdraw (withdraw stays True).
+    stay: Optional[str] = None
 
 
 def _memo(ctx, kind, inputs, compute):
@@ -296,17 +302,52 @@ class Withdraw:
             return 2.5
         if ctx.player_commands or ctx.now < ctx.withdraw_cooldown_until:
             return 0.0
-        if not ours < odds * theirs:
-            return 0.0
-        members = sum(assess.strength(m) for m in ctx.members)
-        if not members < dials.get("withdraw_wing_frac") * ctx.armed_strength:
-            return 0.0
-        return 2.5
+        if ours < odds * theirs:
+            members = sum(assess.strength(m) for m in ctx.members)
+            if members < dials.get("withdraw_wing_frac") * ctx.armed_strength:
+                return 2.5
+        if _hammered(ctx) is not None and ours < odds * 1.5 * theirs:
+            # A sacrifice its own end rule would end next tick never
+            # starts: it would spend the cooldown on nothing.
+            return 2.5
+        return 0.0
 
     def choose(self, ctx: Context) -> Choice:
         # Every member withdraws on its own line (brain._apply_moves): no
-        # gather, nobody waits for the commander.
-        return Choice(None, (), withdraw=True)
+        # gather, nobody waits for the commander. A sacrifice's stayer is
+        # chosen when the withdraw starts and kept while it runs.
+        if ctx.withdraw_since is None:
+            stay = _hammered(ctx)
+        else:
+            stay = ctx.sacrifice
+            if (stay == ctx.anchor.name
+                    or not any(m.name == stay for m in ctx.members)):
+                stay = None
+        return Choice(None, (), withdraw=True, stay=stay)
+
+
+def _hammered(ctx):
+    """The member a sacrifice leaves behind, or None (dial `sacrifice` off,
+    or nobody hammered). Hammered: not the commander, an attacker within
+    engage_gu (protect.attackers_of, from the anchor) and at least
+    heavy_fire_frac of its strength lost in the window; the attacker count
+    alone never counts. The most hammered stays (ties by name)."""
+    if not dials.get("sacrifice"):
+        return None
+    reach = dials.get("engage_gu")
+    heavy = dials.get("heavy_fire_frac")
+    best = None
+    for m in ctx.members:
+        rate = ctx.rates.get(m.name, 0.0)
+        if m.name == ctx.anchor.name or rate < heavy:
+            continue
+        if not protect.attackers_of(m.name, ctx.enemies, ctx.anchor.pos,
+                                    reach):
+            continue
+        key = (-rate, m.name)
+        if best is None or key < best:
+            best = key
+    return best[1] if best else None
 
 
 def swarm_choice(ctx: Context) -> Choice:

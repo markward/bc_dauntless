@@ -31,7 +31,8 @@ SPEC = {"leash_gu": 200.0, "leash_slack_gu": 100.0, "regroup_gather_gu": 100.0,
         "feint_cooldown_s": 180.0, "feint_max_s": 45.0,
         "reinforce_close_odds": 1.5, "feint_max_odds": 1.25,
         "flank_max_s": 90.0, "flank_cooldown_s": 60.0,
-        "screen_max_s": 60.0, "screen_cooldown_s": 60.0}
+        "screen_max_s": 60.0, "screen_cooldown_s": 60.0,
+        "sacrifice": 0.0}
 
 
 def test_defaults_match_spec():
@@ -131,6 +132,14 @@ def test_rejoin_warp_gu_steps_and_floors():
     assert dials.step(d, "rejoin_warp_gu", 1)["rejoin_warp_gu"] == 650.0
     d["rejoin_warp_gu"] = 100.0
     assert dials.step(d, "rejoin_warp_gu", -1)["rejoin_warp_gu"] == 100.0
+
+
+def test_sacrifice_is_a_switch():
+    d = dials.current()
+    assert dials.step(d, "sacrifice", 1)["sacrifice"] == 1.0
+    assert dials.step(dials.step(d, "sacrifice", 1), "sacrifice",
+                      1)["sacrifice"] == 1.0
+    assert dials.step(d, "sacrifice", -1)["sacrifice"] == 0.0
 
 
 def test_overlay_wins_inside_only():

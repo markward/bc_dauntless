@@ -12,7 +12,7 @@ _WING_DIALS = (
     "odds_ratio", "guard_count", "heavy_fire_frac", "heavy_fire_attackers",
     "rotate_out_shield", "rotate_out_hull", "rotate_cap_frac", "leash_gu",
     "leash_slack_gu", "disable_threat", "secondary_share",
-    "protect_member_frac", "regroup_gather_gu")
+    "protect_member_frac", "regroup_gather_gu", "sacrifice")
 _MULT_STEP = 0.1
 _MULT_MAX = 5.0
 

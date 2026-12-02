@@ -147,6 +147,26 @@ def test_ferengi_falls_back_sooner():
     assert _falls_back("Ferengi") is True
 
 
+def _hammered_wingmate():
+    # An even fight (ours 3, theirs 3: no ordinary withdraw for Default or
+    # Ferengi); wingmate b lost 0.2 of its strength in the window under an
+    # attacker in reach.
+    ms = [V("a"), V("b", 5), V("c", 10)]
+    en = [V("x1", 50, target="b"), V("x2", 60), V("x3", 70)]
+    return decisions.Context(members=ms, anchor=ms[0], enemies=en,
+                             protectees=ms, rates={"b": 0.2},
+                             armed_strength=3.0, now=100.0)
+
+
+def test_ferengi_sacrifices_a_hammered_wingmate():
+    assert _pick(_hammered_wingmate, "Default") == "protect"
+    assert _pick(_hammered_wingmate, "Ferengi") == "withdraw"
+    t = temperaments.get("Ferengi")
+    ctx = _hammered_wingmate()
+    with dials.overlay(t.dials):
+        assert decisions.Withdraw().choose(ctx).stay == "b"
+
+
 def _desperate(temperament):
     t = temperaments.get(temperament)
     with dials.overlay(t.dials):
@@ -160,7 +180,7 @@ def test_borg_is_never_desperate():
 
 @pytest.mark.parametrize("build", [
     _withdraw, _ferengi_odds, _light_fire, _disable_and_focus,
-    _slightly_stronger, _strays])
+    _slightly_stronger, _strays, _hammered_wingmate])
 def test_default_matches_no_instincts(build):
     ctx = build()
     plain = decisions.pick(ctx).name
