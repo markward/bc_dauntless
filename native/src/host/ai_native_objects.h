@@ -97,11 +97,7 @@ constexpr std::int64_t kIsaContained = kIsaConditional | kIsaPreprocessing;
 
 // The AiNode handle `o` carries, or -1 (none; no error).
 std::int64_t node_handle(PyObject* o);
-// `o`'s record, or nullptr with TypeError naming its type ("has no AI node
-// record").
-dauntless::combat::AiNodeRow* node_record(PyObject* o);
 std::int64_t condition_handle(PyObject* o);
-dauntless::combat::ConditionRow* condition_record(PyObject* o);
 
 // The member `name` (an interned str) of `o`: 1 with a new reference in
 // *out; 0 when `o`'s class has no such member (the name is a plain

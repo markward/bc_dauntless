@@ -1262,11 +1262,9 @@ int member_write(PyObject* o, const Member& m, std::int64_t h, PyObject* v) {
 // ── The header's C API ──────────────────────────────────────────────────────
 
 std::int64_t node_handle(PyObject* o) { return native_base::handle_of(o, cb::Kind::AiNode); }
-cb::AiNodeRow* node_record(PyObject* o) { return checked_node(o); }
 std::int64_t condition_handle(PyObject* o) {
     return native_base::handle_of(o, cb::Kind::Condition);
 }
-cb::ConditionRow* condition_record(PyObject* o) { return checked_condition(o); }
 
 int member_get(PyObject* o, PyObject* name, PyObject** out) {
     *out = nullptr;

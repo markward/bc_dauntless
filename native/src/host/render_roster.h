@@ -169,8 +169,6 @@ void mark_awaiting(Entry& e, Item item);
 // dev_log.h).
 void refuse(const Entry& e, Item item, Why why);
 
-const char* item_name(Item item);
-
 void install(pybind11::module_& m);
 
 }  // namespace dauntless::host::render_roster

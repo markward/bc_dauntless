@@ -1638,8 +1638,6 @@ int install(PyObject* module) { return PyModule_AddFunctions(module, g_defs); }
 // What perception_native.cc shares with this file (the header's last block).
 int require_main(const char* door) { return main_only(door); }
 
-int is_ship_object(PyObject* o) { return is_ship(o); }
-
 int sensors_know(PyObject* sensors, PyObject* obj) { return known(sensors, obj); }
 
 PyObject* call_fixed_method(PyObject* obj, const char* name, PyObject* const* args,

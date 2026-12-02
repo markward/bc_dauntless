@@ -93,7 +93,4 @@ void clear_obj_ids();
 // Row `h` was forgotten (rowobj::forget): its entries go. Runs no Python.
 void forget_row(std::int64_t h);
 
-// Every row was forgotten (rowobj::clear): every entry goes. Runs no Python.
-void clear_all();
-
 }  // namespace dauntless::host::ai_ids

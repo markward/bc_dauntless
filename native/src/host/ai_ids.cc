@@ -304,12 +304,6 @@ PyObject* script_by_id(PyObject* key) {
     return lookup(kScript, key);
 }
 
-void clear_all() {
-    Maps& m = maps();
-    for (IdMap& map : m.by_id) map.clear();
-    m.rev.clear();
-}
-
 int install(PyObject* module) {
     if (intern_names() < 0) return -1;
     PyObject* modname = PyModule_GetNameObject(module);

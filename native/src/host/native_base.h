@@ -39,8 +39,8 @@
 // a callback-less weak reference the collector does not track -- cleared
 // by CPython at the shadow's death (and, in a cyclic collection, before any
 // finaliser runs, as the SDK's condition __del__ lookups rely on):
-// shadow_of(h) answers the shadow or nullptr. So a row costs the collector
-// nothing beyond its object (the census,
+// rowobj::borrowed(h) answers the shadow or nullptr. So a row costs the
+// collector nothing beyond its object (the census,
 // tests/unit/test_native_row_cost_census.py).
 //
 // THE HANDLE CHANGES ONLY HERE: bind (registration: row_register.cc's
@@ -136,10 +136,6 @@ inline std::int64_t handle_of(PyObject* o, dauntless::combat::Kind kind) {
     const std::int64_t v = handle_of(o);
     return dauntless::combat::handle_is_kind(v, static_cast<std::int64_t>(kind)) ? v : -1;
 }
-
-// The live shadow of row `h`, BORROWED, or nullptr (no such row in the row
-// object table, a stale generation, or its shadow is gone). No error set.
-PyObject* shadow_of(std::int64_t h);
 
 // Give `o` row `h`: the struct's handle and the row object table's entry
 // (back-pointer), together. 0, or -1 with a Python error set (nothing

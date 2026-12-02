@@ -389,14 +389,6 @@ int log_once(PyObject* key, PyObject* message) {
     return once_body(key, message);
 }
 
-int log_once_text(PyObject* key, const char* message) {
-    PyObject* m = PyUnicode_FromString(message);
-    if (m == nullptr) return -1;
-    const int rc = log_once(key, m);
-    Py_DECREF(m);
-    return rc;
-}
-
 int logged(PyObject* key) { return PySet_Contains(g_once, key); }
 
 

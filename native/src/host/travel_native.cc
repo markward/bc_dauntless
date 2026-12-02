@@ -1083,17 +1083,7 @@ py::object make_heading_flight(const V3& heading, double engaged,
     return fo;
 }
 
-void start_flight(PyObject* ship, const py::object& flight) { begin_warp_flight(py::handle(ship), flight); }
-
-py::object live_flight(PyObject* ship) { return flight_obj(py::handle(ship)); }
-
 std::optional<std::string> ended_reason(const py::object& flight) { return flight_of(flight).ended_reason; }
-
-std::vector<dauntless::combat::warp_path::Obstacle> ship_obstacles(PyObject* ship) {
-    return obstacles_for(py::handle(ship));
-}
-
-void ship_set_warp_state(PyObject* ship, std::int64_t state) { set_warp_state(py::handle(ship), state); }
 
 // ── THE DASH (engine/appc/dash.py's deleted state machine) ─────────────────
 //

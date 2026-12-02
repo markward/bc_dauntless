@@ -287,9 +287,8 @@ pyhelp::Ref context_head(int which, PyObject* cx_si, pyhelp::Ref* table, bool do
 // THE IIDS CACHE's holders.
 enum IidsHolder : int { kIidsK2 = 0, kIidsK3 = 1, kIidsBeam = 2 };
 
-// The iids part of a context for holder `which` (_K2Context.delta's): (the
-// table or None, send), the key to commit staged. Main thread.
-std::pair<pyhelp::Ref, bool> iids_stage(int which, PyObject* ship_instances);
+// Holder `which`'s staged key (context_head stages it) becomes the one it
+// holds; unsend: it holds none and nothing is staged. Main thread.
 void iids_commit(int which);
 void iids_unsend(int which);
 // {Object handle: iid} for any mapping of ship -> iid, built now.

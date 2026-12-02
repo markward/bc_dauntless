@@ -92,7 +92,5 @@ PyObject* rand_object(PyObject* n);
 PyObject* randrange_object(PyObject* const* args, Py_ssize_t nargs);
 PyObject* gauss_object(PyObject* const* args, Py_ssize_t nargs);
 int draw_random(double* out);
-int draw_uniform(double a, double b, double* out);
-int draw_gauss(double mu, double sigma, double* out);
 
 }  // namespace dauntless::host::presrng

@@ -129,8 +129,8 @@ PyObject* nb_new(PyTypeObject* t, PyObject*, PyObject*) {
 
 // The records' release: one pending free for the row and the transform
 // slot, after which the object has neither. A LIVE object (native_release)
-// first drops its row object table entry (from here shadow_of(h) is
-// nullptr). A DYING one (`dying`, the dealloc) does not touch the table:
+// first drops its row object table entry (from here rowobj::borrowed(h)
+// is nullptr). A DYING one (`dying`, the dealloc) does not touch the table:
 // CPython has already cleared the entry's weak reference (subtype_dealloc,
 // or a cyclic collection's handle_weakrefs), and the drain's
 // combat_unregister forgets the entry with the row. No Python, no error set.
@@ -223,8 +223,6 @@ Object* require(py::handle o) {
 }  // namespace
 
 PyTypeObject* type() { return &g_type; }
-
-PyObject* shadow_of(std::int64_t h) { return rowobj::borrowed(h); }
 
 int bind(PyObject* o, std::int64_t h) { return rowobj::bind(h, o); }
 

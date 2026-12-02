@@ -2153,11 +2153,6 @@ PyObject* owning_ship(PyObject* self, PyObject*) {
     Py_RETURN_NONE;
 }
 
-PyObject* get_condition(PyObject* self, PyObject*) {
-    const Row* r = rrec(self);
-    return r == nullptr ? nullptr : PyFloat_FromDouble(r->_condition);
-}
-
 PyObject* set_condition(PyObject* self, PyObject* value) {
     return chain_set_condition(self, value, Py_None, Py_None);
 }

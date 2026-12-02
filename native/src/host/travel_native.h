@@ -105,16 +105,8 @@ pybind11::object make_set_course_flight(const dauntless::combat::warp_path::V3& 
                                         std::shared_ptr<dauntless::combat::warp_path::Path> path);
 pybind11::object make_heading_flight(const dauntless::combat::warp_path::V3& heading,
                                      double engaged, std::map<std::string, double> standoffs);
-// The deleted ShipClass.begin_warp_flight: store the flight, post ET_IN_SYSTEM_WARP True.
-void start_flight(PyObject* ship, const pybind11::object& flight);
-// The ship's live flight object, or None.
-pybind11::object live_flight(PyObject* ship);
 // A flight's ended_reason (nullopt: None).
 std::optional<std::string> ended_reason(const pybind11::object& flight);
-// The deleted warp_flight.obstacles_for(ship).
-std::vector<dauntless::combat::warp_path::Obstacle> ship_obstacles(PyObject* ship);
-// warp_state.set_state(ship, state) over the warp engine's row.
-void ship_set_warp_state(PyObject* ship, std::int64_t state);
 
 // ── The ship-level warp-state facade's bodies (engine.appc.warp_state;
 // shuttle_native.cc calls them C to C). Each throws pybind11::

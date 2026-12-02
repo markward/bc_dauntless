@@ -250,8 +250,6 @@ void refuse(const Entry& e, Item item, Why why) {
         throw py::error_already_set();
 }
 
-const char* item_name(Item item) { return kItemNames[item]; }
-
 void install(py::module_& m) {
     m.def(
         "render_roster_set",

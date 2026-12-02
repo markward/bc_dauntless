@@ -150,8 +150,6 @@ bool capture_has_no_hook(std::int64_t t, bool got) {
     return ce::instance_method_state(inst, got ? n->got_focus : n->lost_focus) == ce::kCurrent;
 }
 
-std::size_t capture_count() { return g_live; }
-
 namespace {
 
 PyObject* capture_count_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {

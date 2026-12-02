@@ -170,8 +170,6 @@ int identify_one(PyObject* sensors, PyObject* obj);
 //
 // The thread FIRST: 0, or -1 (RuntimeError "<door>: off the main thread").
 int require_main(const char* door);
-// `o` is a ShipClass by its real type (REAL TYPES above): 1 / 0, or -1.
-int is_ship_object(PyObject* o);
 // `sensors.IsObjectKnown(obj)` as a truth, by its C function: 1 / 0, or -1.
 // A `sensors` that is no SensorSubsystem knows nothing, COUNTED (CPA-54).
 int sensors_know(PyObject* sensors, PyObject* obj);

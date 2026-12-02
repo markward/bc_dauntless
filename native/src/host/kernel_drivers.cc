@@ -1131,8 +1131,6 @@ Ref armed(Hook p) {
     return f != nullptr ? borrow(f) : Ref();
 }
 
-std::pair<Ref, bool> iids_stage(int which, PyObject* si) { return stage(holder_of(which), si); }
-
 void iids_commit(int which) { commit(holder_of(which)); }
 
 void iids_unsend(int which) { unsend(holder_of(which)); }

@@ -101,9 +101,6 @@ int developer_mode();
 // the stderr write, the observer's).
 int log_once(PyObject* key, PyObject* message);
 
-// log_once with a UTF-8 message: 0 or -1.
-int log_once_text(PyObject* key, const char* message);
-
 // 1 when `key` is in THE ONCE TABLE, 0 when not, -1 with an error.
 int logged(PyObject* key);
 

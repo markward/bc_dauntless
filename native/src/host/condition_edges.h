@@ -44,14 +44,12 @@ int verdict_state(std::int64_t h, int which, bool on);
 // The reads the focus edges share (focus_edges.cc; none runs Python code
 // or leaves an error set). `class_attr`: the MRO lookup, borrowed or
 // nullptr. `row_object`: row `h`'s object, borrowed or nullptr.
-// `own_dict_has`: `o`'s pre-built instance dict has `name`.
 // `instance_method_state`: kCurrent when `inst` provably has no `name` to
 // call (its class: none, no `__getattr__`, object's `__getattribute__`, no
 // `__bool__` / `__len__`; itself: no attribute of that name), kOverride
 // when the class has none but the instance does, else kStale.
 PyObject* class_attr(PyTypeObject* t, PyObject* name);
 PyObject* row_object(std::int64_t h);
-bool own_dict_has(PyObject* o, PyObject* name);
 int instance_method_state(PyObject* inst, PyObject* name);
 PyObject* condition_instance(PyObject* cond, std::int64_t h);
 

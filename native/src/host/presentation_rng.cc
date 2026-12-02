@@ -416,20 +416,6 @@ int draw_random(double* out) {
     return 0;
 }
 
-int draw_uniform(double a, double b, double* out) {
-    if (g_log != nullptr && log_call(g_name_uniform, Py_BuildValue("(dd)", a, b)) < 0) return -1;
-    *out = gen().uniform(a, b);
-    return 0;
-}
-
-int draw_gauss(double mu, double sigma, double* out) {
-    if (g_log != nullptr && log_call(g_name_gauss, Py_BuildValue("(dd)", mu, sigma)) < 0) {
-        return -1;
-    }
-    *out = gen().gauss(mu, sigma);
-    return 0;
-}
-
 int install(PyObject* module) {
     if (intern_names() < 0) return -1;
     PyObject* modname = PyModule_GetNameObject(module);
