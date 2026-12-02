@@ -2,27 +2,17 @@
 #include "ai_mutators.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
-#include <algorithm>
 #include <cstdint>
-#include <exception>
 #include <new>
-#include <stdexcept>
-#include <utility>
 #include <vector>
 
-#include "combat_write_apply.h"  // rowobj::borrowed
 #include "condition_edges.h"     // instance_method_state (the third twin)
-#include "dauntless/combat/mirror.h"
 #include "ai_native_objects.h"  // the node members
 #include "callout.h"              // gc_freeze.note_growth (by name)
-#include "instance_dict.h"       // k1_built_dict
-#include "native_base.h"
 #include "store_offmain.h"
 
 namespace dauntless::host::ai_mutators {
 namespace {
-
-namespace cb = dauntless::combat;
 
 // A new reference, released at scope exit.
 class Ref {
@@ -82,7 +72,8 @@ struct Names {
         *conditions_unnamed, *script_instance, *script_instance_keep, *pre_instance,
         *pre_instance_keep, *pre_method, *pre_method_keep, *activated, *activation_failed,
         *activation_error, *status, *edit, *store, *keys, *get, *sort, *key, *name_,
-        *ship, *blocks, *dependencies, *dep_objects, *module_name, *us_done, *import_, *builtins_, *modules, *sys, *got_focus, *lost_focus,
+        *ship, *blocks, *dependencies, *dep_objects, *module_name, *us_done, *import_,
+        *builtins_, *modules, *sys, *got_focus, *lost_focus,
         *damage_event, *getattribute, *getattr, *bool_, *len, *get_dunder, *dict_, *mro;
 };
 Names* g_n = nullptr;
