@@ -82,7 +82,7 @@ HOST = ROOT / "native" / "src" / "host"
 #: generic "a dict parameter is a module" rule misreads other dict readers
 #: (ai_mutators, aitree; T20 slice 20-I1a review X I-1). pyhelp::global reads
 #: `name` out of a module's __dict__ (the K1 session and the kernel drivers
-#: read native_combat's globals through it, and call_global through it).
+#: read native_combat's globals through it).
 GLOBALS_READERS = frozenset({
     ("native/src/host/pyhelp.h", "pyhelp::global"),
 })
@@ -421,8 +421,8 @@ class Source:
                         re.findall(r"\bnamespace\s+(\w+)\s*=\s*([\w:]+)\s*;", self.st)}
         self.includes = re.findall(r'^[ \t]*#[ \t]*include[ \t]*"(?:host/)?([\w.]+)"', raw, re.M)
         # `using ns::fn;` declarations: fn -> its qualifier (T20 slice 20-I1a
-        # fix round 1: kernel_drivers.cc names pyhelp::global and
-        # kernel_session::call_global through them).
+        # fix round 1: kernel_drivers.cc names pyhelp::global through
+        # them).
         self.usings = {f: q for q, f in
                        re.findall(r"\busing\s+((?:\w+::)*\w+)::(\w+)\s*;", self.st)}
         # The same declarations keyed by the namespace that DECLARES them

@@ -893,8 +893,8 @@ HELPERS = {
     (_HB + "hit_present.cc", "hit_present::tunable"): H(name=0, module='?'),
     # moved out of host_bindings.cc before Task 3: kernel_session.cc,
     # set_frames.cc, mirror_globals.cc, class_facts.cc, kernel_drivers.cc,
-    # pyhelp.h
-    (_HB + "kernel_session.cc", "kernel_session::call_global"): H(name=1, module='?'),
+    # pyhelp.h (kernel_session::call_global's row left with it: hygiene
+    # Task 5 slice 5J folded its one caller, memo_active, onto callout.h)
     # set_frames.cc (T20 slice 20-I3b): `o.name` of engine Python data (a
     # frame, a map, a body, a Profile and its rows), the deleted Python's
     # attribute reads.
@@ -913,7 +913,6 @@ HELPERS = {
     # the import statement binds it (the deleted per-class functions').
     (_HB + "class_facts.cc", "class_facts::attr"): H(obj=0, name=1),
     (_HB + "class_facts.cc", "class_facts::from_import"): H(mod=0, name=1),
-    (_HB + "kernel_session.cc", "kernel_session::host::h::globals_of"): H(mod=0),
     (_HB + "kernel_drivers.cc", "kernel_drivers::call_mod"): H(mod=0, name=1),
     (_HB + "kernel_drivers.cc", "kernel_drivers::mod_attr"): H(mod=0, name=1),
     (_HB + "pyhelp.h", "pyhelp::global"): H(name=1, module='?'),
@@ -1746,9 +1745,10 @@ def test_the_parser_still_finds_the_lookups(tree_scan):
 
 # The kernel session's and drivers' by-name callouts (T20 slice 20-I1a fix
 # round 1, review X I-1): each reads native_combat by name through
-# pyhelp::global / kernel_session::call_global, a module-globals reader
-# (cpp_lookups.GLOBALS_READERS) the scanner derives as a helper, reached
-# through `using` declarations. A file move or a lost derivation that drops
+# pyhelp::global, a module-globals reader (cpp_lookups.GLOBALS_READERS)
+# the scanner derives as a helper, reached through `using` declarations
+# (kernel_session::call_global, derived through it, is gone: hygiene Task
+# 5 slice 5J). A file move or a lost derivation that drops
 # them fails here, not silently.
 _KERNEL_SITE_FLOORS = {
     # (T20 slice 20-I2a: the launch cache is C, launch_cache.h -- K2's
@@ -1771,7 +1771,11 @@ _KERNEL_SITE_FLOORS = {
     # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
     # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
     # THE ONCE TABLE, dev_log.h, are read in C.)
-    "native/src/host/kernel_session.cc": (22, 3),
+    # (Hygiene Task 5 slice 5J: memo_active reads step_memo's `_depth` and
+    # calls its `active` through callout.h, no longer through the held
+    # globals dict and call_global, so no site reads through a globals
+    # reader; host()'s held step_memo import left with it.)
+    "native/src/host/kernel_session.cc": (19, 0),
     # (kernel_session.h: T20 slice 20-F2 took its last by-name site, the K1
     # entry's native_combat.drain -- it calls THE DRAIN's C -- so its floor
     # (1, 1) is gone with it.)
@@ -1874,19 +1878,18 @@ _KERNEL_SITE_FLOORS = {
 
 
 def test_the_kernel_globals_readers_are_derived_helpers(tree_scan):
-    for key in (("native/src/host/pyhelp.h", "pyhelp::global"),
-                ("native/src/host/kernel_session.cc", "kernel_session::call_global")):
-        assert key in tree_scan.helpers, key
-        assert tree_scan.helpers[key] == H(name=1, module="?"), tree_scan.helpers[key]
+    key = ("native/src/host/pyhelp.h", "pyhelp::global")
+    assert key in tree_scan.helpers, key
+    assert tree_scan.helpers[key] == H(name=1, module="?"), tree_scan.helpers[key]
 
 
 def test_the_kernel_sessions_and_drivers_sites_are_judged(tree_scan):
-    """Floors (all sites; the call_global / global ones) per file, each
+    """Floors (all sites; the global ones) per file, each
     caller site's name resolved (a helper's own lookup of its parameter is
     the helper's)."""
     for path, (all_floor, globals_floor) in _KERNEL_SITE_FLOORS.items():
         sites = [s for s in tree_scan.sites if s.path == path]
-        via_globals = [s for s in sites if s.via in ("call_global", "global")]
+        via_globals = [s for s in sites if s.via == "global"]
         assert len(sites) >= all_floor, (path, len(sites))
         assert len(via_globals) >= globals_floor, (path, len(via_globals))
         assert all(s.name is not None for s in via_globals if not s.param), [

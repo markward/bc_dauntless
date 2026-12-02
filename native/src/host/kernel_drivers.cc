@@ -50,7 +50,6 @@ namespace co = dauntless::host::callout;
 
 using ks::borrow;
 using ks::call;
-using ks::call_global;
 using ks::global;
 using ks::Host;
 using ks::lookup_attr;

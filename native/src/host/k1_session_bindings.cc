@@ -312,7 +312,6 @@ using pyhelp::truth;
 namespace ks = dauntless::host::kernel_session;
 using ks::as_double;
 using ks::as_handle;
-using ks::call_global;
 using ks::caught;
 using ks::chain;
 using ks::Clocks;

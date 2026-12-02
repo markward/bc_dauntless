@@ -8,8 +8,9 @@
 //   * the error plumbing: rethrow_as_python, caught, chain, kernel,
 //     with_finally (Python's try / finally; kernel_drivers.cc's, shared
 //     with the render feeds in T20 slice 20-I1b);
-//   * Host: native_combat's, step_memo's and weapon_subsystems' globals and
-//     the interned names the bodies read in place;
+//   * Host: weapon_subsystems (held) and the interned names the bodies
+//     read in place (step_memo is reached through callout.h at each read:
+//     hygiene Task 5 slice 5J);
 //   * the entry's pieces (_k1_entry): require_configured (native_combat.
 //     _require_live's RuntimeError and text), drain_due (a recorded row
 //     free, native_base.h, or a non-empty off-main queue, offmain_queue.h),
@@ -30,7 +31,6 @@
 #include <Python.h>
 
 #include <cstdint>
-#include <initializer_list>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -118,13 +118,12 @@ auto with_finally(Body&& body, Finally&& finally_) -> decltype(body()) {
 }
 
 struct Host {
-    PyObject* sm_d;     // engine.core.step_memo's
     PyObject* ws;       // weapon_subsystems (held)
     // Interned names.
     PyObject *s_enabled;
     PyObject *s_App, *s_g_kUtopiaModule;
-    PyObject *s_GetGameTime, *s_game_time, *s_depth;
-    PyObject *s_active, *s_open_scope;
+    PyObject *s_GetGameTime, *s_game_time;
+    PyObject *s_open_scope;
     PyObject *s_add_note, *s_notes, *s_name;
     PyObject *s_GetParentShip, *s_dict;
     PyObject *s_TGPoint3, *s_x, *s_y, *s_z;
@@ -134,9 +133,6 @@ struct Host {
 
 
 Host& host();
-
-// `name(*args)`, the module function `name` of globals `d`.
-Ref call_global(PyObject* d, PyObject* name, std::initializer_list<PyObject*> args);
 
 double as_double(PyObject* o);
 
@@ -177,7 +173,8 @@ Ref import_app(Host& h);
 // on any error, the Python clock (which logs the swallow and answers 0.0).
 double weapons_now(Host& h);
 
-// step_memo.active(): `_depth > 0`.
+// step_memo.active(): `_depth > 0`, the module sys.modules holds now
+// (callout.h).
 bool memo_active(Host& h);
 
 // The nebula drift clock (sensor_queries.h drift_now).

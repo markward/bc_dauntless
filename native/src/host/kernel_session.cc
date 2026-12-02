@@ -8,11 +8,11 @@
 
 #include <array>
 #include <cstdint>
-#include <initializer_list>
 #include <iterator>
 #include <optional>
 #include <vector>
 
+#include "callout.h"
 #include "combat_write_apply.h"
 #include "dev_log.h"
 #include "effect_drain.h"
@@ -63,12 +63,6 @@ Host& host() {
             if (o == nullptr) throw py::error_already_set();
             return o;
         };
-        auto globals_of = [](const char* name) {
-            PyObject* m = PyImport_ImportModule(name);  // held
-            if (m == nullptr) throw py::error_already_set();
-            return PyModule_GetDict(m);                 // borrowed; m is held
-        };
-        p->sm_d = globals_of("engine.core.step_memo");
         p->ws = PyImport_ImportModule("engine.appc.weapon_subsystems");
         if (p->ws == nullptr) throw py::error_already_set();
         p->s_enabled = intern("_enabled");
@@ -76,8 +70,6 @@ Host& host() {
         p->s_g_kUtopiaModule = intern("g_kUtopiaModule");
         p->s_GetGameTime = intern("GetGameTime");
         p->s_game_time = intern("_game_time");
-        p->s_depth = intern("_depth");
-        p->s_active = intern("active");
         p->s_open_scope = intern("open_scope");
         p->s_add_note = intern("add_note");
         p->s_notes = intern("__notes__");
@@ -100,12 +92,6 @@ Host& host() {
         return p;
     }();
     return *h;
-}
-
-// `name(*args)`, the module function `name` of globals `d`.
-Ref call_global(PyObject* d, PyObject* name, std::initializer_list<PyObject*> args) {
-    Ref fn = global(d, name);
-    return call(fn.p, args);
 }
 
 double as_double(PyObject* o) {
@@ -198,15 +184,18 @@ double weapons_now(Host& h) {
     return as_double(v.p);
 }
 
-// step_memo.active(): `_depth > 0`.
+// step_memo.active(): `_depth > 0`. The module is the one sys.modules
+// holds at the call (callout.h's rule; hygiene Task 5 slice 5J folded the
+// held globals dict and call_global onto it): `_depth` read now, and only
+// when it is not an exact int, `active()` read and called.
 bool memo_active(Host& h) {
-    Ref depth = global(h.sm_d, h.s_depth);
+    Ref depth = own(callout::mod_attr("engine.core.step_memo", "_depth"));
     if (PyLong_CheckExact(depth.p)) {
         const int gt = PyObject_RichCompareBool(depth.p, h.zero, Py_GT);
         if (gt < 0) throw py::error_already_set();
         return gt == 1;
     }
-    Ref v = call_global(h.sm_d, h.s_active, {});
+    Ref v = own(callout::call_mod("engine.core.step_memo", "active", {}));
     return truth(v.p);
 }
 
