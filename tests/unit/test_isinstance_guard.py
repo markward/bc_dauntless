@@ -116,15 +116,15 @@ ALLOW = {
     (_H + "geometry_type_bindings.cc", "subsystem_is_type_of", "PyObject_IsInstance",
      'obj, target'):
         (1, "IsTypeOf's verdict: Python's isinstance is the answer"),
-    (_H + "host_bindings.cc", "create_bucket", "is_instance",
+    (_H + "set_index_bindings.cc", "create_bucket", "is_instance",
      'o.ptr(), cls'):
         (1, "a wrapper call: fills a class bucket of the set index by Python's "
             "isinstance (identity keys, no record)"),
-    (_H + "host_bindings.cc", "is_instance", "PyObject_IsInstance",
+    (_H + "set_index_bindings.cc", "is_instance", "PyObject_IsInstance",
      'o, cls'):
         (1, "the set index's class buckets: IsObjectTypeOf membership by Python's "
             "isinstance (identity keys, no record)"),
-    (_H + "host_bindings.cc", "reassess", "is_instance",
+    (_H + "set_index_bindings.cc", "reassess", "is_instance",
      'obj, classes[i].ptr()'):
         (1, "a wrapper call: re-tests one object against the set index's class buckets "
             "(identity keys, no record)"),

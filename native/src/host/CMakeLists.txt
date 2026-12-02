@@ -9,6 +9,7 @@ set(HOST_BINDINGS_SOURCES
     host_bindings_shared.cc
     proximity_query_bindings.cc
     field_strength_bindings.cc
+    set_index_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

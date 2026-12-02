@@ -48,8 +48,8 @@
 // main_thread() there; the C ident is not). on_main_thread() compares
 // PyThread_get_thread_ident() with it and runs no Python; it is THE
 // main-thread test, the one every C writer makes first (aitree.cc
-// on_descriptor_main_thread, host_bindings.cc si::on_main_thread and
-// articulation_native.cc main_only_door are calls of it) and the one engine
+// on_descriptor_main_thread, set_index_bindings.cc si::on_main_thread
+// and articulation_native.cc main_only_door are calls of it) and the one engine
 // Python makes (`_dauntless_host.is_main_thread()`). The deleted
 // native_combat `_MAIN_IDENT` global was read by name at each call. A test
 // fakes off-main through the TEST-ONLY `test_set_main_ident(ident | None)`

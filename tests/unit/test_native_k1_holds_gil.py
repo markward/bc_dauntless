@@ -657,11 +657,14 @@ _MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
     "combat_torp_clear", "combat_torp_drop", "combat_torp_reorder",
     "combat_torp_set_visual", "sensor_kernel_can_detect",
     "sensor_kernel_latch_restore", "sensor_kernel_occ_blocked",
-    "sensor_kernel_set_latched", "set_index_forget_set", "set_index_reset",
-    "set_index_set_delete_me", "set_index_write_contacts",
+    "sensor_kernel_set_latched",
     # (Slice 1.3, Ruling H-4) the step memo's native clear: K1 and K2 read
     # and write its maps with the GIL released.
-    "combat_memo_clear")) + (
+    "combat_memo_clear")) + tuple(("set_index_bindings.cc", n) for n in (
+    # (Slice 1.2) the set index's writers (moved by the hygiene phase's
+    # slice 3.4).
+    "set_index_forget_set", "set_index_reset", "set_index_set_delete_me",
+    "set_index_write_contacts")) + (
     # (Slice 1.2) the drain's presentation constants (k2_present.cc).
     ("k2_present.cc", "combat_k2_present_constants"),) + (
     # (The hygiene phase's slice 1.3, CPA-53) the last UNCHECKED writers'

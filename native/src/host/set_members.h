@@ -10,9 +10,10 @@
 // `__init__` with any argument (dict.__init__ would merge in C). `copy()`,
 // `dict(m)` and `m | x` return a plain dict.
 //
-// The only writers are the three native membership doors in host_bindings.cc
-// (namespace si): `PyDict_SetItem` / `PyDict_DelItem` act on a subtype
-// directly and ignore its `mp_ass_subscript` (platform). So does a Python
+// The only writers are the three native membership doors in
+// set_index_bindings.cc (namespace si): `PyDict_SetItem` /
+// `PyDict_DelItem` act on a subtype directly and ignore its
+// `mp_ass_subscript` (platform). So does a Python
 // `dict.__setitem__(m, k, v)`: only the AST writer guard
 // (tests/unit/test_set_index.py) catches that form.
 //

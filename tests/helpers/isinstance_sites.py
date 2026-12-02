@@ -43,7 +43,7 @@ _NOT_A_FUNCTION = re.compile(r"(namespace|struct|class|enum|union|using|typedef|
 WRAPPERS = {
     ("native/src/host/ships_native.cc", "isa"),
     ("native/src/host/collision_stops.cc", "is_chunk"),
-    ("native/src/host/host_bindings.cc", "is_instance"),
+    ("native/src/host/set_index_bindings.cc", "is_instance"),
     ("native/src/host/class_facts.cc", "instance"),
 }
 

@@ -10,8 +10,8 @@ only subsystem stage there is (phase 6 A1 Task 8 deleted the Python one,
 ruling R2, and its switch). It needs the live mirror and the native module,
 and raises without them (as fire control does, M10).
 
-THE DRIVER. The roster is the native NonRockShips roster (host_bindings.cc
-``roster::``, native App layer Stage 3e Task 8, spec
+THE DRIVER. The roster is the native NonRockShips roster
+(set_index_bindings.cc ``roster::``, native App layer Stage 3e Task 8, spec
 docs/superpowers/specs/2026-11-14-native-app-stage3e-close-design.md §5.5;
 our design), one set at a time (``combat_subsys_roster``): the sets in
 ``g_kSetManager._sets`` order as the stage begins, each set's ``_objects``

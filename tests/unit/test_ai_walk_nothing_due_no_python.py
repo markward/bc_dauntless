@@ -571,7 +571,7 @@ def test_every_call_into_python_in_the_host_walk_is_counted():
     # dev_log::log_once, which makes no Python call)
     assert total >= 31, total
     assert bare == [], bare
-    # The roster's lookup of a ship that left every set (host_bindings.cc
+    # The roster's lookup of a ship that left every set (set_index_bindings.cc
     # `registered`) makes NO call since Stage 7e Task 3: it reads the row
     # object table in C (combat_write_apply.h `rowobj`), whose lookups make
     # none either. (Until then it was `_registry.get`, counted.)

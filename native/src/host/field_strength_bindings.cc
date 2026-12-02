@@ -21,7 +21,6 @@
 #include <variant>
 #include <vector>
 
-#include "cset.h"                  // cset::read (the set index family)
 #include "cxx_errors.h"            // THE GUARD: every raw entry registered through it
 #include "dev_log.h"               // log_swallowed
 #include "firefb.h"                // the fire path's fallback counters
@@ -32,6 +31,7 @@
 #include "pyhelp.h"
 #include "sensor_queries.h"        // concealment_at_row, is_hidden_by_cloak_row
 #include "set_frames.h"            // THE PROFILE TABLE
+#include "set_index_bindings.h"    // cset::read (the set index family)
 #include "startfire.h"             // startfire::need / host / row_of / xform_ok
 #include "store_offmain.h"         // require_main
 #include "dauntless/combat/field_strength.h"

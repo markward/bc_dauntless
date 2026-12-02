@@ -18,7 +18,7 @@
 //   * frame_of / offset_between over cb::mirror() (frames_table.h's rule);
 //   * the set-manager membership on each Set row (SetRow::set_in_manager):
 //     written at the manager's doors -- the set order push of
-//     SetManager._sets (host_bindings.cc set_index_set_order: the old
+//     SetManager._sets (set_index_bindings.cc set_index_set_order: the old
 //     order's sets cleared, the new one's set) and a Set's frame push
 //     (set_index_member_push: a row made while its set is already in the
 //     manager). The render feeds, the collision step and frame_offset
@@ -51,7 +51,8 @@
 //                                         Python's frame_of raised)
 //   frame_view_set(set_or_None)           the viewed-set push
 //   frame_view_handle() -> int            the viewed Set handle, -1 none
-//   (host_bindings.cc, beside set_index_set_order, which owns the order:)
+//   (set_index_bindings.cc, beside set_index_set_order, which owns the
+//   order:)
 //   set_index_offmain_drain() -> bool     settle a deferred membership
 //                                         (native_combat.drain(); main
 //                                         thread, RuntimeError off it)
