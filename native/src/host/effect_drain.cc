@@ -228,16 +228,6 @@ int log_delivery(EffectKind k, PyObject* ops) {
 
 // ── THE GONE RULE ───────────────────────────────────────────────────────────
 
-// `getattr(o, name, None)`: a new reference (None on AttributeError), or
-// nullptr with the error.
-PyObject* getattr_or_none(PyObject* o, PyObject* name) {
-    PyObject* v = PyObject_GetAttr(o, name);
-    if (v != nullptr) return v;
-    if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return nullptr;
-    PyErr_Clear();
-    return Py_NewRef(Py_None);
-}
-
 // A port of ShipSubsystem._owning_ship's walk (engine/appc/subsystems.py:
 // the method lives on and other callers use it; only the gone rule stopped
 // calling it): a new reference (None when it finds no ship), or nullptr

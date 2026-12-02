@@ -847,8 +847,6 @@ HELPERS = {
     # death_walk.cc
     (_HB + "death_walk.cc", "death_walk::ai_present"): H(obj=0, name=1),
     (_HB + "death_walk.cc", "death_walk::call_c"): H(name=2, gated=True),
-    # effect_drain.cc
-    (_HB + "effect_drain.cc", "effect_drain::getattr_or_none"): H(obj=0, name=1),
     # evalfunc_verdict.cc
     (_HB + "evalfunc_verdict.cc", "evalfunc_verdict::getattr_or_none"): H(obj=0, name=1),
     # event_bus.cc
