@@ -108,18 +108,8 @@ void drop_keeping_error(PyObject* o) {
 }
 
 // The fetched exception (t, v, tb) becomes the context of the one now
-// raised (a `finally` that raises). Takes the three references.
-void chain_exceptions(PyObject* t, PyObject* v, PyObject* tb) {
-#if PY_VERSION_HEX < 0x030C0000
-    _PyErr_ChainExceptions(t, v, tb);
-#else
-    PyErr_NormalizeException(&t, &v, &tb);
-    if (v != nullptr && tb != nullptr) PyException_SetTraceback(v, tb);
-    Py_XDECREF(t);
-    Py_XDECREF(tb);
-    _PyErr_ChainExceptions1(v);
-#endif
-}
+// raised (a `finally` that raises; THE CHAIN, walk_support.h: the one copy).
+using ws::chain_exceptions;
 
 // ── _promoted's dict operations ─────────────────────────────────────────
 

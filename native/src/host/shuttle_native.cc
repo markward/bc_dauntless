@@ -10,6 +10,7 @@
 #include "store_offmain.h"
 #include "subsystems_native.h"
 #include "travel_native.h"
+#include "walk_support.h"  // chain_exceptions (THE CHAIN)
 
 #include "dauntless/combat/py_math.h"
 
@@ -2496,18 +2497,8 @@ PyObject* catch_exception() {
 }
 
 // The fetched exception (et, ev, etb) becomes the context of the one now
-// raised (a `finally` that raised). Takes the three references.
-void chain_exceptions(PyObject* et, PyObject* ev, PyObject* etb) {
-#if PY_VERSION_HEX < 0x030C0000
-    _PyErr_ChainExceptions(et, ev, etb);
-#else
-    PyErr_NormalizeException(&et, &ev, &etb);
-    if (ev != nullptr && etb != nullptr) PyException_SetTraceback(ev, etb);
-    Py_XDECREF(et);
-    Py_XDECREF(etb);
-    _PyErr_ChainExceptions1(ev);
-#endif
-}
+// raised (a `finally` that raised; THE CHAIN, walk_support.h: the one copy).
+using dauntless::host::walk_support::chain_exceptions;
 
 // `print(msg, flush=True)` through builtins.print read at the call (capsys
 // sees the sys.stdout of the moment). 0, or -1.

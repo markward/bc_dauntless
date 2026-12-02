@@ -2,12 +2,15 @@
 // walks share (native App layer Stage 9+10, Track C review M5 / C1 review
 // N2; our design): float(o), the `getattr(o, name, None)` reads, the
 // `except` arm's handled exception (the ONE copy of its 3.11-3.14 gate),
-// and the swallow every walk uses. (The install-time callout pair the death
+// the `finally` arm's exception chain (THE CHAIN, the ONE copy of its
+// 3.11 / 3.12 gate) and the swallow every walk uses. (The install-time callout pair the death
 // and countdown walks looked up by name is gone: their callouts are C since
 // Ruling OVR-1 slices 4b-4e-ii.)
 //
 // Used by death_walk.cc, countdown_walks.cc and damage_queues.cc (Track C),
-// and for while_handling by aitree.cc and tick_queues.cc. Header-only
+// for while_handling by aitree.cc and tick_queues.cc, and for
+// chain_exceptions by aitree.cc, event_bus.cc, promotion_native.cc and
+// shuttle_native.cc (C runtime phase 2 hygiene T5-22: their four copies). Header-only
 // (inline / templates): nothing here holds state.
 //
 // THE SWALLOW (one semantics for every walk): the deleted Python's
@@ -102,6 +105,25 @@ PyObject* while_handling(PyObject* exc, F&& body) {
     PyErr_SetHandledException(prev);
     Py_XDECREF(prev);
     return r;
+#endif
+}
+
+// THE CHAIN: the fetched exception (et, ev, etb) becomes the context of the
+// one now raised, as a `finally` that raises does in Python. Takes the
+// three references. 3.11 has `_PyErr_ChainExceptions(type, value, tb)`;
+// 3.12 replaced it with `_PyErr_ChainExceptions1(exc)` and 3.13 removed the
+// old name. The #else arm is UNCOMPILED here (only 3.11 headers are
+// installed): written from the 3.12 API, to be checked on first build
+// against a newer Python.
+inline void chain_exceptions(PyObject* et, PyObject* ev, PyObject* etb) {
+#if PY_VERSION_HEX < 0x030C0000
+    _PyErr_ChainExceptions(et, ev, etb);
+#else
+    PyErr_NormalizeException(&et, &ev, &etb);
+    if (ev != nullptr && etb != nullptr) PyException_SetTraceback(ev, etb);
+    Py_XDECREF(et);
+    Py_XDECREF(etb);
+    _PyErr_ChainExceptions1(ev);
 #endif
 }
 

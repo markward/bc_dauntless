@@ -32,7 +32,7 @@
 #include "method_table.h"      // THE RULE: phase_key's GetShip (Ruling OVR-2)
 #include "object_ids.h"        // phase_key's GetObjID, the ONE C read (Ruling OVR-2)
 #include "store_offmain.h"  // THE main-thread test
-#include "walk_support.h"  // while_handling
+#include "walk_support.h"  // while_handling, chain_exceptions
 #include "dev_log.h"       // log_swallowed (Ruling OVR-1 slice 4f)
 
 #include "dauntless/combat/ai_walk.h"
@@ -899,22 +899,9 @@ int all_key_types(PyObject* args, PyObject* g, const Names* n) {
 }
 
 // Set the pending-exception context: the fetched exception (et, ev, etb) is
-// the context of the one now raised. Takes the three references.
-// 3.11 has `_PyErr_ChainExceptions(type, value, tb)`; 3.12 replaced it with
-// `_PyErr_ChainExceptions1(exc)` and 3.13 removed the old name. The #else arm
-// is UNCOMPILED here (only 3.11 headers are installed): written from the 3.12
-// API, to be checked on first build against a newer Python.
-void chain_exceptions(PyObject* et, PyObject* ev, PyObject* etb) {
-#if PY_VERSION_HEX < 0x030C0000
-    _PyErr_ChainExceptions(et, ev, etb);
-#else
-    PyErr_NormalizeException(&et, &ev, &etb);
-    if (ev != nullptr && etb != nullptr) PyException_SetTraceback(ev, etb);
-    Py_XDECREF(et);
-    Py_XDECREF(etb);
-    _PyErr_ChainExceptions1(ev);
-#endif
-}
+// the context of the one now raised (THE CHAIN, walk_support.h: the one
+// copy of its 3.11 / 3.12 gate).
+using dauntless::host::walk_support::chain_exceptions;
 
 // The oracle's `_eval_conditional_python(ai, eval_fn, args)`, statement for statement.
 // Owned status. `row_tested`: the walk core has already found no hit on the
