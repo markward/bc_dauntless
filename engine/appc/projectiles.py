@@ -115,10 +115,9 @@ reset = _h_objects.torpedo_reset
 get_by_id = _h_objects.torpedo_get_by_id
 incoming_ids = _h_objects.torpedo_incoming_ids
 sized_torpedo_in = _h_objects.torpedo_sized_in
-# torpedo_scan.get_scan's call on a replaced store, and the tests' handles
-# on the table's rebuild.
+# torpedo_scan.get_scan's call on a replaced store. (The table's rebuild
+# has no Python name: _dauntless_host.torpedo_scan_rebuild.)
 _scan_reset = _scan_mark_dirty = _h_objects.torpedo_scan_mark_dirty
-_scan_rebuild = _h_objects.torpedo_scan_rebuild
 
 
 def update_all(dt: float, all_ships, *, ship_instances=None) -> list:

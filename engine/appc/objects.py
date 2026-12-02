@@ -417,17 +417,14 @@ forget_deleted_with_sets = _host_mod.object_forget_deleted_with_sets
 #: EffectScriptActions.py guard for it). Then -- never for a torpedo, which
 #: has nothing attached and is released on every hit -- what was attached to
 #: it. Called AFTER the delete notice, whose handlers receive the object.
-release_ids = _host_mod.object_release_ids
-
-#: _release_own_ids(obj): the object's own id and a ship's subsystems'.
-_release_own_ids = _host_mod.object_release_own_ids
-
-#: _release_attached_ids(objs): what is part of one of `objs` and goes with
-#: it in BC but is registered on its own -- subsystems a re-run setup
+#: Its two halves are C (objects_native.cc; bindings
+#: object_release_own_ids / object_release_attached_ids): the object's own
+#: id and a ship's subsystems'; then what is part of the object and goes
+#: with it in BC but is registered on its own -- subsystems a re-run setup
 #: replaced (still pointing at the ship through `_parent_ship`) and
 #: proximity checks anchored to it (`_anchor_obj`) -- in ONE scan of the
 #: strong table's copy (made in C: no Python runs during it).
-_release_attached_ids = _host_mod.object_release_attached_ids
+release_ids = _host_mod.object_release_ids
 
 #: The SDK's casts: the SAME object when it is one (``obj if isinstance(obj,
 #: Cls) else None``), so `is` holds and the SDK's ``if pObject:`` guards stay

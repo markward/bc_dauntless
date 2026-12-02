@@ -100,7 +100,7 @@ def test_a_dirty_scan_holds_no_set():
     while the table is dirty (a store change, a reshaped list) leaves no
     set behind for a query that may never come."""
     pSet, refs = _region("Gone")
-    projectiles._scan_rebuild()    # table live
+    _h.torpedo_scan_rebuild()    # table live
     assert list(_h.torpedo_registry_probe()["groups"]) == [id(pSet)]
     projectiles._scan_reset()           # the store was replaced: dirty
     projectiles.expire(refs[3]())
@@ -118,7 +118,7 @@ def test_a_set_change_that_finds_the_table_replaced_adds_no_group():
     gives a new, dirty table (torpedo_scan.get_scan), and the set must not
     then be joined to the group table the dirty mark just emptied."""
     pSet, refs = _region("First")
-    projectiles._scan_rebuild()    # table live
+    _h.torpedo_scan_rebuild()    # table live
     other = SetClass_Create()
     torpedo_scan._SCAN_STORE = None     # as a replaced transform store
     obj_members.set_containing_set(refs[3](), other)
@@ -152,7 +152,7 @@ def test_the_dev_mission_swap_forgets_torpedoes_in_flight():
     only a K3 step, which needs a torpedo in flight, would reconcile a
     table merely marked dirty)."""
     pSet, refs = _region("Old")
-    projectiles._scan_rebuild()
+    _h.torpedo_scan_rebuild()
     _h.torpedo_table_rebuild(projectiles._active, dedupe=True)
     assert len(nc._h.torpedo_registry_probe()["k3_rows"]) == 1 and not nc._h.torpedo_table_is_dirty()
     del pSet

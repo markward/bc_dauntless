@@ -181,7 +181,7 @@ class World:
         projectiles._active.clear()
         # The incoming-torpedo table live (as the AI's incoming_ids keeps it
         # in a fight), so velocity writes reach it.
-        projectiles._scan_rebuild()
+        _h.torpedo_scan_rebuild()
         self._spy(mp)
 
     def _spy(self, mp):
