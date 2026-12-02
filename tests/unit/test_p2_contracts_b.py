@@ -6,7 +6,8 @@ nothing:
 * motion (tests/helpers/p2_motion_scenes.py): ``p2_ship_motion_api``,
   ``p2_helm`` (T6-H), ``p2_tunnel_pose`` (T6-W);
 * travel (tests/helpers/p2_travel_scenes.py): ``p2_warp_path`` (T6-P),
-  ``p2_warp_flight`` (T6-F), ``p2_dash`` (T6-D);
+  ``p2_warp_flight`` (T6-F) (``p2_dash``, T6-D, flew only the shipped Ona
+  map and is dropped: a map edit must not need a re-record);
 * parts and nebulae (tests/helpers/p2_parts_scenes.py):
   ``p2_articulation_queries`` (T6-A), ``p2_nebula_sensor`` (T6-N);
 * AI (tests/helpers/p2_ai_scenes.py): ``p2_ai_node_behaviour`` (replaces
