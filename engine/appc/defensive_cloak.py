@@ -38,31 +38,9 @@ try:
 except ImportError:  # pragma: no cover - the engine needs the host module
     _host = None
 
-# ⚠️ The five tunables below are TWINNED in native/src/combat/include/
-# dauntless/combat/defensive_cloak.h (kCloakHullThreshold ...): the native
-# step decides with those. Change both (test_stage4d_defensive_cloak.py
-# compares them).
-# Hull-condition thresholds (fraction 0..1). Hysteresis gap prevents thrash.
-CLOAK_HULL_THRESHOLD: float = 0.35     # hide below this
-FIT_TO_FIGHT_THRESHOLD: float = 0.70   # re-engage at/above this
-
-# Anti-thrash re-entry gate (fraction 0..1 of the backup reserve's limit). A
-# ship forced out of DEFENSIVE by reserve exhaustion (Part B) has a ~0 reserve;
-# without this gate it would immediately re-enter (still crippled, still
-# targeted) and re-fire StartCloaking every few frames -- an audible/visual
-# strobe that also defeats the "flushed out -> fight" behavior. Requiring the
-# reserve to rebuild past this fraction before re-cloaking forces the ship to
-# fight via its SDK AI while its reactor recovers: a weak reactor rebuilds
-# slowly and stays out longer, a healthy one can hide again sooner.
-CLOAK_REENTRY_RESERVE_FRACTION: float = 0.5
-
-# Max seconds a ship may stay defensively cloaked in one episode. AI ships were
-# hiding indefinitely; a hard cap forces them back out to fight. After a timeout
-# the ship is held out of DEFENSIVE for DEFENSIVE_CLOAK_COOLDOWN_S so a healthy
-# ship (reserve still full) can't just re-cloak on the next frame, which would
-# make the timeout meaningless. Both tunable by eye.
-DEFENSIVE_CLOAK_TIMEOUT_S: float = 60.0
-DEFENSIVE_CLOAK_COOLDOWN_S: float = 60.0
+# The five tunables (hull thresholds, re-entry reserve fraction, timeout,
+# cooldown) are the native step's: native/src/combat/include/dauntless/
+# combat/defensive_cloak.h (kCloakHullThreshold ...), with their rationale.
 
 # DEF_LOG's codes (defensive_cloak.h DefensiveLog), each its trace line
 # (subsystem_deliveries.cc b_def_log).

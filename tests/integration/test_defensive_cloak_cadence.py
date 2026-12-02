@@ -15,6 +15,9 @@ from engine.appc.subsystems import CloakingSubsystem, HullSubsystem, PowerSubsys
 from engine.appc.properties import PowerProperty
 from tests.helpers import ai_fields
 
+# The native step's re-engage threshold (defensive_cloak.h kFitToFightThreshold).
+FIT_TO_FIGHT_THRESHOLD = 0.70
+
 
 class _InertAI(ArtificialIntelligence):
     """Minimal AI whose SDK tick is a harmless no-op: tick_ai's type-dispatch
@@ -87,7 +90,7 @@ def test_healthy_ship_hides_repairs_and_re_engages():
             break
     assert entered, "crippled ship should have hidden"
     assert not defensive_cloak.is_defensive(ship), "should re-engage once healed"
-    assert ship.GetHull().GetConditionPercentage() >= defensive_cloak.FIT_TO_FIGHT_THRESHOLD
+    assert ship.GetHull().GetConditionPercentage() >= FIT_TO_FIGHT_THRESHOLD
 
 
 def test_weak_reactor_ship_is_flushed_out_before_healing():
@@ -106,4 +109,4 @@ def test_weak_reactor_ship_is_flushed_out_before_healing():
             break
     assert entered
     assert not defensive_cloak.is_defensive(ship)
-    assert ship.GetHull().GetConditionPercentage() < defensive_cloak.FIT_TO_FIGHT_THRESHOLD
+    assert ship.GetHull().GetConditionPercentage() < FIT_TO_FIGHT_THRESHOLD

@@ -820,8 +820,9 @@ def test_start_and_stop_cloaking_are_unchanged():
 
 
 def test_the_tunables_are_twinned_in_the_header():
-    """The five tunables live in defensive_cloak.py AND, as the step's
-    constants, in defensive_cloak.h: the same values."""
+    """The five tunables, as the step's constants in defensive_cloak.h, keep
+    the values the controller was designed with (spec 2026-07-07 cloak
+    survival; the Python twins were deleted in hygiene Task 5)."""
     import pathlib
     import re
     root = pathlib.Path(__file__).resolve().parents[2]
@@ -831,11 +832,8 @@ def test_the_tunables_are_twinned_in_the_header():
     def const(name):
         return float(re.search(r"constexpr double %s = ([0-9.]+);" % name,
                                text).group(1))
-    assert const("kCloakHullThreshold") == \
-        defensive_cloak.CLOAK_HULL_THRESHOLD
-    assert const("kFitToFightThreshold") == \
-        defensive_cloak.FIT_TO_FIGHT_THRESHOLD
-    assert const("kReentryReserveFraction") == \
-        defensive_cloak.CLOAK_REENTRY_RESERVE_FRACTION
-    assert const("kTimeoutS") == defensive_cloak.DEFENSIVE_CLOAK_TIMEOUT_S
-    assert const("kCooldownS") == defensive_cloak.DEFENSIVE_CLOAK_COOLDOWN_S
+    assert const("kCloakHullThreshold") == 0.35      # hide below
+    assert const("kFitToFightThreshold") == 0.70     # re-engage at/above
+    assert const("kReentryReserveFraction") == 0.5   # of the backup limit
+    assert const("kTimeoutS") == 60.0                # one hiding episode
+    assert const("kCooldownS") == 60.0               # after a timeout
