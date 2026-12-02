@@ -243,20 +243,20 @@ def test_a_part_state_read_is_the_record_before_any_python_runs():
 # FIRST, before the configure state is looked at (bump reads
 # native_combat._enabled only past its check).
 PART_DOORS = [
-    ("bump_part_gen", lambda: _h.part_bump_gen()),
+    ("part_bump_gen", lambda: _h.part_bump_gen()),
     ("part_forget", lambda: _h.part_forget()),
     ("part_forget_rows", lambda: _h.part_forget_rows()),
     ("part_leaf_written", lambda: _h.part_leaf_written(object())),
     ("test_part_state", lambda: _h.test_part_state(clear_resolved=True)),
     # (commit C2: the pose table, the resolution, the mount order.)
-    ("push_posed_parts", lambda: _h.part_push_posed(object())),
+    ("part_push_posed", lambda: _h.part_push_posed(object())),
     ("part_push_pose_table", lambda: _h.part_push_pose_table(object(), 1, 0)),
     ("test_push_pose_table", lambda: _h.test_push_pose_table(object(), 1, 0)),
-    ("resolve_part_slots", lambda: _h.part_resolve(object())),
-    ("push_mount_order", lambda: _h.part_push_mount_order(object())),
+    ("part_resolve", lambda: _h.part_resolve(object())),
+    ("part_push_mount_order", lambda: _h.part_push_mount_order(object())),
     ("part_after_step", lambda: _h.part_after_step(object(), 1, True)),
     # (commit C3: the sweep.)
-    ("resolve_stale_part_slots", lambda: _h.part_resolve_stale([])),
+    ("part_resolve_stale", lambda: _h.part_resolve_stale([])),
 ]
 
 
@@ -901,7 +901,7 @@ def test_the_sweep_checks_the_thread_before_its_early_out():
     with pytest.MonkeyPatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^resolve_stale_part_slots: off the main thread"):
+                           match="^part_resolve_stale: off the main thread"):
             _h.part_resolve_stale([])
 
 
