@@ -18,7 +18,7 @@
 //   * the clocks (_k1_clocks' replicas): weapons_now, memo_active,
 //     drift_now;
 //   * the K1 compute stack (_k1_compute_enter / _exit): compute_enter,
-//     compute_exit, over compute_take (host_bindings.cc's accumulators);
+//     compute_exit, over compute_take (host_bindings_shared.cc's accumulators);
 //   * the session's own deferral (effect_queue.session / session_ended):
 //     `session(h, body)` runs `body()` inside it;
 //   * set_applier (combat_applier_install).
@@ -218,8 +218,8 @@ Clocks entry(Host& h, ShipsOf&& ships_of) {
 
 // ── The compute timers ─────────────────────────────────────────────────────
 
-// Kernel `kernel`'s compute since the last take, then zeroed (host_bindings.
-// cc's accumulators; combat_compute_take's read). 0 <= kernel < the count.
+// Kernel `kernel`'s compute since the last take, then zeroed (host_bindings_
+// shared.cc's accumulators; combat_compute_take's read). 0 <= kernel < the count.
 struct ComputeTaken {
     double ms;
     std::int64_t calls;

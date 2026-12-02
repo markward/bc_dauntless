@@ -38,7 +38,7 @@ from engine.appc import native_combat as nc
 from engine.appc.sets import SetClass_Create
 from tests.helpers import event_posts  # noqa: E402
 
-PROX_SITE = 14       # host_bindings.cc ComputeSite::ProxReport (probe index)
+PROX_SITE = 14       # host_bindings_shared.h ComputeSite::ProxReport (probe index)
 PROX_TIMER = 13      # its compute timer
 MOTION_TIMER = 5
 

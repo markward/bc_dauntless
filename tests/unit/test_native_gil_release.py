@@ -2,7 +2,7 @@
 spec docs/superpowers/specs/2026-11-03-kernels-off-the-lock-design.md goal 3,
 plan Review Focus 3).
 
-host_bindings.cc's released_compute releases the GIL around exactly each
+host_bindings_shared.h's released_compute releases the GIL around exactly each
 compute call -- K0-K3's next(), K3's apply_hits (the native damage of its
 hits), kernel M's motion step (native motion phase 2: the fight runs the
 motion stage too), the subsystem stage's walk (native App layer Stage
@@ -54,7 +54,7 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_k0_next"),
     reason="native combat bindings not built")
 
-# The probe's sites (host_bindings.cc ComputeSite), in order; "motion" is
+# The probe's sites (host_bindings_shared.h ComputeSite), in order; "motion" is
 # kernel M's (native motion phase 2), driven by the motion stage;
 # "subsystems" the subsystem stage's walk (Stage 3d, Task 5); from "k4" on
 # the sites native App layer Stage 11+12 releases (Task A1 named them).

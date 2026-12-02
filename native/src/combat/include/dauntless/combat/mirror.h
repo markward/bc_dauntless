@@ -1307,7 +1307,7 @@ struct Globals {
 
 // THE COMPUTE TRIPWIRE (native App layer Stage 3e, spec
 // 2026-11-14-native-app-stage3e-close-design.md §2.5; our design): how many
-// kernel computes are running with the GIL released (host_bindings.cc's
+// kernel computes are running with the GIL released (host_bindings_shared.h's
 // released_compute counts itself in and out, unwinding included). A
 // released compute holds row references across the release, so while this
 // is > 0 Mirror::register_row and unregister_row throw std::logic_error

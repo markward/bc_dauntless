@@ -512,7 +512,7 @@ ships at lower frequency; (c) move hot paths to C++.
   under `sim.weapons`, `k1.compute` under `cb.held_weapons`, `k2.compute`
   under `cb.phasers`, `k3.compute` under `cb.projectiles`, `k4.compute` under
   `cb.eligibility`. Each is ONLY the kernel's compute call, timed by a
-  `steady_clock` span in the binding (`ComputeSpan`, `host_bindings.cc`) and
+  `steady_clock` span in the binding (`ComputeSpan`, `host_bindings_shared.h`) and
   reported once a session through `frame_profiler.record()`, the one way to
   add a span the Python half did not time itself. The report is made in C
   (`native/src/host/kernel_session.{h,cc}`: `compute_record`, the K1

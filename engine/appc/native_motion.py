@@ -105,7 +105,7 @@ _REFUSAL_KEYS = {"NoRow": "no_row", "DroppedRef": "dropped_ref",
                  "Unrepresentable": "unrepresentable",
                  "FallBack": "fall_back", "BadTransform": "bad_transform"}
 
-# The compute timer's kernel index (host_bindings.cc compute_kernel).
+# The compute timer's kernel index (host_bindings_shared.h compute_kernel).
 _KERNEL_M = 5
 
 
