@@ -29,6 +29,10 @@ set(HOST_BINDINGS_SOURCES
     warp_state_bindings.cc
     environment_bindings.cc
     sensor_kernel_bindings.cc
+    combat_geometry_bindings.cc
+    k1_fire_control_bindings.cc
+    k2_beam_bindings.cc
+    render_feed_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

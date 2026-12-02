@@ -55,7 +55,11 @@ SPLIT = ("host_bindings.cc", "geometry_type_bindings.cc", "geometry_type_binding
          "defensive_cloak_bindings.cc", "defensive_cloak_bindings.h",
          "warp_state_bindings.cc", "warp_state_bindings.h",
          "environment_bindings.cc", "environment_bindings.h",
-         "sensor_kernel_bindings.cc", "sensor_kernel_bindings.h")
+         "sensor_kernel_bindings.cc", "sensor_kernel_bindings.h",
+         "combat_geometry_bindings.cc", "combat_geometry_bindings.h",
+         "k1_fire_control_bindings.cc", "k1_fire_control_bindings.h",
+         "k2_beam_bindings.cc", "k2_beam_bindings.h",
+         "render_feed_bindings.cc", "render_feed_bindings.h")
 
 #: The line that starts each file in text(); a // comment, so every C
 #: scanner blanks it.

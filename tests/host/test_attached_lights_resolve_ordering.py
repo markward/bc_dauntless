@@ -20,8 +20,8 @@ from tests.helpers import host_sources
 # slice that moves one names the new file).
 _BINDING_FILE = {
     "set_dynamic_lights": "host_bindings.cc",
-    "set_dynamic_lights_budgeted": "host_bindings.cc",
-    "combat_torpedo_feed": "host_bindings.cc",
+    "set_dynamic_lights_budgeted": "render_feed_bindings.cc",
+    "combat_torpedo_feed": "render_feed_bindings.cc",
 }
 
 

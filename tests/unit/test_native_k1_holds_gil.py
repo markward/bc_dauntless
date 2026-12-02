@@ -653,6 +653,15 @@ _SCOPE_FILE = {n: f for f, names in (
         "combat_sensor_reset_skip_counts", "sensor_kernel_can_detect",
         "sensor_kernel_latch_restore", "sensor_kernel_occ_blocked",
         "sensor_kernel_set_latched", "combat_memo_clear")),
+    ("k1_fire_control_bindings.cc", (
+        "combat_k1_next", "combat_k1_begin_pump", "combat_k1_begin_system",
+        "combat_k1_begin_tractor", "combat_k1_begin_dumb",
+        "combat_k1_begin_fire", "combat_k1_end", "combat_k1_abandon",
+        "combat_k1_reset_counts")),
+    ("k2_beam_bindings.cc", (
+        "combat_k2_next", "combat_k2_begin", "combat_k2_end",
+        "combat_k2_abandon", "combat_k2_drain", "combat_k2_take_hits",
+        "combat_k2_reset_counts")),
 ) for n in names}
 _MAIN_FIRST_LAMBDAS = tuple((_SCOPE_FILE.get(n, "host_bindings.cc"), n) for n in (
     "combat_k0_next", "combat_k1_next", "combat_k2_next", "combat_k3_begin",

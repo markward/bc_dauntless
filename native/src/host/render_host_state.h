@@ -8,6 +8,12 @@
 // kbind::set_dynamic_lights_budgeted (the dynamic-light feed), all in
 // kernel_bindings.cc. Main thread, GIL held, as before.
 //
+// Since Task 3 slice 3.12 also the scene and the two appliers the render
+// feed bindings (render_feed_bindings.cc) reach: g_world (the emitter
+// feed's instance read), apply_ship_ops (render_feed_ships /
+// render_feed_interp_mode) and apply_glow_ops (render_feed_glow_update).
+// Their owner stays the renderer host, host_bindings.cc.
+//
 // Global: file-private in host_bindings.cc until the Task 3 split; external
 // now (Task 5 narrows it).
 //
@@ -19,6 +25,9 @@
 #include <pybind11/pybind11.h>
 
 #include <renderer/frame.h>   // the beam, torpedo and dynamic-light descriptors
+#include <scenegraph/world.h>
+
+#include "dauntless/combat/render_feed.h"   // GlowOp, ShipOp
 
 extern std::vector<renderer::TorpedoDescriptor> g_torpedoes;
 extern std::vector<renderer::DynamicLightDescriptor> g_dynamic_lights;
@@ -31,3 +40,17 @@ extern std::vector<renderer::PhaserBeamDescriptor> g_tractor_beams;
 // One set_dynamic_lights dict, parsed (set_dynamic_lights and
 // set_dynamic_lights_budgeted).
 renderer::DynamicLightDescriptor dynamic_light_from_dict(const pybind11::dict& d);
+
+// The scene (host_bindings.cc's g_world).
+extern scenegraph::World g_world;
+
+// Apply the glow controller's / the ship render feed's ops to the renderer
+// (host_bindings.cc, where each is documented).
+void apply_glow_ops(const std::vector<dauntless::combat::GlowOp>& ops,
+                    const std::vector<scenegraph::InstanceId>& ids,
+                    const std::vector<pybind11::handle>& objs,
+                    const pybind11::object& log);
+void apply_ship_ops(const std::vector<dauntless::combat::ShipOp>& ops,
+                    const std::vector<scenegraph::InstanceId>& ids,
+                    const std::vector<pybind11::handle>& objs,
+                    const pybind11::object& log);
