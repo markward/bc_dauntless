@@ -49,7 +49,7 @@ Lifecycle on mission swap:
 - Slots die when the Python object is collected (finalizer).
 - Mission swap and fresh-world tests rely on GC. A mirror registered per object therefore needs its own explicit clear, with the same shape as `torpedo_scan_clear`, plus a finalizer path.
 
-Native binding functions (`native/src/host/host_bindings.cc`, section "Transform store" at ~9014):
+Native binding functions (`native/src/host/transform_bindings.cc`):
 - `transform_alloc`, `transform_free`, `transform_get_position`, `transform_set_position`, `transform_get_rotation`, `transform_set_rotation`, `transform_get_rotation_col`, `transform_get_positions`, `transform_within_radius`, `transform_proximity_report`, `transform_sweep_candidates`, `transform_live_count`, `transform_capacity`.
 
 ## 2. Existing native queries: proximity_query.cc and torpedo_scan.cc

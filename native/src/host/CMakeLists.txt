@@ -16,6 +16,8 @@ set(HOST_BINDINGS_SOURCES
     fire_script_bindings.cc
     k1_session_bindings.cc
     kernel_bindings.cc
+    transform_bindings.cc
+    torpedo_scan_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

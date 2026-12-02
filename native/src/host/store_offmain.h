@@ -5,7 +5,7 @@
 // §4.2 A2, ruling 6; our design). The Stage 3e / 7b off-main rule (a write
 // made on a thread other than the main thread is queued for the
 // main thread's drain, never applied there) extended to the transform
-// store's doors (host_bindings.cc):
+// store's doors (transform_bindings.cc):
 //
 //   transform_set_position / transform_set_rotation off the main thread
 //       queue a record (index, generation, values);

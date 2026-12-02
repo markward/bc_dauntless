@@ -625,8 +625,6 @@ _MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
     "combat_motion_step", "combat_motion_step_rows", "combat_rock_drift_step",
     "combat_defensive_cloak_step", "combat_warp_states_step",
     "combat_subsys_run", "combat_nebula_step", "combat_radiation_step",
-    "torpedo_scan_add", "torpedo_scan_remove", "torpedo_scan_set_velocity",
-    "torpedo_scan_set_source", "torpedo_scan_set_group", "torpedo_scan_clear",
     # (The hygiene phase's slice 1.1, CPA-53) the kernel sessions' doors:
     # each opens, pushes or closes a session a released compute runs.
     "combat_k0_begin", "combat_k0_end", "combat_k0_abandon",
@@ -664,7 +662,11 @@ _MAIN_FIRST_LAMBDAS = tuple(("host_bindings.cc", n) for n in (
     # (Slice 1.2) the set index's writers (moved by the hygiene phase's
     # slice 3.4).
     "set_index_forget_set", "set_index_reset", "set_index_set_delete_me",
-    "set_index_write_contacts")) + (
+    "set_index_write_contacts")) + tuple(("torpedo_scan_bindings.cc", n) for n in (
+    # The incoming-torpedo table's writers (moved by the hygiene phase's
+    # Task 3, Ruling H-27 (e)).
+    "torpedo_scan_add", "torpedo_scan_remove", "torpedo_scan_set_velocity",
+    "torpedo_scan_set_source", "torpedo_scan_set_group", "torpedo_scan_clear")) + (
     # (Slice 1.2) the drain's presentation constants (k2_present.cc).
     ("k2_present.cc", "combat_k2_present_constants"),) + (
     # (The hygiene phase's slice 1.3, CPA-53) the last UNCHECKED writers'
