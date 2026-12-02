@@ -263,8 +263,9 @@ void add_target(PyObject* sys, PyObject* target) {
 //     Stage 7a: nothing makes the mirror live lazily any more);
 //     drain() only with a recorded row free (native_base.h) or a
 //     non-empty off-main queue (offmain_queue.h);
-//     _refresh_stale_launches() only when `_pulse_stale` is not exactly
-//     False or a `ws._pulse_modules[script]` is not `sys.modules`'s;
+//     launch_cache::refresh_stale_launches() only when launches_stale():
+//     the window open, or a pulse module no longer `sys.modules`'s
+//     (launch_cache.h);
 //     resolve_stale_part_slots(ships) only when `_part_swept != _part_gen`
 //     or `_part_pending` is non-empty;
 //   * the ship list: its `system._target_list` read is made where Python

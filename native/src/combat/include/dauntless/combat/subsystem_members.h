@@ -226,7 +226,7 @@ struct SubsystemPulseWeapon : SubsystemEnergyWeapon {
     double _cooldown_remaining = 0.0, _cooldown_time = 0.0;
     int64_t _watch_checks = 0;
     double _watch_value = 0.0;
-    // The projectile module's (native_combat.push_pulse_params).
+    // The projectile module's (the launch cache's push_pulse, launch_cache.h).
     double launch_speed = 0.0, lifetime = 0.0;
     int64_t module_ok = 0;
 };

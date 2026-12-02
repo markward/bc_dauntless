@@ -231,7 +231,7 @@ struct K2Delivering {
 
 // The module each row's launch resolved to (launch deferral, M1): an OWNED
 // reference per row handle -- an Ammo row's (native_combat.push_ammo_launch,
-// beside its cached state) or a pulse cannon's (push_pulse_params, beside
+// beside its cached state) or a pulse cannon's (launch_cache.h push_pulse, beside
 // its P6 params, Task 3) -- set by kernel_drivers.h set_launch_module (the
 // launch cache's pushes), so a kernel
 // SPAWN carries the module resolved at fire time, as Python's own SPAWN
@@ -329,8 +329,8 @@ void k1_append_spawn(const dauntless::combat::K1Entry& e) {
     const auto mi = k1_launch_modules().find(s.ammo);
     if (mi == k1_launch_modules().end())
         throw std::logic_error(
-            "combat K1: a SPAWN's row has no module (push_ammo_launch, "
-            "push_pulse_params)");
+            "combat K1: a SPAWN's row has no module (launch_push_ammo, "
+            "launch_push_pulse)");
     PyObject* const module = mi->second;
     K1Held held;
     const hq::NativeOperand launcher = held(e.a, false);
