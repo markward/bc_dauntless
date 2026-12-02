@@ -23,6 +23,8 @@ set(HOST_BINDINGS_SOURCES
     motion_bindings.cc
     subsystem_stage_bindings.cc
     k0_charging_bindings.cc
+    roster_bindings.cc
+    collision_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

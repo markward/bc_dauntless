@@ -635,6 +635,14 @@ _SCOPE_FILE = {n: f for f, names in (
     ("k0_charging_bindings.cc", (
         "combat_k0_next", "combat_k0_begin", "combat_k0_end",
         "combat_k0_abandon", "combat_k0_reset_counts")),
+    ("roster_bindings.cc", (
+        "combat_coll_roster",)),
+    ("collision_bindings.cc", (
+        "combat_coll_begin", "combat_coll_next", "combat_coll_add_overlay",
+        "combat_coll_clear", "combat_coll_end", "combat_coll_forget",
+        "combat_coll_reset_frame_skips", "combat_coll_set_disabled",
+        "combat_coll_set_on", "combat_coll_set_overlay",
+        "combat_coll_set_pieces")),
 ) for n in names}
 _MAIN_FIRST_LAMBDAS = tuple((_SCOPE_FILE.get(n, "host_bindings.cc"), n) for n in (
     "combat_k0_next", "combat_k1_next", "combat_k2_next", "combat_k3_begin",
