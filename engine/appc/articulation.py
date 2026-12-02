@@ -246,8 +246,9 @@ force_state_poses = _h.art_force_state_poses
 #: Per-part AABBs (ship units) for a hardpoint leaf ({} when there is
 #: nothing to derive them from yet); `iid` a render instance of that leaf.
 part_boxes_for = _h.art_part_boxes_for
-#: The loaded model handle for `leaf`, or None: no Python name,
-#: _dauntless_host.art_leaf_model(leaf).
+# The loaded model handle for `leaf`, or None: no Python name,
+# _dauntless_host.art_leaf_model(leaf).
+
 #: {part name: hull fraction that shears it} for a leaf, or {}.
 detachable_for = _h.art_detachable_for
 

@@ -7,8 +7,9 @@ renderer draws it from the native render feed (native_combat.vfx_feed).
 
 The table is NATIVE (native/src/host/vfx_tables.h, vfx_bindings.h; native
 App layer Stage 9+10 Task D2): ``advance`` and ``reset`` ARE the C
-bindings (the spawned count is C only, ``warp_in_flash_spawned_count``). A record holds its set by row handle
-(and the set's name at spawn); ``spawn`` returns a WarpInFlash VALUE (the
+bindings (the spawned count is C only, ``warp_in_flash_spawned_count``). A
+record holds its set by row handle (and the set's name at spawn);
+``spawn`` returns a WarpInFlash VALUE (the
 record as made; the SDK discards it, Actions/EffectScriptActions.py) and
 ``active()`` reads the table back as values.
 """

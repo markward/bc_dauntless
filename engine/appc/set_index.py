@@ -17,11 +17,10 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
 - **Removal timing.** The removal doors run their handlers BEFORE
   `_objects.pop`. `_h.set_door_leaving` (before the handlers) hides the
   entry from the contact view (`set_index_ships`, the nebulae,
-  `set_index_sets_holding`)
-  only; `_h.set_door_pop` (after them) pops it from the dicts and takes it
-  out of the class lists. So a handler reading `GetClassObjectList` during an
-  ET_EXITED_SET broadcast still sees the leaving object (SDK
-  ConditionIncomingTorps reads CT_TORPEDO there).
+  `set_index_sets_holding`) only; `_h.set_door_pop` (after them) pops it
+  from the dicts and takes it out of the class lists. So a handler reading
+  `GetClassObjectList` during an ET_EXITED_SET broadcast still sees the
+  leaving object (SDK ConditionIncomingTorps reads CT_TORPEDO there).
 - **Class test.** `isinstance`, when a bucket is created and when a member
   is added (no class change exists in the engine since rock-ness became a
   flag; T20 slice 20-Xb X-6 deleted `on_reclassified` and
@@ -239,11 +238,11 @@ def flagged_identifiers(pSet) -> list:
 
 def hide_contacts(pSet) -> None:
     """Empty `pSet`'s contact view (set_index_ships, the nebulae,
-    set_index_sets_holding) while
-    its class lists and counts stay equal to its `_objects`. A later add shows
-    its member. This is what a mission swap and a carry-over mission change
-    do to a set that may still be alive. The binding writes the Set row
-    of a changed view (on the main thread)."""
+    set_index_sets_holding) while its class lists and counts stay equal to
+    its `_objects`. A later add shows its member. This is what a mission
+    swap and a carry-over mission change do to a set that may still be
+    alive. The binding writes the Set row of a changed view (on the main
+    thread)."""
     _follow(pSet, _h.set_index_hide(pSet))
 
 

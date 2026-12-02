@@ -15,13 +15,11 @@ expected method surface rather than a NamedStub.
 
 
 from engine.appc.events import TGEventHandlerObject
-from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.core.ids import implements
 import engine.dev_mode as dev_mode
 from engine.appc import ship_death as _ship_death
 from engine.appc import c_getters as _c_getters
 from engine.appc import native_combat
-from engine.appc import effect_queue as _effect_queue
 
 
 # THE MOUNT is C (T20 slice 20-Xb X-1b): _dauntless_host.subsystem_world_

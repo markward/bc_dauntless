@@ -18,8 +18,9 @@ engine/appc/death_cascade.py.
 
 import _dauntless_host as _h
 
-# death_cascade is loaded here for the C death walk, which calls into it by
-# module name (death_native.cc: _fire_blast, BLAST_SIZE_TIERS).
+# death_cascade is pre-loaded here so the C death walk's by-name call
+# (death_native.cc: _fire_blast, BLAST_SIZE_TIERS) does not import it at the
+# first death; the callout would import it on demand (callout.h).
 from engine.appc import death_cascade  # noqa: F401
 from engine.appc import explosion_lights
 

@@ -106,10 +106,10 @@ def TGCondition_Cast(obj):
     return obj if isinstance(obj, TGCondition) else None
 
 
-#: The `CodeID` half of a condition's external-function mapping (the
-#: deleted ConditionScript_GetByID) resolves through the native id map:
-#: _dauntless_host.condition_script_by_id, None once the condition is dead
-#: (Stage 9+10 Task B6, ai_ids.h).
+# The `CodeID` half of a condition's external-function mapping (the
+# deleted ConditionScript_GetByID) resolves through the native id map:
+# _dauntless_host.condition_script_by_id, None once the condition is dead
+# (Stage 9+10 Task B6, ai_ids.h).
 
 
 # ── AI script-instance data bag ───────────────────────────────────────────────

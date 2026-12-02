@@ -1,6 +1,6 @@
 # engine/appc/subsystem_cascade.py
-"""Hull-death subsystem cascade: zero every subsystem 1.5 s (C,
-SUBSYS_CASCADE_DELAY) after the hull reaches 0.
+"""Hull-death subsystem cascade: zero every subsystem SUBSYS_CASCADE_DELAY
+seconds (C, countdown_walks.h) after the hull reaches 0.
 
 This is BC's "destroy broken systems" behaviour. Zeroing the warp core during
 the cascade drives its condition across 0, which the objects.py zero-crossing

@@ -474,8 +474,9 @@ def reconcile_subsystem_lock() -> None:
     `player.SetTarget(None)`, and `ShipClass.SetTarget` keeps the lock on
     a change to NO target: native `set_target` drops it only on a change
     to a ship it is not on (`drop_foreign_lock`, which covers the SDK's
-    keyboard retargets and missions). Left alone, the lock would aim and
-    draw with no ship attached until the next target."""
+    keyboard retargets and missions). Left alone, the lock would hold a
+    reference to a subsystem that may die, and resurface when the player
+    next targets the lock's own ship."""
     from engine.core.game import Game_GetCurrentGame
     game = Game_GetCurrentGame()
     player = game.GetPlayer() if game is not None else None

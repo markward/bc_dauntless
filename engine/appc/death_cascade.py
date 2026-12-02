@@ -23,12 +23,13 @@ that damaged nothing at all.
 WHY THIS IS REIMPLEMENTED RATHER THAN CALLED. `Effects.ObjectExploding` would be
 the faithful thing to invoke, but it calls `SetLifeTime`, which registers the
 ship with `engine.appc.object_lifetime`, whose C expiry calls
-`ship_death.retire` -> `_mark_dead` -> a SECOND `ET_OBJECT_DESTROYED` broadcast
-racing the one `ship_death` fires at the end of its own throes. 24 SDK missions
-do kill-detection on those events, so double-firing them is a correctness bug,
-not a cosmetic one. The parameters and structure here are BC's; only the timer
-is ours, ticked by `ship_death.advance` so the cascade pauses with the game and
-clears on mission swap. Since native App layer Stage 9+10 Task C1 that tick
+`ship_death.retire` -> the death walk's `_mark_dead` (C, death_walk.h) -> a
+SECOND `ET_OBJECT_DESTROYED` broadcast racing the one `ship_death` fires at
+the end of its own throes. 24 SDK missions do kill-detection on those
+events, so double-firing them is a correctness bug, not a cosmetic one.
+The parameters and structure here are BC's; only the timer is ours, ticked
+by `ship_death.advance` so the cascade pauses with the game and clears on
+mission swap. Since native App layer Stage 9+10 Task C1 that tick
 is C (native/src/host/death_walk_core.h cascade_advance: `elapsed`, the
 blast index, the sound throttle, the final barrage), calling `_fire_blast`
 per due blast and `_fire_final` once; `begin` returns the plan for the

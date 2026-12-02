@@ -33,8 +33,9 @@ The generator is NATIVE (native/src/host/presentation_rng.{h,cc}; Stage
 rather than an MT19937 port, since no draw of P is gameplay. The draws below
 ARE the C bindings (no Python frame); native presentation code draws the
 same generator. ``_dauntless_host.presrng_state()`` is an opaque tuple of
-ints for "did it move" tests. The bindings also carry two TEST-ONLY hooks, a scripted draw mode and
-a draw log (tests/helpers/contract_vectors.install_p_log).
+ints for "did it move" tests. The bindings also carry two TEST-ONLY hooks,
+a scripted draw mode and a draw log
+(tests/helpers/contract_vectors.install_p_log).
 
 Spec: docs/superpowers/specs/2026-11-02-presentation-rng-design.md; map:
 docs/reference/engine/native-combat/rng-map.md; native:

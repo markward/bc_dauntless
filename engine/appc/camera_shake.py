@@ -52,10 +52,11 @@ set_enabled = _h.camera_shake_set_enabled
 #: ``reset()``: zero the energy pool and the phase accumulator (tests;
 #: host_loop on view-mode transitions).
 reset = _h.camera_shake_reset
-#: The kick (``camera_shake_apply_kick(damage)``, no Python name; C callers
-#: use vfx_bindings.h camera_kick): inject energy proportional to `damage`,
-#: clamped per hit to MAX_KICK_ENERGY and in total to MAX_ENERGY; nothing
-#: for damage <= 0 or while disabled.
+# The kick (``camera_shake_apply_kick(damage)``, no Python name; C callers
+# use vfx_bindings.h camera_kick): inject energy proportional to `damage`,
+# clamped per hit to MAX_KICK_ENERGY and in total to MAX_ENERGY; nothing
+# for damage <= 0 or while disabled.
+
 #: ``update(dt)``: exponential decay of the energy; the phase advances by
 #: dt (nothing for dt <= 0).
 update = _h.camera_shake_update

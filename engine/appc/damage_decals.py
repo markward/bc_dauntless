@@ -1,10 +1,12 @@
-"""Pure mappings for the persistent damage-decal store.
+"""Tables for the persistent damage-decal store.
 
-No host / renderer dependency: weapon type -> decal class, hull damage ->
-decal intensity, and a guarded game-time reader. The C++ DamageDecalRing
-owns the actual records (see native/src/scenegraph/damage_decals.*); this
-module only computes the scalar inputs the emission path feeds to
-host.damage_decal_add.
+No host / renderer dependency: the decal classes, the hull damage that
+makes a full-intensity decal, a visual radius scale per class, and a
+guarded game-time reader. hit_feedback hands the tables to the native
+hit-present path (native/src/host/hit_present.cc), which maps weapon type
+-> decal class and hull damage -> intensity itself (the tests' reference:
+tests/helpers/damage_decal_twins.py). The C++ DamageDecalRing owns the
+actual records (see native/src/scenegraph/damage_decals.*).
 """
 
 # Mirror of scenegraph::WeaponClass (native/src/scenegraph/damage_decals.h).
