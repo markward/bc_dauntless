@@ -994,6 +994,7 @@ def _bases():
 
 
 def _fresh_state(mp, base_ai, base_obj):
+    import _dauntless_host
     from engine.appc import ai_driver
     from engine.appc.ai import ArtificialIntelligence
     from engine.core import ids
@@ -1001,7 +1002,7 @@ def _fresh_state(mp, base_ai, base_obj):
     mp.setattr(obj_ids.COUNTER, "next", base_obj)
     ai_driver.reset_script_error_log()
     mp.setattr(ai_driver, "_DISPATCH_BY_TYPE", {})
-    ai_driver._walk_min_due_reset()
+    _dauntless_host.aitree_walk_min_due_reset()
     from tests.helpers import k1_fight
     k1_fight._seed_every_rng(0)
 

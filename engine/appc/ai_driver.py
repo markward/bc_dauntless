@@ -543,9 +543,8 @@ _TICK_SECONDS = 1.0 / 60.0
 # would pin the slot below game_time and force an every-tick walk for work that
 # cannot happen. Each site carries the reasoning inline.
 _note_due = _aitree("aitree_note_due")
-# The slot's value, and its reset to float("inf") (once per root walk).
-_walk_min_due_get = _aitree("aitree_walk_min_due")
-_walk_min_due_reset = _aitree("aitree_walk_min_due_reset")
+# The slot's value and its reset to float("inf") (once per root walk) have
+# no Python name: _dauntless_host.aitree_walk_min_due / _reset.
 # The native roster (aitree_tick_all), looked up per call.
 _aitree_tick_all = _aitree("aitree_tick_all")
 # The native condition evaluation.
