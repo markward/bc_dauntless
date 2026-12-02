@@ -73,6 +73,12 @@ class Wing:
     # The member a running sacrifice withdraw left behind to fight
     # (decisions.Withdraw, Choice.stay); cleared when the withdraw ends.
     sacrifice: str | None = None
+    # A stayer was picked since the withdraw cooldown last ran out: no
+    # second sacrifice inside the cooldown, and one stayer per withdraw.
+    sacrifice_spent: bool = False
+    # The last withdraw ended early and re-armed after withdraw_short_s:
+    # the next early end takes the whole cooldown.
+    short_rearmed: bool = False
     # name -> time before which a timed-out faller may not fall back again
     # (rotate.fallback_flags owns the rule; one dict per wing across ticks).
     fallback_cooldown: dict = field(default_factory=dict)

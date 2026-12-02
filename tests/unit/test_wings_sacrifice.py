@@ -98,6 +98,19 @@ def test_a_sacrifice_starts_in_the_cooldown_but_never_under_player_command():
         assert _withdraw().score(_ctx(player_commands=True)) == 0.0
 
 
+def test_a_spent_sacrifice_never_restarts_in_its_cooldown():
+    # Review 2026-12-02: a sacrifice's start test is its end test's
+    # opposite, so without this it restarted the tick after it ended.
+    with _ferengi():
+        assert _withdraw().score(_ctx(withdraw_cooldown_until=200.0,
+                                      sacrifice_spent=True)) == 0.0
+        # The cooldown ran out: a fresh cycle.
+        assert _withdraw().score(_ctx(withdraw_cooldown_until=50.0,
+                                      sacrifice_spent=True)) == 2.5
+        assert _withdraw().choose(_ctx(withdraw_cooldown_until=50.0,
+                                       sacrifice_spent=True)).stay == "b"
+
+
 def test_the_ordinary_withdraw_still_waits_out_the_cooldown():
     ms = [V("a", hull=0.2), V("b", 5, hull=0.2)]
     en = [V("x1", 50), V("x2", 60), V("x3", 70)]
@@ -161,9 +174,11 @@ def test_a_dead_or_promoted_stayer_withdraws_with_the_rest():
         assert _withdraw().choose(gone).stay is None
         cmdr = _ctx(rates={}, withdraw_since=95.0, sacrifice="a")
         assert _withdraw().choose(cmdr).stay is None
-        # Another hammered member takes its place.
+        # One stayer per withdraw: once spent, nobody takes its place, so
+        # the rest get away.
         assert _withdraw().choose(
-            _ctx(withdraw_since=95.0, sacrifice="z")).stay == "b"
+            _ctx(withdraw_since=95.0, sacrifice="z",
+                 sacrifice_spent=True)).stay is None
 
 
 def test_a_held_stayer_is_released_when_the_dial_is_off():

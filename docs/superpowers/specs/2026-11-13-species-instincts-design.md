@@ -438,11 +438,23 @@ sacrifice out. Now:
 - Ferengi `withdraw_wing_frac` 0.75: the ordinary withdraw waits for a
   quarter of the wing's strength gone; the sacrifice is the early way out.
 - A sacrifice may start inside the withdraw cooldown (never under player
-  command). Repeated sacrifices are possible; each costs a ship.
-- A running withdraw with no stayer takes a member hammered later.
+  command), but only ONE sacrifice per cooldown cycle (`Wing.sacrifice_spent`,
+  reset when a withdraw starts outside the cooldown). Review 2026-12-02: a
+  sacrifice's start test is the exact opposite of a running withdraw's odds
+  end test, so without this it restarted the tick after it ended, defeating
+  `withdraw_max_s` and the cooldown.
+- A running withdraw with no stayer takes a member hammered later; **one
+  stayer per withdraw** (Claude's call after the same review): once one is
+  picked, a dead or released stayer is not replaced, so the rest get away
+  instead of being turned back one by one.
 - Hammered needs an attacker within engage_gu of the MEMBER (was: of the
   anchor), the same reach that releases an idle stayer, so a released
   stayer is not picked again next tick.
 - New wing dial `withdraw_short_s` (5 s): a withdraw (any temperament)
   that ends sooner re-arms after that long instead of the whole cooldown
-  (a 1 s Romulan withdraw had spent 2 minutes).
+  (a 1 s Romulan withdraw had spent 2 minutes). Only once in a row
+  (`Wing.short_rearmed`): the odds count enemies near the anchor, so a
+  withdraw can end early just by running, and unlimited short re-arms would
+  cycle every ~6 s (review 2026-12-02).
+- The cloak scale is tied to its own ship: a range scope for another ship
+  opened during a CloakAttack activation keeps that ship's scale.

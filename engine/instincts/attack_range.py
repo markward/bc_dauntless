@@ -75,8 +75,8 @@ _saved = None          # (App, ConditionScript_Create, BuilderAI_Create,
                        #  [(module, its CreateAI)]) while a scope is open
 _built: list = []      # (BuilderAI node, its module name) made inside the
                        # open scopes
-_module_scale = None   # the scale for conditions made while a CloakAttack
-                       # builder of a `keep` ship is activated, else None
+_module_scale = None   # (ship name, scale) while that `keep` ship's
+                       # CloakAttack builder is activated, else None
 _logged: set = set()   # ship names whose range line was said
 
 
@@ -154,7 +154,7 @@ def _activate_recorded(node, module) -> None:
     outer = _module_scale
     scale = _cloak_scale(_top(), module)
     if scale is not None:
-        _module_scale = scale
+        _module_scale = (_top()[0], scale)
     try:
         _activate(node)
     finally:
@@ -199,7 +199,10 @@ def _install() -> None:
                 and len(args) >= 4 and args[3] == top[0]
                 and not isinstance(args[1], bool)
                 and isinstance(args[1], (int, float))):
-            scale = top[2] if _module_scale is None else _module_scale
+            # The cloak scale is its own ship's only: a scope opened for
+            # another ship inside the activation keeps that ship's scale.
+            scale = (_module_scale[1] if _module_scale is not None
+                     and _module_scale[0] == top[0] else top[2])
             args = (args[0], args[1] * scale) + args[2:]
         return create(module_name, *args, **kw)
 

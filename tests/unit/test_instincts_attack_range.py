@@ -385,3 +385,27 @@ def test_cloak_attack_log_line(monkeypatch, capsys, created, attacks):
             App.BuilderAI_Create(ship, "AlertLevel Builder", "AI.Compound.CloakAttack")
     err = [ln for ln in capsys.readouterr().err.splitlines() if "Warbird 3" in ln]
     assert err[1:] == ["[instincts] Warbird 3 cloak attack x1.12 (nearest 56 GU)"]
+
+
+def test_cloak_scale_never_reaches_another_ships_scope(monkeypatch, created, attacks):
+    """Review 2026-12-02: a scope for another ship opened while a keep
+    ship's CloakAttack builder activates keeps its own scale."""
+    species = {"W": "Romulan", "K": "Klingon"}
+    monkeypatch.setattr(attack_range, "species_of",
+                        lambda ship: species[ship.GetName()])
+    w, k = _Ship("W", pulses=(80.0,)), _Ship("K", pulses=(100.0,))
+
+    class _Builder:
+        def __init__(self, ship, name, module):
+            self.module = module
+
+    def activate(node):
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 50.0, "T", "W")
+        with attack_range.building(k):
+            App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 50.0, "T", "K")
+
+    monkeypatch.setattr(App, "BuilderAI_Create", _Builder)
+    monkeypatch.setattr(attack_range, "_activate", activate)
+    with attack_range.building(w):
+        App.BuilderAI_Create(w, "AlertLevel Builder", "AI.Compound.CloakAttack")
+    assert _in_range(created) == [pytest.approx(56.0), 25.0]

@@ -75,6 +75,8 @@ class Context:
     # The member a running sacrifice withdraw left behind (the wing's
     # sacrifice latch), or None.
     sacrifice: Optional[str] = None
+    # Wing.sacrifice_spent: a stayer picked since the cooldown last ran out.
+    sacrifice_spent: bool = False
 
 
 @dataclass
@@ -306,11 +308,13 @@ class Withdraw:
             members = sum(assess.strength(m) for m in ctx.members)
             if members < dials.get("withdraw_wing_frac") * ctx.armed_strength:
                 return 2.5
-        if _hammered(ctx) is not None and ours < odds * 1.5 * theirs:
-            # A sacrifice starts in the cooldown too: an ordinary withdraw
-            # at first contact must not lock it out (Mark's 2026-12-02 play
-            # test); the stayer is its price. One its own end rule would
-            # end next tick never starts.
+        if (_may_sacrifice(ctx) and _hammered(ctx) is not None
+                and ours < odds * 1.5 * theirs):
+            # A sacrifice starts in the cooldown too, once: an ordinary
+            # withdraw at first contact must not lock it out (Mark's
+            # 2026-12-02 play test), and one that ended must not restart
+            # next tick (its start test is its end test's opposite). One
+            # its own end rule would end next tick never starts.
             return 2.5
         return 0.0
 
@@ -318,17 +322,28 @@ class Withdraw:
         # Every member withdraws on its own line (brain._apply_moves): no
         # gather, nobody waits for the commander. A sacrifice's stayer is
         # kept while the withdraw runs, unless the dial is off (a handover
-        # to another temperament), it died or it now commands; a withdraw
-        # with no stayer takes the most hammered member, at its start or
-        # later (a ship hammered while the wing withdraws cannot get away).
+        # to another temperament), it died or it now commands. A withdraw
+        # that has not spent its one sacrifice takes the most hammered
+        # member, at its start or later (a ship hammered while the wing
+        # withdraws cannot get away); once spent, nobody else is turned
+        # back, so the rest get away.
         stay = ctx.sacrifice if ctx.withdraw_since is not None else None
         if (stay is not None
                 and (dials.get("sacrifice") < 1 or stay == ctx.anchor.name
                      or not any(m.name == stay for m in ctx.members))):
             stay = None
-        if stay is None:
+        if stay is None and _may_sacrifice(ctx):
             stay = _hammered(ctx)
         return Choice(None, (), withdraw=True, stay=stay)
+
+
+def _may_sacrifice(ctx) -> bool:
+    """A stayer may be picked: none picked since the cooldown last ran out
+    (a withdraw starting outside the cooldown starts afresh; brain resets
+    Wing.sacrifice_spent then)."""
+    if ctx.withdraw_since is None and ctx.now >= ctx.withdraw_cooldown_until:
+        return True
+    return not ctx.sacrifice_spent
 
 
 def _hammered(ctx):

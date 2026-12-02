@@ -409,7 +409,7 @@ def _tick_wing(wing, stack) -> None:
         escorts_player=wing.wing_id == service.player_wing_id(),
         opening=not wing.contacted,
         score_mult=_temper(wing)[1],
-        sacrifice=wing.sacrifice)
+        sacrifice=wing.sacrifice, sacrifice_spent=wing.sacrifice_spent)
     decisions.seed_near(ctx, near)       # one engage-range filter a tick
     decision = decisions.pick(ctx)
     if decision.name != wing.decision:
@@ -429,6 +429,8 @@ def _tick_wing(wing, stack) -> None:
     _track_disable(wing, decision.name, choice, now)
     _track_side(wing, decision.name, choice, now, ctx)
     if choice.withdraw and wing.withdraw_since is None:
+        if now >= wing.withdraw_cooldown_until:
+            wing.sacrifice_spent = False      # a fresh withdraw cycle
         wing.withdraw_since = now
         log("%s withdraw" % wing.wing_id)
     elif not choice.withdraw and wing.withdraw_since is not None:
@@ -449,6 +451,7 @@ def _tick_wing(wing, stack) -> None:
         # logged when picked, at the withdraw's start or later.
         if choice.stay is not None and choice.stay != wing.sacrifice:
             log("%s sacrifice %s" % (wing.wing_id, choice.stay))
+            wing.sacrifice_spent = True
         wing.sacrifice = choice.stay
     if prios is None and (choice.withdraw or choice.hold_kind == "feint"):
         prios = {}                     # nobody turns back to fight
@@ -1075,11 +1078,17 @@ def _apply_attack(wing, members, enemies, choice, busy, ship_of,
 def _end_withdraw(wing, now) -> None:
     # One that ended within withdraw_short_s (the odds swung straight back)
     # re-arms after withdraw_short_s, not the whole cooldown (Mark's
-    # 2026-12-02 play test: a 1 s Romulan withdraw spent 2 minutes).
+    # 2026-12-02 play test: a 1 s Romulan withdraw spent 2 minutes). Only
+    # once in a row: the odds count enemies near the anchor, so a withdraw
+    # can end early on its own running and would otherwise cycle.
     ran = now - wing.withdraw_since if wing.withdraw_since is not None else 0.0
     short = dials.get("withdraw_short_s")
-    wing.withdraw_cooldown_until = now + (
-        short if ran < short else dials.get("withdraw_cooldown_s"))
+    if ran < short and not wing.short_rearmed:
+        wing.withdraw_cooldown_until = now + short
+        wing.short_rearmed = True
+    else:
+        wing.withdraw_cooldown_until = now + dials.get("withdraw_cooldown_s")
+        wing.short_rearmed = False
     wing.withdraw_since = None
     wing.clear_since = None
     wing.sacrifice = None

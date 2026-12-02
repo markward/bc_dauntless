@@ -397,8 +397,12 @@ def test_a_member_hammered_during_a_withdraw_becomes_the_stayer(
     for e in ("e1", "e2"):
         ships[e].SetTarget("")
     roster.member("m2").strength_hist = []
+    # Spent in an earlier cycle whose cooldown has run out: this withdraw
+    # starts afresh.
+    wing.sacrifice_spent = True
     _tick(wing)
     assert wing.decision == "withdraw" and wing.sacrifice is None
+    assert not wing.sacrifice_spent
     for e in ("e1", "e2"):
         ships[e].SetTarget("m2")
     s = assess.strength(brain.view_of(ships["m2"]))
@@ -438,6 +442,30 @@ def test_sacrifice_ends_like_a_withdraw_and_the_stayer_rejoins(now):
     assert wing.sacrifice is None
     for n in ("m1", "m2", "m3"):
         assert _status(n, "withdraw") == 0
+    # Still hammered and outmatched: it does not restart inside its own
+    # cooldown (review 2026-12-02: it restarted the next tick).
+    s = assess.strength(brain.view_of(ships["m2"]))
+    roster.member("m2").strength_hist = [(now[0], 2.0 * s)]
+    now[0] += 1.0
+    _tick(wing)
+    assert wing.decision != "withdraw" and wing.withdraw_since is None
+
+
+def test_one_stayer_per_withdraw(now):
+    """The stayer dies; another member hammered while fleeing is not turned
+    back: the rest get away (review 2026-12-02)."""
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    ships["m2"].SetDead()
+    for e in ("e1", "e2"):
+        ships[e].SetTarget("m3")
+    s = assess.strength(brain.view_of(ships["m3"]))
+    roster.member("m3").strength_hist = [(0.0, 2.0 * s)]
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    assert _status("m3", "withdraw") == 1
 
 
 def test_no_sacrifice_dial_withdraws_everyone_as_before(now):
@@ -724,6 +752,27 @@ def test_withdraw_ends_when_odds_recover(now):
     assert wing.withdraw_cooldown_until == pytest.approx(
         3.0 + dials.get("withdraw_short_s"))
     assert _status("m1", "withdraw") == 0 and _status("m2", "withdraw") == 0
+
+
+def test_only_one_short_rearm_in_a_row(now):
+    """Review 2026-12-02: the odds count enemies near the anchor, so a
+    withdraw can end early on its own running; a second early end takes
+    the whole cooldown."""
+    wing, _ships = _withdraw_scene()
+    short = dials.get("withdraw_short_s")
+    full = dials.get("withdraw_cooldown_s")
+    wing.withdraw_since = 0.0
+    brain._end_withdraw(wing, 2.0)
+    assert wing.withdraw_cooldown_until == pytest.approx(2.0 + short)
+    wing.withdraw_since = 10.0
+    brain._end_withdraw(wing, 12.0)
+    assert wing.withdraw_cooldown_until == pytest.approx(12.0 + full)
+    wing.withdraw_since = 200.0                  # ran its course
+    brain._end_withdraw(wing, 200.0 + short + 1.0)
+    assert wing.withdraw_cooldown_until == pytest.approx(201.0 + short + full)
+    wing.withdraw_since = 400.0                  # early again: short once more
+    brain._end_withdraw(wing, 401.0)
+    assert wing.withdraw_cooldown_until == pytest.approx(401.0 + short)
 
 
 def test_a_withdraw_that_ran_its_course_takes_the_whole_cooldown(now):
