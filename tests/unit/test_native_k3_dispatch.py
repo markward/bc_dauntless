@@ -547,7 +547,7 @@ def _patched_fn(module, name):
 # answers are recorded vectors since slice 2.9.)
 _SNAPSHOT_FUNCTIONS = (
     (combat, "_resolve_hit_point"),
-    (combat, "shield_bubble_entry"), (combat, "shields_block"),
+    (combat, "shields_block"),
     (combat, "ray_sphere_entry"),
     (combat, "cloak_shields_suspended"), (combat, "_hull_box_for"),
     (combat, "_body_frame_delta"), (collisions, "world_radius"),

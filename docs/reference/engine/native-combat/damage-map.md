@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `combat.shield_bubble_entry` left the engine (slice 5L-4): its Python reference is `tests/helpers/combat_geometry_twins.py`.
+
 > **Superseded in part (hygiene Task 5):** `hit_feedback.classify` / `spark_params` and `effect_queue.emit` / `post` are deleted (slice 5L-4): the rules are the bindings `_dauntless_host.hit_present_classify` / `hit_present_spark_params`, the post `_dauntless_host.combat_effect_post`; `effect_queue.hit_present_operands` is `tests/helpers/effect_operands.py`.
 
 > **Superseded in part (hygiene Task 5):** `hull_wear.wear_for_hit` left the engine (slice 5L-3): it is `tests/helpers/hull_wear_twin.py`; the rule is `_dauntless_host.hit_present_wear_for_hit`.

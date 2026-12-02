@@ -28,6 +28,7 @@ from engine.appc import combat
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import combat_geometry_twins as geo_twins
 from tests.helpers import ship_members
 
 
@@ -61,7 +62,7 @@ def _on_unit_sphere(ship, point):
 def test_entry_point_lands_on_the_bubble_surface():
     ship = _ship()
     origin = TGPoint3(0.0, 5000.0, 0.0)          # dead ahead, firing aft
-    entry = combat.shield_bubble_entry(ship, origin, TGPoint3(0, -1, 0), 10000.0)
+    entry = geo_twins.shield_bubble_entry(ship, origin, TGPoint3(0, -1, 0), 10000.0)
     assert entry is not None
     assert _on_unit_sphere(ship, entry) == pytest.approx(1.0, abs=1e-3)
 
@@ -73,7 +74,7 @@ def test_entry_point_is_on_every_axis():
         d[axis] = -1.0
         o = [0.0, 0.0, 0.0]
         o[axis] = 5000.0
-        entry = combat.shield_bubble_entry(
+        entry = geo_twins.shield_bubble_entry(
             ship, TGPoint3(*o), TGPoint3(*d), 10000.0)
         assert entry is not None, f"axis {axis}"
         assert _on_unit_sphere(ship, entry) == pytest.approx(1.0, abs=1e-3)
@@ -83,7 +84,7 @@ def test_entry_point_is_nearer_the_shooter_than_the_hull():
     """The whole point: the beam must stop short of the hull."""
     ship = _ship()
     origin = TGPoint3(0.0, 5000.0, 0.0)
-    entry = combat.shield_bubble_entry(ship, origin, TGPoint3(0, -1, 0), 10000.0)
+    entry = geo_twins.shield_bubble_entry(ship, origin, TGPoint3(0, -1, 0), 10000.0)
     hull_nose = TGPoint3(0.0, 322.0, 0.0)
     assert (origin.y - entry.y) < (origin.y - hull_nose.y)
     # ...and by the full sqrt(3) stand-off, not a rounding difference.
@@ -101,7 +102,7 @@ def test_oblique_shot_enters_somewhere_the_hull_point_does_not_predict():
     n = math.sqrt(sum(c * c for c in (direction.x, direction.y, direction.z)))
     direction = TGPoint3(direction.x / n, direction.y / n, direction.z / n)
 
-    entry = combat.shield_bubble_entry(ship, origin, direction, 10000.0)
+    entry = geo_twins.shield_bubble_entry(ship, origin, direction, 10000.0)
     assert entry is not None
 
     def unit_dir(p):
@@ -121,14 +122,14 @@ def test_oblique_shot_enters_somewhere_the_hull_point_does_not_predict():
 
 def test_ray_that_misses_returns_none():
     ship = _ship()
-    entry = combat.shield_bubble_entry(
+    entry = geo_twins.shield_bubble_entry(
         ship, TGPoint3(0.0, 5000.0, 9000.0), TGPoint3(0, -1, 0), 10000.0)
     assert entry is None
 
 
 def test_segment_too_short_to_reach_returns_none():
     ship = _ship()
-    entry = combat.shield_bubble_entry(
+    entry = geo_twins.shield_bubble_entry(
         ship, TGPoint3(0.0, 5000.0, 0.0), TGPoint3(0, -1, 0), 100.0)
     assert entry is None
 
@@ -137,7 +138,7 @@ def test_origin_already_inside_the_bubble_returns_none():
     """BC runs the hull test first when the shooter is inside the bubble
     (§2.3 step 5), so there is no entry point to report."""
     ship = _ship()
-    entry = combat.shield_bubble_entry(
+    entry = geo_twins.shield_bubble_entry(
         ship, TGPoint3(0.0, 10.0, 0.0), TGPoint3(0, -1, 0), 10000.0)
     assert entry is None
 
@@ -146,7 +147,7 @@ def test_no_cached_hull_box_returns_none():
     """Headless / not-yet-realized ships degrade to the hull path."""
     ship = _ship()
     ship_members.put(ship, _shield_hull_box=None)
-    entry = combat.shield_bubble_entry(
+    entry = geo_twins.shield_bubble_entry(
         ship, TGPoint3(0.0, 5000.0, 0.0), TGPoint3(0, -1, 0), 10000.0)
     assert entry is None
 
@@ -155,7 +156,7 @@ def test_entry_point_tracks_the_ship_position():
     """The bubble rides the ship — an offset ship's entry point offsets with
     it, so nothing here is anchored in absolute world space."""
     ship = _ship(at=(1000.0, 2000.0, -500.0))
-    entry = combat.shield_bubble_entry(
+    entry = geo_twins.shield_bubble_entry(
         ship, TGPoint3(1000.0, 7000.0, -500.0), TGPoint3(0, -1, 0), 10000.0)
     assert entry is not None
     assert entry.y == pytest.approx(2000.0 + 322.0 * SQRT3, abs=1.0)

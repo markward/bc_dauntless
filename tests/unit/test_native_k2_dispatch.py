@@ -993,7 +993,6 @@ STOOD_IN = [
     ("engine.appc.combat", "_resolve_hit_point"),
     ("engine.appc.combat", "ray_sphere_entry"),
     ("engine.appc.combat", "shields_block"),
-    ("engine.appc.combat", "shield_bubble_entry"),
     ("engine.appc.combat", "cloak_shields_suspended"),
     ("engine.appc.combat", "_hull_box_for"),
     ("engine.appc.combat", "_body_frame_delta"),

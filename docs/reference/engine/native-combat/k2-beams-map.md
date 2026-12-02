@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `combat.shield_bubble_entry` left the engine (slice 5L-4): its Python reference is `tests/helpers/combat_geometry_twins.py`.
+
 > **Superseded in part (hygiene Task 5):** `hit_feedback.classify` / `spark_params` are deleted (slice 5L-4): the rules are the bindings `_dauntless_host.hit_present_classify` / `hit_present_spark_params`.
 
 > **Superseded in part (hygiene Task 4):** `native_combat.push_posed_parts` is deleted (slice 4.3): the pose table's push is C (part_slots.h), its binding `_dauntless_host.part_push_posed`.

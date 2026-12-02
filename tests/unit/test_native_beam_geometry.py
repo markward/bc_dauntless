@@ -12,6 +12,7 @@ BY float.hex(): no tolerance anywhere. docs/reference/engine/native-combat/
 k2-beams-map.md sections 1.2-1.5 and F3-F18 are the specification.
 """
 from tests.helpers import sub_members as _sm
+from tests.helpers import combat_geometry_twins as geo_twins
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
@@ -703,7 +704,7 @@ def test_bubble_matches(world):
     hits = nans = 0
     for i in range(CASES):
         ship, origin, d, max_dist = _bubble_case(rng, w, i)
-        want = combat.shield_bubble_entry(ship, origin, d, max_dist)
+        want = geo_twins.shield_bubble_entry(ship, origin, d, max_dist)
         got = _h.combat_test_shield_bubble_entry(
             _slot(ship), _xyz(origin), _xyz(d), max_dist)
         assert _hx(got) == _hx(want), i % 14
@@ -722,7 +723,7 @@ def test_bubble_nan_point_is_a_point_not_none(world):
     ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (10.0, 10.0, 10.0)))
     origin = TGPoint3(NAN, 100.0, 0.0)
     d = TGPoint3(0.0, -1.0, 0.0)
-    want = combat.shield_bubble_entry(ship, origin, d, 1000.0)
+    want = geo_twins.shield_bubble_entry(ship, origin, d, 1000.0)
     assert want is not None
     got = _h.combat_test_shield_bubble_entry(
         _slot(ship), _xyz(origin), _xyz(d), 1000.0)
@@ -733,7 +734,7 @@ def test_bubble_without_a_box_is_none(world):
     w = world
     ship_members.put(w.galaxy, _shield_hull_box=None)
     o, d = TGPoint3(0.0, 500.0, 0.0), TGPoint3(0.0, -1.0, 0.0)
-    assert combat.shield_bubble_entry(w.galaxy, o, d, 1000.0) is None
+    assert geo_twins.shield_bubble_entry(w.galaxy, o, d, 1000.0) is None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 1000.0) is None
     # Owned since Stage 7b Task 3: a malformed box is refused (counted) and
@@ -754,12 +755,12 @@ def test_deleting_the_hull_box_unsets_the_row(world):
     w = world
     o, d = TGPoint3(0.0, 5000.0, 0.0), TGPoint3(0.0, -1.0, 0.0)
     ship_members.put(w.galaxy, _shield_hull_box=((0.0, 0.0, 0.0), (10.0, 10.0, 10.0)))
-    assert combat.shield_bubble_entry(w.galaxy, o, d, 10000.0) is not None
+    assert geo_twins.shield_bubble_entry(w.galaxy, o, d, 10000.0) is not None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 10000.0) is not None
     ship_members.put(w.galaxy, _shield_hull_box=None)
     assert ship_members.get(w.galaxy, '_shield_hull_box') is None
-    assert combat.shield_bubble_entry(w.galaxy, o, d, 10000.0) is None
+    assert geo_twins.shield_bubble_entry(w.galaxy, o, d, 10000.0) is None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 10000.0) is None
     ship_members.put(w.galaxy, _shield_hull_box=None)           # again: still None, no raise

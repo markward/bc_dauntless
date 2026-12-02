@@ -5,7 +5,7 @@ BC's chooser is ``ShipClass::TestHit`` (0x005AE730, stbc_reference
 takes the dominant axis of the point where the shot's SEGMENT ENTERS the shield
 ellipsoid — not of where the shot lands on the hull.
 
-We already computed that entry point: ``combat.shield_bubble_entry`` is a real
+We already computed that entry point: ``shield_bubble_entry`` is a real
 segment/ellipsoid intersection mirroring §2.3 steps 4-6, and both weapon
 families pass it into ``apply_hit`` as ``shield_point`` (host_loop.py:876 for
 torpedoes, :997 for beams). It was being used only as the VFX anchor, while the

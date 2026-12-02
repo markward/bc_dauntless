@@ -1,10 +1,14 @@
-"""Python references of K3's projectile geometry (moved out of
+"""Python references of the combat geometry (moved out of
 engine/appc/combat.py in hygiene Task 5, unchanged): `sphere_hit` (K3M A8,
 native/src/combat/src/projectile_geometry.cc sphere_hit) and
-`bubble_bound_radius` (K3M B1, projectile_geometry.cc bubble_bound_radius).
-No engine code calls them; the tests hold the C answers against them.
+`bubble_bound_radius` (K3M B1, projectile_geometry.cc bubble_bound_radius),
+slice 5L-3; `shield_bubble_entry` (the shield ellipsoid entry K2 and K3
+compute in C, _dauntless_host.combat_test_shield_bubble_entry), slice 5L-4.
+No engine code calls them; the tests hold the C answers against them. Each
+reads combat's helpers at the call, so a test's patch of them still lands.
 """
 from engine.appc import combat
+from engine.appc.math import TGPoint3
 
 
 def sphere_hit(point, center, radius: float) -> bool:
@@ -61,3 +65,85 @@ def bubble_bound_radius(ship) -> float:
     centre_len = (cx * cx + cy * cy + cz * cz) ** 0.5
     max_semi = max(abs(hx), abs(hy), abs(hz)) * combat.SHIELD_ELLIPSOID_AXIS_SCALE
     return max(radius, centre_len + max_semi)
+
+
+def shield_bubble_entry(ship, ray_origin, ray_direction, max_dist: float):
+    """World-space point where the segment enters ``ship``'s shield bubble, or
+    ``None``.
+
+    Mirrors ``ShipClass::TestHit`` (stbc_reference
+    ``spec/ShieldFacingDamage.md`` §2.3 steps 4-6): take the segment into the
+    ship's body frame, subtract the ellipsoid centre offset, divide
+    component-wise by the semi-axes — which maps the ellipsoid onto the unit
+    sphere — and intersect there. The near intersection is rescaled by the
+    semi-axes and rotated back out to world space.
+
+    ``None`` means "no bubble to stop this shot", and every caller degrades to
+    the hull path on it. Four ways to get it, all deliberate:
+
+    * the ship has no cached hull box (headless, not yet realized, test fakes);
+    * the segment misses the ellipsoid entirely;
+    * the segment is too short to reach it;
+    * the origin is already INSIDE the bubble — BC runs the hull test first in
+      that case (§2.3 step 5), and a point-blank shooter inside the bubble has
+      no entry point to report.
+
+    Does NOT consider shield charge. Callers that need "would a facing actually
+    stop this" pair it with ``combat.shields_block``.
+    """
+    if ray_direction is None:
+        return None
+    box = combat._hull_box_for(ship)
+    if box is None:
+        return None
+    (cx, cy, cz), (hx, hy, hz) = box
+    ax = hx * combat.SHIELD_ELLIPSOID_AXIS_SCALE
+    ay = hy * combat.SHIELD_ELLIPSOID_AXIS_SCALE
+    az = hz * combat.SHIELD_ELLIPSOID_AXIS_SCALE
+
+    # Body frame, relative to the ellipsoid centre, then onto the unit sphere.
+    ox, oy, oz = combat._body_frame_delta(ship, ray_origin)
+    o = ((ox - cx) / ax, (oy - cy) / ay, (oz - cz) / az)
+
+    # The direction transforms the same way, but the component-wise divide is
+    # anisotropic so it does not stay unit length. Renormalise, and carry the
+    # shrink factor into max_dist so the segment's reach is preserved.
+    if hasattr(ship, "GetWorldRotation"):
+        R = ship.GetWorldRotation()
+        col = (R.GetCol(0), R.GetCol(1), R.GetCol(2))
+        db = tuple(ray_direction.x * c.x + ray_direction.y * c.y
+                   + ray_direction.z * c.z for c in col)
+    else:
+        db = (ray_direction.x, ray_direction.y, ray_direction.z)
+    d = (db[0] / ax, db[1] / ay, db[2] / az)
+    d_len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) ** 0.5
+    if d_len < 1e-12:
+        return None
+    d = (d[0] / d_len, d[1] / d_len, d[2] / d_len)
+
+    # Unit sphere at the origin.
+    b = o[0] * d[0] + o[1] * d[1] + o[2] * d[2]
+    c = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - 1.0
+    if c <= 0.0:
+        return None                      # origin inside the bubble
+    if b >= 0.0:
+        return None                      # pointing away
+    disc = b * b - c
+    if disc < 0.0:
+        return None                      # misses
+    t = -b - disc ** 0.5
+    if t < 0.0 or t > float(max_dist) * d_len:
+        return None                      # behind, or beyond the segment
+
+    # Back out: unit sphere -> ellipsoid -> body -> world.
+    px = (o[0] + d[0] * t) * ax + cx
+    py = (o[1] + d[1] * t) * ay + cy
+    pz = (o[2] + d[2] * t) * az + cz
+    p = TGPoint3(px, py, pz)
+    if hasattr(ship, "GetWorldRotation"):
+        p.MultMatrixLeft(ship.GetWorldRotation())
+    ship_pos = ship.GetWorldLocation()
+    p.x += ship_pos.x
+    p.y += ship_pos.y
+    p.z += ship_pos.z
+    return p

@@ -478,7 +478,7 @@ bool dmg_target_unnamed_shields_only(const Mirror& m, int64_t ship) {
 // CLOSED 2026-08-19 -- the input matches too. BC takes the dominant axis not
 // of the impact point but of the point where the shot's SEGMENT ENTERS the
 // ellipsoid. The damage entry (apply_hit below) passes that entry point
-// (`shield_point`, from combat.shield_bubble_entry, which mirrors
+// (`shield_point`, from beam_geometry.h shield_bubble_entry, which mirrors
 // ShieldFacingDamage.md section 2.3 steps 4-6) instead of the hull impact,
 // falling back to the hull point for callers with no segment. Measured
 // impact: sampling 400k shots at a Galaxy, entry and impact chose different

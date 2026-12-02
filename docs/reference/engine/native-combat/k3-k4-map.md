@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `combat.shield_bubble_entry` left the engine (slice 5L-4): its Python reference is `tests/helpers/combat_geometry_twins.py`.
+
 > **Superseded in part (hygiene Task 5):** `combat.sphere_hit` / `bubble_bound_radius` and `frames.system_distance` left the engine (slice 5L-3): their Python references are `tests/helpers/combat_geometry_twins.py` and `tests/helpers/system_frames.py`.
 
 > **Superseded in part (hygiene Task 5):** the `projectiles._scan_rebuild` name is deleted (slice 5L-1): the table's rebuild is `_dauntless_host.torpedo_scan_rebuild`.

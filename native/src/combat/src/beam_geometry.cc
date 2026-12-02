@@ -209,7 +209,7 @@ bool shields_block(const Mirror& m, int64_t target, bool npc_shields_off,
     return true;
 }
 
-// ── combat.py shield_bubble_entry (K2M F15-F16) ─────────────────────────────
+// ── shield_bubble_entry (K2M F15-F16; tests/helpers/combat_geometry_twins.py)
 
 std::optional<Vec3> shield_bubble_entry(const Mirror& m, int64_t target,
                                         const Vec3& origin, const Vec3& dir,

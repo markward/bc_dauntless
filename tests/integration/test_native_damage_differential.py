@@ -44,6 +44,7 @@ operand by its frozen-contract type (R/H by identity -- a label --, D by
 must show the native chain ran (hits, condition writes and DamageSystem
 calls, no fallback) and end with a clean mirror audit.
 """
+from tests.helpers import combat_geometry_twins as geo_twins
 from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 import random
@@ -352,8 +353,8 @@ def _hit(ship_name, damage, body, *, source="Player", shield=True, **kw):
                          point.z - origin.z)
             n = d.Length()
             d = TGPoint3(d.x / n, d.y / n, d.z / n)
-            kw["shield_point"] = combat.shield_bubble_entry(ship, origin, d,
-                                                            40.0)
+            kw["shield_point"] = geo_twins.shield_bubble_entry(
+                ship, origin, d, 40.0)
         combat.apply_hit(ship, damage, point,
                          source=None if source is None else w.ships[source],
                          **kw)
