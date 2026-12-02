@@ -733,8 +733,9 @@ bool is_defensive(std::int64_t handle) {
 // The Python roster's frame locals that hold objects, in its co_varnames
 // order (game_time, the parameter, is borrowed; `due` and `status` are C
 // values since Stage 5c Task 8, P12; still_installed is a bool and never
-// held), less the two imported names (iter_non_rock_ships, defensive_cloak)
-// the native roster no longer uses. Each keeps its object until the
+// held), less the two imported names (iter_non_rock_ships, since hygiene
+// Task 5 a test twin in tests/helpers/rosters.py, and defensive_cloak) the
+// native roster no longer uses. Each keeps its object until the
 // statement that rebinds that name, as a Python local does: rebinding is a
 // move-assign, which stores the new object and THEN releases the old one
 // (STORE_FAST's order), so a finaliser (SDK conditions tear down in
@@ -3861,8 +3862,9 @@ PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt, int breakdown) {
 // The roster: the oracle's `_tick_all_ai_python`, statement for statement,
 // except where it reads Python to decide a skip (Stage 3c Task 10, spec 5.2;
 // Stage 5c Task 8, spec R11, R15; our design). The ships come from the
-// native set index in iter_non_rock_ships' order, its lazy per-set snapshot
-// included (native_roster.h), BY HANDLE (no reference taken);
+// native set index in its order (iter_non_rock_ships' order: the test twin
+// in tests/helpers/rosters.py), its lazy per-set snapshot included
+// (native_roster.h), BY HANDLE (no reference taken);
 // `defensive_cloak.is_defensive(ship)` is the row's def_hiding (Stage 4d
 // Task 3); `ai = ship.GetAI()` is the row's `ai_root` (R11: -1 None, the
 // ship skipped; -2, an AI with no AiNode row, asks GetAI through the
@@ -3917,8 +3919,9 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
     const Ctx ctx{g, n};
     HostBridge b(ctx, game_time);
     if (b.init(breakdown) < 0) return nullptr;
-    // for ship in iter_non_rock_ships():   (the native set index; the cursor
-    // holds the set order, as the generator's frames held their lists)
+    // for ship in iter_non_rock_ships():   (the native set index, the deleted
+    // Python's call; the cursor holds the set order, as the generator's
+    // frames held their lists)
     native_roster::NonRockShips roster;
     RosterSlots slots;
     slots.roster = &roster;

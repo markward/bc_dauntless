@@ -60,7 +60,8 @@ void install(pybind11::module_& m);
 // leaves either; -1 has the Python error set.
 
 // `ship`'s transform-store position, as _h.set_index_ship_positions
-// reads it (`_xform`, then the store; a stale handle is StaleHandleError).
+// reads it (`_xform`, then the store). A stale handle raises
+// StaleHandleError here (the binding raises a plain RuntimeError).
 int position_of(PyObject* ship, double out[3]);
 
 // perception._surface_gu(dist_sq, ship): `d - r if d > r else 0.0`, d =

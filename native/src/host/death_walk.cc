@@ -1,5 +1,6 @@
 // native/src/host/death_walk.cc -- the ship death walk's bindings
-// (death_walk.h): the one table, _mark_dead's sequence and the lock scan. Built with -ffp-contract=off (DAUNTLESS_HOST_EXACT_FP_SOURCES):
+// (death_walk.h): the one table, _mark_dead's sequence and the lock scan.
+// Built with -ffp-contract=off (DAUNTLESS_HOST_EXACT_FP_SOURCES):
 // death_walk_core.h's sums and compares compile here.
 #if defined(__clang__)
 #pragma clang fp contract(off)

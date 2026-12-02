@@ -52,8 +52,9 @@
 //                                 (push_ammo_launch; alias of the name);
 //   launch_push_slot0(prop)       a weapon system template's slot 0: its
 //                                 script's launch cached, then written into
-//                                 the template's record (push_slot0_launch;
-//                                 no window check, as the Python);
+//                                 the template's record (the deleted
+//                                 push_slot0_launch; no window check, as
+//                                 the Python);
 //   launch_mark_stale()           the window opened (mark_pulse_stale);
 //   launch_refresh_stale()        closed with a re-read of every built bank,
 //                                 ammo type and REACHABLE template

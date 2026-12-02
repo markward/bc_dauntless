@@ -628,16 +628,16 @@
 //    GetAI: the ships come from the native set index (native_roster.h), the
 //    hiding ships from their rows' def_hiding (Stage 4d Task 3), and the AI
 //    from the ship's `ai_root` row; only an AI with no AiNode row (-2) is
-//    asked of GetAI (`get_ai`). So a patched or wrapped
-//    iter_non_rock_ships / is_defensive, or a non-ShipClass object, is not
-//    seen, and neither is an overridden GetAI (on the class or the
-//    instance) where the roster reads `ai_root` -- every ship whose slot
-//    holds None or a node with a row (the Appc contract); the oracle still
-//    calls all three. GetAI IS looked up and called, as the oracle does,
-//    by the `get_ai` op (a slot holding an AI with no row); since Stage
-//    9+10 Task B4 the still-installed check after a tree ends US_DONE is
-//    the ship row's `ai_root`, so an overridden GetAI is not seen there
-//    either.
+//    asked of GetAI (`get_ai`). So a patched or wrapped is_defensive (or a
+//    rosters.py iter_non_rock_ships: engine/ has none since hygiene Task 5),
+//    or a non-ShipClass object, is not seen, and neither is an overridden
+//    GetAI (on the class or the instance) where the roster reads
+//    `ai_root` -- every ship whose slot holds None or a node with a row (the
+//    Appc contract); the oracle still calls all three. GetAI IS looked up
+//    and called, as the oracle does, by the `get_ai` op (a slot holding an
+//    AI with no row); since Stage 9+10 Task B4 the still-installed check
+//    after a tree ends US_DONE is the ship row's `ai_root`, so an
+//    overridden GetAI is not seen there either.
 //  - The roster's globals (Stage 5c Task 8, spec R15): `_TICK_SECONDS` (and
 //    with it the cap) is read once per roster run, in its prologue, as
 //    `AI_MAX_SLEEP_TICKS` and `_AI_BREAKDOWN` are; the oracle reads

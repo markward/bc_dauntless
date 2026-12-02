@@ -1257,7 +1257,7 @@ std::optional<Walker::LaunchPlan> Walker::plan_launch(int64_t tube,
         // ammo = parent.GetCurrentAmmoType(); its script's module. With no
         // ammo type, `parent.GetProperty().GetTorpedoScript(0)`: the slot-0
         // script's launch, cached on the property's row (THE SDK ROUTES,
-        // M8.2; native_combat.push_slot0_launch), and no debit.
+        // M8.2; launch_cache.h push_slot0), and no debit.
         const int64_t ammo_h = current_ammo_handle(m_, sys);
         int64_t state = 0;
         double speed = 0.0;

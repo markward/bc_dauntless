@@ -1639,7 +1639,8 @@ int log_set_ai_ignored(PyObject* rock) {
     Ref err(text ? PyObject_CallOneArg(PyExc_RuntimeError, text.get()) : nullptr);
     Ref what(err ? PyUnicode_FromString("SetAI on a rock ignored") : nullptr);
     if (!what) return -1;
-    return dauntless::host::dev_log::log_swallowed(what.get(), err.get());   // the C log (OVR-1 slice 4f)
+    // The C log (OVR-1 slice 4f).
+    return dauntless::host::dev_log::log_swallowed(what.get(), err.get());
 }
 
 int install(PyObject* module) {

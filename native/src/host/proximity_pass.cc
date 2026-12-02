@@ -49,7 +49,7 @@ PyObject* g_run = nullptr;
 PyObject* g_finish = nullptr;
 PyObject* g_observe = nullptr;      // test seam; nullptr in the engine
 
-// Reported `_ALWAYS` rows run (want byte 2: an object or anchor that is no
+// Reported kAlways rows run (want byte 2: an object or anchor that is no
 // ObjectClass with a record, an explicit anchor), for the perf capture.
 std::uint64_t g_always_rows = 0;
 
@@ -786,7 +786,7 @@ PyObject* pass_fn(PyObject*, PyObject*) {
         return true;
     };
     auto run = [&](std::uint32_t k) -> int {
-        // A row's want byte is `_ALWAYS` from its build on (retrigger
+        // A row's want byte is kAlways from its build on (retrigger
         // never writes one, nor patches one).
         if (b.want[k] == kAlways) ++g_always_rows;
         PyObject* r = call_run(run_fn.get(), b, k);

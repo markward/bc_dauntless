@@ -3,15 +3,15 @@
 // N2; our design): float(o), the `getattr(o, name, None)` reads, the
 // `except` arm's handled exception (the ONE copy of its 3.11-3.14 gate),
 // the `finally` arm's exception chain (THE CHAIN, the ONE copy of its
-// 3.11 / 3.12 gate) and the swallow every walk uses. (The install-time callout pair the death
-// and countdown walks looked up by name is gone: their callouts are C since
-// Ruling OVR-1 slices 4b-4e-ii.)
+// 3.11 / 3.12 gate) and the swallow every walk uses. (The install-time
+// callout pair the death and countdown walks looked up by name is gone:
+// their callouts are C since Ruling OVR-1 slices 4b-4e-ii.)
 //
 // Used by death_walk.cc, countdown_walks.cc and damage_queues.cc (Track C),
 // for while_handling by aitree.cc and tick_queues.cc, and for
 // chain_exceptions by aitree.cc, event_bus.cc, promotion_native.cc and
-// shuttle_native.cc (C runtime phase 2 hygiene T5-22: their four copies). Header-only
-// (inline / templates): nothing here holds state.
+// shuttle_native.cc (C runtime phase 2 hygiene T5-22: their four copies).
+// Header-only (inline / templates): nothing here holds state.
 //
 // THE SWALLOW (one semantics for every walk): the deleted Python's
 //     except Exception as _e:

@@ -992,6 +992,8 @@ PyObject* ss_strip_emit_position(PyObject* self, PyObject* target_world) {
                                                          : cb::py_atan2(right_proj, fwd_proj);
     Ref arc(ncall0(self, "GetArcWidthAngles"));
     if (!arc) return nullptr;
+    // The unpack texts below are not CPython's exact ones [TEXT]: unreachable
+    // while GetArcWidthAngles is the C getter, which always answers a pair.
     Ref seq(PySequence_Fast(arc.get(), "cannot unpack non-iterable object"));
     if (!seq) return nullptr;
     if (PySequence_Fast_GET_SIZE(seq.get()) != 2) {
@@ -3550,13 +3552,13 @@ PyObject* member_get(PyObject* sub, const char* name) {
     if (n == "_engage_state") {
         const cb::SubsystemTractorSystem& t = r->tractor_system();
         if (t.engage_kind == cb::kEngageNone) Py_RETURN_NONE;
-        const char* name = engage_key(t.engage_kind);
-        if (name == nullptr) {
+        const char* key_name = engage_key(t.engage_kind);
+        if (key_name == nullptr) {
             Ref k(PyLong_FromLongLong(t.engage_kind));
             if (k) PyErr_SetObject(PyExc_KeyError, k.get());
             return nullptr;
         }
-        Ref key(PyUnicode_FromString(name));
+        Ref key(PyUnicode_FromString(key_name));
         Ref p(key ? offset_read(t.engage_point, true) : nullptr);
         if (!p) return nullptr;
         Ref d(PyDict_New());

@@ -2259,9 +2259,10 @@ int arriving_flag(PyObject* ship) {
 }
 
 // push_arriving(ship) (bound as warp_push_arriving): the ship row's
-// `arriving` flag re-read (the slide began or ended). None: nothing, on any thread. THE
-// MAIN-THREAD RULE (refused off it, nothing queued: AB-2), then what is no
-// ObjectClass raises RuntimeError; an ObjectClass with no row: nothing.
+// `arriving` flag re-read (the slide began or ended). None: nothing, on
+// any thread. THE MAIN-THREAD RULE (refused off it, nothing queued: AB-2),
+// then what is no ObjectClass raises RuntimeError; an ObjectClass with no
+// row: nothing.
 // 0, or -1 with the error.
 int push_arriving(PyObject* ship) {
     if (ship == Py_None) return 0;
