@@ -25,8 +25,6 @@ constexpr const char* kNames[] = {
 static_assert(sizeof(kNames) / sizeof(kNames[0]) ==
               static_cast<size_t>(TorpField::kCount));
 
-uint32_t bit(TorpField f) { return 1u << static_cast<uint32_t>(f); }
-
 // Python's `key[0] is _target_ship` by handle (torpedo_table.h).
 void attribute(TorpedoRow& r) {
     r.mount_attributed = r.mount_set && r.mount_target == r.target &&
@@ -129,7 +127,6 @@ void TorpedoTable::set_f(int64_t h, TorpField f, double v) {
         case TorpField::_damage_radius_factor: r.damage_radius_factor = v; break;
         default: bad("not a double field", f);
     }
-    r.unrepresentable &= ~bit(f);
 }
 
 void TorpedoTable::set_v(int64_t h, TorpField f, bool is_set, const Vec3& v) {
@@ -153,7 +150,6 @@ void TorpedoTable::set_v(int64_t h, TorpField f, bool is_set, const Vec3& v) {
             break;
         default: bad("not a 3-vector field", f);
     }
-    r.unrepresentable &= ~bit(f);
 }
 
 void TorpedoTable::set_ref(int64_t h, TorpField f, int64_t ref) {
@@ -167,7 +163,6 @@ void TorpedoTable::set_ref(int64_t h, TorpField f, int64_t ref) {
         case TorpField::_containing_set: r.cset = ref; break;
         default: bad("not a ref field", f);
     }
-    r.unrepresentable &= ~bit(f);
 }
 
 void TorpedoTable::set_mount(int64_t h, bool set, int64_t target,
@@ -178,7 +173,6 @@ void TorpedoTable::set_mount(int64_t h, bool set, int64_t target,
     r.mount_sub = set ? sub : -1;
     r.mount_offset = set ? off : Vec3{0, 0, 0};
     attribute(r);
-    r.unrepresentable &= ~bit(TorpField::_mount_key);
 }
 
 std::optional<TorpedoTable::MountKey> TorpedoTable::get_mount(
@@ -249,11 +243,6 @@ void TorpedoTable::reorder(const std::vector<int64_t>& hs) {
     for (std::size_t i = 0; i < rows_.size(); ++i)
         index_.emplace(rows_[i].handle, i);
     dead_ = 0;
-}
-
-void TorpedoTable::set_unrepresentable(int64_t h, TorpField f) {
-    torp_field_name(f);  // range check
-    checked(h).unrepresentable |= bit(f);
 }
 
 }  // namespace dauntless::combat

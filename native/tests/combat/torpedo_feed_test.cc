@@ -345,19 +345,15 @@ TEST(TorpedoFeed, SkippedItemDropsOnlyItself) {
     struct Case {
         const char* name;
         TorpedoSkip why;
-        std::optional<TorpField> field;
     };
+    // (The Unrepresentable cases went in Task 5 slice 5G with the row's
+    // unrepresentable bits: no writer set them.)
     const Case cases[] = {
-        {"unrepresentable _age", TorpedoSkip::Unrepresentable, TorpField::_age},
-        {"unrepresentable _velocity", TorpedoSkip::Unrepresentable,
-         TorpField::_velocity},
-        {"unrepresentable _containing_set", TorpedoSkip::Unrepresentable,
-         TorpField::_containing_set},
-        {"no_visual", TorpedoSkip::NoVisual, std::nullopt},
-        {"transform", TorpedoSkip::Transform, std::nullopt},
-        {"containing_set", TorpedoSkip::ContainingSet, std::nullopt},
-        {"frames", TorpedoSkip::Frames, std::nullopt},
-        {"c_int", TorpedoSkip::CInt, std::nullopt},
+        {"no_visual", TorpedoSkip::NoVisual},
+        {"transform", TorpedoSkip::Transform},
+        {"containing_set", TorpedoSkip::ContainingSet},
+        {"frames", TorpedoSkip::Frames},
+        {"c_int", TorpedoSkip::CInt},
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
@@ -392,7 +388,6 @@ TEST(TorpedoFeed, SkippedItemDropsOnlyItself) {
         clean.run();
         ASSERT_EQ(clean.torps.size(), 2u);
         ASSERT_EQ(clean.lights.size(), 2u);
-        if (c.field) w.m.torpedoes().set_unrepresentable(b, *c.field);
         if (c.why == TorpedoSkip::Transform) {
             // B's store slot freed under it.
             const auto& rows = w.m.torpedoes().rows();

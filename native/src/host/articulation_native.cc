@@ -1041,7 +1041,6 @@ int store_forced(PyObject* ship, const std::vector<std::pair<std::string, Pose>>
         r->art.poses = std::move(entries);
         r->art.transitions_set = true;
         r->art.transitions.clear();
-        r->art.unrepresentable = false;
     }
     return 1;
 }
@@ -2195,7 +2194,6 @@ PyObject* py_state_put(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObj
         else {
             r->art.poses_set = a[1] != Py_None;
             r->art.poses = std::move(entries);
-            r->art.unrepresentable = false;
         }
     }
     if (a[2] != nullptr) {
@@ -2206,7 +2204,6 @@ PyObject* py_state_put(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObj
         else {
             r->art.transitions_set = a[2] != Py_None;
             r->art.transitions = std::move(trs);
-            r->art.unrepresentable = false;
         }
     }
     Py_RETURN_NONE;

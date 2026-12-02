@@ -54,7 +54,9 @@
 //     table            an `_active` entry with no row (a non-Torpedo entry,
 //                      a torpedo listed twice: the table holds one row each,
 //                      so n_active - rows entries are refused);
-//     unrepresentable  a row with any `unrepresentable` bit;
+//     unrepresentable  never counted since Task 5 slice 5G (the row's
+//                      unrepresentable bits went: no writer set them);
+//                      the key stays (CC-6);
 //     torpedo_xform    a row whose TransformStore slot is not live.
 //   FLIES ON its current velocity this tick, with NO HIT TEST (its age
 //   advances, a TTL expiry still expires it, it is not in the broadphase):

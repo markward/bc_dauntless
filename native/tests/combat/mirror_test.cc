@@ -773,7 +773,9 @@ TEST(TorpedoTable, VisualSurvivesCompaction) {
     EXPECT_THROW(t.set_visual(hs[0], v), std::invalid_argument);
 }
 
-TEST(TorpedoTable, FieldsAndUnrepresentable) {
+// (Its unrepresentable half went in Task 5 slice 5G with the row's bits:
+// no writer set them.)
+TEST(TorpedoTable, Fields) {
     TorpedoTable t;
     int64_t h = t.add(5, 6);
     t.set_f(h, TorpField::_ttl, 12.5);
@@ -782,10 +784,8 @@ TEST(TorpedoTable, FieldsAndUnrepresentable) {
     EXPECT_EQ(r->ttl, 12.5);
     EXPECT_TRUE(r->last_seen_set);
     EXPECT_EQ(r->last_seen, (Vec3{1, 2, 3}));
-    t.set_unrepresentable(h, TorpField::_ttl);
-    EXPECT_NE(r->unrepresentable, 0u);
-    t.set_f(h, TorpField::_ttl, 1.0);      // a good push clears the flag
-    EXPECT_EQ(r->unrepresentable, 0u);
+    t.set_f(h, TorpField::_ttl, 1.0);
+    EXPECT_EQ(r->ttl, 1.0);
     t.set_v(h, TorpField::_last_seen_target_pos, false, {0, 0, 0});
     EXPECT_FALSE(r->last_seen_set);
     EXPECT_THROW(t.set_f(h, TorpField::_velocity, 1.0), std::invalid_argument);

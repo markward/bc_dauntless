@@ -55,12 +55,12 @@
 // THE REFUSALS (counted per ship and step, logged once by Python; the ship
 // does nothing that step, its state untouched; spec §1 refusal rule):
 //   RIG    its leaf's rig could not be encoded by Python (push_rig);
-//   STATE  its state is marked unrepresentable (unreachable since T20 slice
-//          20-G5b deleted the mark's only writer, the TEST-ONLY
-//          combat_set_art_state_unrepresentable): a counted guard, since
-//          the C pose-table writers (articulation_native.cc) raise TypeError
-//          for a value they cannot encode, as the deleted OwnedPoseMap setter
-//          did (Stage 3c Task 13);
+//   STATE  never counted since Task 5 slice 5G: the state's unrepresentable
+//          mark and this refusal went (no writer had made the mark since T20
+//          slice 20-G5b; the C pose-table writers, articulation_native.cc,
+//          raise TypeError for a value they cannot encode, as the deleted
+//          OwnedPoseMap setter did). The name stays: recorders keep their
+//          keys (CC-6);
 //   MATH   the step would raise in Python: in practice `_dist`'s square
 //          overflowing (a pose ~1e154 GU away); the square roots and
 //          divisions are checked too, though _to_quat's branches keep them

@@ -1809,7 +1809,6 @@ void Mirror::set_art_poses(int64_t h, bool set,
     ArtShipState& st = checked(objects_, h, Kind::Object).art;
     st.poses_set = set;
     st.poses = std::move(poses);
-    st.unrepresentable = false;
     ++epoch_;
 }
 
@@ -1818,7 +1817,6 @@ void Mirror::set_art_transitions(int64_t h, bool set,
     ArtShipState& st = checked(objects_, h, Kind::Object).art;
     st.transitions_set = set;
     st.transitions = std::move(transitions);
-    st.unrepresentable = false;
     ++epoch_;
 }
 

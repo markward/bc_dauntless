@@ -468,8 +468,8 @@ PyObject* read_member(PyObject* t, const Rec& rec, int m) {
     }
 }
 
-// Write a table row's field through the table's own setters (they clear
-// the field's unrepresentable bit and recompute the mount's attribution).
+// Write a table row's field through the table's own setters (they
+// recompute the mount's attribution).
 // 0, or -1 (ValueError: a stale row or referent).
 template <typename F>
 int table_write(F f) {
@@ -665,7 +665,6 @@ int park(PyObject* t, std::int64_t h) {
     p->source = refs[1];
     p->cset = -1;
     p->scan_id.reset();
-    p->unrepresentable = 0;
     p->visual_set = false;
     p->visual = cb::TorpedoVisual{};
     if (key.get() == Py_None) {

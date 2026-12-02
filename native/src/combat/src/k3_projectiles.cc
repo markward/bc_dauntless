@@ -802,10 +802,9 @@ void K3Kernel::begin(double dt, const GuideClocks& clocks, bool use_memo,
     for (size_t i = 0; i < torps->size(); ++i) {
         const TorpedoRow& r = *tt.find((*torps)[i]);
         uint32_t xi = 0, xg = 0;
-        if (r.unrepresentable) {
-            count(counts_, seen, K3Refusal::unrepresentable);
-            (*fates)[i] = Fate::skip;
-        } else if (!torp_slot(store_, r, xi, xg)) {
+        // (The `unrepresentable` refusal went in Task 5 slice 5G with the
+        // row's bits, which no writer set; its key stays: CC-6.)
+        if (!torp_slot(store_, r, xi, xg)) {
             count(counts_, seen, K3Refusal::torpedo_xform);
             (*fates)[i] = Fate::skip;
         } else if (m_.torpedo_ref(r, TorpField::_source_ship) ==

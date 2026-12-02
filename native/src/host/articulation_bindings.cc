@@ -159,8 +159,11 @@ void install(py::module_& m) {
                       trs.append(py::make_tuple(
                           e.name, r9(e.pose0), t3(e.pose0),
                           cb::art_state_name(e.state), e.u, e.duration));
+                  // `unrepresentable` is always False: the state's mark went
+                  // in Task 5 slice 5G (no writer made it); the slot stays
+                  // (recorders keep their keys, CC-6).
                   return py::make_tuple(st.poses_set, st.transitions_set,
-                                        st.unrepresentable, poses, trs);
+                                        false, poses, trs);
               },
               py::arg("handle"),
               "A ship's articulation state: (poses_set, transitions_set, "

@@ -147,7 +147,7 @@ struct GuideResult {
         // guide_torpedo_resume with it and `resume`.
         need_steer_point,
         // Something on the guide path the mirror cannot vouch for (a -2 or
-        // stale ref, an unrepresentable row field or visibility input, a
+        // stale ref, an unrepresentable visibility input, a
         // can_detect that threw). No writes are reported.
         need_guide,
     };

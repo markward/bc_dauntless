@@ -276,8 +276,9 @@ TEST(ProjectileGeometry, GuideSpeedGate) {
 }
 
 // Dead target: ballistic. A target with no real IsDead (a stub, truthy in
-// Python) is dead too, natively (Stage 3b spec §4.3). A stale one, or an
-// unrepresentable field the guide reads: need_guide.
+// Python) is dead too, natively (Stage 3b spec §4.3). A stale one:
+// need_guide. (An unrepresentable field's case went in Task 5 slice 5G with
+// the row's bits: no writer set them.)
 TEST(ProjectileGeometry, GuideDeadAndUnvouchedTargets) {
     World w;
     const int64_t s = w.set();
@@ -292,9 +293,6 @@ TEST(ProjectileGeometry, GuideDeadAndUnvouchedTargets) {
     EXPECT_EQ(w.guide(h).status, St::done);
     EXPECT_EQ(w.guide(h).n_writes, 0);
     w.m.set_i(tgt, Field::is_damageable, 1);
-    // An unrepresentable row field the guide reads.
-    w.m.torpedoes().set_unrepresentable(h, TorpField::_last_target_vel);
-    EXPECT_EQ(w.guide(h).status, St::need_guide);
     w.m.torpedoes().set_v(h, TorpField::_last_target_vel, false, {});
     EXPECT_EQ(w.guide(h).status, St::done);
     // The target's row dropped: the torpedo's ref reads -2.
