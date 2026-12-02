@@ -36,6 +36,7 @@ import pytest
 import App
 from engine.appc import c_getters
 from tests.helpers import answer_stream as ans
+from tests.helpers import vector_outcome
 
 try:
     import _dauntless_host as _h
@@ -371,6 +372,13 @@ def test_stock_scene_objects_agree(scene, _scene_env):
 
 # ── review focus 2-4 ────────────────────────────────────────────────────────
 
+def _message_by_door(answer):
+    """A recorded ``(message, name)`` answer as compared: the message by
+    its door (tests/helpers/vector_outcome.py; its type is the live
+    ``pytest.raises``'s), the name exactly."""
+    return (vector_outcome.door(answer[0]),) + tuple(answer[1:])
+
+
 def test_a_missing_attribute_raises_the_bodys_error():
     from engine.appc.ships import ShipClass
     from engine.core.ids import TGObject
@@ -380,7 +388,8 @@ def test_a_missing_attribute_raises_the_bodys_error():
     # Python's own message since Stage 4d (the catch-all raised a bare
     # AttributeError("_obj_id")); the same as the body's (recorded), and the
     # same name.
-    ans.hold("GetObjID", (str(c_err.value), c_err.value.name))
+    ans.hold("GetObjID", (str(c_err.value), c_err.value.name),
+             compare=_message_by_door)
     assert c_err.value.name == "_obj_id"
     # A ship no __init__ ran on reads its record's defaults (THE PARKED
     # RECORD, made with every family default: C runtime phase 2 Task 13 fix
@@ -392,7 +401,8 @@ def test_a_missing_attribute_raises_the_bodys_error():
     e = App._TGIntEvent.__new__(App._TGIntEvent)
     with pytest.raises(AttributeError) as c_err:
         e.GetSource()
-    ans.hold("GetSource", (str(c_err.value), c_err.value.name))
+    ans.hold("GetSource", (str(c_err.value), c_err.value.name),
+             compare=_message_by_door)
 
 
 @pytest.mark.parametrize("index", range(len(_SPEC)))

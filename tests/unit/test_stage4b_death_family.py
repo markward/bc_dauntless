@@ -80,7 +80,7 @@ def _assert_same(obj, name, where):
                       ("bound", lambda o: getattr(o, name)()),
                       ("unbound", lambda o: getattr(DamageableObject, name)(o))):
         c = _outcome(call, obj)
-        assert ans.canon(c) == py, (where, name, how, c, py)
+        assert ans.same(c, py), (where, name, how, c, py)
         if got is None:
             got = c
     return got

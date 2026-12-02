@@ -113,6 +113,7 @@ import pytest
 
 from tests.helpers import ai_fields
 from tests.helpers import ship_members
+from tests.helpers import vector_outcome
 
 #: A field that does not exist (no attribute, no dict key). Not a str, so
 #: no real field value can collide with it; a one-item tuple, which no
@@ -1432,6 +1433,13 @@ def verify(vector, ticks, entries):
         return "tick counts differ: vector %d, run %d" % (len(expect),
                                                           len(ticks))
     for t, ((vlog, vsnap), (rlog, rsnap)) in enumerate(zip(expect, ticks)):
+        if [vlog, vsnap] != [rlog, rsnap]:
+            # A stored error compares by its type and door
+            # (tests/helpers/vector_outcome.py): only a tick that differs as
+            # stored is reduced (the walk vectors are large).
+            (vlog, vsnap), (rlog, rsnap) = (
+                vector_outcome.comparable_doc([vlog, vsnap]),
+                vector_outcome.comparable_doc([rlog, rsnap]))
         if vlog != rlog:
             for k, (a, b) in enumerate(zip(vlog, rlog)):
                 if a != b:

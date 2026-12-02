@@ -100,8 +100,8 @@ def _assert_same(obj, where):
         for how, call in (("method", operator.methodcaller(name)),
                           ("unbound", lambda o: getattr(type(o), name)(o)),
                           ("bound", lambda o: getattr(o, name)())):
-            c = ans.canon(_outcome(call, obj), subst=sub)
-            assert c == py, (where, name, how, c, py)
+            c = _outcome(call, obj)
+            assert ans.same(c, py, subst=sub), (where, name, how, c, py)
 
 
 def _place(xform, rng):

@@ -164,7 +164,7 @@ def _held(ship, target, where, reset):
         args = (ship,) if how == "caller" else (ship, target)
         reset()
         c = _outcome(call, *args)
-        assert ans.canon(c, subst=sub) == py, (where, how, c, py)
+        assert ans.same(c, py, subst=sub), (where, how, c, py)
         if got is None:
             got = c
     return got[0]

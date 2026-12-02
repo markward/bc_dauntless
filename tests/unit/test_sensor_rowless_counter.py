@@ -32,6 +32,7 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from tests.helpers import beam_vectors as bv
 from tests.helpers import sub_members as _sm
+from tests.helpers import vector_outcome
 from tests.helpers.rocks import make_major_rock
 from tests.helpers.rowless import forget_row
 
@@ -296,7 +297,16 @@ def test_non_finite_nebula_noise_raises_as_recorded(bad, error):
     neb.SetFbmDials(0.02, 3.0, 0.0)                 # finite again: answered
     got = sd.concealment_at(b)
     assert got > 0.0
-    _hold([raised, got])
+    # The raise is stored as a (type, message) pair: compared by its type
+    # and door (tests/helpers/vector_outcome.py).
+    bv.answers("sensor", bv.case_name(), [raised, got],
+               compare=_raised_first)
+
+
+def _raised_first(answers):
+    """Answers whose first is a ``(type, message)`` pair, as compared."""
+    return vector_outcome.comparable_doc(
+        [vector_outcome.comparable_pair(answers[0])] + list(answers[1:]))
 
 
 # ── can_detect's optional arguments ─────────────────────────────────────────

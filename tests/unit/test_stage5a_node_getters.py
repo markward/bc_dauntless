@@ -96,7 +96,7 @@ def _assert_same(obj, method):
                       ("unbound",
                        lambda o: getattr(ArtificialIntelligence, method)(o))):
         got = _outcome(call, obj)
-        assert ans.canon(got) == py, (method, how, got, py)
+        assert ans.same(got, py), (method, how, got, py)
     return py
 
 

@@ -39,6 +39,7 @@ from engine.appc import native_combat as nc
 from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass, PhysicsObjectClass
 from tests.helpers import answer_stream as ans
+from tests.helpers import vector_outcome
 from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine, _recorded_classes)
@@ -106,7 +107,7 @@ def _assert_same(obj, key, where):
                       ("bound", lambda o: getattr(o, name)()),
                       ("unbound", lambda o: getattr(type(o), name)(o))):
         c = _outcome(call, obj)
-        assert ans.canon(c) == py, (where, key, how, c, py)
+        assert ans.same(c, py), (where, key, how, c, py)
         if how == "method":
             got = c
     return got
@@ -561,10 +562,13 @@ def test_get_velocity_rejects_what_the_body_rejected(args, kwargs):
     o = PhysicsObjectClass()
     with pytest.raises(TypeError) as got:
         o.GetVelocity(*args, **kwargs)
-    # The frozen body's TypeError message (its function's name), recorded.
+    # The frozen body's TypeError message (its function's name), recorded:
+    # compared by its door (tests/helpers/vector_outcome.py), the type by
+    # pytest.raises.
     want = ans.want("GetVelocity TypeError")
-    assert str(got.value) == want.replace(
-        "PhysicsObjectClass_GetVelocity", "PhysicsObjectClass.GetVelocity")
+    assert vector_outcome.door(str(got.value)) == vector_outcome.door(
+        want.replace("PhysicsObjectClass_GetVelocity",
+                     "PhysicsObjectClass.GetVelocity"))
 
 
 # (The owned-read family's probes over ShipClass's drift, body rate and
