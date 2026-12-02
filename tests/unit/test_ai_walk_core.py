@@ -220,11 +220,11 @@ def test_the_bridge_counts_its_ops():
 
 
 def test_the_min_due_slot_is_a_double():                              # P12
-    ai_driver._walk_min_due_reset()
+    _h.aitree_walk_min_due_reset()
     ai_driver._note_due(3)
-    assert ai_driver._walk_min_due_get() == 3.0
-    assert type(ai_driver._walk_min_due_get()) is float
-    ai_driver._walk_min_due_reset()
+    assert _h.aitree_walk_min_due() == 3.0
+    assert type(_h.aitree_walk_min_due()) is float
+    _h.aitree_walk_min_due_reset()
 
 
 # ── Task 6: the leaf kinds in the core (plan P7, P11) ───────────────────────

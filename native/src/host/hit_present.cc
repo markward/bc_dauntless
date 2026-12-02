@@ -1132,8 +1132,8 @@ void install(py::module_& m) {
           py::arg("transition"), py::arg("subsystem"), py::arg("hull"),
           py::arg("absorbed_shields"), py::arg("absorbed_subsystem"),
           py::arg("absorbed_hull"),
-          "The body's classify (hit_feedback.classify's binding): transition a "
-          "TRANSITION_* code, the int severity.");
+          "The body's classify (no Python name: the deleted hit_feedback.classify): "
+          "transition a TRANSITION_* code, the int severity.");
     m.def("hit_present_spark_params",
           [](bool phaser, std::int64_t severity, double absorbed_hull) {
               need_sent();
@@ -1154,7 +1154,8 @@ void install(py::module_& m) {
               return wear_for_hit(weapon, absorbed_hull, dent);
           },
           py::arg("weapon"), py::arg("absorbed_hull"), py::arg("decal_dent") = 0.0,
-          "The body's hull_wear.wear_for_hit (weapon a HIT_WEAPON_* code).");
+          "The body's wear_for_hit (no Python name: the deleted hull_wear.wear_for_hit; "
+          "weapon a HIT_WEAPON_* code).");
 }
 
 }  // namespace dauntless::host::hit_present

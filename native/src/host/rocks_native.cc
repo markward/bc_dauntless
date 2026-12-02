@@ -66,13 +66,9 @@ int call_mod_void(const char* module, const char* fn, std::initializer_list<PyOb
     return r ? 0 : -1;
 }
 
-// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE). NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    Ref pyname(PyUnicode_InternFromString(name));
-    if (!pyname) return nullptr;
-    return mt::call_native(obj, name, pyname.get(), args.begin(),
-                           static_cast<Py_ssize_t>(args.size()));
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using mt::ncall;
 
 // `self.__dict__.setdefault(key, value)`: 0, or -1.
 int dict_setdefault(PyObject* self, const char* key, PyObject* value) {
@@ -674,7 +670,7 @@ PyObject* py_strip_inward(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 // ── THE ROCK DEATH (the deleted rocks.death.begin; T20 slice 20-R2) ─────────
 
-constexpr double kRockDeathLife = 0.5;  // rocks.death.kRockDeathLife
+constexpr double kRockDeathLife = 0.5;
 bool g_warned_setless = false;          // the set-less warning, once per reset
 
 // `rock.<name>(*args)` as native code calls it: its C function (THE RULE,
@@ -1279,15 +1275,7 @@ PyObject* g_breakup_observer = nullptr;
 PyObject* g_ghost_observer = nullptr;
 
 // The thread first (AB-2): 0, or -1 with RuntimeError off the main thread.
-int main_first(const char* entry) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (the main thread); nothing was written",
-                 entry);
-    return -1;
-}
+int main_first(const char* entry) { return store_offmain::check_main(entry); }
 
 // An observer's setter: fn=None (None, or no argument: off). A non-callable
 // is refused here: set, it would raise only at the C call, inside the
@@ -1436,7 +1424,8 @@ PyMethodDef kDefs[] = {
      cxx_errors::meth<&py_strip_inward>(),
      METH_FASTCALL,
      "rock_strip_inward(vel, at, centre): vel without its component toward centre seen from "
-     "at (vel itself when unchanged). engine.rocks.death._strip_inward is this function."},
+     "at (vel itself when unchanged). No Python name: the deleted "
+     "engine.rocks.death._strip_inward."},
     {"object_is_rock", cxx_errors::meth<&py_is_rock>(), METH_O,
      "object_is_rock(obj): the rock flag of obj's record (rocks_native.h THE FLAG); False "
      "for an object with none. engine.rocks.rock.is_rock is this function."},
@@ -1639,7 +1628,8 @@ int log_set_ai_ignored(PyObject* rock) {
     Ref err(text ? PyObject_CallOneArg(PyExc_RuntimeError, text.get()) : nullptr);
     Ref what(err ? PyUnicode_FromString("SetAI on a rock ignored") : nullptr);
     if (!what) return -1;
-    return dauntless::host::dev_log::log_swallowed(what.get(), err.get());   // the C log (OVR-1 slice 4f)
+    // The C log (OVR-1 slice 4f).
+    return dauntless::host::dev_log::log_swallowed(what.get(), err.get());
 }
 
 int install(PyObject* module) {

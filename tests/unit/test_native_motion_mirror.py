@@ -275,13 +275,13 @@ def test_speed_setpoint_none_tuple_and_garbage():
 
 def test_angular_space_defaults_to_world_and_rock_setdefault_agrees():
     from engine.appc.objects import PhysicsObjectClass
-    from engine.rocks.rock import is_rock, maybe_become_rock
+    from engine.rocks.rock import is_rock
     world = PhysicsObjectClass.DIRECTION_WORLD_SPACE
     ship = App.ShipClass_Create("Spaceless")
     assert "_angular_space" not in ship.__dict__  # owned-guard: absent, never written
     assert _dump(ship)["_angular_space"] == world
     ship.SetGenus(App.GENUS_ASTEROID)
-    assert maybe_become_rock(ship)
+    assert _h.ship_maybe_become_rock(ship)
     assert is_rock(ship)
     # Through the descriptor (owned since Stage 4d Task 4): present, WORLD,
     # no dict copy.

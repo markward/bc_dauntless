@@ -34,7 +34,7 @@
 //
 // Python bindings (install). Every one but rng_state refuses off the main
 // thread FIRST, before its argument's conversion: RuntimeError "<binding>:
-// off the main thread (the main thread)" (CPA-53; the hygiene phase's slice
+// off the main thread; nothing was written" (CPA-53; the hygiene phase's slice
 // 1.1): GetRandomNumber and SetRandomSeed are App.py's, so a mod's thread
 // reaches them, and an off-main draw would shift the seeded stream. The C
 // callers below keep no check of their own.

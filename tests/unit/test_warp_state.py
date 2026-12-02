@@ -3,6 +3,7 @@ has no GetWarpEngineSubsystem, so TGObject.__getattr__ hands back a TRUTHY
 _Stub whose GetWarpState() != WES_NOT_WARPING is True — a duck-typed predicate
 would silently mark every planet in the game as 'warping'."""
 import App
+import _dauntless_host as _h
 import pytest
 from tests.helpers import sub_members as _sm
 from engine.appc import warp_state
@@ -123,19 +124,19 @@ def test_sync_flythrough_clears_the_state_when_the_warp_animator_stops():
 
     warp_state.sync_flythrough(False)       # animator done -> cleared
     assert warp_state.is_ship_warping(s) is False
-    assert warp_state.flythrough_ship() is None
+    assert _h.warp_flythrough_ship() is None
 
 
 def test_sync_flythrough_without_a_registered_ship_is_a_noop():
     warp_state.sync_flythrough(False)       # must not raise
-    assert warp_state.flythrough_ship() is None
+    assert _h.warp_flythrough_ship() is None
 
 
 def test_reset_drops_the_flythrough_registration():
     s = _ship_with_warp()
     warp_state.begin_flythrough(s)
     warp_state.reset()
-    assert warp_state.flythrough_ship() is None
+    assert _h.warp_flythrough_ship() is None
 
 
 def test_a_second_flythrough_registration_does_not_orphan_the_first_ship():

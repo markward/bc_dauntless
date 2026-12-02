@@ -74,6 +74,8 @@ Host& host() {
 Key key_of(py::handle o) { return reinterpret_cast<Key>(o.ptr()); }
 PyObject* member(Key k) { return reinterpret_cast<PyObject*>(k); }
 
+namespace {
+
 bool is_instance(PyObject* o, PyObject* cls) {
     int r = PyObject_IsInstance(o, cls);
     if (r < 0) throw py::error_already_set();
@@ -139,6 +141,8 @@ std::vector<py::object> own(const std::vector<Key>& keys) {
     return out;
 }
 
+}  // namespace
+
 // Creates the bucket empty (the predicate only records the members: no
 // Python runs inside the core's loop), owns the members, then runs the
 // isinstance tests, which may run Python and collect. An isinstance that
@@ -164,6 +168,8 @@ void create_bucket(Host& h, Key set, PyObject* cls) {
         throw;
     }
 }
+
+namespace {
 
 // The caller owns `obj`; the classes are owned here before any isinstance.
 // A set forgotten meanwhile makes set_bucket_membership a no-op. An
@@ -290,6 +296,8 @@ bool on_main_thread() {
 
 void ensure_contact_buckets(Host& h, Key s);  // below
 
+}  // namespace
+
 // The Set row's `ships` / `nebulae` ids: the native twin of the deleted
 // native_combat._members + push_set_members (spec section 2.3). The row is
 // the set's row handle (native_base.h) when it names a Set row, else
@@ -323,6 +331,8 @@ void write_contacts(Host& h, py::handle set) {
     cb::mirror().set_ids(slot, cb::Field::ships, ships);
     cb::mirror().set_ids(slot, cb::Field::nebulae, nebulae);
 }
+
+namespace {
 
 // A door's contact view changed: the Set row written now on the main
 // thread (0), or DEFERRED off it. Only once the dicts and the index agree.
@@ -610,6 +620,7 @@ py::tuple door_pop(py::handle set, py::handle name_h, py::handle absent) {
     if (seen && !h.ix.visible(s, r)) flags |= kContact | write_or_defer(h, set);
     return py::make_tuple(removed, flags);
 }
+}  // namespace
 }  // namespace si
 
 // ── The native rosters (native App layer Stage 3c, Task 7) ──────────────────
@@ -625,8 +636,9 @@ py::tuple door_pop(py::handle set, py::handle name_h, py::handle absent) {
 //    REACHES that set: a set a Python stop changes before the walk gets
 //    there is read as changed, the set being walked is not;
 //  - a member is a row when its class flags admit it -- a ship (Kind::Ships,
-//    iter_ships) or a ship that is not a rock (Kind::NonRockShips,
-//    iter_non_rock_ships), or a rock (Kind::Rocks, iter_rocks) -- read from
+//    ship_iter.iter_ships) or a ship that is not a rock (Kind::NonRockShips;
+//    tests/helpers/rosters.py iter_non_rock_ships is its test twin), or a
+//    rock (Kind::Rocks; rosters.py iter_rocks) -- read from
 //    the index (pushed at add, the rock flag by its writer, never an
 //    isinstance here) when the row is scanned. Stage 4c (spec
 //    2026-11-15-native-app-stage4c-rosters section 2.1, our design) adds
@@ -681,6 +693,8 @@ Kind parse_kind(const std::string& kind) {
         "'warp_active', not '" + kind + "'");
 }
 
+namespace {
+
 // The record's flags and handle into `mb` (its serial stays the caller's).
 void copy_record(Member& mb, const dauntless::combat::SetIndex::Record& r) {
     mb.ship = r.is_ship;
@@ -691,6 +705,8 @@ void copy_record(Member& mb, const dauntless::combat::SetIndex::Record& r) {
     mb.handle = r.handle;
 }
 
+}  // namespace
+
 // Read `mb`'s flags and handle from the index now, when its record is the
 // one the snapshot saw; true then (the same object, held by a set since).
 // Otherwise the snapshot's copy stays and this is false.
@@ -700,6 +716,8 @@ bool refresh(Member& mb) {
     copy_record(mb, *r);
     return true;
 }
+
+namespace {
 
 // Kind::WarpActive's row test (Stage 4c Task 5, spec 2026-11-15-native-
 // app-stage4c-rosters §2.5; Stage 4d Task 5 reads the owned rows; our
@@ -728,11 +746,13 @@ bool warp_pending(std::int64_t h) {
     return !sub->warp()._dewarp_drive.empty() || !sub->warp()._transition_remaining.empty();
 }
 
+}  // namespace
+
 bool admits_flags(Kind kind, const Member& mb) {
     switch (kind) {
         case Kind::Ships: return mb.ship;                       // iter_ships
-        case Kind::NonRockShips: return mb.ship && !mb.rock;    // iter_non_rock_ships
-        case Kind::Rocks: return mb.ship && mb.rock;            // iter_rocks
+        case Kind::NonRockShips: return mb.ship && !mb.rock;    // rosters.py twin
+        case Kind::Rocks: return mb.ship && mb.rock;            // rosters.py twin
         case Kind::Planets: return mb.planet;                   // isinstance Planet
         case Kind::PlanetsNoSun: return mb.planet && !mb.sun;
         case Kind::Collidables: return mb.ship || mb.planet;    // (ShipClass, Planet)
@@ -1149,11 +1169,15 @@ namespace cset {
 
 namespace cb = dauntless::combat;
 
+namespace {
+
 // The keep's key, interned (a name of the descriptor's, not an owned field).
 PyObject* keep_name() {
     static PyObject* n = PyUnicode_InternFromString("_containing_set_keep");
     return n;
 }
+
+}  // namespace
 
 // 1: *out is what GetContainingSet answers, BORROWED (Py_None, or the set
 // the record names, kept in `obj`'s dict: objects_native.h), and *row the

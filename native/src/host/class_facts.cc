@@ -35,16 +35,9 @@ namespace ks = dauntless::host::kernel_session;
 using ks::own;
 using ks::Ref;
 
-// THE MAIN-THREAD RULE (class_facts.h): the text every door's refusal has.
+// THE MAIN-THREAD RULE (class_facts.h): store_offmain::check_main's refusal, thrown.
 void main_only(const char* door) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) throw py::error_already_set();
-    if (main == 0) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "%s: off the main thread (the main thread only); nothing was written",
-                     door);
-        throw py::error_already_set();
-    }
+    if (dauntless::host::store_offmain::check_main(door) < 0) throw py::error_already_set();
 }
 
 // `from <pkg> import <name>`: the package's attribute; the submodule

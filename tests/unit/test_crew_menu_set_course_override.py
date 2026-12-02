@@ -296,7 +296,7 @@ def test_warp_button_none_callback_is_silent_noop():
 def test_a_course_less_warp_button_does_not_engage():
     """The user-facing half of the lockout fix.
 
-    Clicking Warp with no course greyed the Helm menu (engage_warp does that
+    Clicking Warp with no course greyed the Helm menu (warp_button.engage does that
     before execute_warp) while the warp itself no-opped for want of a
     destination — and the re-enable lives inside the warp sequence, so the
     menu never came back. BC kept the button disabled until a course was set;

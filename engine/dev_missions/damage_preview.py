@@ -23,10 +23,6 @@ import App
 import MissionLib
 import loadspacehelper
 
-# Stock DamageTool script: 22 authored volumes, each an Internal record.
-# Unused on the damage-redesign spike (the Akira starts clean).
-_DAMAGE_SCRIPT = "Maelstrom.Episode5.E5M2.DamageAkira"
-
 _DEATH = "<death>"
 
 # SPIKE (damage redesign): the impulse system dies in stages -- controller,

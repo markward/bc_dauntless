@@ -163,19 +163,13 @@ PyObject* randrange_int(PyObject* i) {
 
 // THE MAIN-THREAD RULE for a door (CPA-53; the hygiene phase's slice 1.1):
 // the first statement, before its arity check and any conversion. False
-// with RuntimeError "<door>: off the main thread (the main thread)" off it.
+// with RuntimeError "<door>: off the main thread; nothing was written" off it.
 // GetRandomNumber and SetRandomSeed are bound into App.py, so a mod's
 // thread reaches them: an off-main draw would silently shift the seeded
 // game stream. The C callers (randrange_object, gauss_object,
 // get_random_number) are not doors and keep no check of their own.
 bool main_first(const char* door) {
-    const int main = ::dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) return false;
-    if (main == 0) {
-        PyErr_Format(PyExc_RuntimeError, "%s: off the main thread (the main thread)", door);
-        return false;
-    }
-    return true;
+    return ::dauntless::host::store_offmain::check_main(door) == 0;
 }
 
 PyObject* get_random_number_fn(PyObject*, PyObject* n) {

@@ -45,7 +45,6 @@ from engine.appc import effect_queue
 from engine.appc import native_combat as nc
 from engine.appc import projectiles
 from engine.appc import sensor_contacts
-from engine.appc import sensor_detection as sd
 from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
 from engine.core import step_memo
@@ -171,7 +170,7 @@ class _Scene:
                for g in self.systems]
         row += [(w.IsFiring(), _sm.get(w, '_target', None) is None)
                 for w in self.weapons]
-        row += [sd._latched(a, b) for a in self.ships for b in self.ships
+        row += [_h.sensor_latched(a, b) for a in self.ships for b in self.ships
                 if a is not b]
         # Every ship's hull condition and six shield faces, exact: what K2's
         # sensor gate and arc check change (a bank that should have

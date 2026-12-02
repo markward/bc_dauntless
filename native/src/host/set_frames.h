@@ -43,7 +43,7 @@
 // thread is checked FIRST. Every other writer here (repush_set_frames, the
 // tables' clear, the profile replace's re-push of the system's other sets)
 // refuses off the main thread FIRST: RuntimeError "<door>: off the main
-// thread (the main thread only); nothing was written".
+// thread; nothing was written".
 //
 // CPA-66: no body holds a pointer or reference into a table across
 // anything that can run Python or allocate; it copies into locals first.

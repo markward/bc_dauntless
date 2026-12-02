@@ -331,7 +331,7 @@ def test_promoted_rocks_get_no_halo(world):
 
 
 def test_field_name():
-    assert promotion.field_name(0x1234ABCD) == "Field Rock ABCD"
+    assert _h.promotion_field_name(0x1234ABCD) == "Field Rock ABCD"
 
 
 def test_promotion_dials_are_python_only():
@@ -386,7 +386,7 @@ def test_one_failing_promotion_does_not_block_the_others_or_the_push(world, monk
     real = rock_mod.RockClass_Create
 
     def flaky(radius, **kw):
-        if kw.get("name") == promotion.field_name(6):
+        if kw.get("name") == _h.promotion_field_name(6):
             raise RuntimeError("bad catalogue index")
         return real(radius, **kw)
 
@@ -406,15 +406,15 @@ def test_a_rock_left_in_the_set_by_a_raising_add_is_not_orphaned(world, monkeypa
 
     def add_then_raise(obj, name):
         real_add(obj, name)
-        if name == promotion.field_name(6):
+        if name == _h.promotion_field_name(6):
             raised.append(name)
             raise RuntimeError("handler boom")
 
     monkeypatch.setattr(pset, "AddObjectToSet", add_then_raise)
     r = FakeR([hit(5, 50.0), hit(6, 60.0)])
     promotion.tick(player, pset, 0.0, r)
-    rock6 = pset.GetObject(promotion.field_name(6))
-    assert raised == [promotion.field_name(6)]     # the patched add ran
+    rock6 = pset.GetObject(_h.promotion_field_name(6))
+    assert raised == [_h.promotion_field_name(6)]     # the patched add ran
     assert promotion.promoted().get(6) is rock6
     assert r.promoted_pushes[-1] == [5, 6]
 

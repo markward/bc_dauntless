@@ -8,6 +8,7 @@ TGSequence execution model: delay-aware.  Zero-delay dependency chains resolve
 inline within Play(); steps added with a real fDelay are scheduled on
 g_kTimerManager game time and fire only once it advances past the delay.
 """
+import _dauntless_host as _h
 import pytest
 import App
 from engine.appc import particles as P
@@ -127,8 +128,9 @@ def test_create_object_explosion_no_sound():
 
     # CreateObjectExplosion → CreateDebrisExplosion → AnimTSParticleController
     # → EffectAction_Create → .Start() registers the controller.
-    assert P.active_count() >= 1, (
-        f"Expected at least 1 active controller after Start(), got {P.active_count()}"
+    assert _h.particles_active_count() >= 1, (
+        "Expected at least 1 active controller after Start(), got "
+        f"{_h.particles_active_count()}"
     )
 
 
@@ -164,8 +166,9 @@ def test_create_object_explosion_with_sound():
     except Exception as e:
         pytest.skip(f"WALL: seq.Start() raised on audio path: {type(e).__name__}: {e}")
 
-    assert P.active_count() >= 1, (
-        f"Expected at least 1 active controller, got {P.active_count()}"
+    assert _h.particles_active_count() >= 1, (
+        "Expected at least 1 active controller, got "
+        f"{_h.particles_active_count()}"
     )
 
 
@@ -204,7 +207,7 @@ def test_object_exploding_full_cascade():
 
     # If we get here, the whole cascade ran.  The t=0 step of the while-loop
     # fires its CreateObjectExplosion inline during Play().
-    assert P.active_count() >= 1, (
+    assert _h.particles_active_count() >= 1, (
         "ObjectExploding ran but registered no particle controllers"
     )
 
@@ -294,5 +297,5 @@ def test_create_debris_sparks_wall():
 
     # A3 implemented SparkParticleController_Create as a real controller,
     # so EffectAction.Start() should register it in P.active().
-    spark_count = P.active_count()
+    spark_count = _h.particles_active_count()
     assert True, f"CreateDebrisSparks ran without error; active_count={spark_count}"

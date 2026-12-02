@@ -6,7 +6,6 @@ behaviour is pinned by the K2 dispatch, refusal and differential tests and
 the vectors; this file holds what is the seam's own."""
 import gc
 import sys
-import threading
 import types
 
 import pytest
@@ -23,6 +22,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import once_log
 from tests.helpers import driver_hooks  # noqa: E402
+from tests.helpers import main_thread  # noqa: E402
 
 
 def test_the_engine_names_are_the_native_drivers():
@@ -149,23 +149,23 @@ OFF_MAIN = [
     ("test_k4_player_frame",
      lambda: _h.test_k4_player_frame(_unscanned_player.player)),
     # THE PART STATE (part_slots.h; T20 slice 20-I3a): its writers.
-    ("bump_part_gen", lambda: _h.part_bump_gen()),
+    ("part_bump_gen", lambda: _h.part_bump_gen()),
     ("part_forget", lambda: _h.part_forget()),
     ("part_forget", lambda: _h.part_forget(_armed_parts.h)),
     ("part_forget_rows", lambda: _h.part_forget_rows()),
     ("part_leaf_written", lambda: _h.part_leaf_written(_armed_parts.ship)),
     ("test_part_state", lambda: _h.test_part_state(clear_resolved=True)),
     # (commit C3: the sweep.)
-    ("resolve_stale_part_slots",
+    ("part_resolve_stale",
      lambda: _h.part_resolve_stale([_armed_parts.ship])),
     # (C2: the pose table, the resolution, the mount order, the after-step.)
-    ("push_posed_parts", lambda: _h.part_push_posed(_armed_parts.ship)),
+    ("part_push_posed", lambda: _h.part_push_posed(_armed_parts.ship)),
     ("part_push_pose_table",
      lambda: _h.part_push_pose_table(_armed_parts.ship, _armed_parts.h, 0)),
     ("test_push_pose_table",
      lambda: _h.test_push_pose_table(_armed_parts.ship, _armed_parts.h, 0, ("y",))),
-    ("resolve_part_slots", lambda: _h.part_resolve(_armed_parts.ship)),
-    ("push_mount_order", lambda: _h.part_push_mount_order(_armed_parts.ship)),
+    ("part_resolve", lambda: _h.part_resolve(_armed_parts.ship)),
+    ("part_push_mount_order", lambda: _h.part_push_mount_order(_armed_parts.ship)),
     ("part_after_step",
      lambda: _h.part_after_step(_armed_parts.ship, _armed_parts.h, True)),
     # THE SET FRAMES AND THE PROFILE TABLE (set_frames.h; T20 slice
@@ -178,7 +178,7 @@ OFF_MAIN = [
     ("push_globals", lambda: _h.globals_push()),
     # The player and the severed names (T20 slice 20-I3b commit C6).
     ("push_player", lambda: _h.player_push()),
-    ("push_art_detached", lambda: _h.part_push_art_detached(_armed_parts.ship)),
+    ("part_push_art_detached", lambda: _h.part_push_art_detached(_armed_parts.ship)),
     # THE DRAIN's clear and its bound's TEST-ONLY setter (combat_drain.h;
     # T20 slice 20-F2). (The drain itself is no refusal: off the main thread
     # it returns, nothing run -- tests/unit/test_combat_drain_native.py.)
@@ -200,6 +200,12 @@ OFF_MAIN = [
      lambda: _h.test_set_row_put(_armed_profiles.set, set_in_manager=7)),
     ("combat_k1_clear_depleted",
      lambda: _h.combat_k1_clear_depleted(_h.handle_of(_armed_facts.bank))),
+    # (Task 5 slice 5H: the twin in test_sub_members_refusals.py, folded in
+    # now that its refusal has the one shape) the subsystem record's
+    # TEST-ONLY raw writer, its door the record's <Type>.<method>: the
+    # armed latch (_facts_read) would read False.
+    ("PhaserBank.subsystem_set_members",
+     lambda: _h.subsystem_set_members(_armed_facts.bank, _depleted=False)),
     # (T20 slice 20-J) the collision step's refusal counters' reset, and
     # THE OFF-MAIN QUEUE's TEST-ONLY apply observer.
     ("combat_coll_reset_refusals", lambda: _h.combat_coll_reset_refusals()),
@@ -545,11 +551,9 @@ def _armed_writers(door=None):
     _h.proximity_pass()
     assert _h.proximity_table_rows() is not None
     xf = _h.native_xform_of(_armed_parts.ship)
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:                                       # queued, not written
+    with pytest.MonkeyPatch.context() as mp:   # queued, not written
+        main_thread.off_main(mp)
         _h.transform_set_position(xf[0], xf[1], 1.0, 2.0, 3.0)
-    finally:
-        _h.test_set_main_ident(None)
     _h.sensor_kernel_occ_begin_tick(12.5)
     a, b = _h.handle_of(_armed_facts.ship), _h.handle_of(_armed_marks.ship)
     _armed_writers.latch = (a, b)
@@ -567,7 +571,7 @@ def _armed_writers(door=None):
     # (Slice 1.1) THE GAME RNG seeded and drawn once: no seed's state (7's
     # included) and not `rng_other`, the snapshot before the draw, which
     # the restore door would put back; every draw moves it.
-    _armed_writers.rng_saved = _h.rng_state()  # restored at the test's end
+    _armed_writers.rng_saved = _h.rng_state()  # _rng_restored puts it back
     _h.rng_seed(4242)
     _armed_writers.rng_other = _h.rng_state()
     _h.rng_randrange(10)
@@ -805,7 +809,7 @@ def _armed_parts():
     art_members.set_leaf(ship, "birdofprey")
     h = nc._h.handle_of(ship)
     _armed_parts.ship, _armed_parts.h = ship, h   # released at the test's end
-    _h.part_resolve_stale([ship])            # stamped, swept
+    _h.part_resolve_stale([ship])                 # stamped, swept
     _h.test_part_state(set_slot_names={h: ("armed",)}, add_pending=h)
     st = _h.test_part_state()
     assert h in st["pending"] and st["leafed"][h] is ship
@@ -917,9 +921,20 @@ def _count_a_skip():
 _IDS = ["%s-%d" % (d, i) for i, (d, _c) in enumerate(OFF_MAIN)]
 
 
+@pytest.fixture
+def _rng_restored():
+    """THE GAME RNG as _armed_writers found it, put back however the test
+    ends (conftest does not reseed it per test)."""
+    _armed_writers.rng_saved = None
+    yield
+    if _armed_writers.rng_saved is not None:
+        _h.rng_setstate(_armed_writers.rng_saved)
+        _armed_writers.rng_saved = None
+
+
 @pytest.mark.parametrize("door, call", OFF_MAIN, ids=_IDS)
 def test_every_writer_and_driver_refuses_off_the_main_thread_first(
-        door, call, monkeypatch):
+        door, call, monkeypatch, _rng_restored):
     """CPA-53: off the main thread each refuses with ITS door's RuntimeError
     before anything is written or run: THE IIDS CACHE and every sent key
     unchanged, the armed hook still armed, the drivers' first call (THE
@@ -927,7 +942,6 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     session counted, THE LAUNCH CACHE (its caches, its window, its counts)
     as armed, THE STEP STATE (its scan, its roster read, the native serial)
     as held, THE DRAIN's pending free, queued record and bound as armed."""
-    import threading
     # THE COLLISION REFUSALS armed first (a real refused pair and a frame
     # that left a body out; the reset door would zero both; T20 slice
     # 20-J). Its scene's set is deleted before anything below is armed.
@@ -1049,13 +1063,11 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     counts = nc.counts()
     before = (counts["k2_records"], counts["k0_records"]["DONE"],
               counts["k3_runs"], counts["k4_runs"])
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^%s: off the main thread" % door):
+                           match=main_thread.refusal(door)):
             call()
-    finally:
-        _h.test_set_main_ident(None)
     after_writers = _writers_read()
     tractor_calls = _h.combat_compute_take(_h.TIMER_TRACTORS)[1]
     # (Slice 1.2) the window closed, the armed effect entry, row, torpedo
@@ -1140,7 +1152,6 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _armed_drain.owner = None
     _h.tickq_clear("groups")
     _h.torpedo_scan_remove(_ARMED_TORP)
-    _h.rng_setstate(_armed_writers.rng_saved)
     _h.transform_offmain_clear()
     _h.sensor_kernel_set_latched(*_armed_writers.latch, False)
     _armed_writers.group = _armed_writers.latch = None
@@ -1364,8 +1375,11 @@ def test_the_beam_feed_requires_configure_before_any_callout(monkeypatch):
 _RAW_FEED_DOORS = ("combat_beam_feed", "combat_torpedo_feed",
                    "set_dynamic_lights_budgeted", "vfx_feed",
                    "vfx_take_explosion_skips")
+#: The `*_frame` feed doors (each checks configure()) and the raw ones. The
+#: `*_reset_counts` doors are left out: they have no configure check, so
+#: for them this would only repeat the every-door off-main test.
 FEED_DOORS = [d for d in OFF_MAIN if (d[0].startswith("combat_")
-              and "feed" in d[0]) or d[0] in _RAW_FEED_DOORS]
+              and d[0].endswith("_feed_frame")) or d[0] in _RAW_FEED_DOORS]
 
 
 @pytest.mark.parametrize("door, call", FEED_DOORS,
@@ -1374,15 +1388,12 @@ def test_a_feed_door_checks_the_thread_before_configure(door, call):
     """CPA-53: the main-thread check is the FIRST thing a feed door does,
     before even the configure check (render_feeds.h THE FEED CONTEXT):
     off the main thread and unconfigured, it is the thread it names."""
-    import threading
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^%s: off the main thread" % door):
+                           match=main_thread.refusal(door)):
             call()
-    finally:
-        _h.test_set_main_ident(None)
 
 
 def test_the_debug_readers_take_this_frames_view_and_count_nothing(

@@ -7,11 +7,13 @@ hull may still sit in the death table (`ship_death.entries()`). When the hulk ca
 import pytest
 
 import App
+import _dauntless_host as _h
 from engine.appc import ship_death
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import ship_members
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 @pytest.fixture(autouse=True)
@@ -39,8 +41,8 @@ def _make_set():
 
 def _kill(ship):
     ship_death.begin(ship)
-    ship_death.advance(ship_death.MAX_THROES_DURATION)
-    ship_death.advance(ship_death.WRECK_LINGER_DURATION)
+    ship_death.advance(MAX_THROES_DURATION)
+    ship_death.advance(0.0)   # the 0 s linger (bible §12.2a V7)
 
 
 def test_evicting_a_hulk_leaves_its_namesake():
@@ -53,7 +55,7 @@ def test_evicting_a_hulk_leaves_its_namesake():
     pSet.AddObjectToSet(new, "A")
     # The dead hull still believes it belongs to the set.
     obj_members.set_containing_set(old, pSet)
-    for i in range(ship_death.MAX_HULKS):
+    for i in range(_h.DEATH_MAX_HULKS):
         other = _ship()
         pSet.AddObjectToSet(other, "H%d" % i)
         _kill(other)
@@ -68,5 +70,5 @@ def test_forget_drops_a_dying_ship():
     ship_death.begin(ship)
     ship_death.forget(ship)
     assert all(e["ship"] is not ship for e in ship_death.entries())
-    ship_death.advance(ship_death.MAX_THROES_DURATION + 1.0)
+    ship_death.advance(MAX_THROES_DURATION + 1.0)
     assert not ship.IsDead()

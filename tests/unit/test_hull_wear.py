@@ -6,6 +6,7 @@ import pytest
 from tests.helpers import swallow_observer
 
 from engine.appc import hit_feedback, hull_hit_smoke, hull_wear
+from tests.helpers.hull_wear_twin import wear_for_hit
 from engine.appc.math import TGPoint3
 from tests.helpers import game_clock
 from tests.helpers import part_check
@@ -23,11 +24,11 @@ from tests.helpers.hit_present_spy import (
     (("torpedo", 0.0), 0.0),
 ])
 def test_wear_for_hit(args, expected):
-    assert hull_wear.wear_for_hit(*args) == pytest.approx(expected)
+    assert wear_for_hit(*args) == pytest.approx(expected)
 
 
 def test_phaser_tick_is_proportional():
-    assert hull_wear.wear_for_hit("phaser", 0.28) == pytest.approx(0.28 / 500.0)
+    assert wear_for_hit("phaser", 0.28) == pytest.approx(0.28 / 500.0)
 
 
 class _Pose:
@@ -127,8 +128,8 @@ def _phaser(ship, point=(1.0, 2.0, 3.0), absorbed_hull=50.0):
 
 def _phaser_reach_gu():
     from engine.appc import damage_decals
-    return 0.2 * damage_decals.decal_radius_scale(
-        damage_decals.weapon_class_for("phaser"))
+    from tests.helpers.damage_decal_twins import weapon_class_for
+    return 0.2 * damage_decals.decal_radius_scale(weapon_class_for("phaser"))
 
 
 def test_projectile_wear_is_sent_on_every_hit(fake, clock):

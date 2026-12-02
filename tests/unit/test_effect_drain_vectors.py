@@ -16,6 +16,7 @@ import pytest
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import effect_drain_diff as diff
+from tests.helpers import vector_outcome
 
 FILE = cv.path("effect_drain_vectors.json.gz")
 
@@ -44,6 +45,9 @@ def test_the_file_covers_every_case_and_rule():
 def test_case_replays(name, monkeypatch):
     stored = cv.load(FILE)["cases"][name]
     live = diff.run(monkeypatch, diff.CASES[name])
-    where = cv.first_difference(stored, live)
+    # The engine's notes on a raise compare by their door; the harness's
+    # planted raise exactly (tests/helpers/vector_outcome.py).
+    where = cv.first_difference(vector_outcome.comparable_doc(stored),
+                                vector_outcome.comparable_doc(live))
     assert where is None, "%s moved at %s:\n  vector: %r\n  run:    %r" % (
         name, where[0], where[1], where[2])

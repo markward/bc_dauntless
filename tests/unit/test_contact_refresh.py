@@ -180,10 +180,11 @@ def test_native_cloak_completion_marks_dirty(world):
     """The native cloak piece's completion is delivered by its CLOAK_DONE
     entry's C body (subsystem_deliveries.h), which marks the contact list
     dirty as the cloak's event post."""
+    import _dauntless_host as _h
     from engine.appc import effect_queue
     cloak = world.alpha.GetCloakingSubsystem()
     world.settle()
-    effect_queue.emit(effect_queue.CLOAK_DONE, cloak, True)
+    _h.combat_effect_post(effect_queue.CLOAK_DONE, cloak, True)
     effect_queue.flush(boundary=False)
     world.pump()
     assert world.calls == 1

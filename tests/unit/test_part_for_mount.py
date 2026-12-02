@@ -14,6 +14,7 @@ directly, which no headless test has; the model's answers are seeded into
 the table instead (tests/helpers/art_members.set_mount_part: what a
 realized model would have answered, cached per leaf and rounded point).
 """
+import _dauntless_host as _h
 import pytest
 
 from engine import host_loop
@@ -100,7 +101,7 @@ class _Ship(ArtShip):
 
 
 def _warp_pose():
-    return articulation.target_pose(articulation.rig_for(_LEAF)[0], "warp")
+    return _h.art_target_pose(articulation.rig_for(_LEAF)[0], "warp")
 
 
 # ── the rule itself ──────────────────────────────────────────────────────────
@@ -155,10 +156,10 @@ def test_realizing_an_instance_records_the_leafs_model(monkeypatch):
     art_members.patch_boxes(monkeypatch, _LEAF, _BOXES)
     art_members.patch_model(monkeypatch, _LEAF, None)
     articulation.part_boxes_for(_LEAF, iid=object())
-    assert articulation.leaf_model(_LEAF) is None
+    assert _h.art_leaf_model(_LEAF) is None
     _h.art_learn_leaf(_LEAF, model=55)
     _h.art_learn_leaf(_LEAF, model=56)          # kept once
-    assert articulation.leaf_model(_LEAF) == 55
+    assert _h.art_leaf_model(_LEAF) == 55
 
 
 # ── every consumer uses it ───────────────────────────────────────────────────
@@ -245,4 +246,4 @@ def test_a_subsystem_lock_offset_follows_its_part_by_the_mount_rule(native):
 def test_a_target_without_subsystems_is_never_an_authored_mount():
     class _Planet:
         pass
-    assert part_severance.is_authored_mount(_Planet(), PORT_WARP) is False
+    assert _h.severance_is_authored_mount(_Planet(), PORT_WARP) is False

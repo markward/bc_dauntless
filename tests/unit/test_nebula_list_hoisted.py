@@ -8,6 +8,8 @@ lookup path returns identical concealment values to the old scan.
 """
 import pytest
 
+import _dauntless_host as _h
+
 from engine.appc import contact_index
 from engine.appc.sets import SetClass
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
@@ -20,7 +22,7 @@ pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 def test_a_set_with_no_nebulae_reads_empty():
     contact_index.reset()
-    assert contact_index.nebulae_in(SetClass()) == ()
+    assert _h.set_index_nebulae(SetClass()) == ()
 
 
 def test_concealment_is_zero_and_cheap_without_nebulae():
@@ -38,10 +40,10 @@ def test_concealment_is_zero_and_cheap_without_nebulae():
 
 def test_nebulae_in_reports_a_nebula_added_to_a_real_set():
     """A nebula added via AddObjectToSet (the same route
-    _set_with_dense_nebula uses) shows up in nebulae_in."""
+    _set_with_dense_nebula uses) shows up in the set's nebula view."""
     contact_index.reset()
     s, n = _tnc._set_with_dense_nebula()
-    assert contact_index.nebulae_in(s) == (n,)
+    assert _h.set_index_nebulae(s) == (n,)
 
 
 def test_concealment_at_matches_pre_hoist_value_with_indexed_nebula():

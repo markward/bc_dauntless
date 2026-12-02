@@ -53,6 +53,7 @@ from tests.helpers import beam_vectors as bv
 from tests.helpers import fight_vectors as fv
 
 from tests.helpers import contract_vectors as _cv
+from tests.helpers.effect_operands import OPERANDS
 
 # Renamed tests replay the cases stored under their old names (no
 # re-record).
@@ -788,14 +789,15 @@ def test_the_entries_and_their_layouts():
     code and the hull fraction (RID); the first two are subsystem-subject
     kinds (the gone rule reads the cloak's ship), DEF_LOG ship-subject."""
     k = effect_queue
-    assert k.OPERANDS[k.CLOAK_BEGIN] == "R"
-    assert k.OPERANDS[k.DECLOAK_BEGIN] == "R"
-    assert k.OPERANDS[k.DEF_LOG] == "RID"
-    assert k.CLOAK_KINDS == frozenset((k.CLOAK_BEGIN, k.DECLOAK_BEGIN,
-                                       k.DEF_LOG))
-    assert k.CLOAK_BEGIN in k._SUBSYSTEM_SUBJECT_KINDS
-    assert k.DECLOAK_BEGIN in k._SUBSYSTEM_SUBJECT_KINDS
-    assert k.DEF_LOG not in k._SUBSYSTEM_SUBJECT_KINDS
+    fam = _h.effect_kind_families()
+    assert OPERANDS[k.CLOAK_BEGIN] == "R"
+    assert OPERANDS[k.DECLOAK_BEGIN] == "R"
+    assert OPERANDS[k.DEF_LOG] == "RID"
+    assert fam["cloak"] == frozenset((k.CLOAK_BEGIN, k.DECLOAK_BEGIN,
+                                      k.DEF_LOG))
+    assert k.CLOAK_BEGIN in fam["subsystem_subject"]
+    assert k.DECLOAK_BEGIN in fam["subsystem_subject"]
+    assert k.DEF_LOG not in fam["subsystem_subject"]
 
 
 def test_start_and_stop_cloaking_are_unchanged():
@@ -819,23 +821,14 @@ def test_start_and_stop_cloaking_are_unchanged():
     assert [e[:2] for e in _LOG] == [("EVT", "DECLOAK"), ("SFX", "Uncloak")]
 
 
-def test_the_tunables_are_twinned_in_the_header():
-    """The five tunables live in defensive_cloak.py AND, as the step's
-    constants, in defensive_cloak.h: the same values."""
-    import pathlib
-    import re
-    root = pathlib.Path(__file__).resolve().parents[2]
-    text = (root / "native" / "src" / "combat" / "include" / "dauntless" /
-            "combat" / "defensive_cloak.h").read_text()
-
-    def const(name):
-        return float(re.search(r"constexpr double %s = ([0-9.]+);" % name,
-                               text).group(1))
-    assert const("kCloakHullThreshold") == \
-        defensive_cloak.CLOAK_HULL_THRESHOLD
-    assert const("kFitToFightThreshold") == \
-        defensive_cloak.FIT_TO_FIGHT_THRESHOLD
-    assert const("kReentryReserveFraction") == \
-        defensive_cloak.CLOAK_REENTRY_RESERVE_FRACTION
-    assert const("kTimeoutS") == defensive_cloak.DEFENSIVE_CLOAK_TIMEOUT_S
-    assert const("kCooldownS") == defensive_cloak.DEFENSIVE_CLOAK_COOLDOWN_S
+def test_the_tunables_are_the_header_constants():
+    """The five tunables, as the step's constants in defensive_cloak.h, keep
+    the values the controller was designed with (spec 2026-07-07 cloak
+    survival; the Python twins were deleted in hygiene Task 5). The other
+    cloak tests read them through the same helper."""
+    from tests.helpers.defensive_cloak_tunables import header_constant as const
+    assert const("kCloakHullThreshold") == 0.35      # hide below
+    assert const("kFitToFightThreshold") == 0.70     # re-engage at/above
+    assert const("kReentryReserveFraction") == 0.5   # of the backup limit
+    assert const("kTimeoutS") == 60.0                # one hiding episode
+    assert const("kCooldownS") == 60.0               # after a timeout

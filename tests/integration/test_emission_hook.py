@@ -8,6 +8,7 @@ event in App._emission_recorder.
 import pytest
 
 import App
+import _dauntless_host as _h
 import tools.mission_harness as mh
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.core import ids
@@ -19,7 +20,7 @@ from engine.appc.properties import (
 
 
 def _registered_ids():
-    return {k for k, _ in ids.registered_items()}
+    return {k for k, _ in _h.ids_strong_items()}
 
 
 @pytest.fixture(autouse=True)

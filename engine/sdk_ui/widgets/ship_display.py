@@ -41,16 +41,6 @@ def _active_registry() -> Optional[PanelRegistry]:
     return _registry
 
 
-def _reset_create_count() -> None:
-    """Called on bridge teardown so the next bridge load starts clean.
-
-    Kept for backwards-compatibility with existing tests.
-    Prefer _reset_for_bridge_teardown() for host-loop-facing calls,
-    as that also clears the registry reference."""
-    global _create_count
-    _create_count = 0
-
-
 def _reset_for_bridge_teardown() -> None:
     """Called on bridge teardown so the next bridge load starts clean.
 

@@ -25,6 +25,7 @@ from engine.appc import decals_writer, hull_decals
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.host_loop import BC_MODEL_SCALE, _world_matrix_from
 from engine.ui import decal_editor
+from tests.helpers.decal_chirality import chirality_ok
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers import art_members
 from tests.helpers.art_ship import ArtShip
@@ -253,7 +254,7 @@ def test_add_then_a_hull_click_places_a_chirality_ok_decal(env):
     names = [pl.name for pl in p._decal_working]
     assert names == ["top", "bottom"]
     bottom = p._decal_working[1]
-    assert decal_editor.chirality_ok(bottom)
+    assert chirality_ok(bottom)
     assert _close(decal_editor.centre(bottom), (50.0, -100.0, -20.0), 1e-6)
     assert _close(bottom.normal, (0.0, 0.0, -1.0))
     # Width is 25% of the NIF-unit radius: GetBaseRadius() is UNSCALED GU, so
@@ -439,7 +440,7 @@ def test_the_rotate_gizmo_rolls_about_the_normal(env):
     pl = p._decal_working[0]
     assert pl == decal_editor.roll(top, math.pi / 2.0)
     assert _close(decal_editor.centre(pl), decal_editor.centre(top), 1e-6)
-    assert decal_editor.chirality_ok(pl)
+    assert chirality_ok(pl)
     assert abs(sum(a * b for a, b in zip(_u_hat(pl), _u_hat(top)))) < 1e-9
 
 
@@ -693,7 +694,7 @@ def test_reposition_reseats_the_selection_at_the_next_click(env):
     pl = p._decal_working[0]
     assert _close(decal_editor.centre(pl), (200.0, 0.0, 0.0), 1e-6)
     assert _close(pl.normal, (1.0, 0.0, 0.0))
-    assert decal_editor.chirality_ok(pl)
+    assert chirality_ok(pl)
     assert _payload(p)["decals"]["reposition"] is False
 
 

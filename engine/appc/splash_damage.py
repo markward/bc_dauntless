@@ -34,8 +34,7 @@ import _dauntless_host as _h
 #: apply(ship, ship_instances=None): deal `ship`'s splash damage to every
 #: other ship within its splash radius (no rock gives or takes one); a
 #: no-op when the object carries no splash; each hit's Exception logged.
-#: _impact_point(target, centre, ship_instances): the (point, normal) the
-#: blast strikes. C since C runtime phase 2 Task 12 slice 3
-#: (native/src/host/death_native.h THE THROES).
+#: The (point, normal) the blast strikes is C since C runtime phase 2 Task
+#: 12 slice 3 (native/src/host/death_native.h THE THROES; binding
+#: death_impact_point, no Python name).
 apply = _h.death_splash_apply
-_impact_point = _h.death_impact_point

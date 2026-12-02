@@ -2,26 +2,17 @@
 #include "ai_mutators.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
-#include <algorithm>
 #include <cstdint>
-#include <exception>
 #include <new>
-#include <stdexcept>
-#include <utility>
 #include <vector>
 
-#include "combat_write_apply.h"  // rowobj::borrowed
 #include "condition_edges.h"     // instance_method_state (the third twin)
-#include "dauntless/combat/mirror.h"
 #include "ai_native_objects.h"  // the node members
-#include "instance_dict.h"       // k1_built_dict
-#include "native_base.h"
+#include "callout.h"              // gc_freeze.note_growth (by name)
 #include "store_offmain.h"
 
 namespace dauntless::host::ai_mutators {
 namespace {
-
-namespace cb = dauntless::combat;
 
 // A new reference, released at scope exit.
 class Ref {
@@ -57,6 +48,12 @@ constexpr std::int64_t kMethodNone = 0, kMethodClass = 1, kMethodAsk = 2;
 
 // ── Module state (made at the extension's import; strong references) ──────
 PyObject* g_driver = nullptr;   // ai_driver's module dict (its install)
+// ai_driver's US_DONE, read ONCE (the capture's first use, from the globals
+// it was handed, as the old body's LOAD_GLOBAL found it) and held; a new
+// install drops it. ai_driver binds the name once, at its import, and
+// nothing rebinds it (hygiene Task 5 slice 5J census): the held int is the
+// one every later lookup would have found.
+PyObject* g_us_done = nullptr;
 PyObject* g_object_getattribute = nullptr;  // object.__dict__["__getattribute__"]
 PyObject* g_unpack[2] = {nullptr, nullptr};  // the 2- / 3-unpack helpers
 
@@ -75,8 +72,8 @@ struct Names {
         *conditions_unnamed, *script_instance, *script_instance_keep, *pre_instance,
         *pre_instance_keep, *pre_method, *pre_method_keep, *activated, *activation_failed,
         *activation_error, *status, *edit, *store, *keys, *get, *sort, *key, *name_,
-        *ship, *blocks, *dependencies, *dep_objects, *module_name, *gc_freeze, *note_growth,
-        *us_done, *import_, *builtins_, *modules, *sys, *got_focus, *lost_focus,
+        *ship, *blocks, *dependencies, *dep_objects, *module_name, *us_done, *import_,
+        *builtins_, *modules, *sys, *got_focus, *lost_focus,
         *damage_event, *getattribute, *getattr, *bool_, *len, *get_dunder, *dict_, *mro;
 };
 Names* g_n = nullptr;
@@ -116,8 +113,6 @@ const Names* names() {
                  {&n->dependencies, "_dependencies"},
                  {&n->dep_objects, "_dep_objects"},
                  {&n->module_name, "_module_name"},
-                 {&n->gc_freeze, "gc_freeze"},
-                 {&n->note_growth, "note_growth"},
                  {&n->us_done, "US_DONE"},
                  {&n->import_, "__import__"},
                  {&n->builtins_, "__builtins__"},
@@ -648,9 +643,9 @@ int builder_body(PyObject* ai, PyObject* sys, PyObject* g, const Names* n) {
     }
     if (member_write(ai, n->contained, last_result.get()) < 0) return -1;
     if (member_write(ai, n->activated, Py_True) < 0) return -1;
-    Ref gcf(load_global(g, n->gc_freeze, n));
-    if (!gcf) return -1;
-    Ref grown(PyObject_CallMethodNoArgs(gcf.get(), n->note_growth));
+    // gc_freeze.note_growth(): our own Python, no C entry; a named callout
+    // (callout.h: the module sys.modules holds now, the function read now).
+    Ref grown(callout::call_mod("engine.core.gc_freeze", "note_growth", {}));
     return grown ? 0 : -1;
 }
 
@@ -664,8 +659,11 @@ int builder_capture(PyObject* ai, PyObject* g, PyObject* e, const Names* n) {
     Ref pair(PyTuple_Pack(2, tname.get(), text.get()));
     if (!pair) return -1;
     if (PyObject_SetAttr(ai, n->activation_error, pair.get()) < 0) return -1;
-    Ref done(load_global(g, n->us_done, n));
-    if (!done) return -1;
+    if (g_us_done == nullptr) {
+        g_us_done = load_global(g, n->us_done, n);
+        if (g_us_done == nullptr) return -1;
+    }
+    Ref done(Py_NewRef(g_us_done));  // a write's Python may re-install
     return member_write(ai, n->status, done.get());
 }
 
@@ -690,14 +688,7 @@ PyObject* compile_unpacker(const char* src, const char* fn) {
 PyObject* py_activate_builder(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     // AB-2 (checkpoint A sweep A10; tracks56 M-5): the thread FIRST, before
     // any block, dependency or builder is read or called.
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return nullptr;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "aitree_activate_builder: off the main thread "
-                        "(the main thread); nothing was run");
-        return nullptr;
-    }
+    if (store_offmain::check_main("aitree_activate_builder") < 0) return nullptr;
     if (nargs != 1) {
         PyErr_SetString(PyExc_TypeError, "aitree_activate_builder(ai)");
         return nullptr;
@@ -715,15 +706,7 @@ PyObject* py_activate_builder(PyObject*, PyObject* const* args, Py_ssize_t nargs
 // THE MAIN-THREAD RULE for the installs (AB-2; A10 fix round 1 m2): 0 on
 // the main thread; off it -1 with RuntimeError naming
 // `entry`, before the arguments are read and the held globals replaced.
-int install_first(const char* entry) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (the main thread); nothing was written",
-                 entry);
-    return -1;
-}
+int install_first(const char* entry) { return store_offmain::check_main(entry); }
 
 PyObject* py_builder_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (install_first("aitree_builder_install") < 0) return nullptr;
@@ -732,6 +715,7 @@ PyObject* py_builder_install(PyObject*, PyObject* const* args, Py_ssize_t nargs)
         return nullptr;
     }
     Py_XSETREF(g_driver, Py_NewRef(args[0]));
+    Py_CLEAR(g_us_done);  // read again from the new globals at its first use
     Py_RETURN_NONE;
 }
 

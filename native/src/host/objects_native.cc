@@ -69,8 +69,7 @@ PyObject* g_damageable_cls = nullptr;  // DamageableObject (object_install)
 struct Names {
     PyObject *name, *display_name, *script, *keep, *property_set, *names, *event_flags,
         *default_flags, *info, *x, *y, *z, *as_tuple, *get_name, *get_object, *anchor,
-        *GROUP_CHANGED, *setdefault, *update, *discard, *add, *pop, *get, *values, *union_,
-        *GetObjID, *sets;
+        *GROUP_CHANGED, *sets;
 } n{};
 
 PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
@@ -105,19 +104,9 @@ int call_meth_void(PyObject* obj, const char* meth, std::initializer_list<PyObje
     return 0;
 }
 
-// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (method_table.h THE RULE;
-// checkpoint A sweep A8c-4): the C function of the first App class on
-// obj's MRO that declares `name`, else (none does: a test double) the
-// attribute. A patch or a subclass override is seen by Python callers only.
-// NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    PyObject* pyname = PyUnicode_InternFromString(name);
-    if (pyname == nullptr) return nullptr;
-    PyObject* r = method_table::call_native(obj, name, pyname, args.begin(),
-                                            static_cast<Py_ssize_t>(args.size()));
-    Py_DECREF(pyname);
-    return r;
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using method_table::ncall;
 
 // No keyword is accepted (the deleted methods took none by keyword where the
 // SDK passes none): TypeError naming the first.
@@ -197,8 +186,8 @@ cb::ObjectRow* rec(PyObject* self) {
             return nullptr;
         }
         // The family default the struct's 0.0 does not carry: object_init
-        // writes LIFETIME_UNSET, and 0.0 would read IsDying() == 1.
-        b->parked->_life_time = 1.0e30;  // objects.LIFETIME_UNSET
+        // writes the unset life time (1e30), and 0.0 would read IsDying() == 1.
+        b->parked->_life_time = 1.0e30;  // the "not set" life time
     }
     return b->parked;
 }
@@ -229,10 +218,8 @@ int refuse_off_main(PyObject* self, const char* method) {
     if (const char* dot = std::strrchr(method, '.')) method = dot + 1;
     PyObject* cls = PyType_GetName(Py_TYPE(self));
     if (cls == nullptr) return -1;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%U.%s: an object's record is written on the main thread only "
-                 "(the main thread); nothing was written",
-                 cls, method);
+    PyErr_Format(PyExc_RuntimeError, "%U.%s: off the main thread; nothing was written", cls,
+                 method);
     Py_DECREF(cls);
     return -1;
 }
@@ -1670,8 +1657,8 @@ PyObject* set_delete_me(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
     cb::ObjectRow* r = mrec(self, "SetDeleteMe");
     if (r == nullptr) return nullptr;
     r->members.delete_me = t != 0;
-    // The native DeleteMe roster's flag (set_index.on_delete_me), its C
-    // function (set_index.h; checkpoint A sweep A8c-3, H6).
+    // The native DeleteMe roster's flag, its C function (set_index.h;
+    // checkpoint A sweep A8c-3, H6).
     if (set_index::set_delete_me(self, t != 0) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -2870,7 +2857,7 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         r._splash_damage_radius = 0.0;
         r._dying = 0;
         r._dead = 0;
-        r._life_time = 1.0e30;  // objects.LIFETIME_UNSET
+        r._life_time = 1.0e30;  // the "not set" life time
     } else if (std::strcmp(kind, "ship") == 0) {
         r.members.hailable = true;  // ShipClass: hailable by default
         // ShipClass.__init__'s deleted `_articulation_leaf = None` and
@@ -3063,7 +3050,7 @@ PyObject* py_delete_me(PyObject*, PyObject* o) {
 }
 
 // object_mark_deleted(obj) / object_is_deleted(obj): THE GONE-OBJECT RULE's
-// mark (objects._mark_deleted): the record's obj_deleted.
+// mark (object_mark_gone): the record's obj_deleted.
 // object_main_only(obj, method): THE MAIN-THREAD RULE's check for a Python
 // door that will write `obj`'s record later in its body (the set doors:
 // their rename and broadcasts come first), so it refuses BEFORE its first
@@ -3243,7 +3230,7 @@ PyObject* py_damageable_by_id(PyObject*, PyObject* const* args, Py_ssize_t nargs
 // module they reached is called at the call, by module attribute (a patch
 // of a callee is seen).
 
-// _mark_deleted(obj): THE GONE-OBJECT RULE's one marker -- an ObjectClass's
+// object_mark_gone(obj): THE GONE-OBJECT RULE's one marker -- an ObjectClass's
 // record bit, any other object's `__dict__["_deleted"] = True` (one with no
 // `__dict__` is left alone). 0, or -1.
 int mark_gone(PyObject* obj) {
@@ -3291,7 +3278,7 @@ int is_real_ship(PyObject* o) {
     return t;
 }
 
-// _release_own_ids(obj): the object's own id, and a ship's subsystems'.
+// object_release_own_ids(obj): the object's own id, and a ship's subsystems'.
 int release_own_ids(PyObject* obj) {
     PyObject* ids_mod = PyImport_ImportModule("engine.core.ids");  // the import
     if (ids_mod == nullptr) return -1;
@@ -3328,9 +3315,9 @@ int release_own_ids(PyObject* obj) {
     return rc;
 }
 
-// _release_attached_ids(objs): what is part of one of `objs` and registered
-// on its own -- subsystems a re-run setup replaced (still naming the ship
-// through `_parent_ship`) and proximity checks anchored to it
+// object_release_attached_ids(objs): what is part of one of `objs` and
+// registered on its own -- subsystems a re-run setup replaced (still naming
+// the ship through `_parent_ship`) and proximity checks anchored to it
 // (`_anchor_obj`) -- in ONE scan of the strong table's copy.
 int release_attached_ids(PyObject* objs) {
     PyObject* gone = PySet_New(nullptr);
@@ -3784,14 +3771,7 @@ PyObject* py_row_capacity(PyObject*, PyObject* hv) {
 // checked first. TEST ONLY: a one-shot action, no state to clear -- a
 // vector with no spare capacity is a state production reaches by itself.
 PyObject* py_row_table_shrink(PyObject*, PyObject* hv) {
-    const int main = so::on_main_thread();
-    if (main < 0) return nullptr;
-    if (!main) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "combat_row_table_shrink: a row table is written on the main "
-                        "thread only; nothing was written");
-        return nullptr;
-    }
+    if (so::check_main("combat_row_table_shrink") < 0) return nullptr;
     long long h = 0;
     const int live = live_row(hv, &h);
     if (live < 0) return nullptr;
@@ -3811,14 +3791,7 @@ PyObject* py_set_iid(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "object_set_iid(obj_or_h, code)");
         return nullptr;
     }
-    const int main = so::on_main_thread();
-    if (main < 0) return nullptr;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "object_set_iid: off the main thread (the main thread only); nothing "
-                        "was written");
-        return nullptr;
-    }
+    if (so::check_main("object_set_iid") < 0) return nullptr;
     auto as_int64 = [](PyObject* v, const char* what, std::int64_t* out) {
         int overflow = 0;
         const long long x = PyLong_Check(v) ? PyLong_AsLongLongAndOverflow(v, &overflow) : 0;
@@ -4225,7 +4198,8 @@ PyMethodDef kDefs[] = {
      "DamageableObject_GetObjectByID(pSet, id): the registry's object, if a "
      "DamageableObject."},
     {"object_mark_gone", cxx_errors::meth<&py_mark_gone>(), METH_O,
-     "object_mark_gone(obj): THE GONE-OBJECT RULE's marker (objects._mark_deleted)."},
+     "object_mark_gone(obj): THE GONE-OBJECT RULE's marker (no Python name: the deleted "
+     "objects._mark_deleted)."},
     {"object_broadcast_deleted", cxx_errors::meth<&py_broadcast_deleted>(), METH_O,
      "object_broadcast_deleted(obj): ET_DELETE_OBJECT_PUBLIC, then forgotten "
      "(objects.broadcast_object_deleted)."},
@@ -4339,15 +4313,6 @@ int install(PyObject* module) {
         {&n.get_object, "GetObject"},
         {&n.anchor, "_anchor"},
         {&n.GROUP_CHANGED, "GROUP_CHANGED"},
-        {&n.setdefault, "setdefault"},
-        {&n.update, "update"},
-        {&n.discard, "discard"},
-        {&n.add, "add"},
-        {&n.pop, "pop"},
-        {&n.get, "get"},
-        {&n.values, "values"},
-        {&n.union_, "union"},
-        {&n.GetObjID, "GetObjID"},
         {&n.sets, "_sets"},
     };
     for (const auto& e : names)

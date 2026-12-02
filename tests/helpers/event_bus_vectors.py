@@ -28,6 +28,10 @@ project root>", in <fn>``, so a vector holds no checkout path and no
 line number of the harness (both arms ran the same harness file, so the
 differential never compared them as the bus's).
 
+A replay compares a result row's raise by its type and door, not its full
+message (tests/helpers/vector_outcome.py, slice 5V); a handler's own
+``("raise", handler, type, message)`` row and everything else exactly.
+
 REPLAY ONLY: with the oracle deleted there is no reference, so a recording
 run raises (a re-record needs Mark's consent). A TEST helper; our design
 throughout.
@@ -39,6 +43,7 @@ from pathlib import Path
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import event_bus_diff as diff
+from tests.helpers import vector_outcome
 
 EVENT_BUS = cv.path("event_bus_vectors.json.gz")
 FMT = "event_bus/1"
@@ -108,7 +113,8 @@ def case_names() -> set:
 def _hold(name, live, reference):
     cv.oracle_case(EVENT_BUS, name, FMT, lambda: canonical(live()),
                    None if reference is None else
-                   (lambda: canonical(reference())))
+                   (lambda: canonical(reference())),
+                   compare=vector_outcome.comparable_doc)
 
 
 def hold_seed(seed, reference=None) -> None:

@@ -112,9 +112,7 @@ PyObject* none_or(PyObject* o) { return Py_NewRef(o != nullptr ? o : Py_None); }
 
 int not_main(const char* what) {
     PyErr_Format(PyExc_RuntimeError,
-                 "FloatRangeWatcher.%s: a watcher is written on the main thread only "
-                 "(the main thread); nothing was written",
-                 what);
+                 "FloatRangeWatcher.%s: off the main thread; nothing was written", what);
     return -1;
 }
 
@@ -696,7 +694,8 @@ int update(PyObject* w, double new_value) {
     if (read_value(w, &old_value) < 0) return -1;
     if (owner && effect_drain::deferring()) {
         if (write_value(w, new_value) < 0) return -1;
-        // effect_queue.post(WATCH, self, old_value, new_value)
+        // The deleted effect_queue.post(WATCH, self, old_value, new_value):
+        // the WATCH entry appended natively.
         PyObject* o = PyFloat_FromDouble(old_value);
         PyObject* n = o != nullptr ? PyFloat_FromDouble(new_value) : nullptr;
         if (n == nullptr) {

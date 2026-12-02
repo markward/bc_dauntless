@@ -165,7 +165,7 @@ def test_an_off_main_write_is_refused_and_writes_nothing(call):
     t.start()
     t.join()
     assert len(errors) == 1, errors
-    assert "main thread only" in errors[0] and "nothing was written" in \
+    assert "off the main thread" in errors[0] and "nothing was written" in \
         errors[0]
     assert repr((sorted(_h.combat_dump(h).items()), ship.__dict__)) == before
 
@@ -318,3 +318,119 @@ def test_the_cloak_transition_is_written_natively():
     table = {(c, n) for c in ("CloakingSubsystem",)
              for n, _ in _h.method_table(c)}
     assert ("CloakingSubsystem", "_set_transition_duration") not in table
+
+
+def _retarget_scene(name):
+    """A hunter and two prey in one set, each prey with a phaser bank under
+    its phaser system (a lock two levels below the ship)."""
+    from engine.appc.subsystems import PhaserBank, WeaponSystem
+    from tests.helpers import sub_members as _sm
+    pSet = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pSet, name)
+    ships_ = {}
+    for n in ("Hunter", "A", "B"):
+        s = ShipClass_Create(n)
+        pSet.AddObjectToSet(s, n)
+        ships_[n] = s
+    for n in ("A", "B"):
+        system = WeaponSystem(n + " Phasers")
+        ships_[n].SetPhaserSystem(system)
+        bank = PhaserBank(n + " Bank")
+        system.AddChildSubsystem(bank)
+        ships_[n].shields = ShieldSubsystem(n + " Shields")
+        ships_[n].SetShieldSubsystem(ships_[n].shields)
+        # A mount off the origin, so GetTargetOffsetTG tells it from none.
+        _sm.put(ships_[n].shields, _position=App.TGPoint3(5.0, 6.0, 7.0))
+        ships_[n].bank = bank
+    return ships_
+
+
+def test_a_change_of_target_ship_drops_a_lock_on_the_old_ship():
+    """SetTarget by NAME (the SDK keyboard handlers' CycleTarget /
+    TargetNearest / TargetNextEnemy, and missions) to a DIFFERENT ship drops
+    a subsystem lock that is not on the new ship: the lock never survives
+    onto B. Cleared before ET_TARGET_WAS_CHANGED, so a handler sees it."""
+    s = _retarget_scene("RetargetSet")
+    hunter, a, b = s["Hunter"], s["A"], s["B"]
+    seen = []
+
+    def handler(obj, evt):
+        seen.append(hunter.GetTargetSubsystem())
+        obj.CallNextHandler(evt)
+
+    globals()["_retarget_handler"] = handler
+    hunter.AddPythonFuncHandlerForInstance(App.ET_TARGET_WAS_CHANGED,
+                                           __name__ + "._retarget_handler")
+    try:
+        hunter.SetTarget("A")
+        hunter.SetTargetSubsystem(a.shields)
+        off = hunter.GetTargetOffsetTG()
+        assert (off.x, off.y, off.z) == (5.0, 6.0, 7.0)
+        hunter.SetTarget("B")
+        assert hunter.GetTarget() is b
+        assert hunter.GetTargetSubsystem() is None
+        assert seen[-1] is None
+        off = hunter.GetTargetOffsetTG()
+        assert (off.x, off.y, off.z) == (0.0, 0.0, 0.0)
+        # The reticle draws no sub-target marker (A's mount on B).
+        from engine.ui.target_reticle import build_target_reticle
+        reticle = build_target_reticle(hunter)
+        assert reticle.visible and reticle.subtarget_pos is None
+        # A child lock (a bank under A's phaser system) is dropped too.
+        hunter.SetTarget("A")
+        hunter.SetTargetSubsystem(a.bank)
+        hunter.SetTarget(b)
+        assert hunter.GetTargetSubsystem() is None
+        # Through no target (SetTarget(None) leaves the lock to the player's
+        # reconcile): the next ship that is not the lock's drops it.
+        hunter.SetTarget("A")
+        hunter.SetTargetSubsystem(a.shields)
+        hunter.SetTarget(None)
+        hunter.SetTarget("B")
+        assert hunter.GetTargetSubsystem() is None
+    finally:
+        globals().pop("_retarget_handler", None)
+        App.g_kSetManager.DeleteSet("RetargetSet")
+
+
+def test_a_lock_on_the_same_or_the_new_target_is_kept():
+    """The same target again keeps the lock; a lock already on the NEW
+    target (the persistent restore's order is SetTarget then the lock, but
+    a script may lock first) is kept, a child subsystem included."""
+    s = _retarget_scene("RetargetKeepSet")
+    hunter, a, b = s["Hunter"], s["A"], s["B"]
+    try:
+        hunter.SetTarget("A")
+        hunter.SetTargetSubsystem(a.shields)
+        hunter.SetTarget("A")
+        assert hunter.GetTargetSubsystem() is a.shields
+        hunter.SetTargetSubsystem(b.shields)
+        hunter.SetTarget("B")
+        assert hunter.GetTargetSubsystem() is b.shields
+        hunter.SetTarget("A")
+        hunter.SetTargetSubsystem(b.bank)
+        hunter.SetTarget("B")
+        assert hunter.GetTargetSubsystem() is b.bank
+    finally:
+        App.g_kSetManager.DeleteSet("RetargetKeepSet")
+
+
+def test_a_lock_that_is_no_subsystem_is_dropped_by_any_ship_target():
+    """5M m-3: a lock that is no ShipSubsystem (held unrepresentable) has no
+    ship to be kept on (ships_native.cc lock_owner: None), so a change of
+    target to any ship, the same one included, drops it. SetTarget(None)
+    keeps it, as it keeps a subsystem lock."""
+    s = _retarget_scene("RetargetForeignSet")
+    hunter, a = s["Hunter"], s["A"]
+    lock = object()
+    try:
+        hunter.SetTarget("A")
+        hunter.SetTargetSubsystem(lock)
+        assert hunter.GetTargetSubsystem() is lock
+        hunter.SetTarget(None)
+        assert hunter.GetTargetSubsystem() is lock
+        hunter.SetTarget("A")
+        assert hunter.GetTarget() is a
+        assert hunter.GetTargetSubsystem() is None
+    finally:
+        App.g_kSetManager.DeleteSet("RetargetForeignSet")

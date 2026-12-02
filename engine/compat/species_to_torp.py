@@ -20,8 +20,6 @@ Installed from `engine.appc.sdk_overrides.on_sdk_module_exec` after the SDK
 
 import re
 
-QUALNAME = "Multiplayer.SpeciesToTorp"
-
 _CONSTANT = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 
 # Names already announced, so a tube firing every few seconds logs once.

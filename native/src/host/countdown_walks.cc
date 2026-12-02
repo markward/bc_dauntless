@@ -1,8 +1,9 @@
 // native/src/host/countdown_walks.cc -- the countdown walks' bindings
 // (countdown_walks.h): the three tables, the lifetime step, the rock skip
-// and the C calls they make (the expiry, the cascade's fire, the retire). Built with -ffp-contract=off
-// (DAUNTLESS_HOST_EXACT_FP_SOURCES): countdown_walks_core.h's `-= dt` and
-// compares, and the lifetime's `life -= dt`, compile here.
+// and the C calls they make (the expiry, the cascade's fire, the retire).
+// Built with -ffp-contract=off (DAUNTLESS_HOST_EXACT_FP_SOURCES):
+// countdown_walks_core.h's `-= dt` and compares, and the lifetime's
+// `life -= dt`, compile here.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

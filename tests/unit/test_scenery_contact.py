@@ -8,6 +8,7 @@ bubble's forward semi-axis is sqrt(3) = 1.732. The contact rock sits at
 (3 - 1.732 < 2), so the shielded fixture bounces at the bubble.
 """
 import App
+from tests.helpers import collision_twins
 from engine.appc import collision_state
 import pytest
 
@@ -126,7 +127,7 @@ def test_an_immobile_player_is_left_alone(player_moving_up, calls):
     immovable body (inv_mass 0) must never take the impulse, the push or
     _ke_damage (which asserts inv_sum > 0)."""
     player_moving_up.SetStatic(1)
-    collision_state.set_overlay(player_moving_up, TGPoint3(0.0, 6.0, 0.0))
+    collision_twins.set_overlay(player_moving_up, TGPoint3(0.0, 6.0, 0.0))
     assert sc.respond(player_moving_up, _contact()) is None
     assert calls == []
     assert collision_state.overlay(player_moving_up).y == 6.0

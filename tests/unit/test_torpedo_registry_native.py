@@ -82,7 +82,7 @@ def test_the_list_type_and_the_registry_functions_are_c():
     assert isinstance(projectiles._active, list)
     for name in ("register", "expire", "forget", "reset", "get_by_id",
                  "incoming_ids", "sized_torpedo_in", "_scan_reset",
-                 "_scan_mark_dirty", "_scan_rebuild"):
+                 "_scan_mark_dirty"):
         assert isinstance(getattr(projectiles, name),
                           types.BuiltinFunctionType), name
     assert isinstance(nc.torpedo_table_clear, types.BuiltinFunctionType)
@@ -102,7 +102,7 @@ def test_the_list_type_and_the_registry_functions_are_c():
 
 def test_an_append_and_a_removal_keep_both_tables_clean(scene):
     pset, src = scene
-    projectiles._scan_rebuild()
+    _h.torpedo_scan_rebuild()
     _h.torpedo_table_current()
     a = _torp(pset, src)
     b = _torp(pset, src)
@@ -127,7 +127,7 @@ def test_a_reshaping_mutation_marks_both_tables_dirty(scene, op):
     (the scan's groups with it), the K3 rows are KEPT, and the next read
     rebuilds them in list order."""
     pset, src = scene
-    projectiles._scan_rebuild()
+    _h.torpedo_scan_rebuild()
     a, b = _torp(pset, src), _torp(pset, src)
     _h.torpedo_table_current()
     rows = _probe()["k3_rows"]
@@ -234,7 +234,7 @@ def _off_main(fn):
 
 _ENTRY_POINTS = {
     "torpedo_scan_mark_dirty": lambda t, src: projectiles._scan_mark_dirty(),
-    "torpedo_scan_rebuild": lambda t, src: projectiles._scan_rebuild(),
+    "torpedo_scan_rebuild": lambda t, src: _h.torpedo_scan_rebuild(),
     "torpedo_incoming_ids": lambda t, src: projectiles.incoming_ids(
         src, 1.0, 0, False),
     "torpedo_table_mark_dirty": lambda t, src: _h.torpedo_table_mark_dirty(),
@@ -252,7 +252,7 @@ def test_a_registry_entry_point_is_refused_off_main_first(scene, name,
     written: the probe, the K3 handles, and no callout reached."""
     pset, src = scene
     t = _torp(pset, src)
-    projectiles._scan_rebuild()
+    _h.torpedo_scan_rebuild()
     _h.torpedo_table_current()
     if name == "torpedo_incoming_ids":
         projectiles._scan_mark_dirty()      # a query would rebuild it

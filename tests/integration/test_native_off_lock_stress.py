@@ -75,7 +75,6 @@ except ImportError:
     _h = None
 
 from engine import host_loop
-from engine.appc import collision_state
 from engine.appc import combat
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
@@ -175,9 +174,9 @@ class _Pusher:
         c = self.churn
         try:
             if self.field == "SetCollisionsOn":
-                collision_state.set_collisions_on(c.bystander, 1)
+                _h.coll_set_collisions_on(c.bystander, 1)
             else:
-                collision_state.set_collision_with(
+                _h.coll_set_collision_with(
                     c.bystander, PUSHER_PEER_ID, 1)
         except BaseException as e:
             c.failed.append((c.tick, self.field, repr(e)))

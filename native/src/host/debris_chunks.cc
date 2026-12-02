@@ -470,7 +470,7 @@ std::int64_t spawn_record(py::handle chunk, py::handle iid, py::handle origin_sh
     delete c->parked;
     c->parked = nullptr;
     st.set_chunk(key, r);
-    // register_chunk + set_disabled_ids(self, frozenset()): its state.
+    // register_chunk + an empty disabled-ids set: its state.
     st.state(cb::kCollChunk, key).disabled.clear();
     objects()[key] = py::reinterpret_borrow<py::object>(chunk).release().ptr();
     return key;
@@ -626,7 +626,7 @@ py::object spawn_from_parent_body(PyObject* iid, PyObject* origin, PyObject* cel
     r.render_scale = bc_model_scale * scale;
     const std::int64_t key =
         spawn_record(chunk, py::handle(iid), py::handle(origin), cells, r, py::none());
-    // collision_state.set_disabled_ids(chunk, frozenset((GetObjID(),))).
+    // The chunk's disabled ids = frozenset((GetObjID(),)).
     // GetObjID: the ONE C read (object_ids.h obj_id).
     PyObject* id_obj = dauntless::host::object_ids::obj_id(origin);
     if (id_obj == nullptr) throw py::error_already_set();
@@ -733,14 +733,7 @@ PyObject* set_translate_xyz(PyObject* self, PyObject* const* args,
                             Py_ssize_t nargs, PyObject* kwnames) {
     // AB-2 (checkpoint A sweep A10): the thread FIRST, before the
     // arguments are bound or converted and before the compute check.
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return nullptr;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "DebrisChunk.SetTranslateXYZ: off the main thread "
-                        "(the main thread); nothing was written");
-        return nullptr;
-    }
+    if (store_offmain::check_main("DebrisChunk.SetTranslateXYZ") < 0) return nullptr;
     static const char* const names[3] = {"x", "y", "z"};
     PyObject* v[3] = {nullptr, nullptr, nullptr};
     if (nargs > 3) {

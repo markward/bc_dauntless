@@ -249,7 +249,10 @@ PyObject* store_position_x(PyObject* x) {
 // reads in the same order (`self._xform`, the store) and the same sites
 // counted (store_read, point_doubles); the point's allocation is what is
 // saved. Anything else builds the point exactly as before (*point).
-int world_location_doubles(PyObject* self, double v[3], PyObject** point) {
+// world_location_read is the body without the point_doubles count: the
+// SIM pose read frames_rows.h's sim_world_location shares (one copy;
+// C runtime phase 2 hygiene T5-23).
+int world_location_read(PyObject* self, double v[3], PyObject** point) {
     *point = nullptr;
     PyObject* x = read_xform(self);
     if (x == nullptr) return -1;
@@ -265,7 +268,6 @@ int world_location_doubles(PyObject* self, double v[3], PyObject** point) {
             store_failed(e);
             return -1;
         }
-        fast_hit(kFastPointDoubles);
         v[0] = p[0];
         v[1] = p[1];
         v[2] = p[2];
@@ -273,6 +275,12 @@ int world_location_doubles(PyObject* self, double v[3], PyObject** point) {
     }
     *point = store_position_x(x);
     return *point != nullptr ? 0 : -1;
+}
+
+int world_location_doubles(PyObject* self, double v[3], PyObject** point) {
+    const int got = world_location_read(self, v, point);
+    if (got == 1) fast_hit(kFastPointDoubles);
+    return got;
 }
 
 namespace {

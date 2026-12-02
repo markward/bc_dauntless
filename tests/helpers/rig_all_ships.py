@@ -5,7 +5,7 @@ render push, pose_sink) runs for each while its parts swing."""
 import App
 
 from engine.appc import articulated_part, articulation
-from engine.appc.ship_iter import iter_non_rock_ships
+from tests.helpers.rosters import iter_non_rock_ships
 
 
 def rig_all_ships():

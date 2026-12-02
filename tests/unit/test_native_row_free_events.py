@@ -371,7 +371,8 @@ def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
     # Registration (C) sees another thread: THE main-thread test is
     # told no thread is the main one for exactly the constructor's
     # register call. The C init before it runs as on the main thread,
-    # so the object gets as far as its transform slot.
+    # so the object gets as far as its transform slot. Simulated: a real
+    # off-main construction refuses earlier, before the slot.
     from tests.helpers import main_thread
     real = nc.register
 
@@ -383,8 +384,7 @@ def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
             main_thread.restore()
     monkeypatch.setattr(nc, "register", register)
     with pytest.raises(RuntimeError,
-                       match=r"native_combat\.register\(MetaNebula, 'Object'\) "
-                             r"off the main thread"):
+                       match=r"^native_combat\.register: off the main thread"):
         MetaNebula()
     monkeypatch.undo()
     # No row was made: the next Object row still gets the probe's

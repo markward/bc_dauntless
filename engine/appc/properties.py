@@ -200,8 +200,8 @@ class RepairSubsystemProperty(PoweredSubsystemProperty):
 
 class WeaponSystemProperty(PoweredSubsystemProperty):
     """A weapon system template: its torpedo scripts by slot (slot 0's
-    launch resolved at SetTorpedoScript, native_combat.push_slot0_launch:
-    the SDK projectile module is imported), its firing chains (parsed from
+    launch resolved at SetTorpedoScript, launch_cache.h push_slot0: the
+    SDK projectile module is imported), its firing chains (parsed from
     the SDK's ``"<indices>;<label>;..."`` string; K1 reads them from the
     record) and AimedWeapon (property+0x51, default 0)."""
 

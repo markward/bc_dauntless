@@ -14,10 +14,8 @@
 #include <pybind11/stl.h>
 
 #include <cstdint>
-#include <optional>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "cxx_errors.h"
@@ -200,7 +198,8 @@ void install_dump(py::module_& m) {
                   // (Mirror::clear): its slot-0 launch module stays with it.
                   k1_launch_modules_clear(/*keep_properties=*/true);
               },
-              "Drop every row (tests only; rows normally live as long as their "
+              "Drop every row (tests only, through the test-only "
+              "native_combat._unconfigure; rows normally live as long as their "
               "Python object). A property template's record is not a row: it "
               "stays (mirror.h THE NATIVE PROPERTY OBJECT).");
         m.def("combat_epoch", [] { return cb::mirror().epoch(); });
@@ -282,8 +281,6 @@ void install_dump(py::module_& m) {
                     case cb::FieldType::Vec3: {
                         auto v = mi.get_fv(h, f);
                         if (v.empty()) d[n] = py::none();
-                        else if (v.size() == 4)  // point-or-none, state 2
-                            d[n] = py::make_tuple(v[0], v[1], v[2], v[3]);
                         else d[n] = py::make_tuple(v[0], v[1], v[2]);
                         break;
                     }

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import gc
 import sys
-import threading
 
 import pytest
 
@@ -38,6 +37,7 @@ from engine.appc import native_collisions as nco
 from engine.appc import native_combat as nc
 from tests.helpers import collision_diff as cd
 from tests.helpers import ship_members
+from tests.helpers import main_thread
 
 DT = cd.DT
 #: The twin's own message for the duck's shields (combat geometry).
@@ -424,13 +424,11 @@ def _refused_once():
 
 def test_the_reset_door_refuses_off_the_main_thread_first():
     got = _refused_once()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="^combat_coll_reset_refusals: "
                                                "off the main thread"):
             _h.combat_coll_reset_refusals()
-    finally:
-        _h.test_set_main_ident(None)
     assert _h.combat_coll_refusals() == got
     _h.combat_coll_reset_refusals()
     assert _h.combat_coll_refusals() == (0, {})
@@ -440,13 +438,11 @@ def test_the_reset_door_checks_the_thread_before_configure():
     """Armed first: a non-zero count the refused call would zero."""
     got = _refused_once()
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="^combat_coll_reset_refusals: "
                                                "off the main thread"):
             _h.combat_coll_reset_refusals()
-    finally:
-        _h.test_set_main_ident(None)
     assert _h.combat_coll_refusals() == got
 
 

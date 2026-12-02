@@ -48,10 +48,8 @@ def test_allow_mouse_input_flips_flag():
     top_window.reset_for_tests()
     tw = top_window.TopWindow_GetTopWindow()
     tw.AllowMouseInput(0)
-    assert top_window.mouse_input_enabled() is False
     assert tw.IsMouseInputAllowed() is False
     tw.AllowMouseInput(1)
-    assert top_window.mouse_input_enabled() is True
     assert tw.IsMouseInputAllowed() is True
 
 

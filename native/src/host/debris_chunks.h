@@ -146,7 +146,7 @@ int set_containing_set(PyObject* chunk, PyObject* s);
 // DebrisChunk (debris_chunk.DebrisChunk read at the call, made without its
 // Python __init__: `iid` into its dict, then chunk_spawn's record, render
 // scale engine.host_loop.BC_MODEL_SCALE x scale); the parent's GetObjID as
-// the chunk's one disabled id (collision_state.set_disabled_ids' store);
+// the chunk's one disabled id (the collision store's disabled ids);
 // the parent's GetContainingSet as the chunk's set. NEW chunk, or nullptr
 // with the error (no C++ exception leaves it).
 PyObject* spawn_from_parent(PyObject* iid, PyObject* origin_ship, PyObject* cells,

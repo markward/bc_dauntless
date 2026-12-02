@@ -135,7 +135,7 @@ def test_no_delay_spawn_unchanged(qb):
 def test_late_group_absent_then_arrives(qb):
     hl, controller, QB = qb
     import App
-    from engine.appc import warp_in_flash
+    import _dauntless_host as _h
     from engine.quickbattle import spawn
     plan = _plan([_ENEMY_A, _ENEMY_B])
     spawn.set_provider(lambda: plan)
@@ -151,11 +151,11 @@ def test_late_group_absent_then_arrives(qb):
     assert sorted(_ships(QB)) == ["Warbird-1"]
     p = _player()
     p_at_60 = p.GetWorldLocation()
-    flashes = warp_in_flash.spawned_count()
+    flashes = _h.warp_in_flash_spawned_count()
     _jump_to(t0 + 61.0)
     ships = _ships(QB)
     assert sorted(ships) == ["Galor-2", "Keldon-3", "Warbird-1"]
-    assert warp_in_flash.spawned_count() == flashes + 2
+    assert _h.warp_in_flash_spawned_count() == flashes + 2
     for name in ("Galor-2", "Keldon-3"):
         s = ships[name]
         assert s.GetObjID() in QB.g_kShips

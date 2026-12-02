@@ -137,7 +137,7 @@ def test_ship_without_cloak_is_untouched():
     session = _FakeSession({plain: 9})
     _push(r, session, player=None)
     assert r.visible[9] is True                   # no cloak reason: shown
-    assert hull_visibility.hidden_iids() == frozenset()
+    assert _h.hide_hidden_iids(()) == frozenset()
     assert r.cloak_ships == []
 
 

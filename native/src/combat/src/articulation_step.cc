@@ -334,10 +334,6 @@ ArtStepResult step(Mirror& m, int64_t h, double dt) {
     const Rig* rig = m.rig(o->art_leaf);
     if (!rig) return res;                    // rigless
     const ArtShipState& cur = o->art;
-    if (cur.unrepresentable) {
-        res.refusal = static_cast<int32_t>(ArtRefusal::STATE);
-        return res;
-    }
     const int64_t forced = m.globals().art_dev_override;
     const int32_t state = (forced >= 0 && forced < kArtStates)
                               ? static_cast<int32_t>(forced)

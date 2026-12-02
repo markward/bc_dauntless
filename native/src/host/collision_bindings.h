@@ -21,7 +21,8 @@
 // held, as before.
 //
 // Global: file-private in host_bindings.cc until the Task 3 split; external
-// now (Task 5 narrows it).
+// since, on purpose: another file uses each name declared here (Task 5 slice
+// 5O kept it all).
 extern std::vector<dauntless::combat::RosterEntry> g_coll_roster;
 extern bool g_coll_roster_held;
 

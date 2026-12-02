@@ -88,9 +88,12 @@ def test_every_c_main_thread_test_reads_the_one_ident(monkeypatch):
     """The four families' helpers (the store's, the AI walk's, the
     articulation door's, the set index's) all follow the seam at once."""
     main_thread.off_main(monkeypatch)
-    with pytest.raises(RuntimeError, match=r"off the main thread \(the main thread\)"):
+    with pytest.raises(RuntimeError, match="^transform_alloc: off the main thread; "
+                                           "nothing was written$"):
         _h.transform_alloc()
-    with pytest.raises(RuntimeError, match="main thread only"):
+    with pytest.raises(RuntimeError, match="^aitree: off the main thread; "
+                                           "nothing was written$"):
         _h.aitree_tick_all(0.0, {})
-    with pytest.raises(RuntimeError, match="main thread only"):
+    with pytest.raises(RuntimeError, match="^art_rig_reset: off the main thread; "
+                                           "nothing was written$"):
         _h.art_rig_reset()

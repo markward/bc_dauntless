@@ -2075,18 +2075,11 @@ def _clip_duration(renderer, rel_path) -> float:
 
 
 # v1 ship-gate selections — Task 25 pins these from the pick_*.py scan results.
-SHIP_GATE_MISSION = "Custom.Tutorial.Episode.M2Objects.M2Objects"
 DEFAULT_TEXTURE_SEARCH = "data/Models/SharedTextures/FedShips/High"
 DEFAULT_PLANET_TEXTURE_SEARCH = "data/Models/Environment"
 
-# Bridge geometry (PoC: hardcoded DBridge for all ships).
-# On-disk casing is "Dbridge.NIF" — MissionLib references it as
-# "DBridge.nif" but most modern filesystems are case-insensitive; we
-# match the on-disk casing so this works on case-sensitive volumes too.
-DBRIDGE_NIF_REL = "data/Models/Sets/DBridge/Dbridge.NIF"
+# The viewscreen set's texture fallback (DBridge's).
 DBRIDGE_TEX_REL = "data/Models/Sets/DBridge/High"
-EBRIDGE_NIF_REL = "data/Models/Sets/EBridge/EBridge.nif"
-EBRIDGE_TEX_REL = "data/Models/Sets/EBridge/High"
 
 # Bridge geometry renders at world identity: the bridge pass camera works in
 # bridge-local frame, so the bridge's world position is irrelevant.
@@ -4658,11 +4651,7 @@ def _aggregate_suns() -> list:
     return aggregate_suns_for_renderer(_paths.game_root(), _live_sets())
 
 
-# ── Warp-VFX (Stage 2) host helpers: sun dim + cinematic ship turn ──────────
-
-# Fraction of a sun's radius removed at peak streak (streak_intensity == 1.0).
-# 0.7 -> suns shrink to 30% radius at the tunnel's brightest. Tunable.
-_WARP_SUN_DIM = 0.7
+# ── Warp-VFX (Stage 2) host helpers: cinematic ship turn ────────────────────
 
 # Warp ship-speed profile (see engine/warp_vfx.ship_speed for the envelope):
 #   * cruise at impulse level _WARP_ALIGN_IMPULSE_LEVEL while aligning,
@@ -4742,27 +4731,6 @@ def _nebula_clump_rate(neb) -> float:
     such a nebula, counted, so it does no damage; review L1)."""
     damage = neb.GetDamage()
     return 0.0 if damage is None else damage[0]
-
-
-def _dim_suns(suns, streak):
-    """Shrink sun radius/corona_radius by (1 - DIM*streak) for the warp dim.
-
-    The sun render descriptor (engine/appc/planet.aggregate_suns_for_renderer)
-    carries no brightness field; sun_pass scales apparent brightness with the
-    on-screen radius, so radius is the only available dim lever. Returns new
-    dicts (never mutates the aggregated descriptors)."""
-    scale = 1.0 - _WARP_SUN_DIM * float(streak)
-    if scale < 0.0:
-        scale = 0.0
-    out = []
-    for s in suns:
-        d = dict(s)
-        if "radius" in d:
-            d["radius"] = d["radius"] * scale
-        if "corona_radius" in d:
-            d["corona_radius"] = d["corona_radius"] * scale
-        out.append(d)
-    return out
 
 
 def _warp_apply_turn(player, frac, heading):
@@ -5735,10 +5703,6 @@ def _resolve_active_set(player):
     return None
 
 
-# Back-compat alias — existing lighting tests reference this name.
-_resolve_active_lighting_set = _resolve_active_set
-
-
 def _aggregate_lights(pSet, player=None):
     """Thin wrapper over engine.appc.lights.aggregate_for_renderer that
     plugs in this module's DEFAULT_AMBIENT / DEFAULT_DIRECTIONALS. Kept
@@ -5926,13 +5890,6 @@ def _seed_ship_radius(ship, extent: float, sphere_radius: float) -> None:
         ship.SetRadius(r * BC_MODEL_SCALE)
     except Exception as _e:
         dev_mode.log_swallowed("realize ship.SetRadius fallback", _e)
-
-
-def _rot_determinant(rot) -> float:
-    """3x3 determinant of a row-major BC TGMatrix3."""
-    return (rot.m00 * (rot.m11*rot.m22 - rot.m12*rot.m21)
-          - rot.m01 * (rot.m10*rot.m22 - rot.m12*rot.m20)
-          + rot.m02 * (rot.m10*rot.m21 - rot.m11*rot.m20))
 
 
 def _world_matrix_from(loc, rot, s: float) -> list:
@@ -6236,7 +6193,7 @@ def _cache_ship_hull_pieces(ship, handle, r_, iid=None) -> None:
     ONE helper for BOTH realize sites (realize_set_objects and
     _MissionLoader._realize_session). Live 2026-09-21 the second site had
     never called this: every ship realized through the mission controller
-    collided as a 2x-inflated whole-body sphere (hull_piece_count == 0),
+    collided as a 2x-inflated whole-body sphere (no cached pieces),
     so collision scuffs were zero-energy sphere kisses.
 
     Called DIRECTLY, not through a getattr guard. model_bounds is in
@@ -9707,8 +9664,8 @@ def _sync_ship_articulation(session, ship, iid) -> None:
             # share one map). Re-posing it here would overwrite the hide with
             # a live matrix -- the wing would snap back onto the hull and
             # animate with the rest, and a subsequent identity push would
-            # erase the hide for good. See part_severance.sever /
-            # part_detach_render.
+            # erase the hide for good. See the severance's sever
+            # (breakup_native.h) / part_detach_render.
             continue
         # The rig is authored in SHIP units (shared with articulation's
         # derived per-part boxes and subsystem mounts); the binding works in
@@ -10066,21 +10023,6 @@ def _drive_star_map(star_map_panel, framebuffer_size, cef_view_h) -> None:
     host_io.starmap_set_camera(_cam.eye(), _cam.target, _cam.up(),
                                _cam.fov_y_rad, _cam.near, _cam.far)
     host_io.starmap_set_scene(*_starmap_buffers(star_map_panel.scene))
-
-
-def engage_warp(button, controller) -> None:
-    """Helm "Warp" click -> run the warp spine. Module scope so it is testable.
-
-    Thin wrapper over engine.appc.warp_button.engage — that module is now the
-    single body shared by this direct call and the ET_WARP_BUTTON_PRESSED
-    engine step (warp_button.engine_warp_step), see spec §1. `controller` is
-    unused: the player fallback it used to supply
-    (`controller.session.player`) is now `engine.appc.warp._player_hook`,
-    configured in `run()` by the same `configure_warp_hooks(current_player=...)`
-    call that wires the render hooks — confirmed still wired there.
-    """
-    from engine.appc import warp_button
-    warp_button.engage(button)
 
 
 def record_course_selection(module) -> None:
@@ -11134,7 +11076,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # BC's warp FSM (dewarp transitions + warp-in slides) advances
         # on game time inside GameLoop.tick (warp_state.tick_warp_states),
         # which runs above, before collisions: a ship in warp is
-        # non-collidable (collisions._collisions_enabled), so a dewarp
+        # non-collidable (the collision step's warping gate), so a dewarp
         # that completes this frame is collidable THIS frame, not next.
         # sync_flythrough is the leak guard — once the warp animator is
         # inactive the flythrough ship cannot still read as warping,
@@ -11385,7 +11327,7 @@ def run(mission_name: Optional[str] = None,
     Mission resolution: an explicit ``mission_name`` argument loads that single
     mission (byte-for-byte the existing path); with no mission name the host
     boots the REAL SDK QuickBattle entry cascade to an auto-started player-only
-    battle. ``SHIP_GATE_MISSION`` is still available to callers that pass it.
+    battle.
 
     Debug knobs (env vars):
       OPEN_STBC_HOST_HEADLESS=1     — hide the window (used by tests).
@@ -11401,8 +11343,7 @@ def run(mission_name: Optional[str] = None,
     # No mission name => boot the REAL SDK QuickBattle entry cascade (auto-start
     # player-only battle). A caller that passes an explicit mission_name (the
     # test harness, dev mission picker, every existing mission) keeps the
-    # single-mission path byte-for-byte. SHIP_GATE_MISSION stays available for
-    # callers that want it explicitly.
+    # single-mission path byte-for-byte.
     # DAUNTLESS_MISSION picks the boot mission when the caller passed none.
     # dauntless.exe's main() calls run() with no arguments, so without this
     # there is no way to launch the binary into anything but QuickBattle --

@@ -337,7 +337,6 @@ def test_the_gate_off_the_main_thread_is_refused_and_counts_nothing(
     thread FIRST (Ruling CPA-53): off the main thread it refuses before a
     row is resolved, so not even a row-less target is counted. The twin on
     the main thread is the test above."""
-    import threading
     from engine.appc import sensor_detection as sd
     scene = one_fire()
     if target == "rowless":
@@ -349,7 +348,7 @@ def test_the_gate_off_the_main_thread_is_refused_and_counts_nothing(
     sd.reset_counts()
     before = state()
     with monkeypatch.context() as mp:
-        main_thread.name_main(mp, threading.get_ident() + 1)
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError) as e:
             scene.update(1)
     assert str(e.value).startswith("sensor_can_detect:"), e.value
@@ -432,7 +431,6 @@ def test_the_gate_without_a_ship_off_the_main_thread_counts_nothing(
     its own, made before its count (Ruling CPA-53): off the main thread it
     refuses, `target_visible_native` and bTargetVisible untouched. The twin
     on the main thread writes 1 and counts one native answer."""
-    import threading
     out = {}
     for off_main in (True, False):
         scene = one_fire()
@@ -441,7 +439,7 @@ def test_the_gate_without_a_ship_off_the_main_thread_counts_nothing(
         assert before[1] == 0
         if off_main:
             with monkeypatch.context() as mp:
-                main_thread.name_main(mp, threading.get_ident() + 1)
+                main_thread.off_main(mp)
                 with pytest.raises(RuntimeError) as e:
                     scene.update(1)
             assert str(e.value).startswith("fire_target_visible_gate:"), e.value

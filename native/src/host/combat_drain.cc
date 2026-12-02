@@ -60,16 +60,9 @@ constexpr const char* kSiteNames[] = {"binding", "k1_entry", "k2", "k0", "k3"};
 static_assert(sizeof(kSiteNames) / sizeof(kSiteNames[0]) ==
               static_cast<std::size_t>(Site::kCount));
 
-// THE MAIN-THREAD RULE's refusal (the deleted Python refusal's text).
+// THE MAIN-THREAD RULE (combat_drain.h): store_offmain::check_main's refusal, thrown.
 void main_only(const char* door) {
-    const int main = so::on_main_thread();
-    if (main < 0) throw py::error_already_set();
-    if (main == 0) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "%s: off the main thread (the main thread only); nothing was written",
-                     door);
-        throw py::error_already_set();
-    }
+    if (so::check_main(door) < 0) throw py::error_already_set();
 }
 
 // _warn_pending_frees(count): THE ONCE TABLE's log_once("pending_frees",

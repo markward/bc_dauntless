@@ -233,7 +233,7 @@ def load_cases(target: Path) -> dict:
 
 
 def oracle_case(target: Path, name: str, fmt: str, live,
-                reference=None) -> None:
+                reference=None, *, compare=None) -> None:
     """Hold today's run of case `name` to its recorded trace.
 
     `live()`: today's C run, canonical (built with :func:`norm` /
@@ -249,7 +249,10 @@ def oracle_case(target: Path, name: str, fmt: str, live,
 
     Replay: the stored case's text must equal ``dumps(canon(live()))``; a
     missing file or case, or another `fmt`, FAILS (never skips). The
-    reference is never called."""
+    reference is never called. `compare` (replay only): applied to BOTH
+    the stored case and today's run before the text compare
+    (tests/helpers/vector_outcome.py ``comparable_doc``: a raise by its
+    type and door); a recording ignores it."""
     if recording(target):
         if reference is None:
             raise AssertionError(
@@ -286,8 +289,11 @@ def oracle_case(target: Path, name: str, fmt: str, live,
     if name not in cases:
         raise AssertionError("%s has no case %r: record it with its "
                              "recorder's --record" % (target.name, name))
-    _compare_text("%s case %s" % (target.name, name), dumps(cases[name]),
-                  dumps(canon(live())))
+    stored, got = cases[name], canon(live())
+    if compare is not None:
+        stored, got = compare(stored), compare(got)
+    _compare_text("%s case %s" % (target.name, name), dumps(stored),
+                  dumps(got))
 
 
 # ── ONE STREAM OF ANSWERS PER TEST (rule (b): ``want`` from the vector) ────

@@ -36,6 +36,7 @@ import struct
 
 from tests.helpers import beam_vectors as bv
 from tests.helpers import contract_vectors as cv
+from tests.helpers import vector_outcome
 
 _STACK: list = []
 
@@ -74,14 +75,33 @@ def want(label: str, fn=None, subst=(), ids=None):
              else (lambda: canon(fn(), subst=subst, ids=ids)))
 
 
-def hold(label: str, got, fn=None, subst=(), ids=None, where=None):
+def hold(label: str, got, fn=None, subst=(), ids=None, where=None,
+         compare=None):
     """Today's C outcome `got` held to the recorded answer (:func:`want`):
-    both canonical, equal. Returns the recorded answer."""
+    both canonical, equal as compared (:func:`comparable`; then the test's
+    own `compare`, for an error its place alone names, on both sides).
+    Returns the recorded answer."""
     expected = want(label, fn, subst=subst, ids=ids)
     actual = canon(got, subst=subst, ids=ids)
-    assert actual == expected, ("%s (%r):\n  C:        %r\n  recorded: %r"
-                                % (label, where, actual, expected))
+    a, e = comparable(actual), comparable(expected)
+    if compare is not None:
+        a, e = compare(a), compare(e)
+    assert a == e, ("%s (%r):\n  C:        %r\n  recorded: %r"
+                    % (label, where, actual, expected))
     return expected
+
+
+def comparable(answer):
+    """A canonical answer as a replay compares it: a stored error by its
+    type and door (tests/helpers/vector_outcome.py ``comparable_doc``)."""
+    return vector_outcome.comparable_doc(answer)
+
+
+def same(got, expected, subst=(), ids=None) -> bool:
+    """Whether today's outcome `got` (made canonical here) is the recorded
+    answer `expected` as compared (:func:`comparable`)."""
+    return comparable(canon(got, subst=subst, ids=ids)) == comparable(
+        expected)
 
 
 def plain(v):

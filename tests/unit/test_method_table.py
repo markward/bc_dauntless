@@ -996,7 +996,6 @@ def _public_tgobject_names():
 
 
 def test_the_property_bag_masks_every_public_tgobject_name():
-    from engine.appc import properties
     from engine.appc.properties import TGModelProperty
     own = vars(TGModelProperty)
     masked = {n for n, v in own.items()
@@ -1009,7 +1008,6 @@ def test_the_property_bag_masks_every_public_tgobject_name():
 
 @pytest.mark.mutates_engine_classes
 def test_a_name_installed_on_tgobject_later_is_masked_too(monkeypatch):
-    from engine.appc import properties
     from engine.appc.properties import ShieldProperty, TGModelProperty
     from engine.core.ids import TGObject
     assert "GetDelay" not in vars(TGObject)

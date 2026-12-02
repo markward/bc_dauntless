@@ -42,7 +42,6 @@ namespace kd = dauntless::host::kernel_drivers;
 
 using ks::borrow;
 using ks::call;
-using ks::global;
 using ks::own;
 using ks::Ref;
 
@@ -92,16 +91,9 @@ State& st() {
     return *s;
 }
 
-// THE MAIN-THREAD RULE (part_slots.h): the deleted Python refusal's text.
+// THE MAIN-THREAD RULE (part_slots.h): store_offmain::check_main's refusal, thrown.
 void main_only(const char* door) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) throw py::error_already_set();
-    if (main == 0) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "%s: off the main thread (the main thread only); nothing was written",
-                     door);
-        throw py::error_already_set();
-    }
+    if (dauntless::host::store_offmain::check_main(door) < 0) throw py::error_already_set();
 }
 
 // What `wr` refers to now: a NEW reference, or a null Ref (dead). No
@@ -532,7 +524,7 @@ bool push_pose_table(PyObject* ship, std::int64_t h, int flag, PyObject* names_i
 // push_posed_parts(ship): the row's has_posed_parts flag, then (the row
 // still there) its pose table.
 void push_posed(PyObject* ship) {
-    main_only("push_posed_parts");
+    main_only("part_push_posed");
     const std::int64_t h = dauntless::host::native_base::handle_of(ship);
     if (h < 0) return;
     const int flag = posed_flag(ship);
@@ -661,7 +653,7 @@ std::optional<Py_ssize_t> part_slot(PyObject* leaf, PyObject* names, PyObject* s
 // stamped with the generation, the pose table pushed with the SAME
 // posed_part_names call (R11). Only for a ship whose leaf is cached (R5).
 void resolve(PyObject* ship) {
-    main_only("resolve_part_slots");
+    main_only("part_resolve");
     const std::int64_t h = dauntless::host::native_base::handle_of(ship);
     Ref leaf = leaf_known(ship);
     if (h < 0 || leaf.p == nullptr) {
@@ -718,7 +710,7 @@ void resolve(PyObject* ship) {
 // "parts.resolve" when one is armed (TEST ONLY: kernel_drivers.h THE
 // DRIVER HOOKS; fn(ship) in place of the resolution).
 void resolve_stale(PyObject* ships) {
-    main_only("resolve_stale_part_slots");
+    main_only("part_resolve_stale");
     if (!any_stale()) return;
     Ref seq = PyList_CheckExact(ships) || PyTuple_CheckExact(ships)
                   ? borrow(ships)
@@ -776,7 +768,7 @@ std::vector<std::int64_t> mount_order(PyObject* ship) {
 // dropped, then a bump (the attached subsystem may have come from another
 // ship).
 void push_mount_order(PyObject* ship) {
-    main_only("push_mount_order");
+    main_only("part_push_mount_order");
     const std::int64_t h = dauntless::host::native_base::handle_of(ship);
     if (h < 0 || !cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Object))) return;
     std::vector<std::int64_t> order = mount_order(ship);
@@ -793,7 +785,7 @@ void push_mount_order(PyObject* ship) {
 // ship.__dict__.get("_parts_detached") or ()`; `[str(n) for n in names]`,
 // [] on a TypeError; the row write.
 void push_art_detached(PyObject* ship) {
-    main_only("push_art_detached");
+    main_only("part_push_art_detached");
     st().art_detached_pushes += 1;
     const std::int64_t h = dauntless::host::native_base::handle_of(ship);
     if (h < 0 || !cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Object))) return;
@@ -876,7 +868,7 @@ int as_c(F&& f) {
 }  // namespace
 
 void bump() {
-    main_only("bump_part_gen");
+    main_only("part_bump_gen");
     bump_body();
 }
 

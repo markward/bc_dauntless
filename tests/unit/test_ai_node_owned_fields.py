@@ -252,11 +252,10 @@ def test_the_walk_off_the_main_thread_raises_and_writes_nothing(
     writes owned fields straight into the rows, so every walk entry refuses
     a thread other than the main thread with RuntimeError
     before anything is walked or written (aitree.cc require_main_walk)."""
-    import threading
     from engine.appc import ai_driver
     root, pre, seq, leaf = _stock_tree()
     ai_driver.tick_ai(root, 0.0)
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+    main_thread.off_main(monkeypatch)
     before = _owned_counts()
     with pytest.raises(RuntimeError, match="main thread"):
         ai_driver.tick_ai(root, 1.0)

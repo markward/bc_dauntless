@@ -1,5 +1,6 @@
 """kind:native (shock_ring -> procedural shockwave) and kind:none
 (spec 2026-10-16 §7.5)."""
+import _dauntless_host as _h
 import App
 from engine.appc import particles as P
 from engine.appc import shockwaves
@@ -28,7 +29,7 @@ def test_native_ring_spawns_a_tinted_shockwave_not_an_emitter():
     ship = App.ShipClass_Create("Nova")
     ship.SetTranslateXYZ(10.0, 0.0, 0.0)
     P.EffectAction_Create(_ring_controller(ship)).Start()
-    assert P.active_count() == 0
+    assert _h.particles_active_count() == 0
     (sw,) = shockwaves.render_data()
     assert sw["max_radius"] == 12.0
     assert abs(sw["lifetime"] - 64 / 15.0) < 1e-9
@@ -43,7 +44,7 @@ def test_none_kind_never_emits():
     c = P.AnimTSParticleController_Create()
     c.CreateTarget(BLANK)
     P.EffectAction_Create(c).Start()
-    assert P.active_count() == 0
+    assert _h.particles_active_count() == 0
 
 
 def test_unknown_native_effect_logs_once_per_name(capsys):
@@ -56,7 +57,7 @@ def test_unknown_native_effect_logs_once_per_name(capsys):
     err = capsys.readouterr().err
     assert err.count("plasma_arc") == 1
     assert err.count("other_thing") == 1
-    assert P.active_count() == 0
+    assert _h.particles_active_count() == 0
 
 
 def test_default_tint_is_white():

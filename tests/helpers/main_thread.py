@@ -6,9 +6,23 @@ seam `test_set_main_ident`, which every C and Python main-thread test
 follows at once. tests/helpers/in_flight.py TEST_SEAMS restores it between
 tests whatever a test leaves.
 """
+import re
 import threading
 
 import _dauntless_host as _h
+
+# THE OFF-MAIN REFUSAL's one shape (C runtime phase 2 hygiene, Task 5 slice
+# 5H): every door that refuses a call off the main thread raises
+# RuntimeError "<door>: off the main thread; nothing was written", the door
+# first. REFUSAL matches any door's (the ratchet's); refusal(door) is the
+# `match=` of one door's.
+_SHAPE = ": off the main thread; nothing was written"
+REFUSAL = re.compile(r"^(?P<door>.+)%s$" % re.escape(_SHAPE))
+
+
+def refusal(door: str) -> str:
+    """`door`'s off-main refusal, as a pytest.raises `match=`."""
+    return r"^%s%s$" % (re.escape(door), re.escape(_SHAPE))
 
 
 def restore() -> None:

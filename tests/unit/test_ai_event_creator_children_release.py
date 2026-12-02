@@ -21,6 +21,7 @@ reaches (the graft guard) is kept, children included.
 
 The trees come from ``tests/helpers/sdk_ai_world.py``; no mission boots.
 """
+import _dauntless_host as _h
 import gc
 import sys
 import weakref
@@ -154,7 +155,7 @@ def _release(ship, how):
         ship.ClearAI()
     else:
         ship_death.reset()
-        ship_death._mark_dead(ship)
+        _h.death_mark_dead(ship)
 
 
 @pytest.mark.parametrize("how", ["SetAI", "ClearAI()", "death"])

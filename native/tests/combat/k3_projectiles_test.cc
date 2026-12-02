@@ -946,21 +946,8 @@ TEST(K3Projectiles, BeginRefusesPerTorpedoAndPerShip) {
         w.k.end();
         EXPECT_EQ(w.refused(), (std::map<std::string, int64_t>{{"table", 1}}));
     }
-    {
-        World w;  // an unrepresentable row: not stepped
-        const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0});
-        w.m.torpedoes().set_unrepresentable(t, TorpField::_ttl);
-        healthy(w);
-        w.begin();
-        const K3Record r = w.done();
-        hit_u(w, r);
-        EXPECT_FALSE(w.wrote(r, t));
-        EXPECT_EQ(w.pos(t), (Vec3{0, 0, 0}));
-        EXPECT_EQ(w.row(t).age, 0.0);
-        w.k.end();
-        EXPECT_EQ(w.refused(),
-                  (std::map<std::string, int64_t>{{"unrepresentable", 1}}));
-    }
+    // (An unrepresentable row's case went in Task 5 slice 5G with the
+    // row's bits: no writer set them.)
     {
         World w;  // the target's row dropped (-2): flies on, no hit test
         const int64_t y = w.ship("Y", 0, 100, 0);

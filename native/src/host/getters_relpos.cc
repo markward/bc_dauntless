@@ -297,13 +297,6 @@ const RelposConsts* relpos_consts() {
     return c.get();
 }
 
-
-}  // namespace
-
-TypeVerdicts g_loc_verdicts{};
-namespace {
-
-
 // A point the body reads: its doubles where provable, else (or also) the
 // object.
 struct Pt {

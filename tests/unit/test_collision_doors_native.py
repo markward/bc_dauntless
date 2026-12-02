@@ -1,8 +1,8 @@
 """The SDK collision doors are C, and their off-main records TYPED (T20 slice
 20-J, Ruling CPA-83; native/src/host/collision_doors.h, offmain_queue.h).
 
-SetCollisionsOn and EnableCollisionsWith (DamageableObject's, collision_
-state's set_collisions_on / set_collision_with) write the collision store
+SetCollisionsOn and EnableCollisionsWith (DamageableObject's; the bindings
+coll_set_collisions_on / coll_set_collision_with) write the collision store
 through C writers with C supersede counts. Off the main thread each QUEUES
 FIRST a typed record of THE OFF-MAIN QUEUE ("SetCollisionsOn" /
 "EnableCollisionsWith"), held weakly, applied by the main thread's drain
@@ -83,9 +83,7 @@ def _offmain(monkeypatch, fn):
 
 # ── The doors are C ──────────────────────────────────────────────────────────
 
-def test_the_python_writers_are_the_c_doors():
-    assert collision_state.set_collisions_on is _h.coll_set_collisions_on
-    assert collision_state.set_collision_with is _h.coll_set_collision_with
+def test_no_python_writer_is_left_beside_the_c_doors():
     for name in ("_MAIN_WRITES", "_main_writes", "_count_main_write",
                  "_set_on", "_set_on_at_drain", "_write_on", "_set_with",
                  "_set_with_at_drain", "_write_with"):
@@ -127,8 +125,8 @@ def test_the_door_checks_the_thread_before_configure(monkeypatch):
     after (no read of the mirror is needed to record it). Both doors."""
     a, b = _pair()
     nc._unconfigure()
-    _offmain(monkeypatch, lambda: collision_state.set_collisions_on(a, 0))
-    _offmain(monkeypatch, lambda: collision_state.set_collision_with(
+    _offmain(monkeypatch, lambda: _h.coll_set_collisions_on(a, 0))
+    _offmain(monkeypatch, lambda: _h.coll_set_collision_with(
         a, b.GetObjID(), 0))
     assert _h.offmain_pending() == [(a, "SetCollisionsOn"),
                                    (a, "EnableCollisionsWith")]
@@ -149,13 +147,13 @@ def test_the_peer_id_is_converted_at_the_call_on_any_thread(monkeypatch):
     for peer in ("x", 1.5):
         with pytest.raises(TypeError):
             _offmain(monkeypatch,
-                     lambda: collision_state.set_collision_with(a, peer, 0))
+                     lambda: _h.coll_set_collision_with(a, peer, 0))
     with pytest.raises(OverflowError):
         _offmain(monkeypatch,
-                 lambda: collision_state.set_collision_with(a, 1 << 80, 0))
+                 lambda: _h.coll_set_collision_with(a, 1 << 80, 0))
     assert _h.offmain_pending() == []
     _offmain(monkeypatch,
-             lambda: collision_state.set_collision_with(a, _Index(), 0))
+             lambda: _h.coll_set_collision_with(a, _Index(), 0))
     assert ran == [threading.get_ident()]
     assert _h.offmain_pending() == [(a, "EnableCollisionsWith")]
     nc.drain()
@@ -166,14 +164,14 @@ def test_an_object_no_weak_reference_can_hold_is_refused_off_main(
         monkeypatch):
     with pytest.raises(TypeError):
         _offmain(monkeypatch,
-                 lambda: collision_state.set_collisions_on(object(), 0))
+                 lambda: _h.coll_set_collisions_on(object(), 0))
     assert _h.offmain_pending() == []
 
 
 def test_a_none_object_is_never_queued_it_is_refused(monkeypatch):
     keyless = collision_state.refusals()["keyless"]
     _offmain(monkeypatch,
-             lambda: collision_state.set_collisions_on(None, 0))
+             lambda: _h.coll_set_collisions_on(None, 0))
     assert _h.offmain_pending() == []
     assert collision_state.refusals()["keyless"] == keyless + 1
 
@@ -184,7 +182,7 @@ def test_a_none_object_pair_mask_is_never_queued_it_is_refused(
     keyless = collision_state.refusals()["keyless"]
 
     def call():
-        collision_state.set_collision_with(None, 7, 0)
+        _h.coll_set_collision_with(None, 7, 0)
     if off_main:
         _offmain(monkeypatch, call)
     else:
@@ -199,7 +197,7 @@ def test_the_record_holds_its_owner_weakly(monkeypatch):
     seen = _observe()
     obj = ObjectClass()
     k = collision_state.key_of(obj)
-    _offmain(monkeypatch, lambda: collision_state.set_collisions_on(obj, 0))
+    _offmain(monkeypatch, lambda: _h.coll_set_collisions_on(obj, 0))
     ids.unregister(obj.GetObjID())
     del obj
     gc.collect()
@@ -322,13 +320,13 @@ def test_a_raising_value_counts_nothing(monkeypatch, door):
     if door == "on":
         _offmain(monkeypatch, lambda: a.SetCollisionsOn(0))
         with pytest.raises(ValueError):
-            collision_state.set_collisions_on(a, _Raising())
+            _h.coll_set_collisions_on(a, _Raising())
         nc.drain()
         assert _state(a)[4] is False
     else:
         _offmain(monkeypatch, lambda: a.EnableCollisionsWith(b, 0))
         with pytest.raises(ValueError):
-            collision_state.set_collision_with(a, b.GetObjID(), _Raising())
+            _h.coll_set_collision_with(a, b.GetObjID(), _Raising())
         nc.drain()
         assert _state(a)[5] == (b.GetObjID(),)
 
@@ -352,9 +350,9 @@ def test_a_chunk_released_by_the_parse_is_refused_not_written(door):
                 debris_chunk.clear(False)
                 return False
         if door == "on":
-            collision_state.set_collisions_on(c, _Releases())
+            _h.coll_set_collisions_on(c, _Releases())
         else:
-            collision_state.set_collision_with(c, 4242, _Releases())
+            _h.coll_set_collision_with(c, 4242, _Releases())
         assert collision_state.key_of(c) is None
         assert collision_state.refusals()["keyless"] == keyless + 1
         # The release forgot the chunk's state; the refused write made none.
@@ -377,7 +375,7 @@ def test_a_raising_apply_is_reported_with_its_typed_site(monkeypatch):
         def __bool__(self):
             raise ValueError("no truth")
     _offmain(monkeypatch,
-             lambda: collision_state.set_collisions_on(a, _Bad()))
+             lambda: _h.coll_set_collisions_on(a, _Bad()))
     nc.drain()
     assert reported == [("offmain_queue.coll_on", "SetCollisionsOn",
                          "ValueError")]
@@ -391,8 +389,8 @@ def test_a_keyless_object_is_refused_on_the_main_thread():
     class _Keyless:
         pass
     before = collision_state.refusals()["keyless"]
-    collision_state.set_collisions_on(_Keyless(), 0)
-    collision_state.set_collision_with(_Keyless(), 7, 0)
+    _h.coll_set_collisions_on(_Keyless(), 0)
+    _h.coll_set_collision_with(_Keyless(), 7, 0)
     assert collision_state.refusals()["keyless"] == before + 2
 
 
@@ -485,7 +483,7 @@ def test_the_keyless_refusal_is_c_and_says_its_line_once(monkeypatch):
     doors): counted (refusals()["keyless"] reads the C count), said once
     under ("collision_state", "keyless") with the deleted body's text and
     the object's type name, and the engine's own store writers reach the
-    same C (set_overlay's refusal counts there too)."""
+    same C (add_overlay's refusal counts there too)."""
     from tests.helpers import once_log
 
     class _Keyless:
@@ -495,8 +493,8 @@ def test_the_keyless_refusal_is_c_and_says_its_line_once(monkeypatch):
     seen = []
     once_log.observe(monkeypatch, lambda k, m: seen.append((k, m)))
     before = collision_state.refusals()["keyless"]
-    collision_state.set_collisions_on(_Keyless(), 0)
-    collision_state.set_overlay(_Keyless(), None)
+    _h.coll_set_collisions_on(_Keyless(), 0)
+    collision_state.add_overlay(_Keyless(), 0.0, 0.0, 0.0)
     assert collision_state.refusals() == {"keyless": before + 2}
     assert nc._h.coll_keyless_refusals() == before + 2
     assert seen[0] == (("collision_state", "keyless"),

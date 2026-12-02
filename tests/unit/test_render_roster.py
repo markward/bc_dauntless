@@ -161,8 +161,8 @@ def test_render_roster_recycled_row_is_a_new_entry():
     ia = _iid()
     m = fake_instances.make({a: ia})
     ha = handle_of(a)
-    assert nrf.note_path(a, "ships", True) is False
-    assert nrf.note_path(a, "ships", True) is False
+    assert _h.render_roster_note_path(a, "ships", True) is False
+    assert _h.render_roster_note_path(a, "ships", True) is False
     # (1) a's row freed while a stays in the map (forget_rows), then a new
     # object registered: a's entry is row-less, never the new row's.
     forget_row(a)
@@ -183,7 +183,7 @@ def test_render_roster_recycled_row_is_a_new_entry():
     m[b] = ib
     _check(m)
     assert _h.render_roster_entries() == [(hb, ib)]
-    assert nrf.note_path(b, "ships", False) is False    # first sight
+    assert _h.render_roster_note_path(b, "ships", False) is False    # first sight
     assert nrf.counts()["ships"]["path_changes"] == 0
 
 
@@ -191,13 +191,13 @@ def test_a_dropped_entry_forgets_its_paths_and_native_caches(monkeypatch):
     s = _ship("s")
     i = _iid()
     m = fake_instances.make({s: i})
-    nrf.note_path(s, "cloak", True)
+    _h.render_roster_note_path(s, "cloak", True)
     _h.render_feed_glow_register(handle_of(s), i, [], False)
     assert _h.render_feed_glow_cached() == 1
     del m[s]
     assert _h.render_feed_glow_cached() == 0
     m[s] = i                            # back: a first sighting again
-    assert nrf.note_path(s, "cloak", False) is False
+    assert _h.render_roster_note_path(s, "cloak", False) is False
     assert nrf.counts()["cloak"]["path_changes"] == 0
 
 

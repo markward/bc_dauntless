@@ -263,11 +263,11 @@ def test_property_max_condition_shared_template():
 
 def test_the_rock_flag_reaches_the_row():
     nc.configure({})
-    from engine.rocks.rock import maybe_become_rock, RockClass_Create
+    from engine.rocks.rock import RockClass_Create
     ship = App.ShipClass_Create("Rock 1")
     assert _dump(ship)["is_rock"] == 0
     ship.SetGenus(App.GENUS_ASTEROID)
-    assert maybe_become_rock(ship)
+    assert _h.ship_maybe_become_rock(ship)
     assert _dump(ship)["is_rock"] == 1
     rock = RockClass_Create(2.0, name="Rock 2")
     assert _dump(rock)["is_rock"] == 1
@@ -395,7 +395,7 @@ def test_unregistered_referent_is_unrepresentable_not_none():
     ship = App.ShipClass_Create("Faked")
     ship_members.put(ship, _sensor_subsystem=_FakeSensors())
     assert _dump(ship)["_sensor_subsystem"] == -2
-    ship_members.put(ship, _sensor_subsystem=object())           # no __dict__ at all
+    ship_members.put(ship, _sensor_subsystem=object())  # no __dict__ at all
     assert _dump(ship)["_sensor_subsystem"] == -2
     ship_members.put(ship, _sensor_subsystem=None)
     assert _dump(ship)["_sensor_subsystem"] == -1

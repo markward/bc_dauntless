@@ -11,6 +11,7 @@ import pytest
 
 from engine.appc import combat
 from engine.appc.combat import SHIELD_ELLIPSOID_AXIS_SCALE
+from tests.helpers import combat_geometry_twins as geo_twins
 
 
 class _Ship:
@@ -26,7 +27,7 @@ class _Ship:
 
 def test_bound_contains_the_hull_sphere():
     ship = _Ship(radius=4.0)
-    assert combat.bubble_bound_radius(ship) >= 4.0
+    assert geo_twins.bubble_bound_radius(ship) >= 4.0
 
 
 def test_bound_contains_the_whole_ellipsoid(monkeypatch):
@@ -35,7 +36,7 @@ def test_bound_contains_the_whole_ellipsoid(monkeypatch):
     monkeypatch.setattr(combat, "_hull_box_for", lambda s: ((0.0, 0.0, 0.0), half))
     ship = _Ship(radius=1.0)
     expected = 5.0 * SHIELD_ELLIPSOID_AXIS_SCALE
-    assert combat.bubble_bound_radius(ship) >= expected - 1e-9
+    assert geo_twins.bubble_bound_radius(ship) >= expected - 1e-9
 
 
 def test_bound_accounts_for_an_off_centre_ellipsoid(monkeypatch):
@@ -52,7 +53,7 @@ def test_bound_accounts_for_an_off_centre_ellipsoid(monkeypatch):
     half = (2.0, 2.0, 2.0)
     monkeypatch.setattr(combat, "_hull_box_for", lambda s: (centre, half))
     ship = _Ship(radius=1.0)
-    bound = combat.bubble_bound_radius(ship)
+    bound = geo_twins.bubble_bound_radius(ship)
     assert bound >= 0.81 + 2.0 * SHIELD_ELLIPSOID_AXIS_SCALE - 1e-9
 
 
@@ -61,7 +62,7 @@ def test_bound_without_a_cached_box_is_still_conservative(monkeypatch):
     shrink below what a box appearing later (realize ordering) would need."""
     monkeypatch.setattr(combat, "_hull_box_for", lambda s: None)
     ship = _Ship(radius=4.0)
-    bound = combat.bubble_bound_radius(ship)
+    bound = geo_twins.bubble_bound_radius(ship)
     assert bound >= 4.0 * SHIELD_ELLIPSOID_AXIS_SCALE
 
 
@@ -79,7 +80,7 @@ def test_bound_survives_a_ship_that_cannot_report_a_radius(monkeypatch):
             raise RuntimeError("no radius")
 
     monkeypatch.setattr(combat, "_hull_box_for", lambda s: None)
-    assert combat.bubble_bound_radius(_Broken()) == float("inf")
+    assert geo_twins.bubble_bound_radius(_Broken()) == float("inf")
 
 
 def test_unreadable_radius_still_bounds_when_a_box_exists(monkeypatch):
@@ -91,7 +92,7 @@ def test_unreadable_radius_still_bounds_when_a_box_exists(monkeypatch):
 
     monkeypatch.setattr(combat, "_hull_box_for",
                         lambda s: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)))
-    assert combat.bubble_bound_radius(_Broken()) == float("inf")
+    assert geo_twins.bubble_bound_radius(_Broken()) == float("inf")
 
 
 def test_an_infinite_bound_never_culls_in_the_broadphase():

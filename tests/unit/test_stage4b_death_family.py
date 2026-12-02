@@ -38,7 +38,8 @@ import _dauntless_host as _h
 from engine.appc import c_getters
 from engine.appc import native_combat as nc
 from engine.appc import objects
-from engine.appc.objects import DamageableObject, LIFETIME_UNSET
+from engine.appc.objects import DamageableObject
+from engine.appc.ships import ShipClass
 from tests.helpers import answer_stream as ans
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
@@ -49,6 +50,9 @@ from tests.helpers import obj_members  # noqa: E402
 _NAMES = ("IsDead", "IsDying", "GetLifeTime")
 _FIELDS = ("_dead", "_dying", "_life_time")
 _NAN = float("nan")
+# The family default life time object_init writes (objects_native.cc): BC's
+# Effects.py:753 treats GetLifeTime() > 1e6 as unset.
+LIFETIME_UNSET = 1.0e30
 _T = objects.DYING_THRESHOLD
 _LIVES = (LIFETIME_UNSET, _T, math.nextafter(_T, 0.0),
           math.nextafter(_T, math.inf), _NAN, -_NAN, math.inf, -math.inf,
@@ -62,7 +66,6 @@ def _answers(request):
 
 
 def _ship():
-    from engine.appc.ships import ShipClass
     return ShipClass()
 
 
@@ -77,7 +80,7 @@ def _assert_same(obj, name, where):
                       ("bound", lambda o: getattr(o, name)()),
                       ("unbound", lambda o: getattr(DamageableObject, name)(o))):
         c = _outcome(call, obj)
-        assert ans.canon(c) == py, (where, name, how, c, py)
+        assert ans.same(c, py), (where, name, how, c, py)
         if got is None:
             got = c
     return got
@@ -250,7 +253,6 @@ def test_the_render_feed_sees_each_dying_write():
 # ── the differential, in the four modes ─────────────────────────────────────
 
 def _damageables():
-    from engine.appc.ships import ShipClass
     rock = ShipClass()
     _h._test_set_rock(rock, True)
     return [DamageableObject(), _ship(), rock]

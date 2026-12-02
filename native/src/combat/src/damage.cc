@@ -28,7 +28,7 @@ using detail::obj;
 using detail::sub;
 using detail::xform;
 
-// subsystems._THRESHOLD_*.
+// The threshold states of the disabled/destroyed/operational event machine.
 constexpr int64_t kOperational = 0, kDisabled = 1, kDestroyed = 2;
 constexpr int kNumShields = 6;  // ShieldSubsystem.NUM_SHIELDS
 
@@ -478,7 +478,7 @@ bool dmg_target_unnamed_shields_only(const Mirror& m, int64_t ship) {
 // CLOSED 2026-08-19 -- the input matches too. BC takes the dominant axis not
 // of the impact point but of the point where the shot's SEGMENT ENTERS the
 // ellipsoid. The damage entry (apply_hit below) passes that entry point
-// (`shield_point`, from combat.shield_bubble_entry, which mirrors
+// (`shield_point`, from beam_geometry.h shield_bubble_entry, which mirrors
 // ShieldFacingDamage.md section 2.3 steps 4-6) instead of the hull impact,
 // falling back to the hull point for callers with no segment. Measured
 // impact: sampling 400k shots at a Galaxy, entry and impact chose different
@@ -555,7 +555,8 @@ void set_max_condition(Mirror& m, int64_t subsystem, double value,
 namespace {
 
 // The hit's report, steps 4 and 5 of combat._apply_hit: HIT_PRESENT
-// (effect_queue.hit_present_operands) then WEAPON_HIT (weapon_hit_operands),
+// then WEAPON_HIT (the layouts of tests/helpers/effect_operands.py
+// hit_present_operands / weapon_hit_operands),
 // `target` the hit's R operand (a row's handle, or Target: the row-less
 // target the caller holds).
 void emit_report(Session& S, DamageOperand target, const HitInput& in,
@@ -563,7 +564,7 @@ void emit_report(Session& S, DamageOperand target, const HitInput& in,
                  double absorbed_subsystem_total, double absorbed_hull,
                  int64_t primary_transition, double r_hit, bool commit,
                  double post_shield) {
-    // 4. HIT_PRESENT (effect_queue.hit_present_operands).
+    // 4. HIT_PRESENT (tests/helpers/effect_operands.py's layout).
     DamageEntry p;
     p.kind = DamageKind::HIT_PRESENT;
     p.ops[p.count++] = target;
@@ -598,7 +599,7 @@ void emit_report(Session& S, DamageOperand target, const HitInput& in,
         num_op(in.has_shield_radius ? in.shield_radius : 0.0);
     S.emit(p);
 
-    // 5. WEAPON_HIT (effect_queue.weapon_hit_operands).
+    // 5. WEAPON_HIT (tests/helpers/effect_operands.py's layout).
     DamageEntry h;
     h.kind = DamageKind::WEAPON_HIT;
     h.ops[h.count++] = target;

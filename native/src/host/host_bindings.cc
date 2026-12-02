@@ -20,6 +20,7 @@
 #include "set_members.h"
 #include "refusals.h"
 #include "native_context.h"
+#include "pyhelp.h"
 #include "kernel_drivers.h"
 #include "render_feeds.h"
 #include "launch_cache.h"
@@ -58,7 +59,6 @@
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
 #include "ai_native_objects.h"
-#include "condition_edges.h"
 #include "focus_edges.h"
 #include "evalfunc_verdict.h"
 #include "ai_mutators.h"
@@ -335,10 +335,10 @@ namespace {
 bool                 g_enabled = false;
 renderer::DofParams  g_params;
 }
-bool enabled() { return g_enabled; }
-void set_enabled(bool e) { g_enabled = e; }
-const renderer::DofParams& params() { return g_params; }
-void set_params(const renderer::DofParams& p) { g_params = p; }
+static bool enabled() { return g_enabled; }
+static void set_enabled(bool e) { g_enabled = e; }
+static const renderer::DofParams& params() { return g_params; }
+static void set_params(const renderer::DofParams& p) { g_params = p; }
 }  // namespace dauntless_dof
 namespace dauntless_warp_vfx {
     float streak_intensity(); float flash_intensity();
@@ -3487,7 +3487,7 @@ static py::list dynamic_lights_debug_rows(const std::vector<renderer::DynamicLig
 // Parse-only: extract the embedded set camera (frustum + world transform)
 // from a NIF without any GL context or asset-cache entry. Feeds
 // MissionLib.SetupBridgeSet's embedded-camera path via ModelManager.CloneCamera.
-py::object parse_set_camera_impl(const std::string& nif_abs_path) {
+static py::object parse_set_camera_impl(const std::string& nif_abs_path) {
     std::filesystem::path path = nif_abs_path;
     if (!std::filesystem::exists(path)) return py::none();
     nif::File f;
@@ -3592,8 +3592,8 @@ bool load_nif_with_fix(const std::string& nif_abs_path,
 
 }  // namespace
 
-py::object set_smoothing_report_impl(const std::string& nif_abs_path,
-                                     const std::string& fix_json) {
+static py::object set_smoothing_report_impl(const std::string& nif_abs_path,
+                                            const std::string& fix_json) {
     nif::File f;
     if (!load_nif_with_fix(nif_abs_path, fix_json, &f)) return py::none();
     py::list out;
@@ -3614,8 +3614,8 @@ py::object set_smoothing_report_impl(const std::string& nif_abs_path,
 // one dict per NiTriShape, in block order, with world-space vertices/normals,
 // UV set 0, triangles, texture basenames and the hidden flag. Parse-only, no
 // GL context, and applies no mesh fix -- callers see the raw stock geometry.
-py::object nif_shapes_impl(const std::string& nif_abs_path,
-                           const std::optional<std::string>& fix_json) {
+static py::object nif_shapes_impl(const std::string& nif_abs_path,
+                                  const std::optional<std::string>& fix_json) {
     nif::File f;
     // The loader's own path (AssetCache::load), in memory: lets the
     // shape-diff tool verify a fix before it is written.
@@ -10118,9 +10118,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // The K1 session in C (Stage 5b B4): k1_session_bindings.h.
     k1_session_bindings::install_session(m);
     // The native context stack (Stage 5b B11): native_context.h.
-    m.add_object(nativectx::native_context_def.ml_name,
-                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                     &nativectx::native_context_def, nullptr, m.attr("__name__").ptr())));
+    pyhelp::add_method_defs(m, {&nativectx::native_context_def});
     // StartFiring's descriptors and the fire path's fallback counters (B1,
     // B13): k1_session_bindings.h.
     k1_session_bindings::install_start_firing(m);

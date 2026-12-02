@@ -878,12 +878,8 @@ TEST(K1, NoFireBeforeAnyWrite) {
         w.m.set_i(ship, Field::has_posed_parts, 1);
     }, K1NoFire::PartStale);
     // Stage 3e Task 3: a Property value the row could not hold (its ok
-    // flag 0, the row kept): the system's chains, a weapon's groups.
-    no_fire([](World& w, I, I, I sys, I) {
-        const int64_t sp = w.prop(0);
-        w.m.set_i(sp, Field::chains_ok, 0);
-        w.m.set_ref(sys, Field::_property, sp);
-    }, K1NoFire::PropertyValue);
+    // flag 0, the row kept): a weapon's groups. (The system's chains_ok 0
+    // case went with its dead refusal, Task 5 slice 5G: no writer makes it.)
     no_fire([](World& w, I, I, I, I b0) {
         const int64_t bp = w.prop(1);
         w.m.set_i(bp, Field::groups_ok, 0);

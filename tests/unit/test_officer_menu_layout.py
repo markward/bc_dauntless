@@ -18,7 +18,7 @@ import App
 import pytest
 
 import Tactical.Interface.TacticalControlWindow as TCWmod
-from engine.appc.windows import TacticalControlWindow, INTERFACE_PANE, TACTICAL_MENU
+from engine.appc.windows import TacticalControlWindow, INTERFACE_PANE
 from engine.host_loop import resolve_officer_menu_layout
 
 
@@ -31,7 +31,7 @@ def _fresh_tcw():
 def _officer_menu_window(tcw):
     ipane = tcw.GetNthChild(INTERFACE_PANE)
     assert ipane is not None, "interface pane not built"
-    return ipane.GetNthChild(TACTICAL_MENU)
+    return ipane.GetNthChild(TCWmod.TACTICAL_MENU)   # the SDK's own slot (0)
 
 
 def _expected_menu_width():

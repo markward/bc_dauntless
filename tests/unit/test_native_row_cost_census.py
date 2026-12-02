@@ -23,7 +23,7 @@ what an object's ``__dict__`` reaches through objects made in the batch.
 
 The id lookups count too (Stage 9+10 Task B6, spec 2026-11-19-native-app-
 stage9-10 §5 "B-registries"): the id -> row handle map is native and costs
-nothing tracked, so ``ConditionScript`` (``ConditionScript_GetByID``'s
+nothing tracked, so ``ConditionScript`` (``condition_script_by_id``'s
 registry too) and every other kind meet the target with nothing excluded.
 """
 import gc

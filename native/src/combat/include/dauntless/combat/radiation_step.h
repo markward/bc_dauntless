@@ -86,7 +86,7 @@ struct RadiationSession {
         refusals{};
 };
 
-// radiation.EVENT_HZ: the environment event's rate.
+// The environment event's rate (no Python twin since hygiene Task 5).
 constexpr double kEventHz = 16.0;
 
 // One RadiationDriver.update over `members` (a set's, in `_objects` order)

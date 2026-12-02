@@ -214,7 +214,9 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
     feed = nrf.counts()
     assert not any(n["python_ships"] for n in feed.values()), feed
     assert nrf.refusals() == {
-        item: {"no_row": 1, "dropped_ref": 0} for item in nrf.ITEMS}
+        item: {"no_row": 1, "dropped_ref": 0}
+        for item in ("cloak", "running_lights", "ships", "glow",
+                     "emitters")}   # render_roster.cc kItemNames
 
     assert spy.calls == []
 

@@ -14,6 +14,7 @@ from tests.helpers import main_thread
 import pytest
 
 import App
+import _dauntless_host as _h
 from engine.appc import native_combat as nc
 from engine.systems import shuttle_service as ss
 from tests.unit.test_shuttle_service import (  # noqa: F401 - the fixture
@@ -26,7 +27,7 @@ def _snapshot():
         held = None if o.ship is None else o.ship.GetContainingSet()
         rows.append((o, o.phase, o.leg, o.timer, o.ship,
                      None if held is None else held.GetName()))
-    return (rows, ss.enabled(), sorted(ss._tick_errors),
+    return (rows, ss.enabled(), sorted(_h.shuttle_tick_errors()),
             sorted(_sets_holding_shuttles()))
 
 

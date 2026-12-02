@@ -271,7 +271,7 @@ const SubsystemRow* GetSensorSubsystem(const Mirror& m, const ObjectRow& o) {
 
 // ── sensor_detection.py ─────────────────────────────────────────────────────
 
-// sensor_detection._latched
+// the latch read (binding sensor_latched)
 bool _latched(const Mirror& m, int64_t observer, int64_t target) {
     return m.sensor_state().latch.count({observer, target}) != 0;
 }
@@ -331,7 +331,7 @@ double _local_concealment(const Mirror& m, int64_t ship, double now) {
     const auto loc = _get_xyz(m, o);  // GetWorldLocation
     const double t = now;             // _game_time()
     double best = 0.0;
-    for (int64_t e : m.set(pSet)->nebulae) {  // contact_index.nebulae_in
+    for (int64_t e : m.set(pSet)->nebulae) {  // set_index_nebulae
         const ObjectRow* nr =
             list_entry(m, e, sensor_skips().concealment_nebulae);
         if (!nr) continue;  // unnamed: conceals nothing
@@ -478,7 +478,7 @@ const std::vector<FrozenRock>& _major_rocks(Mirror& m, int64_t pset,
                                             double now) {
     SensorState& st = m.sensor_state();
     const SetRow& set = *m.set(pset);
-    const std::vector<int64_t>& ships = set.ships;  // contact_index.ships_in
+    const std::vector<int64_t>& ships = set.ships;  // set_index_ships
     const double min_r = m.globals().min_blocker_radius_gu;
     // sig = (now, _tick_time, len(ships), min_r)
     auto hit = st.rock_cache.find(pset);
@@ -570,7 +570,7 @@ bool jammed(const Mirror& m, int64_t observer, int64_t target) {
     const Answered answered(sensor_query_counts().jammed);
     const int64_t pset = GetContainingSet(m, obj(m, observer));
     if (pset == -1) return false;
-    for (int64_t e : m.set(pset)->nebulae) {  // contact_index.nebulae_in
+    for (int64_t e : m.set(pset)->nebulae) {  // set_index_nebulae
         const ObjectRow* nr = list_entry(m, e, sensor_skips().jammed_nebulae);
         if (!nr) continue;  // unnamed: jams nothing
         const ObjectRow& neb = *nr;
@@ -736,10 +736,10 @@ void occ_reset(Mirror& m) {
 // sensor_detection.reset_concealment_state
 void latch_reset(Mirror& m) { m.sensor_state().latch.clear(); }
 
-// sensor_detection._latched for a registered pair. Both handles must be live
-// Object rows (a stale one throws), so a read and a write agree on whether
-// the pair has a latch at all (a stale pair has none: the entry answers
-// False for the read and counts a refusal for the write).
+// The latch read (binding sensor_latched) for a registered pair. Both handles
+// must be live Object rows (a stale one throws), so a read and a write agree
+// on whether the pair has a latch at all (a stale pair has none: the entry
+// answers False for the read and counts a refusal for the write).
 bool latched(const Mirror& m, int64_t observer, int64_t target) {
     obj(m, observer);
     obj(m, target);

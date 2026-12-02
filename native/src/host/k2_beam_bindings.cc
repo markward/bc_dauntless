@@ -177,8 +177,8 @@ void install_drain(py::module_& m) {
               "session's applier context and the constants "
               "(combat_k2_present_constants) when there is one to present. "
               "Returns the presentation refusals counted for the first time "
-              "since the counts' reset (\"k2_present_unpresentable\"), for "
-              "native_combat._k2_log_refusals.");
+              "since the counts' reset (\"k2_present_unpresentable\"), which "
+              "the K2 step logs once each (kernel_drivers.h).");
         m.def("combat_k2_rests",
               [] {
                   // TEST-ONLY readback: the queue as it stands (not taken).

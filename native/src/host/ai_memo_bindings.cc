@@ -80,6 +80,7 @@ unsigned int k0_type_tag(PyTypeObject* t) { return dauntless::host::type_tag(t);
 #endif
 
 namespace aimemo {
+namespace {
 
 struct State {
     bool ready = false;      // the self-test has run
@@ -166,6 +167,8 @@ void ensure() {
     PyErr_Restore(type, value, tb);
 }
 
+}  // namespace
+
 // Whether the memos may answer. The first call runs the self-test, which
 // allocates: never first from a stretch that must not run Python.
 bool on() {
@@ -173,6 +176,8 @@ bool on() {
     if (!s.ready) ensure();
     return s.self_test && !s.env_off && !s.forced_off;
 }
+
+namespace {
 
 PyObject* status(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
@@ -211,6 +216,7 @@ PyMethodDef kDefs[] = {
      "ai_memo_force_off(flag): with True every memo answers 'ask Python' (tests)."},
 };
 
+}  // namespace
 }  // namespace aimemo
 
 // ── Two facts about a type's layout, shared by the native readers ──────────
@@ -222,6 +228,7 @@ PyMethodDef kDefs[] = {
 // about the class, decided per type version by their callers, never a check
 // of a Python override (the Appc contract; our design).
 namespace typefacts {
+namespace {
 
 struct Host {
     PyObject* s_dict;
@@ -253,6 +260,8 @@ Host& host() {
     }();
     return *h;
 }
+
+}  // namespace
 
 // No Python runs, nothing allocates.
 bool plain_dict(PyTypeObject* t) {
@@ -460,6 +469,8 @@ bool type_reads_row_radius(PyTypeObject* t) {
     return PyType_IsSubtype(t, reinterpret_cast<PyTypeObject*>(h.object_cls)) != 0;
 }
 
+namespace {
+
 // The last type read_radius decided (per version tag): type_reads_row_radius.
 struct RadiusMemo {
     PyTypeObject* type = nullptr;
@@ -503,6 +514,8 @@ bool row_radius(PyObject* o, double& out) {
 #endif
 }
 
+}  // namespace
+
 // ObjectClass.GetRadius: `_radius * _scale` for a positive finite scale,
 // else `_radius`: the row read where the type reads the stock descriptors
 // (row_radius), else the two attributes as plain floats. False (no error
@@ -515,6 +528,8 @@ bool read_radius(PyObject* o, double& out) {
     out = (s > 0.0 && std::isfinite(s)) ? r * s : r;
     return true;
 }
+
+namespace {
 
 long long read_generation() {
     py::object g = own(PyObject_GetAttr(host().object_types, host().s_GENERATION));
@@ -646,6 +661,8 @@ void read_all(Reads& r, PyObject* inst, PyObject* ship, double psr, bool psr_ok)
     r.params_native = pt_ok && psr_ok;
 }
 
+
+}  // namespace
 
 // THE SCAN (combat_ai_avoid_scan; TestCourseOverride's C callable, ppentry):
 // the objects of the GetNearObjects handle `near_iter`, from its cursor,
@@ -788,7 +805,7 @@ py::object scan(PyObject* inst, PyObject* ship, PyObject* psr_obj, PyObject* nea
 //     objects -- GetName, GetTarget, GetShields().GetShieldPercentage(),
 //     the StartGetSubsystemMatch(CT_WEAPON_SYSTEM) walk and each system's
 //     GetCombinedConditionPercentage(), GetHull(), GetContainingSet -- as
-//     their C functions (ncall0 / ncall1: method_table::call_native; C
+//     their C functions (rating.h ncall: method_table::call_native; C
 //     runtime phase 2 Task 18, method_table.h THE RULE), so a Python
 //     override or patch of one reaches Python callers only; the AI node's
 //     GetShip too (ppentry's AI_NODE_GETSHIP); App's functions and
@@ -814,6 +831,7 @@ py::object scan(PyObject* inst, PyObject* ship, PyObject* psr_obj, PyObject* nea
 // Borrowing: the popularity count is read with keys of objects held here;
 // every other object is a py::object.
 namespace rating {
+namespace {
 
 struct Host {
     PyObject *s_pCodeAI, *s_GetShip, *s_GetTarget, *s_GetName, *s_GetObjID;
@@ -871,19 +889,24 @@ py::object call1(PyObject* o, PyObject* name, PyObject* arg) {
     return avoid::own(PyObject_CallMethodOneArg(o, name, arg));
 }
 
+}  // namespace
+
 // `o.<name>(...)` AS NATIVE CODE CALLS IT (method_table.h THE RULE; C
 // runtime phase 2 Task 18): the C function the method table installed on
 // the first App class of o's MRO that declares `name`, so a Python patch or
 // override of it is never called; by attribute only for an object no App
-// class of whose declares it (an SDK object, a test double).
-py::object ncall0(PyObject* o, const char* name, PyObject* pyname) {
-    return avoid::own(dauntless::host::method_table::call_native(o, name, pyname, nullptr, 0));
+// class of whose declares it (an SDK object, a test double). The rating,
+// FireScript (`fire`) and preprocessor entry (`ppentry`) families' one
+// ncall (rating.h; Task 5 slice 5G).
+py::object ncall(PyObject* o, const char* name, PyObject* pyname,
+                 std::initializer_list<PyObject*> args) {
+    PyObject* res = dauntless::host::method_table::call_native(
+        o, name, pyname, args.begin(), static_cast<Py_ssize_t>(args.size()));
+    if (res == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<py::object>(res);
 }
 
-py::object ncall1(PyObject* o, const char* name, PyObject* pyname, PyObject* arg) {
-    PyObject* a[1] = {arg};
-    return avoid::own(dauntless::host::method_table::call_native(o, name, pyname, a, 1));
-}
+namespace {
 
 // `App.<fn>(arg)`, the function read off the module at the call, as the
 // SDK's `App.ShipClass_Cast(pTarget)` reads it. `app` is the caller's: the
@@ -892,6 +915,8 @@ py::object app_call(PyObject* app, PyObject* fn_name, PyObject* arg) {
     py::object fn = attr(app, fn_name);
     return avoid::own(PyObject_CallOneArg(fn.ptr(), arg));
 }
+
+}  // namespace
 
 // `if (a == b):` / `if (a != b):` -- the comparison, then its truth (not
 // PyObject_RichCompareBool, whose identity shortcut Python's `==` lacks).
@@ -916,6 +941,8 @@ bool contains(PyObject* d, PyObject* key) {
     py::object r = call1(d, host().s_contains, key);
     return avoid::truth(r.ptr());
 }
+
+namespace {
 
 py::object getitem(PyObject* d, PyObject* key) { return avoid::own(PyObject_GetItem(d, key)); }
 
@@ -982,14 +1009,14 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     {
         py::object set_ship_target = attr(inst, h.s_bSetShipTarget);
         if (avoid::truth(set_ship_target.ptr())) {
-            py::object ours = ncall0(ship.ptr(), "GetTarget", h.s_GetTarget);
+            py::object ours = ncall(ship.ptr(), "GetTarget", h.s_GetTarget, {});
             if (avoid::truth(ours.ptr())) {
-                py::object a = ncall0(ours.ptr(), "GetName", h.s_GetName);
-                py::object b = ncall0(target, "GetName", h.s_GetName);
+                py::object a = ncall(ours.ptr(), "GetName", h.s_GetName, {});
+                py::object b = ncall(target, "GetName", h.s_GetName, {});
                 if (py_eq(a.ptr(), b.ptr())) in.is_target = 1.0;
             }
         } else {
-            py::object a = ncall0(target, "GetName", h.s_GetName);
+            py::object a = ncall(target, "GetName", h.s_GetName, {});
             py::object b = attr(inst, h.s_sCurrentTarget);
             if (py_eq(a.ptr(), b.ptr())) in.is_target = 1.0;
         }
@@ -999,34 +1026,34 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     py::object as_ship = app_call(app, h.s_ShipClass_Cast, target);
     if (py_ne(as_ship.ptr(), Py_None)) {
         PyObject* s = as_ship.ptr();
-        py::object shields = ncall0(s, "GetShields", h.s_GetShields);
-        py::object pct = ncall0(shields.ptr(), "GetShieldPercentage", h.s_GetShieldPercentage);
+        py::object shields = ncall(s, "GetShields", h.s_GetShields, {});
+        py::object pct = ncall(shields.ptr(), "GetShieldPercentage", h.s_GetShieldPercentage, {});
         if (!number(pct.ptr(), in.shield)) return reason(h.r_no_mirror);
 
         py::object ct = attr(app, h.s_CT_WEAPON_SYSTEM);
-        py::object it = ncall1(s, "StartGetSubsystemMatch", h.s_StartGetSubsystemMatch, ct.ptr());
-        py::object system = ncall1(s, "GetNextSubsystemMatch", h.s_GetNextSubsystemMatch, it.ptr());
+        py::object it = ncall(s, "StartGetSubsystemMatch", h.s_StartGetSubsystemMatch, {ct.ptr()});
+        py::object system = ncall(s, "GetNextSubsystemMatch", h.s_GetNextSubsystemMatch, {it.ptr()});
         double total = 0.0;  // fWeaponsGood, from 0.0
         long long count = 0;  // fTotal
         while (py_ne(system.ptr(), Py_None)) {
             count = count + 1;
-            py::object c = ncall0(system.ptr(), "GetCombinedConditionPercentage", h.s_GetCombinedConditionPercentage);
+            py::object c = ncall(system.ptr(), "GetCombinedConditionPercentage", h.s_GetCombinedConditionPercentage, {});
             double v;
             if (!number(c.ptr(), v)) return reason(h.r_no_mirror);
             total = total + v;
-            system = ncall1(s, "GetNextSubsystemMatch", h.s_GetNextSubsystemMatch, it.ptr());
+            system = ncall(s, "GetNextSubsystemMatch", h.s_GetNextSubsystemMatch, {it.ptr()});
         }
-        ncall1(s, "EndGetSubsystemMatch", h.s_EndGetSubsystemMatch, it.ptr());
+        ncall(s, "EndGetSubsystemMatch", h.s_EndGetSubsystemMatch, {it.ptr()});
         in.weapons_sum = total;
         in.weapons_count = count;
 
-        py::object hull = ncall0(s, "GetHull", h.s_GetHull);
-        py::object hc = ncall0(hull.ptr(), "GetCombinedConditionPercentage", h.s_GetCombinedConditionPercentage);
+        py::object hull = ncall(s, "GetHull", h.s_GetHull, {});
+        py::object hc = ncall(hull.ptr(), "GetCombinedConditionPercentage", h.s_GetCombinedConditionPercentage, {});
         if (!number(hc.ptr(), in.hull)) return reason(h.r_no_mirror);
     }
 
     // fDamageDealt: self.dDamageReceived by pTarget.GetObjID()
-    py::object name = ncall0(target, "GetName", h.s_GetName);  // sTarget
+    py::object name = ncall(target, "GetName", h.s_GetName, {});  // sTarget
     {
         py::object ledger = attr(inst, h.s_dDamageReceived);
         py::object id = avoid::own(dauntless::host::object_ids::obj_id(target));
@@ -1053,7 +1080,7 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     }
 
     // fPopularity
-    py::object pset = ncall0(ship.ptr(), "GetContainingSet", h.s_GetContainingSet);
+    py::object pset = ncall(ship.ptr(), "GetContainingSet", h.s_GetContainingSet, {});
     if (avoid::truth(pset.ptr())) {
         py::object tid = avoid::own(dauntless::host::object_ids::obj_id(target));  // idTargetID
         if (!PyLong_CheckExact(tid.ptr())) return reason(h.r_no_mirror);
@@ -1082,6 +1109,8 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
 
     return py::float_(dauntless::combat::target_rating(in));
 }
+
+}  // namespace
 
 // combat_ai_target_rating's answer (and GetTargetRating's C callable's,
 // ppentry): rate() under the stand-in context, a Python Exception turned
@@ -1143,6 +1172,7 @@ py::object rate_or_reason(PyObject* inst, PyObject* target, PyObject* app) {
 //    read: one getter call fewer, seen only by a still-stock FireScript
 //    subclass with a bTargetVisible data descriptor.
 namespace stockmemo {
+namespace {
 
 struct Entry {
     PyTypeObject* type;
@@ -1177,6 +1207,8 @@ Entry* find(PyTypeObject* t, PyObject* name, PyObject* methods) {
         if (e.type == t && e.methods == methods && same_name(e.name, name)) return &e;
     return nullptr;
 }
+
+}  // namespace
 
 PyObject* check(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 3 || !PyTuple_CheckExact(args[2])) {
@@ -1217,6 +1249,8 @@ PyObject* check(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     }
     Py_RETURN_TRUE;
 }
+
+namespace {
 
 PyObject* tag(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 1 || !PyType_Check(args[0])) {
@@ -1277,6 +1311,7 @@ PyMethodDef kDefs[] = {
      "verdict, if cls still has the tag it was decided under."},
 };
 
+}  // namespace
 }  // namespace stockmemo
 
 // ── A verdict remembered under the versions of what it read ─────────────────
@@ -1296,6 +1331,7 @@ PyMethodDef kDefs[] = {
 //   ai_memo_get(key, miss) -> the stored answer for `key`, or `miss`
 //   ai_memo_put(key, watched, tags, answer): stored if the tags still hold
 namespace surfacememo {
+namespace {
 
 struct Entry {
     py::object key, watched, answer;
@@ -1365,6 +1401,8 @@ PyObject* tags(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return out;
 }
 
+}  // namespace
+
 PyObject* get(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "ai_memo_get(key, miss)");
@@ -1378,6 +1416,8 @@ PyObject* get(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         }
     return Py_NewRef(args[1]);
 }
+
+namespace {
 
 PyObject* put(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 4 || !PyTuple_CheckExact(args[1]) || !PyTuple_CheckExact(args[2]) ||
@@ -1431,6 +1471,7 @@ PyMethodDef kDefs[] = {
      "tags read before deciding still hold."},
 };
 
+}  // namespace
 }  // namespace surfacememo
 
 namespace ai_memo_bindings {

@@ -287,7 +287,7 @@ DOC(DamageableObject, IsDying,
     "is true.")
 METHOD(DamageableObject, GetLifeTime, get_life_time, METH_NOARGS)
 DOC(DamageableObject, GetLifeTime,
-    "The life time countdown (BC m_lifeTime): LIFETIME_UNSET (1e30) until\n"
+    "The life time countdown (BC m_lifeTime): unset (1e30) until\n"
     "SetLifeTime; Effects.DeathExplosion reads it to size the explosion.")
 
 // DamageableObject's own bodies (Task 8).

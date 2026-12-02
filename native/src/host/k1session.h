@@ -8,8 +8,11 @@
 // fire_script_bindings.cc) and the combat mirror scope's
 // combat_k1_clear_depleted (k1_fire_control_bindings.cc). The three using-
 // declarations are THE KERNEL SESSION's (kernel_session.h), named in
-// k1session as in its file. File-private in host_bindings.cc until the Task
-// 3 split; external now (Task 5 narrows it). Declarations only.
+// k1session as in its file. File-private in host_bindings.cc before Task 3
+// (an earlier slice of the split made it global there, then slice 3.8 moved
+// it here); external, on purpose: another file uses each name declared here
+// (Task 5 slice 5O made the family's other names file-private). Declarations
+// only.
 #pragma once
 
 #include <cstdint>

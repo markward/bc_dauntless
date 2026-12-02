@@ -68,7 +68,6 @@ def _breakup_args(name, ship, iid):
 def test_breakup_and_severance_writers_refuse_off_main(monkeypatch, name):
     from engine.appc import hull_breakup, part_severance as ps
     from tests.unit.test_native_breakup import WING_HIT_MODEL, _Ship
-    from engine import dev_mode
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
     ship = _Ship()
     iid = _h.create_instance(0)
@@ -76,16 +75,17 @@ def test_breakup_and_severance_writers_refuse_off_main(monkeypatch, name):
         ps.record_hit(ship, None, WING_HIT_MODEL, 210.0)   # a quarter announced
 
         def readback():
-            return (_h.breakup_state(), ps.damage_on(ship, "left wing01"),
+            return (_h.breakup_state(),
+                    _h.severance_damage_on(ship, "left wing01"),
                     getattr(ship, "_parts_detached", None))
         assert readback()[0]["announced"]
         _refused(monkeypatch, name, _breakup_args(name, ship, iid), readback)
-        swallowed = dev_mode.swallowed_counts()
+        swallowed = _h.dev_swallowed_counts()
         getattr(_h, name)(*_breakup_args(name, ship, iid))  # main: it runs
         # ... cleanly: no exception swallowed on the way.
-        assert dev_mode.swallowed_counts() == swallowed
+        assert _h.dev_swallowed_counts() == swallowed
     finally:
-        ps.reset_ship(ship)
+        _h.severance_reset_ship(ship)
         hull_breakup.reset()
         _h.destroy_instance(iid)
 
@@ -543,7 +543,7 @@ def test_the_effect_drain_refuses_off_main(monkeypatch):
         with monkeypatch.context() as mp:
             stub_every_delivery(
                 mp, lambda kind, ops: delivered.append(eq.KIND_NAMES[kind]))
-            eq.emit(eq.SPLASH, ship)
+            _h.combat_effect_post(eq.SPLASH, ship)
 
             def readback():
                 return (list(delivered), _h.effect_drain_state(),
@@ -624,7 +624,7 @@ def test_the_drain_scopes_sessions_and_reset_refuse_off_main(
     scope = _h.effect_scope_enter()
     session = _h.effect_session_enter()
     try:
-        eq.emit(eq.SPLASH, ship)
+        _h.combat_effect_post(eq.SPLASH, ship)
         epoch = scope if name == "effect_scope_exit" else session
         args = EFFECT_WRITERS[name](epoch)
         _refused(monkeypatch, name, args,
@@ -655,7 +655,7 @@ def test_the_import_installs_refuse_off_main(monkeypatch, name):
         assert str(e.value).startswith(name + ":"), e.value
         ship, _sensor = _real_ship()
         eq.reset()
-        eq.emit(eq.SPLASH, ship)
+        _h.combat_effect_post(eq.SPLASH, ship)
         seen = []
         with monkeypatch.context() as mp:
             from tests.helpers.hit_present_spy import stub_every_delivery
@@ -934,8 +934,7 @@ def test_activate_builder_refuses_off_main_before_any_builder_runs(
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match=r"aitree_activate_builder: off the main "
-                                 r"thread \(the main thread\); "
-                                 r"nothing was run"):
+                                 r"thread; nothing was written"):
             _h.aitree_activate_builder(builder)
     assert calls == []
     assert ai_fields.attr(builder, "_activation_failed") is False

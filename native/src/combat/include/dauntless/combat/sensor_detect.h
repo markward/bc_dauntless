@@ -165,8 +165,8 @@ bool can_detect(Mirror& m, int64_t observer, int64_t target, double now,
 void occ_begin_tick(Mirror& m, double now_gt);
 void occ_reset(Mirror& m);
 
-// sensor_detection.reset_concealment_state / _latched. `latched` throws on a
-// handle that is not a live Object row, like set_latched.
+// sensor_detection.reset_concealment_state / the latch read. `latched`
+// throws on a handle that is not a live Object row, like set_latched.
 void latch_reset(Mirror& m);
 bool latched(const Mirror& m, int64_t observer, int64_t target);
 

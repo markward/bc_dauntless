@@ -8,7 +8,8 @@
 // binding files and combat_drain::unregister_row (mirror_store_bindings.cc).
 //
 // Global: file-private in host_bindings.cc until the Task 3 split; external
-// now (Task 5 narrows it).
+// since, on purpose: another file uses each name declared here (Task 5 slice
+// 5O made k2_apply_ctx file-private and kept the rest).
 //
 // Declarations only, no inline or template body (one constexpr table).
 #pragma once
@@ -24,7 +25,6 @@
 #include <vector>
 
 #include "set_index_bindings.h"                // roster::Kind
-#include "dauntless/combat/k2_beams.h"         // K2Context
 #include "dauntless/combat/subsystem_step.h"   // SubsystemEntry
 
 // combat_k2_scan_rows's body: each ship's Object handle, -1 for none (a new
@@ -49,10 +49,6 @@ void subsys_append_entries(
 // Namespace kbind's own helpers the combat mirror scope's bindings also use
 // (beyond kernel_drivers.h, which the drivers read).
 namespace dauntless::host::kbind {
-
-// K2's per-step context dict, parsed into the kernel's K2Context
-// (combat_k2_begin, combat_beam_feed and combat_k3_begin share it).
-void k2_apply_ctx(dauntless::combat::K2Context& c, const pybind11::dict& d);
 
 // The hit tiers' names, by K2/K3 HitTier (K2's and K3's records).
 constexpr const char* kK2Tiers[] = {"mesh", "sphere", "fallback", "origin"};

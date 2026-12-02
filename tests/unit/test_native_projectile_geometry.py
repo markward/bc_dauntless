@@ -44,7 +44,7 @@ pytestmark = pytest.mark.skipif(
     reason="native projectile geometry bindings not built")
 
 from engine.appc import collisions  # noqa: E402,F401
-from engine.appc import combat  # noqa: E402
+from tests.helpers import combat_geometry_twins as geo_twins  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc import sensor_detection  # noqa: E402
@@ -350,7 +350,7 @@ def test_bubble_bound_matches(world):
             ship_members.put(ship, _shield_hull_box=None)                            # no box
         else:
             ship_members.put(ship, _shield_hull_box=(tuple(centre), tuple(half)))
-        want = combat.bubble_bound_radius(ship)
+        want = geo_twins.bubble_bound_radius(ship)
         got = _h.combat_test_bubble_bound_radius(_slot(ship))
         assert got.hex() == float(want).hex(), mode
 
@@ -375,7 +375,7 @@ def test_sphere_hit_matches(world):
             p, r = TGPoint3(c.x + 10.0, c.y, c.z), 10.0
         elif mode == 3:
             c = TGPoint3(c.x, NAN, c.z)
-        want = combat.sphere_hit(p, c, r)
+        want = geo_twins.sphere_hit(p, c, r)
         got = _h.combat_test_sphere_hit(_xyz(p), _xyz(c), r)
         assert got is want, mode
         hits += want

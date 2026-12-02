@@ -7,6 +7,7 @@ the origin: the body anchor is the hit point itself), delivered as
 combat.apply_hit hands it over; P is SCRIPTED through native P's test-only
 script (contract_vectors.install_p_log: rand(n) answers v % n), so a roll's
 outcome is fixed, and its draws are counted through the draw log."""
+import _dauntless_host as _h
 import types
 
 import pytest
@@ -277,5 +278,5 @@ def test_emitted_puff_lives_in_world_space(monkeypatch):
     _use(monkeypatch, [5])
     particles.reset()
     hull_hit_smoke._emit_smoke("ship", (0.1, 0.2, 0.3), (0.0, 0.0, 1.0))
-    assert particles.active_count() == 1
+    assert _h.particles_active_count() == 1
     assert particles.active()[0]._inherit == 0.0

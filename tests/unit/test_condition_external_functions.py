@@ -33,10 +33,10 @@ import types
 import pytest
 
 import App
+import _dauntless_host as _h
 from engine.appc.ai import (
     ConditionScript,
     ConditionScript_Create,
-    ConditionScript_GetByID,
     ConditionalAI_Create,
     PlainAI_Create,
     PreprocessingAI_Create,
@@ -93,9 +93,9 @@ def test_condition_script_has_a_resolvable_object_id():
     a = ConditionScript_Create("", "")
     b = ConditionScript_Create("", "")
     assert a.GetObjID() != b.GetObjID()
-    assert ConditionScript_GetByID(a.GetObjID()) is a
-    assert ConditionScript_GetByID(b.GetObjID()) is b
-    assert ConditionScript_GetByID(-1) is None
+    assert _h.condition_script_by_id(a.GetObjID()) is a
+    assert _h.condition_script_by_id(b.GetObjID()) is b
+    assert _h.condition_script_by_id(-1) is None
 
 
 def test_add_condition_registers_the_conditions_external_functions():

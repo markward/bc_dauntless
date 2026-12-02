@@ -72,8 +72,8 @@
 //     OverflowError there), not at the write.
 //
 // Bindings (install): coll_set_collisions_on(obj, on),
-// coll_set_collision_with(obj, peer_id, enabled) -- collision_state's
-// set_collisions_on / set_collision_with are these (aliases). The GIL held.
+// coll_set_collision_with(obj, peer_id, enabled) (no Python alias since
+// hygiene Task 5). The GIL held.
 #pragma once
 
 #include <Python.h>

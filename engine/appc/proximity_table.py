@@ -49,13 +49,6 @@ reported, and Python runs them in their place in the order.
 """
 import _dauntless_host as _h
 
-# The want bytes of the table's rows (_h.proximity_table_rows()'s sixth
-# column), as TransformStore::proximity_report reads them.
-_WANT_INSIDE = 0
-_WANT_OUTSIDE = 1
-_ALWAYS = 2
-_NEVER = 3
-
 
 def epoch() -> int:
     """The proximity epoch (C's)."""

@@ -509,7 +509,7 @@ METHOD(WeaponSystemProperty, GetAimedWeapon, properties::ws_get_aimed_weapon, ME
 DOC(WeaponSystemProperty, GetAimedWeapon, "IsAimedWeapon.")
 EXTENSION(WeaponSystemProperty, GetAimedWeapon, "ours: the Get spelling ships.py's hardpoint copy reads")
 METHOD(WeaponSystemProperty, SetTorpedoScript, properties::ws_set_torpedo_script, METH_FASTCALL | METH_KEYWORDS)
-DOC(WeaponSystemProperty, SetTorpedoScript, "SetTorpedoScript(slot, module): str(module) for int(slot); slot 0's launch is resolved (native_combat.push_slot0_launch).")
+DOC(WeaponSystemProperty, SetTorpedoScript, "SetTorpedoScript(slot, module): str(module) for int(slot); slot 0's launch is resolved (launch_cache.h push_slot0).")
 EXTENSION(WeaponSystemProperty, SetTorpedoScript, "ours: BC has it on TorpedoSystemProperty; hoisted onto every weapon system property")
 METHOD(WeaponSystemProperty, GetTorpedoScript, properties::ws_get_torpedo_script, METH_O)
 DOC(WeaponSystemProperty, GetTorpedoScript, "The slot's script, or None.")

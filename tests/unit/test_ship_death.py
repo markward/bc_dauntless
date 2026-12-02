@@ -3,9 +3,11 @@
 from tests.helpers import sub_members as _sm
 import pytest
 
+import _dauntless_host as _h
 from engine.appc import death_cascade, effect_queue, ship_death
 from tests.helpers import ai_fields
 from tests.helpers import event_posts
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 class FakeSet:
@@ -75,7 +77,7 @@ def test_begin_is_idempotent():
     ship_death.begin(ship)
     ship_death.begin(ship)  # second call must not double-register
     # Advance just short of the throes window: still exactly one entry, alive.
-    ship_death.advance(death_cascade.THROES_MIN - 0.01)
+    ship_death.advance(_h.DEATH_THROES_MIN - 0.01)
     assert ship.IsDead() == 0
 
 
@@ -83,7 +85,7 @@ def test_advance_marks_dead_at_throes_but_keeps_wreck_in_set():
     s = FakeSet()
     ship = FakeShip(name="Doomed", containing_set=s)
     ship_death.begin(ship)
-    ship_death.advance(ship_death.MAX_THROES_DURATION)   # throes expire
+    ship_death.advance(MAX_THROES_DURATION)   # throes expire
     # Death-marker fired; the hull stays in its set as a hulk, but it is no
     # longer a target (V7: the lock clears on the same sample).
     assert ship.IsDead() == 1
@@ -97,8 +99,8 @@ def test_wreck_becomes_a_persistent_hulk_when_the_throes_end():
     s = FakeSet()
     ship = FakeShip(name="Doomed", containing_set=s)
     ship_death.begin(ship)
-    ship_death.advance(ship_death.MAX_THROES_DURATION)    # -> linger
-    ship_death.advance(ship_death.WRECK_LINGER_DURATION)  # -> hulk
+    ship_death.advance(MAX_THROES_DURATION)    # -> linger
+    ship_death.advance(0.0)  # -> hulk (the linger is 0 s: bible §12.2a V7)
     assert s.removed == []
     assert ship_death.is_targetable_wreck(ship) is False
 
@@ -106,7 +108,7 @@ def test_wreck_becomes_a_persistent_hulk_when_the_throes_end():
 def test_advance_does_not_kill_before_throes_elapse():
     ship = FakeShip()
     ship_death.begin(ship)
-    ship_death.advance(death_cascade.THROES_MIN / 2.0)
+    ship_death.advance(_h.DEATH_THROES_MIN / 2.0)
     assert ship.IsDead() == 0
     assert ship.IsDying() == 1
 
@@ -117,15 +119,15 @@ def test_evicted_hulk_entry_is_pruned_and_never_removed_twice():
     s = FakeSet()
     ship = FakeShip(name="Doomed", containing_set=s)
     ship_death.begin(ship)
-    ship_death.advance(ship_death.MAX_THROES_DURATION)
-    ship_death.advance(ship_death.WRECK_LINGER_DURATION)   # -> hulk
+    ship_death.advance(MAX_THROES_DURATION)
+    ship_death.advance(0.0)   # -> hulk (the 0 s linger)
 
     # Push it past the cap with fresher deaths.
-    for i in range(ship_death.MAX_HULKS):
+    for i in range(_h.DEATH_MAX_HULKS):
         other = FakeShip(name=f"Other{i}")
         ship_death.begin(other)
-        ship_death.advance(ship_death.MAX_THROES_DURATION)
-        ship_death.advance(ship_death.WRECK_LINGER_DURATION)
+        ship_death.advance(MAX_THROES_DURATION)
+        ship_death.advance(0.0)   # the 0 s linger
 
     assert s.removed == ["Doomed"]        # evicted as the oldest
     s.removed.clear()
@@ -153,9 +155,9 @@ def test_locks_clear_when_the_throes_end():
     try:
         shooter.SetTarget(victim)
         ship_death.begin(victim)
-        ship_death.advance(death_cascade.THROES_MIN / 2.0)
+        ship_death.advance(_h.DEATH_THROES_MIN / 2.0)
         assert shooter.GetTarget() is victim    # mid-throes: still locked
-        ship_death.advance(ship_death.MAX_THROES_DURATION)
+        ship_death.advance(MAX_THROES_DURATION)
         assert shooter.GetTarget() is None      # cleared at throes end
     finally:
         App.g_kSetManager._sets.pop("locks_at_end", None)
@@ -171,7 +173,7 @@ def test_destroyed_event_fires_at_throes_not_linger():
     with event_posts.observing(capture):
         ship = FakeShip()
         ship_death.begin(ship)
-        ship_death.advance(ship_death.MAX_THROES_DURATION)
+        ship_death.advance(MAX_THROES_DURATION)
         assert App.ET_OBJECT_DESTROYED in seen   # fired at the 5s mark
         assert ship.IsDead() == 1
         assert ship._set.removed == []           # still in set (lingering)
@@ -181,7 +183,7 @@ def test_reset_clears_registry():
     ship = FakeShip()
     ship_death.begin(ship)
     ship_death.reset()
-    ship_death.advance(ship_death.MAX_THROES_DURATION)
+    ship_death.advance(MAX_THROES_DURATION)
     assert ship.IsDead() == 0  # nothing ticked
 
 
@@ -197,14 +199,14 @@ def test_out_of_action_predicate():
 
 def test_begin_ignores_none():
     ship_death.begin(None)  # must not raise
-    ship_death.advance(ship_death.MAX_THROES_DURATION)  # registry stayed empty
+    ship_death.advance(MAX_THROES_DURATION)  # registry stayed empty
 
 
 def test_advance_prunes_ship_with_no_set():
     ship = FakeShip()
     ship._set = None  # GetContainingSet() -> None
     ship_death.begin(ship)
-    ship_death.advance(ship_death.MAX_THROES_DURATION)  # must not raise
+    ship_death.advance(MAX_THROES_DURATION)  # must not raise
     assert ship.IsDead() == 1
 
 
@@ -331,7 +333,7 @@ def test_host_loop_advance_combat_ticks_death():
     ship = FakeShip(name="Tick")
     ship_death.begin(ship)
     # Drive the per-frame combat hub with no ships and a full-throes dt.
-    host_loop._advance_combat([], ship_death.MAX_THROES_DURATION)
+    host_loop._advance_combat([], MAX_THROES_DURATION)
     assert ship.IsDead() == 1
 
 
@@ -439,7 +441,7 @@ def test_cascade_spawns_explosion_controllers():
     ship = FakeShip(name="Boom", radius=3.0)
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)
-    descriptors = particles.snapshot_descriptors()
+    descriptors = _h.particles_snapshot()
     assert len(descriptors) >= 1
     paths = [d.get("texture_path", "") for d in descriptors]
     assert any("Explosion" in p for p in paths)
@@ -454,10 +456,10 @@ def test_cascade_keeps_exploding_for_the_whole_window():
     ship = FakeShip(name="Storm", radius=3.0)
     ship_death.begin(ship)
     born = 0
-    for _ in range(int(ship_death.MAX_THROES_DURATION * 60)):
-        before = len(particles.snapshot_descriptors())
+    for _ in range(int(MAX_THROES_DURATION * 60)):
+        before = len(_h.particles_snapshot())
         ship_death.advance(1.0 / 60.0)
-        after = len(particles.snapshot_descriptors())
+        after = len(_h.particles_snapshot())
         born += max(0, after - before)
     assert born >= 15, f"only {born} explosions across the whole death"
     particles.reset()
@@ -526,7 +528,7 @@ def test_death_broadcasts_object_destroyed_once():
         App.ET_OBJECT_DESTROYED, wrapper, "Destroyed", ship)
 
     ship_death.begin(ship)
-    ship_death.advance(ship_death.MAX_THROES_DURATION)
+    ship_death.advance(MAX_THROES_DURATION)
 
     assert fired["count"] == 1
     assert fired["source_name"] == "Marked"
@@ -742,10 +744,10 @@ def test_anim_controller_texture_cells_default_and_set():
     c = particles.AnimTSParticleController_Create()
     c.CreateTarget("x.tga")
     particles.register(c)
-    (d,) = particles.snapshot_descriptors()
+    (d,) = _h.particles_snapshot()
     assert d["atlas_cols"] == 1 and d["atlas_rows"] == 1   # default whole-texture
     c.SetTextureCells(8, 8)
-    (d,) = particles.snapshot_descriptors()
+    (d,) = _h.particles_snapshot()
     assert d["atlas_cols"] == 8 and d["atlas_rows"] == 8
     particles.reset()
 
@@ -759,7 +761,7 @@ def test_death_explosion_is_explosionA_8x8_sheet():
     ship = FakeShip(name="Boom", radius=3.0)
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)
-    descriptors = particles.snapshot_descriptors()
+    descriptors = _h.particles_snapshot()
     sheets = [d for d in descriptors
               if "ExplosionA" in d.get("texture_path", "")
               and d.get("atlas_cols") == 8 and d.get("atlas_rows") == 8]
@@ -783,7 +785,7 @@ def test_death_explosion_tuning_matches_bc(monkeypatch):
     ship = FakeShip(name="Tuned", radius=radius)
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)
-    sheets = [d for d in particles.snapshot_descriptors()
+    sheets = [d for d in _h.particles_snapshot()
               if "ExplosionA" in d.get("texture_path", "")]
     assert sheets
     d = sheets[0]
@@ -791,7 +793,7 @@ def test_death_explosion_tuning_matches_bc(monkeypatch):
     # and tests/unit/test_death_cascade_fireball.py.
     assert d["emit_life"] == death_cascade.PUFF_LIFE
 
-    size = radius * death_cascade.BLAST_SIZE_FRACTION          # BC: fRadius / 4
+    size = radius * _h.DEATH_BLAST_SIZE_FRACTION  # BC: fRadius / 4
     assert size == 2.0
     # BC's authored curve: 0.1, 0.5, 1.6, 2.0 times fSize.
     assert [v for _t, v in d["size_keys"]] == pytest.approx(
@@ -809,9 +811,9 @@ def test_emitter_seed_is_stable_and_distinct():
     c2 = particles.AnimTSParticleController_Create()
     particles.register(c1)
     particles.register(c2)
-    s1a, s2 = [d["seed"] for d in particles.snapshot_descriptors()]
+    s1a, s2 = [d["seed"] for d in _h.particles_snapshot()]
     particles.advance(0.5)            # a later frame
-    s1b = particles.snapshot_descriptors()[0]["seed"]
+    s1b = _h.particles_snapshot()[0]["seed"]
     particles.reset()
     assert s1a == s1b                 # stable across snapshots
     assert s1a != s2                  # distinct between emitters
@@ -833,7 +835,7 @@ def test_descriptor_anchors_at_last_world_location_when_unresolved():
     c = particles.AnimTSParticleController_Create()
     c.SetEmitFromObject(wreck)
     particles.register(c)
-    (d,) = particles.snapshot_descriptors()
+    (d,) = _h.particles_snapshot()
     particles.reset()
     assert d["instance_id"] is None
     assert d["emit_pos"] == (10.0, -5.0, 3.0)
@@ -864,12 +866,12 @@ def test_locks_held_through_throes_and_released_at_finish():
         bystander.SetTarget(other)             # unrelated lock must survive
 
         ship_death.begin(victim)
-        ship_death.advance(death_cascade.THROES_MIN / 2.0)
+        ship_death.advance(_h.DEATH_THROES_MIN / 2.0)
         # Mid-throes: still locked on the dying ship.
         assert attacker.GetTarget() is victim
         assert attacker.GetTargetSubsystem() is not None
 
-        ship_death.advance(ship_death.MAX_THROES_DURATION)
+        ship_death.advance(MAX_THROES_DURATION)
         # Throes elapsed: the ship is dead and a hulk; locks on it released
         # (V7: same sample), unrelated kept.
         assert victim.IsDead() == 1
@@ -933,7 +935,7 @@ def test_explosion_light_radius_follows_the_fireball_size(monkeypatch):
     explosion_lights.advance(1.0 / 60.0)
 
     # BC's per-blast fireball size: a quarter of the ship radius.
-    expected_size = 20.0 * death_cascade.BLAST_SIZE_FRACTION
+    expected_size = 20.0 * _h.DEATH_BLAST_SIZE_FRACTION
     assert explosion_lights.render_data()[0]["radius"] == pytest.approx(
         expected_size * explosion_lights.RADIUS_FACTOR)
 
@@ -966,7 +968,7 @@ def test_blasts_keep_lighting_the_scene_across_the_throes():
 
     ship_death.begin(ship)
     lit_frames = 0
-    for _ in range(int(ship_death.MAX_THROES_DURATION * 60)):
+    for _ in range(int(MAX_THROES_DURATION * 60)):
         ship_death.advance(1.0 / 60.0)
         explosion_lights.advance(1.0 / 60.0)
         lit_frames += 1 if explosion_lights.render_data() else 0
@@ -1019,8 +1021,7 @@ class CarveRecordingShip(FakeShip):
 
 def _run_full_death(ship, seconds=None):
     """Tick a death from begin() to the end of the throes."""
-    from engine.appc import death_cascade
-    seconds = seconds if seconds is not None else death_cascade.THROES_MAX
+    seconds = seconds if seconds is not None else MAX_THROES_DURATION
     ship_death.begin(ship)
     for _ in range(int(seconds * 60)):
         ship_death.advance(1.0 / 60.0)
@@ -1037,7 +1038,7 @@ def _run_full_death(ship, seconds=None):
 #
 # n // 4 gives: rand(4) -> 1 (spacing 0.15s/step -- brisk but not degenerate;
 # 0 would collapse every blast onto the same instant), and critically
-# rand(10) -> 2, which satisfies `< DAMAGE_CHANCE_IN_10` (3) -- so EVERY
+# rand(10) -> 2, which satisfies `< DEATH_DAMAGE_CHANCE_IN_10` (3) -- so EVERY
 # blast carves, deterministically, not merely "very likely". Ordinary
 # fixture: n // 2, used elsewhere (test_death_cascade_fireball.py's `mid`)
 # for pure-timing tests, cannot be reused here -- rand(10) -> 5 fails `< 3`,
@@ -1060,9 +1061,8 @@ def test_throes_duration_varies_per_ship():
         durations.add(ship_death.entries()[0]["time_left"])
     ship_death.reset()
     assert len(durations) > 1, "every ship got an identical death window"
-    from engine.appc import death_cascade
-    assert min(durations) >= death_cascade.THROES_MIN
-    assert max(durations) < death_cascade.THROES_MAX
+    assert min(durations) >= _h.DEATH_THROES_MIN
+    assert max(durations) < MAX_THROES_DURATION
 
 
 def test_death_carves_holes_through_the_dying_hull(monkeypatch):
@@ -1091,8 +1091,8 @@ def test_death_carves_holes_through_the_dying_hull(monkeypatch):
     assert len(ship.damage_calls) >= 3, (
         f"a full death only carved {len(ship.damage_calls)} times")
     for _pt, radius, strength in ship.damage_calls:
-        assert radius == pytest.approx(4.0 * death_cascade.DAMAGE_RADIUS_FRACTION)
-        assert strength == pytest.approx(death_cascade.DAMAGE_STRENGTH)
+        assert radius == pytest.approx(4.0 * _h.DEATH_DAMAGE_RADIUS_FRACTION)
+        assert strength == pytest.approx(_h.DEATH_DAMAGE_STRENGTH)
 
 
 def test_carves_are_spread_over_the_hull(monkeypatch):
@@ -1120,12 +1120,10 @@ def test_carves_are_spread_over_the_hull(monkeypatch):
 
 def test_cascade_stops_when_the_wreck_is_removed():
     """Carving must not continue into the linger phase or past removal."""
-    from engine.appc import death_cascade
     ship = CarveRecordingShip()
     _run_full_death(ship)
     settled = len(ship.damage_calls)
-    for _ in range(int((death_cascade.THROES_MAX
-                        + ship_death.WRECK_LINGER_DURATION) * 60)):
+    for _ in range(int(MAX_THROES_DURATION * 60)):
         ship_death.advance(1.0 / 60.0)
     assert len(ship.damage_calls) == settled
 

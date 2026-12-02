@@ -397,7 +397,7 @@ def test_an_instance_level_location_patch_does_not_unstore_an_object_class(world
     s.GetProximityManager().AddObject(c)
     planet.evaluate_proximity_checks()
     wants = [r[5] for r in _h.proximity_table_rows() if r[1] is o]
-    assert wants == [proximity_table._WANT_INSIDE]
+    assert wants == [0]     # want INSIDE (proximity_pass.cc kInside)
     # The store's 500 GU, not the patch's 1 GU, decided: nothing fired.
     assert world == []
     proximity_table.reset()

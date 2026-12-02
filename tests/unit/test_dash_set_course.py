@@ -1084,7 +1084,7 @@ def test_a_short_align_waits_for_the_preroll(world, monkeypatch):
     engage PREROLL s later, held aligned at rest in between."""
     w = world
     _parts(monkeypatch, 0.0)
-    # A turn rate so fast the align clamps to its floor (warp._T_ALIGN_MIN,
+    # A turn rate so fast the align clamps to its floor (WARP_T_ALIGN_MIN,
     # 0.5 s): the align is C since C runtime phase 2 Task 15 fix round 1,
     # so the ship's own impulse engine sets it, not a patch.
     w.player.GetImpulseEngineSubsystem().SetMaxAngularVelocity(1.0e4)

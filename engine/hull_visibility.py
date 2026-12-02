@@ -51,11 +51,6 @@ def hide(iid, reason: str) -> None:
     _h.hide_set(iid, reason, True)
 
 
-def hidden_iids(exclude: tuple = ()) -> FrozenSet:
-    """Ships with any reason outside `exclude` (the scope's included)."""
-    return _h.hide_hidden_iids(tuple(exclude))
-
-
 def hidden_for(reason: str) -> FrozenSet:
     """Ships with `reason` recorded."""
     return _h.hide_hidden_for(reason)

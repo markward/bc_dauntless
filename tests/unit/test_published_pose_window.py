@@ -171,7 +171,7 @@ def test_handler_after_combat_reads_live(fight, monkeypatch):
 
     def post():
         assert effect_queue.deferring()
-        effect_queue.post(effect_queue.FIRE_SOUND, sentinel)
+        _h.combat_effect_post(effect_queue.FIRE_SOUND, sentinel)
     _spy(monkeypatch, host_loop, "_advance_weapons", before=post)
     _whole_tick(fight)
     (is_open, read, live), = got

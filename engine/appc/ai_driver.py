@@ -34,7 +34,8 @@ from engine.appc.ai import (
     ArtificialIntelligence, PlainAI, PriorityListAI, SequenceAI,
     ConditionalAI, PreprocessingAI, BuilderAI, RandomAI,
 )
-# Read by name by the C activation (ai_mutators.cc: `gc_freeze.note_growth()`).
+# Imported here as before; the C activation calls `gc_freeze.note_growth()`
+# by name through sys.modules (ai_mutators.cc, callout.h), not this global.
 from engine.core import gc_freeze  # noqa: F401
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
@@ -142,21 +143,6 @@ def _report_script_error(ai, exc_type, exc, tb):
         print(f"[ai] {name} node '{ai.GetName()}' raised "
               f"{exc_type.__name__}: {exc} — continuing", file=sys.stderr)
         traceback.print_exception(exc_type, exc, tb, file=sys.stderr)
-
-
-def _run_script_step(ai, call):
-    """Run one SDK script entry point under `_report_script_error`'s policy.
-    Returns the call's result, or None after a reported `Exception`.
-
-    The native walk no longer calls this (it calls the script directly and
-    reports through `_report_script_error`, Stage 5a Task 4); it stays the
-    name for Python callers, on the same reporter.
-    """
-    try:
-        return call()
-    except Exception as exc:                     # noqa: BLE001 -- policy
-        _report_script_error(ai, type(exc), exc, exc.__traceback__)
-        return None
 
 
 def reset_script_error_log() -> None:
@@ -405,33 +391,12 @@ _ensure_select_target_initialized = _aitree("ai_ensure_select_target_initialized
 
 
 # The BuilderAI activation (Stage 9+10 Task B5, spec §5.2 B-builder): its
-# body is C (native/src/host/ai_mutators.h), which reads `gc_freeze` and
-# `US_DONE` from this module's globals and `__import__` as the old body's
-# LOAD_GLOBAL did, at the call.
-_aitree_activate_builder = _aitree("aitree_activate_builder")
+# body is C, `_dauntless_host.aitree_activate_builder`
+# (native/src/host/ai_mutators.h), which reads `__import__` from this
+# module's globals as the old body's LOAD_GLOBAL did, at the call, and
+# `US_DONE` from them once (its first capture); the walk runs it directly.
 if _host is not None and hasattr(_host, "aitree_builder_install"):
     _host.aitree_builder_install(globals())
-
-
-def _activate_builder(ai: BuilderAI) -> None:
-    """Kahn's-algorithm topological sort + dependency-injected build.
-
-    A forwarder (Stage 9+10 Task B5): the body is C,
-    `_dauntless_host.aitree_activate_builder`
-    (native/src/host/ai_mutators.h), and the walk runs it directly, so a
-    patch of this name is not seen by the walk (as `_memoisable_evalfunc`).
-    Its rule, the old body's, statement for statement: the blocks in
-    `_blocks` order, each block's dependencies in AddDependency order, a
-    FIFO Kahn sort (a cycle, or a dependency on no block, is RuntimeError
-    "cyclic dependency in BuilderAI: [...]"); the module from sys.modules,
-    else `__import__(name)`; each block's builder looked up in the module
-    at its call (AttributeError "module ... has no function ..."), called
-    as `fn(ai._ship, *dep_results, **dep_objects)`; the last block in that
-    order is the contained AI (None: RuntimeError "BuilderAI root block ...
-    returned None"); then `_activated` and `gc_freeze.note_growth()`. An
-    Exception sets `_activation_failed`, `_activation_error = (type name,
-    message)` and `_status = US_DONE`; a BaseException propagates."""
-    _aitree_activate_builder(ai)
 
 
 # Broadcast ET_AI_DONE for an AI that just ended on `ship` (C runtime phase 2
@@ -543,9 +508,8 @@ _TICK_SECONDS = 1.0 / 60.0
 # would pin the slot below game_time and force an every-tick walk for work that
 # cannot happen. Each site carries the reasoning inline.
 _note_due = _aitree("aitree_note_due")
-# The slot's value, and its reset to float("inf") (once per root walk).
-_walk_min_due_get = _aitree("aitree_walk_min_due")
-_walk_min_due_reset = _aitree("aitree_walk_min_due_reset")
+# The slot's value and its reset to float("inf") (once per root walk) have
+# no Python name: _dauntless_host.aitree_walk_min_due / _reset.
 # The native roster (aitree_tick_all), looked up per call.
 _aitree_tick_all = _aitree("aitree_tick_all")
 # The native condition evaluation.

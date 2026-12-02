@@ -2007,8 +2007,7 @@ def _dmg_call(fn, *args) -> "bool | str":
 
 
 def _dmg_point(p):
-    """A TGPoint3 as three floats (float() of each, as effect_queue._xyz),
-    or None."""
+    """A TGPoint3 as three floats (float() of each), or None."""
     if p is None:
         return None
     return (float(p.x), float(p.y), float(p.z))

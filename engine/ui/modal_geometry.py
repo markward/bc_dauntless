@@ -25,9 +25,6 @@ LARGE_MODAL_MIN_H = 560
 # off the screen (live, 2026-10-06: a ~680-wide window cut both sides off).
 LARGE_MODAL_FIT_FRACTION = 0.96
 
-# .cp-modal is content-box with a 1px border on every side.
-MODAL_BORDER = 1
-
 
 def large_modal_size(view_w, view_h) -> tuple:
     """Content-box (w, h) of a `.cp-modal--large` in a view of this size.
@@ -47,8 +44,9 @@ def large_modal_size(view_w, view_h) -> tuple:
 def large_modal_content_origin(view_w, view_h) -> tuple:
     """Top-left of the modal's CONTENT box when flex-centred in the view.
 
-    The outer box is w + 2*MODAL_BORDER wide and centred, so its content edge
-    is (view - (w + 2)) / 2 + 1 == view / 2 - w / 2: the border cancels.
+    .cp-modal is content-box with a 1px border on every side, so the outer
+    box is w + 2 wide and centred, and its content edge is
+    (view - (w + 2)) / 2 + 1 == view / 2 - w / 2: the border cancels.
     """
     w, h = large_modal_size(view_w, view_h)
     return (view_w / 2 - w / 2, view_h / 2 - h / 2)

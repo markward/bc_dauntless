@@ -10,7 +10,7 @@ Spec: docs/superpowers/specs/2026-09-11-breakable-hull-components-design.md
 every PIECE the wear has cut from the main body -- the structure parts that
 leave together, as one chunk (Ruling 4) -- hiding them on the parent and
 instancing a chunk that draws only them. The check is not free, so it is
-throttled per ship to `kBreakupCheckInterval`: wear that lands inside the
+throttled per ship to `BREAKUP_CHECK_INTERVAL` (C): wear that lands inside the
 window marks the ship *pending* rather than being dropped, and `drain()`,
 called once per frame from host_loop, runs the deferred check as soon as the
 window has elapsed. A sever detected half a second late is invisible.
@@ -40,7 +40,7 @@ import _dauntless_host as _h
 #   a hull larger than a Galor), a rock (rocks crumble: engine.rocks.death)
 #   or a rigged ship (articulation: its parts leave through part_severance,
 #   or the same nacelle would sever twice). Inside the ship's throttle
-#   window (kBreakupCheckInterval, game time from damage_decals) the wear
+#   window (BREAKUP_CHECK_INTERVAL, game time from damage_decals) the wear
 #   is marked pending; else the check. Returns the DebrisChunks this call
 #   spawned: in the running game the first answer is the worker's None, so
 #   spawns arrive through drain().
@@ -56,7 +56,8 @@ import _dauntless_host as _h
 #   else the piece's bounds -- the particle controllers on it stop, then a
 #   chunk (debris_chunk.spawn) or, for a sub-floor piece with no instance,
 #   the breach burst (host_io.breach_burst).
-# part_at_rest_point(ship, iid, point): the structure part whose voxel holds
+# part_at_rest_point(ship, iid, point) (no Python name: the binding
+#   breakup_part_at_rest_point): the structure part whose voxel holds
 #   an AUTHORED body-frame point (SHIP units, scaled by the hull's
 #   GetScale()), or -1: the one test subsystem kill, emitter silencing and
 #   host_loop._part_pose_at's lights share.
@@ -67,11 +68,9 @@ import _dauntless_host as _h
 #   (a failed lookup is asked again next time).
 # forget_instance(iid): drop iid's cached labels (a recycled id starts
 #   clean). reset(): the mission swap.
-kBreakupCheckInterval = _h.BREAKUP_CHECK_INTERVAL   # s; the full BFS is the worst case
 after_wear = _h.breakup_after_wear
 drain = _h.breakup_drain
 reset = _h.breakup_reset
 forget_instance = _h.breakup_forget_instance
-part_at_rest_point = _h.breakup_part_at_rest_point
 severed_mask = _h.breakup_severed_mask
 on_severed_part = _h.breakup_on_severed_part

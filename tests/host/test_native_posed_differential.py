@@ -114,7 +114,7 @@ def forget_model(scene, mp):
     """Before the fight: the Bird of Prey's leaf model (and the mount answers
     cached from it) forgotten, through `mp` (back when the arm closes), so
     every slot first resolves by the box rule."""
-    assert articulation.leaf_model(LEAF), "realize did not learn the model"
+    assert _h.art_leaf_model(LEAF), "realize did not learn the model"
     art_members.patch_forget_leaf(mp, LEAF)
     scene.stats["model_moved"] = 0
     scene.stats["model_hits_before"] = 0
@@ -130,12 +130,12 @@ def learn_model(scene):
     import App as _App
     scene.stats["model_hits_before"] = sum(
         1 for e in scene.rec.events if e[0] == _App.ET_WEAPON_HIT)
-    assert not articulation.leaf_model(LEAF)
+    assert not _h.art_leaf_model(LEAF)
     bop = scene.by_name[CRUISE_BOP]
     before = [_hexes(mount_of(s, a))
               for s, a in scene.mount_subs(bop)]
     articulation.part_boxes_for(LEAF, scene.iid(bop))
-    assert articulation.leaf_model(LEAF)
+    assert _h.art_leaf_model(LEAF)
     after = [_hexes(mount_of(s, a))
              for s, a in scene.mount_subs(bop)]
     scene.stats["model_moved"] = sum(1 for x, y in zip(before, after)

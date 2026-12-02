@@ -10,7 +10,8 @@ import pytest
 
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui import decal_editor
-from engine.ui.decal_editor import centre, chirality_ok, mask_of
+from engine.ui.decal_editor import centre, mask_of
+from tests.helpers.decal_chirality import chirality_ok
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from engine.ui.spv_decals_pane import BODY_FORWARD as FWD, BODY_UP as UP

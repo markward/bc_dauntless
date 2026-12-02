@@ -138,7 +138,7 @@ TEST(MotionStep, RefusalWritesNothingAndTheWalkGoesOn) {
     World w;
     const int64_t a = w.ship(), b = w.ship(100.0), c = w.ship(200.0);
     for (int64_t h : {a, b, c}) w.setpoints(h, 5.0);
-    w.m.set_fv(b, Field::_current_angular_velocity, {0.0, 0.0, 0.0, 0.0});
+    w.m.set_fv(b, Field::_current_angular_velocity, {});  // unset: refused
     const MotionResult r = w.step({a, b, c});
     EXPECT_TRUE(refused_one(r, 1, MotionReason::Unrepresentable));
     EXPECT_EQ(r.at, 3);

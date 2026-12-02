@@ -37,12 +37,12 @@ def _point_copy_stale(p):
 
 _point_copy = getattr(_host_mod, "point_copy", _point_copy_stale)
 
-# Lifetime constants (BC DamageableObject). LIFETIME_UNSET is the "not set"
-# sentinel: Effects.py:753 treats GetLifeTime() > 1e6 as unset, so the default
-# sits well above that. DYING_THRESHOLD is BC's g_dyingThreshold (0x8e5c18) —
-# its exact value is unrecovered, so we key it to the same 1e6 boundary: any
-# finite lifetime a script sets is a countdown to death, i.e. "dying".
-LIFETIME_UNSET = 1.0e30
+# Lifetime constants (BC DamageableObject). The "not set" life time is
+# 1.0e30, objects_native.cc's family default: Effects.py:753 treats
+# GetLifeTime() > 1e6 as unset, so the default sits well above that.
+# DYING_THRESHOLD is BC's g_dyingThreshold (0x8e5c18) — its exact value is
+# unrecovered, so we key it to the same 1e6 boundary: any finite lifetime a
+# script sets is a countdown to death, i.e. "dying".
 DYING_THRESHOLD = 1.0e6
 
 
@@ -103,6 +103,13 @@ class ObjectClass(TGEventHandlerObject):
     method (or the `_dauntless_host.object_*` engine reads)."""
 
     def __init__(self):
+        # THE MAIN THREAD FIRST, before the id registry's strong entry
+        # (TGObject's C __init__): a refused create leaves nothing behind
+        # (hygiene 5.1; a later refusal left the half-built object there).
+        if not _host_mod.is_main_thread():
+            raise RuntimeError(
+                "%s.__init__: off the main thread; nothing was written"
+                % type(self).__name__)
         super().__init__()
         # The transform slot is owned by the object's NATIVE BASE
         # (_dauntless_host.NativeBase, native/src/host/native_base.h; C
@@ -122,10 +129,11 @@ class ObjectClass(TGEventHandlerObject):
         try:
             native_combat.register(self, "Object")
         except BaseException:
-            # A register that raises (off the main thread) frees the slot,
-            # and the row if one was made before the raise, now: the
-            # half-built object may stay reachable (the id registry holds
-            # it). Only for a slot made by THIS call.
+            # A register that raises (a row it could not make or push; off
+            # the main thread never gets here) frees the slot, and the row
+            # if one was made before the raise, now: the half-built object
+            # stays reachable (the id registry holds it). Only for a slot
+            # made by THIS call.
             if fresh:
                 _host_mod.native_release(self)
             raise
@@ -356,12 +364,13 @@ ObjectGroupWithInfo_Cast = _host_mod.ObjectGroupWithInfo_Cast
 # signatures, answers (a cast returns the SAME object) and call order. Each
 # engine module they reach is called by module attribute at the call.
 
-#: _mark_deleted(obj): THE GONE-OBJECT RULE's one marker (an effect-queue
-#: entry naming `obj` is skipped at delivery): an ObjectClass's native record
-#: bit `obj_deleted` (objects_native.h), which the effect drain
-#: (native/src/host/effect_drain.cc) and warp read; any other object's
-#: ``__dict__["_deleted"] = True`` (one with no ``__dict__`` is left alone).
-_mark_deleted = _host_mod.object_mark_gone
+#: THE GONE-OBJECT RULE's one marker (an effect-queue entry naming `obj` is
+#: skipped at delivery) has no Python name: _dauntless_host.
+#: object_mark_gone(obj) sets an ObjectClass's native record bit
+#: `obj_deleted` (objects_native.h), which the effect drain
+#: (native/src/host/effect_drain.cc) and warp read; on any other object it
+#: sets ``__dict__["_deleted"] = True`` (one with no ``__dict__`` is left
+#: alone).
 
 #: broadcast_object_deleted(obj): BC's "this object is leaving the world"
 #: notice. Marks it gone, posts ET_DELETE_OBJECT_PUBLIC (source ==
@@ -409,17 +418,14 @@ forget_deleted_with_sets = _host_mod.object_forget_deleted_with_sets
 #: EffectScriptActions.py guard for it). Then -- never for a torpedo, which
 #: has nothing attached and is released on every hit -- what was attached to
 #: it. Called AFTER the delete notice, whose handlers receive the object.
-release_ids = _host_mod.object_release_ids
-
-#: _release_own_ids(obj): the object's own id and a ship's subsystems'.
-_release_own_ids = _host_mod.object_release_own_ids
-
-#: _release_attached_ids(objs): what is part of one of `objs` and goes with
-#: it in BC but is registered on its own -- subsystems a re-run setup
+#: Its two halves are C (objects_native.cc; bindings
+#: object_release_own_ids / object_release_attached_ids): the object's own
+#: id and a ship's subsystems'; then what is part of the object and goes
+#: with it in BC but is registered on its own -- subsystems a re-run setup
 #: replaced (still pointing at the ship through `_parent_ship`) and
 #: proximity checks anchored to it (`_anchor_obj`) -- in ONE scan of the
 #: strong table's copy (made in C: no Python runs during it).
-_release_attached_ids = _host_mod.object_release_attached_ids
+release_ids = _host_mod.object_release_ids
 
 #: The SDK's casts: the SAME object when it is one (``obj if isinstance(obj,
 #: Cls) else None``), so `is` holds and the SDK's ``if pObject:`` guards stay

@@ -75,10 +75,22 @@
 
 namespace dauntless::combat::defensive_cloak {
 
-// defensive_cloak.py's constants (our design, tunable there and here).
+// The tunables (our design; their Python twins in defensive_cloak.py were
+// deleted in hygiene Task 5, tests pin these values).
+// Hull-condition thresholds (fraction 0..1): hide below the first,
+// re-engage at/above the second. The hysteresis gap prevents thrash.
 constexpr double kCloakHullThreshold = 0.35;
 constexpr double kFitToFightThreshold = 0.70;
+// Anti-thrash re-entry gate (fraction 0..1 of the backup reserve's limit).
+// A ship forced out of DEFENSIVE by reserve exhaustion has a ~0 reserve;
+// without this gate it would re-enter at once (still crippled, still
+// targeted) and re-fire StartCloaking every few frames. Requiring the
+// reserve to rebuild past this fraction makes it fight via its SDK AI while
+// its reactor recovers: a weak reactor stays out longer.
 constexpr double kReentryReserveFraction = 0.5;
+// Max seconds in one defensive episode (AI ships hid indefinitely); after a
+// timeout the ship is held out for kCooldownS so a healthy ship cannot
+// re-cloak on the next frame. Both tunable by eye.
 constexpr double kTimeoutS = 60.0;
 constexpr double kCooldownS = 60.0;
 

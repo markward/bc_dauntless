@@ -1,8 +1,9 @@
 """Rock death (rock-class spec §2): replaces ship_death for rocks.
 
 At 0 HP: death script, ET_OBJECT_EXPLODING at once, pieces out, no splash,
-no fireball; ET_OBJECT_DESTROYED fires after kRockDeathLife (or the lifetime a
-death script set -- E1M2 sets 0.5 s) and the rock then leaves its set.
+no fireball; ET_OBJECT_DESTROYED fires after 0.5 s (rocks_native.cc
+kRockDeathLife; or the lifetime a death script set -- E1M2 sets 0.5 s) and
+the rock then leaves its set.
 Pieces that are majors are real rocks (ShipClass, the rock flag) added to the parent's set
 here; the death VFX is queued for the host (render-side), and every smaller
 piece plus seeded gravel becomes the debris of the rock's free minor cloud
@@ -16,7 +17,6 @@ from dataclasses import dataclass
 
 import _dauntless_host as _h
 
-kRockDeathLife = 0.5
 # Cap on the render-side VFX queue (THE DEATH VFX RING, rocks_native.h; read
 # at each push). The host drains it every frame; headless nothing does, so a
 # long run of rock deaths would grow it for ever. Past the cap the OLDEST
@@ -46,9 +46,8 @@ class DeathVfxSpec:
 is_dying_rock = _h.rock_death_is_dying
 #: The dying table read back: fresh {"rock", "time_left"} dicts, in order.
 entries = _h.rock_death_entries
-#: The ghost pair table read back: fresh {"a", "b", "time_left"} dicts, in
-#: order.
-ghost_entries = _h.ghosts_entries
+#: (The ghost pair table's readback -- fresh {"a", "b", "time_left"} dicts,
+#: in order -- is C only: ghosts_entries.)
 
 
 #: THE ROCK DEATH (native/src/host/rocks_native.h; T20 slice 20-R2; the
@@ -60,11 +59,11 @@ ghost_entries = _h.ghosts_entries
 begin = _h.rock_death_begin_entry
 
 
-#: The deleted Python's _strip_inward (rocks_native.h): `vel` with its
+#: The deleted Python's _strip_inward (rocks_native.h; no Python name now:
+#: _dauntless_host.rock_strip_inward(vel, at, centre)): `vel` with its
 #: component toward `centre` (seen from `at`) removed, `vel` itself when
 #: unchanged. A piece born against an immovable killer must not keep flying
 #: into it: its next contact would be lethal too.
-_strip_inward = _h.rock_strip_inward
 #: THE DEBRIS (rocks_native.h; the deleted Python debris_specs' answers are
 #: recorded test vectors, tests/fixtures/rock_plan_vectors.json.gz):
 #: `debris_specs(name, pieces, at, loc,

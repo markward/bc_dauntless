@@ -46,7 +46,6 @@ namespace ks = dauntless::host::kernel_session;
 
 using ks::borrow;
 using ks::call;
-using ks::call_global;
 using ks::Host;
 using ks::own;
 using ks::Ref;

@@ -10,6 +10,7 @@
 #include "store_offmain.h"
 #include "subsystems_native.h"
 #include "travel_native.h"
+#include "walk_support.h"  // chain_exceptions (THE CHAIN)
 
 #include "dauntless/combat/py_math.h"
 
@@ -199,6 +200,10 @@ PyObject* g_excluded = nullptr;     // _EXCLUDED_MISSIONS (a frozenset)
 
 // Phase members by code (1..12), and Loss: cached by shuttle_install.
 constexpr int kPhases = 12;
+constexpr int kDocked = 1, kUndocking = 2, kDeparting = 3, kWarpingOut = 4, kToDock = 5,
+              kCircling = 6, kLeavingDocks = 7, kWarpingBack = 8, kApproaching = 9,
+              kEntering = 10, kWaiting = 11, kLost = 12;
+static_assert(kLost == kPhases, "LOST is the last phase code");
 PyObject* g_phase[kPhases + 1] = {};
 PyObject* g_loss = nullptr;
 
@@ -352,18 +357,8 @@ int unpack(PyObject* seq, Py_ssize_t want, PyObject** out) {
     return 0;
 }
 
-// D7-4: the thread FIRST. 0, or -1 (RuntimeError off the main thread,
-// `nothing` naming what was not done).
-int main_thread(const char* who, const char* nothing = "nothing was drawn") {
-    const int on = store_offmain::on_main_thread();
-    if (on < 0) return -1;
-    if (on == 0) {
-        PyErr_Format(PyExc_RuntimeError, "%s: the main thread only (the main thread); %s",
-                     who, nothing);
-        return -1;
-    }
-    return 0;
-}
+// D7-4: the thread FIRST. 0, or -1 (RuntimeError off the main thread).
+int main_thread(const char* who) { return store_offmain::check_main(who); }
 
 int nargs_is(const char* sig, Py_ssize_t nargs, Py_ssize_t want) {
     if (nargs == want) return 0;
@@ -562,7 +557,7 @@ PyObject* record_new(PyTypeObject* type, PyObject*, PyObject*) {
     PyObject* o = type->tp_alloc(type, 0);
     if (o == nullptr) return nullptr;
     Record* r = rec(o);
-    r->phase = 1;   // DOCKED (a zeroed record is no valid state)
+    r->phase = kDocked;   // a zeroed record is no valid state
     for (PyObject** f : {&r->name, &r->ship, &r->dock_name, &r->bearing_prev, &r->ai,
                          &r->bay_station, &r->dock_mask, &r->killer})
         *f = Py_NewRef(Py_None);
@@ -1189,10 +1184,6 @@ int turned(PyObject* a, PyObject* b, double* out) {
 
 // ── S7b: the Starbase 12 half (launch, dock, bay legs, AI builders, the
 // bay queue; the deleted Python, statement for statement) ────────────────
-
-constexpr int kDocked = 1, kUndocking = 2, kDeparting = 3, kWarpingOut = 4, kToDock = 5,
-              kCircling = 6, kLeavingDocks = 7, kWarpingBack = 8, kApproaching = 9,
-              kEntering = 10, kWaiting = 11;
 
 // Interned names and strings the legs use (shuttle_native.h, S7b).
 struct LegNames {
@@ -2496,18 +2487,8 @@ PyObject* catch_exception() {
 }
 
 // The fetched exception (et, ev, etb) becomes the context of the one now
-// raised (a `finally` that raised). Takes the three references.
-void chain_exceptions(PyObject* et, PyObject* ev, PyObject* etb) {
-#if PY_VERSION_HEX < 0x030C0000
-    _PyErr_ChainExceptions(et, ev, etb);
-#else
-    PyErr_NormalizeException(&et, &ev, &etb);
-    if (ev != nullptr && etb != nullptr) PyException_SetTraceback(ev, etb);
-    Py_XDECREF(et);
-    Py_XDECREF(etb);
-    _PyErr_ChainExceptions1(ev);
-#endif
-}
+// raised (a `finally` that raised; THE CHAIN, walk_support.h: the one copy).
+using dauntless::host::walk_support::chain_exceptions;
 
 // `print(msg, flush=True)` through builtins.print read at the call (capsys
 // sees the sys.stdout of the moment). 0, or -1.
@@ -2574,7 +2555,7 @@ int or_park(PyObject* shp, Fn&& body) {
 // `s.phase not in (Phase.DOCKED, Phase.LOST)`.
 bool flying(PyObject* shp) {
     const int ph = rec(shp)->phase;
-    return ph != kDocked && ph != kPhases;
+    return ph != kDocked && ph != kLost;
 }
 
 // set_enabled(flag). 0, or -1.
@@ -2662,7 +2643,7 @@ int restart() {
         Ref o(roster_item(i));
         if (need_record(o.get()) < 0) return -1;
         Record* r = rec(o.get());
-        if (r->phase == kPhases) continue;   // LOST
+        if (r->phase == kLost) continue;
         if (r->phase != kDocked && dock(o.get()) < 0) return -1;
         r->timer = static_cast<double>(r->index - 1) * kStaggerS;
         r->bearing_accum = 0.0;
@@ -2803,7 +2784,7 @@ int lose(PyObject* shp) {
     Ref pset(call(ship.get(), n.GetContainingSet));
     if (!pset) return -1;
     if (release_bay(shp) < 0 || release_dock(shp) < 0) return -1;
-    r->phase = kPhases;   // LOST
+    r->phase = kLost;
     put(r->ship, Py_None);
     put(r->ai, Py_None);
     r->leg = 0;
@@ -2833,7 +2814,7 @@ int on_lifecycle(PyObject* event, PyObject* ship) {
     for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
         Ref o(roster_item(i));
         if (need_record(o.get()) < 0) return -1;
-        if (rec(o.get())->ship == ship && rec(o.get())->phase != kPhases) return lose(o.get());
+        if (rec(o.get())->ship == ship && rec(o.get())->phase != kLost) return lose(o.get());
     }
     return 0;
 }
@@ -2905,7 +2886,7 @@ int battle_started() {
         Ref o(roster_item(i));
         if (need_record(o.get()) < 0) return -1;
         Record* r = rec(o.get());
-        if (is_none(r->ship) || r->phase == kPhases) continue;
+        if (is_none(r->ship) || r->phase == kLost) continue;
         if (g.battle_start == nullptr) {
             PyErr_SetString(PyExc_AttributeError, "'NoneType' object has no attribute 'start'");
             return -1;
@@ -3225,9 +3206,6 @@ PyObject* py_plain(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 // ── S7d bindings ─────────────────────────────────────────────────────────
 
-// The refusal's tail for the frame's entries (D7-4).
-constexpr const char* kNothingDone = "nothing was read or written";
-
 template <int (*F)()>
 PyObject* void_entry(PyObject*, PyObject*) {
     if (F() < 0) return nullptr;
@@ -3244,7 +3222,7 @@ PyObject* py_tick(PyObject*, PyObject* dt) noexcept {
         // D7-4: before the `enabled` early-out and outside tick's `except
         // Exception` paths (the deleted Python had no check; its swallow
         // began after the early-out), so the refusal propagates.
-        if (main_thread("shuttle_tick", kNothingDone) < 0) return nullptr;
+        if (main_thread("shuttle_tick") < 0) return nullptr;
         if (tick(dt) < 0) return nullptr;
     } catch (...) {
         cxx_errors::set_from_current();
@@ -3254,14 +3232,14 @@ PyObject* py_tick(PyObject*, PyObject* dt) noexcept {
 }
 
 PyObject* py_reset(PyObject*, PyObject*) {
-    if (main_thread("shuttle_reset", kNothingDone) < 0 || reset() < 0) return nullptr;
+    if (main_thread("shuttle_reset") < 0 || reset() < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* py_enabled(PyObject*, PyObject*) { return PyBool_FromLong(g.enabled ? 1 : 0); }
 
 PyObject* py_set_enabled(PyObject*, PyObject* flag) {
-    if (main_thread("shuttle_set_enabled", kNothingDone) < 0 || set_enabled(flag) < 0)
+    if (main_thread("shuttle_set_enabled") < 0 || set_enabled(flag) < 0)
         return nullptr;
     Py_RETURN_NONE;
 }
@@ -3269,7 +3247,7 @@ PyObject* py_set_enabled(PyObject*, PyObject* flag) {
 PyObject* py_tick_errors(PyObject*, PyObject*) { return Py_NewRef(g.tick_errors); }
 
 PyObject* py_on_region_built(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (main_thread("shuttle_on_region_built", kNothingDone) < 0 ||
+    if (main_thread("shuttle_on_region_built") < 0 ||
         nargs_is("shuttle_on_region_built(pSet, set_name)", nargs, 2) < 0 ||
         on_region_built(args[0], args[1]) < 0)
         return nullptr;

@@ -1,5 +1,7 @@
 """Pure host-side helpers for the viewscreen RTT feed (step 5c). No renderer
 or GL — they decide on/off and player-ship visibility from plain inputs."""
+import _dauntless_host as _h
+
 from engine.host_loop import _viewscreen_feed_on, _apply_bridge_player_visibility
 
 
@@ -28,7 +30,7 @@ def _hidden(**kw):
     m = fake_instances.make({object(): kw["player_iid"]})
     hull_visibility.clear()
     _apply_bridge_player_visibility(None, **kw)
-    out = hull_visibility.hidden_iids()
+    out = _h.hide_hidden_iids(())
     hull_visibility.clear()
     del m
     return out

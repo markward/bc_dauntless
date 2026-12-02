@@ -23,12 +23,13 @@ that damaged nothing at all.
 WHY THIS IS REIMPLEMENTED RATHER THAN CALLED. `Effects.ObjectExploding` would be
 the faithful thing to invoke, but it calls `SetLifeTime`, which registers the
 ship with `engine.appc.object_lifetime`, whose C expiry calls
-`ship_death.retire` -> `_mark_dead` -> a SECOND `ET_OBJECT_DESTROYED` broadcast
-racing the one `ship_death` fires at the end of its own throes. 24 SDK missions
-do kill-detection on those events, so double-firing them is a correctness bug,
-not a cosmetic one. The parameters and structure here are BC's; only the timer
-is ours, ticked by `ship_death.advance` so the cascade pauses with the game and
-clears on mission swap. Since native App layer Stage 9+10 Task C1 that tick
+`ship_death.retire` -> the death walk's `_mark_dead` (C, death_walk.h) -> a
+SECOND `ET_OBJECT_DESTROYED` broadcast racing the one `ship_death` fires at
+the end of its own throes. 24 SDK missions do kill-detection on those
+events, so double-firing them is a correctness bug, not a cosmetic one.
+The parameters and structure here are BC's; only the timer is ours, ticked
+by `ship_death.advance` so the cascade pauses with the game and clears on
+mission swap. Since native App layer Stage 9+10 Task C1 that tick
 is C (native/src/host/death_walk_core.h cascade_advance: `elapsed`, the
 blast index, the sound throttle, the final barrage), calling `_fire_blast`
 per due blast and `_fire_final` once; `begin` returns the plan for the
@@ -66,18 +67,14 @@ import _dauntless_host as _h
 from engine.appc import presentation_rng
 
 # ── BC constants (Effects.py): their C home is death_native.cc ──────────────
-THROES_MIN = _h.DEATH_THROES_MIN  # random(100)/10.0 + 5.0 -> [5.0, 15.0)
-THROES_MAX = 15.0
-LIFETIME_UNSET = _h.DEATH_LIFETIME_UNSET  # BC's "lifetime has not been set yet" sentinel
-
-BLAST_SPACING_UNIT = _h.DEATH_BLAST_SPACING_UNIT  # fExplosionTime += random(4) * 0.15
-BLAST_SPACING_STEPS = _h.DEATH_BLAST_SPACING_STEPS  # GetRandomNumber(4) -> 0..3
-
-DAMAGE_CHANCE_IN_10 = _h.DEATH_DAMAGE_CHANCE_IN_10  # if random(10) < 3
-DAMAGE_RADIUS_FRACTION = _h.DEATH_DAMAGE_RADIUS_FRACTION  # fRadius / 4.0
-DAMAGE_STRENGTH = _h.DEATH_DAMAGE_STRENGTH  # the "major hull breach" authored tier
-
-BLAST_SIZE_FRACTION = _h.DEATH_BLAST_SIZE_FRACTION  # CreateDebrisExplosion(fRadius * 0.25, ...)
+# Read as _dauntless_host's: DEATH_THROES_MIN (random(100)/10.0 + 5.0 ->
+# [5.0, 15.0)); DEATH_BLAST_SPACING_UNIT (fExplosionTime += random(4) *
+# 0.15) and DEATH_BLAST_SPACING_STEPS (GetRandomNumber(4) -> 0..3);
+# DEATH_DAMAGE_CHANCE_IN_10 (if random(10) < 3),
+# DEATH_DAMAGE_RADIUS_FRACTION (fRadius / 4.0), DEATH_DAMAGE_STRENGTH (the
+# "major hull breach" authored tier); DEATH_BLAST_SIZE_FRACTION
+# (CreateDebrisExplosion(fRadius * 0.25, ...)); DEATH_LIFETIME_UNSET (BC's
+# "lifetime has not been set yet" sentinel).
 
 # ── Blast size tiers: a DELIBERATE departure from BC (Ruling 5, 2026-10-21) ──
 # BC sizes every blast at fRadius * 0.25 and every hole at 600; Mark found the
@@ -146,30 +143,29 @@ PUFFS_MAX = _h.DEATH_PUFFS_MAX  # (5) vary between small pops and fuller bursts
 # "don't play a sound for every explosion, or we end up flooding all the 3D
 # sound handles" (0.4 s), and the big finish at fTotalLifeLeft - 2.5: the C
 # walk's constants (death_walk_core.h kSoundMinGap, kFinalBarrageLead).
-SOUND_MIN_GAP = _h.DEATH_SOUND_MIN_GAP
-FINAL_BARRAGE_LEAD = _h.DEATH_FINAL_BARRAGE_LEAD
 
 # A zero roll from GetRandomNumber(4) advances BC's loop by nothing, so its
 # worst case is unbounded. BC tolerates that; we cap it. The cap is ~3x the
-# expected count for the longest window (15 s / 0.225 s mean ~= 67).
-MAX_BLASTS = _h.DEATH_MAX_BLASTS
+# expected count for the longest window (15 s / 0.225 s mean ~= 67): C,
+# _dauntless_host.DEATH_MAX_BLASTS.
 
 
 # THE BODIES ARE C (C runtime phase 2 Task 12 slice 3; native/src/host/
 # death_native.h THE THROES), statement for statement, on the same streams
 # in the same order: roll_duration(ship, rand=None) (a set lifetime <= 1e6
-# honoured, else rand(100) / 10 + THROES_MIN), plan(duration, rand=None)
-# (BLAST_SPACING_UNIT x rand(BLAST_SPACING_STEPS), at most MAX_BLASTS),
-# begin(ship, duration, rand=None) (the plan ship_death.begin hands the walk),
-# roll_blast_scale(rand) (two draws against BLAST_SIZE_TIERS, read at use)
-# and _fire_blast(ship, sound_ok, rand=None) (one blast: the damage roll
-# first, the point, the size, AddDamage under the hole scale, then this
-# module's _debris_explosion / _light / _death_sound by name; raise-safe).
-# `rand` None is BC's stream (the C GetRandomNumber).
+# honoured, else rand(100) / 10 + DEATH_THROES_MIN), plan(duration,
+# rand=None) (DEATH_BLAST_SPACING_UNIT x rand(DEATH_BLAST_SPACING_STEPS), at
+# most DEATH_MAX_BLASTS), begin(ship, duration, rand=None) (the plan
+# ship_death.begin hands the walk),
+# the blast scale (death_roll_blast_scale(rand), no Python name: two draws
+# against BLAST_SIZE_TIERS, read at use) and _fire_blast(ship, sound_ok,
+# rand=None) (one blast: the damage roll first, the point, the size, AddDamage
+# under the hole scale, then this module's _debris_explosion / _light /
+# _death_sound by name; raise-safe). `rand` None is BC's stream (the C
+# GetRandomNumber).
 roll_duration = _h.death_roll_duration
 plan = _h.death_plan
 begin = _h.death_begin_plan
-roll_blast_scale = _h.death_roll_blast_scale
 _fire_blast = _h.death_fire_blast
 
 
@@ -178,8 +174,8 @@ _fire_blast = _h.death_fire_blast
 # fresh points, two more above the MEDIUM effect level, built in the
 # presentation scope and played outside it, then this module's _tune /
 # _light / _death_sound by name; raise-safe ("death cascade final barrage").
-# The death walk calls the C function; this name is its binding.
-_fire_final = _h.death_fire_final
+# The death walk calls the C function; its binding is
+# _dauntless_host.death_fire_final (no Python name).
 
 
 def _debris_explosion(ship, point, size, rand=None) -> None:

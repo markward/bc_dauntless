@@ -112,8 +112,8 @@ enum class EffectKind : int {
     // minus nesting. Unlike the weapon kinds they are queued in both switch
     // states and, outside the tick scope, held for the next BOUNDARY
     // (effect_queue.boundary), never delivered by a session's end. Their
-    // operand layouts are FROZEN (effect_kind_operands; effect_queue.py's
-    // OPERANDS and *_FIELDS name each operand):
+    // operand layouts are FROZEN (effect_kind_operands; the tests'
+    // effect_operands.py OPERANDS and *_FIELDS name each operand):
     COND_WATCH,          // RIDD (subsystem, which CondWatch, old, new)
                          //  crossed checks
     SUBSYS_EVENT,        // RI (subsystem, which SubsysEvent)
@@ -124,9 +124,9 @@ enum class EffectKind : int {
                          //  boundary death check (death_native.h)
     SPLASH,              // R (ship)               its death splash
     HIT_PRESENT,         // 35 operands: hit_feedback.dispatch's inputs,
-                         //  points as xyz (effect_queue.HIT_PRESENT_FIELDS)
+                         //  points as xyz (tests/helpers/effect_operands.py)
     WEAPON_HIT,          // 14 operands: the WeaponHitEvent's fields
-                         //  (effect_queue.WEAPON_HIT_FIELDS)
+                         //  (tests/helpers/effect_operands.py)
     kCount
 };
 const char* effect_kind_name(EffectKind k);

@@ -26,8 +26,9 @@ get_object_by_id = _h.ids_get_object_by_id
 unregister = _h.ids_unregister
 #: register(obj): back in the strong table (a completed sequence replayed).
 register = _h.ids_register
-#: clear_weak(): every weakly held entry gone, the conditions' included.
-clear_weak = _h.ids_clear_weak
+# (Every weakly held entry gone, the conditions' included, has no Python
+# name: _dauntless_host.ids_clear_weak().)
+
 #: hold_weakly(obj): its strong entry becomes a weak one -- found by id
 #: while something holds it, freed with its last reference.
 hold_weakly = _h.ids_hold_weakly
@@ -36,15 +37,15 @@ hold_weakly = _h.ids_hold_weakly
 #: (BC deletes them; held strongly, every removed menu row kept a destroyed
 #: ship alive through its event).
 hold_tree_weakly = _h.ids_hold_tree_weakly
-#: allocate_id(): the next id without a TGObject (a TGCondition takes the
-#: same counter in C, ai_ids.h).
-allocate_id = _h.ids_allocate
+# (The next id without a TGObject -- a TGCondition takes the same counter
+# in C, ai_ids.h -- has no Python name: _dauntless_host.ids_allocate().)
+
 #: The strong table read in place: `registered(obj_id)` (the deleted
-#: `_registry.get`), its objects and (id, object) pairs in order, copied in
-#: C so no Python runs during the copy (test_release_ids_gc).
+#: `_registry.get`) and its objects in order, copied in C so no Python runs
+#: during the copy (test_release_ids_gc); its (id, object) pairs are C only
+#: (ids_strong_items).
 registered = _h.ids_strong_get
 registered_objects = _h.ids_strong_objects
-registered_items = _h.ids_strong_items
 
 
 class _Stub:

@@ -273,8 +273,9 @@
 // so is `_sync_fire_script_target_subsystem` behind its C gate since OVR-1
 // slice 3e (host_bindings.h fire_sync). `_memoisable_evalfunc` left
 // class ii in Stage 9+10 Task B3: its body is C (evalfunc_verdict.h), run
-// directly; the name is a forwarder for test callers. `_activate_builder`
-// left it in Task B5 the same way (ai_mutators.h), and
+// directly; the name is a forwarder for test callers. The BuilderAI
+// activation left it in Task B5 (ai_mutators.h; its ai_driver forwarder
+// was deleted in hygiene Task 5), and
 // `_ensure_select_target_initialized` behind its C gate under Ruling OVR-1
 // (ai_native_objects.h; tests observe it through
 // `ai_set_ensure_select_observer`).
@@ -513,8 +514,7 @@
 // the call (spec R8 class ii), and goes on with None. The policy (the
 // `_last_script_error` record, the once-per-(node ID, exception type)
 // report, the printed traceback, `traceback.print_exception` so the SDK
-// script's frames show) stays that one Python body, shared with
-// `_run_script_step`, which the oracle and any Python caller still use. A
+// script's frames show) stays that one Python body. A
 // BaseException that is not an Exception propagates, unreported. An error
 // raised by the report propagates.
 //
@@ -628,16 +628,16 @@
 //    GetAI: the ships come from the native set index (native_roster.h), the
 //    hiding ships from their rows' def_hiding (Stage 4d Task 3), and the AI
 //    from the ship's `ai_root` row; only an AI with no AiNode row (-2) is
-//    asked of GetAI (`get_ai`). So a patched or wrapped
-//    iter_non_rock_ships / is_defensive, or a non-ShipClass object, is not
-//    seen, and neither is an overridden GetAI (on the class or the
-//    instance) where the roster reads `ai_root` -- every ship whose slot
-//    holds None or a node with a row (the Appc contract); the oracle still
-//    calls all three. GetAI IS looked up and called, as the oracle does,
-//    by the `get_ai` op (a slot holding an AI with no row); since Stage
-//    9+10 Task B4 the still-installed check after a tree ends US_DONE is
-//    the ship row's `ai_root`, so an overridden GetAI is not seen there
-//    either.
+//    asked of GetAI (`get_ai`). So a patched or wrapped is_defensive (or a
+//    rosters.py iter_non_rock_ships: engine/ has none since hygiene Task 5),
+//    or a non-ShipClass object, is not seen, and neither is an overridden
+//    GetAI (on the class or the instance) where the roster reads
+//    `ai_root` -- every ship whose slot holds None or a node with a row (the
+//    Appc contract); the oracle still calls all three. GetAI IS looked up
+//    and called, as the oracle does, by the `get_ai` op (a slot holding an
+//    AI with no row); since Stage 9+10 Task B4 the still-installed check
+//    after a tree ends US_DONE is the ship row's `ai_root`, so an
+//    overridden GetAI is not seen there either.
 //  - The roster's globals (Stage 5c Task 8, spec R15): `_TICK_SECONDS` (and
 //    with it the cap) is read once per roster run, in its prologue, as
 //    `AI_MAX_SLEEP_TICKS` and `_AI_BREAKDOWN` are; the oracle reads
@@ -879,8 +879,8 @@
 //    frame (a wrong-arity call, a C callable) reports with `tb` None, so no
 //    "Traceback" block is printed for it; the `[ai] ... raised` header and
 //    the exception line (`TypeError: ...`) still print, and
-//    `_last_script_error` is still recorded. A patched `_run_script_step` is
-//    not seen by the walk; `_report_script_error` is. The step adds no
+//    `_last_script_error` is still recorded. A patched
+//    `_report_script_error` is seen by the walk. The step adds no
 //    Python frame, so the recursion limit counts one level fewer per step.
 //  - The preprocessor kinds (Stage 5a Task 5): our wrapper frames
 //    (`Phased*.Update`, `*_NonLethal.Update`, `ManagePower.Update` /

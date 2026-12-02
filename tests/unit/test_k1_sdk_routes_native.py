@@ -26,9 +26,10 @@ from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers import answer_stream as ans  # noqa: E402
 from tests.helpers import sub_members as _sm  # noqa: E402
-from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
+from tests.helpers import k1_world as k1  # noqa: E402
 
 from tests.helpers import contract_vectors as _cv
+from tests.helpers import main_thread
 
 # Renamed tests replay the cases stored under their old names (no
 # re-record).
@@ -227,13 +228,12 @@ def test_a_route_refuses_off_the_main_thread_first():
     over CC-5 parity: the frozen Python had no check), each naming its
     binding, before anything is read or written: no no-fire counted, no
     kernel count moved -- also where the route would count a no-fire."""
-    import threading
     nc.configure({})
     system = ws.PhaserSystem("Phasers")
     bank = ws.PhaserBank("Bank")
     before = nc.counts()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         for door, call in (
                 ("combat_k1_sdk_fire",
                  lambda: _h.combat_k1_sdk_fire(system, None, None)),
@@ -242,10 +242,8 @@ def test_a_route_refuses_off_the_main_thread_first():
                 ("combat_k1_sdk_dumb_fire",
                  lambda: _h.combat_k1_sdk_dumb_fire(bank))):
             with pytest.raises(RuntimeError,
-                               match="^%s: off the main thread" % door):
+                               match=main_thread.refusal(door)):
                 call()
-    finally:
-        _h.test_set_main_ident(None)
     after = nc.counts()
     assert after["k1_no_fire"] == before["k1_no_fire"]
     assert after["k1_logged"] == before["k1_logged"]

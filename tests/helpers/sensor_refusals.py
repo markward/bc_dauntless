@@ -42,8 +42,9 @@ WHAT THE GUARD CANNOT SEE (a green guard does not cover these):
     (projectile_geometry.cc). A "did not fire" assertion through the
     held-trigger pump, a beam or a torpedo in flight needs those counts
     checked too (``native_combat.counts()``);
-  * ``sensor_detection._latched`` on a pair with no row, or a stale one: it
-    answers False and counts nothing (such a pair has no latch at all).
+  * ``_dauntless_host.sensor_latched`` on a pair with no row, or a stale
+    one: it answers False and counts nothing (such a pair has no latch at
+    all).
 """
 import contextlib
 

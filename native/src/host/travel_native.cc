@@ -1083,17 +1083,7 @@ py::object make_heading_flight(const V3& heading, double engaged,
     return fo;
 }
 
-void start_flight(PyObject* ship, const py::object& flight) { begin_warp_flight(py::handle(ship), flight); }
-
-py::object live_flight(PyObject* ship) { return flight_obj(py::handle(ship)); }
-
 std::optional<std::string> ended_reason(const py::object& flight) { return flight_of(flight).ended_reason; }
-
-std::vector<dauntless::combat::warp_path::Obstacle> ship_obstacles(PyObject* ship) {
-    return obstacles_for(py::handle(ship));
-}
-
-void ship_set_warp_state(PyObject* ship, std::int64_t state) { set_warp_state(py::handle(ship), state); }
 
 // ── THE DASH (engine/appc/dash.py's deleted state machine) ─────────────────
 //
@@ -1122,7 +1112,7 @@ using Mat9 = std::array<double, 9>;
 constexpr const char* kQueueKeys[] = {"before", "before_during", "during", "after_during", "after"};
 // dash._FALLBACK_PLACEMENT
 constexpr const char* kFallbackPlacement = "Player Start";
-// dash.ARRIVAL_ALIGNED_RAD = math.radians(0.5)
+// DASH_ARRIVAL_ALIGNED_RAD: math.radians(0.5)
 constexpr double kArrivalAlignedRad = 0.5 * (kPi / 180.0);
 
 py::object dash_mod() { return py::module_::import("engine.appc.dash"); }
@@ -1898,8 +1888,8 @@ bool is_ship(py::handle obj) {
                nullptr;
 }
 
-// warp._align_duration constants (_T_ALIGN_MIN, _T_ALIGN_MAX,
-// _OMEGA_FALLBACK).
+// warp._align_duration constants (WARP_T_ALIGN_MIN, WARP_T_ALIGN_MAX,
+// WARP_OMEGA_FALLBACK).
 constexpr double kAlignMin = 0.5, kAlignMax = 8.0, kOmegaFallback = 0.5;
 
 // warp._align_duration(ship, heading): seconds to swing onto `heading` at
@@ -2165,18 +2155,9 @@ struct PyRef {
     explicit operator bool() const { return p != nullptr; }
 };
 
-// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (method_table::call_native:
-// the C function, the attribute only where no App class declares `name`).
-// NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    PyObject* pyname = PyUnicode_InternFromString(name);
-    if (pyname == nullptr) return nullptr;
-    std::vector<PyObject*> v(args);
-    PyObject* r = method_table::call_native(obj, name, pyname, v.data(),
-                                            static_cast<Py_ssize_t>(v.size()));
-    Py_DECREF(pyname);
-    return r;
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using method_table::ncall;
 
 // The deleted `except Exception as _e: dev_mode.log_swallowed(what, _e)`:
 // an Exception is logged (dev_log.h) and cleared, 0; anything else stays
@@ -2269,20 +2250,14 @@ int arriving_flag(PyObject* ship) {
 }
 
 // push_arriving(ship) (bound as warp_push_arriving): the ship row's
-// `arriving` flag re-read (the slide began or ended). None: nothing, on any thread. THE
-// MAIN-THREAD RULE (refused off it, nothing queued: AB-2), then what is no
-// ObjectClass raises RuntimeError; an ObjectClass with no row: nothing.
+// `arriving` flag re-read (the slide began or ended). None: nothing, on
+// any thread. THE MAIN-THREAD RULE (refused off it, nothing queued: AB-2),
+// then what is no ObjectClass raises RuntimeError; an ObjectClass with no
+// row: nothing.
 // 0, or -1 with the error.
 int push_arriving(PyObject* ship) {
     if (ship == Py_None) return 0;
-    const int on = store_offmain::on_main_thread();
-    if (on < 0) return -1;
-    if (on == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "push_arriving: a ship's arriving flag is written on the "
-                        "main thread only; nothing was written");
-        return -1;
-    }
+    if (store_offmain::check_main("push_arriving") < 0) return -1;
     if (objects::is_object_class(ship) != 1) {
         PyErr_Format(PyExc_RuntimeError, "push_arriving: %.200s is no ObjectClass",
                      Py_TYPE(ship)->tp_name);

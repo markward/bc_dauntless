@@ -11,6 +11,7 @@ real one (tests/helpers/game_clock).
 """
 import pytest
 
+import _dauntless_host as _h
 from engine.appc import hit_feedback, hit_vfx, camera_shake
 from engine.appc.hit_feedback import Severity
 from engine.appc.math import TGPoint3
@@ -190,7 +191,7 @@ def test_camera_shake_fires_when_ship_is_player(host, spy, ship, iids):
             damage=50.0, subsystem=ship.GetHull(), absorbed_shields=0.0,
             absorbed_subsystem=0.0, absorbed_hull=50.0, sub_transition=None,
             ship_instances={ship: iids()})
-    assert camera_shake.get_energy() == pytest.approx(
+    assert _h.camera_shake_energy() == pytest.approx(
         min(50.0 / camera_shake.DAMAGE_PER_UNIT_ENERGY,
             camera_shake.MAX_KICK_ENERGY))
 
@@ -202,7 +203,7 @@ def test_camera_shake_does_not_fire_for_non_player_target(host, spy, ship,
             damage=50.0, subsystem=ship.GetHull(), absorbed_shields=0.0,
             absorbed_subsystem=0.0, absorbed_hull=50.0, sub_transition=None,
             ship_instances={ship: iids()})
-    assert camera_shake.get_energy() == 0.0
+    assert _h.camera_shake_energy() == 0.0
 
 
 def test_shield_severity_does_not_kick_camera_shake_even_for_player(
@@ -215,7 +216,7 @@ def test_shield_severity_does_not_kick_camera_shake_even_for_player(
             damage=50.0, subsystem=ship.GetHull(), absorbed_shields=50.0,
             absorbed_subsystem=0.0, absorbed_hull=0.0, sub_transition=None,
             ship_instances={ship: iids()}, weapon_type="torpedo")
-    assert camera_shake.get_energy() == 0.0
+    assert _h.camera_shake_energy() == 0.0
 
 
 # ── Headless robustness ───────────────────────────────────────────────────

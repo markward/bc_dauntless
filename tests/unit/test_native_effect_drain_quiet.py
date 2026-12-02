@@ -118,9 +118,10 @@ def test_each_delivery_runs_under_the_delivery_context(monkeypatch):
     log = []
     _stub_all(monkeypatch, log)
     ship = _ship()
-    eq.post(eq.FIRE_SOUND, ship)
-    eq.post(eq.SPLASH, ship)
-    eq.post(eq.COND_WATCH, ship.GetSensorSubsystem(), 0, 1.0, 0.5)
+    _h.combat_effect_post(eq.FIRE_SOUND, ship)
+    _h.combat_effect_post(eq.SPLASH, ship)
+    _h.combat_effect_post(eq.COND_WATCH, ship.GetSensorSubsystem(),
+                          0, 1.0, 0.5)
     assert _h.native_context() is None
     eq.boundary()
     assert [(n, c) for n, c, _ in log] == [
@@ -141,7 +142,7 @@ def test_a_raising_delivery_leaves_the_context(monkeypatch):
     table[eq.NEB_RESTORE] = boom
     monkeypatch.setattr(eq, "_DELIVER", tuple(table))
     monkeypatch.setattr(eq, "_strict", lambda: True)
-    eq.post(eq.NEB_RESTORE, _ship())
+    _h.combat_effect_post(eq.NEB_RESTORE, _ship())
     with pytest.raises(KeyError):
         eq.boundary()
     assert _h.native_context() is None
@@ -153,8 +154,8 @@ def test_the_table_is_read_at_delivery_time(monkeypatch):
     and one replaced BY a delivery serves the rest of the batch."""
     log = []
     ship = _ship()
-    eq.post(eq.NEB_RESTORE, ship)
-    eq.post(eq.RAD_ENV, ship, 0.0, 0.0)
+    _h.combat_effect_post(eq.NEB_RESTORE, ship)
+    _h.combat_effect_post(eq.RAD_ENV, ship, 0.0, 0.0)
     table = list(eq._DELIVER)
 
     def first(*ops):
@@ -200,11 +201,12 @@ def test_a_flush_enters_only_the_deliveries(monkeypatch):
     _stub_all(monkeypatch, log)
     ship = _ship()
     shields = ship.GetShieldSubsystem()
-    eq.post(eq.FIRE_SOUND, ship)
-    eq.post(eq.SHIELD_CROSS, shields, 2, 0.25, 0.0)
-    eq.post(eq.COND_WATCH, ship.GetSensorSubsystem(), 0, 1.0, 0.5)
-    eq.post(eq.CLOAK_BEGIN, shields)
-    eq.post(eq.RAD_ENV, ship, 0.5, 2.0)
+    _h.combat_effect_post(eq.FIRE_SOUND, ship)
+    _h.combat_effect_post(eq.SHIELD_CROSS, shields, 2, 0.25, 0.0)
+    _h.combat_effect_post(eq.COND_WATCH, ship.GetSensorSubsystem(),
+                          0, 1.0, 0.5)
+    _h.combat_effect_post(eq.CLOAK_BEGIN, shields)
+    _h.combat_effect_post(eq.RAD_ENV, ship, 0.5, 2.0)
     _h.combat_effect_post_typed(eq.SPLASH, "R", handle_of(ship))
     calls = _python_calls(eq.boundary)
     assert calls == ["stub"] * 6
@@ -223,9 +225,9 @@ def test_the_row_flag_alone_skips_a_damage_entry(monkeypatch):
     h = handle_of(ship)
     obj_members.put(ship, obj_deleted=1)
     assert "_deleted" not in ship.__dict__
-    eq.post(eq.SPLASH, ship)
-    eq.post(eq.SUBSYS_EVENT, ship.GetSensorSubsystem(), 1)
-    eq.post(eq.FIRE_SOUND, ship)
+    _h.combat_effect_post(eq.SPLASH, ship)
+    _h.combat_effect_post(eq.SUBSYS_EVENT, ship.GetSensorSubsystem(), 1)
+    _h.combat_effect_post(eq.FIRE_SOUND, ship)
     eq.boundary()
     assert [n for n, _, _ in log] == ["FIRE_SOUND"]
     assert eq.counts()["skipped_gone"] == 2
@@ -244,9 +246,11 @@ def test_a_parked_mark_carries_into_the_next_row(monkeypatch):
     nc.register(ship, "Object")
     assert get_row(handle_of(ship), "obj_deleted") == 1
     assert "_deleted" not in ship.__dict__
-    eq.post(eq.SPLASH, ship)
-    eq.post(eq.REPAIR_ADD, ship.GetSensorSubsystem())   # subsystem subject
-    eq.post(eq.NEB_ENV, ship, ship)     # the nebula kinds are never skipped
+    _h.combat_effect_post(eq.SPLASH, ship)
+    # subsystem subject
+    _h.combat_effect_post(eq.REPAIR_ADD, ship.GetSensorSubsystem())
+    # the nebula kinds are never skipped
+    _h.combat_effect_post(eq.NEB_ENV, ship, ship)
     eq.boundary()
     assert [n for n, _, _ in log] == ["NEB_ENV"]
     assert eq.counts()["skipped_gone"] == 2
@@ -263,7 +267,7 @@ def test_a_subject_with_no_owning_ship_reader_is_never_gone(monkeypatch):
         pass
     bare = Bare()
     bare._deleted = True
-    eq.post(eq.SUBSYS_EVENT, bare, 1)
+    _h.combat_effect_post(eq.SUBSYS_EVENT, bare, 1)
     eq.boundary()
     assert [n for n, _, _ in log] == ["SUBSYS_EVENT"]
 
@@ -281,9 +285,9 @@ def test_a_native_body_replaces_the_table_for_its_kind(monkeypatch):
     ship = _ship("S")
     _h.effect_drain_set_test_body(eq.NEB_RESTORE)
     try:
-        eq.post(eq.RAD_ENV, ship, 0.0, 0.0)
-        eq.post(eq.NEB_RESTORE, ship)
-        eq.post(eq.RAD_ENV, ship, 1.0, 0.0)
+        _h.combat_effect_post(eq.RAD_ENV, ship, 0.0, 0.0)
+        _h.combat_effect_post(eq.NEB_RESTORE, ship)
+        _h.combat_effect_post(eq.RAD_ENV, ship, 1.0, 0.0)
         eq.boundary()
         assert [n for n, _, _ in log] == ["RAD_ENV", "RAD_ENV"]
         assert _h.effect_drain_test_body_calls() == [
@@ -291,7 +295,7 @@ def test_a_native_body_replaces_the_table_for_its_kind(monkeypatch):
     finally:
         _h.effect_drain_set_test_body()
     assert _h.effect_drain_test_body_calls() is None
-    eq.post(eq.NEB_RESTORE, ship)
+    _h.combat_effect_post(eq.NEB_RESTORE, ship)
     eq.boundary()
     assert [n for n, _, _ in log] == ["RAD_ENV", "RAD_ENV", "NEB_RESTORE"]
 
@@ -306,8 +310,8 @@ def test_a_native_body_keeps_its_kinds_hold_and_gone_rule(monkeypatch):
     _h.object_mark_deleted(gone)
     _h.effect_drain_set_test_body(eq.SPLASH)
     try:
-        eq.post(eq.SPLASH, ship)
-        eq.post(eq.SPLASH, gone)
+        _h.combat_effect_post(eq.SPLASH, ship)
+        _h.combat_effect_post(eq.SPLASH, gone)
         eq.session_ended()                  # a non-boundary flush: held
         assert _h.effect_drain_test_body_calls() == []
         eq.boundary()
@@ -323,7 +327,7 @@ def test_a_native_body_keeps_its_kinds_hold_and_gone_rule(monkeypatch):
     _h._test_death_spy(lambda kind, *a: seen.append(a)
                        if kind == "splash" else NotImplemented)
     try:
-        eq.post(eq.SPLASH, ship)
+        _h.combat_effect_post(eq.SPLASH, ship)
         eq.boundary()
     finally:
         _h._test_death_spy(None)

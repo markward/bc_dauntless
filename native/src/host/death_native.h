@@ -44,10 +44,11 @@
 //     one), for the ship's hull, or a ship that is dying; the radius
 //     `float(sub.GetRadius()) * RADIUS_SCALE` (an Exception there: nothing),
 //     nothing at <= 0; else damage_queues.h ib_push.
-//   THE DETACHED PARTS (part_severance.detached_parts / is_detached; carry
-//     T16): the ship's `_parts_detached` set (a Python-object slot), made on
-//     first use with the bridge's two pushes (part_slots.h push_posed_parts
-//     / push_art_detached); a ship refusing the write answers a fresh set.
+//   THE DETACHED PARTS (death_detached_parts / part_severance.is_detached;
+//     carry T16): the ship's `_parts_detached` set (a Python-object slot),
+//     made on first use with the bridge's two pushes (part_slots.h
+//     push_posed_parts / push_art_detached); a ship refusing the write answers
+//     a fresh set.
 //     articulation_native.cc asks is_detached directly (no lookup by name).
 //
 //   THE THROES (the deleted ship_death.begin / deliver_splash / _remove /
@@ -115,11 +116,11 @@
 // on the production path.
 //
 // Main thread, the GIL held. THREADS (AB-2; checkpoint A sweep A10):
-// off the main thread (the main thread) every module binding
-// here that writes refuses FIRST, before its arguments are bound or a draw
-// is made (death_queue_*, the throes' begin / blast / final barrage and its
-// observer body fire_final_body / splash / broadcasts / remove, and the
-// rolls: a draw is a write of its stream), RuntimeError naming the entry;
+// off the main thread every module binding here that writes refuses
+// FIRST, before its arguments are bound or a draw is made (death_queue_*,
+// the throes' begin / blast / final barrage and its observer body
+// fire_final_body / splash / broadcasts / remove, and the rolls: a draw is
+// a write of its stream), RuntimeError naming the entry;
 // AddObjectDamageVolume refuses as an object method (objects::main_only).
 // death_hole_scale is checked too (it writes the hole scale). The reads
 // and the TEST-ONLY seams are not checked; death_detached_parts' lazy
@@ -166,24 +167,23 @@ int out_of_action(PyObject* ship);
 int is_targetable(PyObject* sub);
 
 // THE THROES. ship_death.begin(ship, killer): 0, or -1. SPLASH's body
-// (ship_death.deliver_splash, raise-safe): 0, or -1 (a BaseException).
+// (death_deliver_splash, raise-safe): 0, or -1 (a BaseException).
 int ship_begin(PyObject* ship, PyObject* killer);
 // _broadcast_exploding(ship, killer) for the C rock death (rocks_native.h
 // THE ROCK DEATH; T20 slice 20-R2): the binding death_broadcast_exploding's
 // body, raise-safe as it is. 0, or -1 with a BaseException.
 int broadcast_exploding_entry(PyObject* ship, PyObject* killer);
-// death_cascade.LIFETIME_UNSET (DEATH_LIFETIME_UNSET): BC's 1e6 "lifetime
-// has not been set" sentinel.
+// DEATH_LIFETIME_UNSET: BC's 1e6 "lifetime has not been set" sentinel.
 double lifetime_unset();
 int deliver_splash(PyObject* ship);
 // The death walk's three C calls (death_walk.cc; Task 12 slice 3d: no
 // lookup by name): death_cascade._fire_blast (raise-safe: an Exception is
 // swallowed as "death cascade blast"; `rand` None is BC's stream),
-// ship_death._broadcast_destroyed and ship_death._remove. 0, or -1.
+// death_broadcast_destroyed and ship_death._remove. 0, or -1.
 int fire_blast(PyObject* ship, bool sound_ok, PyObject* rand);
 // THE FINAL BARRAGE (the deleted death_cascade._fire_final; Ruling OVR-1
 // slice 4d), the death walk's direct call (no lookup by name) and the
-// `death_cascade._fire_final` binding's, raise-safe: float(GetRadius()),
+// `death_fire_final` binding's, raise-safe: float(GetRadius()),
 // `import App`, `import Effects` (sys.modules at each call), the set's
 // GetEffectRoot (None set-less), 4 explosions at
 // App.EffectController_GetEffectLevel() >= App.EffectController.MEDIUM else

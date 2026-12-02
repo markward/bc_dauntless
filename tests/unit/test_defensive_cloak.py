@@ -9,8 +9,12 @@ from engine.appc.properties import PowerProperty
 from engine.appc import defensive_cloak
 from engine.appc.defensive_cloak import (
     tick_defensive_cloak, is_defensive, reset_defensive_cloak_state,
-    CLOAK_HULL_THRESHOLD, FIT_TO_FIGHT_THRESHOLD, CLOAK_REENTRY_RESERVE_FRACTION,
 )
+# The native step's tunables (defensive_cloak.h).
+from tests.helpers.defensive_cloak_tunables import (
+    CLOAK_HULL_THRESHOLD, CLOAK_REENTRY_RESERVE_FRACTION,
+    DEFENSIVE_CLOAK_COOLDOWN_S, DEFENSIVE_CLOAK_TIMEOUT_S,
+    FIT_TO_FIGHT_THRESHOLD)
 
 
 def _reset():
@@ -169,7 +173,7 @@ def test_defensive_cloak_times_out():
     cloak = ship.GetCloakingSubsystem()
     tick_defensive_cloak(1.0 / 60.0)                                  # enter
     assert is_defensive(ship)
-    tick_defensive_cloak(defensive_cloak.DEFENSIVE_CLOAK_TIMEOUT_S + 1.0)  # exceed timeout
+    tick_defensive_cloak(DEFENSIVE_CLOAK_TIMEOUT_S + 1.0)  # exceed timeout
     assert not is_defensive(ship)                                     # timed out -> released
     assert cloak.IsTryingToCloak() == 0
     _reset()
@@ -179,11 +183,11 @@ def test_timeout_cooldown_blocks_then_allows_re_hide():
     _reset()
     ship = _combat_cloak_ship(hull_pct=CLOAK_HULL_THRESHOLD - 0.05)   # crippled the whole time
     tick_defensive_cloak(1.0 / 60.0)                                  # enter
-    tick_defensive_cloak(defensive_cloak.DEFENSIVE_CLOAK_TIMEOUT_S + 1.0)  # timeout -> release + cooldown
+    tick_defensive_cloak(DEFENSIVE_CLOAK_TIMEOUT_S + 1.0)  # timeout -> release + cooldown
     assert not is_defensive(ship)
     tick_defensive_cloak(1.0 / 60.0)                                  # cooldown still active
     assert not is_defensive(ship)
-    tick_defensive_cloak(defensive_cloak.DEFENSIVE_CLOAK_COOLDOWN_S + 1.0)  # cooldown elapses
+    tick_defensive_cloak(DEFENSIVE_CLOAK_COOLDOWN_S + 1.0)  # cooldown elapses
     assert is_defensive(ship)                                         # may hide again
     _reset()
 

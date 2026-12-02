@@ -37,8 +37,6 @@ namespace ks = dauntless::host::kernel_session;
 
 using ks::borrow;
 using ks::call;
-using ks::call_global;
-using ks::global;
 using ks::Host;
 using ks::own;
 using ks::Ref;
@@ -46,7 +44,8 @@ using ks::truth;
 
 const char* const kWS = "engine.appc.weapon_subsystems";
 
-// mirror.h's ammo_launch_state (weapon_subsystems.LAUNCH_*).
+// mirror.h's ammo_launch_state (the tests' names:
+// tests/helpers/launch_states.py LAUNCH_*).
 constexpr long kUncached = 0;
 constexpr long kCached = 1;
 constexpr long kUnresolved = 2;
@@ -402,8 +401,8 @@ void push_pulse_body(Host& h, PyObject* bank) {
     if (handle_of(bank) >= 0) set_f(row, cb::Field::lifetime, oks[2].p);
 }
 
-// ── Tubes (push_ammo_launch, _cache_tube_launch, _push_slot0_rows_of,
-// _push_ammo_row, push_slot0_launch, _push_slot0_row) ─────────────────────
+// ── Tubes (the deleted push_ammo_launch, _cache_tube_launch,
+// _push_slot0_rows_of, _push_ammo_row, push_slot0_launch, _push_slot0_row) ──
 
 // The cache learnt `script`'s launch: every live weapon system template
 // whose slot 0 names it reads it now.
@@ -593,7 +592,7 @@ void clear_body() {
     replace(&st().tube, own(PyDict_New()).release());
 }
 
-void main_only(const char* door) { dauntless::host::store_offmain::require_main(door); }
+using dauntless::host::store_offmain::require_main;  // THE MAIN-THREAD RULE (store_offmain.h)
 
 template <class F>
 int c_api(F&& f) {
@@ -657,42 +656,42 @@ void write_state(PyObject* d) {
 // ── The doors ──────────────────────────────────────────────────────────────
 
 void push_pulse(PyObject* bank) {
-    main_only("launch_push_pulse");
+    require_main("launch_push_pulse");
     push_pulse_body(ks::host(), bank);
 }
 
 void push_ammo(PyObject* ammo) {
-    main_only("launch_push_ammo");
+    require_main("launch_push_ammo");
     push_ammo_body(ks::host(), ammo);
 }
 
 void push_slot0(PyObject* prop) {
-    main_only("launch_push_slot0");
+    require_main("launch_push_slot0");
     push_slot0_body(ks::host(), prop);
 }
 
 void mark_stale() {
-    main_only("launch_mark_stale");
+    require_main("launch_mark_stale");
     st().stale = true;
 }
 
 void refresh_stale() {
-    main_only("launch_refresh_stale");
+    require_main("launch_refresh_stale");
     refresh_stale_body(ks::host());
 }
 
 void refresh_stale_launches() {
-    main_only("launch_refresh_stale_launches");
+    require_main("launch_refresh_stale_launches");
     refresh_stale_launches_body(ks::host());
 }
 
 void close_window() {
-    main_only("launch_close_window");
+    require_main("launch_close_window");
     close_window_body(ks::host());
 }
 
 void clear() {
-    main_only("launch_cache_clear");
+    require_main("launch_cache_clear");
     clear_body();
 }
 
@@ -733,21 +732,24 @@ void install(py::module_& m) {
     m.def("launch_push_pulse", [](py::handle bank) { push_pulse(bank.ptr()); },
           py::arg("bank"),
           "A pulse cannon's projectile module, module_ok, launch_speed and lifetime into its "
-          "row (native_combat.push_pulse_params; launch_cache.h).");
+          "row (the deleted native_combat.push_pulse_params; the row register and "
+          "PulseWeapon.SetProperty call the C directly; launch_cache.h).");
     m.def("launch_push_ammo", [](py::handle ammo) { push_ammo(ammo.ptr()); }, py::arg("ammo"),
           "native_combat.push_ammo_launch (its alias): an ammo type's launch, its script's "
           "cached first (launch_cache.h).");
     m.def("launch_push_slot0", [](py::handle prop) { push_slot0(prop.ptr()); },
           py::arg("prop"),
           "A weapon system template's slot-0 launch, its script's cached first, into its "
-          "record (native_combat.push_slot0_launch; launch_cache.h).");
+          "record (the deleted native_combat.push_slot0_launch; SetTorpedoScript(0, ...) "
+          "calls the C directly; launch_cache.h).");
     m.def("launch_mark_stale", [] { mark_stale(); },
           "native_combat.mark_pulse_stale (its alias): THE P6 WINDOW opened.");
     m.def("launch_refresh_stale", [] { refresh_stale(); },
           "native_combat.refresh_stale_pulse_params (its alias): the window closed with every "
           "built bank, ammo type and reachable template re-read.");
     m.def("launch_refresh_stale_launches", [] { refresh_stale_launches(); },
-          "The K1 entry's refresh (native_combat._refresh_stale_launches): the window closed, "
+          "The K1 entry's refresh (the deleted native_combat._refresh_stale_launches; the "
+          "kernel session's entry calls the C directly): the window closed, "
           "then every pulse module no longer sys.modules' re-read and its cannons re-pushed.");
     m.def("launch_close_window", [] { close_window(); },
           "native_combat.reset's: the window closed with no resolve.");
@@ -755,7 +757,7 @@ void install(py::module_& m) {
           "weapon_subsystems._reset_projectile_module_cache's: the three caches emptied.");
     m.def("test_launch_cache",
           [](py::object set) -> py::object {
-              main_only("test_launch_cache");
+              require_main("test_launch_cache");
               if (set.is_none()) return read_state();
               write_state(set.ptr());
               return py::none();
@@ -767,7 +769,10 @@ void install(py::module_& m) {
           [](py::handle mod) {
               return py::reinterpret_steal<py::tuple>(tube_launch_params(mod.ptr()).release());
           },
-          py::arg("mod"), "TEST-ONLY: weapon_subsystems.tube_launch_params(mod), the C port.");
+          py::arg("mod"),
+          "TEST-ONLY: tube_launch_params(mod), the launch cache's (launch_cache.h; the deleted "
+          "weapon_subsystems.tube_launch_params): a resolved torpedo module's (state, launch "
+          "speed).");
 }
 
 }  // namespace dauntless::host::launch_cache

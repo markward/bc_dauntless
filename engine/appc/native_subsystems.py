@@ -30,7 +30,7 @@ tests/helpers/subsystem_stage.py. Per set:
    call. The SDK events the pieces report (watcher crossings, a breach, a
    forced decloak, a cloak's completion, a repair that cannot be completed
    or is done) go into the combat effect queue in walk order
-   (effect_queue.py STAGE_KINDS); the repair piece's condition values live
+   (effect_queue.py's stage kinds); the repair piece's condition values live
    in the rows (Stage 3d), so only its queue entries are appended, in one
    batch after the walk (spec §3.4). Each ship's last piece is
    ARTICULATION, native since Stage 3c Task 12 (articulation_step.h, the

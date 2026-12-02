@@ -63,17 +63,6 @@ PyObject* row_object(std::int64_t h) {
     return rowobj::referent(e);  // borrowed
 }
 
-// `o`'s own instance dict has `name`. For an AI node or a condition: its
-// dict is built at registration (the mirror fields), so it is read, never
-// built. No Python code runs.
-bool own_dict_has(PyObject* o, PyObject* name) {
-    PyObject* d = k1_built_dict(o);
-    if (d == nullptr) return false;
-    PyObject* v = PyDict_GetItemWithError(d, name);
-    if (v == nullptr) PyErr_Clear();
-    return v != nullptr;
-}
-
 namespace {
 
 // The same for a script instance whose class was just proven to define no

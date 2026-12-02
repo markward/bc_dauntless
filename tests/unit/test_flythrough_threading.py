@@ -46,7 +46,7 @@ def _flying(name="Flyer"):
 
 
 def _snapshot(ships):
-    return (list(warp_state.flythrough_ships()),
+    return (list(_h.warp_flythrough_ships()),
             [warp_state.get_state(s) for s in ships])
 
 
@@ -62,7 +62,7 @@ def test_off_the_main_thread_nothing_is_written(door, monkeypatch):
     ships = [_flying("A"), _flying("B")]
     before = _snapshot(ships)
     assert before == (ships, [WARPING, WARPING])
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         _DOORS[door]()
     monkeypatch.undo()
@@ -73,7 +73,7 @@ def test_off_the_main_thread_nothing_is_written(door, monkeypatch):
 def test_on_the_main_thread_the_door_still_works(door):
     ships = [_flying("A"), _flying("B")]
     _DOORS[door]()
-    assert warp_state.flythrough_ships() == []
+    assert _h.warp_flythrough_ships() == []
     want = WARPING if door == "reset" else NOT_WARPING
     assert [warp_state.get_state(s) for s in ships] == [want, want]
 

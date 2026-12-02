@@ -23,6 +23,20 @@ from tests.helpers import event_posts
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
+def _targeting(pSet, target) -> list:
+    """The ships of `pSet` targeting `target`, in set order, one per entry
+    (an object under two identifiers is listed twice, as it is counted)."""
+    return _h.set_index_targeting(pSet, set_index.target_id(target))
+
+
+def _popularity(pSet, rater, target) -> float:
+    """The stock GetTargetRating fPopularity: other entries of `pSet`
+    targeting `target`, the rater's own entries skipped. A float, as the SDK
+    loop sums 1.0s."""
+    return float(_h.set_index_popularity(pSet, rater,
+                                         set_index.target_id(target)))
+
+
 @pytest.fixture(autouse=True)
 def _clean_sets():
     App.g_kSetManager._sets.clear()
@@ -112,7 +126,7 @@ def test_popularity_matches_the_stock_loop_under_random_play():
         for S in sets:
             for R in S.GetClassObjectList(App.CT_SHIP):
                 for C in list(S._objects.values()):
-                    got = set_index.popularity(S, R, C)
+                    got = _popularity(S, R, C)
                     assert isinstance(got, float)
                     assert got == _stock_popularity(S, R, C), (step, op)
 
@@ -140,11 +154,11 @@ def test_targeting_lists_the_raters_in_set_order():
         S.AddObjectToSet(s, n)
     for s in (a, b, c):
         s.SetTarget(prey)
-    assert [o.GetName() for o in set_index.targeting(S, prey)] == ["C", "A", "B"]
+    assert [o.GetName() for o in _targeting(S, prey)] == ["C", "A", "B"]
     b.SetTarget(None)
-    assert [o.GetName() for o in set_index.targeting(S, prey)] == ["C", "A"]
+    assert [o.GetName() for o in _targeting(S, prey)] == ["C", "A"]
     assert _count(S, prey) == 2
-    assert set_index.targeting(S, c) == []
+    assert _targeting(S, c) == []
 
 
 def test_the_index_holds_each_members_own_id_for_part_2():
@@ -166,7 +180,7 @@ def test_the_index_holds_each_members_own_id_for_part_2():
     for rater in (prey, a, b):
         for cand in (prey, a, b, torp):
             assert (_h.set_index_popularity_by_key(S, rater, cand)
-                    == set_index.popularity(S, rater, cand)), (rater, cand)
+                    == _popularity(S, rater, cand)), (rater, cand)
     assert _h.set_index_popularity_by_key(S, a, prey) == 1
 
 
@@ -411,9 +425,9 @@ def test_a_target_overriding_get_obj_id_is_read_under_the_key_it_was_written():
     b.SetTarget(odd)
     assert odd.GetObjID() == 424242                    # a Python caller: the override
     assert _count(pSet, odd) == 2
-    assert set_index.targeting(pSet, odd) == [a, b]
-    assert set_index.popularity(pSet, a, odd) == 1.0
+    assert _targeting(pSet, odd) == [a, b]
+    assert _popularity(pSet, a, odd) == 1.0
     # ... and the odd ship's own targets are counted under their keys.
     odd.SetTarget(a)
     assert _count(pSet, a) == 1
-    assert set_index.targeting(pSet, a) == [odd]
+    assert _targeting(pSet, a) == [odd]

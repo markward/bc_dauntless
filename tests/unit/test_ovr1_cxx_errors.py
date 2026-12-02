@@ -263,9 +263,8 @@ def test_a_cxx_exception_in_the_swallow_summary_is_a_memory_error(
         fault, monkeypatch):
     """The summary's one C++ allocation (dev_log.cc summary_lines), with a
     swallow counted so the summary has lines to rank."""
-    from engine import dev_mode
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
-    dev_mode.reset_swallowed()
+    _h.dev_reset_swallowed()
     try:
         _h.dev_log_swallowed("cxx fault", RuntimeError("x"))
         fault("dev_log.summary")
@@ -273,7 +272,7 @@ def test_a_cxx_exception_in_the_swallow_summary_is_a_memory_error(
             _h.dev_swallowed_summary_lines()
         lines = _h.dev_swallowed_summary_lines()
     finally:
-        dev_mode.reset_swallowed()
+        _h.dev_reset_swallowed()
     assert len(lines) == 2 and "cxx fault" in lines[1]
 
 
@@ -292,9 +291,10 @@ def test_a_cxx_exception_in_a_shuttle_entry_is_a_memory_error(fault):
     """T19b S7a, D7-11: the shuttle service's raw entries
     (shuttle_native.cc) run inside THE GUARD (cxx_errors.h; the file-local
     guard and "shuttle.entry" were absorbed, checkpoint A sweep A7b C3):
-    `_bands` is METH_O, so its trampoline point is "entry.cfunction"."""
-    from engine.systems import shuttle_service as ss
-    bands = ss._bands
+    `shuttle_bands` is METH_O, so its trampoline point is
+    "entry.cfunction"."""
+    from engine.systems import shuttle_service  # noqa: F401 (installed)
+    bands = _h.shuttle_bands
     fault("entry.cfunction")
     with pytest.raises(MemoryError):
         bands("Dry Dock")
@@ -319,7 +319,7 @@ def test_a_cxx_exception_in_the_shuttle_tick_is_its_tick_failure(fault, capsys):
                  for w in ("std::bad_alloc", "bad allocation")}
         line = out[:-1]
         assert line in lines and out == line + "\n"
-        assert set(ss._tick_errors) == {line}
+        assert set(_h.shuttle_tick_errors()) == {line}
         ss.tick(1.0 / 60.0)                 # one shot: disarmed
         assert capsys.readouterr().out == ""
     finally:

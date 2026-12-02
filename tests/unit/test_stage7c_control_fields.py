@@ -607,7 +607,7 @@ def test_an_off_main_write_refuses_and_queues_nothing(name, value):
         pytest.raises(RuntimeError, ship_members.put, ship, **{name: value})))
     t.start()
     t.join()
-    assert len(err) == 1 and "main thread only" in str(err[0].value)
+    assert len(err) == 1 and "off the main thread" in str(err[0].value)
     nc.drain()
     assert ship_members.get(ship, name) is None
     if name == "_target":

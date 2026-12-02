@@ -1,5 +1,9 @@
 # Random-number map for roadmap decision 12 (presentation RNG)
 
+> **Superseded in part (hygiene Task 5):** `death_cascade._fire_final` and `roll_blast_scale` are deleted (slice 5L-5): their bindings are `_dauntless_host.death_fire_final` / `death_roll_blast_scale`.
+
+> **Superseded in part (hygiene Task 5):** `presentation_rng.state` and the `ship_death._mark_dead` name are deleted (slice 5L-4): tests read `_dauntless_host.presrng_state()` and call `_dauntless_host.death_mark_dead`.
+
 > **Superseded in part (hygiene Task 4):** `shuttle_service.set_rng` is deleted (slice 4.3): the tests seed the shuttle stream through `_dauntless_host.shuttle_set_rng(r)`, which still COPIES `r.getstate()`.
 
 > **Superseded in part (2026-11-22, C runtime phase 2 Task 13):** ShipClass's non-motion surface is C (`native/src/host/ships_native.{h,cc}`, `methods/ship.def`): SetupProperties (its passes and `_resolve_torpedo_ammo`), SetTarget and the target offsets, SetAI / ClearAI (the deleted `_retire_ai_tree` / `_deactivate_ai_tree`), the subsystem slots and `_attach_subsystem`, SetAlertLevel / ProcessEvent's alert step, GetWeaponSystemGroup, StopFiringWeapons, the identity and flags and the death script. The `engine/appc/ships.py` line numbers below for those bodies name code that no longer exists there; the behaviour is unchanged.

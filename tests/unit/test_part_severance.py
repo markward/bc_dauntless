@@ -3,6 +3,7 @@
 The behaviour these pin is the one that could not be achieved at all under
 voxel connectivity — see part_severance's module docstring for the measurement.
 """
+import _dauntless_host as _h
 import types
 
 import pytest
@@ -113,8 +114,8 @@ def test_damage_accumulates_on_the_part_it_landed_on():
     ship = _Ship()
     _wing_hit(ship, 100.0)
     _wing_hit(ship, 150.0)
-    assert ps.damage_on(ship, "left wing01") == pytest.approx(250.0)
-    assert ps.damage_on(ship, "left wing") == 0.0
+    assert _h.severance_damage_on(ship, "left wing01") == pytest.approx(250.0)
+    assert _h.severance_damage_on(ship, "left wing") == 0.0
 
 
 def test_the_wing_shears_at_twenty_percent_of_max_hull():
@@ -141,7 +142,7 @@ def test_a_part_never_severs_twice():
     ship = _Ship()
     assert _wing_hit(ship, 5000.0) == "left wing01"
     assert _wing_hit(ship, 5000.0) is None
-    assert ps.sever(ship, None, "left wing01") is None
+    assert _h.severance_sever(ship, None, "left wing01") is None
 
 
 def test_a_non_detachable_part_accumulates_nothing():
@@ -151,14 +152,14 @@ def test_a_non_detachable_part_accumulates_nothing():
     ship = _Ship()
     for _ in range(50):
         assert ps.record_hit(ship, None, (0.0, 85.0, 0.0), 500.0) is None
-    assert ps.damage_on(ship, "head") == 0.0
+    assert _h.severance_damage_on(ship, "head") == 0.0
     assert not ps.is_detached(ship, "head")
 
 
 def test_unattributed_damage_does_not_accumulate_anywhere():
     ship = _Ship()
     ps.record_hit(ship, None, (20.0, -50.0, -3.0), 5000.0)  # ambiguous wing root
-    assert ps.damage_on(ship, "left wing01") == 0.0
+    assert _h.severance_damage_on(ship, "left wing01") == 0.0
     assert not ps.is_detached(ship, "left wing01")
 
 
@@ -166,7 +167,7 @@ def test_zero_and_negative_damage_are_ignored():
     ship = _Ship()
     assert _wing_hit(ship, 0.0) is None
     assert _wing_hit(ship, -10.0) is None
-    assert ps.damage_on(ship, "left wing01") == 0.0
+    assert _h.severance_damage_on(ship, "left wing01") == 0.0
 
 
 def test_a_ship_with_no_detachable_parts_is_untouched():
@@ -175,7 +176,7 @@ def test_a_ship_with_no_detachable_parts_is_untouched():
     ship = _Ship()
     art_members.set_leaf(ship, "galaxy")
     assert _wing_hit(ship, 100000.0) is None
-    assert ps.damage_on(ship, "left wing01") == 0.0
+    assert _h.severance_damage_on(ship, "left wing01") == 0.0
 
 
 def test_a_ship_without_a_hull_never_severs():
@@ -233,7 +234,7 @@ def test_subsystem_kill_uses_the_REST_mount_even_mid_travel():
                                               # fix that special-cases only
                                               # the endpoints
 
-    ps.sever(ship, None, "left wing01")
+    _h.severance_sever(ship, None, "left wing01")
 
     assert star.condition == 0.0, (
         "the cannon authored on the starboard wing must die with it, "
@@ -244,8 +245,8 @@ def test_subsystem_kill_uses_the_REST_mount_even_mid_travel():
 def test_reset_clears_damage_and_detachments():
     ship = _Ship()
     _wing_hit(ship, 5000.0)
-    ps.reset_ship(ship)
-    assert ps.damage_on(ship, "left wing01") == 0.0
+    _h.severance_reset_ship(ship)
+    assert _h.severance_damage_on(ship, "left wing01") == 0.0
     assert not ps.is_detached(ship, "left wing01")
 
 
@@ -270,7 +271,7 @@ def test_record_hit_takes_MODEL_units_not_ship_units():
     """
     ship = _Ship()
     ps.record_hit(ship, None, (80.0, 0.0, -40.0), 100.0)     # MODEL units
-    assert ps.damage_on(ship, "left wing01") == pytest.approx(100.0)
+    assert _h.severance_damage_on(ship, "left wing01") == pytest.approx(100.0)
 
     # The SAME numbers read as ship units, converted a second time by
     # MODEL_TO_SHIP, land deep inside the hull -- inside the BODY box only
@@ -278,7 +279,7 @@ def test_record_hit_takes_MODEL_units_not_ship_units():
     # must attribute to nothing.
     other = _Ship()
     ps.record_hit(other, None, (0.8, 0.0, -0.4), 100.0)
-    assert ps.damage_on(other, "left wing01") == 0.0, (
+    assert _h.severance_damage_on(other, "left wing01") == 0.0, (
         "a ship-units point must NOT be accepted as model units")
 
 
@@ -318,7 +319,7 @@ def test_a_hit_on_a_POSED_wingtip_still_attributes_to_that_wing():
         "would pass without the fix")
 
     ps.record_hit(ship, None, tuple(c / ps.MODEL_TO_SHIP for c in posed), 100.0)
-    assert ps.damage_on(ship, "left wing01") == pytest.approx(100.0)
+    assert _h.severance_damage_on(ship, "left wing01") == pytest.approx(100.0)
 
 
 def test_a_posed_wing_still_SHEARS_at_its_threshold():
@@ -342,13 +343,13 @@ def test_at_rest_attribution_is_UNCHANGED():
     assert _posed_wingtip(ship) == WINGTIP_REST
     ps.record_hit(ship, None,
                   tuple(c / ps.MODEL_TO_SHIP for c in WINGTIP_REST), 100.0)
-    assert ps.damage_on(ship, "left wing01") == pytest.approx(100.0)
+    assert _h.severance_damage_on(ship, "left wing01") == pytest.approx(100.0)
 
     # And a body hit stays unattributed at rest, exactly as before.
     body = _Ship()
     ps.record_hit(body, None, (0.0, -33.0, 0.0), 100.0)
-    assert ps.damage_on(body, "left wing01") == 0.0
-    assert ps.damage_on(body, "left wing") == 0.0
+    assert _h.severance_damage_on(body, "left wing01") == 0.0
+    assert _h.severance_damage_on(body, "left wing") == 0.0
 
 
 def test_the_conversion_constant_matches_BC_MODEL_SCALE():
@@ -381,7 +382,7 @@ def test_a_detached_part_is_not_repose_by_the_render_sync(monkeypatch):
 
     ship = _Ship()
     _pose(ship, 0.5)  # a non-identity pose: the guard is live
-    ps.detached_parts(ship).add("left wing01")
+    _h.death_detached_parts(ship).add("left wing01")
     session = types.SimpleNamespace(ship_articulation={})
 
     host_loop._sync_ship_articulation(session, ship, iid=1)

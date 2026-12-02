@@ -7,7 +7,6 @@ counter. The drivers' behaviour is pinned by the K3 / K4 dispatch,
 refusal and differential tests and the step scan vectors."""
 import gc
 import sys
-import threading
 
 import pytest
 
@@ -22,6 +21,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import driver_hooks  # noqa: E402
+from tests.helpers import main_thread  # noqa: E402
 
 
 @pytest.fixture
@@ -90,13 +90,11 @@ def test_a_step_door_checks_the_thread_before_configure(door, call):
     door names (the pattern of test_a_feed_door_checks_the_thread_before_
     configure)."""
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^%s: off the main thread" % door):
+                           match=main_thread.refusal(door)):
             call()
-    finally:
-        _h.test_set_main_ident(None)
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 12),

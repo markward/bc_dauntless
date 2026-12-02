@@ -45,11 +45,6 @@ def _shield_faces(ship) -> tuple:
                  for i in range(_NUM_SHIELDS))
 
 
-def _shield_fraction(ship) -> float:
-    faces = _shield_faces(ship)
-    return sum(faces) / _NUM_SHIELDS if faces else 0.0
-
-
 def _weapons_down(ship) -> bool:
     """Every existing weapon system is disabled or has no condition left;
     no weapons at all counts. Weapons-first aim lands on the system's own
@@ -1161,7 +1156,3 @@ def tick_safely(wing) -> None:
         from engine import dev_mode
         dev_mode.log_swallowed("wings brain tick", exc)
 
-
-def tick_all() -> None:
-    for wing in roster.wings():
-        tick_safely(wing)

@@ -509,7 +509,7 @@ def test_k4_duplicate_ship_is_left_out(pool, monkeypatch):
 # (the frozen oracle held them until hygiene slice 2.6): hasattr leaves
 # them out.
 _PATCH_TARGETS = tuple((m, n) for m, n in (
-    (de, "select_eligible"), (de, "_radius"), (frames, "system_distance"),
+    (de, "select_eligible"), (de, "_radius"),
     (frames, "offset_between"), (frames, "frame_of"),
     (frames, "containing_set"), (frames, "local_in"), (frames, "_xyz"),
     (ids, "implements"), (math, "dist"),

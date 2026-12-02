@@ -9,9 +9,12 @@ The preview overlay lets the Ship Property Viewer show an unsaved choice
 live: `(leaf, property name) -> name | None` (None means Auto).
 
 THE RULE IS C (C runtime phase 2 Task 16; native/src/host/
-articulation_native.h THE ATTRIBUTION TABLE): explicit_parent, is_missing,
-part_for_property, source_for and the preview overlay (with the
-missing-part warning, once per (leaf, part)) are bound to their C functions.
+articulation_native.h THE ATTRIBUTION TABLE): part_for_property and the
+preview overlay (with the missing-part warning, once per (leaf, part)) are
+bound to their C functions. The overlay's choice for a property's name, else
+its GetPhysicalParent() (art_explicit_parent), whether the leaf's derived
+part boxes lack a name (art_is_missing), and "auto" / "set" / "missing" for
+a property (art_source_for) have no Python name: _dauntless_host's.
 A native property's name and physical parent are read from its record,
 never a patch of GetName / GetPhysicalParent. Every change of the overlay
 bumps the part-slot generation (native_combat).
@@ -51,16 +54,10 @@ def property_of(obj):
     return obj if _has_parent_api(obj) else None
 
 
-#: The overlay's choice for `prop`'s name, else `prop.GetPhysicalParent()`.
-explicit_parent = _h.art_explicit_parent
-#: The leaf has derived part boxes and `name` is none of them.
-is_missing = _h.art_is_missing
 #: (leaf, prop, point, iid=None): `prop`'s SET physical parent when the
 #: model has it, else the geometric rule (part_severance.part_for_mount);
 #: prop None is that rule.
 part_for_property = _h.art_part_for_property
-#: "auto" (no parent), "set", or "missing" (a parent the model lacks).
-source_for = _h.art_source_for
 #: The SPV's overlay for a leaf: {property name: part name | None}.
 set_preview = _h.art_set_preview
 

@@ -8,7 +8,8 @@
 // (`fire`) and the TestCourseOverride C callable (`ppentry`). Host is
 // defined here whole: `fire` reads avoid::host()'s
 // interned names. File-private in host_bindings.cc until the Task 3 split;
-// external now (Task 5 narrows it).
+// external since, on purpose: another file uses each name declared here
+// (Task 5 slice 5O made the family's other names file-private).
 #pragma once
 
 #include <Python.h>

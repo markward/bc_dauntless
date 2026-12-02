@@ -9,7 +9,6 @@ its frozen copy, tests/helpers/oracle_globals.py, deleted by hygiene slice
 the real Python getters, gated on the C body's entry counter (TEST-ONLY
 test_globals_pushes())."""
 import sys
-import threading
 
 import pytest
 
@@ -21,6 +20,7 @@ from engine.appc import weapon_subsystems as ws
 from tests.helpers import answer_stream as ans
 
 from tests.helpers import contract_vectors as _cv
+from tests.helpers import main_thread
 
 # Renamed tests replay the cases stored under their old names (no
 # re-record).
@@ -392,13 +392,11 @@ def test_no_globals_row_reads_a_c_builtin():
 
 def test_push_globals_checks_the_thread_before_configure():
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^push_globals: off the main thread"):
+                           match=main_thread.refusal("push_globals")):
             nc.push_globals()
-    finally:
-        _h.test_set_main_ident(None)
 
 
 # (test_a_keys_read_is_the_table_whatever_a_collection_runs went in fix

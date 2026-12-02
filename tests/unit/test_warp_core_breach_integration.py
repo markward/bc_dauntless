@@ -6,10 +6,12 @@ with combat.apply_hit captured."""
 from tests.helpers import sub_members as _sm
 import pytest
 
+import _dauntless_host as _h
 from engine.appc.objects import DamageableObject
 from engine.appc import warp_core_breach, subsystem_cascade, ship_death
 from engine.appc.math import TGMatrix3, TGPoint3
 from tests.helpers.one_set import share_one_set
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 _detonated: list = []
@@ -120,7 +122,7 @@ def test_critical_death_splashes_neighbour_breach_is_vfx_only(monkeypatch):
     # The hull-death cascade arms the warp-core breach; draining it must add NO
     # further damage (breach is VFX-only now).
     n_before = len(hits)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY * 2.0)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY * 2.0)
     effect_queue.boundary()             # the cascade's warp-core crossing arms here
     warp_core_breach.advance(0.0)
     assert len(hits) == n_before
@@ -187,7 +189,7 @@ def test_neighbour_breach_does_not_rearm_lingering_wreck(monkeypatch):
         # --- Step 1: put the wreck through ship_death into the linger phase ---
         ship_death.begin(wreck)
         # Advance past the full throes window so the wreck becomes a hulk.
-        ship_death.advance(ship_death.MAX_THROES_DURATION)
+        ship_death.advance(MAX_THROES_DURATION)
 
         def _hulk_entries():
             return [e for e in ship_death.entries() if e["ship"] is wreck]

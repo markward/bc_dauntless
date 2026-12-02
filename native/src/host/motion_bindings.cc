@@ -221,8 +221,9 @@ void install_step(py::module_& m) {
               "handle (-1 none), asked at the start and after each warp "
               "row.");
         // THE ROCK DRIFT STAGE (Stage 3c, Task 8; spec 2026-11-14 section
-        // 4.5): gl.rock_motion's drift.step over every rock, in iter_rocks'
-        // order (the native Rocks roster, one kernel call per set segment),
+        // 4.5): gl.rock_motion's drift.step over every rock, in the native
+        // Rocks roster's order (tests/helpers/rosters.py iter_rocks is its
+        // test twin; one kernel call per set segment),
         // to the end: nothing stops it (a row-less rock is a refusal, NoRow,
         // since native App layer Stage 3e Task 6). START walks the stage;
         // END drops a walk a raise left behind. Returns ([(handle, reason)]

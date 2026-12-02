@@ -137,7 +137,6 @@ PyObject* set_parent_ship(PyObject* self, PyObject* ship);
 PyObject* get_parent_subsystem(PyObject* self, PyObject*);
 PyObject* climb_to_ship(PyObject* self, PyObject*);
 PyObject* owning_ship(PyObject* self, PyObject*);
-PyObject* get_condition(PyObject* self, PyObject*);
 PyObject* set_condition(PyObject* self, PyObject* value);
 PyObject* set_condition_percentage(PyObject* self, PyObject* fraction);
 PyObject* set_max_condition(PyObject* self, PyObject* value);

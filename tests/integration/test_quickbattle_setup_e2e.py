@@ -128,7 +128,7 @@ def test_late_enemy_group_e2e(world):
     both groups wins (warp-in spec §6.5)."""
     hl, _c, panel, QB = world
     import App
-    from engine.appc import warp_in_flash
+    import _dauntless_host as _h
     _do(panel, "add:Warbird", "group-new")
     g = panel.scenario.groups[-1]
     _do(panel, "details:" + g.id, "draft:allegiance:enemy", "draft:warp_in:1",
@@ -141,11 +141,11 @@ def test_late_enemy_group_e2e(world):
     assert QB.g_iNumEnemies == 2 and QB.bWonOrLost == 0
     _destroy(QB, ships["Warbird-1"])
     assert QB.bWonOrLost == 0                         # the late Galor still counts
-    flashes = warp_in_flash.spawned_count()
+    flashes = _h.warp_in_flash_spawned_count()
     App.g_kTimerManager.tick(t0 + 61.0 - App.g_kTimerManager.get_time())
     galor = _ships(QB).get("Galor-2")
     assert galor is not None
-    assert warp_in_flash.spawned_count() == flashes + 1
+    assert _h.warp_in_flash_spawned_count() == flashes + 1
     assert QB.pEnemies.IsNameInGroup("Galor-2")
     assert galor.GetAI() is not None
     _destroy(QB, galor)

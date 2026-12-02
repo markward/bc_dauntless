@@ -150,7 +150,7 @@ def _abort_complete_stop(ship, target):
 
 def _abort_death(ship, target):
     from engine.appc import ship_death
-    ship_death._mark_dead(ship)
+    _h.death_mark_dead(ship)
 
 
 def _abort_target_lost(ship, target):
@@ -220,7 +220,7 @@ def test_npc_parts_reach_their_warp_pose_before_it_leaves(rig_store):
     articulation.set_dev_override(None)
     ship, target = _npc_and_target()
     art_members.set_leaf(ship, "rigtest")
-    warp_pose = articulation.target_pose(part, "warp")
+    warp_pose = _h.art_target_pose(part, "warp")
     assert ship.InSystemWarp(target, 100.0) == 1
     left_at = None
     first_state = None

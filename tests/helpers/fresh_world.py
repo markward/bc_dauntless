@@ -17,7 +17,7 @@ def _fresh_world():
     from engine.appc.target_menu import _reset_target_menu_singleton
     from engine.appc.tg_ui import st_widgets
     from engine.sdk_ui.widgets.ship_display import (
-        _reset_create_count as _reset_ship_display,
+        _reset_for_bridge_teardown as _reset_ship_display,
     )
 
     TacticalControlWindow._instance = None

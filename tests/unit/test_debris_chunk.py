@@ -581,7 +581,7 @@ def test_a_chunk_in_a_set_outside_the_manager_is_placed_as_frames_py_places_it(h
         parent.SetTranslateXYZ(3.0, -2.0, 7.0)
         c = dc.spawn(_h.create_instance(0), parent, 200, (0.0, 0.0, 0.0),
                      0.5, parent_mass=120.0, parent_occupied_cells=1000)
-        collision_state.set_disabled_ids(c, frozenset())   # no parent read
+        _h.combat_coll_set_disabled(*collision_state.key_of(c), [])   # no parent read
         if how == "deleted":
             App.g_kSetManager.DeleteSet("Ona2")
             assert App.g_kSetManager.GetSet("Ona2") is None

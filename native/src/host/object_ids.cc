@@ -206,7 +206,7 @@ PyObject* py_register(PyObject*, PyObject* obj) {
     Py_RETURN_NONE;
 }
 
-// clear_weak(): the weak table and the conditions' object-id entries.
+// ids_clear_weak(): the weak table and the conditions' object-id entries.
 PyObject* py_clear_weak(PyObject*, PyObject*) {
     if (ensure() < 0) return nullptr;
     PyDict_Clear(g_weak);
@@ -449,7 +449,8 @@ PyMethodDef kDefs[] = {
     {"ids_install_tgobject", cxx_errors::meth<&py_install_tgobject>(), METH_O,
      "ids_install_tgobject(TGObject): its C __init__ (object_ids.h)."},
     {"ids_allocate", cxx_errors::meth<&py_allocate>(), METH_NOARGS,
-     "ids_allocate() -> int: the next id, no TGObject made (ids.allocate_id)."},
+     "ids_allocate() -> int: the next id, no TGObject made (no Python name: the deleted "
+     "ids.allocate_id)."},
     {"ids_get_object_by_id", cxx_errors::meth<&py_get>(), METH_O,
      "ids_get_object_by_id(id): the object, or None (ids.get_object_by_id)."},
     {"ids_unregister", cxx_errors::meth<&py_unregister>(), METH_O,
@@ -457,7 +458,8 @@ PyMethodDef kDefs[] = {
     {"ids_register", cxx_errors::meth<&py_register>(), METH_O,
      "ids_register(obj): back in the strong table (ids.register)."},
     {"ids_clear_weak", cxx_errors::meth<&py_clear_weak>(), METH_NOARGS,
-     "ids_clear_weak(): every weakly held entry gone (ids.clear_weak)."},
+     "ids_clear_weak(): every weakly held entry gone, the conditions' object ids too (no "
+     "Python name: the deleted ids.clear_weak)."},
     {"ids_hold_weakly", cxx_errors::meth<&py_hold_weakly>(), METH_O,
      "ids_hold_weakly(obj): its strong entry becomes weak (ids.hold_weakly)."},
     {"ids_hold_tree_weakly", cxx_errors::meth<&py_hold_tree_weakly>(), METH_O,

@@ -258,10 +258,10 @@
 //    condition's own `SetActive` / `SetInactive` (TGCondition's,
 //    ConditionScript's: the C bodies of the row's kind run), or a patched
 //    ai_driver glue name (`_dispatch_lost_focus`, `_memoisable_evalfunc`,
-//    `_activate_builder`, `_ensure_select_target_initialized`: C, called
-//    directly). Tree-STATE READS come from the rows: `HasFocus`, `GetAI`,
-//    `GetAllAIsInTree` (on a tree the rows can follow), `GetStatus`,
-//    `IsActive`, a node's `_is_active_in_tree` latch. SDK-forced Python is
+//    `_ensure_select_target_initialized`: C, called directly; the BuilderAI
+//    activation is C with no Python name). Tree-STATE READS come from the
+//    rows: `HasFocus`, `GetAI`, `GetAllAIsInTree` (on a tree the rows can
+//    follow), `GetStatus`, `IsActive`, a node's `_is_active_in_tree` latch. SDK-forced Python is
 //    CALLED, through Python's own lookup: a condition instance's
 //    `Activate` / `Deactivate`, a focus instance's `GotFocus` /
 //    `LostFocus`, builder and SDK block functions, EvalFuncs, script

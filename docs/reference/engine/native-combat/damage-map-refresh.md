@@ -1,3 +1,7 @@
+> **Superseded in part (hygiene Task 5):** the `ship_death._mark_dead` name is deleted (slice 5L-4): the sequence is C (`death_walk.h`), its binding `_dauntless_host.death_mark_dead`.
+
+> **Superseded in part (hygiene Task 5):** `subsystem_cascade.CASCADE_DELAY` is deleted (slice 5L-1): the delay is `_dauntless_host.SUBSYS_CASCADE_DELAY`.
+
 > **Superseded in part (hygiene Task 4):** `push_posed_parts` is no `native_combat` name any more (slice 4.3): the pose table's push is C (part_slots.h), its binding `_dauntless_host.part_push_posed`.
 
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** the shield writers W1-W7 below write the shield subsystem's native record through its C methods (`subsystems_native.cc`); "push after mutating" describes the deleted descriptor machinery (T20 slice 20-G1): there is no push, the record IS the state. `host_io.model_nearest_part` is gone (C only, `mesh_queries::nearest_part`).

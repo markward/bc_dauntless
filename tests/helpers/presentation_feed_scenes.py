@@ -32,6 +32,7 @@ warp-in dials). Both are the only readers: D2 / D3 change those two.
 """
 from __future__ import annotations
 
+import _dauntless_host as _h
 from tests.helpers import contract_vectors as cv
 
 FORMAT = 1
@@ -61,7 +62,6 @@ def tables(w) -> list:
     particle_records.h, the controller objects in order with their record's
     age, stop and liveness)."""
     import _dauntless_host as _h
-    from engine.appc import warp_in_flash
     hv = [[_pt(e[0]), _pt(e[1]), e[2], _f(e[3]), w.iid(e[4]), _pt(e[5]),
            _pt(e[6]), e[7], e[8], _set(e[9])]
           for e in _h.hit_vfx_rows()]
@@ -79,7 +79,7 @@ def tables(w) -> list:
               bool(live)]
              for c, age, stop, live in _h.particles_rows()]
     return [hv, sw, wf, seqs, lights, shake, parts,
-            warp_in_flash.spawned_count()]
+            _h.warp_in_flash_spawned_count()]
 
 
 def feeds(w) -> list:
@@ -208,7 +208,7 @@ def install(w):
 
 def do(w, op):
     from engine.appc import (hit_vfx, shockwaves, warp_in_flash,
-                             explosion_lights, camera_shake, particles,
+                             explosion_lights, particles,
                              presentation_rng)
     from engine.appc.hit_feedback import Severity
     from engine.appc.math import TGPoint3
@@ -246,7 +246,7 @@ def do(w, op):
     elif kind == "move":
         w.ships[op[1]].SetTranslateXYZ(*op[2])
     elif kind == "kick":
-        camera_shake.apply_kick(op[1])
+        _h.camera_shake_apply_kick(op[1])
     elif kind == "effect":
         import Effects
         _, recipe, label, attach = op

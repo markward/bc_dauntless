@@ -123,6 +123,7 @@ from __future__ import annotations
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import fight_vectors as fv
+from tests.helpers import vector_outcome
 
 FAMILIES = ("k2_kernel", "beam_blocker", "weapon_geometry", "k3_kernel",
             "k4_eligibility", "incoming_torpedo", "k1_reference",
@@ -158,14 +159,18 @@ def hold(family: str, case: str, live, reference=None,
                digested=digested)
 
 
-def answers(family: str, case: str, got, want=None) -> None:
+def answers(family: str, case: str, got, want=None, *,
+            compare=vector_outcome.comparable_doc) -> None:
     """Hold today's C answers `got` (a list, made canonical by
     :func:`fight_vectors.canonical`) to case `case`; `want` (the oracle's
     answers to the same inputs) only at record time: a difference is a
-    :class:`contract_vectors.VectorStop`."""
+    :class:`contract_vectors.VectorStop`. A replay compares a raise by its
+    type and door (tests/helpers/vector_outcome.py); `compare`, a test's own
+    form for an error its place alone names, replaces that form."""
     got_c = fv.canonical(list(got))
     ref = None if want is None else (lambda: fv.canonical(list(want)))
-    cv.oracle_case(path(family), case, fmt(family), lambda: got_c, ref)
+    cv.oracle_case(path(family), case, fmt(family), lambda: got_c, ref,
+                   compare=compare)
 
 
 def recording(family: str) -> bool:

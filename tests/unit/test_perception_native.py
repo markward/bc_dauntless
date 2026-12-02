@@ -22,7 +22,7 @@ import App
 import _dauntless_host as _h
 from engine.appc import (contact_index, native_combat as nc, perception,
                          sensor_contacts as sc, sensor_detection as sd, sensor_media,
-                         set_index, ship_death, subsystems)
+                         ship_death, subsystems)
 from engine.appc.planet import Planet_Create
 from engine.appc.sets import SetClass
 from engine.appc.objects import DamageableObject
@@ -370,8 +370,6 @@ def test_the_c_calls_c_and_never_a_patched_name(monkeypatch):
         monkeypatch.setattr(sc, name, _boom)
     monkeypatch.setattr(ship_death, "_out_of_action", _boom)
     monkeypatch.setattr(ship_death, "is_targetable_wreck", _boom)
-    monkeypatch.setattr(contact_index, "ship_positions_in", _boom)
-    monkeypatch.setattr(set_index, "ship_positions_in", _boom)
     monkeypatch.setattr(subsystems, "_get_xyz", _boom)
     monkeypatch.setattr(ids, "implements", _boom)
     monkeypatch.setattr(SensorSubsystem, "IsObjectKnown", _boom)

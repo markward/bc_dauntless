@@ -227,14 +227,7 @@ PyObject* py_swallowed_counts(PyObject*, PyObject*) { return PyDict_Copy(g_count
 PyObject* py_summary_lines(PyObject*, PyObject*) { return summary_lines(); }
 
 int once_clear_c() {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "combat_log_once_clear: off the main thread (the main thread); the "
-                        "once table is unchanged");
-        return -1;
-    }
+    if (store_offmain::check_main("combat_log_once_clear") < 0) return -1;
     return PySet_Clear(g_once);
 }
 
@@ -292,14 +285,7 @@ PyObject* py_once_clear(PyObject*, PyObject*) {
 }
 
 PyObject* py_set_once_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    {
-        const int main = store_offmain::on_main_thread();
-        if (main < 0) return nullptr;
-        if (main == 0) {
-            PyErr_SetString(PyExc_RuntimeError, "log_once_set_observer: off the main thread (the main thread)");
-            return nullptr;
-        }
-    }
+    if (store_offmain::check_main("log_once_set_observer") < 0) return nullptr;
     if (nargs > 1) {
         PyErr_SetString(PyExc_TypeError, "log_once_set_observer(fn_or_None=None)");
         return nullptr;
@@ -322,15 +308,17 @@ PyObject* py_set_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 PyMethodDef kDefs[] = {
     {"dev_log_swallowed", cxx_errors::meth<&py_log_swallowed>(), METH_FASTCALL | METH_KEYWORDS,
-     "dev_mode.log_swallowed(context, exc): surface a swallowed exception, developer mode "
+     "dev_log_swallowed(context, exc) (dev_mode.log_swallowed is this function): surface a "
+     "swallowed exception, developer mode "
      "only -- counted per (context, exception type), the traceback logged ONCE per key "
      "(native/src/host/dev_log.h)."},
     {"dev_reset_swallowed", cxx_errors::meth<&py_reset_swallowed>(), METH_NOARGS,
-     "dev_mode.reset_swallowed(): clear the recorded swallow counts."},
+     "dev_reset_swallowed(): clear the recorded swallow counts (no Python name)."},
     {"dev_swallowed_counts", cxx_errors::meth<&py_swallowed_counts>(), METH_NOARGS,
-     "dev_mode.swallowed_counts(): {(context, exception type): occurrences}, a fresh dict."},
+     "dev_swallowed_counts(): {(context, exception type): occurrences}, a fresh dict (no "
+     "Python name)."},
     {"dev_swallowed_summary_lines", cxx_errors::meth<&py_summary_lines>(), METH_NOARGS,
-     "dev_mode.swallowed_summary_lines(): the ranked at-exit summary."},
+     "dev_swallowed_summary_lines(): the ranked at-exit summary (no Python name)."},
     {"dev_set_swallow_observer", cxx_errors::meth<&py_set_observer>(), METH_FASTCALL,
      "TEST ONLY: every log_swallowed call becomes fn(context, exc, body); None or no "
      "argument clears it (dev_log.h THE OBSERVER)."},
@@ -377,6 +365,21 @@ int log_swallowed(PyObject* context, PyObject* exc) {
     return 0;
 }
 
+int log_swallowed_pending(const char* what) {
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+    PyObject *t, *e, *tb;
+    PyErr_Fetch(&t, &e, &tb);
+    PyErr_NormalizeException(&t, &e, &tb);
+    if (tb != nullptr) PyException_SetTraceback(e, tb);
+    Py_XDECREF(t);
+    Py_XDECREF(tb);
+    PyObject* w = PyUnicode_FromString(what);
+    const int rc = w == nullptr ? -1 : log_swallowed(w, e);
+    Py_XDECREF(w);
+    Py_DECREF(e);
+    return rc;
+}
+
 int log_once(PyObject* key, PyObject* message) {
     if (g_once_observer != nullptr) {
         PyObject* fn = Py_NewRef(g_once_observer);  // the call may clear the hook
@@ -387,14 +390,6 @@ int log_once(PyObject* key, PyObject* message) {
         Py_DECREF(r);
     }
     return once_body(key, message);
-}
-
-int log_once_text(PyObject* key, const char* message) {
-    PyObject* m = PyUnicode_FromString(message);
-    if (m == nullptr) return -1;
-    const int rc = log_once(key, m);
-    Py_DECREF(m);
-    return rc;
 }
 
 int logged(PyObject* key) { return PySet_Contains(g_once, key); }

@@ -56,7 +56,7 @@ constexpr int kStates = cb::kArtStates;
 const char* const kStateNames[kStates] = {"cruise", "yellow", "red", "warp"};
 constexpr double kDegToRad = 3.14159265358979323846 / 180.0;  // math.radians
 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;  // math.degrees
-constexpr double kAttributionMargin = 5.0;  // part_severance.ATTRIBUTION_MARGIN
+constexpr double kAttributionMargin = 5.0;  // the nearest box must be 5x closer
 
 using M3 = std::array<std::array<double, 3>, 3>;
 using V3 = std::array<double, 3>;
@@ -244,16 +244,7 @@ int bump_part_gen() { return part_slots::bump_c(); }
 
 // THE MAIN-THREAD RULE for a write that is no object's (the store, the dev
 // override, the attribution table): RuntimeError "<door>: ..." off it.
-int main_only_door(const char* door) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main == 1) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: articulation's state is written on the main thread only "
-                 "(the main thread); nothing was written",
-                 door);
-    return -1;
-}
+int main_only_door(const char* door) { return store_offmain::check_main(door); }
 
 // ── THE POSE MATH (part_pose.py) ────────────────────────────────────────────
 
@@ -320,7 +311,7 @@ M3 euler_to_matrix(double rx, double ry, double rz, Raise* r) {
     return mat_mul(Rz, mat_mul(Ry, Rx));
 }
 
-// part_pose.matrix_to_euler (degrees).
+// part_pose_matrix_to_euler (degrees).
 V3 matrix_to_euler(const M3& R) {
     double sy = -R[2][0];
     sy = py_max(-1.0, py_min(1.0, sy));
@@ -1041,7 +1032,6 @@ int store_forced(PyObject* ship, const std::vector<std::pair<std::string, Pose>>
         r->art.poses = std::move(entries);
         r->art.transitions_set = true;
         r->art.transitions.clear();
-        r->art.unrepresentable = false;
     }
     return 1;
 }
@@ -1259,7 +1249,7 @@ std::optional<std::string> part_for_mount(const std::string& leaf, const V3& poi
     return part_for_point(leaf, point, iid, err);
 }
 
-// physical_parents.explicit_parent: the preview's choice for the
+// art_explicit_parent: the preview's choice for the
 // property's name, else its own physical parent. A NEW reference (None:
 // Auto), or nullptr.
 PyObject* explicit_parent(const std::string& leaf, PyObject* prop) {
@@ -1290,7 +1280,7 @@ PyObject* explicit_parent(const std::string& leaf, PyObject* prop) {
     return PyObject_CallMethod(prop, "GetPhysicalParent", nullptr);
 }
 
-// physical_parents.is_missing: the leaf has boxes and `name` is none of
+// art_is_missing: the leaf has boxes and `name` is none of
 // them.
 bool is_missing(const std::string& leaf, PyObject* name, int* err) {
     const std::vector<Box>* boxes = part_boxes(leaf, nullptr, err);
@@ -2195,7 +2185,6 @@ PyObject* py_state_put(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObj
         else {
             r->art.poses_set = a[1] != Py_None;
             r->art.poses = std::move(entries);
-            r->art.unrepresentable = false;
         }
     }
     if (a[2] != nullptr) {
@@ -2206,7 +2195,6 @@ PyObject* py_state_put(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObj
         else {
             r->art.transitions_set = a[2] != Py_None;
             r->art.transitions = std::move(trs);
-            r->art.unrepresentable = false;
         }
     }
     Py_RETURN_NONE;
@@ -2813,7 +2801,7 @@ PyMethodDef kMethods[] = {
     {"part_pose_euler_to_matrix", cxx_errors::meth<&py_euler_to_matrix>(), METH_FASTCALL | METH_KEYWORDS,
      "euler_to_matrix(rx, ry, rz): R = Rz . Ry . Rx, degrees (part_pose.py)."},
     {"part_pose_matrix_to_euler", cxx_errors::meth<&py_matrix_to_euler>(), METH_O,
-     "matrix_to_euler(R): its inverse, degrees (part_pose.py)."},
+     "matrix_to_euler(R): euler_to_matrix's inverse, degrees (no Python name)."},
     {"part_pose_from6", cxx_errors::meth<&py_pose_from6>(), METH_O, "pose_from6(p6) (part_pose.py)."},
     {"part_pose_to6", cxx_errors::meth<&py_pose_to6>(), METH_O, "pose_to6(pose) (part_pose.py)."},
     {"part_pose_apply", cxx_errors::meth<&py_apply>(), METH_FASTCALL | METH_KEYWORDS,
@@ -2846,7 +2834,8 @@ PyMethodDef kMethods[] = {
     {"art_set_dev_override", cxx_errors::meth<&py_set_dev_override>(), METH_O, "set_dev_override(state)."},
     {"art_dev_override", cxx_errors::meth<&py_dev_override>(), METH_NOARGS, "dev_override()."},
     {"art_dev_override_code", cxx_errors::meth<&py_dev_override_code>(), METH_NOARGS,
-     "The dev override as the mirror's global holds it (-1: none)."},
+     "The dev override's state index (-1: none): this module's C global, which "
+     "push_dev_override copies into the mirror's art_dev_override global."},
     {"art_leaf", cxx_errors::meth<&py_leaf>(), METH_O, "art_leaf(ship): the ship's leaf as written, or None."},
     {"art_set_leaf", cxx_errors::meth<&py_set_leaf>(), METH_FASTCALL,
      "art_set_leaf(ship, leaf): the ship's leaf (None: not resolved)."},

@@ -7,6 +7,7 @@ signal drives a ship's state, the rest-pose identity, and the geometry claim
 the pivots were derived from. The easing lives in test_articulation_states.py
 with the rest of the four-state model.
 """
+import _dauntless_host as _h
 from tests.helpers import sub_members as _sm
 import math
 
@@ -334,9 +335,8 @@ def test_a_detached_part_does_not_transform_its_point():
     longer has. Mirrors the C1a fix in host_loop._sync_ship_articulation:
     both consult part_severance.is_detached, so a mount and the mesh it once
     sat on never disagree about whether the wing is still there."""
-    from engine.appc import part_severance as ps
 
     ship = _PosedShip(1.0)
     rest = (1.008, 0.450, -0.670)
-    ps.detached_parts(ship).add("left wing01")
+    _h.death_detached_parts(ship).add("left wing01")
     assert articulation.part_transform_point(ship, rest) == rest

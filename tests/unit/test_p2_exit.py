@@ -866,8 +866,13 @@ def _bound_names(target):
 def _context_names(node):
     """The `_K...Context`-shaped names `node` makes a class under: a class
     statement, a `type(name, bases, dict)` call's name, an assignment's
-    (plain, annotated or augmented) targets, an import's bound name
-    (20-I1b X M-8: a context class need not be a ClassDef)."""
+    (plain, annotated or augmented) targets, a `for` / `with ... as` /
+    comprehension target, an `except ... as` name, an import's bound name
+    (20-I1b X M-8: a context class need not be a ClassDef).
+
+    Still unseen (none is likely in native_combat): `match` captures,
+    `globals()["_K3Context"] = ...`, `setattr(mod, "_K3Context", ...)`
+    and `types.new_class(...)`."""
     if isinstance(node, ast.ClassDef):
         yield node.name
     elif isinstance(node, ast.Call):
@@ -879,8 +884,15 @@ def _context_names(node):
     elif isinstance(node, ast.Assign):
         for target in node.targets:
             yield from _bound_names(target)
-    elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr,
+                           ast.For, ast.AsyncFor, ast.comprehension)):
         yield from _bound_names(node.target)
+    elif isinstance(node, ast.withitem):
+        if node.optional_vars is not None:
+            yield from _bound_names(node.optional_vars)
+    elif isinstance(node, ast.ExceptHandler):
+        if node.name is not None:
+            yield node.name
     elif isinstance(node, (ast.Import, ast.ImportFrom)):
         for alias in node.names:
             yield alias.asname or alias.name.split(".")[0]
@@ -936,3 +948,26 @@ def test_the_context_scan_sees_a_class_made_without_a_class_statement():
     assert _kernel_context_classes(src) == [
         "_K2BeamContext", "_K3Context", "_K5Context", "_K6Context",
         "_K7Context", "_K8Context", "_K9Context"]
+
+
+def test_the_context_scan_sees_a_loop_with_or_comprehension_target():
+    """X m-8: a `for` target (plain or async), a `with ... as` target and a
+    comprehension target bind a name too; each is found."""
+    src = ("for _K3Context in bases:\n    pass\n"
+           "async def f():\n"
+           "    async for _K4Context in bases:\n        pass\n"
+           "    async with cm() as _K5Context:\n        pass\n"
+           "with cm() as (a, _K6Context):\n    pass\n"
+           "xs = [1 for _K7Context in bases]\n")
+    assert _kernel_context_classes(src) == [
+        "_K3Context", "_K4Context", "_K5Context", "_K6Context",
+        "_K7Context"]
+
+
+def test_the_context_scan_sees_an_except_as_name():
+    """5C m-6: an `except ... as` name binds one too; a bare `except` and
+    an `except X` with no name bind nothing."""
+    src = ("try:\n    pass\nexcept Error as _K3Context:\n    pass\n"
+           "try:\n    pass\nexcept _K4Context:\n    pass\n"
+           "try:\n    pass\nexcept:\n    pass\n")
+    assert _kernel_context_classes(src) == ["_K3Context"]

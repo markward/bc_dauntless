@@ -47,11 +47,11 @@
 
 namespace dauntless::host::deathwalk {
 
-// ship_death.MAX_HULKS: dead hulls kept in the world (oldest evicted).
+// DEATH_MAX_HULKS: dead hulls kept in the world (oldest evicted).
 constexpr int kMaxHulks = 8;
-// death_cascade.SOUND_MIN_GAP: one death-explosion sound per 0.4 s.
+// DEATH_SOUND_MIN_GAP: one death-explosion sound per 0.4 s.
 constexpr double kSoundMinGap = 0.4;
-// death_cascade.FINAL_BARRAGE_LEAD: the finish at duration - 2.5.
+// DEATH_FINAL_BARRAGE_LEAD: the finish at duration - 2.5.
 constexpr double kFinalBarrageLead = 2.5;
 
 enum class Phase : int { Throes = 0, Hulk = 1 };

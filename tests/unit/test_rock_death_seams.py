@@ -71,7 +71,7 @@ def test_the_ghost_observer_stands_in_at_the_break_up(monkeypatch):
     assert objs[0] is rock and len(objs) > 1
     assert callable(body)
     # The body did not run: nothing was ghosted.
-    assert death.ghost_entries() == []
+    assert _h.ghosts_entries() == []
 
 
 def test_the_ghost_observer_body_ghosts(monkeypatch):
@@ -79,7 +79,7 @@ def test_the_ghost_observer_body_ghosts(monkeypatch):
     monkeypatch.setattr(rock_breakup_seam._GHOST, "fn",
                         lambda objs, body: body(objs))
     death.begin(rock)
-    assert death.ghost_entries() != []
+    assert _h.ghosts_entries() != []
 
 
 def test_the_helpers_intercept_and_ghost_stand_in(monkeypatch):
@@ -99,7 +99,7 @@ def test_the_ghost_helper_stands_in_at_the_break_up(monkeypatch):
     remnant = pSet.GetObject("Seam Rock - Remnant")
     assert remnant is not None
     assert len(seen) == 1 and seen[0][0] is rock and remnant in seen[0]
-    assert death.ghost_entries() == []
+    assert _h.ghosts_entries() == []
 
 
 def _rig_split(monkeypatch):
@@ -195,7 +195,7 @@ def test_the_clear_turns_the_observers_off(monkeypatch):
     death, rock, pSet = _big_rock_in_set()
     death.begin(rock)
     assert pSet.GetObject("Seam Rock - Remnant") is not None
-    assert death.ghost_entries() != []
+    assert _h.ghosts_entries() != []
     hull_breakup, ship = _rig_split(monkeypatch)
     try:
         (chunk,) = hull_breakup.after_wear(ship, 11, now=10.0)

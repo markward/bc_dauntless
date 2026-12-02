@@ -38,7 +38,6 @@ except ImportError:
     _h = None
 
 from engine import host_loop
-from engine.appc import contact_index
 from engine.appc import native_combat as nc
 from engine.appc import sensor_contacts
 from engine.appc import sensor_detection as sd
@@ -111,7 +110,7 @@ def _pair(observer, target) -> tuple:
     """Every public sensor answer for one ordered pair. can_detect first:
     it is the call that moves the latch."""
     return (sd.can_detect(observer, target),
-            sd._latched(observer, target),
+            _h.sensor_latched(observer, target),
             _hex(sd.concealment_at(target)),
             _hex(sd.effective_sensor_range(observer)),
             sd.in_reach(observer, target),
@@ -129,7 +128,7 @@ def _row(mover, others) -> tuple:
 
 
 def _others(mover):
-    return [s for s in contact_index.ships_in(mover.GetContainingSet())
+    return [s for s in _h.set_index_ships(mover.GetContainingSet())
             if s is not mover]
 
 

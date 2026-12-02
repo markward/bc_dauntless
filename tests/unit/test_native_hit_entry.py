@@ -284,7 +284,7 @@ def test_zero_cross_runs_the_death_check_in_c():
     hull.SetCritical(1)
     ship.SetHull(hull)
     _sm_hull_zero(hull)
-    eq.emit(eq.ZERO_CROSS, ship, hull, True, None)
+    _h.combat_effect_post(eq.ZERO_CROSS, ship, hull, True, None)
     eq.boundary()
     assert [e["ship"] for e in subsystem_cascade.entries()] == [ship]
     assert [e["ship"] for e in ship_death.entries()] == [ship]
@@ -299,23 +299,20 @@ def _sm_hull_zero(hull):
     _sm.put(hull, _condition=0.0)
 
 
-def test_splash_calls_the_c_splash_directly(monkeypatch):
+def test_splash_calls_the_c_splash_directly():
     """SPLASH's body calls the death splash as C (death_native.h
-    deliver_splash), seen through the death bodies' seam; a patched
-    ship_death.deliver_splash is never called (Option A)."""
-    from engine.appc import ship_death
-    patched, seen = [], []
-    monkeypatch.setattr(ship_death, "deliver_splash", patched.append)
+    deliver_splash; no Python name since hygiene Task 5), seen through the
+    death bodies' seam (Option A)."""
+    seen = []
     _h._test_death_spy(lambda kind, *a: seen.append(a)
                        if kind == "splash" else NotImplemented)
     try:
         ship = App.ShipClass_Create()
-        eq.emit(eq.SPLASH, ship)
+        _h.combat_effect_post(eq.SPLASH, ship)
         eq.boundary()
     finally:
         _h._test_death_spy(None)
     assert seen == [(ship,)]
-    assert patched == []
 
 
 def test_weapon_hit_posts_the_event_from_c(monkeypatch):
@@ -324,7 +321,8 @@ def test_weapon_hit_posts_the_event_from_c(monkeypatch):
     fired = _events(monkeypatch)
     ship = App.ShipClass_Create()
     src = App.ShipClass_Create()
-    eq.emit(eq.WEAPON_HIT, *eq.weapon_hit_operands(
+    from tests.helpers.effect_operands import weapon_hit_operands
+    _h.combat_effect_post(eq.WEAPON_HIT, *weapon_hit_operands(
         ship=ship, source=src, damage=2.5, hit_point=TGPoint3(1, 2, 3),
         normal=None, radius=0.25, subsystem=None,
         weapon_type=App.WeaponHitEvent.TORPEDO, is_hull_hit=False))

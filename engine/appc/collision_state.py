@@ -66,17 +66,6 @@ def overlay(obj):
     return TGPoint3(st[1], st[2], st[3])
 
 
-def set_overlay(obj, p) -> None:
-    k = key_of(obj)
-    if k is None:
-        _refuse(obj, "overlay")
-        return
-    if p is None:
-        _h().combat_coll_set_overlay(k[0], k[1], False, 0.0, 0.0, 0.0)
-    else:
-        _h().combat_coll_set_overlay(k[0], k[1], True, p.x, p.y, p.z)
-
-
 def add_overlay(obj, dx, dy, dz) -> None:
     """overlay += (dx, dy, dz) (x = x + dx), creating a zero overlay first."""
     k = key_of(obj)
@@ -100,11 +89,10 @@ def collisions_on(obj) -> bool:
 # of THE OFF-MAIN QUEUE (native/src/host/offmain_queue.h CollOn / CollWith),
 # applied by the main thread's drain unless a main-thread write to the same
 # key came since -- never an older value over a newer main write. A write
-# on an object with no key is THE KEYLESS REFUSAL, C (collision_doors.h). These two names
-# are the doors (CC-1 aliases); the DamageableObject methods call the C
+# on an object with no key is THE KEYLESS REFUSAL, C (collision_doors.h).
+# The doors have no Python name (the bindings coll_set_collisions_on /
+# coll_set_collision_with); the DamageableObject methods call the C
 # directly.
-set_collisions_on = _nc._h.coll_set_collisions_on
-set_collision_with = _nc._h.coll_set_collision_with
 
 
 def disabled_ids(obj) -> frozenset:
@@ -113,14 +101,6 @@ def disabled_ids(obj) -> frozenset:
         return _EMPTY
     ids = _h().combat_coll_get(*k)[5]
     return frozenset(ids) if ids else _EMPTY
-
-
-def set_disabled_ids(obj, ids) -> None:
-    k = key_of(obj)
-    if k is None:
-        _refuse(obj, "disabled-ids")
-        return
-    _h().combat_coll_set_disabled(k[0], k[1], sorted(ids))
 
 
 def clear() -> None:

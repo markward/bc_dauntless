@@ -137,7 +137,7 @@ int write_with(PyObject* obj, std::int64_t peer, PyObject* enabled, bool count) 
     } else if (!held) {
         ids.insert(at, peer);
     }
-    // The key again, as the Python's set_disabled_ids read it (the
+    // The key again, as the deleted Python writer read it (the
     // truthiness above may have run Python that released a chunk).
     const std::optional<Key> k2 = key_of(obj);
     if (!k2) return refuse_keyless(obj, "disabled-ids");
@@ -228,8 +228,8 @@ void install(py::module_& m) {
           "SetCollisionsOn's body (collision_doors.h): off the main thread a typed "
           "record for the drain, queued first; on it, the flag.");
     // THE KEYLESS REFUSALS' doors (T20 slice 20-Z2 B2): the refusal for the
-    // engine's own store writers (collision_state.set_overlay / add_overlay
-    // / set_disabled_ids), the count's read and its reset; each writer
+    // engine's own store writer (collision_state.add_overlay), the count's
+    // read and its reset; each writer
     // checks the main thread first.
     m.def("coll_refuse_keyless",
           [](py::handle obj, const std::string& what) {

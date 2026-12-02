@@ -1055,7 +1055,7 @@ class _SystemWrapper:
         # The thread before the seed's conversion, which can run the seed's
         # own Python (a str subclass's encode): rng_seed's own refusal.
         if not _h.is_main_thread():
-            raise RuntimeError("rng_seed: off the main thread (the main thread)")
+            raise RuntimeError("rng_seed: off the main thread; nothing was written")
         _h.rng_seed(_random_seed_key(seed))
 
     def GetTimeSinceFrameStart(self) -> float:

@@ -14,11 +14,11 @@ from engine.appc.tg_ui.widgets import TGPane
 from engine.core.ids import hold_tree_weakly
 from engine.appc.actions import _DEFAULT_BANNER_FX, _DEFAULT_BANNER_FY
 
-# Pane-index constants, mirrored from the SDK module
+# Pane-index constant, mirrored from the SDK module
 # Tactical/Interface/TacticalControlWindow.py so host-side layout invocation
-# reads the same slots the SDK does. Only the two we use are defined here.
+# reads the same slot the SDK does. Only the one we use is defined here (the
+# officer-menu window is the interface pane's child TACTICAL_MENU, 0, there).
 INTERFACE_PANE = 0   # TacticalControlWindow.GetNthChild(INTERFACE_PANE)
-TACTICAL_MENU = 0    # interfacePane.GetNthChild(TACTICAL_MENU) -> officer-menu window
 
 
 class TacticalControlWindow(TGPane):

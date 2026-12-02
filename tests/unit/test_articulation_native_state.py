@@ -124,7 +124,7 @@ def test_a_forced_pose_reaches_the_native_state_and_the_step_goes_on(bop):
     articulation.force_pose(bop, "red")         # the SPV's NIF-side pose
     poses_set, trs_set, _bad, poses, trs = _native(bop)
     assert trs == []                            # dropped by the force
-    red = {n: articulation.target_pose(p, "red")
+    red = {n: _h.art_target_pose(p, "red")
            for n, p in zip(WINGS, articulation.parts_for_ship(bop))}
     assert {n: (r, t) for n, r, t in poses} == {
         n: (tuple(c for row in p[0] for c in row), tuple(p[1]))

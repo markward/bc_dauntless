@@ -63,14 +63,7 @@ PyObject* py_read(PyObject*, PyObject*) {
 
 // setter_refusals_clear(): THE MAIN-THREAD RULE first, then empty.
 PyObject* py_clear(PyObject*, PyObject*) {
-    const int on = store_offmain::on_main_thread();
-    if (on < 0) return nullptr;
-    if (on == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "setter_refusals_clear: the refusal counter is cleared on the "
-                        "main thread only");
-        return nullptr;
-    }
+    if (store_offmain::check_main("setter_refusals_clear") < 0) return nullptr;
     g_index.clear();
     g_rows.clear();
     Py_RETURN_NONE;

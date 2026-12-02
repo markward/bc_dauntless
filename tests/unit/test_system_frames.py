@@ -6,6 +6,7 @@ import pytest
 import App
 from engine.appc.sets import SetClass_Create
 from engine.systems import frames, resolve
+from tests.helpers import system_frames
 from tests.helpers.mapped_regions import load_region
 
 
@@ -94,8 +95,8 @@ def test_same_set_distance_equals_raw_distance():
     ona1 = load_region("Ona", "Ona1")
     a = _ship(ona1, "a", (10.0, 20.0, 30.0))
     b = _ship(ona1, "b", (13.0, 24.0, 30.0))
-    assert frames.system_distance(a, b) == 5.0
-    assert frames.same_frame(a, b)
+    assert system_frames.system_distance(a, b) == 5.0
+    assert system_frames.same_frame(a, b)
 
 
 def test_cross_region_distance_uses_system_positions():
@@ -105,10 +106,10 @@ def test_cross_region_distance_uses_system_positions():
     # b sits at the SAME system position as a, expressed in Ona2's local frame.
     a = _ship(ona1, "a", (0.0, 0.0, 0.0))
     b = _ship(ona2, "b", tuple(x1 - x2 for x1, x2 in zip(a1, a2)))
-    assert frames.system_distance(a, b) == pytest.approx(0.0, abs=1e-6)
+    assert system_frames.system_distance(a, b) == pytest.approx(0.0, abs=1e-6)
     # Same local numbers in two regions are far apart in the system.
     c = _ship(ona2, "c", (0.0, 0.0, 0.0))
-    assert frames.system_distance(a, c) == pytest.approx(math.dist(a1, a2))
+    assert system_frames.system_distance(a, c) == pytest.approx(math.dist(a1, a2))
 
 
 def test_cross_frame_distance_is_infinite():
@@ -116,8 +117,8 @@ def test_cross_frame_distance_is_infinite():
     qb = _plain_set("QuickBattle")
     a = _ship(ona1, "a", (0.0, 0.0, 0.0))
     b = _ship(qb, "b", (0.0, 0.0, 0.0))
-    assert frames.system_distance(a, b) == math.inf
-    assert not frames.same_frame(a, b)
+    assert system_frames.system_distance(a, b) == math.inf
+    assert not system_frames.same_frame(a, b)
 
 
 def test_setless_object_has_no_frame():
@@ -125,8 +126,8 @@ def test_setless_object_has_no_frame():
     ona1 = load_region("Ona", "Ona1")
     a = _ship(ona1, "a", (0.0, 0.0, 0.0))
     assert frames.frame_of_object(loose) is None
-    assert frames.system_distance(a, loose) == math.inf
-    assert not frames.same_frame(loose, loose)
+    assert system_frames.system_distance(a, loose) == math.inf
+    assert not system_frames.same_frame(loose, loose)
 
 
 def test_system_position_is_local_plus_anchor():

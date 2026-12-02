@@ -271,14 +271,9 @@ TEST(ArticulationStep, RiglessAndRefusedShipsAreLeftAlone) {
     ArtStepResult r = step(w.m, h, 0.5);
     EXPECT_FALSE(r.stepped);
     EXPECT_EQ(r.refusal, -1);
-    // An unrepresentable state push: refused, untouched.
+    // (An unrepresentable state push's refusal went with the state's mark,
+    // Task 5 slice 5G: no writer made it.)
     w.m.set_art_leaf(h, &w.leaf);
-    ArtShipState bad;
-    bad.unrepresentable = true;
-    w.m.set_art_state(h, bad);
-    r = step(w.m, h, 0.5);
-    EXPECT_EQ(r.refusal, static_cast<int32_t>(ArtRefusal::STATE));
-    EXPECT_TRUE(w.m.art_state(h).unrepresentable);
     // A pose so far off that its new transition's duration would raise in
     // Python (_dist overflows): refused, and the state left as it was.
     ArtShipState far;

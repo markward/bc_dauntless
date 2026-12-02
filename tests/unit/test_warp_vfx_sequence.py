@@ -1,4 +1,5 @@
 import App
+import _dauntless_host as _h
 from engine.appc import warp
 from engine.appc.sets import SetClass_Create
 
@@ -41,8 +42,8 @@ def test_flythrough_on_holds_swap_and_starts_vfx(monkeypatch):
     sys.modules["FakeSys.D"] = mod
     warp.WarpSequence_Create(player, "FakeSys.D", placement="Player Start").Play()
     # Align duration is derived from the turn angle / max angular velocity,
-    # clamped to [_T_ALIGN_MIN, _T_ALIGN_MAX].
-    assert warp._T_ALIGN_MIN <= started.get("align") <= warp._T_ALIGN_MAX
+    # clamped to [WARP_T_ALIGN_MIN, WARP_T_ALIGN_MAX].
+    assert _h.WARP_T_ALIGN_MIN <= started.get("align") <= _h.WARP_T_ALIGN_MAX
     assert started.get("transit") > 0.0
     # Both the source and destination vantages are handed to the VFX so the sky
     # can travel src->dst and arrive (destination nebula envelops on exit).
@@ -64,9 +65,9 @@ def test_align_duration_scales_with_turn_angle():
     ship.SetImpulseEngineSubsystem(ies)
     facing = warp._align_duration(ship, (0.0, 1.0, 0.0))    # ~0 angle
     opposite = warp._align_duration(ship, (0.0, -1.0, 0.0))  # 180 deg
-    assert facing == warp._T_ALIGN_MIN          # tiny turn -> floor
+    assert facing == _h.WARP_T_ALIGN_MIN          # tiny turn -> floor
     assert opposite > facing                    # 180 deg takes longer
-    assert opposite <= warp._T_ALIGN_MAX
+    assert opposite <= _h.WARP_T_ALIGN_MAX
 
 
 def test_flythrough_off_is_instant():
@@ -94,7 +95,7 @@ def test_flythrough_off_is_instant():
 def test_burst_waits_for_the_parts_to_reach_their_warp_pose(monkeypatch):
     """The ship turns at its own rate (t_align unchanged), then HOLDS aligned
     until its articulated parts have reached the warp pose, then bursts. A rig
-    slower than any turn (9 s > _T_ALIGN_MAX) always needs a hold.
+    slower than any turn (9 s > WARP_T_ALIGN_MAX) always needs a hold.
 
     The pre-burst BOOST (the last _T_ENTER_BOOST s, cruise -> in-system warp
     speed) is what the eye reads as the jump -- the camera is locked to the

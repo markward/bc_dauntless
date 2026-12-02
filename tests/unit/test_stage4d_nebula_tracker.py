@@ -44,6 +44,7 @@ from tests.helpers import fight_vectors as fv
 from tests.helpers import ship_members
 
 from tests.helpers import contract_vectors as _cv
+from tests.helpers.effect_operands import OPERANDS
 
 # Renamed tests replay the cases stored under their old names (no
 # re-record).
@@ -607,7 +608,7 @@ def test_the_native_entries_have_their_frozen_layouts():
     types_of = {"R": int, "B": bool, "D": float}
     for kind, native, ops in taken:
         assert native
-        layout = effect_queue.OPERANDS[kind]
+        layout = OPERANDS[kind]
         assert [types_of[c] for c in layout] == [type(v) for v in ops]
     enter = taken[0][2]
     assert enter[0] == handle_of(n)
@@ -629,10 +630,10 @@ def test_the_host_runs_the_nebula_stage_then_radiation_each_tick():
 
 
 def test_the_native_env_damage_rate_is_the_pythons():
-    """nebula_track.h's kEnvDamageEventHz is nebula_runtime.
-    ENV_DAMAGE_EVENT_HZ's twin (final review I3), and the frozen oracle's
-    copy (recorded) agrees."""
+    """nebula_track.h's kEnvDamageEventHz is the 16 Hz event rate (final
+    review I3; its Python twin nebula_runtime.ENV_DAMAGE_EVENT_HZ, read by
+    no engine code, moved here as a literal in hygiene Task 5), and the
+    frozen oracle's copy (recorded) agrees."""
     import _dauntless_host as _h
-    assert (_h.combat_env_event_hz()[1]
-            == nebula_runtime.ENV_DAMAGE_EVENT_HZ)
+    assert _h.combat_env_event_hz()[1] == 16.0
     ans.hold("the deleted Python's rate", _h.combat_env_event_hz()[1])

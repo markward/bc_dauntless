@@ -53,7 +53,7 @@
 // `g_kAIManager.Remove(proc)`.
 //
 // TEAR_DOWN: ShipClass's C GetAI (a TypeError for any other object, as the
-// deleted body's `ships._C_GET_AI` descriptor); None -> nothing; else
+// deleted body's captured GetAI descriptor); None -> nothing; else
 // release_tree(root) then the C detach (ships_native.h detach_ai: no
 // retirement, no ET_AI_DONE).
 //
@@ -80,7 +80,7 @@
 //
 // THREADS (Stage 11+12 AB-2; Ruling OVR-1 slice 4f): release_tree, its
 // body and tear_down check the main thread FIRST; off it they raise
-// RuntimeError ("ai_teardown.<name>: ... main thread only") before reading
+// RuntimeError ("ai_teardown.<name>: off the main thread; ...") before reading
 // the tree or writing anything (node_release / condition_release refuse
 // too, but a foreign node's own slot attribute would be written first).
 // The GIL held.

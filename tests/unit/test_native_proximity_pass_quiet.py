@@ -109,7 +109,7 @@ def test_a_quiet_pass_makes_no_python_call(manager, fires):
     t = _h.proximity_reusable_table()
     rows = _h.proximity_table_rows()
     assert t is not None and len(rows) == N_CHECKS * N_WATCHED
-    assert {r[5] for r in rows} == {proximity_table._WANT_INSIDE}
+    assert {r[5] for r in rows} == {0}  # want INSIDE (proximity_pass.cc kInside)
     always = _h.proximity_always_rows()
     events = []
 

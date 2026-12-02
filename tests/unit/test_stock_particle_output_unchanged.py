@@ -6,6 +6,7 @@ with a golden captured BEFORE the particle changes.
 
 Regenerate ONLY on purpose: UPDATE_STOCK_PARTICLE_GOLDEN=1 uv run pytest <this file>.
 Keys added later must hold their documented defaults on this path."""
+import _dauntless_host as _h
 import json
 import os
 from pathlib import Path
@@ -52,7 +53,7 @@ def _snapshot(monkeypatch):
     for name, run in _cases().items():
         P.reset()
         run()
-        descs = P.snapshot_descriptors()
+        descs = _h.particles_snapshot()
         for d in descs:
             d.pop("seed", None)
         out[name] = json.loads(json.dumps(descs))

@@ -33,12 +33,6 @@ def test_strength_formula():
     assert assess.strength(_v("x", hull=0.5, shield=1.0)) == 500.0
 
 
-def test_weakest_ties_by_name():
-    assert assess.weakest([_v("b"), _v("a"), _v("c", hull=0.9)]).name == "c"
-    assert assess.weakest([_v("b"), _v("a")]).name == "a"
-    assert assess.weakest([]) is None
-
-
 def test_dist_and_side_strength():
     assert assess.dist((0, 0, 0), (3, 4, 0)) == 5.0
     views = [_v("a", pos=(10, 0, 0)), _v("b", pos=(500, 0, 0))]

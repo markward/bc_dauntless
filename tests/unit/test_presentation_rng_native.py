@@ -11,8 +11,10 @@ formula and cache, ``state()``, the test-only script (exactly
 with) and the test-only draw log (``contract_vectors.p_event``'s events, in
 call order, whoever draws).
 """
+import gc
 import math
 import random
+import sys
 import warnings
 
 import pytest
@@ -96,11 +98,11 @@ def test_the_python_generator_is_gone():
 
 def test_the_native_default_seed_is_presentation_seed():
     _h.presrng_reset()
-    native_default = prng.state()
+    native_default = _h.presrng_state()
     prng.reset()
-    assert prng.state() == native_default
+    assert _h.presrng_state() == native_default
     prng.reset(prng.PRESENTATION_SEED + 1)
-    assert prng.state() != native_default
+    assert _h.presrng_state() != native_default
 
 
 def test_the_stream_is_xoshiro256starstar_seeded_by_splitmix64():
@@ -133,9 +135,9 @@ def test_uniform_and_gauss_take_pythons_formulas():
 def test_rand_has_get_random_number_semantics():
     assert prng.rand(0) == 0
     assert prng.rand(-3) == 0
-    s = prng.state()
+    s = _h.presrng_state()
     prng.rand(0)
-    assert prng.state() == s                # no draw for n <= 0
+    assert _h.presrng_state() == s                # no draw for n <= 0
     for _ in range(50):
         n = prng.rand(10)
         assert type(n) is int and 0 <= n < 10
@@ -183,18 +185,18 @@ def test_randrange_takes_one_to_three_arguments():
 
 
 def test_state_moves_with_a_draw_and_never_with_a_gameplay_draw():
-    fresh = prng.state()
+    fresh = _h.presrng_state()
     assert isinstance(fresh, tuple) and all(type(x) is int for x in fresh)
     App.g_kSystemWrapper.GetRandomNumber(1000)          # S1, outside a scope
     random.random()                                     # S2
-    assert prng.state() == fresh
+    assert _h.presrng_state() == fresh
     prng.rand(1000)
-    assert prng.state() != fresh
+    assert _h.presrng_state() != fresh
     prng.reset()
-    assert prng.state() == fresh
+    assert _h.presrng_state() == fresh
     with prng.scope():
         App.g_kSystemWrapper.GetRandomNumber(1000)      # P, inside a scope
-    assert prng.state() != fresh
+    assert _h.presrng_state() != fresh
 
 
 def test_draw_off_main_raises():
@@ -205,7 +207,7 @@ def test_draw_off_main_raises():
     import threading
     seen = []
     _h.presrng_set_log(lambda method, args: seen.append(method))
-    fresh = prng.state()
+    fresh = _h.presrng_state()
     out = {}
 
     def other():
@@ -221,11 +223,11 @@ def test_draw_off_main_raises():
     t = threading.Thread(target=other)
     t.start()
     t.join(5.0)
-    assert out == {name: "presentation_rng: main thread only"
+    assert out == {name: "presentation_rng: off the main thread; nothing was written"
                    for name in ("rand", "random", "uniform", "gauss",
                                 "randrange")}
     assert seen == []
-    assert prng.state() == fresh
+    assert _h.presrng_state() == fresh
     prng.rand(10)                           # the main thread still draws
     assert seen == ["rand"]
 
@@ -238,7 +240,7 @@ def test_reset_off_main_raises():
     exit stay callable on any thread."""
     import threading
     prng.rand(10)                           # P away from any seed's state
-    moved = prng.state()
+    moved = _h.presrng_state()
     out = {}
 
     def other():
@@ -252,12 +254,12 @@ def test_reset_off_main_raises():
     t = threading.Thread(target=other)
     t.start()
     t.join(5.0)
-    assert out == {args: "RuntimeError: presrng_reset: off the main thread "
-                         "(the main thread)"
+    assert out == {args: "RuntimeError: presrng_reset: off the main thread; "
+                         "nothing was written"
                    for args in ((), (5,), ("not an int",))}
-    assert prng.state() == moved
+    assert _h.presrng_state() == moved
     prng.reset()                            # the main thread still reseeds
-    assert prng.state() != moved
+    assert _h.presrng_state() != moved
 
 
 # ── The test-only script ────────────────────────────────────────────────────
@@ -346,3 +348,49 @@ def test_install_p_log_records_p_events_through_the_native_log():
     assert _h.presrng_test_hooks() == (None, None)
     prng.reset()
     assert prng.rand(1000) == _Ref().below(1000)        # the real generator
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+def test_the_hooks_read_is_the_state_before_any_python_runs():
+    """CPA-66 (hygiene 5.1, s1.1 m-3): presrng_test_hooks copies the script
+    before it allocates; a collection's callback that sets another script
+    meanwhile does not reach the answer, which is the script as the read
+    began, its log too. (Thirty values: a tuple past the free list's 20 is
+    a fresh allocation, so it may collect.)"""
+    was, now = tuple(range(30)), tuple(range(100, 130))
+    log_was, log_now = (lambda *a: None), (lambda *a: None)
+    _h.presrng_script(was)
+    _h.presrng_set_log(log_was)
+    ran = []
+
+    def write_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            _h.presrng_script(now)
+            _h.presrng_set_log(log_now)
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        gc.callbacks.append(write_meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = _h.presrng_test_hooks()
+    finally:
+        gc.disable()
+        if write_meanwhile in gc.callbacks:
+            gc.callbacks.remove(write_meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+        del hold
+    try:
+        assert ran == ["start"]
+        assert got == (log_was, was)
+        assert _h.presrng_test_hooks() == (log_now, now)
+    finally:
+        _h.presrng_script(None)
+        _h.presrng_set_log(None)

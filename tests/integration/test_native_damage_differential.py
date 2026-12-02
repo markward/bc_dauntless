@@ -44,6 +44,7 @@ operand by its frozen-contract type (R/H by identity -- a label --, D by
 must show the native chain ran (hits, condition writes and DamageSystem
 calls, no fallback) and end with a clean mirror audit.
 """
+from tests.helpers import combat_geometry_twins as geo_twins
 from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 import random
@@ -234,7 +235,8 @@ class _World:
         # SUBSYS_EVENT and REPAIR_ADD are delivered in C), through the
         # drain's TEST-ONLY delivery log; HIT_PRESENT below.
         from tests.helpers.hit_present_spy import on_delivery
-        damage = {eq.KIND_NAMES[k] for k in eq.DAMAGE_KINDS} - {"HIT_PRESENT"}
+        damage = {eq.KIND_NAMES[k]
+                  for k in _h.effect_kind_families()["damage"]} - {"HIT_PRESENT"}
 
         def seen(name, ops):
             if name in damage:
@@ -351,8 +353,8 @@ def _hit(ship_name, damage, body, *, source="Player", shield=True, **kw):
                          point.z - origin.z)
             n = d.Length()
             d = TGPoint3(d.x / n, d.y / n, d.z / n)
-            kw["shield_point"] = combat.shield_bubble_entry(ship, origin, d,
-                                                            40.0)
+            kw["shield_point"] = geo_twins.shield_bubble_entry(
+                ship, origin, d, 40.0)
         combat.apply_hit(ship, damage, point,
                          source=None if source is None else w.ships[source],
                          **kw)
@@ -607,14 +609,13 @@ STEPS = [
 
 
 def _arm(monkeypatch, env):
-    from engine import dev_mode
     with monkeypatch.context() as mp:
         w = _World(mp, env)
-        dev_mode.reset_swallowed()
+        _h.dev_reset_swallowed()
         w.run(STEPS)
         # The arm runs in developer mode, so a swallowed exception is
         # recorded here rather than vanishing.
-        w.swallowed = dev_mode.swallowed_counts()
+        w.swallowed = _h.dev_swallowed_counts()
         w.damage_counts = dict(getattr(nc, "damage_counts",
                                        lambda: {})())
         App.g_kSetManager.DeleteSet(SET_NAME)
@@ -657,7 +658,8 @@ def test_native_damage_holds_its_recording_for_every_non_kernel_caller(
     assert [n for n, _ in nat.rows] == [n for n, _ in STEPS]
     # The script reached what it claims to.
     kinds = {k for _s, k, _o in nat.entries}
-    assert kinds == set(eq.KIND_NAMES[k] for k in eq.DAMAGE_KINDS), kinds
+    assert kinds == set(eq.KIND_NAMES[k]
+                        for k in _h.effect_kind_families()["damage"]), kinds
     deaths = [o for s, k, o in nat.entries if k == "SPLASH"]
     assert len(deaths) >= 2, "the splash chain killed a second ship"
     # The native chain ran, for every caller, and never handed back.

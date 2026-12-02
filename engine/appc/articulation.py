@@ -47,7 +47,7 @@ subsystem stage's last piece, articulation_step.cc; the Python `tick_ship`
 it ported was deleted in native App layer Stage 3e Task 11; its
 recorded fights are tests/fixtures/fight_articulation_vectors.json.gz)
 advances each part's TRANSITION
-toward `target_pose(part, <the ship's state>)` and stores the result in the
+toward `art_target_pose(part, <the ship's state>)` and stores the result in the
 ship's pose state ({part name: (R, t)}, its native record's) -- the single
 source every reader of a live pose consults, via `pose_for_part`.
 
@@ -157,8 +157,8 @@ posed_part_names = _h.art_posed_part_names
 
 #: The pose `part` should reach at `state` -- `part.pose_for(state)`, the
 #: NIF pose (identity) for a state its author left unset: the transition
-#: target (`time_to_reach`) and the SPV's FORCED pose (`force_pose`).
-target_pose = _h.art_target_pose
+#: target (`time_to_reach`) and the SPV's FORCED pose (`force_pose`). No
+#: Python name: _dauntless_host.art_target_pose(part, state).
 
 #: `ship`'s current pose (R, t) for `part` (a part or a part NAME), SHIP
 #: units: identity (the NIF pose) for a part it holds no pose for.
@@ -246,8 +246,9 @@ force_state_poses = _h.art_force_state_poses
 #: Per-part AABBs (ship units) for a hardpoint leaf ({} when there is
 #: nothing to derive them from yet); `iid` a render instance of that leaf.
 part_boxes_for = _h.art_part_boxes_for
-#: The loaded model handle for `leaf`, or None.
-leaf_model = _h.art_leaf_model
+# The loaded model handle for `leaf`, or None: no Python name,
+# _dauntless_host.art_leaf_model(leaf).
+
 #: {part name: hull fraction that shears it} for a leaf, or {}.
 detachable_for = _h.art_detachable_for
 

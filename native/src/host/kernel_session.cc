@@ -8,7 +8,6 @@
 
 #include <array>
 #include <cstdint>
-#include <initializer_list>
 #include <iterator>
 #include <optional>
 #include <vector>
@@ -63,12 +62,6 @@ Host& host() {
             if (o == nullptr) throw py::error_already_set();
             return o;
         };
-        auto globals_of = [](const char* name) {
-            PyObject* m = PyImport_ImportModule(name);  // held
-            if (m == nullptr) throw py::error_already_set();
-            return PyModule_GetDict(m);                 // borrowed; m is held
-        };
-        p->sm_d = globals_of("engine.core.step_memo");
         p->ws = PyImport_ImportModule("engine.appc.weapon_subsystems");
         if (p->ws == nullptr) throw py::error_already_set();
         p->s_enabled = intern("_enabled");
@@ -76,8 +69,6 @@ Host& host() {
         p->s_g_kUtopiaModule = intern("g_kUtopiaModule");
         p->s_GetGameTime = intern("GetGameTime");
         p->s_game_time = intern("_game_time");
-        p->s_depth = intern("_depth");
-        p->s_active = intern("active");
         p->s_open_scope = intern("open_scope");
         p->s_add_note = intern("add_note");
         p->s_notes = intern("__notes__");
@@ -100,12 +91,6 @@ Host& host() {
         return p;
     }();
     return *h;
-}
-
-// `name(*args)`, the module function `name` of globals `d`.
-Ref call_global(PyObject* d, PyObject* name, std::initializer_list<PyObject*> args) {
-    Ref fn = global(d, name);
-    return call(fn.p, args);
 }
 
 double as_double(PyObject* o) {
@@ -198,16 +183,12 @@ double weapons_now(Host& h) {
     return as_double(v.p);
 }
 
-// step_memo.active(): `_depth > 0`.
-bool memo_active(Host& h) {
-    Ref depth = global(h.sm_d, h.s_depth);
-    if (PyLong_CheckExact(depth.p)) {
-        const int gt = PyObject_RichCompareBool(depth.p, h.zero, Py_GT);
-        if (gt < 0) throw py::error_already_set();
-        return gt == 1;
-    }
-    Ref v = call_global(h.sm_d, h.s_active, {});
-    return truth(v.p);
+// step_memo.active() (sensor_queries.h memo_active: THE STEP MEMO RULE;
+// the sensor entries own it, as drift_now; this delegates).
+bool memo_active(Host&) {
+    const int r = dauntless::host::sensor_queries::memo_active();
+    if (r < 0) throw py::error_already_set();
+    return r == 1;
 }
 
 // The nebula drift clock (sensor_queries.h drift_now: App.g_kTimerManager.
@@ -263,10 +244,10 @@ PyObject* profiler() {
 
 // A one-shot stand-in for the next K1 take (TEST ONLY: test_k1_compute's
 // `take`, consumed inside that call).
-std::optional<ComputeTaken> g_take_once;
+static std::optional<ComputeTaken> g_take_once;
 
 // combat_compute_take(1).
-ComputeTaken take_k1() {
+static ComputeTaken take_k1() {
     if (g_take_once) {
         const ComputeTaken t = *g_take_once;
         g_take_once.reset();
@@ -283,13 +264,13 @@ bool profiler_off(Host& h) {
 }
 
 // frame_profiler._enabled, truthy.
-bool profiler_on(Host& h) {
+static bool profiler_on(Host& h) {
     Ref en = own(PyObject_GetAttr(profiler(), h.s_enabled));
     return truth(en.p);
 }
 
 // frame_profiler.open_scope().
-Ref open_scope(Host& h) { return own(PyObject_CallMethodNoArgs(profiler(), h.s_open_scope)); }
+static Ref open_scope(Host& h) { return own(PyObject_CallMethodNoArgs(profiler(), h.s_open_scope)); }
 
 // `_compute_record(k, where, ms, n)`: `if n and _prof._enabled`, the row
 // `k<k>.compute` under its home scope, else `k<k>.compute@<where>`.

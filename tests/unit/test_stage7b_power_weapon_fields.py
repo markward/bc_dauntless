@@ -22,7 +22,7 @@ selected slot reads None from the row and refuses -1 (the row's None);
 and the subsystem resync finds the bay's queue through the descriptor.
 Boots nothing."""
 from tests.helpers import sub_members as _sm
-from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import threading
 
 import pytest
@@ -32,14 +32,13 @@ import _dauntless_host as _h
 import App
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
-from engine.appc import native_subsystems, sensor_contacts
 from engine.appc.subsystems import (
     PSM_BACKUP_ONLY, PSM_MAIN_FIRST, CloakingSubsystem,
     ImpulseEngineSubsystem, RepairSubsystem,
     SensorSubsystem, ShieldSubsystem, ShipSubsystem, repair_ship_fully)
 from engine.appc.weapon_subsystems import (
     PhaserSystem, PulseWeapon, TorpedoAmmoType, TorpedoSystem, TorpedoTube,
-    TractorBeamSystem, WeaponSystem, _EnergyWeaponFireMixin)
+    TractorBeamSystem)
 
 #: name -> (declaring class, owned kind, scalar type or None), 5 (C
 #: runtime phase 2 Task 10: the repair queue is the bay's native record,
@@ -176,7 +175,7 @@ def test_the_repair_queue_writes_are_whole_and_mark_membership():
     bay.HandleIncreasePriority(c)
     assert _sm.get(bay, "_queue") == (a, b, c)
     # completion (the native piece's REPAIR_DONE delivery)
-    effect_queue.emit(effect_queue.REPAIR_DONE, bay, b)
+    _h.combat_effect_post(effect_queue.REPAIR_DONE, bay, b)
     effect_queue.flush(boundary=False)
     assert _sm.get(bay, "_queue") == (a, c)
     assert list(_ids(bay, "_queue")) == [_row(a), _row(c)]

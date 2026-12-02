@@ -25,10 +25,10 @@ Gameplay is untouched -- the subsystem is already destroyed.
 The queue is NATIVE (native App layer Stage 9+10 Task C3;
 native/src/host/damage_queues.h): ``queue`` is C with its checks (C runtime
 phase 2 Task 12 slice 3, death_native.h THE BLAST QUEUE; the cap evicting
-the OLDEST entry); ``advance``, ``reset`` and
-``hole_radius`` ARE the C bindings, which find the exits with the host's own
-``ray_trace_mesh`` body, lay the records, call ``hit_vfx.spawn``'s and
-``hull_breakup.after_wear``'s C bodies directly (a module patch is seen by
+the OLDEST entry); ``advance`` and ``reset`` ARE the C bindings (the hole
+radius is ``dq_ib_hole_radius``, no Python name), which find the exits with the
+host's own ``ray_trace_mesh`` body, lay the records, call ``hit_vfx.spawn``'s
+and ``hull_breakup.after_wear``'s C bodies directly (a module patch is seen by
 Python callers only) and ``print`` by name at each call. ``entries()`` is a
 readback.
 """
@@ -55,9 +55,8 @@ reset = _h.dq_ib_reset
 #: ship is realised (dropped after its blast, raise-safe); age the rest,
 #: dropping them at MAX_PENDING_AGE.
 advance = _h.dq_ib_advance
-#: ``hole_radius(blast_radius, dist)``: the hole opened at an exit point
-#: `dist` from the blast centre (GU).
-hole_radius = _h.dq_ib_hole_radius
+#: The hole opened at an exit point `dist` from the blast centre (GU) is
+#: ``dq_ib_hole_radius(blast_radius, dist)`` (no Python name).
 
 
 #: ``queue(sub)``: a subsystem's transition to DESTROYED queues its blast

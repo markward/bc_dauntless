@@ -112,7 +112,8 @@
 // delivery posts its ET_WEAPON_FIRED once the bolt exists (M4). The SPAWN's
 // module is the cannon's own (the one its P6 params were read from, held by
 // the bindings per row); a module re-imported since is re-read at the next
-// K1 entry (native_combat._refresh_stale_launches, M8.3).
+// K1 entry (launch_cache.h refresh_stale_launches, the deleted
+// native_combat._refresh_stale_launches; M8.3).
 //
 // THE P6 WINDOW. A cannon's launch speed and module are read when its
 // params are pushed (SetProperty, a mission swap's refresh); an ammo type's
@@ -251,9 +252,10 @@ enum class K1NoFire : int32_t {
     Reseed,           // single fire's reseed, a child unnamed: skipped
     Retry,            // a retry entry the mirror cannot read: treated as gone
     IsDead,           // a retry entry whose IsDead it cannot answer: gone
-    PropertyValue,    // a Property value the row could not hold: the
-                      // system's chains (chains_ok 0) or a weapon's
-                      // Groups (groups_ok 0); Stage 3e, our design
+    PropertyValue,    // a Property value the row could not hold: a
+                      // weapon's Groups (groups_ok 0); Stage 3e, our
+                      // design (the system's chains_ok 0 refusal left
+                      // with Task 5 slice 5G)
     kCount
 };
 const char* k1_no_fire_name(K1NoFire w);

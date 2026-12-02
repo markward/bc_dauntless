@@ -34,17 +34,8 @@ using detail::world_location;
 
 using St = GuideResult::Status;
 
-constexpr uint32_t bit(TorpField f) { return 1u << static_cast<int>(f); }
-
-// Every torpedo field _guide reads (all but _ttl, which only update_all's
-// TTL test reads). An unrepresentable one is Python's whole _guide.
-constexpr uint32_t kGuideReads =
-    bit(TorpField::_age) | bit(TorpField::_guidance_lifetime) |
-    bit(TorpField::_guidance_initial) | bit(TorpField::_max_angular_accel) |
-    bit(TorpField::_velocity) | bit(TorpField::_target_offset) |
-    bit(TorpField::_last_seen_target_pos) | bit(TorpField::_last_target_vel) |
-    bit(TorpField::_target_ship) | bit(TorpField::_source_ship) |
-    bit(TorpField::_containing_set) | bit(TorpField::_mount_key);
+// (kGuideReads, the fields whose unrepresentable bit sent the guide to
+// Python, went in Task 5 slice 5G with the row's bits: no writer set them.)
 
 GuideResult need_guide(const char* why) {
     GuideResult r;
@@ -130,7 +121,7 @@ void turn(const TorpedoRow& row, double dt, double speed, const Vec3& torp_pos,
 
 }  // namespace
 
-// ── combat.py:916 bubble_bound_radius (K3M B1) ──────────────────────────────
+// ── bubble_bound_radius (K3M B1; tests/helpers/combat_geometry_twins.py) ──
 
 double bubble_bound_radius(const Mirror& m, int64_t ship) {
     const ObjectRow& o = obj(m, ship);
@@ -160,7 +151,7 @@ double bubble_bound_radius(const Mirror& m, int64_t ship) {
     return py_max(radius, centre_len + max_semi);
 }
 
-// ── combat.py:14 sphere_hit (K3M A8) ────────────────────────────────────────
+// ── sphere_hit (K3M A8; tests/helpers/combat_geometry_twins.py) ────────────
 
 bool sphere_hit(const Vec3& p, const Vec3& c, double r) {
     const double dx = p[0] - c[0];
@@ -237,8 +228,6 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
     // target = torpedo._target_ship; if target is None: return
     const int64_t target = m.torpedo_ref(row, TorpField::_target_ship);
     if (target == -1) return {};
-    if (row.unrepresentable & kGuideReads)
-        return need_guide("unrepresentable torpedo field");
     if (target < 0) return need_guide("_target_ship");
     const ObjectRow& tr = *m.object(target);  // torpedo_ref: live
 

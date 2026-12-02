@@ -35,12 +35,6 @@ struct Skip : std::invalid_argument {
     throw Skip(why, what);
 }
 
-constexpr uint32_t bit(TorpField f) { return 1u << static_cast<int>(f); }
-
-// What the builders read of a row's mirrored fields.
-constexpr uint32_t kReads = bit(TorpField::_age) | bit(TorpField::_velocity) |
-                            bit(TorpField::_containing_set);
-
 // set_torpedoes' `d["num_flares"].cast<int>()` / `d["id"].cast<int>()`.
 bool fits_c_int(int64_t v) {
     return v >= std::numeric_limits<int>::min() &&
@@ -96,9 +90,8 @@ struct Item {
 Item build_item(const Mirror& m, const TorpedoFeedCtx& ctx,
                 const TorpedoRow& r) {
     Item it;
-    if (r.unrepresentable & kReads)
-        skip(TorpedoSkip::Unrepresentable,
-             "a field the feed reads is unrepresentable");
+    // (The Unrepresentable skip went in Task 5 slice 5G with the row's
+    // unrepresentable bits, which no writer set; its name stays: CC-6.)
     if (!r.visual_set)
         skip(TorpedoSkip::NoVisual, "a torpedo has no visual record");
     const TorpedoVisual& v = r.visual;

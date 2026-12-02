@@ -7,8 +7,9 @@ with its flag 0, and every native reader of it refuses, counted.
 
 * MaxCondition_ok 0: the damage chain refuses (`unrepresentable` in
   damage_python_calls()) and the C caller raises the percentage's error.
-* groups_ok 0 on a weapon's property, chains_ok 0 on its system's: fire
-  control does not fire that system, counted k1_no_fire "property_value".
+* groups_ok 0 on a weapon's property: fire control does not fire that
+  system, counted k1_no_fire "property_value". chains_ok has no native
+  reader since Task 5 slice 5G (a template's record always holds 1).
 
 Stock hardpoints are numeric, so every flag is 1 in stock.
 """

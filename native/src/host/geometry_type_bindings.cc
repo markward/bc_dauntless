@@ -96,7 +96,7 @@ PyTypeObject* registered_point_type() { return point_layout().type; }
 
 // New reference. Throws std::runtime_error (pybind: RuntimeError) when no
 // type is registered; a Python error from allocation becomes error_already_set.
-PyObject* make_point(double x, double y, double z) {
+static PyObject* make_point(double x, double y, double z) {
     if (!point_layout().type)
         throw std::runtime_error("make_point: no TGPoint3 registered");
     PyObject* obj = make_point_nothrow(x, y, z);
@@ -413,6 +413,7 @@ static PyMethodDef g_point_copy_def = {
 //    tuple built once: a replaced table empties the memo). The isinstance
 //    test runs every call.
 namespace istype {
+namespace {
 
 struct Host {
     PyObject* object_types;     // engine.appc.object_types
@@ -530,6 +531,8 @@ PyObject* object_is_type_of(PyObject* obj, PyObject* cls, PyObject* cache) {
     return ans;
 }
 
+}  // namespace
+
 PyObject* subsystem_is_type_of(PyObject* obj, PyObject* cls) {
     auto& h = host();
     const bool exact = PyLong_CheckExact(cls);
@@ -596,6 +599,8 @@ PyObject* subsystem_is_type_of(PyObject* obj, PyObject* cls) {
     return verdict(r);
 }
 
+namespace {
+
 PyObject* is_type_of_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 3 || !PyDict_Check(args[2])) {
         PyErr_SetString(PyExc_TypeError, "is_type_of(obj, cls, cache)");
@@ -656,6 +661,7 @@ PyMethodDef subsystem_class_for_ct_register_def = {
     "subsystem_class_for_ct_register(fn): hold subsystem_types.subsystem_class_for_ct "
     "for subsystem_is_type_of (registered at that module's import)."};
 
+}  // namespace
 }  // namespace istype
 
 // is_type_of.h / set_index.h: the bodies above for C callers (checkpoint A

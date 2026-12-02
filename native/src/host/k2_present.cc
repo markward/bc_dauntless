@@ -275,7 +275,7 @@ void install(py::module_& m) {
           py::arg("intensity"), py::arg("default_radius"), py::arg("scale"),
           py::arg("severity_hull"),
           "The drain's presentation constants (k2_present.h), each Python's "
-          "own, sent by native_combat._k2_send_present_constants when they "
+          "own, sent by the K2 step (kernel_drivers.h) when they "
           "change: hit_feedback.shield_impact_intensity(\"phaser\"), "
           "combat.PHASER_DEFAULT_DAMAGE_RADIUS, host_loop."
           "PHASER_INTENSITY_SCALE, int(Severity.HULL). The hull visual's spark "

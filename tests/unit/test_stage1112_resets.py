@@ -207,7 +207,7 @@ def test_render_roster_cleared_by_reset():
             fake_instances.make({s: iid})
             assert _h.render_roster_entries() == [(handle_of(s), iid)]
             assert _h.render_roster_force_python([iid]) == [(s, iid)]
-            nrf.note_path(s, "cloak", False)
+            _h.render_roster_note_path(s, "cloak", False)
             assert nrf.counts()["cloak"]["python_ships"] == 1
             reset()
             assert _h.render_roster_entries() == []
@@ -241,10 +241,10 @@ def test_hide_mask_cleared_by_reset():
             hull_visibility.flush()
             host_loop._push_cloak_refraction(None, _Owner(m), None)
             assert _h.hide_last_flush() == [(iid, False)]
-            assert hull_visibility.hidden_iids() == frozenset({iid})
+            assert _h.hide_hidden_iids(()) == frozenset({iid})
             assert _h.cloak_last_push()[1] == []
             reset()
-            assert hull_visibility.hidden_iids() == frozenset()
+            assert _h.hide_hidden_iids(()) == frozenset()
             assert hull_visibility.hidden_for("warp") == frozenset()
             assert _h.hide_last_flush() == []
             assert _h.cloak_last_push() == (0, [])

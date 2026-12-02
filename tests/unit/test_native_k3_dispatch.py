@@ -181,7 +181,7 @@ class World:
         projectiles._active.clear()
         # The incoming-torpedo table live (as the AI's incoming_ids keeps it
         # in a fight), so velocity writes reach it.
-        projectiles._scan_rebuild()
+        _h.torpedo_scan_rebuild()
         self._spy(mp)
 
     def _spy(self, mp):
@@ -546,9 +546,9 @@ def _patched_fn(module, name):
 # engine/ in hygiene slice 2.0, so it has no engine name to patch; its
 # answers are recorded vectors since slice 2.9.)
 _SNAPSHOT_FUNCTIONS = (
-    (combat, "sphere_hit"), (combat, "_resolve_hit_point"),
-    (combat, "shield_bubble_entry"), (combat, "shields_block"),
-    (combat, "bubble_bound_radius"), (combat, "ray_sphere_entry"),
+    (combat, "_resolve_hit_point"),
+    (combat, "shields_block"),
+    (combat, "ray_sphere_entry"),
     (combat, "cloak_shields_suspended"), (combat, "_hull_box_for"),
     (combat, "_body_frame_delta"), (collisions, "world_radius"),
     (frames, "offset_between"), (frames, "containing_set"),

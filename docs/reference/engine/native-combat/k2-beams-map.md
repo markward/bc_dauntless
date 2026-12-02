@@ -1,3 +1,7 @@
+> **Superseded in part (hygiene Task 5):** `combat.shield_bubble_entry` left the engine (slice 5L-4): its Python reference is `tests/helpers/combat_geometry_twins.py`.
+
+> **Superseded in part (hygiene Task 5):** `hit_feedback.classify` / `spark_params` are deleted (slice 5L-4): the rules are the bindings `_dauntless_host.hit_present_classify` / `hit_present_spark_params`.
+
 > **Superseded in part (hygiene Task 4):** `native_combat.push_posed_parts` is deleted (slice 4.3): the pose table's push is C (part_slots.h), its binding `_dauntless_host.part_push_posed`.
 
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** there is no `DAUNTLESS_NATIVE_AUDIT` audit mode (T20 slice 20-A) and no Python beam-blocker module (`engine/appc/beam_blockers.py` became `tests/helpers/beam_blockers_oracle.py`, frozen; hygiene slice 2.5 recorded its runs as `tests/fixtures/beam_blocker_vectors.json.gz` and deleted it). `_strip_emit_position` / `_emitter_world_position` are C (THE STRIP, `native/src/host/weapons_native.h`; slice 20-Z2 A6). A class override of what the blocker port reads is not obeyed; a candidate it cannot decide leaves the beam unblocked (the counted `blocker` refusal).

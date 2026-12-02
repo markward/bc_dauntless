@@ -44,9 +44,10 @@ try:
 except ImportError:
     _h = None
 
-#: radiation_step.h's kEventHz twin (tests/unit/test_stage4d_radiation_driver
-#: pins it). The drain and outage constants are radiation_chunk.cc's.
-EVENT_HZ = 16.0
+# The 16 Hz event rate is radiation_step.h's kEventHz (no Python name;
+# tests/unit/test_stage4d_radiation_driver pins it). The drain and outage
+# constants are radiation_chunk.cc's.
+
 DIFFICULTY_MULT = (0.0, 0.5, 1.0)
 
 

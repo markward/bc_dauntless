@@ -14,6 +14,7 @@ import App  # noqa: E402
 import loadspacehelper  # noqa: E402
 
 from engine.appc import ai as aimod, ai_driver, ai_native  # noqa: E402
+import _dauntless_host  # noqa: E402
 from engine.appc.sets import SetClass_Create  # noqa: E402
 from engine.wings import brain, decisions, dials, roster, tree  # noqa: E402
 from tests.helpers import ai_fields
@@ -79,7 +80,7 @@ def _rejoin_ai(root):
 def _activate_builders(ship):
     for a in ship.GetAI().GetAllAIsInTree():
         if isinstance(a, aimod.BuilderAI):
-            ai_driver._activate_builder(a)
+            _dauntless_host.aitree_activate_builder(a)
 
 
 def _select_nodes(ship):

@@ -351,8 +351,6 @@ NATIVE_ENTRIES = (
 WALK_PRIMITIVES = (
     ("engine/appc/ship_iter.py", "iter_set_objects"),
     ("engine/appc/ship_iter.py", "iter_ships"),
-    ("engine/appc/ship_iter.py", "iter_non_rock_ships"),
-    ("engine/appc/ship_iter.py", "iter_rocks"),
     ("engine/appc/ship_iter.py", "iter_active_ships"),
     ("engine/appc/sets.py", "SetClass.GetObjectList"),
     ("engine/appc/sets.py", "SetClass.GetNebula"),
@@ -531,7 +529,9 @@ def runs():
     16-ship run -- leafed, their part slots pending, in no list -- and the
     large run measured the small run's leftovers, not its own fleet (Stage
     4d Task 8). A fresh world dropping them left them to the cyclic
-    collector, which freed them inside the large run's window."""
+    collector, which freed them inside the large run's window. After the
+    runs, the last run's sets are deleted too (the tests read only the
+    probes), so no set outlives the module (hygiene 5B D7)."""
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     conftest._reset_leakable_engine_globals()
     mp = pytest.MonkeyPatch()
@@ -545,6 +545,10 @@ def runs():
         large = _run(mp, 2 * FLEET)
     finally:
         mp.undo()
+        # The last run's sets go too (the tests read only the probes): a
+        # "bridge" set left alive made a later file's SetPlayer configure
+        # the bridge officers on its bare ship (hygiene 5B D7).
+        App.g_kSetManager.DeleteAllSets()
         conftest._reset_leakable_engine_globals()
     return small, large
 

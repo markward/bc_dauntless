@@ -114,9 +114,7 @@ int main_only(PyObject* self, const char* method) {
     const int on = so::on_main_thread();
     if (on < 0) return -1;
     if (on == 0) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "%.200s.%s: a subsystem's record is written on the main thread only "
-                     "(the main thread); nothing was written",
+        PyErr_Format(PyExc_RuntimeError, "%.200s.%s: off the main thread; nothing was written",
                      Py_TYPE(self)->tp_name, method);
         return -1;
     }
@@ -1014,7 +1012,7 @@ int init_base(PyObject* self, PyObject* name) {
         r->_arc_set = 0;
         r->_critical = 0;
         r->_disabled_percentage = 0.25;
-        r->_threshold_state = 0;  // _THRESHOLD_OPERATIONAL
+        r->_threshold_state = 0;  // operational (damage.cc kOperational)
         r->_repair_complexity = 1.0;
         r->_destroyed = 0;
         r->_invincible = 0;
@@ -2151,11 +2149,6 @@ PyObject* owning_ship(PyObject* self, PyObject*) {
     }
     Py_DECREF(obj);
     Py_RETURN_NONE;
-}
-
-PyObject* get_condition(PyObject* self, PyObject*) {
-    const Row* r = rrec(self);
-    return r == nullptr ? nullptr : PyFloat_FromDouble(r->_condition);
 }
 
 PyObject* set_condition(PyObject* self, PyObject* value) {
@@ -3726,21 +3719,9 @@ namespace {
 PyObject* obj_id_of(PyObject* obj) { return object_ids::obj_id(obj); }
 
 // `dev_mode.log_swallowed(what, e)` for the pending Exception (taken):
-// 0, or -1 with the logger's error. The C log (dev_log.h; Ruling OVR-1
-// slice 4f: no lookup).
-int log_swallowed(const char* what) {
-    PyObject *t, *e, *tb;
-    PyErr_Fetch(&t, &e, &tb);
-    PyErr_NormalizeException(&t, &e, &tb);
-    if (tb != nullptr) PyException_SetTraceback(e, tb);
-    Py_XDECREF(t);
-    Py_XDECREF(tb);
-    PyObject* w = PyUnicode_FromString(what);
-    const int rc = w == nullptr ? -1 : dauntless::host::dev_log::log_swallowed(w, e);
-    Py_XDECREF(w);
-    Py_DECREF(e);
-    return rc;
-}
+// 0, or -1 with the logger's error. The C log's one copy (dev_log.h; Task 5
+// slice 5G); every caller here checks the error is an Exception first.
+using dauntless::host::dev_log::log_swallowed_pending;
 
 // The id of `obj` for a known-set write of `method`: 1 with `*oid`; 0 when
 // GetObjID raised an Exception (swallowed and logged as `method`, as the
@@ -3750,7 +3731,7 @@ int known_id(PyObject* obj, const char* method, std::int64_t* oid) {
     PyObject* id = obj_id_of(obj);
     if (id == nullptr) {
         if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
-        return log_swallowed(method) < 0 ? -1 : 0;
+        return log_swallowed_pending(method) < 0 ? -1 : 0;
     }
     const int rc = to_int64(id, oid);
     Py_DECREF(id);
@@ -3976,7 +3957,7 @@ int sensor_object_xyz(PyObject* o, double out[3]) {
             if (rc == 0) return 0;
         }
         if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
-        if (log_swallowed(kWhat[k]) < 0) return -1;
+        if (log_swallowed_pending(kWhat[k]) < 0) return -1;
     }
     out[0] = out[1] = out[2] = 0.0;
     return 0;
@@ -4174,8 +4155,7 @@ int sensor_scan_main_only(const char* method) {
     if (on < 0) return -1;
     if (on == 0) {
         PyErr_Format(PyExc_RuntimeError,
-                     "SensorSubsystem.%s: off the main thread (the main thread)",
-                     method);
+                     "SensorSubsystem.%s: off the main thread; nothing was written", method);
         return -1;
     }
     return 0;
@@ -4242,8 +4222,9 @@ PyObject* sn_scan_all_objects(PyObject* self, PyObject*) {
     }
     int rc = 0;
     if (ship != Py_None && scan_add_action(seq, ship) < 0) {
-        rc = PyErr_ExceptionMatches(PyExc_Exception) ? log_swallowed("ScanAllObjects build")
-                                                     : -1;
+        rc = PyErr_ExceptionMatches(PyExc_Exception)
+                 ? log_swallowed_pending("ScanAllObjects build")
+                 : -1;
     }
     Py_DECREF(ship);
     if (rc < 0) {
@@ -4353,7 +4334,7 @@ PyObject* py_refresh_refs(PyObject*, PyObject* sub) {
 }
 
 // subsystem_parent_ship(sub): the raw `_parent_ship` field (no climb):
-// objects._release_attached_ids' owner test.
+// object_release_attached_ids' owner test.
 PyObject* py_parent_ship(PyObject*, PyObject* sub) { return parent_ship_of(sub); }
 // subsystem_parent_subsystem(sub): the `_parent_subsystem` field (a
 // non-ShipSubsystem's attribute, None when it has none).

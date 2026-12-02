@@ -9,7 +9,6 @@ replaced their generic field-id calls in engine/appc/native_combat.py:
   `_target` handle (was `combat_get_ref(h, _fid("_target"))`): -1 none, -2
   a referent the mirror cannot name. A read.
 """
-import threading
 
 import pytest
 
@@ -20,6 +19,7 @@ from _dauntless_host import handle_of
 from engine.appc import native_combat as nc
 from engine.appc.weapon_subsystems import PhaserBank
 from tests.helpers import sub_members as _sm
+from tests.helpers import main_thread
 
 
 @pytest.fixture(autouse=True)
@@ -46,25 +46,21 @@ def test_the_clear_writes_the_rows_latch():
 def test_off_the_main_thread_the_clear_writes_nothing():
     bank = PhaserBank("Latched")
     _sm.put(bank, _depleted=True)
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^combat_k1_clear_depleted: off the main thread"):
             _h.combat_k1_clear_depleted(handle_of(bank))
-    finally:
-        _h.test_set_main_ident(None)
     assert _depleted(bank) == 1
 
 
 def test_the_clear_checks_the_thread_before_configure():
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
                            match="^combat_k1_clear_depleted: off the main thread"):
             _h.combat_k1_clear_depleted(-1)
-    finally:
-        _h.test_set_main_ident(None)
 
 
 def test_a_stale_or_foreign_handle_is_value_error():

@@ -5,17 +5,18 @@
 // §7.2 D1, decision 3: re-sequenced, not an MT19937 port). ONE process-wide
 // presrng::Generator (presentation_rng_core.h), main thread only, the GIL
 // held: each draw binding (rand, random, uniform, gauss, randrange) raises
-// RuntimeError "presentation_rng: main thread only" on a thread other than
-// the main thread (store_offmain.h), before it logs or draws (Stage 11+12 Task A2,
+// RuntimeError "presentation_rng: off the main thread; nothing was written"
+// on a thread other than the main thread (store_offmain.h), before it logs
+// or draws (Stage 11+12 Task A2,
 // spec 2026-11-20 ruling 7; the C draws below are the main thread's
 // callers', unchecked). engine/appc/presentation_rng.py's draws ARE these bindings (no
 // Python frame); its scope() / in_scope() / check_gameplay stay Python.
 //
 //   presrng_reset(seed=0x9E5E17)   reseed (any int, reduced mod 2^64); the
 //                                  gauss cache cleared; a script restarts.
-//                                  Off the main thread RuntimeError
-//                                  "presrng_reset: off the main thread (the
-//                                  main thread)" first, before the seed's
+//                                  Off the main thread it refuses first
+//                                  (store_offmain.h's one off-main
+//                                  RuntimeError), before the seed's
 //                                  conversion (CPA-53; hygiene slice 1.1)
 //   presrng_rand(n)                0 for n <= 0 (no draw), else [0, int(n))
 //   presrng_random()               [0, 1)
@@ -92,7 +93,5 @@ PyObject* rand_object(PyObject* n);
 PyObject* randrange_object(PyObject* const* args, Py_ssize_t nargs);
 PyObject* gauss_object(PyObject* const* args, Py_ssize_t nargs);
 int draw_random(double* out);
-int draw_uniform(double a, double b, double* out);
-int draw_gauss(double mu, double sigma, double* out);
 
 }  // namespace dauntless::host::presrng

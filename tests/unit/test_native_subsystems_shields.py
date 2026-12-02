@@ -12,7 +12,7 @@ import pytest
 
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems, subsystems
-from engine.appc.ship_iter import iter_non_rock_ships
+from tests.helpers.rosters import iter_non_rock_ships
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
 from tests.helpers import event_posts

@@ -4,6 +4,7 @@ overrides the bridge render pass and drives the main-scene camera, without ever
 mutating the bridge flag. Models the E1M1 drydock undock shot."""
 import App
 import Camera
+import _dauntless_host as _h
 from engine.appc.math import TGPoint3
 from engine.appc.bridge_set import CameraObjectClass_Create
 from engine.appc.top_window import bridge_flag
@@ -100,13 +101,13 @@ def test_player_ship_visible_while_cutscene_camera_active_in_bridge_state():
     hull_visibility.clear()
     _apply_bridge_player_visibility(None, 7, is_bridge=(True and cc is None),
                                     spv_open=False)
-    assert hull_visibility.hidden_iids() == frozenset()
+    assert _h.hide_hidden_iids(()) == frozenset()
 
     # No cutscene camera → the normal hide-on-bridge still applies.
     hull_visibility.clear()
     _apply_bridge_player_visibility(None, 7, is_bridge=(True and None is None),
                                     spv_open=False)
-    assert hull_visibility.hidden_iids() == frozenset({7})
+    assert _h.hide_hidden_iids(()) == frozenset({7})
     hull_visibility.clear()
     owner.clear()
     App.g_kSetManager.DeleteSet("DryDock")

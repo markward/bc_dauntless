@@ -162,7 +162,7 @@ def test_resolve_active_lighting_set_prefers_rendered():
     App.g_kSetManager.AddSet(pRendered, "RenderedSet")
     App.g_kSetManager.MakeRenderedSet("RenderedSet")
     try:
-        active = host_loop._resolve_active_lighting_set(player=None)
+        active = host_loop._resolve_active_set(player=None)
         assert active is pRendered
     finally:
         App.g_kSetManager.DeleteSet("RenderedSet")
@@ -181,7 +181,7 @@ def test_resolve_active_lighting_set_falls_back_to_player_set():
     fp = _FakePlayer()
     pPlayer.AddObjectToSet(fp, "player")
     try:
-        active = host_loop._resolve_active_lighting_set(player=fp)
+        active = host_loop._resolve_active_set(player=fp)
         assert active is pPlayer
     finally:
         App.g_kSetManager.DeleteSet("PlayerSet")
@@ -232,7 +232,7 @@ def test_resolve_active_lighting_set_returns_none_for_no_lights():
     pEmpty = App.SetClass_Create()  # no lights
     App.g_kSetManager.AddSet(pEmpty, "Empty")
     try:
-        active = host_loop._resolve_active_lighting_set(player=None)
+        active = host_loop._resolve_active_set(player=None)
         assert active is None
     finally:
         App.g_kSetManager.DeleteSet("Empty")

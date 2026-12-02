@@ -1,4 +1,5 @@
 import App
+from tests.helpers import collision_twins
 from engine.appc import collision_state
 import pytest
 from engine.appc.math import TGPoint3
@@ -94,7 +95,7 @@ def test_add_overlay_creates_zero_vector_then_accumulates():
 def test_resolve_body_includes_collision_overlay_in_velocity():
     from engine.appc.collisions import _resolve_body
     s = _ship(0.0, 1000.0, 2.0)
-    collision_state.set_overlay(s, TGPoint3(5.0, 0.0, 0.0))
+    collision_twins.set_overlay(s, TGPoint3(5.0, 0.0, 0.0))
     b = _resolve_body(s)
     assert b.velocity.x == pytest.approx(7.0)  # 2.0 thrust + 5.0 overlay
 
@@ -188,7 +189,7 @@ def test_apply_overlay_moves_and_decays():
     from engine.appc.collisions import COLLISION_DECAY_TAU
     import math
     s = _ship(0.0, 1000.0, 0.0)
-    collision_state.set_overlay(s, TGPoint3(6.0, 0.0, 0.0))
+    collision_twins.set_overlay(s, TGPoint3(6.0, 0.0, 0.0))
     dt = 1.0 / 60.0
     register(s)
     frame(dt)
@@ -377,7 +378,7 @@ def test_disabled_object_still_decays_existing_overlay():
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "test")
     a = _ship(0.0, 1000.0, 0.0)
-    collision_state.set_overlay(a, TGPoint3(5.0, 0.0, 0.0))
+    collision_twins.set_overlay(a, TGPoint3(5.0, 0.0, 0.0))
     pSet.AddObjectToSet(a, "A")
     a.SetCollisionsOn(0)
     tick_collisions(1.0 / 60.0)
@@ -413,7 +414,7 @@ def test_tick_collisions_disabled_still_decays_existing_overlay():
         pSet = App.SetClass_Create()
         App.g_kSetManager.AddSet(pSet, "test")
         a = _ship(0.0, 1000.0, 0.0)
-        collision_state.set_overlay(a, TGPoint3(5.0, 0.0, 0.0))
+        collision_twins.set_overlay(a, TGPoint3(5.0, 0.0, 0.0))
         pSet.AddObjectToSet(a, "A")
         tick_collisions(1.0 / 60.0, ship_instances=None)
         # Overlay path runs before the gate, so the existing overlay decays.
@@ -488,18 +489,18 @@ def _warping_ship(x, mass, vx, radius=1.0, state=None):
 
 
 def test_warping_ship_is_not_collidable():
-    from engine.appc.collisions import _collisions_enabled
+    from tests.helpers.collision_twins import collisions_enabled
     from engine.appc.subsystems import WarpEngineSubsystem
     s = _warping_ship(0.0, 1000.0, 0.0, state=WarpEngineSubsystem.WES_WARPING)
-    assert _collisions_enabled(s) is False
+    assert collisions_enabled(s) is False
 
 
 def test_ship_out_of_warp_is_collidable_again():
-    from engine.appc.collisions import _collisions_enabled
+    from tests.helpers.collision_twins import collisions_enabled
     from engine.appc.subsystems import WarpEngineSubsystem
     s = _warping_ship(0.0, 1000.0, 0.0, state=WarpEngineSubsystem.WES_WARPING)
     s.GetWarpEngineSubsystem().SetWarpState(WarpEngineSubsystem.WES_NOT_WARPING)
-    assert _collisions_enabled(s) is True
+    assert collisions_enabled(s) is True
 
 
 def test_warp_suppression_does_not_stomp_the_sdk_collision_flag():
@@ -516,38 +517,38 @@ def test_sdk_collisions_off_composes_with_warp_rather_than_being_overridden():
     # version of this test only asserted after clearing warp, so it never
     # actually exercised composition during warp and passed even before the
     # warp gate was wired in at all).
-    from engine.appc.collisions import _collisions_enabled
+    from tests.helpers.collision_twins import collisions_enabled
     from engine.appc.subsystems import WarpEngineSubsystem
     s = _warping_ship(0.0, 1000.0, 0.0, state=WarpEngineSubsystem.WES_WARPING)
 
     s.SetCollisionsOn(0)
-    assert _collisions_enabled(s) is False   # SDK flag off + warping
+    assert collisions_enabled(s) is False   # SDK flag off + warping
 
     s.GetWarpEngineSubsystem().SetWarpState(WarpEngineSubsystem.WES_NOT_WARPING)
-    assert _collisions_enabled(s) is False   # warp clears; the flag still holds
+    assert collisions_enabled(s) is False   # warp clears; the flag still holds
 
     s.SetCollisionsOn(1)
-    assert _collisions_enabled(s) is True    # flag back on, not warping
+    assert collisions_enabled(s) is True    # flag back on, not warping
 
 
 def test_planet_stays_collidable_the_stub_trap():
     # A Planet has no GetWarpEngineSubsystem: TGObject.__getattr__ returns a
     # TRUTHY _Stub, and _Stub != WES_NOT_WARPING is True. A duck-typed warp
     # predicate would make every planet in the game non-collidable.
-    from engine.appc.collisions import _collisions_enabled
+    from tests.helpers.collision_twins import collisions_enabled
     p = Planet_Create(170.0, "")
-    assert _collisions_enabled(p) is True
+    assert collisions_enabled(p) is True
 
 
 def test_warping_ship_is_excluded_from_pair_resolution():
     # Head-on overlap that WOULD collide: a warping ship generates no contact,
     # while the same pair out of warp does.
-    from engine.appc.collisions import _collisions_enabled
+    from tests.helpers.collision_twins import collisions_enabled
     from engine.appc.subsystems import WarpEngineSubsystem
     a = _warping_ship(0.0, 1000.0, 10.0, radius=5.0,
                       state=WarpEngineSubsystem.WES_WARPING)
     b = _ship(4.0, 1000.0, -10.0, radius=5.0)
-    live = [o for o in (a, b) if _collisions_enabled(o)]
+    live = [o for o in (a, b) if collisions_enabled(o)]
     assert live == [b]
     assert collide(a, b) == []
 

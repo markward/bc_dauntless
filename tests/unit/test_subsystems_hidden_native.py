@@ -523,7 +523,6 @@ def test_a_belt_that_raises_is_swallowed_like_python(sets, monkeypatch):
     `except` swallows it through far_tier._swallow and answers 0.0; the
     native fold raises the same error into the same _swallow (Task 6 review,
     j2)."""
-    from engine import dev_mode
     from engine.rocks import far_dials
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
     monkeypatch.setitem(far_dials._dials, "scale_height_frac", 0.0)
@@ -532,15 +531,15 @@ def test_a_belt_that_raises_is_swallowed_like_python(sets, monkeypatch):
     sets.view("Vesuvi5")
     target = sets.ship(v5, "Target", (0.0, 0.0, _V5_Z + 10.0))
     key = ("far_tier field_strength_at", "ZeroDivisionError")
-    dev_mode.reset_swallowed()
+    _h.dev_reset_swallowed()
     # The Python fold (far_tier's own, which fills the belt): swallowed.
     assert far_tier.field_strength_at(target) == 0.0
-    assert dev_mode.swallowed_counts().get(key) == 1
+    assert _h.dev_swallowed_counts().get(key) == 1
     assert _h.combat_field_dump()["belt_parsed"][0]["scale_height_min_gu"] == 0.0
     assert _h.combat_field_strength_native(target) == 0.0
-    assert dev_mode.swallowed_counts().get(key) == 2
+    assert _h.dev_swallowed_counts().get(key) == 2
     got = _h.combat_subsystems_hidden(target)
-    assert dev_mode.swallowed_counts().get(key) == 3
+    assert _h.dev_swallowed_counts().get(key) == 3
     _case("belt_raises", got)
     assert _fallbacks() == dict.fromkeys(_HIDDEN_KEYS, 0)
 

@@ -42,7 +42,7 @@ from engine.core.game import Game, Episode, Mission, _set_current_game
 from engine.core.loop import GameLoop, TICK_RATE
 from tests.helpers.subsystem_stage import tick_subsystems
 from engine.sdk_ui.widgets.ship_display import (
-    _reset_create_count as _reset_ship_display,
+    _reset_for_bridge_teardown as _reset_ship_display,
 )
 
 # EngineerCharacterHandlers module globals throttle the announce paths against

@@ -137,10 +137,9 @@ _T_MIN, _T_MAX, _T_BASE, _K = 8.0, 40.0, 8.0, 0.08
 # ship's real turn-rate limit — a big swing takes longer than a small one),
 # clamped so a near-zero turn still has a brief beat and a 180 isn't endless.
 import _dauntless_host as _h  # noqa: E402 (the align helpers are C)
-# The align clamp and the turn rate with no impulse subsystem (rad/s, ~29
-# deg/s): the C align's constants (travel_native.h).
-_T_ALIGN_MIN, _T_ALIGN_MAX = _h.WARP_T_ALIGN_MIN, _h.WARP_T_ALIGN_MAX
-_OMEGA_FALLBACK = _h.WARP_OMEGA_FALLBACK
+# The align clamp (_dauntless_host.WARP_T_ALIGN_MIN / _MAX) and the turn
+# rate with no impulse subsystem (WARP_OMEGA_FALLBACK, rad/s, ~29 deg/s): the
+# C align's constants (travel_native.h).
 
 # When the flash/whoosh occurs inside "Enter Warp.wav" (s from the clip start).
 # The clip is 2.65s; the old fixed-1.5s align stayed in sync, so the flash sits
@@ -154,7 +153,7 @@ _SFX_ENTER_FLASH_AT = 1.5
 # heading)` -- seconds to swing onto `heading` at the ship's live max
 # angular velocity (its impulse engine's GetMaxAngularVelocity), stretched
 # 1.5x for the manager's smoothstep (peak rate ~1.5x the mean, so the PEAK
-# stays <= omega), clamped to [_T_ALIGN_MIN, _T_ALIGN_MAX]; and
+# stays <= omega), clamped to [WARP_T_ALIGN_MIN, WARP_T_ALIGN_MAX]; and
 # `_parts_warp_time(ship)` -- the earliest burst time that lets the ship's
 # articulated parts finish first (their time to the warp pose, plus one sim
 # tick: they start moving on the tick AFTER _WarpVfxBeginAction flips the
@@ -505,7 +504,8 @@ class _WarpVfxBeginAction(TGAction):
                 pass
         # Enter BC's warp FSM. This is the state BC's own scripts read
         # (WarpSequence.py:638, HelmMenuHandlers.py:2465), and it is what makes
-        # the ship non-collidable for the flight (collisions._collisions_enabled).
+        # the ship non-collidable for the flight (the collision step's warping
+        # gate).
         try:
             from engine.appc import warp_state
             from engine.appc.subsystems import WarpEngineSubsystem

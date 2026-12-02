@@ -2745,7 +2745,7 @@ def test_every_stock_handler_runs_natively():
 #: stock, which the native walk dispatches by kind without it
 #: (test_ai_scheduler_invariants.py patches it for a foreign type).
 #: `_memoisable_evalfunc` (Stage 9+10 Task B3, test_evalfunc_verdict_
-#: native.py) and `_activate_builder` (Task B5, test_stage910_mutators.py
+#: native.py) and the BuilderAI activation (Task B5, test_stage910_mutators.py
 #: test_the_walk_runs_the_builder_body_directly) went the same way earlier.
 _PATCHABLE = ("_ensure_select_target_initialized",)
 

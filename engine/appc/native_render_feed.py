@@ -35,8 +35,6 @@ from __future__ import annotations
 from engine.appc import native_combat
 import _dauntless_host as _h
 
-ITEMS = ("cloak", "running_lights", "ships", "glow", "emitters")
-
 # THE RENDER ROSTER (native App layer Stage 11+12 Task D1; spec
 # docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §7.2
 # D1). The items iterate native/src/host/render_roster.h, kept by the
@@ -52,28 +50,6 @@ ITEMS = ("cloak", "running_lights", "ships", "glow", "emitters")
 # per kernel run as (name, rows, args, out), the deleted row-taking
 # bindings' inputs and outputs. None in production.
 _feed_record = None
-
-
-def note_path(ship, item: str, native: bool, quiet: bool = False,
-              reason: str = "") -> bool:
-    """Record which path `item` took for `ship` this frame. True on a
-    change from the last frame's path (the caller resets that item's
-    state); the first sighting is not a change. Counts the change; logs
-    once per ship when a ship is on the Python path.
-
-    `quiet` (our design): a routine, transient Python frame (a rig whose
-    pose table is not in its order yet, a part severed or detached, stale
-    part slots). It is not a path change
-    in either direction and never logs: it leaves the ship's recorded path
-    as it was (so a later real native -> Python change still counts, and
-    turning native again counts nothing). Real changes (a binding
-    fallback, the forced preview) stay loud (spec §6 call 8); `reason`
-    is the short text logged with the first such frame.
-
-    The path is the roster entry's (render_roster.h): a ship that is not a
-    key of the session map is counted and keeps no path (False)."""
-    return native_combat._h.render_roster_note_path(
-        ship, item, bool(native), bool(quiet), reason)
 
 
 def counts() -> dict:

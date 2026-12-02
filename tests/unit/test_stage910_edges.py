@@ -468,12 +468,11 @@ def test_off_the_main_thread_the_active_write_is_refused(monkeypatch):
     member written on the main thread only; off it SetActive is refused
     FIRST (RuntimeError), so the instance hook does not run and nothing is
     written (the descriptor used to queue the write)."""
-    import threading
     from engine.appc import native_combat as nc
     log = []
     cond = _script_cond(log)
     key = "cond_active"
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         cond.SetActive()
     assert log == []
@@ -950,14 +949,13 @@ def test_a_foreign_node_lists_its_tree_through_get_all_ais_in_tree():
 def test_off_the_main_thread_the_detach_is_refused(monkeypatch):
     """AB-2 (C runtime phase 2 Task 17): the detach off the main thread is
     refused FIRST (RuntimeError): no LostFocus runs, no latch is written."""
-    import threading
     from engine.appc import native_combat as nc
     log = []
     leaf = _focus_leaf("leaf", log)
     ai_driver.tick_ai(leaf, 0.0)
     del log[:]
     key = "ain_has_focus"
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+    main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="main thread"):
         _h.aitree_deactivate_tree(leaf)
     assert log == []
@@ -970,10 +968,11 @@ def test_off_the_main_thread_the_detach_is_refused(monkeypatch):
 #
 # `detach_by_attributes` (aitree.cc) is the body for a root with no AiNode
 # row that has a GetAllAIsInTree (duck AIs); an off-main detach is refused
-# before it (the test above). It is compared here with the old Python body, frozen at b5a32ad60^ -- the
-# oracle -- whose departure, under Ruling OVR-1 option A (fix round 2 F4f),
-# is `_dispatch_lost_focus`'s C body (aitree_run), as the native detach
-# calls it directly, not the ai_driver global by name:
+# before it (the test above). It is compared here with the old Python body,
+# frozen at b5a32ad60^ -- the oracle -- whose departure, under Ruling OVR-1
+# option A (fix round 2 F4f), is `_dispatch_lost_focus`'s C body
+# (aitree_run), as the native detach calls it directly, not the ai_driver
+# global by name:
 
 def _old_detach(ai):
     get_tree = getattr(ai, "GetAllAIsInTree", None)

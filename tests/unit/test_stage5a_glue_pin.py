@@ -137,9 +137,9 @@ FIRE_STEPS_LATE = 10
 #: memo verdict C (§5.2 B-memo): `_memoisable_evalfunc` (9 a ship, once per
 #: (node, EvalFunc)) is a forwarder the walk never enters, so it left
 #: ALLOWED and PER_SHIP. Task B5 made the BuilderAI activation C
-#: (`_activate_builder` is a forwarder the walk never enters): its own
-#: `gc_freeze.note_growth()` call, made by name from C, is now the walk's
-#: direct callee in its place (1 a ship, as `_activate_builder` was).
+#: (`aitree_activate_builder`, its ai_driver forwarder since deleted): its
+#: own `gc_freeze.note_growth()` call, made by name from C, is now the
+#: walk's direct callee in its place (1 a ship, as the forwarder was).
 PER_SHIP = {
     _SELECT: 1,
     _GROWTH: 1,

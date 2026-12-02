@@ -135,17 +135,9 @@ int run(F&& f) {
     }
 }
 
-// The thread FIRST: nothing counted, nothing written. 0, or -1.
-int main_only(const char* door) {
-    const int on = store_offmain::on_main_thread();
-    if (on < 0) return -1;
-    if (on == 0) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "%s: off the main thread (the main thread)", door);
-        return -1;
-    }
-    return 0;
-}
+// The thread FIRST: nothing counted, nothing written. 0, or -1 (store_offmain.h;
+// Task 5 slice 5G: its copy here was the same).
+using store_offmain::check_main;
 
 // A Python signature `fn(a, b, *, k=...)`: `n` parameters, the first
 // `max_pos` positional-or-keyword, the first `required` without a default.
@@ -254,7 +246,7 @@ int detect_rows(std::int64_t obs, std::int64_t tgt, const std::optional<double>&
 }
 
 PyObject* py_can_detect(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
-    if (main_only("sensor_can_detect") < 0) return nullptr;
+    if (check_main("sensor_can_detect") < 0) return nullptr;
     PyObject* a[5];
     if (parse("can_detect", args, nargs, kwnames, kCanDetect, 5, 2, 2, a) < 0) return nullptr;
     const std::int64_t obs = row_of(a[0]);
@@ -293,7 +285,7 @@ PyObject* py_can_detect(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyOb
 template <class F>
 PyObject* pair_query(const char* door, const char* fn, PyObject* const* args, Py_ssize_t nargs,
                      PyObject* kwnames, F&& kernel) {
-    if (main_only(door) < 0) return nullptr;
+    if (check_main(door) < 0) return nullptr;
     PyObject* a[2];
     if (parse(fn, args, nargs, kwnames, kPair, 2, 2, 2, a) < 0) return nullptr;
     const std::int64_t obs = row_of(a[0]);
@@ -309,7 +301,7 @@ PyObject* pair_query(const char* door, const char* fn, PyObject* const* args, Py
 }
 
 PyObject* py_in_reach(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
-    if (main_only("sensor_in_reach") < 0) return nullptr;
+    if (check_main("sensor_in_reach") < 0) return nullptr;
     PyObject* a[2];
     if (parse("in_reach", args, nargs, kwnames, kPair, 2, 2, 2, a) < 0) return nullptr;
     const int got = in_reach_objects(a[0], a[1]);
@@ -325,7 +317,7 @@ PyObject* py_jammed(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject
 }
 
 PyObject* py_blocked(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
-    if (main_only("sensor_blocked") < 0) return nullptr;
+    if (check_main("sensor_blocked") < 0) return nullptr;
     PyObject* a[2];
     if (parse("blocked", args, nargs, kwnames, kPair, 2, 2, 2, a) < 0) return nullptr;
     const int got = blocked_objects(a[0], a[1]);
@@ -335,7 +327,7 @@ PyObject* py_blocked(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObjec
 
 PyObject* py_effective_sensor_range(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                                     PyObject* kwnames) {
-    if (main_only("sensor_effective_sensor_range") < 0) return nullptr;
+    if (check_main("sensor_effective_sensor_range") < 0) return nullptr;
     PyObject* a[1];
     if (parse("effective_sensor_range", args, nargs, kwnames, kShip, 1, 1, 1, a) < 0)
         return nullptr;
@@ -346,7 +338,7 @@ PyObject* py_effective_sensor_range(PyObject*, PyObject* const* args, Py_ssize_t
 
 PyObject* py_concealment_at(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                             PyObject* kwnames) {
-    if (main_only("sensor_concealment_at") < 0) return nullptr;
+    if (check_main("sensor_concealment_at") < 0) return nullptr;
     PyObject* a[1];
     if (parse("concealment_at", args, nargs, kwnames, kShip, 1, 1, 1, a) < 0) return nullptr;
     double answer = 0.0;
@@ -356,7 +348,7 @@ PyObject* py_concealment_at(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 
 PyObject* py_is_hidden_by_cloak(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                                 PyObject* kwnames) {
-    if (main_only("sensor_is_hidden_by_cloak") < 0) return nullptr;
+    if (check_main("sensor_is_hidden_by_cloak") < 0) return nullptr;
     PyObject* a[1];
     if (parse("is_hidden_by_cloak", args, nargs, kwnames, kTarget, 1, 1, 1, a) < 0)
         return nullptr;
@@ -365,7 +357,7 @@ PyObject* py_is_hidden_by_cloak(PyObject*, PyObject* const* args, Py_ssize_t nar
     return PyBool_FromLong(got);
 }
 
-// ── The latch (sensor_detection._latched / _set_latched) ────────────────────
+// ── The latch (sensor_latched / sensor_detection._set_latched) ─────────────
 
 // _latched(observer, target): the kernel's latch for a pair with rows;
 // False for any other pair (a row-less or stale one has no latch).
@@ -390,7 +382,7 @@ PyObject* py_latched(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // _set_latched(observer, target, broken): a row-less pair is a counted
 // refusal (python_rowless), a stale one too (refused); nothing written.
 PyObject* py_set_latched(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (main_only("sensor_set_latched") < 0) return nullptr;
+    if (check_main("sensor_set_latched") < 0) return nullptr;
     if (nargs != 3) {
         PyErr_SetString(PyExc_TypeError, "_set_latched(observer, target, broken)");
         return nullptr;
@@ -417,7 +409,7 @@ PyObject* py_set_latched(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // ── State and counts ────────────────────────────────────────────────────────
 
 PyObject* py_begin_tick(PyObject*, PyObject* arg) {
-    if (main_only("sensor_begin_tick") < 0) return nullptr;
+    if (check_main("sensor_begin_tick") < 0) return nullptr;
     const double t = PyFloat_AsDouble(arg);  // float(now_gt)
     if (t == -1.0 && PyErr_Occurred()) return nullptr;
     if (begin_tick(t) < 0) return nullptr;
@@ -425,13 +417,13 @@ PyObject* py_begin_tick(PyObject*, PyObject* arg) {
 }
 
 PyObject* py_occ_reset(PyObject*, PyObject*) {
-    if (main_only("sensor_occ_reset") < 0) return nullptr;
+    if (check_main("sensor_occ_reset") < 0) return nullptr;
     if (run([] { cb::occ_reset(cb::mirror()); }) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* py_reset_concealment_state(PyObject*, PyObject*) {
-    if (main_only("sensor_reset_concealment_state") < 0) return nullptr;
+    if (check_main("sensor_reset_concealment_state") < 0) return nullptr;
     if (run([] { cb::latch_reset(cb::mirror()); }) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -447,7 +439,7 @@ PyObject* py_counts(PyObject*, PyObject*) { return counts_dict(counts()); }
 PyObject* py_refusal_totals(PyObject*, PyObject*) { return counts_dict(totals()); }
 
 PyObject* py_reset_counts(PyObject*, PyObject*) {
-    if (main_only("sensor_reset_counts") < 0) return nullptr;
+    if (check_main("sensor_reset_counts") < 0) return nullptr;
     counts() = Counts{};
     Py_RETURN_NONE;
 }
@@ -496,8 +488,8 @@ PyMethodDef g_defs[] = {
      "sensor_detection.reset_concealment_state: every lock-break latch cleared. Main thread "
      "only."},
     {"sensor_latched", cxx_errors::meth<&py_latched>(), METH_FASTCALL,
-     "_latched(observer, target) -> bool: the pair's lock is broken (the kernel's latch); "
-     "False for a pair without rows."},
+     "sensor_latched(observer, target) -> bool: the pair's lock is broken (the kernel's "
+     "latch); False for a pair without rows (no Python name)."},
     {"sensor_set_latched", cxx_errors::meth<&py_set_latched>(), METH_FASTCALL,
      "_set_latched(observer, target, broken): write the pair's latch; a pair without rows is "
      "a counted refusal. Main thread only."},
@@ -621,7 +613,7 @@ int memo_active() {
 // ── The C callers' bodies ───────────────────────────────────────────────────
 
 int can_detect_rows(std::int64_t observer, std::int64_t target, bool* refused) {
-    if (main_only("sensor_can_detect") < 0) return -1;
+    if (check_main("sensor_can_detect") < 0) return -1;
     if (refused != nullptr) *refused = false;
     const int memo = memo_active();
     if (memo < 0) return -1;
@@ -642,7 +634,7 @@ int can_detect_rows(std::int64_t observer, std::int64_t target, bool* refused) {
 
 int concealment_at_row(std::int64_t h, double* out) {
     *out = 0.0;
-    if (main_only("sensor_concealment_at") < 0) return -1;
+    if (check_main("sensor_concealment_at") < 0) return -1;
     double now;
     if (drift_now(&now) < 0) return -1;
     double answer = 0.0;
@@ -654,7 +646,7 @@ int concealment_at_row(std::int64_t h, double* out) {
 }
 
 int is_hidden_by_cloak_row(std::int64_t h) {
-    if (main_only("sensor_is_hidden_by_cloak") < 0) return -1;
+    if (check_main("sensor_is_hidden_by_cloak") < 0) return -1;
     bool answer = false;
     const int got = ask(
         "is_hidden_by_cloak", [&] { return cb::is_hidden_by_cloak(cb::mirror(), h); }, &answer);
@@ -666,7 +658,7 @@ int is_hidden_by_cloak_row(std::int64_t h) {
 
 int effective_sensor_range_of(PyObject* ship, double* out) {
     *out = 0.0;
-    if (main_only("sensor_effective_sensor_range") < 0) return -1;
+    if (check_main("sensor_effective_sensor_range") < 0) return -1;
     const std::int64_t h = row_of(ship);
     if (h < 0) {
         count_rowless();
@@ -682,13 +674,13 @@ int effective_sensor_range_of(PyObject* ship, double* out) {
 }
 
 int count_rowless_refusal() {
-    if (main_only("sensor_count_rowless_refusal") < 0) return -1;
+    if (check_main("sensor_count_rowless_refusal") < 0) return -1;
     count_rowless();
     return 0;
 }
 
 int can_detect_objects(PyObject* observer, PyObject* target, bool* refused) {
-    if (main_only("sensor_can_detect") < 0) return -1;
+    if (check_main("sensor_can_detect") < 0) return -1;
     if (refused != nullptr) *refused = false;
     const std::int64_t obs = row_of(observer);
     const std::int64_t tgt = obs < 0 ? -1 : row_of(target);
@@ -702,7 +694,7 @@ int can_detect_objects(PyObject* observer, PyObject* target, bool* refused) {
 
 int can_detect_objects_with(PyObject* observer, PyObject* target, double dist_sq_gu,
                             bool apply_concealment, const std::optional<double>& concealment) {
-    if (main_only("sensor_can_detect") < 0) return -1;
+    if (check_main("sensor_can_detect") < 0) return -1;
     const std::int64_t obs = row_of(observer);
     const std::int64_t tgt = obs < 0 ? -1 : row_of(target);
     if (tgt < 0) {
@@ -714,7 +706,7 @@ int can_detect_objects_with(PyObject* observer, PyObject* target, double dist_sq
 
 int concealment_at_object(PyObject* ship, double* out) {
     *out = 0.0;
-    if (main_only("sensor_concealment_at") < 0) return -1;
+    if (check_main("sensor_concealment_at") < 0) return -1;
     const std::int64_t h = row_of(ship);
     if (h < 0) {
         count_rowless();
@@ -724,7 +716,7 @@ int concealment_at_object(PyObject* ship, double* out) {
 }
 
 int in_reach_objects(PyObject* observer, PyObject* target) {
-    if (main_only("sensor_in_reach") < 0) return -1;
+    if (check_main("sensor_in_reach") < 0) return -1;
     const std::int64_t obs = row_of(observer);
     const std::int64_t tgt = obs < 0 ? -1 : row_of(target);
     if (tgt < 0) {
@@ -739,7 +731,7 @@ int in_reach_objects(PyObject* observer, PyObject* target) {
 }
 
 int is_hidden_by_cloak_object(PyObject* target) {
-    if (main_only("sensor_is_hidden_by_cloak") < 0) return -1;
+    if (check_main("sensor_is_hidden_by_cloak") < 0) return -1;
     const std::int64_t h = row_of(target);
     if (h < 0) {
         count_rowless();
@@ -749,7 +741,7 @@ int is_hidden_by_cloak_object(PyObject* target) {
 }
 
 int blocked_objects(PyObject* observer, PyObject* target) {
-    if (main_only("sensor_blocked") < 0) return -1;
+    if (check_main("sensor_blocked") < 0) return -1;
     const std::int64_t obs = row_of(observer);
     const std::int64_t tgt = obs < 0 ? -1 : row_of(target);
     if (tgt < 0) {
@@ -766,7 +758,7 @@ int blocked_objects(PyObject* observer, PyObject* target) {
 }
 
 int begin_tick(double now_gt) {
-    if (main_only("sensor_begin_tick") < 0) return -1;
+    if (check_main("sensor_begin_tick") < 0) return -1;
     return run([&] { cb::occ_begin_tick(cb::mirror(), now_gt); });
 }
 

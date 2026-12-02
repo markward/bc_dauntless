@@ -1,6 +1,7 @@
 """The C runtime phase 2 travel contracts' recorder (phase 2, Task 3: r4
-A1-A4, A10 T6-P / T6-F / T6-D; plan docs/superpowers/plans/2026-11-21-c-
-runtime-phase2-native-objects.md). Three fixtures, recorded by
+A1-A4, A10 T6-P / T6-F; T6-D's dash fixture is dropped, below; plan
+docs/superpowers/plans/2026-11-21-c-runtime-phase2-native-objects.md).
+Two fixtures, recorded by
 ``python -m tests.helpers.p2_travel_scenes --record``:
 
 * ``p2_warp_path_vectors.json.gz`` (:data:`PATH_CASES`): the pure planner
@@ -12,8 +13,8 @@ runtime-phase2-native-objects.md). Three fixtures, recorded by
   ``comfort_gu`` / ``keep_out_gu``. Inputs: synthetic geometries (straight,
   a body on the line, bodies either side, a body enclosing an endpoint, an
   endpoint inside a margin, a re-plan's start direction, an arrival
-  direction) and every ordered pair of region anchors of the shipped maps
-  Ona, Vesuvi, Tau Ceti and Prendel with the map's bodies.
+  direction). The shipped system maps' region-to-region trips are not held
+  here: a map edit must not need a re-record.
 * ``p2_warp_flight_vectors.json.gz`` (:data:`FLIGHT_CASES`): the AI
   in-system warp (``ShipClass.InSystemWarp`` -> ``warp_flight``) flown by
   the game's loop (``GameLoop.tick``) on stock ships: per tick (thinned,
@@ -26,35 +27,21 @@ runtime-phase2-native-objects.md). Three fixtures, recorded by
   curved round a planet; a moving target (the lead); a target moved far
   mid-flight (the re-plan); the target deleted; the target moved to another
   set; StopInSystemWarp / SetAI / ClearAI / CompleteStop mid-flight; a Bird
-  of Prey holding for its wings; a target in another region of a mapped
-  system (Ona); an ET_IN_SYSTEM_WARP handler that stops the warp it is told
-  of (the synchronous post: spec §10's stop-and-callout).
-* ``p2_dash_vectors.json.gz`` (:data:`DASH_CASES`): the player's dash
-  (``engine.appc.dash``) in the mapped Ona system, started by BC's own
-  ``ET_WARP_BUTTON_PRESSED`` chain (``warp_button.press``) or the Helm's
-  Warp on Heading entry, ticked as the headless harness ticks it
-  (``GameLoop.tick`` then ``dash.tick(player, TICK_DELTA)``): per tick
-  (thinned, and every tick something posts) ``is_dashing`` /
-  ``is_arrival_turning``, the warp state, ``IsDoingInSystemWarp``, the
-  player's set and pose; the engage / drop-out flash hooks and the warp
-  sounds (by name) in order with their game times; every event (sets by
-  name). The player is a stock Galaxy (loadspacehelper.CreateShip: real
-  impulse limits, so the arrival turn runs at its own rate). Cases: Set
-  Course Ona 1 -> Ona 2 through the arrival turn; the
-  0 key mid-flight (``_PlayerControl.apply``); a heading dash dropping out
-  at a body; a heading dash stopped; the player's hull destroyed
-  mid-align; ``dash.abandon``.
+  of Prey holding for its wings; an ET_IN_SYSTEM_WARP handler that stops
+  the warp it is told of (the synchronous post: spec §10's
+  stop-and-callout).
 
-SEAMS -- BINDING on Task 15: the dash recorder replaces, as module
-attributes looked up at call time, ``engine.appc.dash._on_engage_fx`` /
-``_on_drop_out_fx`` and ``engine.appc.warp._play_attached`` (the flash and
-sound hooks: a native dash must still call them through the module), and
-calls ``dash.tick`` / ``is_dashing`` / ``is_arrival_turning`` /
-``abandon``, ``warp_button.press``, ``warp.set_course_placement``; the
-flight recorder reads the ship's ``_insystem_warp_transit`` (state probe)
-for the flight object and its public fields; both drive
-``engine.core.loop.GameLoop``. A task that moves these keeps them callable
-(or repoints this recorder in the same commit) with the vectors unmoved.
+The shipped system maps are not read here: a map edit must not need a
+re-record (Mark 2026-12-01 for the path cases, 2026-12-02 for the flight
+and dash cases). So no flight crosses a mapped system's regions, and the
+player's dash, whose six recorded cases all flew the shipped Ona regions,
+is not held by a fixture here.
+
+SEAMS -- BINDING on Task 15: the flight recorder reads the ship's
+``_insystem_warp_transit`` (state probe) for the flight object and its
+public fields, and drives ``engine.core.loop.GameLoop``. A task that moves
+these keeps them callable (or repoints this recorder in the same commit)
+with the vectors unmoved.
 The flight recorder captures ET_IN_SYSTEM_WARP AT POST TIME (inside the
 AddEvent spy, before handlers): the destination's IsDoingInSystemWarp,
 warp state, pose, ``_current_speed``, whether its transit is live, the
@@ -73,15 +60,13 @@ of the motion as today.
   looked up at call time, or the task repoints the spy in the same
   commit, with the vectors unmoved.
 
-RNG: the planner and the flights draw nothing; the dash scenes reach the
-SDK's Helm handlers only (no draw). Measured: every case identical seeded 7
-instead of SEED. Labels: ships by name, subsystems ``<ship>/<name>``, sets
-by name. Floats by ``float.hex()``. A moved vector is BLOCKED (spec §10):
-diagnose, then Mark rules; never re-record it.
+RNG: the planner and the flights draw nothing. Measured: every case
+identical seeded 7 instead of SEED. Labels: ships by name, subsystems
+``<ship>/<name>``, sets by name. Floats by ``float.hex()``. A moved vector
+is BLOCKED (spec §10): diagnose, then Mark rules; never re-record it.
 """
 from __future__ import annotations
 
-import math
 import sys
 
 import App
@@ -94,7 +79,6 @@ from tests.helpers.p2_world import tg
 
 FORMAT = 1
 SEED = 20261121
-TICK = 1.0 / 60.0
 SAMPLES = tuple(i / 8.0 for i in range(9))
 
 
@@ -241,39 +225,8 @@ def _margins(_mp):
     return out
 
 
-def _system(name):
-    def case(_mp):
-        from engine.systems import resolve
-        m = resolve.map_of(name)
-        obstacles = [_obs(b.name, b.position_gu, b.radius_gu)
-                     for b in m.bodies]
-        anchors = [(r.set_name, tuple(float(v) for v in r.anchor_gu))
-                   for r in m.regions]
-        out = []
-        for a, pa in anchors:
-            for b, pb in anchors:
-                if a == b:
-                    continue
-                out.append([a, b, _geometry((pa, pb, obstacles, None,
-                                             None))])
-        # The heading drop-out from each anchor towards each body.
-        for a, pa in anchors:
-            for o in obstacles:
-                d = [o.center[i] - pa[i] for i in range(3)]
-                wp = _wp()
-                got = wp.drop_out(pa, d, 10000.0, obstacles, _standoff)
-                out.append(["drop", a, o.name,
-                            None if got is None else _hx(list(got))])
-        return out
-    return case
-
-
 PATH_CASES = {"synthetic": ("path", _synthetic_case),
-              "margins": ("path", _margins),
-              "ona": ("path", _system("Ona")),
-              "vesuvi": ("path", _system("Vesuvi")),
-              "tauceti": ("path", _system("TauCeti")),
-              "prendel": ("path", _system("Prendel"))}
+              "margins": ("path", _margins)}
 
 
 # ── the AI flight ───────────────────────────────────────────────────────────
@@ -488,12 +441,6 @@ def _parts_hold(fl, w, s, t):
     fl.fly(s, 1500, every=10, until=lambda: not _warping(s))
 
 
-def _mapped(fl, w, s, t):
-    fl.call(s, "InSystemWarp", t, 300.0)
-    fl.fly(s, 3000, every=30, until=lambda: not _warping(s))
-    fl.fly(s, 30, every=10)
-
-
 class StopOnWarp:
     """An SDK-shaped ET_IN_SYSTEM_WARP broadcast handler (module function
     by name, as Bridge/ScienceMenuHandlers registers): on the "started"
@@ -524,8 +471,8 @@ def _handler_stops(fl, w, s, t):
         App.ET_IN_SYSTEM_WARP, w.set, "_p2_warp_handler.handler")
 
 
-def _flight_case(fn, kind="Galaxy", mapped=False):
-    return ("flight", (fn, kind, mapped))
+def _flight_case(fn, kind="Galaxy"):
+    return ("flight", (fn, kind))
 
 
 FLIGHT_CASES = {
@@ -542,51 +489,13 @@ FLIGHT_CASES = {
     "clear_ai": _flight_case(_abort("ClearAI")),
     "complete_stop": _flight_case(_abort("CompleteStop")),
     "parts_hold": _flight_case(_parts_hold, kind="BirdOfPrey"),
-    "mapped": _flight_case(_mapped, mapped=True),
     "handler_stops": _flight_case(_handler_stops),
 }
 
 
-def _target_local(ship, target):
-    """The deleted warp_flight.target_local: the target's position in the
-    ship's set-local coordinates (frames.offset_between)."""
-    from engine.systems import frames
-    p = target.GetWorldLocation()
-    off = frames.offset_between(frames.containing_set(ship),
-                                frames.containing_set(target))
-    return (p.x + off[0], p.y + off[1], p.z + off[2])
-
-
 def _run_flight(mp, spec):
-    fn, kind, mapped = spec
-    if mapped:
-        from tests.helpers.mapped_regions import load_region
-        w = pw.World(mp, None)
-        ona1 = load_region("Ona", "Ona1")
-        ona2 = load_region("Ona", "Ona2")
-        w.labels.name(ona1, "Ona1")
-        w.labels.name(ona2, "Ona2")
-        s = w.ship(kind, "Warper", pset=ona1)
-        s.PlaceObjectByName("Player Start")
-        t = w.ship("Vorcha", "Target", pset=ona2)
-        # In Ona 2's frame, 9,000 GU from Ona 1's Player Start (the system
-        # map's region anchors): a target in another region of the system.
-        from engine.systems import resolve
-        anchors = {r.set_name: r.anchor_gu
-                   for r in resolve.map_of("Ona").regions}
-        here = s.GetWorldLocation()
-        off = [anchors["Ona1"][i] - anchors["Ona2"][i] for i in range(3)]
-        t.SetTranslateXYZ(here.x + off[0] + 3000.0,
-                          here.y + off[1] + 8500.0, here.z + off[2])
-        t.UpdateNodeOnly()
-        tl = _target_local(s, t)
-        here = s.GetWorldLocation()
-        s.AlignToVectors(tg(tl[0] - here.x, tl[1] - here.y, tl[2] - here.z),
-                         tg(0.0, 0.0, 1.0))
-        s.UpdateNodeOnly()
-        w.set = ona1
-    else:
-        w, s, t = _flight_world(mp, kind=kind)
+    fn, kind = spec
+    w, s, t = _flight_world(mp, kind=kind)
     w.take()
     fl = Flight(w)
     w.mp.setattr(w.events, "extra", fl.post_capture)
@@ -594,221 +503,8 @@ def _run_flight(mp, spec):
     return fl.rows
 
 
-# ── the dash ────────────────────────────────────────────────────────────────
-
-ONA2 = "Systems.Ona.Ona2"
-
-
-class _Handle:
-    """A playing-sound handle: records its Stop() in the dash's log, when
-    it happens."""
-
-    def __init__(self, d, name):
-        self.d, self.name = d, name
-
-    def Stop(self):
-        self.d.fx.append(["stop", self.name])
-
-
-class Dash:
-    def __init__(self, w, player, button):
-        self.w = w
-        self.player = player
-        self.button = button
-        self.rows = []
-        self.fx = []
-
-    def state(self):
-        from engine.appc import dash, warp_state
-        w, p = self.w, self.player
-        s = p.GetContainingSet()
-        return [bool(dash.is_dashing(p)), bool(dash.is_arrival_turning(p)),
-                ps.call(p, "IsDoingInSystemWarp"),
-                int(warp_state.get_state(p)),
-                None if s is None else s.GetName(),
-                pw.pose(p, w.labels), ps.call(p, "IsDying"),
-                ps.call(p, "IsDead")]
-
-    def tick(self, n, every=30, until=None, each=None, tag=""):
-        from engine.appc import dash
-        w = self.w
-        for k in range(n):
-            if each is not None:
-                each(k)
-            w.tick()
-            dash.tick(self.player, TICK)
-            events = w.take()
-            fx, self.fx = self.fx, []
-            if events or fx or (k + 1) % every == 0:
-                self.rows.append([tag, k + 1, self.state(), fx, events])
-            if until is not None and until():
-                self.rows.append([tag + ":until", k + 1, self.state()])
-                return
-
-
-def _dash_world(mp):
-    """tests/unit/test_dash_set_course.py's world: real Ona regions, the
-    SDK's Helm menu, the player at Ona 1's Player Start."""
-    from engine.appc import dash, dash_helm, warp
-    from tests.helpers.fresh_world import _fresh_world
-    from tests.helpers.mapped_regions import load_region
-    game = _fresh_world()
-    import Bridge.TacticalMenuHandlers as T
-    mp.setattr(T, "UpdateOrders", lambda *a, **k: None)
-    saved = sys.modules.pop("Bridge.HelmMenuHandlers", None)
-    if saved is not None:
-        mp.setitem(sys.modules, "Bridge.HelmMenuHandlers", saved)
-        sys.modules.pop("Bridge.HelmMenuHandlers", None)
-    import Bridge.HelmMenuHandlers as H
-    H.CreateMenus()
-    w = pw.World(mp, None)
-    from engine.core.game import _set_current_game
-    _set_current_game(game)
-    w.game = game
-    ona1 = load_region("Ona", "Ona1")
-    ona2 = load_region("Ona", "Ona2")
-    w.labels.name(ona1, "Ona1")
-    w.labels.name(ona2, "Ona2")
-    player = ps.create_ship("Galaxy", "Galaxy")
-    ona1.AddObjectToSet(player, "player")
-    player.PlaceObjectByName("Player Start")
-    w.label_ship(player, "player")
-    game.SetPlayer(player)
-    button = App.SortedRegionMenu_GetWarpButton()
-    w.labels.name(button, "WarpButton")
-    d = Dash(w, player, button)
-    mp.setattr(dash, "_on_engage_fx", lambda p: d.fx.append(
-        ["engage", ps.enc(w.now())]))
-    mp.setattr(dash, "_on_drop_out_fx", lambda p: d.fx.append(
-        ["drop", ps.enc(w.now())]))
-
-    def play(name, ship):
-        d.fx.append(["sound", str(name), ps.enc(ship, w.labels),
-                     ps.enc(w.now())])
-        return _Handle(d, str(name))
-    mp.setattr(warp, "_play_attached", play)
-    dash_helm.sync(player)
-    w.take()
-    return w, d
-
-
-def _set_course(d, w):
-    from engine.appc import dash, warp, warp_button
-    d.button.set_player_destination(ONA2)
-    warp.set_course_placement(d.button, ONA2)
-    warp_button.press(d.button)
-    d.rows.append(["press", d.state(), d.fx, w.take()])
-    d.fx = []
-    p = d.player
-    d.tick(2400, until=lambda: not dash.is_dashing(p), tag="flight")
-    d.tick(1200, until=lambda: not dash.is_arrival_turning(p),
-           tag="arrival_turn")
-    d.tick(30, tag="after")
-
-
-def _full_stop(d, w):
-    from engine.appc import warp, warp_button
-    from engine.host_loop import _PlayerControl
-    from tests.helpers.p2_motion_scenes import Reader
-    from engine.input_map import InputMap
-    d.button.set_player_destination(ONA2)
-    warp.set_course_placement(d.button, ONA2)
-    warp_button.press(d.button)
-    d.rows.append(["press", d.state(), d.fx, w.take()])
-    d.fx = []
-    d.tick(900, until=lambda: bool(d.player.IsDoingInSystemWarp()),
-           tag="to_engage")
-    d.tick(120, tag="flight")
-    pc = _PlayerControl()
-    pc.apply(d.player, TICK, Reader(
-        pressed={InputMap().code("full_stop")}))
-    d.rows.append(["full_stop", d.state(), d.fx, w.take()])
-    d.fx = []
-    d.tick(120, tag="after")
-
-
-def _aim(d, body_name):
-    from engine.systems import frames, resolve
-    m = resolve.map_of("Ona")
-    b = next(b for b in m.bodies if b.name == body_name)
-    p = frames.system_position(d.player)[1:]
-    h = [b.position_gu[i] - p[i] for i in range(3)]
-    n = math.sqrt(sum(c * c for c in h))
-    h = [c / n for c in h]
-    d.player.AlignToVectors(tg(*h), tg(0.0, 0.0, 1.0))
-    d.player.SetVelocity(tg(h[0] * 4.5, h[1] * 4.5, h[2] * 4.5))
-    d.player.UpdateNodeOnly()
-
-
-def _press_heading(d, w):
-    """The Helm's Warp on Heading click: BC's warp button event with no
-    course (dash_helm._on_heading -> warp_button.press_heading)."""
-    from engine.appc import warp_button
-    warp_button.press_heading(d.button)
-    d.rows.append(["press_heading", d.state(), d.fx, w.take()])
-    d.fx = []
-
-
-def _heading_body(d, w):
-    from engine.appc import dash
-    _aim(d, "Ona 2")
-    _press_heading(d, w)
-    d.tick(2400, until=lambda: not dash.is_dashing(d.player), tag="flight")
-    d.tick(60, tag="after")
-
-
-def _heading_stopped(d, w):
-    from engine.appc import dash
-    _aim(d, "Ona 3")
-    _press_heading(d, w)
-    d.tick(900, until=lambda: bool(d.player.IsDoingInSystemWarp()),
-           tag="to_engage")
-    d.tick(60, tag="flight")
-    dash.drop_out(d.player, "stopped")
-    d.rows.append(["drop_out", d.state(), d.fx, w.take()])
-    d.fx = []
-    d.tick(60, tag="after")
-
-
-def _death_mid_align(d, w):
-    from engine.appc import dash, warp, warp_button
-    d.button.set_player_destination(ONA2)
-    warp.set_course_placement(d.button, ONA2)
-    warp_button.press(d.button)
-    d.rows.append(["press", d.state(), d.fx, w.take()])
-    d.fx = []
-    d.tick(20, tag="align")
-    d.player.DestroySystem(d.player.GetHull())
-    d.tick(60, tag="dying", until=lambda: not dash.is_dashing(d.player))
-    d.tick(30, tag="after")
-
-
-def _abandon(d, w):
-    from engine.appc import dash, warp, warp_button
-    d.button.set_player_destination(ONA2)
-    warp.set_course_placement(d.button, ONA2)
-    warp_button.press(d.button)
-    d.fx = []
-    w.take()
-    d.tick(900, until=lambda: bool(d.player.IsDoingInSystemWarp()),
-           tag="to_engage")
-    d.tick(30, tag="flight")
-    dash.abandon(d.player)
-    d.rows.append(["abandon", d.state(), d.fx, w.take()])
-    d.fx = []
-    d.tick(60, tag="after")
-
-
-DASH_CASES = {"set_course": ("dash", _set_course),
-              "full_stop": ("dash", _full_stop),
-              "heading_body": ("dash", _heading_body),
-              "heading_stopped": ("dash", _heading_stopped),
-              "death_mid_align": ("dash", _death_mid_align),
-              "abandon": ("dash", _abandon)}
-
 FIXTURES = {"p2_warp_path_vectors.json.gz": PATH_CASES,
-            "p2_warp_flight_vectors.json.gz": FLIGHT_CASES,
-            "p2_dash_vectors.json.gz": DASH_CASES}
+            "p2_warp_flight_vectors.json.gz": FLIGHT_CASES}
 
 
 def run(mp, case):
@@ -817,11 +513,7 @@ def run(mp, case):
     try:
         if kind == "path":
             return spec(mp)
-        if kind == "flight":
-            return _run_flight(mp, spec)
-        w, d = _dash_world(mp)
-        spec(d, w)
-        return d.rows
+        return _run_flight(mp, spec)
     finally:
         App.g_kSetManager.ClearRenderedSet()
         App.g_kSetManager.DeleteAllSets()
@@ -838,8 +530,6 @@ def check_p2_warp_path(doc):
     assert flags["end_dir"][3] is False, "the routed planner never ran"
     clear = {k: v["clear"] for k, v in syn.items()}
     assert clear["empty"] == [True] * 4 and not any(clear["body_on_line"])
-    for name in ("ona", "vesuvi", "tauceti", "prendel"):
-        assert cases[name], name
 
 
 def check_p2_warp_flight(doc):
@@ -852,7 +542,7 @@ def check_p2_warp_flight(doc):
     ended = {}
     for name in ("straight", "curved", "moving_target", "replan", "stop",
                  "set_ai", "clear_ai", "complete_stop", "parts_hold",
-                 "mapped", "target_deleted", "target_other_set"):
+                 "target_deleted", "target_other_set"):
         posts = warp_posts(cases[name])
         assert posts[0][0] == ["GetBool", 1], (name, posts[:1])
         ends = [p for p in posts if p[0] == ["GetBool", 0]]
@@ -867,17 +557,6 @@ def check_p2_warp_flight(doc):
     assert ended["target_other_set"] == "aborted", ended
     handler = [r for r in cases["handler_stops"] if r[0] == "handler"]
     assert handler and handler[0][1], "the handler never ran"
-
-
-def check_p2_dash(doc):
-    cases = doc["cases"]
-    fx = [f for rows in cases.values() for r in rows
-          for f in (r[3] if len(r) > 4 and isinstance(r[3], list) else [])]
-    kinds = {f[0] for f in fx if isinstance(f, list) and f}
-    assert {"engage", "drop", "sound"} <= kinds, kinds
-    sc = cases["set_course"]
-    assert any(r[0] == "arrival_turn" for r in sc), "no arrival turn"
-    assert sc[-1][2][4] == "Ona2", sc[-1][2][4]
 
 
 if __name__ == "__main__":

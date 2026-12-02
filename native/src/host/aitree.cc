@@ -32,7 +32,7 @@
 #include "method_table.h"      // THE RULE: phase_key's GetShip (Ruling OVR-2)
 #include "object_ids.h"        // phase_key's GetObjID, the ONE C read (Ruling OVR-2)
 #include "store_offmain.h"  // THE main-thread test
-#include "walk_support.h"  // while_handling
+#include "walk_support.h"  // while_handling, chain_exceptions
 #include "dev_log.h"       // log_swallowed (Ruling OVR-1 slice 4f)
 
 #include "dauntless/combat/ai_walk.h"
@@ -458,9 +458,7 @@ int require_main_walk() {
     const int main = on_descriptor_main_thread();
     if (main < 0) return -1;
     if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "aitree: the AI tree walk runs on the main thread only "
-                        "(the main thread)");
+        PyErr_SetString(PyExc_RuntimeError, "aitree: off the main thread; nothing was written");
         return -1;
     }
     return 0;
@@ -733,8 +731,9 @@ bool is_defensive(std::int64_t handle) {
 // The Python roster's frame locals that hold objects, in its co_varnames
 // order (game_time, the parameter, is borrowed; `due` and `status` are C
 // values since Stage 5c Task 8, P12; still_installed is a bool and never
-// held), less the two imported names (iter_non_rock_ships, defensive_cloak)
-// the native roster no longer uses. Each keeps its object until the
+// held), less the two imported names (iter_non_rock_ships, since hygiene
+// Task 5 a test twin in tests/helpers/rosters.py, and defensive_cloak) the
+// native roster no longer uses. Each keeps its object until the
 // statement that rebinds that name, as a Python local does: rebinding is a
 // move-assign, which stores the new object and THEN releases the old one
 // (STORE_FAST's order), so a finaliser (SDK conditions tear down in
@@ -796,8 +795,9 @@ struct SlotsScope {
 // rosters too: set_index_bindings.h roster::Cursor::begin and
 // roster::Lazy::begin call this through sets_manager_sync; the roster below
 // syncs again at its first next(), which is the dict test alone once this
-// call registered the manager). The identity test is made here with dict reads only (no Python
-// call in the usual case): App.g_kSetManager against sets._current_manager. Anything this cannot read as plain module dicts
+// call registered the manager). The identity test is made here with dict
+// reads only (no Python call in the usual case): App.g_kSetManager against
+// sets._current_manager. Anything this cannot read as plain module dicts
 // (a stand-in App object, no g_kSetManager in its dict) calls the Python
 // function, which decides. Not in the oracle: its roster reads the Python
 // sets themselves. -1: an error is set.
@@ -899,22 +899,9 @@ int all_key_types(PyObject* args, PyObject* g, const Names* n) {
 }
 
 // Set the pending-exception context: the fetched exception (et, ev, etb) is
-// the context of the one now raised. Takes the three references.
-// 3.11 has `_PyErr_ChainExceptions(type, value, tb)`; 3.12 replaced it with
-// `_PyErr_ChainExceptions1(exc)` and 3.13 removed the old name. The #else arm
-// is UNCOMPILED here (only 3.11 headers are installed): written from the 3.12
-// API, to be checked on first build against a newer Python.
-void chain_exceptions(PyObject* et, PyObject* ev, PyObject* etb) {
-#if PY_VERSION_HEX < 0x030C0000
-    _PyErr_ChainExceptions(et, ev, etb);
-#else
-    PyErr_NormalizeException(&et, &ev, &etb);
-    if (ev != nullptr && etb != nullptr) PyException_SetTraceback(ev, etb);
-    Py_XDECREF(et);
-    Py_XDECREF(etb);
-    _PyErr_ChainExceptions1(ev);
-#endif
-}
+// the context of the one now raised (THE CHAIN, walk_support.h: the one
+// copy of its 3.11 / 3.12 gate).
+using dauntless::host::walk_support::chain_exceptions;
 
 // The oracle's `_eval_conditional_python(ai, eval_fn, args)`, statement for statement.
 // Owned status. `row_tested`: the walk core has already found no hit on the
@@ -1153,7 +1140,7 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
 //    native bodies directly, with no lookup of their module globals (Stage
 //    5a Task 6a, spec R1 / R8 class i), and a node's handler is its row's
 //    kind (Stage 5c P5); glue whose body is C runs that C function
-//    directly (`_activate_builder` since Stage 9+10 Task B5, ai_mutators.h;
+//    directly (the BuilderAI activation since Stage 9+10 Task B5, ai_mutators.h;
 //    `_ensure_select_target_initialized` and `fire_ai_done` since Ruling
 //    OVR-1, ai_native_objects.h; `_sync_fire_script_target_subsystem`
 //    since OVR-1 slice 3e, host_bindings.h fire_sync), and glue with a
@@ -1814,7 +1801,7 @@ using dauntless::host::walk_support::while_handling;
 
 // The end of a script step (native App layer Stage 5a Task 4; our design):
 // `result` is what calling the SDK script entry point returned (owned, or
-// nullptr with the error set). This is `_run_script_step`'s `except
+// nullptr with the error set). This is the former `_run_script_step`'s `except
 // Exception as exc:` with no Python frame of ours: an error that is not an
 // Exception propagates as is; one that is gets its traceback attached, is
 // made the exception being handled (the thread's topmost exc_info item:
@@ -1843,7 +1830,7 @@ PyObject* script_step_result(const Ctx& c, PyObject* ai, PyObject* result) {
     Py_RETURN_NONE;
 }
 
-// `_run_script_step(ai, call)`'s statement, made natively: `call()` under
+// The former `_run_script_step(ai, call)`'s statement, made natively: `call()` under
 // the script-step policy (script_step_result). Owned.
 PyObject* run_script_step(const Ctx& c, PyObject* ai, PyObject* call) {
     return script_step_result(c, ai, py_call(PyObject_CallNoArgs(call)));
@@ -2035,9 +2022,7 @@ int lost_focus_call(const Ctx& c, PyObject* node) {
 // written on the main thread only -- the descriptors used to queue it):
 // RuntimeError naming `what`, made FIRST, so nothing runs or is written.
 PyObject* refuse_off_main(PyObject* o, const char* what) {
-    PyErr_Format(PyExc_RuntimeError,
-                 "%.200s.%s: an AI node or condition is written on the main thread only "
-                 "(the main thread); nothing was written",
+    PyErr_Format(PyExc_RuntimeError, "%.200s.%s: off the main thread; nothing was written",
                  o != nullptr ? Py_TYPE(o)->tp_name : "AI", what);
     return nullptr;
 }
@@ -3437,9 +3422,9 @@ int HostBridge::activate_builder(std::int64_t node) {
     if (pin_held() < 0) return -1;
     Ref ai(live_object(node));
     if (!ai) return -1;
-    // _activate_builder(ai): its body is C since Stage 9+10 Task B5
-    // (ai_mutators.h), run directly: a patch of the ai_driver name is not
-    // seen (as B3's `_memoisable_evalfunc`). Counted as the one Python call
+    // The BuilderAI activation: its body is C since Stage 9+10 Task B5
+    // (ai_mutators.h), run directly (ai_driver has no Python name for it
+    // since hygiene Task 5). Counted as the one Python call
     // the op made before (THE PYTHON CALL COUNT): its body calls the SDK's
     // BuilderCreateN functions.
     ++g_python_calls;
@@ -3874,8 +3859,9 @@ PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt, int breakdown) {
 // The roster: the oracle's `_tick_all_ai_python`, statement for statement,
 // except where it reads Python to decide a skip (Stage 3c Task 10, spec 5.2;
 // Stage 5c Task 8, spec R11, R15; our design). The ships come from the
-// native set index in iter_non_rock_ships' order, its lazy per-set snapshot
-// included (native_roster.h), BY HANDLE (no reference taken);
+// native set index in its order (iter_non_rock_ships' order: the test twin
+// in tests/helpers/rosters.py), its lazy per-set snapshot included
+// (native_roster.h), BY HANDLE (no reference taken);
 // `defensive_cloak.is_defensive(ship)` is the row's def_hiding (Stage 4d
 // Task 3); `ai = ship.GetAI()` is the row's `ai_root` (R11: -1 None, the
 // ship skipped; -2, an AI with no AiNode row, asks GetAI through the
@@ -3930,8 +3916,9 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
     const Ctx ctx{g, n};
     HostBridge b(ctx, game_time);
     if (b.init(breakdown) < 0) return nullptr;
-    // for ship in iter_non_rock_ships():   (the native set index; the cursor
-    // holds the set order, as the generator's frames held their lists)
+    // for ship in iter_non_rock_ships():   (the native set index, the deleted
+    // Python's call; the cursor holds the set order, as the generator's
+    // frames held their lists)
     native_roster::NonRockShips roster;
     RosterSlots slots;
     slots.roster = &roster;
@@ -4237,9 +4224,7 @@ int off_main_set_active(PyObject* cond, bool on, int) {
     // A condition is a native object since C runtime phase 2 Task 17: its
     // `_active` is a record member, written on the main thread only (AB-2:
     // refused, nothing written).
-    PyErr_Format(PyExc_RuntimeError,
-                 "%.200s.%s: an AI node or condition is written on the main thread only "
-                 "(the main thread); nothing was written",
+    PyErr_Format(PyExc_RuntimeError, "%.200s.%s: off the main thread; nothing was written",
                  Py_TYPE(cond)->tp_name, on ? "SetActive" : "SetInactive");
     return -1;
 }

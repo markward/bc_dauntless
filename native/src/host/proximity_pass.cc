@@ -49,12 +49,12 @@ PyObject* g_run = nullptr;
 PyObject* g_finish = nullptr;
 PyObject* g_observe = nullptr;      // test seam; nullptr in the engine
 
-// Reported `_ALWAYS` rows run (want byte 2: an object or anchor that is no
+// Reported kAlways rows run (want byte 2: an object or anchor that is no
 // ObjectClass with a record, an explicit anchor), for the perf capture.
 std::uint64_t g_always_rows = 0;
 
-// The want bytes (TransformStore::proximity_report reads them): the
-// deleted Python's _WANT_INSIDE / _WANT_OUTSIDE / _ALWAYS / _NEVER.
+// The want bytes of the table's rows (TransformStore::proximity_report
+// reads them; proximity_table_rows()'s sixth column).
 constexpr std::uint8_t kInside = 0;
 constexpr std::uint8_t kOutside = 1;
 constexpr std::uint8_t kAlways = 2;
@@ -786,7 +786,7 @@ PyObject* pass_fn(PyObject*, PyObject*) {
         return true;
     };
     auto run = [&](std::uint32_t k) -> int {
-        // A row's want byte is `_ALWAYS` from its build on (retrigger
+        // A row's want byte is kAlways from its build on (retrigger
         // never writes one, nor patches one).
         if (b.want[k] == kAlways) ++g_always_rows;
         PyObject* r = call_run(run_fn.get(), b, k);
@@ -960,14 +960,7 @@ PyObject* retrigger_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // proximity_offmain_drain(): an off-main retrigger is settled -- the table
 // dropped (the epoch moves), the next pass rebuilds. Main thread only.
 PyObject* offmain_drain_fn(PyObject*, PyObject*) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) return nullptr;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "proximity_offmain_drain: off the main thread "
-                        "(the main thread)");
-        return nullptr;
-    }
+    if (dauntless::host::store_offmain::check_main("proximity_offmain_drain") < 0) return nullptr;
     if (!g_offmain_retrigger) Py_RETURN_FALSE;
     g_offmain_retrigger = false;
     touch();
@@ -1051,8 +1044,8 @@ PyMethodDef kDefs[] = {
      "proximity_pass(): one ProximityCheck pass (planet."
      "evaluate_proximity_checks; engine/appc/proximity_table.py)."},
     {"proximity_always_rows", cxx_errors::meth<&always_rows_fn>(), METH_NOARGS,
-     "proximity_always_rows() -> int: reported _ALWAYS rows run since "
-     "start (rows the store cannot test)."},
+     "proximity_always_rows() -> int: reported kAlways rows (want byte 2) run "
+     "since start (rows the store cannot test)."},
 };
 
 // At interpreter exit (an atexit hook, so the interpreter is still alive):

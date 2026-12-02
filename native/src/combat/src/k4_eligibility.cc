@@ -73,7 +73,7 @@ K4Result k4_eligible(const Mirror& m, const StepScan& s, int64_t player,
         throw std::logic_error("combat K4: no step scan was taken this step");
     const size_t n = s.ships.size();
 
-    // The player's position and set (frames.system_distance reads both).
+    // The player's position and set (system_distance reads both).
     Vec3 ppos{0.0, 0.0, 0.0};
     int64_t pset = -1;
     const bool has_player = player != -1;
@@ -124,7 +124,7 @@ K4Result k4_eligible(const Mirror& m, const StepScan& s, int64_t player,
         if (!has_player) {
             score = size_w * size;
         } else {
-            // E3: frames.system_distance(s, player) = math.dist(_xyz(s),
+            // E3: system_distance(s, player) = math.dist(_xyz(s),
             // local_in(containing_set(s), player)), inf when None.
             Vec3 off;
             double d;

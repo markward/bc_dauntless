@@ -20,6 +20,7 @@ import pytest
 
 import _dauntless_host as _h
 from engine.appc import death_cascade, ship_death
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 # The cascade's tick is native since Stage 9+10 Task C1 (death_walk_core.h
@@ -97,8 +98,8 @@ class FakeShip:
 def test_unset_lifetime_rolls_between_five_and_fifteen_seconds():
     """BC: random(100)/10 + 5. The old engine used a flat 5.0 for every ship."""
     seen = {death_cascade.roll_duration(FakeShip()) for _ in range(200)}
-    assert min(seen) >= death_cascade.THROES_MIN
-    assert max(seen) < death_cascade.THROES_MAX
+    assert min(seen) >= _h.DEATH_THROES_MIN
+    assert max(seen) < MAX_THROES_DURATION
     assert len(seen) > 1, "must actually vary per ship, not be a constant"
 
 
@@ -116,9 +117,9 @@ def test_blasts_are_spaced_on_bcs_quantum():
     gaps = [b - a for a, b in zip(times, times[1:])]
     assert gaps, "a 10 s window must schedule more than one blast"
     for gap in gaps:
-        steps = gap / death_cascade.BLAST_SPACING_UNIT
+        steps = gap / _h.DEATH_BLAST_SPACING_UNIT
         assert abs(steps - round(steps)) < 1e-9
-        assert 0 <= round(steps) < death_cascade.BLAST_SPACING_STEPS
+        assert 0 <= round(steps) < _h.DEATH_BLAST_SPACING_STEPS
 
 
 def test_blast_schedule_covers_the_whole_window():
@@ -138,7 +139,7 @@ def test_zero_spacing_rolls_cannot_hang_the_schedule():
     """GetRandomNumber(4) can return 0, which advances BC's loop by nothing.
     BC tolerates the unbounded worst case; we cap it."""
     death_cascade.plan(15.0, rand=lambda n: 0)  # must terminate
-    assert len(death_cascade.plan(15.0, rand=lambda n: 0)) == death_cascade.MAX_BLASTS
+    assert len(death_cascade.plan(15.0, rand=lambda n: 0)) == _h.DEATH_MAX_BLASTS
 
 
 # ── firing: explosions carve the hull ────────────────────────────────────────
@@ -153,8 +154,8 @@ def test_cascade_carves_the_hull_while_the_ship_dies():
 
     assert ship.damage_calls, "a full death carved nothing"
     for _pt, radius, strength in ship.damage_calls:
-        assert radius == pytest.approx(4.0 * death_cascade.DAMAGE_RADIUS_FRACTION)
-        assert strength == pytest.approx(death_cascade.DAMAGE_STRENGTH)
+        assert radius == pytest.approx(4.0 * _h.DEATH_DAMAGE_RADIUS_FRACTION)
+        assert strength == pytest.approx(_h.DEATH_DAMAGE_STRENGTH)
 
 
 def test_carves_land_at_different_points_on_the_model():
@@ -258,7 +259,7 @@ def _seeded(seed=7):
 def test_blast_scale_follows_the_tier_table():
     """60% small (0.7-1.0), 30% larger (1.0-1.6), 10% big (1.8-2.6)."""
     rand = _seeded()
-    ms = [death_cascade.roll_blast_scale(rand) for _ in range(20000)]
+    ms = [_h.death_roll_blast_scale(rand) for _ in range(20000)]
     small = sum(1 for m in ms if 0.7 <= m < 1.0) / len(ms)
     mid = sum(1 for m in ms if 1.0 <= m <= 1.6) / len(ms)
     big = sum(1 for m in ms if 1.8 <= m <= 2.6) / len(ms)
@@ -298,13 +299,13 @@ def test_blast_scale_sizes_the_fireball_the_light_and_the_hole(monkeypatch):
 
     ship = Ship(radius=4.0)
     death_cascade._fire_blast(ship, False, lambda n: 0)
-    base = 4.0 * death_cascade.BLAST_SIZE_FRACTION
+    base = 4.0 * _h.DEATH_BLAST_SIZE_FRACTION
     assert seen["fire"] == pytest.approx(base * 2.2)
     assert seen["light"] == pytest.approx(base * 2.2)
     assert seen["scale"] == pytest.approx(2.2)
     (_pt, r, s), = ship.damage_calls
-    assert r == pytest.approx(4.0 * death_cascade.DAMAGE_RADIUS_FRACTION)
-    assert s == pytest.approx(death_cascade.DAMAGE_STRENGTH)
+    assert r == pytest.approx(4.0 * _h.DEATH_DAMAGE_RADIUS_FRACTION)
+    assert s == pytest.approx(_h.DEATH_DAMAGE_STRENGTH)
     assert _hd.death_hole_scale() == 1.0, "scale ends with the call"
 
 
@@ -427,10 +428,10 @@ def test_a_death_cascade_draws_exactly_its_gameplay_rolls_from_s1(monkeypatch):
     ref = random.Random(seed)
     ref.randrange(100)
     for _ in plan:
-        ref.randrange(death_cascade.BLAST_SPACING_STEPS)
+        ref.randrange(_h.DEATH_BLAST_SPACING_STEPS)
     damaging = 0
     for _ in plan:
-        if ref.randrange(10) < death_cascade.DAMAGE_CHANCE_IN_10:
+        if ref.randrange(10) < _h.DEATH_DAMAGE_CHANCE_IN_10:
             damaging += 1
             for _axis in range(3):
                 ref.gauss(0.0, 1.0)
@@ -494,7 +495,7 @@ def test_the_final_barrage_builds_in_the_scope_and_plays_outside(monkeypatch):
     log = _scope_recording_effects(monkeypatch)
     ship = FakeShip()
     ship._set.GetEffectRoot = lambda: None
-    death_cascade._fire_final(ship)
+    _h.death_fire_final(ship)
     built = [inside for what, inside in log if what.endswith("built")]
     played = [inside for what, inside in log if what.endswith("played")]
     assert built and all(built), log

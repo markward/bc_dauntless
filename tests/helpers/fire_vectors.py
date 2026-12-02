@@ -30,6 +30,9 @@ fire_diff run, reduced by :func:`digest` to keep each file near 1 MB:
 * everything else (the outcome, events, owned fields, latch, counters, PS
   codes, the sync's lock) is stored in full.
 
+A replay compares a raise by its type and door, not its full message
+(tests/helpers/vector_outcome.py, slice 5V); everything else exactly.
+
 REPLAY ONLY: with the oracles deleted there is no reference, so a
 recording run raises (a re-record needs Mark's consent). A TEST helper;
 our design throughout.
@@ -40,6 +43,7 @@ import hashlib
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import fire_diff
+from tests.helpers import vector_outcome
 
 FIRE_EFFECT = cv.path("fire_effect_vectors.json.gz")
 FIRE_GLUE = cv.path("fire_glue_vectors.json.gz")
@@ -123,7 +127,8 @@ def run_case(target, name, build, act, *, seed=0, reference=None,
             return run
         return {"run": run, "also": canonical(also[1]())}
     cv.oracle_case(target, name, fmt_of(target), live,
-                   None if reference is None else frozen)
+                   None if reference is None else frozen,
+                   compare=vector_outcome.comparable_doc)
     return box[-1]
 
 
@@ -133,7 +138,8 @@ def case(target, name, live, reference=None):
     cv.oracle_case(target, name, fmt_of(target),
                    lambda: canonical(live()),
                    None if reference is None else
-                   (lambda: canonical(reference())))
+                   (lambda: canonical(reference())),
+                   compare=vector_outcome.comparable_doc)
 
 
 def stored(target, name):

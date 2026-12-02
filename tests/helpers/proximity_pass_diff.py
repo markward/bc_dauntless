@@ -1845,4 +1845,3 @@ for _door, _change in DOORS.items():
         must_live=([] if _door == "swap" else
                    [("tick", 2), ("act", "door"), ("finish", "C0", "B1")]),
         ref=_door in ("assign", "swap", "pm_recreated", "pm_raw"))
-

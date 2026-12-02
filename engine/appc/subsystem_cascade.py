@@ -1,6 +1,6 @@
 # engine/appc/subsystem_cascade.py
-"""Hull-death subsystem cascade: zero every subsystem CASCADE_DELAY seconds
-after the hull reaches 0.
+"""Hull-death subsystem cascade: zero every subsystem SUBSYS_CASCADE_DELAY
+seconds (C, countdown_walks.h) after the hull reaches 0.
 
 This is BC's "destroy broken systems" behaviour. Zeroing the warp core during
 the cascade drives its condition across 0, which the objects.py zero-crossing
@@ -19,15 +19,13 @@ is visited in the same walk); each due ship's subsystems -- the hull, the
 power plant, then combat._iter_subsystems' leaves, each once -- are passed
 to the ship's DestroySystem; only the survivors are kept.
 
-  schedule(ship)  the gate, then register a CASCADE_DELAY-second cascade
+  schedule(ship)  the gate, then register a SUBSYS_CASCADE_DELAY cascade
                   (idempotent)
   advance(dt)     tick every pending cascade; on expiry, zero all subsystems
   reset()         clear the registry (mission swap / test teardown)
   entries()       the registry read back: fresh {"ship", "time_left"} dicts
 """
 import _dauntless_host as _h
-
-CASCADE_DELAY = _h.SUBSYS_CASCADE_DELAY  # 1.5 s from hull-0 to all-subsystems-0
 
 schedule = _h.subsys_cascade_schedule
 advance = _h.subsys_cascade_advance

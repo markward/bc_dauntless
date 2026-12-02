@@ -26,7 +26,7 @@ import pytest
 
 import App
 import _dauntless_host as _h
-from engine.appc import articulation, internal_blast, part_severance
+from engine.appc import articulation, internal_blast
 from engine.appc import physical_parents, warp_core_breach
 from engine.appc.math import TGPoint3
 from tests.helpers.damage_queue_rig import rig as _rig
@@ -71,7 +71,7 @@ def bop(rig):
     try:
         yield ship
     finally:
-        part_severance.reset_ship(ship)
+        _h.severance_reset_ship(ship)
         physical_parents.clear_preview(LEAF)
         App.g_kModelPropertyManager.ClearLocalTemplates()
 
@@ -114,7 +114,7 @@ def _unposed(sub, ship):
 
 def _python_mount(sub, ship):
     want = ma.world(sub, ship)
-    assert _hx(want) != _hx(_unposed(sub, ship))     # the pose moves it
+    assert _hx(want) != _hx(_unposed(sub, ship))  # the pose moves it
     return want
 
 

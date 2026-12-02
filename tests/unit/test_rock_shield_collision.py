@@ -18,6 +18,7 @@ forward and NEARER in dorsally, so both axes discriminate.
 """
 from tests.helpers import ship_members
 import math
+from tests.helpers import collision_twins
 from engine.appc import collision_state
 
 import App
@@ -215,7 +216,7 @@ def test_shields_dropping_mid_contact_falls_back_to_the_hull():
     assert stage.collide(ship, rock)
     ship.SetAlertLevel(ShipClass.GREEN_ALERT)
     rock.SetVelocity(TGPoint3(0.0, 0.0, -1.0))
-    collision_state.set_overlay(rock, TGPoint3(0.0, 0.0, 0.0))
+    collision_twins.set_overlay(rock, TGPoint3(0.0, 0.0, 0.0))
     hull_before = ship.GetHull().GetCondition()
     assert stage.frame()
     reach = HULL_R * collisions.COLLISION_RADIUS_SCALE + ROCK_R

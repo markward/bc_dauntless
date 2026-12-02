@@ -78,7 +78,8 @@ std::optional<Box> hull_box_for(const ObjectRow& o) {
                {hh[0] * scale, hh[1] * scale, hh[2] * scale}};
 }
 
-// combat.py bubble_bound_radius.
+// bubble_bound_radius (its Python reference:
+// tests/helpers/combat_geometry_twins.py).
 double bubble_bound_radius(const CollCtx& c, int64_t ship) {
     const double radius = world_radius(c.m, ship);
     const auto box = hull_box_for(obj(c.m, ship));
@@ -103,7 +104,8 @@ bool shielded_against_rocks(const CollCtx& c, int kind, int64_t key) {
     return shields_block(c.m, key, c.npc_shields_off, c.player);
 }
 
-// hull_bounds.py hull_spheres_near(ship, center, radius): the ship's
+// hull_spheres_near(ship, center, radius) (its Python reference:
+// tests/helpers/hull_bounds_twins.py): the ship's
 // pieces reaching within `radius` of world point `center`, in world space.
 using Piece = std::pair<Vec3, double>;
 std::vector<Piece> hull_spheres_near(const CollCtx& c, int64_t ship,
@@ -196,15 +198,12 @@ CollBody coll_snapshot(const CollCtx& c, int kind, int64_t key) {
             if (o._velocity_state != 1) fall_back("_velocity is not a TGPoint3");
             v = o._velocity;
             // getattr(obj, "_current_angular_velocity", None): body frame
-            // (owned by this row since Stage 3c: state 2 only from a
-            // direct native write).
+            // (owned by this row since Stage 3c: state 0 None, 1 the point).
             const int64_t st = o._current_angular_velocity_state;
             if (st == 1) {
                 const Vec3& cav = o._current_angular_velocity;
                 if (cav[0] != 0.0 || cav[1] != 0.0 || cav[2] != 0.0)
                     w = mult_matrix_left(xform(c.m, o).rot, cav);
-            } else if (st != 0) {
-                fall_back("_current_angular_velocity is not a TGPoint3");
             }
         } else {
             b.inv_mass = 0.0;

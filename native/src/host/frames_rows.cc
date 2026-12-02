@@ -26,7 +26,6 @@
 #include "app_rows.h"
 #include "native_base.h"
 #include "dauntless/combat/frames_table.h"
-#include "dauntless/transform_store.h"
 #include "getters_internal.h"
 #include "objects_native.h"
 #include "store_offmain.h"
@@ -148,25 +147,18 @@ SimLocation sim_world_location(PyObject* obj, const char* entry,
     // read (C runtime phase 2 Task 8: never a patched or overridden method,
     // programme spec §3.2).
     if (dauntless::host::objects::is_object_class(obj) == 1) {
-        PyObject* x = mg::read_xform(obj);
-        if (x == nullptr) return SimLocation::kRaised;
-        std::uint32_t i, g;
-        // point_stock: TGPoint3's LAYOUT as registered (a patched method is
-        // not consulted: OVR-1 fix round 2 F4h).
-        if (mg::exact_handle(x, &i, &g) && mg::g_vec.point != nullptr &&
-            mg::g_vec.point == registered_point_type() && mg::point_stock()) {
-            Py_DECREF(x);
-            mg::fast_hit(mg::kFastStoreRead);
-            try {
-                out = dauntless::transform_store().position(i, g);
-                return SimLocation::kDoubles;
-            } catch (const std::exception& e) {
-                mg::store_failed(e);
-                return SimLocation::kRaised;
-            }
+        // The roster read's body (getters_store.cc world_location_read, one
+        // copy; hygiene T5-23): point_stock is TGPoint3's LAYOUT as
+        // registered (a patched method is not consulted: OVR-1 fix round 2
+        // F4h); the store's position, else the getter's own point.
+        double v[3];
+        PyObject* p = nullptr;
+        const int got = mg::world_location_read(obj, v, &p);
+        if (got < 0) return SimLocation::kRaised;
+        if (got == 1) {
+            out = cb::Vec3{v[0], v[1], v[2]};
+            return SimLocation::kDoubles;
         }
-        PyObject* p = mg::store_position_x(x);  // the getter's own way (steals x)
-        if (p == nullptr) return SimLocation::kRaised;
         point = py::reinterpret_steal<py::object>(p);
         return SimLocation::kPoint;
     }
@@ -259,12 +251,7 @@ std::int64_t view_handle() {
 // Set row, or whose row is gone, is ValueError.
 void set_row_put(py::handle set, const py::object& in_manager, const py::object& frame,
                  const py::object& profile_frame) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) throw py::error_already_set();
-    if (main == 0)
-        throw std::runtime_error(
-            "test_set_row_put: off the main thread (the main thread only); nothing was "
-            "written");
+    dauntless::host::store_offmain::require_main("test_set_row_put");
     const std::int64_t h = dauntless::host::native_base::handle_of(set.ptr(), cb::Kind::Set);
     if (h < 0)
         throw std::invalid_argument("test_set_row_put: the object has no Set row");

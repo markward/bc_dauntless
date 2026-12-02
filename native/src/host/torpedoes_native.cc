@@ -162,17 +162,9 @@ PyObject* mcall(const char* mod, const char* fn, std::initializer_list<PyObject*
     return callout::call_mod(mod, fn, args, callout::NoneEntry::kKeep);
 }
 
-// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (method_table.h THE RULE;
-// checkpoint A sweep A8c-4): the C function of the first App class on
-// obj's MRO that declares `name`, else (none does: a test double) the
-// attribute. A patch or a subclass override is seen by Python callers only.
-// NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    Ref pyname(PyUnicode_InternFromString(name));
-    if (!pyname) return nullptr;
-    return method_table::call_native(obj, name, pyname.get(), args.begin(),
-                                     static_cast<Py_ssize_t>(args.size()));
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using method_table::ncall;
 
 const char* kProj = "engine.appc.projectiles";
 
@@ -476,8 +468,8 @@ PyObject* read_member(PyObject* t, const Rec& rec, int m) {
     }
 }
 
-// Write a table row's field through the table's own setters (they clear
-// the field's unrepresentable bit and recompute the mount's attribution).
+// Write a table row's field through the table's own setters (they
+// recompute the mount's attribution).
 // 0, or -1 (ValueError: a stale row or referent).
 template <typename F>
 int table_write(F f) {
@@ -673,7 +665,6 @@ int park(PyObject* t, std::int64_t h) {
     p->source = refs[1];
     p->cset = -1;
     p->scan_id.reset();
-    p->unrepresentable = 0;
     p->visual_set = false;
     p->visual = cb::TorpedoVisual{};
     if (key.get() == Py_None) {
@@ -1367,9 +1358,7 @@ int list_main_only(const char* method) {
     const int main = so::on_main_thread();
     if (main < 0) return -1;
     if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "_ActiveList.%s: the torpedo registry is written on the main thread only "
-                 "(the main thread); nothing was written",
+    PyErr_Format(PyExc_RuntimeError, "_ActiveList.%s: off the main thread; nothing was written",
                  method);
     return -1;
 }
@@ -1377,16 +1366,7 @@ int list_main_only(const char* method) {
 // The registry's other writers (torpedo_scan_* / torpedo_table_mark_dirty /
 // _clear / torpedo_row_push_visual / torpedo_incoming_ids; Task 11 fix
 // round 2, AB-2): the same rule, checked FIRST, the function named.
-int entry_main_only(const char* fn) {
-    const int main = so::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: the torpedo registry is written on the main thread only "
-                 "(the main thread); nothing was written",
-                 fn);
-    return -1;
-}
+int entry_main_only(const char* fn) { return so::check_main(fn); }
 
 // projectiles._active, read at call time (a test replaces it). NEW.
 PyObject* active() { return mod_attr(kProj, "_active"); }

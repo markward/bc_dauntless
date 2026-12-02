@@ -175,12 +175,12 @@ def test_configure_pushes_values_written_before_it():
 def test_becoming_a_rock_defaults_the_space_through_the_descriptor(preset):
     """BECOME's default (WORLD when never set; rocks_native.h) goes through
     the record: a value set before stays, and no dict copy appears."""
-    from engine.rocks.rock import is_rock, maybe_become_rock
+    from engine.rocks.rock import is_rock
     ship = _ship("Rocky")
     if preset is not None:
         ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.1), preset)
     ship.SetGenus(App.GENUS_ASTEROID)
-    assert maybe_become_rock(ship)
+    assert _h.ship_maybe_become_rock(ship)
     assert is_rock(ship)
     assert "_angular_space" not in vars(ship)
     want = WORLD if preset is None else preset

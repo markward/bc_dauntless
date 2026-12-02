@@ -253,7 +253,7 @@ def _run(monkeypatch, case, patch_setup):
         # The log covers the run (setup and every tick), not the world's
         # teardown: World.close deletes the set, which releases each ship's
         # subsystem ids through iter_subsystems -- every group getter, the
-        # spied GetPhaserSystem among them (objects._release_own_ids, since
+        # spied GetPhaserSystem among them (object_release_own_ids, since
         # Stage 4c fixes Task 4). That is the set deletion's own read, not
         # K0's; later spy calls land in a discarded list.
         real_close = w.close

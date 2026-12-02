@@ -124,7 +124,7 @@ std::optional<BeamBlocker> walk(const BeamBlockInputs& in, int64_t shooter,
         if (r._hidden) continue;
         // if frames.containing_set(c) is not shooter_set: continue
         if (containing_set(m, r) != shooter_set) continue;
-        // bound = combat.bubble_bound_radius(c)
+        // bound = bubble_bound_radius(c)
         const double bound = bubble_bound_radius(m, c);
         // if not _in_reach(c, emitter, aim_unit, contact_dist, bound): continue
         if (!in_reach(world_location(m, r), emitter, aim_unit, contact_dist,
@@ -133,6 +133,8 @@ std::optional<BeamBlocker> walk(const BeamBlockInputs& in, int64_t shooter,
         // b = None
         // if combat.shields_block(c):
         //     b = combat.shield_bubble_entry(c, emitter, aim_unit, contact_dist)
+        // (that Python is deleted too: beam_geometry.h shield_bubble_entry,
+        // its test twin tests/helpers/combat_geometry_twins.py)
         std::optional<Vec3> b;
         if (candidate_shields_block(in, c))
             b = shield_bubble_entry(m, c, emitter, aim_unit, contact_dist);

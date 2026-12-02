@@ -338,16 +338,15 @@ def test_a_leaf_written_directly_is_pushed():
 # ── Detached parts ───────────────────────────────────────────────────────────
 
 def test_severed_parts_are_pushed(scene):
-    from engine.appc import part_severance
     bop, _galaxy = scene
     assert _row(bop)["art_detached"] == []
-    assert part_severance.sever(bop, None, "left wing") == "left wing"
+    assert _h.severance_sever(bop, None, "left wing") == "left wing"
     assert _row(bop)["art_detached"] == ["left wing"]
     # The sever's queued entry is skipped as gone: not what this pins.
     forget_row(bop, pending_ok=True)
     nc.register(bop, "Object")
     assert _row(bop)["art_detached"] == ["left wing"]
-    part_severance.reset_ship(bop)
+    _h.severance_reset_ship(bop)
     assert _row(bop)["art_detached"] == []
 
 

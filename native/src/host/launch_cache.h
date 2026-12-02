@@ -38,12 +38,12 @@
 // object; through the object resolved, never a fresh sys.modules lookup).
 //
 // THE DOORS (each refuses off the main thread FIRST, store_offmain.h
-// require_main, RuntimeError "<door>: off the main thread", before any
-// read or write; CPA-53):
+// require_main's RuntimeError naming the door, before any read or write;
+// CPA-53):
 //   launch_push_pulse(bank)       a pulse cannon's module, module_ok, then
 //                                 launch_speed and lifetime (each only while
 //                                 the bank still has its row); the window
-//                                 closed first (native_combat.
+//                                 closed first (the deleted native_combat.
 //                                 push_pulse_params);
 //   launch_push_ammo(ammo)        the window closed first, the script's
 //                                 launch cached (a learnt launch re-pushes
@@ -52,8 +52,9 @@
 //                                 (push_ammo_launch; alias of the name);
 //   launch_push_slot0(prop)       a weapon system template's slot 0: its
 //                                 script's launch cached, then written into
-//                                 the template's record (push_slot0_launch;
-//                                 no window check, as the Python);
+//                                 the template's record (the deleted
+//                                 push_slot0_launch; no window check, as
+//                                 the Python);
 //   launch_mark_stale()           the window opened (mark_pulse_stale);
 //   launch_refresh_stale()        closed with a re-read of every built bank,
 //                                 ammo type and REACHABLE template
@@ -61,7 +62,8 @@
 //   launch_refresh_stale_launches() the K1 entry's: the window closed, then
 //                                 every pulse module no longer sys.modules'
 //                                 dropped from both caches and every cannon
-//                                 of it re-pushed (_refresh_stale_launches);
+//                                 of it re-pushed (the deleted
+//                                 _refresh_stale_launches);
 //   launch_close_window()         reset()'s: the window closed with no
 //                                 resolve (each live template re-reads the
 //                                 cache as it stands) while native_combat.

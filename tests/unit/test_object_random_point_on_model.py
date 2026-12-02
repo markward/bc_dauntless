@@ -6,6 +6,7 @@ TGPoint3 (it fell through TGObject.__getattr__ to a _Stub before), and the
 particle path must accept that bare point via SetEmitFromObject — previously
 it defaulted the emitter to the world origin.
 """
+import _dauntless_host as _h
 import math
 
 import pytest
@@ -122,7 +123,7 @@ def test_emit_from_point_anchors_emitter_at_world_point():
     c.SetEmitFromObject(TGPoint3(1.0, 2.0, 3.0))
     P.EffectAction_Create(c).Start()
     P.advance(0.1)
-    d = P.snapshot_descriptors()[0]
+    d = _h.particles_snapshot()[0]
     assert d["instance_id"] is None
     assert d["emit_pos"] == (1.0, 2.0, 3.0)
     P.reset()
@@ -134,7 +135,7 @@ def test_emit_from_tuple_point_also_accepted():
     c.SetEmitFromObject((4.0, 5.0, 6.0))
     P.EffectAction_Create(c).Start()
     P.advance(0.1)
-    d = P.snapshot_descriptors()[0]
+    d = _h.particles_snapshot()[0]
     assert d["instance_id"] is None
     assert d["emit_pos"] == (4.0, 5.0, 6.0)
     P.reset()
@@ -156,7 +157,7 @@ def test_emit_from_object_still_uses_resolver():
         c.SetEmitPositionAndDirection((0.0, 1.0, 0.0), (0.0, -1.0, 0.0))
         P.EffectAction_Create(c).Start()
         P.advance(0.1)
-        d = P.snapshot_descriptors()[0]
+        d = _h.particles_snapshot()[0]
         assert (d["instance_id"].index, d["instance_id"].generation) == \
             (iid.index, iid.generation)
         assert d["emit_pos"] == (0.0, 1.0, 0.0)  # body-frame, resolved in the pass

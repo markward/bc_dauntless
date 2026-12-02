@@ -31,6 +31,8 @@ from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
+from tests.helpers.launch_states import (  # noqa: E402
+    LAUNCH_CACHED, LAUNCH_UNRESOLVED)
 from tests.helpers import art_members
 
 
@@ -619,7 +621,7 @@ def _hexed(params):
 def _fresh_tube(script):
     from engine.appc import weapon_subsystems as ws
     if not script:
-        return (ws.LAUNCH_UNRESOLVED, 0.0)
+        return (LAUNCH_UNRESOLVED, 0.0)
     # tube_launch_params is C (launch_cache.h; T20 slice 20-I2a, Ruling
     # T20-9 I2-2): its TEST-ONLY binding, over a fresh resolve.
     return _h.test_tube_launch_params(ws._resolve_projectile_module(script))
@@ -683,7 +685,7 @@ def test_tube_launch_records_equal_a_fresh_resolve_and_keep_the_p6_window(
     assert slot0_script and slot0_script == ammo_script
     assert slot0 == _hexed_tube(_fresh_tube(slot0_script))
     assert launch == _hexed_tube(_fresh_tube(ammo_script))
-    assert slot0[0] == launch[0] == ws.LAUNCH_CACHED
+    assert slot0[0] == launch[0] == LAUNCH_CACHED
     old = (slot0, launch)
     mod = importlib.import_module(ammo_script)
     real = float(mod.GetLaunchSpeed())

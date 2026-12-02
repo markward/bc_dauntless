@@ -1,3 +1,9 @@
+> **Superseded in part (hygiene Task 5):** `contact_index.ships_in` / `set_index.ships_in` and `sensor_detection._latched` are deleted (slice 5L-5): the bindings are `_dauntless_host.set_index_ships` / `sensor_latched`.
+
+> **Superseded in part (hygiene Task 5):** `contact_index.ship_positions_in` / `nebulae_in` and their `set_index` twins are deleted (slice 5L-3): the views are `_dauntless_host.set_index_ship_positions` / `set_index_nebulae`.
+
+> **Superseded in part (hygiene Task 5):** `objects.LIFETIME_UNSET` is deleted (slice 5L-2): the "not set" life time is objects_native.cc's family default, 1.0e30.
+
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** no input is fed by a descriptor (T20 slice 20-G1 deleted every Owned* / FrozenField / NativeField class): each is a member of its object's native record, read in C. The `_py_*` Python copies are deleted (slice 20k); `SensorSubsystem.GetSensorRange` is C (`methods/subsystem.def`, `subsystems::sn_get_sensor_range`: the sensor queries' `effective_sensor_range` of the owner), so the `subs:` line cited for it below names deleted code.
 
 > Snapshot map written 2026-10-31 at commit 7c6ece598 for the native combat step (spec docs/superpowers/specs/2026-10-30-native-combat-step-design.md). Line numbers drift; re-check them against the code before relying on one.

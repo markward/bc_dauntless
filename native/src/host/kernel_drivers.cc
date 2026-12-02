@@ -50,8 +50,6 @@ namespace co = dauntless::host::callout;
 
 using ks::borrow;
 using ks::call;
-using ks::call_global;
-using ks::global;
 using ks::Host;
 using ks::lookup_attr;
 using ks::own;
@@ -1020,7 +1018,7 @@ void install(py::module_& m) {
           [](py::handle weapon, py::handle si) { return as_obj(kdmg_ctx(weapon.ptr(), si.ptr())); },
           py::arg("weapon"), py::arg("ship_instances"),
           "The kernels' damage context for a `weapon` (\"phaser\" / \"torpedo\") step: the "
-          "dict K2's \"pulse\" and K3's apply_hits read (native_combat._kdmg_ctx's).");
+          "dict K2's \"pulse\" and K3's apply_hits read, computed now (kernel_drivers.h).");
     m.def("test_kdmg_ctx",
           [](py::handle weapon, py::handle si) { return as_obj(kdmg_ctx(weapon.ptr(), si.ptr())); },
           py::arg("weapon"), py::arg("ship_instances"),
@@ -1130,8 +1128,6 @@ Ref armed(Hook p) {
     PyObject* f = g_hooks[static_cast<int>(p)];
     return f != nullptr ? borrow(f) : Ref();
 }
-
-std::pair<Ref, bool> iids_stage(int which, PyObject* si) { return stage(holder_of(which), si); }
 
 void iids_commit(int which) { commit(holder_of(which)); }
 

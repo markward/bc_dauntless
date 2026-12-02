@@ -38,6 +38,8 @@ from engine.appc.subsystems import (HullSubsystem, PowerSubsystem,  # noqa: E402
 from tests.helpers.subsystem_stage import tick_subsystem
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import event_posts  # noqa: E402
+from tests.helpers.effect_operands import (HIT_PRESENT_FIELDS, OPERANDS,
+                                          WEAPON_HIT_FIELDS)
 
 DAMAGE_KINDS = ("COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
                 "SPLASH", "HIT_PRESENT", "WEAPON_HIT")
@@ -134,9 +136,10 @@ def _queued():
 
 def _peek():
     """The queue's entries, left queued in their order -- each put back the
-    way it was posted: a Python entry through eq.post, a native one (native
-    damage: objects named by mirror handle) as a native entry typed by its
-    kind's layout, so its delivery still resolves the handles."""
+    way it was posted: a Python entry through combat_effect_post, a native
+    one (native damage: objects named by mirror handle) as a native entry
+    typed by its kind's layout, so its delivery still resolves the
+    handles."""
     taken = _h.combat_effect_take()
     for kind, native, ops in taken:
         if native:
@@ -145,10 +148,10 @@ def _peek():
             # object ("H") there, as the binding took it.
             types = "".join(
                 "H" if t == "R" and not isinstance(v, int) else t
-                for t, v in zip(eq.OPERANDS[kind], ops))
+                for t, v in zip(OPERANDS[kind], ops))
             _h.combat_effect_post_typed(kind, types, *ops)
         else:
-            eq.post(kind, *ops)
+            _h.combat_effect_post(kind, *ops)
     return [(eq.KIND_NAMES[k], ops) for k, _native, ops in taken]
 
 
@@ -203,12 +206,12 @@ def test_each_kind_carries_its_contract_fields():
         entries.setdefault(kind, ops)
     assert entries["COND_WATCH"] == (hull, eq.WATCH_COMBINED, 1.0, 0.2)
     assert entries["ZERO_CROSS"] == (ship, sensor, True, killer)
-    present = dict(zip(eq.HIT_PRESENT_FIELDS, entries["HIT_PRESENT"]))
+    present = dict(zip(HIT_PRESENT_FIELDS, entries["HIT_PRESENT"]))
     assert present["ship"] is ship and present["source"] is killer
     assert present["absorbed_hull"] == 800.0
     assert present["subsystem"] is sensor
     assert present["weapon_type"] == eq.HIT_WEAPON_PHASER
-    hit = dict(zip(eq.WEAPON_HIT_FIELDS, entries["WEAPON_HIT"]))
+    hit = dict(zip(WEAPON_HIT_FIELDS, entries["WEAPON_HIT"]))
     assert hit["ship"] is ship and hit["source"] is killer
     assert hit["damage"] == 800.0
     assert (hit["hit_x"], hit["hit_y"], hit["hit_z"]) == (0.0, 10.0, 0.0)
@@ -522,7 +525,7 @@ def test_a_native_session_outside_the_scope_does_not_deliver_held_damage(
     hull = ship.GetHull()
     hull.SetCondition(0.0)                       # a script's write: held
     with eq.session():
-        eq.post(eq.TORPEDO_RELOAD, _Tube())
+        _h.combat_effect_post(eq.TORPEDO_RELOAD, _Tube())
     assert [k for k, _ in delivered] == ["TORPEDO_RELOAD"]
     assert not ship.IsDying()
     ship.SetInvincible(1)                        # KillGonDev's next line
@@ -555,7 +558,7 @@ def test_damage_held_across_a_sessions_end_keeps_its_order(delivered,
     emitted = [k for k, _ in _peek()]
     assert emitted.index("ZERO_CROSS") < emitted.index("WEAPON_HIT")
     with eq.session():
-        eq.post(eq.TORPEDO_RELOAD, _Tube())
+        _h.combat_effect_post(eq.TORPEDO_RELOAD, _Tube())
     del events[:]
     eq.boundary()
     kinds = [k for k, _ in delivered]

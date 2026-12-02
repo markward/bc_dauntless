@@ -1,3 +1,9 @@
+> **Superseded in part (hygiene Task 5):** `combat.shield_bubble_entry` left the engine (slice 5L-4): its Python reference is `tests/helpers/combat_geometry_twins.py`.
+
+> **Superseded in part (hygiene Task 5):** `combat.sphere_hit` / `bubble_bound_radius` and `frames.system_distance` left the engine (slice 5L-3): their Python references are `tests/helpers/combat_geometry_twins.py` and `tests/helpers/system_frames.py`.
+
+> **Superseded in part (hygiene Task 5):** the `projectiles._scan_rebuild` name is deleted (slice 5L-1): the table's rebuild is `_dauntless_host.torpedo_scan_rebuild`.
+
 > **Superseded in part (hygiene Task 4):** `TransformStore.sweep_candidates` (the Python wrapper) and `native_combat._k3_table_current` / `push_posed_parts` are deleted (slice 4.3): the broadphase is the binding `_dauntless_host.transform_sweep_candidates` (K3 calls the C free function), the table read `_dauntless_host.torpedo_table_current`, the pose push `_dauntless_host.part_push_posed`.
 
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** the K3 and K4 drivers are C (`native/src/host/step_drivers.h`; T20 slice 20-I2b): `native_combat.run_k3` and `k4_update` are aliases of the C bindings, `_K3Context` / `_K4Context` and every `_K*Context` class are deleted (`tests/unit/test_p2_exit.py` clause 8), and `_refresh_stale_launches` is the launch cache's C `refresh_stale_launches` (`launch_cache.h`). There is no `DAUNTLESS_NATIVE_AUDIT` audit mode (slice 20-A). The Python driver bodies named below are history.

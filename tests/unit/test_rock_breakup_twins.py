@@ -1,8 +1,8 @@
 """Twins: the C break-up (native/src/host/rocks_native.h THE BREAK-UP)
 holds copies of Python that stays live -- engine/rocks/stats.py size_hull
-(REF_HULL, REF_RADIUS_GU), piece_hull and piece_mass, and
-engine/rocks/rock.py effective_radius (camera_modes and minors still call
-it). Change one, change both: each test here answers the Python with what
+(REF_HULL, REF_RADIUS_GU) and engine/rocks/rock.py effective_radius
+(camera_modes and minors still call it) -- and of the piece hull and mass,
+whose Python reference is tests/helpers/rock_stats_twins.py. Change one, change both: each test here answers the Python with what
 the C break-up made, so a retune of either side alone fails.
 """
 import pytest
@@ -11,15 +11,15 @@ import _dauntless_host as _h
 
 import App
 from engine.appc.ships import ShipClass_Create
-from engine.rocks import breakup, rock as rock_mod, stats
+from engine.rocks import breakup, death, rock as rock_mod, stats
 from tests.unit.test_rock_class import _make
+from tests.helpers import rock_stats_twins
 
 _SET = "RockTwins"
 
 
 @pytest.fixture(autouse=True)
 def _fresh():
-    from engine.rocks import death
     death.reset()
     yield
     death.reset()
@@ -57,7 +57,6 @@ def _majors(name, radius):
 
 
 def _break(rock, name):
-    from engine.rocks import death
     pSet = _in_set(rock, name)
     _h.rock_death_break_up_body(rock, pSet, name, None)
     return pSet, death.drain_death_vfx()
@@ -71,8 +70,8 @@ def test_a_hull_less_rock_pieces_are_stats_size_hull_piece_hull_and_piece_mass(r
     for name, p in _majors("Bare Rock", radius):
         piece = pSet.GetObject(name)
         assert piece is not None, name
-        assert piece.GetHull().GetMaxCondition() == stats.piece_hull(parent_max, p.v_ratio)
-        assert piece.GetMass() == stats.piece_mass(900.0, p.v_ratio)
+        assert piece.GetHull().GetMaxCondition() == rock_stats_twins.piece_hull(parent_max, p.v_ratio)
+        assert piece.GetMass() == rock_stats_twins.piece_mass(900.0, p.v_ratio)
 
 
 def test_a_hulled_rock_pieces_are_stats_piece_hull():
@@ -82,8 +81,8 @@ def test_a_hulled_rock_pieces_are_stats_piece_hull():
     pSet, _ = _break(rock, "Hull Rock")
     for name, p in _majors("Hull Rock", 4.0):
         piece = pSet.GetObject(name)
-        assert piece.GetHull().GetMaxCondition() == stats.piece_hull(7300.0, p.v_ratio)
-        assert piece.GetMass() == stats.piece_mass(rock.GetMass(), p.v_ratio)
+        assert piece.GetHull().GetMaxCondition() == rock_stats_twins.piece_hull(7300.0, p.v_ratio)
+        assert piece.GetMass() == rock_stats_twins.piece_mass(rock.GetMass(), p.v_ratio)
 
 
 def _base_scaled():
@@ -94,8 +93,7 @@ def _base_scaled():
 
 
 def _hull_radius_scaled():
-    from tests.unit.test_rock_class import _make as make
-    rock = make(App.GENUS_ASTEROID)       # base 0: the hull's 0.8
+    rock = _make(App.GENUS_ASTEROID)       # base 0: the hull's 0.8
     rock.SetScale(5.5)
     return rock
 

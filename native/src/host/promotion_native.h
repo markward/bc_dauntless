@@ -11,9 +11,9 @@
 //
 //   promotion_tick(player, view_set, now, r)   promotion.tick
 //   promotion_promoted() -> {key: rock}        promotion.promoted (a copy)
-//   promotion_demote_all(r)                    promotion.demote_all
+//   promotion_demote_all(r)                    (no Python name)
 //   promotion_reset(r=None)                    promotion.reset
-//   promotion_field_name(key) -> str           promotion.field_name
+//   promotion_field_name(key) -> str           (no Python name)
 //   promotion_names(key) -> (str, str, str)    promotion._names
 //
 // STATE (Ruling T19b-2, D6-1): C++ containers keyed by the uint64 field key

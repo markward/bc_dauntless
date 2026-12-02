@@ -28,6 +28,9 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import driver_hooks  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
+from tests.helpers.launch_states import (  # noqa: E402
+    LAUNCH_CACHED, LAUNCH_UNCACHED, LAUNCH_UNRESOLVED)
+from tests.helpers import main_thread  # noqa: E402
 
 PHOTON = "Tactical.Projectiles.PhotonTorpedo"
 DISRUPTOR = "Tactical.Projectiles.PulseDisruptor"
@@ -63,13 +66,13 @@ def _tube_launch_params_py(mod):
     """weapon_subsystems.tube_launch_params as it stood at 5340a47e1 (the
     reference of the port; a test-local copy, not engine code)."""
     if mod is None:
-        return (ws.LAUNCH_UNRESOLVED, 0.0)
+        return (LAUNCH_UNRESOLVED, 0.0)
     try:
         speed = (float(mod.GetLaunchSpeed()) if hasattr(mod, "GetLaunchSpeed")
                  else 0.0)
     except Exception:       # noqa: BLE001 - uncached: a no-fire
-        return (ws.LAUNCH_UNCACHED, 0.0)
-    return (ws.LAUNCH_CACHED, speed)
+        return (LAUNCH_UNCACHED, 0.0)
+    return (LAUNCH_CACHED, speed)
 
 
 class _Reads:
@@ -124,7 +127,7 @@ def test_tube_launch_params_reads_the_speed_twice_and_lets_a_base_exception_thro
     """hasattr's read, then the call's own read (the Python's two lookups);
     a BaseException is not the `except Exception`'s."""
     mod = _Reads(4.0)
-    assert _h.test_tube_launch_params(mod) == (ws.LAUNCH_CACHED, 4.0)
+    assert _h.test_tube_launch_params(mod) == (LAUNCH_CACHED, 4.0)
     assert mod.reads == 2
 
     def interrupt():
@@ -208,15 +211,12 @@ LAUNCH_DOORS = [
 def test_a_launch_door_checks_the_thread_before_configure(door, call):
     """No launch door has a configure check (the Python had none); off the
     main thread and unconfigured, each names the thread, first."""
-    import threading
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^%s: off the main thread" % door):
+                           match=main_thread.refusal(door)):
             call()
-    finally:
-        _h.test_set_main_ident(None)
 
 
 # ── CC-5: the window is closed first ────────────────────────────────────────
@@ -444,7 +444,7 @@ def test_an_uncached_launch_is_not_stored_and_is_resolved_again(monkeypatch):
     assert name not in _h.test_launch_cache()["tube"]
     for ammo in (a, b):
         row = _h.combat_dump(_h.handle_of(ammo))
-        assert row["ammo_launch_state"] == ws.LAUNCH_UNCACHED
+        assert row["ammo_launch_state"] == LAUNCH_UNCACHED
 
 
 def test_a_patched_get_module_name_is_not_honoured(monkeypatch):
@@ -512,4 +512,4 @@ def test_the_registration_push_pushes_an_ammo_types_launch():
     assert _h.handle_of(ammo) is None
     nc.configure({})
     row = _h.combat_dump(_h.handle_of(ammo))
-    assert row["ammo_launch_state"] == ws.LAUNCH_CACHED
+    assert row["ammo_launch_state"] == LAUNCH_CACHED

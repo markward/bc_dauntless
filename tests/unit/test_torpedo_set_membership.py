@@ -19,6 +19,7 @@ Torpedo evasion itself already worked, via the 1 Hz polling path
 driver). This does not replace that; it removes ~1 s of gate latency and
 makes BC's own condition and mission beats reachable.
 """
+import _dauntless_host as _h
 from tests.helpers import sub_members as _sm
 import App
 import pytest
@@ -208,12 +209,11 @@ def test_torpedoes_do_not_broadcast_the_ship_set_events(scene, posted):
 def test_a_torpedo_is_not_a_contact(scene):
     """contact_index buckets set members for perception. Torpedoes must not
     become sensor contacts or they would appear in the target list."""
-    from engine.appc import contact_index
 
     kset, ship = scene
     torp = _fired_from(ship)
 
-    assert torp not in contact_index.ships_in(kset)
+    assert torp not in _h.set_index_ships(kset)
 
 
 # ── the accessors the newly-live SDK loop reads ─────────────────────────────

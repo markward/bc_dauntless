@@ -77,11 +77,11 @@ def test_the_instance_id_reaches_the_geometric_rule(iid, leaf, prop):
     nothing and has no answer."""
     p = None if prop is None else _prop()
     assert pp.part_for_property(leaf, p, _PT) is None
-    assert articulation.leaf_model(leaf) is None
+    assert _h.art_leaf_model(leaf) is None
     assert not articulation.part_boxes_for(leaf)
 
     got = pp.part_for_property(leaf, p, _PT, iid)
-    assert articulation.leaf_model(leaf) == host_io.instance_model(iid)
+    assert _h.art_leaf_model(leaf) == host_io.instance_model(iid)
     boxes = articulation.part_boxes_for(leaf)
     assert boxes and got in boxes, (got, sorted(boxes or ()))
 
@@ -93,9 +93,9 @@ def test_a_missing_parent_falls_to_the_rule_with_the_instance_id(iid, leaf):
     boxes = articulation.part_boxes_for(leaf, iid)
     assert boxes and "no such part" not in boxes
     _forget(leaf, False)
-    assert articulation.leaf_model(leaf) is None
+    assert _h.art_leaf_model(leaf) is None
     got = pp.part_for_property(leaf, _prop("no such part"), _PT, iid)
-    assert articulation.leaf_model(leaf) == host_io.instance_model(iid)
+    assert _h.art_leaf_model(leaf) == host_io.instance_model(iid)
     assert got in boxes
 
 
@@ -109,7 +109,7 @@ def test_the_model_answer_is_cached_on_the_main_thread_only(iid, leaf,
     main thread first, so the off-main call needs no instance."""
     from tests.helpers import main_thread
     articulation.part_boxes_for(leaf, iid)           # the model, on main
-    assert articulation.leaf_model(leaf) == host_io.instance_model(iid)
+    assert _h.art_leaf_model(leaf) == host_io.instance_model(iid)
     point = (0.25, -1.5, 0.75)
     key = (leaf, point)
     _h.art_attribution_forget(models=False, mounts=True, boxes=False,

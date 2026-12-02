@@ -115,7 +115,7 @@ def test_exit_handlers_still_see_the_leaving_object(monkeypatch):
 
     def exited(_dest, _event):
         seen.append((list(s.GetClassObjectList(App.CT_SHIP)),
-                     contact_index.ships_in(s), set_index.ships_in(s)))
+                     _h.set_index_ships(s), _h.set_index_ships(s)))
 
     mod = types.ModuleType("_tsi_exit")
     mod.Exited = exited
@@ -131,21 +131,21 @@ def test_exit_handlers_still_see_the_leaving_object(monkeypatch):
     assert all(o is not ship for o in contacts)
     assert index_contacts == (other,)  # LEAVING hides it from the contact view
     assert all(o is not ship for o in s.GetClassObjectList(App.CT_SHIP))
-    assert all(o is not ship for o in contact_index.ships_in(s))
-    assert set_index.ships_in(s) == (other,)
+    assert all(o is not ship for o in _h.set_index_ships(s))
+    assert _h.set_index_ships(s) == (other,)
 
 
 def test_rock_conversion_keeps_the_ship_bucket():
     """A rock is a flag (C runtime phase 2 Task 12): the conversion moves no
     class bucket; the rock stays a CT_SHIP member."""
-    from engine.rocks.rock import is_rock, maybe_become_rock
+    from engine.rocks.rock import is_rock
     s = SetClass()
     ship = _ship("Asteroid 1")
     s.AddObjectToSet(ship, "Asteroid 1")
     assert s.GetClassObjectList(App.CT_SHIP) == [ship]
 
     ship.SetGenus(App.GENUS_ASTEROID)
-    assert maybe_become_rock(ship) is True
+    assert _h.ship_maybe_become_rock(ship) is True
 
     assert is_rock(ship) and type(ship) is ShipClass
     assert s.GetClassObjectList(App.CT_SHIP) == [ship]
@@ -178,7 +178,7 @@ def _populated():
     s.AddObjectToSet(a, "A2")
     s.GetClassObjectList(App.CT_SHIP)
     s.GetClassObjectList(App.CT_OBJECT)
-    set_index.ships_in(s)
+    _h.set_index_ships(s)
     return s, a, b
 
 
@@ -296,7 +296,7 @@ def test_set_lists_survive_a_collection_inside_the_binding():
             drain = [[] for _ in range(200)]  # the list freelist, emptied
             gc.set_threshold(1, 10, 10)
             gc.enable()
-            got = set_index.sets_holding(x)
+            got = _h.set_index_sets_holding(x)
             gc.set_threshold(700, 10, 10)
             still = _h.set_index_tracked()["sets"] - base
             assert len(got) <= still, (trial, len(got), still)
@@ -441,11 +441,11 @@ def test_a_set_outliving_reset_mission_state_keeps_its_lists():
     s.AddObjectToSet(t, "Torp")
     ships = s.GetClassObjectList(App.CT_SHIP)
     torps = s.GetClassObjectList(App.CT_TORPEDO)
-    contacts = set_index.ships_in(s)
+    contacts = _h.set_index_ships(s)
     hl.reset_mission_state(None)
     assert s.GetClassObjectList(App.CT_SHIP) == ships == [a, b, a]
     assert s.GetClassObjectList(App.CT_TORPEDO) == torps == [t]
-    assert set_index.ships_in(s) == contacts == (a, b)
+    assert _h.set_index_ships(s) == contacts == (a, b)
 
 
 class _Boom(type):
@@ -532,7 +532,7 @@ def test_a_write_around_the_doors_is_refused():
             members.clear()
     assert list(s._objects.items()) == [("A", a), ("Torp", torp)]
     assert list(s._non_torpedo.items()) == [("A", a)]
-    assert set_index.entry_count(s) == 2
+    assert _h.set_index_entry_count(s) == 2
     assert s.GetClassObjectList(App.CT_SHIP) == [a]
 
 
@@ -844,8 +844,8 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
         return [-2 if handle_of(o) is None else handle_of(o) for o in objs]
 
     def spy(pSet):
-        ships = contact_index.ships_in(pSet)
-        nebulae = contact_index.nebulae_in(pSet)
+        ships = _h.set_index_ships(pSet)
+        nebulae = _h.set_index_nebulae(pSet)
         seen.append((pSet.GetName(), [o.GetName() for o in ships],
                      [o.GetName() for o in nebulae]))
         if handle_of(pSet) is not None:
@@ -899,8 +899,8 @@ def test_drift_case_an_overwritten_identifier_drops_the_old_ship():
     old, new = _ship("Old"), _ship("New")
     s.AddObjectToSet(old, "Slot")
     s.AddObjectToSet(new, "Slot")
-    assert contact_index.ships_in(s) == (new,)
-    assert contact_index.sets_holding(old) == []
+    assert _h.set_index_ships(s) == (new,)
+    assert _h.set_index_sets_holding(old) == []
 
 
 def test_drift_case_an_object_under_a_second_identifier_stays_listed():
@@ -911,10 +911,10 @@ def test_drift_case_an_object_under_a_second_identifier_stays_listed():
     s.AddObjectToSet(a, "One")
     s.AddObjectToSet(a, "Two")
     s.RemoveObjectFromSet("One")
-    assert contact_index.ships_in(s) == (a,)
-    assert contact_index.sets_holding(a) == [s]
+    assert _h.set_index_ships(s) == (a,)
+    assert _h.set_index_sets_holding(a) == [s]
     s.RemoveObjectFromSet("Two")
-    assert contact_index.ships_in(s) == ()
+    assert _h.set_index_ships(s) == ()
 
 
 def test_drift_case_a_hidden_entry_shown_again_keeps_its_slot():
@@ -928,7 +928,7 @@ def test_drift_case_a_hidden_entry_shown_again_keeps_its_slot():
     contact_index.forget_set(s)
     s.AddObjectToSet(x, "X")
     s.AddObjectToSet(y, "Y")  # re-added under its old name: an overwrite
-    assert contact_index.ships_in(s) == (y, x)
+    assert _h.set_index_ships(s) == (y, x)
     assert s.GetClassObjectList(App.CT_SHIP) == [y, x]
 
 
@@ -938,17 +938,17 @@ def test_reset_and_forget_hide_the_view_but_not_the_class_lists():
     s.AddObjectToSet(a, "A")
     t.AddObjectToSet(b, "B")
     contact_index.forget_set(s)
-    assert contact_index.ships_in(s) == ()
-    assert contact_index.ships_in(t) == (b,)
+    assert _h.set_index_ships(s) == ()
+    assert _h.set_index_ships(t) == (b,)
     contact_index.reset()
-    assert contact_index.ships_in(t) == ()
+    assert _h.set_index_ships(t) == ()
     assert s.GetClassObjectList(App.CT_SHIP) == [a]
     assert t.GetClassObjectList(App.CT_SHIP) == [b]
     c = _ship("C")
     s.AddObjectToSet(c, "C")
-    assert contact_index.ships_in(s) == (c,)
+    assert _h.set_index_ships(s) == (c,)
     t.RemoveObjectFromSet("B")  # a hidden entry: nothing to change
-    assert contact_index.ships_in(t) == ()
+    assert _h.set_index_ships(t) == ()
     assert t.GetClassObjectList(App.CT_SHIP) == []
 
 
@@ -1097,7 +1097,8 @@ def test_replacing_the_current_manager_pushes_its_order(monkeypatch):
 # (R1: each roster equals the Python walk it replaces, in order and
 # multiplicity; R2: a lazy roster skips a collected ship). Each kind is
 # compared with the Python scan it stands for:
-#   ships / non_rock_ships / rocks  ship_iter.iter_ships / _non_rock / _rocks
+#   ships / non_rock_ships / rocks  ship_iter.iter_ships, rosters'
+#                                   iter_non_rock_ships / iter_rocks
 #   collidables     tests/helpers/collision_diff.iter_collidables' class filter, BEFORE its
 #                   GetRadius() > 0 filter (the radius is read per row by
 #                   the consumer, Task 3) and without the debris-chunk tail
@@ -1141,12 +1142,13 @@ def _admits(kind, obj):
 def _python_scan(kind):
     """The Python walk `kind` replaces, whole (no Python between members)."""
     from engine.appc import ship_iter
+    from tests.helpers import rosters
     if kind == "ships":
         return list(ship_iter.iter_ships())
     if kind == "non_rock_ships":
-        return list(ship_iter.iter_non_rock_ships())
+        return list(rosters.iter_non_rock_ships())
     if kind == "rocks":
-        return list(ship_iter.iter_rocks())
+        return list(rosters.iter_rocks())
     if kind == "delete_me":
         # host_loop._process_object_deletions' doomed lists, set by set.
         out = []
@@ -1169,12 +1171,13 @@ def _python_gen(kind):
     set's members when the walk reaches it, the class test when it reaches
     the member."""
     from engine.appc import ship_iter
+    from tests.helpers import rosters
     if kind == "ships":
         return ship_iter.iter_ships()
     if kind == "non_rock_ships":
-        return ship_iter.iter_non_rock_ships()
+        return rosters.iter_non_rock_ships()
     if kind == "rocks":
-        return ship_iter.iter_rocks()
+        return rosters.iter_rocks()
 
     def gen():
         for _name, pSet in list(App.g_kSetManager._sets.items()):
@@ -1562,8 +1565,8 @@ def test_review_focus_3_named_mid_walk_cases(_own_sets):
         s2.RemoveObjectFromSet("E")   # D was re-added last: E after it again
         s2.AddObjectToSet(e, "E")
 
-    from engine.appc import ship_iter
-    want = walk(ship_iter.iter_non_rock_ships())
+    from tests.helpers import rosters
+    want = walk(rosters.iter_non_rock_ships())
     assert want == ["A", "C", "E", "Ahead"]
     restore()
     assert [o.GetName() for o, _ in _h.combat_roster_objects(

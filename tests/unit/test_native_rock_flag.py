@@ -33,7 +33,6 @@ def _make(genus, cls=None, name="Test"):
 
 def test_the_module_names_are_the_c_bindings():
     assert rock_mod.is_rock is _h.object_is_rock
-    assert rock_mod.maybe_become_rock is _h.ship_maybe_become_rock
     assert rock_mod.become_rock is _h.ship_become_rock
     assert not hasattr(rock_mod, "RockClass")
     assert not hasattr(rock_mod, "_STOCK_ROCK_SET_ANGULAR_VELOCITY")
@@ -54,7 +53,7 @@ def test_a_shipclass_subclass_never_becomes_a_rock():
         pass
     sub = _make(App.GENUS_ASTEROID, cls=Mine)
     assert rock_mod.is_rock(sub) is False
-    assert rock_mod.maybe_become_rock(sub) is False
+    assert _h.ship_maybe_become_rock(sub) is False
 
 
 def test_no_record_reads_no_rock():

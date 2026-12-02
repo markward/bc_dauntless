@@ -57,6 +57,8 @@ from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import effect_operands
+from tests.helpers.effect_operands import OPERANDS
 from tests.helpers import ship_members
 
 FORMAT = 1
@@ -135,7 +137,7 @@ class World:
             return kind, [s0.GetShieldSubsystem(), s0]
         if kind_name == "HIT_PRESENT":
             from engine.appc.math import TGPoint3
-            return kind, list(eq.hit_present_operands(
+            return kind, list(effect_operands.hit_present_operands(
                 ship=s0, source=subs[1] if len(subs) > 1 else None,
                 point=TGPoint3(1.0, 2.0, 0.5), normal=TGPoint3(0.0, 0.0, 1.0),
                 damage=25.0, subsystem=None, absorbed_shields=5.0,
@@ -226,10 +228,10 @@ def do(w, op):
         w.ship(op[1], keep=False)
     elif kind == "post":
         k, ops = w.operands(op[1], op[2:])
-        eq.post(k, *ops)
+        _h.combat_effect_post(k, *ops)
     elif kind == "native":
         k, ops = w.operands(op[1], op[2:])
-        layout = eq.OPERANDS.get(k)
+        layout = OPERANDS.get(k)
         out = []
         for i, v in enumerate(ops):
             if layout is not None and layout[i] in "RH" or (

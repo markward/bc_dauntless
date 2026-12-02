@@ -4,8 +4,9 @@
 // 2026-11-14 section 5.2), read from the native set index that
 // set_index_bindings.cc holds, for aitree.cc's roster. Defined in
 // set_index_bindings.cc, beside the motion walk's cursor (roster::Cursor),
-// whose rules it shares (our design: the order the AI roster ran in when Python
-// built the list, engine/appc/ship_iter.iter_non_rock_ships, exactly):
+// whose rules it shares (our design: the order the AI roster ran in when
+// Python built the list, now tests/helpers/rosters.py iter_non_rock_ships,
+// exactly):
 //  - the sets in g_kSetManager._sets order as the roster begins (pushed by
 //    every write of that dict; copied, owned);
 //  - each set's _objects entries in dict slot order, with multiplicity (a
@@ -121,7 +122,7 @@ int set_order(std::vector<PyObject*>& out);
 void set_ships(PyObject* set, std::vector<PyObject*>& out);
 
 // The contact view's ships (Stage 11+12 Task E2, contacts_refresh.h):
-// contact_index.ships_in(set) -- the DISTINCT live ShipClass members not
+// set_index_ships(set) -- the DISTINCT live ShipClass members not
 // leaving, first-entry order -- from the index, NEW references in `out`
 // (nothing for an unknown set). A set's contact bucket is rebuilt when a
 // raising class test erased it, as the view's own read does (Python may

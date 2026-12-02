@@ -1,5 +1,5 @@
 from engine.appc.math import TGPoint3
-from engine.appc.combat import sphere_hit
+from tests.helpers.combat_geometry_twins import sphere_hit
 
 
 def test_point_inside_sphere_hits():

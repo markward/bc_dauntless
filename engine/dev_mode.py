@@ -35,21 +35,18 @@ def is_enabled() -> bool:
 # AttributeError inside SendActivationEvent once silently killed an entire
 # E1M1 mission sequence (2026-07-12) and had to be reproduced by hand to
 # locate. Repeats are counted, not logged (some sites are per-frame);
-# swallowed_summary_lines() surfaces the counts at exit. `context` is a
+# the at-exit summary (C, dev_log.h) surfaces the counts. `context` is a
 # short, specific operation name -- what a developer will search for.
 #
 # The body and its table are C (native/src/host/dev_log.h; Ruling OVR-1
 # slice 4c): native code (the death walk, the C death bodies) calls it
-# directly; these names are its bindings for Python callers.
-#   log_swallowed(context, exc)  the log (above)
-#   reset_swallowed()            clear the recorded swallow counts
-#   swallowed_counts()           {(context, exception type): occurrences},
-#                                a fresh dict; empty in production
-#   swallowed_summary_lines()    the ranked at-exit summary
+# directly; `log_swallowed(context, exc)` (the log above) is its binding for
+# Python callers. Its readers have no Python name (_dauntless_host's):
+#   dev_reset_swallowed()          clear the recorded swallow counts
+#   dev_swallowed_counts()         {(context, exception type): occurrences},
+#                                  a fresh dict; empty in production
+#   dev_swallowed_summary_lines()  the ranked at-exit summary
 log_swallowed = _dauntless_host.dev_log_swallowed
-reset_swallowed = _dauntless_host.dev_reset_swallowed
-swallowed_counts = _dauntless_host.dev_swallowed_counts
-swallowed_summary_lines = _dauntless_host.dev_swallowed_summary_lines
 
 
 def register_dev_keybinding(key: int, handler: Callable, description: str) -> None:

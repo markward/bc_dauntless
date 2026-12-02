@@ -299,12 +299,6 @@ def roll_angle(p: Placement, ship_forward: Vec3,
     return _signed_angle(up_ref, decal_up, n)
 
 
-def chirality_ok(p: Placement) -> bool:
-    """True iff `p` reads correctly from outside the hull:
-    (u_axis x v_axis) . normal < 0."""
-    return _dot(_cross(p.u_axis, p.v_axis), p.normal) < 0.0
-
-
 # ---------------------------------------------------------------------------
 # JSON round-trip and name validation
 # ---------------------------------------------------------------------------

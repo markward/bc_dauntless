@@ -16,11 +16,11 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   is listed twice, as the scan lists it.
 - **Removal timing.** The removal doors run their handlers BEFORE
   `_objects.pop`. `_h.set_door_leaving` (before the handlers) hides the
-  entry from the contact view (`ships_in`, `nebulae_in`, `sets_holding`)
-  only; `_h.set_door_pop` (after them) pops it from the dicts and takes it
-  out of the class lists. So a handler reading `GetClassObjectList` during an
-  ET_EXITED_SET broadcast still sees the leaving object (SDK
-  ConditionIncomingTorps reads CT_TORPEDO there).
+  entry from the contact view (`set_index_ships`, the nebulae,
+  `set_index_sets_holding`) only; `_h.set_door_pop` (after them) pops it
+  from the dicts and takes it out of the class lists. So a handler reading
+  `GetClassObjectList` during an ET_EXITED_SET broadcast still sees the
+  leaving object (SDK ConditionIncomingTorps reads CT_TORPEDO there).
 - **Class test.** `isinstance`, when a bucket is created and when a member
   is added (no class change exists in the engine since rock-ness became a
   flag; T20 slice 20-Xb X-6 deleted `on_reclassified` and
@@ -38,7 +38,7 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   isinstance Planet / Sun, decided at the door (a class fact, never per
   call), and the object's
   SetDeleteMe flag (its native record's, objects_native.h), read at the door and
-  pushed by `on_delete_me` (from ObjectClass.SetDeleteMe, its only writer):
+  pushed by ObjectClass.SetDeleteMe, its only writer (the C set_delete_me):
   the Planets / PlanetsNoSun / Collidables / DeleteMe rosters read them, and
   the host's deletion pass reads the delete-me flag (`delete_me_pending`,
   `flagged_identifiers`; Stage 4c Task 6). A write of ``_delete_me`` that
@@ -181,22 +181,10 @@ def _handle(obj) -> int:
     return -1 if h is None else h
 
 
-def handles(pSet) -> list:
-    """Each entry's handle as the index holds it, in `_objects` order
-    (tests compare them with `_handle`)."""
-    return _h.set_index_handles(pSet)
-
-
 def _delete_me(obj) -> bool:
     """The SetDeleteMe flag: the native record's (objects_native.h; C
     runtime phase 2 Task 8), False for an object that is no ObjectClass."""
     return _h.object_delete_me(obj)
-
-
-def on_delete_me(obj) -> None:
-    """SetDeleteMe's flag changed: the DeleteMe
-    roster's flag (a no-op while no set holds `obj`; the door reads it)."""
-    _h.set_index_set_delete_me(obj, _delete_me(obj))
 
 
 def push_set_order(sets: list) -> None:
@@ -218,48 +206,10 @@ def _torpedo_class():
     return _TORPEDO[0]
 
 
-def targeting(pSet, target) -> list:
-    """The ships of `pSet` targeting `target`, in set order, one per entry
-    (an object under two identifiers is listed twice, as it is counted)."""
-    return _h.set_index_targeting(pSet, target_id(target))
-
-
-def popularity(pSet, rater, target) -> float:
-    """The stock GetTargetRating fPopularity: other entries of `pSet`
-    targeting `target`, the rater's own entries skipped. A float, as the SDK
-    loop sums 1.0s."""
-    return float(_h.set_index_popularity(pSet, rater, target_id(target)))
-
-
 def class_objects(pSet, cls: type) -> list:
     """Members of `pSet` that are instances of `cls`, in `_objects` order, as
     a NEW list. The bucket is created on first use."""
     return _h.set_index_class_objects(pSet, cls)
-
-
-def ships_in(pSet) -> tuple:
-    """Distinct ShipClass members of `pSet` not leaving, first-entry order."""
-    return _h.set_index_ships(pSet)
-
-
-def ship_positions_in(pSet) -> tuple:
-    """((ship, (x, y, z)), ...) for ships_in(pSet), in one native call. A
-    stale transform handle raises StaleHandleError, as get_positions does."""
-    try:
-        return _h.set_index_ship_positions(pSet)
-    except (RuntimeError, TypeError) as exc:
-        from engine.appc.transform_store import StaleHandleError
-        raise StaleHandleError(str(exc)) from exc
-
-
-def nebulae_in(pSet) -> tuple:
-    """Distinct Nebula members of `pSet` not leaving, first-entry order."""
-    return _h.set_index_nebulae(pSet)
-
-
-def sets_holding(obj) -> list:
-    """Every set holding `obj` under an entry that is not leaving."""
-    return _h.set_index_sets_holding(obj)
 
 
 def held_sets(obj) -> list:
@@ -286,17 +236,13 @@ def flagged_identifiers(pSet) -> list:
     return _h.set_index_flagged_identifiers(pSet)
 
 
-def entry_count(pSet) -> int:
-    """Entries the index holds for `pSet`: len(pSet._objects) when in step."""
-    return _h.set_index_entry_count(pSet)
-
-
 def hide_contacts(pSet) -> None:
-    """Empty `pSet`'s contact view (ships_in, nebulae_in, sets_holding) while
-    its class lists and counts stay equal to its `_objects`. A later add shows
-    its member. This is what a mission swap and a carry-over mission change
-    do to a set that may still be alive. The binding writes the Set row
-    of a changed view (on the main thread)."""
+    """Empty `pSet`'s contact view (set_index_ships, the nebulae,
+    set_index_sets_holding) while its class lists and counts stay equal to
+    its `_objects`. A later add shows its member. This is what a mission
+    swap and a carry-over mission change do to a set that may still be
+    alive. The binding writes the Set row of a changed view (on the main
+    thread)."""
     _follow(pSet, _h.set_index_hide(pSet))
 
 

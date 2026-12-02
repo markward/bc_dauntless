@@ -66,8 +66,8 @@ def _entry(obj) -> int:
 
 def _expected(pSet):
     """The deleted native_combat._members, frozen."""
-    return ([_entry(o) for o in contact_index.ships_in(pSet)],
-            [_entry(o) for o in contact_index.nebulae_in(pSet)])
+    return ([_entry(o) for o in _h.set_index_ships(pSet)],
+            [_entry(o) for o in _h.set_index_nebulae(pSet)])
 
 
 def _nebula(name):
@@ -220,7 +220,7 @@ def test_an_off_main_door_on_an_object_is_refused_before_any_effect():
             assert "main thread" in str(out["error"]), out
             assert ship.GetName() == "Off"
             assert "Renamed" not in pSet._objects
-            assert contact_index.ships_in(pSet) == ()
+            assert _h.set_index_ships(pSet) == ()
             assert _row(pSet) == ([], [])
             assert ship.GetContainingSet() is None
             assert [label for o, label in _h.offmain_pending()
@@ -288,7 +288,7 @@ def test_a_stale_set_handle_raises_after_a_consistent_state():
         _h.set_door_add(pSet, "Stale", ship, set_index.record_args(ship))
     assert list(pSet._objects.items()) == [("Stale", ship)]
     assert list(pSet._non_torpedo.items()) == [("Stale", ship)]
-    assert set_index.entry_count(pSet) == 1
+    assert _h.set_index_entry_count(pSet) == 1
     assert set_index.class_objects(pSet, ShipClass) == [ship]
-    assert contact_index.ships_in(pSet) == (ship,)
+    assert _h.set_index_ships(pSet) == (ship,)
     assert _slot(pSet) == h         # the set keeps its handle

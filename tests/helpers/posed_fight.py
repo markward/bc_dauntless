@@ -218,7 +218,7 @@ def SeverHandler(_dest, evt):
               for s in on_wing}
     _SEVER.update(tick=scene.tick, wing=wing, on_wing=len(on_wing),
                   step_open=step_memo.active())
-    part_severance.sever(bop, scene.iid(bop), wing)
+    _h.severance_sever(bop, scene.iid(bop), wing)
     rest = moved = checked = 0
     for s in on_wing:
         want = mount_of(s, None)
@@ -740,7 +740,7 @@ class PosedFight:
             # base), and a settled part has no record to read.
             rows.append((bop.GetName(), npc_state(bop),
                          sorted(articulation.transitions_of(bop)),
-                         sorted(part_severance.detached_parts(bop)),
+                         sorted(_h.death_detached_parts(bop)),
                          [(n, tuple(hx(c) for row in poses[n][0]
                                     for c in row),
                            tuple(hx(c) for c in poses[n][1]))
@@ -752,7 +752,7 @@ class PosedFight:
         self.stats["cruise_ticks"] += npc_state(cruise) \
             == "cruise" and _h.part_posed_flag(cruise) == 1
         self.stats["detached_ticks"] += bool(
-            part_severance.detached_parts(cruise))
+            _h.death_detached_parts(cruise))
         return rows
 
     def mounts(self, bop):

@@ -93,7 +93,9 @@ def _attach_cloak(ship):
     return cloak
 
 
-TACTICAL_LABEL = wtc.TACTICAL_MENU_LABEL
+# The menu's label: "Bridge Menus.tgl"'s "Tactical" key, which the headless
+# localization stub returns as is (weapon_tactical_commands._tactical_label).
+TACTICAL_LABEL = "Tactical"
 
 
 def _make_tactical_menu():

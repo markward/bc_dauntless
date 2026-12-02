@@ -8,9 +8,9 @@ entries must encode natively:
 * every operand is an object reference (a mirror handle natively), a
   double, an int code or a bool -- with the same Python types once
   delivered, so the comparison is exact without a normalisation layer;
-* each kind has ONE layout (effect_queue.OPERANDS, the C++
-  effect_kind_operands), and the code operands are named constants shared
-  with C++ (combat_effect_codes);
+* each kind has ONE layout (tests/helpers/effect_operands.py OPERANDS,
+  the C++ effect_kind_operands), and the code operands are named constants
+  shared with C++ (combat_effect_codes);
 * HIT_PRESENT carries no instances dict (delivery looks the map up), an int
   weapon code and points spelled as xyz, with a flag for the hit point
   standing in for the shield point (DM H14);
@@ -45,8 +45,21 @@ from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import event_posts  # noqa: E402
 from tests.helpers import contract_vectors as cv  # noqa: E402
 from tests.helpers import fight_vectors as fv  # noqa: E402
+from tests.helpers.effect_operands import (HIT_PRESENT_FIELDS, OPERANDS,
+                                          WEAPON_HIT_FIELDS)
 
 _PY_TYPES = {"D": float, "I": int, "B": bool}
+
+# The named code operands shared with C++ (combat_effect_queue.h's enums,
+# _dauntless_host.combat_effect_codes()), each an effect_queue constant.
+CODE_NAMES = (
+    "WATCH_CONDITION", "WATCH_COMBINED",
+    "SUBSYS_DESTROYED", "SUBSYS_DISABLED", "SUBSYS_OPERATIONAL",
+    "TRANSITION_NONE", "TRANSITION_DISABLED", "TRANSITION_DESTROYED",
+    "HIT_WEAPON_NONE", "HIT_WEAPON_PHASER", "HIT_WEAPON_TORPEDO",
+    "HIT_WEAPON_TRACTOR", "HIT_WEAPON_COLLISION",
+    "WEAPON_HIT_NON_WEAPON", "WEAPON_HIT_PHASER", "WEAPON_HIT_TORPEDO",
+    "WEAPON_HIT_TRACTOR_BEAM")
 
 
 @pytest.fixture(autouse=True)
@@ -138,7 +151,7 @@ def _check(watcher):
 
 
 def _assert_fits(kind, ops):
-    layout = eq.OPERANDS[kind]
+    layout = OPERANDS[kind]
     assert len(ops) == len(layout), (eq.KIND_NAMES[kind], ops)
     for i, (letter, v) in enumerate(zip(layout, ops)):
         want = _PY_TYPES.get(letter)
@@ -169,7 +182,7 @@ def _as_delivered(kind, ops):
     """A native entry's operands as delivery reads them: a reference or a
     held object with no object (-1) is None (_as_native's inverse)."""
     return [None if letter in "RH" and type(v) is int and v == -1 else v
-            for letter, v in zip(eq.OPERANDS[kind], ops)]
+            for letter, v in zip(OPERANDS[kind], ops)]
 
 
 def _unlabelled(ship, entries):
@@ -195,20 +208,21 @@ def _unlabelled(ship, entries):
 def test_the_layouts_are_the_native_ones():
     native = _h.combat_effect_operands()
     assert native == {eq.KIND_NAMES[k]: layout
-                      for k, layout in eq.OPERANDS.items()}
-    assert len(eq.HIT_PRESENT_FIELDS) == len(eq.OPERANDS[eq.HIT_PRESENT])
-    assert len(eq.WEAPON_HIT_FIELDS) == len(eq.OPERANDS[eq.WEAPON_HIT])
+                      for k, layout in OPERANDS.items()}
+    assert len(HIT_PRESENT_FIELDS) == len(OPERANDS[eq.HIT_PRESENT])
+    assert len(WEAPON_HIT_FIELDS) == len(OPERANDS[eq.WEAPON_HIT])
     # every kind with a frozen layout: the damage kinds, the subsystem
     # stage's, the nebula tracker's (Stage 4d Task 1), the radiation
     # driver's (Task 2) and the defensive-cloak controller's (Task 3)
-    assert set(eq.OPERANDS) == set(eq.DAMAGE_KINDS | eq.STAGE_KINDS
-                                   | eq.NEBULA_KINDS | eq.RADIATION_KINDS
-                                   | eq.CLOAK_KINDS)
+    fam = _h.effect_kind_families()
+    assert set(OPERANDS) == set(fam["damage"] | fam["stage"]
+                                   | fam["nebula"] | fam["radiation"]
+                                   | fam["cloak"])
 
 
 def test_the_code_operands_are_the_native_constants():
     assert _h.combat_effect_codes() == {
-        name: getattr(eq, name) for name in eq.CODE_NAMES}
+        name: getattr(eq, name) for name in CODE_NAMES}
     assert eq.WEAPON_HIT_PHASER == WeaponHitEvent.PHASER
     assert eq.WEAPON_HIT_TORPEDO == WeaponHitEvent.TORPEDO
     assert eq.WEAPON_HIT_TRACTOR_BEAM == WeaponHitEvent.TRACTOR_BEAM
@@ -257,13 +271,13 @@ def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set):
         _as_native(kind, ops)
     for kind, ops in _unlabelled(ship, want):     # Python's, as recorded
         _assert_fits(kind, ops)
-        eq.post(kind, *ops)
+        _h.combat_effect_post(kind, *ops)
     # SPLASH's delivery is native (C runtime phase 2 Task 12): the drain's
     # TEST-ONLY body records its operands, then runs the delivery.
     taken_splash = []
     _h.effect_drain_set_test_body(
         eq.SPLASH, lambda *ops: (taken_splash.append(ops),
-                                 ship_death.deliver_splash(*ops)))
+                                 _h.death_deliver_splash(*ops)))
     try:
         eq.boundary()
     finally:
@@ -279,7 +293,7 @@ def test_an_unknown_weapon_type_is_presented_as_none(presented):
     apply_hit(_ship(), 10.0, TGPoint3(0, 10, 0), source=None,
               weapon_type="photonic_death_ray")
     (kind, ops), = [e for e in _taken() if e[0] == eq.HIT_PRESENT]
-    fields = dict(zip(eq.HIT_PRESENT_FIELDS, ops))
+    fields = dict(zip(HIT_PRESENT_FIELDS, ops))
     assert fields["weapon_type"] == eq.HIT_WEAPON_NONE
 
 
@@ -325,7 +339,7 @@ def test_hit_present_without_the_optional_inputs_delivers_none(presented):
 
 def _as_native(kind, ops):
     """`ops` (Python's entry) posted as a kernel would: subjects by handle."""
-    layout = eq.OPERANDS[kind]
+    layout = OPERANDS[kind]
     out = []
     for letter, v in zip(layout, ops):
         if letter == "R":
@@ -347,7 +361,7 @@ def test_a_native_entry_delivers_what_the_python_one_does(presented,
     entries = [(k, ops) for k, ops in _taken()
                if k in (eq.HIT_PRESENT, eq.WEAPON_HIT)]
     for kind, ops in entries:
-        eq.post(kind, *ops)
+        _h.combat_effect_post(kind, *ops)
     eq.boundary()
     for kind, ops in entries:
         _as_native(kind, ops)
@@ -391,7 +405,7 @@ def test_an_entry_whose_ship_was_deleted_is_skipped_in_both_arms(
         if native:
             _as_native(kind, ops)
         else:
-            eq.post(kind, *ops)
+            _h.combat_effect_post(kind, *ops)
     scratch_set.DeleteObjectFromSet("Keldon")    # leaves the world
     eq.boundary()
     assert not ship.IsDying()
@@ -410,7 +424,7 @@ def test_an_entry_whose_ship_still_lives_is_delivered_in_both_arms(
     ship.GetHull().SetCondition(0.0)
     entries = _taken()
     for kind, ops in entries:
-        eq.post(kind, *ops)
+        _h.combat_effect_post(kind, *ops)
     for kind, ops in entries:
         _as_native(kind, ops)
     scratch_set.RemoveObjectFromSet("Keldon")
@@ -433,12 +447,12 @@ def test_a_kernel_entry_whose_subjects_row_was_freed_is_skipped(monkeypatch):
     try:
         # The seam sees a live subject's SPLASH (so the empty list below is
         # the skip, not a seam that never fires).
-        _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
+        _h.combat_effect_post_typed(eq.SPLASH, OPERANDS[eq.SPLASH],
                                     handle_of(ship))
         eq.boundary()
         assert splashed == [(ship,)]
         del splashed[:]
-        _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
+        _h.combat_effect_post_typed(eq.SPLASH, OPERANDS[eq.SPLASH],
                                     handle_of(ship))
         _popped = handle_of(ship)
         native_set_handle(ship, -1)

@@ -43,7 +43,8 @@ the GIL held and every later pair reads what they changed. Then the
 native step (native/src/combat/src/collision_step.cc):
 
 * ``combat_coll_begin`` applies and decays every overlay, then snapshots
-  the bodies of the entries whose ``_collisions_enabled`` twin holds;
+  the bodies of the entries whose collisions-on flag holds and that are
+  not warping;
 * ``_dauntless_host.collisions_run(dt, ship_instances, objects)`` (Stage
   11+12 Task C4, the stage's cut line; native/src/host/collision_stops.h)
   walks every pair (i < k) in roster order, segment by segment
@@ -104,8 +105,6 @@ from __future__ import annotations
 
 import sys
 
-IMPACT, GRIND = 1, 2
-
 #: Roster entries refused, by reason (module docstring): "no_row".
 _refusals: dict = {"no_row": 0}
 _logged: set = set()
@@ -134,17 +133,6 @@ def frame_skips() -> int:
     ruling AB-3). 0 in the stock scenes."""
     from engine.appc import native_combat as nc
     return nc._h.combat_coll_frame_skips()
-
-
-def stop_counts() -> dict:
-    """The native stop loop's Python reads since the last reset (Stage 11+12
-    Task C4, collision_stops.h): {"python_entry": damage entries run as
-    native_combat.apply_hit's Python (off the main thread, or a handle the
-    fast read cannot decide), "python_view": view offsets read through
-    frames.py (a row-less object, a frame the rows cannot answer)}. 0 in
-    the stock scenes."""
-    from engine.appc import native_combat as nc
-    return dict(nc._h.collisions_stop_counts())
 
 
 def reset_counts() -> None:

@@ -59,13 +59,10 @@ def test_the_per_frame_entry_points_are_c_bindings():
     for fn in (hit_vfx.spawn, hit_vfx.update_ages, hit_vfx.reset,
                shockwaves.spawn, shockwaves.advance, shockwaves.reset,
                warp_in_flash.advance, warp_in_flash.reset,
-               warp_in_flash.spawned_count,
                explosion_lights.register, explosion_lights.register_at,
                explosion_lights.advance, explosion_lights.reset,
-               camera_shake.apply_kick, camera_shake.update,
-               camera_shake.perturb, camera_shake.reset,
-               camera_shake.get_energy, camera_shake.enabled,
-               camera_shake.set_enabled):
+               camera_shake.update, camera_shake.perturb, camera_shake.reset,
+               camera_shake.enabled, camera_shake.set_enabled):
         assert type(fn) is builtin, fn
 
 
@@ -83,7 +80,7 @@ def _full_tables():
                               life_s=1.0)
     explosion_lights.register_at((9.0, 0.0, 0.0), pSet, size_gu=1.0,
                                  life_s=1.0)
-    camera_shake.apply_kick(40.0)
+    _h.camera_shake_apply_kick(40.0)
     return pSet, ship
 
 
@@ -170,7 +167,7 @@ def test_the_shake_perturbation_is_the_python_formula_bit_for_bit():
         return e, t
 
     eye, target, up = (1.5, -2.25, 80.0), (0.3, 0.7, -1.1), (0.0, 1.0, 0.0)
-    camera_shake.apply_kick(33.0)
+    _h.camera_shake_apply_kick(33.0)
     for _ in range(25):
         camera_shake.update(1.0 / 60.0)
         energy, phase = _h.camera_shake_state()
@@ -181,7 +178,7 @@ def test_the_shake_perturbation_is_the_python_formula_bit_for_bit():
 
 def test_the_decay_is_the_python_formula_bit_for_bit():
     import math
-    camera_shake.apply_kick(17.0)
+    _h.camera_shake_apply_kick(17.0)
     energy, phase = 17.0 / 50.0, 0.0
     for dt in (1.0 / 60.0, 0.013, 0.25, 1.0 / 144.0):
         camera_shake.update(dt)

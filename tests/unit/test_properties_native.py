@@ -27,6 +27,7 @@ import _dauntless_host as _h
 import App
 from engine.appc import native_combat as nc
 from engine.appc import properties as P
+from tests.helpers.launch_states import LAUNCH_CACHED, LAUNCH_UNCACHED
 
 CLASSES = sorted(n for n in dir(P)
                  if isinstance(getattr(P, n), type)
@@ -221,16 +222,16 @@ def test_a_templates_slot0_launch_follows_the_launch_cache():
     photon = "Tactical.Projectiles.PhotonTorpedo"
     old = P.TorpedoSystemProperty("Old")
     old.SetTorpedoScript(0, photon)
-    assert _dump(old)["slot0_launch_state"] == ws.LAUNCH_CACHED
+    assert _dump(old)["slot0_launch_state"] == LAUNCH_CACHED
     ws._reset_projectile_module_cache()     # the cache is gone; stale
-    assert _dump(old)["slot0_launch_state"] == ws.LAUNCH_CACHED  # M8.3
+    assert _dump(old)["slot0_launch_state"] == LAUNCH_CACHED  # M8.3
     nc.reset()                              # the window closed, no refresh
-    assert _dump(old)["slot0_launch_state"] == ws.LAUNCH_UNCACHED
+    assert _dump(old)["slot0_launch_state"] == LAUNCH_UNCACHED
     new = P.TorpedoSystemProperty("New")
     new.SetTorpedoScript(0, photon)         # the cache learns the script
     for p in (old, new):
         d = _dump(p)
-        assert d["slot0_launch_state"] == ws.LAUNCH_CACHED
+        assert d["slot0_launch_state"] == LAUNCH_CACHED
         assert d["slot0_launch_speed"] > 0.0
 
 

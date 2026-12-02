@@ -28,12 +28,12 @@
 //     by (-count, key).
 //
 // Bound into _dauntless_host as dev_log_swallowed, dev_reset_swallowed,
-// dev_swallowed_counts and dev_swallowed_summary_lines; engine.dev_mode
-// keeps the four Python names as those bindings (235 engine Python
-// callers). Native code calls log_swallowed() below directly, never the
-// Python name (Ruling OVR-1 slices 4c, 4f): the walks' swallow
-// (walk_support.h swallow_logged / swallow_cxx), the C death bodies, the
-// subsystem / weapon / rock / ship / object / AI / articulation / breakup
+// dev_swallowed_counts and dev_swallowed_summary_lines; engine.dev_mode keeps
+// one Python name, log_swallowed (235 engine Python callers); the three
+// readers have none (hygiene Task 5). Native code calls log_swallowed() below
+// directly, never the Python name (Ruling OVR-1 slices 4c, 4f): the walks'
+// swallow (walk_support.h swallow_logged / swallow_cxx), the C death bodies,
+// the subsystem / weapon / rock / ship / object / AI / articulation / breakup
 // bodies, the sensor concealment step and HIT_PRESENT's swallow. A patch of
 // dev_mode.log_swallowed is seen by Python callers only; a test that
 // watches every swallow sets THE OBSERVER (tests/helpers/
@@ -88,6 +88,13 @@ int install(PyObject* module);
 // or -1 with a Python error (the logger's, the observer's).
 int log_swallowed(PyObject* context, PyObject* exc);
 
+// `except Exception as e: dev_mode.log_swallowed(what, e)` for the PENDING
+// error: an Exception is taken (fetched, normalised, its traceback set on
+// it) and logged by log_swallowed above, 0, or -1 with the log's own error;
+// anything else (KeyboardInterrupt, SystemExit) is left pending, -1. The
+// families' one copy (C runtime phase 2 hygiene, Task 5 slice 5G).
+int log_swallowed_pending(const char* what);
+
 // The --developer flag as the log reads it: `bool(getattr(_dauntless_host,
 // "developer_mode", False))` at each call, 1 / 0 / -1 (a raising __bool__).
 // dev_mode.is_enabled reads the same attribute; native code that asked
@@ -100,9 +107,6 @@ int developer_mode();
 // 0, or -1 with a Python error (an unhashable key, the message's callable,
 // the stderr write, the observer's).
 int log_once(PyObject* key, PyObject* message);
-
-// log_once with a UTF-8 message: 0 or -1.
-int log_once_text(PyObject* key, const char* message);
 
 // 1 when `key` is in THE ONCE TABLE, 0 when not, -1 with an error.
 int logged(PyObject* key);

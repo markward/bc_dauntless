@@ -138,13 +138,10 @@ void install_table(py::module_& m) {
                 d["mount_offset"] = vec(r.mount_offset);
                 d["scan_id"] = r.scan_id ? py::object(py::int_(*r.scan_id))
                                          : py::object(py::none());
-                py::list bad;
-                for (int i = 0; i < static_cast<int>(cb::TorpField::kCount);
-                     ++i)
-                    if (r.unrepresentable & (1u << i))
-                        bad.append(py::str(cb::torp_field_name(
-                            static_cast<cb::TorpField>(i))));
-                d["unrepresentable"] = bad;
+                // Always empty since Task 5 slice 5G (the row's
+                // unrepresentable bits went: no writer set them); the key
+                // stays (recorders keep their keys, CC-6).
+                d["unrepresentable"] = py::list();
                 if (r.visual_set) {
                     const cb::TorpedoVisual& v = r.visual;
                     auto col = [](const cb::TorpedoVisual::Color& c) {

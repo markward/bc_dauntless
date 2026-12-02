@@ -623,7 +623,6 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
         p.commit = p.pos_set || p.rot_set || p.w.what != 0;
         return p;
     }
-    if (av_state == 2) refuse(MotionReason::Unrepresentable);
 
     // -- Commanded speed + world-space direction --
     double commanded;
@@ -654,7 +653,6 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     // may read _drift_velocity.
     if (o._current_angular_velocity_state != 1)
         refuse(MotionReason::Unrepresentable);
-    if (o._drift_velocity_state == 2) refuse(MotionReason::Unrepresentable);
     double speed = o._current_speed;
     MotionWrite& w = p.w;
 
@@ -759,7 +757,6 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
             w.what |= kSteer;
         }
     }
-    if (frac_state == 2) refuse(MotionReason::Unrepresentable);
     Vec3 tg{0.0, 0.0, 0.0};
     if (frac_state == 1 && has_ang) {
         const Vec3& fr3 = o._target_angular_velocity_fraction;

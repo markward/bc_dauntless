@@ -20,7 +20,6 @@ from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import sys
-import threading
 
 import pytest
 
@@ -617,7 +616,7 @@ def test_owned_writes_off_the_main_thread_are_refused_first():
     refused, the thread check first and nothing written, as the frozen
     Python body's record writes were (its recorded case)."""
     def off_main(w, mp):
-        main_thread.name_main(mp, threading.get_ident() + 1)
+        main_thread.off_main(mp)
         # The world's teardown deletes its set, which writes the objects'
         # records: refused off the main thread (C runtime phase 2 Task 8 fix
         # round 1), so it runs back on the main thread (on_close runs first).
@@ -640,7 +639,7 @@ def test_owned_writes_off_the_main_thread_are_refused_first():
     assert before["after"] == before["w"]       # nothing written
     kind, exc, msg = run["outcome"]
     assert (kind, exc) == ("raise", "RuntimeError"), run["outcome"]
-    assert "main thread only" in msg and "nothing was written" in msg, msg
+    assert "off the main thread" in msg and "nothing was written" in msg, msg
 
 
 # ── No Python frame on a stock ship ─────────────────────────────────────────

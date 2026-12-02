@@ -5,6 +5,7 @@ subsystem's condition and severance zeroes it. Particles had no such gate:
 a controller emitting from a wing cannon kept streaming from a wing that
 was no longer attached.
 """
+import _dauntless_host as _h
 from engine.appc import part_severance as ps
 from engine.appc import particles
 from tests.helpers import art_members
@@ -82,7 +83,7 @@ def test_a_particle_controller_on_the_severed_part_stops():
     c.SetEmitFromObject(star)
     particles.register(c)
 
-    ps.sever(ship, None, "left wing01")
+    _h.severance_sever(ship, None, "left wing01")
 
     assert not c.is_emitting(), (
         "a controller emitting from a subsystem on the severed wing must "
@@ -100,7 +101,7 @@ def test_a_controller_elsewhere_keeps_emitting():
     c.SetEmitFromObject(core)
     particles.register(c)
 
-    ps.sever(ship, None, "left wing01")
+    _h.severance_sever(ship, None, "left wing01")
 
     assert c.is_emitting(), "the body's emitters are untouched"
 
@@ -116,7 +117,7 @@ def test_silencing_matches_by_IDENTITY_not_by_name():
     c.SetEmitFromObject(theirs)
     particles.register(c)
 
-    ps.sever(ship, None, "left wing01")
+    _h.severance_sever(ship, None, "left wing01")
 
     assert c.is_emitting(), (
         "another ship's identically named cannon must keep emitting")
@@ -137,7 +138,7 @@ def test_a_ship_attached_emitter_positioned_on_the_wing_stops_when_severed():
     c.SetEmitPositionAndDirection(model_point, (0.0, 0.0, 1.0))
     particles.register(c)
 
-    ps.sever(ship, None, "left wing01")
+    _h.severance_sever(ship, None, "left wing01")
 
     assert not c.is_emitting(), (
         "a ship-attached smoke emitter positioned on the wing must stop "
@@ -153,7 +154,7 @@ def test_a_ship_attached_emitter_positioned_on_the_body_keeps_emitting():
     c.SetEmitPositionAndDirection(model_point, (0.0, 0.0, 1.0))
     particles.register(c)
 
-    ps.sever(ship, None, "left wing01")
+    _h.severance_sever(ship, None, "left wing01")
 
     assert c.is_emitting(), "a body-positioned ship emitter is untouched"
 
@@ -181,7 +182,7 @@ def test_position_match_converts_MODEL_units_not_SHIP_units():
     c_raw.SetEmitPositionAndDirection(STAR_CANNON, (0.0, 0.0, 1.0))
     particles.register(c_raw)
 
-    ps.sever(ship, None, "left wing01")
+    _h.severance_sever(ship, None, "left wing01")
 
     assert not c_model.is_emitting(), (
         "the properly-scaled MODEL-units wing point must silence")
@@ -200,7 +201,7 @@ def test_cast_light_from_the_severed_part_goes_dark():
     ship = _Ship([star])
     assert subsystem_glow.glow_state(star) != subsystem_glow.DESTROYED
 
-    ps.sever(ship, None, "left wing01")
+    _h.severance_sever(ship, None, "left wing01")
 
     assert subsystem_glow.glow_state(star) == subsystem_glow.DESTROYED
     assert light_emitters.resolve_emitter_intensity(
@@ -212,7 +213,8 @@ def test_cast_light_from_the_severed_part_goes_dark():
 # A point on the OUTER half of a wing, in SHIP units. At rest it attributes
 # to "left wing" outright; once the wings deflect, the SAME piece of hull is
 # at (-1.2843, 0.0, 0.1136), which is inside NO box and only 3.8x nearer the
-# wing than the body -- inside ATTRIBUTION_MARGIN (5.0), so part_for_point
+# wing than the body -- inside the attribution margin (5.0,
+# articulation_native.cc kAttributionMargin), so part_for_point
 # answers None. Both numbers were computed against the real rig, not guessed.
 WING_TIP = (-1.0, 0.0, -0.7)
 
@@ -285,7 +287,7 @@ def test_an_emitter_on_a_DEFLECTED_wingtip_stops_when_that_wing_is_severed():
     c.SetEmitPositionAndDirection(model_point, (0.0, 0.0, 1.0))
     particles.register(c)
 
-    ps.sever(ship, None, "left wing")
+    _h.severance_sever(ship, None, "left wing")
 
     assert not c.is_emitting(), (
         "a plume on the outer half of a deflected wing must be silenced "
@@ -305,7 +307,7 @@ def test_the_silencer_walks_the_c_registry_not_the_module_patch(monkeypatch):
     particles.register(c)
     monkeypatch.setattr(particles, "active", lambda: [])
 
-    ps.sever(ship, None, "left wing01")
+    _h.severance_sever(ship, None, "left wing01")
 
     assert not c.is_emitting()
     assert particles.active() == []

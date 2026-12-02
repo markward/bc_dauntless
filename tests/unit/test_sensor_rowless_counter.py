@@ -32,6 +32,7 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from tests.helpers import beam_vectors as bv
 from tests.helpers import sub_members as _sm
+from tests.helpers import vector_outcome
 from tests.helpers.rocks import make_major_rock
 from tests.helpers.rowless import forget_row
 
@@ -257,15 +258,14 @@ def test_a_kernel_refusal_counts_refused_and_answers_nothing():
 
 
 def test_a_kernel_refusal_is_logged_once_per_reason(monkeypatch):
-    from engine import dev_mode
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
-    dev_mode.reset_swallowed()
+    _h.dev_reset_swallowed()
     _s, a, b = _pair()
     a.GetSensorSubsystem().SetProperty(_PlainProperty())
     sd.effective_sensor_range(a)
     sd.effective_sensor_range(a)
     sd.can_detect(a, b)
-    logged = dev_mode.swallowed_counts()
+    logged = _h.dev_swallowed_counts()
     by_query = {}
     for (context, exc_type), n in logged.items():
         assert exc_type == "ValueError", (context, exc_type)
@@ -273,7 +273,7 @@ def test_a_kernel_refusal_is_logged_once_per_reason(monkeypatch):
         by_query[context.split(" ")[0]] = n
     assert by_query == {"sensor_queries.effective_sensor_range": 2,
                         "sensor_queries.can_detect": 1}
-    dev_mode.reset_swallowed()
+    _h.dev_reset_swallowed()
 
 
 @pytest.mark.parametrize("bad,error", ((float("nan"), ValueError),
@@ -282,7 +282,7 @@ def test_a_kernel_refusal_is_logged_once_per_reason(monkeypatch):
 def test_non_finite_nebula_noise_raises_as_recorded(bad, error):
     """Not a refusal: Python's math.floor raised on a non-finite value in
     the noise (ruling R5), and so does the entry, with the same type and
-    message as the frozen oracle (recorded)."""
+    door as the frozen oracle's recorded raise."""
     s, a, b = _pair()
     neb = App.MetaNebula_Create(0.5, 0.5, 0.7, 145.0, 1.0, "i.tga", "e.tga")
     neb.SetupDamage(0.0, 0.0)
@@ -297,7 +297,16 @@ def test_non_finite_nebula_noise_raises_as_recorded(bad, error):
     neb.SetFbmDials(0.02, 3.0, 0.0)                 # finite again: answered
     got = sd.concealment_at(b)
     assert got > 0.0
-    _hold([raised, got])
+    # The raise is stored as a (type, message) pair: compared by its type
+    # and door (tests/helpers/vector_outcome.py).
+    bv.answers("sensor", bv.case_name(), [raised, got],
+               compare=_raised_first)
+
+
+def _raised_first(answers):
+    """Answers whose first is a ``(type, message)`` pair, as compared."""
+    return vector_outcome.comparable_doc(
+        [vector_outcome.comparable_pair(answers[0])] + list(answers[1:]))
 
 
 # ── can_detect's optional arguments ─────────────────────────────────────────
@@ -368,13 +377,13 @@ def test_concealment_argument_is_answered_as_recorded(conceal):
 
 def test_latch_names_are_the_kernels_latch():
     _s, a, b = _pair()
-    assert sd._latched(a, b) is False
+    assert _h.sensor_latched(a, b) is False
     sd._set_latched(a, b, True)
-    assert sd._latched(a, b) is True
+    assert _h.sensor_latched(a, b) is True
     assert _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b)) is True
-    assert sd._latched(b, a) is False
+    assert _h.sensor_latched(b, a) is False
     sd.reset_concealment_state()
-    assert sd._latched(a, b) is False
+    assert _h.sensor_latched(a, b) is False
 
 
 def test_a_rowless_pair_has_no_latch():
@@ -383,8 +392,8 @@ def test_a_rowless_pair_has_no_latch():
     sd.reset_counts()
     sd._set_latched(a, plain, True)
     assert sd.counts() == _only("python_rowless")
-    assert sd._latched(a, plain) is False
-    assert sd._latched(plain, a) is False
+    assert _h.sensor_latched(a, plain) is False
+    assert _h.sensor_latched(plain, a) is False
     assert sd.counts() == _only("python_rowless")   # a read counts nothing
 
 
@@ -454,7 +463,7 @@ def test_the_entries_are_main_thread_only_the_thread_first(monkeypatch, name):
     bad, good = _entries(a, b)[name]
 
     def state():
-        return (sd.counts(), sd._latched(a, b), _h.sensor_occ_state())
+        return (sd.counts(), _h.sensor_latched(a, b), _h.sensor_occ_state())
     before = state()
     with monkeypatch.context() as mp:
         main_thread.off_main(mp)
@@ -512,7 +521,7 @@ def test_every_c_body_checks_the_thread_first():
                       if ln.strip() and not ln.strip().startswith("//")]
         while re.fullmatch(r"\*\w+ = [\w.]+;", statements[0]):
             statements.pop(0)
-        assert re.match(r'if \(main_only\("sensor_\w+"\) < 0\) return -1;',
+        assert re.match(r'if \(check_main\("sensor_\w+"\) < 0\) return -1;',
                         statements[0]), (name, statements[0])
 
 

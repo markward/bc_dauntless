@@ -142,7 +142,7 @@ def test_the_roster_builds_records():
     same list."""
     ss.reset()
     try:
-        ss._restart()
+        _h.shuttle_restart()
         r = ss.roster()
         assert r is ss._roster and r is ss.roster()
         assert [s.index for s in r] == list(range(1, ss.COUNT + 1))

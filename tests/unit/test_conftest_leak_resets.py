@@ -3,6 +3,7 @@ module state a test can leave behind. Each pair here is ORDERED: the first
 test leaves state, the second (run after it, in file order) must not see it.
 """
 
+import _dauntless_host as _h
 import pytest
 
 # The tests below read what an earlier one left: the gate tiers keep this
@@ -24,21 +25,20 @@ def test_b_the_explosion_light_did_not_leak():
 
 def test_a2_leaves_hit_vfx_and_a_shockwave_and_a_kick():
     import _dauntless_host as _h
-    from engine.appc import camera_shake, hit_vfx, shockwaves
+    from engine.appc import hit_vfx, shockwaves
     from engine.appc.math import TGPoint3
     hit_vfx.spawn(TGPoint3(1.0, 2.0, 3.0))
     shockwaves.spawn((0.0, 0.0, 0.0), 4.0, 1.0)
-    camera_shake.apply_kick(20.0)
+    _h.camera_shake_apply_kick(20.0)
     assert _h.hit_vfx_rows() and _h.shockwaves_rows()
-    assert camera_shake.get_energy() > 0.0
+    assert _h.camera_shake_energy() > 0.0
 
 
 def test_b2_the_native_vfx_tables_did_not_leak():
     import _dauntless_host as _h
-    from engine.appc import camera_shake
     assert _h.hit_vfx_rows() == []
     assert _h.shockwaves_rows() == []
-    assert camera_shake.get_energy() == 0.0
+    assert _h.camera_shake_energy() == 0.0
 
 
 def test_a3_leaves_the_presentation_rng_test_hooks_set():
@@ -160,12 +160,11 @@ def test_g3_a_particle_controller_is_left_registered():
     c = particles.AnimTSParticleController()
     c.SetEffectLifeTime(5.0)
     particles.register(c)
-    assert particles.active_count() == 1
+    assert _h.particles_active_count() == 1
 
 
 def test_h3_the_particle_registry_did_not_leak():
-    from engine.appc import particles
-    assert particles.active_count() == 0
+    assert _h.particles_active_count() == 0
 
 
 def test_i_cached_structure_part_labels_leak(monkeypatch):
@@ -226,9 +225,10 @@ def test_g6_hit_present_leaves_pending_wear_and_stamps():
     import _dauntless_host as _h
     from engine.appc import effect_queue as eq
     from tests.helpers.sdk_ai_world import _equipped_ship
+    from tests.helpers.effect_operands import hit_present_operands
     from engine.appc.math import TGPoint3
     ship = _equipped_ship(0.0, 0.0)
-    eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(
+    _h.combat_effect_post(eq.HIT_PRESENT, *hit_present_operands(
         ship=ship, source=None, point=TGPoint3(0.0, 0.0, 0.0),
         normal=TGPoint3(0.0, 0.0, 1.0), damage=1.0, subsystem=None,
         absorbed_shields=0.0, absorbed_subsystem=0.0, absorbed_hull=1.0,

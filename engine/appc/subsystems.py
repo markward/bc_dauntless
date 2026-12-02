@@ -15,13 +15,11 @@ expected method surface rather than a NamedStub.
 
 
 from engine.appc.events import TGEventHandlerObject
-from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.core.ids import implements
 import engine.dev_mode as dev_mode
 from engine.appc import ship_death as _ship_death
 from engine.appc import c_getters as _c_getters
 from engine.appc import native_combat
-from engine.appc import effect_queue as _effect_queue
 
 
 # THE MOUNT is C (T20 slice 20-Xb X-1b): _dauntless_host.subsystem_world_
@@ -137,12 +135,6 @@ def active_impulse_emitters(player) -> list:
 # init_kind).
 _INIT_BASE, _INIT_HULL, _INIT_POWERED, _INIT_SENSOR, _INIT_IMPULSE = 0, 1, 2, 3, 4
 _INIT_WARP, _INIT_SHIELD, _INIT_POWER, _INIT_REPAIR, _INIT_CLOAK = 5, 6, 7, 8, 9
-
-
-# Threshold states for the disabled/destroyed/operational event machine.
-_THRESHOLD_OPERATIONAL = 0
-_THRESHOLD_DISABLED    = 1
-_THRESHOLD_DESTROYED   = 2
 
 
 # The host extension is required (engine.core.ids imports c_getters, which
@@ -706,7 +698,7 @@ class CloakingSubsystem(PoweredSubsystem):
     ``_transition_duration`` the machine snaps to CLOAKED / DECLOAKED and
     broadcasts the matching completion event (ET_CLOAK_COMPLETED /
     ET_DECLOAK_COMPLETED) via ``App.g_kEventManager`` — the same emission path
-    used by ship_death._broadcast_destroyed.
+    used by the C death_broadcast_destroyed.
 
     A disabled / destroyed cloaking device (PoweredSubsystem.IsDisabled() /
     IsDestroyed()) cannot hold or finish a cloak: while disabled it is forced

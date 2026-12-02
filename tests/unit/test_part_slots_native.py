@@ -8,7 +8,6 @@ the counted-before-configure rule, the weak leafed table, the reads'
 copy-first rule (CPA-66) and the thread check's place."""
 import gc
 import sys
-import threading
 
 import pytest
 
@@ -19,6 +18,7 @@ from _dauntless_host import handle_of
 from engine.appc import native_combat as nc
 from tests.helpers import art_members
 from tests.helpers.fight_vectors import canonical as fv_canonical
+from tests.helpers import main_thread
 
 
 def _leafed(name="Leafed"):
@@ -243,20 +243,20 @@ def test_a_part_state_read_is_the_record_before_any_python_runs():
 # FIRST, before the configure state is looked at (bump reads
 # native_combat._enabled only past its check).
 PART_DOORS = [
-    ("bump_part_gen", lambda: _h.part_bump_gen()),
+    ("part_bump_gen", lambda: _h.part_bump_gen()),
     ("part_forget", lambda: _h.part_forget()),
     ("part_forget_rows", lambda: _h.part_forget_rows()),
     ("part_leaf_written", lambda: _h.part_leaf_written(object())),
     ("test_part_state", lambda: _h.test_part_state(clear_resolved=True)),
     # (commit C2: the pose table, the resolution, the mount order.)
-    ("push_posed_parts", lambda: _h.part_push_posed(object())),
+    ("part_push_posed", lambda: _h.part_push_posed(object())),
     ("part_push_pose_table", lambda: _h.part_push_pose_table(object(), 1, 0)),
     ("test_push_pose_table", lambda: _h.test_push_pose_table(object(), 1, 0)),
-    ("resolve_part_slots", lambda: _h.part_resolve(object())),
-    ("push_mount_order", lambda: _h.part_push_mount_order(object())),
+    ("part_resolve", lambda: _h.part_resolve(object())),
+    ("part_push_mount_order", lambda: _h.part_push_mount_order(object())),
     ("part_after_step", lambda: _h.part_after_step(object(), 1, True)),
     # (commit C3: the sweep.)
-    ("resolve_stale_part_slots", lambda: _h.part_resolve_stale([])),
+    ("part_resolve_stale", lambda: _h.part_resolve_stale([])),
 ]
 
 
@@ -265,13 +265,11 @@ PART_DOORS = [
 def test_a_part_door_checks_the_thread_before_configure(door, call):
     nc._unconfigure()
     st = _h.test_part_state()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^%s: off the main thread" % door):
+                           match=main_thread.refusal(door)):
             call()
-    finally:
-        _h.test_set_main_ident(None)
     assert _h.test_part_state() == st
 
 
@@ -632,12 +630,11 @@ def test_the_first_detached_read_pushes_the_posed_flag_and_table():
     """The severed-part set's first read (death_native.cc detached_parts:
     `_parts_detached` made) pushes the table's detached bits: the part
     state's posed push, with poses written since and not pushed."""
-    from engine.appc import part_severance
     ship, h = _rigged("Detached")
     assert ship.__dict__.get("_parts_detached") is None
     _h.art_state_put(ship, poses={"left wing": _wing_pose(10.0)})
     assert _h.combat_dump(h)["has_posed_parts"] == 0
-    assert part_severance.detached_parts(ship) == set()
+    assert _h.death_detached_parts(ship) == set()
     assert _h.combat_dump(h)["has_posed_parts"] == 1
 
 
@@ -666,7 +663,6 @@ def _spy_pieces(monkeypatch, h, seen):
 
 
 def test_the_first_detached_read_pushes_the_severed_names():
-    from engine.appc import part_severance
     ship, h = _rigged("DetachedNames")
     # The row's names made stale through the engine's own push (T20 slice
     # 20-G5b: the generic combat_set_art_detached is gone).
@@ -680,30 +676,30 @@ def test_the_first_detached_read_pushes_the_severed_names():
         del ship.__dict__["_parts_detached"]
     assert _h.combat_dump(h)["art_detached"] == ["stale"]
     before = _pushes_of_names()
-    assert part_severance.detached_parts(ship) == set()
+    assert _h.death_detached_parts(ship) == set()
     assert _pushes_of_names() == before + 1
     assert _h.combat_dump(h)["art_detached"] == []
 
 
 def test_sever_pushes_the_names_before_the_hull_pieces(monkeypatch):
-    from engine.appc import part_detach_render, part_severance
+    from engine.appc import part_detach_render
     monkeypatch.setattr(part_detach_render, "detach", lambda *a: None)
     ship, h = _rigged("Severed")
-    part_severance.detached_parts(ship)
+    _h.death_detached_parts(ship)
     seen = []
     _spy_pieces(monkeypatch, h, seen)
-    assert part_severance.sever(ship, -1, "left wing") == "left wing"
+    assert _h.severance_sever(ship, -1, "left wing") == "left wing"
     assert seen == [(1, ["left wing"])]
 
 
 def test_reset_ship_syncs_the_hull_pieces_before_the_names(monkeypatch):
-    from engine.appc import part_detach_render, part_severance
+    from engine.appc import part_detach_render
     monkeypatch.setattr(part_detach_render, "detach", lambda *a: None)
     ship, h = _rigged("Reset")
-    part_severance.sever(ship, -1, "left wing")
+    _h.severance_sever(ship, -1, "left wing")
     seen = []
     _spy_pieces(monkeypatch, h, seen)
-    part_severance.reset_ship(ship)
+    _h.severance_reset_ship(ship)
     assert seen == [(0, ["left wing"])]
     assert _h.combat_dump(h)["art_detached"] == []
 
@@ -718,37 +714,36 @@ def test_the_first_detached_read_pushes_the_posed_parts_before_the_names():
     """death_native.cc detached_parts: the posed push, THEN the names push
     (fix round 1, review Y M-2): a posed push that raises leaves the names
     push unrun."""
-    from engine.appc import part_severance
     ship, h = _rigged("DetachedOrder")
     _stale_row(ship, h)
     before = _pushes_of_names()
     with pytest.raises(ValueError):
-        part_severance.detached_parts(ship)
+        _h.death_detached_parts(ship)
     assert _pushes_of_names() == before
     ship.__dict__["_parts_detached"] = None
 
 
 def test_sever_pushes_the_posed_parts_before_the_names(monkeypatch):
-    from engine.appc import part_detach_render, part_severance
+    from engine.appc import part_detach_render
     monkeypatch.setattr(part_detach_render, "detach", lambda *a: None)
     ship, h = _rigged("SeverOrder")
     ship.__dict__["_parts_detached"] = set()        # read: no first push
     _stale_row(ship, h)
     before = _pushes_of_names()
     with pytest.raises(ValueError):
-        part_severance.sever(ship, -1, "left wing")
+        _h.severance_sever(ship, -1, "left wing")
     assert _pushes_of_names() == before
     ship.__dict__["_parts_detached"] = None
 
 
 def test_reset_ship_pushes_the_posed_parts_before_the_names(monkeypatch):
-    from engine.appc import hull_bounds, part_severance
+    from engine.appc import hull_bounds
     monkeypatch.setattr(hull_bounds, "push_native_pieces", lambda *a, **k: None)
     ship, h = _rigged("ResetOrder")
     _stale_row(ship, h)
     before = _pushes_of_names()
     with pytest.raises(ValueError):
-        part_severance.reset_ship(ship)
+        _h.severance_reset_ship(ship)
     assert _pushes_of_names() == before
 
 
@@ -780,16 +775,14 @@ def test_push_art_detached_writes_the_names_as_strs():
 
 def test_push_art_detached_checks_the_thread_before_its_handle():
     nc._unconfigure()
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^push_art_detached: off the main thread"):
+                           match=main_thread.refusal("part_push_art_detached")):
             _h.part_push_art_detached(object())     # no row: the early out
         with pytest.raises(RuntimeError,
-                           match="^push_player: off the main thread"):
+                           match=main_thread.refusal("push_player")):
             nc.push_player()                        # unconfigured
-    finally:
-        _h.test_set_main_ident(None)
 
 
 # ── THE SWEEP (commit C3) ───────────────────────────────────────────────────
@@ -905,13 +898,11 @@ def test_the_sweep_checks_the_thread_before_its_early_out():
     st = _h.test_part_state()
     assert st["swept"] == st["gen"] and st["pending"] == set()
     _h.part_resolve_stale([])                  # nothing stale: a no-op
-    _h.test_set_main_ident(threading.get_ident() + 1)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        main_thread.off_main(mp)
         with pytest.raises(RuntimeError,
-                           match="^resolve_stale_part_slots: off the main thread"):
+                           match=main_thread.refusal("part_resolve_stale")):
             _h.part_resolve_stale([])
-    finally:
-        _h.test_set_main_ident(None)
 
 
 # ── The part slot's by-name callout position (fix round 1, review Y I-2) ────

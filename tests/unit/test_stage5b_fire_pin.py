@@ -401,13 +401,12 @@ def _retire():
     the Python resolve (seen while writing this test)."""
     import gc
     from engine import host_loop
-    from engine.core import ids
     host_loop.reset_mission_state(None)
     _h.aitree_release_walk_state()    # the walk's last ship, held in C
     App.g_kSetManager._sets.clear()
     App.g_kEventManager.RemoveAllBroadcastHandlers()
     obj_ids.strong_clear()
-    ids.clear_weak()        # the conditions' native id entries too (B6)
+    _h.ids_clear_weak()  # the conditions' native id entries too (B6)
     for _ in range(3):
         gc.collect()
     # Conditions that outlive the collection give their reference back now,

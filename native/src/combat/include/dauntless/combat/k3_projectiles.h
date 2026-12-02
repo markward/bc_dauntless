@@ -54,7 +54,9 @@
 //     table            an `_active` entry with no row (a non-Torpedo entry,
 //                      a torpedo listed twice: the table holds one row each,
 //                      so n_active - rows entries are refused);
-//     unrepresentable  a row with any `unrepresentable` bit;
+//     unrepresentable  never counted since Task 5 slice 5G (the row's
+//                      unrepresentable bits went: no writer set them);
+//                      the key stays (CC-6);
 //     torpedo_xform    a row whose TransformStore slot is not live.
 //   FLIES ON its current velocity this tick, with NO HIT TEST (its age
 //   advances, a TTL expiry still expires it, it is not in the broadphase):
@@ -242,7 +244,8 @@ public:
     // `keep_iids`: ctx.iids is replaced by the previous context's table.
     // `scan_serial`: the StepScan::serial of the scan the driver took this
     // step. Counts begin's per-torpedo and per-ship refusals (table,
-    // unrepresentable, stale_ref, torpedo_xform, ship_cache). Throws
+    // stale_ref, torpedo_xform, ship_cache; unrepresentable is never
+    // counted since Task 5 slice 5G). Throws
     // std::logic_error (a protocol error: the driver re-scans and rebuilds
     // first) when a session is open, no scan was taken this step, the scan
     // is not `scan_serial`, or the table holds more rows than `_active`.

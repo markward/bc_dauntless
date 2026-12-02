@@ -11,6 +11,8 @@ overridden method; THE GROUP REGISTRY delivers in creation order; a stale
 reference to a deleted object still answers.
 """
 import gc
+import sys
+import threading
 
 import pytest
 
@@ -140,13 +142,13 @@ def test_a_deferred_object_moves_its_parked_record_into_its_row():
 @pytest.mark.parametrize("kind", ["damageable", "ship"])
 def test_a_bare_new_object_is_not_dying(kind):
     """A subclass whose __init__ never reached ObjectClass's gets its record
-    lazily: that record carries the family default life time (LIFETIME_UNSET,
-    as object_init writes), so it reads alive, not dying."""
+    lazily: that record carries the family default life time (1e30, as
+    object_init writes), so it reads alive, not dying."""
     from engine.appc.ships import ShipClass
     cls = DamageableObject if kind == "damageable" else ShipClass
     o = cls.__new__(cls)
     assert o.IsDying() == 0
-    assert o.GetLifeTime() == objects.LIFETIME_UNSET
+    assert o.GetLifeTime() == 1.0e30   # objects_native.cc's "not set" life time
 
 
 _SHIP_FIELDS = ("ship_target", "has_target", "_target_subsystem", "ai_root",
@@ -272,7 +274,6 @@ def test_objects_module_keeps_no_python_copy_of_the_bodies():
 # A2-1 / AB-2 rule, as Task 7's templates). Not dependent on a compute.
 
 def _in_thread(fn):
-    import threading
     out = []
 
     def run():
@@ -399,9 +400,9 @@ def test_the_raw_record_writers_are_refused_off_main():
 
 
 def test_an_off_main_construction_is_refused_every_time():
-    """Construction allocates the transform slot first, refused off main
-    (transform_alloc); object_init, the record's making, is refused off main
-    too (a re-init writes nothing)."""
+    """Construction checks the main thread first (ObjectClass.__init__,
+    before the id entry and the transform slot); object_init, the record's
+    making, is refused off main too (a re-init writes nothing)."""
     for cls in (ObjectClass, PhysicsObjectClass, DamageableObject):
         for _ in range(3):
             how, err = _in_thread(lambda: cls())
@@ -415,6 +416,36 @@ def test_an_off_main_construction_is_refused_every_time():
         assert "ShipClass.object_init" in str(err), err
     assert o.GetRadius() == 4.0                 # no re-init happened
     assert isinstance(DamageableObject(), DamageableObject)  # main: fine
+
+
+@pytest.mark.parametrize("create", ("ShipClass_Create", "SetClass_Create"))
+def test_an_off_main_create_leaves_no_id_entry(create):
+    """The main-thread check is the constructor's FIRST step, before the id
+    registry's strong entry (hygiene 5.1, the off-main Create leak): 20
+    refused creates leave the strong table as it was. Only the message
+    leaves the thread, so no traceback keeps a half-built object alive."""
+    fn = getattr(App, create)
+
+    def message():
+        out = []
+
+        def run():
+            try:
+                fn()
+                out.append("made")
+            except RuntimeError as e:
+                out.append(str(e))
+        t = threading.Thread(target=run)
+        t.start()
+        t.join()
+        return out[0]
+
+    gc.collect()
+    before = _h.ids_strong_count()
+    for _ in range(20):
+        assert "off the main thread" in message()
+    gc.collect()
+    assert _h.ids_strong_count() == before
 
 
 # ── (The generic mirror writers' off-main refusals, fix round 1 I3) ─────────
@@ -471,8 +502,8 @@ def test_the_id_registry_is_c():
     from engine.core.ids import TGObject
     from tests.helpers import obj_ids
     assert type(vars(TGObject)["__init__"]).__name__ == "method_descriptor"
-    for name in ("get_object_by_id", "unregister", "register", "clear_weak",
-                 "hold_weakly", "hold_tree_weakly", "allocate_id"):
+    for name in ("get_object_by_id", "unregister", "register",
+                 "hold_weakly", "hold_tree_weakly"):
         assert type(getattr(ids, name)).__name__ == \
             "builtin_function_or_method", name
     assert not hasattr(ids, "_registry") and not hasattr(ids, "_counter")
@@ -503,7 +534,7 @@ def test_deletion_is_marked_noticed_then_forgotten_in_order():
     from engine.core import ids
     for name in ("broadcast_object_deleted", "forget_deleted",
                  "forget_deleted_all", "forget_deleted_with_sets",
-                 "release_ids", "_mark_deleted"):
+                 "release_ids"):
         assert type(getattr(objects, name)).__name__ == \
             "builtin_function_or_method", name
     ship = App.ShipClass_Create("Gone")
@@ -730,10 +761,8 @@ def test_park_keeps_its_stores_in_the_dict_it_read_when_a_keep_drop_replaces_it(
     reads and stores (the target subsystem's keep, the consumers' keep and
     side list) meet a live dict: no crash, the keeps copied before the
     replacement read as before, and the unpark puts every reference and
-    consumer back on the row (20-M M3, FN-1). (The side list the park
-    writes lands in the dict it read, which the ship no longer has, so the
-    PARKED consumers read is not pinned here; the unpark takes them from
-    their keep.)
+    consumer back on the row (20-M M3, FN-1). (Where the later stores land
+    after the replacement is the next test's.)
 
     NOT mutation-provable: without the hold those reads and stores meet a
     freed dict, undefined behaviour that may or may not crash here (like
@@ -764,6 +793,107 @@ def test_park_keeps_its_stores_in_the_dict_it_read_when_a_keep_drop_replaces_it(
     assert row["ship_target"] == _h.handle_of(target)
     assert row["_target_subsystem"] == _h.handle_of(aimed)
     assert row["_powered_consumers"] == [_h.handle_of(consumer)]
+
+
+def test_park_stores_after_a_dict_replacement_land_in_the_new_dict():
+    """ships park_refs: the target keep's store drops the old keep, whose
+    dealloc REPLACES the ship's instance dict. The park reads the dict
+    again after that store (as unpark does), so its later stores land in
+    the dict the ship now has: the target subsystem's keep (the row named
+    it, its keep had gone: a kernel write's shape) and the consumers' side
+    list, which the PARKED reads answer from (hygiene 5.1, 20-M m-3)."""
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import SensorSubsystem, ShipSubsystem
+    ship, target = ShipClass(), ShipClass()
+    aimed, consumer = ShipSubsystem("Aimed"), SensorSubsystem("Consumer")
+    h = _h.handle_of(ship)
+    state = {}
+
+    def hook():
+        state["old"] = ship.__dict__
+        ship.__dict__ = dict(ship.__dict__)
+    ship_members.put(ship, _target=target, _target_subsystem=aimed,
+                     _powered_consumers=(consumer,))
+    ship.__dict__.pop("_target_subsystem_keep")
+    ship.__dict__.pop("_powered_consumers_unnamed", None)
+    ship.__dict__["_target_keep"] = _DyingHook(hook)
+    native_combat._take_back_rows([h])
+    native_combat.drain()
+    assert _h.handle_of(ship) is None
+    assert ship.__dict__ is not state["old"]
+    assert ship.__dict__.get("_target_subsystem_keep") is aimed
+    assert ship.__dict__.get("_powered_consumers_unnamed") == [consumer]
+    assert ship_members.get(ship, "_target_subsystem") is aimed
+    assert ship_members.get(ship, "_powered_consumers") == (consumer,)
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+@pytest.mark.parametrize("entry", ["keep", "side"])
+def test_park_holds_the_consumers_entries_across_its_list_allocation(entry):
+    """ships park_refs: the consumers' keep and side list are held before
+    the park allocates its members list. A collection run by that
+    allocation finalises garbage that drops the entry the park reads from
+    the ship's dict (its last reference): the keep (a named consumer,
+    taken whole), or the side list (an unnamed one, its keep gone first).
+    The park still builds the members from it and stores both back, and
+    the parked and unparked reads answer the consumer (hygiene 5.1, 20-M
+    m-3; CPA-66)."""
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import SensorSubsystem
+    ship, target = ShipClass(), ShipClass()
+    consumer = SensorSubsystem("Consumer") if entry == "keep" else object()
+    name = {"keep": "_powered_consumers_keep",
+            "side": "_powered_consumers_unnamed"}[entry]
+    h = _h.handle_of(ship)
+    state = {}
+
+    class _DropsTheEntry:
+        def __init__(self):
+            self.me = self      # a cycle: only a collection finalises it
+
+        def __del__(self):
+            # The entry's holders as it is dropped: the dict, `v`, the
+            # call's argument, and the park's `side` / `kept` hold once
+            # the park has read it. Without that last one the collection
+            # ran before the read, and the keep case would pass anyway
+            # (its members rebuilt from the consumer's row).
+            v = ship.__dict__.get(name)
+            state["refs"] = sys.getrefcount(v) if v is not None else 0
+            state["dropped"] = ship.__dict__.pop(name, None) is not None
+
+    def hook():
+        # Run during the target keep's store, before the consumers: the
+        # garbage made, then the next allocation (the members list) collects.
+        _DropsTheEntry()
+        gc.set_threshold(1)
+        gc.enable()
+    ship_members.put(ship, _target=target, _powered_consumers=(consumer,))
+    if entry == "side":
+        assert ship.__dict__[name] == [consumer]
+        del ship.__dict__["_powered_consumers_keep"]
+    ship.__dict__["_target_keep"] = _DyingHook(hook)
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.collect()
+    gc.disable()
+    try:
+        native_combat._take_back_rows([h])
+        native_combat.drain()
+    finally:
+        gc.disable()
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+    assert state.get("dropped") is True
+    assert state.get("refs") == 4, (
+        "refs %r: 3 = dropped before the park held it" % (state.get("refs"),))
+    assert _h.handle_of(ship) is None
+    assert ship.__dict__.get("_powered_consumers_keep") == (consumer,)
+    assert ship.__dict__.get("_powered_consumers_unnamed") == [consumer]
+    assert ship_members.get(ship, "_powered_consumers") == (consumer,)
+    _row_unpushed(ship)
+    assert ship_members.get(ship, "_powered_consumers") == (consumer,)
 
 
 def test_unpark_reads_the_moved_row_after_the_ship_references():

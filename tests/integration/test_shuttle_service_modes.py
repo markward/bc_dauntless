@@ -9,6 +9,7 @@ pytest.importorskip("_dauntless_host")
 import _dauntless_host  # noqa: E402
 
 from tests.helpers import headless_mission as hm  # noqa: E402
+from tests.helpers.death_throes import MAX_THROES_DURATION  # noqa: E402
 from tests.integration.test_home_stations_free_roam import (  # noqa: E402
     _warp_to_starbase_12)
 from tests.integration.test_home_stations_quickbattle import (  # noqa: E402
@@ -53,16 +54,17 @@ def _into_set(s, set_name):
     ss = _ss()
     if s.ship is None:
         ss._launch(s)
-    ss._release_bay(s)
+    _dauntless_host.shuttle_release_bay(s)
     ship = s.ship
     held = ship.GetContainingSet()
     dest = App.g_kSetManager.GetSet(set_name)
     if held is not dest:
         held.RemoveObjectFromSet(s.name)
         dest.AddObjectToSet(ship, s.name)
-    ship.SetTranslate(dest.GetObject(ss._lane_name(s)).GetWorldLocation())
+    lane = dest.GetObject(_dauntless_host.shuttle_lane_name(s))
+    ship.SetTranslate(lane.GetWorldLocation())
     ship.UpdateNodeOnly()
-    ss._enter(s, ss.Phase.TO_DOCK)
+    _dauntless_host.shuttle_enter(s, ss.Phase.TO_DOCK)
 
 
 def _kill(ship, killer):
@@ -71,7 +73,7 @@ def _kill(ship, killer):
                      weapon_type="phaser")
     effect_queue.boundary()                 # the tick boundary (ruling M5)
     assert ship.IsDying() or ship.IsDead()
-    ship_death.advance(ship_death.MAX_THROES_DURATION + 0.1)
+    ship_death.advance(MAX_THROES_DURATION + 0.1)
     assert ship.IsDead()
 
 
@@ -108,11 +110,11 @@ def test_a_battle_in_tau_ceti_restores_shuttles_docked_and_records_nothing(
     shields.SetCurShields(0, shields.GetCurShields(0) * 0.5)
     _kill(old_killed, warbird)
     assert killed.phase is ss.Phase.LOST
-    assert ss.losses() == []
+    assert _dauntless_host.shuttle_losses() == []
     _end(hl, QB)
     out = capsys.readouterr().out
     assert "[sim-restore]" not in out and "[shuttles]" not in out
-    assert ss.losses() == []
+    assert _dauntless_host.shuttle_losses() == []
     for s in (hit, killed):
         assert s.phase is ss.Phase.DOCKED and s.ship is None, s.name
     for s, ship in ((grazed, grazed_ship), (idle, idle_ship)):
@@ -180,7 +182,7 @@ def test_e1m1_runs_with_shuttles_circling_the_dry_docks(monkeypatch, capsys):
     assert len(ss.roster()) == 10
     assert in_dry_dock, "no shuttle reached the Dry Docks in 210 s"
     assert circling, "no shuttle circled a dry dock in 210 s"
-    assert ss.losses() == []
+    assert _dauntless_host.shuttle_losses() == []
     assert over == []
     assert not MissionLib.g_bFFGameOver
     assert "[shuttles]" not in capsys.readouterr().out

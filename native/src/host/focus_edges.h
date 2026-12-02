@@ -50,7 +50,6 @@ PyObject* capture_get(std::int64_t t);
 bool capture_release_quiet(std::int64_t t);
 void capture_release(std::int64_t t);
 bool capture_has_no_hook(std::int64_t t, bool got);
-std::size_t capture_count();
 
 int install(PyObject* module);
 

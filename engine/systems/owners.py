@@ -1,7 +1,7 @@
 """Owner tags: which engine module made a world object, and under what key.
 
 A module that places objects of its own into BC's world (home stations today)
-registers an `Owner` here and tags each object it builds with
+registers an owner here and tags each object it builds with
 `(owner name, key)`. Anything that later has to rebuild the world -- a battle
 restore -- asks `owner_of(obj)` and hands the object back to its maker instead
 of guessing how it was made.
@@ -18,27 +18,19 @@ owned).
 """
 from __future__ import annotations
 
-from typing import Protocol
-
 _TAG_ATTR = "_dauntless_owner"
 
 _owners: dict = {}
 
 
-class Owner(Protocol):
-    name: str
-
-    def rebuild(self, old, record) -> object | None:
-        """Build a replacement for `old` from `record`; the new object, or
-        None when there is nothing to build."""
-
-    def after_rebuild(self, new, record) -> None:
-        """Called once `new` has replaced the old object."""
-
-
 def register(owner) -> None:
     """Register `owner` under `owner.name`; the same name again replaces the
-    entry, so a module reload is safe."""
+    entry, so a module reload is safe.
+
+    An owner has a `name`, `rebuild(old, record)` (build a replacement for
+    `old` from `record`: the new object, or None when there is nothing to
+    build) and `after_rebuild(new, record)` (called once `new` has replaced
+    the old object)."""
     _owners[owner.name] = owner
 
 

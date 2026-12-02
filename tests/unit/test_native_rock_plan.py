@@ -57,7 +57,6 @@ def _enc_debris(out):
 def test_the_module_names_are_the_c_bindings():
     assert breakup.plan is _h.rock_breakup_plan
     assert death.debris_specs is _h.rock_debris_specs
-    assert death._strip_inward is _h.rock_strip_inward
     for gone in ("_rng", "_tier", "_small_radii", "_unit", "_spread_unit"):
         assert not hasattr(breakup, gone), gone
     for gone in ("_crc", "_sub"):
@@ -148,6 +147,6 @@ def test_strip_inward_is_the_recorded_answer():
              ((0.029, -1.871, -1.906), (0.0, 0.0, 0.0),
               (-34.36, -21.007, 1.161))]
     for vel, at, centre in cases:
-        got = death._strip_inward(vel, at, centre)
+        got = _h.rock_strip_inward(vel, at, centre)
         ans.hold("strip inward", (got is vel, [x.hex() for x in got]),
                  where=(vel, at, centre))

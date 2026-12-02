@@ -13,7 +13,6 @@ entry that writes checks the thread first; ScanAllObjects always answers its
 sequence.
 """
 from tests.helpers import main_thread
-import threading
 import types
 
 import pytest
@@ -440,7 +439,7 @@ def test_a_writing_entry_refuses_off_the_main_thread_first(which, monkeypatch):
     touchy = _Touchy()
     before = _state()
     with monkeypatch.context() as mp:
-        main_thread.name_main(mp, threading.get_ident() + 1)
+        main_thread.off_main(mp)
         for target in (touchy, a):
             with pytest.raises(RuntimeError, match="main thread"):
                 calls[which](target)
@@ -454,7 +453,7 @@ def test_a_writing_entry_refuses_off_the_main_thread_first(which, monkeypatch):
 def test_scan_all_objects_answers_off_the_main_thread(monkeypatch):
     """It writes no manager state (the played action does): no check."""
     s, player, sensors = _world()
-    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
+    main_thread.off_main(monkeypatch)
     assert sensors.ScanAllObjects() is not None
 
 
@@ -550,7 +549,7 @@ def test_reset_mission_state_clears_the_contact_manager():
     from engine import host_loop
     s, player, sensors = _world()
     a = _ship(s, "a", 500.0)
-    sc._sync_player(player)
+    _h.sensor_contacts_sync_player(player)
     sc.schedule_scan(a, 4.0, 0.0)
     _h.sensor_contacts_test_put("next_sweep", None, 8.0)
     assert _state()["pending"] != [] and _state()["player_recorded"] is True

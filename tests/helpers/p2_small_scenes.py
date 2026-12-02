@@ -9,13 +9,13 @@ recorded by ``python -m tests.helpers.p2_small_scenes --record``:
   contact manager and its known-set writes): a stock Galaxy the player,
   contacts in the near band, the far band and out of range; the game's loop
   then the host's sweep (``sensor_contacts.tick(player, now)``) per tick.
-  Per tick that posts, and every second: the FAR / NEAR crossings (their
-  bool), ET_SENSORS_SHIP_IDENTIFIED, and every contact's
-  ``IsObjectKnown`` / ``IsObjectNear`` / ``IsObjectFar`` and
-  ``shows_identity`` / ``is_pending``. Steps: passive identification;
-  ``IdentifyObject`` of a far contact (the scan); a contact moved out and
-  back; a known contact removed from the set (``on_exited_set``); the
-  player swapped (the manager wiped); sensors destroyed.
+  Per tick that posts, and every second: the FAR / NEAR crossings (their bool),
+  ET_SENSORS_SHIP_IDENTIFIED, and every contact's ``IsObjectKnown`` /
+  ``IsObjectNear`` / ``IsObjectFar`` and ``shows_identity`` /
+  ``_dauntless_host.sensor_contacts_is_pending``. Steps: passive
+  identification; ``IdentifyObject`` of a far contact (the scan); a contact
+  moved out and back; a known contact removed from the set (``on_exited_set``);
+  the player swapped (the manager wiped); sensors destroyed.
 * ``shuttles`` (``engine.systems.shuttle_service``): Tau Ceti's Starbase 12
   and Dry Dock regions built by their SDK ``Initialize``, a player at
   Starbase 12, the service's RNG and the SDK RNG seeded as
@@ -44,8 +44,9 @@ recorded by ``python -m tests.helpers.p2_small_scenes --record``:
   the ET_ENVIRONMENT_DAMAGE count, the faces, the hull, the outages.
 
 SEAMS -- BINDING on Task 19: the recorder calls ``sensor_contacts.tick`` /
-``shows_identity`` / ``is_pending``; ``shuttle_service.reset`` / ``roster``
-(each shuttle's public ``name`` / ``phase`` / ``ship``) and
+``shows_identity`` / ``_dauntless_host.sensor_contacts_is_pending``;
+``shuttle_service.reset`` / ``roster`` (each shuttle's public ``name`` /
+``phase`` / ``ship``) and
 ``_dauntless_host.shuttle_set_rng``; ``sim_restore.condition_of`` /
 ``apply_condition``; ``promotion.tick`` / ``promoted`` / ``reset`` with the
 renderer stand-in's ``far_enabled`` / ``rockfield_query_large`` /
@@ -130,7 +131,8 @@ def _sensor_contacts(mp):
         sen = player.GetSensorSubsystem()
         return [[ps.enc(c, w.labels)] + [ps.call(sen, m, (c,)) for m in (
             "IsObjectKnown", "IsObjectNear", "IsObjectFar")] + [
-            bool(sc.shows_identity(c)), bool(sc.is_pending(c))]
+            bool(sc.shows_identity(c)),
+            bool(_dauntless_host.sensor_contacts_is_pending(c))]
                 for c in contacts if c is not player]
 
     def run(tag, n, player):

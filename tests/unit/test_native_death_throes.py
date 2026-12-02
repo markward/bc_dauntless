@@ -116,10 +116,8 @@ def test_the_names_are_the_c_bindings():
     assert death_cascade.roll_duration is _h.death_roll_duration
     assert death_cascade.plan is _h.death_plan
     assert death_cascade.begin is _h.death_begin_plan
-    assert death_cascade.roll_blast_scale is _h.death_roll_blast_scale
     assert death_cascade._fire_blast is _h.death_fire_blast
     assert ship_death.begin is _h.death_ship_begin
-    assert ship_death.deliver_splash is _h.death_deliver_splash
     assert ship_death._out_of_action is _h.death_out_of_action
     assert ship_death._remove is _h.death_remove
     assert ship_death.retire is _h.death_retire
@@ -132,7 +130,7 @@ def test_the_names_are_the_c_bindings():
     assert not hasattr(visible_damage, "hole_scale")
     assert type(DamageableObject.__dict__["AddDamage"]).__name__ == \
         "method_descriptor"
-    assert death_cascade.THROES_MIN == 5.0 and death_cascade.MAX_BLASTS == 200
+    assert _h.DEATH_THROES_MIN == 5.0 and _h.DEATH_MAX_BLASTS == 200
 
 
 # ── Draw for draw against the frozen Python ─────────────────────────────────
@@ -158,7 +156,7 @@ def test_the_plan_on_bc_stream_draws_as_recorded():
                                     [900, 1], [999, 1000]])
 def test_the_blast_scale_is_the_recorded_scale(values):
     a = _Script(values)
-    got = death_cascade.roll_blast_scale(a)
+    got = _h.death_roll_blast_scale(a)
     want, calls = _want("roll_blast_scale")
     assert got.hex() == want.hex()
     assert tuple(a.calls) == tuple(calls) == (1000, 1001)
@@ -168,7 +166,7 @@ def test_the_blast_scale_reads_the_dial_at_use():
     try:
         death_cascade.set_big_tier_chance(0.4)
         for v in ([0, 3], [650, 900], [999, 2]):
-            got = death_cascade.roll_blast_scale(_Script(v))
+            got = _h.death_roll_blast_scale(_Script(v))
             want = _want("roll_blast_scale")
             assert got.hex() == want.hex()
     finally:
@@ -384,7 +382,6 @@ def test_the_walk_calls_the_c_blast_destroyed_and_remove(monkeypatch):
     replaced later is never called by the walk."""
     called = []
     for mod, name in ((death_cascade, "_fire_blast"),
-                      (ship_death, "_broadcast_destroyed"),
                       (ship_death, "_remove")):
         monkeypatch.setattr(mod, name,
                             lambda *a, _n=name, **k: called.append(_n))
@@ -487,7 +484,7 @@ def test_the_final_barrage_calls_in_the_pinned_order(
     _tune(PUFFS_MAX) per explosion, Play in list order, _light, _death_sound."""
     log = []
     _final_effects(monkeypatch, log, level)
-    death_cascade._fire_final(_FinalShip(log))
+    _h.death_fire_final(_FinalShip(log))
     expected = [("GetRadius",), ("GetContainingSet",), ("GetEffectRoot",),
                 ("level",), ("point", 1, True),
                 ("sparks", 1, (1.0, "p1", 0, "root"),
@@ -508,7 +505,7 @@ def test_a_setless_ship_builds_with_no_effect_root(monkeypatch):
     _final_effects(monkeypatch, log, App.EffectController.LOW)
     ship = _FinalShip(log)
     ship.GetContainingSet = lambda: None
-    death_cascade._fire_final(ship)
+    _h.death_fire_final(ship)
     built = [e for e in log if e[0] in ("sparks", "explosion")]
     assert [e[2][-1] for e in built] == [None, None, None]
 
@@ -525,19 +522,15 @@ def test_the_final_barrage_draws_only_the_presentation_stream(monkeypatch):
     logged = []
     _h.dev_set_swallow_observer(lambda ctx, e, body: logged.append((ctx, e)))
     before = _h.rng_state()
-    p_before = presentation_rng.state()
+    p_before = _h.presrng_state()
     try:
-        death_cascade._fire_final(ship)
+        _h.death_fire_final(ship)
     finally:
         _h.dev_set_swallow_observer(None)
         App.g_kSetManager.DeleteSet("throes_final")
     assert logged == []
     assert _h.rng_state() == before
-    assert presentation_rng.state() != p_before
-
-
-def test_the_final_barrage_is_the_c_function():
-    assert death_cascade._fire_final is _h.death_fire_final
+    assert _h.presrng_state() != p_before
 
 
 def test_a_final_barrage_that_raises_is_swallowed(monkeypatch):
@@ -557,7 +550,7 @@ def test_a_final_barrage_that_raises_is_swallowed(monkeypatch):
     _h.dev_set_swallow_observer(
         lambda ctx, e, body: logged.append((ctx, type(e).__name__)))
     try:
-        death_cascade._fire_final(ship)
+        _h.death_fire_final(ship)
     finally:
         _h.dev_set_swallow_observer(None)
     assert logged == [("death cascade final barrage", "RuntimeError")]
@@ -577,31 +570,27 @@ def test_the_final_observer_sees_every_call_around_the_body(monkeypatch):
         a, b = _FinalShip(log), _FinalShip(log)
         _h.death_begin(a, 0.25, [], None)
         ship_death.advance(0.25)
-        death_cascade._fire_final(b)
+        _h.death_fire_final(b)
         assert seen == [a, b]
         assert log == []
         _h.death_set_final_observer(lambda ship, body: body(ship))
-        death_cascade._fire_final(b)
+        _h.death_fire_final(b)
         assert ("light", 4.0, "float") in log
     finally:
         _h.death_set_final_observer(None)
     del log[:]
-    death_cascade._fire_final(b)
+    _h.death_fire_final(b)
     assert seen == [a, b] and ("sound", 4) in log
 
 
 def test_the_walk_calls_the_c_final_barrage(monkeypatch):
-    """Option A: a patch of death_cascade._fire_final is never called by
-    the walk, which runs the C barrage (seen by its effects)."""
+    """Option A: the walk runs the C barrage (seen by its effects; it has
+    no Python name since hygiene Task 5)."""
     log = []
     _final_effects(monkeypatch, log, App.EffectController.LOW)
-    patched = []
-    monkeypatch.setattr(death_cascade, "_fire_final",
-                        lambda ship: patched.append(ship))
     ship = _FinalShip(log)
     _h.death_begin(ship, 0.25, [], None)
     ship_death.advance(0.25)
-    assert patched == []
     assert ("sparks", 1, (1.0, "p1", 0, "root"),
             ("float", "str", "int", "str"), True) in log
     assert ("sound", 4) in log

@@ -107,6 +107,8 @@ using pyhelp::call;
 using pyhelp::global;
 using startfire::need;
 
+namespace {
+
 struct Host {
     PyObject *sm_d, *ft_d, *game_d;
     PyObject *SetManager, *SetDict, *SetClass, *BridgeSet, *Game, *ObjectClass, *DiscSource;
@@ -740,6 +742,8 @@ bool concealed(Host& h, const Target& t, double threshold) {
     return c >= threshold;
 }
 
+}  // namespace
+
 // sensor_media.subsystems_hidden(obj). `probe`: nullopt where a fallback
 // would be taken, and none is taken or counted (the test binding).
 std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
@@ -775,6 +779,8 @@ std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
     }
     return concealed(h, t, g.nebula_unknown_threshold);
 }
+
+namespace {
 
 // ── Bindings ────────────────────────────────────────────────────────────────
 
@@ -939,19 +945,17 @@ PyMethodDef field_native_def = {
     "combat_field_strength_native(obj) -> float | None: far_tier.field_strength_at(obj) "
     "natively, None where subsystems_hidden would fall back. For tests."};
 
+}  // namespace
 }  // namespace fieldstr
 
 namespace field_strength_bindings {
 
 void install(py::module_& m) {
-    for (PyMethodDef* def : {&fieldstr::push_tiles_def, &fieldstr::push_belt_def,
-                             &fieldstr::clear_def, &fieldstr::counts_def,
-                             &fieldstr::reset_counts_def, &fieldstr::dump_def,
-                             &fieldstr::hidden_def, &fieldstr::hidden_native_def,
-                             &fieldstr::field_native_def})
-        m.add_object(def->ml_name,
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         def, nullptr, m.attr("__name__").ptr())));
+    pyhelp::add_method_defs(m, {&fieldstr::push_tiles_def, &fieldstr::push_belt_def,
+                                &fieldstr::clear_def, &fieldstr::counts_def,
+                                &fieldstr::reset_counts_def, &fieldstr::dump_def,
+                                &fieldstr::hidden_def, &fieldstr::hidden_native_def,
+                                &fieldstr::field_native_def});
 }
 
 }  // namespace field_strength_bindings

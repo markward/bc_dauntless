@@ -68,7 +68,7 @@ def test_warp_engage_without_course_is_noop():
 # --- a course-less Warp click must not strand the Helm menu ---------------
 
 def test_engaging_without_a_course_leaves_the_helm_menu_alone(monkeypatch):
-    """The Helm "Warp" button was clickable with no course set. engage_warp
+    """The Helm "Warp" button was clickable with no course set. warp_button.engage
     greys the Helm menu BEFORE execute_warp, and the matching re-enable is
     scheduled INSIDE the warp sequence — which execute_warp never starts
     without a destination. The menu stayed greyed for the rest of the session.
@@ -77,7 +77,7 @@ def test_engaging_without_a_course_leaves_the_helm_menu_alone(monkeypatch):
     warp would still leave the player locked out, which is the actual bug.
     """
     from engine import bridge_officers
-    from engine.host_loop import engage_warp
+    from engine.appc import warp_button
 
     _setup_player_and_dest()
     btn = App.STWarpButton_CreateW("Warp")          # no destination
@@ -87,7 +87,7 @@ def test_engaging_without_a_course_leaves_the_helm_menu_alone(monkeypatch):
     monkeypatch.setattr(bridge_officers, "disable_helm_menu",
                         lambda: greyed.append(1))
 
-    engage_warp(btn, None)
+    warp_button.engage(btn)
 
     assert greyed == [], "the Helm menu must not be greyed with no course set"
 
@@ -97,7 +97,7 @@ def test_engaging_with_a_course_still_greys_the_helm_menu(monkeypatch):
     depends on the menu being greyed for the duration (BC does the same in
     WarpPressed, HelmMenuHandlers.py:862)."""
     from engine import bridge_officers
-    from engine.host_loop import engage_warp
+    from engine.appc import warp_button
 
     _setup_player_and_dest()
     btn = App.STWarpButton_CreateW("Warp")
@@ -108,7 +108,7 @@ def test_engaging_with_a_course_still_greys_the_helm_menu(monkeypatch):
     monkeypatch.setattr(bridge_officers, "disable_helm_menu",
                         lambda: greyed.append(1))
 
-    engage_warp(btn, None)
+    warp_button.engage(btn)
 
     assert greyed == [1]
     assert App.g_kSetManager.GetRenderedSet().GetName() == "Dst"

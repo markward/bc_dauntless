@@ -353,6 +353,8 @@ PyObject* store_position_x(PyObject* x);
 // the C function's point would be read back as its slots' doubles; 0 with
 // *point the C function's point (NEW) otherwise; -1 with the error.
 int world_location_doubles(PyObject* self, double v[3], PyObject** point);
+// The same without the point_doubles count (frames_rows.cc's SIM pose read).
+int world_location_read(PyObject* self, double v[3], PyObject** point);
 PyObject* store_rotation_x(PyObject* x);
 PyObject* get_world_location(PyObject* self, PyObject*);
 PyObject* get_translate(PyObject* self, PyObject*);
@@ -438,7 +440,6 @@ struct VecFacts {
     PyObject* n_col1[3] = {};
 };
 extern VecFacts g_vec;
-extern TypeVerdicts g_loc_verdicts;  // GetWorldLocation reached (relpos, K2 rows)
 bool point_stock();
 bool point_doubles(PyObject* o, double v[3]);
 PyObject* relpos_register_vectors(PyObject*, PyObject* const* args, Py_ssize_t nargs);

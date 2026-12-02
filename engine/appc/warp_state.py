@@ -11,8 +11,8 @@ A Planet has no GetWarpEngineSubsystem of its own, but it is a BC name, so
 the class carries an explicit stub (engine/core/app_surface.py, Stage 4d)
 that returns a truthy _Stub when called, and `_Stub != WES_NOT_WARPING` is
 True (App.py:1955) — duck-typing here would mark every planet, moon and sun in
-the game as warping, and (via collisions._collisions_enabled) make them all
-non-collidable.
+the game as warping, and (via the collision step's warping gate) make them
+all non-collidable.
 
 Spec: docs/superpowers/specs/2026-07-13-warp-collision-suppression-design.md
 """
@@ -100,10 +100,8 @@ def tick_warp_states(dt: float) -> None:
 #: Register a ship the timed flythrough warp is flying (identity-checked:
 #: twice is a no-op; a second, different ship does not evict the first).
 begin_flythrough = _h.warp_begin_flythrough
-#: The most-recently-registered flythrough ship, or None.
-flythrough_ship = _h.warp_flythrough_ship
-#: Every ship currently registered (a new list).
-flythrough_ships = _h.warp_flythrough_ships
+#: (The registered ships read back -- the most recent, or None; every one,
+#: a new list -- are C only: warp_flythrough_ship / warp_flythrough_ships.)
 #: Whether `ship` (identity) is registered.
 is_flythrough = _h.warp_is_flythrough
 #: Clear a flythrough ship's warp state and drop its registration; with no

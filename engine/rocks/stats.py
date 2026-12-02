@@ -5,8 +5,9 @@ MaxCondition 2500, mass 400. Hull scales with surface (r^2), mass with volume
 (r^3). A broken-off piece inherits from its parent instead, so a mission's
 authored HP (E1M2 sets it per moving rock) carries down to the pieces.
 """
-# C twins (change both): size_hull with these two constants, piece_hull and
-# piece_mass are copied into native/src/host/rocks_native.cc THE BREAK-UP;
+# C twins (change both): size_hull with these two constants is copied into
+# native/src/host/rocks_native.cc THE BREAK-UP (with the piece hull and mass,
+# whose Python reference is tests/helpers/rock_stats_twins.py);
 # tests/unit/test_rock_breakup_twins.py fails when they differ.
 REF_RADIUS_GU = 0.8
 REF_HULL = 2500.0
@@ -19,14 +20,6 @@ def size_hull(r_gu: float) -> float:
 
 def size_mass(r_gu: float) -> float:
     return REF_MASS * (float(r_gu) / REF_RADIUS_GU) ** 3
-
-
-def piece_hull(parent_max: float, v_ratio: float) -> float:
-    return float(parent_max) * float(v_ratio) ** (2.0 / 3.0)
-
-
-def piece_mass(parent_mass: float, v_ratio: float) -> float:
-    return float(parent_mass) * float(v_ratio)
 
 
 def quantise_radius(r_gu: float) -> float:

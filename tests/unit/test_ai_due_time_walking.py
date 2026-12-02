@@ -17,6 +17,7 @@ A blanket every-N-ticks stride was tried first and rejected: it was faster but
 delayed nodes that WERE due, which measurably changed combat. The last test
 here is the shape of that regression.
 """
+import _dauntless_host as _h
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -232,7 +233,7 @@ def test_the_has_ai_row_flag_follows_every_ai_writer():
     ai_teardown.tear_down(ship)
     assert ship.GetAI() is None and _has_ai(ship) == 0
     ship.SetAI(PlainAI())
-    ship_death._mark_dead(ship)
+    _h.death_mark_dead(ship)
     assert ship.GetAI() is None and _has_ai(ship) == 0
     ship.SetAI(PlainAI())
     forget_row(ship)

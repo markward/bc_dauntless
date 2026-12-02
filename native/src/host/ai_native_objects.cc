@@ -282,8 +282,7 @@ int main_only(PyObject* self, const char* method) {
     if (main < 0) return -1;
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
-                 "%.200s.%s: an AI node or condition is written on the main thread "
-                 "only (the main thread); nothing was written",
+                 "%.200s.%s: off the main thread; nothing was written",
                  Py_TYPE(self)->tp_name, method);
     return -1;
 }
@@ -1262,11 +1261,9 @@ int member_write(PyObject* o, const Member& m, std::int64_t h, PyObject* v) {
 // ── The header's C API ──────────────────────────────────────────────────────
 
 std::int64_t node_handle(PyObject* o) { return native_base::handle_of(o, cb::Kind::AiNode); }
-cb::AiNodeRow* node_record(PyObject* o) { return checked_node(o); }
 std::int64_t condition_handle(PyObject* o) {
     return native_base::handle_of(o, cb::Kind::Condition);
 }
-cb::ConditionRow* condition_record(PyObject* o) { return checked_condition(o); }
 
 int member_get(PyObject* o, PyObject* name, PyObject** out) {
     *out = nullptr;

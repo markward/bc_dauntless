@@ -1,3 +1,11 @@
+> **Superseded in part (hygiene Task 5):** `part_severance.sever` / `damage_on` / `is_authored_mount` / `reset_ship` / `detached_parts`, `hull_breakup.part_at_rest_point` and `physical_parents.explicit_parent` / `is_missing` / `source_for` are deleted (slice 5L-5): the tests call the bindings `_dauntless_host.severance_sever` / `severance_damage_on` / `severance_is_authored_mount` / `severance_reset_ship` / `death_detached_parts`, `breakup_part_at_rest_point` and `art_explicit_parent` / `art_is_missing` / `art_source_for`.
+
+> **Superseded in part (hygiene Task 5):** `hull_wear.wear_for_hit` left the engine (slice 5L-3): it is `tests/helpers/hull_wear_twin.py`; the rule is `_dauntless_host.hit_present_wear_for_hit`.
+
+> **Superseded in part (hygiene Task 5):** `part_severance.ATTRIBUTION_MARGIN` is deleted (slice 5L-2): the margin is articulation_native.cc's `kAttributionMargin` (5.0).
+
+> **Superseded in part (hygiene Task 5):** `hull_breakup.kBreakupCheckInterval` is deleted (slice 5L-1): the throttle is `_dauntless_host.BREAKUP_CHECK_INTERVAL`.
+
 > **Superseded in part (hygiene Task 4):** `native_combat.push_posed_parts` is deleted (slice 4.3): the C pushes the pose table itself (part_slots.h); its binding is `_dauntless_host.part_push_posed`.
 
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** `host_io.model_nearest_part` (cited below) is gone: the nearest-part query is C only (`mesh_queries::nearest_part`).

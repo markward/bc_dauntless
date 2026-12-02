@@ -58,10 +58,6 @@ def _tactical_label() -> str:
         return "Tactical"
 
 
-# Convenience constant for callers/tests that want the headless label directly.
-TACTICAL_MENU_LABEL = "Tactical"
-
-
 # ── Event wiring ──────────────────────────────────────────────────────────────
 # ONE custom event type; a DISTINCT subevent int per command (kept stable so a
 # button built on an earlier tick still routes correctly).

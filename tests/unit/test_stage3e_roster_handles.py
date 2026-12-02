@@ -488,15 +488,15 @@ def test_each_index_handle_is_its_members_handle():
     a = _ship("A", pSet, (0.0, 0.0, 0.0))
     _ship("B", pSet, (1.0, 0.0, 0.0))
     want = [set_index._handle(o) for o in pSet._objects.values()]
-    assert set_index.handles(pSet) == want
+    assert _h.set_index_handles(pSet) == want
     assert -1 not in want
     h = _carried(a)
     _h.set_index_set_handle(a, h + 1)
     try:
-        assert set_index.handles(pSet) != want
+        assert _h.set_index_handles(pSet) != want
     finally:
         _h.set_index_set_handle(a, h)
-    assert set_index.handles(pSet) == want
+    assert _h.set_index_handles(pSet) == want
 
 
 # ── A mid-walk stop: the rescan and a collected ship ────────────────────────

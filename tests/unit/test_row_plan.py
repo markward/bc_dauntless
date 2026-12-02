@@ -103,7 +103,7 @@ class _Recorder:
 # its id (Task B6, native/src/host/ai_ids.h): an AI node's `ai_id_init` at
 # the end of ArtificialIntelligence.__init__ (the old _allocate_id's place,
 # spec §4.2 A3: id order unchanged); a condition's id inside its
-# `condition_init` (right after the row, ids.allocate_id's place); a
+# `condition_init` (right after the row, ids_allocate's place); a
 # ConditionScript's `condition_script_id_bind` after super().__init__ (the
 # old `_registry` store's place).
 # What the OLD (pre-A3) constructor chain assigned to a mirrored field, per
@@ -273,12 +273,11 @@ def test_a_built_trees_hook_kinds_and_flags_follow_its_instances(
     its `_instance`'s; a node's focus flags are its focus instance's and its
     script instance's presence and address its `_script_instance`'s."""
     import importlib
-    from engine.appc import ai_driver
     from tests.helpers import sdk_ai_world
     sdk_ai_world.retire_previous_side()
     (ours,), _target = sdk_ai_world.world()
     tree = importlib.import_module(module).CreateAI(ours, "Target")
-    ai_driver._activate_builder(tree)
+    _h.aitree_activate_builder(tree)
     nodes = tree.GetAllAIsInTree()
     conds = [c for n in nodes if isinstance(n, ConditionalAI)
              for c in n.GetConditions()]

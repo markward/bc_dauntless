@@ -11,6 +11,7 @@ its VFX once and never re-grows an AoE damage loop. Real ships and real
 headless instances (tests/helpers/damage_queue_rig.py): the native queue
 reads the ships' rows. The exact rows, chains and re-entrancy are R7's
 (tests/unit/test_damage_queue_vectors.py)."""
+import _dauntless_host as _h
 import pytest
 
 from engine.appc import shockwaves, warp_core_breach
@@ -89,7 +90,7 @@ def test_breach_radius_is_forty_gu():
 
 def test_detonate_spawns_one_shockwave_at_core_center(rig):
     src = rig.ship(2.0, 0.0, core=(0.0, 0.0, 0.0))
-    warp_core_breach.detonate(src)
+    _h.dq_breach_detonate(src)
     (shock,) = shockwaves.render_data()
     # Core at body origin on a ship at (2,0,0) -> world (2,0,0).
     assert shock["world_center"] == pytest.approx((2.0, 0.0, 0.0))
@@ -108,7 +109,7 @@ def test_detonate_no_longer_has_spawn_fireball():
 def test_detonate_lays_the_first_core_record(rig):
     src = rig.ship()
     iid = rig.realise(src)
-    warp_core_breach.detonate(src, ship_instances=rig.instances)
+    _h.dq_breach_detonate(src, ship_instances=rig.instances)
     assert [a[0] for a in rig.named("hull_damage_add")] == [iid]
     assert [w["next"] for w in warp_core_breach.growing()] == [1]
 
@@ -118,25 +119,17 @@ def _core(ship):
     return (p.x, p.y, p.z)
 
 
-def test_the_drain_runs_the_c_detonate_not_the_module_patch(rig, monkeypatch):
+def test_the_drain_runs_the_c_detonate(rig):
     """Option A (Ruling OVR-1; fix round 2 F4c): the native drain calls the
-    C detonate directly, so a patch of the module's ``detonate`` is not
-    called by it -- each armed ship still detonates, in drain order -- while
-    a Python caller of ``warp_core_breach.detonate`` reaches the patch."""
-    seen = []
-    monkeypatch.setattr(warp_core_breach, "detonate",
-                        lambda ship, ship_instances=None: seen.append(
-                            (ship, ship_instances)))
+    C detonate directly (it has no Python name since hygiene Task 5) --
+    each armed ship detonates, in drain order."""
     a, b = rig.ship(), rig.ship(5.0, 0.0)
     warp_core_breach.arm(a)
     warp_core_breach.arm(b)
     warp_core_breach.advance(0.0, ship_instances=rig.instances)
-    assert seen == []
     assert [s["world_center"] for s in shockwaves.render_data()] == [
         pytest.approx(_core(a)), pytest.approx(_core(b))]
     assert warp_core_breach.breached() == [a, b]
-    warp_core_breach.detonate(a, ship_instances=rig.instances)
-    assert seen == [(a, rig.instances)]
 
 
 def test_the_detonate_observer_stands_in_for_each_drain_detonation(rig):
@@ -144,7 +137,6 @@ def test_the_detonate_observer_stands_in_for_each_drain_detonation(rig):
     detonation is ``fn(ship, ship_instances, body)`` in place of the C
     detonate, in drain order; ``body(ship, ship_instances)`` runs the real
     one. Not calling it suppresses the detonation (an intercept)."""
-    import _dauntless_host as _h
     seen = []
 
     def observer(ship, ship_instances, body):

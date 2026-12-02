@@ -1,6 +1,7 @@
 # tests/unit/test_particles_sdk_unmodified.py
 """The SDK Effects.py smoke factories must run UNMODIFIED against our real
 controller and register a controller with the SDK's exact recipe."""
+import _dauntless_host as _h
 import App
 from engine.appc import particles as P
 
@@ -12,7 +13,7 @@ def test_create_smoke_high_builds_real_controller():
     # fLife arg is accepted but CreateSmokeHigh sets emit life internally
     action = Effects.CreateSmokeHigh(2.0, 1.5, 0.6, pEmitFrom, None, None, object())
     action.Start()
-    assert P.active_count() == 1
+    assert _h.particles_active_count() == 1
     from engine.appc.particles import AnimTSParticleController
     ctrl = P.active()[0]
     assert isinstance(ctrl, AnimTSParticleController)
@@ -32,7 +33,7 @@ def test_create_debris_smoke_builds_real_controller():
     pEffectRoot = object()
     action = Effects.CreateDebrisSmoke(5.0, 0.8, pEmitFrom, 0, pEffectRoot)
     action.Start()
-    assert P.active_count() == 1
+    assert _h.particles_active_count() == 1
     from engine.appc.particles import AnimTSParticleController
     ctrl = P.active()[0]
     assert isinstance(ctrl, AnimTSParticleController)

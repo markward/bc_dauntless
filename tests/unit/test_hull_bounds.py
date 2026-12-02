@@ -9,12 +9,10 @@ them) is engine/appc/hull_bounds.py's module docstring.
 """
 import pytest
 
-from engine.appc.hull_bounds import (
-    cache_hull_bound_spheres,
-    hull_spheres_world,
-)
+from engine.appc.hull_bounds import cache_hull_bound_spheres
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
+from tests.helpers.hull_bounds_twins import hull_spheres_near, hull_spheres_world
 
 
 def _ship_with_pieces(pieces):
@@ -111,8 +109,6 @@ def _spread_ship():
 
 
 def test_near_returns_only_pieces_within_reach_of_the_query():
-    from engine.appc.hull_bounds import hull_spheres_near
-
     ship = _spread_ship()
     near = hull_spheres_near(ship, TGPoint3(0.0, 0.0, 0.0), 50.0)
 
@@ -122,8 +118,6 @@ def test_near_returns_only_pieces_within_reach_of_the_query():
 def test_near_reaches_a_piece_whose_own_radius_spans_the_gap():
     """The query radius and the PIECE radius both count — a piece 1000 out with
     a 100 radius is touched by a query 950 out with a 50 radius."""
-    from engine.appc.hull_bounds import hull_spheres_near
-
     ship = _spread_ship()
     near = hull_spheres_near(ship, TGPoint3(950.0, 0.0, 0.0), 50.0)
 
@@ -135,8 +129,6 @@ def test_near_agrees_exactly_with_filtering_the_full_set():
     it the slow way. Checked on a ROTATED, SCALED, TRANSLATED ship because the
     fast path skips the per-piece matrix multiply that the slow path does — the
     one place the two could diverge."""
-    from engine.appc.hull_bounds import hull_spheres_near
-
     ship = _spread_ship()
     ship.SetTranslateXYZ(500.0, -300.0, 40.0)
     ship.AlignToVectors(TGPoint3(-1.0, 0.0, 0.0), TGPoint3(0.0, 0.0, 1.0))
@@ -158,6 +150,4 @@ def test_near_agrees_exactly_with_filtering_the_full_set():
 
 
 def test_near_yields_nothing_for_a_ship_with_no_pieces():
-    from engine.appc.hull_bounds import hull_spheres_near
-
     assert hull_spheres_near(ShipClass(), TGPoint3(0.0, 0.0, 0.0), 1e9) == []

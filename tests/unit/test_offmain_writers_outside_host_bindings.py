@@ -23,7 +23,8 @@ from tests.helpers import main_thread
 
 def _refused(monkeypatch, door, call, readback, message=None):
     """`call()` off the main thread: RuntimeError led by `door` (and
-    `message`, default the shared "off the main thread"), `readback()`
+    `message`, default the one shape's "off the main thread; nothing was
+    written"), `readback()`
     unchanged; then on the main thread `call()` lands: `readback()`
     moves."""
     before = readback()
@@ -31,7 +32,7 @@ def _refused(monkeypatch, door, call, readback, message=None):
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError) as e:
             call()
-    want = "%s: %s" % (door, message or "off the main thread (the main thread)")
+    want = "%s: %s" % (door, message or "off the main thread; nothing was written")
     assert str(e.value).startswith(want), e.value
     assert readback() == before, door
     call()                                        # the main thread: it lands
@@ -40,7 +41,7 @@ def _refused(monkeypatch, door, call, readback, message=None):
 
 # ── the articulation attribution seams (articulation_native.cc) ────────────
 
-_ART = "articulation's state is written on the main thread only"
+_ART = "off the main thread; nothing was written"
 
 
 def test_the_attribution_seams_refuse_off_the_main_thread_first(monkeypatch):
@@ -257,12 +258,12 @@ def test_the_rock_conversion_refuses_off_the_main_thread_first(monkeypatch):
     _refused(monkeypatch, "ship_maybe_become_rock",
              lambda: _h.ship_maybe_become_rock(ship),
              lambda: _h.object_is_rock(ship),
-             "off the main thread (the main thread); nothing was written")
+             "off the main thread; nothing was written")
 
 
 # ── the helm (ship_motion_native.cc) ────────────────────────────────────────
 
-_RECORD = "an object's record is written on the main thread only"
+_RECORD = "off the main thread; nothing was written"
 
 class _Num:
     """A number whose conversion is seen."""
@@ -402,7 +403,7 @@ def test_the_watcher_raw_write_refuses_off_the_main_thread_first(monkeypatch):
     _refused(monkeypatch, "FloatRangeWatcher.watcher_set_members",
              lambda: _h.watcher_set_members(w, value=9.0),
              lambda: _h.watcher_members(w)["value"],
-             "a watcher is written on the main thread only")
+             "off the main thread; nothing was written")
     with monkeypatch.context() as mp:
         main_thread.off_main(mp)
         with pytest.raises(RuntimeError, match="main thread"):

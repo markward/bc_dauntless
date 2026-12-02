@@ -9,8 +9,10 @@
 // answers. The two keys and the inline count() on each moved here whole,
 // unchanged (an inline function is defined where it is called); counts()
 // and native_counts() hold the one set of counters, defined in
-// k1_session_bindings.cc. File-private in host_bindings.cc until the Task 3
-// split; external now (Task 5 narrows it).
+// k1_session_bindings.cc. File-private in host_bindings.cc before Task 3 (an
+// earlier slice of the split made it global there, then slice 3.8 moved it
+// here); external, on purpose: another file uses each name declared here
+// (Task 5 slice 5O made the family's other names file-private).
 #pragma once
 
 #include <cstddef>

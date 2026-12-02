@@ -134,7 +134,8 @@ std::vector<SnapshotFailure> CollisionStep::begin(
     std::vector<SnapshotFailure> failed;
     if (!resolve_pairs) return failed;   // disable_collisions_active()
 
-    // The bodies of the entries whose _collisions_enabled twin holds. A
+    // The bodies of the entries whose collisions-on flag holds and that
+    // are not warping (tests/helpers/collision_twins.py). A
     // body the snapshot cannot take is left out of the frame (decision
     // J-6): the frame goes on without it.
     const CollCtx c{m_, cs_, k_, npc_shields_off_, player_};

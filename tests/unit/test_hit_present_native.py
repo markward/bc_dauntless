@@ -53,10 +53,13 @@ from engine.appc import (hit_feedback, hull_breakup, hull_hit_smoke,  # noqa: E4
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers import contract_vectors as cv  # noqa: E402
+from tests.helpers.effect_operands import (  # noqa: E402
+    hit_present_operands as _operands)
 from tests.helpers import game_clock  # noqa: E402
 from tests.helpers import part_check  # noqa: E402
 from tests.helpers import hit_present_corpus as corpus  # noqa: E402
 from tests.helpers import presentation_observer  # noqa: E402
+from tests.helpers.hull_wear_twin import wear_for_hit  # noqa: E402
 
 
 #: The R9 corpus' World, nothing spied (hit_present_corpus.world).
@@ -102,12 +105,12 @@ def test_a_hit_with_no_gate_open_enters_no_python(monkeypatch, weapon):
         monkeypatch.setattr(hit_feedback, "_play_audio",
                             lambda *a: played.append(a))
         game_clock.set_time(1.0)
-        eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(
+        _h.combat_effect_post(eq.HIT_PRESENT, *_operands(
             **_hit(w, "F", "hull", weapon)))
         first = _python_calls(eq.boundary)
         assert "<lambda>" in first, first     # the audio edge's callout
         game_clock.set_time(1.05)
-        eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(
+        _h.combat_effect_post(eq.HIT_PRESENT, *_operands(
             **_hit(w, "F", "hull", weapon)))
         second = _python_calls(eq.boundary)
         assert second == [], second
@@ -205,11 +208,11 @@ def test_severance_is_the_c_record_hit_not_the_module_patch(monkeypatch):
         art_members.put(ship, poses={})
         monkeypatch.setattr(part_severance, "record_hit",
                             lambda *a, **k: patched.append(a))
-        before = part_severance.damage_on(ship, "left wing01")
+        before = _h.severance_damage_on(ship, "left wing01")
         game_clock.set_time(2.0)
         _deliver(_hit(w, "E", "hull_big", "torpedo", point=(0.8, 0.0, -0.4)))
         assert patched == []
-        assert part_severance.damage_on(ship, "left wing01") == (
+        assert _h.severance_damage_on(ship, "left wing01") == (
             pytest.approx(before + 120.0))
         part_severance.record_hit(ship, None, (80.0, 0.0, -40.0), 1.0)
         assert patched == [(ship, None, (80.0, 0.0, -40.0), 1.0)]
@@ -237,7 +240,7 @@ def test_a_bad_instance_keeps_the_old_swallow_scope(monkeypatch):
         _deliver(_hit(w, "P", "hull", "torpedo"))
         assert logged == [("hit_feedback.dispatch", "TypeError")]
         assert events == ["hit_present", "hit_present_done"], events
-        assert camera_shake.get_energy() == 0.0
+        assert _h.camera_shake_energy() == 0.0
         del events[:], logged[:]
         _deliver(_hit(w, "P", "hull_big", "torpedo"))
         assert logged == [("hit_feedback.dispatch", "TypeError")]
@@ -248,7 +251,7 @@ def test_a_bad_instance_keeps_the_old_swallow_scope(monkeypatch):
         _deliver(_hit(w, "P", "hull_big", "torpedo", normal=None))
         assert logged == []
         assert events == ["hit_present", "hit_vfx", "audio", "hit_present_done"]
-        assert camera_shake.get_energy() > 0.0
+        assert _h.camera_shake_energy() > 0.0
 
 
 def test_a_raising_callout_ends_the_body_but_not_the_drain(monkeypatch):
@@ -278,7 +281,7 @@ def test_a_raising_callout_ends_the_body_but_not_the_drain(monkeypatch):
         assert patched == []
         assert "hit_vfx" in events and events[-1] == "hit_present_done"
         assert "damage_decal_add" not in events
-        assert camera_shake.get_energy() == 0.0
+        assert _h.camera_shake_energy() == 0.0
 
 
 # ── The VIEW shift (the deleted _mesh_xyz) ───────────────────────────────────
@@ -372,13 +375,13 @@ def test_drain_keeps_insertion_order(monkeypatch):
 def test_the_developer_wear_knobs_are_read_at_use(monkeypatch):
     """hull_wear.PHASER_RATE / COLLISION_MIN_HULL_DAMAGE (Developer Options
     -> Hull damage) are read from the module at each hit, never pushed."""
-    assert hull_wear.wear_for_hit("phaser", 50.0) == pytest.approx(0.1)
+    assert wear_for_hit("phaser", 50.0) == pytest.approx(0.1)
     monkeypatch.setattr(hull_wear, "PHASER_RATE", 2.0)
-    assert hull_wear.wear_for_hit("phaser", 50.0) == pytest.approx(0.2)
-    assert hull_wear.wear_for_hit("collision", 150.0, 1.0) == pytest.approx(
+    assert wear_for_hit("phaser", 50.0) == pytest.approx(0.2)
+    assert wear_for_hit("collision", 150.0, 1.0) == pytest.approx(
         0.3)
     monkeypatch.setattr(hull_wear, "COLLISION_MIN_HULL_DAMAGE", 200.0)
-    assert hull_wear.wear_for_hit("collision", 150.0, 1.0) == 0.0
+    assert wear_for_hit("collision", 150.0, 1.0) == 0.0
 
 
 # ── The throttles ────────────────────────────────────────────────────────────
@@ -540,8 +543,8 @@ def test_an_empty_flush_after_a_reset_in_a_delivery_drops_the_errors(
             return None
         return NotImplemented
     stub_every_delivery(monkeypatch, stub)
-    eq.post(eq.FIRE_SOUND, None)
-    eq.post(eq.LOOP_STOP, None)
+    _h.combat_effect_post(eq.FIRE_SOUND, None)
+    _h.combat_effect_post(eq.LOOP_STOP, None)
     eq.flush()                          # no stale error raised
     assert _h.effect_drain_state()["errors"] == 0
     nc.reset()

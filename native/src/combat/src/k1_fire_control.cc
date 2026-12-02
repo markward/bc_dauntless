@@ -17,7 +17,6 @@
 #include "dauntless/combat/k1_fire_control.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <iterator>
 #include <limits>
@@ -796,14 +795,16 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
     if (kind == kPulseSystem && !any_alive) return K1NoFire::PulseShipTarget;
 
     // GetFiringChains: the property (None reads []); group ids >= 0 (a
-    // negative id raises in IsMemberOfGroup's shift). Chains the row could
-    // not hold (chains_ok 0, stored empty; Stage 3e, our design): no fire.
-    // Checked here only: no Python runs inside a session, so neither flag
-    // can change before active_chain_groups / the group mask read them.
+    // negative id raises in IsMemberOfGroup's shift). (A chains_ok 0 refusal
+    // stood here until Task 5 slice 5G: every template's record has
+    // chains_ok 1 -- fresh() and the chain setter write it, nothing else
+    // does -- so it never fired. The flag and K1NoFire::PropertyValue stay:
+    // the weapons' groups_ok still refuses, and recorders keep their keys.)
+    // Checked here only: no Python runs inside a session, so the flag
+    // cannot change before the group mask reads it.
     if (s->_property != -1) {
         const PropertyRecord* p = m_.property(s->_property);
         if (!p) return K1NoFire::StaleRow;
-        if (p->chains_ok != 1) return K1NoFire::PropertyValue;
         for (const auto& chain : p->_firing_chains)
             for (const int64_t g : chain)
                 if (g < 0) return K1NoFire::Structure;
@@ -1257,7 +1258,7 @@ std::optional<Walker::LaunchPlan> Walker::plan_launch(int64_t tube,
         // ammo = parent.GetCurrentAmmoType(); its script's module. With no
         // ammo type, `parent.GetProperty().GetTorpedoScript(0)`: the slot-0
         // script's launch, cached on the property's row (THE SDK ROUTES,
-        // M8.2; native_combat.push_slot0_launch), and no debit.
+        // M8.2; launch_cache.h push_slot0), and no debit.
         const int64_t ammo_h = current_ammo_handle(m_, sys);
         int64_t state = 0;
         double speed = 0.0;

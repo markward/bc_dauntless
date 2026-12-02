@@ -10,6 +10,7 @@ import random
 
 import pytest
 
+import _dauntless_host as _h
 from engine.systems import shuttle_service as ss
 
 
@@ -97,7 +98,7 @@ def test_radial_is_the_pythons_bit_for_bit(seed):
     for _ in range(3000):
         rot = _Rot([_point(rng), _point(rng), _point(rng)])
         ship, dock = _Obj(_point(rng)), _Obj(_point(rng), rot)
-        got = ss._radial(ship, dock)
+        got = _h.shuttle_radial(ship, dock)
         assert type(got) is tuple and got == _radial(ship, dock)
 
 
@@ -107,11 +108,11 @@ def test_turned_is_the_pythons_bit_for_bit(seed):
     for _ in range(5000):
         a = (_num(rng), _num(rng), _num(rng))
         b = (_num(rng), _num(rng), _num(rng))
-        assert ss._turned(a, b) == _turned(a, b)
+        assert _h.shuttle_turned(a, b) == _turned(a, b)
     # Unit directions a small turn apart: the CircleObject case.
     for _ in range(2000):
         t = rng.uniform(-math.pi, math.pi)
         dt = rng.uniform(-0.05, 0.05)
         a = (math.cos(t), math.sin(t), rng.uniform(-0.2, 0.2))
         b = (math.cos(t + dt), math.sin(t + dt), a[2] + rng.uniform(-1e-3, 1e-3))
-        assert ss._turned(a, b) == _turned(a, b)
+        assert _h.shuttle_turned(a, b) == _turned(a, b)

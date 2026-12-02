@@ -268,13 +268,7 @@ PyObject* drain(PyObject*, PyObject*) {
     // the queues and runs their deliveries (SDK Python) on the calling
     // thread, so off the main thread it REFUSES (not combat_drain's quiet
     // return: GameLoop.tick, its one caller, is the main thread's).
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return nullptr;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "tickq_drain: off the main thread (the main thread)");
-        return nullptr;
-    }
+    if (store_offmain::check_main("tickq_drain") < 0) return nullptr;
     if (drain_alerts() < 0 || drain_groups() < 0 || drain_conditions() < 0)
         return nullptr;
     Py_RETURN_NONE;

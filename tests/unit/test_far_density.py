@@ -5,6 +5,18 @@ import pytest
 from engine.rocks import density, far_dials, field_table
 
 
+def large_ramp(a: float, lo: float, hi: float) -> float:
+    """renderer::rockfield::large_ramp's Python reference (moved here out of
+    engine/rocks/density.py, hygiene Task 5 slice 5L-4; the C is gtested in
+    native/tests/renderer/rock_near_test.cc): 0 for a <= lo, 1 for a >= hi,
+    linear between; hi <= lo is a step at lo (rock-promotion spec P2)."""
+    if not a > lo:
+        return 0.0
+    if not hi > lo or a >= hi:
+        return 1.0
+    return (a - lo) / (hi - lo)
+
+
 def test_vesuvi_has_one_belt_centred_on_its_star():
     (s,) = density.sources_for_system("Vesuvi")
     assert s.frame == "Vesuvi"
@@ -214,12 +226,14 @@ def test_profile_belt_carries_belt_noise_dials():
 @pytest.mark.parametrize("a,expected", [
     (0.0, 0.0), (0.5, 0.0), (0.75, 0.5), (1.0, 1.0), (2.0, 1.0)])
 def test_large_ramp_matches_the_native_rule(a, expected):
-    assert density.large_ramp(a, 0.5, 1.0) == pytest.approx(expected)
+    """Runs the test-local reference above; the native rule itself is held
+    to the same points by native/tests/renderer/rock_near_test.cc."""
+    assert large_ramp(a, 0.5, 1.0) == pytest.approx(expected)
 
 
 def test_large_ramp_step_when_hi_not_above_lo():
-    assert density.large_ramp(0.5, 0.5, 0.5) == 0.0
-    assert density.large_ramp(0.51, 0.5, 0.5) == 1.0
+    assert large_ramp(0.5, 0.5, 0.5) == 0.0
+    assert large_ramp(0.51, 0.5, 0.5) == 1.0
 
 
 def test_vesuvi_band_is_exactly_the_ramp_floor():
@@ -229,4 +243,4 @@ def test_vesuvi_band_is_exactly_the_ramp_floor():
     assert s is not None
     for r in (230000.0, 280000.0, 327000.0):
         a = density.evaluate(s, (r, 0.0, 0.0))
-        assert density.large_ramp(a, 0.5, 1.0) == 0.0
+        assert large_ramp(a, 0.5, 1.0) == 0.0

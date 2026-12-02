@@ -773,7 +773,9 @@ TEST(TorpedoTable, VisualSurvivesCompaction) {
     EXPECT_THROW(t.set_visual(hs[0], v), std::invalid_argument);
 }
 
-TEST(TorpedoTable, FieldsAndUnrepresentable) {
+// (Its unrepresentable half went in Task 5 slice 5G with the row's bits:
+// no writer set them.)
+TEST(TorpedoTable, Fields) {
     TorpedoTable t;
     int64_t h = t.add(5, 6);
     t.set_f(h, TorpField::_ttl, 12.5);
@@ -782,10 +784,8 @@ TEST(TorpedoTable, FieldsAndUnrepresentable) {
     EXPECT_EQ(r->ttl, 12.5);
     EXPECT_TRUE(r->last_seen_set);
     EXPECT_EQ(r->last_seen, (Vec3{1, 2, 3}));
-    t.set_unrepresentable(h, TorpField::_ttl);
-    EXPECT_NE(r->unrepresentable, 0u);
-    t.set_f(h, TorpField::_ttl, 1.0);      // a good push clears the flag
-    EXPECT_EQ(r->unrepresentable, 0u);
+    t.set_f(h, TorpField::_ttl, 1.0);
+    EXPECT_EQ(r->ttl, 1.0);
     t.set_v(h, TorpField::_last_seen_target_pos, false, {0, 0, 0});
     EXPECT_FALSE(r->last_seen_set);
     EXPECT_THROW(t.set_f(h, TorpField::_velocity, 1.0), std::invalid_argument);
@@ -1244,9 +1244,9 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     EXPECT_TRUE(f.m.object(o2)->_speed_setpoint.empty());
 }
 
-// A point-or-none vector: 0 doubles is None (state 0), 3 a TGPoint3 (1), 4
-// a value the mirror cannot hold (2, the vector zero). get_fv reads back what
-// was set; the state is read-only except through set_fv.
+// A point-or-none vector: 0 doubles is None (state 0), 3 a TGPoint3 (1).
+// get_fv reads back what was set; the state is read-only except through
+// set_fv.
 TEST(Mirror, PointOrNoneState) {
     Fixture f;
     int64_t o = f.m.register_row(Kind::Object);
@@ -1257,8 +1257,6 @@ TEST(Mirror, PointOrNoneState) {
         EXPECT_TRUE(f.m.get_fv(o, v).empty());
         f.m.set_fv(o, v, {1.0, -0.0, 2.0});
         EXPECT_TRUE(same_bits(f.m.get_fv(o, v), {1.0, -0.0, 2.0}));
-        f.m.set_fv(o, v, {0.0, 0.0, 0.0, 0.0});
-        EXPECT_EQ(f.m.get_fv(o, v), (std::vector<double>{0, 0, 0, 0}));
         f.m.set_fv(o, v, {});
         EXPECT_TRUE(f.m.get_fv(o, v).empty());
         EXPECT_THROW(f.m.set_fv(o, v, {1.0, 2.0}), std::invalid_argument);
@@ -1266,9 +1264,6 @@ TEST(Mirror, PointOrNoneState) {
     f.m.set_fv(o, Field::_drift_velocity, {3.0, 4.0, 5.0});
     EXPECT_EQ(r->_drift_velocity_state, 1);
     EXPECT_EQ(f.m.get_i(o, Field::_drift_velocity_state), 1);
-    f.m.set_fv(o, Field::_drift_velocity, {9.0, 9.0, 9.0, 9.0});
-    EXPECT_EQ(r->_drift_velocity_state, 2);
-    EXPECT_EQ(r->_drift_velocity, (Vec3{0, 0, 0}));
     f.m.set_fv(o, Field::_drift_velocity, {});
     EXPECT_EQ(r->_drift_velocity_state, 0);
     EXPECT_EQ(r->_drift_velocity, (Vec3{0, 0, 0}));

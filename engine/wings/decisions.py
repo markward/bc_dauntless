@@ -3,7 +3,7 @@ import copy
 import dataclasses
 import math
 from dataclasses import dataclass, field
-from typing import Optional, Protocol
+from typing import Optional
 
 from engine.wings import allies as _allies
 from engine.wings import assess, attack, dials, protect
@@ -88,14 +88,6 @@ class Choice:
     hold_point: Optional[tuple] = None
     hold_kind: Optional[str] = None
     ally: Optional[str] = None
-
-
-class Decision(Protocol):
-    name: str
-
-    def score(self, ctx: Context) -> float: ...
-
-    def choose(self, ctx: Context) -> Choice: ...
 
 
 def _memo(ctx, kind, inputs, compute):
@@ -745,6 +737,9 @@ _registry: list = _stock()
 
 
 def register(decision) -> None:
+    """Add `decision` to the brain's registry; one with the same `name`
+    replaces the entry. A decision has a `name` (str), `score(ctx)` (a
+    float for a Context) and `choose(ctx)` (the Choice it makes)."""
     for i, d in enumerate(_registry):
         if d.name == decision.name:
             _registry[i] = decision

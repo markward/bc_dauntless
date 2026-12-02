@@ -356,12 +356,11 @@ def test_a_part_already_posed_at_spawn_is_sent_posed():
 
 
 def test_lights_on_a_severed_part_are_dropped():
-    from engine.appc import part_severance
     r = _FakeRenderer()
     ship = _RiggedShip([_WING_LIGHT, _BODY_LIGHT])
     s = _Session({ship: 14})
     host_loop._register_running_lights(r, s, ship, 14)
-    part_severance.detached_parts(ship).add("left wing")
+    _h.death_detached_parts(ship).add("left wing")
     host_loop._push_running_lights(r, s)
     assert _sent_positions(r, 14) == [pytest.approx(_BODY_LIGHT)]
 

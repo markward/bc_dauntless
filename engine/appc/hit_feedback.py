@@ -13,8 +13,9 @@ module keeps what stays Python:
   (``_install_native``); a change here needs no rebuild, only a reload;
 - ``_play_audio``, the audio callout (the SDK sound picker, in the
   presentation scope), called on an audio edge;
-- ``classify`` / ``spark_params`` / ``shield_impact_intensity``: the native
-  body's own rules as bindings (one rule, one place);
+- ``shield_impact_intensity``: the native body's own rule as a binding (one
+  rule, one place; its classify and spark rules are the bindings
+  ``_dauntless_host.hit_present_classify`` / ``hit_present_spark_params``);
 - ``reset_audio_throttle``: the edge's stamps, cleared at a view-mode change
   and a mission swap.
 
@@ -121,13 +122,6 @@ _SPARK_BASE_COUNT = {SPARK_KIND_PHASER: 6, SPARK_KIND_TORPEDO: 12,
 _SPARK_CRITICAL_MULT = 1.5
 
 
-def spark_params(*, weapon_type, severity, absorbed_hull):
-    """Return (spark_count, spark_kind). count == 0 means no burst: the
-    native body's rule (hit_present.h). `severity` is a Severity."""
-    return _h.hit_present_spark_params(weapon_type == "phaser", int(severity),
-                                       float(absorbed_hull))
-
-
 # Decal-emission throttle. A continuous phaser beam ticks ~60x/s; emitting a
 # decal every tick saturates the 24-slot per-instance ring, so decals are
 # FIFO-evicted within ~0.3 s -- before they can cool over T_GLOW. Cap to a few
@@ -139,17 +133,6 @@ DECAL_EMIT_INTERVAL = 0.2  # game-time seconds between decals per (ship, class)
 def reset_decal_throttle() -> None:
     """Clear the decal throttle's stamps (a mission swap, tests)."""
     _h.hit_present_reset_decals()
-
-
-def classify(*, absorbed_shields: float, absorbed_subsystem: float,
-             absorbed_hull: float, sub_transition,
-             subsystem, hull) -> Severity:
-    """The native body's classify (hit_present.h): any transition given
-    counts (the body reads HIT_PRESENT's code, nonzero for one)."""
-    return Severity(_h.hit_present_classify(
-        0 if sub_transition is None else 1, subsystem, hull,
-        float(absorbed_shields), float(absorbed_subsystem),
-        float(absorbed_hull)))
 
 
 # Per-(ship, severity) audio edge-trigger (native: hit_present.h).

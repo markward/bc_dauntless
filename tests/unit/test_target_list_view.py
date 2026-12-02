@@ -3,6 +3,7 @@ import App
 from engine.appc.ships import ShipClass
 from engine.appc.perception import Contact
 from tests.helpers.native_push import setattr_pushed
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 def _listed(*ships):
@@ -555,7 +556,7 @@ def test_destroyed_ship_lingers_in_list_then_drops_after_removal():
         assert "Doomed" in [r["name"] for r in state["rows"]]   # listed as a wreck
 
         # Run out the throes -> hulk -> no longer a wreck (V7: same sample).
-        ship_death.advance(ship_death.MAX_THROES_DURATION)
+        ship_death.advance(MAX_THROES_DURATION)
         assert ship_death.is_targetable_wreck(wreck) is False
         _pump(target_menu, player)
         state2 = json.loads(view.render_payload()[len("setTargetList("):-2])

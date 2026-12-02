@@ -3,6 +3,7 @@
 through it; a load that names the episode already current is a no-op (E5M4:
 MissionWin -> LoadEpisode(Episode6), then the warp names Episode6 too)."""
 import App
+import _dauntless_host as _h
 from engine.appc import warp
 from engine.appc.actions import TGAction
 from engine.appc.sets import SetClass_Create
@@ -63,7 +64,7 @@ def _player_warp(monkeypatch, player, dest_set, queues, **names):
     src.AddObjectToSet(player, player.GetName())
     seq = warp.WarpSequence_Create(player, "Systems.Fake." + dest_set, 0.0,
                                    None, queues=queues, **names)
-    return seq, warp._T_ALIGN_MIN + warp._T_BASE
+    return seq, _h.WARP_T_ALIGN_MIN + warp._T_BASE
 
 
 def _mission_creating(set_name, tag="New.Initialize"):

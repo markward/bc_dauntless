@@ -71,8 +71,9 @@ struct TorpedoLightOut {
 // An item is one torpedo: its descriptor AND its light. The reasons:
 //   Rows             entries of projectiles._active with no live row (the
 //                    count is the difference from ctx.expected_rows)
-//   Unrepresentable  a row whose _age / _velocity / _containing_set the row
-//                    could not hold
+//   Unrepresentable  never counted since Task 5 slice 5G (the row's
+//                    unrepresentable bits went: no writer set them); the
+//                    key stays (CC-6)
 //   NoVisual         a row with no visual record (every Torpedo has one
 //                    from Torpedo.__init__; Create*Model replaces it)
 //   Transform        a dead or missing transform slot

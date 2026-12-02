@@ -15,7 +15,8 @@
 // Their owner stays the renderer host, host_bindings.cc.
 //
 // Global: file-private in host_bindings.cc until the Task 3 split; external
-// now (Task 5 narrows it).
+// since, on purpose: another file uses each name declared here (Task 5 slice
+// 5O kept it all).
 //
 // Declarations only, no inline or template body.
 #pragma once

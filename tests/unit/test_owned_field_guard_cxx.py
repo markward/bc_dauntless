@@ -88,7 +88,7 @@ SHIP_ALLOWED = {
         ("_current_speed", 1), ("_turn_goal", 1),
         ("_turn_goal_owns_setpoint", 1))},
     ("ship_motion_native.cc", "_target_angular_velocity_setpoint"): (
-        3, _MOTION_ROW + "; row_point's unrepresentable TypeError name (x2)"),
+        1, _MOTION_ROW),
     ("ship_motion_native.cc", "_speed_setpoint"): (
         3, _MOTION_ROW + "; setter_refusals()'s counter key for an inexact "
            "setpoint frame (refusals::count; checkpoint A sweep R-t14-4) "
@@ -97,21 +97,16 @@ SHIP_ALLOWED = {
         2, "need_row's method name in its RuntimeError (a ship with no "
            "native record): never an attribute or dict lookup"),
     # T20 slice 20-M2: the five motion names whose owned descriptors it
-    # deleted. The owner's test-only member names, the label of a point
-    # member's unrepresentable TypeError (row_point; point_member) and the
-    # unset body rate's AttributeError name.
+    # deleted. The owner's test-only member names and the unset body rate's
+    # AttributeError name. (Hygiene Task 5 slice 5T: row_point's
+    # unrepresentable TypeError and its labels left with the state.)
     **{("ship_motion_native.cc", name): (n, _MOTION_ROW) for name, n in (
         ("_motion_vel", 1), ("_acceleration", 1))},
     ("ship_motion_native.cc", "_current_angular_velocity"): (
-        5, _MOTION_ROW + "; read_cav's and point_member's label for "
-           "row_point's unrepresentable TypeError (x2); the AttributeError "
-           "name of an unset body rate (begin_turn_goal, body_rate) (x2)"),
-    ("ship_motion_native.cc", "_drift_velocity"): (
-        3, _MOTION_ROW + "; read_drift's and point_member's label for "
-           "row_point's unrepresentable TypeError (x2)"),
-    ("ship_motion_native.cc", "_target_angular_velocity_fraction"): (
-        2, _MOTION_ROW + "; point_member's label for row_point's "
-           "unrepresentable TypeError (x1)"),
+        3, _MOTION_ROW + "; the AttributeError name of an unset body rate "
+           "(begin_turn_goal, body_rate) (x2)"),
+    ("ship_motion_native.cc", "_drift_velocity"): (1, _MOTION_ROW),
+    ("ship_motion_native.cc", "_target_angular_velocity_fraction"): (1, _MOTION_ROW),
     ("travel_native.cc", "_motion_vel"): (
         1, "need_row's method name in its RuntimeError (a ship with no "
            "native record): never an attribute or dict lookup"),

@@ -1,4 +1,5 @@
 # tests/unit/test_particles_registry.py
+import _dauntless_host as _h
 from engine.appc import particles as P
 from engine.appc.particles import AnimTSParticleController
 
@@ -15,11 +16,11 @@ def test_effect_action_start_registers_stop_deregisters():
     P.reset()
     c = _smoke()
     action = P.EffectAction_Create(c)
-    assert P.active_count() == 0
+    assert _h.particles_active_count() == 0
     action.Start()
-    assert P.active_count() == 1
+    assert _h.particles_active_count() == 1
     action.Stop()
-    assert P.active_count() == 0
+    assert _h.particles_active_count() == 0
 
 
 def test_advance_ages_and_prunes_after_lifetime_and_death():
@@ -27,11 +28,11 @@ def test_advance_ages_and_prunes_after_lifetime_and_death():
     c = _smoke(life=1.0, eff=2.0)
     P.EffectAction_Create(c).Start()
     P.advance(1.0)
-    assert P.active_count() == 1 and c._effect_age == 1.0
+    assert _h.particles_active_count() == 1 and c._effect_age == 1.0
     P.advance(1.5)   # age 2.5 > EffectLifeTime 2.0 but particles live to 3.0
-    assert P.active_count() == 1
+    assert _h.particles_active_count() == 1
     P.advance(1.0)   # age 3.5 > 3.0 => pruned
-    assert P.active_count() == 0
+    assert _h.particles_active_count() == 0
 
 
 def test_snapshot_unattached_emits_world_descriptor():
@@ -40,7 +41,7 @@ def test_snapshot_unattached_emits_world_descriptor():
     c.SetEmitPositionAndDirection((1.0, 2.0, 3.0), (0.0, -1.0, 0.0))
     P.EffectAction_Create(c).Start()
     P.advance(0.1)
-    descs = P.snapshot_descriptors()
+    descs = _h.particles_snapshot()
     assert len(descs) == 1
     d = descs[0]
     assert d["instance_id"] is None
@@ -72,7 +73,7 @@ def test_snapshot_attached_uses_resolver():
         c.SetEmitPositionAndDirection((0.0, 1.0, 0.0), (0.0, -1.0, 0.0))
         P.EffectAction_Create(c).Start()
         P.advance(0.1)
-        d = P.snapshot_descriptors()[0]
+        d = _h.particles_snapshot()[0]
     finally:
         P.reset()
         fake_instances.make({})
@@ -89,7 +90,7 @@ def test_explosion_a_color_keys_get_brightness_boost():
     c.CreateTarget("data/Textures/Effects/ExplosionA.tga")
     c.AddColorKey(0.0, 1.0, 0.5, 0.25)
     P.EffectAction_Create(c).Start()
-    d = P.snapshot_descriptors()[0]
+    d = _h.particles_snapshot()[0]
     assert d["color_keys"] == [(0.0, 2.0, 1.0, 0.5)]
     assert c._color_keys == [(0.0, 1.0, 0.5, 0.25)]  # stored keys untouched
 
@@ -99,13 +100,13 @@ def test_non_boosted_texture_color_keys_pass_through():
     c = _smoke()   # ExplosionB — not in the brightness table
     c.AddColorKey(0.0, 1.0, 0.5, 0.25)
     P.EffectAction_Create(c).Start()
-    d = P.snapshot_descriptors()[0]
+    d = _h.particles_snapshot()[0]
     assert d["color_keys"] == [(0.0, 1.0, 0.5, 0.25)]
 
 
 def test_reset_clears_active():
     P.reset()
     P.EffectAction_Create(_smoke()).Start()
-    assert P.active_count() == 1
+    assert _h.particles_active_count() == 1
     P.reset()
-    assert P.active_count() == 0
+    assert _h.particles_active_count() == 0

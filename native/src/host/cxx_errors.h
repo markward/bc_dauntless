@@ -68,12 +68,11 @@
 // C, cannot throw), a noexcept f (its own trampoline: cxx_set_fault, the
 // shuttle tick), a parameter that carries an already-guarded function
 // (method_getters.cc make_def's `fn`, preprocessor_entry_bindings.cc
-// make()'s `vc`; the
-// test's ALLOW), and pybind11's m.def / .def bindings (pybind's dispatcher
-// translates). Inner guards a body keeps for its own contract (aitree.cc's
-// lambda for deactivate_tree's -1, pyhelp::boundary, dmg_fast_run, the
-// tick swallow paths) run first; the trampoline converts only what they
-// let out.
+// make()'s `vc`; the test's ALLOW), and pybind11's m.def / .def bindings
+// (pybind's dispatcher translates). Inner guards a body keeps for its own
+// contract (aitree.cc's lambda for deactivate_tree's -1, pyhelp::boundary,
+// dmg_fast_run, the tick swallow paths) run first; the trampoline converts
+// only what they let out.
 //
 // THE FAULT SEAM (TEST ONLY; Ruling OVR-6 shape): `cxx_set_fault(name)`
 // arms ONE named fault point; the next fault_point(name) reached throws

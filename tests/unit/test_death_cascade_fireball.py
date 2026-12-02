@@ -51,7 +51,7 @@ def _clean():
 def _one_blast_descriptor():
     _begin(FakeShip(), 10.0)
     ship_death.advance(1.0 / 60.0)
-    ds = particles.snapshot_descriptors()
+    ds = _h.particles_snapshot()
     assert ds, "the cascade emitted no fireball at all"
     return ds[0]
 
@@ -83,7 +83,7 @@ def test_blast_puff_count_varies_between_blasts():
     # Fireballs only: the final barrage's spark controller has its own
     # stop_age, which would satisfy this without any blast varying at all.
     spans = {round(d["stop_age"], 4)
-             for d in particles.snapshot_descriptors()
+             for d in _h.particles_snapshot()
              if "ExplosionA" in d.get("texture_path", "")}
     assert len(spans) > 1, "every blast emitted for an identical duration"
 
@@ -93,8 +93,8 @@ def test_whole_death_puff_count_is_bounded():
 
     The RNG is PINNED. Drawing from App.g_kSystemWrapper makes the blast count
     depend on whatever ran before (a zero spacing roll costs no time, so a
-    10 s window can schedule anywhere from ~22 to MAX_BLASTS), which is a
-    property of the test order rather than of this code.
+    10 s window can schedule anywhere from ~22 to the cap, DEATH_MAX_BLASTS),
+    which is a property of the test order rather than of this code.
     """
     mid = lambda n: n // 2                     # spacing 0.3 s, 3 puffs a blast
     _begin(FakeShip(), 10.0, rand=mid)
@@ -102,7 +102,7 @@ def test_whole_death_puff_count_is_bounded():
         ship_death.advance(1.0 / 60.0)
 
     total = 0
-    for d in particles.snapshot_descriptors():
+    for d in _h.particles_snapshot():
         if "ExplosionA" not in d.get("texture_path", ""):
             continue
         total += len([i for i in range(64)

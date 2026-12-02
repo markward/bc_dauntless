@@ -44,6 +44,7 @@ from engine.appc.actions import TGAction
 from engine.appc.events import TGEvent
 from engine.core.ids import unregister as _release_id
 import engine.dev_mode as dev_mode
+import functools as _functools
 
 # A plain import: c_getters (imported above) already requires the host
 # extension. The tick queues (Stage 8d) hold the queued condition events.
@@ -84,8 +85,8 @@ class ConditionScript(TGCondition):
     Carries an object id (TGCondition derives TGObject in BC:
     sdk/.../App.py:2529): ten shipped Condition scripts register external
     functions under it, which CallExternalFunction resolves back through
-    ConditionScript_GetByID to this object's instance. SetActive /
-    SetInactive forward to the instance's Activate() / Deactivate()
+    the native id map (condition_script_by_id) to this object's instance.
+    SetActive / SetInactive forward to the instance's Activate() / Deactivate()
     (ConditionTimer re-arms there). Every method is C (methods/ai.def)."""
 
 
@@ -105,10 +106,10 @@ def TGCondition_Cast(obj):
     return obj if isinstance(obj, TGCondition) else None
 
 
-#: Resolve the `CodeID` half of a condition's external-function mapping:
-#: the native id map's answer, None once the condition is dead (Stage 9+10
-#: Task B6, ai_ids.h).
-ConditionScript_GetByID = _h.condition_script_by_id
+# The `CodeID` half of a condition's external-function mapping (the
+# deleted ConditionScript_GetByID) resolves through the native id map:
+# _dauntless_host.condition_script_by_id, None once the condition is dead
+# (Stage 9+10 Task B6, ai_ids.h).
 
 
 # ── AI script-instance data bag ───────────────────────────────────────────────
@@ -328,15 +329,20 @@ class ConditionEventCreator(TGConditionHandler):
 _c_getters.install(ConditionEventCreator)
 
 
-def _log_condition_event_failure(e) -> None:
-    """The condition drain's ``except Exception`` arm (tick_queues.cc): an
-    AddEvent of a queued condition event raised `e` (an Exception; anything
-    else propagates and the rest stay queued). The drain pops the events
-    one at a time, GameLoop.tick right after the group changes (whose
-    handlers are the usual source of a passing status) and
-    effect_queue.boundary; an event queued meanwhile goes out in the same
-    drain, as a queue drained to empty would."""
-    dev_mode.log_swallowed("AI add activation event", e)
+# The condition drain's ``except Exception`` arm (tick_queues.cc): an
+# AddEvent of a queued condition event raised `e` (an Exception; anything
+# else propagates and the rest stay queued), and this logs it:
+# `log_swallowed("AI add activation event", e)`. The drain pops the events
+# one at a time, GameLoop.tick right after the group changes (whose
+# handlers are the usual source of a passing status) and
+# effect_queue.boundary; an event queued meanwhile goes out in the same
+# drain, as a queue drained to empty would. A C partial over the C swallow
+# log (dev_log.h), so the failure path enters no Python frame (hygiene
+# T5-31, H4 A10). As every native swallow (Ruling OVR-1 slice 4f): the
+# swallow observer sees it, a later patch of dev_mode.log_swallowed does
+# not.
+_log_condition_event_failure = _functools.partial(
+    _h.dev_log_swallowed, "AI add activation event")
 
 
 # ── BuilderAI ────────────────────────────────────────────────────────────────

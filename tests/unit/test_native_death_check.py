@@ -205,7 +205,7 @@ def test_the_breach_delivery_takes_the_one_death_path():
     from tests.helpers import sub_members as _sm
     ship, _hull, plant = _ship()
     _sm.put(plant, _condition=0.0)     # raw: no write of its own reported
-    effect_queue.emit(effect_queue.BREACH, plant)
+    _h.combat_effect_post(effect_queue.BREACH, plant)
     effect_queue.boundary()
     assert warp_core_breach.armed() == [ship]
     assert _dying(ship)
@@ -219,7 +219,7 @@ def test_the_cascade_destroys_through_c_never_a_patched_method():
     seen = []
     ship.DestroySystem = lambda s: seen.append(s)      # Python callers only
     subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY + 0.1)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY + 0.1)
     assert seen == []
     for s in (hull, plant, sensors):
         assert s.GetCondition() == 0.0 and s.IsDestroyed(), s.GetName()
@@ -230,7 +230,7 @@ def test_the_recorder_seam_stands_in_for_the_cascade_destroy():
     calls = []
     _h._test_death_spy(lambda kind, *args: calls.append((kind,) + args))
     subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY + 0.1)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY + 0.1)
     assert calls[:2] == [("DestroySystem", ship, hull),
                          ("DestroySystem", ship, plant)]
     assert hull.GetCondition() == 100.0          # the seam replaced the write
@@ -241,7 +241,6 @@ def test_the_recorder_seam_stands_in_for_the_cascade_destroy():
 def test_the_blast_queue_and_detached_parts_are_c():
     from engine.appc import internal_blast, part_severance
     assert internal_blast.queue is _h.death_queue_blast
-    assert part_severance.detached_parts is _h.death_detached_parts
     assert part_severance.is_detached is _h.death_is_detached
 
 
@@ -271,9 +270,9 @@ def test_detached_parts_is_made_once_and_kept_on_the_ship():
     from engine.appc import part_severance
     ship, _hull, _plant = _ship()
     assert "_parts_detached" not in ship.__dict__
-    d = part_severance.detached_parts(ship)
+    d = _h.death_detached_parts(ship)
     assert d == set() and ship.__dict__["_parts_detached"] is d
-    assert part_severance.detached_parts(ship) is d
+    assert _h.death_detached_parts(ship) is d
     d.add("wing")
     assert part_severance.is_detached(ship, "wing") is True
     assert part_severance.is_detached(ship, "tail") is False
@@ -281,5 +280,5 @@ def test_detached_parts_is_made_once_and_kept_on_the_ship():
     class _Refuses:
         def __setattr__(self, k, v):
             raise TypeError("no")
-    r = part_severance.detached_parts(_Refuses())
+    r = _h.death_detached_parts(_Refuses())
     assert r == set()

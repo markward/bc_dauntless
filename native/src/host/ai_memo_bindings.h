@@ -13,8 +13,9 @@
 // What another file's family calls (Ruling H-30: this family owns it):
 // FireScript's Update (`fire`), its C callable (`fireupd`) and the
 // GetTargetRating / TestCourseOverride C callables (`ppentry`).
-// File-private in host_bindings.cc until the Task 3 split; external now
-// (Task 5 narrows it).
+// File-private in host_bindings.cc until the Task 3 split; external since,
+// on purpose: another file uses each name declared here (Task 5 slice 5O
+// made the family's other names file-private).
 namespace aimemo {
 // Whether the memos may answer. The first call runs the self-test, which
 // allocates: never first from a stretch that must not run Python.

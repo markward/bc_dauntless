@@ -127,7 +127,7 @@ def _trace(monkeypatch, scene):
                             collision_state.disabled_ids(o))))
     rows.append(("ghosts", [(labels.get(id(e["a"])), labels.get(id(e["b"])),
                              e["time_left"].hex())
-                            for e in death.ghost_entries()]))
+                            for e in _h.ghosts_entries()]))
     for s in minors._pending_free[free0:]:
         rows.append(("cloud", s.rock_name, s.pSet is pSet, _hex(s.p0),
                      _hex(s.velocity), s.t0.hex(), s.family,
@@ -232,7 +232,7 @@ def _ghost_trace(make):
     rows = [sorted(ids.get(i, i) for i in collision_state.disabled_ids(o))
             for o in objs if collision_state.key_of(o) is not None]
     rows.append([(labels[id(e["a"])], labels[id(e["b"])], e["time_left"].hex())
-                 for e in death.ghost_entries()])
+                 for e in _h.ghosts_entries()])
     return rows
 
 

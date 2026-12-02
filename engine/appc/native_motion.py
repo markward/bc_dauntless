@@ -29,7 +29,8 @@ answers are recorded vectors the differentials hold the kernel to.
 
 * The roster is NATIVE (native App layer Stage 3c, Task 7; spec section
   4.5): ``combat_motion_step`` walks the set index's non-rock ships in
-  ``iter_non_rock_ships``' order -- the sets in ``g_kSetManager._sets``
+  the set index's order (tests/helpers/rosters.py ``iter_non_rock_ships``
+  is its test twin) -- the sets in ``g_kSetManager._sets``
   order as the stage begins (pushed by every write of that dict), each
   set's ``_objects`` entries with multiplicity snapshotted when the walk
   reaches the set, each member's class (the index's ship and rock flags,
@@ -162,7 +163,7 @@ def publish(handles=None) -> None:
     counter that increments once per call (once per motion stage): NOT the
     GameLoop tick, and not comparable with it. ``handles`` None (the stage):
     the native non-rock roster, read in C++ at publish time (Stage 3c Task
-    7; ``iter_non_rock_ships``' order). -1, stale handles,
+    7; the set index's order). -1, stale handles,
     invalid transforms and a non-TGPoint3 ``_velocity`` are skipped
     natively. It opens the READ WINDOW (close_published). It changes no
     state. Runs on the main thread with the GIL held (one short copy; the
@@ -322,7 +323,7 @@ def step_all(dt: float) -> None:
 def drift_rocks(dt: float) -> None:
     """The rock drift stage (``gl.rock_motion``; native App layer Stage 3c,
     Task 8, spec 2026-11-14 section 4.5): kernel M's ``drift_step`` over the
-    native Rocks roster (``iter_rocks``' order, each set snapshotted when
+    native Rocks roster (the set index's order, each set snapshotted when
     reached), one kernel call per set segment, committed to the rows, in
     one binding call: nothing stops the walk. A ROW-LESS rock is a refusal
     (``motion_refusals["no_row"]``; Stage 3e Task 6, our design), as is a

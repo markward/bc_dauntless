@@ -18,7 +18,11 @@ engine/appc/death_cascade.py.
 
 import _dauntless_host as _h
 
-from engine.appc import death_cascade, explosion_lights
+# death_cascade is pre-loaded here so the C death walk's by-name call
+# (death_native.cc: _fire_blast, BLAST_SIZE_TIERS) does not import it at the
+# first death; the callout would import it on demand (callout.h).
+from engine.appc import death_cascade  # noqa: F401
+from engine.appc import explosion_lights
 
 # There is no selectable window after the throes. On the original exe the
 # player's target clears and the reticule vanishes on the SAME SAMPLE the
@@ -26,8 +30,6 @@ from engine.appc import death_cascade, explosion_lights
 # second "linger" in which the dead hull stayed in the target list, locks and
 # reticule kept, used to sit here and read live as the reticule hanging on
 # the wreck. The hull itself still stays, as a hulk (below).
-WRECK_LINGER_DURATION = 0.0   # kept as a name for callers that drive a death
-                              # to completion; the phase is gone
 
 # How many dead hulls stay in the world at once. Oldest evicted.
 #
@@ -41,19 +43,14 @@ WRECK_LINGER_DURATION = 0.0   # kept as a name for callers that drive a death
 # cost per frame, though: every hulk is a full hull draw plus collision pairs.
 # Hence a cap rather than true permanence; a long fight cannot grow the scene
 # without limit. This is a deliberate DEVIATION from BC, not recovered
-# behaviour. The C walk's constant (death_walk_core.h kMaxHulks).
-MAX_HULKS = _h.DEATH_MAX_HULKS
-
-# The longest throes BC can roll. Callers that need to drive a death to
-# completion (tests, teardown) advance by this rather than by a per-ship value
-# they cannot know — the throes are randomised per ship now.
-MAX_THROES_DURATION = death_cascade.THROES_MAX
+# behaviour. The C walk's constant (death_walk_core.h kMaxHulks), read as
+# _dauntless_host.DEATH_MAX_HULKS.
 
 # The registry of in-progress death sequences is NATIVE (native App layer
 # Stage 9+10 Task C1; spec 2026-11-19-native-app-stage9-10-design.md §6.2):
 # native/src/host/death_walk{,_core}.h own the table and walk it at
 # advance()'s call site (cb.death, before K1 / K2): per blast the C
-# _fire_blast, the C final barrage (death_cascade._fire_final's body), and, at the
+# _fire_blast, the C final barrage (death_fire_final's body), and, at the
 # throes' end, _mark_dead's sequence (SetDead, the AI teardown with
 # the C release_tree, _end_in_system_warp, the C _broadcast_destroyed)
 # and the lock scan in C; the C _remove for an evicted hulk. Every callout
@@ -85,10 +82,10 @@ MAX_THROES_DURATION = death_cascade.THROES_MAX
 #   attribution, MissionLib.ObjectStartedExploding); then SPLASH queued, so
 #   every death splashes once AFTER its EXPLODING handlers ran (native
 #   damage M2).
-# deliver_splash(ship): SPLASH's delivery, splash_damage.apply raise-safe.
+# SPLASH's delivery (death_deliver_splash(ship), no Python name):
+#   splash_damage.apply raise-safe.
 _out_of_action = _h.death_out_of_action
 begin = _h.death_ship_begin
-deliver_splash = _h.death_deliver_splash
 
 
 def _clear_target_locks(dying) -> None:
@@ -108,35 +105,23 @@ def _clear_target_locks(dying) -> None:
 # entry that expires becomes a hulk on the spot: the death-marker fires,
 # every lock on it is released (V7: the target and reticule clear on the
 # same sample as BC's removal), and the hull stays in its set as scenery
-# until evicted (MAX_HULKS, oldest first, through _remove). The walk is C
+# until evicted (DEATH_MAX_HULKS, oldest first, through _remove). The walk is C
 # (death_walk_core.h advance, the deleted body statement for statement).
 advance = _h.death_advance
 
 
-def _mark_dead(ship) -> None:
-    """End of throes: mark the ship dead and broadcast ET_OBJECT_DESTROYED so
-    mission logic and ship_lifecycle.publish_destroyed (fired by SetDead) run
-    on schedule.
-
-    Also tears down the ship's AI tree (spec #15): nothing outside ships.py
-    ever touches the AI slot, so a destroyed ship's tree otherwise stays
-    installed on the hulk forever, and its Warp leaf never runs LostFocus
-    (which re-enables the collisions it disabled) — a killed ship mid-warp
-    would end up permanently non-collidable.
-
-    Tear the AI down the way ClearAI does — LostFocus down the tree (Warp's
-    re-enables collisions, FireScript's stops firing) and detach — but
-    WITHOUT ET_AI_DONE: that event means "the tree finished", and missions
-    gate beats on it. A ship that died did not finish its orders. Then the
-    tree is released here, as the delete does (the C release_tree):
-    until a collection, a dead tree's ConditionTimers (each in a cycle with
-    its condition) kept firing ET_AI_TIMER
-    (tests/integration/test_presentation_rng_falsifier.py).
-
-    Native (Stage 9+10 Task C1, death_walk.h _MARK_DEAD): SetDead, the
-    tree's deactivation (aitree's detach), release_tree, `_ai = None`, the
-    in-system warp's abort, ET_OBJECT_DESTROYED."""
-    _h.death_mark_dead(ship)
+# _mark_dead's sequence (C: death_walk.h _MARK_DEAD, the binding
+#   death_mark_dead): end of throes -- SetDead (so ship_lifecycle.
+#   publish_destroyed runs on schedule), the AI tree's deactivation (aitree's
+#   detach), release_tree, `_ai = None`, the in-system warp's abort, then
+#   ET_OBJECT_DESTROYED. The tree is torn down (spec #15) because nothing
+#   outside ships.py touches the AI slot: a hulk would keep its tree forever,
+#   and a Warp leaf that never runs LostFocus leaves a ship killed mid-warp
+#   non-collidable. Torn down the way ClearAI does (LostFocus down the tree,
+#   then detach) but WITHOUT ET_AI_DONE: that event means "the tree
+#   finished", and missions gate beats on it. Released as the delete does:
+#   until a collection a dead tree's ConditionTimers kept firing ET_AI_TIMER
+#   (tests/integration/test_presentation_rng_falsifier.py).
 
 
 # _remove(ship): end of linger -- every lock on the wreck released, the
@@ -178,10 +163,10 @@ def is_targetable_wreck(ship) -> bool:
 
 #: _broadcast_exploding(ship, killer=None): ET_OBJECT_EXPLODING the instant
 #: the throes begin (source == destination == ship; the killer's GetObjID,
-#: else App.NULL_ID, as the firing player). _broadcast_destroyed(ship):
-#: ET_OBJECT_DESTROYED at removal. Both raise-safe; C (death_native.h).
+#: else App.NULL_ID, as the firing player). ET_OBJECT_DESTROYED at removal
+#: is death_broadcast_destroyed(ship) (no Python name). Both raise-safe; C
+#: (death_native.h).
 _broadcast_exploding = _h.death_broadcast_exploding
-_broadcast_destroyed = _h.death_broadcast_destroyed
 
 
 def reset() -> None:

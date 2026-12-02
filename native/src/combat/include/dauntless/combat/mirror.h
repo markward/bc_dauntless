@@ -266,9 +266,8 @@ enum class Field : int32_t {
     // four TGPoint3-or-None vectors (ShipClass._current_angular_velocity,
     // _drift_velocity, _target_angular_velocity_setpoint and
     // PhysicsObjectClass._angular_velocity), each with its read-only
-    // <name>_state beside it (0 None or absent, 1 a TGPoint3, 2 anything
-    // else: unrepresentable, kernel M refuses the row; an owned
-    // point's setter never writes it), written by set_fv from 0, 3 or 4
+    // <name>_state beside it (0 None or absent, 1 a TGPoint3; an owned
+    // point's setter never writes it), written by set_fv from 0 or 3
     // doubles; _speed_setpoint as a FloatList ([] None, or [speed, dx, dy,
     // dz, frame]; owned since Stage 7c, its setter refuses anything else:
     // native_combat.OwnedSpeedSetpoint);
@@ -436,11 +435,13 @@ enum class Field : int32_t {
     // (float(MaxCondition) converts, or it is unset), groups_ok
     // (int(_groups) fits int64), chains_ok (every chain's ids fit: since C
     // runtime phase 2 Task 7 the C parser keeps single digits, so a
-    // template's chains always do; a gtest writes it 0). A value that does
-    // not is stored neutral (0.0 / 0 / no chains) with its flag 0, and the
-    // row is kept: every native reader of it refuses, counted (the damage
-    // chain's `unrepresentable`; the max-condition readers' UnnamedRef;
-    // fire control's K1NoFire::PropertyValue). 1 for every stock hardpoint.
+    // template's chains always do; no native code reads it since Task 5
+    // slice 5G). A value that does not fit is stored neutral (0.0 / 0 / no
+    // chains) with its flag 0, and the row is kept: every native reader of
+    // MaxCondition_ok or groups_ok refuses, counted (the damage chain's
+    // `unrepresentable`; the max-condition readers' UnnamedRef; fire
+    // control's K1NoFire::PropertyValue on groups_ok). 1 for every stock
+    // hardpoint.
     MaxCondition_ok, groups_ok, chains_ok,
     // Stage 4d Task 1 (spec 2026-11-16-native-app-stage4d-main §2.1; the
     // native nebula tracker, nebula_track.h). Object: a MetaNebula's
@@ -620,7 +621,7 @@ enum class Field : int32_t {
     // mutating door: -1 no entry (or a None value), an InstanceId as
     // (index << 32) | generation, -2 a value that is not an InstanceId
     // (K2's iids rule: the sphere tier). obj_deleted: 1 once
-    // objects._mark_deleted marked the object gone (THE GONE-OBJECT RULE;
+    // object_mark_gone marked the object gone (THE GONE-OBJECT RULE;
     // the `__dict__["_deleted"]` key stays for Python readers).
     // obj_eligible: K4's verdict (native_combat.k4_update), 1 while the
     // object is in damage_eligibility's eligible set.
@@ -754,15 +755,11 @@ struct ArtShipState {
     // creates both dicts on a rigged ship's first step (as the deleted
     // Python tick_ship did).
     bool poses_set = false, transitions_set = false;
-    // No writer sets it since T20 slice 20-G5b deleted its only one, the
-    // TEST-ONLY combat_set_art_state_unrepresentable (unreachable: a 20-X
-    // deletion candidate): the C pose-table writers (articulation_native.cc)
-    // raise TypeError for a value they cannot encode, as the deleted
-    // OwnedPoseMap setter did, so no Python write makes one (a counted guard, as motion's
-    // Unrepresentable). The step refuses the ship (articulation_step.h
-    // ArtRefusal::STATE) until a representable write; the lists keep the
-    // last representable state.
-    bool unrepresentable = false;
+    // (Its `unrepresentable` mark went in Task 5 slice 5G: no writer had set
+    // it since T20 slice 20-G5b deleted the TEST-ONLY
+    // combat_set_art_state_unrepresentable; the C pose-table writers,
+    // articulation_native.cc, raise TypeError for a value they cannot encode,
+    // as the deleted OwnedPoseMap setter did.)
     std::vector<ArtPoseEntry> poses;
     std::vector<ArtTransition> transitions;
 };
@@ -1092,9 +1089,9 @@ struct PropertyRecord {
     double MaxRepairPoints = 0.0;
     int64_t NumRepairTeams = 0, repair_props_ok = 0;
     // Stage 3e Task 3 (Field comment above). 0 in a record default-built
-    // (a gtest's register_row: it refuses until written); a template's
-    // record starts with all three 1 (properties_native.cc: nothing set
-    // reads neutral).
+    // (a gtest's register_row: MaxCondition_ok and groups_ok refuse until
+    // written; chains_ok has no reader); a template's record starts with
+    // all three 1 (properties_native.cc: nothing set reads neutral).
     int64_t MaxCondition_ok = 0, groups_ok = 0, chains_ok = 0;
     // Every other typed member (no kernel reads them).
     PropertyMembers members;
@@ -1401,9 +1398,9 @@ public:
     // reset by clear()), so two nodes or two generations never collide.
     static int64_t next_ais_version();
     // 3 doubles; an empty vector clears _fbm / _seed / _held_offset /
-    // _target_offset to "unset". A point-or-none field (kernel M's four
-    // vectors) takes 0 (state 0), 3 (state 1) or 4 (state 2, the vector
-    // reads zero) doubles and sets its <name>_state.
+    // _target_offset to "unset". A point-or-none field (kernel M's
+    // vectors) takes 0 (state 0) or 3 (state 1) doubles and sets its
+    // <name>_state.
     void set_fv(int64_t handle, Field f, const std::vector<double>& v);
     // THE OFFSET SOURCE (SubsystemRow): `bank`'s _target_offset now holds
     // system `sys`'s _held_offset object as of `stamp`. Throws
@@ -1500,7 +1497,7 @@ public:
     int64_t get_ref(int64_t handle, Field f) const;
     std::vector<int64_t> get_ids(int64_t handle, Field f) const;
     // Empty for an unset _fbm / _seed. A point-or-none field reads by its
-    // state: empty (0), its 3 doubles (1), or 4 zeros (2) -- what was set.
+    // state: empty (0) or its 3 doubles (1) -- what was set.
     std::vector<double> get_fv(int64_t handle, Field f) const;
     std::vector<std::vector<int64_t>> get_id_lists(int64_t handle,
                                                    Field f) const;

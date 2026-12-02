@@ -63,7 +63,7 @@
 //     gravel from a private generator seeded crc32("<name>#gravel"), the
 //     minor dials read at use (minor_dials.get), sorted largest first
 //     (stable), sliced to max_debris_per_death as Python slices. The inward
-//     strip (death._strip_inward) is shared with THE BREAK-UP (below).
+//     strip (rock_strip_inward) is shared with THE BREAK-UP (below).
 //     libm's sin and cos are called apart (Darwin's fused sincos differs in
 //     the last bit). The constants' home is here (_h.ROCK_BREAKUP).
 //
@@ -180,7 +180,7 @@ void clear_death_vfx();
 // breakup.kTumbleRate; a major: its name ("<name> - Remnant" or
 // "<name>-<i>"), skipped and logged "rock piece name collision" when the
 // set holds it, engine.rocks.rock.RockClass_Create (a Python callee read
-// at the call) with the piece hull and mass (stats.piece_hull / piece_mass
+// at the call) with the piece hull and mass (tests/helpers/rock_stats_twins.py
 // in C), its generation (the parent's + 1, THE ROCK MEMBERS), the
 // IsTargetable / IsScannable / IsHailable
 // copies, SetTargetable(0) unless the remnant's BUILT radius reaches

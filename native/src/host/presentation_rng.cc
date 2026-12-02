@@ -161,29 +161,15 @@ int raise_range(Range r, std::int64_t start, std::int64_t stop) {
 // 7): each draw binding refuses a thread other than
 // the main thread (store_offmain::on_main_thread)
 // with RuntimeError, before it logs or draws. 0, or -1 with an error.
-int require_main() {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main == 0) {
-        PyErr_SetString(PyExc_RuntimeError, "presentation_rng: main thread only");
-        return -1;
-    }
-    return 0;
-}
+int require_main() { return dauntless::host::store_offmain::check_main("presentation_rng"); }
 
 // THE MAIN-THREAD RULE for a writer of P's state (CPA-53; the hygiene
 // phase's slice 1.1): the first statement, before its arity check and any
-// conversion. False with RuntimeError "<door>: off the main thread (the
-// main thread)" off it. (The scope's enter / exit need none: the depth is
+// conversion. False with RuntimeError "<door>: off the main thread; nothing
+// was written" off it. (The scope's enter / exit need none: the depth is
 // this thread's own, t_scope_depth.)
 bool main_first(const char* door) {
-    const int main = dauntless::host::store_offmain::on_main_thread();
-    if (main < 0) return false;
-    if (main == 0) {
-        PyErr_Format(PyExc_RuntimeError, "%s: off the main thread (the main thread)", door);
-        return false;
-    }
-    return true;
+    return dauntless::host::store_offmain::check_main(door) == 0;
 }
 
 // ── The bindings ────────────────────────────────────────────────────────────
@@ -321,10 +307,14 @@ PyObject* set_log_fn(PyObject*, PyObject* fn) {
 }
 
 PyObject* test_hooks_fn(PyObject*, PyObject*) {
+    // The log held and the script copied before anything allocates: an
+    // allocation may collect, and a collection's callback may set another
+    // log or script (CPA-66).
+    Ref log(Py_NewRef(g_log ? g_log : Py_None));
     const bool scripted = gen().scripted();
-    Ref script(scripted ? PyTuple_New(static_cast<Py_ssize_t>(gen().script().size())) : nullptr);
+    const std::vector<std::int64_t> vals = scripted ? gen().script() : std::vector<std::int64_t>{};
+    Ref script(scripted ? PyTuple_New(static_cast<Py_ssize_t>(vals.size())) : nullptr);
     if (scripted) {
-        const std::vector<std::int64_t>& vals = gen().script();
         if (!script) return nullptr;
         for (std::size_t k = 0; k < vals.size(); ++k) {
             PyObject* v = PyLong_FromLongLong(vals[k]);
@@ -332,7 +322,7 @@ PyObject* test_hooks_fn(PyObject*, PyObject*) {
             PyTuple_SET_ITEM(script.get(), static_cast<Py_ssize_t>(k), v);
         }
     }
-    return PyTuple_Pack(2, g_log ? g_log : Py_None, script ? script.get() : Py_None);
+    return PyTuple_Pack(2, log.get(), script ? script.get() : Py_None);
 }
 
 PyObject* scope_enter_fn(PyObject*, PyObject*) {
@@ -409,20 +399,6 @@ int draw_rand(std::int64_t n, std::int64_t* out) {
 int draw_random(double* out) {
     if (g_log != nullptr && log_call(g_name_random, PyTuple_New(0)) < 0) return -1;
     *out = gen().random();
-    return 0;
-}
-
-int draw_uniform(double a, double b, double* out) {
-    if (g_log != nullptr && log_call(g_name_uniform, Py_BuildValue("(dd)", a, b)) < 0) return -1;
-    *out = gen().uniform(a, b);
-    return 0;
-}
-
-int draw_gauss(double mu, double sigma, double* out) {
-    if (g_log != nullptr && log_call(g_name_gauss, Py_BuildValue("(dd)", mu, sigma)) < 0) {
-        return -1;
-    }
-    *out = gen().gauss(mu, sigma);
     return 0;
 }
 

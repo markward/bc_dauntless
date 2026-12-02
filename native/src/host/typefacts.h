@@ -5,7 +5,9 @@
 // family owns them). What another file's family calls is declared here:
 // the StartFiring writes (`owned`), StartFiring (`startfire`) and
 // FireScript's Update (`fire`). File-private in host_bindings.cc until the
-// Task 3 split; external now (Task 5 narrows it). Declarations only.
+// Task 3 split; external since, on purpose: another file uses each name
+// declared here (Task 5 slice 5O made the family's other names
+// file-private). Declarations only.
 #pragma once
 
 #include <Python.h>

@@ -15,6 +15,7 @@
 #include "instance_dict.h"  // type_tag (the version-tag reader)
 #include "method_getters.h"  // init_names (the slot getters' names)
 #include "method_table.h"   // call_native (post)
+#include "walk_support.h"   // chain_exceptions (THE CHAIN)
 
 #include <frameobject.h>  // PyFrame_New (keep_locals_with_traceback)
 
@@ -85,20 +86,9 @@ int lookup_attr(PyObject* o, PyObject* name, PyObject** r) {
 }
 
 // The fetched exception (et, ev, etb) becomes the context of the one now
-// raised, as a `finally` that raises does in Python. Takes the references.
-// (aitree.cc's chain_exceptions; the #else arm is written from the 3.12 API
-// and uncompiled on this 3.11 build.)
-void chain_exceptions(PyObject* et, PyObject* ev, PyObject* etb) {
-#if PY_VERSION_HEX < 0x030C0000
-    _PyErr_ChainExceptions(et, ev, etb);
-#else
-    PyErr_NormalizeException(&et, &ev, &etb);
-    if (ev != nullptr && etb != nullptr) PyException_SetTraceback(ev, etb);
-    Py_XDECREF(et);
-    Py_XDECREF(etb);
-    _PyErr_ChainExceptions1(ev);
-#endif
-}
+// raised, as a `finally` that raises does in Python (THE CHAIN,
+// walk_support.h: the one copy).
+using dauntless::host::walk_support::chain_exceptions;
 
 // ── The dispatch frame ─────────────────────────────────────────────────────
 // The Python body's `[chain, next_index, event, passed]`, as a C object (our

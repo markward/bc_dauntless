@@ -1,7 +1,7 @@
 """Real nebulae for sensor tests (C runtime phase 2 Task 20, slice 20k-a).
 
 The native sensor kernel reads the mirror, so a double only Python can see
--- a fake nebula fed through ``contact_index.nebulae_in``, a patched
+-- a fake nebula fed through the set's nebula view, a patched
 ``sensor_detection.concealment_at`` -- changes no answer of it. These build
 the real thing instead.
 

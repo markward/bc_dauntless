@@ -17,6 +17,7 @@ native/tests/combat/sensor_detect_test.cc
 SensorDetect.ConcealmentCombinesTheTestLocalValueWithTheProfileTerm and
 SensorDetect.ProfileTermClippedByCap.
 """
+import _dauntless_host as _h
 import pytest
 
 from engine.appc import sensor_detection as sd
@@ -115,7 +116,7 @@ def test_profile_alone_never_breaks_lock_at_e3m2_berkeley_start(berkeley):
     watcher = _ship_in(berkeley.GetContainingSet(), "Watcher",
                        (-17.0, -42.0, -11.0))
     assert sd.can_detect(watcher, berkeley) is True
-    assert sd._latched(watcher, berkeley) is False
+    assert _h.sensor_latched(watcher, berkeley) is False
 
 
 def test_local_fbm_at_lock_break_still_wins_over_the_capped_profile(berkeley):
@@ -125,7 +126,7 @@ def test_local_fbm_at_lock_break_still_wins_over_the_capped_profile(berkeley):
     watcher = _ship_in(berkeley.GetContainingSet(), "Watcher",
                        (-17.0, -42.0, -11.0))
     assert sd.can_detect(watcher, berkeley) is False        # the cloud hides
-    assert sd._latched(watcher, berkeley) is True
+    assert _h.sensor_latched(watcher, berkeley) is True
 
 
 def test_developer_conceal_cap_dial_overrides_the_constant(monkeypatch,

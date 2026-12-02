@@ -21,6 +21,7 @@ import random
 import pytest
 
 import App
+from tests.helpers import collision_twins
 from engine.rocks.rock import is_rock
 
 try:
@@ -129,7 +130,7 @@ def _chunk(parent, pos, label):
     c = DebrisChunk(0, parent, 3, 40.0, 0.8, 1.0, TGPoint3(0.0, 0.0, 0.0),
                     TGPoint3(*pos), m, TGPoint3(0.0, 0.0, 0.0),
                     TGPoint3(0.0, 0.0, 0.0), 0x7C200000 + label)
-    collision_state.set_overlay(c, None)   # constructed: live (C2)
+    collision_twins.set_overlay(c, None)   # constructed: live (C2)
     return c
 
 

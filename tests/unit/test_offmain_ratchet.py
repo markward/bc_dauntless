@@ -670,8 +670,8 @@ ALLOWLIST = {
     # (Slice 1.3: was PURE) reads the transform store's position (bench-only).
     'bench_new_point': READ,
     'bench_noop': READ,
-    # (Slice 1.3: was PURE) a read-only memoryview of the store's position
-    # (bench-only).
+    # (Slice 1.3: was PURE) a read-only memoryview of the store's positions:
+    # a live view, bench-only (it outlives a store reallocation).
     'bench_position_view': READ,
     # (Slice 1.3: was PURE) geometry_type_bindings.cc bench_slots_point_fn: reads
     # the store's position (bench-only).
@@ -1878,8 +1878,10 @@ def test_every_binding_is_in_refuses_or_allowlist():
 
 def test_every_proven_binding_refuses_off_the_main_thread(monkeypatch):
     """Each REFUSES entry, called with the main thread named elsewhere,
-    raises the main-thread RuntimeError (one scene, every entry in turn)."""
+    raises the main-thread RuntimeError (one scene, every entry in turn), in
+    the one shape (tests/helpers/main_thread.py REFUSAL)."""
     from tests.helpers import k1_fight as k1d
+    from tests.helpers import main_thread
     with monkeypatch.context() as mp:
         scene, _loop = k1d._loop_setup(mp, k1d.ON)
         ship = scene.ships[1]
@@ -1903,7 +1905,7 @@ def test_every_proven_binding_refuses_off_the_main_thread(monkeypatch):
                 getattr(_h, name)(*args, **kwargs)
                 failed.append((name, "ran off the main thread"))
             except RuntimeError as e:
-                if "main thread" not in str(e):
+                if not main_thread.REFUSAL.match(str(e)):
                     failed.append((name, str(e)[:120]))
             except BaseException as e:            # noqa: BLE001 (any other)
                 failed.append((name, "%s: %s" % (type(e).__name__, str(e)[:120])))

@@ -32,9 +32,10 @@ The generator is NATIVE (native/src/host/presentation_rng.{h,cc}; Stage
 9+10 Task D1, decision 3): xoshiro256** seeded by splitmix64, re-sequenced
 rather than an MT19937 port, since no draw of P is gameplay. The draws below
 ARE the C bindings (no Python frame); native presentation code draws the
-same generator. ``state()`` is an opaque tuple of ints for "did it move"
-tests. The bindings also carry two TEST-ONLY hooks, a scripted draw mode and
-a draw log (tests/helpers/contract_vectors.install_p_log).
+same generator. ``_dauntless_host.presrng_state()`` is an opaque tuple of
+ints for "did it move" tests. The bindings also carry two TEST-ONLY hooks,
+a scripted draw mode and a draw log
+(tests/helpers/contract_vectors.install_p_log).
 
 Spec: docs/superpowers/specs/2026-11-02-presentation-rng-design.md; map:
 docs/reference/engine/native-combat/rng-map.md; native:
@@ -60,7 +61,6 @@ uniform = _h.presrng_uniform
 gauss = _h.presrng_gauss
 #: Python's ``randrange`` argument rules and errors, drawn from P.
 randrange = _h.presrng_randrange
-state = _h.presrng_state
 
 
 def in_scope() -> bool:

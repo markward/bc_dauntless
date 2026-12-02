@@ -56,9 +56,10 @@ def _select_target(ship):
     """The ship's real SDK SelectTarget preprocessor, built the way the AI
     driver builds it on the first tick (BuilderAI activation, then the
     engine's CodeAISet substitute)."""
+    import _dauntless_host
     from engine.appc import ai as aimod, ai_driver
     for b in _builders(ship):
-        ai_driver._activate_builder(b)
+        _dauntless_host.aitree_activate_builder(b)
     for a in ship.GetAI().GetAllAIsInTree():
         if isinstance(a, aimod.PreprocessingAI) and a.GetName() == "SelectTarget":
             inst = a._preprocessing_instance
@@ -126,7 +127,7 @@ def test_enemy_group_weights_every_protected_ship(world):
     assert group[akira] == {"Priority": 2.0}
     assert group[_player().GetName()] == {"Priority": 1.0}
     from engine.quickbattle import km_targeting
-    assert km_targeting.PROTECTED_TARGET_PRIORITY == 2.0     # E6M1's values
+    assert km_targeting.LISTED_TARGET_PRIORITY == 2.0        # E6M1's values
     assert km_targeting.OTHER_TARGET_PRIORITY == 1.0
     assert km_targeting.enemy_target_group() is group
     # Exactly pFriendlies plus the neutral: nothing else is a target.

@@ -54,14 +54,9 @@ PyObject* getattr_or_none(PyObject* obj, PyObject* name) {
     return Py_NewRef(Py_None);
 }
 
-// `obj.<name>(*args)` as native code calls it (THE RULE, method_table.h):
-// NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    Ref pyname(PyUnicode_InternFromString(name));
-    if (!pyname) return nullptr;
-    return mt::call_native(obj, name, pyname.get(), args.begin(),
-                           static_cast<Py_ssize_t>(args.size()));
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using mt::ncall;
 
 PyObject* dunder_dict() {
     static PyObject* const s = PyUnicode_InternFromString("__dict__");
@@ -621,8 +616,7 @@ int main_first(const char* method) {
     if (main < 0) return -1;
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
-                 "ai_teardown.%s: an AI tree is released on the main thread only "
-                 "(the main thread); nothing was written",
+                 "ai_teardown.%s: off the main thread; nothing was written",
                  method);
     return -1;
 }
@@ -744,8 +738,8 @@ int release_tree(PyObject* root, PyObject* spare) {
 
 int tear_down(PyObject* ship) {
     if (main_first("tear_down") < 0) return -1;
-    // The deleted body's `from engine.appc import ships` and
-    // `ships._C_GET_AI(ship)`: ShipClass's GetAI descriptor, which refuses
+    // The deleted body's `from engine.appc import ships` and its captured
+    // GetAI call: ShipClass's GetAI descriptor, which refuses
     // any other object (its TypeError), then the C getter.
     Ref cls(mod_attr("engine.appc.ships", "ShipClass"));
     if (!cls) return -1;

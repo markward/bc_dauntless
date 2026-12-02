@@ -315,7 +315,7 @@ def _failing_delivery(mp):
         raise KeyError("delivery " + ops[0].GetName())
     hit_present_spy.stub_every_delivery(mp, play)
     bank = ws.PhaserBank("Bad bank")
-    effect_queue.post(effect_queue.FIRE_SOUND, bank)
+    _h.combat_effect_post(effect_queue.FIRE_SOUND, bank)
     return bank
 
 
@@ -614,6 +614,34 @@ def test_the_session_reads_the_game_clock_not_a_patch(monkeypatch):
     # The drift clock: the shim's timer manager has no GetGameTime, so 0.0
     # (kernel_session.h drift_now).
     assert (t, use_memo, drift) == (100.5, False, 0.0)
+
+
+def test_a_non_int_depth_asks_the_step_memo_sys_modules_holds(monkeypatch):
+    """The memo clock's other path (sensor_queries.h memo_active, THE STEP
+    MEMO RULE; hygiene Task 5 slices 5J, T5-35, and 5T): a `_depth` that is
+    not an exact int is answered by the module's `active()`, called once.
+    Both are read from the module sys.modules holds at the call (callout.h's
+    rule), not from a module held since the session's first use: the C path
+    runs once with the real module first, so a module held from that call
+    would be the real one."""
+    import types
+    from engine.core import step_memo
+    game_clock.pin(monkeypatch, 100.0)
+    assert _h.combat_k1_session_entry([])[1] is False   # the real module
+    calls = []
+
+    def active():
+        calls.append(1)
+        return 1                      # truthy, where the real one is False
+    fake = types.ModuleType(step_memo.__name__)
+    fake.__dict__.update(vars(step_memo))
+    fake._depth = 0.0                 # not an exact int (and not > 0)
+    fake.active = active
+    monkeypatch.setitem(sys.modules, step_memo.__name__, fake)
+    t, use_memo, drift = _h.combat_k1_session_entry([])
+    assert calls == [1]
+    assert use_memo is True
+    assert step_memo._depth == 0 and not step_memo.active()
 
 
 def test_the_k1_session_body_runs_under_engine(monkeypatch):

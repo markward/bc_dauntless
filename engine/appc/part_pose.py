@@ -27,9 +27,9 @@ IDENTITY = (((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
 
 #: R = Rz(rz).Ry(ry).Rx(rx), degrees.
 euler_to_matrix = _h.part_pose_euler_to_matrix
-#: Inverse of `euler_to_matrix` (degrees). At gimbal lock (|ry| = 90) rx
-#: is set to 0 and rz absorbs the remaining rotation.
-matrix_to_euler = _h.part_pose_matrix_to_euler
+#: (Its inverse, degrees, has no Python name:
+#: _dauntless_host.part_pose_matrix_to_euler. At gimbal lock (|ry| = 90) rx
+#: is set to 0 and rz absorbs the remaining rotation.)
 pose_from6 = _h.part_pose_from6
 pose_to6 = _h.part_pose_to6
 apply = _h.part_pose_apply

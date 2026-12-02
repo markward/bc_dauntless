@@ -164,7 +164,7 @@ def test_asteroid_killed_against_haven_does_not_cascade():
     ET_PLANET_COLLISIONs). Within 2 s of the strike there must be only the
     parent and its first-generation pieces -- no "-1-1" names."""
     from engine.appc import collisions
-    from engine.appc.ship_iter import iter_rocks
+    from tests.helpers.rosters import iter_rocks
     from engine.rocks import breakup
     mod = _init_e1m2()
     haven, rock, name = _haven_and_first_rock(mod)
@@ -312,7 +312,8 @@ def test_largest_asteroid_breaks_into_one_target_small_rocks_and_debris():
     largest moving asteroid breaks into one remnant -- the only target, when
     built at >= 2 GU -- at most 12 untargetable small rocks (the >= 1 GU
     ones as rocks, the rest debris minors in its free cloud)."""
-    from engine.appc.ship_iter import iter_rocks, iter_ships
+    from engine.appc.ship_iter import iter_ships
+    from tests.helpers.rosters import iter_rocks
     import zlib
     from engine.rocks import breakup, minors
     from engine.rocks import minor_dials as md

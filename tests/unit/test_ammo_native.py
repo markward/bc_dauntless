@@ -17,6 +17,7 @@ import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
 from engine.appc import weapon_subsystems as ws
+from tests.helpers.launch_states import LAUNCH_CACHED, LAUNCH_UNRESOLVED
 from tests.helpers.rowless import forget_row
 
 TorpedoAmmoType = ws.TorpedoAmmoType
@@ -193,7 +194,7 @@ def test_set_torpedo_script_runs_no_import(monkeypatch):
     script = "Tactical.Projectiles.QuantumTorpedo"
     a = TorpedoAmmoType("Photon", max_torpedoes=4)
     h = _h.handle_of(a)
-    assert _h.combat_dump(h)["ammo_launch_state"] == ws.LAUNCH_UNRESOLVED
+    assert _h.combat_dump(h)["ammo_launch_state"] == LAUNCH_UNRESOLVED
     resolves = _h.test_launch_cache()["resolves"]
     seen = []
     real_import = builtins.__import__
@@ -208,7 +209,7 @@ def test_set_torpedo_script_runs_no_import(monkeypatch):
     assert _h.test_launch_cache()["resolves"] == resolves + 1
     assert script in _h.test_launch_cache()["tube"]
     row = _h.combat_dump(h)
-    assert row["ammo_launch_state"] == ws.LAUNCH_CACHED
+    assert row["ammo_launch_state"] == LAUNCH_CACHED
     speed = float(importlib.import_module(script).GetLaunchSpeed())
     assert float(row["ammo_launch_speed"]).hex() == speed.hex()
     assert a.GetTorpedoScript() == script

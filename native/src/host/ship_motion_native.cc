@@ -297,12 +297,8 @@ void park_point(Vec3& field, std::int64_t& state, const Vec3* v) {
 double read_speed(const Ship& s) { return s.row->_current_speed; }
 
 // A point-or-None field's row state as its descriptor reads it: 0 None, 1
-// the point; 2 (unrepresentable) raises TypeError.
-int row_point(std::int64_t state, const Vec3& v, const char* name, int* have, Vec3* out) {
-    if (state == 2) {
-        PyErr_Format(PyExc_TypeError, "%s is unrepresentable in its row", name);
-        return -1;
-    }
+// the point (no writer stores any other). 0.
+int row_point(std::int64_t state, const Vec3& v, int* have, Vec3* out) {
     *have = state == 1 ? 1 : 0;
     if (*have) *out = v;
     return 0;
@@ -311,12 +307,11 @@ int row_point(std::int64_t state, const Vec3& v, const char* name, int* have, Ve
 // `_current_angular_velocity`: *have 0 when it is unset. 0, or -1.
 int read_cav(const Ship& s, int* have, Vec3* out) {
     return row_point(s.row->_current_angular_velocity_state, s.row->_current_angular_velocity,
-                     "_current_angular_velocity", have, out);
+                     have, out);
 }
 
 int read_drift(const Ship& s, int* have, Vec3* out) {
-    return row_point(s.row->_drift_velocity_state, s.row->_drift_velocity, "_drift_velocity",
-                     have, out);
+    return row_point(s.row->_drift_velocity_state, s.row->_drift_velocity, have, out);
 }
 
 // GetImpulseEngineSubsystem as kernel M reads it: the row's ref (-1 None).
@@ -907,7 +902,7 @@ PyObject* py_motion_no_thrust(PyObject*, PyObject* const* args, Py_ssize_t nargs
 // speed`, then, when the body rate is set, `player._current_angular_velocity
 // = TGPoint3(pitch, -roll, -yaw)` (the deleted
 // `getattr(player, "_current_angular_velocity", None) is not None`: an
-// unset rate is skipped, an unrepresentable one raises TypeError).
+// unset rate is skipped).
 PyObject* py_helm_seed_ship(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     static const char* const kWhat = "helm_seed_ship";
     if (objects::main_only(nargs > 0 ? args[0] : Py_None, kWhat) < 0) return nullptr;
@@ -990,8 +985,8 @@ PyObject* py_motion_hold(PyObject*, PyObject* ship) {
 // motion_body_rate(ship) -> (x, y, z) or None: the ship's body rate as
 // collisions._resolve_body's deleted `getattr(obj,
 // "_current_angular_velocity", None)` read it (T20 slice 20-M2): the
-// record's rate, BODY frame; None when it is unset; TypeError for one the
-// record holds as unrepresentable. A read: no thread check.
+// record's rate, BODY frame; None when it is unset. A read: no thread
+// check.
 PyObject* py_motion_body_rate(PyObject*, PyObject* ship) {
     Ship s;
     if (ship_of(ship, "motion_body_rate", &s) < 0) return nullptr;
@@ -1004,14 +999,16 @@ PyObject* py_motion_body_rate(PyObject*, PyObject* ship) {
 
 PyMethodDef kMethods[] = {
     {"motion_body_rate", cxx_errors::meth<&py_motion_body_rate>(), METH_O,
-     "motion_body_rate(ship) -> (x, y, z) or None: its body rate (body frame), None when "
-     "unset."},
+     "motion_body_rate(obj) -> (x, y, z) or None: its record's body rate (body frame); None "
+     "when unset (every object but a ship starts unset; a ship's is set from creation and "
+     "cannot be unset)."},
     {"helm_seed_ship", cxx_errors::meth<&py_helm_seed_ship>(), METH_FASTCALL,
      "helm_seed_ship(player, speed, pitch, yaw, roll): the manual -> AI hand-off's ship "
      "writes (its speed record and, when set, its body rate)."},
     {"helm_sync_from_ship", cxx_errors::meth<&py_helm_sync_from_ship>(), METH_O,
      "helm_sync_from_ship(player) -> (speed, (pitch, yaw, roll) or None): the AI -> manual "
-     "hand-off's ship reads, then its two setpoint clears."},
+     "hand-off's ship reads, then its two setpoint clears. The rates are None only for an "
+     "object whose body rate is unset, never for a ship."},
     {"motion_hold", cxx_errors::meth<&py_motion_hold>(), METH_O,
      "motion_hold(ship): its speed record and body rate zeroed (the warp-in slide's hold)."},
     {"helm_fly", cxx_errors::meth<&py_helm_fly>(),
@@ -1134,8 +1131,7 @@ PyObject* get_target_av_setpoint(PyObject* self, PyObject*) {
     int have;
     Vec3 v;
     if (row_point(s.row->_target_angular_velocity_setpoint_state,
-                  s.row->_target_angular_velocity_setpoint, "_target_angular_velocity_setpoint",
-                  &have, &v) < 0)
+                  s.row->_target_angular_velocity_setpoint, &have, &v) < 0)
         return nullptr;
     if (!have) Py_RETURN_NONE;
     return point(v);
@@ -1144,8 +1140,8 @@ PyObject* get_target_av_setpoint(PyObject* self, PyObject*) {
 namespace {
 
 // `cav = self._current_angular_velocity` as the deleted descriptor read it:
-// the record's body rate; AttributeError when it is unset, TypeError for an
-// unrepresentable one. 0 with *out, or -1.
+// the record's body rate; AttributeError when it is unset. 0 with *out, or
+// -1.
 int body_rate(PyObject* self, const char* what, Vec3* out) {
     Ship s;
     if (ship_of(self, what, &s) < 0) return -1;
@@ -1637,24 +1633,18 @@ int speed_row(PyObject* name, PyObject* v, std::vector<double>* out) {
     return 0;
 }
 
-// A point-or-None member's vector and state in `r`, and its name for the
-// unrepresentable read's message.
+// A point-or-None member's vector and state in `r`.
 struct PointMember {
     Vec3* vec;
     std::int64_t* state;
-    const char* label;
 };
 
 PointMember point_member(const MemberNames& n, cb::ObjectRow& r, PyObject* name) {
-    if (name == n.cav)
-        return {&r._current_angular_velocity, &r._current_angular_velocity_state,
-                "_current_angular_velocity"};
-    if (name == n.drift) return {&r._drift_velocity, &r._drift_velocity_state, "_drift_velocity"};
+    if (name == n.cav) return {&r._current_angular_velocity, &r._current_angular_velocity_state};
+    if (name == n.drift) return {&r._drift_velocity, &r._drift_velocity_state};
     if (name == n.fraction)
-        return {&r._target_angular_velocity_fraction, &r._target_angular_velocity_fraction_state,
-                "_target_angular_velocity_fraction"};
-    return {&r._target_angular_velocity_setpoint, &r._target_angular_velocity_setpoint_state,
-            "_target_angular_velocity_setpoint"};
+        return {&r._target_angular_velocity_fraction, &r._target_angular_velocity_fraction_state};
+    return {&r._target_angular_velocity_setpoint, &r._target_angular_velocity_setpoint_state};
 }
 
 // The deleted OwnedOptTuple(n)'s write: None, or exactly a list or tuple of
@@ -1698,7 +1688,7 @@ int member_get(PyObject* ship, PyObject* name, PyObject** out) {
         const PointMember pm = point_member(*n, const_cast<cb::ObjectRow&>(*r), name);
         int have;
         Vec3 v;
-        if (row_point(*pm.state, *pm.vec, pm.label, &have, &v) < 0) return -1;
+        if (row_point(*pm.state, *pm.vec, &have, &v) < 0) return -1;
         if (!have && name == n->cav) {
             PyErr_SetObject(PyExc_AttributeError, name);
             return -1;

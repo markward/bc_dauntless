@@ -280,10 +280,10 @@ def test_pulse_module_script_reads_the_property_attribute():
 
 
 def test_release_ids_takes_a_replaced_subsystem_that_names_the_ship():
-    """objects._release_attached_ids drops a subsystem no longer reachable
-    from its ship that still names it through `_parent_ship`, now read
-    through the owned descriptor (it is not in the dict while the row
-    lives)."""
+    """release_ids' attached scan (object_release_attached_ids) drops a
+    subsystem no longer reachable from its ship that still names it through
+    `_parent_ship`, now read through the owned descriptor (it is not in the
+    dict while the row lives)."""
     from engine.appc import objects
     from engine.core import ids
     ship = App.ShipClass_Create("Releaser")

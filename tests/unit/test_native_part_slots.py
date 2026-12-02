@@ -176,7 +176,7 @@ def test_pose_table_matches_articulation_poses(scene):
     _assert_table_matches(bop)
     assert all(not e[2] for e in _row(bop)["part_poses"])
     # One part off identity, the other at it: the identity bit is Python's.
-    cruise = articulation.target_pose(articulation.parts_for_ship(bop)[0],
+    cruise = _h.art_target_pose(articulation.parts_for_ship(bop)[0],
                                       "cruise")
     articulation.force_part_pose(bop, "left wing", cruise)
     _assert_table_matches(bop)
@@ -216,11 +216,11 @@ def test_detached_bit_pushed_synchronously_on_sever(scene):
     _cruise(bop)
     _h.part_resolve_stale([bop])
     assert [e[3] for e in _row(bop)["part_poses"]] == [False, False]
-    part_severance.sever(bop, None, "left wing01")
+    _h.severance_sever(bop, None, "left wing01")
     # No step boundary in between: the very next read sees it.
     assert [e[3] for e in _row(bop)["part_poses"]] == [False, True]
     _assert_table_matches(bop)
-    part_severance.reset_ship(bop)
+    _h.severance_reset_ship(bop)
     assert [e[3] for e in _row(bop)["part_poses"]] == [False, False]
 
 
@@ -292,7 +292,7 @@ def _leaf_model_learned(bop, sub, monkeypatch):
     # What a realize learns (C runtime phase 2 Task 16: the renderer's
     # instance is C's to ask; headless the values are given).
     _h.art_learn_leaf(LEAF, model=4242)
-    assert articulation.leaf_model(LEAF) == 4242
+    assert _h.art_leaf_model(LEAF) == 4242
 
 
 def _derived_boxes_learned(bop, sub, monkeypatch):
@@ -316,7 +316,7 @@ def _rig_reset(bop, sub, monkeypatch):
 
 def _forced_name(bop, sub, monkeypatch):
     # A part the SPV poses by name: posed_part_names gains it.
-    cruise = articulation.target_pose(articulation.parts_for_ship(bop)[0],
+    cruise = _h.art_target_pose(articulation.parts_for_ship(bop)[0],
                                       "cruise")
     articulation.force_state_poses(
         bop, {"left wing": cruise, "left wing01": cruise, "head": cruise})
@@ -546,8 +546,8 @@ def test_before_configure_pushes_nothing(monkeypatch):
         _rig_restore(bop, sub, monkeypatch)
         phasers.AddChildSubsystem(extra)
         galaxy.SetCloakingSubsystem(cloak)     # its parked record, no push
-        part_severance.sever(bop, None, "left wing01")
-        part_severance.reset_ship(bop)
+        _h.severance_sever(bop, None, "left wing01")
+        _h.severance_reset_ship(bop)
         # The collision piece mirror has no switch (our design: the native
         # collision step is the only path since stage 1 closed), so its
         # pushes are expected here; every other push must stay silent.
@@ -904,8 +904,8 @@ def test_a_leaf_learned_late_repushes_the_table_in_its_order(scene):
     late = _ship("BoP4", "birdofprey", None, at=(0.0, -300.0, 0.0))
     parts = articulation.parts_for_ship(bop)
     art_members.put(late, poses={
-        "left wing": articulation.target_pose(parts[0], "cruise"),
-        "left wing01": articulation.target_pose(parts[1], "cruise"),
+        "left wing": _h.art_target_pose(parts[0], "cruise"),
+        "left wing01": _h.art_target_pose(parts[1], "cruise"),
         "aaa": part_pose.IDENTITY})
     assert _h.part_posed_flag(late) == 1
     assert art_members.leaf(late) is None
@@ -961,8 +961,8 @@ def test_live_part_asks_detachment_of_c_never_the_module(scene, monkeypatch):
     assert art_members.live_part(bop, part, None) == part
     monkeypatch.setattr(part_severance, "is_detached", lambda *a: True)
     assert art_members.live_part(bop, part, None) == part
-    part_severance.detached_parts(bop).add(part)
+    _h.death_detached_parts(bop).add(part)
     try:
         assert art_members.live_part(bop, part, None) is None
     finally:
-        part_severance.reset_ship(bop)
+        _h.severance_reset_ship(bop)

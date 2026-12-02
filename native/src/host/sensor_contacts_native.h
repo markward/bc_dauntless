@@ -4,9 +4,11 @@
 // (C runtime phase 2 T19b part B slice S3; Rulings T19b-1, T20k-1 B-2 / B-3,
 // CPA-49 B-2a / NB-2, CPA-53). engine/appc/sensor_contacts.py's docstring is
 // the authority for WHAT the manager does; this file holds its state and
-// the entries that module binds under its old names: reset, is_pending,
+// the entries that module binds under its old names: reset,
 // current_player, _sensors_of, player_knows, shows_identity,
-// concealed_since, schedule_scan, on_exited_set, _sync_player.
+// concealed_since, schedule_scan, on_exited_set (is_pending and
+// _sync_player have no Python name: sensor_contacts_is_pending /
+// sensor_contacts_sync_player).
 // And THE IDENTIFICATION COMMIT (slice S2, Ruling T20k-1 B-4):
 // engine/appc/sensor_identification.py binds `_identify_one` to
 // identify_one below; that module's docstring is its authority.
@@ -170,8 +172,6 @@ int identify_one(PyObject* sensors, PyObject* obj);
 //
 // The thread FIRST: 0, or -1 (RuntimeError "<door>: off the main thread").
 int require_main(const char* door);
-// `o` is a ShipClass by its real type (REAL TYPES above): 1 / 0, or -1.
-int is_ship_object(PyObject* o);
 // `sensors.IsObjectKnown(obj)` as a truth, by its C function: 1 / 0, or -1.
 // A `sensors` that is no SensorSubsystem knows nothing, COUNTED (CPA-54).
 int sensors_know(PyObject* sensors, PyObject* obj);

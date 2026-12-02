@@ -62,9 +62,9 @@
 
 namespace dauntless::host::effectdrain {
 
-// The kind families: effect_queue.py's DAMAGE_KINDS, STAGE_KINDS,
-// NEBULA_KINDS, RADIATION_KINDS, CLOAK_KINDS and _SUBSYSTEM_SUBJECT_KINDS
-// are read from these (effect_kind_families), never kept twice.
+// The kind families (damage, stage, nebula, radiation, cloak,
+// subsystem_subject): Python reads them from these (effect_kind_families),
+// never keeps them twice.
 constexpr bool is_damage(EffectKind k) {
     return k >= EffectKind::COND_WATCH && k <= EffectKind::WEAPON_HIT;
 }

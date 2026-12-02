@@ -27,6 +27,7 @@
 #include "native_base.h"
 #include "objects_native.h"
 #include "part_slots.h"
+#include "sensor_queries.h"  // memo_active (THE STEP MEMO RULE)
 #include "subsystems_native.h"
 #include "subsystems_native_fns.h"
 #include "watcher_native.h"
@@ -615,14 +616,6 @@ int within_range_gu(PyObject* ship, PyObject* target, double max_range_gu) {
     return cb::within_range(sp, tp, max_range_gu) ? 1 : 0;
 }
 
-// step_memo.active(): `_depth > 0` (the module from sys.modules). 1, 0, -1.
-int step_memo_active() {
-    Ref d(mattr("engine.core.step_memo", "_depth"));
-    if (!d) return -1;
-    Ref zero(PyLong_FromLong(0));
-    return zero ? PyObject_RichCompareBool(d.get(), zero.get(), Py_GT) : -1;
-}
-
 // THE MOUNT (the deleted subsystems.subsystem_world_position's answer; T20 slice
 // 20-Xb X-1b): PhaserBank.CanHit's mount, the weapons display's aim origin
 // and ShipSubsystem.GetWorldLocation's (weapons_native.h THE MOUNT).
@@ -765,7 +758,7 @@ int mount_twin_counted(PyObject* sub, PyObject* ship, double out[3], bool allow_
     if (bh < 0) return count_mount(MountReason::rowless_sub), 0;
     if (ship != Py_None && sh < 0) return count_mount(MountReason::rowless_ship), 0;
     if (cb::published_poses().is_open()) return count_mount(MountReason::window), 0;
-    const int memo = allow_memo ? geom::step_memo_active() : 0;
+    const int memo = allow_memo ? sensor_queries::memo_active() : 0;
     if (memo < 0) return -1;
     try {
         const cb::Vec3 p = cb::subsystem_world_position(cb::mirror(), bh, sh, memo == 1);
@@ -992,6 +985,8 @@ PyObject* ss_strip_emit_position(PyObject* self, PyObject* target_world) {
                                                          : cb::py_atan2(right_proj, fwd_proj);
     Ref arc(ncall0(self, "GetArcWidthAngles"));
     if (!arc) return nullptr;
+    // The unpack texts below are not CPython's exact ones [TEXT]: unreachable
+    // while GetArcWidthAngles is the C getter, which always answers a pair.
     Ref seq(PySequence_Fast(arc.get(), "cannot unpack non-iterable object"));
     if (!seq) return nullptr;
     if (PySequence_Fast_GET_SIZE(seq.get()) != 2) {
@@ -3233,7 +3228,11 @@ PyObject* py_weapon_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
             if (e == nullptr) return nullptr;
             e->_max_charge = e->_min_firing_charge = e->_normal_discharge_rate = 0.0;
             e->_recharge_rate = e->_charge_level = 0.0;
-            e->_power_setting = 1;  // _DEFAULT_POWER_SETTING (MED)
+            // MED (x1.0). ASSUMED, not RE'd: the SDK never calls
+            // EnergyWeapon.SetPowerSetting and the constructor value was not
+            // read from the image; change it with
+            // test_energy_weapon_discharge_source.py.
+            e->_power_setting = 1;
             e->_beam_on_countdown = e->_dwell = 0.0;
             e->_depleted = 0;
             if (kind == kInitPulse) {
@@ -3546,13 +3545,13 @@ PyObject* member_get(PyObject* sub, const char* name) {
     if (n == "_engage_state") {
         const cb::SubsystemTractorSystem& t = r->tractor_system();
         if (t.engage_kind == cb::kEngageNone) Py_RETURN_NONE;
-        const char* name = engage_key(t.engage_kind);
-        if (name == nullptr) {
+        const char* key_name = engage_key(t.engage_kind);
+        if (key_name == nullptr) {
             Ref k(PyLong_FromLongLong(t.engage_kind));
             if (k) PyErr_SetObject(PyExc_KeyError, k.get());
             return nullptr;
         }
-        Ref key(PyUnicode_FromString(name));
+        Ref key(PyUnicode_FromString(key_name));
         Ref p(key ? offset_read(t.engage_point, true) : nullptr);
         if (!p) return nullptr;
         Ref d(PyDict_New());

@@ -91,17 +91,6 @@ def clear_live_for_set(set_name: str) -> None:
 _FIELDS = {"color", "sunset_color", "thickness", "density", "limb", "atmosphere",
            "intensity", "mie", "surface"}
 
-STOCK_STEMS: tuple = (
-    "pinkgasplanet", "bluewhitegasplanet", "tangasplanet", "gasgiant",
-    "greenpurpleplanet", "purpleplanet", "purplewhiteplanet", "aquaplanet", "planet",
-    "brownblueplanet", "snowplanet", "greenplanet", "slimegreenplanet",
-    "bluegrayplanet", "bluetanplanet", "turquoiseplanet", "brightgreenplanet",
-    "earth", "lavenderplanet",
-    "bluerockyplanet", "brownplanet", "dryplanet", "iceplanet", "redplanet",
-    "sulfurplanet", "rootbeerplanet", "redswirlplanet",
-    "moon", "rockyplanet", "grayplanet", "tanplanet",
-)
-
 
 @dataclass(frozen=True)
 class Atmosphere:

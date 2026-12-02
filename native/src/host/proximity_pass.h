@@ -42,7 +42,7 @@
 // for every (check, anchor) registration in order, one whole-check row for
 // an explicit anchor, else one row per `_check_objects` entry, store-tested
 // when the centre (`check._anchor`, else the check) and the object are
-// `location_is_stored`, `_ALWAYS` otherwise, its want the object's FIRST
+// `location_is_stored`, `kAlways` otherwise, its want the object's FIRST
 // trigger type. The same C-API attribute reads in the same order as the
 // deleted Python (SDK-visible: a property or an `__eq__` runs where it ran);
 // GIL-bound (it reads Python objects). The table is a GC-tracked C object

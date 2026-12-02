@@ -11,7 +11,8 @@ spies logged on a scripted contact, each value worked out here from the
 Python that is left (the deleted host_loop._phaser_damage_for_tick's
 answers, recorded from K2's frozen oracle as this file's cases of
 tests/fixtures/k2_kernel_vectors.json.gz; combat.
-weapon_splash_radius, hit_feedback.spark_params, host_io.world_to_body):
+weapon_splash_radius, _dauntless_host.hit_present_spark_params,
+host_io.world_to_body):
 the base helpers' row formulas, kept below as the oracle. They also pin
 what the drain does that no vector records: a rest naming an object gone
 before the drain is skipped and counted (``k2_present_gone``, the Task 0
@@ -236,9 +237,8 @@ def test_unshielded_rests_rows_are_the_base_rows(monkeypatch):
             run.rests, run.anchors, contacts, vfx):
         assert contact == _contact_row(run, tick, e, objs, False)
         point, normal, _bubble, tick_damage, _radius = _rest_values(e, objs)
-        count, kind = hit_feedback.spark_params(
-            weapon_type="phaser", severity=hit_feedback.Severity.HULL,
-            absorbed_hull=tick_damage)
+        count, kind = _h.hit_present_spark_params(
+            True, int(hit_feedback.Severity.HULL), float(tick_damage))
         assert count > 0, tick_damage
         assert conv is not None
         assert row == ("vfx", tick, hx(point), hx(normal),

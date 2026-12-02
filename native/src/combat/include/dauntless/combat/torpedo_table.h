@@ -114,11 +114,10 @@ struct TorpedoRow {
     // the new velocity there too; an id the scan does not hold (the torpedo
     // is not in the scan table) is nothing to write. None: no scan row.
     std::optional<int64_t> scan_id;
-    // Bit (1 << TorpField) per field whose last Python value the row cannot
-    // hold (a non-number lifetime, a last-seen point that is neither None
-    // nor a TGPoint3, ...). The kernel must hand such a torpedo to Python.
-    // A later good push of the field clears its bit.
-    uint32_t unrepresentable = 0;
+    // (Its per-field `unrepresentable` bits went in Task 5 slice 5G: their
+    // only writer, set_unrepresentable, had no caller since T20 slice 20-G5b
+    // deleted combat_torp_set_unrepresentable; the torpedo's C setters raise
+    // TypeError for a value the row cannot hold.)
     // False until the visual record is pushed (a torpedo whose model was
     // never created): the native feed treats that as unrepresentable.
     bool visual_set = false;
@@ -147,7 +146,7 @@ public:
     std::vector<int64_t> handles() const;
 
     // Each throws std::invalid_argument for a stale handle or a field of
-    // another type. A successful set clears the field's unrepresentable bit.
+    // another type.
     void set_f(int64_t h, TorpField f, double v);
     void set_v(int64_t h, TorpField f, bool is_set, const Vec3& v);
     void set_ref(int64_t h, TorpField f, int64_t ref);
@@ -155,7 +154,6 @@ public:
     // flag is recomputed against the row's target.
     void set_mount(int64_t h, bool set, int64_t target, int64_t sub,
                    const Vec3& off);
-    void set_unrepresentable(int64_t h, TorpField f);
     // The owned fields' reads (Stage 3c): get_f a double field, get_v a
     // 3-vector one (nullopt: unset; the velocity is always set). Each
     // throws std::invalid_argument for a stale handle or a field of another

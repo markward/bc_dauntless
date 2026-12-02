@@ -5,6 +5,7 @@ import sys
 import types
 
 import App
+import _dauntless_host as _h
 import pytest
 
 from engine.appc import warp_in_dials, warp_in_flash
@@ -51,7 +52,7 @@ def test_create_without_ship_records_flash():
     assert f.age == 0.0
     assert f.lifetime == pytest.approx(1.5)
     assert warp_in_flash.active() == [f]
-    assert warp_in_flash.spawned_count() == 1
+    assert _h.warp_in_flash_spawned_count() == 1
 
 
 def test_explicit_time_wins():
@@ -94,7 +95,7 @@ def test_create_with_ship_not_in_a_set_spawns_nothing():
     s = ShipClass()
     s.SetRadius(2.0)
     assert App.WarpFlash_Create(s) is None
-    assert warp_in_flash.spawned_count() == 0
+    assert _h.warp_in_flash_spawned_count() == 0
 
 
 def test_flash_retires_after_lifetime():
@@ -136,7 +137,7 @@ def test_sdk_warp_flash_enter_set_spawns(monkeypatch):
     s.SetWarpEngineSubsystem(sub)
     from Actions import EffectScriptActions
     EffectScriptActions.WarpFlashEnterSet(None, "fake_warp_region_mod", s.GetObjID())
-    assert warp_in_flash.spawned_count() == 1
+    assert _h.warp_in_flash_spawned_count() == 1
     f = warp_in_flash.active()[0]
     loc = sub.GetWarpExitLocation()
     assert f.center == pytest.approx((loc.x, loc.y, loc.z))

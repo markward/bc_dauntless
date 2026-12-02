@@ -10,8 +10,8 @@
 // find_exits, statement for statement) and binds them into _dauntless_host,
 // where the modules take their names:
 //
-//   engine.appc.warp_core_breach (arm, advance, detonate, reset; readbacks
-//   armed / breached / growing):
+//   engine.appc.warp_core_breach (arm, advance, reset; readbacks armed /
+//   breached / growing; the detonate is the binding only):
 //     dq_breach_arm(ship), dq_breach_advance(dt, ship_instances=None),
 //     dq_breach_detonate(ship, ship_instances=None), dq_breach_reset(),
 //     dq_breach_rows(), dq_breach_configure(...)
@@ -24,7 +24,7 @@
 //     dq_vd_configure(...), dq_set_plating(breach_wear, deck_break_wear)
 //   engine.appc.internal_blast (queue is death_queue_blast, death_native.h,
 //   its checks included, since C runtime phase 2 Task 12 slice 3;
-//   advance, reset, hole_radius; readback entries):
+//   advance, reset; readback entries; the hole radius is the binding only):
 //     dq_ib_queue(ship, sub, radius) (the raw append), dq_ib_advance(dt=0.0,
 //     ship_instances=None), dq_ib_reset(), dq_ib_rows(),
 //     dq_ib_hole_radius(blast_radius, dist), dq_ib_configure(...)
@@ -44,8 +44,8 @@
 //
 // The drain calls the C detonate directly, and an internal blast's exit
 // flash is hit_vfx.spawn's C body (vfx_bindings.h hit_spawn_body), called
-// directly (Ruling OVR-1 option A): a patch of warp_core_breach.detonate or
-// hit_vfx.spawn is seen by Python callers only.
+// directly (Ruling OVR-1 option A): a patch of hit_vfx.spawn is seen by
+// Python callers only (the detonate has no Python name).
 //
 // THE RECORD LAYING is the host's own binding bodies (mesh_queries.h:
 // ray_trace_mesh, hull_damage_add, damage_decal_add, breach_burst,

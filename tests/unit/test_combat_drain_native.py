@@ -438,7 +438,7 @@ def test_a_raising_entry_puts_the_tail_back_in_front_and_propagates(
     applied = _h.combat_row_free_counts()["applied_main"]
     try:
         with pytest.raises(RuntimeError,
-                           match="^part_forget: off the main thread"):
+                           match=main_thread.refusal("part_forget")):
             nc.drain()
     finally:
         main_thread.restore()
@@ -476,7 +476,7 @@ def test_a_raising_entry_has_freed_its_slot_first(monkeypatch):
     _spy(monkeypatch, "_log_once", move)
     try:
         with pytest.raises(RuntimeError,
-                           match="^part_forget: off the main thread"):
+                           match=main_thread.refusal("part_forget")):
             nc.drain()
     finally:
         main_thread.restore()

@@ -12,7 +12,8 @@
 // combat mirror scope's per-system files (Task 3 slice 3.12) and the
 // field strength family (field_strength_bindings.cc). The types they need
 // are defined here whole. File-private in host_bindings.cc until the Task 3
-// split; external now (Task 5 narrows it).
+// split; external since, on purpose: another file uses each name declared
+// here (Task 5 slice 5O made the family's other names file-private).
 //
 // It carries inline bodies (roster::Cursor, roster::Lazy): never include it
 // from a DAUNTLESS_HOST_EXACT_FP_SOURCES file (one COMDAT under two flag

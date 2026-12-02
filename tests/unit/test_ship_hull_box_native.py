@@ -132,7 +132,7 @@ def test_an_off_main_write_refuses_first_and_writes_nothing(via):
     t.start()
     t.join()
     assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
-    assert "main thread only" in str(errors[0])
+    assert "off the main thread" in str(errors[0])
     if via == "setter":
         assert str(errors[0]).startswith("ShipClass._set_shield_hull_box:")
     assert asked == []

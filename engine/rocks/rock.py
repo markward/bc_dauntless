@@ -5,7 +5,7 @@ Spec: docs/superpowers/specs/2026-09-30-rock-class-design.md.
 A rock IS a ShipClass (missions ShipClass_Cast rocks: E1M2.py:1257/1314,
 E2M1.py:649/1079) whose record carries the rock flag (C runtime phase 2
 Task 12; native/src/host/rocks_native.h): the AI, motion and subsystem loops
-skip it (ship_iter.iter_non_rock_ships), its SetAI installs nothing and its
+skip it (their native rosters), its SetAI installs nothing and its
 ClearAI only detaches. A ship becomes a rock when its properties land with
 genus GENUS_ASTEROID (SetupProperties' C MAYBE BECOME) -- ShipClass_Create
 only ever sees a name. The deleted RockClass shadow and its `__class__`
@@ -17,8 +17,8 @@ import _dauntless_host as _h  # noqa: E402
 #: The rock flag of `obj`'s record (rocks_native.h THE FLAG): False for an
 #: object with none.
 is_rock = _h.object_is_rock
-#: SetupProperties' MAYBE BECOME: True when `ship` is (now) a rock.
-maybe_become_rock = _h.ship_maybe_become_rock
+#: (SetupProperties' MAYBE BECOME, True when `ship` is (now) a rock, has no
+#: Python name: _dauntless_host.ship_maybe_become_rock(ship).)
 #: The flag, then BECOME (the deleted RockClass._become_rock).
 become_rock = _h.ship_become_rock
 

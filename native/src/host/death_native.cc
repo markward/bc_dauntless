@@ -69,15 +69,7 @@ PyObject* g_stream = nullptr;
 // the main thread; off it -1 with RuntimeError naming
 // `entry`, before any argument is converted, any draw made or anything read
 // or written (main_first below is retire's, with its own text).
-int entry_first(const char* entry) {
-    const int main = store_offmain::on_main_thread();
-    if (main < 0) return -1;
-    if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (the main thread); nothing was written",
-                 entry);
-    return -1;
-}
+int entry_first(const char* entry) { return store_offmain::check_main(entry); }
 
 
 // `module.attr`, NEW, read at each call (callout.h).
@@ -111,13 +103,9 @@ int defer_whole(PyObject* key, const char* replay, PyObject* arg) {
     return r ? 0 : -1;
 }
 
-// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE). NEW, or nullptr.
-PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    Ref pyname(PyUnicode_InternFromString(name));
-    if (!pyname) return nullptr;
-    return mt::call_native(obj, name, pyname.get(), args.begin(),
-                           static_cast<Py_ssize_t>(args.size()));
-}
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): method_table's
+// one ncall (method_table.h; Task 5 slice 5G). NEW, or nullptr.
+using mt::ncall;
 
 // hasattr(obj, name): 1 / 0 / -1.
 int has_attr(PyObject* obj, const char* name) {
@@ -162,7 +150,7 @@ int is_critical(PyObject* sub) {
     return truthy_call(sub, "IsCritical");
 }
 
-// ZERO_CROSS(ship, sub, crossed, killer) appended (effect_queue.emit).
+// ZERO_CROSS(ship, sub, crossed, killer) appended (the effect queue's post).
 int emit_zero_cross(PyObject* ship, PyObject* sub, bool crossed, PyObject* killer) {
     void* ptrs[4] = {Py_NewRef(ship), Py_NewRef(sub), Py_NewRef(crossed ? Py_True : Py_False),
                      Py_NewRef(killer)};
@@ -301,8 +289,9 @@ PyMethodDef kDefs[] = {
      "internal_blast.queue(sub): a subsystem's transition to DESTROYED queues "
      "its internal blast (death_native.h THE BLAST QUEUE)."},
     {"death_detached_parts", cxx_errors::meth<&py_detached_parts>(), METH_O,
-     "part_severance.detached_parts(ship): the names of the parts the ship "
-     "has shed (its `_parts_detached` set, made on first use)."},
+     "death_detached_parts(ship): the names of the parts the ship has shed "
+     "(its `_parts_detached` set, made on first use; no Python name: the "
+     "deleted part_severance.detached_parts)."},
     {"death_is_detached", cxx_errors::meth<&py_is_detached>(),
      METH_FASTCALL, "part_severance.is_detached(ship, part_name)."},
     {"_test_death_spy",
@@ -647,7 +636,7 @@ int bind(const char* fn, PyObject* const* args, Py_ssize_t nargs, PyObject* kwna
 // ── death_cascade ──────────────────────────────────────────────────────────
 
 // roll_duration(ship, rand): a set lifetime (<= 1e6) is honoured, else
-// `float(rand(100)) / 10.0 + THROES_MIN`; a GetLifeTime that raises an
+// `float(rand(100)) / 10.0 + DEATH_THROES_MIN`; a GetLifeTime that raises an
 // Exception reads as unset.
 int roll_duration(PyObject* ship, const Rand& rand, double* out) {
     double life;
@@ -1432,21 +1421,26 @@ PyMethodDef kThroesDefs[] = {
     {"death_begin_plan", cxx_errors::meth<&py_begin_plan>(), METH_FASTCALL | METH_KEYWORDS,
      "death_cascade.begin(ship, duration, rand=None): plan(float(duration), rand)."},
     {"death_roll_blast_scale", cxx_errors::meth<&py_roll_blast_scale>(), METH_O,
-     "death_cascade.roll_blast_scale(rand)."},
+     "death_roll_blast_scale(rand): the blast scale (no Python name: the deleted "
+     "death_cascade.roll_blast_scale)."},
     {"death_fire_blast", cxx_errors::meth<&py_fire_blast>(), METH_FASTCALL | METH_KEYWORDS,
      "death_cascade._fire_blast(ship, sound_ok, rand=None): one blast (raise-safe)."},
     {"death_fire_final", cxx_errors::meth<&py_fire_final>(), METH_O,
-     "death_cascade._fire_final(ship): the final barrage (raise-safe)."},
+     "death_fire_final(ship): the final barrage (raise-safe; no Python name: the deleted "
+     "death_cascade._fire_final)."},
     {"death_set_final_observer", cxx_errors::meth<&py_set_final_observer>(), METH_FASTCALL,
      "TEST ONLY: every final barrage becomes fn(ship, body); None or no argument "
      "clears it (death_native.h THE FINAL OBSERVER)."},
     {"death_ship_begin", cxx_errors::meth<&py_ship_begin>(), METH_FASTCALL | METH_KEYWORDS,
      "ship_death.begin(ship, killer=None)."},
-    {"death_deliver_splash", cxx_errors::meth<&py_deliver_splash>(), METH_O, "ship_death.deliver_splash(ship)."},
+    {"death_deliver_splash", cxx_errors::meth<&py_deliver_splash>(), METH_O,
+     "death_deliver_splash(ship): SPLASH's delivery (no Python name: the deleted "
+     "ship_death.deliver_splash)."},
     {"death_splash_apply", cxx_errors::meth<&py_splash_apply>(), METH_FASTCALL | METH_KEYWORDS,
      "splash_damage.apply(ship, ship_instances=None)."},
     {"death_impact_point", cxx_errors::meth<&py_impact_point>(), METH_FASTCALL,
-     "splash_damage._impact_point(target, centre, ship_instances)."},
+     "death_impact_point(target, centre, ship_instances) (no Python name: the deleted "
+     "splash_damage._impact_point)."},
     {"death_splash_weight", cxx_errors::meth<&py_splash_weight>(), METH_FASTCALL | METH_KEYWORDS,
      "death_splash_weight(r_sub, r_hit, d): damage.h splash_falloff (the "
      "linear splash falloff; no engine Python name)."},
@@ -1454,7 +1448,8 @@ PyMethodDef kThroesDefs[] = {
     {"death_broadcast_exploding", cxx_errors::meth<&py_broadcast_exploding>(), METH_FASTCALL | METH_KEYWORDS,
      "ship_death._broadcast_exploding(ship, killer=None)."},
     {"death_broadcast_destroyed", cxx_errors::meth<&py_broadcast_destroyed>(), METH_O,
-     "ship_death._broadcast_destroyed(ship)."},
+     "death_broadcast_destroyed(ship) (no Python name: the deleted "
+     "ship_death._broadcast_destroyed)."},
     {"death_remove", cxx_errors::meth<&py_remove>(), METH_O, "ship_death._remove(ship)."},
     {"death_retire", cxx_errors::meth<&py_retire>(), METH_O, "ship_death.retire(ship)."},
     {"death_queue_world_hole", cxx_errors::meth<&py_queue_world_hole>(), METH_FASTCALL | METH_KEYWORDS,
@@ -1605,9 +1600,7 @@ int main_first(const char* method) {
     const int main = store_offmain::on_main_thread();
     if (main < 0) return -1;
     if (main) return 0;
-    PyErr_Format(PyExc_RuntimeError,
-                 "death.%s: an object is retired on the main thread only "
-                 "(the main thread); nothing was written",
+    PyErr_Format(PyExc_RuntimeError, "death.%s: off the main thread; nothing was written",
                  method);
     return -1;
 }
