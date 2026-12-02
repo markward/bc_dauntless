@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `part_severance.ATTRIBUTION_MARGIN` is deleted (slice 5L-2): the margin is articulation_native.cc's `kAttributionMargin` (5.0).
+
 > **Superseded in part (hygiene Task 4):** `native_combat.k1_system` and `resolve_stale_part_slots` are deleted (slice 4.3): the part sweep is C (part_slots.h, binding `_dauntless_host.part_resolve_stale`), and the system session's binding is `_dauntless_host.combat_k1_session_system`.
 
 > **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** there is no `DAUNTLESS_NATIVE_AUDIT` audit mode (T20 slice 20-A), no Python collision fallback or ASK path (slice 20-J), and no Python copy of any kernel: a case C cannot decide is a counted refusal.

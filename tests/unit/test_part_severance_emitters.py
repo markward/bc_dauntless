@@ -212,7 +212,8 @@ def test_cast_light_from_the_severed_part_goes_dark():
 # A point on the OUTER half of a wing, in SHIP units. At rest it attributes
 # to "left wing" outright; once the wings deflect, the SAME piece of hull is
 # at (-1.2843, 0.0, 0.1136), which is inside NO box and only 3.8x nearer the
-# wing than the body -- inside ATTRIBUTION_MARGIN (5.0), so part_for_point
+# wing than the body -- inside the attribution margin (5.0,
+# articulation_native.cc kAttributionMargin), so part_for_point
 # answers None. Both numbers were computed against the real rig, not guessed.
 WING_TIP = (-1.0, 0.0, -0.7)
 

@@ -98,7 +98,7 @@
 
 namespace dauntless::host::render_roster {
 
-// native_render_feed.ITEMS, in its order.
+// The render feed's items (kItemNames, render_roster.cc), in order.
 enum Item : int { kCloak = 0, kRunning, kShips, kGlow, kEmitters, kItems };
 // A path byte: never seen, last native, last Python, or "reset, awaiting
 // native" (native_render_feed.AWAITING).

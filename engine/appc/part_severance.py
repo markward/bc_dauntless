@@ -28,10 +28,10 @@ import _dauntless_host as _h
 
 
 # A point inside exactly one part box resolves to that part. Otherwise the
-# nearest box must be this many times closer than the runner-up, or the hit is
-# unattributed (the body). Same rule and same constant the hardpoint->part
-# assignment uses, so the two never disagree about what "on the wing" means.
-ATTRIBUTION_MARGIN = 5.0
+# nearest box must be 5x closer than the runner-up (the attribution margin,
+# articulation_native.cc kAttributionMargin), or the hit is unattributed (the
+# body). Same rule and same constant the hardpoint->part assignment uses, so
+# the two never disagree about what "on the wing" means.
 
 # ⚠️ TWO UNIT SYSTEMS MEET IN THIS MODULE. Getting them confused is not a
 # hypothetical: it shipped, and attribution never fired once.
@@ -67,7 +67,7 @@ ATTRIBUTION_MARGIN = 5.0
 #   exactly one box wins outright; inside SEVERAL is ambiguous (None) -- the
 #   norm near the hull, because a BoP's wing boxes overlap the body box by
 #   design; outside every box, the nearest wins only by a decisive margin
-#   (ATTRIBUTION_MARGIN). `iid` matters only the first time a leaf's boxes
+#   (kAttributionMargin, 5.0). `iid` matters only the first time a leaf's boxes
 #   are derived.
 #
 # part_for_mount(leaf, point, iid=None): which part an AUTHORED point is on

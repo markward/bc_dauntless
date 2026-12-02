@@ -51,7 +51,8 @@ def assert_stock_counters(motion: dict, combat: dict) -> None:
     assert nc.damage_refusals() == {"no_row": 0}
     assert native_render_feed.refusals() == {
         item: {"no_row": 0, "dropped_ref": 0}
-        for item in native_render_feed.ITEMS}
+        for item in ("cloak", "running_lights", "ships", "glow",
+                     "emitters")}   # render_roster.cc kItemNames
 
 
 @pytest.fixture(autouse=True)

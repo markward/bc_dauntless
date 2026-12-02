@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `part_severance.ATTRIBUTION_MARGIN` is deleted (slice 5L-2): the margin is articulation_native.cc's `kAttributionMargin` (5.0).
+
 > **Superseded in part (hygiene Task 5):** `hull_breakup.kBreakupCheckInterval` is deleted (slice 5L-1): the throttle is `_dauntless_host.BREAKUP_CHECK_INTERVAL`.
 
 > **Superseded in part (hygiene Task 4):** `native_combat.push_posed_parts` is deleted (slice 4.3): the C pushes the pose table itself (part_slots.h); its binding is `_dauntless_host.part_push_posed`.

@@ -35,8 +35,6 @@ from __future__ import annotations
 from engine.appc import native_combat
 import _dauntless_host as _h
 
-ITEMS = ("cloak", "running_lights", "ships", "glow", "emitters")
-
 # THE RENDER ROSTER (native App layer Stage 11+12 Task D1; spec
 # docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §7.2
 # D1). The items iterate native/src/host/render_roster.h, kept by the

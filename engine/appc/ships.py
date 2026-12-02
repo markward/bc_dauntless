@@ -287,19 +287,6 @@ _c_getters.install(ShipClass)
 # alias that stood here.
 
 
-# ShipClass's slot getters' C functions as installed (c_getters), captured
-# at import: the engine's feeds of native state call these, never the
-# attribute (Ruling OVR-1, Mark's option A: native code ignores Python
-# overrides; a patch or subclass override changes Python callers only; the
-# task-13 re-review's m1). set_index's _GET_TARGET is the same rule.
-_C_GET_AI = ShipClass.__dict__["GetAI"]
-_C_GET_WARP_ENGINE_SUBSYSTEM = ShipClass.__dict__["GetWarpEngineSubsystem"]
-_C_GET_SHIELD_SUBSYSTEM = ShipClass.__dict__["GetShieldSubsystem"]
-_C_GET_POWER_SUBSYSTEM = ShipClass.__dict__["GetPowerSubsystem"]
-_C_GET_CLOAKING_SUBSYSTEM = ShipClass.__dict__["GetCloakingSubsystem"]
-_C_GET_REPAIR_SUBSYSTEM = ShipClass.__dict__["GetRepairSubsystem"]
-
-
 def ShipClass_Create(class_name: str = "") -> ShipClass:
     """Construct a ShipClass with default empty subsystem instances.
 

@@ -56,7 +56,7 @@ constexpr int kStates = cb::kArtStates;
 const char* const kStateNames[kStates] = {"cruise", "yellow", "red", "warp"};
 constexpr double kDegToRad = 3.14159265358979323846 / 180.0;  // math.radians
 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;  // math.degrees
-constexpr double kAttributionMargin = 5.0;  // part_severance.ATTRIBUTION_MARGIN
+constexpr double kAttributionMargin = 5.0;  // the nearest box must be 5x closer
 
 using M3 = std::array<std::array<double, 3>, 3>;
 using V3 = std::array<double, 3>;
