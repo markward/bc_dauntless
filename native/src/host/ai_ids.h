@@ -30,7 +30,7 @@
 //                             ArtificialIntelligence._next_id; the class's
 //                             _next_id += 1; the AI map's entry
 //   condition_id_init(cond), the condition's C __init__'s step
-//                             (ai_native_objects.cc; the old ids.allocate_id +
+//                             (ai_native_objects.cc; the old ids_allocate +
 //                             ids.register_weak in TGCondition.__init__,
 //                             right after the row): cond._obj_id = the
 //                             next id from THE COUNTER (object_ids.h; C
@@ -42,7 +42,7 @@
 //   ai_by_id(id) / condition_script_by_id(id) / condition_by_obj_id(id)
 //                             the object or None
 //   condition_obj_id_forget(id)   ids.unregister: the object-id entry gone
-//   condition_obj_ids_clear()     ids.clear_weak: every object-id entry gone
+//   condition_obj_ids_clear()     ids_clear_weak: every object-id entry gone
 //   ai_ids_sizes()            (ai, script, object id, rows): entry counts
 //
 // An entry names the object's record as its handle when it is made: the
@@ -83,7 +83,7 @@ int script_id_bind(PyObject* cond);
 PyObject* script_by_id(PyObject* key);
 
 // `condition_obj_id_forget(key)` / `condition_obj_ids_clear()` for C
-// callers (object_ids.cc's ids.unregister / ids.clear_weak; checkpoint A
+// callers (object_ids.cc's ids.unregister / ids_clear_weak; checkpoint A
 // sweep A8c-3, Ruling OVR-1 option A: a patch of the binding is seen by
 // Python callers only). forget_obj_id: 0, or -1 with the key's error.
 // Neither runs Python.

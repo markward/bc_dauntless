@@ -28,12 +28,12 @@
 //     by (-count, key).
 //
 // Bound into _dauntless_host as dev_log_swallowed, dev_reset_swallowed,
-// dev_swallowed_counts and dev_swallowed_summary_lines; engine.dev_mode
-// keeps the four Python names as those bindings (235 engine Python
-// callers). Native code calls log_swallowed() below directly, never the
-// Python name (Ruling OVR-1 slices 4c, 4f): the walks' swallow
-// (walk_support.h swallow_logged / swallow_cxx), the C death bodies, the
-// subsystem / weapon / rock / ship / object / AI / articulation / breakup
+// dev_swallowed_counts and dev_swallowed_summary_lines; engine.dev_mode keeps
+// one Python name, log_swallowed (235 engine Python callers); the three
+// readers have none (hygiene Task 5). Native code calls log_swallowed() below
+// directly, never the Python name (Ruling OVR-1 slices 4c, 4f): the walks'
+// swallow (walk_support.h swallow_logged / swallow_cxx), the C death bodies,
+// the subsystem / weapon / rock / ship / object / AI / articulation / breakup
 // bodies, the sensor concealment step and HIT_PRESENT's swallow. A patch of
 // dev_mode.log_swallowed is seen by Python callers only; a test that
 // watches every swallow sets THE OBSERVER (tests/helpers/

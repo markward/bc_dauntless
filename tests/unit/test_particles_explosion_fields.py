@@ -1,3 +1,4 @@
+import _dauntless_host as _h
 from engine.appc import particles as P
 from engine.appc.particles import (AnimTSParticleController,
                                    ExplosionPlumeController)
@@ -28,7 +29,7 @@ def test_descriptor_emits_explosion_fields():
     c.SetEmitRadius(0.5); c.SetUpRandomVelocity(90.0, 0.3); c.SetTargetAlphaBlendModes(0, 7)
     P.EffectAction_Create(c).Start()
     P.advance(0.1)
-    d = P.snapshot_descriptors()[0]
+    d = _h.particles_snapshot()[0]
     assert d["blend_mode"] == 1
     assert d["emit_radius"] == 0.5
     assert d["random_velocity_cone"] == 90.0
@@ -43,6 +44,6 @@ def test_descriptor_defaults_keep_a1_behaviour():
     c.AddSizeKey(0.0, 1.0)
     P.EffectAction_Create(c).Start()
     P.advance(0.1)
-    d = P.snapshot_descriptors()[0]
+    d = _h.particles_snapshot()[0]
     assert d["blend_mode"] == 0 and d["emit_radius"] == 0.0
     assert d["random_velocity_cone"] == 0.0 and d["random_velocity_speed"] == 0.0

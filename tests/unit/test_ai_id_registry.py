@@ -3,7 +3,7 @@ B6; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 §5 "B-registries").
 
 ``ArtificialIntelligence_GetAIByID`` (SDK AI/Preprocessors.py:1386, 1405),
-``ConditionScript_GetByID`` (a condition's external functions, CodeID) and
+``condition_script_by_id`` (a condition's external functions, CodeID) and
 ``TGObject_GetTGObjectPtr`` for a condition (E2M0.py:156) answer from a
 native id -> row handle map read through THE ROW OBJECT TABLE (7e), not
 from Python dictionaries of weak references. The counters stay Python
@@ -16,6 +16,7 @@ dies -- at refcount zero, or when the collector clears an unreachable
 cycle (before its finalisers run). Our design: the map holds no Python
 object and is emptied with the rows it names.
 """
+import _dauntless_host as _h
 from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
@@ -57,24 +58,24 @@ def test_an_ai_node_is_found_by_id_until_its_last_reference_goes():
 def test_a_condition_is_found_by_both_lookups_until_it_dies():
     cs = _cond_script()
     cid = cs.GetObjID()
-    assert ai.ConditionScript_GetByID(cid) is cs
+    assert _h.condition_script_by_id(cid) is cs
     assert App.TGObject_GetTGObjectPtr(cid) is cs
     del cs
-    assert ai.ConditionScript_GetByID(cid) is None
+    assert _h.condition_script_by_id(cid) is None
     assert App.TGObject_GetTGObjectPtr(cid) is None
 
 
 def test_a_plain_condition_is_found_by_object_id_not_as_a_script():
     c = ai.TGCondition()
     assert App.TGObject_GetTGObjectPtr(c.GetObjID()) is c
-    assert ai.ConditionScript_GetByID(c.GetObjID()) is None
+    assert _h.condition_script_by_id(c.GetObjID()) is None
 
 
 def test_an_unknown_id_is_none():
     assert App.ArtificialIntelligence_GetAIByID(987654321) is None
-    assert ai.ConditionScript_GetByID(987654321) is None
+    assert _h.condition_script_by_id(987654321) is None
     assert App.ArtificialIntelligence_GetAIByID(2 ** 80) is None
-    assert ai.ConditionScript_GetByID(2 ** 80) is None
+    assert _h.condition_script_by_id(2 ** 80) is None
 
 
 def test_a_dead_cycle_is_found_until_the_collector_clears_it():
@@ -169,26 +170,26 @@ def test_an_object_built_before_configure_is_found_at_once():
         next_ai = ai.ArtificialIntelligence._next_id
         assert App.ArtificialIntelligence_GetAIByID(nid) is node
         assert App.TGObject_GetTGObjectPtr(cid) is cond
-        assert ai.ConditionScript_GetByID(sid) is script
+        assert _h.condition_script_by_id(sid) is script
     finally:
         native_combat.configure({})
     assert App.ArtificialIntelligence_GetAIByID(nid) is node
     assert App.TGObject_GetTGObjectPtr(cid) is cond
     assert App.TGObject_GetTGObjectPtr(sid) is script
-    assert ai.ConditionScript_GetByID(sid) is script
-    assert ai.ConditionScript_GetByID(cid) is None      # not a script
+    assert _h.condition_script_by_id(sid) is script
+    assert _h.condition_script_by_id(cid) is None      # not a script
     assert ai.ArtificialIntelligence._next_id == next_ai
     assert (node.GetID(), cond.GetObjID(), script.GetObjID()) == (nid, cid, sid)
     del node, cond, script
     assert App.ArtificialIntelligence_GetAIByID(nid) is None
     assert App.TGObject_GetTGObjectPtr(cid) is None
-    assert ai.ConditionScript_GetByID(sid) is None
+    assert _h.condition_script_by_id(sid) is None
 
 
 def test_a_tree_built_before_configure_resolves_its_ids_through_the_sdk_lookups():
     """The review's scenario: a tree built after `_unconfigure()`, then
     configure(): SelectTarget's `ArtificialIntelligence_GetAIByID(idRoot)`
-    and a condition's CodeID mapping (`ConditionScript_GetByID`) find them
+    and a condition's CodeID mapping (`condition_script_by_id`) find them
     (each entry made at construction: the record is its C __init__'s,
     Task 17; nothing is deferred to configure())."""
     from engine.appc import native_combat
@@ -203,7 +204,7 @@ def test_a_tree_built_before_configure_resolves_its_ids_through_the_sdk_lookups(
         native_combat.configure({})
     assert App.ArtificialIntelligence_GetAIByID(root.GetID()) is root
     assert App.ArtificialIntelligence_GetAIByID(gate.GetID()) is gate
-    assert ai.ConditionScript_GetByID(cs.GetObjID()) is cs
+    assert _h.condition_script_by_id(cs.GetObjID()) is cs
 
 
 def test_entries_made_before_configure_keep_construction_order_for_a_reused_id(
@@ -240,7 +241,7 @@ def test_a_pickled_copy_made_before_configure_is_not_registered():
         native_combat.configure({})
     assert handle_of(node_copy) is not None and handle_of(cond_copy) is not None
     assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is node
-    assert ai.ConditionScript_GetByID(cond.GetObjID()) is cond
+    assert _h.condition_script_by_id(cond.GetObjID()) is cond
     assert App.TGObject_GetTGObjectPtr(cond.GetObjID()) is cond
 
 
@@ -325,7 +326,7 @@ def test_the_condition_counter_is_ids_counter_read_at_call_time(monkeypatch):
     c = _cond_script()
     assert c.GetObjID() == 52000
     assert obj_ids.take() == 52001
-    assert ai.ConditionScript_GetByID(52000) is c
+    assert _h.condition_script_by_id(52000) is c
 
 
 def test_a_reused_id_answers_the_latest_object(monkeypatch):
@@ -355,14 +356,14 @@ def test_unregister_drops_only_the_object_id_view():
     cs = _cond_script()
     ids.unregister(cs.GetObjID())
     assert App.TGObject_GetTGObjectPtr(cs.GetObjID()) is None
-    assert ai.ConditionScript_GetByID(cs.GetObjID()) is cs
+    assert _h.condition_script_by_id(cs.GetObjID()) is cs
 
 
 def test_clear_weak_drops_only_the_object_id_view():
     cs = _cond_script()
-    ids.clear_weak()
+    _h.ids_clear_weak()
     assert App.TGObject_GetTGObjectPtr(cs.GetObjID()) is None
-    assert ai.ConditionScript_GetByID(cs.GetObjID()) is cs
+    assert _h.condition_script_by_id(cs.GetObjID()) is cs
 
 
 # -- what the registries cost -----------------------------------------------

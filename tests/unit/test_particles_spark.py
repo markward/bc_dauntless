@@ -1,3 +1,4 @@
+import _dauntless_host as _h
 from engine.appc import particles as P
 from engine.appc.particles import SparkParticleController, AnimTSParticleController
 
@@ -26,7 +27,7 @@ def test_descriptor_emits_damping_and_tail_for_spark():
     c.CreateTarget("data/rough.tga"); c.AddSizeKey(0.0, 0.04)
     P.EffectAction_Create(c).Start()
     P.advance(0.1)
-    d = P.snapshot_descriptors()[0]
+    d = _h.particles_snapshot()[0]
     assert d["damping"] == 0.3
     assert d["tail_length"] == 0.1
 
@@ -38,7 +39,7 @@ def test_descriptor_zero_damping_tail_for_plain_controller():
     c.CreateTarget("data/Textures/Effects/ExplosionB.tga"); c.AddSizeKey(0.0, 1.0)
     P.EffectAction_Create(c).Start()
     P.advance(0.1)
-    d = P.snapshot_descriptors()[0]
+    d = _h.particles_snapshot()[0]
     assert d["damping"] == 0.0 and d["tail_length"] == 0.0
 
 
@@ -79,7 +80,7 @@ def test_create_weapon_sparks_runs_unmodified():
         names = {row[0] for row in App._stub_tracker.report()}
     finally:
         App._stub_tracker.reset_mission()
-    assert P.active_count() == 1
+    assert _h.particles_active_count() == 1
     ctrl = P.active()[0]
     assert isinstance(ctrl, SparkParticleController)
     assert ctrl._tail_length > 0.0          # SetTailLength was honoured
@@ -92,7 +93,7 @@ def test_create_debris_sparks_runs_unmodified():
     P.reset()
     action = Effects.CreateDebrisSparks(1.0, object(), 0, object())
     action.Start()
-    assert P.active_count() == 1
+    assert _h.particles_active_count() == 1
     ctrl = P.active()[0]
     assert isinstance(ctrl, SparkParticleController)
     assert ctrl._texture_path.endswith("smooth.tga")

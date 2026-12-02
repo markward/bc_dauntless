@@ -206,7 +206,7 @@ PyObject* py_register(PyObject*, PyObject* obj) {
     Py_RETURN_NONE;
 }
 
-// clear_weak(): the weak table and the conditions' object-id entries.
+// ids_clear_weak(): the weak table and the conditions' object-id entries.
 PyObject* py_clear_weak(PyObject*, PyObject*) {
     if (ensure() < 0) return nullptr;
     PyDict_Clear(g_weak);

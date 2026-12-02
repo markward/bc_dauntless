@@ -263,9 +263,8 @@ def test_a_cxx_exception_in_the_swallow_summary_is_a_memory_error(
         fault, monkeypatch):
     """The summary's one C++ allocation (dev_log.cc summary_lines), with a
     swallow counted so the summary has lines to rank."""
-    from engine import dev_mode
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
-    dev_mode.reset_swallowed()
+    _h.dev_reset_swallowed()
     try:
         _h.dev_log_swallowed("cxx fault", RuntimeError("x"))
         fault("dev_log.summary")
@@ -273,7 +272,7 @@ def test_a_cxx_exception_in_the_swallow_summary_is_a_memory_error(
             _h.dev_swallowed_summary_lines()
         lines = _h.dev_swallowed_summary_lines()
     finally:
-        dev_mode.reset_swallowed()
+        _h.dev_reset_swallowed()
     assert len(lines) == 2 and "cxx fault" in lines[1]
 
 

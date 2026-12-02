@@ -89,11 +89,10 @@ def collisions_on(obj) -> bool:
 # of THE OFF-MAIN QUEUE (native/src/host/offmain_queue.h CollOn / CollWith),
 # applied by the main thread's drain unless a main-thread write to the same
 # key came since -- never an older value over a newer main write. A write
-# on an object with no key is THE KEYLESS REFUSAL, C (collision_doors.h). These two names
-# are the doors (CC-1 aliases); the DamageableObject methods call the C
+# on an object with no key is THE KEYLESS REFUSAL, C (collision_doors.h).
+# The doors have no Python name (the bindings coll_set_collisions_on /
+# coll_set_collision_with); the DamageableObject methods call the C
 # directly.
-set_collisions_on = _nc._h.coll_set_collisions_on
-set_collision_with = _nc._h.coll_set_collision_with
 
 
 def disabled_ids(obj) -> frozenset:

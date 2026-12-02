@@ -152,9 +152,8 @@ def test_an_expiry_failure_is_swallowed_as_expire_lifetime_object(
         monkeypatch, _no_spy):
     """`except Exception as _e: log_swallowed("expire lifetime object", _e)`
     around the splash AND the retire: a raising splash skips the retire."""
-    from engine import dev_mode
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
-    dev_mode.reset_swallowed()
+    _h.dev_reset_swallowed()
 
     def boom():
         raise RuntimeError("splash")
@@ -165,9 +164,9 @@ def test_an_expiry_failure_is_swallowed_as_expire_lifetime_object(
     b.SetLifeTime(0.25)
     try:
         object_lifetime.advance(0.25)
-        counts = dev_mode.swallowed_counts()
+        counts = _h.dev_swallowed_counts()
     finally:
-        dev_mode.reset_swallowed()
+        _h.dev_reset_swallowed()
     assert seen == [(a, _h.native_context()), (b, _h.native_context())]
     assert counts == {("expire lifetime object", "RuntimeError"): 2}
     assert a.IsDead() == 0 and b.IsDead() == 0   # the retire never ran

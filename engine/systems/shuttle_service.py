@@ -89,8 +89,9 @@ cleared by route geometry, measured against today's layout
 re-measured.
 
 Losses: a shuttle whose ship dies (ship_lifecycle "destroyed") is LOST until
-reset() (a mission change) and recorded as a `Loss` (`losses()`), with the
-name of whoever fired the blow that started its death. A Quick Battle is a
+reset() (a mission change) and recorded as a `Loss`
+(`_dauntless_host.shuttle_losses()`), with the name of whoever fired the
+blow that started its death. A Quick Battle is a
 simulation (`install(qb)`): a loss during it is never recorded, and when it
 ends every shuttle it damaged or destroyed is DOCKED again, wherever it was,
 with a fresh ship at its next launch. A set rebuilt (`on_region_built`) or
@@ -193,15 +194,14 @@ _h.shuttle_install(Phase, Loss)
 Shuttle = _h.ShuttleRecord
 
 # The module state is C (shuttle_native.h, THE STATE): the roster (`_roster`,
-# roster() returns that list), the losses (losses(): every shuttle lost
-# since the last reset() (mission change), oldest first, a copy; a loss
-# during a Quick Battle is never recorded), the printed tick failures
-# (`_h.shuttle_tick_errors()`, the C-owned set), the running Quick Battle
-# and the flags.
+# roster() returns that list), the losses (`_h.shuttle_losses()`, no
+# Python name: every shuttle lost since the last reset() (mission change),
+# oldest first, a copy; a loss during a Quick Battle is never recorded),
+# the printed tick failures (`_h.shuttle_tick_errors()`, the C-owned set),
+# the running Quick Battle and the flags.
 # `_h.shuttle_set_rng(r)` (tests only) copies random.Random r's state into
 # the service's own stream (Ruling T19b-1), which reset() never touches.
 roster = _h.shuttle_roster
-losses = _h.shuttle_losses
 _roster = roster()
 
 # enabled() / set_enabled(flag): the dev-only off switch, for a with/without
@@ -410,11 +410,10 @@ _plain = _h.shuttle_plain
 # far) innermost first (see _ORBIT_FLOOR_GU): disjoint, and none reaching
 # half way to another standing station. Empty for a dock that is not
 # standing. _distance(a, b) the world distance between two objects;
-# _radial(ship, dock) dock -> ship in the dock's frame; _turned(a, b) the
-# angle between directions a and b, 0..pi. (_bands and _radial are
-# bindings shuttle_bands / shuttle_radial.)
+# _radial(ship, dock) dock -> ship in the dock's frame; the angle between
+# directions a and b, 0..pi. (_bands, _radial and the angle are bindings
+# shuttle_bands / shuttle_radial / shuttle_turned, no Python name.)
 _distance = _h.shuttle_distance
-_turned = _h.shuttle_turned
 
 
 # ── The tick ─────────────────────────────────────────────────────────────────

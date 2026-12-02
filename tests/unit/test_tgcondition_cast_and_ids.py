@@ -37,9 +37,9 @@ def test_condition_is_reachable_by_object_id():
 
 
 def test_condition_script_get_by_id_still_resolves():
-    from engine.appc.ai import ConditionScript_GetByID
+    import _dauntless_host as _h
     cs = ConditionScript_Create("Conditions.ConditionFlagSet", "ConditionFlagSet", {}, "x")
-    assert ConditionScript_GetByID(cs.GetObjID()) is cs
+    assert _h.condition_script_by_id(cs.GetObjID()) is cs
 
 
 def test_condition_changed_redirect_passes_the_real_status():

@@ -190,7 +190,6 @@ def EffectController_GetEffectLevel():
 
 #: ``reset()``: drop every controller (mission swap / load).
 reset = _h.particles_reset
-active_count = _h.particles_active_count
 #: ``active()``: the registered controllers, in order, as a new list (the
 #: OBJECTS: part_severance / hull_breakup stop the ones on a lost part).
 active = _h.particles_active
@@ -201,11 +200,11 @@ deregister = _h.particles_deregister
 #: ``advance(dt)``: age every controller; prune those past EffectLifeTime
 #: whose particles have all expired.
 advance = _h.particles_advance
-#: ``snapshot_descriptors()``: one render descriptor per controller, each
-#: in its own set's coordinates (no view), attached through its row's render
-#: instance. The frame's feed (native_combat.vfx_feed) places the
-#: world-anchored ones in the viewed frame.
-snapshot_descriptors = _h.particles_snapshot
+#: The count (``particles_active_count()``) and the snapshot
+#: (``particles_snapshot()``: one render descriptor per controller, each in
+#: its own set's coordinates, no view, attached through its row's render
+#: instance) have no Python name. The frame's feed (native_combat.vfx_feed)
+#: places the world-anchored ones in the viewed frame.
 
 
 def _vec3(p, default=(0.0, 0.0, 0.0)):

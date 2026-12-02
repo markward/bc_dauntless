@@ -47,12 +47,13 @@
 // dict the Python binds by name. _ANCHORS, _DRY_DOCKS, _BAY_AI_MODULES and
 // _EXCLUDED_MISSIONS are C-owned objects (the same object every call).
 //
-// THE HELPERS (bindings keep the Python names): _lane_name, _approach_name,
-// _home_station, _hardpoint_world, _entry_points, _exit_point, _bands,
-// _distance, _radial, _turned (since S7d _add_lane and _both_regions are
-// C-internal: on_region_built and _start_if_ready); C-internal only (no
-// Python caller left, Ruling T19b-3 D7-13): _ring, _put_waypoint,
-// _anchor_pose, _place_from_hardpoint, _approach_clear_gu,
+// THE HELPERS: _lane_name, _approach_name, _home_station, _hardpoint_world,
+// _entry_points, _exit_point, _bands, _distance, _radial, _turned, each
+// bound as shuttle_ + the name without its underscore (only _distance
+// keeps a Python name since hygiene Task 5; since S7d _add_lane and
+// _both_regions are C-internal: on_region_built and _start_if_ready);
+// C-internal only (no Python caller left, Ruling T19b-3 D7-13): _ring,
+// _put_waypoint, _anchor_pose, _place_from_hardpoint, _approach_clear_gu,
 // _standing_stations, _hull_radius, and since S7c _dry_dock. A helper
 // calling another calls its C body: a patch of the Python name is not
 // consulted (the Python callers still call the module name, so a test's

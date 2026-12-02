@@ -108,11 +108,11 @@ def test_turned_is_the_pythons_bit_for_bit(seed):
     for _ in range(5000):
         a = (_num(rng), _num(rng), _num(rng))
         b = (_num(rng), _num(rng), _num(rng))
-        assert ss._turned(a, b) == _turned(a, b)
+        assert _h.shuttle_turned(a, b) == _turned(a, b)
     # Unit directions a small turn apart: the CircleObject case.
     for _ in range(2000):
         t = rng.uniform(-math.pi, math.pi)
         dt = rng.uniform(-0.05, 0.05)
         a = (math.cos(t), math.sin(t), rng.uniform(-0.2, 0.2))
         b = (math.cos(t + dt), math.sin(t + dt), a[2] + rng.uniform(-1e-3, 1e-3))
-        assert ss._turned(a, b) == _turned(a, b)
+        assert _h.shuttle_turned(a, b) == _turned(a, b)

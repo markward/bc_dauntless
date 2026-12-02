@@ -113,7 +113,7 @@ def _fly_round_trip(capsys, monkeypatch, live=False):
         steps = steps[1:]
     assert steps == _ORDER, seen
     assert len(docks) == 1 and docks <= {"Dry Dock", "Dry Dock2", "Dry Dock3"}
-    assert ss.losses() == []
+    assert _dauntless_host.shuttle_losses() == []
     # Docked again: out of the world, in no set at all.
     import App
     assert first.ship.GetContainingSet() is None

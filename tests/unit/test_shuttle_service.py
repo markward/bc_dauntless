@@ -1417,15 +1417,15 @@ def test_a_destroyed_shuttle_is_lost_and_recorded(world):
     _kill(s, killer=world)
     assert s.phase is ss.Phase.LOST
     assert s.ship is None
-    assert ss.losses() == [ss.Loss(index=1, name="SB12 Shuttle 1",
-                                   set_name="Starbase12",
-                                   game_time=pytest.approx(when),
-                                   killer="player")]
+    assert _h.shuttle_losses() == [ss.Loss(index=1, name="SB12 Shuttle 1",
+                                           set_name="Starbase12",
+                                           game_time=pytest.approx(when),
+                                           killer="player")]
     # An unattributed death records no killer.
     _sim(70.0, until=lambda: ss.roster()[1].ship is not None)
     _kill(ss.roster()[1])
-    assert [(x.index, x.killer) for x in ss.losses()] == [(1, "player"),
-                                                         (2, None)]
+    assert [(x.index, x.killer)
+            for x in _h.shuttle_losses()] == [(1, "player"), (2, None)]
 
 
 def test_a_lost_shuttle_never_relaunches(world):
@@ -1451,10 +1451,10 @@ def test_a_lost_shuttle_never_relaunches(world):
 def test_reset_on_mission_change_brings_all_ten_back(world):
     _sim(DT)
     _kill(ss.roster()[0])
-    assert ss.losses()
+    assert _h.shuttle_losses()
     # A mission change: reset, then the regions are built again.
     ss.reset()
-    assert ss.losses() == []
+    assert _h.shuttle_losses() == []
     import Systems.Starbase12.Starbase12 as sb
     import Systems.DryDock.DryDock as dd
     sb.Initialize()
@@ -1517,7 +1517,7 @@ def test_a_battle_docks_what_it_damaged_or_destroyed_and_records_nothing(world):
     _halve_hull(old_a)
     old_b = _kill(b, killer=world)
     assert b.phase is ss.Phase.LOST
-    assert ss.losses() == []                  # never during a battle
+    assert _h.shuttle_losses() == []          # never during a battle
     # Launched during the battle, then damaged: docked too.
     ss._launch(d)
     old_d = d.ship
@@ -1528,13 +1528,13 @@ def test_a_battle_docks_what_it_damaged_or_destroyed_and_records_nothing(world):
         assert x.timer == ss.DOCK_S
         assert old.GetContainingSet() is None, x.name
     assert c.ship is c_ship and c.phase is not ss.Phase.DOCKED
-    assert ss.losses() == []
+    assert _h.shuttle_losses() == []
     flying = sorted(x.name for x in ss.roster() if x.ship is not None
                     and x.ship.GetContainingSet() is not None)
     assert sorted(n for _set, n in _sets_holding_shuttles()) == flying
     # The battle is over: a loss is recorded again.
     _kill(c)
-    assert [x.index for x in ss.losses()] == [3]
+    assert [x.index for x in _h.shuttle_losses()] == [3]
 
 
 def test_an_end_with_no_battle_docks_nothing(world):
@@ -1678,7 +1678,7 @@ def test_a_stale_killer_never_carries_into_the_next_life(world):
     assert s.killer is None
     ss._launch(s)
     _kill(s)
-    assert [(x.index, x.killer) for x in ss.losses()] == [(1, None)]
+    assert [(x.index, x.killer) for x in _h.shuttle_losses()] == [(1, None)]
 
 
 def test_the_owner_rebuild_docks_the_record_and_never_re_adds_old(world):
@@ -2225,7 +2225,7 @@ def test_a_second_battle_start_without_an_end_keeps_the_first(world):
     _kill(s)
     qb.StartSimulation2()
     qb.EndSimulation()
-    assert ss.losses() == []
+    assert _h.shuttle_losses() == []
     assert s.phase is ss.Phase.DOCKED
 
 
@@ -2256,7 +2256,7 @@ def test_a_ship_reset_cannot_take_out_is_logged_and_the_rest_forgotten(
     assert r.exc_info is not None and r.exc_info[0] is TypeError
     assert "is not a class" in str(r.exc_info[1])
     assert ship.GetContainingSet() is _home()      # the rest was skipped
-    assert ss.roster() == [] and ss.losses() == []
+    assert ss.roster() == [] and _h.shuttle_losses() == []
 
 
 def test_a_shuttle_that_cannot_dock_while_parked_waits_a_dock_period(

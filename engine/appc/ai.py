@@ -85,8 +85,8 @@ class ConditionScript(TGCondition):
     Carries an object id (TGCondition derives TGObject in BC:
     sdk/.../App.py:2529): ten shipped Condition scripts register external
     functions under it, which CallExternalFunction resolves back through
-    ConditionScript_GetByID to this object's instance. SetActive /
-    SetInactive forward to the instance's Activate() / Deactivate()
+    the native id map (condition_script_by_id) to this object's instance.
+    SetActive / SetInactive forward to the instance's Activate() / Deactivate()
     (ConditionTimer re-arms there). Every method is C (methods/ai.def)."""
 
 
@@ -106,10 +106,10 @@ def TGCondition_Cast(obj):
     return obj if isinstance(obj, TGCondition) else None
 
 
-#: Resolve the `CodeID` half of a condition's external-function mapping:
-#: the native id map's answer, None once the condition is dead (Stage 9+10
-#: Task B6, ai_ids.h).
-ConditionScript_GetByID = _h.condition_script_by_id
+#: The `CodeID` half of a condition's external-function mapping (the
+#: deleted ConditionScript_GetByID) resolves through the native id map:
+#: _dauntless_host.condition_script_by_id, None once the condition is dead
+#: (Stage 9+10 Task B6, ai_ids.h).
 
 
 # ── AI script-instance data bag ───────────────────────────────────────────────

@@ -16,11 +16,12 @@ these names are its bindings:
   demote every promoted rock immediately, ahead of the rate limit (spec §3,
   Review Focus 3).
 * ``promoted()`` -- ``{key: rock}``, a copy.
-* ``demote_all(r)`` -- every promoted rock back to scenery (hull fractions
-  recorded).
-* ``reset(r=None)`` -- demote_all, then forget the session record.
-* ``field_name(key)`` / ``_names(key)`` -- the 16-bit name, then the 32-
-  and 64-bit fallbacks on a collision (final review M3).
+* ``reset(r=None)`` -- every promoted rock back to scenery (hull fractions
+  recorded; ``_dauntless_host.promotion_demote_all(r)`` alone, no Python
+  name), then forget the session record.
+* ``_names(key)`` -- the 16-bit name (``_dauntless_host.
+  promotion_field_name(key)`` alone, no Python name), then the 32- and
+  64-bit fallbacks on a collision (final review M3).
 
 Engine Python the C calls BY NAME at each call (patchable):
 ``engine.rocks.far_dials.get``, ``engine.rocks.minor_contact._muted``,
@@ -32,7 +33,5 @@ import _dauntless_host as _h
 
 tick = _h.promotion_tick
 promoted = _h.promotion_promoted
-demote_all = _h.promotion_demote_all
 reset = _h.promotion_reset
-field_name = _h.promotion_field_name
 _names = _h.promotion_names

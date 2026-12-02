@@ -63,7 +63,7 @@
 //     gravel from a private generator seeded crc32("<name>#gravel"), the
 //     minor dials read at use (minor_dials.get), sorted largest first
 //     (stable), sliced to max_debris_per_death as Python slices. The inward
-//     strip (death._strip_inward) is shared with THE BREAK-UP (below).
+//     strip (rock_strip_inward) is shared with THE BREAK-UP (below).
 //     libm's sin and cos are called apart (Darwin's fused sincos differs in
 //     the last bit). The constants' home is here (_h.ROCK_BREAKUP).
 //

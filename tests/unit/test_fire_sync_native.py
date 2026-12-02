@@ -42,7 +42,6 @@ import App
 from engine.appc import ai_driver
 from engine.appc import native_combat as nc
 from engine.appc.subsystems import CloakingSubsystem
-from engine.core import ids
 from engine.rocks import density, far_tier
 from tests.helpers import fire_diff, fire_vectors, rowless
 from tests.helpers.attr_view import AttrView
@@ -120,7 +119,7 @@ def _lock(ship, sub):
 def _dead_id(mp):
     """An id whose weak entry is dead (its referent freed, the entry left:
     a weakref without the registry's cleanup callback)."""
-    dead_id = ids.allocate_id()
+    dead_id = _h.ids_allocate()
     obj = _Gone()
     obj_ids.weak_put(dead_id, weakref.ref(obj))
     mp.setattr(obj_ids.WEAK_UNDO, "pending", (dead_id,))  # popped at undo
@@ -615,7 +614,7 @@ def _sync_naming(obj, mp):
     block reads nothing more, so a lookalike that passes is never read."""
     log = []
     ship = _ForeignShip(log, None, None)
-    sub_id = ids.allocate_id()
+    sub_id = _h.ids_allocate()
     obj_ids.weak_put(sub_id, weakref.ref(obj))
     mp.setattr(obj_ids.WEAK_UNDO, "pending", (sub_id,))
     ai_driver._sync_fire_script_target_subsystem(

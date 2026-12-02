@@ -110,11 +110,11 @@ def test_a_battle_in_tau_ceti_restores_shuttles_docked_and_records_nothing(
     shields.SetCurShields(0, shields.GetCurShields(0) * 0.5)
     _kill(old_killed, warbird)
     assert killed.phase is ss.Phase.LOST
-    assert ss.losses() == []
+    assert _dauntless_host.shuttle_losses() == []
     _end(hl, QB)
     out = capsys.readouterr().out
     assert "[sim-restore]" not in out and "[shuttles]" not in out
-    assert ss.losses() == []
+    assert _dauntless_host.shuttle_losses() == []
     for s in (hit, killed):
         assert s.phase is ss.Phase.DOCKED and s.ship is None, s.name
     for s, ship in ((grazed, grazed_ship), (idle, idle_ship)):
@@ -182,7 +182,7 @@ def test_e1m1_runs_with_shuttles_circling_the_dry_docks(monkeypatch, capsys):
     assert len(ss.roster()) == 10
     assert in_dry_dock, "no shuttle reached the Dry Docks in 210 s"
     assert circling, "no shuttle circled a dry dock in 210 s"
-    assert ss.losses() == []
+    assert _dauntless_host.shuttle_losses() == []
     assert over == []
     assert not MissionLib.g_bFFGameOver
     assert "[shuttles]" not in capsys.readouterr().out

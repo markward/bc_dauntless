@@ -80,8 +80,7 @@ def _queued_ship(name):
 
 
 def _queue_collisions_off(ship):
-    from engine.appc import collision_state
-    _in_thread(lambda: collision_state.set_collisions_on(ship, 0))
+    _in_thread(lambda: _h.coll_set_collisions_on(ship, 0))
 
 
 def _forget(obj):
@@ -240,7 +239,7 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
     assert _h.offmain_pending() == [
         (b, "SetCollisionsOn"), (a, "SetCollisionsOn")]
     assert collision_state.collisions_on(a)         # nothing written there
-    collision_state.set_collisions_on(c, 0)         # main thread: direct
+    _h.coll_set_collisions_on(c, 0)                 # main thread: direct
     assert not collision_state.collisions_on(c)     # landed at once ...
     assert log == [] and len(_h.offmain_pending()) == 2   # ... unqueued
     nc.drain()

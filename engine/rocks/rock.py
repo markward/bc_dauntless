@@ -17,8 +17,8 @@ import _dauntless_host as _h  # noqa: E402
 #: The rock flag of `obj`'s record (rocks_native.h THE FLAG): False for an
 #: object with none.
 is_rock = _h.object_is_rock
-#: SetupProperties' MAYBE BECOME: True when `ship` is (now) a rock.
-maybe_become_rock = _h.ship_maybe_become_rock
+#: (SetupProperties' MAYBE BECOME, True when `ship` is (now) a rock, has no
+#: Python name: _dauntless_host.ship_maybe_become_rock(ship).)
 #: The flag, then BECOME (the deleted RockClass._become_rock).
 become_rock = _h.ship_become_rock
 

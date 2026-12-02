@@ -609,14 +609,13 @@ STEPS = [
 
 
 def _arm(monkeypatch, env):
-    from engine import dev_mode
     with monkeypatch.context() as mp:
         w = _World(mp, env)
-        dev_mode.reset_swallowed()
+        _h.dev_reset_swallowed()
         w.run(STEPS)
         # The arm runs in developer mode, so a swallowed exception is
         # recorded here rather than vanishing.
-        w.swallowed = dev_mode.swallowed_counts()
+        w.swallowed = _h.dev_swallowed_counts()
         w.damage_counts = dict(getattr(nc, "damage_counts",
                                        lambda: {})())
         App.g_kSetManager.DeleteSet(SET_NAME)

@@ -712,7 +712,7 @@ bool describe(const cb::Mirror& m, const ParticleState& s, Desc* d, Skips& skips
 }
 
 // The registry's descriptors in order: `ctx` nullptr, each in its own set's
-// coordinates (snapshot_descriptors()); else the feed's (no view: none; a
+// coordinates (particles_snapshot()); else the feed's (no view: none; a
 // world-anchored one placed in render space through the Set rows' frames, or
 // dropped).
 std::vector<Desc> build(const vfx::FeedCtx* ctx, Skips& skips) {

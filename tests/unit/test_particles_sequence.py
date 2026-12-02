@@ -2,6 +2,7 @@
 
 Step 3 of feat/particle-backend-a2-explosion-plume.
 """
+import _dauntless_host as _h
 import pytest
 from engine.appc import particles as P
 from engine.appc.particles import EffectAction_Create, AnimTSParticleController
@@ -37,9 +38,9 @@ def test_sequence_starts_immediate_children_on_start():
     seq = App.TGSequence_Create()
     seq.AddAction(EffectAction_Create(_ctrl()))
     seq.AddAction(EffectAction_Create(_ctrl()))
-    assert P.active_count() == 0
+    assert _h.particles_active_count() == 0
     seq.Start()
-    assert P.active_count() == 2   # both delay-0 children started
+    assert _h.particles_active_count() == 2   # both delay-0 children started
 
 
 def test_sequence_fires_delayed_child_after_delay():
@@ -52,10 +53,10 @@ def test_sequence_fires_delayed_child_after_delay():
     seq.AddAction(EffectAction_Create(_ctrl()),
                   App.TGAction_CreateNull(), 0.5)                        # t=0.5
     seq.Start()
-    assert P.active_count() == 1          # only the immediate child started
+    assert _h.particles_active_count() == 1  # only the immediate child started
     for _ in range(int(round(0.6 / (1.0 / 60.0)))):
         App.g_kTimerManager.tick(1.0 / 60.0)
-    assert P.active_count() == 2          # delayed child started after 0.5s
+    assert _h.particles_active_count() == 2  # delayed child started after 0.5s
 
 
 def test_effect_controller_high():
@@ -108,8 +109,9 @@ def test_create_weapon_explosion_runs_unmodified():
     action.Start()
 
     # At least one real explosion controller is now live
-    assert P.active_count() >= 1, (
-        f"Expected >=1 active controllers after Start(), got {P.active_count()}"
+    assert _h.particles_active_count() >= 1, (
+        "Expected >=1 active controllers after Start(), got "
+        f"{_h.particles_active_count()}"
     )
 
     # The infra we implemented must NOT appear as stubs
@@ -158,7 +160,7 @@ def test_explosion_sheet_autodetected_for_all_effects_callers():
     action = Effects.CreateWeaponExplosion(1.0, 1.0, FakeEvent())
     action.Start()
 
-    sheet_descs = [d for d in P.snapshot_descriptors()
+    sheet_descs = [d for d in _h.particles_snapshot()
                    if "Explosion" in d.get("texture_path", "")]
     assert sheet_descs, "weapon explosion registered no Explosion* emitters"
     for d in sheet_descs:

@@ -90,7 +90,7 @@ def _ship(pSet, name, at=(0.0, 0.0, 0.0)):
 def test_the_registry_entry_points_are_c_bindings():
     builtin = type(len)
     for fn in (P.register, P.deregister, P.advance, P.reset, P.active,
-               P.active_count, P.snapshot_descriptors):
+               _h.particles_active_count, _h.particles_snapshot):
         assert type(fn) is builtin, fn
 
 
@@ -169,7 +169,7 @@ def test_active_hands_back_the_controller_objects_in_order():
     P.deregister(b)
     P.deregister(b)                    # absent: nothing happens
     assert [x is y for x, y in zip(P.active(), (a, c))] == [True, True]
-    assert P.active_count() == 2
+    assert _h.particles_active_count() == 2
 
 
 def test_register_restarts_an_active_controller_once():
@@ -180,7 +180,7 @@ def test_register_restarts_an_active_controller_once():
     assert not c.is_emitting() and c._effect_age == 1.0
     P.register(c)
     assert c.is_emitting() and c._effect_age == 0.0
-    assert P.active_count() == 1
+    assert _h.particles_active_count() == 1
 
 
 def test_advance_prunes_past_the_life_and_the_last_particles():
@@ -188,9 +188,9 @@ def test_advance_prunes_past_the_life_and_the_last_particles():
     c.SetEffectLifeTime(2.0)
     P.register(c)
     P.advance(2.5)                     # past the life, particles to 3.0
-    assert P.active_count() == 1
+    assert _h.particles_active_count() == 1
     P.advance(0.5)
-    assert P.active_count() == 0
+    assert _h.particles_active_count() == 0
 
 
 def test_a_controller_without_a_record_is_refused():
@@ -489,7 +489,7 @@ def test_a_readback_survives_a_collection_that_empties_the_registry(readback):
             fired.append(1)
             P.reset()
     call = {"rows": _h.particles_rows,
-            "snapshot": P.snapshot_descriptors}[readback]
+            "snapshot": _h.particles_snapshot}[readback]
     old, was = gc.get_threshold(), gc.isenabled()
     gc.callbacks.append(reset_once)
     gc.set_threshold(1, 1, 1)

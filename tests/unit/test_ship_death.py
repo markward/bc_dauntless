@@ -441,7 +441,7 @@ def test_cascade_spawns_explosion_controllers():
     ship = FakeShip(name="Boom", radius=3.0)
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)
-    descriptors = particles.snapshot_descriptors()
+    descriptors = _h.particles_snapshot()
     assert len(descriptors) >= 1
     paths = [d.get("texture_path", "") for d in descriptors]
     assert any("Explosion" in p for p in paths)
@@ -457,9 +457,9 @@ def test_cascade_keeps_exploding_for_the_whole_window():
     ship_death.begin(ship)
     born = 0
     for _ in range(int(MAX_THROES_DURATION * 60)):
-        before = len(particles.snapshot_descriptors())
+        before = len(_h.particles_snapshot())
         ship_death.advance(1.0 / 60.0)
-        after = len(particles.snapshot_descriptors())
+        after = len(_h.particles_snapshot())
         born += max(0, after - before)
     assert born >= 15, f"only {born} explosions across the whole death"
     particles.reset()
@@ -744,10 +744,10 @@ def test_anim_controller_texture_cells_default_and_set():
     c = particles.AnimTSParticleController_Create()
     c.CreateTarget("x.tga")
     particles.register(c)
-    (d,) = particles.snapshot_descriptors()
+    (d,) = _h.particles_snapshot()
     assert d["atlas_cols"] == 1 and d["atlas_rows"] == 1   # default whole-texture
     c.SetTextureCells(8, 8)
-    (d,) = particles.snapshot_descriptors()
+    (d,) = _h.particles_snapshot()
     assert d["atlas_cols"] == 8 and d["atlas_rows"] == 8
     particles.reset()
 
@@ -761,7 +761,7 @@ def test_death_explosion_is_explosionA_8x8_sheet():
     ship = FakeShip(name="Boom", radius=3.0)
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)
-    descriptors = particles.snapshot_descriptors()
+    descriptors = _h.particles_snapshot()
     sheets = [d for d in descriptors
               if "ExplosionA" in d.get("texture_path", "")
               and d.get("atlas_cols") == 8 and d.get("atlas_rows") == 8]
@@ -785,7 +785,7 @@ def test_death_explosion_tuning_matches_bc(monkeypatch):
     ship = FakeShip(name="Tuned", radius=radius)
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)
-    sheets = [d for d in particles.snapshot_descriptors()
+    sheets = [d for d in _h.particles_snapshot()
               if "ExplosionA" in d.get("texture_path", "")]
     assert sheets
     d = sheets[0]
@@ -811,9 +811,9 @@ def test_emitter_seed_is_stable_and_distinct():
     c2 = particles.AnimTSParticleController_Create()
     particles.register(c1)
     particles.register(c2)
-    s1a, s2 = [d["seed"] for d in particles.snapshot_descriptors()]
+    s1a, s2 = [d["seed"] for d in _h.particles_snapshot()]
     particles.advance(0.5)            # a later frame
-    s1b = particles.snapshot_descriptors()[0]["seed"]
+    s1b = _h.particles_snapshot()[0]["seed"]
     particles.reset()
     assert s1a == s1b                 # stable across snapshots
     assert s1a != s2                  # distinct between emitters
@@ -835,7 +835,7 @@ def test_descriptor_anchors_at_last_world_location_when_unresolved():
     c = particles.AnimTSParticleController_Create()
     c.SetEmitFromObject(wreck)
     particles.register(c)
-    (d,) = particles.snapshot_descriptors()
+    (d,) = _h.particles_snapshot()
     particles.reset()
     assert d["instance_id"] is None
     assert d["emit_pos"] == (10.0, -5.0, 3.0)

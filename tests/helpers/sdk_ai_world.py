@@ -15,6 +15,7 @@ Our design: a test scene, not SDK behaviour.
   (moved here from the SDK differential for the Stage 5c exit pin,
   ``tests/unit/test_ai_walk_nothing_due_no_python.py``).
 """
+import _dauntless_host as _h
 from tests.helpers import sub_members as _sm
 from tests.helpers import obj_ids  # noqa: E402
 import gc
@@ -40,7 +41,6 @@ def retire_previous_side():
       the old verdict). Clearing them BEFORE the collection would make the old
       conditions' finalisers raise KeyError on removing their own entry."""
     from engine.appc import projectiles
-    from engine.core import ids
     import _dauntless_host as _hg
     App.g_kSetManager._sets.clear()
     App.g_kEventManager.RemoveAllBroadcastHandlers()
@@ -57,7 +57,7 @@ def retire_previous_side():
     # event wrappers among them, and through them the conditions); the
     # per-test reset clears it too.
     obj_ids.strong_clear()
-    ids.clear_weak()        # the conditions' native id entries too (B6)
+    _h.ids_clear_weak()        # the conditions' native id entries too (B6)
     side_counter = obj_ids.COUNTER.next
     obj_ids.COUNTER.next = 10 ** 9
     try:

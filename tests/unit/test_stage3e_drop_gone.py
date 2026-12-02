@@ -95,8 +95,8 @@ def test_keyless_object_reads_defaults_and_refuses_writes(capsys):
     cs.clear()
     cs.add_overlay(o, 1.0, 0.0, 0.0)
     collision_twins.set_overlay(o, None)
-    cs.set_collisions_on(o, False)
-    cs.set_collision_with(o, 7, False)
+    _h.coll_set_collisions_on(o, False)
+    _h.coll_set_collision_with(o, 7, False)
     assert o.__dict__ == {}
     assert cs.overlay(o) is None
     assert cs.collisions_on(o) is True

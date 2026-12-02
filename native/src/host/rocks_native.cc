@@ -674,7 +674,7 @@ PyObject* py_strip_inward(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 // ── THE ROCK DEATH (the deleted rocks.death.begin; T20 slice 20-R2) ─────────
 
-constexpr double kRockDeathLife = 0.5;  // rocks.death.kRockDeathLife
+constexpr double kRockDeathLife = 0.5;
 bool g_warned_setless = false;          // the set-less warning, once per reset
 
 // `rock.<name>(*args)` as native code calls it: its C function (THE RULE,
