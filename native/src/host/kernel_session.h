@@ -173,8 +173,7 @@ Ref import_app(Host& h);
 // on any error, the Python clock (which logs the swallow and answers 0.0).
 double weapons_now(Host& h);
 
-// step_memo.active(): `_depth > 0`, the module sys.modules holds now
-// (callout.h).
+// step_memo.active() (sensor_queries.h memo_active, THE STEP MEMO RULE).
 bool memo_active(Host& h);
 
 // The nebula drift clock (sensor_queries.h drift_now).

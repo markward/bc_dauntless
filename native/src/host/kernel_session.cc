@@ -12,7 +12,6 @@
 #include <optional>
 #include <vector>
 
-#include "callout.h"
 #include "combat_write_apply.h"
 #include "dev_log.h"
 #include "effect_drain.h"
@@ -184,19 +183,12 @@ double weapons_now(Host& h) {
     return as_double(v.p);
 }
 
-// step_memo.active(): `_depth > 0`. The module is the one sys.modules
-// holds at the call (callout.h's rule; hygiene Task 5 slice 5J folded the
-// held globals dict and call_global onto it): `_depth` read now, and only
-// when it is not an exact int, `active()` read and called.
-bool memo_active(Host& h) {
-    Ref depth = own(callout::mod_attr("engine.core.step_memo", "_depth"));
-    if (PyLong_CheckExact(depth.p)) {
-        const int gt = PyObject_RichCompareBool(depth.p, h.zero, Py_GT);
-        if (gt < 0) throw py::error_already_set();
-        return gt == 1;
-    }
-    Ref v = own(callout::call_mod("engine.core.step_memo", "active", {}));
-    return truth(v.p);
+// step_memo.active() (sensor_queries.h memo_active: THE STEP MEMO RULE;
+// the sensor entries own it, as drift_now; this delegates).
+bool memo_active(Host&) {
+    const int r = dauntless::host::sensor_queries::memo_active();
+    if (r < 0) throw py::error_already_set();
+    return r == 1;
 }
 
 // The nebula drift clock (sensor_queries.h drift_now: App.g_kTimerManager.

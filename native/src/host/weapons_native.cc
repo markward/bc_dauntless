@@ -27,6 +27,7 @@
 #include "native_base.h"
 #include "objects_native.h"
 #include "part_slots.h"
+#include "sensor_queries.h"  // memo_active (THE STEP MEMO RULE)
 #include "subsystems_native.h"
 #include "subsystems_native_fns.h"
 #include "watcher_native.h"
@@ -615,14 +616,6 @@ int within_range_gu(PyObject* ship, PyObject* target, double max_range_gu) {
     return cb::within_range(sp, tp, max_range_gu) ? 1 : 0;
 }
 
-// step_memo.active(): `_depth > 0` (the module from sys.modules). 1, 0, -1.
-int step_memo_active() {
-    Ref d(mattr("engine.core.step_memo", "_depth"));
-    if (!d) return -1;
-    Ref zero(PyLong_FromLong(0));
-    return zero ? PyObject_RichCompareBool(d.get(), zero.get(), Py_GT) : -1;
-}
-
 // THE MOUNT (the deleted subsystems.subsystem_world_position's answer; T20 slice
 // 20-Xb X-1b): PhaserBank.CanHit's mount, the weapons display's aim origin
 // and ShipSubsystem.GetWorldLocation's (weapons_native.h THE MOUNT).
@@ -765,7 +758,7 @@ int mount_twin_counted(PyObject* sub, PyObject* ship, double out[3], bool allow_
     if (bh < 0) return count_mount(MountReason::rowless_sub), 0;
     if (ship != Py_None && sh < 0) return count_mount(MountReason::rowless_ship), 0;
     if (cb::published_poses().is_open()) return count_mount(MountReason::window), 0;
-    const int memo = allow_memo ? geom::step_memo_active() : 0;
+    const int memo = allow_memo ? sensor_queries::memo_active() : 0;
     if (memo < 0) return -1;
     try {
         const cb::Vec3 p = cb::subsystem_world_position(cb::mirror(), bh, sh, memo == 1);

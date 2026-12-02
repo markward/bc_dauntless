@@ -91,7 +91,10 @@ Counts& totals();
 // The clocks. 0, or -1.
 int drift_now(double* out);
 int occ_now(double* out);
-// step_memo.active(): 1, 0, or -1.
+// THE STEP MEMO RULE, step_memo.active(): `_depth > 0`, the module
+// sys.modules holds at the call (callout.h); `active()` read and called
+// only when `_depth` is not an exact int. The one C copy: kernel_session's
+// memo_active and weapons_native's mount memo call it. 1, 0, or -1.
 int memo_active();
 
 // can_detect(observer, target) with no optional argument, for a pair of
