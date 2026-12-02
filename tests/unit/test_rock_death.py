@@ -1,4 +1,5 @@
 import App
+import _dauntless_host as _h
 from tests.helpers import swallow_observer
 from engine.appc import collision_state
 import pytest
@@ -483,7 +484,7 @@ def test_ghost_cap_forces_unmask_while_still_overlapping():
     for i, x in enumerate(pieces):
         for y in pieces[i + 1:]:
             assert not _pair_masked(x, y)
-    assert not death.ghost_entries()
+    assert not _h.ghosts_entries()
 
 
 def test_unghost_is_safe_when_a_piece_is_gone():
@@ -496,7 +497,7 @@ def test_unghost_is_safe_when_a_piece_is_gone():
     pSet.DeleteObjectFromSet(pieces[0].GetName())
     death.advance(1.0 / 60.0)                     # must not raise
     assert not any(pieces[0] in (g["a"], g["b"])
-                   for g in death.ghost_entries())
+                   for g in _h.ghosts_entries())
     _spread(pieces[1:])
     death.advance(1.0 / 60.0)
     assert not _pair_masked(pieces[1], pieces[2])

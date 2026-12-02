@@ -40,11 +40,11 @@ hold_tree_weakly = _h.ids_hold_tree_weakly
 #: same counter in C, ai_ids.h).
 allocate_id = _h.ids_allocate
 #: The strong table read in place: `registered(obj_id)` (the deleted
-#: `_registry.get`), its objects and (id, object) pairs in order, copied in
-#: C so no Python runs during the copy (test_release_ids_gc).
+#: `_registry.get`) and its objects in order, copied in C so no Python runs
+#: during the copy (test_release_ids_gc); its (id, object) pairs are C only
+#: (ids_strong_items).
 registered = _h.ids_strong_get
 registered_objects = _h.ids_strong_objects
-registered_items = _h.ids_strong_items
 
 
 class _Stub:

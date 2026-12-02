@@ -46,9 +46,8 @@ class DeathVfxSpec:
 is_dying_rock = _h.rock_death_is_dying
 #: The dying table read back: fresh {"rock", "time_left"} dicts, in order.
 entries = _h.rock_death_entries
-#: The ghost pair table read back: fresh {"a", "b", "time_left"} dicts, in
-#: order.
-ghost_entries = _h.ghosts_entries
+#: (The ghost pair table's readback -- fresh {"a", "b", "time_left"} dicts,
+#: in order -- is C only: ghosts_entries.)
 
 
 #: THE ROCK DEATH (native/src/host/rocks_native.h; T20 slice 20-R2; the
