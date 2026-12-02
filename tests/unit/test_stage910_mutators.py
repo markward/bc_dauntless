@@ -40,6 +40,7 @@ from engine.appc.ai import (
     BuilderAI, ConditionalAI, ConditionScript, PlainAI, PreprocessingAI,
     PriorityListAI, RandomAI, SequenceAI, TGCondition)
 from engine.appc.ships import ShipClass
+from engine.core import gc_freeze
 from engine.core import ids
 from tests.helpers import contract_vectors as cv
 from tests.helpers import ai_fields
@@ -820,8 +821,7 @@ def test_an_error_importing_sys_propagates_and_sets_nothing(monkeypatch):
 
 def test_note_growth_is_called_by_name_once_on_success(monkeypatch):
     log = []
-    fake = types.SimpleNamespace(note_growth=lambda: log.append("grow"))
-    monkeypatch.setattr(ai_driver, "gc_freeze", fake)
+    monkeypatch.setattr(gc_freeze, "note_growth", lambda: log.append("grow"))
     ok = _module(BuilderCreate1=lambda s: PlainAI(s, "x"))
     b = BuilderAI(_ship(), "R", ok)
     b.AddAIBlock("A", "BuilderCreate1")
@@ -833,13 +833,58 @@ def test_note_growth_is_called_by_name_once_on_success(monkeypatch):
     assert log == ["grow"] and ai_fields.attr(bad, "_activation_failed")
 
 
+def test_note_growth_is_reached_through_sys_modules(monkeypatch):
+    """Hygiene Task 5 slice 5J (T5-34): `gc_freeze.note_growth()` is a named
+    callout through callout.h, so the module sys.modules holds at the call
+    is the one found (a module replaced there), not a global of
+    ai_driver's."""
+    log = []
+    fake = types.ModuleType("engine.core.gc_freeze")
+    fake.note_growth = lambda: log.append("grow")
+    monkeypatch.setitem(sys.modules, "engine.core.gc_freeze", fake)
+    b = BuilderAI(_ship(), "R", _module(BuilderCreate1=lambda s: PlainAI(s, "x")))
+    b.AddAIBlock("A", "BuilderCreate1")
+    _h.aitree_activate_builder(b)
+    assert log == ["grow"]
+    assert ai_fields.attr(b, "_activation_failed") is False
+
+
+def test_the_captures_us_done_is_read_once(monkeypatch):
+    """Hygiene Task 5 slice 5J (T5-34): the capture's US_DONE is ai_driver's
+    (the same value source), read once and held, no longer looked up per
+    capture. Nothing rebinds ai_driver.US_DONE after its import (the 5J
+    census), so a rebinding here is the only way to see the hold."""
+    assert _failed_status() == US_DONE
+    monkeypatch.setattr(ai_driver, "US_DONE", US_DONE + 40)
+    assert _failed_status() == US_DONE
+
+
+def test_an_install_drops_the_held_us_done():
+    """The held US_DONE belongs to the globals installed: a new install's
+    first capture reads its own."""
+    try:
+        _h.aitree_builder_install(dict(vars(ai_driver), US_DONE=US_DONE + 40))
+        assert _failed_status() == US_DONE + 40
+    finally:
+        _h.aitree_builder_install(vars(ai_driver))
+    assert _failed_status() == US_DONE
+
+
+def _failed_status():
+    """A failed activation's `_status` (the capture's write)."""
+    bad = BuilderAI(_ship(), "R", _module())
+    bad.AddAIBlock("A", "BuilderCreate1")
+    _h.aitree_activate_builder(bad)
+    assert ai_fields.attr(bad, "_activation_failed") is True
+    return ai_fields.attr(bad, "_status")
+
+
 def test_a_raising_note_growth_is_captured(monkeypatch):
     def boom():
         raise OSError("grow")
 
     for activate in (_Old.activate_builder, _h.aitree_activate_builder):
-        monkeypatch.setattr(ai_driver, "gc_freeze",
-                            types.SimpleNamespace(note_growth=boom))
+        monkeypatch.setattr(gc_freeze, "note_growth", boom)
         b = BuilderAI(_ship(), "R", _module(
             BuilderCreate1=lambda s: PlainAI(s, "x")))
         b.AddAIBlock("A", "BuilderCreate1")

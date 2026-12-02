@@ -34,7 +34,8 @@ from engine.appc.ai import (
     ArtificialIntelligence, PlainAI, PriorityListAI, SequenceAI,
     ConditionalAI, PreprocessingAI, BuilderAI, RandomAI,
 )
-# Read by name by the C activation (ai_mutators.cc: `gc_freeze.note_growth()`).
+# Imported here as before; the C activation calls `gc_freeze.note_growth()`
+# by name through sys.modules (ai_mutators.cc, callout.h), not this global.
 from engine.core import gc_freeze  # noqa: F401
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
@@ -391,9 +392,9 @@ _ensure_select_target_initialized = _aitree("ai_ensure_select_target_initialized
 
 # The BuilderAI activation (Stage 9+10 Task B5, spec §5.2 B-builder): its
 # body is C, `_dauntless_host.aitree_activate_builder`
-# (native/src/host/ai_mutators.h), which reads `gc_freeze` and `US_DONE`
-# from this module's globals and `__import__` as the old body's LOAD_GLOBAL
-# did, at the call; the walk runs it directly.
+# (native/src/host/ai_mutators.h), which reads `__import__` from this
+# module's globals as the old body's LOAD_GLOBAL did, at the call, and
+# `US_DONE` from them once (its first capture); the walk runs it directly.
 if _host is not None and hasattr(_host, "aitree_builder_install"):
     _host.aitree_builder_install(globals())
 

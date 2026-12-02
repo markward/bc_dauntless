@@ -29,9 +29,11 @@
 // `fn(ai._ship, *dep_args, **kwargs)` with a fresh kwargs dict (the body's
 // DICT_MERGE), the root write (`_contained_ai`, `_activated`: member_write,
 // the node's C member (ai_native_objects.h member_set) where its class
-// holds one, else the attribute), then `gc_freeze.note_growth()` by name.
-// The error capture is the old `except Exception as e`:
-// `_activation_failed` and `_status = US_DONE` (US_DONE read by name) by
+// holds one, else the attribute), then `gc_freeze.note_growth()` by name
+// through callout.h (the module sys.modules holds at the call; hygiene
+// Task 5 slice 5J). The error capture is the old `except Exception as e`:
+// `_activation_failed` and `_status = US_DONE` (ai_driver's US_DONE, read
+// from its globals at the first capture and held: nothing rebinds it) by
 // member_write as the root write, `_activation_error = (type(e).__name__,
 // str(e))` through the attribute, run as an except block (the captured
 // error is the handled exception, so an error raised in it chains to it
@@ -86,10 +88,11 @@ PyObject* method_name_of(std::int64_t id);
 //       up, as the old body's globals: `__import__` (the builtins') and
 //       the block builders it then calls. KEEP, SDK-forced: a BuilderAI's
 //       blocks are functions of the SDK script module named at its
-//       creation. Also read by name there: `US_DONE` (a constant) and
-//       `gc_freeze`, whose `note_growth()` is called (our own Python, not
-//       SDK-forced: it could become a C constant and a C call; optional,
-//       not done).
+//       creation. Also read there: `US_DONE` (a constant, read once at
+//       the first capture and held; an install drops it). And
+//       `engine.core.gc_freeze.note_growth()` is called by name through
+//       callout.h, not through these globals (our own Python, not
+//       SDK-forced, with no C entry; hygiene Task 5 slice 5J).
 //   (ai_mutators_install, which handed C native_combat's module dict for
 //   the table and the Python flag rules, is gone with them: Task 20 slice
 //   20-B1.)
