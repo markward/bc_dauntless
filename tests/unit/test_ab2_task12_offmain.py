@@ -68,7 +68,6 @@ def _breakup_args(name, ship, iid):
 def test_breakup_and_severance_writers_refuse_off_main(monkeypatch, name):
     from engine.appc import hull_breakup, part_severance as ps
     from tests.unit.test_native_breakup import WING_HIT_MODEL, _Ship
-    from engine import dev_mode
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
     ship = _Ship()
     iid = _h.create_instance(0)
@@ -76,16 +75,17 @@ def test_breakup_and_severance_writers_refuse_off_main(monkeypatch, name):
         ps.record_hit(ship, None, WING_HIT_MODEL, 210.0)   # a quarter announced
 
         def readback():
-            return (_h.breakup_state(), ps.damage_on(ship, "left wing01"),
+            return (_h.breakup_state(),
+                    _h.severance_damage_on(ship, "left wing01"),
                     getattr(ship, "_parts_detached", None))
         assert readback()[0]["announced"]
         _refused(monkeypatch, name, _breakup_args(name, ship, iid), readback)
-        swallowed = dev_mode.swallowed_counts()
+        swallowed = _h.dev_swallowed_counts()
         getattr(_h, name)(*_breakup_args(name, ship, iid))  # main: it runs
         # ... cleanly: no exception swallowed on the way.
-        assert dev_mode.swallowed_counts() == swallowed
+        assert _h.dev_swallowed_counts() == swallowed
     finally:
-        ps.reset_ship(ship)
+        _h.severance_reset_ship(ship)
         hull_breakup.reset()
         _h.destroy_instance(iid)
 

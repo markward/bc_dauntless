@@ -2,7 +2,8 @@
 
 `part_severance` decides WHEN a part comes off; this makes it visible. Split
 out so the decision stays testable headlessly — every function here is a no-op
-without a renderer, and `part_severance.sever` calls it best-effort.
+without a renderer, and the severance's sever (breakup_native.h) calls it
+best-effort.
 
 HOW THE CHUNK IS DRAWN. A severed wing is a second INSTANCE OF THE SAME MODEL
 with every part hidden except that one, while the ship hides only that part.

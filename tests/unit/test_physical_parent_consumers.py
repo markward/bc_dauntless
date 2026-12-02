@@ -1,6 +1,7 @@
 """Mounts, target offsets, severance and running lights honour a SET physical
 parent, and change nothing for a subsystem without one (spec sections 5, 6, 8).
 """
+import _dauntless_host as _h
 import pytest
 
 from engine import host_loop
@@ -163,7 +164,7 @@ def test_severing_wing_spares_set_body_systems():
     impulse = _Sub("Impulse Engines", IMPULSE, "birdofprey")
     cannon = _Sub("Port Cannon", CANNON)
     ship = _Ship(subs=(impulse, cannon))
-    part_severance.sever(ship, None, "left wing")
+    _h.severance_sever(ship, None, "left wing")
     assert impulse.condition == 100.0
     assert cannon.condition == 0.0
 

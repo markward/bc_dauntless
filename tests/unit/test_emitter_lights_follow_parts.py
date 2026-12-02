@@ -12,6 +12,7 @@ The part is decided from the LIGHT's own authored position, not its parent's
 mount. Assertions are on `_build_emitter_light_render_data`'s output -- what
 set_dynamic_lights actually receives -- not on a helper.
 """
+import _dauntless_host as _h
 import math
 
 import pytest
@@ -136,13 +137,13 @@ def test_a_light_on_a_SEVERED_part_is_dropped_even_with_a_healthy_parent():
     """THE GAP. The parent subsystem is healthy and on the body; only the
     light's own position puts it on the wing that has gone."""
     ship = _Ship()
-    ps.detached_parts(ship).add("left wing01")
+    _h.death_detached_parts(ship).add("left wing01")
     assert _lights(ship, _prop("point", STAR_TIP)) == []
 
 
 def test_a_body_light_is_untouched_by_a_raised_or_severed_wing():
     ship = _Ship()
-    ps.detached_parts(ship).add("left wing01")
+    _h.death_detached_parts(ship).add("left wing01")
     (d,) = _lights(ship, _prop("point", BODY_PT))
     assert d["position"] == BODY_PT
 

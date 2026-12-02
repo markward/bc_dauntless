@@ -108,7 +108,7 @@ def scene():
     try:
         yield bop, galaxy
     finally:
-        part_severance.reset_ship(bop)
+        _h.severance_reset_ship(bop)
         physical_parents.clear_preview(LEAF)
         App.g_kSetManager.DeleteSet("native_part_pose_geometry")
 
@@ -247,7 +247,7 @@ def test_mount_matches_subsystem_world_position(scene):
         _pose_wings(rng, bop)
         sever = rng.random() < 0.2
         if sever:
-            part_severance.sever(bop, None, rng.choice(WINGS))
+            _h.severance_sever(bop, None, rng.choice(WINGS))
             assert any(e[3] for e in _row(bop)["part_poses"])
             detached_cases += 1
         _h.part_resolve_stale([bop])
@@ -255,7 +255,7 @@ def test_mount_matches_subsystem_world_position(scene):
         pick = subs if case % 10 == 0 else [rng.choice(subs)]
         moved += _compare_mounts(bop, pick)
         if sever:
-            part_severance.reset_ship(bop)
+            _h.severance_reset_ship(bop)
     assert detached_cases > 0
     assert moved > CASES // 4, moved          # the pose is not vacuous
 
@@ -314,7 +314,7 @@ def test_target_offset_is_the_recorded_offset(scene):
             _pose_wings(rng, bop)
             sever = rng.random() < 0.15
             if sever:
-                part_severance.sever(bop, None, rng.choice(WINGS))
+                _h.severance_sever(bop, None, rng.choice(WINGS))
             bop.SetScale(scale)
             _h.part_resolve_stale([bop])
             sub, point = rng.choice(on_wing if rng.random() < 0.7
@@ -326,7 +326,7 @@ def test_target_offset_is_the_recorded_offset(scene):
             moved += _hx(want) != _hx(unmoved)
             scaled += scale != 1.0
             if sever:
-                part_severance.reset_ship(bop)
+                _h.severance_reset_ship(bop)
         else:
             # An unposed target, the mount given or not: the offset as is.
             target = rng.choice((galaxy, bop))

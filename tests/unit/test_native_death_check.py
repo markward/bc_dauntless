@@ -241,7 +241,6 @@ def test_the_recorder_seam_stands_in_for_the_cascade_destroy():
 def test_the_blast_queue_and_detached_parts_are_c():
     from engine.appc import internal_blast, part_severance
     assert internal_blast.queue is _h.death_queue_blast
-    assert part_severance.detached_parts is _h.death_detached_parts
     assert part_severance.is_detached is _h.death_is_detached
 
 
@@ -271,9 +270,9 @@ def test_detached_parts_is_made_once_and_kept_on_the_ship():
     from engine.appc import part_severance
     ship, _hull, _plant = _ship()
     assert "_parts_detached" not in ship.__dict__
-    d = part_severance.detached_parts(ship)
+    d = _h.death_detached_parts(ship)
     assert d == set() and ship.__dict__["_parts_detached"] is d
-    assert part_severance.detached_parts(ship) is d
+    assert _h.death_detached_parts(ship) is d
     d.add("wing")
     assert part_severance.is_detached(ship, "wing") is True
     assert part_severance.is_detached(ship, "tail") is False
@@ -281,5 +280,5 @@ def test_detached_parts_is_made_once_and_kept_on_the_ship():
     class _Refuses:
         def __setattr__(self, k, v):
             raise TypeError("no")
-    r = part_severance.detached_parts(_Refuses())
+    r = _h.death_detached_parts(_Refuses())
     assert r == set()

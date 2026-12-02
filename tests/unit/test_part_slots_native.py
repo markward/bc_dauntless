@@ -632,12 +632,11 @@ def test_the_first_detached_read_pushes_the_posed_flag_and_table():
     """The severed-part set's first read (death_native.cc detached_parts:
     `_parts_detached` made) pushes the table's detached bits: the part
     state's posed push, with poses written since and not pushed."""
-    from engine.appc import part_severance
     ship, h = _rigged("Detached")
     assert ship.__dict__.get("_parts_detached") is None
     _h.art_state_put(ship, poses={"left wing": _wing_pose(10.0)})
     assert _h.combat_dump(h)["has_posed_parts"] == 0
-    assert part_severance.detached_parts(ship) == set()
+    assert _h.death_detached_parts(ship) == set()
     assert _h.combat_dump(h)["has_posed_parts"] == 1
 
 
@@ -666,7 +665,6 @@ def _spy_pieces(monkeypatch, h, seen):
 
 
 def test_the_first_detached_read_pushes_the_severed_names():
-    from engine.appc import part_severance
     ship, h = _rigged("DetachedNames")
     # The row's names made stale through the engine's own push (T20 slice
     # 20-G5b: the generic combat_set_art_detached is gone).
@@ -680,30 +678,30 @@ def test_the_first_detached_read_pushes_the_severed_names():
         del ship.__dict__["_parts_detached"]
     assert _h.combat_dump(h)["art_detached"] == ["stale"]
     before = _pushes_of_names()
-    assert part_severance.detached_parts(ship) == set()
+    assert _h.death_detached_parts(ship) == set()
     assert _pushes_of_names() == before + 1
     assert _h.combat_dump(h)["art_detached"] == []
 
 
 def test_sever_pushes_the_names_before_the_hull_pieces(monkeypatch):
-    from engine.appc import part_detach_render, part_severance
+    from engine.appc import part_detach_render
     monkeypatch.setattr(part_detach_render, "detach", lambda *a: None)
     ship, h = _rigged("Severed")
-    part_severance.detached_parts(ship)
+    _h.death_detached_parts(ship)
     seen = []
     _spy_pieces(monkeypatch, h, seen)
-    assert part_severance.sever(ship, -1, "left wing") == "left wing"
+    assert _h.severance_sever(ship, -1, "left wing") == "left wing"
     assert seen == [(1, ["left wing"])]
 
 
 def test_reset_ship_syncs_the_hull_pieces_before_the_names(monkeypatch):
-    from engine.appc import part_detach_render, part_severance
+    from engine.appc import part_detach_render
     monkeypatch.setattr(part_detach_render, "detach", lambda *a: None)
     ship, h = _rigged("Reset")
-    part_severance.sever(ship, -1, "left wing")
+    _h.severance_sever(ship, -1, "left wing")
     seen = []
     _spy_pieces(monkeypatch, h, seen)
-    part_severance.reset_ship(ship)
+    _h.severance_reset_ship(ship)
     assert seen == [(0, ["left wing"])]
     assert _h.combat_dump(h)["art_detached"] == []
 
@@ -718,37 +716,36 @@ def test_the_first_detached_read_pushes_the_posed_parts_before_the_names():
     """death_native.cc detached_parts: the posed push, THEN the names push
     (fix round 1, review Y M-2): a posed push that raises leaves the names
     push unrun."""
-    from engine.appc import part_severance
     ship, h = _rigged("DetachedOrder")
     _stale_row(ship, h)
     before = _pushes_of_names()
     with pytest.raises(ValueError):
-        part_severance.detached_parts(ship)
+        _h.death_detached_parts(ship)
     assert _pushes_of_names() == before
     ship.__dict__["_parts_detached"] = None
 
 
 def test_sever_pushes_the_posed_parts_before_the_names(monkeypatch):
-    from engine.appc import part_detach_render, part_severance
+    from engine.appc import part_detach_render
     monkeypatch.setattr(part_detach_render, "detach", lambda *a: None)
     ship, h = _rigged("SeverOrder")
     ship.__dict__["_parts_detached"] = set()        # read: no first push
     _stale_row(ship, h)
     before = _pushes_of_names()
     with pytest.raises(ValueError):
-        part_severance.sever(ship, -1, "left wing")
+        _h.severance_sever(ship, -1, "left wing")
     assert _pushes_of_names() == before
     ship.__dict__["_parts_detached"] = None
 
 
 def test_reset_ship_pushes_the_posed_parts_before_the_names(monkeypatch):
-    from engine.appc import hull_bounds, part_severance
+    from engine.appc import hull_bounds
     monkeypatch.setattr(hull_bounds, "push_native_pieces", lambda *a, **k: None)
     ship, h = _rigged("ResetOrder")
     _stale_row(ship, h)
     before = _pushes_of_names()
     with pytest.raises(ValueError):
-        part_severance.reset_ship(ship)
+        _h.severance_reset_ship(ship)
     assert _pushes_of_names() == before
 
 

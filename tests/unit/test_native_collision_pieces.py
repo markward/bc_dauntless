@@ -77,10 +77,9 @@ def _rigged():
 
 
 def test_severed_part_pieces_not_pushed():
-    from engine.appc import part_severance as ps
     ship, h = _rigged()
     assert len(_h.combat_test_coll_pieces(h)) == 2
-    assert ps.sever(ship, None, "left wing") == "left wing"
+    assert _h.severance_sever(ship, None, "left wing") == "left wing"
     left = _h.combat_test_coll_pieces(h)
     assert len(left) == 1
     body, = [p for p in ship.__dict__["_hull_bound_spheres"] if p[2] is None]
@@ -147,8 +146,7 @@ def test_pieces_index_the_pushed_table_when_the_leaf_is_learned_late(
     assert _h.part_posed_flag(ship) == 1
     # Its detached set already read (any earlier hit or collision test
     # does), so that first read's table re-push is spent before the leaf.
-    from engine.appc import part_severance
-    part_severance.detached_parts(ship)
+    _h.death_detached_parts(ship)
     art_members.set_leaf(ship, "birdofprey")
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05),
                                             (*BODY_PT, 0.05)]))

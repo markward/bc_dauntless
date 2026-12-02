@@ -98,8 +98,8 @@ def scene():
     parts = articulation.parts_for_ship(bop)
     assert [p.GetName() for p in parts] == ["left wing", "left wing01"]
     for p in parts:
-        assert articulation.target_pose(p, "red") == part_pose.IDENTITY
-        assert not part_pose.is_identity(articulation.target_pose(p, "cruise"))
+        assert _h.art_target_pose(p, "red") == part_pose.IDENTITY
+        assert not part_pose.is_identity(_h.art_target_pose(p, "cruise"))
     # ...and the native state rule (articulation_step.cc state_for) gives
     # red. Red is the NIF pose, so there is no transition record to read
     # yet; every input the rule reads is checked instead, in its order: no

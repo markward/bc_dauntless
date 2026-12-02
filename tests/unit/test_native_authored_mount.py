@@ -85,7 +85,7 @@ def scene():
     try:
         yield bop, galaxy
     finally:
-        part_severance.reset_ship(bop)
+        _h.severance_reset_ship(bop)
         physical_parents.clear_preview(LEAF)
         App.g_kSetManager.DeleteSet("native_authored_mount")
 

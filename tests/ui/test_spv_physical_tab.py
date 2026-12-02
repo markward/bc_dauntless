@@ -172,7 +172,7 @@ def _row(phys, name):
 
 def _baked(p, name):
     d = next(d for d in p._descriptors if d["name"] == name)
-    return physical_parents.explicit_parent(
+    return _h.art_explicit_parent(
         _LEAF, physical_parents.PropRef(name, d.get("physical_parent")))
 
 
@@ -320,10 +320,10 @@ def test_cancel_drops_pending_preview(make_panel):
     assert _act(p, "move", key="sub:0", part="birdofprey") is True
     assert _baked(p, "Star Warp") == "birdofprey"
     assert p.dispatch_event("cancel") is True
-    assert physical_parents.explicit_parent(
+    assert _h.art_explicit_parent(
         _LEAF, physical_parents.PropRef("Star Warp", "right wing outer")) \
         == "right wing outer"
-    assert physical_parents.explicit_parent(
+    assert _h.art_explicit_parent(
         _LEAF, physical_parents.PropRef("Impulse Engines", None)) is None
     assert p._pending_physical == {}
 
@@ -543,7 +543,7 @@ def test_saved_choice_survives_overlay_clear(make_panel, live):
     _act(p, "move", key="sub:0", part="birdofprey")
     assert p.dispatch_event("save") is True
     physical_parents.clear_preview()
-    assert physical_parents.explicit_parent(
+    assert _h.art_explicit_parent(
         _LEAF, subs["Impulse Engines"].GetProperty()) == "birdofprey"
     # The panel's own rows read the saved value too, overlay or not.
     part, row = _row(_physical(p), "Impulse Engines")

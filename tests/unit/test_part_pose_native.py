@@ -29,9 +29,17 @@ _cv.replays_old_names({
         "test_part_pose_native.py::test_the_c_math_is_the_python_bit_for_bit",
 })
 
-_NAMES = ("euler_to_matrix", "matrix_to_euler", "pose_from6", "pose_to6",
+_NAMES = ("euler_to_matrix", "pose_from6", "pose_to6",
           "apply", "apply_vector", "inverse_apply", "is_identity",
           "hinge_pose", "interpolate", "matrix4_model")
+
+
+def _fn(name):
+    """The function a case names: part_pose's, or the binding of one with
+    no Python name (matrix_to_euler)."""
+    if name == "matrix_to_euler":
+        return _h.part_pose_matrix_to_euler
+    return getattr(part_pose, name)
 
 
 def _hex(v):
@@ -102,8 +110,7 @@ def test_every_function_is_the_c_body():
 
 @pytest.mark.parametrize("seed", range(60))
 def test_the_c_math_is_the_recorded_math_bit_for_bit(seed):
-    _hold([_outcome(getattr(part_pose, name), *args)
-           for name, args in _cases(seed)])
+    _hold([_outcome(_fn(name), *args) for name, args in _cases(seed)])
 
 
 @pytest.mark.parametrize("name,args", [
@@ -114,11 +121,11 @@ def test_the_c_math_is_the_recorded_math_bit_for_bit(seed):
     ("euler_to_matrix", ("10", 0.0, "-5.5")),
 ])
 def test_the_raising_inputs_raise_alike(name, args):
-    _hold([_outcome(getattr(part_pose, name), *args)])
+    _hold([_outcome(_fn(name), *args)])
 
 
 def test_gimbal_lock_and_nan_hold_their_recording():
     rots = [part_pose.euler_to_matrix(12.0, ry, -33.0) for ry in (90.0, -90.0)]
     nan_pose = ((part_pose.IDENTITY[0]), (math.nan, 0.0, 0.0))
-    _hold([_hex(part_pose.matrix_to_euler(R)) for R in rots]
+    _hold([_hex(_h.part_pose_matrix_to_euler(R)) for R in rots]
           + [part_pose.is_identity(nan_pose)])

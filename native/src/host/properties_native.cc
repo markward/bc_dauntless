@@ -1266,7 +1266,7 @@ PyObject* set_name(PyObject* self, PyObject* v) {
     if (m == nullptr) return nullptr;
     m->name = std::move(s);
     m->name_set = true;
-    // The SPV preview overlay (physical_parents.explicit_parent) is keyed by
+    // The SPV preview overlay (art_explicit_parent) is keyed by
     // the name: every native part slot reads stale now.
     if (part_slots::bump_c() < 0) return nullptr;
     Py_RETURN_NONE;

@@ -208,11 +208,11 @@ def test_severance_is_the_c_record_hit_not_the_module_patch(monkeypatch):
         art_members.put(ship, poses={})
         monkeypatch.setattr(part_severance, "record_hit",
                             lambda *a, **k: patched.append(a))
-        before = part_severance.damage_on(ship, "left wing01")
+        before = _h.severance_damage_on(ship, "left wing01")
         game_clock.set_time(2.0)
         _deliver(_hit(w, "E", "hull_big", "torpedo", point=(0.8, 0.0, -0.4)))
         assert patched == []
-        assert part_severance.damage_on(ship, "left wing01") == (
+        assert _h.severance_damage_on(ship, "left wing01") == (
             pytest.approx(before + 120.0))
         part_severance.record_hit(ship, None, (80.0, 0.0, -40.0), 1.0)
         assert patched == [(ship, None, (80.0, 0.0, -40.0), 1.0)]

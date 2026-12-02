@@ -97,18 +97,20 @@ part_for_mount = _h.art_part_for_mount
 part_for_live_point = _h.art_part_for_live_point
 
 
-#: detached_parts(ship): names of parts already shed by `ship` (its
-#: `_parts_detached` set, made on first use). is_detached(ship, part_name).
-#: C (death_native.h THE DETACHED PARTS; C runtime phase 2 Task 12 slice 3,
-#: carry T16: articulation_native asks the C function, never this name).
-detached_parts = _h.death_detached_parts
+#: is_detached(ship, part_name). The names of parts already shed by `ship`
+#: (its `_parts_detached` set, made on first use) have no Python name:
+#: _dauntless_host.death_detached_parts(ship). C (death_native.h THE
+#: DETACHED PARTS; C runtime phase 2 Task 12 slice 3, carry T16:
+#: articulation_native asks the C function).
 is_detached = _h.death_is_detached
 
 
 # ── The severance (C runtime phase 2 Task 12 slice 3d) ─────────────────────
 # THE RULES ARE C (native/src/host/breakup_native.h THE SEVERANCE), each the
 # deleted Python body statement for statement, in its order. Python callers
-# keep these names; native callers call the C functions.
+# keep the names bound below; native callers call the C functions. The ones
+# marked (C only) have no Python name: their bindings are
+# _dauntless_host.severance_<name>.
 #
 # record_hit(ship, iid, body_point_model, absorbed_hull): attribute
 #   `absorbed_hull` to the part the hit landed on and return the part name
@@ -121,32 +123,28 @@ is_detached = _h.death_is_detached
 #   hull. Under --developer each quarter of the way is printed once
 #   ("[severance] ..."): attribution is invisible from outside. A hull with
 #   no authored detachable parts returns before any geometry is touched.
-# damage_on(ship, part_name): the damage attributed to the part so far.
-# sever(ship, iid, part_name): detach the part; the part name, or None if
-#   it was already gone. In order: marked detached FIRST (a re-entrant hit
+# damage_on(ship, part_name) (C only): the damage attributed to the part
+#   so far.
+# sever(ship, iid, part_name) (C only): detach the part; the part name, or None
+#   if it was already gone. In order: marked detached FIRST (a re-entrant hit
 #   cannot sever it twice), the native pose table / articulation row /
-#   collision pieces pushed, its subsystems destroyed (SetCondition(0.0)
-#   for every mount physical_parents puts on the part), the particle
-#   controllers on it silenced (identity on `_emit_from`, or the ship at an
-#   `_emit_pos` attributing to the part: every real hull emitter is attached
-#   to the SHIP), then part_detach_render.detach, best-effort (headless has
-#   no renderer).
+#   collision pieces pushed, its subsystems destroyed (SetCondition(0.0) for
+#   every mount physical_parents puts on the part), the particle controllers on
+#   it silenced (identity on `_emit_from`, or the ship at an `_emit_pos`
+#   attributing to the part: every real hull emitter is attached to the SHIP),
+#   then part_detach_render.detach, best-effort (headless has no renderer).
 # _mounted_subsystems(ship, keep_raising=False): (subsystem, body-frame
 #   mount) for every subsystem with an authored position (the hull
 #   excluded); keep_raising keeps one whose GetPosition raises as
 #   (sub, None) (native_combat._mount_order hands such a hit back).
-# authored_mount_subsystem(ship, point, eps=1e-5) / is_authored_mount: the
-#   subsystem whose authored mount is `point` bit for bit within eps
+# authored_mount_subsystem(ship, point, eps=1e-5) / is_authored_mount (C
+#   only): the subsystem whose authored mount is `point` bit for bit within eps
 #   (weapon_geometry.cc target_offset_world: a LOCK's offset vs a plain
 #   point).
 # _destroy_subsystems_on_part(ship, part_name, iid=None): the killed list.
-# reset_ship(ship): forget a ship's part damage and detachments.
+# reset_ship(ship) (C only): forget a ship's part damage and detachments.
 MODEL_TO_SHIP = _h.SEVERANCE_MODEL_TO_SHIP
 record_hit = _h.severance_record_hit
-damage_on = _h.severance_damage_on
-sever = _h.severance_sever
 _mounted_subsystems = _h.severance_mounted_subsystems
 authored_mount_subsystem = _h.severance_authored_mount_subsystem
-is_authored_mount = _h.severance_is_authored_mount
 _destroy_subsystems_on_part = _h.severance_destroy_subsystems_on_part
-reset_ship = _h.severance_reset_ship

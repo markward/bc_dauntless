@@ -9664,8 +9664,8 @@ def _sync_ship_articulation(session, ship, iid) -> None:
             # share one map). Re-posing it here would overwrite the hide with
             # a live matrix -- the wing would snap back onto the hull and
             # animate with the rest, and a subsequent identity push would
-            # erase the hide for good. See part_severance.sever /
-            # part_detach_render.
+            # erase the hide for good. See the severance's sever
+            # (breakup_native.h) / part_detach_render.
             continue
         # The rig is authored in SHIP units (shared with articulation's
         # derived per-part boxes and subsystem mounts); the binding works in

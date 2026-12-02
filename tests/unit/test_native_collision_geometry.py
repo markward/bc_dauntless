@@ -359,7 +359,6 @@ def _rigged(rng):
 
 
 def test_piece_overlap_posed_and_detached():
-    from engine.appc import part_severance as ps
     rng = random.Random(1234)
     ship = _rigged(rng)
     _pose(ship, 0.7)
@@ -385,7 +384,7 @@ def test_piece_overlap_posed_and_detached():
                           if p[2] is not None]
     assert articulation.part_transform_point(ship, wc, part=wpart) != wc
     assert _probe("posed") > 0
-    assert ps.sever(ship, None, "left wing") == "left wing"
+    assert _h.severance_sever(ship, None, "left wing") == "left wing"
     assert len(_h.combat_test_coll_pieces(h)) == 1
     assert len(twin.hull_spheres_world(ship)) == len(wing_rest) - 1
     assert _probe("detached") > 0
@@ -518,14 +517,13 @@ def test_all_pieces_severed_is_a_miss_not_broad_phase():
     """Every piece on a severed part: Python still has hull bounds (the
     cache keeps the pieces), so the narrow phase is a definitive miss, not a
     fall back to the bounding spheres."""
-    from engine.appc import part_severance as ps
     ship = ShipClass()
     art_members.set_leaf(ship, "birdofprey")
     ship.SetRadius(2.0)
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05)]))
     (_c, _r, part), = ship.__dict__["_hull_bound_spheres"]
     assert part == "left wing"
-    assert ps.sever(ship, None, part) == part
+    assert _h.severance_sever(ship, None, part) == part
     assert ship.__dict__["_hull_bound_spheres"]
     other = _plain_ship((0.5, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     for a, b in ((ship, other), (other, ship)):

@@ -1,4 +1,5 @@
 """Physical parents: the one answer to "which part is this property on"."""
+import _dauntless_host as _h
 import pytest
 
 from engine.appc import articulation, part_severance, physical_parents as pp
@@ -68,24 +69,26 @@ def test_clear_preview_restores_baked(auto):
     assert pp.part_for_property(_LEAF, p, _PT) == "birdofprey"
     pp.set_preview(_LEAF, {"Port Phaser": None})
     pp.clear_preview()
-    assert pp.explicit_parent(_LEAF, p) == "birdofprey"
+    assert _h.art_explicit_parent(_LEAF, p) == "birdofprey"
 
 
 def test_preview_is_per_leaf(auto):
     pp.set_preview(_LEAF, {"Port Phaser": "hull"})
-    assert pp.explicit_parent("otherleaf", _prop(parent="birdofprey")) == "birdofprey"
+    assert _h.art_explicit_parent(
+        "otherleaf", _prop(parent="birdofprey")) == "birdofprey"
 
 
 def test_preview_leaf_is_lowercased(auto):
     pp.set_preview("PPTestLeaf", {"Port Phaser": "hull"})
-    assert pp.explicit_parent(_LEAF, _prop(parent="birdofprey")) == "hull"
-    assert pp.explicit_parent("PPTESTLEAF", _prop(parent="birdofprey")) == "hull"
+    assert _h.art_explicit_parent(_LEAF, _prop(parent="birdofprey")) == "hull"
+    assert _h.art_explicit_parent(
+        "PPTESTLEAF", _prop(parent="birdofprey")) == "hull"
 
 
 def test_source_for(auto):
-    assert pp.source_for(_LEAF, _prop(parent="birdofprey")) == "set"
-    assert pp.source_for(_LEAF, _prop()) == "auto"
-    assert pp.source_for(_LEAF, _prop(parent="nope")) == "missing"
+    assert _h.art_source_for(_LEAF, _prop(parent="birdofprey")) == "set"
+    assert _h.art_source_for(_LEAF, _prop()) == "auto"
+    assert _h.art_source_for(_LEAF, _prop(parent="nope")) == "missing"
 
 
 def test_property_of_unwraps_subsystem():

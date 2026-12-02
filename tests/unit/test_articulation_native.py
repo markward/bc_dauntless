@@ -130,7 +130,7 @@ def test_a_patch_of_pose_for_reaches_python_callers_only(monkeypatch):
     monkeypatch.setattr(ArticulatedPartProperty, "pose_for",
                         lambda self, st: part_pose.IDENTITY)
     assert articulation.time_to_reach(s, "warp") == want
-    assert articulation.target_pose(_part(), "warp") != part_pose.IDENTITY
+    assert _h.art_target_pose(_part(), "warp") != part_pose.IDENTITY
     p = articulated_part.parts_for_leaf(LEAF)[0]
     assert p.pose_for("warp") == part_pose.IDENTITY    # the Python caller
 
@@ -440,14 +440,14 @@ def test_the_box_rule_the_model_answers_and_the_preview():
     assert part_severance.part_for_mount(LEAF, (0.1000000001, 0.0, 0.0)) \
         == "wing"
     prop = physical_parents.PropRef("Mount", "body")
-    assert physical_parents.source_for(LEAF, prop) == "set"
+    assert _h.art_source_for(LEAF, prop) == "set"
     assert physical_parents.part_for_property(LEAF, prop, (-0.8, 0, 0)) \
         == "body"
     physical_parents.set_preview(LEAF, {"Mount": None})
-    assert physical_parents.source_for(LEAF, prop) == "auto"
+    assert _h.art_source_for(LEAF, prop) == "auto"
     physical_parents.clear_preview(LEAF)
     missing = physical_parents.PropRef("Mount", "no such part")
-    assert physical_parents.source_for(LEAF, missing) == "missing"
+    assert _h.art_source_for(LEAF, missing) == "missing"
 
 
 def test_a_missing_parent_warns_once(capsys):

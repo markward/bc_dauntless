@@ -14,7 +14,7 @@ fixtures, recorded by ``python -m tests.helpers.p2_parts_scenes --record``:
   ``transitions_of`` (state, fraction, duration), ``time_to_reach`` for
   every state, ``part_transform_point`` (by part name, by a property's
   physical parent, an unattributed point) and ``part_transform_vector``,
-  ``physical_parents.part_for_property`` / ``source_for`` (with and
+  ``physical_parents.part_for_property`` / ``art_source_for`` (with and
   without the SPV preview overlay). Steps: at rest; ``force_pose`` per
   state and None; ``force_part_pose`` (a rigged and an unrigged name);
   ``force_state_poses``; the dev override; and the game's loop ticking the
@@ -41,11 +41,11 @@ looked up at call time,
 ``pose_for_part`` / ``transitions_of`` / ``time_to_reach`` /
 ``part_transform_point`` / ``part_transform_vector`` / ``force_pose`` /
 ``force_part_pose`` / ``force_state_poses`` / ``set_dev_override``,
-``physical_parents.part_for_property`` / ``source_for`` / ``set_preview`` /
-``clear_preview``, ``articulated_part.snapshot_for_leaf``; the nebula
-recorder calls ``nebula_runtime.NebulaTracker`` (``update``) and reads the
-two probe names above. A task that moves these keeps them callable (or
-repoints this recorder in the same commit) with the vectors unmoved.
+``physical_parents.part_for_property`` / ``_h.art_source_for`` /
+``set_preview`` / ``clear_preview``, ``articulated_part.snapshot_for_leaf``;
+the nebula recorder calls ``nebula_runtime.NebulaTracker`` (``update``) and
+reads the two probe names above. A task that moves these keeps them callable
+(or repoints this recorder in the same commit) with the vectors unmoved.
 
 * Tasks 8, 9, 10, 11, 12, 14, 15, 16, 17 and 19 (every task whose code
   posts an event this fixture observes): every event is observed by the
@@ -63,6 +63,7 @@ diagnose, then Mark rules; never re-record it.
 """
 from __future__ import annotations
 
+import _dauntless_host as _h
 import sys
 
 import App
@@ -155,7 +156,7 @@ class Art:
             p0 = self.points[0]
             xf.append(["prop", parent,
                        pp.part_for_property(self.leaf, self.prop, p0),
-                       pp.source_for(self.leaf, self.prop),
+                       _h.art_source_for(self.leaf, self.prop),
                        ps.enc(articulation.part_transform_point(
                            s, p0, prop=self.prop))])
         self.prop.SetPhysicalParent(None)

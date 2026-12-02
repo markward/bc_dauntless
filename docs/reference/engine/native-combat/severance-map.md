@@ -1,3 +1,5 @@
+> **Superseded in part (hygiene Task 5):** `part_severance.sever` / `damage_on` / `is_authored_mount` / `reset_ship` / `detached_parts`, `hull_breakup.part_at_rest_point` and `physical_parents.explicit_parent` / `is_missing` / `source_for` are deleted (slice 5L-5): the tests call the bindings `_dauntless_host.severance_sever` / `severance_damage_on` / `severance_is_authored_mount` / `severance_reset_ship` / `death_detached_parts`, `breakup_part_at_rest_point` and `art_explicit_parent` / `art_is_missing` / `art_source_for`.
+
 > **Superseded in part (hygiene Task 5):** `hull_wear.wear_for_hit` left the engine (slice 5L-3): it is `tests/helpers/hull_wear_twin.py`; the rule is `_dauntless_host.hit_present_wear_for_hit`.
 
 > **Superseded in part (hygiene Task 5):** `part_severance.ATTRIBUTION_MARGIN` is deleted (slice 5L-2): the margin is articulation_native.cc's `kAttributionMargin` (5.0).

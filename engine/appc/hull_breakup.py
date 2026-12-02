@@ -56,7 +56,8 @@ import _dauntless_host as _h
 #   else the piece's bounds -- the particle controllers on it stop, then a
 #   chunk (debris_chunk.spawn) or, for a sub-floor piece with no instance,
 #   the breach burst (host_io.breach_burst).
-# part_at_rest_point(ship, iid, point): the structure part whose voxel holds
+# part_at_rest_point(ship, iid, point) (no Python name: the binding
+#   breakup_part_at_rest_point): the structure part whose voxel holds
 #   an AUTHORED body-frame point (SHIP units, scaled by the hull's
 #   GetScale()), or -1: the one test subsystem kill, emitter silencing and
 #   host_loop._part_pose_at's lights share.
@@ -71,6 +72,5 @@ after_wear = _h.breakup_after_wear
 drain = _h.breakup_drain
 reset = _h.breakup_reset
 forget_instance = _h.breakup_forget_instance
-part_at_rest_point = _h.breakup_part_at_rest_point
 severed_mask = _h.breakup_severed_mask
 on_severed_part = _h.breakup_on_severed_part

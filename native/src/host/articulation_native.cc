@@ -320,7 +320,7 @@ M3 euler_to_matrix(double rx, double ry, double rz, Raise* r) {
     return mat_mul(Rz, mat_mul(Ry, Rx));
 }
 
-// part_pose.matrix_to_euler (degrees).
+// part_pose_matrix_to_euler (degrees).
 V3 matrix_to_euler(const M3& R) {
     double sy = -R[2][0];
     sy = py_max(-1.0, py_min(1.0, sy));
@@ -1259,7 +1259,7 @@ std::optional<std::string> part_for_mount(const std::string& leaf, const V3& poi
     return part_for_point(leaf, point, iid, err);
 }
 
-// physical_parents.explicit_parent: the preview's choice for the
+// art_explicit_parent: the preview's choice for the
 // property's name, else its own physical parent. A NEW reference (None:
 // Auto), or nullptr.
 PyObject* explicit_parent(const std::string& leaf, PyObject* prop) {
@@ -1290,7 +1290,7 @@ PyObject* explicit_parent(const std::string& leaf, PyObject* prop) {
     return PyObject_CallMethod(prop, "GetPhysicalParent", nullptr);
 }
 
-// physical_parents.is_missing: the leaf has boxes and `name` is none of
+// art_is_missing: the leaf has boxes and `name` is none of
 // them.
 bool is_missing(const std::string& leaf, PyObject* name, int* err) {
     const std::vector<Box>* boxes = part_boxes(leaf, nullptr, err);
