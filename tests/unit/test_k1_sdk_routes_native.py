@@ -26,7 +26,7 @@ from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers import answer_stream as ans  # noqa: E402
 from tests.helpers import sub_members as _sm  # noqa: E402
-from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
+from tests.helpers import k1_world as k1  # noqa: E402
 
 from tests.helpers import contract_vectors as _cv
 from tests.helpers import main_thread
