@@ -362,6 +362,21 @@ def test_lock_on_other_ship_aim_matches(world):
     bv.answers("k2_kernel", bv.case_name(), got)
 
 
+def test_a_retarget_drops_the_lock_so_the_beam_aims_at_the_new_ship(world):
+    """SetTarget by name (the SDK's keyboard retarget) to another ship drops
+    a lock on the old one: K2 aims at the new target's hull centre, never at
+    the old ship's subsystem (the lock is ship-wide, map 1.2, so a stale
+    lock would pull the player's phasers back onto ship A)."""
+    w = world
+    w.galaxy.SetTarget("Vorcha1")
+    w.galaxy.SetTargetSubsystem(w.vorcha_banks[0])
+    w.galaxy.SetTarget("Warbird1")
+    got_p, got_sub = _h.combat_test_phaser_aim_point(
+        _slot(w.galaxy), _slot(w.warbird), False)
+    assert got_sub == -1
+    assert _hx(got_p) == _hx(w.warbird.GetWorldLocation())
+
+
 def test_manual_aim_point_matches(world):
     w, rng = world, random.Random(SEED + 5)
     got = []

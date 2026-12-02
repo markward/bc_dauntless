@@ -160,9 +160,9 @@ def test_subsystem_lock_drops_to_ship_level_when_target_cloaks():
 def test_subsystem_lock_drops_when_target_cloaks_outside_the_bubble():
     """When a target cloaks OUTSIDE its detection bubble,
     sensor_detection.clear_undetectable_player_lock drops the ship-level
-    target via SetTarget(None) — but ShipClass.SetTarget never touches
-    _target_subsystem, so nothing else clears the stale subsystem lock
-    either. reconcile_subsystem_lock must catch the target=None case, and
+    target via SetTarget(None) — but ShipClass.SetTarget keeps the lock on
+    a change to no target (it drops it only on a change to a ship it is not
+    on), so nothing else clears the stale subsystem lock either. reconcile_subsystem_lock must catch the target=None case, and
     that clearing must not leak onto whatever the player targets next.
     """
     from engine.ui.target_list_view import (

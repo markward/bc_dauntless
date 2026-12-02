@@ -1887,6 +1887,36 @@ int clear_manual(PyObject* self, const char* method) {
     return dict_set(self, n.manual_offset, nullptr);
 }
 
+// The ship a lock is on: a ShipSubsystem's GetParentShip (its C function:
+// the field, else the climb), by its REAL type; None for anything else (no
+// ship to keep it on). NEW, or nullptr.
+PyObject* lock_owner(PyObject* lock) {
+    if (subsystems::is_subsystem(lock)) return subsystems::get_parent_ship(lock, nullptr);
+    Py_RETURN_NONE;
+}
+
+// A change of target to a ship drops a subsystem lock that is not on it
+// (SetTargetSubsystem(None), the target list's ship-click clear): the SDK's
+// keyboard retargets (CycleTarget, TargetNearest, TargetNextEnemy) and
+// missions call only SetTarget, and a lock left on the old ship would aim
+// the beams (K2's lock is ship-wide), the reticle and GetTargetOffsetTG at
+// it. A lock already on the new target is kept. SetTarget(None) keeps it:
+// the player's reconcile_subsystem_lock drops a lock with no target, and a
+// later target that is not its ship drops it here. 0, or -1.
+int drop_foreign_lock(PyObject* self, PyObject* target) {
+    if (target == Py_None) return 0;
+    const Row* r = rrow(self, "SetTarget");
+    if (r == nullptr) return -1;
+    Ref lock(ref_read(self, r->_target_subsystem, n.target_subsystem_keep));
+    if (!lock) return -1;
+    if (lock.get() == Py_None) return 0;
+    Ref owner(lock_owner(lock.get()));
+    if (!owner) return -1;
+    if (owner.get() == target) return 0;
+    Ref done(set_target_subsystem(self, Py_None));
+    return done ? 0 : -1;
+}
+
 }  // namespace
 
 PyObject* set_target(PyObject* self, PyObject* target) {
@@ -1927,9 +1957,11 @@ PyObject* set_target(PyObject* self, PyObject* target) {
     if (ref_keep(self, n.target, n.target_keep, resolved.get()) < 0) return nullptr;
     if (resolved.get() == old.get()) Py_RETURN_NONE;
     // The set index's targeter count BEFORE the event; the manual offset was
-    // in the old target's frame; then the unguarded post.
+    // in the old target's frame, and a lock that is not on the new ship is
+    // dropped; then the unguarded post.
     if (index_target(self) < 0) return nullptr;
     if (clear_manual(self, "SetTarget") < 0) return nullptr;
+    if (drop_foreign_lock(self, resolved.get()) < 0) return nullptr;
     Ref app(PyImport_ImportModule("App"));
     if (!app) return nullptr;
     Ref evt(call_attr(app.get(), "TGEvent_Create", {}));

@@ -471,14 +471,11 @@ def reconcile_subsystem_lock() -> None:
     And drops the lock when there is no ship-level target at all.
     `sensor_detection.clear_undetectable_player_lock` (a ship cloaking
     OUTSIDE its detection bubble is one way there) calls
-    `player.SetTarget(None)`, but `ShipClass.SetTarget` never touches
-    `_target_subsystem` — nothing does, there are only four clear sites
-    and none of them covers this. Left alone, the stale subsystem
-    reference survives with no ship attached and resurfaces as
-    `selected_subsystem` the moment the player targets a DIFFERENT ship,
-    since `GetTargetSubsystem()` answers unconditionally regardless of
-    the current ship-level target. Pre-existing gap; closed here because
-    this is the natural place, not because this branch introduced it."""
+    `player.SetTarget(None)`, and `ShipClass.SetTarget` keeps the lock on
+    a change to NO target: native `set_target` drops it only on a change
+    to a ship it is not on (`drop_foreign_lock`, which covers the SDK's
+    keyboard retargets and missions). Left alone, the lock would aim and
+    draw with no ship attached until the next target."""
     from engine.core.game import Game_GetCurrentGame
     game = Game_GetCurrentGame()
     player = game.GetPlayer() if game is not None else None
