@@ -210,7 +210,7 @@ def test_register_off_the_main_thread_raises_and_gives_no_row():
     assert handle_of(o) is not None
 
 
-# ── Every listed push is queued off the main thread (spec §2.6) ─────────────
+# ── The binding recorder ─────────────────────────────────────────────────────
 
 class _Recorder:
     """Stands in for nc._h: records every binding call (thread, name,
@@ -229,20 +229,6 @@ class _Recorder:
             self.calls.append((threading.get_ident(), name, a, kw))
             return fn(*a, **kw)
         return call
-
-
-# The part-map generation moves on with every bump: compared by name only.
-_NO_ARGS = {"combat_push_part_gen"}
-
-
-def _seq(calls):
-    out = []
-    for ident, name, a, kw in calls:
-        if name in _NO_ARGS:
-            out.append((name,))
-        else:
-            out.append((name, repr(a), repr(sorted(kw.items()))))
-    return out
 
 
 # The bindings that write native state (the rest -- dumps, gets, the
@@ -282,74 +268,42 @@ def _ship_scene():
     return ship, sub, prop, pSet, ammo, tprop, cannon
 
 
-# (function name = the label it queues under, its args from the scene)
-_PUSHES = [
-    # (push_mount_order, push_posed_parts and resolve_part_slots left with
-    # T20 slice 20-I3a: they are C, part_slots.h, and each refuses off the
-    # main thread first -- tests/unit/test_kernel_drivers_native.py
-    # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
-    # (push_arriving left with T20 slice 20-WE: it is C and refuses off the
-    # main thread, test_push_arriving_is_refused_off_the_main_thread.)
-    # (push_set_members left with T20 slice 20-I3b: a Set's registration
-    # calls the binding set_index_write_contacts, and an off-main door's
-    # write is a native record, test_a_deferred_set_row_reads_the_state_at_
-    # the_drain.)
-    # (push_set_frame is not here: a mod thread's AddSet reaches it, so it
-    # is queued, test_push_set_frame_is_queued_off_the_main_thread.)
-    # push_property is gone (C runtime phase 2 Task 7): a property
-    # template's C setters write its record at the call (properties_native.h).
-    # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
-    # `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push).
-    # push_field is gone (T20 slice 20-G1, with the descriptors it
-    # re-pushed through): the fields it last named -- the subsystem
-    # `_radius`, `_target_subsystem`, `_containing_set` -- are native record
-    # members.
-    # (reclassify left with T20 slice 20-Xb X-6: deleted, no engine caller.)
-    # (push_globals left with T20 slice 20-I3b: it is C, mirror_globals.h,
-    # and refuses off the main thread first --
-    # tests/unit/test_kernel_drivers_native.py
-    # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
-    # (push_pulse_params, push_ammo_launch, _push_ammo_row,
-    # push_slot0_launch and _push_slot0_row left with T20 slice 20-I2a: the
-    # launch cache is C, launch_cache.h, and each of its doors refuses off
-    # the main thread first --
-    # tests/unit/test_kernel_drivers_native.py
-    # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
-]
+# The parametrised "each listed push is refused off the main thread" test
+# (T20 slice 20-F1) is gone: every push it listed left, so its list was
+# empty and pytest skipped it as [NOTSET] (hygiene T5-10). Where each
+# push went:
+# (push_mount_order, push_posed_parts and resolve_part_slots left with
+# T20 slice 20-I3a: they are C, part_slots.h, and each refuses off the
+# main thread first -- tests/unit/test_kernel_drivers_native.py
+# test_every_writer_and_driver_refuses_off_the_main_thread_first.)
+# (push_arriving left with T20 slice 20-WE: it is C and refuses off the
+# main thread, test_push_arriving_is_refused_off_the_main_thread.)
+# (push_set_members left with T20 slice 20-I3b: a Set's registration
+# calls the binding set_index_write_contacts, and an off-main door's
+# write is a native record, test_a_deferred_set_row_reads_the_state_at_
+# the_drain.)
+# (push_set_frame is not here: a mod thread's AddSet reaches it, so it
+# is queued, test_push_set_frame_is_queued_off_the_main_thread.)
+# push_property is gone (C runtime phase 2 Task 7): a property
+# template's C setters write its record at the call (properties_native.h).
+# push_ids is gone (7b Task 6): its two containers (`_known_objects`,
+# `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push).
+# push_field is gone (T20 slice 20-G1, with the descriptors it
+# re-pushed through): the fields it last named -- the subsystem
+# `_radius`, `_target_subsystem`, `_containing_set` -- are native record
+# members.
+# (reclassify left with T20 slice 20-Xb X-6: deleted, no engine caller.)
+# (push_globals left with T20 slice 20-I3b: it is C, mirror_globals.h,
+# and refuses off the main thread first --
+# tests/unit/test_kernel_drivers_native.py
+# test_every_writer_and_driver_refuses_off_the_main_thread_first.)
+# (push_pulse_params, push_ammo_launch, _push_ammo_row,
+# push_slot0_launch and _push_slot0_row left with T20 slice 20-I2a: the
+# launch cache is C, launch_cache.h, and each of its doors refuses off
+# the main thread first --
+# tests/unit/test_kernel_drivers_native.py
+# test_every_writer_and_driver_refuses_off_the_main_thread_first.)
 
-
-@pytest.mark.parametrize("name,args", _PUSHES, ids=[p[0] for p in _PUSHES])
-def test_each_listed_push_is_refused_off_the_main_thread(monkeypatch, name,
-                                                         args):
-    """T20 slice 20-F1 (Ruling T20-3 F-5): none of these has a real
-    off-main caller (its C callers refuse first), so called off the main
-    thread it raises RuntimeError before anything is written or queued.
-    (Until 20-F1 each was queued and re-run at the drain.)"""
-    scene = _ship_scene()
-    try:
-        fn = getattr(nc, name)
-        gc.collect()
-        nc.drain()
-        rec = _Recorder(_h)
-        monkeypatch.setattr(nc, "_h", rec)
-        # The reference: the same call on the main thread writes.
-        fn(*args(scene))
-        main = _seq(_writes(rec.calls))
-        assert main, "%s wrote nothing on the main thread" % name
-        rec.calls.clear()
-        out = _on_thread(lambda: fn(*args(scene)))
-        assert type(out.get("error")) is RuntimeError, out
-        assert "off the main thread" in str(out["error"]), out
-        assert name in str(out["error"]), out
-        # The check is FIRST: not one binding was called on the thread.
-        assert rec.calls == [], "%s reached the bindings on the thread" % name
-        assert _h.offmain_pending() == []
-        nc.drain()
-        # (THE DRAIN is C, T20 slice 20-F2: its frees' unregisters never
-        # pass through native_combat._h, so no filter is needed.)
-        assert _writes(rec.calls) == []
-    finally:
-        App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 
 
 def _frames_row(pSet):
