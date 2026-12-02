@@ -3,7 +3,7 @@ Task 7; spec docs/superpowers/specs/2026-11-16-native-app-stage5b-fire-
 design.md B8, B4, B5, B9; plan P6).
 
 ``ai_driver._sync_fire_script_target_subsystem`` IS the host's
-``fire_sync_target_subsystem`` (host_bindings.cc, namespace firesync): the
+``fire_sync_target_subsystem`` (fire_script_bindings.cc, namespace firesync): the
 walk loads the module global by name (5a R8 ii), so it enters C with no
 aitree edit. Every comparison here is by EFFECT (tests/helpers/
 fire_diff.py): the ships' rows and ``__dict__``s, the owned

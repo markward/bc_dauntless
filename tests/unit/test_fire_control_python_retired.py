@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers import host_sources
+
 try:
     import _dauntless_host as _h
 except ImportError:
@@ -29,7 +31,6 @@ K1C = ROOT / "native/src/combat/src/k1_fire_control.cc"
 K2C = ROOT / "native/src/combat/src/k2_beams.cc"
 MIR_H = ROOT / "native/src/combat/include/dauntless/combat/mirror.h"
 MIR_C = ROOT / "native/src/combat/src/mirror.cc"
-HB = ROOT / "native/src/host/host_bindings.cc"
 
 
 def _defined(path):
@@ -173,13 +174,16 @@ def test_the_kernel_has_no_python_hand_back():
         for gone in ("k1_overridden", "K1_LAUNCH_PATCHED",
                      "K1_PULSE_MODULE_STALE"):
             assert gone not in text, (path.name, gone)
-    hb = HB.read_text()
+    # Every file host_bindings.cc is split into (host_sources.SPLIT), as one
+    # text: a name may come back in any of them.
+    joined = host_sources.joined()
+    hb = joined[0]
     for gone in ("K1WalkCheckRefs", "K1Verdicts", "K1SessionCheck",
                  "k1_scan(", "k1_launch_recheck", "K1LaunchFunc",
                  "combat_k1_set_walk_check", "combat_k1_set_launch_check",
                  "combat_k1_set_pulse_modules", "combat_k1_answer",
                  "combat_k1_set_offset", "combat_k1_skip_walk"):
-        assert gone not in hb, ("host_bindings.cc", gone)
+        assert gone not in hb, (host_sources.locate(hb.index(gone), joined), gone)
 
 
 @pytest.mark.skipif(_h is None or not hasattr(_h, "combat_k1_next"),

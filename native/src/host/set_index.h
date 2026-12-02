@@ -3,7 +3,7 @@
 // The set index's writers and reads for C callers (checkpoint A sweep
 // A8c-3; Ruling OVR-1 option A: the bodies are called directly, a patch of
 // the `_dauntless_host` binding is seen by Python callers only). Defined in
-// host_bindings.cc, in namespace dauntless::host::set_index beside the
+// set_index_bindings.cc, in namespace dauntless::host::set_index beside the
 // bindings, calling into that file's index (its namespace ::si); each is
 // its binding's body, except members, which has no binding (C callers
 // only).

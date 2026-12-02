@@ -438,7 +438,7 @@ class WeaponSystem(PoweredSubsystem):
 # ── StartFiring, natively: one C body, four kinds (Stage 5b Task 3) ─────────
 #
 # Each class's StartFiring(target=None, offset=None) is a C method
-# descriptor (host_bindings.cc, namespace startfire; the deleted Python
+# descriptor (k1_session_bindings.cc, namespace startfire; the deleted Python
 # bodies' effects are recorded in tests/fixtures/fire_effect_vectors.json.gz),
 # its kind fixed here:
 #   * base (WeaponSystem): arm the BC tick -- the gates, the writes, then

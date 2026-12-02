@@ -1,6 +1,6 @@
 """Native App layer Stage 5b, Task 5 (spec docs/superpowers/specs/2026-11-16-
 native-app-stage5b-fire-design.md B6, B12; plan Task 5): FireScript's
-``Update`` is a C callable (host_bindings.cc, namespace ``fireupd``).
+``Update`` is a C callable (fire_script_bindings.cc, namespace ``fireupd``).
 
 * B6: ``_non_lethal_class(FireScript).Update`` is ``_dauntless_host.
   make_fire_update(base)``: vectorcall, bound like a function, with

@@ -8,10 +8,11 @@ Spec: docs/superpowers/specs/2026-10-02-cef-text-input-keyboard-capture-design.m
 import re
 from pathlib import Path
 
+from tests.helpers import host_sources
+
 ROOT = Path(__file__).resolve().parents[2]
 CLIENT_CC = ROOT / "native/src/ui_cef/cef_client.cc"
 CLIENT_H = ROOT / "native/src/ui_cef/cef_client.h"
-BINDINGS = ROOT / "native/src/host/host_bindings.cc"
 
 
 def _body(src, signature_regex):
@@ -40,7 +41,7 @@ def test_renderer_crash_fires_the_reset():
 
 
 def test_bindings_wire_the_reset_to_the_window_gate():
-    src = BINDINGS.read_text(encoding="utf-8")
+    src = host_sources.text()   # (the split set: host_sources.SPLIT)
     m = re.search(r"set_capture_reset_handler\s*\(", src)
     assert m, "host_bindings never installs the capture-reset handler"
     tail = src[m.end():m.end() + 400]

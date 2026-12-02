@@ -35,13 +35,13 @@
 // is forgotten with it. A value that is not an InstanceId (a test's int) is
 // decided and recorded, never pushed (there is no instance to push to).
 //
-// THE CLOAK LIST (item C, host_bindings.cc render_feed_cloak) is pushed to
-// the cloak pass from here (push_cloak), and item D reads the fractions it
-// left on the entries (Entry::cloak_engaged / cloak_frac) and the mask with
-// the constant exclusion kDarkens: the running-light pass ignores the
-// instance's visible flag, so every reason except cloak (the lights fade
-// as 1 - frac) and spv (the hologram previews them, OUR design) darkens the
-// lights. A new reason is a new bit: darkened by construction.
+// THE CLOAK LIST (item C, render_feed_bindings.cc render_feed_cloak) is
+// pushed to the cloak pass from here (push_cloak), and item D reads the
+// fractions it left on the entries (Entry::cloak_engaged / cloak_frac) and
+// the mask with the constant exclusion kDarkens: the running-light pass
+// ignores the instance's visible flag, so every reason except cloak (the
+// lights fade as 1 - frac) and spv (the hologram previews them, OUR design)
+// darkens the lights. A new reason is a new bit: darkened by construction.
 //
 // READBACKS (R1's observer, tests/helpers/render_half_scenes.
 // observe_renderer, and the unit tests): what the last flush pushed

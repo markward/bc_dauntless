@@ -608,7 +608,7 @@ class ProximityManager:
 
     def _near_objects_cached(self, cand, px, py, pz, r):
         """The cached query in Python: the reference `prox_near` equals
-        (host_bindings.cc proxnear::), and the path on the Python store."""
+        (proximity_query_bindings.cc proxnear::), and the path on the Python store."""
         objs = cand.objs
         keep = []
         if cand.packed:

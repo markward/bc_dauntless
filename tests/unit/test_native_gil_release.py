@@ -2,7 +2,7 @@
 spec docs/superpowers/specs/2026-11-03-kernels-off-the-lock-design.md goal 3,
 plan Review Focus 3).
 
-host_bindings.cc's released_compute releases the GIL around exactly each
+compute_release.h's released_compute releases the GIL around exactly each
 compute call -- K0-K3's next(), K3's apply_hits (the native damage of its
 hits), kernel M's motion step (native motion phase 2: the fight runs the
 motion stage too), the subsystem stage's walk (native App layer Stage
@@ -54,7 +54,7 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_k0_next"),
     reason="native combat bindings not built")
 
-# The probe's sites (host_bindings.cc ComputeSite), in order; "motion" is
+# The probe's sites (compute_release.h ComputeSite), in order; "motion" is
 # kernel M's (native motion phase 2), driven by the motion stage;
 # "subsystems" the subsystem stage's walk (Stage 3d, Task 5); from "k4" on
 # the sites native App layer Stage 11+12 releases (Task A1 named them).
@@ -260,7 +260,7 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
           "K1 sessions:", k1_sessions)
     # Every binding call made one compute call, and each ran released. K1
     # is not seen through its binding: since native App layer Stage 5b
-    # (Task 2) every K1 session runs in C through host_bindings.cc's shared
+    # (Task 2) every K1 session runs in C through kernel_bindings.cc's shared
     # k1_step(), so production never calls combat_k1_next. Each session's
     # one compute returns one DONE record, so the kernel's session count
     # (k1_records) is K1's call count (test_native_write_apply's

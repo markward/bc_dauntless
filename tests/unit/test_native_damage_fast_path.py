@@ -1,5 +1,5 @@
 """The native condition write and DamageSystem's one-call path (native
-damage perf fix; host_bindings THE FAST DAMAGE ENTRIES).
+damage perf fix; damage_bindings.cc THE FAST DAMAGE ENTRIES).
 
 set_condition and damage_system run their whole common case in one raw
 binding call, under ONE reused applier context (native_combat._dmg_context)

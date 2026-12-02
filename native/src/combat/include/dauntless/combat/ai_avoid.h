@@ -8,7 +8,7 @@
 // (engine/appc/ai_native.py) the host's combat_ai_avoid_scan walks the
 // iteration here instead. The lDontAvoidTypes filter, the reads and the
 // per-object fallback to the SDK Python live in the binding
-// (native/src/host/host_bindings.cc); this is only the arithmetic, after the
+// (native/src/host/ai_memo_bindings.cc); this is only the arithmetic, after the
 // type filter.
 //
 // need_to_avoid is that arithmetic, bit for bit (-ffp-contract=off, the same

@@ -79,7 +79,7 @@ namespace dauntless::host::effect_drain {
 // Add the effect_* functions to `module`: 0, or -1 with a Python error.
 int install(PyObject* module);
 
-// The C API (the K1 session's own deferral, host_bindings.cc).
+// The C API (the K1 session's own deferral, k1_session_bindings.cc).
 bool deferring();
 std::uint64_t session_enter();
 bool session_exit(std::uint64_t epoch);

@@ -181,7 +181,7 @@ void EffectQueue::append_native_entry(const EffectEntry& e) {
 }
 
 // THE DEBUG GIL GUARD (gil_guard.h) at the object entries, the take, the
-// clear and the release (host_bindings.cc's set_release). No compute
+// clear and the release (effect_queue_bindings.cc's set_release). No compute
 // tripwire here (Track A+B fix round 1, ruling AB-1): no released compute
 // reads entries_, so another thread's post during one is GIL-serialised
 // and safe, as before Stage 11+12.

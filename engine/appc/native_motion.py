@@ -106,7 +106,7 @@ _REFUSAL_KEYS = {"NoRow": "no_row", "DroppedRef": "dropped_ref",
                  "Unrepresentable": "unrepresentable",
                  "FallBack": "fall_back", "BadTransform": "bad_transform"}
 
-# The compute timer's kernel index (host_bindings.cc compute_kernel).
+# The compute timer's kernel index (compute_release.h compute_kernel).
 _KERNEL_M = 5
 
 
@@ -284,7 +284,7 @@ def tick_tractors(dt: float) -> None:
         tractor.advance_tractors(None, dt)
 
 
-# combat_rock_drift_step's modes (host_bindings.cc kMotionWalk*): begin the
+# combat_rock_drift_step's modes (motion_bindings.h kMotionWalk*): begin the
 # stage's walk; drop a walk a raise left behind.
 _START, _END = 0, 3
 

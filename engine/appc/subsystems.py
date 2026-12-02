@@ -138,8 +138,8 @@ _INIT_WARP, _INIT_SHIELD, _INIT_POWER, _INIT_REPAIR, _INIT_CLOAK = 5, 6, 7, 8, 9
 
 
 # The host extension is required (engine.core.ids imports c_getters, which
-# imports it), so the type test is always the native one (host_bindings.cc
-# istype::).
+# imports it), so the type test is always the native one
+# (geometry_type_bindings.cc istype::).
 import _dauntless_host as _host_mod
 
 

@@ -70,8 +70,8 @@ int condition_id_init(PyObject* cond);
 
 // `condition_by_obj_id(key)` for C callers: the object-id map's answer (a
 // new reference, None when absent or dead), or nullptr with a Python error.
-// host_bindings.cc's `object_by_id`, the C twin of ids.get_object_by_id,
-// asks it where the Python one does (B6 review M1).
+// fire_script_bindings.cc's `object_by_id`, the C twin of
+// ids.get_object_by_id, asks it where the Python one does (B6 review M1).
 PyObject* object_id_lookup(PyObject* key);
 
 // The node's AI id (ArtificialIntelligence.__init__'s last statement, the

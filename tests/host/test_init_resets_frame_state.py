@@ -28,8 +28,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers import host_sources
+
 PROJECT_ROOT = Path(__file__).parent.parent.parent
-HOST_BINDINGS = PROJECT_ROOT / "native" / "src" / "host" / "host_bindings.cc"
 
 
 def _beam():
@@ -238,7 +239,7 @@ def test_init_resets_every_non_gl_global_that_shutdown_resets():
 
     Pure source analysis -- no GL, so it runs everywhere.
     """
-    src = HOST_BINDINGS.read_text(encoding="utf-8")
+    src = host_sources.text()   # (the split set: host_sources.SPLIT)
     shared = _function_body(src, "void reset_frame_state()")
     init = _function_body(src, "void init(int width, int height,")
     shutdown = _function_body(src, "void shutdown()")

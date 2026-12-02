@@ -270,11 +270,11 @@ def test_a_failed_go_live_keeps_the_records_and_their_entries(
 
 def test_the_c_twin_of_get_object_by_id_answers_as_python_does(monkeypatch):
     """B6 review M1: the FireScript sync's C twin of ids.get_object_by_id
-    (host_bindings.cc `object_by_id`) answers every id as the Python lookup
-    does: a strong entry, a weak entry, a condition from the native object-id
-    map (a TGCondition and a ConditionScript), a dead weak entry (None, and
-    popped), a dead condition, an AI node's id (not an object id), an
-    unknown id."""
+    (fire_script_bindings.cc `object_by_id`) answers every id as the Python
+    lookup does: a strong entry, a weak entry, a condition from the native
+    object-id map (a TGCondition and a ConditionScript), a dead weak entry
+    (None, and popped), a dead condition, an AI node's id (not an object
+    id), an unknown id."""
     import weakref
     import _dauntless_host as _h
     from engine.appc.ships import ShipClass

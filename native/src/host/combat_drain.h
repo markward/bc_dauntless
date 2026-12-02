@@ -102,7 +102,7 @@ void drain(Site site, bool boundary);
 // native_base.h).
 int defer_free(std::int64_t h, std::int64_t xi, std::int64_t xg);
 
-// combat_unregister's body (host_bindings.cc): row `h` freed now. Throws as
+// combat_unregister's body (mirror_store_bindings.cc): row `h` freed now. Throws as
 // the binding raised.
 void unregister_row(std::int64_t h);
 

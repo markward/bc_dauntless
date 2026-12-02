@@ -10,15 +10,23 @@ and needs a GL window, so this is a source-order guard in the style of
 tests/host/test_camera_dt_wiring.py.
 """
 import re
-from pathlib import Path
 
 import pytest
 
-_SRC = Path(__file__).resolve().parents[2] / "native" / "src" / "host" / "host_bindings.cc"
+from tests.helpers import host_sources
+
+# The file each binding below is defined in: its m.def's text runs to the
+# NEXT m.def of that file (a read by position, so it names its file; a split
+# slice that moves one names the new file).
+_BINDING_FILE = {
+    "set_dynamic_lights": "host_bindings.cc",
+    "set_dynamic_lights_budgeted": "render_feed_bindings.cc",
+    "combat_torpedo_feed": "render_feed_bindings.cc",
+}
 
 
 def _frame_body() -> str:
-    src = _SRC.read_text(encoding="utf-8")
+    src = host_sources.text()
     # The sweep call inside frame() is the one preceded by the xform_sync scope.
     m = re.search(r'DAUNTLESS_FRAME_SCOPE\("xform_sync"\);(.*?)DAUNTLESS_FRAME_SCOPE\("anim"\)',
                   src, re.S)
@@ -53,11 +61,13 @@ def test_render_origin_resolves_after_the_sweep_and_before_the_lights():
                                   "set_dynamic_lights_budgeted",
                                   "combat_torpedo_feed"])
 def test_resolve_is_not_called_from_the_set_dynamic_lights_binding(name):
-    src = _SRC.read_text(encoding="utf-8")
-    start = src.find('m.def("%s"' % name)
+    own = host_sources.read(_BINDING_FILE[name])
+    start = own.find('m.def("%s"' % name)
     assert start >= 0
-    end = src.find("m.def(", start + 1)
-    binding = src[start:end]
+    end = own.find("m.def(", start + 1)
+    binding = own[start:end]
+    # (The body and the helper below are unique: read in the whole split set.)
+    src = host_sources.text()
     assert "resolve_attached_dynamic_lights" not in binding
     # A binding that IS a kbind function (its body moved out of the lambda
     # so the native torpedo feed calls it, T20 slice 20-I1b): that body.
@@ -83,5 +93,5 @@ def test_interp_compose_is_not_called_inside_frame():
     body = _frame_body()
     assert "interp_compose" not in body
     assert "g_interp" not in body
-    src = _SRC.read_text(encoding="utf-8")
+    src = host_sources.text()
     assert 'm.def("interp_compose"' in src, "interp_compose binding missing"

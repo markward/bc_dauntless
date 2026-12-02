@@ -479,7 +479,7 @@ def test_repair_add_enqueues_through_call_native(monkeypatch):
     assert _sm.get(bay, "_queue") == (hull,)
 
 
-# ── M20: the target rating's ObjectGroupWithInfo_Cast (host_bindings.cc) ────
+# ── M20: the target rating's ObjectGroupWithInfo_Cast (ai_memo_bindings.cc) ─
 
 def test_the_rating_casts_the_target_group_in_c():
     import AI.Preprocessors as pp

@@ -4,6 +4,40 @@
 # generates PyInit__dauntless_host, used by both consumers.
 set(HOST_BINDINGS_SOURCES
     host_bindings.cc
+    geometry_type_bindings.cc
+    damage_bindings.cc
+    host_bindings_shared.cc
+    compute_release.cc
+    proximity_query_bindings.cc
+    field_strength_bindings.cc
+    set_index_bindings.cc
+    ai_memo_bindings.cc
+    preprocessor_entry_bindings.cc
+    fire_script_bindings.cc
+    k1_session_bindings.cc
+    kernel_bindings.cc
+    transform_bindings.cc
+    torpedo_scan_bindings.cc
+    mirror_store_bindings.cc
+    articulation_bindings.cc
+    motion_bindings.cc
+    subsystem_stage_bindings.cc
+    k0_charging_bindings.cc
+    roster_bindings.cc
+    collision_bindings.cc
+    defensive_cloak_bindings.cc
+    warp_state_bindings.cc
+    environment_bindings.cc
+    sensor_kernel_bindings.cc
+    combat_geometry_bindings.cc
+    k1_fire_control_bindings.cc
+    k2_beam_bindings.cc
+    render_feed_bindings.cc
+    k3_torpedo_bindings.cc
+    effect_queue_bindings.cc
+    step_scan_bindings.cc
+    k4_eligibility_bindings.cc
+    compute_release_bindings.cc
     aitree.cc
     method_getters.cc
     method_table.cc

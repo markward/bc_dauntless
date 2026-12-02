@@ -311,7 +311,7 @@ def open_scope() -> Optional[str]:
     return _scope_stack[-1] if _scope_stack else _open_name
 
 
-# The native compute timers' rows (host_bindings.cc THE COMPUTE TIMERS),
+# The native compute timers' rows (compute_release.h THE COMPUTE TIMERS),
 # indexed by timer: combat_compute_take(k)'s span reports as COMPUTE_ROWS[k]
 # (a driver whose session ran under another scope than the row's home
 # appends "@<scope>"). 0-4 the combat kernels K0-K4, 5 kernel M, 6 the

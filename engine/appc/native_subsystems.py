@@ -10,8 +10,8 @@ only subsystem stage there is (phase 6 A1 Task 8 deleted the Python one,
 ruling R2, and its switch). It needs the live mirror and the native module,
 and raises without them (as fire control does, M10).
 
-THE DRIVER. The roster is the native NonRockShips roster (host_bindings.cc
-``roster::``, native App layer Stage 3e Task 8, spec
+THE DRIVER. The roster is the native NonRockShips roster
+(set_index_bindings.cc ``roster::``, native App layer Stage 3e Task 8, spec
 docs/superpowers/specs/2026-11-14-native-app-stage3e-close-design.md §5.5;
 our design), one set at a time (``combat_subsys_roster``): the sets in
 ``g_kSetManager._sets`` order as the stage begins, each set's ``_objects``
@@ -105,13 +105,13 @@ _ART_REFUSAL_TEXT = {
 #: The entries the walks queued, by kind name (event_counts()).
 _event_counts: dict = {}
 
-#: combat_subsys_roster's modes (host_bindings.cc kMotionWalk*): begin the
+#: combat_subsys_roster's modes (motion_bindings.h kMotionWalk*): begin the
 #: stage's walk and reach its first set; reach the next set; drop a walk a
 #: raise left behind.
 _START, _NEXT, _END = 0, 1, 3
 
 
-#: The walk's compute timer (host_bindings.cc THE COMPUTE TIMERS): the
+#: The walk's compute timer (compute_release.h THE COMPUTE TIMERS): the
 #: subsystem stage's own accumulator (Stage 3d Task 5).
 _KERNEL_SUBSYSTEMS = 6
 

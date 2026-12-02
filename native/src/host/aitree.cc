@@ -98,7 +98,7 @@ private:
 // into a Python callable -- each PyObject_Call* / PyObject_Vectorcall* site,
 // inside a bridge op or not: manager_sync's Python fallback, the roster's
 // prologue, the ops' bodies -- is wrapped in py_call(), which counts it.
-// The roster's lookup of a ship that left every set (host_bindings.cc
+// The roster's lookup of a ship that left every set (set_index_bindings.cc
 // `registered`) reads THE ROW OBJECT TABLE in C and calls no Python (Stage
 // 7e Task 3; until then `_registry.get`, counted here). A tick that enters
 // no Python therefore reads 0 here
@@ -794,10 +794,10 @@ struct SlotsScope {
 // App.g_kSetManager (a mission harness, a test) must be registered first,
 // as every stage reading the native roster does through
 // sets.current_manager_sync() (the motion, rock drift, tractor and publish
-// rosters too: host_bindings.cc roster::Cursor::begin and roster::Lazy::begin
-// call this through sets_manager_sync; the roster below syncs again at its
-// first next(), which is the dict test alone once this call registered the
-// manager). The identity test is made here with dict reads only (no Python
+// rosters too: set_index_bindings.h roster::Cursor::begin and
+// roster::Lazy::begin call this through sets_manager_sync; the roster below
+// syncs again at its first next(), which is the dict test alone once this
+// call registered the manager). The identity test is made here with dict reads only (no Python
 // call in the usual case): App.g_kSetManager against sets._current_manager. Anything this cannot read as plain module dicts
 // (a stand-in App object, no g_kSetManager in its dict) calls the Python
 // function, which decides. Not in the oracle: its roster reads the Python

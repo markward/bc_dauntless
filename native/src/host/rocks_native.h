@@ -97,8 +97,9 @@ bool is_rock(PyObject* o);
 // record; off the main thread).
 int set_rock(PyObject* o, bool flag);
 // The set index's copy of the flag (set_rock's push; a no-op when no set
-// holds `o`, the door reads the flag at add). Defined in host_bindings.cc
-// beside the set index (namespace si), as set_iteration.h's getters are.
+// holds `o`, the door reads the flag at add). Defined in
+// set_index_bindings.cc beside the set index (namespace si), as
+// set_iteration.h's getters are.
 // No error, no Python.
 void index_set_rock(PyObject* o, bool is_rock);
 // The flag, then BECOME. 0, or -1.

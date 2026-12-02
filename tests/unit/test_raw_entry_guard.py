@@ -33,7 +33,7 @@ import sys
 import pytest
 
 import _dauntless_host as _h
-from tests.helpers import cpp_rows
+from tests.helpers import cpp_rows, host_sources
 
 # ── THE SOURCE GUARD ────────────────────────────────────────────────────────
 
@@ -52,7 +52,7 @@ ALLOW = {
         "make_def's PyMethodDef{..., fn, ...}: `fn` is a parameter; its sources "
         "(kTrampolines, kCallTrampolines, a table entry's impl.fn) are guarded where "
         "they are made (the pool check below, the METHOD macro check)",
-    ("native/src/host/host_bindings.cc", "vc"):
+    ("native/src/host/preprocessor_entry_bindings.cc", "vc"):
         "make()'s `e->vectorcall = vc`: `vc` is a parameter; both callers pass a "
         "guarded<> (the make() check below)",
 }
@@ -165,11 +165,14 @@ def _structural():
         if "guarded<" not in body:
             out.append("native/src/host/method_getters.cc: %s must return "
                        "cxx_errors::guarded<&...> trampolines" % fn)
-    hb = cpp_rows.Source(cpp_rows.HOST / "host_bindings.cc")
-    calls = re.findall(r"\bmake\(&\w+Type,\s*([^,]+),", hb.st)
+    # (The split set, host_sources.SPLIT, as one text: the count holds
+    # wherever a split slice puts the two callers.)
+    hb = cpp_rows.strip(host_sources.text())
+    calls = re.findall(r"\bmake\(&\w+Type,\s*([^,]+),", hb)
     if len(calls) != 2 or not all(_GUARDED.fullmatch(c.strip()) for c in calls):
-        out.append("native/src/host/host_bindings.cc: both make(&...Type, vc, ...) callers "
-                   "must pass cxx_errors::guarded<&...> (found %r)" % (calls,))
+        out.append("native/src/host/host_bindings.cc (host_sources.SPLIT): both "
+                   "make(&...Type, vc, ...) callers must pass cxx_errors::guarded<&...> "
+                   "(found %r)" % (calls,))
     return out
 
 
@@ -421,7 +424,7 @@ class _Base:
 
 def test_a_vectorcall_slot_runs_in_its_trampoline(fault):
     """entry.vectorcall through a FireUpdate's per-object vectorcall
-    (host_bindings.cc fireupd): its wrong-arity error is not reached."""
+    (fire_script_bindings.cc fireupd): its wrong-arity error is not reached."""
     fu = _h.make_fire_update(_Base)
     with pytest.raises(TypeError):
         fu()

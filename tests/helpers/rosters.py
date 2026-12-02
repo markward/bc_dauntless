@@ -1,11 +1,11 @@
 """The Python roster walks the native rosters replaced (rock-class spec §1).
 
-The AI, motion and subsystem stages walk native rosters (host_bindings.cc
-``roster::``, Stage 3c and Stage 3e Task 8) that keep these walks' order
-exactly; nothing in the engine walks them any more, so they live here as
-the tests' independent reference (moved out of engine/appc/ship_iter.py in
-hygiene Task 5, unchanged: each reads ship_iter.iter_ships at the call,
-as it did there).
+The AI, motion and subsystem stages walk native rosters
+(set_index_bindings.cc ``roster::``, Stage 3c and Stage 3e Task 8) that keep
+these walks' order exactly; nothing in the engine walks them any more, so
+they live here as the tests' independent reference (moved out of
+engine/appc/ship_iter.py in hygiene Task 5, unchanged: each reads
+ship_iter.iter_ships at the call, as it did there).
 """
 from typing import Iterable
 

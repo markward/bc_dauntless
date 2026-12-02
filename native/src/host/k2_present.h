@@ -2,7 +2,7 @@
 //
 // K2's resting contacts presented natively, every one (native App layer
 // Stage 9+10 Task E1; spec docs/superpowers/specs/2026-11-19-native-app-
-// stage9-10-design.md §8.2). The drain (combat_k2_drain, host_bindings.cc)
+// stage9-10-design.md §8.2). The drain (combat_k2_drain, k2_beam_bindings.cc)
 // hands every rest the session queued (k2_beams.h, RESTING CONTACTS) to
 // present_all, in queue order. What the deleted Python did for one --
 // native_combat._k2_present_rest -> host_loop._phaser_contact ->

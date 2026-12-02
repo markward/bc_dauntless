@@ -1,6 +1,6 @@
 """The native TGMatrix3 constructor (native App layer Stage 4b, Task 1).
 
-`make_matrix(const double m[9])` (host_bindings.cc) is the twin of
+`make_matrix(const double m[9])` (geometry_type_bindings.cc) is the twin of
 `make_point`: it builds a TGMatrix3 with its nine slots written directly
 (no __init__ runs), row-major m00..m22, bit-identical to `TGMatrix3()` +
 `set_from_tuple`. `matrix_register` checks the class layout once, as

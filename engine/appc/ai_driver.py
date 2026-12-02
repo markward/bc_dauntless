@@ -334,7 +334,7 @@ _MEMO_KEY_TYPES = (bool, int, float, str, type(None))
 # specs/2026-07-07-npc-subsystem-targeting-design.md.
 #
 # It is C (native App layer Stage 5b, Task 7; spec 2026-11-16-native-app-
-# stage5b-fire-design.md B8): host_bindings.cc, namespace firesync, which
+# stage5b-fire-design.md B8): fire_script_bindings.cc, namespace firesync, which
 # documents what it reads in place. The name stays: the native walk loads
 # this global and calls it (5a R8 ii), and tests patch it. The deleted Python
 # body's (and _subsystem_belongs_to's) effects are recorded in

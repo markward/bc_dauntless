@@ -28,7 +28,7 @@ from tests.helpers import ship_members
 
 # [scans, scans that returned an override], counted at the shipped scan's
 # entry (the default binding's TestCourseOverride, a C callable since C
-# runtime phase 2 Task 18; host_bindings.cc namespace ppentry).
+# runtime phase 2 Task 18; preprocessor_entry_bindings.cc namespace ppentry).
 _SCAN_COUNT = [0, 0]
 
 

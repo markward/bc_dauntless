@@ -2,7 +2,7 @@
 
 // FireScript's arithmetic, native (phase 6 AI part 2, Tasks 4 and 5).
 //
-// The host's combat_ai_fire_update (native/src/host/host_bindings.cc, the
+// The host's combat_ai_fire_update (native/src/host/fire_script_bindings.cc, the
 // `fire` namespace) runs the SDK's FireScript.Update and everything it reaches
 // (AI/Preprocessors.py:281-787) statement for statement for a stock instance
 // (engine/appc/ai_native.py): every side effect and every read it cannot

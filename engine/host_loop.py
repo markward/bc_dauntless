@@ -1861,7 +1861,7 @@ TRACTOR_BEAM_BRIGHTNESS = 0.5
 
 def _all_ships_for_tick() -> list:
     """Every ship the tick's weapons and combat advance (sim.ship_list), as
-    a new list: the native Ships roster (host_bindings.cc
+    a new list: the native Ships roster (roster_bindings.cc
     ``combat_roster_objects``; native App layer Stage 4c Task 2, spec
     2026-11-15-native-app-stage4c-rosters R1). It equals
     ``list(ship_iter.iter_ships())`` -- every set in ``_sets`` order, each
