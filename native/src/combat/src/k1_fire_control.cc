@@ -17,7 +17,6 @@
 #include "dauntless/combat/k1_fire_control.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <iterator>
 #include <limits>

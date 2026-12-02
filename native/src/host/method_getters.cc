@@ -6,7 +6,6 @@
 #include "set_iteration.h"  // SetClass iteration and lookup (Stage 7d)
 #include "timer_bindings.h"  // the timers (Stage 8a)
 #include "time_slice_bindings.h"  // the TimeSlice scheduler (Stage 8b)
-#include "condition_edges.h"  // TGCondition.IsActive (Stage 9+10 Task B1)
 #include "particle_records.h"  // the particle controllers (Stage 9+10 Task D3)
 #include "subsystem_match.h"   // the rating's match callbacks (Stage 11+12 Task E3)
 #include "method_table.h"     // the generated method tables (C runtime phase 2 Task 6)

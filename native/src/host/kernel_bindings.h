@@ -25,7 +25,6 @@
 #include <vector>
 
 #include "set_index_bindings.h"                // roster::Kind
-#include "dauntless/combat/k2_beams.h"         // K2Context
 #include "dauntless/combat/subsystem_step.h"   // SubsystemEntry
 
 // combat_k2_scan_rows's body: each ship's Object handle, -1 for none (a new

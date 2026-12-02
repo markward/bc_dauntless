@@ -75,7 +75,6 @@ template <class Fn>
 DmgRun damage_run_why(Fn&& fn, PyObject* held, PyObject* target = nullptr,
                       std::string* why = nullptr) {
     namespace cb = dauntless::combat;
-    namespace hq = dauntless::host;
     DamageOutPool& pool = damage_out_pool();
     if (pool.depth == pool.outs.size())
         pool.outs.push_back(std::make_unique<cb::DamageOut>());

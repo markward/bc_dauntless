@@ -42,7 +42,6 @@ namespace kd = dauntless::host::kernel_drivers;
 
 using ks::borrow;
 using ks::call;
-using ks::global;
 using ks::own;
 using ks::Ref;
 
