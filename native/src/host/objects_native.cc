@@ -69,8 +69,7 @@ PyObject* g_damageable_cls = nullptr;  // DamageableObject (object_install)
 struct Names {
     PyObject *name, *display_name, *script, *keep, *property_set, *names, *event_flags,
         *default_flags, *info, *x, *y, *z, *as_tuple, *get_name, *get_object, *anchor,
-        *GROUP_CHANGED, *setdefault, *update, *discard, *add, *pop, *get, *values, *union_,
-        *sets;
+        *GROUP_CHANGED, *sets;
 } n{};
 
 PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
@@ -4339,14 +4338,6 @@ int install(PyObject* module) {
         {&n.get_object, "GetObject"},
         {&n.anchor, "_anchor"},
         {&n.GROUP_CHANGED, "GROUP_CHANGED"},
-        {&n.setdefault, "setdefault"},
-        {&n.update, "update"},
-        {&n.discard, "discard"},
-        {&n.add, "add"},
-        {&n.pop, "pop"},
-        {&n.get, "get"},
-        {&n.values, "values"},
-        {&n.union_, "union"},
         {&n.sets, "_sets"},
     };
     for (const auto& e : names)

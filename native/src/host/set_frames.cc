@@ -43,9 +43,6 @@ using ks::borrow;
 using ks::own;
 using ks::Ref;
 
-const char* const kFrames = "engine.systems.frames";
-const char* const kResolve = "engine.systems.resolve";
-
 // SetRow.set_frame_sys's non-system values (mirror.h kFrameOwn /
 // kFrameUnresolved): _dauntless_host.FRAME_OWN / FRAME_UNRESOLVED.
 constexpr std::int64_t kFrameOwn = cb::kFrameOwn;

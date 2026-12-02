@@ -200,6 +200,10 @@ PyObject* g_excluded = nullptr;     // _EXCLUDED_MISSIONS (a frozenset)
 
 // Phase members by code (1..12), and Loss: cached by shuttle_install.
 constexpr int kPhases = 12;
+constexpr int kDocked = 1, kUndocking = 2, kDeparting = 3, kWarpingOut = 4, kToDock = 5,
+              kCircling = 6, kLeavingDocks = 7, kWarpingBack = 8, kApproaching = 9,
+              kEntering = 10, kWaiting = 11, kLost = 12;
+static_assert(kLost == kPhases, "LOST is the last phase code");
 PyObject* g_phase[kPhases + 1] = {};
 PyObject* g_loss = nullptr;
 
@@ -563,7 +567,7 @@ PyObject* record_new(PyTypeObject* type, PyObject*, PyObject*) {
     PyObject* o = type->tp_alloc(type, 0);
     if (o == nullptr) return nullptr;
     Record* r = rec(o);
-    r->phase = 1;   // DOCKED (a zeroed record is no valid state)
+    r->phase = kDocked;   // a zeroed record is no valid state
     for (PyObject** f : {&r->name, &r->ship, &r->dock_name, &r->bearing_prev, &r->ai,
                          &r->bay_station, &r->dock_mask, &r->killer})
         *f = Py_NewRef(Py_None);
@@ -1190,11 +1194,6 @@ int turned(PyObject* a, PyObject* b, double* out) {
 
 // ── S7b: the Starbase 12 half (launch, dock, bay legs, AI builders, the
 // bay queue; the deleted Python, statement for statement) ────────────────
-
-constexpr int kDocked = 1, kUndocking = 2, kDeparting = 3, kWarpingOut = 4, kToDock = 5,
-              kCircling = 6, kLeavingDocks = 7, kWarpingBack = 8, kApproaching = 9,
-              kEntering = 10, kWaiting = 11, kLost = 12;
-static_assert(kLost == kPhases, "LOST is the last phase code");
 
 // Interned names and strings the legs use (shuttle_native.h, S7b).
 struct LegNames {

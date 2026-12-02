@@ -403,8 +403,8 @@ void push_pulse_body(Host& h, PyObject* bank) {
     if (handle_of(bank) >= 0) set_f(row, cb::Field::lifetime, oks[2].p);
 }
 
-// ── Tubes (the deleted push_ammo_launch, _cache_tube_launch, ──────────────
-// _push_slot0_rows_of, _push_ammo_row, push_slot0_launch, _push_slot0_row)
+// ── Tubes (the deleted push_ammo_launch, _cache_tube_launch,
+// _push_slot0_rows_of, _push_ammo_row, push_slot0_launch, _push_slot0_row) ──
 
 // The cache learnt `script`'s launch: every live weapon system template
 // whose slot 0 names it reads it now.
