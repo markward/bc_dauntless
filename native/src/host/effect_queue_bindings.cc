@@ -207,7 +207,8 @@ void install(py::module_& m) {
                 }
                 return d;
             }, "The damage kinds' frozen operand layouts by kind name "
-               "(effect_kind_operands; effect_queue.OPERANDS).");
+               "(effect_kind_operands; tests/helpers/effect_operands.py OPERANDS "
+               "is the tests' copy).");
             m.def("combat_effect_post_typed",
                   [kind_of](long kind, const std::string& types,
                             py::args ops) {

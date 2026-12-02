@@ -1424,7 +1424,8 @@ PyMethodDef kDefs[] = {
      cxx_errors::meth<&py_strip_inward>(),
      METH_FASTCALL,
      "rock_strip_inward(vel, at, centre): vel without its component toward centre seen from "
-     "at (vel itself when unchanged). engine.rocks.death._strip_inward is this function."},
+     "at (vel itself when unchanged). No Python name: the deleted "
+     "engine.rocks.death._strip_inward."},
     {"object_is_rock", cxx_errors::meth<&py_is_rock>(), METH_O,
      "object_is_rock(obj): the rock flag of obj's record (rocks_native.h THE FLAG); False "
      "for an object with none. engine.rocks.rock.is_rock is this function."},

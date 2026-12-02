@@ -1194,7 +1194,8 @@ PyMethodDef kDefs[] = {
     {"breakup_forget_instance", cxx_errors::meth<&py_forget_instance>(), METH_O,
      "hull_breakup.forget_instance(iid): drop iid's cached part labels."},
     {"breakup_part_at_rest_point", cxx_errors::meth<&py_part_at_rest_point>(), METH_FASTCALL,
-     "hull_breakup.part_at_rest_point(ship, iid, point): the structure part, or -1."},
+     "breakup_part_at_rest_point(ship, iid, point): the structure part, or -1 (no Python "
+     "name)."},
     {"breakup_severed_mask", cxx_errors::meth<&py_severed_mask>(), METH_O,
      "hull_breakup.severed_mask(iid): the severed structure parts, 0 when none."},
     {"breakup_on_severed_part", cxx_errors::meth<&py_on_severed_part>(), METH_FASTCALL | METH_KEYWORDS,
@@ -1206,20 +1207,23 @@ PyMethodDef kDefs[] = {
      "part_severance.record_hit(ship, iid, body_point_model, absorbed_hull): the part "
      "that just sheared off, or None (breakup_native.h THE SEVERANCE)."},
     {"severance_damage_on", cxx_errors::meth<&py_damage_on>(), METH_FASTCALL,
-     "part_severance.damage_on(ship, part_name)."},
+     "severance_damage_on(ship, part_name): the damage attributed to the part so far (C "
+     "only: no Python name)."},
     {"severance_sever", cxx_errors::meth<&py_sever>(), METH_FASTCALL,
-     "part_severance.sever(ship, iid, part_name): the part name, or None if already gone."},
+     "severance_sever(ship, iid, part_name): the part name, or None if already gone (C "
+     "only: no Python name)."},
     {"severance_mounted_subsystems", cxx_errors::meth<&py_mounted>(), METH_FASTCALL | METH_KEYWORDS,
      "part_severance._mounted_subsystems(ship, keep_raising=False)."},
     {"severance_authored_mount_subsystem", cxx_errors::meth<&py_authored_mount>(), METH_FASTCALL | METH_KEYWORDS,
      "part_severance.authored_mount_subsystem(ship, point, eps=1e-5)."},
     {"severance_is_authored_mount", cxx_errors::meth<&py_is_authored_mount>(), METH_FASTCALL | METH_KEYWORDS,
-     "part_severance.is_authored_mount(ship, point, eps=1e-5)."},
+     "severance_is_authored_mount(ship, point, eps=1e-5) (C only: no Python name)."},
     {"severance_destroy_subsystems_on_part", cxx_errors::meth<&py_destroy_on_part>(),
      METH_FASTCALL | METH_KEYWORDS,
      "part_severance._destroy_subsystems_on_part(ship, part_name, iid=None)."},
     {"severance_reset_ship", cxx_errors::meth<&py_reset_ship>(), METH_O,
-     "part_severance.reset_ship(ship): forget its part damage and detachments."},
+     "severance_reset_ship(ship): forget its part damage and detachments (C only: no "
+     "Python name)."},
     {nullptr, nullptr, 0, nullptr},
 };
 

@@ -38,9 +38,10 @@ void install_event_hz(py::module_& m) {
                   return py::make_tuple(cb::radiation::kEventHz,
                                         cb::nebula::kEnvDamageEventHz);
               },
-              "(radiation EVENT_HZ, nebula ENV_DAMAGE_EVENT_HZ): "
-              "radiation_step.h's and nebula_track.h's twins of the "
-              "Python 16 Hz event rates (pinned equal by tests).");
+              "(radiation kEventHz, nebula kEnvDamageEventHz): "
+              "radiation_step.h's and nebula_track.h's 16 Hz event "
+              "rates (no Python name; the Python EVENT_HZ / "
+              "ENV_DAMAGE_EVENT_HZ they twinned are deleted).");
 }
 
 void install(py::module_& m) {

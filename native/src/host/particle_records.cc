@@ -1332,8 +1332,9 @@ void install(py::module_& m) {
     m.def("particles_snapshot", [] {
         Skips skips;
         return desc_list(owned(build(nullptr, skips)));
-    }, "particles.snapshot_descriptors(): every controller's descriptor, in its "
-       "own set's coordinates (no view), attached through its row.");
+    }, "Every controller's descriptor, in its own set's coordinates (no view), "
+       "attached through its row (no Python name: the deleted "
+       "particles.snapshot_descriptors).");
     m.def("particles_feed", &feed, py::arg("ctx"),
           "Push this frame's particle emitters into the renderer (vfx_bindings.h's "
           "ctx); {skip reason: n}.");

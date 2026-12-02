@@ -4198,7 +4198,8 @@ PyMethodDef kDefs[] = {
      "DamageableObject_GetObjectByID(pSet, id): the registry's object, if a "
      "DamageableObject."},
     {"object_mark_gone", cxx_errors::meth<&py_mark_gone>(), METH_O,
-     "object_mark_gone(obj): THE GONE-OBJECT RULE's marker (objects._mark_deleted)."},
+     "object_mark_gone(obj): THE GONE-OBJECT RULE's marker (no Python name: the deleted "
+     "objects._mark_deleted)."},
     {"object_broadcast_deleted", cxx_errors::meth<&py_broadcast_deleted>(), METH_O,
      "object_broadcast_deleted(obj): ET_DELETE_OBJECT_PUBLIC, then forgotten "
      "(objects.broadcast_object_deleted)."},

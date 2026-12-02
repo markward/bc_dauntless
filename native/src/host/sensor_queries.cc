@@ -488,8 +488,8 @@ PyMethodDef g_defs[] = {
      "sensor_detection.reset_concealment_state: every lock-break latch cleared. Main thread "
      "only."},
     {"sensor_latched", cxx_errors::meth<&py_latched>(), METH_FASTCALL,
-     "_latched(observer, target) -> bool: the pair's lock is broken (the kernel's latch); "
-     "False for a pair without rows."},
+     "sensor_latched(observer, target) -> bool: the pair's lock is broken (the kernel's "
+     "latch); False for a pair without rows (no Python name)."},
     {"sensor_set_latched", cxx_errors::meth<&py_set_latched>(), METH_FASTCALL,
      "_set_latched(observer, target, broken): write the pair's latch; a pair without rows is "
      "a counted refusal. Main thread only."},

@@ -265,9 +265,11 @@ PyMethodDef kDefs[] = {
      "condition_by_obj_id(id): the condition entered under its object id, or "
      "None."},
     {"condition_obj_id_forget", cxx_errors::meth<&condition_obj_id_forget>(), METH_O,
-     "condition_obj_id_forget(id): the object-id entry gone (ids.unregister)."},
+     "condition_obj_id_forget(id): the object-id entry gone (ids_unregister's half, which "
+     "calls the C directly)."},
     {"condition_obj_ids_clear", cxx_errors::meth<&condition_obj_ids_clear>(), METH_NOARGS,
-     "condition_obj_ids_clear(): every object-id entry gone (ids.clear_weak)."},
+     "condition_obj_ids_clear(): every object-id entry gone (ids_clear_weak's half, which "
+     "calls the C directly)."},
     {"ai_ids_sizes", cxx_errors::meth<&sizes>(), METH_NOARGS,
      "ai_ids_sizes() -> (ai, script, object id, rows): the maps' entry counts "
      "(tests: bounded by the live rows)."},

@@ -1044,8 +1044,8 @@ PyMethodDef kDefs[] = {
      "proximity_pass(): one ProximityCheck pass (planet."
      "evaluate_proximity_checks; engine/appc/proximity_table.py)."},
     {"proximity_always_rows", cxx_errors::meth<&always_rows_fn>(), METH_NOARGS,
-     "proximity_always_rows() -> int: reported _ALWAYS rows run since "
-     "start (rows the store cannot test)."},
+     "proximity_always_rows() -> int: reported kAlways rows (want byte 2) run "
+     "since start (rows the store cannot test)."},
 };
 
 // At interpreter exit (an atexit hook, so the interpreter is still alive):

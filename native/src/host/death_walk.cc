@@ -362,7 +362,9 @@ void install(py::module_& m) {
             store_offmain::require_main("death_mark_dead");
             if (mark_dead(ship.ptr()) < 0) throw py::error_already_set();
         },
-        py::arg("ship"), "ship_death._mark_dead(ship): _mark_dead's sequence.");
+        py::arg("ship"),
+        "death_mark_dead(ship): the end of throes, _mark_dead's sequence (death_walk.h; no "
+        "Python name: the deleted ship_death._mark_dead).");
     m.def(
         "death_clear_locks",
         [](py::object ship) {

@@ -1560,7 +1560,7 @@ PyMethodDef g_defs[] = {
     {"sensor_contacts_reset", cxx_errors::meth<&py_reset>(), METH_NOARGS,
      "sensor_contacts.reset(): every table, the sweep time and the player record cleared."},
     {"sensor_contacts_is_pending", cxx_errors::meth<&py_is_pending>(), METH_O,
-     "sensor_contacts.is_pending(obj)."},
+     "sensor_contacts_is_pending(obj): is obj in the pending table (no Python name)."},
     {"sensor_contacts_current_player", cxx_errors::meth<&py_current_player>(), METH_NOARGS,
      "sensor_contacts.current_player(): the current game's player (its _player field), "
      "or None."},
@@ -1582,7 +1582,8 @@ PyMethodDef g_defs[] = {
     {"sensor_contacts_on_exited_set", cxx_errors::meth<&py_on_exited_set>(),
      METH_FASTCALL | METH_KEYWORDS, "sensor_contacts.on_exited_set(pSet, obj)."},
     {"sensor_contacts_sync_player", cxx_errors::meth<&py_sync_player>(), METH_O,
-     "sensor_contacts._sync_player(player)."},
+     "sensor_contacts_sync_player(player): a different player ship starts a clean manager "
+     "(no Python name: the deleted sensor_contacts._sync_player)."},
     {"sensor_contacts_tick", cxx_errors::meth<&py_tick>(), METH_FASTCALL | METH_KEYWORDS,
      "sensor_contacts.tick(player, now_gt): the host's per-frame contact pass."},
     {"sensor_contacts_sweep", cxx_errors::meth<&py_sweep>(), METH_FASTCALL | METH_KEYWORDS,

@@ -308,15 +308,17 @@ PyObject* py_set_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 PyMethodDef kDefs[] = {
     {"dev_log_swallowed", cxx_errors::meth<&py_log_swallowed>(), METH_FASTCALL | METH_KEYWORDS,
-     "dev_mode.log_swallowed(context, exc): surface a swallowed exception, developer mode "
+     "dev_log_swallowed(context, exc) (dev_mode.log_swallowed is this function): surface a "
+     "swallowed exception, developer mode "
      "only -- counted per (context, exception type), the traceback logged ONCE per key "
      "(native/src/host/dev_log.h)."},
     {"dev_reset_swallowed", cxx_errors::meth<&py_reset_swallowed>(), METH_NOARGS,
-     "dev_mode.reset_swallowed(): clear the recorded swallow counts."},
+     "dev_reset_swallowed(): clear the recorded swallow counts (no Python name)."},
     {"dev_swallowed_counts", cxx_errors::meth<&py_swallowed_counts>(), METH_NOARGS,
-     "dev_mode.swallowed_counts(): {(context, exception type): occurrences}, a fresh dict."},
+     "dev_swallowed_counts(): {(context, exception type): occurrences}, a fresh dict (no "
+     "Python name)."},
     {"dev_swallowed_summary_lines", cxx_errors::meth<&py_summary_lines>(), METH_NOARGS,
-     "dev_mode.swallowed_summary_lines(): the ranked at-exit summary."},
+     "dev_swallowed_summary_lines(): the ranked at-exit summary (no Python name)."},
     {"dev_set_swallow_observer", cxx_errors::meth<&py_set_observer>(), METH_FASTCALL,
      "TEST ONLY: every log_swallowed call becomes fn(context, exc, body); None or no "
      "argument clears it (dev_log.h THE OBSERVER)."},
