@@ -25,7 +25,7 @@
 //               the head until empty (an event queued meanwhile goes out in
 //               the same drain), App.g_kEventManager read per event and
 //               posted through the C AddEvent (event_bus.h post; Ruling
-//               OVR-1); an Exception goes to the Python
+//               OVR-1); an Exception goes to the installed
 //               ai._log_condition_event_failure(e), anything else
 //               propagates and the rest stay queued (Q3).
 //
@@ -39,11 +39,14 @@
 // "delivery" stays the timers' and processes' (8a, 8b).
 //
 // THE PYTHON CALLOUTS, CLASSIFIED (Ruling OVR-12; checkpoint A sweep).
-// tickq_install registers ONE Python callable:
+// tickq_install registers ONE callable:
 //   ai._log_condition_event_failure(e)   the condition drain's `except
-//            Exception` arm. Our own glue (a one-line wrapper of
-//            dev_mode.log_swallowed), NOT SDK-forced: a callback to RETIRE
-//            (the C log, dev_log.h, can take its place; not done yet).
+//            Exception` arm. Our own glue, NOT SDK-forced: a
+//            functools.partial of the C swallow log's binding
+//            (dev_log_swallowed, "AI add activation event"), so the arm
+//            enters no Python frame (hygiene T5-31, H4 A10). As every
+//            native swallow, the observer sees it and a patch of
+//            dev_mode.log_swallowed does not (Ruling OVR-1 slice 4f).
 // Nothing else is installed: the alert drain calls SetAlertLevel through
 // method_table::call_native (ShipClass's C function; the attribute only for
 // an object no App class declares it on, a test double), the group drain

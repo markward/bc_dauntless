@@ -107,6 +107,35 @@ def test_the_drains_push_no_native_context(monkeypatch):
     assert logged == [None, None]
 
 
+def test_the_condition_drains_failure_log_is_the_c_log(monkeypatch):
+    """Hygiene T5-31 (H4 A10): an Exception from a queued condition event's
+    AddEvent is logged by the C swallow log (dev_log.h) with no Python frame
+    entered: the installed callout is a C partial over it, never a Python
+    wrapper. As every native swallow (Ruling OVR-1 slice 4f), the swallow
+    observer sees it and a patch of dev_mode.log_swallowed does not."""
+    from engine import dev_mode
+    from tests.helpers import swallow_observer
+    patched, seen = [], []
+    monkeypatch.setattr(dev_mode, "log_swallowed",
+                        lambda what, e: patched.append(what))
+    swallow_observer.intercept(
+        monkeypatch, lambda what, e: seen.append((what, str(e))))
+    real_mgr = App.g_kEventManager
+
+    def post(evt):
+        raise RuntimeError("planted")
+    App.g_kEventManager = event_posts.recording_manager(monkeypatch, post)
+    try:
+        _h.tickq_post_condition(App.TGEvent_Create())
+        entered = _python_frames(_h.tickq_drain_conditions)
+    finally:
+        App.g_kEventManager = real_mgr
+    assert seen == [("AI add activation event", "planted")]
+    assert patched == []
+    assert "_log_condition_event_failure" not in entered, entered
+    assert _h.tickq_snapshot("conditions") == []
+
+
 def test_the_group_drain_calls_the_c_body_not_a_python_name(monkeypatch):
     """H15 (checkpoint A sweep A8c-3, Ruling OVR-1 option A): the drain
     posts each group's ET_OBJECT_GROUP_CHANGED through the C body; a patch
