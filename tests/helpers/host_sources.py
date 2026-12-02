@@ -32,7 +32,8 @@ HOST = ROOT / "native" / "src" / "host"
 #: appends the file(s) it creates.
 SPLIT = ("host_bindings.cc", "geometry_type_bindings.cc", "geometry_type_bindings.h",
          "damage_bindings.cc", "damage_bindings.h",
-         "host_bindings_shared.cc", "host_bindings_shared.h")
+         "host_bindings_shared.cc", "host_bindings_shared.h",
+         "proximity_query_bindings.cc", "proximity_query_bindings.h", "avoid.h")
 
 #: The line that starts each file in text(); a // comment, so every C
 #: scanner blanks it.

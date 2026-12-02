@@ -895,8 +895,6 @@ HELPERS = {
     (_HB + "host_bindings.cc", "ppentry::call_on_class"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "ppentry::ncall"): H(name=2, gated=True),
     (_HB + "host_bindings.cc", "ppentry::sdk_call"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "proxnear::call_planet"): H(name=0),
-    (_HB + "host_bindings.cc", "proxnear::list_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::app_call"): H(obj=0, name=1),
     (_HB + "kernel_session.cc", "kernel_session::call_global"): H(name=1, module='?'),
     # set_frames.cc (T20 slice 20-I3b): `o.name` of engine Python data (a
@@ -970,6 +968,9 @@ HELPERS = {
     (_HB + "properties_native.cc", "properties::lazy_attr"): H(mod=1, name=2),
     # proximity_pass.cc
     (_HB + "proximity_pass.cc", "proxpass::lookup_attr"): H(obj=0, name=1),
+    # proximity_query_bindings.cc
+    (_HB + "proximity_query_bindings.cc", "proxnear::call_planet"): H(name=0),
+    (_HB + "proximity_query_bindings.cc", "proxnear::list_attr"): H(obj=0, name=1),
     # radiation_chunk.cc
     (_HB + "radiation_chunk.cc", "radiation_chunk::call"): H(name=1, gated=True),
     (_HB + "radiation_chunk.cc", "radiation_chunk::call_attr"): H(obj=0, name=1),
