@@ -255,7 +255,7 @@ def test_a_ship_warping_out_when_its_set_is_deleted_arrives_intact(
         assert ids.get_object_by_id(bystander.GetObjID()) is None
         assert ids.get_object_by_id(keldon.GetObjID()) is keldon
         step = 1.0 / 60.0
-        for _ in range(int((warp._T_ALIGN_MAX + warp._T_BASE + 1.0) / step)):
+        for _ in range(int((_h_obj.WARP_T_ALIGN_MAX + warp._T_BASE + 1.0) / step)):
             App.g_kTimerManager.tick(step)
         arrived = App.g_kSetManager.GetSet("OD1Like")
         assert arrived.GetObject("Keldon") is keldon

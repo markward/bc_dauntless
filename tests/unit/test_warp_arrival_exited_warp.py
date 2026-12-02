@@ -15,6 +15,7 @@ import types
 import pytest
 
 import App
+import _dauntless_host as _h
 from engine.appc import warp
 from engine.appc.sets import SetClass_Create
 from tests.helpers.warp_sdk_modules import warp_missionlib
@@ -102,7 +103,7 @@ def test_a_flythrough_arrival_posts_exited_warp_after_the_placement(
     warp.WarpSequence_Create(player, _dest_module("FTDest"), 0.0,
                              "Player Start").Play()
     assert exits == [], "nothing at engage"
-    _advance(warp._T_ALIGN_MAX + warp._T_BASE + 1.0)
+    _advance(_h.WARP_T_ALIGN_MAX + warp._T_BASE + 1.0)
     assert exits == [(player, player, "FTDest", pytest.approx((10.0, 20.0, 30.0)))]
 
 

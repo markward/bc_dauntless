@@ -100,10 +100,8 @@ def tick_warp_states(dt: float) -> None:
 #: Register a ship the timed flythrough warp is flying (identity-checked:
 #: twice is a no-op; a second, different ship does not evict the first).
 begin_flythrough = _h.warp_begin_flythrough
-#: The most-recently-registered flythrough ship, or None.
-flythrough_ship = _h.warp_flythrough_ship
-#: Every ship currently registered (a new list).
-flythrough_ships = _h.warp_flythrough_ships
+#: (The registered ships read back -- the most recent, or None; every one,
+#: a new list -- are C only: warp_flythrough_ship / warp_flythrough_ships.)
 #: Whether `ship` (identity) is registered.
 is_flythrough = _h.warp_is_flythrough
 #: Clear a flythrough ship's warp state and drop its registration; with no

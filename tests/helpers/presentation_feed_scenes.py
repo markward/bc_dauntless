@@ -61,7 +61,6 @@ def tables(w) -> list:
     particle_records.h, the controller objects in order with their record's
     age, stop and liveness)."""
     import _dauntless_host as _h
-    from engine.appc import warp_in_flash
     hv = [[_pt(e[0]), _pt(e[1]), e[2], _f(e[3]), w.iid(e[4]), _pt(e[5]),
            _pt(e[6]), e[7], e[8], _set(e[9])]
           for e in _h.hit_vfx_rows()]
@@ -79,7 +78,7 @@ def tables(w) -> list:
               bool(live)]
              for c, age, stop, live in _h.particles_rows()]
     return [hv, sw, wf, seqs, lights, shake, parts,
-            warp_in_flash.spawned_count()]
+            _h.warp_in_flash_spawned_count()]
 
 
 def feeds(w) -> list:

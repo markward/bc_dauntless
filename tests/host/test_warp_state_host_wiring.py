@@ -4,6 +4,7 @@ swap must not strand a mid-warp ship as permanently non-collidable."""
 import inspect
 
 import App
+import _dauntless_host as _h
 import pytest
 from engine.appc import warp_state
 from engine.appc.ships import ShipClass
@@ -78,7 +79,7 @@ def test_mission_swap_clears_a_mid_warp_ship():
     hc._drain_pending_swap()
 
     assert warp_state.get_state(s) == WarpEngineSubsystem.WES_NOT_WARPING
-    assert warp_state.flythrough_ship() is None
+    assert _h.warp_flythrough_ship() is None
     # A fresh ship in the new mission is collidable.
     from engine.appc.collisions import _collisions_enabled
     fresh = ShipClass()

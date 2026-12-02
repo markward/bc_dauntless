@@ -545,13 +545,13 @@ def test_the_warp_engines_state_is_c_and_ignores_patches(monkeypatch):
     warp_state.begin_flythrough(ship)
     warp_state.begin_flythrough(other)
     warp_state.begin_flythrough(ship)
-    assert warp_state.flythrough_ships() == [ship, other]
-    assert warp_state.flythrough_ship() is other
+    assert _h.warp_flythrough_ships() == [ship, other]
+    assert _h.warp_flythrough_ship() is other
     warp_state.end_flythrough(ship)
-    assert warp_state.flythrough_ships() == [other]
+    assert _h.warp_flythrough_ships() == [other]
     assert we.GetWarpState() == WarpEngineSubsystem.WES_NOT_WARPING
     warp_state.sync_flythrough(False)
-    assert warp_state.flythrough_ships() == [] and not warp_state.is_flythrough(other)
+    assert _h.warp_flythrough_ships() == [] and not warp_state.is_flythrough(other)
 
 
 def _old_align_duration(ship, heading):

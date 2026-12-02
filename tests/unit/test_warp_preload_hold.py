@@ -6,6 +6,7 @@ import sys
 import types
 
 import App
+import _dauntless_host as _h
 from engine.appc import warp
 from engine.appc.sets import SetClass_Create
 from tests.helpers.warp_sdk_modules import warp_missionlib
@@ -86,7 +87,7 @@ def _flythrough_warp(name, monkeypatch, is_player=True):
     seq = warp.WarpSequence_Create(ship, "FakeSys." + name, 0.0, None)
     hold = next(s.action for s in seq._steps
                 if isinstance(s.action, warp._HoldUntilAction))
-    floor = warp._T_ALIGN_MIN + 0.9 * warp._T_BASE
+    floor = _h.WARP_T_ALIGN_MIN + 0.9 * warp._T_BASE
     return ship, seq, hold, floor
 
 
@@ -190,7 +191,7 @@ def test_completed_warp_ends_the_preload(monkeypatch):
     hooks = _Hooks(ready=True); hooks.install()
     _ship, seq, _hold, floor = _flythrough_warp("PHDone", monkeypatch)
     seq.Play()
-    _advance(warp._T_ALIGN_MIN + warp._T_BASE + 10.0)
+    _advance(_h.WARP_T_ALIGN_MIN + warp._T_BASE + 10.0)
     assert not seq._playing
     assert hooks.count("end") == 1
 
@@ -218,7 +219,7 @@ def test_depart_begins_for_player_only(monkeypatch):
     hooks = _Hooks(ready=True); hooks.install()
     _ship, seq, _hold, _floor = _flythrough_warp("PHBegin", monkeypatch)
     seq.Play()
-    _advance(warp._T_ALIGN_MIN - 0.1)
+    _advance(_h.WARP_T_ALIGN_MIN - 0.1)
     assert hooks.calls == []                # not before the burst
     _advance(0.2)
     assert hooks.calls == [("begin", "PHBegin")]
@@ -229,7 +230,7 @@ def test_depart_begins_for_player_only(monkeypatch):
     _ship, seq, _hold, _floor = _flythrough_warp("PHBeginNpc", monkeypatch,
                                                  is_player=False)
     seq.Play()
-    _advance(warp._T_ALIGN_MIN + 1.0)
+    _advance(_h.WARP_T_ALIGN_MIN + 1.0)
     assert npc_hooks.calls == []
 
 
@@ -248,11 +249,11 @@ def test_an_older_warp_never_ends_a_newer_warps_preload(monkeypatch):
     hooks = _Hooks(ready=True); hooks.install()
     _ship, first, _hold, _floor = _flythrough_warp("PHFirst", monkeypatch)
     first.Play()
-    _advance(warp._T_ALIGN_MIN + 0.1)       # first warp began its preload
+    _advance(_h.WARP_T_ALIGN_MIN + 0.1)       # first warp began its preload
     App.g_kSetManager._sets.clear()
     _ship, second, _hold, _floor = _flythrough_warp("PHSecond", monkeypatch)
     second.Play()
-    _advance(warp._T_ALIGN_MIN + 0.1)       # second warp began its own
+    _advance(_h.WARP_T_ALIGN_MIN + 0.1)       # second warp began its own
     assert hooks.count("begin") == 2
     first.Abort()
     assert hooks.count("end") == 0          # the running preload is second's
@@ -309,11 +310,11 @@ def test_stop_never_ends_a_newer_warps_preload(monkeypatch):
     hooks = _Hooks(ready=True); hooks.install()
     _ship, first, _hold, _floor = _flythrough_warp("PHStopA", monkeypatch)
     first.Play()
-    _advance(warp._T_ALIGN_MIN + 0.1)
+    _advance(_h.WARP_T_ALIGN_MIN + 0.1)
     App.g_kSetManager._sets.clear()
     _ship, second, _hold, _floor = _flythrough_warp("PHStopB", monkeypatch)
     second.Play()
-    _advance(warp._T_ALIGN_MIN + 0.1)
+    _advance(_h.WARP_T_ALIGN_MIN + 0.1)
     first.Stop()
     assert hooks.count("end") == 0
     second.Abort()

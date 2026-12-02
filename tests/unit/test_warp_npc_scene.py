@@ -11,6 +11,7 @@ import types
 import pytest
 
 import App
+import _dauntless_host as _h
 from engine.appc import warp
 from engine.appc.sets import SetClass_Create
 from tests.helpers.warp_sdk_modules import warp_missionlib
@@ -84,7 +85,7 @@ def test_npc_flythrough_warp_leaves_the_players_scene_alone(scene):
         vantage_of=lambda key: None)
     seq = warp.WarpSequence_Create(npc, "FakeSys.NpcDest", 0.0, None)
     seq.Play()
-    _advance_game_time(warp._T_ALIGN_MIN + 0.5)      # past departure
+    _advance_game_time(_h.WARP_T_ALIGN_MIN + 0.5)      # past departure
     assert _in_set(warp._WARP_TRANSIT_SET_NAME, npc)
     assert warp_vfx.get().is_held() is False
     _advance_game_time(warp._T_BASE + _T_EXIT_DECEL + 2.0)
@@ -119,7 +120,7 @@ def test_the_players_flythrough_warp_still_changes_its_scene(scene,
         stop=lambda: calls.append("vfx_stop"),
         vantage_of=lambda key: None)
     warp.WarpSequence_Create(player, "FakeSys.NpcDest", 0.0, None).Play()
-    _advance_game_time(warp._T_ALIGN_MIN + warp._T_BASE + _T_EXIT_DECEL + 2.0)
+    _advance_game_time(_h.WARP_T_ALIGN_MIN + warp._T_BASE + _T_EXIT_DECEL + 2.0)
     assert _in_set("NpcDest", player)
     assert App.g_kSetManager.get_explicit_rendered_set() is \
         App.g_kSetManager.GetSet("NpcDest")

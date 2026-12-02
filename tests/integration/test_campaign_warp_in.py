@@ -8,6 +8,7 @@ the placement over 2 s, hold the placement's heading, then coast.
 import math
 
 import App
+import _dauntless_host as _h
 import pytest
 
 from engine.appc import warp_in_flash, warp_state
@@ -103,10 +104,10 @@ def test_sdk_createship_with_flash_warps_in(world):
 def test_sdk_createship_flash_without_placement(world):
     import loadspacehelper
     pSet, player, _ = world
-    before = warp_in_flash.spawned_count()
+    before = _h.warp_in_flash_spawned_count()
     ship = loadspacehelper.CreateShip("Galor", pSet, "Test Galor 2", "", 1)
     hm.tick(0.05)
-    assert warp_in_flash.spawned_count() == before + 1
+    assert _h.warp_in_flash_spawned_count() == before + 1
     flashes = warp_in_flash.active()
     assert len(flashes) == 1
     assert _dist(App.TGPoint3(*flashes[0].center), ship.GetWorldLocation()) < 1e-3
