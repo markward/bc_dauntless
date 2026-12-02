@@ -672,3 +672,176 @@ def test_instincts_off_wing_is_default(world):
     _group(panel, "enemy", "BirdOfPrey", "BirdOfPrey")
     _go(hl, panel)
     assert _wing_for(panel, 2).temperament == "Default"
+
+
+# ── preferred range (instincts spec §10.1) ──────────────────────────────────
+
+class _NoRandom:
+    """App.g_kSystemWrapper with GetRandomNumber always 0, so every build of
+    an attack AI draws the same jitter onto its stock distances."""
+
+    def __init__(self, real):
+        self._real = real
+
+    def GetRandomNumber(self, _n):
+        return 0
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def _no_random(monkeypatch):
+    import App
+    monkeypatch.setattr(App, "g_kSystemWrapper", _NoRandom(App.g_kSystemWrapper))
+
+
+def _built_tree(root):
+    """Every node under `root`, each BuilderAI activated first (our AI walk
+    activates them at the tree's first visit)."""
+    from engine.appc import ai as aimod, ai_driver
+    seen = set()
+    while True:
+        todo = [a for a in root.GetAllAIsInTree()
+                if isinstance(a, aimod.BuilderAI) and id(a) not in seen]
+        if not todo:
+            return root.GetAllAIsInTree()
+        for b in todo:
+            seen.add(id(b))
+            if b.GetContainedAI() is None:
+                ai_driver._activate_builder(b)
+
+
+def _in_range(root):
+    """Sorted ConditionInRange distances in the tree under `root`."""
+    from engine.appc import ai as aimod
+    out = []
+    for a in _built_tree(root):
+        if isinstance(a, aimod.ConditionalAI):
+            out += [c.GetArguments()[0] for c in a.GetConditions()
+                    if c.GetModuleName() == "Conditions.ConditionInRange"]
+    return sorted(out)
+
+
+def _attack_modules(root):
+    """The attack AIs (FedAttack / NonFedAttack) built under `root`, by
+    their module's leaf name (BasicAttack imports them by the bare name)."""
+    from engine.appc import ai as aimod
+    leaves = {a.GetModuleName().rpartition(".")[2] for a in _built_tree(root)
+              if isinstance(a, aimod.BuilderAI)}
+    return leaves & {"FedAttack", "NonFedAttack"}
+
+
+def _stock_fed(ship, QB):
+    """FedAttack's own distances for `ship`, built outside any range scope."""
+    import AI.Compound.FedAttack
+    return _in_range(AI.Compound.FedAttack.CreateAI(ship, QB.pFriendlies))
+
+
+def test_close_range_halves_every_in_range_distance(world, monkeypatch):
+    """Galors (Cardassian: close x0.5) in a wing: every ConditionInRange of
+    their NonFedAttack is half a lone (stock) Galor's."""
+    hl, _c, panel, QB = world
+    _no_random(monkeypatch)
+    galors = _name_list(_enemies(panel, "Galor", "Galor"))
+    (lone,) = _name_list(_group(panel, "enemy", "Galor"))
+    _go(hl, panel)
+    ships = _ships(QB)
+    stock = _in_range(ships[lone].GetAI())
+    assert stock and _attack_modules(ships[lone].GetAI()) == {"NonFedAttack"}
+    for name in galors:
+        assert _is_wing_tree(ships[name])
+        assert _in_range(ships[name].GetAI()) == [pytest.approx(d * 0.5) for d in stock]
+        assert _attack_modules(ships[name].GetAI()) == {"NonFedAttack"}
+        assert roster_member(name).keep_gu is None
+
+
+def test_keep_range_builds_fedattack_at_its_reach(world, monkeypatch):
+    """Marauders (Ferengi: keep, reach 0.9): FedAttack in place of
+    NonFedAttack, every distance x 0.9 x longest / 100; the slot standoff
+    reads keep_gu = 0.9 x longest."""
+    hl, _c, panel, QB = world
+    from engine.wings import tree
+    _no_random(monkeypatch)
+    marauders = _name_list(_enemies(panel, "Marauder", "Marauder"))
+    (lone,) = _name_list(_group(panel, "enemy", "Marauder"))
+    _go(hl, panel)
+    ships = _ships(QB)
+    assert _attack_modules(ships[lone].GetAI()) == {"NonFedAttack"}
+    longest = tree.longest_beam_range(ships[lone])
+    assert longest
+    s = 0.9 * longest / 100.0
+    fed = _stock_fed(ships[lone], QB)
+    for name in marauders:
+        assert _attack_modules(ships[name].GetAI()) == {"FedAttack"}
+        assert _in_range(ships[name].GetAI()) == [pytest.approx(d * s) for d in fed]
+        assert roster_member(name).keep_gu == pytest.approx(0.9 * longest)
+
+
+def test_keep_range_through_cloak_attack_wrapper(world, monkeypatch):
+    """Warbirds (Romulan: keep, reach 0.7) cloak: QuickBattleAI's
+    UseCloaking sends BasicAttack to CloakAttackWrapper, which builds
+    BasicAttack again (NonFedAttack -> FedAttack) and CloakAttack for the
+    same ship. Every distance of both is scaled once."""
+    hl, _c, panel, QB = world
+    import collections
+    import AI.Compound.NonFedAttack
+    from engine.wings import tree
+    _no_random(monkeypatch)
+    warbirds = _name_list(_enemies(panel, "Warbird", "Warbird"))
+    (lone,) = _name_list(_group(panel, "enemy", "Warbird"))
+    _go(hl, panel)
+    ships = _ships(QB)
+    s = 0.7 * tree.longest_beam_range(ships[lone]) / 100.0
+    lone_all = collections.Counter(_in_range(ships[lone].GetAI()))
+    nonfed = collections.Counter(_in_range(
+        AI.Compound.NonFedAttack.CreateAI(ships[lone], QB.pFriendlies)))
+    cloak = lone_all - nonfed
+    assert sum(cloak.values()) and lone_all == cloak + nonfed
+    want = sorted(d * s for d in (cloak + collections.Counter(
+        _stock_fed(ships[lone], QB))).elements())
+    for name in warbirds:
+        assert _attack_modules(ships[name].GetAI()) == {"FedAttack"}
+        assert _in_range(ships[name].GetAI()) == [pytest.approx(d) for d in want]
+
+
+def test_instincts_off_range_is_stock(world, monkeypatch):
+    hl, _c, panel, QB = world
+    import App
+    _no_random(monkeypatch)
+    assert panel.dispatch_event("instincts:off")
+    galors = _name_list(_enemies(panel, "Galor", "Galor"))
+    marauders = _name_list(_group(panel, "enemy", "Marauder", "Marauder"))
+    (lone,) = _name_list(_group(panel, "enemy", "Galor"))
+    create = App.ConditionScript_Create
+    _go(hl, panel)
+    ships = _ships(QB)
+    stock = _in_range(ships[lone].GetAI())
+    for name in galors:
+        assert _is_wing_tree(ships[name])
+        assert _in_range(ships[name].GetAI()) == stock
+    for name in marauders:
+        assert _attack_modules(ships[name].GetAI()) == {"NonFedAttack"}
+        assert roster_member(name).keep_gu is None
+    assert App.ConditionScript_Create is create
+
+
+def test_late_arrivals_get_their_range(world, monkeypatch):
+    hl, _c, panel, QB = world
+    import App
+    _no_random(monkeypatch)
+    (lone,) = _name_list(_enemies(panel, "Galor"))
+    late = _name_list(_group(panel, "enemy", "Galor", "Galor", warp_in=1))
+    create = App.ConditionScript_Create
+    _go(hl, panel)
+    _arrive_late()
+    ships = _ships(QB)
+    stock = _in_range(ships[lone].GetAI())
+    for name in late:
+        assert _is_wing_tree(ships[name])
+        assert _in_range(ships[name].GetAI()) == [pytest.approx(d * 0.5) for d in stock]
+    assert App.ConditionScript_Create is create
+
+
+def roster_member(name):
+    from engine.wings import roster
+    return roster.member(name)

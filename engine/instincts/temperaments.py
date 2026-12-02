@@ -1,4 +1,5 @@
-"""Species temperaments: decision score multipliers + wing dial overrides.
+"""Species temperaments: decision score multipliers, wing dial overrides and
+a preferred range (`range`, spec §10.1: engine/instincts/attack_range.py).
 
 Data lives in temperaments.json / species_map.json beside this file; unknown
 keys are rejected. Loaded lazily; ``set_override`` is live-only tuning.
@@ -6,7 +7,7 @@ keys are rejected. Loaded lazily; ``set_override`` is live-only tuning.
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Optional
 
 _NAMES = ("Default", "Federation", "Klingon", "Romulan", "Cardassian",
           "Kessok", "Ferengi", "Dominion", "Borg")
@@ -19,6 +20,7 @@ class Temperament:
     name: str
     score_mult: Mapping[str, float]
     dials: Mapping[str, float]
+    range: Optional[Mapping] = None
 
 
 def _read(name: str) -> dict:
@@ -56,6 +58,30 @@ def _check_rotate(temp: str, dial_map) -> None:
                          "rotate_in_shield %r" % (temp, out, inn))
 
 
+# range style -> (its one number's key, lowest (excluded), highest (included))
+_RANGE_STYLES = {"close": ("scale", 0.0, 4.0), "keep": ("reach", 0.0, 1.0)}
+
+
+def _check_range(temp: str, rng) -> None:
+    if not isinstance(rng, dict):
+        raise ValueError("temperament %s: range must be an object, got %r"
+                         % (temp, rng))
+    style = rng.get("style")
+    if style not in _RANGE_STYLES:
+        raise ValueError("temperament %s: range style must be one of %s, got %r"
+                         % (temp, sorted(_RANGE_STYLES), style))
+    key, lo, hi = _RANGE_STYLES[style]
+    extra = set(rng) - {"style", key}
+    if extra:
+        raise ValueError("temperament %s: unknown range key %r"
+                         % (temp, sorted(extra)[0]))
+    value = rng.get(key)
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not lo < value <= hi):
+        raise ValueError("temperament %s: range %s must be in (%s, %s], got %r"
+                         % (temp, key, lo, hi, value))
+
+
 def _decision_names() -> set:
     from engine.wings import decisions
     return {d.name for d in decisions.registered()}
@@ -76,7 +102,7 @@ def _load():
         if name == "Default" and body:
             raise ValueError('temperament Default must be empty: Default is '
                              'tuned in the "wings" dial group')
-        extra = set(body) - {"score_mult", "dials"}
+        extra = set(body) - {"score_mult", "dials", "range"}
         if extra:
             raise ValueError("temperament %s: unknown key %r" % (name, sorted(extra)[0]))
         mult = dict(body.get("score_mult", {}))
@@ -86,7 +112,11 @@ def _load():
         for k, v in dl.items():
             _check_dial(name, k, v)
         _check_rotate(name, dl)
-        temps[name] = Temperament(name, mult, dl)
+        rng = body.get("range")
+        if rng is not None:
+            _check_range(name, rng)
+            rng = dict(rng)
+        temps[name] = Temperament(name, mult, dl, rng)
     smap = {}
     for sp, tn in _read("species_map.json").items():
         if tn not in temps:
@@ -131,4 +161,4 @@ def set_override(name: str, key: str, value: float) -> None:
         _check_dial(name, key, value)
         dl[key] = value
         _check_rotate(name, dl)
-    temps[name] = Temperament(name, mult, dl)
+    temps[name] = Temperament(name, mult, dl, t.range)

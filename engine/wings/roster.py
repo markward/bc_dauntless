@@ -36,6 +36,10 @@ class Member:
     # None with none: cached at wrap (fixed per hardpoint), it sets the
     # member's slot standoff (attack.holder_standoff).
     beam_range_gu: float | None = None
+    # A `keep` temperament's reach (r x its longest beam, GU), set when its
+    # AI is built (wings_qb, instincts spec §10.1): the slot standoff is
+    # then 0.75 x keep_gu, the middle of its band. None: holder_standoff.
+    keep_gu: float | None = None
     attack_target: str | None = None
     weapons_first: bool = False
     reserve: bool = False

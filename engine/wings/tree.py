@@ -95,12 +95,10 @@ def _build_fire_script(pShip, kw):
     return pFire
 
 
-def beam_range(pShip):
-    """The smallest GetMaxDamageDistance (GU) over the ship's phaser and
-    pulse banks -- the children of GetPhaserSystem() /
-    GetPulseWeaponSystem(), read from each bank's property -- or None.
-    Tractors and torpedoes are not beams that set a standoff."""
-    from engine.wings import attack
+def _beam_distances(pShip):
+    """GetMaxDamageDistance (GU) of each of the ship's phaser and pulse
+    banks -- the children of GetPhaserSystem() / GetPulseWeaponSystem(),
+    read from each bank's property."""
     out = []
     for pSystem in (pShip.GetPhaserSystem(), pShip.GetPulseWeaponSystem()):
         if App.IsNull(pSystem):
@@ -109,7 +107,24 @@ def beam_range(pShip):
             pProp = pSystem.GetChildSubsystem(i).GetProperty()
             if pProp is not None:
                 out.append(pProp.GetMaxDamageDistance())
-    return attack.beam_range(out)
+    return out
+
+
+def beam_range(pShip):
+    """The smallest GetMaxDamageDistance (GU) over the ship's phaser and
+    pulse banks, or None. Tractors and torpedoes are not beams that set a
+    standoff."""
+    from engine.wings import attack
+    return attack.beam_range(_beam_distances(pShip))
+
+
+def longest_beam_range(pShip):
+    """The LARGEST positive GetMaxDamageDistance (GU) over the same banks
+    beam_range reads, or None: a `keep` temperament's reach (instincts
+    spec §10.1)."""
+    live = [float(d) for d in _beam_distances(pShip)
+            if d is not None and d > 0.0]
+    return max(live) if live else None
 
 
 def wrap_tree(pShip, pStockTree, wing, fire_keywords=None):

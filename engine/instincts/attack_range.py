@@ -1,0 +1,214 @@
+"""Preferred range per temperament (spec
+docs/superpowers/specs/2026-11-13-species-instincts-design.md §10.1).
+
+A temperament's `range` entry changes how a Quick Battle wing member's stock
+attack AI is BUILT; nothing is read at run time:
+- `{"style": "close", "scale": s}`: every `Conditions.ConditionInRange`
+  distance created while the ship's AI is built is multiplied by `s`.
+- `{"style": "keep", "reach": r}`: the ship is built with FedAttack in place
+  of NonFedAttack (same arguments) and every distance is multiplied by
+  `s = r x longest / 100`, `longest` being its longest phaser / pulse bank
+  (engine.wings.tree.longest_beam_range). No such bank: stock (logged).
+
+`building(ship)` is the scope, entered by engine.quickbattle.wings_qb around
+one member's QB AI CreateAI. Instincts Off, a Default temperament or no
+`range`: a no-op, nothing patched. Otherwise, for that scope only (restored
+on every exit, exceptions included):
+- `App.ConditionScript_Create` scales the distance argument of
+  ConditionInRange (every other condition untouched);
+- `NonFedAttack.CreateAI` runs `FedAttack.CreateAI` for a `keep` ship.
+  BasicAttack picks its module with a bare `__import__("NonFedAttack")`,
+  which our SDK loaders rewrite to `importlib.import_module("NonFedAttack")`;
+  the bare name is the SAME module object as `AI.Compound.NonFedAttack`
+  (tools/mission_harness._SDKFinder: an _AliasLoader, or a fresh load also
+  registered under the dotted name), so patching its CreateAI attribute
+  catches BasicAttack's call however it was imported;
+- `App.BuilderAI_Create` records each BuilderAI made, and every one made
+  in the scope (and any their blocks make) is ACTIVATED before the scope
+  ends. BC's attack AIs create their ConditionInRange conditions inside
+  BuilderAI blocks, which our AI walk otherwise runs lazily at the tree's
+  first visit, after CreateAI has returned and the scope is gone.
+
+Nested scopes: one for the ship already being built (CloakAttackWrapper
+builds BasicAttack inside BasicAttack for the SAME ship) changes nothing;
+one for another ship applies that ship's own profile (or none) until it
+ends. Logged once per ship: `[instincts] <ship> range <style> x<s>
+(longest <g> GU)`."""
+from __future__ import annotations
+
+import contextlib
+import importlib
+import logging
+import sys
+
+from engine.instincts import switch, temperaments
+from engine.ship_catalog import species_of
+
+_log = logging.getLogger(__name__)
+
+IN_RANGE = "Conditions.ConditionInRange"
+_NONFED = "AI.Compound.NonFedAttack"
+_FED = "AI.Compound.FedAttack"
+
+_stack: list = []      # (ship name, style or None, scale), innermost last
+_saved = None          # (App, ConditionScript_Create, BuilderAI_Create,
+                       #  [(module, its CreateAI)]) while a scope is open
+_built: list = []      # BuilderAI nodes made inside the open scopes
+_logged: set = set()   # ship names whose range line was said
+
+
+def reset() -> None:
+    """A new battle: say each ship's range line again."""
+    _logged.clear()
+
+
+def _log_once(name, msg) -> None:
+    if name in _logged:
+        return
+    _logged.add(name)
+    switch.log("%s %s" % (name, msg))
+
+
+def _longest(ship):
+    from engine.wings import tree
+    try:
+        return tree.longest_beam_range(ship)
+    except Exception:  # noqa: BLE001 - a range never breaks a build
+        _log.exception("instincts: no beam reach read for %s", ship.GetName())
+        return None
+
+
+def profile_for(ship):
+    """(style, scale) for `ship`'s temperament range, or None: instincts
+    Off, a Default temperament, no `range` entry, or `keep` with no phaser
+    or pulse bank."""
+    if ship is None or not switch.enabled():
+        return None
+    rng = temperaments.get(temperaments.for_species(species_of(ship))).range
+    if not rng:
+        return None
+    name = ship.GetName()
+    longest = _longest(ship)
+    if rng["style"] == "close":
+        prof = ("close", float(rng["scale"]))
+    elif longest is None:
+        _log_once(name, "range keep: no phaser or pulse bank, stock distances")
+        return None
+    else:
+        prof = ("keep", float(rng["reach"]) * longest / 100.0)
+    _log_once(name, "range %s x%g (longest %s GU)"
+              % (prof[0], prof[1], "%g" % longest if longest else "none"))
+    return prof
+
+
+def keep_gu(profile):
+    """A `keep` profile's reach in GU (r x longest), else None."""
+    if profile is None or profile[0] != "keep":
+        return None
+    return profile[1] * 100.0
+
+
+def _activate(node) -> None:
+    from engine.appc import ai_driver
+    ai_driver._activate_builder(node)
+
+
+def _top():
+    return _stack[-1] if _stack else None
+
+
+def _install() -> None:
+    global _saved
+    import App
+    create, builder = App.ConditionScript_Create, App.BuilderAI_Create
+    modules = []
+    try:
+        nonfed = importlib.import_module(_NONFED)
+    except Exception:  # noqa: BLE001
+        _log.exception("instincts: %s not importable; keep ranges build "
+                       "NonFedAttack", _NONFED)
+        nonfed = None
+    for module in {id(m): m for m in (nonfed, sys.modules.get("NonFedAttack"))
+                   if m is not None}.values():
+        orig = module.CreateAI
+
+        def CreateAI(pShip, *targets, _orig=orig, **kw):
+            top = _top()
+            if top is not None and top[1] == "keep":
+                return importlib.import_module(_FED).CreateAI(pShip, *targets, **kw)
+            return _orig(pShip, *targets, **kw)
+        module.CreateAI = CreateAI
+        modules.append((module, orig))
+
+    def ConditionScript_Create(module_name, *args, **kw):
+        top = _top()
+        if (top is not None and top[1] is not None and module_name == IN_RANGE
+                and len(args) >= 2 and not isinstance(args[1], bool)
+                and isinstance(args[1], (int, float))):
+            args = (args[0], args[1] * top[2]) + args[2:]
+        return create(module_name, *args, **kw)
+
+    def BuilderAI_Create(*args, **kw):
+        node = builder(*args, **kw)
+        _built.append(node)
+        return node
+
+    App.ConditionScript_Create = ConditionScript_Create
+    App.BuilderAI_Create = BuilderAI_Create
+    _saved = (App, create, builder, modules)
+
+
+def _uninstall() -> None:
+    global _saved
+    App, create, builder, modules = _saved
+    _saved = None
+    App.ConditionScript_Create = create
+    App.BuilderAI_Create = builder
+    for module, orig in reversed(modules):
+        module.CreateAI = orig
+
+
+def _profile(ship):
+    try:
+        return profile_for(ship)
+    except Exception:  # noqa: BLE001 - instincts never break a build
+        _log.exception("instincts: no range profile for %s", _name(ship))
+        return None
+
+
+def _name(ship):
+    try:
+        return ship.GetName() if ship is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@contextlib.contextmanager
+def building(ship):
+    """The range scope for one build of `ship`'s AI; yields its profile
+    (None: nothing patched). Module docstring."""
+    name = _name(ship)
+    top = _top()
+    if top is not None and top[0] == name:
+        yield top[1:] if top[1] is not None else None
+        return
+    prof = _profile(ship)
+    if prof is None and top is None:
+        yield None
+        return
+    outer = top is None
+    if outer:
+        _install()
+    _stack.append((name,) + (prof if prof is not None else (None, 1.0)))
+    mark = len(_built)
+    try:
+        yield prof
+        i = mark
+        while i < len(_built):      # activation may make more builders
+            _activate(_built[i])
+            i += 1
+    finally:
+        del _built[mark:]
+        _stack.pop()
+        if outer:
+            _uninstall()

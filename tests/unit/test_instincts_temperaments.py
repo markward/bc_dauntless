@@ -149,3 +149,45 @@ def test_non_empty_default_rejected(monkeypatch):
     _patch(monkeypatch, temps=_full(Default={"dials": {"ram_chance": 0.5}}))
     with pytest.raises(ValueError, match="wings"):
         temperaments.get("Default")
+
+
+# ── preferred range (spec §10.1) ────────────────────────────────────────────
+
+def test_range_entries():
+    assert dict(temperaments.get("Klingon").range) == {"style": "close", "scale": 0.5}
+    assert dict(temperaments.get("Cardassian").range) == {"style": "close", "scale": 0.5}
+    assert dict(temperaments.get("Romulan").range) == {"style": "keep", "reach": 0.7}
+    assert dict(temperaments.get("Ferengi").range) == {"style": "keep", "reach": 0.9}
+    for name in ("Default", "Federation", "Kessok", "Dominion", "Borg"):
+        assert temperaments.get(name).range is None
+
+
+@pytest.mark.parametrize("rng,match", [
+    ({"style": "far", "scale": 0.5}, "style"),
+    ({"scale": 0.5}, "style"),
+    ({"style": "close", "scale": 0.0}, "scale"),
+    ({"style": "close", "scale": 4.5}, "scale"),
+    ({"style": "close", "scale": True}, "scale"),
+    ({"style": "close"}, "scale"),
+    ({"style": "keep", "reach": 0.0}, "reach"),
+    ({"style": "keep", "reach": 1.2}, "reach"),
+    ({"style": "keep", "reach": 0.7, "scale": 0.5}, "scale"),
+    ({"style": "close", "scale": 0.5, "band": 1}, "band"),
+    ("close", "range"),
+])
+def test_bad_range_rejected(monkeypatch, rng, match):
+    _patch(monkeypatch, temps=_full(Klingon={"range": rng}))
+    with pytest.raises(ValueError, match=match):
+        temperaments.get("Klingon")
+
+
+def test_range_edges_accepted(monkeypatch):
+    _patch(monkeypatch, temps=_full(Klingon={"range": {"style": "close", "scale": 4}},
+                                    Ferengi={"range": {"style": "keep", "reach": 1}}))
+    assert temperaments.get("Klingon").range["scale"] == 4
+    assert temperaments.get("Ferengi").range["reach"] == 1
+
+
+def test_set_override_keeps_range():
+    temperaments.set_override("Ferengi", "ram_chance", 0.1)
+    assert dict(temperaments.get("Ferengi").range) == {"style": "keep", "reach": 0.9}

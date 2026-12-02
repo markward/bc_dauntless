@@ -1,0 +1,277 @@
+"""Preferred range per temperament (spec 2026-11-13-species-instincts-design.md
+§10.1): while a wing member's AI is built, every Conditions.ConditionInRange
+distance is scaled, and a `keep` ship is built with FedAttack in place of
+NonFedAttack. Fake App surface and fake attack modules; the real SDK build is
+tests/host/test_qb_wings.py."""
+import sys
+import types
+
+import pytest
+
+import App
+from engine.instincts import attack_range, switch, temperaments
+
+_IN_RANGE = "Conditions.ConditionInRange"
+
+
+class _Prop:
+    def __init__(self, d):
+        self._d = d
+
+    def GetMaxDamageDistance(self):
+        return self._d
+
+
+class _Bank:
+    def __init__(self, d):
+        self._p = _Prop(d)
+
+    def GetProperty(self):
+        return self._p
+
+
+class _System:
+    def __init__(self, *distances):
+        self._banks = [_Bank(d) for d in distances]
+
+    def GetNumChildSubsystems(self):
+        return len(self._banks)
+
+    def GetChildSubsystem(self, i):
+        return self._banks[i]
+
+
+class _Ship:
+    def __init__(self, name="Ship 1", phasers=(), pulses=()):
+        self._name = name
+        self._phasers = _System(*phasers) if phasers else None
+        self._pulses = _System(*pulses) if pulses else None
+
+    def GetName(self):
+        return self._name
+
+    def GetPhaserSystem(self):
+        return self._phasers
+
+    def GetPulseWeaponSystem(self):
+        return self._pulses
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    temperaments.reload()
+    switch.reset()
+    attack_range.reset()
+    switch.set_battle(True)
+    monkeypatch.delenv("DAUNTLESS_INSTINCTS", raising=False)
+    yield
+    attack_range.reset()
+    switch.reset()
+    temperaments.reload()
+
+
+@pytest.fixture
+def created(monkeypatch):
+    """Every ConditionScript_Create call as (module, args), the real factory
+    replaced by a recorder."""
+    calls = []
+
+    def fake(module_name, *args, **kw):
+        calls.append((module_name, args))
+        return (module_name, args)
+
+    monkeypatch.setattr(App, "ConditionScript_Create", fake)
+    return calls
+
+
+@pytest.fixture
+def attacks(monkeypatch):
+    """Fake AI.Compound.NonFedAttack / FedAttack: each CreateAI records its
+    call and creates FedAttack's / NonFedAttack's 100 GU condition."""
+    built = []
+
+    def module(name, distance):
+        m = types.ModuleType(name)
+
+        def CreateAI(pShip, *targets, **kw):
+            built.append((name, pShip, targets, kw))
+            return App.ConditionScript_Create(
+                _IN_RANGE, "ConditionInRange", distance, targets[0],
+                pShip.GetName())
+        m.CreateAI = CreateAI
+        monkeypatch.setitem(sys.modules, name, m)
+        return m
+
+    nonfed = module("AI.Compound.NonFedAttack", 100.0)
+    fed = module("AI.Compound.FedAttack", 100.0)
+    return types.SimpleNamespace(nonfed=nonfed, fed=fed, built=built)
+
+
+def _species(monkeypatch, species):
+    monkeypatch.setattr(attack_range, "species_of", lambda ship: species)
+
+
+def _in_range(calls):
+    return [args[1] for m, args in calls if m == _IN_RANGE]
+
+
+def test_close_scales_every_in_range_distance(monkeypatch, created, attacks):
+    _species(monkeypatch, "Klingon")
+    with attack_range.building(_Ship(phasers=(40.0,))):
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "S")
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 200.0, "T", "S")
+    assert _in_range(created) == [50.0, 100.0]
+    # Outside the build: stock again.
+    App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "S")
+    assert _in_range(created)[-1] == 100.0
+
+
+def test_other_conditions_untouched(monkeypatch, created, attacks):
+    _species(monkeypatch, "Klingon")
+    with attack_range.building(_Ship(phasers=(40.0,))):
+        App.ConditionScript_Create("Conditions.ConditionSystemDisabled",
+                                   "ConditionSystemDisabled", "S", 7)
+    assert created == [("Conditions.ConditionSystemDisabled",
+                        ("ConditionSystemDisabled", "S", 7))]
+
+
+def test_close_keeps_nonfedattack(monkeypatch, created, attacks):
+    _species(monkeypatch, "Cardassian")
+    ship = _Ship(phasers=(40.0,))
+    with attack_range.building(ship):
+        attacks.nonfed.CreateAI(ship, "T", Difficulty=0.5)
+    assert [b[0] for b in attacks.built] == ["AI.Compound.NonFedAttack"]
+    assert _in_range(created) == [50.0]
+
+
+def test_keep_builds_fedattack_with_scaled_bands(monkeypatch, created, attacks):
+    _species(monkeypatch, "Ferengi")
+    ship = _Ship(phasers=(120.0, 180.0), pulses=(150.0,))
+    assert attack_range.profile_for(ship) == ("keep", pytest.approx(1.62))
+    with attack_range.building(ship):
+        # BasicAttack's `__import__("NonFedAttack").CreateAI(...)`.
+        attacks.nonfed.CreateAI(ship, "T", Difficulty=0.5, UseCloaking=0)
+    assert attacks.built == [("AI.Compound.FedAttack", ship, ("T",),
+                              {"Difficulty": 0.5, "UseCloaking": 0})]
+    assert _in_range(created) == [pytest.approx(162.0)]
+
+
+def test_keep_without_beams_is_stock(monkeypatch, capsys, created, attacks):
+    monkeypatch.setenv("DAUNTLESS_INSTINCTS_LOG", "1")
+    _species(monkeypatch, "Romulan")
+    ship = _Ship()
+    real_nonfed = attacks.nonfed.CreateAI
+    assert attack_range.profile_for(ship) is None
+    with attack_range.building(ship):
+        assert attacks.nonfed.CreateAI is real_nonfed
+        attacks.nonfed.CreateAI(ship, "T")
+    assert [b[0] for b in attacks.built] == ["AI.Compound.NonFedAttack"]
+    assert _in_range(created) == [100.0]
+    lines = [ln for ln in capsys.readouterr().err.splitlines()
+             if "Ship 1" in ln]
+    assert len(lines) == 1 and "stock" in lines[0]
+
+
+@pytest.mark.parametrize("case", ["default", "off"])
+def test_default_and_off_patch_nothing(monkeypatch, case, created, attacks):
+    if case == "default":
+        _species(monkeypatch, "Civilian")
+    else:
+        _species(monkeypatch, "Klingon")
+        switch.reset()
+    create, builder = App.ConditionScript_Create, App.BuilderAI_Create
+    real_nonfed = attacks.nonfed.CreateAI
+    ship = _Ship(phasers=(40.0,))
+    assert attack_range.profile_for(ship) is None
+    with attack_range.building(ship) as prof:
+        assert prof is None
+        assert App.ConditionScript_Create is create
+        assert App.BuilderAI_Create is builder
+        assert attacks.nonfed.CreateAI is real_nonfed
+
+
+def test_patch_restored_after_exception(monkeypatch, created, attacks):
+    _species(monkeypatch, "Ferengi")
+    create, builder = App.ConditionScript_Create, App.BuilderAI_Create
+    real_nonfed = attacks.nonfed.CreateAI
+    with pytest.raises(RuntimeError):
+        with attack_range.building(_Ship(phasers=(180.0,))):
+            assert App.ConditionScript_Create is not create
+            assert attacks.nonfed.CreateAI is not real_nonfed
+            raise RuntimeError("mid-build")
+    assert App.ConditionScript_Create is create
+    assert App.BuilderAI_Create is builder
+    assert attacks.nonfed.CreateAI is real_nonfed
+    App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "S")
+    assert _in_range(created) == [100.0]
+
+
+def test_nested_build_same_ship_scales_once(monkeypatch, created, attacks):
+    """CloakAttackWrapper builds BasicAttack inside BasicAttack for the SAME
+    ship: a nested scope for that ship changes nothing."""
+    _species(monkeypatch, "Klingon")
+    ship = _Ship(phasers=(40.0,))
+    with attack_range.building(ship):
+        with attack_range.building(ship):
+            App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "S")
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 200.0, "T", "S")
+    assert _in_range(created) == [50.0, 100.0]
+
+
+def test_nested_build_other_ship_uses_its_own_profile(monkeypatch, created, attacks):
+    species = {"K": "Klingon", "C": "Civilian"}
+    monkeypatch.setattr(attack_range, "species_of",
+                        lambda ship: species[ship.GetName()])
+    k, c = _Ship("K", phasers=(40.0,)), _Ship("C", phasers=(40.0,))
+    with attack_range.building(k):
+        with attack_range.building(c):
+            App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "C")
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "K")
+    assert _in_range(created) == [100.0, 50.0]
+
+
+def test_lazy_builder_blocks_are_built_inside_the_scope(monkeypatch, created, attacks):
+    """BC's attack AIs create their conditions in BuilderAI blocks, which
+    our AI walk runs at the tree's first visit, after CreateAI. Every
+    BuilderAI made inside the scope (and any its blocks make) is activated
+    before the scope ends, so its conditions are scaled."""
+    _species(monkeypatch, "Klingon")
+    made, activated = [], []
+
+    class _Builder:
+        def __init__(self, ship, name, module):
+            self.name = name
+            made.append(self)
+
+    def activate(node):
+        activated.append(node.name)
+        App.ConditionScript_Create(_IN_RANGE, "ConditionInRange", 100.0, "T", "S")
+        if node.name == "outer":
+            App.BuilderAI_Create(None, "inner", "m")
+
+    monkeypatch.setattr(App, "BuilderAI_Create", _Builder)
+    monkeypatch.setattr(attack_range, "_activate", activate)
+    with attack_range.building(_Ship(phasers=(40.0,))):
+        App.BuilderAI_Create(None, "outer", "m")
+        assert activated == []
+    assert activated == ["outer", "inner"]
+    assert _in_range(created) == [50.0, 50.0]
+    assert App.BuilderAI_Create is _Builder
+
+
+def test_log_line_once_per_ship(monkeypatch, capsys, created, attacks):
+    monkeypatch.setenv("DAUNTLESS_INSTINCTS_LOG", "1")
+    _species(monkeypatch, "Ferengi")
+    ship = _Ship("Marauder 2", phasers=(180.0,))
+    with attack_range.building(ship):
+        pass
+    with attack_range.building(ship):
+        pass
+    err = [ln for ln in capsys.readouterr().err.splitlines() if "Marauder 2" in ln]
+    assert err == ["[instincts] Marauder 2 range keep x1.62 (longest 180 GU)"]
+
+
+def test_keep_gu():
+    assert attack_range.keep_gu(("keep", 1.62)) == pytest.approx(162.0)
+    assert attack_range.keep_gu(("close", 0.5)) is None
+    assert attack_range.keep_gu(None) is None

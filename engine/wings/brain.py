@@ -1001,8 +1001,9 @@ def _apply_attack(wing, members, enemies, choice, busy, ship_of,
             m.attack_target = None
             _push(m, "attack", False)
             continue
-        slot = (target, body_dir,
-                attack.holder_standoff(m.beam_range_gu, lo, hi))
+        standoff = (0.75 * m.keep_gu if m.keep_gu is not None
+                    else attack.holder_standoff(m.beam_range_gu, lo, hi))
+        slot = (target, body_dir, standoff)
         if slot != m.slot:
             m.slot_hold = False           # WingMoveTo re-enters on arrival
         m.slot = slot

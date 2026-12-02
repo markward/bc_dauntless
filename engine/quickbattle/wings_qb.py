@@ -265,11 +265,19 @@ def _create_ai(orig, pShip, args, kw):
         # BC's own rule for pEnemies (QuickBattle.py:3105-3106); the brain's
         # next write drops it.
         group[PLACEHOLDER_TARGET] = {"Priority": 0.0}
-    App.ObjectGroup_FromModule = FromModule
-    try:
-        stock = orig(pShip, *args, **kw)
-    finally:
-        App.ObjectGroup_FromModule = real
+    from engine.instincts import attack_range
+    # The ship's temperament range (instincts spec §10.1) for this one
+    # build; its BuilderAIs are activated as the scope ends, after the
+    # group redirect is gone (as the walk would activate them).
+    with attack_range.building(pShip) as profile:
+        App.ObjectGroup_FromModule = FromModule
+        try:
+            stock = orig(pShip, *args, **kw)
+        finally:
+            App.ObjectGroup_FromModule = real
+    member = wing.members.get(pShip.GetName())
+    if member is not None:
+        member.keep_gu = attack_range.keep_gu(profile)
     try:
         try:
             import QuickBattle.QuickBattle as qb
@@ -330,6 +338,7 @@ def reset() -> None:
     _first_wave.clear()
     global _difficulty_logged
     _difficulty_logged = False
-    from engine.instincts import switch
+    from engine.instincts import attack_range, switch
     switch.reset()
+    attack_range.reset()
     service.reset()
