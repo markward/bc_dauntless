@@ -33,6 +33,21 @@ struct CloakShipDescriptor {
     float                  frac = 0.0f;
 };
 
+/// The cloak's live-tunable look (set_cloak_dials), as one value: scene
+/// settings carry it to the draw (scene_settings.h), which hands it to the
+/// pass with set_dials. Defaults are the pass's own.
+struct CloakDials {
+    float     strength        = 0.04f;
+    float     dispersion      = 0.50f;
+    glm::vec3 tint            = glm::vec3(0.20f, 0.85f, 0.55f);
+    float     opacity_floor   = 0.10f;
+    float     opacity_ceiling = 0.50f;
+    float     shimmer_amp     = 0.010f;
+    float     shimmer_speed   = 6.0f;
+    float     vertex_wobble   = 0.05f;
+    float     normal_bias     = 1.0f;
+};
+
 /// Screen-space refraction with chromatic dispersion for cloaking ships.
 ///
 /// For each cloaking ship it copies the live HDR colour into a scratch texture
@@ -83,6 +98,17 @@ public:
     void set_shimmer_speed(float s)     { shimmer_speed_ = s; }
     void set_vertex_wobble(float w)     { vertex_wobble_ = w; }
     void set_normal_bias(float b)       { normal_bias_ = b; }
+    void set_dials(const CloakDials& d) {
+        strength_ = d.strength;
+        dispersion_ = d.dispersion;
+        tint_ = d.tint;
+        opacity_floor_ = d.opacity_floor;
+        opacity_ceiling_ = d.opacity_ceiling;
+        shimmer_amp_ = d.shimmer_amp;
+        shimmer_speed_ = d.shimmer_speed;
+        vertex_wobble_ = d.vertex_wobble;
+        normal_bias_ = d.normal_bias;
+    }
     float strength() const              { return strength_; }
     float dispersion() const            { return dispersion_; }
 
