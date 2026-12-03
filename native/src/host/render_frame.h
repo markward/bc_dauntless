@@ -18,7 +18,7 @@
 //     lights, glow, glow captures, probe layers and state, layer values,
 //     probe capture, panel reload) that are not settings yet (Task 6 report);
 //   - readbacks of render state through bindings (spec 6.6), and the stat
-//     mirror frame() copies after each draw (stats below).
+//     mirror frame() copies from it each frame (stats below).
 // MinorPass caches a VAO per model's mesh buffers, built at draw time: it is
 // render-owned and reads models only through the packet.
 #pragma once
@@ -94,7 +94,8 @@ namespace dauntless::host {
 
 /// What a draw counted, for the profiler and the rock / hull stat bindings.
 /// Zeroed by render_packet, summed over the frame's drawn cameras; frame()
-/// copies it to main's mirrors after the draw.
+/// copies it to main's mirrors at the start of the inline hook (before the
+/// CEF pump, where the draw used to write them).
 struct RenderStats {
     int minor_draw_calls = 0;
     int minor_drawn = 0;
@@ -110,7 +111,7 @@ struct RenderStats {
 };
 
 /// The developer non-finite probe's render-side counters; frame() mirrors
-/// frames / hits / dumps / last_cells to main after each draw.
+/// frames / hits / dumps / last_cells to main (render_mirror.h timing).
 struct NonfiniteProbeState {
     long long frames = 0;      // frames probed
     long long hits = 0;        // frames holding a non-finite texel
@@ -192,7 +193,8 @@ struct RenderContext {
     /// The far tier's per-instance fades this frame (key = index << 32 |
     /// generation), which the opaque passes read in place of the packet
     /// instance's far_fade (FrameSubmitter::set_far_fades). frame() mirrors
-    /// them into main's instances after the draw.
+    /// them into main's still-flagged instances while the tier is on
+    /// (render_mirror.h mirror_far_fades).
     std::unordered_map<std::uint64_t, float> far_fades;
     NonfiniteProbeState nfprobe;
     RenderStats stats;

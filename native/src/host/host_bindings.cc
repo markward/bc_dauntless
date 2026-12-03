@@ -101,6 +101,7 @@
 #include "frame_prepare.h"
 #include "publish.h"
 #include "publish_core.h"
+#include "render_mirror.h"
 #include "field_strength_bindings.h"
 #include "preprocessor_entry_bindings.h"
 #include "transform_bindings.h"
@@ -1840,7 +1841,38 @@ void frame() {
     // The draw (render_frame.cc). Inline for now: main's key snapshot, poll
     // and CEF pump still run where they always did, between the scene and
     // the UI composite (Task 7 moves them ahead of the hand-over).
-    dauntless::host::render_packet(g_render_ctx, *pkt, [] {
+    dauntless::host::render_packet(g_render_ctx, *pkt, [&pkt] {
+        // Main's mirrors of what the draw produced (render-thread spec 6.6:
+        // Python reads main-side data), first: the draw wrote these in place
+        // before the pump, so a JS->Python handler in the pump reads this
+        // frame's values and its own writes (far_set_enabled's zeroing, a
+        // probe re-enable) are the last word.
+        const dauntless::host::RenderStats& st = g_render_ctx.stats;
+        g_minor_draw_calls = st.minor_draw_calls;
+        g_minor_drawn = st.minor_drawn;
+        g_far_impostors = st.far_impostors;
+        g_far_specks = st.far_specks;
+        g_far_draw_calls = st.far_draw_calls;
+        g_shadow_hull_stats = st.shadow_hull;
+        g_near_meshes = st.near_meshes;
+        g_near_billboards = st.near_billboards;
+        g_near_fading = st.near_fading;
+        g_rock_specks_drawn = st.rock_specks_drawn;
+        g_rock_puffs_drawn = st.rock_puffs_drawn;
+        g_nfprobe_frames = g_render_ctx.nfprobe.frames;
+        g_nfprobe_hits = g_render_ctx.nfprobe.hits;
+        g_nfprobe_dumps = g_render_ctx.nfprobe.dumps;
+        g_nfprobe_last_cells = g_render_ctx.nfprobe.last_cells;
+        dauntless::host::mirror_far_fades(g_world, g_render_ctx.far_fades,
+                                          g_far_flagged_keys, g_far_enabled);
+        const int fw = pkt->fb_w, fh = pkt->fb_h;
+        if (fh > 0) {
+            g_camera.aspect = static_cast<float>(fw) / static_cast<float>(fh);
+            const auto& s = pkt->settings;
+            if (!s.hologram_only_mode && s.bridge_pass_enabled && g_bridge_pass)
+                g_bridge_camera.aspect = static_cast<float>(fw) / static_cast<float>(fh);
+        }
+
         // Snapshot tracked keys' current state BEFORE poll_events. The next
         // tick's Python sees the post-poll state as `now` and this pre-poll
         // state as `prev`, so any change made by this poll surfaces as a
@@ -1876,35 +1908,11 @@ void frame() {
 #endif
     });
 
-    // Main's mirrors of what the draw produced (render-thread spec 6.6:
-    // Python reads main-side data): the stat counters, the non-finite probe's
-    // counters, the far tier's fades on the instances, and the camera aspects
-    // the draw set.
-    const dauntless::host::RenderStats& st = g_render_ctx.stats;
-    g_minor_draw_calls = st.minor_draw_calls;
-    g_minor_drawn = st.minor_drawn;
-    g_far_impostors = st.far_impostors;
-    g_far_specks = st.far_specks;
-    g_far_draw_calls = st.far_draw_calls;
-    g_shadow_hull_stats = st.shadow_hull;
-    g_near_meshes = st.near_meshes;
-    g_near_billboards = st.near_billboards;
-    g_near_fading = st.near_fading;
-    g_rock_specks_drawn = st.rock_specks_drawn;
-    g_rock_puffs_drawn = st.rock_puffs_drawn;
-    g_nfprobe_frames = g_render_ctx.nfprobe.frames;
-    g_nfprobe_hits = g_render_ctx.nfprobe.hits;
-    g_nfprobe_dumps = g_render_ctx.nfprobe.dumps;
-    g_nfprobe_last_cells = g_render_ctx.nfprobe.last_cells;
-    for (const auto& [key, fade] : g_render_ctx.far_fades)
-        if (scenegraph::Instance* inst = far_instance_of(key)) inst->far_fade = fade;
-    const int fw = pkt->fb_w, fh = pkt->fb_h;
-    if (fh > 0) {
-        g_camera.aspect = static_cast<float>(fw) / static_cast<float>(fh);
-        const auto& s = pkt->settings;
-        if (!s.hologram_only_mode && s.bridge_pass_enabled && g_bridge_pass)
-            g_bridge_camera.aspect = static_cast<float>(fw) / static_cast<float>(fh);
-    }
+    // A dump the draw wrote after the pump (it services dumps after the CEF
+    // composite): counted on main too, unless the pump re-enabled the probe,
+    // whose reset stands.
+    if (g_settings.nfprobe_counter_reset_serial == g_render_ctx.nfprobe.applied_reset_serial)
+        g_nfprobe_dumps = g_render_ctx.nfprobe.dumps;
 
     renderer::frame_timer().end_frame();
 }

@@ -20,6 +20,7 @@ add_executable(host_tests
     method_table_link_test.cc
     frame_packet_test.cc
     render_frame_isolation_test.cc
+    render_mirror_test.cc
 )
 target_link_libraries(host_tests
     PRIVATE
