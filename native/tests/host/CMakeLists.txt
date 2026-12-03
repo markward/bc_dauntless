@@ -21,6 +21,7 @@ add_executable(host_tests
     frame_packet_test.cc
     render_frame_isolation_test.cc
     render_mirror_test.cc
+    publish_hand_over_test.cc
 )
 target_link_libraries(host_tests
     PRIVATE

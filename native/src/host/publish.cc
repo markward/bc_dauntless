@@ -2,6 +2,7 @@
 // see publish.h.
 #include "publish.h"
 
+#include <functional>
 #include <utility>
 
 #include <renderer/frame_timer.h>
@@ -27,9 +28,21 @@ std::unique_ptr<renderer::FramePacket> build_packet(const PreparedFrame& prepare
 
 namespace {
 
+// The CEF paint buffer a packet carries, back to ui_cef (spec 6.7).
+void release_cef_buffer(int buffer) {
+#ifdef DAUNTLESS_ENABLE_CEF
+    dauntless::ui_cef::release_frame(buffer);
+#else
+    (void)buffer;
+#endif
+}
+
 // The render side's frame for one packet (spec 6.2): what the render
 // thread's loop runs per packet from Task 9; inline, hand_over runs it here.
-void render_side_frame(RenderContext& ctx, const renderer::FramePacket& pkt) {
+// `release` hands the CEF buffer back; run_handed_over (publish_core.h) does
+// it, and retires the packet, on every exit, a throw included.
+void render_side_frame(RenderContext& ctx, const renderer::FramePacket& pkt,
+                       const std::function<void()>& release) {
     renderer::ScopedCurrentFrameTimer use_render(renderer::frame_timer_render());
     renderer::FrameTimer& timer = renderer::frame_timer_render();
     timer.begin_frame();
@@ -50,10 +63,7 @@ void render_side_frame(RenderContext& ctx, const renderer::FramePacket& pkt) {
             if (ctx.system_nebula_pass) ctx.system_nebula_pass->apply_pending();
         }
         render_packet(ctx, pkt);
-#ifdef DAUNTLESS_ENABLE_CEF
-        // Uploaded: main may paint into this buffer again (spec 6.7).
-        dauntless::ui_cef::release_frame(pkt.cef.buffer);
-#endif
+        release();   // uploaded: main may paint into this buffer again
         {
             // Under vsync (glfwSwapInterval(1)) this scope IS the wait for
             // the next refresh. A large `present` with small siblings means
@@ -70,11 +80,13 @@ void render_side_frame(RenderContext& ctx, const renderer::FramePacket& pkt) {
 
 void hand_over(std::unique_ptr<renderer::FramePacket> packet) {
     DAUNTLESS_ASSERT_MAIN();
-    renderer::gpu_queue().note_published(packet->serial);
     // Inline: the render side's frame on this thread. Its serial brackets the
     // draw, so a GPU free handed over while it draws waits for it to retire.
-    render_side_frame(globals::g_render_ctx, *packet);
-    renderer::gpu_queue().note_retired(packet->serial);
+    const renderer::FramePacket& pkt = *packet;
+    run_handed_over(pkt, renderer::gpu_queue(), release_cef_buffer,
+                    [&pkt](const std::function<void()>& release) {
+                        render_side_frame(globals::g_render_ctx, pkt, release);
+                    });
 }
 
 void wait_for_render() {

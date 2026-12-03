@@ -41,16 +41,21 @@ std::unique_ptr<renderer::FramePacket> build_packet(const PreparedFrame& prepare
 /// this thread, under the render timer (frame_timer_render): the GPU queue's
 /// drain and the passes' pending applies (scope "render.uploads"),
 /// render_packet, the CEF buffer's release, the swap (scope "present"), and
-/// the packet's retirement. Returns with the packet retired.
+/// the packet's retirement. The release and the retirement happen on every
+/// exit, a throw from the draw included (publish_core.h run_handed_over).
+/// Returns with the packet retired.
 void hand_over(std::unique_ptr<renderer::FramePacket> packet);
 
 /// Main: return once every published packet has retired and the GPU queue
 /// is empty (spec 6.6, 6.10), so main may read or reset render-side state.
 /// Inline every packet has retired before frame() returns: a no-op. Waits
-/// are timed as "main.wait_render". Called first by reset_frame_state,
-/// shutdown (and so the first-run paths.configure() re-entry), cef_shutdown,
-/// read_pixel and the render-object readbacks; Python calls it
-/// (_h.wait_for_render) before reading a PNG or probe result it requested.
+/// are timed as "main.wait_render". Called first by reset_frame_state (init,
+/// shutdown), shutdown, cef_shutdown, read_pixel, the render-object
+/// readbacks, and set_game_root / set_project_asset_root: the first-run
+/// paths.configure() re-entry reaches the native side only through those two
+/// (engine/host_loop.py), with the host live, and the draw's lazy asset loads
+/// read the roots. Python calls it (_h.wait_for_render) before reading a PNG
+/// or probe result it requested.
 void wait_for_render();
 
 /// Profiler scope names that only the threaded mode enters, registered here

@@ -19,7 +19,8 @@
 //     probe capture, panel reload) that are not settings yet (Task 6 report);
 //   - readbacks of render state through bindings (spec 6.6), after
 //     wait_for_render() (publish.h), and the stat mirror publish copies from
-//     it after each packet retires (stats below).
+//     it at the end of frame() (stats below: INLINE ONLY until Task 9
+//     delivers a copy with the retired packet).
 // MinorPass caches a VAO per model's mesh buffers, built at draw time: it is
 // render-owned and reads models only through the packet.
 #pragma once
@@ -95,10 +96,14 @@ namespace dauntless::host {
 
 /// What a draw counted or chose, for the profiler and the rock / hull /
 /// planet-detail bindings Python reads. Zeroed by render_packet, summed over
-/// the frame's drawn cameras; publish (host_bindings.cc) copies it to main's
-/// mirrors once the packet has retired, at the end of frame(): Python after
-/// frame() reads this frame's draw, as before the split, and a JS->Python
-/// handler in the NEXT frame's pump reads it too (the newest retired draw).
+/// the frame's drawn cameras. INLINE ONLY: publish (host_bindings.cc
+/// mirror_retired_draw) reads it straight out of the context at the end of
+/// frame(), which is after the packet retired only because hand_over drew it
+/// on main. Threaded, hand_over returns once the packet is taken, so Task 9
+/// must deliver a render->main copy of this with the retired packet. Python
+/// after frame() reads this frame's draw, as before the split, and a
+/// JS->Python handler in the NEXT frame's pump reads it too (the newest
+/// retired draw).
 struct RenderStats {
     int minor_draw_calls = 0;
     int minor_drawn = 0;

@@ -1836,6 +1836,12 @@ namespace {
 //     non-finite counters only once the draw has applied main's latest
 //     counter reset (a probe re-enabled after this packet was built keeps
 //     its zeros until a draw has reset).
+//
+// INLINE ONLY: this reads g_render_ctx (stats, nfprobe, far_fades) directly,
+// which is safe only because hand_over returned with the packet retired.
+// Threaded, hand_over returns once the packet is TAKEN and the render thread
+// is still writing these: Task 9 must deliver a render->main copy with the
+// retired packet and mirror from that copy.
 void mirror_retired_draw() {
     const dauntless::host::RenderStats& st = g_render_ctx.stats;
     g_minor_draw_calls = st.minor_draw_calls;
@@ -1970,6 +1976,13 @@ void render_post(F&& job) {
 
 // The profiler bindings' timer by thread name (render-thread spec 6.9):
 // "main" (publish) or "render" (the draw).
+//
+// INLINE ONLY for "render": FrameTimer is not thread-safe, and these bindings
+// read and write frame_timer_render() from main. Inline the render side runs
+// on main between frames, so nothing races. Task 9 must deliver a
+// render->main copy of the render timer's results with the retired packet
+// (and route enable / reset / GPU switches to the render thread) before the
+// render side leaves main.
 renderer::FrameTimer& profiler_timer(const std::string& thread) {
     if (thread == "main") return renderer::frame_timer_main();
     if (thread == "render") return renderer::frame_timer_render();
@@ -3373,14 +3386,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("shutdown", &shutdown);
 
     m.def("set_game_root",
-          [](const std::string& root) { renderer::set_game_root(root); },
+          [](const std::string& root) {
+              // The first-run paths.configure() re-entry lands here with the
+              // host live (spec 6.10): the draw's lazy asset loads read this
+              // string, so the render side drains first.
+              dauntless::host::wait_for_render();
+              renderer::set_game_root(root);
+          },
           py::arg("root"),
           "Absolute path to the BC game install. Every relative asset path "
           "the renderer resolves is joined onto this. Default is the literal "
           "\"game\" (cwd-relative). Callable more than once.");
 
     m.def("set_project_asset_root",
-          [](const std::string& root) { renderer::set_project_asset_root(root); },
+          [](const std::string& root) {
+              // As set_game_root: draw-time loads read it (spec 6.10).
+              dauntless::host::wait_for_render();
+              renderer::set_project_asset_root(root);
+          },
           py::arg("root"),
           "Absolute path to the checkout's native/assets: project-authored "
           "renderer textures (the collision-scuff normal map) resolve against "
@@ -7415,6 +7438,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // Off by default; enabling allocates GL timer queries lazily on the
     // render side's next frame. Enable, disable and reset act on both; the
     // GPU switches act on the render timer, the only one that can time it.
+    // INLINE ONLY: every frame_timer_render() access below is from main
+    // (see profiler_timer); Task 9 must route them across threads.
     m.def("profiler_set_enabled",
           [](bool enabled) {
               renderer::frame_timer_main().set_enabled(enabled);

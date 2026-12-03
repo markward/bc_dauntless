@@ -3,8 +3,10 @@
 // The frame packet's assembly (render-thread spec 6.3), apart from where its
 // inputs live: build_packet (publish.cc) hands it the host's globals through
 // PacketSources (host_bindings.cc packet_sources), the gtests their own
-// (native/tests/host/frame_packet_test.cc). Header-only, so host_tests
-// compiles it without the bindings. No GL, no Python.
+// (native/tests/host/frame_packet_test.cc). Also the hand-over's retire
+// guarantee (run_handed_over, native/tests/host/publish_hand_over_test.cc).
+// Header-only, so host_tests compiles it without the bindings. No GL, no
+// Python.
 #pragma once
 
 #include <cstdint>
@@ -15,6 +17,7 @@
 #include <vector>
 
 #include <renderer/frame_packet.h>
+#include <renderer/gpu_queue.h>
 
 #include "frame_prepare.h"
 
@@ -182,6 +185,37 @@ inline std::unique_ptr<renderer::FramePacket> assemble_packet(
     pkt->debug_spheres = src.debug_spheres;
     pkt->debug_cones = src.debug_cones;
     return pkt;
+}
+
+/// The render side's frame for `pkt` between its publish and its retirement
+/// (hand_over, publish.cc). `draw(release)` does the work; it calls
+/// release() once its CEF upload is done (the ruling's order: draw, release,
+/// present). Once draw returns OR throws, the CEF buffer is released (if draw
+/// did not) and `queue` retires pkt.serial.
+template <class Draw>
+void run_handed_over(const renderer::FramePacket& pkt, renderer::GpuQueue& queue,
+                     const std::function<void(int)>& release_cef, Draw&& draw) {
+    queue.note_published(pkt.serial);
+    // Every exit path: a draw that throws must not leave the paint buffer
+    // held (a later paint into it would wait forever) nor the serial
+    // unretired (every later free would wait behind it).
+    struct Retire {
+        const renderer::FramePacket& pkt;
+        renderer::GpuQueue& queue;
+        const std::function<void(int)>& release_cef;
+        bool released = false;
+        void release() {
+            if (released) return;
+            released = true;
+            release_cef(pkt.cef.buffer);
+        }
+        ~Retire() {
+            release();
+            queue.note_retired(pkt.serial);
+        }
+    } retire{pkt, queue, release_cef};
+    const std::function<void()> release = [&retire] { retire.release(); };
+    draw(release);
 }
 
 }  // namespace dauntless::host
