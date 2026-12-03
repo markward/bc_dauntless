@@ -3,8 +3,8 @@
 Projects the three SDK widgets built by Bridge.TacticalMenuHandlers
 (CreateOrdersStatusDisplay): g_pOrdersStatusUIPane (the TGPane the order
 buttons are actually AddChild'd onto — NOT the g_pOrdersStatusUI
-STStylizedWindow container around it, which stays permanently childless
-under our STStylizedWindow_CreateW shim), g_pTacticsStatusUIMenu,
+STStylizedWindow container around it, whose only child is that pane),
+g_pTacticsStatusUIMenu,
 g_pManeuversStatusUIMenu. Reads label/chosen/enabled per button each tick and
 emits setTacticalOrders({...}); a click resolves the matching SDK button
 WITHIN its own group (row ids are group-qualified — BC's localized labels

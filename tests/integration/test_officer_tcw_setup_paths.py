@@ -44,6 +44,7 @@ def _reset_layout_globals():
     T.g_bIsInRefresh = 0
     T.g_bIsInTacticalEngineering = 0
     T.g_bIsInBridgeTactical = 0
+    T.g_sLastSetupFunc = ""       # each test proves its own Refresh ran
 
 
 def _load(mission):
