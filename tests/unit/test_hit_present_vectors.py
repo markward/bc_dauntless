@@ -17,6 +17,7 @@ import pytest
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import hit_present_corpus as corpus
+from tests.helpers import vector_outcome as vo
 
 FILE = cv.path("hit_present_vectors.json.gz")
 
@@ -47,6 +48,9 @@ def test_the_file_covers_every_effect():
 def test_case_replays(name, monkeypatch):
     stored = cv.load(FILE)["cases"][name]
     live = corpus.run(monkeypatch, corpus.CASES[name])
-    where = cv.first_difference(stored, live)
+    # A swallow's site label by its tag (tests/helpers/vector_outcome.py,
+    # slice 5W); everything else exactly.
+    where = cv.first_difference(vo.comparable_doc(stored),
+                                vo.comparable_doc(live))
     assert where is None, "%s moved at %s:\n  vector: %r\n  run:    %r" % (
         name, where[0], where[1], where[2])

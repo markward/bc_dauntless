@@ -134,13 +134,13 @@ def recording(target: Path) -> bool:
     return target.name in [n.strip() for n in names.split(",") if n.strip()]
 
 
-def compare_or_record(target: Path, live_doc) -> None:
+def compare_or_record(target: Path, live_doc, *, compare=None) -> None:
     """Record `live_doc` as `target` in a recording run, else
-    :func:`compare` it."""
+    :func:`compare` it (`compare`: replay only)."""
     if recording(target):
         write(target, live_doc)
         return
-    compare(target, live_doc)
+    _compare_file(target, live_doc, compare)
 
 
 def record_case(target: Path, name: str, live_case, fmt) -> None:
@@ -155,10 +155,21 @@ def record_case(target: Path, name: str, live_case, fmt) -> None:
     write(target, doc)
 
 
-def compare(target: Path, live_doc) -> None:
+def compare(target: Path, live_doc, *, compare=None) -> None:
     """Hold `live_doc` (today's run) to the file: the decompressed text
-    must be identical; on a difference, raise naming the first place."""
-    _compare_text(target.name, read_text(target), dumps(live_doc))
+    must be identical; on a difference, raise naming the first place.
+    `compare`, when given, is applied to BOTH the stored document and
+    today's (as JSON) before the text compare (tests/helpers/
+    vector_outcome.py)."""
+    _compare_file(target, live_doc, compare)
+
+
+def _compare_file(target: Path, live_doc, form) -> None:
+    stored, live = read_text(target), dumps(live_doc)
+    if form is not None:
+        stored = dumps(form(json.loads(stored)))
+        live = dumps(form(json.loads(live)))
+    _compare_text(target.name, stored, live)
 
 
 def _compare_text(what: str, stored_text: str, live_text: str) -> None:

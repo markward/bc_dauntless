@@ -27,6 +27,7 @@ import pytest
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import debris_ghost_scenes as scenes
+from tests.helpers import vector_outcome as vo
 
 try:
     import _dauntless_host as _h
@@ -109,6 +110,15 @@ def test_the_file_covers_every_chunk_and_ghost_path(monkeypatch):
     assert _calls(ghosts, "duck")
 
 
+def test_the_ghost_separation_swallow_logs_its_site(monkeypatch):
+    """The site label the fail-open separation swallow logs, which the
+    replay compares by tag only (tests/helpers/vector_outcome.py, slice
+    5W): today's run, not the file."""
+    calls = _calls(_run("ghosts", monkeypatch), "swallowed")
+    assert ["swallowed", "rock ghost separation", "RuntimeError"] in [
+        c for _f, c in calls]
+
+
 @pytest.mark.parametrize("name", sorted(scenes.CASES))
 def test_case_replays(name, monkeypatch):
     """Today's case against the file (or, recording, into it)."""
@@ -117,6 +127,9 @@ def test_case_replays(name, monkeypatch):
         cv.record_case(FILE, name, live, scenes.FORMAT)
         return
     stored = cv.load(FILE)["cases"][name]
-    where = cv.first_difference(stored, live)
+    # A swallow's site label by its tag (tests/helpers/vector_outcome.py,
+    # slice 5W); everything else exactly.
+    where = cv.first_difference(vo.comparable_doc(stored),
+                                vo.comparable_doc(live))
     assert where is None, "%s moved at %s:\n  vector: %r\n  run:    %r" % (
         name, where[0], where[1], where[2])
