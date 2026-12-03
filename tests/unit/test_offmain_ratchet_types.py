@@ -14,7 +14,7 @@ This file is the same ratchet for them. Every METHOD entry, as
   RuntimeError (tests/helpers/main_thread.py REFUSAL). That the refusal
   comes before any write is each door's own pin, as in the module ratchet.
 * TYPE_ALLOWLIST: "Class.Name" -> the reason it needs no check: the module
-  ratchet's reasons (READ, PURE, QUEUED, RENDER, TIERC), plus NOOP (an SDK
+  ratchet's reasons (READ, PURE, QUEUED, RENDER, TIERC, GIL), plus NOOP (an SDK
   surface kept that stores nothing) and PYOBJ (it writes only Python-object
   state or posts an event, all under the GIL; no released compute reads
   it). A writer of what a released compute, a kernel or a roster reads is
@@ -44,7 +44,7 @@ try:
 except ImportError:                               # pragma: no cover
     _h = None
 
-from tests.unit.test_offmain_ratchet import PURE, QUEUED, READ, RENDER, TIERC
+from tests.unit.test_offmain_ratchet import GIL, PURE, QUEUED, READ, RENDER, TIERC
 
 pytestmark = pytest.mark.skipif(_h is None, reason="needs the native host module")
 
@@ -99,6 +99,7 @@ TYPE_REFUSES = {
     'ArtificialIntelligence.Pause': (),
     'ArtificialIntelligence.RegisterExternalFunction': (),
     'ArtificialIntelligence.Reset': (),
+    'ArtificialIntelligence.SetInactive': (),
     'ArtificialIntelligence.SetInterruptable': (0,),
     'ArtificialIntelligence.Unpause': (),
     'ArtificialIntelligence.UnregisterExternalFunction': (),
@@ -234,6 +235,7 @@ TYPE_REFUSES = {
     'PoweredSubsystem.TurnOff': (),
     'PoweredSubsystem.TurnOn': (),
     'PoweredSubsystemProperty.SetNormalPowerPerSecond': (0,),
+    'PreprocessingAI.GetPreprocessingInstance': (),
     'PreprocessingAI.SetContainedAI': (0,),
     'PreprocessingAI.SetPreprocessingMethod': (),
     'PriorityListAI.AddAI': (0,),
@@ -272,6 +274,7 @@ TYPE_REFUSES = {
     'SensorSubsystem.SetMaxProbes': (0,),
     'SensorSubsystem.SetNumProbes': (0,),
     'SensorSubsystem._forget_known_objects': (),
+    'SensorSubsystem.probes': (),
     'SequenceAI.AddAI': (0,),
     'SequenceAI.RemoveAI': (0,),
     'SequenceAI.RemoveAIByIndex': (0,),
@@ -483,7 +486,7 @@ TYPE_REFUSES = {
 }
 
 TYPE_ALLOWLIST = {
-    # READ (558)
+    # READ (556)
     'AnimTSParticleController._effective_stop_age': READ,
     'AnimTSParticleController.has_live_particles': READ,
     'AnimTSParticleController.is_emitting': READ,
@@ -688,7 +691,6 @@ TYPE_ALLOWLIST = {
     'PoweredSubsystem.IsOn': READ,
     'PoweredSubsystemProperty.GetNormalPowerPerSecond': READ,
     'PreprocessingAI.GetContainedAI': READ,
-    'PreprocessingAI.GetPreprocessingInstance': READ,
     'PriorityListAI.GetAIs': READ,
     'PulseWeapon.CalculateRoughDirection': READ,
     'PulseWeapon.CalculateWeaponAppeal': READ,
@@ -727,7 +729,6 @@ TYPE_ALLOWLIST = {
     'SensorSubsystem.GetNumProbes': READ,
     'SensorSubsystem.IsObjectKnown': READ,
     'SensorSubsystem.ScanAllObjects': READ,
-    'SensorSubsystem.probes': READ,
     'SequenceAI.GetAI': READ,
     'SequenceAI.GetLoopCount': READ,
     'SetClass.GetFirstObject': READ,
@@ -1082,11 +1083,11 @@ TYPE_ALLOWLIST = {
     'ShipSubsystem.SetCondition': QUEUED,
     'ShipSubsystem.SetConditionPercentage': QUEUED,
     'ShipSubsystem.SetMaxCondition': QUEUED,
-    # RENDER (4)
+    # GIL (1)
+    'ObjectClass.AttachObject': GIL,
+    # RENDER (2)
     'DamageableObject.DisableGlowAlphaMaps': RENDER,
-    'ImpulseEngineProperty.SetEngineSound': RENDER,
     'ObjectClass.ReplaceTexture': RENDER,
-    'ShieldProperty.SetShieldGlowColor': RENDER,
     # TIERC (38)
     'ObjectGroup.AddName': TIERC,
     'ObjectGroup.ClearEventFlag': TIERC,
@@ -1127,12 +1128,12 @@ TYPE_ALLOWLIST = {
     'TimeSliceProcessManager.clear': TIERC,
     'TimeSliceProcessManager.tick': TIERC,
     # PYOBJ (13)
+    'ImpulseEngineProperty.SetEngineSound': PYOBJ,
+    'ShieldProperty.SetShieldGlowColor': PYOBJ,
     'ArtificialIntelligence.CallExternalFunction': PYOBJ,
-    'ArtificialIntelligence.SetInactive': PYOBJ,
     'ArtificialIntelligence._on_activated': PYOBJ,
     'ArtificialIntelligence._on_deactivated': PYOBJ,
     'ConditionScript.RegisterExternalFunctions': PYOBJ,
-    'ObjectClass.AttachObject': PYOBJ,
     'ObjectClass.SetDisplayName': PYOBJ,
     'ObjectClass.SetName': PYOBJ,
     'ObjectClass.SetScript': PYOBJ,
@@ -1161,7 +1162,7 @@ def test_every_type_method_is_in_refuses_or_allowlist():
     listed = refuses | allow
     assert sorted(every - listed) == [], "a type method in no list: prove it or allowlist it"
     assert sorted(listed - every) == [], "a stale entry"
-    assert set(TYPE_ALLOWLIST.values()) <= {READ, PURE, QUEUED, RENDER, TIERC, NOOP, PYOBJ}
+    assert set(TYPE_ALLOWLIST.values()) <= {READ, PURE, QUEUED, RENDER, TIERC, NOOP, PYOBJ, GIL}
 
 
 def _class(name, method):
@@ -1215,20 +1216,37 @@ def test_every_proven_type_method_refuses_off_the_main_thread(monkeypatch):
         env = {"S": ship, "SUB": ship.GetPhaserSystem(), "P": TGPoint3(1.0, 0.0, 0.0),
                "U": TGPoint3(0.0, 0.0, 1.0), "M": TGMatrix3(), "EV": App.TGEvent_Create(),
                "TM": App.TGTimer_Create(), "COL": col}
-        # ReloadTorpedo and _restart_reloading_slots write only for a tube
-        # with a slot to reload: the first tube is emptied first.
+        # Writers that write only in some state get an instance in it:
+        # ReloadTorpedo and _restart_reloading_slots a tube with a slot to
+        # reload; SetInactive a node active in its tree (the ship's root
+        # after 30 ticks, so it runs last: the ticks move other entries out
+        # of their writing state); GetPreprocessingInstance a fresh node (it
+        # builds the instance once); probes a sensor holding a dead probe's
+        # id (it prunes it).
         tube = ship.GetTorpedoSystem().GetChildSubsystem(0)
         tube.UnloadTorpedo()
+        sensors = ship.GetSensorSubsystem()
+        sensors.AddProbe(2 ** 40)          # no object has this id
+        by_key = {"PreprocessingAI.GetPreprocessingInstance": App.PreprocessingAI_Create(ship, "pp"),
+                  "SensorSubsystem.probes": sensors}
 
         def resolve(v):
             return env[v.name] if isinstance(v, _Obj) else v
 
         other = threading.get_ident() + 1
         failed = []
-        for key, shape in sorted(TYPE_REFUSES.items()):
+        late = "ArtificialIntelligence.SetInactive"
+        order = sorted(k for k in TYPE_REFUSES if k != late) + [late]
+        for key in order:
+            shape = TYPE_REFUSES[key]
             cls_name, name = key.split(".", 1)
+            if key == late:
+                for _ in range(30):
+                    _loop.tick()
+                by_key[late] = ship.GetAI()
             cls = _class(cls_name, name)
-            inst = tube if cls_name == "TorpedoTube" else _instance(cls, env)
+            inst = (by_key[key] if key in by_key else
+                    tube if cls_name == "TorpedoTube" else _instance(cls, env))
             args = tuple(resolve(a) for a in shape)
             _h.test_set_main_ident(other)
             try:
@@ -1241,5 +1259,6 @@ def test_every_proven_type_method_refuses_off_the_main_thread(monkeypatch):
                 failed.append((key, "%s: %s" % (type(e).__name__, str(e)[:120])))
             finally:
                 _h.test_set_main_ident(None)
+        sensors.probes()                    # the dead id pruned, on the main thread
         del keep
         assert failed == []

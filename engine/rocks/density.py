@@ -93,7 +93,7 @@ def evaluate(source, point_gu: tuple) -> float:
     h = max(source.scale_height_frac * rho, source.scale_height_min_gu)
     hh = h * h
     if hh == 0.0:
-        return table_a(source, rho) if z == 0.0 else 0.0
+        return float(table_a(source, rho)) if z == 0.0 else 0.0
     return table_a(source, rho) * math.exp(-0.5 * z * z / hh)
 
 
