@@ -1686,6 +1686,9 @@ PyObject* get_death_script(PyObject* self, PyObject*) {
 }
 
 PyObject* run_death_script(PyObject* self, PyObject*) {
+    // THE MAIN-THREAD RULE first (hygiene Task 1b follow-up, Mark 2026-12-03):
+    // it runs SDK handlers, whose writes refuse off the main thread one by one.
+    if (objects::main_only(self, "RunDeathScript") < 0) return nullptr;
     PyObject* name = dict_get(self, n.death_script);
     if (name == nullptr) {
         if (PyErr_Occurred()) return nullptr;
@@ -1759,6 +1762,9 @@ PyObject* set_alert_level(PyObject* self, PyObject* v) {
 // Script handlers first, then the ship's own ET_SET_ALERT_LEVEL step, queued
 // for the next tick only when the instance chain passes (the deleted body).
 PyObject* process_event(PyObject* self, PyObject* event) {
+    // THE MAIN-THREAD RULE first (hygiene Task 1b follow-up, Mark 2026-12-03):
+    // it runs SDK handlers, whose writes refuse off the main thread one by one.
+    if (objects::main_only(self, "ProcessEvent") < 0) return nullptr;
     // The type as the bus reads it (event_bus.h event_type_of; T20 slice
     // 20-Xa): ccall resolves FIXED entries only, and GetEventType is a SLOT
     // entry, so it went by attribute (20-L review X M4).
