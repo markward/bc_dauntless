@@ -473,6 +473,11 @@ BLOCKING_WAITS = {
     "read_pixel": "renderer::render_call",
     "set_swap_interval": "renderer::render_call",
     "cef_composite": "renderer::render_call",
+    # The bridge setters whose answer the pass computes (render-thread
+    # Task 6 fix round 1): main blocks for the render side's count.
+    "set_bridge_spots": "renderer::render_call",
+    "set_bridge_area_lights": "renderer::render_call",
+    "set_bridge_probe_layers": "renderer::render_call",
 }
 
 

@@ -1917,6 +1917,18 @@ void frame() {
     renderer::frame_timer().end_frame();
 }
 
+// A fire-and-forget write to a render-owned pass from main (render-thread
+// Task 6 fix round 1, Task 4's pattern): the job holds its values by copy and
+// runs on the render side -- at once when this thread is the render thread
+// (inline mode, or before any render thread exists), else at the render
+// thread's next GPU-queue drain. A job reaches its pass through g_render_ctx
+// when it RUNS, so one that outlives the pass finds none and does nothing.
+template <class F>
+void render_post(F&& job) {
+    if (renderer::on_render_thread()) job();
+    else renderer::gpu_queue().push(std::forward<F>(job));
+}
+
 // Re-derive the resolved ambient gradient from whatever directionals
 // g_lighting currently holds. Called from set_lighting (once per frame,
 // after the directionals are populated) and from the two knob setters so
@@ -4451,8 +4463,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](int type, py::dict params) {
               if (type < 0 || type > 5)
                   throw py::value_error("set_surface_type_params: type out of range");
-              apply_type_params_from_dict(renderer::planet_detail::live_params(
-                  static_cast<renderer::planet_detail::SurfaceType>(type)), params);
+              // The draw's bake reads live_params: the new value goes over
+              // as a whole copy (parsed here, where an unknown key raises).
+              const auto t = static_cast<renderer::planet_detail::SurfaceType>(type);
+              renderer::planet_detail::TypeParams p = renderer::planet_detail::live_params(t);
+              apply_type_params_from_dict(p, params);
+              render_post([t, p] { renderer::planet_detail::live_params(t) = p; });
           },
           py::arg("type"), py::arg("params"),
           "Write named fields into live_params(type); unknown keys raise. Shape "
@@ -4461,12 +4477,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "which PlanetDetailPass detects and cold-refills; the other fields "
           "apply at the next bake with no extra wiring.");
     m.def("set_planet_detail_budget",
-          [](long long cost) { if (g_planet_detail) g_planet_detail->set_budget(cost); },
+          [](long long cost) {
+              render_post([cost] { if (g_planet_detail) g_planet_detail->set_budget(cost); });
+          },
           py::arg("cost"),
           "Per-frame bake cost budget for the planet surface-detail clipmap "
           "(spec default 65536*8).");
     m.def("set_planet_detail_debug",
-          [](bool on) { if (g_planet_detail) g_planet_detail->set_debug(on); },
+          [](bool on) {
+              render_post([on] { if (g_planet_detail) g_planet_detail->set_debug(on); });
+          },
           py::arg("on"), "Tint the sampled clipmap level (debug visualisation).");
 
     m.def("create_bridge_instance",
@@ -4928,7 +4948,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("reload_bridge_panels",
           [] {
-              if (g_bridge_pass) g_bridge_pass->reload_panels();
+              render_post([] { if (g_bridge_pass) g_bridge_pass->reload_panels(); });
           },
           "Developer reload: re-probe every Lottie bridge panel's files and "
           "clear the warning set. No-op before the bridge pass exists.");
@@ -4982,18 +5002,23 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_bridge_material_overrides",
           [](py::object instance_id, std::vector<std::tuple<int, float, float>> overrides) {
               if (!g_bridge_pass) return;
-              if (instance_id.is_none()) { g_bridge_pass->clear_material_overrides(); return; }
+              auto clear = [] {
+                  render_post([] { if (g_bridge_pass) g_bridge_pass->clear_material_overrides(); });
+              };
+              if (instance_id.is_none()) { clear(); return; }
               scenegraph::Instance* inst = nullptr;
               try {
                   inst = g_world.get(instance_id.cast<scenegraph::InstanceId>());
               } catch (const py::cast_error&) {
                   inst = nullptr;   // not an InstanceId: treated as stale
               }
-              if (inst == nullptr) { g_bridge_pass->clear_material_overrides(); return; }
+              if (inst == nullptr) { clear(); return; }
               std::vector<renderer::BridgeMaterialOverride> v;
               v.reserve(overrides.size());
               for (const auto& [mesh, r, mt] : overrides) v.push_back({mesh, r, mt});
-              g_bridge_pass->set_material_overrides(inst->model_handle, std::move(v));
+              render_post([h = inst->model_handle, v = std::move(v)]() mutable {
+                  if (g_bridge_pass) g_bridge_pass->set_material_overrides(h, std::move(v));
+              });
           },
           py::arg("instance_id"), py::arg("overrides"),
           "Per-mesh roughness/metalness overrides for the bridge (mesh, rough, metal; "
@@ -5059,8 +5084,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   v.push_back(sp);
               }
               const std::size_t cap = static_cast<std::size_t>(renderer::kBridgeMaxSpots);
-              if (!g_bridge_pass) return invalid + (v.size() > cap ? v.size() - cap : 0);
-              return invalid + g_bridge_pass->set_spots(std::move(v));
+              const std::size_t over_cap = v.size() > cap ? v.size() - cap : 0;
+              if (!g_bridge_pass) return invalid + over_cap;
+              // The pass counts what it keeps: on the render side, main
+              // blocked for the answer.
+              return invalid + [&v, over_cap]() -> std::size_t {
+                  py::gil_scoped_release release;
+                  return renderer::render_call([&v, over_cap] {
+                      return g_bridge_pass ? g_bridge_pass->set_spots(std::move(v)) : over_cap;
+                  });
+              }();
           },
           py::arg("spots"), py::arg("captures") = py::none(),
           "Static bridge spot lights: [(pos3, dir3, inner_deg, outer_deg, range, "
@@ -5080,7 +5113,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               std::vector<glm::vec3> v;
               v.reserve(radiance.size());
               for (const auto& [r, g, b] : radiance) v.emplace_back(r, g, b);
-              g_bridge_pass->set_spot_radiance(v);
+              render_post([v = std::move(v)] {
+                  if (g_bridge_pass) g_bridge_pass->set_spot_radiance(v);
+              });
           },
           py::arg("radiance"),
           "Live LINEAR radiance per bridge spot, in set_bridge_spots order (spec "
@@ -5142,8 +5177,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   v.push_back(al);
               }
               const std::size_t cap = static_cast<std::size_t>(renderer::kBridgeMaxAreaLights);
-              if (!g_bridge_pass) return invalid + (v.size() > cap ? v.size() - cap : 0);
-              return invalid + g_bridge_pass->set_area_lights(std::move(v));
+              const std::size_t over_cap = v.size() > cap ? v.size() - cap : 0;
+              if (!g_bridge_pass) return invalid + over_cap;
+              // The pass counts what it keeps: on the render side, main
+              // blocked for the answer.
+              return invalid + [&v, over_cap]() -> std::size_t {
+                  py::gil_scoped_release release;
+                  return renderer::render_call([&v, over_cap] {
+                      return g_bridge_pass ? g_bridge_pass->set_area_lights(std::move(v)) : over_cap;
+                  });
+              }();
           },
           py::arg("areas"), py::arg("captures") = py::none(), py::arg("joins") = py::none(),
           "Static bridge area lights (strips / panels): [(centre3, half_u3, half_v3, "
@@ -5160,7 +5203,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               std::vector<glm::vec3> v;
               v.reserve(radiance.size());
               for (const auto& [r, g, b] : radiance) v.emplace_back(r, g, b);
-              g_bridge_pass->set_area_radiance(v);
+              render_post([v = std::move(v)] {
+                  if (g_bridge_pass) g_bridge_pass->set_area_radiance(v);
+              });
           },
           py::arg("radiance"),
           "Live LINEAR radiance per bridge area light, in set_bridge_area_lights "
@@ -5179,7 +5224,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       inst = nullptr;   // not an InstanceId: treated as stale
                   }
               }
-              if (inst == nullptr) { g_bridge_pass->clear_glow(); return; }
+              if (inst == nullptr) {
+                  render_post([] { if (g_bridge_pass) g_bridge_pass->clear_glow(); });
+                  return;
+              }
               std::vector<renderer::BridgeGlow> v;
               v.reserve(glow.size());
               for (const auto& [mesh, src, rgb, level] : glow) {
@@ -5189,7 +5237,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       continue;
                   v.push_back({mesh, src, c, level});
               }
-              g_bridge_pass->set_glow(inst->model_handle, std::move(v));
+              render_post([h = inst->model_handle, v = std::move(v)]() mutable {
+                  if (g_bridge_pass) g_bridge_pass->set_glow(h, std::move(v));
+              });
           },
           py::arg("instance_id"), py::arg("glow"),
           "Per-mesh emitter glow for the bridge (spec 2026-10-08-bridge-emitters "
@@ -5238,7 +5288,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   throw py::value_error(
                       "set_bridge_probe_layers needs one identity per state");
               if (!g_bridge_pass) return 0;
-              return g_bridge_pass->set_probe_layers(states, identities);
+              // The pass counts what it drops: on the render side, main
+              // blocked for the answer.
+              return [&states, &identities]() -> std::size_t {
+                  py::gil_scoped_release release;
+                  return renderer::render_call([&states, &identities]() -> std::size_t {
+                      return g_bridge_pass ? g_bridge_pass->set_probe_layers(states, identities)
+                                           : 0;
+                  });
+              }();
           },
           py::arg("states"), py::arg("identities"),
           "The state each animation layer's probe belongs to (spec 2026-10-17 "
@@ -5260,7 +5318,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       inst = nullptr;   // not an InstanceId: treated as stale
                   }
               }
-              if (inst == nullptr) { g_bridge_pass->clear_glow_captures(); return; }
+              auto clear = [] {
+                  render_post([] { if (g_bridge_pass) g_bridge_pass->clear_glow_captures(); });
+              };
+              if (inst == nullptr) { clear(); return; }
               std::vector<renderer::BridgeGlowCapture> v;
               try {
                   for (auto item : rows) {
@@ -5288,10 +5349,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       if (finite) v.push_back(gc);
                   }
               } catch (const py::cast_error&) {
-                  g_bridge_pass->clear_glow_captures();
+                  clear();
                   return;
               }
-              g_bridge_pass->set_glow_captures(inst->model_handle, std::move(v));
+              render_post([h = inst->model_handle, v = std::move(v)]() mutable {
+                  if (g_bridge_pass) g_bridge_pass->set_glow_captures(h, std::move(v));
+              });
           },
           py::arg("instance_id"), py::arg("rows"),
           "Per-mesh glow contribution to the probes (spec 2026-10-17 §4.5): "
@@ -5303,7 +5366,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](int state, float dt) {
               // Spec 2026-10-17 §4.2: the base cross-fade runs in the pass.
               // No pass yet: nothing to fade, the next frame pushes again.
-              if (g_bridge_pass) g_bridge_pass->set_probe_state(state, dt);
+              if (g_bridge_pass)
+                  render_post([state, dt] {
+                      if (g_bridge_pass) g_bridge_pass->set_probe_state(state, dt);
+                  });
           },
           py::arg("state"), py::arg("dt"),
           "Shown bridge state (0-4) and the paused-aware bridge dt; the pass "
@@ -5315,7 +5381,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               v.reserve(values.size());
               for (float x : values)
                   v.push_back(std::isfinite(x) ? std::clamp(x, 0.0f, 1.0f) : 0.0f);
-              if (g_bridge_pass) g_bridge_pass->set_layer_values(std::move(v));
+              if (g_bridge_pass)
+                  render_post([v = std::move(v)]() mutable {
+                      if (g_bridge_pass) g_bridge_pass->set_layer_values(std::move(v));
+                  });
           },
           py::arg("values"),
           "Live value per reflection layer (w^2.2), clamped to [0, 1]; "
@@ -5381,7 +5450,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("request_bridge_probe_capture",
           [] {
-              if (g_bridge_pass) g_bridge_pass->request_probe_capture();
+              if (g_bridge_pass)
+                  render_post([] { if (g_bridge_pass) g_bridge_pass->request_probe_capture(); });
               else g_bridge_probe.capture_pending = true;
           },
           "Recapture every bridge reflection probe, time-sliced over the "
