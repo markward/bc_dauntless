@@ -233,6 +233,7 @@ from engine.appc.lens_flare import LensFlare, LensFlare_Create
 from engine.appc.characters import (
     CharacterClass, CharacterClass_Create, CharacterClass_CreateNull,
     CharacterClass_Cast, CharacterClass_GetObject,
+    CharacterClass_GetCharacterFromMenu,
     CharacterClass_SetVolumeForLineType, CharacterClass_GetVolumeForLineType,
     STButton, STMenu, STTopLevelMenu,
     STButton_Create, STButton_CreateW, STMenu_Cast, STMenu_Create, STMenu_CreateW,

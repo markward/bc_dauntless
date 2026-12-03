@@ -1676,11 +1676,20 @@ def dispatch_character_menu(character, is_open) -> None:
     character.ProcessEvent(ev)
 
 
-def CharacterClass_GetCharacterFromMenu(menu_id, candidates=None):
-    """Return the bridge character whose menu id matches menu_id, or None
-    (tier-0 reference sec 4.12: search the "bridge" set, first member whose
-    +0x14c == menuId). `candidates` overrides the search set (tests); default
-    is the live "bridge" set's CharacterClass members."""
+def CharacterClass_GetCharacterFromMenu(menu, candidates=None):
+    """Return the bridge character whose menu is `menu`, or None (tier-0
+    reference sec 4.12: search the "bridge" set, first member whose
+    +0x14c == menuId).
+
+    The SDK passes the menu object itself (SWIG `CharacterClass_GetCharacterFromMenu
+    (*args)`; TacticalControlWindow.GetTacticalControlWindowCharacterName:1768
+    passes the open menu or `STTopLevelMenu_Cast(pTacticalMenu)`). An int is
+    taken as a menu id (MenuState.menu_id()). None, the falsy NULL menu and id
+    0 match nobody. `candidates` overrides the search set (tests); default is
+    the live "bridge" set's CharacterClass members."""
+    if not menu:
+        return None
+    menu_id = menu if isinstance(menu, int) else id(menu)
     if candidates is None:
         try:
             import App
@@ -1690,7 +1699,7 @@ def CharacterClass_GetCharacterFromMenu(menu_id, candidates=None):
             candidates = []
     for ch in candidates:
         ms = getattr(ch, "_menu_state", None)
-        if ms is not None and ms.menu_id() == int(menu_id) and int(menu_id) != 0:
+        if ms is not None and ms.menu_id() == menu_id:
             return ch
     return None
 
