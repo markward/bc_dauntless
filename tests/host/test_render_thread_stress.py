@@ -51,6 +51,7 @@ def _threaded_env(tmp_path, extra):
         paths.DATA_DIR_ENV: str(tmp_path / "data"),
     })
     for k in ("DAUNTLESS_RENDER_TEST_DELAY_MS", "DAUNTLESS_RENDER_TEST_THROW_AT",
+              "DAUNTLESS_RENDER_TEST_THROW_AFTER", "DAUNTLESS_RENDER_TEST_START_FAIL",
               "DAUNTLESS_RENDER_TEST_RESIZE_AT", "DAUNTLESS_RENDER_CHECKSUM"):
         env.pop(k, None)
     (tmp_path / "no_mods").mkdir(exist_ok=True)

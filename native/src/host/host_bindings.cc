@@ -7669,6 +7669,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   const auto c = dauntless::host::packet_checksum_counts();
                   d["checksum_checked"] = c.checked;
                   d["checksum_mismatch"] = c.mismatches;
+                  d["checksum_mismatch_during_draw"] = c.mismatches_during_draw;
               }
               return d;
           },

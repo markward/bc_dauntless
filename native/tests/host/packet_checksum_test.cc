@@ -131,4 +131,142 @@ TEST(PacketChecksum, HashesTheWorldItIsGiven) {
     EXPECT_NE(packet_checksum(*pkt, live), packet_checksum(*pkt));
 }
 
+
+// ── Members the packet SHARES with main (Task 10 fix round 1): a write that
+// skipped the copy-on-write clone must move the hash. Each test writes into
+// the shared block the way a broken Cow::mutate would (in place, through the
+// const the packet holds). ─────────────────────────────────────────────────
+
+template <class T>
+T& in_place(const T& shared) { return const_cast<T&>(shared); }
+
+TEST(PacketChecksum, SeesASharedDecalBlockWrittenInPlace) {
+    auto pkt = sample_packet();
+    const auto h = packet_checksum(*pkt);
+    in_place(pkt->world.get(first_id())->decals.get())
+        .add(glm::vec3(1, 0, 0), glm::vec3(0, 0, 1), 1.0f, 1.0f,
+             scenegraph::WeaponClass::Scorch, 0.0f);
+    EXPECT_NE(packet_checksum(*pkt), h);
+}
+
+TEST(PacketChecksum, SeesASharedHullDamageBlockWrittenInPlace) {
+    auto pkt = sample_packet();
+    const auto h = packet_checksum(*pkt);
+    in_place(pkt->world.get(first_id())->hull_damage.get())
+        .add(glm::vec3(1, 0, 0), glm::vec3(0, 0, 1), 1.0f, 1.0f,
+             scenegraph::HullDamageKind::Surface);
+    EXPECT_NE(packet_checksum(*pkt), h);
+}
+
+TEST(PacketChecksum, SeesSharedSpeckAndPuffInstances) {
+    auto pkt = sample_packet();
+    pkt->rocks.specks.instances =
+        std::make_shared<const std::vector<renderer::rockfield::RockSpeckGpu>>(2);
+    pkt->rocks.puffs.instances =
+        std::make_shared<const std::vector<renderer::rockfield::PuffGpu>>(2);
+    auto h = packet_checksum(*pkt);
+    in_place(*pkt->rocks.specks.instances)[1].radius += 1.0f;
+    EXPECT_NE(packet_checksum(*pkt), h);
+    h = packet_checksum(*pkt);
+    in_place(*pkt->rocks.puffs.instances)[0].weight += 0.5f;
+    EXPECT_NE(packet_checksum(*pkt), h);
+}
+
+TEST(PacketChecksum, SeesTheDof) {
+    auto pkt = sample_packet();
+    const auto h = packet_checksum(*pkt);
+    pkt->dof.focus_gu += 1.0f;
+    EXPECT_NE(packet_checksum(*pkt), h);
+}
+
+TEST(PacketChecksum, SeesTheShields) {
+    auto pkt = sample_packet();
+    pkt->shields.register_instance(first_id(), renderer::ShieldMode::Ellipsoid, 1.0f,
+                                   glm::vec4(1.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+    const auto h = packet_checksum(*pkt);
+    pkt->shields.push_hit(first_id(), glm::vec3(1, 0, 0), glm::vec4(1.0f), 1.0f, 0.0);
+    EXPECT_NE(packet_checksum(*pkt), h);
+}
+
+TEST(PacketChecksum, SeesTheModelsInHandleOrder) {
+    auto a = sample_packet();
+    auto b = sample_packet();
+    const auto m7 = std::make_shared<const assets::Model>();
+    const auto m9 = std::make_shared<const assets::Model>();
+    a->models.emplace(7, m7);
+    a->models.emplace(9, m9);
+    b->models.emplace(9, m9);   // the other insertion order: same hash
+    b->models.emplace(7, m7);
+    EXPECT_EQ(packet_checksum(*a), packet_checksum(*b));
+    const auto h = packet_checksum(*a);
+    in_place(*m9).meshes.emplace_back();      // a model main changed in place
+    EXPECT_NE(packet_checksum(*a), h);
+    const auto h2 = packet_checksum(*a);
+    a->models[7] = std::make_shared<const assets::Model>();   // another model
+    EXPECT_NE(packet_checksum(*a), h2);
+}
+
+TEST(PacketChecksum, SeesTheRockFields) {
+    auto pkt = sample_packet();
+    auto h = packet_checksum(*pkt);
+    pkt->rocks.minors.minors.emplace_back();
+    EXPECT_NE(packet_checksum(*pkt), h);
+    h = packet_checksum(*pkt);
+    pkt->rocks.minors.fragments[3].emplace_back();
+    EXPECT_NE(packet_checksum(*pkt), h);
+    h = packet_checksum(*pkt);
+    pkt->rocks.far.rocks.push_back({1, 0, 1.0f});
+    EXPECT_NE(packet_checksum(*pkt), h);
+    h = packet_checksum(*pkt);
+    pkt->rocks.near.meshes.push_back({});
+    pkt->rocks.near.meshes.back().items.emplace_back();
+    EXPECT_NE(packet_checksum(*pkt), h);
+    h = packet_checksum(*pkt);
+    pkt->rocks.near_small_frags.emplace_back();
+    EXPECT_NE(packet_checksum(*pkt), h);
+    h = packet_checksum(*pkt);
+    pkt->rocks.far_catalogue_serial += 1;
+    EXPECT_NE(packet_checksum(*pkt), h);
+}
+
+TEST(PacketChecksum, SeesTheNonPodSettings) {
+    auto pkt = sample_packet();
+    auto h = packet_checksum(*pkt);
+    pkt->settings.viewscreen_bars.name = "a name long enough to live on the heap, not inline";
+    EXPECT_NE(packet_checksum(*pkt), h);
+    h = packet_checksum(*pkt);
+    pkt->settings.starmap_scene.discs.emplace_back();
+    EXPECT_NE(packet_checksum(*pkt), h);
+    h = packet_checksum(*pkt);
+    pkt->settings.system_nebula.flashes.emplace_back();
+    EXPECT_NE(packet_checksum(*pkt), h);
+    h = packet_checksum(*pkt);
+    pkt->settings.decal_overrides[5].mesh_masks.push_back(1);
+    EXPECT_NE(packet_checksum(*pkt), h);
+}
+
+TEST(PacketChecksum, AVerifierSeesAWriteDuringTheDraw) {
+    // The draw checks the packet before it draws AND after: main runs its
+    // whole next tick while this packet draws, so a write in that window
+    // shows only in the second hash.
+    auto pkt = sample_packet();
+    pkt->checksum = packet_checksum(*pkt);
+    dauntless::host::PacketChecksumCheck check(*pkt, pkt->world);
+    in_place(pkt->world.get(first_id())->hull_damage.get())
+        .add(glm::vec3(1, 0, 0), glm::vec3(0, 0, 1), 1.0f, 1.0f,
+             scenegraph::HullDamageKind::Surface);
+    const auto r = check.finish();
+    EXPECT_TRUE(r.before_ok);
+    EXPECT_FALSE(r.after_ok);
+}
+
+TEST(PacketChecksum, AVerifierPassesAnUntouchedPacket) {
+    auto pkt = sample_packet();
+    pkt->checksum = packet_checksum(*pkt);
+    dauntless::host::PacketChecksumCheck check(*pkt, pkt->world);
+    const auto r = check.finish();
+    EXPECT_TRUE(r.before_ok);
+    EXPECT_TRUE(r.after_ok);
+}
+
 }  // namespace

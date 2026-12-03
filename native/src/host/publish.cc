@@ -34,6 +34,7 @@ namespace {
 std::atomic<bool> g_checksum_enabled{false};
 std::atomic<std::uint64_t> g_checksum_checked{0};
 std::atomic<std::uint64_t> g_checksum_mismatches{0};
+std::atomic<std::uint64_t> g_checksum_mismatches_during{0};
 
 }  // namespace
 
@@ -43,20 +44,25 @@ void configure_packet_checksum_from_env() {
                              std::memory_order_relaxed);
     g_checksum_checked.store(0, std::memory_order_relaxed);
     g_checksum_mismatches.store(0, std::memory_order_relaxed);
+    g_checksum_mismatches_during.store(0, std::memory_order_relaxed);
 }
 
 bool packet_checksum_enabled() noexcept {
     return g_checksum_enabled.load(std::memory_order_relaxed);
 }
 
-void note_packet_checksum(bool match) noexcept {
+void note_packet_checksum(PacketChecksumResult result) noexcept {
     g_checksum_checked.fetch_add(1, std::memory_order_relaxed);
-    if (!match) g_checksum_mismatches.fetch_add(1, std::memory_order_relaxed);
+    if (!result.before_ok || !result.after_ok)
+        g_checksum_mismatches.fetch_add(1, std::memory_order_relaxed);
+    if (result.before_ok && !result.after_ok)
+        g_checksum_mismatches_during.fetch_add(1, std::memory_order_relaxed);
 }
 
 PacketChecksumCounts packet_checksum_counts() noexcept {
     return {g_checksum_checked.load(std::memory_order_relaxed),
-            g_checksum_mismatches.load(std::memory_order_relaxed)};
+            g_checksum_mismatches.load(std::memory_order_relaxed),
+            g_checksum_mismatches_during.load(std::memory_order_relaxed)};
 }
 
 std::unique_ptr<renderer::FramePacket> build_packet(const PreparedFrame& prepared) {

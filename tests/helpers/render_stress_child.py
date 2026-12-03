@@ -170,6 +170,7 @@ def test_child(monkeypatch):
         "model_cycles": state["cycles"], "wall_s": round(wall, 1),
         "checksum_checked": rf["checksum_checked"],
         "checksum_mismatch": rf["checksum_mismatch"],
+        "checksum_mismatch_during_draw": rf["checksum_mismatch_during_draw"],
         "exception": state["exception"],
         "threaded": threaded,
         # [frame, live ships, opaque hull instances, opaque mesh draws]

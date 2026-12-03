@@ -13,8 +13,10 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -147,12 +149,18 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt) {
     const renderer::SceneSettings& S = pkt.settings;
     const scenegraph::World& world = pkt.world;
     // DAUNTLESS_RENDER_CHECKSUM=1 (packet_checksum.h): the records main
-    // hashed at build, recomputed over the world this draw reads, before it
-    // draws. A difference is a write main made to something the packet
-    // still shares with it.
-    if (pkt.checksum)
-        dauntless::host::note_packet_checksum(
-            dauntless::host::packet_checksum(pkt, world) == *pkt.checksum);
+    // hashed at build, recomputed over the world this draw reads before it
+    // draws and again on every way out of it (main runs its next tick
+    // meanwhile). A difference is a write main made to something the packet
+    // still shares with it. Not counted when the draw throws.
+    struct ChecksumGuard {
+        std::optional<dauntless::host::PacketChecksumCheck> check;
+        ~ChecksumGuard() {
+            if (check && std::uncaught_exceptions() == 0)
+                dauntless::host::note_packet_checksum(check->finish());
+        }
+    } checksum_guard;
+    if (pkt.checksum) checksum_guard.check.emplace(pkt, world);
     const int fw = pkt.fb_w, fh = pkt.fb_h;
     const double now = pkt.now;
     const float dt = pkt.dt;
