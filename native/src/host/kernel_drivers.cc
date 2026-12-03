@@ -1135,8 +1135,6 @@ void iids_unsend(int which) { unsend(holder_of(which)); }
 
 Ref iids_build(PyObject* si) { return build_table(si); }
 
-std::int64_t player_handle() { return player_handle_now(); }
-
 void resolve_stale_parts(ResolveSite site, PyObject* ships) {
     if (site == ResolveSite::K2)
         ++g_resolve_k2;

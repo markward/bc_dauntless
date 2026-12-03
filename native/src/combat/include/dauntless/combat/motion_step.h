@@ -56,8 +56,8 @@
 //      a refusal (Unrepresentable).
 //
 // Each row is computed into locals and committed at its end. Anything the
-// kernel cannot answer as Python would -- an unrepresentable input (a
-// point-or-none state 2, a -2 ref), a Python exception
+// kernel cannot answer as Python would -- an unrepresentable input (an
+// unset body rate or velocity, a -2 ref), a Python exception
 // it would raise (math.cos of an infinity, a zero spin rate, the steering's
 // float division by zero or `x ** 2` overflow), a throw from a helper
 // (std::invalid_argument: Unrepresentable) -- is a REFUSAL (native App

@@ -294,9 +294,6 @@ void iids_unsend(int which);
 // {Object handle: iid} for any mapping of ship -> iid, built now.
 pyhelp::Ref iids_build(PyObject* ship_instances);
 
-// combat_player_handle(): the player's Object handle, -1 for none.
-std::int64_t player_handle();
-
 // A native driver's step-boundary part resolve (test_part_resolve_sites'
 // counts): the site counted, then the interpose hook "parts.resolve_stale"
 // when one is armed (fn(ships)), else the C sweep (part_slots.h
