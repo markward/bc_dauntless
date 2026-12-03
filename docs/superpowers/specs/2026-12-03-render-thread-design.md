@@ -343,3 +343,43 @@ The spike is built: `native/tools/render_thread_spike/`, behind `DAUNTLESS_BUILD
     - The draw is 2.66 ms, of which `space` is 1.59 and `bloom` 0.68.
     - The loop was pinned at 16.6 ms by `cef.pump`, at about 3.2 ticks a frame, so whole-frame numbers are not comparable with SIG-242. Stage 7 measures that.
   - Log: `~/Documents/dauntless-perf/rt8-publish-cs128-exterior-20261203-1912.log`.
+
+### Stage 5 (plan Tasks 9-10)
+
+- **Render thread:** owns the GL context, with strict one-frame pacing. Main waits in `main.wait_render` until the render thread has taken N+1. The thread wakes on a GPU-queue push. Failures surface as `RuntimeError("render thread: …")`; lifetime boundaries log rather than throw, so teardown still runs. Tests cover the resize mid-frame case (`DAUNTLESS_RENDER_TEST_RESIZE_AT`).
+- **Stress test** (`tests/host/test_render_thread_stress.py`, `DAUNTLESS_RENDER_CHECKSUM=1`):
+  - Scene: 10,000 threaded frames of 64-ship `combat_stress`, with 19 mission swaps and 19 load/destroy cycles.
+  - Clean run: 0 checksum mismatches.
+  - Mutation proofs:
+    - The draw aliasing main's live world: 1,966 mismatches in 2,000 frames.
+    - A no-clone `Cow::mutate`: 17 mismatches in 10,000 frames, all caught only by the after-draw recheck.
+- **ThreadSanitizer:** a separate `build-tsan` tree. The venv Python runs with the TSan runtime inserted.
+  - A 1,200-frame stress run gave 0 reports. The positive control (the aliasing mutation) gave 12.
+  - Python, CEF and the system GL are not instrumented.
+
+### Stage 7 measure (plan Task 13), 2026-12-03
+
+Perf register C-700..C-709 and SIG-262. Release, headless, muted, 1,500 frames, base `1e0a65a2f` against the tip `18d36a9fe`, two runs a side, interleaved.
+
+- **Every run is pinned at 16.6 ms** by `cef.pump` (perf register M-7), on both sides. So §8's first criterion (frame period below the baseline) cannot be read headless. The register's convention reads the CPU frame instead:
+
+  | Ships | Base CPU frame (`loop − cef.pump`) | Tip main busy (`loop − cef.pump − main.wait_render`) | Tip render busy |
+  |---|---|---|---|
+  | 128 | 8.40 / 7.52 ms | 5.88 / 5.95 ms | 3.68 / 3.35 ms |
+  | 256 | 12.58 / 12.48 ms | 8.72 / 8.69 ms | 4.81 / 4.71 ms |
+
+- **Main is the bound at both sizes.** The CPU cost of the threaded frame, max(main, render), falls about 25% at 128 ships and about 30% at 256.
+- **§8's second criterion** (frame period within 15% of max(main busy, render busy)) needs an uncapped frame. It is checked in Mark's live run, windowed with vsync off.
+- **Finding for B:** at 128 ships, every main-thread row is 15-50% slower per tick with the render thread running (`sim` 3.2 → 4.1-4.4 ms a tick), although the code is identical. This reads as contention from the second busy thread (inferred, not traced). It does not show at 256. Candidates: QoS and core placement of the two threads, shared cache. The net CPU frame still falls.
+- **`kCGLCEMPEngine`:** off is slower on both threads (main 6.4 / 7.0 ms, render 4.3 ms, at 128). It stays on (§6.12).
+
+### Windows / Linux consolidation branch: checklist
+
+- **Win32 modal move/resize loop.** `glfwPollEvents` blocks inside it.
+  - Main then stops publishing, and the render thread idles on its 1 ms wait. Nothing deadlocks, because no render-side wait depends on main.
+  - Check that the picture doesn't freeze for longer than it does today, and that `hand_over` resumes cleanly afterwards.
+- **Driver behaviour with the GL context current on a second thread.** Both Windows and Linux/Mesa: context unbind/rebind at `RenderThread` start and stop, `wglMakeCurrent` and `glXMakeCurrent` from the render thread, and swap from a non-main thread.
+- **Swap interval.** `set_fullscreen`'s swap interval goes through a packet request. Check it takes effect on the render thread on each driver.
+- **Lock points.** The `CGL-LOCK POINT` markers are macOS-only. Decide whether Windows or Linux need any lock around a resize.
+- **Tests to run on Linux:** the Task 0 spike (`DAUNTLESS_BUILD_SPIKES=ON`), and `tests/host/test_render_thread.py` (the platform smoke test, spec decision 4).
+- **CI:** none exists yet. When it does, run the render-thread tests threaded.
