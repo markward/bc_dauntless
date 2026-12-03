@@ -28,14 +28,16 @@ return early for an argument it ignores), then classified by reading each
 C function that ran.
 
 The instance: the combat_stress ship S when it is one, its phaser system
-SUB when that is one, else the first live instance of the class (exact type
-first) in the scene, which also holds the objects _extras makes.
+SUB when that is one, then S's other subsystems, else the first live
+instance of the class (exact type first), the objects this test made (the scene and _extras) before any an
+earlier test left alive. The method is taken from the instance's own MRO.
 """
 import gc
 import glob
 import os
 import re
 import threading
+import types
 
 import pytest
 
@@ -1165,29 +1167,51 @@ def test_every_type_method_is_in_refuses_or_allowlist():
     assert set(TYPE_ALLOWLIST.values()) <= {READ, PURE, QUEUED, RENDER, TIERC, NOOP, PYOBJ, GIL}
 
 
-def _class(name, method):
-    """The App class c_getters installed `method` on."""
-    for o in gc.get_objects():
-        if isinstance(o, type) and o.__name__ == name and method in o.__dict__:
-            return o
-    raise AssertionError("no class %s holds %s" % (name, method))
+def _owner(obj, cls_name, method):
+    """The class in type(obj)'s MRO named `cls_name` that holds the C method
+    `method` (c_getters installed it there), or None. Taken from the
+    instance's own MRO, so a class an earlier test reloaded (a second type
+    of the same name) is never paired with this scene's objects."""
+    for k in type(obj).__mro__:
+        if k.__name__ == cls_name:
+            m = k.__dict__.get(method)
+            if m is not None and not isinstance(m, types.FunctionType):
+                return k
+    return None
 
 
-def _instance(cls, env):
-    if isinstance(env["S"], cls):
-        return env["S"]
-    if isinstance(env["SUB"], cls):
-        return env["SUB"]
-    exact, sub = [], []
-    for o in gc.get_objects():
-        t = type(o)
-        if t is cls:
-            exact.append(o)
-        elif isinstance(o, cls):
-            sub.append(o)
-    found = exact + sub
-    assert found, "no live %s in the scene" % cls.__name__
-    return found[0]
+class _Pool:
+    """The live objects, the ones this test made first (an earlier test's
+    leftovers last), indexed by every class name in their MRO."""
+
+    def __init__(self, before):
+        self.by_name = {}
+        objs = gc.get_objects()
+        for o in [o for o in objs if id(o) not in before] + [o for o in objs if id(o) in before]:
+            try:
+                mro = type(o).__mro__
+            except Exception:                     # noqa: BLE001 (an odd proxy)
+                continue
+            for k in mro:
+                self.by_name.setdefault(k.__name__, []).append(o)
+
+    def pick(self, cls_name, method, anchors):
+        """(class, instance): the first of `anchors` (S, its phaser system
+        SUB, then S's other subsystems) that is one, else the first object
+        of the class (exact type first)."""
+        for o in anchors:
+            k = _owner(o, cls_name, method)
+            if k is not None:
+                return k, o
+        cands = self.by_name.get(cls_name, [])
+        for exact in (True, False):
+            for o in cands:
+                if exact and type(o).__name__ != cls_name:
+                    continue
+                k = _owner(o, cls_name, method)
+                if k is not None:
+                    return k, o
+        raise AssertionError("no live %s holding %s in the scene" % (cls_name, method))
 
 
 def _extras(ship):
@@ -1207,6 +1231,7 @@ def test_every_proven_type_method_refuses_off_the_main_thread(monkeypatch):
     from engine.appc.math import TGMatrix3, TGPoint3
     from tests.helpers import k1_fight as k1d
     from tests.helpers import main_thread
+    before = {id(o) for o in gc.get_objects()}
     with monkeypatch.context() as mp:
         scene, _loop = k1d._loop_setup(mp, k1d.ON)
         ship = scene.ships[1]
@@ -1230,6 +1255,18 @@ def test_every_proven_type_method_refuses_off_the_main_thread(monkeypatch):
         by_key = {"PreprocessingAI.GetPreprocessingInstance": App.PreprocessingAI_Create(ship, "pp"),
                   "SensorSubsystem.probes": sensors}
 
+        pool = _Pool(before)
+        # S's own subsystems before any other ship's: a writer like
+        # CycleAmmoType writes only for a system with two ammo types, which
+        # S's torpedo system has; another ship's need not.
+        anchors = [ship, env["SUB"]] + [
+            x for x in (ship.GetTorpedoSystem(), tube, ship.GetHull(), ship.GetSensorSubsystem(),
+                        ship.GetShields(), ship.GetImpulseEngineSubsystem(),
+                        ship.GetWarpEngineSubsystem(), ship.GetPowerSubsystem(),
+                        ship.GetRepairSubsystem(), ship.GetTractorBeamSystem(),
+                        ship.GetCloakingSubsystem())
+            if x is not None]
+
         def resolve(v):
             return env[v.name] if isinstance(v, _Obj) else v
 
@@ -1244,9 +1281,11 @@ def test_every_proven_type_method_refuses_off_the_main_thread(monkeypatch):
                 for _ in range(30):
                     _loop.tick()
                 by_key[late] = ship.GetAI()
-            cls = _class(cls_name, name)
-            inst = (by_key[key] if key in by_key else
-                    tube if cls_name == "TorpedoTube" else _instance(cls, env))
+            if key in by_key or cls_name == "TorpedoTube":
+                inst = by_key[key] if key in by_key else tube
+                cls = _owner(inst, cls_name, name)
+            else:
+                cls, inst = pool.pick(cls_name, name, anchors)
             args = tuple(resolve(a) for a in shape)
             _h.test_set_main_ident(other)
             try:
@@ -1260,5 +1299,5 @@ def test_every_proven_type_method_refuses_off_the_main_thread(monkeypatch):
             finally:
                 _h.test_set_main_ident(None)
         sensors.probes()                    # the dead id pruned, on the main thread
-        del keep
-        assert failed == []
+        del keep, pool
+        assert failed == [], "\n".join("%s: %s" % f for f in failed)
