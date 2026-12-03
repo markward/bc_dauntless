@@ -97,6 +97,8 @@
 #include "k1_session_bindings.h"
 #include "kernel_bindings.h"
 #include "render_host_state.h"
+#include "host_globals.h"
+#include "frame_prepare.h"
 #include "field_strength_bindings.h"
 #include "preprocessor_entry_bindings.h"
 #include "transform_bindings.h"
@@ -288,6 +290,9 @@ static std::string g_frame_png_path;
 
 namespace py = pybind11;
 
+// The globals frame_prepare.cc shares (host_globals.h), seen unqualified here.
+using namespace dauntless::host::globals;
+
 // Toggle for the HDR resolve pass. Defined in frame.cc (librenderer).
 // Forward-declared here (before the anonymous namespace) so frame() inside
 // the anonymous namespace can call dauntless_hdr::enabled().
@@ -373,7 +378,6 @@ namespace dauntless_ambient_gradient {
 
 namespace {
 
-std::unique_ptr<renderer::Window> g_window;
 }  // namespace
 // (Outside the anonymous namespace since Task 3 slice 3.12: the render feed
 // bindings read it, render_host_state.h.)
@@ -388,7 +392,6 @@ renderer::SeveranceJobs g_severance_jobs;
 // every Space-pass instance's double translation before narrowing to the
 // float matrix the passes read (World::resolve_render_space). Pushed from
 // Python via set_render_origin; (0,0,0) = render space IS view space.
-glm::dvec3 g_render_origin{0.0};
 
 // What to add to a point computed from `inst.world` (RENDER space) to put it
 // back in VIEW space: the origin that world was last resolved against, for a
@@ -400,7 +403,6 @@ glm::dvec3 view_offset_of(const scenegraph::Instance& inst) {
                                                 : glm::dvec3(0.0);
 }
 
-scenegraph::Camera g_camera;
 renderer::Lighting g_lighting;
 // Separate lighting state for the bridge pass. Populated by the Python
 // host loop via set_bridge_lighting() each tick, mirroring the space
@@ -467,44 +469,32 @@ std::unique_ptr<renderer::DustPass> g_dust_pass;
 // Minor rocks (docs/superpowers/specs/2026-10-01-minor-rocks-design.md). The
 // field is pure CPU state stepped in frame()'s xform_sync block; the pass owns
 // GL (VAOs, instance buffer) and lives with the context like the other passes.
-renderer::minors::MinorField g_minor_field;
 std::unique_ptr<renderer::MinorPass> g_minor_pass;
-bool g_minors_enabled = true;
-std::optional<scenegraph::InstanceId> g_minor_player;
 // What the last frame actually drew, summed over every target that drew
 // minors (main view, or the bridge viewscreen RTT). Zeroed each frame.
-int g_minor_draw_calls = 0;
-int g_minor_drawn = 0;
 // Reused per-target bins: each drawn target re-bins the field against its own
 // camera and height (MinorField::build_bins), never the step's g_camera bins.
 std::vector<renderer::minors::Bin> g_minor_target_bins;
 // Model-space hull AABB per model handle, for the player's contact box.
 // compute_model_aabb walks every vertex, so it runs once per handle; cleared
 // with the handles (reset_frame_state) because handles are reissued.
-std::unordered_map<std::uint64_t, renderer::Aabb> g_minor_player_aabbs;
 // Far tier (docs/superpowers/specs/2026-10-01-far-tier-design.md). The field
 // is pure CPU state, built per DRAWN camera in render_space_geometry (main
 // view or viewscreen RTT); the pass owns GL (atlases, VAOs) like g_minor_pass.
-renderer::far::FarField g_far_field;
 std::unique_ptr<renderer::FarPass> g_far_pass;
 // Atlas paths by catalogue index (far_set_catalogue). Like the FarField's
 // catalogue they outlive a session -- not mission content -- and init() hands
 // them to each new FarPass, so a catalogue pushed with the host down draws.
 std::vector<std::pair<std::string, std::string>> g_far_atlas_paths;
-bool g_far_enabled = true;
 // Rock-field puffs: soft lit billboards placed by the field density,
 // drawn in the MSAA pass after every opaque writer.
 bool g_rock_puffs_enabled = true;
 renderer::rockfield::PuffField g_puff_field;
-int g_rock_puffs_drawn = 0;
 // Rock-field speck band (2026-10-04): the near
 // band's large rocks past their billboard edge as GPU-faded specks.
-bool g_rock_specks_enabled = true;
-renderer::rockfield::SpeckBand g_speck_band;
 // The SpeckBand::version() last uploaded: a swap or a clear() moves the
 // band's version, so a cleared band uploads (and draws) nothing at once.
 std::uint64_t g_speck_uploaded_version = 0;
-int g_rock_specks_drawn = 0;        // instances submitted (GPU culls/fades them)
 // The last camera's build; reused across cameras so the vectors keep their
 // capacity. Its specks and g_minor_specks draw in ONE render_specks call.
 renderer::far::FarOutput g_far_out;
@@ -515,18 +505,13 @@ std::vector<renderer::SpeckGpu> g_far_speck_staging;
 // so a stale fade can never hide its mesh.
 std::vector<std::uint64_t> g_far_flagged_keys;
 // What the last frame built and drew, summed over its drawn cameras.
-int g_far_impostors = 0;
-int g_far_specks = 0;
-int g_far_draw_calls = 0;
 // The last frame's shadow-caster load (frame profiler `hulls:` line); the
 // opaque half lives on g_submitter (opaque_stats), reset beside this.
-renderer::HullDrawStats g_shadow_hull_stats;
 // Rock fields near band (docs/superpowers/specs/2026-10-02-rock-fields-design.md).
 // Pure CPU state streamed + stepped in frame()'s xform_sync block around the
 // player (or the main camera), built per DRAWN camera in render_space_geometry
 // and drawn through g_minor_pass (meshes) and g_far_pass (billboards). Gated
 // on g_far_enabled with the rest of the far tier.
-renderer::rockfield::NearField g_near_field;
 renderer::rockfield::NearOutput g_near_out;
 // What NearField was last handed (far_set_catalogue), and each list slot's
 // fragment (lod0/lod1 handles + bound) for the near FragmentLookup. Model
@@ -535,16 +520,11 @@ renderer::rockfield::NearCatalogue g_near_catalogue;
 std::vector<renderer::minors::Fragment> g_near_small_frags;
 std::vector<renderer::minors::Fragment> g_near_large_frags;
 // > 0: the player's LARGE-rock contact box half extents x this (shields up).
-float g_near_shield_inflate = 0.0f;
 // The near band's own contact player (rockfield_set_player, pushed every
 // frame by far_tier.reconcile). Its own, not the minors' g_minor_player:
 // that one is pushed only while Minor Rocks is on and has a catalogue, and
 // scenery collisions must not hang off the minors toggle.
-std::optional<scenegraph::InstanceId> g_near_player;
 // What the last frame built, summed over its drawn cameras.
-int g_near_meshes = 0;
-int g_near_billboards = 0;   // solid/dithered + translucent
-int g_near_fading = 0;       // translucent (rock fade): drawn in rock.fade.draw
 std::vector<renderer::NebulaVolume> g_nebulae;
 std::vector<renderer::NebulaWakePoint> g_nebula_wake;   // world pos, faded strength, pod size
 std::unique_ptr<renderer::NebulaPass> g_nebula_pass;
@@ -653,14 +633,12 @@ std::unique_ptr<renderer::StarMapPass>       g_starmap_pass;
 // "Hologram-only" frame mode: when on (set by the Ship Property Viewer while
 // open), frame() clears to g_hologram_bg and skips both the space scene and the
 // bridge pass, drawing only the hologram + subsystem pins.
-bool      g_hologram_only_mode = false;
 glm::vec3 g_hologram_bg{0.0f, 0.0f, 0.0f};
 // Ship Property Viewer render mode: when true, the inspected ship is drawn with
 // its real hull textures (full opaque lighting) instead of the Fresnel
 // hologram. Default false = hologram. Only consulted while g_hologram_ship is
 // active (i.e. the viewer is open).
 bool      g_spv_hull_mode = false;
-std::unique_ptr<renderer::BridgePass>      g_bridge_pass;
 std::unique_ptr<renderer::HdrTarget>       g_hdr_target;
 // Multisample target for the opaque space pass. Constructed unconditionally
 // but allocates NO GL objects until resize() is called with samples >= 2,
@@ -726,15 +704,11 @@ bool g_smaa_enabled = true;   // post-process SMAA 1x; default on. Set by smaa_s
 // the stock path: no multisample target is allocated and no blit occurs.
 // Set by msaa_set_samples; clamped against GL_MAX_SAMPLES at apply time.
 int g_msaa_samples = 0;
-double g_prev_frame_time_seconds = 0.0;
-float g_decal_game_time = 0.0f;  // game-time secs for decal ember; set by damage_decals_tick
 
 // Bridge pass state. Camera is set from Python via set_bridge_camera each
 // tick when bridge mode is active. The pass renders after the dust pass;
 // see frame().
 scenegraph::Camera g_bridge_camera;
-bool g_bridge_pass_enabled = false;
-bool g_viewscreen_enabled = false;
 
 // The viewscreen render-to-texture feed (16:9) is sized each frame to the
 // viewscreen mesh's on-screen pixel height (renderer/viewscreen_rtt_size.h),
@@ -746,8 +720,6 @@ std::optional<std::pair<unsigned long long, renderer::Aabb>> g_viewscreen_aabb;
 
 // Active comm source: when set, frame() renders this comm set from the given
 // camera into the viewscreen RTT instead of the forward space feed.
-struct CommSource { bool active = false; std::uint32_t set_id = 0; scenegraph::Camera cam; };
-CommSource g_comm_source;
 
 // Active scene source: when set (and no comm source is active), frame() renders
 // the main exterior scene from this camera into the viewscreen RTT instead of
@@ -809,11 +781,9 @@ std::vector<LoadedModel> g_loaded_models;  // index = our public ModelHandle - 1
 // Bridge-node animation store: the active non-skinned node clips (doors, chairs).
 // A SET per instance, merged on sample — doors and chairs animate the same bridge
 // node hierarchy and BC never arbitrates between them.
-renderer::BridgeNodeAnimStore g_bridge_node_anims;
 
 // The store is keyed by InstanceId::index (it must not depend on scenegraph, so it
 // stays GL-free and unit-testable). World lookups need the full id, so keep it here.
-std::unordered_map<std::uint32_t, scenegraph::InstanceId> g_bridge_node_ids;
 
 // get_instance_head_center's memo. Keyed by model handle, which init() and
 // shutdown() reissue, so both clear it beside g_loaded_models.
@@ -821,10 +791,14 @@ renderer::HeadCenterCache g_head_center_cache;
 
 // Resolve a model handle to its loaded asset (or nullptr). File-scope so both
 // frame()'s draw lookup and the get_instance_bounds binding share one path.
-const assets::Model* resolve_model(scenegraph::ModelHandle h) {
+}  // namespace
+// Outside the anonymous namespace: prepare_frame (frame_prepare.cc) resolves
+// models through it. Declared in host_globals.h.
+const assets::Model* dauntless::host::globals::resolve_model(scenegraph::ModelHandle h) {
     if (h == 0 || h > g_loaded_models.size()) return nullptr;
     return g_loaded_models[h - 1].handle.get();
 }
+namespace {
 
 // The pose every gameplay point query reads (native motion phase 3a): the
 // SIM pose, composed from the live transform store through the instance's
@@ -1154,7 +1128,6 @@ std::unique_ptr<renderer::Pipeline> g_pipeline;
 // which calls glDeleteTextures on the white-fallback texture — runs from
 // shutdown() while the GL context is still alive, not from process-exit
 // static destruction order which would run after the Window is gone.
-std::unique_ptr<renderer::FrameSubmitter> g_submitter;
 
 // Parse one Python decal entry -- a 7-sequence (shape, origin3, u_axis3,
 // v_axis3, normal3, depth, mask_path), exactly `hull_decals.DecalSpec` --
@@ -1711,73 +1684,6 @@ bool should_close() {
     return !g_window || g_window->should_close();
 }
 
-// Sample active bridge-node clips into each instance's node_overrides.
-// Called once per frame() after update_animations so skinned characters
-// and non-skinned bridge geometry are both up to date before any draw pass.
-void update_bridge_node_anims(double now) {
-    for (std::uint32_t index : g_bridge_node_anims.instances()) {
-        auto id_it = g_bridge_node_ids.find(index);
-        if (id_it == g_bridge_node_ids.end()) { g_bridge_node_anims.stop(index); continue; }
-        scenegraph::Instance* inst = g_world.get(id_it->second);
-        if (!inst) {                                  // instance destroyed
-            g_bridge_node_anims.stop(index);
-            g_bridge_node_ids.erase(id_it);
-            continue;
-        }
-        const assets::Model* m = resolve_model(inst->model_handle);
-        if (!m) continue;
-        inst->node_overrides = g_bridge_node_anims.sample(index, *m, now);
-    }
-}
-
-// Recompose the world matrix of every store-bound instance from the transform
-// store. Run once at the top of frame(), before anything reads inst->world, so
-// a bound object's position/rotation never has to cross into Python and back
-// as sixteen floats.
-//
-// Unbound instances (xform_index < 0) are untouched: they keep whatever
-// set_world_transform last pushed. A stale handle (the object was collected
-// but its render instance outlived it) unbinds itself and freezes on its last
-// matrix rather than reading whatever object recycled the slot.
-//
-// The Transform& from at() is used immediately and never retained — the
-// store's backing vector reallocates on growth.
-void sync_instance_transforms_from_store() {
-    dauntless::TransformStore& store = dauntless::transform_store();
-    g_world.for_each_alive([&store](scenegraph::Instance& inst) {
-        if (inst.xform_index < 0) return;
-        const auto index = static_cast<std::uint32_t>(inst.xform_index);
-        if (!store.valid(index, inst.xform_generation)) {
-            inst.xform_index = -1;
-            return;
-        }
-        // The translation stays DOUBLE here; it is narrowed only after the
-        // render origin is subtracted (resolve_render_space, below).
-        dauntless::compose_world_linear_translation(
-            store.at(index), inst.xform_scale, inst.world_linear,
-            inst.world_translation_d);
-    });
-}
-
-// A player's contact box for this frame, or nullopt when there is no
-// player, its instance is gone, or its model is unresolved. The hull AABB
-// cache is per model handle, shared by the minors' and the near band's player.
-std::optional<renderer::minors::PlayerBox> player_box_of(
-        const std::optional<scenegraph::InstanceId>& player) {
-    if (!player) return std::nullopt;
-    const scenegraph::Instance* inst = g_world.get(*player);
-    if (inst == nullptr) return std::nullopt;
-    auto it = g_minor_player_aabbs.find(inst->model_handle);
-    if (it == g_minor_player_aabbs.end()) {
-        const assets::Model* m = resolve_model(inst->model_handle);
-        if (m == nullptr) return std::nullopt;
-        it = g_minor_player_aabbs.emplace(inst->model_handle,
-                                          renderer::compute_model_aabb(*m)).first;
-    }
-    return renderer::minors::PlayerBox{inst->world, it->second.center,
-                                       it->second.half_extents};
-}
-
 // The viewscreen feed height wanted this frame: the viewscreen mesh's
 // on-screen footprint through the bridge camera at fw x fh. nullopt when no
 // viewscreen mesh is drawn or none of it is on screen, so the sizer keeps
@@ -1811,53 +1717,6 @@ std::optional<int> viewscreen_wanted_height(int fw, int fh) {
     return renderer::viewscreen_rtt::height_for_extent(*px);
 }
 
-// One MinorField step for frame(). Instance anchors are keyed
-// (index<<32)|generation and resolve to the instance's RENDER-space origin.
-void step_minor_field(float viewport_h) {
-    renderer::minors::StepInput in;
-    in.game_time = g_decal_game_time;
-    in.render_origin = g_world.render_origin();
-    in.view = g_camera.view_matrix();
-    in.proj = g_camera.proj_matrix();
-    in.viewport_h = viewport_h;
-    in.anchor_of = [](std::uint64_t key, glm::vec3& out) {
-        const scenegraph::InstanceId id{static_cast<std::uint32_t>(key >> 32),
-                                        static_cast<std::uint32_t>(key & 0xffffffffu)};
-        const scenegraph::Instance* inst = g_world.get(id);
-        if (inst == nullptr) return false;
-        out = glm::vec3(inst->world[3]);
-        return true;
-    };
-    in.player = player_box_of(g_minor_player);
-    // A player that vanished this frame must not be swept from its last pose
-    // when it (or a successor) reappears.
-    if (!in.player) g_minor_field.reset_player();
-    g_minor_field.step(in);
-}
-
-// Near band: stream around its own player's contact box (else the main
-// camera eye), then step its contacts against that box. System = render
-// origin + render position + the far frame's anchor. A player that vanished is not swept from its last pose
-// (NearField::step resets the sweep on an unset player).
-void step_near_field() {
-    const auto player = player_box_of(g_near_player);
-    const glm::dvec3 to_sys = g_world.render_origin() + g_far_field.anchor();
-    const glm::dvec3 centre_render = player
-        ? glm::dvec3(player->world * glm::vec4(player->center_mu, 1.0f))
-        : glm::dvec3(g_camera.eye);
-    g_near_field.stream(centre_render + to_sys);
-    if (g_rock_specks_enabled)
-        g_speck_band.stream(centre_render + to_sys, g_near_field.dials().dash_collapse_step_gu);
-    renderer::rockfield::NearStepInput in;
-    in.game_time = g_decal_game_time;
-    in.render_origin = g_world.render_origin();
-    in.anchor_sys = g_far_field.anchor();
-    in.player = player;
-    in.shield_inflate = g_near_shield_inflate;
-    in.minor_dials = g_minor_field.dials();
-    g_near_field.step(in);
-}
-
 // The near band's bins: slot = index into the catalogue's class list.
 const renderer::minors::Fragment* near_fragment(int family, int slot) {
     const auto* frags = family == renderer::rockfield::kNearSmallFamily ? &g_near_small_frags
@@ -1879,8 +1738,16 @@ void frame() {
     renderer::frame_timer().begin_frame();
     DAUNTLESS_FRAME_SCOPE("frame");
 
-    int fw = 0, fh = 0;
-    g_window->framebuffer_size(&fw, &fh);
+    // Main-side CPU work (spec 6.5): transforms, render space, attached
+    // lights, stat zeroing, minor / near rock steps, animation. No GL.
+    dauntless::host::PreparedFrame prepared;
+    {
+        DAUNTLESS_FRAME_SCOPE("prepare");
+        prepared = dauntless::host::prepare_frame();
+    }
+    const int fw = prepared.fb_w, fh = prepared.fb_h;
+    const double now = prepared.now;
+    const float dt = prepared.dt;
 
     // Route 3D scene into the HDR target. resize() is a no-op when unchanged.
     // Hologram-only mode (Ship Property Viewer open): clear to a solid colour
@@ -1890,79 +1757,8 @@ void frame() {
 
     auto lookup = resolve_model;
 
-    const double now = renderer::render_now();
-    const float  dt  = static_cast<float>(now - g_prev_frame_time_seconds);
-    g_prev_frame_time_seconds = now;
-
-    {
-        // Store-bound instances first: everything below (animation, culling,
-        // every draw pass) reads inst->world.
-        DAUNTLESS_FRAME_SCOPE("xform_sync");
-        sync_instance_transforms_from_store();
-        // The floating render origin's one per-frame narrowing: every alive
-        // instance's float `world` = [linear | float(translation_d - origin)]
-        // (origin zero off the Space pass). Follows the sweep, which fills the
-        // double translations; everything below reads the RENDER-space
-        // inst->world it produces.
-        g_world.resolve_render_space(g_render_origin);
-        // Attached dynamic lights resolve through the SAME inst->world the
-        // hull draws with this frame. Must follow the sweep + resolve
-        // (store-bound ships) and every set_world_transform push
-        // (interpolated ships, which landed before frame() was entered).
-        renderer::resolve_attached_dynamic_lights(g_world, g_dynamic_lights);
-        // Minor rocks step against the same RENDER-space inst->world the
-        // hulls draw with: Instance anchors and the player's contact box.
-        g_minor_draw_calls = 0;   // the draws below add to these, if they run
-        g_minor_drawn = 0;
-        g_far_impostors = 0;      // likewise the far tier's per-camera builds
-        g_far_specks = 0;
-        g_far_draw_calls = 0;
-        g_shadow_hull_stats = renderer::HullDrawStats{};
-        if (g_submitter) g_submitter->reset_opaque_stats();
-        if (g_submitter) g_submitter->reset_blended_stats();
-        g_near_meshes = 0;
-        g_near_billboards = 0;
-        g_near_fading = 0;
-        g_rock_specks_drawn = 0;
-        g_rock_puffs_drawn = 0;
-        if (g_minors_enabled) {
-            DAUNTLESS_FRAME_SCOPE("space.minors.step");
-            step_minor_field(static_cast<float>(fh));
-        }
-        if (g_far_enabled) {
-            DAUNTLESS_FRAME_SCOPE("rock.near.stream");
-            step_near_field();
-        }
-    }
-
     const bool bridge_active = !viewer_mode && g_bridge_pass_enabled && g_bridge_pass;
     const bool viewscreen_on = bridge_active && g_viewscreen_enabled;
-
-    {
-        DAUNTLESS_FRAME_SCOPE("anim");
-        g_world.propagate();
-        // SP2: rebuild each animated instance's bone palette for this frame BEFORE
-        // anything consumes it (the space skinned draw and the bridge pass). Shares
-        // the `now` wall clock with draw_model / flip controllers.
-        //
-        // Only for instances a pass draws THIS frame: in the exterior view the
-        // crew and every realized comm set's faces are not drawn, and re-posing
-        // them cost a flat ~1.5 ms a frame (Debug). The draws below must stay in
-        // step with these flags: the bridge pass runs iff bridge_active, a comm
-        // set only through the viewscreen's comm feed.
-        renderer::DrawnPasses drawn;
-        drawn.bridge = bridge_active;
-        drawn.comm = viewscreen_on && g_comm_source.active;
-        drawn.comm_set_id = g_comm_source.set_id;
-        {
-            DAUNTLESS_FRAME_SCOPE("anim.skin");
-            renderer::update_animations(g_world, lookup, now, drawn);
-        }
-        {
-            DAUNTLESS_FRAME_SCOPE("anim.node_clips");
-            update_bridge_node_anims(now);
-        }
-    }
 
     // ── Cubemap sky bake (static-per-system) ───────────────────────────────
     // The map-driven procedural sky is fixed per vantage; bake it once into a
@@ -4839,7 +4635,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // read permanently false there and silently no-op every caller.
     m.def("_test_only_sync_instance_transforms",
           []() {
-              sync_instance_transforms_from_store();
+              dauntless::host::sync_instance_transforms_from_store();
               g_world.resolve_render_space(g_render_origin);
           },
           "Test hook: run the per-frame store->instance sweep (and the render "

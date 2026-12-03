@@ -64,7 +64,8 @@ SPLIT = ("host_bindings.cc", "geometry_type_bindings.cc", "geometry_type_binding
          "effect_queue_bindings.cc", "effect_queue_bindings.h",
          "step_scan_bindings.cc", "step_scan_bindings.h",
          "k4_eligibility_bindings.cc", "k4_eligibility_bindings.h",
-         "compute_release_bindings.cc", "compute_release_bindings.h")
+         "compute_release_bindings.cc", "compute_release_bindings.h",
+         "frame_prepare.cc", "frame_prepare.h", "host_globals.cc", "host_globals.h")
 
 #: The line that starts each file in text(); a // comment, so every C
 #: scanner blanks it.
