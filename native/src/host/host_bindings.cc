@@ -99,6 +99,8 @@
 #include "render_host_state.h"
 #include "host_globals.h"
 #include "frame_prepare.h"
+#include "publish.h"
+#include "publish_core.h"
 #include "field_strength_bindings.h"
 #include "preprocessor_entry_bindings.h"
 #include "transform_bindings.h"
@@ -772,6 +774,44 @@ renderer::HeadCenterCache g_head_center_cache;
 const assets::Model* dauntless::host::globals::resolve_model(scenegraph::ModelHandle h) {
     if (h == 0 || h > g_loaded_models.size()) return nullptr;
     return g_loaded_models[h - 1].handle.get();
+}
+// Declared in host_globals.h; build_packet's inputs (publish.cc).
+dauntless::host::PacketSources dauntless::host::globals::packet_sources() {
+    return dauntless::host::PacketSources{
+        .world = g_world,
+        // The storage resolve_model reads, by shared ownership.
+        .model_of = [](scenegraph::ModelHandle h) -> std::shared_ptr<const assets::Model> {
+            if (h == 0 || h > g_loaded_models.size()) return nullptr;
+            return g_loaded_models[h - 1].handle;
+        },
+        .camera = g_camera,
+        .bridge_camera = g_bridge_camera,
+        .dof = dauntless_dof::params(),
+        .suns = g_suns,
+        .dust_planets = g_dust_planets,
+        .nebulae = g_nebulae,
+        .nebula_wake = g_nebula_wake,
+        .nebula_godrays = g_nebula_godrays,
+        .hull_discharges = g_hull_discharges,
+        .lens_flares = g_lens_flares,
+        .backdrops = g_backdrops,
+        .dynamic_lights = g_dynamic_lights,
+        .particle_emitters = g_particle_emitters,
+        .torpedoes = g_torpedoes,
+        .phaser_beams = g_phaser_beams,
+        .tractor_beams = g_tractor_beams,
+        .shockwaves = g_shockwaves,
+        .warp_in_flashes = g_warp_in_flashes,
+        .hit_vfx = g_hit_vfx,
+        .cloak_ships = g_cloak_ships,
+        .running_lights = g_running_lights,
+        .spv_overlay_beams = g_spv_overlay_beams,
+        .subsystem_pins = g_subsystem_pins,
+        .debug_cylinders = g_debug_cylinders,
+        .debug_boxes = g_debug_boxes,
+        .debug_spheres = g_debug_spheres,
+        .debug_cones = g_debug_cones,
+    };
 }
 namespace {
 
@@ -1729,9 +1769,10 @@ void frame() {
 
     // GPU resource queue (spec 2026-12-03-render-thread §6.4): first make the
     // GL objects for everything loaded since the last frame, and free what
-    // the frames before this one no longer draw. Then this frame is "packet"
-    // `packet`: a delete handed over while it draws waits for it to retire.
-    // One thread for now, so publish and retire bracket the draw here.
+    // the frames before this one no longer draw. This frame's packet is then
+    // published (below, after prepare): a delete handed over while it draws
+    // waits for it to retire. One thread for now, so publish and retire
+    // bracket the draw here.
     renderer::gpu_queue().drain();
     // State main-side bindings stored for the GL thread (spec §4): the far
     // pass's catalogue / prefetch / upload-budget requests, and a system
@@ -1739,13 +1780,6 @@ void frame() {
     // applies, but a clear must free the textures when nothing draws).
     if (g_far_pass) g_far_pass->apply_requests();
     if (g_system_nebula_pass) g_system_nebula_pass->apply_pending();
-    static std::uint64_t s_packet_serial = 0;
-    const std::uint64_t packet = ++s_packet_serial;
-    renderer::gpu_queue().note_published(packet);
-    struct RetireOnExit {
-        std::uint64_t serial;
-        ~RetireOnExit() { renderer::gpu_queue().note_retired(serial); }
-    } retire_on_exit{packet};
 
     // Main-side CPU work (spec 6.5): transforms, render space, attached
     // lights, stat zeroing, minor / near rock steps, animation. No GL.
@@ -1754,6 +1788,21 @@ void frame() {
         DAUNTLESS_FRAME_SCOPE("prepare");
         prepared = dauntless::host::prepare_frame();
     }
+    // This frame's packet (spec 6.3; publish.h): its serial brackets the
+    // draw, so a GPU free handed over while it draws waits for it to retire.
+    // The draw below still reads the feeds until Task 6 switches it to the
+    // packet, so the moved vectors go straight back.
+    std::unique_ptr<renderer::FramePacket> pkt;
+    {
+        DAUNTLESS_FRAME_SCOPE("publish");
+        pkt = dauntless::host::build_packet(prepared);
+        dauntless::host::return_moved_feeds(*pkt);
+    }
+    renderer::gpu_queue().note_published(pkt->serial);
+    struct RetireOnExit {
+        std::uint64_t serial;
+        ~RetireOnExit() { renderer::gpu_queue().note_retired(serial); }
+    } retire_on_exit{pkt->serial};
     const int fw = prepared.fb_w, fh = prepared.fb_h;
     const double now = prepared.now;
     const float dt = prepared.dt;

@@ -101,6 +101,12 @@ public:
             if (slots_[i].alive) fn(slots_[i].instance);
         }
     }
+    template <typename Fn>
+    void for_each_alive(Fn&& fn) const {
+        for (std::size_t i = 0; i < slots_.size(); ++i) {
+            if (slots_[i].alive) fn(slots_[i].instance);
+        }
+    }
 
 private:
     struct Slot {

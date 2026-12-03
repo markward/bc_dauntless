@@ -18,6 +18,7 @@ add_executable(host_tests
     gil_guard_test.cc
     render_reconcile_test.cc
     method_table_link_test.cc
+    frame_packet_test.cc
 )
 target_link_libraries(host_tests
     PRIVATE

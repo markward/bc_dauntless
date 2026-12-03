@@ -27,6 +27,7 @@
 #include <scenegraph/world.h>
 
 namespace assets { struct Model; }
+namespace dauntless::host { struct PacketSources; }
 
 namespace dauntless::host::globals {
 
@@ -79,5 +80,9 @@ extern std::unordered_map<std::uint32_t, scenegraph::InstanceId> g_bridge_node_i
 
 // A model handle's loaded asset, or nullptr (host_bindings.cc).
 const assets::Model* resolve_model(scenegraph::ModelHandle h);
+
+// The main-side state a frame packet is built from (publish_core.h), as
+// references to the host's globals (host_bindings.cc, which owns most).
+PacketSources packet_sources();
 
 }  // namespace dauntless::host::globals
