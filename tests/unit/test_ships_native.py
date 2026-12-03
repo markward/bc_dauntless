@@ -434,3 +434,60 @@ def test_a_lock_that_is_no_subsystem_is_dropped_by_any_ship_target():
         assert hunter.GetTargetSubsystem() is None
     finally:
         App.g_kSetManager.DeleteSet("RetargetForeignSet")
+
+
+def test_a_lock_on_a_parentless_subsystem_in_the_new_targets_slot_is_kept():
+    """Mark 2026-12-03 ("parent first"): a subsystem with no parent ship
+    belongs to the ship whose slot holds it (a RockClass_Create rock's
+    hull: ship_set_slot, no attach). SetTarget to that ship keeps the lock;
+    a ship that does not hold it still drops it."""
+    from engine.appc.subsystems import HullSubsystem
+    from engine.rocks.rock import RockClass_Create
+    s = _retarget_scene("RetargetSlotSet")
+    hunter, a = s["Hunter"], s["A"]
+    hull = HullSubsystem("Loose Hull")
+    _h.ship_set_slot(a, _h.SHIP_SLOT_HULL, hull)
+    rock = RockClass_Create(2.0, name="Slot Rock")
+    App.g_kSetManager.GetSet("RetargetSlotSet").AddObjectToSet(rock,
+                                                               "Slot Rock")
+    try:
+        assert hull.GetParentShip() is None and a.GetHull() is hull
+        hunter.SetTarget("B")
+        hunter.SetTargetSubsystem(hull)
+        hunter.SetTarget("A")
+        assert hunter.GetTargetSubsystem() is hull
+        hunter.SetTarget("B")
+        assert hunter.GetTargetSubsystem() is None
+        rock_hull = rock.GetHull()
+        assert rock_hull.GetParentShip() is None
+        hunter.SetTargetSubsystem(rock_hull)
+        hunter.SetTarget(rock)
+        assert hunter.GetTargetSubsystem() is rock_hull
+    finally:
+        App.g_kSetManager.DeleteSet("RetargetSlotSet")
+
+
+def test_a_parentless_lock_asks_no_other_target_for_its_subsystems():
+    """A target that is no ShipClass (a planet) is never asked
+    GetSubsystems() by SetTarget: a parentless lock is dropped, as before
+    the shared rule."""
+    from engine.appc.planet import Planet_Create
+    from engine.appc.subsystems import HullSubsystem
+    s = _retarget_scene("RetargetPlanetSet")
+    hunter, a = s["Hunter"], s["A"]
+    hull = HullSubsystem("Loose Hull")
+    _h.ship_set_slot(a, _h.SHIP_SLOT_HULL, hull)
+    planet = Planet_Create(170.0, "")
+    App.g_kSetManager.GetSet("RetargetPlanetSet").AddObjectToSet(planet,
+                                                                 "Planet")
+    asked = []
+    planet.GetSubsystems = lambda: asked.append(1) or [hull]
+    try:
+        hunter.SetTarget("A")
+        hunter.SetTargetSubsystem(hull)
+        hunter.SetTarget(planet)
+        assert hunter.GetTarget() is planet
+        assert hunter.GetTargetSubsystem() is None
+        assert asked == []
+    finally:
+        App.g_kSetManager.DeleteSet("RetargetPlanetSet")

@@ -137,6 +137,17 @@ int detach_ai(PyObject* ship);
 // order push, the warp slot's arriving flag) and no attach (a rock's hull,
 // SetupProperties' pass 3). 0, or -1.
 int write_slot(PyObject* ship, int i, PyObject* value);
+// THE LOCK-OWNERSHIP RULE (Mark 2026-12-03, "parent first"), shared by
+// SetTarget's foreign-lock drop and the FireScript sync's
+// _subsystem_belongs_to (fire_script_bindings.cc): `sub`, a ShipSubsystem,
+// belongs to `target` when its parent climb (GetParentShip: the field,
+// else the climb) reaches it. Only a subsystem with NO parent ship is
+// asked for by slot: a ShipClass target's 12 slots, every one read and
+// then compared as `in` does; any other target's GetSubsystems() only when
+// `ask_other` (else it is not the target's). A slot read, the compare or
+// that call raising an Exception reads "no"; anything else propagates.
+// 1, 0, or -1 with the error.
+int subsystem_belongs_to(PyObject* sub, PyObject* target, bool ask_other);
 
 // THE PARKED RECORD's references (objects_native.cc park / unpark): the
 // row's referents kept in their `<name>_keep` and the parked fields -2 (a

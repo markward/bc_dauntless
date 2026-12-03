@@ -1329,12 +1329,11 @@ ALLOW = {
     (_HB + "preprocessor_entry_bindings.cc", "ppentry::names"): (
         ("count",), "python callee: a Python module's `count` function (the name collides "
                     "with TimeSliceProcessManager.count)"),
-    (_HB + "fire_script_bindings.cc", "firesync::in_subsystems"): (
-        ("GetSubsystems",), "fallback: the target is no ShipClass (is_a(target, "
-                            "h.ShipClass) false; plan §1.2 (iii) target helpers)"),
-    (_HB + "fire_script_bindings.cc", "firesync::belongs_to"): (
-        ("_climb_to_ship",), "fallback: a getattr probe after the native climb_to_ship "
-                             "(plan §1.2 (iii) target helpers)"),
+    (_HB + "ships_native.cc", "ships::slot_holds"): (
+        ("GetSubsystems",), "fallback: the target is no ShipClass (real_ship false) and "
+                            "the caller asks it (ask_other: the FireScript sync's "
+                            "_subsystem_belongs_to, never SetTarget; THE LOCK-OWNERSHIP "
+                            "RULE, ships_native.h; plan §1.2 (iii) target helpers)"),
     (_HB + "fire_script_bindings.cc", "firesync::get_target"): (
         ("GetTarget",), "fallback: the ship is no ShipClass (ship_class false; plan §1.2 "
                         "(iii) target helpers)"),
