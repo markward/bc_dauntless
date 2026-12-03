@@ -261,18 +261,23 @@ def _frame_clock() -> float:
     a test can drive the loop at a chosen frame rate
     (tests/host/test_frame_rate_independence.py). With
     DAUNTLESS_FIXED_CLOCK_STEP=<seconds> it returns n * step on its n-th call,
-    the Python half of the render clock's fixed step."""
-    global _fixed_clock_calls
-    import os
-    step = os.environ.get("DAUNTLESS_FIXED_CLOCK_STEP")
+    the Python half of the render clock's fixed step. The switch is read at
+    the first call, never at import, and kept for the process."""
+    global _fixed_clock_calls, _fixed_clock_step
+    step = _fixed_clock_step
+    if step is None:
+        raw = _os_mod.environ.get("DAUNTLESS_FIXED_CLOCK_STEP")
+        step = _fixed_clock_step = float(raw) if raw else 0.0
     if step:
         _fixed_clock_calls += 1
-        return _fixed_clock_calls * float(step)
-    import time
-    return time.monotonic()
+        return _fixed_clock_calls * step
+    return _time_mod.monotonic()
 
 
 _fixed_clock_calls = 0
+# DAUNTLESS_FIXED_CLOCK_STEP as _frame_clock read it at its first call: None
+# until then, 0.0 for the real clock.
+_fixed_clock_step = None
 
 
 def tick_audio(*, camera_position, camera_forward, camera_up, dt, player,
