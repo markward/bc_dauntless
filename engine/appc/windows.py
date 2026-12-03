@@ -590,8 +590,9 @@ class _MainViewWindow(TGEventHandlerObject):
 
 # ── STStylizedWindow ────────────────────────────────────────────────────────
 # Centred LCARS-framed content panel in BC; dauntless re-styles as a centred
-# modal panel via #sdk-stylized-stack. SDK pixel coords (parent/x/y/w/h) are
+# modal panel via #sdk-stylized-stack. SDK pixel coords (x/y/w/h) are
 # accepted at the factory but ignored at render time — slot CSS decides layout.
+# The factory's content-pane argument becomes the window's child.
 
 class _STStylizedWindow(TGPane):
     """LCARS-framed content panel.
@@ -640,6 +641,7 @@ class _STStylizedWindow(TGPane):
 
     def AddChild(self, child, x: float = 0.0, y: float = 0.0, *_extra) -> None:
         self._children.append(child)
+        _adopt(self, child)
 
     # DeleteChild/InsertChild below are the rest of the flat-_children family
     # described in the class docstring. Neither is reached by SDK code today
@@ -657,6 +659,7 @@ class _STStylizedWindow(TGPane):
         before = len(self._children)
         self._children = [c for c in self._children if c is not child]
         if len(self._children) != before:
+            _orphan(self, child)
             hold_tree_weakly((child,))      # BC deletes it (ids.hold_tree_weakly)
 
     def InsertChild(self, index, child, x: float = 0.0, y: float = 0.0,
@@ -664,6 +667,7 @@ class _STStylizedWindow(TGPane):
         # x/y discarded, exactly as AddChild above discards them: this class
         # positions nothing (Layout is a no-op; dauntless re-styles via CSS).
         self._children.insert(int(index), child)
+        _adopt(self, child)
 
     def SetVisible(self, *_args) -> None:    self._visible = True
     def SetNotVisible(self, *_args) -> None: self._visible = False
@@ -802,6 +806,8 @@ class _STStylizedWindow(TGPane):
     def KillChildren(self) -> None:
         killed = list(self._children)
         self._children.clear()
+        for child in killed:
+            _orphan(self, child)
         self._interior_pane = None
         hold_tree_weakly(killed)            # BC deletes them (ids.hold_tree_weakly)
 
@@ -901,15 +907,44 @@ class _NullBatchPane:
     def IsVisible(self) -> int:                      return 0
 
 
+def _adopt(window, child) -> None:
+    """Record `window` as the container of a pane or menu added to it: the
+    one back-reference TGPane.GetConceptualParent, STMenu.
+    GetConceptualParent / GetContainingWindow and IsCompletelyVisible read
+    (TGPane.AddChild sets the same field for its own children). Anything
+    else (a duck-typed display panel) is left alone."""
+    from engine.appc.characters import STMenu
+    if isinstance(child, (TGPane, STMenu)):
+        child._visibility_parent = window
+
+
+def _orphan(window, child) -> None:
+    from engine.appc.characters import STMenu
+    if isinstance(child, (TGPane, STMenu)) and child._visibility_parent is window:
+        child._visibility_parent = None
+
+
 def STStylizedWindow_CreateW(style_name="StylizedWindow", border_style="",
-                             title=None, *_extra) -> _STStylizedWindow:
+                             title=None, x=0.0, y=0.0, content=None,
+                             *_extra) -> _STStylizedWindow:
     """SDK signature: STStylizedWindow_CreateW(style_name, border_style,
-    title, x, y, parent_pane, …). The title is the THIRD argument: every SDK
+    title, x, y, content_pane, …). The title is the THIRD argument: every SDK
     call site opens with the literal ("StylizedWindow", <"RightBorder" |
     "NoMinimize" | "NormalStyle">, <title>) — MissionLib.py:4209 (info
     boxes), BridgeMenus.py:167/200, the five Bridge/*MenuHandlers. Reading
     arg 0 as the title labelled every in-game info box "StylizedWindow".
-    Everything after the title is accepted and ignored — dauntless re-styles
-    via slot CSS rather than SDK pixel coords. `None` (MissionLib.py:1998)
-    means untitled."""
-    return _STStylizedWindow("" if title is None else title)
+    `None` (MissionLib.py:1998) means untitled.
+
+    The sixth argument is the window's CONTENT pane, not its parent:
+    TacticalMenuHandlers.CreateOrdersStatusDisplay:591-611 creates
+    g_pOrdersStatusUIPane, passes it here, fills it with the order buttons,
+    then adds the WINDOW to the orders display (:664); Setup*Tactical reads
+    the window back as the pane's GetConceptualParent() (:619, :1002).
+    mainmenu.py:3319 passes a fresh STSubPane the same way; BridgeMenus.py:167
+    passes None. So a pane given here is added as the window's child.
+    x/y and anything after are accepted and ignored — dauntless re-styles via
+    slot CSS rather than SDK pixel coords."""
+    window = _STStylizedWindow("" if title is None else title)
+    if content is not None:
+        window.AddChild(content, 0.0, 0.0, 0)
+    return window

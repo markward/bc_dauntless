@@ -165,8 +165,39 @@ class STMenu(ObjectClass):
         # never light up.
         self._highlighted = False
         self._event = None
+        # The container this menu was added to (engine.appc.windows._adopt);
+        # same field and meaning as TGPane's.
+        self._visibility_parent = None
 
     def GetLabel(self) -> str:                    return self._label
+
+    def GetConceptualParent(self):
+        """The window (or pane) this menu was added to, or None.
+
+        SDK-forced: TacticalControlWindow.ResizeUI:419-427 does
+        `STStylizedWindow_Cast(pMenu.GetConceptualParent()).GetHeight()` for
+        the open officer menu with no None guard; every officer menu is
+        AddChild-ed to its own STStylizedWindow (HelmMenuHandlers:175 and its
+        four siblings). Was an explicit App stub."""
+        return self._visibility_parent
+
+    def GetContainingWindow(self):
+        """The nearest STStylizedWindow above this menu, or None.
+
+        SDK-forced: Setup<View><Officer> calls
+        `pMenu.GetContainingWindow().SetUseFocusGlass(...)` unguarded, and
+        ResizeUI:419-421 sizes the tactical menu's window through it. Was an
+        explicit App stub (docs/stub_heatmap.md: 1166 hits). Our design: walk
+        up the recorded containers, so a menu nested in a pane in a window
+        still finds it; for every SDK caller the window is the direct
+        parent."""
+        from engine.appc.windows import _STStylizedWindow
+        node = self._visibility_parent
+        while node is not None:
+            if isinstance(node, _STStylizedWindow):
+                return node
+            node = getattr(node, "_visibility_parent", None)
+        return None
 
     def SetActivationEvent(self, evt) -> None:
         self._event = evt
@@ -184,6 +215,17 @@ class STMenu(ObjectClass):
             self._buttons[child.GetLabel()] = child
         elif isinstance(child, STMenu):
             self._submenus[child.GetLabel()] = child
+        # The child's container, read by GetConceptualParent (a button's is
+        # its menu: HelmMenuHandlers.FSTH_CheckDisabled:2118) and walked by
+        # GetContainingWindow.
+        if isinstance(child, (TGPane, STMenu)):
+            child._visibility_parent = self
+
+    def _release(self, children) -> None:
+        for child in children:
+            if (isinstance(child, (TGPane, STMenu))
+                    and child._visibility_parent is self):
+                child._visibility_parent = None
 
     def InsertChildAfter(self, child, after) -> None:
         """Engine-only (the SDK has no insert; BC menus only ever AddChild):
@@ -262,10 +304,12 @@ class STMenu(ObjectClass):
                 (deleted if hasattr(c, "GetLabel") and c.GetLabel() == child_or_name
                  else kept).append(c)
             self._children = kept
+            self._release(deleted)
             hold_tree_weakly(deleted)       # BC deletes them (ids.hold_tree_weakly)
         else:
             if child_or_name in self._children:
                 self._children.remove(child_or_name)
+                self._release((child_or_name,))
                 hold_tree_weakly((child_or_name,))
             # Drop the label lookups that point at THIS object too, or a
             # later GetButtonW/GetSubmenuW still "finds" the deleted child --
@@ -334,6 +378,7 @@ class STMenu(ObjectClass):
         self._children.clear()
         self._buttons.clear()
         self._submenus.clear()
+        self._release(killed)
         hold_tree_weakly(killed)            # BC deletes them (ids.hold_tree_weakly)
 
     def SetEnabled(self, *args) -> None:          self._enabled = True

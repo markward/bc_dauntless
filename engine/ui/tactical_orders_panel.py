@@ -62,12 +62,10 @@ class TacticalOrdersPanel(Panel):
         Orders reads g_pOrdersStatusUIPane (the TGPane the order buttons are
         actually AddChild'd onto — SDK Bridge/TacticalMenuHandlers.py:591,
         609/611), NOT g_pOrdersStatusUI (the STStylizedWindow *container*
-        around that pane). The SDK's own UpdateOrderMenus walks
-        g_pOrdersStatusUIPane.GetFirstChild()/GetNextChild() (lines
-        1507-1510, 1581-1600) for exactly this reason — our
-        STStylizedWindow_CreateW (engine/appc/windows.py) discards the pane
-        arg, so g_pOrdersStatusUI._children is permanently empty. Reading
-        the wrong global here shipped the Orders group empty (fixed after
+        around that pane, whose only child is the pane). The SDK's own
+        UpdateOrderMenus walks g_pOrdersStatusUIPane.GetFirstChild()/
+        GetNextChild() (lines 1507-1510, 1581-1600) for exactly this reason.
+        Reading the window here shipped the Orders group empty (fixed after
         code review — tests/unit/test_tactical_orders_panel.py's
         test_resolve_panes_reads_orders_status_ui_pane covers it).
         """
