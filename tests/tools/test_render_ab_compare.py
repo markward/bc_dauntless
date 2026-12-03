@@ -5,10 +5,17 @@ from tools.render_ab_compare import (Raster, compare_contacts, compare_image,
                                      SceneResult)
 
 
-def _raster(w, h, fill=(10, 20, 30, 255), poke=None):
-    """A w x h RGBA raster of `fill`; `poke` = {(x, y): rgba} overrides."""
+MARK = (99, 99, 99, 255)
+
+
+def _raster(w, h, fill=(10, 20, 30, 255), poke=None, uniform=False):
+    """A w x h RGBA raster of `fill`, its last pixel MARK unless `uniform`
+    (a single-colour frame is a capture failure, not a picture); `poke` =
+    {(x, y): rgba} overrides."""
     px = bytearray(bytes(fill) * (w * h))
-    for (x, y), rgba in (poke or {}).items():
+    pokes = {} if uniform or not w * h else {(w - 1, h - 1): MARK}
+    pokes.update(poke or {})
+    for (x, y), rgba in pokes.items():
         i = (y * w + x) * 4
         px[i:i + 4] = bytes(rgba)
     return Raster(w, h, bytes(px))
@@ -211,5 +218,87 @@ def test_load_side_decodes_pngs_and_int_frame_keys(tmp_path):
     (tmp_path / "contacts.json").write_text(json.dumps(
         {"7": {"minors": [_rec(1)]}}))
     images, contacts = render_ab.load_side(tmp_path)
-    assert images == {120: _raster(3, 2, fill=(1, 2, 3, 255))}
+    assert images == {120: _raster(3, 2, fill=(1, 2, 3, 255), uniform=True)}
     assert contacts == {7: {"minors": [_rec(1)]}}
+
+
+# --- sanity gates: an empty-vs-empty capture is not a pass (review fix 1) ----
+
+def test_every_image_counts_its_distinct_colours():
+    d = compare_image(1, _raster(4, 3), _raster(4, 3, poke={(0, 0): (1, 1, 1, 255)}))
+    assert (d.distinct_base, d.distinct_head) == (2, 3)
+
+
+def test_uniform_frames_on_both_sides_are_a_capture_failure():
+    d = compare_image(120, _raster(4, 3, uniform=True),
+                      _raster(4, 3, uniform=True))
+    assert d.status == "uniform"
+    assert (d.distinct_base, d.distinct_head) == (1, 1)
+    r = compare_scene("vesuvi", {120: _raster(4, 3, uniform=True)},
+                      {120: _raster(4, 3, uniform=True)}, {}, {})
+    assert r.status == "no signal"
+    assert exit_code([r]) == 2
+    text = format_report([r])
+    assert "vesuvi: NO SIGNAL" in text
+    assert "frame 120" in text and "uniform" in text
+
+
+def test_uniform_on_one_side_only_is_a_difference():
+    d = compare_image(1, _raster(4, 3, uniform=True), _raster(4, 3))
+    assert d.status == "differs"
+
+
+def test_zero_size_images_are_rejected():
+    d = compare_image(7, Raster(0, 0, b""), Raster(0, 0, b""))
+    assert d.status == "empty image"
+    r = compare_scene("s", {7: Raster(0, 0, b"")}, {7: Raster(0, 0, b"")},
+                      {}, {})
+    assert r.status == "no signal"
+    assert exit_code([r]) == 2
+
+
+def test_expect_contacts_makes_empty_vs_empty_an_error():
+    plain = compare_scene("rocks", {1: _raster(2, 2)}, {1: _raster(2, 2)},
+                          {}, {})
+    assert plain.status == "identical"
+    r = compare_scene("rocks", {1: _raster(2, 2)}, {1: _raster(2, 2)},
+                      {}, {3: {"minors": []}}, expect_contacts=True)
+    assert r.status == "no signal"
+    assert exit_code([r]) == 2
+    text = format_report([r])
+    assert "rocks: NO SIGNAL" in text and "no contacts" in text
+
+
+def test_expect_contacts_with_contacts_passes():
+    s = {3: {"minors": [_rec(1)]}}
+    r = compare_scene("rocks", {1: _raster(2, 2)}, {1: _raster(2, 2)},
+                      s, {3: {"minors": [_rec(1)]}}, expect_contacts=True)
+    assert r.status == "identical"
+
+
+def test_report_prints_distinct_colours_for_every_frame():
+    r = compare_scene("a", {1: _raster(4, 3)}, {1: _raster(4, 3)}, {}, {})
+    assert "image frame 1: identical, distinct colours base 2 HEAD 2" \
+        in format_report([r])
+
+
+def test_the_rock_scene_expects_contacts():
+    from tools import render_ab
+    by_name = {s.name: s for s in render_ab.SCENES}
+    assert by_name["rock_field"].expect_contacts
+
+
+def test_run_side_clears_a_stale_output_dir(monkeypatch, tmp_path):
+    import subprocess
+    from tools import render_ab
+    out = tmp_path / "base" / "x"
+    out.mkdir(parents=True)
+    (out / "frame_00001.png").write_bytes(b"stale")
+
+    class _Proc:
+        returncode = 0
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Proc())
+    monkeypatch.setattr(render_ab.gside, "child_env", lambda env, d: {})
+    render_ab.run_side(tmp_path, render_ab.Scene("x", "m", frames=2,
+                                                 captures=(1,)), out)
+    assert not (out / "frame_00001.png").exists()

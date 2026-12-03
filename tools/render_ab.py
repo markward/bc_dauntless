@@ -35,7 +35,9 @@ Debug build/ configured from HEAD's CMakeCache.txt.
 
 This LOADS THE GAME headless: on the shared perf machine, ask first.
 Exit 0: every runnable scene identical (or within --tolerance); 1: a
-difference (ordering-only contact differences included); 2: an error.
+difference (ordering-only contact differences included); 2: an error, or
+NO SIGNAL (a frame one colour on both sides, a zero-size image, or no
+contact in a scene that expects them); 3: the clock patch does not apply.
 """
 
 DEFAULT_BASE = "1e0a65a2f"     # release/0.4, the render thread's base
@@ -57,6 +59,7 @@ class Scene:
     env: tuple = ()             # (NAME, value) scene switches
     developer: bool = False     # _dauntless_host.developer_mode, as --developer
     unsupported: str = ""       # why this scene cannot run headless
+    expect_contacts: bool = False  # no contact on either side = NO SIGNAL
 
 
 SCENES = (
@@ -82,7 +85,8 @@ SCENES = (
     # centre: near rocks, minors, specks, puffs, and the contact streams.
     Scene("rock_field", "engine.dev_missions.rock_fields_inside", frames=601,
           captures=(120, 360, 600),
-          actions=((1, "exterior"), (30, "fly_forward"))),
+          actions=((1, "exterior"), (30, "fly_forward")),
+          expect_contacts=True),
     # The SPV's hologram + pins over an idle two-ship scene (--developer).
     Scene("spv", "engine.dev_missions.combat_stress", frames=241,
           captures=(180, 240), actions=((120, "open_spv"),),
@@ -255,7 +259,9 @@ def prune(main_root):
 
 def run_side(tree, scene, out_dir):
     out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if out_dir.exists():
+        shutil.rmtree(out_dir)   # a stale PNG must never stand in for a new one
+    out_dir.mkdir(parents=True)
     log = out_dir / "child.log"
     with tempfile.TemporaryDirectory(prefix="render-ab-data-") as data:
         env = gside.child_env(os.environ, data)
@@ -315,7 +321,8 @@ def run_scene(scene, base_tree, head_tree, out, tolerance):
                                error="%s: %s" % (type(e).__name__, e))
     (bi, bc), (hi, hc) = sides["base"], sides["HEAD"]
     result = compare_scene(scene.name, bi, hi, bc, hc, tolerance=tolerance,
-                           frames=scene.captures)
+                           frames=scene.captures,
+                           expect_contacts=scene.expect_contacts)
     _write_pixel_lists(result, out)
     return result
 
@@ -365,7 +372,8 @@ def plan_lines(base_sha, clock_sha, patch_paths, scenes, out, use_patch,
         lines.append("scene %s: %s, %d frames, capture %s, actions %s%s"
                      % (s.name, s.mission, s.frames, list(s.captures),
                         [list(a) for a in s.actions] or "none",
-                        ", --developer" if s.developer else ""))
+                        (", --developer" if s.developer else "")
+                        + (", expects contacts" if s.expect_contacts else "")))
         lines.append("    env " + " ".join(
             "%s=%s" % kv for kv in sorted(env.items())))
     return lines

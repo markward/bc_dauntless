@@ -14,6 +14,12 @@ Contacts: {frame: {stream: [record, ...]}}, a stream being "minors" or
 two lists hold the same records in another order is an ORDERING-ONLY
 difference: still a difference, but named apart, because the spec allows a
 documented ordering change.
+
+Sanity gates (NO SIGNAL, exit 2): identical captures prove nothing when
+nothing was captured. A frame that is one uniform colour on both sides, a
+zero-size image, or a scene flagged expect_contacts in which neither side
+drained a single contact, makes the scene NO SIGNAL, not identical. Every
+frame's distinct-colour count is reported.
 """
 import json
 from dataclasses import dataclass, field
@@ -43,6 +49,7 @@ class ImageDiff:
     frame: int
     # identical | within tolerance | differs | size mismatch
     # | missing in base | missing in HEAD | missing in both
+    # | uniform (one colour on both sides) | empty image (zero size)
     status: str
     first: "PixelDiff | None" = None
     first_over: "PixelDiff | None" = None
@@ -52,6 +59,8 @@ class ImageDiff:
     pixels: list = field(default_factory=list)
     base_size: "tuple | None" = None
     head_size: "tuple | None" = None
+    distinct_base: int = 0  # distinct RGBA colours in the frame
+    distinct_head: int = 0
 
 
 @dataclass
@@ -67,29 +76,43 @@ class ContactDiff:
 @dataclass
 class SceneResult:
     scene: str
-    # identical | within tolerance | ordering only | differs | error
-    # | unsupported
+    # identical | within tolerance | ordering only | differs | no signal
+    # | error | unsupported
     status: str
     images: list = field(default_factory=list)
     contacts: "ContactDiff | None" = None
     error: "str | None" = None
     side: "str | None" = None  # which side failed: base | HEAD
     reason: "str | None" = None  # why a scene is unsupported
+    no_signal: list = field(default_factory=list)  # why it proves nothing
 
 
 def _size(r):
     return None if r is None else (r.width, r.height)
 
 
+def _distinct(r):
+    if r is None or not r.rgba:
+        return 0
+    return len(set(memoryview(r.rgba).cast("I")))
+
+
 def compare_image(frame, base, head, tolerance=0) -> ImageDiff:
     d = ImageDiff(frame, "identical", base_size=_size(base),
-                  head_size=_size(head))
+                  head_size=_size(head), distinct_base=_distinct(base),
+                  distinct_head=_distinct(head))
     if base is None or head is None:
         d.status = ("missing in both" if base is None and head is None else
                     "missing in base" if base is None else "missing in HEAD")
         return d
+    if 0 in d.base_size or 0 in d.head_size:
+        d.status = "empty image"
+        return d
     if d.base_size != d.head_size:
         d.status = "size mismatch"
+        return d
+    if d.distinct_base == 1 and d.distinct_head == 1:
+        d.status = "uniform"
         return d
     if base.rgba == head.rgba:
         return d
@@ -157,14 +180,25 @@ def compare_contacts(base, head) -> ContactDiff:
     return d
 
 
+_NO_SIGNAL_IMAGES = ("uniform", "empty image")
+
+
 def compare_scene(scene, base_images, head_images, base_contacts,
-                  head_contacts, tolerance=0, frames=None) -> SceneResult:
+                  head_contacts, tolerance=0, frames=None,
+                  expect_contacts=False) -> SceneResult:
     wanted = set(base_images) | set(head_images) | set(frames or ())
     images = [compare_image(f, base_images.get(f), head_images.get(f),
                             tolerance) for f in sorted(wanted)]
     contacts = compare_contacts(base_contacts, head_contacts)
+    no_signal = ["image frame %d: %s" % (i.frame, i.status) for i in images
+                 if i.status in _NO_SIGNAL_IMAGES]
+    if expect_contacts and contacts.base_total == contacts.head_total == 0:
+        no_signal.append("no contacts drained on either side "
+                         "(the scene expects contacts)")
     statuses = {i.status for i in images}
-    if (statuses - {"identical", "within tolerance"}
+    if no_signal:
+        status = "no signal"
+    elif (statuses - {"identical", "within tolerance"}
             or contacts.status == "differs"):
         status = "differs"
     elif contacts.status == "ordering only":
@@ -173,7 +207,8 @@ def compare_scene(scene, base_images, head_images, base_contacts,
         status = "within tolerance"
     else:
         status = "identical"
-    return SceneResult(scene, status, images=images, contacts=contacts)
+    return SceneResult(scene, status, images=images, contacts=contacts,
+                       no_signal=no_signal)
 
 
 TAIL_LINES = 15
@@ -184,17 +219,15 @@ def _pixel(p):
 
 
 def _image_lines(i, tolerance):
-    if i.status == "identical":
-        return []
+    head = "image frame %d: %s, distinct colours base %d HEAD %d" % (
+        i.frame, i.status, i.distinct_base, i.distinct_head)
     if i.status == "size mismatch":
-        return ["image frame %d: size mismatch, base %s HEAD %s"
-                % (i.frame, i.base_size, i.head_size)]
-    if i.status.startswith("missing"):
-        return ["image frame %d: %s" % (i.frame, i.status)]
-    out = ["image frame %d: %s, %d pixels differ (max channel delta %d, "
-           "%d over tolerance %d)" % (i.frame, i.status, i.differing,
-                                      i.max_delta, i.over_tolerance,
-                                      tolerance),
+        return [head + ", size base %s HEAD %s" % (i.base_size, i.head_size)]
+    if i.first is None:
+        return [head]
+    out = [head + "; %d pixels differ (max channel delta %d, %d over "
+           "tolerance %d)" % (i.differing, i.max_delta, i.over_tolerance,
+                              tolerance),
            "    first differing pixel " + _pixel(i.first)]
     if i.first_over is not None and i.first_over != i.first:
         out.append("    first pixel over tolerance " + _pixel(i.first_over))
@@ -235,8 +268,10 @@ def format_report(results, tolerance=0, notes=()) -> str:
             continue
         c = r.contacts
         lines.append("%s: %s (%d frames; contacts base %d, HEAD %d)" % (
-            r.scene, r.status, len(r.images),
-            c.base_total if c else 0, c.head_total if c else 0))
+            r.scene, "NO SIGNAL" if r.status == "no signal" else r.status,
+            len(r.images), c.base_total if c else 0, c.head_total if c else 0))
+        for t in r.no_signal:
+            lines.append("    no signal: " + t)
         for i in r.images:
             lines.extend("    " + t for t in _image_lines(i, tolerance))
         lines.extend("    " + t for t in _contact_lines(c))
@@ -244,7 +279,7 @@ def format_report(results, tolerance=0, notes=()) -> str:
 
 
 def exit_code(results) -> int:
-    if any(r.status == "error" for r in results):
+    if any(r.status in ("error", "no signal") for r in results):
         return 2
     if any(r.status in ("differs", "ordering only") for r in results):
         return 1
