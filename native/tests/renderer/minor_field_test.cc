@@ -857,3 +857,54 @@ TEST(MinorShove, AdvanceShoveHalvesOverTheDampTime) {
     EXPECT_FLOAT_EQ(sh.spin, 2.0f * dl.shove_damp_seconds);
     EXPECT_FLOAT_EQ(sh.spin_rate, 1.0f);
 }
+
+// Render thread (spec 6.3, plan Task 6): the draw bins from a DrawState copy
+// of the last step, never the live field main keeps stepping. Same camera,
+// same bins, item for item, specks included; a later step leaves the copy as
+// it was.
+TEST(MinorStep, DrawStateBinsExactlyAsTheField) {
+    auto f = field_with_fragments();
+    f.set_specks(true, 0.25f);
+    CloudDesc near = point_cloud({0, 0, -20}); near.fade_in = true;
+    f.add_cloud(near, 0.0);
+    CloudDesc far = point_cloud({0, 0, -900}); far.id = 10; far.seed = 3;
+    f.add_cloud(far, 0.0);
+    f.fade_out(10, 4.0f, 0.5);
+    auto in = looking_down_minus_z(1.0);
+    f.step(in);
+
+    const MinorField::DrawState ds = f.draw_state();
+    std::vector<Bin> a, b;
+    std::vector<renderer::SpeckGpu> sa, sb;
+    int da = -1, db = -2;
+    f.build_bins(in.view, in.proj, in.viewport_h, a, &da, &sa);
+    MinorField::build_bins(ds, in.view, in.proj, in.viewport_h, b, &db, &sb);
+    EXPECT_EQ(da, db);
+    ASSERT_EQ(a.size(), b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        EXPECT_EQ(a[i].family, b[i].family);
+        EXPECT_EQ(a[i].slot, b[i].slot);
+        EXPECT_EQ(a[i].lod, b[i].lod);
+        ASSERT_EQ(a[i].items.size(), b[i].items.size());
+        for (std::size_t k = 0; k < a[i].items.size(); ++k) {
+            EXPECT_EQ(a[i].items[k].row0, b[i].items[k].row0);
+            EXPECT_EQ(a[i].items[k].row1, b[i].items[k].row1);
+            EXPECT_EQ(a[i].items[k].row2, b[i].items[k].row2);
+        }
+    }
+    ASSERT_EQ(sa.size(), sb.size());
+    for (std::size_t i = 0; i < sa.size(); ++i) {
+        EXPECT_EQ(sa[i].pos, sb[i].pos);
+        EXPECT_EQ(sa[i].p_px, sb[i].p_px);
+    }
+    EXPECT_GT(da, 0);
+
+    // The copy is a value: stepping the field on does not move it.
+    in.game_time = 9.0;
+    f.step(in);
+    std::vector<Bin> c;
+    int dc = -3;
+    MinorField::build_bins(ds, in.view, in.proj, in.viewport_h, c, &dc);
+    EXPECT_EQ(dc, db);
+    EXPECT_EQ(ds.fragments_of(0).size(), 2u);
+}

@@ -12,6 +12,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <future>
 #include <unordered_map>
 #include <unordered_set>
@@ -97,10 +98,21 @@ public:
     // Tests: block on a rebuild in flight and swap it in. True if it did.
     bool finish();
     bool hidden() const { return hidden_; }
-    const std::vector<RockSpeckGpu>& instances() const { return instances_; }
+    const std::vector<RockSpeckGpu>& instances() const { return *instances_; }
     // Bumped whenever instances() changes (a swap or a clear): the host
     // uploads when it differs from the version it last uploaded.
     std::uint64_t version() const { return version_; }
+    // What the draw reads (render-thread spec 6.3, plan Task 6), as a value
+    // the frame packet carries. `instances` is the band's own set, shared:
+    // a rebuild replaces the band's pointer, never the set it pointed to.
+    struct DrawState {
+        bool hidden = false;
+        std::uint64_t version = 0;
+        std::shared_ptr<const std::vector<RockSpeckGpu>> instances;
+        glm::dvec3 origin_sys{0.0};
+        SpeckDials dials;
+    };
+    DrawState draw_state() const { return {hidden_, version_, instances_, origin_, dials_}; }
     glm::dvec3 origin_sys() const { return origin_; }
     float in_gu() const { return near_.large.billboard_gu; }
     float fade_gu() const { return near_.fade_gu; }
@@ -150,7 +162,8 @@ private:
     std::vector<far::DiscSource> sources_;
     std::unordered_set<std::uint64_t> excluded_;
     CellMap cells_;
-    std::vector<RockSpeckGpu> instances_;
+    std::shared_ptr<const std::vector<RockSpeckGpu>> instances_ =
+        std::make_shared<const std::vector<RockSpeckGpu>>();
     glm::dvec3 origin_{0.0};
     bool dirty_ = true;
     bool hidden_ = false;
