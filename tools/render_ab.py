@@ -1,8 +1,8 @@
 """Render A/B: draw a fixed set of headless scenes at a base commit and at
 HEAD, on a fixed clock, and report the first differing pixel and contact.
 
-Render-thread plan Task 8 (spec docs/superpowers/specs/
-2026-12-03-render-thread-design.md section 7, stage 4)."""
+Render-thread spec docs/superpowers/specs/2026-12-03-render-thread-design.md
+section 7, stage 4."""
 import argparse
 import json
 import os
@@ -30,7 +30,7 @@ Both sides run on the fixed clock DAUNTLESS_FIXED_CLOCK_STEP=1/60 with
 DAUNTLESS_RENDER_INLINE=1, headless, one pytest child per scene and side
 (tests/helpers/render_ab_child.py, which drives engine.host_loop.run). The
 base is a detached worktree, .claude/worktrees/render-ab-base, carrying
-Task 1's render clock as a TEMPORARY, UNCOMMITTED patch
+the render-clock commit (CLOCK_COMMIT) as a TEMPORARY, UNCOMMITTED patch
 (git diff <base> <clock commit> -- <its non-test files>), built in its own
 Debug build/ configured from HEAD's CMakeCache.txt.
 
@@ -50,7 +50,7 @@ patch does not apply.
 """
 
 DEFAULT_BASE = "1e0a65a2f"     # release/0.4, the render thread's base
-CLOCK_COMMIT = "6248d750b"     # Task 1: thread roles, render clock, inline
+CLOCK_COMMIT = "6248d750b"     # thread roles, render clock, inline
 FIXED_STEP = "0.016666666666666666"
 BASE_WORKTREE = "render-ab-base"
 CHILD_REL = Path("tests/helpers/render_ab_child.py")
@@ -114,7 +114,7 @@ SCENES = (
 # --- pure helpers -------------------------------------------------------------
 
 def clock_patch_paths(names) -> list:
-    """Task 1's files the base needs: everything but test sources."""
+    """The clock commit's files the base needs: everything but test sources."""
     return [n for n in names if n and not n.startswith(_TEST_PREFIXES)]
 
 
@@ -183,12 +183,12 @@ class PatchError(RuntimeError):
     pass
 
 
-# Task 1 added advance_render_clock() but no caller (HEAD's came with Task 7,
-# in publish), so a base carrying only Task 1 draws every frame at t = 0. The
-# base gets the call too, after frame()'s `now` read and before its draw,
-# where HEAD's publish runs it relative to the draw: phaser_pass reads the
-# live clock mid-draw, so a call at the end of frame() would put its u_time
-# one step out (task-8-diagnosis.md, root cause A).
+# The clock commit added advance_render_clock() but no caller (HEAD calls it
+# from publish), so a base carrying only that commit draws every frame at
+# t = 0. The base gets the call too, after frame()'s `now` read and before
+# its draw, where HEAD's publish runs it relative to the draw: phaser_pass
+# reads the live clock mid-draw, so a call at the end of frame() would put
+# its u_time one step out.
 ADVANCE_FILE = "native/src/host/host_bindings.cc"
 ADVANCE_ANCHOR = "g_prev_frame_time_seconds = now;"
 ADVANCE_CALL = "renderer::advance_render_clock();"
@@ -217,9 +217,10 @@ def expected_base_files(clock_files) -> dict:
 
 
 def classify_base(current, clock_files, original) -> str:
-    """'applied' (Task 1 + the advance), 'clock only' (Task 1, no advance:
-    the state a pre-fix run left), 'clean' (the base's own files) or
-    'other'. Each argument maps path -> text, None for an absent file."""
+    """'applied' (the clock commit + the advance), 'clock only' (the clock
+    commit, no advance: the state a pre-fix run left), 'clean' (the base's
+    own files) or 'other'. Each argument maps path -> text, None for an
+    absent file."""
     if current == expected_base_files(clock_files):
         return "applied"
     if current == clock_files:
@@ -278,9 +279,9 @@ def ensure_base(sha, clock_sha, head_build, patch_paths, patch_text,
     if state == "other" or (state != "clean" and not use_patch):
         raise RuntimeError(
             "%s has edits that are not %s; run `tools/render_ab.py --prune` "
-            "and rerun" % (tree, "the render-clock patch (Task 1 + the clock "
-                           "advance)" if use_patch else "expected with "
-                           "--no-patch (it carries the patch)"))
+            "and rerun" % (tree, "the render-clock patch (the clock commit "
+                           "+ the clock advance)" if use_patch else
+                           "expected with --no-patch (it carries the patch)"))
     if use_patch and state == "clean":
         check = _git(["apply", "--check", str(patch_file)], cwd=tree,
                      check=False)
@@ -299,8 +300,8 @@ def ensure_base(sha, clock_sha, head_build, patch_paths, patch_text,
             ADVANCE_CALL, ADVANCE_ANCHOR, tree, ADVANCE_FILE), file=sys.stderr)
         if classify_base(_tree_files(tree, patch_paths), clock,
                          original) != "applied":
-            raise PatchError("%s does not hold Task 1 + the clock advance "
-                             "after patching" % tree)
+            raise PatchError("%s does not hold the clock commit + the clock "
+                             "advance after patching" % tree)
     _install_child(tree)
     head_cache = Path(head_build) / "CMakeCache.txt"
     if drop_failed_configure(tree):

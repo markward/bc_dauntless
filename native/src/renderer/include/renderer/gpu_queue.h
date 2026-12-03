@@ -13,8 +13,8 @@
 // drain_all_for_shutdown on the render thread (the thread with the GL context
 // current).
 //
-// The render thread's idle wait between packets is wait_for_work (render-
-// thread Task 9, render_thread.cc): a push wakes it, so a job no packet will
+// The render thread's idle wait between packets is wait_for_work
+// (render_thread.cc): a push wakes it, so a job no packet will
 // bring (a blocking render_call) still runs at once; kick() wakes it for the
 // render thread's other events (a packet, a stop, a profiler request).
 #pragma once

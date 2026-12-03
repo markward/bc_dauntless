@@ -1,5 +1,6 @@
 """tools/render_ab_compare.py: pure image and contact compare on synthetic
-inputs (render-thread plan Task 8). No PNG, git, subprocess or engine."""
+inputs (render-thread spec section 7 stage 4). No PNG, git, subprocess or
+engine."""
 from tools.render_ab_compare import (Raster, compare_contacts, compare_image,
                                      compare_scene, exit_code, format_report,
                                      SceneResult)
@@ -413,8 +414,9 @@ def test_base_state_tells_clock_only_from_applied():
 
 
 def test_the_real_clock_commit_gets_the_advance_call():
-    """Against git (read-only): Task 1 never called advance_render_clock,
-    so the generated base files must add it, once, after the now read."""
+    """Against git (read-only): the clock commit never calls
+    advance_render_clock, so the generated base files must add it, once,
+    after the now read."""
     import pytest
     from tools import render_ab
     try:
@@ -632,7 +634,7 @@ def test_run_scene_errors_when_a_sides_runs_disagree_on_contacts(monkeypatch,
     assert r.status == "error" and r.side == "base"
 
 
-# --- --head-threaded (plan Task 13 step 5) ------------------------------------
+# --- --head-threaded -----------------------------------------------------------
 
 def test_ab_env_draws_inline_unless_threaded(tmp_path):
     from tools import render_ab

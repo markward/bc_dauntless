@@ -63,7 +63,7 @@ public:
                 double now_seconds,
                 const ModelLookup& model_lookup = {});
 
-    // The draw's half (render-thread spec 6.3, plan Task 6): draws the hits
+    // The draw's half (render-thread spec 6.3): draws the hits
     // of `registry` -- the frame packet's copy of main's registry, already
     // ticked to `now_seconds` by main -- and never ticks it. The overload
     // above ticks the pass's own registry and draws through this one.

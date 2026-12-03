@@ -1,6 +1,6 @@
 // native/src/host/render_thread.h
 //
-// The render thread (render-thread spec 6.1, 6.2, 6.8, 6.12; plan Task 9).
+// The render thread (render-thread spec 6.1, 6.2, 6.8, 6.12).
 // init() (host_bindings.cc) builds one after every pass exists and the GL caps
 // are read, unless the draw runs inline (DAUNTLESS_RENDER_INLINE=1, the test
 // path); publish.cc's hand_over and wait_for_render forward to it, and
@@ -21,11 +21,12 @@
 //      begin the render timer's frame;
 //   2. wait for a packet ("render.wait_packet"), draining the GPU queue while
 //      it waits ("render.idle_uploads", entered only when the queue has due
-//      work): GpuQueue::wait_for_work wakes on a push (a blocking
-//      render_call between packets, carried item 1) or a kick (a packet, a
+//      work): GpuQueue::wait_for_work wakes on a push (so a blocking
+//      render_call between packets runs at once) or a kick (a packet, a
 //      stop, a profiler request), and times out every 1 ms. A profiler
 //      request arriving here drops the frame begun in 1 (FrameTimer::
-//      drop_frame) and the loop goes back to 1;
+//      drop_frame) and the loop goes back to 1; so does any other exit that
+//      skips 4 (stop, an exception: FrameDropGuard);
 //   3. draw it (publish.h render_side_draw, scope "render"): the GPU queue's
 //      drain and the passes' pending applies ("render.uploads"),
 //      render_packet, the CEF buffer's release, the swap ("present"); the
@@ -35,7 +36,7 @@
 //      and of the draw's products (render_frame.h RetiredDraw); count the
 //      packet completed.
 //
-// Errors (Review Focus 5, Task 10 carried item 2): an exception from any
+// Errors: an exception from any
 // part of the loop (the draw, or the requests, the timer, the idle drain and
 // the retired copy around it) is kept, the thread takes no more packets and
 // exits, and the next hand_over or wait_idle on main

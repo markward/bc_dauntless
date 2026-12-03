@@ -41,7 +41,8 @@ target_compile_definitions(host_tests PRIVATE
     DAUNTLESS_RENDER_FRAME_CC="${CMAKE_SOURCE_DIR}/native/src/host/render_frame.cc")
 gtest_discover_tests(host_tests)
 
-# The draw's translation unit names no host global (render-thread Task 6).
+# The draw's translation unit names no host global (render-thread spec 6.3;
+# the merge gate runs tests/unit/test_render_frame_isolation.py, the same rule).
 add_test(NAME RenderFrameIsolation.NoHostGlobals
          COMMAND ${CMAKE_COMMAND}
                  -DSRC=${CMAKE_SOURCE_DIR}/native/src/host/render_frame.cc

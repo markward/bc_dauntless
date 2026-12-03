@@ -303,13 +303,13 @@ static std::uint64_t g_far_catalogue_serial = 0;
 // set_swap_interval last asked for (the draw applies it from the packet).
 // swap_interval() and the profiler report read this, never the window.
 static int g_swap_interval = -1;
-// Test-only (render-thread Task 9 fix round 1, Review Focus 3):
+// Test-only:
 // DAUNTLESS_RENDER_TEST_RESIZE_AT=<n>, read at init(), has publish grow the
 // window before the n-th frame's poll, standing in for an OS resize that
 // poll_events delivers while the render thread draws. 0 = off.
 static int g_test_resize_at = 0;
 static int g_publish_count = 0;
-// Test-only (render-thread Task 10, carried item 4): the most packets still
+// Test-only: the most packets still
 // in flight on the render thread that any reset_frame_state() since init()
 // found when it began clearing state, after its drain. Must be 0;
 // frame_state_debug reports it. The most, not the last: shutdown resets
@@ -987,7 +987,7 @@ void push_shield_hit(scenegraph::InstanceId id, const glm::vec3& point,
     if (inst == nullptr) return;
     const glm::vec3 body = scenegraph::relative_to_body(
         hit_pose_of(*inst, /*drawn=*/false).linear, point);
-    // Main's registry (the packet carries a copy; render-thread Task 6).
+    // Main's registry (the packet carries a copy for the draw).
     g_shield_registry.push_hit(id, body, rgba, intensity, renderer::render_now(), radius);
 }
 
@@ -1535,8 +1535,8 @@ void reset_frame_state() {
     g_near_billboards = 0;
     g_near_fading = 0;
 
-    // Render-thread Task 6. Settings that lived on a pass, which a new pass
-    // reset to its defaults (a value set with the host down was dropped):
+    // Settings that once lived on a pass, which a new pass reset to its
+    // defaults (a value set with the host down was dropped):
     // the bridge viewscreen model, off texture and brightness, its wall
     // clock and PBR switch, the cloak's look, the dust toggle; and main's
     // shield registry, which lived in the shield pass.
@@ -1563,7 +1563,7 @@ void reset_frame_state() {
     g_render_ctx.applied_far_catalogue_serial = 0;
     g_render_ctx.far_fades.clear();
     g_render_ctx.puff_uploaded_version = 0;
-    // Task 7: main's frame requests belong to the session (a bridge probe
+    // Main's frame requests belong to the session (a bridge probe
     // capture asked for with the host down waits in g_bridge_probe instead),
     // and the mirrors of the last retired draw that only this file holds.
     g_frame_requests = renderer::FrameRequests{};
@@ -1973,16 +1973,17 @@ void publish() {
         // undefined).
         if (g_test_resize_at > 0 && g_publish_count < g_test_resize_at
             && ++g_publish_count == g_test_resize_at) {
-            // CGL-LOCK POINT (Task 0 verdict pending): a resize on main
-            // updates the render thread's context (GLFW's windowDidResize).
+            // CGL-LOCK POINT: macOS may need CGLLockContext here; a resize
+            // on main updates the render thread's context (GLFW's
+            // windowDidResize). See docs/reference/engine/render-thread.md.
             int ww = 0, wh = 0;
             g_window->window_size(&ww, &wh);
             glfwSetWindowSize(g_window->native_handle(), ww + 64, wh + 36);
         }
-        // CGL-LOCK POINT (Task 0 verdict pending): main's poll_events would
-        // hold the CGL context lock here (macOS), paired with the render
-        // thread's draw-and-swap (render_thread.cc). It delivers resizes
-        // (windowDidResize -> [NSOpenGLContext update]).
+        // CGL-LOCK POINT: macOS may need CGLLockContext held over
+        // poll_events here, paired with the render thread's draw-and-swap
+        // (render_thread.cc). It delivers resizes (windowDidResize ->
+        // [NSOpenGLContext update]). See docs/reference/engine/render-thread.md.
         g_window->poll_events();
     }
     {
@@ -2016,11 +2017,11 @@ void publish() {
     timer.end_frame();
 }
 
-// A fire-and-forget write to a render-owned pass from main (render-thread
-// Task 6 fix round 1, Task 4's pattern): the job holds its values by copy and
-// runs on the render side -- at once when this thread is the render thread
-// (inline mode, or before any render thread exists), else at the render
-// thread's next GPU-queue drain. A job reaches its pass through g_render_ctx
+// A fire-and-forget write to a render-owned pass from main (render_call
+// without the wait): the job holds its values by copy and runs on the render
+// side -- at once when this thread is the render thread (inline mode, or
+// before any render thread exists), else at the render thread's next
+// GPU-queue drain. A job reaches its pass through g_render_ctx
 // when it RUNS, so one that outlives the pass finds none and does nothing.
 template <class F>
 void render_post(F&& job) {
@@ -3528,7 +3529,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // published packet (spec 6.6; test-only).
               dauntless::host::wait_for_render();
               py::dict d;
-              // Not state the reset clears: what it found (carried item 4).
+              // Not state the reset clears: what the resets found.
               d["render_in_flight_at_reset"] = g_render_in_flight_at_reset;
               d["phaser_beams"]       = g_phaser_beams.size();
               d["tractor_beams"]      = g_tractor_beams.size();

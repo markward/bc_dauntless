@@ -72,7 +72,7 @@ struct PacketSources {
     const std::vector<renderer::DebugSphere>& debug_spheres;
     const std::vector<renderer::DebugCone>& debug_cones;
 
-    // The draw reads only the packet (Task 6):
+    // The draw reads only the packet:
     //  - the scene settings, copied (build_packet then fills the renderer-
     //    side toggles and the stash-derived fields);
     //  - main's shield registry: ticked to `now` on a frame that draws space

@@ -1,7 +1,7 @@
 // native/tests/host/packet_checksum_test.cc
 //
-// The frame packet's checksum (packet_checksum.h; render-thread plan Task
-// 10): FNV-1a 64 over the draw records a packet carries, recorded on main by
+// The frame packet's checksum (packet_checksum.h; render-thread spec §7
+// stage 5): FNV-1a 64 over the draw records a packet carries, recorded on main by
 // build_packet and recomputed by render_packet before it draws. These pin
 // that every record the stress test relies on moves the hash, and that the
 // hash reads the world it is GIVEN (the one the draw reads), so a draw that
@@ -132,7 +132,7 @@ TEST(PacketChecksum, HashesTheWorldItIsGiven) {
 }
 
 
-// ── Members the packet SHARES with main (Task 10 fix round 1): a write that
+// ── Members the packet SHARES with main: a write that
 // skipped the copy-on-write clone must move the hash. Each test writes into
 // the shared block the way a broken Cow::mutate would (in place, through the
 // const the packet holds). ─────────────────────────────────────────────────

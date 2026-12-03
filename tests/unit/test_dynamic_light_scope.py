@@ -146,7 +146,7 @@ def _render_space_geometry_calls(src):
 
 
 def _draw_source():
-    """The draw's translation unit (render-thread Task 6): the space renders
+    """The draw's translation unit (render-thread spec 6.3): the space renders
     live in render_frame.cc, reading the frame packet."""
     return host_sources.read("render_frame.cc")
 

@@ -18,7 +18,7 @@
 namespace {
 
 // Drains the process GPU queue on its own thread, marked as the render
-// thread, until stopped: a stand-in for Task 9's render thread.
+// thread, until stopped: a stand-in for the real render thread.
 class FakeRenderThread {
 public:
     FakeRenderThread() {
@@ -101,7 +101,7 @@ TEST(RenderCall, ThreadedPropagatesAnExceptionThroughTheFuture) {
     EXPECT_EQ(ran, 1) << "a void call blocks until it has run";
 }
 
-// Review fix (Task 4, round 1): once the render thread has been marked and
+// Once the render thread has been marked and
 // has stopped (shutdown), nothing will ever drain the queue, so a render_call
 // must fail fast instead of blocking forever.
 TEST(RenderCall, ThrowsOnceTheRenderThreadHasStopped) {
@@ -152,7 +152,7 @@ TEST(RenderCall, AFreshMarkClearsTheStoppedState) {
     renderer::reset_thread_roles_for_test();
 }
 
-// Carried item 1: the window between the render thread's final drain and a
+// The window between the render thread's final drain and a
 // render_call's push. The stopped mark is not set yet, but the queue is
 // closed: the call must throw, not block on a queue nobody drains.
 TEST(RenderCall, ThrowsWhenTheQueueIsClosed) {

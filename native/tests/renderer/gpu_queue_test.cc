@@ -109,7 +109,7 @@ TEST(GpuQueue, AFreePushedBetweenThePhasesNeverRunsBeforeItsJob) {
         << "the free ran before the upload job it frees";
 }
 
-// Render-thread Task 9: main notes a packet published when it builds it, and
+// Main notes a packet published when it builds it, and
 // the render side notes it again when it starts drawing it, by then behind
 // the packet main is building. The published serial never moves back, or a
 // free handed over for the newer packet would run while it still draws.
@@ -155,7 +155,7 @@ TEST(GpuQueue, AKickWakesOneWait) {
         << "the kick was consumed: nothing left to wake for";
 }
 
-// Carried item 1: once the render thread has made its final drain it closes
+// Once the render thread has made its final drain it closes
 // the queue, and a render_call's push is refused (it throws) instead of
 // queueing a job nobody will run.
 TEST(GpuQueue, AClosedQueueRefusesPushIfOpen) {
@@ -170,7 +170,7 @@ TEST(GpuQueue, AClosedQueueRefusesPushIfOpen) {
     EXPECT_EQ(q.pending_jobs(), 2u);
 }
 
-// Render-thread Task 10 (carried item 9): the render thread times its idle
+// The render thread times its idle
 // drain apart from its wait for a packet only when the drain has something
 // to run: a job, or a free whose packets have all retired.
 TEST(GpuQueue, HasDueWorkSeesJobsAndDueFreesOnly) {

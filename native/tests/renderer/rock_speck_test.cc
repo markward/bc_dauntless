@@ -625,7 +625,7 @@ TEST(SpeckBand, AnExcludedKeyDrawsNoSpeckButItsNeighboursDo) {
     EXPECT_TRUE(speck_set(b).count(speck_of(rocks[0])));
 }
 
-// Render thread (spec 6.3, plan Task 6): the speck band and the puffs hand the
+// Render thread (spec 6.3): the speck band and the puffs hand the
 // draw a DrawState whose instance list is shared, not copied, and stays as it
 // was when main rebuilds the band.
 TEST(SpeckBand, DrawStateSharesTheSetUntilTheNextVersion) {

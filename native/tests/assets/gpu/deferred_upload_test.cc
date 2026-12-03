@@ -133,7 +133,7 @@ TEST_F(DeferredUpload, NowUploadsIgnoreTheHook) {
     EXPECT_EQ(renderer::gpu_queue().pending_jobs(), 0u);
 }
 
-// Review Focus 2 (plan Task 3 Step 5): a model the cache evicts while a
+// A model the cache evicts while a
 // packet still holds it keeps its GL objects until that packet retires. The
 // shared_ptr copy stands in for the packet's reference.
 TEST_F(DeferredUpload, EvictedModelOutlivesPacket) {

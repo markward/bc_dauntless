@@ -1,5 +1,4 @@
-"""publish(): the frame binding's order (render-thread spec 6.2 and 6.7, plan
-Task 7).
+"""publish(): the frame binding's order (render-thread spec 6.2 and 6.7).
 
 frame() is publish(): prepare_frame, build_packet, the key snapshot, the GLFW
 poll, the CEF pump, the CEF frame's take, the render clock, then hand_over

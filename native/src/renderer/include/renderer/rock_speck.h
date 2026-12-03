@@ -102,7 +102,7 @@ public:
     // Bumped whenever instances() changes (a swap or a clear): the host
     // uploads when it differs from the version it last uploaded.
     std::uint64_t version() const { return version_; }
-    // What the draw reads (render-thread spec 6.3, plan Task 6), as a value
+    // What the draw reads (render-thread spec 6.3), as a value
     // the frame packet carries. `instances` is the band's own set, shared:
     // a rebuild replaces the band's pointer, never the set it pointed to.
     struct DrawState {

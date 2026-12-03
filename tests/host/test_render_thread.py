@@ -1,4 +1,4 @@
-"""The render thread (render-thread spec 6.1, 6.2, 6.8, 6.12; plan Task 9).
+"""The render thread (render-thread spec 6.1, 6.2, 6.8, 6.12).
 
 With DAUNTLESS_RENDER_INLINE unset (or not "1") init() hands the GL context to
 a RenderThread: frame() publishes the packet into a one-slot mailbox and waits
@@ -121,7 +121,7 @@ def test_strict_one_frame(threaded_env):
 
 
 def test_idle_queue_work_is_not_timed_as_waiting(threaded_env):
-    # Carried item 9: GPU-queue work the render thread runs while it waits
+    # GPU-queue work the render thread runs while it waits
     # for a packet (here wait_for_render's fence job) is its own top-level
     # row, render.idle_uploads, not part of render.wait_packet.
     _start("test_idle_queue_work_is_not_timed_as_waiting")
@@ -143,7 +143,7 @@ def test_idle_queue_work_is_not_timed_as_waiting(threaded_env):
 
 
 def test_render_exception_surfaces(threaded_env):
-    # Review Focus 5: an exception on the render thread reaches main as a
+    # An exception on the render thread reaches main as a
     # RuntimeError at the next frame(), with no hang and no std::terminate,
     # and shutdown() still returns.
     res = _run_child("""
@@ -179,7 +179,7 @@ def test_render_exception_surfaces(threaded_env):
 
 
 def test_failure_outside_the_draw_surfaces(threaded_env):
-    # Carried item 2: the whole loop body is under the catch, so an exception
+    # The whole loop body is under the catch, so an exception
     # after the draw (the timer view, capture_retired, ...) is the
     # render-thread failure too, never std::terminate (exit -6).
     # DAUNTLESS_RENDER_TEST_THROW_AFTER=<n> throws once packet n retired.
@@ -208,7 +208,7 @@ def test_failure_outside_the_draw_surfaces(threaded_env):
 
 
 def test_a_thread_that_cannot_start_falls_back_inline(threaded_env):
-    # Carried item 3: if the render thread cannot be created, init() gives
+    # If the render thread cannot be created, init() gives
     # the context back to main and draws inline, rather than failing init or
     # leaving the context unbound. DAUNTLESS_RENDER_TEST_START_FAIL=1 stands
     # in for std::thread throwing.
@@ -239,7 +239,7 @@ def test_a_thread_that_cannot_start_falls_back_inline(threaded_env):
 
 
 def test_render_call_while_the_render_thread_idles(threaded_env):
-    # Carried item 1: a blocking render_call (read_pixel) from main while the
+    # A blocking render_call (read_pixel) from main while the
     # render thread waits for a packet must wake it (the idle wait drains the
     # GPU queue), not wait for a packet the blocked main never sends.
     res = _run_child("""
@@ -259,7 +259,7 @@ def test_render_call_while_the_render_thread_idles(threaded_env):
 
 
 def test_resize_mid_frame(threaded_env, tmp_path):
-    # Review Focus 3: the window resized on main (as an OS resize delivered
+    # The window resized on main (as an OS resize delivered
     # by poll_events would) while the render thread draws; the packet
     # carries the framebuffer size and the render side resizes its targets
     # lazily (spec 6.8). DAUNTLESS_RENDER_TEST_RESIZE_AT=<n> (read at init)
@@ -318,7 +318,7 @@ def test_exit_without_shutdown_stops_the_thread_cleanly(threaded_env):
     """, {}, timeout=60)
     assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
     assert "LEAVING" in res.stdout, res.stdout
-    # Carried item 1: stopped by the module's Python atexit, inside
+    # Stopped by the module's Python atexit, inside
     # Py_Finalize, before any C++ static the draw touches is destroyed (the
     # C atexit is only the backstop).
     assert "[render-thread] stopped at exit" in res.stderr, res.stderr

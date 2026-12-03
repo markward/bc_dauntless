@@ -847,7 +847,7 @@ TEST_F(SystemNebulaPassTest, TurningTheCameraLeavesNoTrailOfTheLastView) {
         << "the frame after the turn still carries the previous view";
 }
 
-// Render thread (spec 6.3, plan Task 6): render() reads what main set through
+// Render thread (spec 6.3): render() reads what main set through
 // a DrawState the frame packet carries, never the pass's main-side fields.
 TEST_F(SystemNebulaPassTest, DrawStateCarriesWhatMainSet) {
     renderer::SystemNebulaPass pass;

@@ -1,8 +1,8 @@
 // native/src/renderer/include/renderer/scene_settings.h
 //
 // Every scalar, toggle, dial and small descriptor the draw reads that Python
-// sets through a binding (render-thread spec 6.3 "Scene settings", plan
-// Task 6). Main owns one (dauntless::host::globals::g_settings; its setters
+// sets through a binding (render-thread spec 6.3 "Scene settings"). Main
+// owns one (dauntless::host::globals::g_settings; its setters
 // write it); build_packet copies it into FramePacket::settings, and the draw
 // reads only that copy.
 //

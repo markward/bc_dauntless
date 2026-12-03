@@ -63,7 +63,7 @@ public:
     bool take_dirty() { const bool d = dirty_; dirty_ = false; return d; }
     const std::vector<PuffGpu>& instances() const { return *instances_; }
     glm::dvec3 origin_sys() const { return origin_; }
-    // What the draw reads (render-thread spec 6.3, plan Task 6), as a value
+    // What the draw reads (render-thread spec 6.3), as a value
     // the frame packet carries. `version` moves wherever the field marks
     // itself dirty; the draw uploads when it differs from the one it last
     // uploaded. `instances` is shared, never copied.

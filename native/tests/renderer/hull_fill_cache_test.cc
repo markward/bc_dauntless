@@ -2,7 +2,7 @@
 //
 // HullFillCache::prefetch runs on main (the prefetch_hull_fill binding) while
 // the draw's get_for_source runs on the render thread (render-thread spec
-// 6.1; Task 6 fix round 1). prefetch must not read the render-owned entry
+// 6.1). prefetch must not read the render-owned entry
 // table, and the one worker thread must be started exactly once however many
 // threads prefetch at the same moment: a second std::thread assigned over a
 // joinable one is std::terminate.

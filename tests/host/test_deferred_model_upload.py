@@ -1,4 +1,4 @@
-"""Deferred model uploads (render-thread spec 2026-12-03 §6.4, Task 3).
+"""Deferred model uploads (render-thread spec 2026-12-03 §6.4).
 
 load_model builds the model's CPU side in the call, so model_aabb answers the
 same call, but its GL objects are made by a job on the GPU resource queue,

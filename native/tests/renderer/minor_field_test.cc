@@ -858,7 +858,7 @@ TEST(MinorShove, AdvanceShoveHalvesOverTheDampTime) {
     EXPECT_FLOAT_EQ(sh.spin_rate, 1.0f);
 }
 
-// Render thread (spec 6.3, plan Task 6): the draw bins from a DrawState copy
+// Render thread (spec 6.3): the draw bins from a DrawState copy
 // of the last step, never the live field main keeps stepping. Same camera,
 // same bins, item for item, specks included; a later step leaves the copy as
 // it was.

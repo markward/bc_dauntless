@@ -1,9 +1,9 @@
-"""A lifetime boundary drains the render side first (render-thread spec 6.10,
-plan Task 7 Review Focus 1; Task 10 carried item 4).
+"""A lifetime boundary drains the render side first (render-thread spec
+6.10).
 
 reset_frame_state (init, shutdown) and shutdown call wait_for_render() before
-they touch either side (so do set_game_root / set_project_asset_root, the
-first-run paths.configure() re-entry's way into the native side): a packet
+they touch either side (so do set_game_root, set_project_asset_root and
+set_asset_overrides, the asset paths the draw's lazy loads read): a packet
 still being drawn names models, passes and CEF buffers the reset is about to
 destroy. In inline mode every packet has retired before frame() returns, so
 this only bites with the render thread.

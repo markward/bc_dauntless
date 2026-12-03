@@ -8,8 +8,9 @@ namespace renderer {
 
 void mark_main_thread();
 void mark_render_thread();
-// The marked render thread has exited (Task 9's stop calls this). Cleared by
-// the next mark_render_thread() and by reset_thread_roles_for_test().
+// The marked render thread has exited (RenderThread's exit and stop() call
+// this). Cleared by the next mark_render_thread() and by
+// reset_thread_roles_for_test().
 void mark_render_thread_stopped();
 bool render_thread_stopped() noexcept;
 bool on_main_thread() noexcept;

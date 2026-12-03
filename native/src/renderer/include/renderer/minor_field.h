@@ -168,8 +168,8 @@ public:
     void build_bins(const glm::mat4& view, const glm::mat4& proj, float viewport_h,
                     std::vector<Bin>& out, int* drawn = nullptr,
                     std::vector<SpeckGpu>* specks = nullptr) const;
-    // The last step's poses as the draw bins them (render-thread spec 6.3,
-    // plan Task 6): everything build_bins reads, per posed minor, as a value
+    // The last step's poses as the draw bins them (render-thread spec 6.3):
+    // everything build_bins reads, per posed minor, as a value
     // the frame packet carries, so the render side never reads the field main
     // keeps stepping. build_bins(draw_state(), ...) == build_bins(...).
     struct DrawMinor {

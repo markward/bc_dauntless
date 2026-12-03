@@ -297,7 +297,8 @@ void Window::set_fullscreen(bool on) {
         GLFWmonitor* monitor = monitor_for(handle_);
         const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
         if (monitor == nullptr || mode == nullptr) return;  // no display to go to
-        // CGL-LOCK POINT (Task 0 verdict pending): glfwSetWindowMonitor
+        // CGL-LOCK POINT: macOS may need CGLLockContext here (see
+        // docs/reference/engine/render-thread.md). glfwSetWindowMonitor
         // resizes the window on main, and GLFW's windowDidResize /
         // windowDidMove run [NSOpenGLContext update] on the context the render
         // thread draws with (cocoa_window.m): would hold the CGL lock, like
@@ -312,7 +313,7 @@ void Window::set_fullscreen(bool on) {
             windowed_w_ = 1280;
             windowed_h_ = 720;
         }
-        // CGL-LOCK POINT (Task 0 verdict pending): see the branch above.
+        // CGL-LOCK POINT: see the branch above.
         glfwSetWindowMonitor(handle_, nullptr, windowed_x_, windowed_y_,
                              windowed_w_, windowed_h_, 0);
     }

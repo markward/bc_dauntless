@@ -1,7 +1,7 @@
 // native/tests/ui_cef/cef_handover_test.cc
 //
 // The CEF overlay bitmap's two-buffer handover (cef_paint_buffers.h; render-
-// thread spec 6.7, plan Task 7 Review Focus 4). Main takes the newest painted
+// thread spec 6.7). Main takes the newest painted
 // buffer into a frame packet; the render side uploads from it while main's
 // next CEF pump paints. A buffer handed to the render side is never written
 // until the render side releases it, and every buffer handed over holds every

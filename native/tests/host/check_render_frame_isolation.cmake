@@ -1,4 +1,5 @@
-# RenderFrameIsolation.NoHostGlobals (render-thread spec 6.3, plan Task 6):
+# RenderFrameIsolation.NoHostGlobals (render-thread spec 6.3; the merge gate
+# runs the same pattern as tests/unit/test_render_frame_isolation.py):
 # the draw's translation unit sees only the frame packet and the render-owned
 # objects, never the host's main-side state. Any line of render_frame.cc that
 # names host_globals.h, g_world or g_settings fails the test.

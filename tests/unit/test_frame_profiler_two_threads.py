@@ -1,6 +1,6 @@
-"""The frame profiler reports two threads (render-thread spec 6.9, plan
-Task 7): main's rows (python loop phases, then publish and its children),
-then the render side's (render and its passes). They do not nest in each
+"""The frame profiler reports two threads (render-thread spec 6.9): main's
+rows (python loop phases, then publish and its children), then the render
+side's (render and its passes). They do not nest in each
 other and do not add, so the report's headline is the main loop period and
 how long each side waited, not a sum.
 """

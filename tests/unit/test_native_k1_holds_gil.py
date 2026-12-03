@@ -469,16 +469,15 @@ BLOCKING_WAITS = {
     # First-run folder picker: modal, for as long as the player takes.
     "pick_folder": "dauntless::platform::pick_folder",
     # render_call (renderer/render_call.h): main blocks until the render
-    # thread has run the GL call (render-thread plan Task 4). set_swap_
-    # interval left this list in Task 7: a packet request, it no longer
-    # blocks.
+    # thread has run the GL call (render-thread spec §4). set_swap_interval
+    # is not here: a packet request, it does not block.
     "read_pixel": "renderer::render_call",
     "cef_composite": "renderer::render_call",
     # wait_for_render (publish.h): main blocks until every published packet
-    # has retired (render-thread plan Task 7).
+    # has retired (render-thread spec 6.6).
     "wait_for_render": "dauntless::host::wait_for_render",
-    # The bridge setters whose answer the pass computes (render-thread
-    # Task 6 fix round 1): main blocks for the render side's count.
+    # The bridge setters whose answer the pass computes: main blocks for the
+    # render side's count.
     "set_bridge_spots": "renderer::render_call",
     "set_bridge_area_lights": "renderer::render_call",
     "set_bridge_probe_layers": "renderer::render_call",

@@ -197,8 +197,8 @@ public:
     /// once per tick with time.monotonic().
     void set_wall_time(double t) { wall_time_ = t; }
 
-    /// Apply the frame packet's bridge settings (render-thread spec 6.3,
-    /// plan Task 6): alert scale and level, AO quality and tuning, the debug
+    /// Apply the frame packet's bridge settings (render-thread spec 6.3):
+    /// alert scale and level, AO quality and tuning, the debug
     /// view, the editor highlight, the probe origin and scales, the wall
     /// time, the viewscreen model, off texture and brightness, and the PBR
     /// switch -- each exactly as its setter below sets it. The draw calls it

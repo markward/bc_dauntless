@@ -258,7 +258,7 @@ TEST(FramePacket, VectorsMovedOut) {
     EXPECT_EQ(f.debug_cones.size(), 1u);
 }
 
-// Task 6: the draw reads only the packet, so the packet carries the scene
+// The draw reads only the packet, so the packet carries the scene
 // settings, the shield registry (ticked to `now` only on a frame that draws
 // space, as the shield submit did), every rock field's draw state, the near
 // band main built, the catalogue's fragment models and the PNG request.

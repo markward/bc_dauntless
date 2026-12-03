@@ -1,7 +1,6 @@
 // native/tests/host/publish_hand_over_test.cc
 //
-// The hand-over's retire guarantee (publish_core.h run_handed_over; render-
-// thread plan Task 7, fix round 1). A packet handed to the render side is
+// The hand-over's retire guarantee (publish_core.h run_handed_over). A packet handed to the render side is
 // retired and its CEF paint buffer released on EVERY exit of its draw. If a
 // throw skipped either, the GPU queue would hold every later free behind the
 // unretired serial, and the held paint buffer would make a later CEF paint

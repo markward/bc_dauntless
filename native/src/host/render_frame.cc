@@ -1,9 +1,8 @@
 // native/src/host/render_frame.cc -- render_packet: see render_frame.h.
 //
-// The draw body of frame() (render-thread spec 6.3, plan Task 6), moved out
-// of host_bindings.cc with its passes, order and profiler scopes unchanged.
-// Since Task 7 it runs inside hand_over (publish.cc) on the render timer, and
-// the present is hand_over's.
+// The draw body of frame() (render-thread spec 6.3), with its passes, order
+// and profiler scopes as frame() had them. It runs inside hand_over
+// (publish.cc) on the render timer, and the present is hand_over's.
 // It reads the frame packet and RenderContext only: no host header but its
 // own, no host global (CTest RenderFrameIsolation.*). Settings come from
 // pkt.settings; the dauntless_* toggles answer from it too while the draw
@@ -702,8 +701,9 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt) {
     // radius into [R_min, R_max] and pads the depth slab, so this is robust.
     //
     // OFF path: when dauntless_shadows::enabled() is false we touch no GL state
-    // and only call set_active_shadow(..., false), which makes the opaque pass
-    // (Task 6) a no-op — the production render path stays byte-identical.
+    // and only call set_active_shadow(..., false), which makes the opaque
+    // pass's shadow sampling a no-op — the production render path stays
+    // byte-identical.
     if (dauntless_shadows::enabled() && ctx.shadow_target) {
         // The focus: the hull nearest the camera target, its radius from the
         // per-model cache (an uncached compute_model_aabb here walked every

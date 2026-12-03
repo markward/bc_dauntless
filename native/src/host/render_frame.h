@@ -1,11 +1,11 @@
 // native/src/host/render_frame.h
 //
-// The draw of one frame (render-thread spec 6.1 and 6.3, plan Task 6):
+// The draw of one frame (render-thread spec 6.1 and 6.3):
 // render_packet reads ONLY its FramePacket and the render-owned objects in
 // RenderContext. render_frame.cc includes no other host header and names no
-// host global (CTest RenderFrameIsolation.*), because in a later task it runs
-// on the render thread while main builds the next packet: anything main can
-// write is a data race there.
+// host global (CTest RenderFrameIsolation.*, tests/unit/
+// test_render_frame_isolation.py), because it runs on the render thread while
+// main builds the next packet: anything main can write is a data race there.
 //
 // RenderContext is built by init() (host_bindings.cc) and torn down by
 // shutdown(); between them main does not touch it, except where listed:
@@ -16,7 +16,7 @@
 //     static pass's set_textures, which store requests the draw applies),
 //     and the bridge pass's heavier setters (material overrides, spots, area
 //     lights, glow, glow captures, probe layers and state, layer values,
-//     probe capture, panel reload) that are not settings yet (Task 6 report);
+//     probe capture, panel reload) that are not settings yet;
 //   - readbacks of render state through bindings (spec 6.6), after
 //     wait_for_render() (publish.h). The stat mirror publish makes at the end
 //     of frame() reads a RetiredDraw copy the render side took (below), never
@@ -222,7 +222,7 @@ struct RenderContext {
 /// What main mirrors of one finished draw (host_bindings.cc
 /// mirror_retired_draw): a copy the render side takes at the end of the
 /// packet's frame, so main never reads RenderContext while the render thread
-/// draws the next packet (render-thread Task 9). Inline it is taken right
+/// draws the next packet. Inline it is taken right
 /// after the draw, which is what main used to read in place.
 struct RetiredDraw {
     RenderStats stats;

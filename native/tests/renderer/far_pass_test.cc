@@ -1485,7 +1485,7 @@ TEST_F(FarPassPrefetchTest, APrefetchRequestedBeforeNewPathsIsDropped) {
     EXPECT_EQ(pass.request_atlas_uploads(0), 0);
 }
 
-// Review fix (Task 4, round 1): apply_requests() takes the prefetch request
+// apply_requests() takes the prefetch request
 // under the lock, then runs it outside the lock. A request_atlas_uploads()
 // from main in that window must still see "pending" -- not the previous
 // apply's count (0 here), which would let warp_preload.ready() release the

@@ -184,8 +184,10 @@ renderer::FrameTimerView RenderThread::timer_view() const {
         fresh = snapshot_gen_ == profiler_asked_;
         if (fresh) v = snapshot_;
     }
-    // A request the thread has not applied yet (each one resets the timer):
-    // main's switches with no readings.
+    // A request the thread has not applied yet: main's switches with no
+    // readings. One that changes a switch resets the timer when applied; one
+    // that sets an unchanged value resets nothing, and the readings are only
+    // hidden until the thread has applied it.
     if (!fresh) v = shadow_.view();
     v.enabled = shadow_.enabled();
     v.gpu_requested = shadow_.gpu_requested();
@@ -235,7 +237,7 @@ void RenderThread::run() {
     cv_.notify_all();
 
     std::uint64_t drawn = 0;
-    // The WHOLE loop body is under the catch (carried item 2): the draw, and
+    // The WHOLE loop body is under the catch: the draw, and
     // around it the profiler requests, the timer's frame, the idle drain,
     // the timer view and capture_retired. An exception from any of them is
     // this thread's failure, reported on main; none may reach std::terminate.
@@ -310,9 +312,10 @@ bool RenderThread::loop_once(renderer::FrameTimer& timer, std::uint64_t& drawn) 
     cv_.notify_all();   // taken: main's hand_over returns
 
     // 2-7. Draw, release the CEF buffer, swap, retire.
-    // CGL-LOCK POINT (Task 0 verdict pending): render steps 3-6 (the
-    // drain, render_packet, the CEF release, the swap) would hold the
-    // CGL context lock here, paired with main's poll_events (publish).
+    // CGL-LOCK POINT: macOS may need CGLLockContext here, held over render
+    // steps 3-6 (the drain, render_packet, the CEF release, the swap) and
+    // paired with main's poll_events (publish); see
+    // docs/reference/engine/render-thread.md.
     ++drawn;
     {
         const renderer::FramePacket& p = *pkt;

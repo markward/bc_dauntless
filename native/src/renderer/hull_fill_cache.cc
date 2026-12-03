@@ -92,7 +92,7 @@ void HullFillCache::worker_main() {
 // Any thread (main's prefetch_hull_fill binding; the draw's get_for_source).
 // Reads only mu_-guarded state -- never by_source_, which the draw owns -- and
 // starts the one worker under the same lock, so concurrent prefetches start
-// it exactly once (render-thread Task 6 fix round 1).
+// it exactly once.
 void HullFillCache::prefetch(const std::filesystem::path& source) {
     if (source.empty()) return;
     const std::string key = source.string();

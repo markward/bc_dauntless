@@ -681,7 +681,7 @@ TEST(FarImpostor, FadeAlphaIsTheDitherCoverage) {
     EXPECT_EQ(far::impostor_fade_alpha(1.0f), 0.0f);
 }
 
-// Render thread (spec 6.3, plan Task 6): the draw builds from a DrawState
+// Render thread (spec 6.3): the draw builds from a DrawState
 // copy, never the field main keeps writing. Same output as the field's own
 // build; a drop on the copy leaves the field's catalogue as it was.
 TEST(FarFieldBuild, DrawStateBuildsExactlyAsTheField) {

@@ -1,4 +1,4 @@
-"""The draw reads the frame packet (render-thread spec 6.3, plan Task 6).
+"""The draw reads the frame packet (render-thread spec 6.3).
 
 frame() builds this frame's packet from the main-side scene, then draws only
 from it. In inline mode the build and the draw run in the same call, so a

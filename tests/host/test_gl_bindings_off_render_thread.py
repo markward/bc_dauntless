@@ -1,6 +1,6 @@
 """The GL-at-call-time bindings, called from main with the render thread on.
 
-Render-thread spec 2026-12-03 §4 (plan Task 4): with DAUNTLESS_RENDER_INLINE=0
+Render-thread spec 2026-12-03 §4: with DAUNTLESS_RENDER_INLINE=0
 the GL context lives on the render thread and main has none, so none of these
 bindings may make a GL call when Python calls it. Each one became stored state
 a pass applies at its next draw, a GPU queue job, a cached value, or a

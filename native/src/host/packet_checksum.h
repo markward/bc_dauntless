@@ -1,6 +1,6 @@
 // native/src/host/packet_checksum.h
 //
-// The frame packet's checksum (render-thread spec §7 stage 5, plan Task 10):
+// The frame packet's checksum (render-thread spec §7 stage 5):
 // a test switch that proves the draw reads only what main put in the packet.
 //
 // DAUNTLESS_RENDER_CHECKSUM=1, read once by init() (publish.cc

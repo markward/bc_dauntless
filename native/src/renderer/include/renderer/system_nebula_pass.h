@@ -76,7 +76,7 @@ NebulaDrawPlan plan_nebula_draws(bool volumetric_setting, bool has_profile,
                                  bool have_volumes, bool have_wake);
 
 /// What SystemNebulaPass::render reads that main sets (render-thread spec
-/// 6.3, plan Task 6): the star, the godray flashes, the dials and the
+/// 6.3): the star, the godray flashes, the dials and the
 /// profile's look and scalars, as a value the frame packet carries. The
 /// profile's tables travel separately, through the pass's pending upload.
 struct SystemNebulaDrawState {

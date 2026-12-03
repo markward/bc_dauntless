@@ -1,6 +1,6 @@
 """pytest draws inline by default; a test opts into the render thread.
 
-Render-thread spec 2026-12-03 §6.11 (plan Task 11). Every real process runs
+Render-thread spec 2026-12-03 §6.11. Every real process runs
 the render thread; a test that reads back after frame() wants the draw done
 when frame() returns, which only inline (DAUNTLESS_RENDER_INLINE=1) gives.
 So tests/conftest.py sets it for the session (children inherit it), and the

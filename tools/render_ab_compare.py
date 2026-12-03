@@ -2,8 +2,7 @@
 
 Pure: no PNG decoding, git, subprocess or engine. tools/render_ab.py decodes
 each side's PNGs into `Raster`s and loads each side's drained contact
-streams, then hands them here (render-thread plan Task 8, spec section 7
-stage 4).
+streams, then hands them here (render-thread spec section 7 stage 4).
 
 Images: a pixel differs when any RGBA channel differs. With a tolerance N a
 pixel whose largest channel delta is <= N still counts as differing (every

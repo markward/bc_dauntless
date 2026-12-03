@@ -176,7 +176,7 @@ TEST(FrameTimerThreads, TheMainTimerNeverTimesTheGpu) {
     m.set_enabled(false);
 }
 
-// Render-thread Task 9: main reads the render thread's timer through a copy
+// Main reads the render thread's timer through a copy
 // the render thread takes at the end of each frame (FrameTimer is not
 // thread-safe), so the copy must carry every reading the profiler bindings
 // report.
@@ -214,7 +214,7 @@ TEST(FrameTimerThreads, AViewCopiesEveryReading) {
     EXPECT_EQ(v.elapsed_bits, t.elapsed_bits());
 }
 
-// Render-thread Task 10 (carried item 9): the render thread begins a frame
+// The render thread begins a frame
 // before it waits for a packet; a profiler request arriving in the wait
 // abandons that frame explicitly rather than beginning another over it.
 TEST(FrameTimerThreads, ADroppedFrameLeavesNoTrace) {

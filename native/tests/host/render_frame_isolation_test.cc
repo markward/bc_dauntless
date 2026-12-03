@@ -1,5 +1,5 @@
-// render_frame.cc, the draw's translation unit (render-thread spec 6.3, plan
-// Task 6), includes no host header but its own: it sees the frame packet and
+// render_frame.cc, the draw's translation unit (render-thread spec 6.3),
+// includes no host header but its own: it sees the frame packet and
 // render-owned objects only. The text test beside it
 // (check_render_frame_isolation.cmake, CTest RenderFrameIsolation.NoHostGlobals)
 // bans the host's global names; this one bans every other host header.

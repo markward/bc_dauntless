@@ -241,7 +241,7 @@ public:
     void build(const BuildInput&, FarOutput&);
 
     // Everything build reads, as a value the frame packet carries (render-
-    // thread spec 6.3, plan Task 6): the draw builds from it per drawn camera
+    // thread spec 6.3): the draw builds from it per drawn camera
     // and drops an impostor whose atlas cannot load on its OWN copy.
     // build(draw_state(), in, out) == build(in, out).
     struct DrawState {

@@ -213,7 +213,7 @@ public:
     /// test can prove a 0-bit driver is never sent one.
     std::uint64_t timestamp_queries_issued() const { return timestamp_queries_; }
 
-    /// A copy of every reading above (render-thread Task 9): the render
+    /// A copy of every reading above: the render
     /// thread takes one at the end of each frame for main to read, since a
     /// FrameTimer is not thread-safe.
     FrameTimerView view() const;
