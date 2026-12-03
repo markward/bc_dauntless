@@ -1,5 +1,4 @@
-"""The render thread under stress (render-thread spec §7 stage 5, plan Task
-10).
+"""The render thread under stress (render-thread spec §7 stage 5).
 
 DAUNTLESS_RENDER_CHECKSUM=1 (read once at init) has build_packet record an
 FNV-1a 64 checksum of the packet's draw records on main and render_packet
@@ -33,13 +32,18 @@ pytestmark = pytest.mark.render_threaded
 ROOT = paths.PROJECT_ROOT
 CHILD = "tests/helpers/render_stress_child.py::test_child"
 
-#: The brief's numbers (plan Task 10 step 1).
+#: The run's size: 10,000 frames of 64 ships, a reload of 16 every 500.
 STRESS_FRAMES = 10000
 STRESS_SHIPS = 64
 RELOAD_EVERY = 500
 RELOAD_SHIPS = 16
 MAX_SLEEP_MS = 8.0
 SEED = 20261203
+#: The child's time limit: about 10x the measured ~0.015 s a frame (10,000
+#: frames in ~150 s) plus start-up, so 10,000 frames get 1,800 s. A hang then
+#: costs the shared machine half an hour, not three.
+TIMEOUT_BASE_S = 300
+TIMEOUT_PER_FRAME_S = 0.15
 
 
 def _threaded_env(tmp_path, extra):
@@ -143,7 +147,7 @@ def test_render_thread_stress(tmp_path):
                 [sys.executable, "-m", "pytest", CHILD, "-q", "-x", "-s",
                  "-p", "no:cacheprovider"],
                 cwd=str(ROOT), env=env, stdout=f, stderr=subprocess.STDOUT,
-                timeout=3 * 3600)
+                timeout=TIMEOUT_BASE_S + TIMEOUT_PER_FRAME_S * frames)
         except subprocess.TimeoutExpired:
             pytest.fail("stress child hung:\n" + _tail(log))
     assert proc.returncode == 0, _tail(log)
