@@ -1,5 +1,5 @@
-"""SDK UI layout primitives: normalized (0..1, top-left, y-down) rects, the
-ALIGN_* anchor mapping, and the single normalized→CEF (vw/vh) boundary.
+"""SDK UI layout primitives: normalized (0..1, top-left, y-down) rects and
+the ALIGN_* anchor mapping.
 
 These sentinels are the single source of truth; the root App.py shim's
 TGUIObject class imports them directly (App.TGUIObject.ALIGN_* == these same
@@ -58,21 +58,5 @@ class Rect:
 def anchor_point(rect, anchor):
     fx, fy = ANCHOR_FRACTIONS[anchor]
     return (rect.left + fx * rect.width, rect.top + fy * rect.height)
-
-
-def _fmt(value, unit):
-    # Normalized fraction → viewport-percent string, trimmed to 1 decimal.
-    return "%svw" % round(value * 100.0, 1) if unit == "vw" else "%svh" % round(value * 100.0, 1)
-
-
-def norm_to_vhvw(left, top, width, height):
-    """The one documented normalized→CEF boundary: fraction-of-screen → vw/vh.
-    x/width use vw (fraction of viewport width); y/height use vh. No y-flip."""
-    return {
-        "left": _fmt(left, "vw"),
-        "top": _fmt(top, "vh"),
-        "width": _fmt(width, "vw"),
-        "height": _fmt(height, "vh"),
-    }
 
 
