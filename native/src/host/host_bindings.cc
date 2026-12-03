@@ -1660,11 +1660,21 @@ void init(int width, int height, const std::string& title) {
     g_shadow_target = std::make_unique<renderer::ShadowMapTarget>();
     g_shadow_target->resize(2048, 2048);
     g_prev_frame_time_seconds = renderer::render_now();
+    // Every pass exists and the GL caps are read (g_gl_max_samples): the
+    // context moves to the render thread for good (spec 6.1, 6.8), unless the
+    // draw runs inline (DAUNTLESS_RENDER_INLINE=1, the test path). Headless
+    // game runs are threaded too (spec 6.11).
+    if (!renderer::render_inline())
+        dauntless::host::start_render_thread(g_render_ctx, g_window->native_handle());
 }
 
 void shutdown() {
     // The render side first (spec 6.10): nothing may still draw a packet that
-    // names what is destroyed below. Inline: nothing in flight.
+    // names what is destroyed below. Threaded: wait_for_render, then the
+    // render thread stops and the context is current on main again, with
+    // the render role, for the GL teardown below (a render-thread failure is
+    // logged there, so shutdown still returns). Inline: nothing in flight.
+    dauntless::host::stop_render_thread();
     dauntless::host::wait_for_render();
     // Destroy GL-handle owners BEFORE the GL context (g_window) goes away.
     // Order matters: pipeline shaders and the submitter's white-fallback
@@ -1824,26 +1834,28 @@ void dauntless::host::globals::finish_settings(renderer::SceneSettings& out) {
 
 namespace {
 
-// Main's mirrors of the draw that just retired (render-thread spec 6.6: Python
-// reads main-side data), run at the end of publish, after hand_over:
-//   - Python after frame() reads this frame's draw, as it did when the draw
-//     wrote these in place;
-//   - a JS->Python handler in the NEXT frame's pump reads the newest retired
-//     draw: the same values Python read at the end of this frame (the pump
-//     now runs before that frame's draw, so no draw of its own exists yet);
+// Main's mirrors of the newest retired draw (render-thread spec 6.6: Python
+// reads main-side data), run at the end of publish, after hand_over, from the
+// copy the render side took when that draw finished (render_frame.h
+// RetiredDraw; publish.h take_retired_draw), never from RenderContext:
+//   - inline, Python after frame() reads this frame's draw, as it did when
+//     the draw wrote these in place; threaded, hand_over returns once the
+//     render thread has TAKEN this frame's packet, so the newest finished
+//     draw is the previous packet's (one frame behind, spec 6.2);
+//   - a JS->Python handler in the NEXT frame's pump reads the same values
+//     Python read at the end of this frame;
 //   - main's own writes stay authoritative: far fades are written only to
 //     rocks still flagged while the tier is on (render_mirror.h), and the
 //     non-finite counters only once the draw has applied main's latest
 //     counter reset (a probe re-enabled after this packet was built keeps
 //     its zeros until a draw has reset).
-//
-// INLINE ONLY: this reads g_render_ctx (stats, nfprobe, far_fades) directly,
-// which is safe only because hand_over returned with the packet retired.
-// Threaded, hand_over returns once the packet is TAKEN and the render thread
-// is still writing these: Task 9 must deliver a render->main copy with the
-// retired packet and mirror from that copy.
+// No finished draw since the last mirror (the first threaded frame): nothing
+// changes.
 void mirror_retired_draw() {
-    const dauntless::host::RenderStats& st = g_render_ctx.stats;
+    std::optional<dauntless::host::RetiredDraw> retired =
+        dauntless::host::take_retired_draw();
+    if (!retired) return;
+    const dauntless::host::RenderStats& st = retired->stats;
     g_minor_draw_calls = st.minor_draw_calls;
     g_minor_drawn = st.minor_drawn;
     g_far_impostors = st.far_impostors;
@@ -1857,13 +1869,13 @@ void mirror_retired_draw() {
     g_rock_specks_drawn = st.rock_specks_drawn;
     g_rock_puffs_drawn = st.rock_puffs_drawn;
     g_planet_detail_target = st.planet_detail_target;
-    if (g_settings.nfprobe_counter_reset_serial == g_render_ctx.nfprobe.applied_reset_serial) {
-        g_nfprobe_frames = g_render_ctx.nfprobe.frames;
-        g_nfprobe_hits = g_render_ctx.nfprobe.hits;
-        g_nfprobe_dumps = g_render_ctx.nfprobe.dumps;
-        g_nfprobe_last_cells = g_render_ctx.nfprobe.last_cells;
+    if (g_settings.nfprobe_counter_reset_serial == retired->nf_applied_reset_serial) {
+        g_nfprobe_frames = retired->nf_frames;
+        g_nfprobe_hits = retired->nf_hits;
+        g_nfprobe_dumps = retired->nf_dumps;
+        g_nfprobe_last_cells = std::move(retired->nf_last_cells);
     }
-    dauntless::host::mirror_far_fades(g_world, g_render_ctx.far_fades,
+    dauntless::host::mirror_far_fades(g_world, retired->far_fades,
                                       g_far_flagged_keys, g_far_enabled);
 }
 
@@ -1932,6 +1944,9 @@ void publish() {
     // it needs for its own internal work afterward.
     {
         DAUNTLESS_FRAME_SCOPE("poll_events");
+        // CGL-LOCK POINT (Task 0 verdict pending): main's poll_events would
+        // hold the CGL context lock here (macOS), paired with the render
+        // thread's draw-and-swap (render_thread.cc).
         g_window->poll_events();
     }
     {
@@ -1952,8 +1967,11 @@ void publish() {
     pkt->cef = dauntless::ui_cef::take_frame();
 #endif
     // The fixed test clock (DAUNTLESS_FIXED_CLOCK_STEP) steps once per
-    // published packet; the real clock ignores this.
+    // published packet; the real clock ignores this. The packet carries the
+    // clock as it stands now, which the phaser scroll read live when the
+    // draw ran here.
     renderer::advance_render_clock();
+    pkt->draw_now = renderer::render_now();
     {
         DAUNTLESS_FRAME_SCOPE("hand_over");
         dauntless::host::hand_over(std::move(pkt));
@@ -1974,18 +1992,14 @@ void render_post(F&& job) {
     else renderer::gpu_queue().push(std::forward<F>(job));
 }
 
-// The profiler bindings' timer by thread name (render-thread spec 6.9):
-// "main" (publish) or "render" (the draw).
-//
-// INLINE ONLY for "render": FrameTimer is not thread-safe, and these bindings
-// read and write frame_timer_render() from main. Inline the render side runs
-// on main between frames, so nothing races. Task 9 must deliver a
-// render->main copy of the render timer's results with the retired packet
-// (and route enable / reset / GPU switches to the render thread) before the
-// render side leaves main.
-renderer::FrameTimer& profiler_timer(const std::string& thread) {
-    if (thread == "main") return renderer::frame_timer_main();
-    if (thread == "render") return renderer::frame_timer_render();
+// The profiler bindings' readings by thread name (render-thread spec 6.9):
+// "main" (publish) or "render" (the draw). FrameTimer is not thread-safe, so
+// main never reads the render timer while a render thread runs: it reads the
+// copy the thread took at the end of its last frame (publish.h
+// render_timer_view), and changes it through render_timer_request.
+renderer::FrameTimerView profiler_view(const std::string& thread) {
+    if (thread == "main") return renderer::frame_timer_main().view();
+    if (thread == "render") return dauntless::host::render_timer_view();
     throw py::value_error("profiler: thread must be \"main\" or \"render\", not \""
                           + thread + "\"");
 }
@@ -3032,6 +3046,21 @@ py::dict type_params_to_dict(const renderer::planet_detail::TypeParams& p) {
     d["coast_k"] = p.coast_k;
     d["coast_a"] = p.coast_a;
     return d;
+}
+
+// Main's copy of the surface type table (get/set_surface_type_params): the
+// render side's live_params is written only by the jobs set posts, so main
+// never reads it while the render thread bakes from it. Starts at the
+// defaults, as live_params does; nothing else writes either table.
+std::array<renderer::planet_detail::TypeParams, 6>& surface_type_params_shadow() {
+    static std::array<renderer::planet_detail::TypeParams, 6> table = [] {
+        std::array<renderer::planet_detail::TypeParams, 6> t{};
+        for (int i = 0; i <= 5; ++i)
+            t[static_cast<std::size_t>(i)] = renderer::planet_detail::default_params(
+                static_cast<renderer::planet_detail::SurfaceType>(i));
+        return t;
+    }();
+    return table;
 }
 
 void apply_type_params_from_dict(renderer::planet_detail::TypeParams& p, const py::dict& params) {
@@ -4529,8 +4558,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](int type) {
               if (type < 0 || type > 5)
                   throw py::value_error("get_surface_type_params: type out of range");
-              return type_params_to_dict(renderer::planet_detail::live_params(
-                  static_cast<renderer::planet_detail::SurfaceType>(type)));
+              return type_params_to_dict(surface_type_params_shadow()[
+                  static_cast<std::size_t>(type)]);
           },
           py::arg("type"),
           "The live (dev-tunable) TypeParams for one surface type, as a dict.");
@@ -4538,11 +4567,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](int type, py::dict params) {
               if (type < 0 || type > 5)
                   throw py::value_error("set_surface_type_params: type out of range");
-              // The draw's bake reads live_params: the new value goes over
-              // as a whole copy (parsed here, where an unknown key raises).
+              // The draw's bake reads live_params on the render side; main
+              // reads and edits its own copy (never live_params, which the
+              // render thread may be writing), and the whole new value goes
+              // over (parsed here, where an unknown key raises). Two sets
+              // in a row both land: each starts from main's copy.
               const auto t = static_cast<renderer::planet_detail::SurfaceType>(type);
-              renderer::planet_detail::TypeParams p = renderer::planet_detail::live_params(t);
+              renderer::planet_detail::TypeParams p =
+                  surface_type_params_shadow()[static_cast<std::size_t>(type)];
               apply_type_params_from_dict(p, params);
+              surface_type_params_shadow()[static_cast<std::size_t>(type)] = p;
               render_post([t, p] { renderer::planet_detail::live_params(t) = p; });
           },
           py::arg("type"), py::arg("params"),
@@ -7438,12 +7472,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // Off by default; enabling allocates GL timer queries lazily on the
     // render side's next frame. Enable, disable and reset act on both; the
     // GPU switches act on the render timer, the only one that can time it.
-    // INLINE ONLY: every frame_timer_render() access below is from main
-    // (see profiler_timer); Task 9 must route them across threads.
+    // The render timer is reached only through render_timer_request /
+    // render_timer_view (publish.h): applied by the render thread before its
+    // next frame, read from its end-of-frame copy (see profiler_view).
     m.def("profiler_set_enabled",
           [](bool enabled) {
               renderer::frame_timer_main().set_enabled(enabled);
-              renderer::frame_timer_render().set_enabled(enabled);
+              dauntless::host::render_timer_request(
+                  [enabled](renderer::FrameTimer& t) { t.set_enabled(enabled); });
           },
           py::arg("enabled"),
           "Enable/disable per-pass frame timing, both threads. Off by "
@@ -7453,7 +7489,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "True when per-pass frame timing is recording.");
     m.def("profiler_set_gpu_enabled",
           [](bool enabled) {
-              renderer::frame_timer_render().set_gpu_requested(enabled);
+              dauntless::host::render_timer_request(
+                  [enabled](renderer::FrameTimer& t) { t.set_gpu_requested(enabled); });
           },
           py::arg("enabled"),
           "Opt in to GPU timer queries (the render thread's timer). Off by "
@@ -7462,11 +7499,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "frame-time measurement (docs/reference/engine/perf-register.md, "
           "M-6).");
     m.def("profiler_gpu_enabled",
-          []() { return renderer::frame_timer_render().gpu_requested(); },
+          []() { return dauntless::host::render_timer_view().gpu_requested; },
           "True when GPU timing has been requested.");
     m.def("profiler_set_gpu_focus",
           [](std::vector<std::string> names) {
-              renderer::frame_timer_render().set_gpu_focus(std::move(names));
+              dauntless::host::render_timer_request(
+                  [names](renderer::FrameTimer& t) { t.set_gpu_focus(names); });
           },
           py::arg("names"),
           "Nested scopes to GPU-time under GL_TIME_ELAPSED, which otherwise "
@@ -7476,7 +7514,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("profiler_reset",
           []() {
               renderer::frame_timer_main().reset();
-              renderer::frame_timer_render().reset();
+              dauntless::host::render_timer_request(
+                  [](renderer::FrameTimer& t) { t.reset(); });
           },
           "Drop all accumulated averages and the scope tables, both threads.");
     m.def("set_swap_interval",
@@ -7506,7 +7545,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // last resolved frame, so a pass that ran twice (exterior +
               // viewscreen RTT) is visible as such rather than averaged away.
               py::list out;
-              for (const auto& r : profiler_timer(thread).results()) {
+              for (const auto& r : profiler_view(thread).results) {
                   py::dict d;
                   d["name"]   = r.name;
                   d["cpu_ms"] = r.cpu_ms;
@@ -7528,8 +7567,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // RAW CPU ms of the frame just closed -- not smoothed, not
               // lagged. The spike log reads one long frame's own numbers.
               py::list scopes;
-              const auto& t = profiler_timer(thread);
-              for (const auto& r : t.last_frame_raw()) {
+              const renderer::FrameTimerView t = profiler_view(thread);
+              for (const auto& r : t.last_raw) {
                   py::dict d;
                   d["name"]   = r.name;
                   d["cpu_ms"] = r.cpu_ms;
@@ -7538,7 +7577,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   scopes.append(std::move(d));
               }
               py::dict out;
-              out["cpu_ms"] = t.last_frame_raw_cpu_ms();
+              out["cpu_ms"] = t.last_raw_cpu_ms;
               out["scopes"] = scopes;
               return out;
           },
@@ -7548,31 +7587,31 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("profiler_frame",
           [](const std::string& thread) {
               py::dict d;
-              const auto& t = profiler_timer(thread);
-              d["cpu_ms"] = t.frame_cpu_ms();
+              const renderer::FrameTimerView t = profiler_view(thread);
+              d["cpu_ms"] = t.frame_cpu_ms;
               // Whole-frame GPU: first-timestamp-to-last under GL_TIMESTAMP
               // (scopes nest, so a sum would double-count); the sum of the
               // sequential top-level spans under GL_TIME_ELAPSED.
-              d["gpu_ms"] = t.frame_gpu_ms();
+              d["gpu_ms"] = t.frame_gpu_ms;
               using GpuTimer = renderer::FrameTimer::GpuTimer;
-              const GpuTimer timer = t.gpu_timer();
+              const GpuTimer timer = t.gpu_timer;
               d["gpu_timer"] = timer == GpuTimer::Timestamp ? "timestamp"
                              : timer == GpuTimer::Elapsed   ? "elapsed"
                                                             : "none";
-              d["gpu_queries"] = t.gpu_queries_active();
+              d["gpu_queries"] = t.gpu_queries_active;
               // False = CPU-only by choice (the default), not a dead driver.
-              d["gpu_requested"] = t.gpu_requested();
+              d["gpu_requested"] = t.gpu_requested;
               // Nested scopes timed by splitting their top-level pass's query.
               py::list focus;
-              for (const auto& f : t.gpu_focus()) focus.append(f);
+              for (const auto& f : t.gpu_focus) focus.append(f);
               d["gpu_focus"] = focus;
               // What the driver declared (GL_QUERY_COUNTER_BITS), -1 until the
               // first enabled frame has read it.
-              d["timestamp_bits"] = t.timestamp_bits();
-              d["elapsed_bits"] = t.elapsed_bits();
-              d["timestamp_queries"] = t.timestamp_queries_issued();
-              d["frames"] = t.frames_resolved();
-              d["enabled"] = t.enabled();
+              d["timestamp_bits"] = t.timestamp_bits;
+              d["elapsed_bits"] = t.elapsed_bits;
+              d["timestamp_queries"] = t.timestamp_queries;
+              d["frames"] = t.frames_resolved;
+              d["enabled"] = t.enabled;
               // Reported, not assumed: a hidden window already runs uncapped,
               // so a report that hard-coded "present is the vsync wait" was
               // telling every headless capture the opposite of the truth.
@@ -8669,6 +8708,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   throw std::runtime_error("set_fullscreen: init must be called first");
               }
               g_window->set_fullscreen(on);
+              // glfwSetWindowMonitor may drop the swap interval with the
+              // surface change; re-applying it needs the context, the render
+              // side's: a request the next packet's draw applies (spec 6.8).
+              if (g_swap_interval >= 0) g_frame_requests.swap_interval = g_swap_interval;
           },
           py::arg("on"),
           "Put the window full-screen on the monitor it currently occupies, "

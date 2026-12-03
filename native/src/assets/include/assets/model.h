@@ -142,6 +142,11 @@ struct Model {
     std::vector<Texture>          textures;
     std::vector<Material>         materials;
     Skeleton                      skeleton;
+    /// MAIN ONLY (render-thread spec 6.5): load_instance_clip appends to it
+    /// on main (host_bindings.cc) while the render thread may draw a packet
+    /// holding this Model, so the render side must never read it. Animation
+    /// is evaluated on main (prepare_frame); the draw reads the packet's
+    /// bone palettes and node overrides instead.
     std::vector<AnimationClip>    animations;
     std::vector<TextureAnimation> texture_animations;
     /// One per external albedo an INTERIOR load decoded; empty for every other

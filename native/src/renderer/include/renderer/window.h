@@ -61,6 +61,9 @@ public:
     ///
     /// Idempotent: setting the state it is already in does nothing, so a
     /// settings pass that re-applies every value cannot flicker the window.
+    ///
+    /// Main thread. It does not re-apply the swap interval (that needs the
+    /// context): the caller queues it for the render side.
     void set_fullscreen(bool on);
     bool is_fullscreen() const noexcept;
 
@@ -113,6 +116,7 @@ public:
     /// Set the buffer-swap interval: 1 = vsync (default for a visible window),
     /// 0 = uncapped. Profiling a vsync-capped frame measures the monitor, not
     /// the renderer, so a capture run needs to turn it off.
+    /// Render thread only (the context's thread); main queues a request.
     void set_swap_interval(int interval) noexcept;
 
     /// The interval last set on this context. The frame profiler reports it

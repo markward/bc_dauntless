@@ -18,9 +18,9 @@
 //     lights, glow, glow captures, probe layers and state, layer values,
 //     probe capture, panel reload) that are not settings yet (Task 6 report);
 //   - readbacks of render state through bindings (spec 6.6), after
-//     wait_for_render() (publish.h), and the stat mirror publish copies from
-//     it at the end of frame() (stats below: INLINE ONLY until Task 9
-//     delivers a copy with the retired packet).
+//     wait_for_render() (publish.h). The stat mirror publish makes at the end
+//     of frame() reads a RetiredDraw copy the render side took (below), never
+//     the context.
 // MinorPass caches a VAO per model's mesh buffers, built at draw time: it is
 // render-owned and reads models only through the packet.
 #pragma once
@@ -96,14 +96,12 @@ namespace dauntless::host {
 
 /// What a draw counted or chose, for the profiler and the rock / hull /
 /// planet-detail bindings Python reads. Zeroed by render_packet, summed over
-/// the frame's drawn cameras. INLINE ONLY: publish (host_bindings.cc
-/// mirror_retired_draw) reads it straight out of the context at the end of
-/// frame(), which is after the packet retired only because hand_over drew it
-/// on main. Threaded, hand_over returns once the packet is taken, so Task 9
-/// must deliver a render->main copy of this with the retired packet. Python
-/// after frame() reads this frame's draw, as before the split, and a
-/// JS->Python handler in the NEXT frame's pump reads it too (the newest
-/// retired draw).
+/// the frame's drawn cameras. Main never reads it here: the render side
+/// copies it into a RetiredDraw at the end of the packet's frame, and publish
+/// (host_bindings.cc mirror_retired_draw) mirrors that copy. Inline, Python
+/// after frame() reads this frame's draw, as before the split; threaded,
+/// hand_over returns once the render thread has TAKEN this frame's packet,
+/// so the newest copy is the previous packet's draw.
 struct RenderStats {
     int minor_draw_calls = 0;
     int minor_drawn = 0;
@@ -219,6 +217,34 @@ struct RenderContext {
     std::vector<renderer::SpeckGpu> minor_specks;
     std::vector<renderer::SpeckGpu> far_speck_staging;
 };
+
+/// What main mirrors of one finished draw (host_bindings.cc
+/// mirror_retired_draw): a copy the render side takes at the end of the
+/// packet's frame, so main never reads RenderContext while the render thread
+/// draws the next packet (render-thread Task 9). Inline it is taken right
+/// after the draw, which is what main used to read in place.
+struct RetiredDraw {
+    RenderStats stats;
+    long long nf_frames = 0;
+    long long nf_hits = 0;
+    int nf_dumps = 0;
+    std::vector<std::pair<int, int>> nf_last_cells;
+    std::uint64_t nf_applied_reset_serial = 0;
+    std::unordered_map<std::uint64_t, float> far_fades;
+};
+
+/// Render side: the copy of `ctx`'s draw products main mirrors.
+inline RetiredDraw capture_retired(const RenderContext& ctx) {
+    RetiredDraw r;
+    r.stats = ctx.stats;
+    r.nf_frames = ctx.nfprobe.frames;
+    r.nf_hits = ctx.nfprobe.hits;
+    r.nf_dumps = ctx.nfprobe.dumps;
+    r.nf_last_cells = ctx.nfprobe.last_cells;
+    r.nf_applied_reset_serial = ctx.nfprobe.applied_reset_serial;
+    r.far_fades = ctx.far_fades;
+    return r;
+}
 
 /// Draw `pkt` (spec 6.3) into the back buffer: reads only `pkt` and `ctx`,
 /// executes the packet's requests (FrameRequests) and uploads its CEF frame.

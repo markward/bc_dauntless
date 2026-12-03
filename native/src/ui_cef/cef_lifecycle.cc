@@ -10,6 +10,7 @@
 
 #include "platform/exe_path.h"
 #include <renderer/gpu_queue.h>
+#include <renderer/thread_role.h>
 
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
@@ -19,6 +20,7 @@
 #include "include/wrapper/cef_library_loader.h"
 #endif
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -40,12 +42,15 @@ std::unique_ptr<CefScopedLibraryLoader>   g_library_loader;
 CefRefPtr<DauntlessCefApp>                g_app;
 CefRefPtr<DauntlessCefClient>             g_client;
 std::unique_ptr<CefCompositePass>         g_composite;
-bool                                      g_initialized = false;
+// Written on main (initialize, shutdown), read by the render side's
+// composite as well: atomic.
+std::atomic<bool>                         g_initialized{false};
 std::function<void()>                     g_capture_reset;
 
 // The composite pass, made by the first composite (the draw path, GL
 // current) rather than by initialize() (main, which may hold no context).
 void ensure_composite_pass() {
+    DAUNTLESS_ASSERT_RENDER();
     if (!g_composite) g_composite = std::make_unique<CefCompositePass>();
 }
 
@@ -596,7 +601,11 @@ void fire_capture_reset() {
 }
 
 void shutdown() {
-    if (!g_initialized) return;
+    // First, before anything is torn down: the render side's composite reads
+    // it, and from here on it composites nothing and makes no pass. The host
+    // has drained the render side already (cef_shutdown calls
+    // wait_for_render), so no packet holds a buffer or draws g_composite.
+    if (!g_initialized.exchange(false)) return;
     // Its GL handles are deleted on the GL thread: the GPU queue's next
     // drain (the host's shutdown drains it while the context is current).
     if (g_composite) {
@@ -606,7 +615,6 @@ void shutdown() {
     g_client = nullptr;
     CefShutdown();
     g_app = nullptr;
-    g_initialized = false;
 #ifdef __APPLE__
     cef_unload_library();
 #endif

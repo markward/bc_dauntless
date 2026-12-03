@@ -21,7 +21,9 @@ timers, and the report prints two blocks:
   old `frame`'s passes (`space`, `bridge`, `bloom`, `post`, `cef.composite`,
   ...) plus `render.uploads` (the GPU queue's drain and the passes' pending
   applies, first) and `present` (last). `render.wait_packet` is the render
-  thread's wait for the next packet. All GPU timing is here.
+  thread's wait for the next packet: a top-level row BEFORE `render`, so the
+  render timer's frame is the render loop's period (wait + draw), and render
+  busy = that frame minus the wait. All GPU timing is here.
 
 The old single `frame` row is gone. **The two blocks do not nest in each
 other and do not add**: with the render thread on they overlap. So the
@@ -43,7 +45,16 @@ is set). Bindings: `profiler_scopes(thread="main")`,
 `profiler_frame(thread="main")` and `profiler_last_frame_raw(thread="main")`
 take `"main"` or `"render"`; the enable, disable and reset bindings act on
 both; the GPU switches (`profiler_set_gpu_enabled`, `profiler_set_gpu_focus`)
-on the render timer. The spike log writes both threads' raw rows, `main (cpu)`
+on the render timer.
+
+With the render thread on, main never touches the render timer (it is not
+thread-safe, `native/src/host/render_thread.h`): the `"render"` readings are a
+copy the render thread takes at the end of each frame, and the switches are
+requests it applies before its next frame. Each one resets the timer, so
+until it is applied the `"render"` readings are empty and the switches read
+what main asked. `_h.wait_for_render()` returns once every request is
+applied, so a test reads the render rows after a `frame()` and a
+`wait_for_render()`. The spike log writes both threads' raw rows, `main (cpu)`
 then `render (cpu)`.
 
 ## Using it

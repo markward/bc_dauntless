@@ -8,6 +8,7 @@ set(HOST_BINDINGS_SOURCES
     frame_prepare.cc
     publish.cc
     render_frame.cc
+    render_thread.cc
     geometry_type_bindings.cc
     damage_bindings.cc
     host_bindings_shared.cc

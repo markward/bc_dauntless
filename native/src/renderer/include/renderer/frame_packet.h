@@ -107,6 +107,10 @@ struct FramePacket {
     // ── Views ────────────────────────────────────────────────────────────
     int fb_w = 0, fb_h = 0;
     double now = 0.0;
+    /// The render clock at hand-over (publish, after advance_render_clock):
+    /// the phaser pass's scroll time, which the draw used to read live. On
+    /// the render thread the live clock is main's, already moving on.
+    double draw_now = 0.0;
     float dt = 0.0f;
     scenegraph::Camera camera, bridge_camera;
     glm::dvec3 render_origin{0.0};

@@ -11,19 +11,27 @@
 //   4. poll_events()                        scope "poll_events"
 //   5. ui_cef::pump()                       scope "cef.pump"
 //   6. packet->cef = ui_cef::take_frame()
-//   7. advance_render_clock()
+//   7. advance_render_clock(), packet->draw_now = render_now()
 //   8. hand_over(packet)                    scope "hand_over"
-//   9. main's mirrors of the retired draw (RenderStats, far fades, ...)
+//   9. main's mirrors of the newest retired draw (RetiredDraw: RenderStats,
+//      far fades, ...): inline this frame's, threaded the previous one's
+//      (render_thread.h: hand_over returns once its packet is TAKEN)
 // all inside main's "publish" scope. The packet is built before the poll and
 // the pump, so what a JS->Python handler writes there lands in the NEXT
 // packet, exactly as it landed in the next frame() before the split.
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <optional>
 
 #include <renderer/frame_packet.h>
+#include <renderer/frame_timer.h>
 
 #include "frame_prepare.h"
+#include "render_frame.h"
+
+struct GLFWwindow;
 
 namespace dauntless::host {
 
@@ -36,27 +44,63 @@ namespace dauntless::host {
 /// frame requests are taken.
 std::unique_ptr<renderer::FramePacket> build_packet(const PreparedFrame& prepared);
 
-/// Main: hand `packet` to the render side. Inline (the only mode until the
-/// render thread exists, plan Task 9) it runs the render side's frame on
-/// this thread, under the render timer (frame_timer_render): the GPU queue's
-/// drain and the passes' pending applies (scope "render.uploads"),
-/// render_packet, the CEF buffer's release, the swap (scope "present"), and
-/// the packet's retirement. The release and the retirement happen on every
+/// Main: hand `packet` to the render side.
+///  - Threaded (a render thread runs: render_thread.h): into its mailbox;
+///    returns once the thread has TAKEN it (strict one-frame pacing, spec
+///    6.2), timed as "main.wait_render". Throws std::runtime_error("render
+///    thread: ...") once the thread has failed.
+///  - Inline (DAUNTLESS_RENDER_INLINE=1, the test path): the render side's
+///    frame on this thread under the render timer (frame_timer_render):
+///    render_side_draw, then the packet's retirement. Returns with it
+///    retired.
+/// Either way the CEF buffer's release and the retirement happen on every
 /// exit, a throw from the draw included (publish_core.h run_handed_over).
-/// Returns with the packet retired.
 void hand_over(std::unique_ptr<renderer::FramePacket> packet);
 
-/// Main: return once every published packet has retired and the GPU queue
-/// is empty (spec 6.6, 6.10), so main may read or reset render-side state.
-/// Inline every packet has retired before frame() returns: a no-op. Waits
-/// are timed as "main.wait_render". Called first by reset_frame_state (init,
-/// shutdown), shutdown, cef_shutdown, read_pixel, the render-object
-/// readbacks, and set_game_root / set_project_asset_root: the first-run
-/// paths.configure() re-entry reaches the native side only through those two
-/// (engine/host_loop.py), with the host live, and the draw's lazy asset loads
-/// read the roots. Python calls it (_h.wait_for_render) before reading a PNG
-/// or probe result it requested.
+/// Main: return once every published packet has been drawn and retired, every
+/// profiler request applied, and every GPU-queue job pushed before the call
+/// run (spec 6.6, 6.10), so main may read or reset render-side state. Inline,
+/// or with no render thread (before init, after shutdown): a no-op. Waits are
+/// timed as "main.wait_render" (on main). Throws like hand_over after a
+/// render-thread failure. Never needs main's CEF pump or the GIL, so a
+/// JS->Python handler inside the pump may call it (set_game_root does).
+/// Called first by reset_frame_state (init, shutdown), shutdown, cef_shutdown,
+/// read_pixel, the render-object readbacks, and set_game_root /
+/// set_project_asset_root: the first-run paths.configure() re-entry reaches
+/// the native side only through those two (engine/host_loop.py), with the
+/// host live, and the draw's lazy asset loads read the roots. Python calls it
+/// (_h.wait_for_render) before reading a PNG or probe result it requested.
 void wait_for_render();
+
+/// Main (init, after every pass exists and the GL caps are read): hand the
+/// context to a new render thread. Not called inline.
+void start_render_thread(RenderContext& ctx, GLFWwindow* window);
+/// Main (shutdown, first): wait_for_render (a failure is logged, not
+/// thrown), then stop the thread; the context is current on main again and
+/// main holds the render role. No-op without a render thread.
+void stop_render_thread();
+
+/// The render side's draw of one packet (scope "render"): the GPU queue's
+/// drain and the passes' pending applies ("render.uploads"), `before_draw`
+/// (the render thread's test switches; may be empty), render_packet,
+/// `release` (the CEF buffer goes back to main), the swap ("present"). On the
+/// render thread, or inline on main, with the render timer current.
+void render_side_draw(RenderContext& ctx, const renderer::FramePacket& pkt,
+                      const std::function<void()>& release,
+                      const std::function<void()>& before_draw);
+
+/// The CEF paint buffer `buffer` back to ui_cef (no-op without CEF, or -1).
+void release_cef_buffer(int buffer);
+
+/// Main: the render timer's readings for the profiler bindings: the render
+/// thread's latest copy, or the timer itself with no thread running.
+renderer::FrameTimerView render_timer_view();
+/// Main: change the render timer (enable, reset, GPU switches): applied by
+/// the render thread before its next frame, or at once with no thread.
+void render_timer_request(const std::function<void(renderer::FrameTimer&)>& fn);
+
+/// Main: the newest finished draw's products not mirrored yet, or nothing.
+std::optional<RetiredDraw> take_retired_draw();
 
 /// Profiler scope names that only the threaded mode enters, registered here
 /// so the report and the docs name the same rows (frame-profiler.md):

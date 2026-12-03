@@ -25,9 +25,8 @@ blocking render_call:
 
 Each is called on main (this thread); then frame() + wait_for_render(), and
 the effect is checked through the binding Python already reads back, or the
-apply's profiler scope in profiler_last_frame_raw("render").
-
-Needs the render thread: Task 9 removes the skip.
+apply's profiler scope in profiler_last_frame_raw("render") (a GPU-queue job
+drained while the render thread waits for a packet lands in that frame).
 """
 import os
 
@@ -37,8 +36,6 @@ pytest.importorskip("_dauntless_host")
 import _dauntless_host as h  # noqa: E402
 
 from engine.paths import PROJECT_ROOT  # noqa: E402
-
-pytestmark = pytest.mark.skip(reason="needs the render thread (Task 9)")
 
 _MAJORS = os.path.join(PROJECT_ROOT, "native", "assets", "rocks", "majors")
 
@@ -119,12 +116,21 @@ def test_far_catalogue_prefetch_and_pump_run_on_the_render_thread(threaded_host)
     _scopes_after_a_frame()
 
 
-def test_viewscreen_static_source_and_scuff_prewarm_make_no_gl_call(threaded_host):
+def test_viewscreen_static_source_loads_on_the_render_thread(threaded_host):
+    # The static draws over the bridge viewscreen's feed: the bridge view
+    # with the screen on and the static on, so the stored source loads.
     noise = os.path.join(PROJECT_ROOT, "native", "assets", "textures",
                          "scuff_normal.tga")
+    h.bridge_pass_set_enabled(True)
+    h.set_viewscreen_enabled(True)
+    h.set_viewscreen_static(True, 1.0)
     h.set_viewscreen_static_source([noise])
+    assert "viewscreen_static.load" in _scopes_after_a_frame()
+
+
+def test_scuff_prewarm_uploads_on_the_render_thread(threaded_host):
     h.prewarm_scuff_normal_texture()
-    _scopes_after_a_frame()
+    assert "scuff.upload" in _scopes_after_a_frame(), "the upload job ran"
 
 
 def test_cached_and_blocking_bindings(threaded_host):

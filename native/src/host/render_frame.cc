@@ -621,8 +621,8 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt) {
         {
             DAUNTLESS_FRAME_SCOPE("space.weapons");
             if (ctx.torpedo_pass) ctx.torpedo_pass->render(pkt.torpedoes,    cam, pipeline);
-            if (ctx.phaser_pass)  ctx.phaser_pass ->render(pkt.phaser_beams, cam, pipeline);
-            if (ctx.phaser_pass)  ctx.phaser_pass ->render(pkt.tractor_beams, cam, pipeline);
+            if (ctx.phaser_pass)  ctx.phaser_pass ->render(pkt.phaser_beams, cam, pipeline, pkt.draw_now);
+            if (ctx.phaser_pass)  ctx.phaser_pass ->render(pkt.tractor_beams, cam, pipeline, pkt.draw_now);
             if (ctx.hit_vfx_pass) ctx.hit_vfx_pass->render(pkt.hit_vfx, world, cam, pipeline);
         }
         if (S.running_lights_enabled && ctx.running_light_pass && pkt.running_lights.size() > 0) {
@@ -901,7 +901,7 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt) {
                                        /*depth_test=*/S.spv_hull_mode);
     }
     if (viewer_mode && ctx.phaser_pass && !pkt.spv_overlay_beams.empty())
-        ctx.phaser_pass->render(pkt.spv_overlay_beams, cam_main, pipeline,
+        ctx.phaser_pass->render(pkt.spv_overlay_beams, cam_main, pipeline, pkt.draw_now,
                                 /*depth_test=*/false);
     if (viewer_mode && ctx.debug_volume_pass && !pkt.debug_cylinders.empty())
         ctx.debug_volume_pass->render(pkt.debug_cylinders, cam_main);

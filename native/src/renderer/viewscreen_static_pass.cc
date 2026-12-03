@@ -1,4 +1,6 @@
 #include <renderer/viewscreen_static_pass.h>
+
+#include "renderer/thread_role.h"
 #include <renderer/shader.h>
 #include <renderer/frame_timer.h>
 #include <assets/file_bytes.h>
@@ -46,6 +48,7 @@ void ViewscreenStaticPass::set_textures(const std::vector<std::string>& paths) {
 }
 
 void ViewscreenStaticPass::apply_pending() {
+    DAUNTLESS_ASSERT_RENDER();
     if (!pending_.load(std::memory_order_acquire)) return;
     std::vector<std::string> paths;
     {

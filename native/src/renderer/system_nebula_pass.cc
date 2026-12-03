@@ -1,6 +1,8 @@
 // native/src/renderer/system_nebula_pass.cc
 #include "renderer/system_nebula_pass.h"
 
+#include "renderer/thread_role.h"
+
 #include "renderer/nebula_noise.h"
 #include "renderer/nebula_pass.h"   // NebulaVolume
 #include "renderer/frame.h"          // Lighting
@@ -109,6 +111,7 @@ void SystemNebulaPass::set_profile(const atmosphere::RadialProfile& profile,
 }
 
 void SystemNebulaPass::apply_pending() {
+    DAUNTLESS_ASSERT_RENDER();
     namespace atm = atmosphere;
     std::shared_ptr<const atm::BuiltProfile> built;
     {

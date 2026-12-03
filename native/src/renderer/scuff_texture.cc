@@ -1,6 +1,8 @@
 // native/src/renderer/scuff_texture.cc
 #include "renderer/scuff_texture.h"
 
+#include "renderer/thread_role.h"
+
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +13,7 @@
 #include <assets/file_bytes.h>
 #include <assets/texture.h>
 #include <renderer/asset_path.h>
+#include <renderer/frame_timer.h>
 #include <renderer/gpu_queue.h>
 
 namespace renderer {
@@ -51,6 +54,7 @@ std::shared_ptr<assets::Image> decode_scuff_map() {
 
 // The GL half (render thread).
 void install(const assets::Image& img) {
+    DAUNTLESS_ASSERT_RENDER();
     try {
         // GL_REPEAT (upload_image's default) is what the per-scuff UV offset
         // relies on; mipmaps are the band limit at range.
@@ -80,6 +84,7 @@ void prewarm_scuff_normal_texture() {
     std::shared_ptr<assets::Image> img = decode_scuff_map();
     gpu_queue().push([session, img = std::move(img)] {
         if (g_session.load() != session || g_tried) return;
+        DAUNTLESS_FRAME_SCOPE("scuff.upload");
         g_tried = true;
         if (img) install(*img);
     });

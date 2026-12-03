@@ -4,6 +4,8 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
+#include "renderer/thread_role.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -150,6 +152,9 @@ Window::Window(int width, int height, const std::string& title, bool visible) {
 }
 
 void Window::set_swap_interval(int interval) noexcept {
+    // glfwSwapInterval acts on the CURRENT context: the render thread's
+    // (spec 6.8). Main asks for a change with a packet request.
+    DAUNTLESS_ASSERT_RENDER();
     if (!handle_) return;
     glfwSwapInterval(interval);
     swap_interval_ = interval;
@@ -308,8 +313,11 @@ void Window::set_fullscreen(bool on) {
 
     // glfwSetWindowMonitor does not preserve the swap interval across the
     // context's surface change on every driver, and a silently-unsynced
-    // window renders as a tearing, uncapped frame rate.
-    glfwSwapInterval(swap_interval_);
+    // window renders as a tearing, uncapped frame rate. Re-applying it needs
+    // the GL context, which this thread (main) no longer holds once the
+    // render thread owns it: the caller asks the render side for it (the
+    // host's set_fullscreen binding queues a swap-interval request, spec
+    // 6.8), never glfwSwapInterval here.
 }
 
 bool Window::is_fullscreen() const noexcept {

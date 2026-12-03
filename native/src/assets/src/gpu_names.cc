@@ -1,6 +1,7 @@
 // native/src/assets/src/gpu_names.cc -- see assets/gpu_names.h.
 #include <assets/gpu_names.h>
 
+#include <atomic>
 #include <utility>
 
 namespace assets {
@@ -49,8 +50,16 @@ void submit_gl_upload(GlWork work) {
 void release_gl_names(std::shared_ptr<GpuNames> names) {
     if (!names) return;
     // Sole owner with nothing created: no upload job is pending on these
-    // names (it would hold a reference), so there is nothing to free.
-    if (names.use_count() == 1 && all_zero(*names)) return;
+    // names (it would hold a reference), so there is nothing to free. The
+    // job that wrote the names ran on the render thread and dropped its
+    // reference there (a release-ordered decrement); use_count()'s relaxed
+    // load does not synchronise with it, so the acquire fence makes the
+    // job's writes visible before all_zero reads them. Without it main could
+    // read the names as still 0 and leak the job's GL objects.
+    if (names.use_count() == 1) {
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (all_zero(*names)) return;
+    }
     if (const auto& hook = release_hook()) {
         hook([n = std::move(names)] { delete_names(*n); });
     } else {

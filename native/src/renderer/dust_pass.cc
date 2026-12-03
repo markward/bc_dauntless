@@ -1,6 +1,8 @@
 // native/src/renderer/dust_pass.cc
 #include "renderer/dust_pass.h"
 
+#include "renderer/thread_role.h"
+
 #include "renderer/pipeline.h"
 
 #include <renderer/asset_path.h>
@@ -378,6 +380,7 @@ void DustPass::initialize_gl() {
 }
 
 void DustPass::rebuild_instance_buffer(std::uint32_t seed, int count) {
+    DAUNTLESS_ASSERT_RENDER();
     if (instance_vbo_ == 0) return;
     const auto data = generate_dust_particles(seed, count, kVolumeRadius);
     glBindBuffer(GL_ARRAY_BUFFER, instance_vbo_);

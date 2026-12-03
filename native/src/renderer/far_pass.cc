@@ -2,6 +2,8 @@
 // Far tier impostors (docs/superpowers/specs/2026-10-01-far-tier-design.md, §3).
 #include "renderer/far_pass.h"
 
+#include "renderer/thread_role.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -305,6 +307,7 @@ int FarPass::request_atlas_uploads(int max_uploads) {
 }
 
 void FarPass::apply_requests() {
+    DAUNTLESS_ASSERT_RENDER();
     Requests r;
     {
         std::lock_guard<std::mutex> lock(requests_mutex_);

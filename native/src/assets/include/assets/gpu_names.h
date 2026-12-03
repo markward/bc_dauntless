@@ -7,7 +7,10 @@
 // queued upload job writes to is stable however often the owner is moved,
 // and a draw that resolves a name at draw time (a decal override, a lip-sync
 // face slot) sees the uploaded value. Names are written by the upload job and
-// read by draw code, both on the render thread.
+// read by draw code, both on the render thread, and by the free job, also on
+// the render thread (FIFO behind the upload: GpuQueue::drain). The one read on
+// another thread is release_gl_names' "nothing created" check on whichever
+// thread drops the last owner; it fences (gpu_names.cc) before reading.
 #pragma once
 
 #include <functional>

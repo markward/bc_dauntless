@@ -1,7 +1,6 @@
 // native/src/renderer/phaser_pass.cc
 #include "renderer/phaser_pass.h"
 #include "renderer/pipeline.h"
-#include "renderer/render_clock.h"
 
 #include <renderer/asset_path.h>
 
@@ -117,6 +116,7 @@ void PhaserPass::ensure_mesh(const std::vector<PhaserBeamDescriptor>& beams) {
 void PhaserPass::render(const std::vector<PhaserBeamDescriptor>& beams,
                          const scenegraph::Camera& camera,
                          Pipeline& pipeline,
+                         double now,
                          bool depth_test) {
     if (beams.empty()) return;
     ensure_texture();
@@ -128,7 +128,7 @@ void PhaserPass::render(const std::vector<PhaserBeamDescriptor>& beams,
     const glm::mat4 vp = camera.proj_matrix() * camera.view_matrix();
     shader.set_mat4("u_view_proj", vp);
     shader.set_int ("u_texture",    0);
-    const float time = static_cast<float>(renderer::render_now());
+    const float time = static_cast<float>(now);
     shader.set_float("u_time", time);
 
     glEnable(GL_BLEND);
