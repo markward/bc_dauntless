@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -9,6 +10,9 @@
 
 #include <glm/glm.hpp>
 #include <glad/glad.h>
+
+#include <assets/gpu_names.h>
+#include <renderer/thread_role.h>
 
 namespace assets {
 
@@ -34,10 +38,17 @@ struct MeshCpu {
     int node_index = -1;
 };
 
+/// A GL vertex array + buffers and the mesh's CPU-side description. The GL
+/// names live in a shared GpuNames (gpu_names.h), like Texture's: a deferred
+/// upload_mesh returns at once with vao() 0 and the queued job fills them.
 class Mesh {
 public:
     Mesh() = default;
+    /// Adopt existing GL names (0s = none; GL-free tests use 0s).
     Mesh(GLuint vao, GLuint vbo, GLuint ebo,
+         std::uint32_t index_count, int material_index, int node_index);
+    /// Adopt shared names an upload job will fill.
+    Mesh(std::shared_ptr<GpuNames> names,
          std::uint32_t index_count, int material_index, int node_index) noexcept;
     Mesh(Mesh&&) noexcept;
     Mesh& operator=(Mesh&&) noexcept;
@@ -45,9 +56,10 @@ public:
     Mesh& operator=(const Mesh&) = delete;
     ~Mesh();
 
-    GLuint vao() const noexcept { return vao_; }
-    GLuint vbo() const noexcept { return vbo_; }
-    GLuint ebo() const noexcept { return ebo_; }
+    /// GL names: draw code only (render thread). 0 until the upload ran.
+    GLuint vao() const noexcept { DAUNTLESS_ASSERT_RENDER(); return names_ ? names_->vao : 0; }
+    GLuint vbo() const noexcept { DAUNTLESS_ASSERT_RENDER(); return names_ ? names_->vbo : 0; }
+    GLuint ebo() const noexcept { DAUNTLESS_ASSERT_RENDER(); return names_ ? names_->ebo : 0; }
     std::uint32_t index_count() const noexcept { return index_count_; }
     int material_index() const noexcept { return material_index_; }
     int node_index() const noexcept { return node_index_; }
@@ -81,9 +93,7 @@ public:
     const std::vector<Mesh>& lod_chain() const noexcept { return lod_chain_; }
 
 private:
-    GLuint vao_ = 0;
-    GLuint vbo_ = 0;
-    GLuint ebo_ = 0;
+    std::shared_ptr<GpuNames> names_;
     std::uint32_t index_count_ = 0;
     int material_index_ = -1;
     int node_index_ = -1;
@@ -94,9 +104,15 @@ private:
     std::vector<Mesh> lod_chain_;
 };
 
-/// Upload a CPU-side mesh to a GL VAO/VBO/EBO triple. Public so the
-/// renderer can build its own meshes (e.g. backdrop spheres) without
-/// going through the model-build pipeline.
+/// Upload a CPU-side mesh to a GL VAO/VBO/EBO triple: the asset uploader
+/// (model builds, officer grafts, geosphere LODs). With the upload hook set
+/// (the host) it returns at once with vao() 0 and queues the GL work with a
+/// copy of the vertices (the rvalue overload moves them in); without one it
+/// uploads in the call.
 Mesh upload_mesh(const MeshCpu& cpu);
+Mesh upload_mesh(MeshCpu&& cpu);
+/// Upload in the call, whatever the hook: for a render pass's own meshes
+/// (backdrop spheres, shield bubbles), built on the thread that draws them.
+Mesh upload_mesh_now(const MeshCpu& cpu);
 
 }  // namespace assets

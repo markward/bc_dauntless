@@ -41,7 +41,7 @@ unsigned int ensure_scuff_normal_texture() {
         assets::reconstruct_normal_map_z(img);
         // GL_REPEAT (upload_image's default) is what the per-scuff UV offset
         // relies on; mipmaps are the band limit at range.
-        assets::Texture tex = assets::upload_image(img, /*generate_mipmaps=*/true);
+        assets::Texture tex = assets::upload_image_now(img, /*generate_mipmaps=*/true);
         g_id    = tex.id();
         g_owner = std::move(tex);
     } catch (const std::exception& e) {

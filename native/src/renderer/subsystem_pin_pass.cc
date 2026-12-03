@@ -89,7 +89,7 @@ void SubsystemPinPass::ensure_glyphs() {
         }
         try {
             assets::Image img = assets::decode_tga(*bytes);
-            assets::Texture tex = assets::upload_image(img, /*generate_mipmaps=*/true);
+            assets::Texture tex = assets::upload_image_now(img, /*generate_mipmaps=*/true);
             glyphs_[i] = std::make_unique<assets::Texture>(std::move(tex));
         } catch (const std::exception& e) {
             std::fprintf(stderr, "[subsystem_pin] glyph %d: decode/upload failed: %s\n",

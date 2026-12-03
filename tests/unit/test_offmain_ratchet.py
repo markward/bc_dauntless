@@ -1181,7 +1181,7 @@ ALLOWLIST = {
     'point_make': PURE,
     'rock_debris_specs': PURE,
     'rock_strip_inward': PURE,
-    # RENDER (418)
+    # RENDER (419)
     '_debug_bridge_node_anim_active_count': RENDER,
     '_test_only_breach_events': RENDER,
     '_test_only_damage_decals': RENDER,
@@ -1308,6 +1308,7 @@ ALLOWLIST = {
     'get_instance_head_center': RENDER,
     'get_surface_type_params': RENDER,
     'glow_impulse_gain_eval': RENDER,
+    'gpu_queue_pending': RENDER,
     'hdr_lens_flare_enabled': RENDER,
     'hdr_lens_flare_set_enabled': RENDER,
     'hdr_lens_flare_set_strength_scale': RENDER,

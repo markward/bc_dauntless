@@ -37,7 +37,7 @@ uniform float u_viewscreen_brightness;
 uniform float u_viewscreen_flash;
 
 // Officer lip-sync face blend (default off). When u_face_blend != 0 the head
-// mesh samples u_base_color (= face_tex_a) and u_face_b (= face_tex_b) and
+// mesh samples u_base_color (= face slot a) and u_face_b (= face slot b) and
 // lerps them by u_face_mix, so the mouth cross-fades between viseme textures.
 // 0 for all other geometry (byte-identical).
 uniform sampler2D u_face_b;

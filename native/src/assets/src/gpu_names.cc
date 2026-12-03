@@ -1,0 +1,63 @@
+// native/src/assets/src/gpu_names.cc -- see assets/gpu_names.h.
+#include <assets/gpu_names.h>
+
+#include <utility>
+
+namespace assets {
+
+namespace {
+
+// Set and cleared only by the host's init() / shutdown(), on main, while no
+// other thread runs asset code; read wherever a Texture / Mesh is made or dies.
+GlWorkHook& upload_hook() {
+    static GlWorkHook hook;
+    return hook;
+}
+
+GlWorkHook& release_hook() {
+    static GlWorkHook hook;
+    return hook;
+}
+
+void delete_names(GpuNames& n) {
+    if (n.tex) glDeleteTextures(1, &n.tex);
+    if (n.vao) glDeleteVertexArrays(1, &n.vao);
+    if (n.vbo) glDeleteBuffers(1, &n.vbo);
+    if (n.ebo) glDeleteBuffers(1, &n.ebo);
+    n = GpuNames{};
+}
+
+bool all_zero(const GpuNames& n) {
+    return n.tex == 0 && n.vao == 0 && n.vbo == 0 && n.ebo == 0;
+}
+
+}  // namespace
+
+void set_gl_upload_hook(GlWorkHook hook) { upload_hook() = std::move(hook); }
+void set_gl_release_hook(GlWorkHook hook) { release_hook() = std::move(hook); }
+
+namespace detail {
+
+void submit_gl_upload(GlWork work) {
+    if (const auto& hook = upload_hook()) {
+        hook(std::move(work));
+    } else {
+        work();
+    }
+}
+
+void release_gl_names(std::shared_ptr<GpuNames> names) {
+    if (!names) return;
+    // Sole owner with nothing created: no upload job is pending on these
+    // names (it would hold a reference), so there is nothing to free.
+    if (names.use_count() == 1 && all_zero(*names)) return;
+    if (const auto& hook = release_hook()) {
+        hook([n = std::move(names)] { delete_names(*n); });
+    } else {
+        delete_names(*names);
+    }
+}
+
+}  // namespace detail
+
+}  // namespace assets

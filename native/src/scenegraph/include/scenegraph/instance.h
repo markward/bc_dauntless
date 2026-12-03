@@ -157,15 +157,18 @@ struct Instance {
     std::vector<glm::mat4> bone_palette;
 
     /// Per-instance officer FACE override (lip-sync). When face_active, the
-    /// bridge sub-pass blends the HEAD meshes' base texture between face_tex_a
-    /// and face_tex_b by face_mix (0 = a, 1 = b). A 0 id falls back to the
-    /// head's own base texture (= neutral), so ("neutral","neutral",0) renders
+    /// bridge sub-pass blends the HEAD meshes' base texture between the face
+    /// textures in slots face_slot_a and face_slot_b by face_mix (0 = a,
+    /// 1 = b). A slot is an index into the model's Model::textures (the value
+    /// Model::face_textures maps a slot name to), resolved to a GL id at draw
+    /// time; -1 (or a texture with no GL name) falls back to the head's own
+    /// base texture (= neutral), so ("neutral","neutral",0) renders
     /// byte-identically to the un-overridden head. Off (face_active=false) for
     /// every officer that never speaks. Runtime state, never serialized.
-    bool          face_active = false;
-    std::uint32_t face_tex_a  = 0;  // GL texture id
-    std::uint32_t face_tex_b  = 0;  // GL texture id
-    float         face_mix    = 0.0f;
+    bool  face_active = false;
+    int   face_slot_a = -1;  // Model::textures index; -1 = neutral
+    int   face_slot_b = -1;  // Model::textures index; -1 = neutral
+    float face_mix    = 0.0f;
 
     /// Per-instance officer JAW override (lip-sync). When jaw_active, the
     /// bridge sub-pass rotates the "Bip01 Ponytail1" bone by jaw_openness

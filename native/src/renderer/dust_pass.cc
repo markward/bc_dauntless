@@ -407,7 +407,7 @@ bool DustPass::ensure_texture() {
     try {
         assets::Image img = assets::decode_tga(bytes);
         texture_ = std::make_unique<assets::Texture>(
-            assets::upload_image(img, /*generate_mipmaps=*/true));
+            assets::upload_image_now(img, /*generate_mipmaps=*/true));
         return true;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[dust] failed to decode '%s': %s\n",

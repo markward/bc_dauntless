@@ -51,7 +51,7 @@ void PhaserPass::ensure_texture() {
             static_cast<std::streamsize>(size));
     try {
         assets::Image img = assets::decode_tga(bytes);
-        assets::Texture tex = assets::upload_image(img, /*generate_mipmaps=*/true);
+        assets::Texture tex = assets::upload_image_now(img, /*generate_mipmaps=*/true);
         texture_ = std::make_unique<assets::Texture>(std::move(tex));
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[phaser_pass] failed to decode '%s': %s\n",

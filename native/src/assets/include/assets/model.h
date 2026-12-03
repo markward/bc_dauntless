@@ -77,7 +77,7 @@ inline constexpr int kMaxDecalMasks = 4;
 /// unit-length, body frame; a fragment whose body normal disagrees
 /// (dot <= 0) is outside. `depth` bounds |w|. `mask_slot` (0..3) indexes the
 /// list's deduplicated masks -- Model::decal_masks for a baked list,
-/// DecalOverride::texture_ids for an override -- and is the texture unit
+/// DecalOverride::textures for an override -- and is the texture unit
 /// 8 + mask_slot the shader samples. Which meshes a decal may paint is
 /// Mesh::decal_mask() bit i, for decals[i].
 struct ModelDecal {

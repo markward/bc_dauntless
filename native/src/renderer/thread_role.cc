@@ -14,7 +14,16 @@ std::atomic<bool> g_main_set{false};
 std::atomic<bool> g_render_set{false};
 std::thread::id g_main_id;
 std::thread::id g_render_id;
+std::atomic<bool> g_inline{false};
 }  // namespace
+
+// Declared in render_clock.h; defined here so the role library stands alone.
+bool render_inline() noexcept { return g_inline.load(std::memory_order_relaxed); }
+
+void configure_render_inline_from_env() {
+    const char* s = std::getenv("DAUNTLESS_RENDER_INLINE");
+    g_inline.store(s != nullptr && s[0] == '1' && s[1] == '\0');
+}
 
 void mark_main_thread() {
     g_main_id = std::this_thread::get_id();

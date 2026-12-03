@@ -49,8 +49,8 @@ public:
     void set_emissive_scale(InstanceId id, float scale);
     void set_atmosphere(InstanceId id, const Instance::Atmosphere& atmosphere);
     void set_surface(InstanceId id, const Instance::Surface& surface);
-    void set_officer_face(InstanceId id, std::uint32_t tex_a,
-                          std::uint32_t tex_b, float mix);
+    /// slot_a / slot_b: Model::textures indices, -1 = neutral (Instance).
+    void set_officer_face(InstanceId id, int slot_a, int slot_b, float mix);
     void set_officer_jaw(InstanceId id, float openness);
 
     bool is_valid(InstanceId id) const noexcept;

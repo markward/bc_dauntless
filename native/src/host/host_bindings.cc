@@ -149,6 +149,7 @@
 #include <renderer/window.h>
 #include <renderer/render_clock.h>
 #include <renderer/thread_role.h>
+#include <renderer/gpu_queue.h>
 #include <renderer/text_input.h>
 #include <renderer/pipeline.h>
 #include <renderer/plating_damage.h>
@@ -748,8 +749,9 @@ struct LoadedModel {
 
 std::unique_ptr<assets::AssetCache> g_cache;
 // Hull-decal mask textures for set_instance_decals overrides, loaded once per
-// path. Owns GL textures: cleared in shutdown() while the context is current
-// (after every override that borrows its ids is dropped), and again in init().
+// path. Owns GL textures (uploads queued, deletes deferred through the GPU
+// queue): cleared in shutdown() after every override that names them is
+// dropped and before the queue's final drain, and again in init().
 assets::DecalMaskCache g_decal_mask_cache;
 std::vector<LoadedModel> g_loaded_models;  // index = our public ModelHandle - 1
 
@@ -1136,7 +1138,7 @@ scenegraph::ModelHandle load_model_impl(
     bool interior,
     const std::vector<std::string>& sibling_overlay_dirs) {
     if (!g_window) {
-        throw std::runtime_error("load_model: init must be called first (asset upload needs a GL context)");
+        throw std::runtime_error("load_model: init must be called first (asset uploads are queued for the host's frame())");
     }
 
     // Accept either a single str or a sequence of strs. Ship NIFs whose
@@ -1473,6 +1475,14 @@ void init(int width, int height, const std::string& title) {
     // Visible by default. Tests that need offscreen can set OPEN_STBC_HOST_HEADLESS=1.
     bool visible = std::getenv("OPEN_STBC_HOST_HEADLESS") == nullptr;
     g_window = std::make_unique<renderer::Window>(width, height, title, visible);
+    // Asset uploads and GL deletes go through the GPU resource queue (spec
+    // 2026-12-03-render-thread §6.4): load_model and friends return with the
+    // CPU side built and GL names 0, and frame() drains the queue before it
+    // draws. shutdown() runs what is left and clears both hooks.
+    assets::set_gl_upload_hook(
+        [](assets::GlWork job) { renderer::gpu_queue().push(std::move(job)); });
+    assets::set_gl_release_hook(
+        [](assets::GlWork free_fn) { renderer::gpu_queue().defer_free(std::move(free_fn)); });
     g_pipeline = std::make_unique<renderer::Pipeline>();
     g_submitter = std::make_unique<renderer::FrameSubmitter>();
     g_world = scenegraph::World{};
@@ -1637,6 +1647,14 @@ void shutdown() {
     g_msaa_target.reset();
     g_viewscreen_hdr.reset();
     g_shadow_target.reset();
+    // Every GL owner above has handed its deletes to the GPU queue, and
+    // uploads may still be queued: run all of it while the context is
+    // current. Then unhook, so a Texture / Mesh that dies after this (none
+    // should) cannot queue a delete into the NEXT session's context, where
+    // its name would belong to some other object.
+    renderer::gpu_queue().drain_all_for_shutdown();
+    assets::set_gl_upload_hook({});
+    assets::set_gl_release_hook({});
     g_window.reset();
     // Every descriptor list, flag and cached matrix frame() consumes. Shared
     // with init() so the two ends cannot drift -- see reset_frame_state(). It
@@ -1701,6 +1719,20 @@ void frame() {
     // open, and the trailing pop() on an already-ended frame is ignored.
     renderer::frame_timer().begin_frame();
     DAUNTLESS_FRAME_SCOPE("frame");
+
+    // GPU resource queue (spec 2026-12-03-render-thread §6.4): first make the
+    // GL objects for everything loaded since the last frame, and free what
+    // the frames before this one no longer draw. Then this frame is "packet"
+    // `packet`: a delete handed over while it draws waits for it to retire.
+    // One thread for now, so publish and retire bracket the draw here.
+    renderer::gpu_queue().drain();
+    static std::uint64_t s_packet_serial = 0;
+    const std::uint64_t packet = ++s_packet_serial;
+    renderer::gpu_queue().note_published(packet);
+    struct RetireOnExit {
+        std::uint64_t serial;
+        ~RetireOnExit() { renderer::gpu_queue().note_retired(serial); }
+    } retire_on_exit{packet};
 
     // Main-side CPU work (spec 6.5): transforms, render space, attached
     // lights, stat zeroing, minor / near rock steps, animation. No GL.
@@ -4682,17 +4714,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (!in) return;
               const assets::Model* m = resolve_model(in->model_handle);
               if (!m) return;
-              // Resolve a slot name to a GL texture id. "neutral" (or any
-              // unknown slot) -> 0, which the renderer falls back to the head's
-              // own base texture for.
-              auto gid = [&](const std::string& slot) -> std::uint32_t {
-                  if (slot == "neutral") return 0u;
+              // Resolve a slot name to its Model::textures index; the bridge
+              // pass turns that into a GL id at draw time (the texture's
+              // upload may still be queued here). "neutral" (or any unknown
+              // slot) -> -1, which the renderer falls back to the head's own
+              // base texture for.
+              auto slot_index = [&](const std::string& slot) -> int {
+                  if (slot == "neutral") return -1;
                   auto it = m->face_textures.find(slot);
-                  return it != m->face_textures.end()
-                      ? m->textures[static_cast<std::size_t>(it->second)].id()
-                      : 0u;
+                  return it != m->face_textures.end() ? it->second : -1;
               };
-              g_world.set_officer_face(id, gid(slot_a), gid(slot_b), mix);
+              g_world.set_officer_face(id, slot_index(slot_a), slot_index(slot_b), mix);
           },
           py::arg("id"), py::arg("slot_a"), py::arg("slot_b"), py::arg("mix"),
           "Lip-sync: blend an officer instance's head face texture between two "
@@ -4984,7 +5016,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   renderer::clear_instance_decal_override(id);
                   return;
               }
-              if (!g_window) return;  // mask upload needs the GL context
+              // The host is down: nothing would drain the masks' queued
+              // uploads (or the release hook would be unset).
+              if (!g_window) return;
               const scenegraph::Instance* inst = g_world.get(id);
               if (inst == nullptr) return;  // stale / unknown id
               const assets::Model* model = resolve_model(inst->model_handle);
@@ -5477,7 +5511,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (!g_window) {
                   throw std::runtime_error(
                       "assemble_officer: init must be called first "
-                      "(asset upload needs a GL context)");
+                      "(asset uploads are queued for the host's frame())");
               }
               auto as_path = [](const py::object& o)
                   -> std::filesystem::path {
@@ -6779,6 +6813,18 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("rock_puffs_set_enabled", [](bool on) { g_rock_puffs_enabled = on; },
           py::arg("enabled"), "The rock-field puffs on or off.");
     m.def("rock_puffs_enabled", []() { return g_rock_puffs_enabled; });
+    m.def("gpu_queue_pending",
+          []() {
+              // The GPU resource queue's backlog (spec 2026-12-03-render-
+              // thread §6.4): upload jobs and GL frees handed over but not
+              // yet run by a frame()'s drain.
+              py::dict d;
+              d["jobs"] = renderer::gpu_queue().pending_jobs();
+              d["frees"] = renderer::gpu_queue().pending_frees();
+              return d;
+          },
+          "{'jobs': n, 'frees': n}: queued GPU uploads and deferred GL frees "
+          "not yet run (frame() drains them).");
     m.def("hull_stats",
           []() {
               // The last frame's hull load: the opaque submit summed over

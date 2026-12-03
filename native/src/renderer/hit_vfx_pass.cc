@@ -180,7 +180,7 @@ void load_sprite(std::unique_ptr<assets::Texture>& slot, const char* path) {
             static_cast<std::streamsize>(size));
     try {
         assets::Image img = assets::decode_tga(bytes);
-        assets::Texture tex = assets::upload_image(img, /*generate_mipmaps=*/true);
+        assets::Texture tex = assets::upload_image_now(img, /*generate_mipmaps=*/true);
         slot = std::make_unique<assets::Texture>(std::move(tex));
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[hit_vfx_pass] failed to decode '%s': %s\n",

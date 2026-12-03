@@ -62,7 +62,7 @@ GLuint make_1x1(const std::uint8_t rgba[4]) {
 
 // Upload an atlas image that is ALREADY dilated (GL; main thread only).
 assets::Texture upload_dilated(const assets::Image& img) {
-    assets::Texture t = assets::upload_image(img, /*generate_mipmaps=*/true);
+    assets::Texture t = assets::upload_image_now(img, /*generate_mipmaps=*/true);
     // Cells tile the atlas: never wrap one edge's texels onto the other.
     glBindTexture(GL_TEXTURE_2D, t.id());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);

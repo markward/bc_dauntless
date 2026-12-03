@@ -462,9 +462,10 @@ void reset_decal_mask_sampler();
 /// spv-decal-editing-design.md §2.5): while set, `ov` REPLACES the instance's
 /// model's baked Model::decals in every opaque draw of that instance (an empty
 /// list draws no decal). Keyed by the FULL InstanceId, so a recycled index
-/// never inherits it. `ov.texture_ids` are borrowed, not owned: the caller
-/// (the host's DecalMaskCache) must keep them alive while the override is
-/// set, and clear the override before releasing them. Pure CPU state.
+/// never inherits it. `ov.textures` name GL textures borrowed, not owned
+/// (resolved to ids at draw time): the caller (the host's DecalMaskCache)
+/// must keep them alive while the override is set, and clear the override
+/// before releasing them. Pure CPU state.
 void set_instance_decal_override(scenegraph::InstanceId id,
                                  assets::DecalOverride ov);
 /// Drop one instance's override (its draws go back to Model::decals). No-op

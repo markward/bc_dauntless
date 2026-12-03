@@ -49,7 +49,7 @@ assets::Mesh* ShieldPass::ensure_sphere() {
     // bubble screen sizes; the sphere is reused across every
     // ellipsoid-mode ship so the one-time build cost is amortized.
     assets::MeshCpu cpu = build_uv_sphere(4096);
-    sphere_ = std::make_unique<assets::Mesh>(assets::upload_mesh(cpu));
+    sphere_ = std::make_unique<assets::Mesh>(assets::upload_mesh_now(cpu));
     return sphere_.get();
 }
 
@@ -65,7 +65,7 @@ assets::Mesh* ShieldPass::ensure_skin_mesh(scenegraph::ModelHandle handle,
         skin_cache_[handle] = std::make_unique<assets::Mesh>();
         return nullptr;
     }
-    auto owned = std::make_unique<assets::Mesh>(assets::upload_mesh(cpu));
+    auto owned = std::make_unique<assets::Mesh>(assets::upload_mesh_now(cpu));
     auto* raw = owned.get();
     skin_cache_[handle] = std::move(owned);
     return raw;

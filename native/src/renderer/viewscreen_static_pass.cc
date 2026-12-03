@@ -11,7 +11,7 @@ namespace {
 assets::Texture load_tga(const std::string& path) {
     const auto bytes = assets::read_binary_file(path);
     if (!bytes) { std::fprintf(stderr, "[vs-static] open '%s' failed\n", path.c_str()); return {}; }
-    try { return assets::upload_image(assets::decode_tga(*bytes), /*generate_mipmaps=*/false); }
+    try { return assets::upload_image_now(assets::decode_tga(*bytes), /*generate_mipmaps=*/false); }
     catch (const std::exception& e) {
         std::fprintf(stderr, "[vs-static] decode '%s': %s\n", path.c_str(), e.what());
         return {};

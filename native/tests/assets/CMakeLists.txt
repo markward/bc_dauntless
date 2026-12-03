@@ -41,6 +41,7 @@ add_executable(assets_tests
     gpu/model_compose_gpu_test.cc
     gpu/gltf_model_test.cc
     gpu/texture_upload_test.cc
+    gpu/deferred_upload_test.cc
 )
 
 target_link_libraries(assets_tests

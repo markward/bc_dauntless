@@ -1100,9 +1100,11 @@ static void draw_model_pass(const assets::Model& model,
     // enable mask.
     DecalSlotIds decal_slot_ids{};
     if (decal_override != nullptr) {
-        const auto& ids = decal_override->texture_ids;
-        for (std::size_t s = 0; s < decal_slot_ids.size() && s < ids.size(); ++s)
-            decal_slot_ids[s] = ids[s];
+        // Resolved here, at draw time: the masks' uploads may have been
+        // queued after the override was built.
+        const auto& texs = decal_override->textures;
+        for (std::size_t s = 0; s < decal_slot_ids.size() && s < texs.size(); ++s)
+            decal_slot_ids[s] = texs[s] ? texs[s]->tex : 0u;
     } else {
         for (std::size_t s = 0; s < decal_slot_ids.size() && s < model.decal_masks.size(); ++s) {
             const int t = model.decal_masks[s];

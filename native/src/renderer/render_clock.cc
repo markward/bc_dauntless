@@ -10,7 +10,6 @@ namespace renderer {
 namespace {
 std::atomic<double> g_step{0.0};   // > 0 means fixed mode
 std::atomic<double> g_fixed_now{0.0};
-std::atomic<bool> g_inline{false};
 }  // namespace
 
 double render_now() noexcept {
@@ -37,11 +36,8 @@ void advance_render_clock() noexcept {
                           std::memory_order_relaxed);
 }
 
-bool render_inline() noexcept { return g_inline.load(std::memory_order_relaxed); }
-
-void configure_render_inline_from_env() {
-    const char* s = std::getenv("DAUNTLESS_RENDER_INLINE");
-    g_inline.store(s != nullptr && s[0] == '1' && s[1] == '\0');
-}
+// render_inline() / configure_render_inline_from_env() are defined in
+// thread_role.cc: the role queries read the switch, and the assets library
+// (Texture::id() asserts its thread role) links the roles without the clock.
 
 }  // namespace renderer
