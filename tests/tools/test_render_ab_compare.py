@@ -595,7 +595,8 @@ def test_the_child_seeds_the_game_rng_before_the_run(monkeypatch, tmp_path):
 def _fake_sides(monkeypatch, render_ab, loads):
     calls = []
     monkeypatch.setattr(render_ab, "run_side",
-                        lambda tree, scene, d: calls.append((str(tree), d.name)))
+                        lambda tree, scene, d, threaded=False:
+                        calls.append((str(tree), d.name)))
     it = iter(loads)
     monkeypatch.setattr(render_ab, "load_side", lambda d: next(it))
     return calls
@@ -629,3 +630,93 @@ def test_run_scene_errors_when_a_sides_runs_disagree_on_contacts(monkeypatch,
     s = render_ab.Scene("x", "m", frames=3, captures=(1,))
     r = render_ab.run_scene(s, "B", "H", tmp_path, 0)
     assert r.status == "error" and r.side == "base"
+
+
+# --- --head-threaded (plan Task 13 step 5) ------------------------------------
+
+def test_ab_env_draws_inline_unless_threaded(tmp_path):
+    from tools import render_ab
+    s = render_ab.Scene("x", "m", frames=2, captures=(1,))
+    inline = render_ab.ab_env(s, tmp_path)
+    assert inline["DAUNTLESS_RENDER_INLINE"] == "1"
+    assert "RENDER_AB_THREADED" not in inline
+    threaded = render_ab.ab_env(s, tmp_path, threaded=True)
+    assert threaded["DAUNTLESS_RENDER_INLINE"] == "0"
+    assert threaded["RENDER_AB_THREADED"] == "1"
+
+
+def test_head_threaded_reaches_head_only(monkeypatch, tmp_path):
+    from tools import render_ab
+    calls = []
+    monkeypatch.setattr(render_ab, "run_side",
+                        lambda tree, scene, d, threaded=False:
+                        calls.append((tree, threaded)))
+    monkeypatch.setattr(render_ab, "load_side",
+                        lambda d: ({1: _raster(4, 3)}, {}))
+    s = render_ab.Scene("x", "m", frames=2, captures=(1,))
+    render_ab.run_scene(s, "B", "H", tmp_path, 0, runs=1, head_threaded=True)
+    assert calls == [("B", False), ("H", True)]
+
+
+def test_report_header_names_the_head_mode():
+    from tools import render_ab
+    assert "HEAD threaded (DAUNTLESS_RENDER_INLINE=0)" in \
+        render_ab.mode_line(True)
+    assert "HEAD inline (DAUNTLESS_RENDER_INLINE=1)" in \
+        render_ab.mode_line(False)
+
+
+def test_the_child_carries_render_threaded_only_when_asked(monkeypatch):
+    """Under pytest the tree's conftest forces inline unless the test is
+    marked render_threaded: the child must be, when the tool asks."""
+    import importlib
+    from tests.helpers import render_ab_child
+    monkeypatch.setenv("RENDER_AB_THREADED", "1")
+    mod = importlib.reload(render_ab_child)
+    assert [m.name for m in mod.pytestmark] == ["render_threaded"]
+    monkeypatch.delenv("RENDER_AB_THREADED")
+    mod = importlib.reload(render_ab_child)
+    assert mod.pytestmark == []
+
+
+def _fake_child_run(monkeypatch, tmp_path, scopes):
+    import json
+    import _dauntless_host
+    from engine import host_loop, renderer
+    monkeypatch.setattr(renderer, "frame", lambda: None)
+    monkeypatch.setattr(renderer, "request_frame_png", lambda path: None)
+    for name in ("wait_for_render", "profiler_set_gpu_enabled",
+                 "profiler_set_enabled"):
+        monkeypatch.setattr(_dauntless_host, name, lambda *a: None,
+                            raising=False)
+    monkeypatch.setattr(_dauntless_host, "profiler_scopes",
+                        lambda timer: [{"name": n} for n in scopes],
+                        raising=False)
+
+    def run(mission, max_ticks):
+        for _ in range(max_ticks):
+            renderer.frame()
+        return 0
+    monkeypatch.setattr(host_loop, "run", run)
+    monkeypatch.setenv("RENDER_AB_OUT", str(tmp_path))
+    monkeypatch.setenv("RENDER_AB_THREADED", "1")
+    monkeypatch.setenv("RENDER_AB_SCENE", json.dumps(
+        {"mission": "m", "frames": 2, "captures": [1], "actions": [],
+         "developer": False}))
+
+
+def test_a_threaded_child_proves_it_drew_on_the_render_thread(monkeypatch,
+                                                              tmp_path):
+    import json
+    from tests.helpers import render_ab_child
+    _fake_child_run(monkeypatch, tmp_path, ["render", "render.wait_packet"])
+    render_ab_child.test_child(monkeypatch)
+    assert json.loads((tmp_path / "meta.json").read_text())["threaded"] is True
+
+
+def test_a_threaded_child_that_drew_inline_fails(monkeypatch, tmp_path):
+    import pytest
+    from tests.helpers import render_ab_child
+    _fake_child_run(monkeypatch, tmp_path, ["render"])
+    with pytest.raises(AssertionError, match="render.wait_packet"):
+        render_ab_child.test_child(monkeypatch)

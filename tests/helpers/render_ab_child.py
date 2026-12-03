@@ -26,6 +26,14 @@ import pytest
 
 PNG = "frame_%05d.png"
 
+# RENDER_AB_THREADED=1 (tools/render_ab.py --head-threaded, HEAD only): the
+# tree's conftest forces DAUNTLESS_RENDER_INLINE=1 for every test not marked
+# render_threaded, so the marker is what lets this child draw threaded. Read
+# at import, which pytest's collection does in the child's own process. A
+# base tree's conftest knows no such marker: harmless, base is never asked.
+THREADED = os.environ.get("RENDER_AB_THREADED") == "1"
+pytestmark = [pytest.mark.render_threaded] if THREADED else []
+
 
 def _player():
     import App
@@ -118,6 +126,7 @@ def test_child(monkeypatch):
     due = {}
     for f, a in spec["actions"]:
         due.setdefault(int(f), []).append(a)
+    threaded = os.environ.get("RENDER_AB_THREADED") == "1"
     state = {"frame": 0, "captured": [], "acted": []}
     contacts = {}
 
@@ -127,6 +136,11 @@ def test_child(monkeypatch):
 
     def frame():
         n = state["frame"]
+        if threaded and n == 0:
+            # The render timer, for the proof below that the run drew on
+            # the render thread (CPU only: GPU timing would stall it).
+            h.profiler_set_gpu_enabled(False)
+            h.profiler_set_enabled(True)
         for a in due.get(n, ()):
             ACTIONS[a]()
             state["acted"].append([n, a])
@@ -154,13 +168,24 @@ def test_child(monkeypatch):
     monkeypatch.setattr(r, "rockfield_drain_contacts", rockfield)
 
     rc = hl.run(spec["mission"], max_ticks=int(spec["frames"]))
+    # Only the render thread's loop enters render.wait_packet; the timer
+    # reads itself after run()'s shutdown stopped the thread.
+    drew_threaded = None
+    if threaded:
+        drew_threaded = "render.wait_packet" in {
+            s["name"] for s in h.profiler_scopes("render")}
+        h.profiler_set_enabled(False)
 
     with open(os.path.join(out, "contacts.json"), "w") as f:
         json.dump(contacts, f, sort_keys=True)
     with open(os.path.join(out, "meta.json"), "w") as f:
         json.dump({"rc": rc, "frames": state["frame"],
-                   "captured": state["captured"], "acted": state["acted"]},
-                  f, sort_keys=True)
+                   "captured": state["captured"], "acted": state["acted"],
+                   "threaded": drew_threaded}, f, sort_keys=True)
     assert rc == 0, "host_loop.run returned %r" % rc
+    if threaded:
+        assert drew_threaded, (
+            "asked to draw threaded, but the render timer has no "
+            "render.wait_packet row: the run drew inline")
     missed = sorted(captures - set(state["captured"]))
     assert not missed, "the run ended before capture frame(s) %s" % missed

@@ -125,17 +125,28 @@ def scene_spec(scene: Scene) -> dict:
             "developer": scene.developer}
 
 
-def ab_env(scene: Scene, out_dir) -> dict:
+def ab_env(scene: Scene, out_dir, threaded=False) -> dict:
     """The variables this tool sets for one child (on top of child_env's
-    content roots, temp data dir and empty mods dir)."""
+    content roots, temp data dir and empty mods dir). `threaded` (HEAD
+    under --head-threaded): the render thread draws, and RENDER_AB_THREADED
+    gives the pytest child its render_threaded marker, without which the
+    tree's conftest forces inline again."""
     env = {"OPEN_STBC_HOST_HEADLESS": "1",
            "DAUNTLESS_FIXED_CLOCK_STEP": FIXED_STEP,
-           "DAUNTLESS_RENDER_INLINE": "1",
+           "DAUNTLESS_RENDER_INLINE": "0" if threaded else "1",
            "PYTHONHASHSEED": "0",
            "RENDER_AB_OUT": str(out_dir),
            "RENDER_AB_SCENE": json.dumps(scene_spec(scene), sort_keys=True)}
+    if threaded:
+        env["RENDER_AB_THREADED"] = "1"
     env.update(dict(scene.env))
     return env
+
+
+def mode_line(head_threaded) -> str:
+    return ("draw mode: base inline (no render thread); HEAD %s"
+            % ("threaded (DAUNTLESS_RENDER_INLINE=0)" if head_threaded
+               else "inline (DAUNTLESS_RENDER_INLINE=1)"))
 
 
 # --- git ----------------------------------------------------------------------
@@ -364,7 +375,7 @@ def prune(main_root):
 
 # --- one side of one scene ----------------------------------------------------
 
-def run_side(tree, scene, out_dir):
+def run_side(tree, scene, out_dir, threaded=False):
     out_dir = Path(out_dir)
     if out_dir.exists():
         shutil.rmtree(out_dir)   # a stale PNG must never stand in for a new one
@@ -372,7 +383,7 @@ def run_side(tree, scene, out_dir):
     log = out_dir / "child.log"
     with tempfile.TemporaryDirectory(prefix="render-ab-data-") as data:
         env = gside.child_env(os.environ, data)
-        env.update(ab_env(scene, out_dir))
+        env.update(ab_env(scene, out_dir, threaded))
         with open(log, "w") as f:
             proc = subprocess.run(
                 [sys.executable, "-m", "pytest",
@@ -412,7 +423,8 @@ def _write_pixel_lists(result, out):
                         "pixels": rows}))
 
 
-def run_scene(scene, base_tree, head_tree, out, tolerance, runs=2):
+def run_scene(scene, base_tree, head_tree, out, tolerance, runs=2,
+              head_threaded=False):
     """Each side `runs` times (<out>/<side>/<scene>/run<k>): run 1 is
     compared, later runs build that side's noise mask and must drain the
     same contacts (render_ab_compare.compare_scene_runs)."""
@@ -424,7 +436,8 @@ def run_scene(scene, base_tree, head_tree, out, tolerance, runs=2):
         for k in range(1, runs + 1):
             d = Path(out) / side / scene.name / ("run%d" % k)
             try:
-                run_side(tree, scene, d)
+                run_side(tree, scene, d,
+                         threaded=head_threaded and side == "HEAD")
                 sides[side].append(load_side(d))
             except gside.ChildError as e:
                 return SceneResult(scene.name, "error", error=e.tail,
@@ -515,6 +528,10 @@ def _main(argv):
                     "pixels a side's own two runs disagree on, e.g. the "
                     "async Lottie bridge panels; a mask over 5%% of a frame "
                     "is NO SIGNAL)")
+    ap.add_argument("--head-threaded", action="store_true",
+                    help="draw HEAD on its render thread "
+                    "(DAUNTLESS_RENDER_INLINE=0); its child asserts it did. "
+                    "Base always draws inline (it has no render thread)")
     ap.add_argument("--out", help="output directory (default: a new temp "
                     "dir, kept and printed)")
     ap.add_argument("--dry-run", action="store_true",
@@ -545,6 +562,7 @@ def _main(argv):
                                    args.out, not args.no_patch,
                                    args.tolerance, head_tree,
                                    gbuild.main_root())))
+        print(mode_line(args.head_threaded))
         print("runs:       %s per side%s" % (
             1 if args.no_noise_mask else 2, "" if args.no_noise_mask else
             " (noise mask: pixels a side's own runs disagree on)"))
@@ -567,9 +585,11 @@ def _main(argv):
         print("error: %s" % e, file=sys.stderr)
         return 3
     runs = 1 if args.no_noise_mask else 2
-    results = [run_scene(s, base_tree, head_tree, out, args.tolerance, runs)
+    results = [run_scene(s, base_tree, head_tree, out, args.tolerance, runs,
+                         head_threaded=args.head_threaded)
                for s in scenes]
-    notes = ["base %s%s; HEAD %s, DAUNTLESS_RENDER_INLINE=1; fixed step %s"
+    notes = [mode_line(args.head_threaded),
+             "base %s%s; HEAD %s; fixed step %s"
              % (base_sha[:12],
                 " + render-clock patch from %s" % clock_sha[:12]
                 if not args.no_patch else " WITHOUT the render-clock patch",
