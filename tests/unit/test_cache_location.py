@@ -8,7 +8,7 @@ import struct
 import pytest
 
 from engine import dev_mode, paths
-from engine.ui import damage_icons, icon_tracer, ship_icons, weapon_icons
+from engine.ui import icon_tracer, ship_icons, weapon_icons
 
 potrace_required = pytest.mark.skipif(
     not icon_tracer._potrace_available(),
@@ -26,9 +26,8 @@ def _tga(w: int, h: int) -> bytes:
 
 
 @potrace_required
-@pytest.mark.parametrize("mod,sub", [(weapon_icons, "weapons"),
-                                     (damage_icons, "damage")])
-def test_weapon_and_damage_traces_land_in_cache_dir(monkeypatch, tmp_path, mod, sub):
+def test_weapon_traces_land_in_cache_dir(monkeypatch, tmp_path):
+    mod, sub = weapon_icons, "weapons"
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
     tga = tmp_path / "Synth.tga"
     tga.write_bytes(_tga(8, 8))
@@ -103,7 +102,6 @@ def test_icon_trace_write_failure_is_reported(monkeypatch, tmp_path, capsys):
 
 @pytest.mark.parametrize("mod,call", [
     (weapon_icons, lambda m, d: m.trace_atlas(None, {}, d)),
-    (damage_icons, lambda m, d: m.trace_all()),
 ])
 def test_unwritable_cache_dir_is_reported(monkeypatch, tmp_path, capsys, mod, call):
     paths._reset_write_failure_reports()

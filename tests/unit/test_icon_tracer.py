@@ -1,6 +1,6 @@
-"""icon_tracer is the shared TGA → SVG trace pipeline. weapon_icons +
-damage_icons both call into it. Smoke-test the public surface so
-moves between modules don't silently break either consumer."""
+"""icon_tracer is the TGA → SVG trace pipeline weapon_icons calls into.
+Smoke-test the public surface so moves between modules don't silently
+break its consumer."""
 from engine.ui import icon_tracer
 
 

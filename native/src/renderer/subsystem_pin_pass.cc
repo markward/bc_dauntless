@@ -21,7 +21,7 @@ namespace renderer {
 namespace {
 
 // Glyph paths indexed by DamageIcons enum (engine/ui/damage_icons.py
-// ICON_REGISTRY). Ids 0–9 map to the ten entries below.
+// icon_num_for_subsystem). Ids 0–9 map to the ten entries below.
 constexpr const char* kGlyphFiles[10] = {
     "data/Icons/Damage/Hull.tga",       // 0
     "data/Icons/Damage/Impulse.tga",    // 1

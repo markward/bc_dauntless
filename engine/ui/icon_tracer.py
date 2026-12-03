@@ -1,14 +1,10 @@
 """Shared TGA → SVG trace pipeline.
 
-Used by ``engine.ui.weapon_icons`` (PhaserArcs atlas) and
-``engine.ui.damage_icons`` (per-system 16x16 TGAs in
-``game/data/Icons/Damage/``). The pipeline is identical: TGA crop
+Used by ``engine.ui.weapon_icons`` (PhaserArcs atlas): TGA crop
 → alpha-to-PGM → mkbitmap upscale + threshold → potrace --svg →
 normalise dimensions + currentColor → wrap with inset clipPath.
 
-Trace tuning lives here too (``_TRACE_UPSCALE`` etc.) so both
-consumers stay in sync. If the damage icons want different tuning
-later, parametrise then.
+Trace tuning lives here too (``_TRACE_UPSCALE`` etc.).
 """
 from __future__ import annotations
 

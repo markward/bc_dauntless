@@ -76,8 +76,8 @@ mgr._current_mission_module = lambda: "Maelstrom.Episode1.E1M1"
 result["save_mission_state"] = mgr.SaveMissionState()
 result["load_missing"] = mgr.LoadFromFile("saves//Missing-E1M1Nothing.BCS")
 
-from engine.ui import icon_tracer, weapon_icons, damage_icons
-for mod, sub in ((weapon_icons, "weapons"), (damage_icons, "damage")):
+from engine.ui import icon_tracer, weapon_icons
+for mod, sub in ((weapon_icons, "weapons"),):
     if not icon_tracer._potrace_available():
         result["skipped"].append(sub + ": potrace not installed")
         continue
@@ -175,7 +175,7 @@ def test_packaged_build_writes_only_to_user_folders(tmp_path):
             == dirs["cache"] / "structure_parts")
     assert Path(result["mods_root"]) == dirs["mods"]
 
-    for sub in ("weapons", "damage"):
+    for sub in ("weapons",):
         if sub + "_icon" in result:
             num, ok = result[sub + "_icon"]
             assert ok
