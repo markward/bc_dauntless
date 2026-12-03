@@ -430,6 +430,25 @@ void FrameTimer::resolve(Record& rec) {
     ++frames_resolved_;
 }
 
+FrameTimerView FrameTimer::view() const {
+    FrameTimerView v;
+    v.results = results_;
+    v.last_raw = last_raw_;
+    v.last_raw_cpu_ms = last_raw_cpu_ms_;
+    v.frame_cpu_ms = frame_cpu_ms_;
+    v.frame_gpu_ms = frame_gpu_ms_;
+    v.gpu_timer = gpu_timer();
+    v.gpu_queries_active = gpu_queries_active();
+    v.gpu_requested = gpu_requested_;
+    v.gpu_focus = gpu_focus_;
+    v.timestamp_bits = timestamp_bits_;
+    v.elapsed_bits = elapsed_bits_;
+    v.timestamp_queries = timestamp_queries_;
+    v.frames_resolved = frames_resolved_;
+    v.enabled = enabled_;
+    return v;
+}
+
 FrameTimer& frame_timer_main() {
     static FrameTimer instance(/*gpu_capable=*/false);
     return instance;

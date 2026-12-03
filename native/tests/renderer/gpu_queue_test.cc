@@ -6,6 +6,8 @@
 
 #include <renderer/gpu_queue.h>
 
+#include <chrono>
+#include <thread>
 #include <vector>
 
 TEST(GpuQueue, FreeWaitsForRetire) {
@@ -105,4 +107,65 @@ TEST(GpuQueue, AFreePushedBetweenThePhasesNeverRunsBeforeItsJob) {
     q.drain();
     EXPECT_EQ(order, (std::vector<char>{'j', 'f'}))
         << "the free ran before the upload job it frees";
+}
+
+// Render-thread Task 9: main notes a packet published when it builds it, and
+// the render side notes it again when it starts drawing it, by then behind
+// the packet main is building. The published serial never moves back, or a
+// free handed over for the newer packet would run while it still draws.
+TEST(GpuQueue, NotePublishedNeverMovesBack) {
+    renderer::GpuQueue q;
+    int ran = 0;
+    q.note_published(2);
+    q.note_published(1);
+    q.defer_free([&] { ++ran; });
+    q.note_retired(1);
+    q.drain();
+    EXPECT_EQ(ran, 0) << "packet 2 may still name the object";
+    q.note_retired(2);
+    q.drain();
+    EXPECT_EQ(ran, 1);
+}
+
+// The render thread's idle wait (spec 6.4: it drains the queue while it
+// waits for a packet) wakes on a push, so a blocking render_call made between
+// packets runs at once instead of waiting for a packet that never comes.
+TEST(GpuQueue, APushWakesAWaiter) {
+    renderer::GpuQueue q;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::thread pusher([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        q.push([] {});
+    });
+    const bool woke = q.wait_for_work(std::chrono::seconds(5));
+    const auto waited = std::chrono::steady_clock::now() - t0;
+    pusher.join();
+    EXPECT_TRUE(woke);
+    EXPECT_LT(waited, std::chrono::seconds(2)) << "the push must wake the wait";
+    EXPECT_EQ(q.pending_jobs(), 1u);
+}
+
+// kick(): the render thread's other wake sources (a packet, a stop, a
+// profiler request) wake the same wait; one kick wakes one wait.
+TEST(GpuQueue, AKickWakesOneWait) {
+    renderer::GpuQueue q;
+    q.kick();
+    EXPECT_TRUE(q.wait_for_work(std::chrono::seconds(5))) << "a kick before the wait counts";
+    EXPECT_FALSE(q.wait_for_work(std::chrono::milliseconds(10)))
+        << "the kick was consumed: nothing left to wake for";
+}
+
+// Carried item 1: once the render thread has made its final drain it closes
+// the queue, and a render_call's push is refused (it throws) instead of
+// queueing a job nobody will run.
+TEST(GpuQueue, AClosedQueueRefusesPushIfOpen) {
+    renderer::GpuQueue q;
+    q.close();
+    EXPECT_FALSE(q.push_if_open([] {}));
+    EXPECT_EQ(q.pending_jobs(), 0u);
+    q.push([] {});
+    EXPECT_EQ(q.pending_jobs(), 1u) << "an upload push is still kept (shutdown drains it)";
+    q.reopen();
+    EXPECT_TRUE(q.push_if_open([] {}));
+    EXPECT_EQ(q.pending_jobs(), 2u);
 }

@@ -7,12 +7,21 @@
 // GL object is never deleted while a packet that may name it is still being
 // drawn. Before any packet exists (S = 0) a free runs at the next drain().
 //
-// Thread-safe: push / defer_free from any thread; note_published on main;
-// note_retired, drain and drain_all_for_shutdown on the render thread (the
-// thread with the GL context current).
+// Thread-safe: push / defer_free / kick from any thread; note_published on
+// main (at build_packet) and again, harmlessly, on the render side when it
+// starts the packet; note_retired, drain, wait_for_work, close and
+// drain_all_for_shutdown on the render thread (the thread with the GL context
+// current).
+//
+// The render thread's idle wait between packets is wait_for_work (render-
+// thread Task 9, render_thread.cc): a push wakes it, so a job no packet will
+// bring (a blocking render_call) still runs at once; kick() wakes it for the
+// render thread's other events (a packet, a stop, a profiler request).
 #pragma once
 
+#include <chrono>
 #include <cstddef>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -26,7 +35,24 @@ public:
     void push(std::function<void()> job);
     /// Any thread. Runs once every packet published so far has retired.
     void defer_free(std::function<void()> free_fn);
-    /// Main: packet `serial` handed over to the render side.
+    /// Like push, unless the queue is closed (the render thread has made its
+    /// final drain): then the job is dropped and false returned. render_call
+    /// uses it, so a call that would block on a queue nobody drains throws.
+    bool push_if_open(std::function<void()> job);
+    /// Render: the final drain is done; push_if_open refuses from now on.
+    /// push still queues (an upload or free, which shutdown's
+    /// drain_all_for_shutdown runs). reopen() undoes it (a new render thread).
+    void close();
+    void reopen();
+    /// Any thread: wake one wait_for_work (now, or the next one to start).
+    void kick();
+    /// Render: return true at once if a job is queued or a kick is pending
+    /// (the kick is consumed), else wait up to `timeout` for either. False on
+    /// a timeout with neither.
+    bool wait_for_work(std::chrono::nanoseconds timeout);
+    /// Main: packet `serial` handed over to the render side. Only ever moves
+    /// forward: main notes a packet when it builds it, the render side again
+    /// when it starts drawing it, by when main may have noted a newer one.
     void note_published(std::uint64_t serial);
     /// Render: packet `serial` finished drawing.
     void note_retired(std::uint64_t serial);
@@ -54,6 +80,9 @@ private:
         std::function<void()> fn;
     };
     mutable std::mutex mutex_;
+    std::condition_variable work_;
+    bool kicked_ = false;
+    bool closed_ = false;
     std::deque<std::function<void()>> jobs_;
     std::deque<Free> frees_;
     std::uint64_t published_ = 0;

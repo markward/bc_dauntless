@@ -13,7 +13,8 @@
 // (py::gil_scoped_release), or a render-thread job that needs the GIL would
 // deadlock against the waiting main thread.
 //
-// Two requirements on the render thread (Task 9) for the blocking branch:
+// Two requirements on the render thread for the blocking branch (both met by
+// native/src/host/render_thread.cc):
 //
 // (a) Its idle wait for the next packet MUST also wake on a GPU-queue push and
 //     drain (spec §6.4: "drains the queue while it waits"). A render_call made
@@ -24,7 +25,9 @@
 //     (thread_role.h) and then drain the queue one last time, so a job pushed
 //     just before the mark still completes. After the mark, a render_call
 //     from any other thread throws std::runtime_error at once instead of
-//     blocking on a queue nobody will drain. (Clearing the render mark
+//     blocking on a queue nobody will drain. It then closes the queue, and a
+//     push made after that final drain is refused (GpuQueue::push_if_open):
+//     the call throws the same error. (Clearing the render mark
 //     instead would be wrong: with no mark, every thread passes for the
 //     render thread and `f` would run inline on main, with no GL context.)
 #pragma once
@@ -53,7 +56,7 @@ auto render_call(F&& f) -> decltype(f()) {
     std::future<R> result = promise->get_future();
     // shared_ptr: std::function needs a copyable target and F may be move-only.
     auto fn = std::make_shared<std::decay_t<F>>(std::forward<F>(f));
-    gpu_queue().push([promise, fn]() {
+    const bool queued = gpu_queue().push_if_open([promise, fn]() {
         try {
             if constexpr (std::is_void_v<R>) {
                 (*fn)();
@@ -65,6 +68,10 @@ auto render_call(F&& f) -> decltype(f()) {
             promise->set_exception(std::current_exception());
         }
     });
+    // Closed: the render thread has made its final drain (it closes the
+    // queue after it, render_thread.cc), so nothing would run the job.
+    if (!queued)
+        throw std::runtime_error("render_call: the render thread has stopped");
     return result.get();
 }
 

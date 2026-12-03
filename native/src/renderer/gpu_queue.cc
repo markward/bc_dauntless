@@ -24,8 +24,47 @@ void run_logged(const std::function<void()>& fn, const char* what) {
 }  // namespace
 
 void GpuQueue::push(std::function<void()> job) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        jobs_.push_back(std::move(job));
+    }
+    work_.notify_all();
+}
+
+bool GpuQueue::push_if_open(std::function<void()> job) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (closed_) return false;
+        jobs_.push_back(std::move(job));
+    }
+    work_.notify_all();
+    return true;
+}
+
+void GpuQueue::close() {
     std::lock_guard<std::mutex> lock(mutex_);
-    jobs_.push_back(std::move(job));
+    closed_ = true;
+}
+
+void GpuQueue::reopen() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    closed_ = false;
+}
+
+void GpuQueue::kick() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        kicked_ = true;
+    }
+    work_.notify_all();
+}
+
+bool GpuQueue::wait_for_work(std::chrono::nanoseconds timeout) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    const bool woke =
+        work_.wait_for(lock, timeout, [this] { return kicked_ || !jobs_.empty(); });
+    kicked_ = false;
+    return woke;
 }
 
 void GpuQueue::defer_free(std::function<void()> free_fn) {
@@ -35,7 +74,7 @@ void GpuQueue::defer_free(std::function<void()> free_fn) {
 
 void GpuQueue::note_published(std::uint64_t serial) {
     std::lock_guard<std::mutex> lock(mutex_);
-    published_ = serial;
+    if (serial > published_) published_ = serial;
 }
 
 void GpuQueue::note_retired(std::uint64_t serial) {

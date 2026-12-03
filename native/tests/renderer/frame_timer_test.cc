@@ -174,3 +174,41 @@ TEST(FrameTimerThreads, TheMainTimerNeverTimesTheGpu) {
     EXPECT_EQ(raw_names(m), (std::vector<std::string>{"publish"}));
     m.set_enabled(false);
 }
+
+// Render-thread Task 9: main reads the render thread's timer through a copy
+// the render thread takes at the end of each frame (FrameTimer is not
+// thread-safe), so the copy must carry every reading the profiler bindings
+// report.
+TEST(FrameTimerThreads, AViewCopiesEveryReading) {
+    renderer::FrameTimer t(/*gpu_capable=*/false);
+    t.set_enabled(true);
+    t.set_gpu_focus({"space.opaque"});
+    for (int i = 0; i < 6; ++i) {
+        t.begin_frame();
+        t.push("render");
+        t.push("render.uploads");
+        t.pop();
+        t.pop();
+        t.end_frame();
+    }
+    const renderer::FrameTimerView v = t.view();
+    EXPECT_TRUE(v.enabled);
+    EXPECT_EQ(v.frames_resolved, t.frames_resolved());
+    EXPECT_GT(v.frames_resolved, 0u);
+    ASSERT_EQ(v.results.size(), t.results().size());
+    for (std::size_t i = 0; i < v.results.size(); ++i) {
+        EXPECT_EQ(v.results[i].name, t.results()[i].name);
+        EXPECT_EQ(v.results[i].depth, t.results()[i].depth);
+        EXPECT_EQ(v.results[i].calls, t.results()[i].calls);
+        EXPECT_EQ(v.results[i].cpu_ms, t.results()[i].cpu_ms);
+    }
+    ASSERT_EQ(v.last_raw.size(), 2u);
+    EXPECT_EQ(v.last_raw[1].name, "render.uploads");
+    EXPECT_EQ(v.last_raw_cpu_ms, t.last_frame_raw_cpu_ms());
+    EXPECT_EQ(v.frame_cpu_ms, t.frame_cpu_ms());
+    EXPECT_EQ(v.gpu_focus, t.gpu_focus());
+    EXPECT_EQ(v.gpu_requested, t.gpu_requested());
+    EXPECT_EQ(v.gpu_timer, t.gpu_timer());
+    EXPECT_EQ(v.timestamp_bits, t.timestamp_bits());
+    EXPECT_EQ(v.elapsed_bits, t.elapsed_bits());
+}

@@ -151,3 +151,39 @@ TEST(RenderCall, AFreshMarkClearsTheStoppedState) {
     EXPECT_FALSE(renderer::render_thread_stopped());
     renderer::reset_thread_roles_for_test();
 }
+
+// Carried item 1: the window between the render thread's final drain and a
+// render_call's push. The stopped mark is not set yet, but the queue is
+// closed: the call must throw, not block on a queue nobody drains.
+TEST(RenderCall, ThrowsWhenTheQueueIsClosed) {
+    renderer::reset_thread_roles_for_test();
+    renderer::mark_main_thread();
+    std::promise<void> marked, release;
+    std::thread render([&marked, gate = release.get_future()]() mutable {
+        renderer::mark_render_thread();
+        marked.set_value();
+        gate.wait();
+    });
+    marked.get_future().wait();
+    renderer::gpu_queue().close();
+    std::promise<bool> threw;
+    std::future<bool> result = threw.get_future();
+    std::thread caller([&threw] {
+        try {
+            renderer::render_call([] { return 1; });
+            threw.set_value(false);
+        } catch (const std::runtime_error&) {
+            threw.set_value(true);
+        }
+    });
+    const bool done =
+        result.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    if (!done) renderer::gpu_queue().drain();
+    caller.join();
+    renderer::gpu_queue().reopen();
+    release.set_value();
+    render.join();
+    renderer::reset_thread_roles_for_test();
+    ASSERT_TRUE(done) << "render_call blocked on a closed queue";
+    EXPECT_TRUE(result.get()) << "it must throw std::runtime_error";
+}

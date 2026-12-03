@@ -58,6 +58,8 @@
 
 namespace renderer {
 
+struct FrameTimerView;
+
 class FrameTimer {
 public:
     struct ScopeResult {
@@ -207,6 +209,11 @@ public:
     /// test can prove a 0-bit driver is never sent one.
     std::uint64_t timestamp_queries_issued() const { return timestamp_queries_; }
 
+    /// A copy of every reading above (render-thread Task 9): the render
+    /// thread takes one at the end of each frame for main to read, since a
+    /// FrameTimer is not thread-safe.
+    FrameTimerView view() const;
+
     /// Drop all averages, slots, and the per-record query pool. Safe without a
     /// GL context: the query NAMES are abandoned rather than deleted, because
     /// this is reachable after the context that owned them is gone (a
@@ -312,6 +319,24 @@ private:
     std::vector<ScopeResult> results_;
     std::vector<ScopeResult> last_raw_;
     double last_raw_cpu_ms_ = 0.0;
+};
+
+/// FrameTimer::view(): the readings, by value.
+struct FrameTimerView {
+    std::vector<FrameTimer::ScopeResult> results;
+    std::vector<FrameTimer::ScopeResult> last_raw;
+    double last_raw_cpu_ms = 0.0;
+    double frame_cpu_ms = 0.0;
+    double frame_gpu_ms = 0.0;
+    FrameTimer::GpuTimer gpu_timer = FrameTimer::GpuTimer::None;
+    bool gpu_queries_active = false;
+    bool gpu_requested = false;
+    std::vector<std::string> gpu_focus;
+    int timestamp_bits = -1;
+    int elapsed_bits = -1;
+    std::uint64_t timestamp_queries = 0;
+    std::uint64_t frames_resolved = 0;
+    bool enabled = false;
 };
 
 /// RAII scope. Zero cost when the timer is disabled.
