@@ -3,8 +3,8 @@
 Projects the three SDK widgets built by Bridge.TacticalMenuHandlers
 (CreateOrdersStatusDisplay): g_pOrdersStatusUIPane (the TGPane the order
 buttons are actually AddChild'd onto — NOT the g_pOrdersStatusUI
-STStylizedWindow container around it, which stays permanently childless
-under our STStylizedWindow_CreateW shim), g_pTacticsStatusUIMenu,
+STStylizedWindow container around it, whose only child is that pane),
+g_pTacticsStatusUIMenu,
 g_pManeuversStatusUIMenu. Reads label/chosen/enabled per button each tick and
 emits setTacticalOrders({...}); a click resolves the matching SDK button
 WITHIN its own group (row ids are group-qualified — BC's localized labels
@@ -62,12 +62,10 @@ class TacticalOrdersPanel(Panel):
         Orders reads g_pOrdersStatusUIPane (the TGPane the order buttons are
         actually AddChild'd onto — SDK Bridge/TacticalMenuHandlers.py:591,
         609/611), NOT g_pOrdersStatusUI (the STStylizedWindow *container*
-        around that pane). The SDK's own UpdateOrderMenus walks
-        g_pOrdersStatusUIPane.GetFirstChild()/GetNextChild() (lines
-        1507-1510, 1581-1600) for exactly this reason — our
-        STStylizedWindow_CreateW (engine/appc/windows.py) discards the pane
-        arg, so g_pOrdersStatusUI._children is permanently empty. Reading
-        the wrong global here shipped the Orders group empty (fixed after
+        around that pane, whose only child is the pane). The SDK's own
+        UpdateOrderMenus walks g_pOrdersStatusUIPane.GetFirstChild()/
+        GetNextChild() (lines 1507-1510, 1581-1600) for exactly this reason.
+        Reading the window here shipped the Orders group empty (fixed after
         code review — tests/unit/test_tactical_orders_panel.py's
         test_resolve_panes_reads_orders_status_ui_pane covers it).
         """

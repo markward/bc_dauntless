@@ -117,17 +117,17 @@ def test_space_toggle_works_when_control_removed_but_no_cutscene():
     assert vm.is_exterior is True
 
 
-def test_tactical_hud_hidden_during_cutscene():
+def test_tactical_hud_hidden_with_the_tcw():
     from engine.host_loop import _tactical_hud_visible
-    # Shown in exterior, no SPV, no cutscene.
+    # Shown in exterior, no SPV, TCW shown.
     assert _tactical_hud_visible(
-        is_exterior=True, spv_open=False, cutscene_active=False) is True
-    # Hidden during a cutscene even in exterior view.
+        is_exterior=True, spv_open=False, tcw_visible=True) is True
+    # Hidden with the TCW (a cutscene hides it) even in exterior view.
     assert _tactical_hud_visible(
-        is_exterior=True, spv_open=False, cutscene_active=True) is False
+        is_exterior=True, spv_open=False, tcw_visible=False) is False
     # Already hidden in bridge view regardless.
     assert _tactical_hud_visible(
-        is_exterior=False, spv_open=False, cutscene_active=False) is False
+        is_exterior=False, spv_open=False, tcw_visible=True) is False
 
 
 def test_bridge_freelook_suppressed_during_cutscene():

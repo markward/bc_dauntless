@@ -176,6 +176,19 @@ class TGPane(TGEventHandlerObject):
         # sets `_parent` on a TGPane today — this is a plain, harmless
         # fallback, not a load-bearing back-ref for any live caller.
         return self.__dict__.get("_parent")
+
+    def GetConceptualParent(self):
+        """The container this pane was added to (a pane, or the
+        STStylizedWindow whose content it is), or None.
+
+        SDK-forced: TacticalMenuHandlers builds the orders/tactics/maneuvers
+        panes as window content (CreateOrdersStatusDisplay:592/671/685), and
+        TacticalControlWindow.Setup*Tactical (:619-623, :1002-1006) does
+        `STStylizedWindow_Cast(pane.GetConceptualParent()).SetVisible(0)`
+        with no None guard. Was an explicit App stub, so that cast was None.
+        Our stylized windows hold their content directly (no interior pane
+        to skip), so the container IS the conceptual parent."""
+        return self._visibility_parent
     def Resize(self, *args) -> None:          pass
     def ResizeUI(self, *args) -> None:        pass
     def RepositionUI(self, *args) -> None:    pass

@@ -163,6 +163,12 @@ class ShipDisplayPanel(Panel):
         self._minimized = bool(value)
         self._last_snapshot = None
 
+    def SetNotMinimized(self, *_args) -> None:
+        """BC's STStylizedWindow.SetNotMinimized (ShipDisplay derives it).
+        E1M2.DamageDisplay:5434-5435 restores both displays this way before
+        its tutorial step."""
+        self.SetMinimized(False)
+
     def IsMinimized(self) -> int:
         return 1 if self._minimized else 0
 
@@ -219,6 +225,9 @@ class ShipDisplayPanel(Panel):
     def SetFixedSize(self, *args, **kwargs) -> None: pass
     def SetMaximumSize(self, *args, **kwargs) -> None: pass
     def SetPosition(self, *args, **kwargs) -> None: pass
+    # TacticalControlWindow.RepositionUI:508 nudges the enemy display below
+    # the open officer menu (unguarded, whenever a menu is up).
+    def Move(self, *args, **kwargs) -> None: pass
     def Resize(self, *args, **kwargs) -> None: pass
     def AlignTo(self, *args, **kwargs) -> None: pass
     def Layout(self, *args, **kwargs) -> None: pass

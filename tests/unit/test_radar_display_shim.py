@@ -47,3 +47,16 @@ def test_tactical_control_window_set_get_radar_display():
     p = App.RadarDisplay_Create(0.0, 0.0)
     pTCW.SetRadarDisplay(p)
     assert pTCW.GetRadarDisplay() is p
+
+
+def test_a_radar_display_casts_to_a_stylized_window():
+    """BC's RadarDisplay derives STStylizedWindow (the measured class graph,
+    engine/appc/app_surface_generated.py 'RadarDisplay'), and
+    TacticalControlWindow.ResizeTacticalEngineer:1692-1703 reads the radar's
+    height through `App.STStylizedWindow_Cast(kInterfacePane.GetNthChild(
+    RADAR_DISPLAY)).GetHeight()`, unguarded, when Engineering opens on
+    tactical."""
+    import App
+    radar = App.RadarDisplay_Create(0.25, 0.3)
+    assert App.STStylizedWindow_Cast(radar) is radar
+    assert App.STStylizedWindow_Cast(radar).GetHeight() == 0.3

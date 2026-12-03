@@ -126,6 +126,30 @@ def test_sdk_layout_calls_are_noops():
     assert panel.GetMaximumInteriorHeight() > 0
 
 
+def test_sdk_move_is_a_layout_noop():
+    """TacticalControlWindow.RepositionUI:504-508 nudges the enemy ship
+    display below the open officer menu with `pEnemyShipDisplay.Move(0.0,
+    DEFAULT_ST_INDENT_VERT, 0)`, unguarded, whenever a menu is up. Like
+    SetPosition/AlignTo it is BC pixel layout, which CSS owns here."""
+    from engine.ui.ship_display_panel import ShipDisplayPanel, ROLE_TARGET
+    panel = ShipDisplayPanel(ROLE_TARGET)
+    before = (panel.GetLeft(), panel.GetTop(), panel._snapshot())
+    panel.Move(0.0, 0.01, 0)
+    assert (panel.GetLeft(), panel.GetTop(), panel._snapshot()) == before
+
+
+def test_sdk_set_not_minimized_restores_the_panel():
+    """E1M2.DamageDisplay:5434-5435 un-minimizes both ship displays with
+    `SetNotMinimized(0)` before the Damage Display tutorial step. Missing, it
+    raised, and the step's info box, arrows, Picard's lines and the Manual
+    Fire step after it never ran."""
+    from engine.ui.ship_display_panel import ShipDisplayPanel, ROLE_PLAYER
+    panel = ShipDisplayPanel(ROLE_PLAYER)
+    panel.SetMinimized(1)
+    panel.SetNotMinimized(0)
+    assert panel.IsMinimized() == 0
+
+
 def test_sdk_addchild_and_subview_positioning_are_noops():
     """Locks down that SDK ShipDisplay.Create's AddChild() and
     RepositionUI's pHealthGauge.SetPosition/GetHeight calls do not crash.

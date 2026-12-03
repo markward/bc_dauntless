@@ -199,3 +199,24 @@ def test_end_cutscene_on_tactical_reshows_the_tcw():
     assert _tcw().IsVisible() == 0
     MissionLib.EndCutscene(None)
     assert _tcw().IsVisible() == 1
+
+
+# ── The open menu's officer ──────────────────────────────────────────────────
+
+def test_sdk_character_name_comes_from_the_open_menus_officer():
+    # TacticalControlWindow.GetTacticalControlWindowCharacterName (:1758)
+    # asks App.CharacterClass_GetCharacterFromMenu(pMenu) for the open menu's
+    # officer and uses its name; only with no officer does it fall back to
+    # matching the menu title against Bridge Menus.tgl. The menu title here
+    # ("Conn") matches no TGL entry, so only the officer path yields "Helm".
+    import Tactical.Interface.TacticalControlWindow as TCWmod
+    bridge = App.SetClass_Create()
+    App.g_kSetManager.AddSet(bridge, "bridge")
+    try:
+        officer, menu = _wired_officer("Conn")
+        bridge.AddObjectToSet(officer, "Helm")
+        officer.MenuUp()
+        assert _tcw().GetOpenMenu() is menu
+        assert TCWmod.GetTacticalControlWindowCharacterName() == "Helm"
+    finally:
+        App.g_kSetManager.DeleteSet("bridge")

@@ -72,7 +72,7 @@ _Implemented one? Type the date (`YYYY-MM-DD`) into its `markedResolvedOn` cell 
 | 56 | TGFrame | GetBottom | 1372 | 512/792 | 2026-10-14 09:17 UTC |  |
 | 57 | TGParagraph | GetBottom | 1372 | 512/792 | 2026-10-14 09:17 UTC |  |
 | 58 | Mission | AddPrecreatedShip | 1208 | 153/792 | 2026-10-08 20:09 UTC |  |
-| 59 | STTopLevelMenu | GetContainingWindow | 1166 | 179/792 | 2026-10-08 20:09 UTC |  |
+| 59 | STTopLevelMenu | GetContainingWindow | 1166 | 179/792 | 2026-10-08 20:09 UTC | 2026-12-03 |
 | 60 | STButton | GetName | 843 | 338/792 | 2026-10-14 09:17 UTC |  |
 | 61 | Game | AddPersistentModule | 782 | 782/792 | 2026-10-14 09:17 UTC |  |
 | 62 | _STStylizedWindow | ScrollToTop | 694 | 349/792 | 2026-09-30 06:36 UTC |  |
@@ -81,9 +81,9 @@ _Implemented one? Type the date (`YYYY-MM-DD`) into its `markedResolvedOn` cell 
 | 65 | Planet | GetCloakingSubsystem.IsTryingToCloak | 619 | 2/792 | 2026-08-17 14:57 UTC |  |
 | 66 | STTargetMenu | GetHeight | 583 | 179/792 | 2026-10-08 20:09 UTC |  |
 | 67 | STTargetMenu | Resize | 583 | 179/792 | 2026-10-08 20:09 UTC |  |
-| 68 | STTopLevelMenu | GetContainingWindow.GetBorderWidth | 583 | 179/792 | 2026-10-08 20:09 UTC |  |
-| 69 | STTopLevelMenu | GetContainingWindow.GetMaximumHeight | 583 | 179/792 | 2026-10-08 20:09 UTC |  |
-| 70 | STTopLevelMenu | GetContainingWindow.SetMaximumSize | 583 | 179/792 | 2026-10-08 20:09 UTC |  |
+| 68 | STTopLevelMenu | GetContainingWindow.GetBorderWidth | 583 | 179/792 | 2026-10-08 20:09 UTC | 2026-12-03 |
+| 69 | STTopLevelMenu | GetContainingWindow.GetMaximumHeight | 583 | 179/792 | 2026-10-08 20:09 UTC | 2026-12-03 |
+| 70 | STTopLevelMenu | GetContainingWindow.SetMaximumSize | 583 | 179/792 | 2026-10-08 20:09 UTC | 2026-12-03 |
 | 71 | CharacterClass | SetLookAtAdj | 546 | 232/792 | 2026-10-14 09:17 UTC |  |
 | 72 | KeyboardBinding | FindKey | 546 | 90/792 | 2026-10-08 20:09 UTC |  |
 | 73 | TGPane | SetAlwaysHandleEvents | 447 | 391/792 | 2026-10-14 09:17 UTC |  |
@@ -171,21 +171,21 @@ _Implemented one? Type the date (`YYYY-MM-DD`) into its `markedResolvedOn` cell 
 | 155 | STStylizedWindow_Create() | AddChild | 2 | 2/792 | 2026-09-04 09:16 UTC |  |
 | 156 | STStylizedWindow_Create() | InteriorChangedSize | 2 | 2/792 | 2026-09-04 09:16 UTC |  |
 | 157 | STStylizedWindow_Create() | SetVisible | 2 | 2/792 | 2026-09-04 09:16 UTC |  |
-| 158 | STSubPane | GetConceptualParent | 2 | 1/792 | 2026-08-21 15:53 UTC |  |
-| 159 | STSubPane | GetConceptualParent.SetNotVisible | 2 | 1/792 | 2026-08-21 15:53 UTC |  |
+| 158 | STSubPane | GetConceptualParent | 2 | 1/792 | 2026-08-21 15:53 UTC | 2026-12-03 |
+| 159 | STSubPane | GetConceptualParent.SetNotVisible | 2 | 1/792 | 2026-08-21 15:53 UTC | 2026-12-03 |
 | 160 | _CinematicWindow | MoveToFront | 2 | 2/792 | 2026-09-04 09:16 UTC |  |
 | 161 | _CinematicWindow | SetFocus | 2 | 2/792 | 2026-09-04 09:16 UTC |  |
-| 162 | App | CharacterClass_GetCharacterFromMenu | 1 | 1/792 | 2026-08-21 15:53 UTC |  |
+| 162 | App | CharacterClass_GetCharacterFromMenu | 1 | 1/792 | 2026-08-21 15:53 UTC | 2026-12-03 |
 | 163 | App | STMissionLog_GetMissionLog | 1 | 1/792 | 2026-08-31 13:22 UTC |  |
 | 164 | App | WarpFlash_Create | 1 | 1/792 | 2026-10-06 12:29 UTC |  |
-| 165 | CharacterClass_GetCharacterFromMenu() | GetName | 1 | 1/792 | 2026-08-21 15:53 UTC |  |
+| 165 | CharacterClass_GetCharacterFromMenu() | GetName | 1 | 1/792 | 2026-08-21 15:53 UTC | 2026-12-03 |
 | 166 | STMissionLog_GetMissionLog() | GetFirstChild | 1 | 1/792 | 2026-08-31 13:22 UTC |  |
 | 167 | STMissionLog_GetMissionLog() | SetVisible | 1 | 1/792 | 2026-08-31 13:22 UTC |  |
-| 168 | STTopLevelMenu | GetConceptualParent | 1 | 1/792 | 2026-08-21 15:53 UTC |  |
-| 169 | STTopLevelMenu | GetConceptualParent.SetNotVisible | 1 | 1/792 | 2026-08-21 15:53 UTC |  |
+| 168 | STTopLevelMenu | GetConceptualParent | 1 | 1/792 | 2026-08-21 15:53 UTC | 2026-12-03 |
+| 169 | STTopLevelMenu | GetConceptualParent.SetNotVisible | 1 | 1/792 | 2026-08-21 15:53 UTC | 2026-12-03 |
 | 170 | SortedRegionMenu | SetRegionName | 1 | 1/792 | 2026-09-29 21:10 UTC |  |
-| 171 | TGPane | GetConceptualParent | 1 | 1/792 | 2026-08-21 15:53 UTC |  |
-| 172 | TGPane | GetConceptualParent.SetNotVisible | 1 | 1/792 | 2026-08-21 15:53 UTC |  |
+| 171 | TGPane | GetConceptualParent | 1 | 1/792 | 2026-08-21 15:53 UTC | 2026-12-03 |
+| 172 | TGPane | GetConceptualParent.SetNotVisible | 1 | 1/792 | 2026-08-21 15:53 UTC | 2026-12-03 |
 
 ## Resolved
 

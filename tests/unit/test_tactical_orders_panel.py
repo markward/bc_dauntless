@@ -107,12 +107,12 @@ def test_resolve_panes_reads_orders_status_ui_pane():
     pane = T.CreateOrdersStatusDisplay(400.0, p_tactical_menu)
     assert pane is not None
 
-    # The order buttons live on g_pOrdersStatusUIPane, NOT g_pOrdersStatusUI
-    # (its STStylizedWindow container, which our STStylizedWindow_CreateW
-    # shim never attaches children to).
+    # The order buttons live on g_pOrdersStatusUIPane, NOT g_pOrdersStatusUI:
+    # the window's only child is that content pane (the sixth argument of
+    # STStylizedWindow_CreateW, TacticalMenuHandlers.py:592).
     assert T.g_pOrdersStatusUIPane is not None
     assert len(T.g_pOrdersStatusUIPane._children) > 0
-    assert T.g_pOrdersStatusUI._children == []  # the decoy stays empty
+    assert T.g_pOrdersStatusUI._children == [T.g_pOrdersStatusUIPane]
 
     p = TacticalOrdersPanel()  # real _resolve_panes, not overridden
     orders_pane, tactics_pane, maneuvers_pane = p._resolve_panes()
