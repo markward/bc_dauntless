@@ -46,30 +46,34 @@ void GpuQueue::note_retired(std::uint64_t serial) {
 std::size_t GpuQueue::drain() {
     std::size_t ran = 0;
     // Jobs first, until none are left: a job may push another (FIFO keeps
-    // them in order), and a free handed over this drain may name an object
-    // a job above just created.
+    // them in order). The due frees are taken under the SAME lock that sees
+    // no job left: a free is only ever handed over after its object's upload
+    // job (the owner pushes the job when it is made, the free when it dies),
+    // so a free taken here has its job already run. Taking them under a
+    // second lock would let another thread push job J and then its free F in
+    // between, and F would run first, delete names J had not created yet,
+    // and leak J's object.
+    std::deque<Free> due;
     for (;;) {
         std::deque<std::function<void()>> jobs;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (jobs_.empty()) {
+                // Serials only grow, so the eligible frees are a prefix.
+                while (!frees_.empty() && frees_.front().serial <= retired_) {
+                    due.push_back(std::move(frees_.front()));
+                    frees_.pop_front();
+                }
+                break;
+            }
             jobs.swap(jobs_);
         }
-        if (jobs.empty()) break;
         for (auto& job : jobs) {
             run_logged(job, "upload job");
             ++ran;
         }
     }
-    // Then the frees whose packet has retired. Serials only grow, so the
-    // eligible ones are a prefix of the queue.
-    std::deque<Free> due;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        while (!frees_.empty() && frees_.front().serial <= retired_) {
-            due.push_back(std::move(frees_.front()));
-            frees_.pop_front();
-        }
-    }
+    if (between_phases_hook_) between_phases_hook_();
     for (auto& f : due) {
         run_logged(f.fn, "deferred free");
         ++ran;
@@ -90,6 +94,10 @@ void GpuQueue::drain_all_for_shutdown() {
         for (auto& job : jobs) run_logged(job, "upload job");
         for (auto& f : frees) run_logged(f.fn, "deferred free");
     }
+}
+
+void GpuQueue::set_between_phases_hook_for_test(std::function<void()> hook) {
+    between_phases_hook_ = std::move(hook);
 }
 
 std::size_t GpuQueue::pending_jobs() const {

@@ -6813,18 +6813,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("rock_puffs_set_enabled", [](bool on) { g_rock_puffs_enabled = on; },
           py::arg("enabled"), "The rock-field puffs on or off.");
     m.def("rock_puffs_enabled", []() { return g_rock_puffs_enabled; });
-    m.def("gpu_queue_pending",
-          []() {
-              // The GPU resource queue's backlog (spec 2026-12-03-render-
-              // thread §6.4): upload jobs and GL frees handed over but not
-              // yet run by a frame()'s drain.
-              py::dict d;
-              d["jobs"] = renderer::gpu_queue().pending_jobs();
-              d["frees"] = renderer::gpu_queue().pending_frees();
-              return d;
-          },
-          "{'jobs': n, 'frees': n}: queued GPU uploads and deferred GL frees "
-          "not yet run (frame() drains them).");
     m.def("hull_stats",
           []() {
               // The last frame's hull load: the opaque submit summed over

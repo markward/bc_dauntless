@@ -85,3 +85,24 @@ TEST(GpuQueue, ShutdownDrainIgnoresSerials) {
     EXPECT_EQ(frees, 1);
     EXPECT_EQ(q.pending_frees(), 0u);
 }
+
+// Fix round 1 (review Important 1): main may push an upload job J and then
+// the free F of the same object while the render thread is between drain()'s
+// job phase and its free phase. F must never run before J: run first, it
+// deletes names J has not created yet, and J's object then leaks. The seam
+// pushes J + F at exactly that moment, standing in for the other thread.
+TEST(GpuQueue, AFreePushedBetweenThePhasesNeverRunsBeforeItsJob) {
+    renderer::GpuQueue q;
+    std::vector<char> order;
+    bool pushed = false;
+    q.set_between_phases_hook_for_test([&] {
+        if (pushed) return;
+        pushed = true;
+        q.push([&] { order.push_back('j'); });
+        q.defer_free([&] { order.push_back('f'); });
+    });
+    q.drain();
+    q.drain();
+    EXPECT_EQ(order, (std::vector<char>{'j', 'f'}))
+        << "the free ran before the upload job it frees";
+}

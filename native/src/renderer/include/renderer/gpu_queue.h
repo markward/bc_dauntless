@@ -42,6 +42,12 @@ public:
     std::size_t pending_jobs() const;
     std::size_t pending_frees() const;
 
+    /// Test seam: called by drain() once it has seen no job left and taken
+    /// the frees it will run, outside the lock. A test pushes from it to
+    /// stand in, deterministically, for another thread pushing at that
+    /// moment. Empty (the default) in the engine.
+    void set_between_phases_hook_for_test(std::function<void()> hook);
+
 private:
     struct Free {
         std::uint64_t serial;
@@ -52,6 +58,7 @@ private:
     std::deque<Free> frees_;
     std::uint64_t published_ = 0;
     std::uint64_t retired_ = 0;
+    std::function<void()> between_phases_hook_;
 };
 
 /// The process-wide queue the host drains in frame().
