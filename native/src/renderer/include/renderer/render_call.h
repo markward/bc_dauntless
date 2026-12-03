@@ -12,6 +12,21 @@
 // It blocks: a binding calling it from Python must release the GIL around it
 // (py::gil_scoped_release), or a render-thread job that needs the GIL would
 // deadlock against the waiting main thread.
+//
+// Two requirements on the render thread (Task 9) for the blocking branch:
+//
+// (a) Its idle wait for the next packet MUST also wake on a GPU-queue push and
+//     drain (spec §6.4: "drains the queue while it waits"). A render_call made
+//     while main is between publishes is a job no packet will bring: if the
+//     render thread only wakes for packets, it waits for a packet the blocked
+//     main thread never sends, and both hang.
+// (b) When it exits (shutdown), it MUST call mark_render_thread_stopped()
+//     (thread_role.h) and then drain the queue one last time, so a job pushed
+//     just before the mark still completes. After the mark, a render_call
+//     from any other thread throws std::runtime_error at once instead of
+//     blocking on a queue nobody will drain. (Clearing the render mark
+//     instead would be wrong: with no mark, every thread passes for the
+//     render thread and `f` would run inline on main, with no GL context.)
 #pragma once
 
 #include <renderer/gpu_queue.h>
@@ -21,6 +36,7 @@
 #include <exception>
 #include <future>
 #include <memory>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -30,6 +46,8 @@ template <class F>
 auto render_call(F&& f) -> decltype(f()) {
     using R = decltype(f());
     if (render_inline() || on_render_thread()) return f();
+    if (render_thread_stopped())
+        throw std::runtime_error("render_call: the render thread has stopped");
 
     auto promise = std::make_shared<std::promise<R>>();
     std::future<R> result = promise->get_future();

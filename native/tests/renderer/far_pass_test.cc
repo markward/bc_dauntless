@@ -1484,3 +1484,23 @@ TEST_F(FarPassPrefetchTest, APrefetchRequestedBeforeNewPathsIsDropped) {
     EXPECT_EQ(pass.debug_decodes_in_flight(), 0);
     EXPECT_EQ(pass.request_atlas_uploads(0), 0);
 }
+
+// Review fix (Task 4, round 1): apply_requests() takes the prefetch request
+// under the lock, then runs it outside the lock. A request_atlas_uploads()
+// from main in that window must still see "pending" -- not the previous
+// apply's count (0 here), which would let warp_preload.ready() release the
+// tunnel and far_tier stop pumping before a single atlas has uploaded.
+TEST_F(FarPassPrefetchTest, APumpBetweenTheTakeAndThePublishStillSeesPending) {
+    renderer::FarPass pass;
+    pass.request_atlas_paths(atlas_paths(2));
+    pass.apply_requests();
+    ASSERT_EQ(pass.request_atlas_uploads(0), 0) << "rig: nothing published yet";
+    pass.request_prefetch();
+    int seen_in_window = -1;
+    pass.set_apply_window_hook_for_test(
+        [&] { seen_in_window = pass.request_atlas_uploads(0); });
+    pass.apply_requests();
+    pass.set_apply_window_hook_for_test({});
+    EXPECT_GE(seen_in_window, 1) << "a prefetch being applied reported nothing pending";
+    EXPECT_EQ(pass.request_atlas_uploads(0), 2) << "the apply's own count";
+}

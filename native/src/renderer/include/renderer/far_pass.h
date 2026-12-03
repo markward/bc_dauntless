@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -169,6 +170,13 @@ public:
     // TEST-ONLY: while paused no decode worker starts, so queued atlases stay
     // queued (atlas_for's take-it-yourself path); unpausing starts them.
     void debug_pause_decode_workers(bool paused);
+    // TEST-ONLY seam: called by apply_requests() right after it has taken
+    // the requests and released requests_mutex_, before it applies them. A
+    // test calls request_* from it to stand in, deterministically, for main
+    // calling at that moment from another thread. Empty in the engine.
+    void set_apply_window_hook_for_test(std::function<void()> hook) {
+        apply_window_hook_ = std::move(hook);
+    }
     // TEST-ONLY: the most atlases ever decoding at once on the workers.
     int debug_max_decodes_in_flight() const { return queue_->max_running.load(); }
 
@@ -219,6 +227,7 @@ private:
     std::mutex requests_mutex_;
     Requests requests_;
     std::atomic<int> published_pending_{0};   // pending_.size() at the last apply
+    std::function<void()> apply_window_hook_;  // set_apply_window_hook_for_test
 
     std::vector<std::pair<std::string, std::string>> paths_;
     std::map<int, AtlasGpu> atlases_;

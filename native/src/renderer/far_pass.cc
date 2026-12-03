@@ -310,7 +310,16 @@ void FarPass::apply_requests() {
         std::lock_guard<std::mutex> lock(requests_mutex_);
         r = std::move(requests_);
         requests_ = Requests{};
+        // Until the store at the end, a request_atlas_uploads() from main
+        // reads published_pending_ with the prefetch flag already cleared:
+        // keep it "pending" through the window, or a caller pumping until
+        // 0 stops before the prefetch has started.
+        if (r.prefetch) {
+            const int was = published_pending_.load(std::memory_order_relaxed);
+            published_pending_.store(std::max(was, 1), std::memory_order_relaxed);
+        }
     }
+    if (apply_window_hook_) apply_window_hook_();
     if (r.has_paths) set_atlas_paths(std::move(r.paths));
     if (r.prefetch) prefetch_atlases();
     if (r.upload_budget > 0) {

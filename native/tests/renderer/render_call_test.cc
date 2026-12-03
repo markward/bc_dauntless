@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -98,4 +99,55 @@ TEST(RenderCall, ThreadedPropagatesAnExceptionThroughTheFuture) {
     int ran = 0;
     renderer::render_call([&] { ++ran; });
     EXPECT_EQ(ran, 1) << "a void call blocks until it has run";
+}
+
+// Review fix (Task 4, round 1): once the render thread has been marked and
+// has stopped (shutdown), nothing will ever drain the queue, so a render_call
+// must fail fast instead of blocking forever.
+TEST(RenderCall, ThrowsOnceTheRenderThreadHasStopped) {
+    renderer::reset_thread_roles_for_test();
+    renderer::mark_main_thread();
+    // The marked thread stays parked (not joined) to the end: a joined
+    // thread's id can be reused by `caller` below, which would then pass for
+    // the render thread and run the call inline.
+    std::promise<void> marked, release;
+    std::thread render([&marked, gate = release.get_future()]() mutable {
+        renderer::mark_render_thread();
+        marked.set_value();
+        gate.wait();
+    });
+    marked.get_future().wait();
+    renderer::mark_render_thread_stopped();
+    const std::size_t queued = renderer::gpu_queue().pending_jobs();
+
+    // On its own thread with a deadline, so a regression fails, not hangs.
+    std::promise<bool> threw;
+    std::future<bool> result = threw.get_future();
+    std::thread caller([&threw] {
+        try {
+            renderer::render_call([] { return 1; });
+            threw.set_value(false);
+        } catch (const std::runtime_error&) {
+            threw.set_value(true);
+        }
+    });
+    const bool done =
+        result.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    if (!done) renderer::gpu_queue().drain();   // unblock the stuck caller
+    caller.join();
+    release.set_value();
+    render.join();
+    renderer::reset_thread_roles_for_test();
+    ASSERT_TRUE(done) << "render_call blocked on a stopped render thread";
+    EXPECT_TRUE(result.get()) << "it must throw std::runtime_error";
+    EXPECT_EQ(renderer::gpu_queue().pending_jobs(), queued) << "and push no job";
+    EXPECT_FALSE(renderer::render_thread_stopped()) << "the test reset clears the mark";
+}
+
+TEST(RenderCall, AFreshMarkClearsTheStoppedState) {
+    renderer::reset_thread_roles_for_test();
+    renderer::mark_render_thread_stopped();
+    renderer::mark_render_thread();
+    EXPECT_FALSE(renderer::render_thread_stopped());
+    renderer::reset_thread_roles_for_test();
 }
