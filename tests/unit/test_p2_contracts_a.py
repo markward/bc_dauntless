@@ -118,4 +118,4 @@ def test_the_file_is_todays(fname, monkeypatch):
     it instead."""
     cv.compare_or_record(
         cv.path(fname), _doc(fname, monkeypatch),
-        compare=lambda doc: p2_damage_scenes.comparable_file(fname, doc))
+        form=lambda doc: p2_damage_scenes.comparable_file(fname, doc))

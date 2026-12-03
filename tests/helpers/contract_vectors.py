@@ -134,13 +134,13 @@ def recording(target: Path) -> bool:
     return target.name in [n.strip() for n in names.split(",") if n.strip()]
 
 
-def compare_or_record(target: Path, live_doc, *, compare=None) -> None:
+def compare_or_record(target: Path, live_doc, *, form=None) -> None:
     """Record `live_doc` as `target` in a recording run, else
-    :func:`compare` it (`compare`: replay only)."""
+    :func:`compare` it (`form`: replay only)."""
     if recording(target):
         write(target, live_doc)
         return
-    _compare_file(target, live_doc, compare)
+    _compare_file(target, live_doc, form)
 
 
 def record_case(target: Path, name: str, live_case, fmt) -> None:
@@ -155,13 +155,13 @@ def record_case(target: Path, name: str, live_case, fmt) -> None:
     write(target, doc)
 
 
-def compare(target: Path, live_doc, *, compare=None) -> None:
+def compare(target: Path, live_doc, *, form=None) -> None:
     """Hold `live_doc` (today's run) to the file: the decompressed text
     must be identical; on a difference, raise naming the first place.
-    `compare`, when given, is applied to BOTH the stored document and
+    `form`, when given, is applied to BOTH the stored document and
     today's (as JSON) before the text compare (tests/helpers/
     vector_outcome.py)."""
-    _compare_file(target, live_doc, compare)
+    _compare_file(target, live_doc, form)
 
 
 def _compare_file(target: Path, live_doc, form) -> None:

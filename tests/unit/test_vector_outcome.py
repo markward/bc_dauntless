@@ -701,17 +701,17 @@ def test_the_stopped_families_and_other_rows_stay_exact(doc):
 
 def test_a_whole_file_compare_takes_a_compare_form(tmp_path):
     """contract_vectors.compare (the p2 files' whole-text drift test):
-    `compare`, applied to both sides, decides; without it, the full text."""
+    `form`, applied to both sides, decides; without it, the full text."""
     target = tmp_path / "selftest_vectors.json.gz"
     cv.write(target, {"rows": [["swallow", "rock breakup", "ValueError"]]})
     retold = {"rows": [["swallow", "a reworded label", "ValueError"]]}
-    cv.compare(target, retold, compare=vo.comparable_doc)
+    cv.compare(target, retold, form=vo.comparable_doc)
     with pytest.raises(AssertionError):
         cv.compare(target, retold)
     with pytest.raises(AssertionError):
         cv.compare(target, {"rows": [["swallow", "rock breakup",
                                       "KeyError"]]},
-                   compare=vo.comparable_doc)
+                   form=vo.comparable_doc)
 
 
 def test_the_rock_probes_logged_swallows_compare_by_their_tag():
