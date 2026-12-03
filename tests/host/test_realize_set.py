@@ -281,31 +281,7 @@ def test_realize_set_bridge_runtime_is_optional():
     assert c.bridge_instance is not None
 
 
-def test_realize_all_sets_realizes_bridge_and_comm_sets(monkeypatch):
-    import App as _App
-    from engine.appc.sets import SetClass
-    from engine.appc.bridge_set import BridgeObjectClass
-
-    # Reset + register a bridge set and a comm set in the SetManager.
-    _App.g_kSetManager._sets.clear()
-    seen = []
-    monkeypatch.setattr(hl, "realize_set",
-                        lambda c, r, s, *, is_bridge, comm_set_id=None: seen.append((s.GetName(), is_bridge)))
-    bridge = SetClass(); bridge.SetName("bridge")
-    bridge.AddObjectToSet(BridgeObjectClass("b.nif"), "bridge")
-    comm = SetClass(); comm.SetName("StarbaseSet"); comm.SetBackgroundModel("c.nif")
-    _App.g_kSetManager.AddSet(bridge, "bridge")
-    _App.g_kSetManager.AddSet(comm, "StarbaseSet")
-
-    class _C:
-        comm_set_ids = {}
-    # Use a renderer that HAS create_comm_instance so the comm set is realized.
-    hl.realize_all_sets(_C(), _FakeRenderer())
-    assert ("bridge", True) in seen
-    assert ("StarbaseSet", False) in seen
-
-
-def test_realize_all_sets_assigns_stable_comm_set_ids_and_tags_instances(monkeypatch):
+def test_realize_comm_sets_assigns_stable_comm_set_ids_and_tags_instances(monkeypatch):
     """Each comm set gets a small positive id (sequential from 1), stored in
     controller.comm_set_ids[set_name], and every comm instance for that set is
     tagged via r.set_comm_set_id(iid, set_id). The bridge set gets no id."""
@@ -338,7 +314,7 @@ def test_realize_all_sets_assigns_stable_comm_set_ids_and_tags_instances(monkeyp
         comm_set_ids = {}
     c = _C(); r = _R()
 
-    hl.realize_all_sets(c, r)
+    hl._realize_comm_sets(c, r)
 
     # Comm sets got sequential positive ids; bridge got none.
     assert "bridge" not in c.comm_set_ids
@@ -352,12 +328,13 @@ def test_realize_all_sets_assigns_stable_comm_set_ids_and_tags_instances(monkeyp
             assert (iid, sid) in r.tagged
 
 
-def test_realize_all_sets_realizes_comm_set(monkeypatch):
+def test_realize_comm_sets_realizes_comm_set(monkeypatch):
     """create_comm_instance is a REQUIRED renderer binding (validated at boot),
-    so realize_all_sets always reaches realize_set for a comm set with geometry.
-    The old hasattr(r, 'create_comm_instance') skip-guard is gone (it was dead
-    defensive cruft — a missing REQUIRED binding is a loud boot failure, not a
-    silent skip). Both the bridge set and the comm set are realized."""
+    so _realize_comm_sets always reaches realize_set for a comm set with
+    geometry. The old hasattr(r, 'create_comm_instance') skip-guard is gone
+    (it was dead defensive cruft — a missing REQUIRED binding is a loud boot
+    failure, not a silent skip). The bridge set is not the sweep's: only the
+    comm set is realized."""
     import App as _App
     from engine.appc.sets import SetClass
     from engine.appc.bridge_set import BridgeObjectClass
@@ -377,11 +354,11 @@ def test_realize_all_sets_realizes_comm_set(monkeypatch):
     class _Ctl:
         comm_set_ids = {}
 
-    hl.realize_all_sets(_Ctl(), _FakeRenderer())
+    hl._realize_comm_sets(_Ctl(), _FakeRenderer())
 
-    # Bridge realized; comm set now realized too (REQUIRED binding always present).
-    assert ("bridge", True) in seen
-    assert ("StarbaseSet", False) in seen
+    # The comm set is realized (REQUIRED binding always present); the bridge
+    # is _realize_bridge's.
+    assert seen == [("StarbaseSet", False)]
 
 
 # ── Comm-set (remote/look-at set) realization regressions ────────────────────
@@ -722,8 +699,8 @@ def test_realize_comm_sets_realizes_late_created_set():
         comm_set_ids = {}
     c = _C(); r = _FakeRenderer()
 
-    # Load-time pass: only the bridge exists -> no comm sets yet.
-    hl.realize_all_sets(c, r)
+    # Load-time pass: no comm set exists yet.
+    hl._realize_comm_sets(c, r)
     assert c.comm_set_ids == {}
 
     # LATE: a comm set with a background model appears (SetupGraffSet).

@@ -7467,8 +7467,8 @@ class HostController:
         # InstanceIds of comm-set background geometry, keyed by set name.
         # Populated by realize_set for non-bridge sets; survives mission swaps.
         self.comm_instances_by_set: dict = {}
-        # Stable small positive int id per comm set name, allocated at
-        # realize_all_sets time (sequential from 1). The renderer tags each
+        # Stable small positive int id per comm set name, allocated by
+        # _realize_comm_sets (sequential from 1). The renderer tags each
         # comm instance with its set's id (r.set_comm_set_id); the bridge pass
         # renders one tagged set into the viewscreen RTT. _active_comm_feed
         # resolves which (if any) is the live viewscreen feed each frame.
@@ -8762,23 +8762,6 @@ def _reconcile_bridge_config(controller, r) -> bool:
         return False
     _realize_bridge(controller, r)
     return True
-
-
-def realize_all_sets(controller, r) -> None:
-    """Realize every SDK-created set into the renderer after mission load.
-
-    The 'bridge' set is the player bridge; any other set that declared a
-    background model or characters is a comm/remote set. Replaces the old
-    bridge-specific geometry / viewscreen / officer-placement call sequence —
-    the bridge is now just one set realized through the generic realize_set
-    path.
-    """
-    import App as _App
-    mgr = _App.g_kSetManager
-    for name, s in list(mgr.iter_sets()):          # use the manager's set map
-        if name == "bridge":
-            realize_set(controller, r, s, is_bridge=True)
-    _realize_comm_sets(controller, r)
 
 
 def _realize_comm_sets(controller, r) -> None:
