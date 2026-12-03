@@ -331,3 +331,41 @@ def test_a_configured_base_build_is_kept(tmp_path):
 def test_no_base_build_is_nothing_to_drop(tmp_path):
     from tools import render_ab
     assert render_ab.drop_failed_configure(tmp_path) is False
+
+
+def test_an_unknown_generator_build_is_kept(tmp_path):
+    """Xcode (or any generator not in the table) writes neither Makefile nor
+    build.ninja: no way to tell, so a good build is never deleted."""
+    from tools import render_ab
+    b = tmp_path / "build"
+    b.mkdir()
+    (b / "CMakeCache.txt").write_text("CMAKE_GENERATOR:INTERNAL=Xcode\n")
+    assert render_ab.drop_failed_configure(tmp_path) is False
+    (b / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Debug\n")
+    assert render_ab.drop_failed_configure(tmp_path) is False
+    assert (b / "CMakeCache.txt").is_file()
+
+
+def test_ninja_build_kept_with_build_ninja_dropped_without(tmp_path):
+    from tools import render_ab
+    b = tmp_path / "build"
+    b.mkdir()
+    (b / "CMakeCache.txt").write_text("CMAKE_GENERATOR:INTERNAL=Ninja\n")
+    (b / "build.ninja").write_text("")
+    assert render_ab.drop_failed_configure(tmp_path) is False
+    (b / "build.ninja").unlink()
+    assert render_ab.drop_failed_configure(tmp_path) is True
+    assert not b.exists()
+
+
+def test_a_symlinked_build_is_left_alone(tmp_path):
+    from tools import render_ab
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (real / "CMakeCache.txt").write_text(
+        "CMAKE_GENERATOR:INTERNAL=Unix Makefiles\n")
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "build").symlink_to(real)
+    assert render_ab.drop_failed_configure(tree) is False
+    assert (real / "CMakeCache.txt").is_file()

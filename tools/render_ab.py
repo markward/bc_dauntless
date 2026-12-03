@@ -234,15 +234,15 @@ def drop_failed_configure(tree) -> bool:
     """Remove <tree>/build when it has a CMakeCache.txt but no generated
     build file: its last configure failed (e.g. a dependency clone), and
     `cmake --build` would only re-run it with the same cached values.
-    True when it was removed. Touches nothing outside <tree>/build."""
+    True when it was removed. Touches nothing outside <tree>/build: a
+    symlinked build/ and a generator outside the table (Xcode, Visual
+    Studio, Ninja Multi-Config, none recorded) are always left alone."""
     build = Path(tree) / "build"
     cache = build / "CMakeCache.txt"
-    if not cache.is_file():
+    if build.is_symlink() or not cache.is_file():
         return False
     gen = gbuild._entries(cache.read_text()).get("CMAKE_GENERATOR")
-    names = [_GENERATED[gen]] if gen in _GENERATED else list(
-        _GENERATED.values())
-    if any((build / n).is_file() for n in names):
+    if gen not in _GENERATED or (build / _GENERATED[gen]).is_file():
         return False
     shutil.rmtree(build)
     return True
