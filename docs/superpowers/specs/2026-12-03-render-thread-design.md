@@ -308,3 +308,37 @@ The build may be broken between stages 1 and 3 (Mark's ruling). Commit at every 
 - The scene list for the image comparison (cover §4's passes).
 - Whether ThreadSanitizer runs in stage 5.
 - Where in `HL` the `publish` call sits, provided §6.5's order is kept.
+
+## 11. Outcomes
+
+### Stage 0a spike (plan Task 0)
+
+The spike is built: `native/tools/render_thread_spike/`, behind `DAUNTLESS_BUILD_SPIKES`. **Mark's run is pending.** The verdict (plain vs `--cgl-lock`) goes here before Task 9 starts.
+
+### Stage 4 checkpoint (plan Task 8), 2026-12-03
+
+- **Image and contact A/B** (`tools/render_ab.py --base 1e0a65a2f`):
+  - Setup:
+    - HEAD at `c09a9e774`, running inline.
+    - The base gets Task 1's render clock as an uncommitted patch, plus one `advance_render_clock()` call after the `now` read. HEAD has called it from `publish()` since Task 7.
+    - Both sides run on the fixed 1/60 s clock, with the native game RNG seeded to 0.
+    - Each side runs twice per scene, and only base's own run-to-run noise excuses a base-vs-HEAD difference.
+  - Results:
+    - **Pixel-identical, with no noise on either side:** `combat_exterior` (16 ships), `viewscreen_target`, `vesuvi`, `rock_field` and `spv`. In `rock_field` the 6 drained contacts are identical in content as well.
+    - **`e1m1_bridge`:** this scene is nondeterministic on both trees. The bridge Lottie panels render on a worker thread, and `BridgePanels` uploads whatever that thread has finished, so the console screens land in one of a few states at random. Over six runs per side:
+      - frame 60 has a single state;
+      - frames 240 and 480 each take 3-4 distinct states, and the common states occur on both sides. At frame 240 the most common state occurs 4 times on each side; at frame 480 it occurs 3 times on base and 4 on HEAD.
+      - Every differing pixel lies on the console strips where base's own runs differ.
+
+      This is not a branch change. Two runs per side are too few to mask Lottie noise, so this scene needs more runs, or the panels frozen, to certify on its own.
+    - **`pause_cef`:** unsupported headless. CEF starts only inside `build/dauntless`. Task 9's tests and Mark's live check cover the CEF handover.
+  - The first run's differences all came from the harness. The base clock was never advanced, and the game RNG was seeded from `random_device`. Diagnosis: `.superpowers/sdd/2026-12-03-render-thread/task-8-diagnosis.md`, a session-local file.
+- **Golden fights A/B** (`tools/golden_ab.py --base 1e0a65a2f`): 11 of 11 identical.
+- **Publish cost:**
+  - Setup: Release `build-release/`, headless, inline, muted, 128-ship `combat_stress` exterior, 1,500 frames.
+  - Mods: an empty mods folder. An incomplete mod ship opens the pre-boot Mods screen, which waits forever when headless.
+  - Results:
+    - `build_packet` (the copy) costs 0.041-0.045 ms a frame and `prepare` 0.006-0.008 ms, well under the 0.5 ms budget, so no further member needs converting to `Cow`.
+    - The draw is 2.66 ms, of which `space` is 1.59 and `bloom` 0.68.
+    - The loop was pinned at 16.6 ms by `cef.pump`, at about 3.2 ticks a frame, so whole-frame numbers are not comparable with SIG-242. Stage 7 measures that.
+  - Log: `~/Documents/dauntless-perf/rt8-publish-cs128-exterior-20261203-1912.log`.
