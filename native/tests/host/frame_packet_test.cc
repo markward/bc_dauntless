@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <string>
 #include <unordered_map>
 
 #include <assets/model.h>
@@ -49,6 +50,16 @@ struct Feeds {
     std::vector<renderer::DebugBox> debug_boxes;
     std::vector<renderer::DebugSphere> debug_spheres;
     std::vector<renderer::DebugCone> debug_cones;
+    renderer::SceneSettings settings;
+    renderer::ShieldRegistry shields;
+    renderer::minors::MinorField minor_field;
+    renderer::far::FarField far_field;
+    renderer::rockfield::NearField near_field;
+    renderer::rockfield::SpeckBand speck_band;
+    renderer::rockfield::PuffField puff_field;
+    renderer::rockfield::NearOutput near_out;
+    std::vector<renderer::minors::Fragment> near_small_frags, near_large_frags;
+    std::string frame_png_path;
     std::unordered_map<scenegraph::ModelHandle, std::shared_ptr<const assets::Model>> loaded;
 
     PacketSources sources() {
@@ -86,6 +97,17 @@ struct Feeds {
             .debug_boxes = debug_boxes,
             .debug_spheres = debug_spheres,
             .debug_cones = debug_cones,
+            .settings = settings,
+            .shields = shields,
+            .minor_field = minor_field,
+            .far_field = far_field,
+            .near_field = near_field,
+            .speck_band = speck_band,
+            .puff_field = puff_field,
+            .near_out = near_out,
+            .near_small_frags = near_small_frags,
+            .near_large_frags = near_large_frags,
+            .frame_png_path = frame_png_path,
         };
     }
 };
@@ -232,6 +254,65 @@ TEST(FramePacket, VectorsMovedOut) {
     EXPECT_EQ(f.debug_boxes.size(), 1u);
     EXPECT_EQ(f.debug_spheres.size(), 1u);
     EXPECT_EQ(f.debug_cones.size(), 1u);
+}
+
+// Task 6: the draw reads only the packet, so the packet carries the scene
+// settings, the shield registry (ticked to `now` only on a frame that draws
+// space, as the shield submit did), every rock field's draw state, the near
+// band main built, the catalogue's fragment models and the PNG request.
+TEST(FramePacket, CarriesSettingsShieldsRocksAndCatalogueModels) {
+    Feeds f;
+    f.settings.lighting.ambient = glm::vec3(0.25f, 0.5f, 0.75f);
+    f.settings.hologram_only_mode = true;
+    f.settings.decal_game_time = 7.0f;
+    const auto ship = f.world.create_instance(0);
+    f.shields.register_instance(ship, renderer::ShieldMode::Ellipsoid, 1.0f, glm::vec4(1.0f),
+                                glm::vec3(0.0f), glm::vec3(1.0f));
+    f.shields.push_hit(ship, glm::vec3(1.0f, 0.0f, 0.0f), glm::vec4(1.0f), 1.0f, 0.0);
+
+    // The catalogue's models: minor fragments and near fragments, drawn
+    // outside the world.
+    const auto minor_lod0 = std::make_shared<const assets::Model>();
+    const auto near_lod1 = std::make_shared<const assets::Model>();
+    f.loaded = {{11, minor_lod0}, {22, near_lod1}};
+    f.minor_field.set_fragments(0, {renderer::minors::Fragment{11, 0, 57.0f}});
+    f.near_large_frags = {renderer::minors::Fragment{0, 22, 57.0f}};
+    f.near_out.mesh_count = 5;
+    f.frame_png_path = "/tmp/shot.png";
+
+    PreparedFrame prep;
+    prep.now = 30.0;
+    prep.space_view = renderer::SpaceView::Main;
+    prep.near_built = true;
+    auto pkt = assemble_packet(prep, 1, f.sources());
+    EXPECT_EQ(pkt->settings.lighting.ambient, glm::vec3(0.25f, 0.5f, 0.75f));
+    EXPECT_TRUE(pkt->settings.hologram_only_mode);
+    EXPECT_EQ(pkt->settings.decal_game_time, 7.0f);
+    EXPECT_EQ(pkt->space_view, renderer::SpaceView::Main);
+
+    // Ticked to now: 30 s past a 1 s decay, the hit is gone, in both copies.
+    ASSERT_NE(pkt->shields.find(ship), nullptr);
+    EXPECT_EQ(pkt->shields.find(ship)->active_count(), 0u);
+    EXPECT_EQ(f.shields.find(ship)->active_count(), 0u);
+
+    EXPECT_EQ(pkt->models.count(11), 1u);
+    EXPECT_EQ(pkt->models.count(22), 1u);
+    EXPECT_EQ(pkt->rocks.minors.fragments_of(0).size(), 1u);
+    EXPECT_TRUE(pkt->rocks.near_built);
+    EXPECT_EQ(pkt->rocks.near.mesh_count, 5);
+    EXPECT_EQ(f.near_out.mesh_count, 0) << "the near band's output is moved";
+    ASSERT_EQ(pkt->rocks.near_large_frags.size(), 1u);
+    ASSERT_TRUE(pkt->rocks.specks.instances);
+    ASSERT_TRUE(pkt->rocks.puffs.instances);
+    EXPECT_EQ(pkt->frame_png_path, "/tmp/shot.png");
+    EXPECT_TRUE(f.frame_png_path.empty()) << "one request, one packet";
+
+    // No space render this frame: the registry is not ticked.
+    f.shields.push_hit(ship, glm::vec3(1.0f, 0.0f, 0.0f), glm::vec4(1.0f), 1.0f, 100.0);
+    prep.space_view = renderer::SpaceView::None;
+    prep.now = 200.0;
+    pkt = assemble_packet(prep, 2, f.sources());
+    EXPECT_EQ(pkt->shields.find(ship)->active_count(), 1u);
 }
 
 }  // namespace

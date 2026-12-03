@@ -7,6 +7,7 @@ set(HOST_BINDINGS_SOURCES
     host_globals.cc
     frame_prepare.cc
     publish.cc
+    render_frame.cc
     geometry_type_bindings.cc
     damage_bindings.cc
     host_bindings_shared.cc

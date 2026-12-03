@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -67,6 +68,27 @@ struct PacketSources {
     const std::vector<renderer::DebugBox>& debug_boxes;
     const std::vector<renderer::DebugSphere>& debug_spheres;
     const std::vector<renderer::DebugCone>& debug_cones;
+
+    // The draw reads only the packet (Task 6):
+    //  - the scene settings, copied (build_packet then fills the renderer-
+    //    side toggles and the stash-derived fields);
+    //  - main's shield registry: ticked to `now` on a frame that draws space
+    //    (the shield submit did it there), then copied;
+    //  - each rock field's draw state after main's step; the near band's
+    //    output, built by prepare_frame for the frame's space camera, MOVED;
+    //  - the near band's fragments by list slot, copied;
+    //  - request_frame_png's path, taken.
+    const renderer::SceneSettings& settings;
+    renderer::ShieldRegistry& shields;
+    const renderer::minors::MinorField& minor_field;
+    const renderer::far::FarField& far_field;
+    const renderer::rockfield::NearField& near_field;
+    const renderer::rockfield::SpeckBand& speck_band;
+    const renderer::rockfield::PuffField& puff_field;
+    renderer::rockfield::NearOutput& near_out;
+    const std::vector<renderer::minors::Fragment>& near_small_frags;
+    const std::vector<renderer::minors::Fragment>& near_large_frags;
+    std::string& frame_png_path;
 };
 
 /// Build packet `serial` from `prepared` and `src`.
@@ -82,15 +104,49 @@ inline std::unique_ptr<renderer::FramePacket> assemble_packet(
     pkt->bridge_camera = src.bridge_camera;
     pkt->render_origin = src.world.render_origin();
     pkt->dof = src.dof;
+    pkt->device_scale = prepared.device_scale;
+    pkt->space_view = prepared.space_view;
+    pkt->space_camera = prepared.space_camera;
+    pkt->space_target_h = prepared.space_target_h;
+    pkt->viewscreen_w = prepared.viewscreen_w;
+    pkt->viewscreen_h = prepared.viewscreen_h;
+    pkt->settings = src.settings;
+    if (prepared.space_view != renderer::SpaceView::None) src.shields.tick_all(prepared.now);
+    pkt->shields = src.shields;
 
     pkt->world = src.world.snapshot_for_draw();
-    // Every alive instance, visible or not (the hologram re-draws a hidden
-    // hull). Handle 0 and an unresolved handle name no model.
-    pkt->world.for_each_alive([&](const scenegraph::Instance& inst) {
-        const scenegraph::ModelHandle h = inst.model_handle;
+    // Handle 0 and an unresolved handle name no model.
+    auto hold = [&](scenegraph::ModelHandle h) {
         if (h == 0 || pkt->models.count(h) != 0) return;
         if (auto m = src.model_of(h)) pkt->models.emplace(h, std::move(m));
-    });
+    };
+    // Every alive instance, visible or not (the hologram re-draws a hidden
+    // hull).
+    pkt->world.for_each_alive(
+        [&](const scenegraph::Instance& inst) { hold(inst.model_handle); });
+
+    // Rock fields. The catalogue's fragment models are drawn by handle,
+    // outside the world, so the packet holds them too.
+    auto& rocks = pkt->rocks;
+    rocks.minors = src.minor_field.draw_state();
+    rocks.far = src.far_field.draw_state();
+    rocks.near_built = prepared.near_built;
+    rocks.near = std::move(src.near_out);
+    src.near_out = {};
+    rocks.near_lod0_pixel_radius = src.minor_field.dials().lod0_pixel_radius;
+    rocks.specks = src.speck_band.draw_state();
+    rocks.speck_in_gu = src.near_field.effective_dials().large.billboard_gu;
+    rocks.speck_in_fade_gu = src.near_field.effective_dials().fade_gu;
+    rocks.puffs = src.puff_field.draw_state();
+    rocks.near_small_frags = src.near_small_frags;
+    rocks.near_large_frags = src.near_large_frags;
+    for (const auto& [family, frags] : rocks.minors.fragments)
+        for (const auto& fr : frags) { hold(fr.lod0); hold(fr.lod1); }
+    for (const auto* frags : {&rocks.near_small_frags, &rocks.near_large_frags})
+        for (const auto& fr : *frags) { hold(fr.lod0); hold(fr.lod1); }
+
+    pkt->frame_png_path = std::move(src.frame_png_path);
+    src.frame_png_path.clear();
 
     auto take = [](auto& feed) {
         auto out = std::move(feed);

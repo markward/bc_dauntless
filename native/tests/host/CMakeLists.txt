@@ -19,6 +19,7 @@ add_executable(host_tests
     render_reconcile_test.cc
     method_table_link_test.cc
     frame_packet_test.cc
+    render_frame_isolation_test.cc
 )
 target_link_libraries(host_tests
     PRIVATE
@@ -33,4 +34,12 @@ target_link_libraries(host_tests
 # model_build.h (assets' private header): the identity-maps test builds a
 # model through the real loader.
 target_include_directories(host_tests PRIVATE ${CMAKE_SOURCE_DIR}/native/src/assets/src)
+target_compile_definitions(host_tests PRIVATE
+    DAUNTLESS_RENDER_FRAME_CC="${CMAKE_SOURCE_DIR}/native/src/host/render_frame.cc")
 gtest_discover_tests(host_tests)
+
+# The draw's translation unit names no host global (render-thread Task 6).
+add_test(NAME RenderFrameIsolation.NoHostGlobals
+         COMMAND ${CMAKE_COMMAND}
+                 -DSRC=${CMAKE_SOURCE_DIR}/native/src/host/render_frame.cc
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/check_render_frame_isolation.cmake)

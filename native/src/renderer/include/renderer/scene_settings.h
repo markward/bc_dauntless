@@ -169,6 +169,13 @@ struct SceneSettings {
     std::string nfprobe_dump_dir;
     int nfprobe_max_dumps = 8;
 
+    // ── Requests to the render side, as serials main bumps and the draw
+    //    applies once each (Task 7 moves requests into their own list) ──
+    std::uint64_t sky_rebake_serial = 0;      // set_backdrops changed the sky
+    std::uint64_t history_reset_serial = 0;   // reset_render_origin: drop motion history
+    std::uint64_t nfprobe_counter_reset_serial = 0;   // the probe was (re)enabled
+    std::uint64_t nfprobe_dump_clear_serial = 0;      // nonfinite_probe_set_enabled
+
     /// Per-instance hull-decal overrides (set_instance_decals), keyed by the
     /// full InstanceId (index << 32 | generation). Main's home: frame.cc.
     std::unordered_map<std::uint64_t, assets::DecalOverride> decal_overrides;

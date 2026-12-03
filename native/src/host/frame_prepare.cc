@@ -148,6 +148,15 @@ PreparedFrame prepare_frame() {
     PreparedFrame out;
     g_window->framebuffer_size(&out.fb_w, &out.fb_h);
     const int fh = out.fb_h;
+    {
+        // Device-pixel ratio = framebuffer / logical window height, so pins,
+        // the reticle and the star map keep a constant apparent size on
+        // HiDPI/Retina displays. Window queries are main's (spec 6.8).
+        int win_w = 0, win_h = 0;
+        g_window->window_size(&win_w, &win_h);
+        out.device_scale = (win_h > 0) ? static_cast<float>(fh) / static_cast<float>(win_h)
+                                       : 1.0f;
+    }
 
     out.now = renderer::render_now();
     out.dt  = static_cast<float>(out.now - g_prev_frame_time_seconds);
@@ -156,8 +165,8 @@ PreparedFrame prepare_frame() {
 
     auto lookup = resolve_model;
     const bool viewer_mode = g_hologram_only_mode;
-    // Same two flags frame() computes for its draws (host_bindings.cc): keep
-    // the two sites in step.
+    // Same two flags render_packet computes for its draws (render_frame.cc):
+    // keep the two sites in step.
     const bool bridge_active = !viewer_mode && g_bridge_pass_enabled && g_bridge_pass;
     const bool viewscreen_on = bridge_active && g_viewscreen_enabled;
 
@@ -179,19 +188,8 @@ PreparedFrame prepare_frame() {
         renderer::resolve_attached_dynamic_lights(g_world, g_dynamic_lights);
         // Minor rocks step against the same RENDER-space inst->world the
         // hulls draw with: Instance anchors and the player's contact box.
-        g_minor_draw_calls = 0;   // the draws below add to these, if they run
-        g_minor_drawn = 0;
-        g_far_impostors = 0;      // likewise the far tier's per-camera builds
-        g_far_specks = 0;
-        g_far_draw_calls = 0;
-        g_shadow_hull_stats = renderer::HullDrawStats{};
-        if (g_submitter) g_submitter->reset_opaque_stats();
-        if (g_submitter) g_submitter->reset_blended_stats();
-        g_near_meshes = 0;
-        g_near_billboards = 0;
-        g_near_fading = 0;
-        g_rock_specks_drawn = 0;
-        g_rock_puffs_drawn = 0;
+        // (The draw's stat counters are render-side now: RenderStats, which
+        // render_packet zeroes and frame() mirrors.)
         if (g_minors_enabled) {
             DAUNTLESS_FRAME_SCOPE("space.minors.step");
             step_minor_field(static_cast<float>(fh));
@@ -227,6 +225,50 @@ PreparedFrame prepare_frame() {
             update_bridge_node_anims(now);
         }
     }
+    // The frame's one space render (render_frame.cc draws exactly this): the
+    // main view outside bridge view, the viewscreen's scene feed in bridge
+    // view with the screen on and no comm feed, else none. Its camera takes
+    // the aspect the draw renders it at. The viewscreen sizer is main's: the
+    // footprint it follows is main data. After the animation pass, as in the
+    // draw: the viewscreen's footprint reads its propagated world.
+    if (bridge_active ? viewscreen_on : !viewer_mode) {
+        if (viewscreen_on) {
+            const auto [vs_w, vs_h] = viewscreen_rtt_size(out.fb_w, fh, now);
+            out.viewscreen_w = vs_w;
+            out.viewscreen_h = vs_h;
+            if (!g_comm_source.active) {
+                out.space_view = renderer::SpaceView::Viewscreen;
+                out.space_camera = g_settings.scene_source.active
+                                       ? g_settings.scene_source.cam : g_camera;
+                out.space_camera.aspect = static_cast<float>(vs_w) / static_cast<float>(vs_h);
+                out.space_target_h = static_cast<float>(vs_h);
+            }
+        } else {
+            out.space_view = renderer::SpaceView::Main;
+            out.space_camera = g_camera;
+            if (fh > 0)
+                out.space_camera.aspect = static_cast<float>(out.fb_w) / static_cast<float>(fh);
+            out.space_target_h = static_cast<float>(fh);
+        }
+    }
+    // The near band for that camera (it was built per drawn camera in the
+    // draw; built here, its output rides the packet).
+    g_near_out_main = {};
+    if (out.space_view != renderer::SpaceView::None && g_far_enabled &&
+        g_render_ctx.far_pass && g_render_ctx.minor_pass) {
+        DAUNTLESS_FRAME_SCOPE("rock.near.build");
+        renderer::rockfield::NearBuildInput in;
+        in.view = out.space_camera.view_matrix();
+        in.proj = out.space_camera.proj_matrix();
+        in.viewport_h = out.space_target_h;
+        in.render_origin = g_world.render_origin();
+        in.anchor_sys = g_far_field.anchor();
+        in.game_time = g_decal_game_time;
+        in.lod0_pixel_radius = g_minor_field.dials().lod0_pixel_radius;
+        g_near_field.build(in, g_near_out_main);
+        out.near_built = true;
+    }
+
     return out;
 }
 

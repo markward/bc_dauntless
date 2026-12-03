@@ -626,6 +626,15 @@ public:
     const HullDrawStats& opaque_stats() const { return opaque_stats_; }
     void reset_opaque_stats() { opaque_stats_ = HullDrawStats{}; }
 
+    /// The far tier's fades for this draw (key = index << 32 | generation),
+    /// read in place of Instance::far_fade where present (render-thread spec
+    /// 6.3: the draw writes no instance of the packet's world). nullptr: read
+    /// Instance::far_fade. The map must outlive the submits that read it.
+    void set_far_fades(const std::unordered_map<std::uint64_t, float>* fades) {
+        far_fades_ = fades;
+    }
+    float far_fade_of(const scenegraph::Instance& inst) const;
+
     /// submit_blended_in_pass's load, summed like opaque_stats() since the
     /// last reset_blended_stats() (the host resets both together).
     /// `instances` / `culled` count only instances with a blended material.
@@ -647,6 +656,7 @@ public:
                                 const std::vector<DynamicLightDescriptor>* dyn_lights = nullptr);
 
 private:
+    const std::unordered_map<std::uint64_t, float>* far_fades_ = nullptr;
     /// submit_opaque_in_pass (Solid) and submit_blended_in_pass (Blended):
     /// one per-instance body for both phases.
     void submit_in_pass_impl(const scenegraph::World& world,

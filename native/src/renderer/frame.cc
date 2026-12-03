@@ -1696,7 +1696,7 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
         std::vector<ByDistance> sorted;
         const glm::vec3 eye = glm::vec3(glm::inverse(camera.view_matrix())[3]);
         world.for_each_visible_in_pass(pass, [&](const scenegraph::Instance& inst) {
-            if (inst.far_fade >= 1.0f) return;
+            if (far_fade_of(inst) >= 1.0f) return;
             const assets::Model* m = lookup(inst.model_handle);
             if (m == nullptr || !assets::model_has_blended_material(*m)) return;
             const ModelBounds& b = model_bounds(inst.model_handle, *m);
@@ -1851,18 +1851,18 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
         // Far tier: a fading mesh screen-doors against its impostor. Set on
         // every program that may draw (draw_model picks one); reset only when
         // set, so a far_fade-0 instance leaves every uniform untouched.
-        if (inst.far_fade != 0.0f) {
+        if (far_fade_of(inst) != 0.0f) {
             shader.use();
-            shader.set_float("u_dither_fade", inst.far_fade);
+            shader.set_float("u_dither_fade", far_fade_of(inst));
             pipeline.skinned_shader().use();
-            pipeline.skinned_shader().set_float("u_dither_fade", inst.far_fade);
+            pipeline.skinned_shader().set_float("u_dither_fade", far_fade_of(inst));
             if (detail_target) {
                 pipeline.planet_shader().use();
-                pipeline.planet_shader().set_float("u_dither_fade", inst.far_fade);
+                pipeline.planet_shader().set_float("u_dither_fade", far_fade_of(inst));
             }
             if (plating_configured) {
                 pipeline.plating_shader().use();
-                pipeline.plating_shader().set_float("u_dither_fade", inst.far_fade);
+                pipeline.plating_shader().set_float("u_dither_fade", far_fade_of(inst));
             }
         }
         // Planet surface atmosphere (spec 2026-10-07 §6): the sun direction
@@ -1904,7 +1904,7 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
                           // every mesh plating.
                           (force_plating || part_hiding) ? nullptr : &shader,
                           inst.surface_is_rock, blend);
-        if (inst.far_fade != 0.0f) {
+        if (far_fade_of(inst) != 0.0f) {
             shader.use();
             shader.set_float("u_dither_fade", 0.0f);
             pipeline.skinned_shader().use();
@@ -1924,7 +1924,7 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
         world.for_each_visible_in_pass(pass, [&](const scenegraph::Instance& inst) {
             // Far tier (far-tier spec §3): a mesh fully handed to its impostor is
             // not drawn at all.
-            if (inst.far_fade >= 1.0f) return;
+            if (far_fade_of(inst) >= 1.0f) return;
             const assets::Model* m = lookup(inst.model_handle);
             // Phase 5a: a hull wholly outside THIS camera's frustum is skipped
             // before any per-instance work (the viewscreen feed culls against its
@@ -1998,6 +1998,15 @@ PlatingMeshRecords FrameSubmitter::plating_mesh_records_for(PlatingListCacheEntr
     return r;
 }
 
+float FrameSubmitter::far_fade_of(const scenegraph::Instance& inst) const {
+    if (far_fades_ != nullptr) {
+        const std::uint64_t key =
+            (static_cast<std::uint64_t>(inst.id.index) << 32) | inst.id.generation;
+        if (auto it = far_fades_->find(key); it != far_fades_->end()) return it->second;
+    }
+    return inst.far_fade;
+}
+
 const plating::DamageList& FrameSubmitter::plating_list_for(const scenegraph::Instance& inst) {
     return plating_entry_for(inst).list;
 }
@@ -2043,7 +2052,7 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
 
     world.for_each_visible_in_pass(scenegraph::Pass::Space, [&](const scenegraph::Instance& inst) {
         if (next_value > 255) return;
-        if (inst.far_fade >= 1.0f) return;
+        if (far_fade_of(inst) >= 1.0f) return;
         // Rocks are marked too: their interior draw is the crater (the
         // interior pass's rock mode), not decks and rooms.
         const assets::Model* m = lookup(inst.model_handle);
@@ -2089,9 +2098,9 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
         ++next_value;
         ++plating_marks_last_frame_;
 
-        if (inst.far_fade != 0.0f) {
+        if (far_fade_of(inst) != 0.0f) {
             shader.use();
-            shader.set_float("u_dither_fade", inst.far_fade);
+            shader.set_float("u_dither_fade", far_fade_of(inst));
         }
         const PlatingMeshRecords records = plating_mesh_records_for(entry, inst, *m);
         // Blended meshes (NiAlphaProperty, spec 2026-11-12) are see-through
@@ -2104,7 +2113,7 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
             draw_plating_mark(*m, inst.world, shader, list, dauntless_plating::active_params(),
                               &inst.node_overrides, records, plating_skip_record_free_,
                               inst.surface_is_rock, mark_mask);
-        if (inst.far_fade != 0.0f) {
+        if (far_fade_of(inst) != 0.0f) {
             shader.use();
             shader.set_float("u_dither_fade", 0.0f);
         }

@@ -145,16 +145,23 @@ def _render_space_geometry_calls(src):
     return out
 
 
+def _draw_source():
+    """The draw's translation unit (render-thread Task 6): the space renders
+    live in render_frame.cc, reading the frame packet."""
+    return host_sources.read("render_frame.cc")
+
+
 def test_every_geometry_call_states_its_light_list():
     """`dyn_lights` is a required parameter precisely so no call site can
-    inherit the global by accident."""
-    calls = _render_space_geometry_calls(host_sources.text())
+    inherit the feed by accident."""
+    calls = _render_space_geometry_calls(_draw_source())
     # The lambda's own definition reads `auto render_space_geometry = [&](`,
     # which this pattern deliberately does not match -- so these are the call
-    # sites only.
-    assert len(calls) == 4, f"expected 4 call sites, got {len(calls)}"
+    # sites only: the viewscreen feed (one call, its camera chosen on main)
+    # and the main view's MSAA and plain paths.
+    assert len(calls) == 3, f"expected 3 call sites, got {len(calls)}"
     for args in calls:
-        assert "dyn_lights" in args or "g_dynamic_lights" in args, (
+        assert "dyn_lights" in args or "pkt.dynamic_lights" in args, (
             f"a render_space_geometry call names no light list: {args!r}"
         )
 
@@ -163,28 +170,28 @@ def test_viewscreen_renders_pass_no_dynamic_lights():
     """Emitter, torpedo and explosion lights are all suppressed on the
     viewscreen feed; only the sun remains (a separate pass plus the
     directionals, neither of which is a dynamic light)."""
-    calls = _render_space_geometry_calls(host_sources.text())
-    viewscreen = [a for a in calls if "g_viewscreen_hdr" in a]
-    assert len(viewscreen) == 2, (
-        f"expected 2 viewscreen render calls, found {len(viewscreen)}"
+    calls = _render_space_geometry_calls(_draw_source())
+    viewscreen = [a for a in calls if "viewscreen_hdr" in a]
+    assert len(viewscreen) == 1, (
+        f"expected 1 viewscreen render call, found {len(viewscreen)}"
     )
     for args in viewscreen:
         assert "nullptr" in args.split(",")[-1], (
             f"a viewscreen render passes a light list: {args!r}"
         )
-        assert "g_dynamic_lights" not in args, (
-            f"a viewscreen render passes the global light list: {args!r}"
+        assert "dynamic_lights" not in args, (
+            f"a viewscreen render passes the frame's light list: {args!r}"
         )
 
 
 def test_main_view_renders_keep_their_dynamic_lights():
     """The suppression must be scoped to the viewscreen — the exterior view
     still gets every emitter."""
-    calls = _render_space_geometry_calls(host_sources.text())
-    main = [a for a in calls if "g_viewscreen_hdr" not in a]
+    calls = _render_space_geometry_calls(_draw_source())
+    main = [a for a in calls if "viewscreen_hdr" not in a]
     assert len(main) == 2, f"expected 2 main-view render calls, found {len(main)}"
     for args in main:
-        assert "&g_dynamic_lights" in args, (
+        assert "&pkt.dynamic_lights" in args, (
             f"a main-view render lost its dynamic lights: {args!r}"
         )
 

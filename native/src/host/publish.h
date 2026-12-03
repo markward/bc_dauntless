@@ -16,11 +16,8 @@ namespace dauntless::host {
 /// assemble_packet over host_globals.h packet_sources): serials count from
 /// 1; the vectors Python rebuilds every frame are moved out of their feeds,
 /// the persisting ones copied; the world is World::snapshot_for_draw; models
-/// holds every model the snapshot names.
+/// holds every model the draw touches; the settings are g_settings completed
+/// by finish_settings (renderer toggles, decal overrides, stashes).
 std::unique_ptr<renderer::FramePacket> build_packet(const PreparedFrame& prepared);
-
-/// Task 5 bridge, deleted by Task 6: frame() still draws from the feeds, so
-/// it hands the moved vectors straight back after build_packet.
-void return_moved_feeds(renderer::FramePacket& pkt);
 
 }  // namespace dauntless::host
