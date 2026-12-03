@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -250,4 +251,48 @@ TEST(FrameTimerThreads, ADroppedFrameLeavesNoTrace) {
     std::vector<std::string> names;
     for (const auto& r : t.results()) names.push_back(r.name);
     EXPECT_EQ(names, (std::vector<std::string>{"kept"}));
+}
+
+// The render side's frame on an exit that skips end_frame (the render
+// thread's loop leaving on stop or an exception, the inline hand_over's draw
+// throwing): the guard declared after begin_frame drops it, so nothing it
+// opened is left running into the next frame.
+TEST(FrameTimerThreads, AGuardDropsAFrameLeftOpenByAnException) {
+    renderer::FrameTimer t(/*gpu_capable=*/false);
+    t.set_enabled(true);
+    t.begin_frame();
+    t.push("first");
+    t.pop();
+    t.end_frame();
+    try {
+        t.begin_frame();
+        renderer::FrameDropGuard guard(t);
+        t.push("thrown_out_of");
+        throw std::runtime_error("the draw failed");
+    } catch (const std::runtime_error&) {
+    }
+    t.end_frame();   // dropped: no frame open, so this records nothing
+    ASSERT_EQ(t.last_frame_raw().size(), 1u);
+    EXPECT_EQ(t.last_frame_raw()[0].name, "first");
+}
+
+TEST(FrameTimerThreads, AGuardDropsAFrameLeftOpenByAnEarlyReturn) {
+    renderer::FrameTimer t(/*gpu_capable=*/false);
+    t.set_enabled(true);
+    auto loop_once = [&t](bool stop) {
+        t.begin_frame();
+        renderer::FrameDropGuard guard(t);
+        t.push(stop ? "stopped" : "drawn");
+        if (stop) return false;
+        t.pop();
+        t.end_frame();
+        return true;   // the guard's drop after end_frame is a no-op
+    };
+    EXPECT_TRUE(loop_once(false));
+    ASSERT_EQ(t.last_frame_raw().size(), 1u);
+    EXPECT_EQ(t.last_frame_raw()[0].name, "drawn");
+    EXPECT_FALSE(loop_once(true));
+    t.end_frame();
+    ASSERT_EQ(t.last_frame_raw().size(), 1u);
+    EXPECT_EQ(t.last_frame_raw()[0].name, "drawn");
 }

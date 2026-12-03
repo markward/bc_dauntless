@@ -269,6 +269,9 @@ void RenderThread::run() {
 bool RenderThread::loop_once(renderer::FrameTimer& timer, std::uint64_t& drawn) {
     apply_profiler_requests(timer);
     timer.begin_frame();
+    // Every exit that skips end_frame below (stop, a profiler request, an
+    // exception) drops the frame, with the context still current here.
+    renderer::FrameDropGuard drop_if_left_open(timer);
 
     // 1. Wait for a packet, draining the GPU queue meanwhile (spec 6.4).
     std::unique_ptr<renderer::FramePacket> pkt;
@@ -298,10 +301,10 @@ bool RenderThread::loop_once(renderer::FrameTimer& timer, std::uint64_t& drawn) 
     }
     timer.pop();
     if (requests) {
-        // The frame begun above holds only this wait. Abandon it: the
-        // requests apply at the top of the next pass (one may reset the
-        // timer, another change nothing), and that pass begins afresh.
-        timer.drop_frame();
+        // The frame begun above holds only this wait. Abandon it (the
+        // guard's drop): the requests apply at the top of the next pass (one
+        // may reset the timer, another change nothing), and that pass begins
+        // afresh.
         return true;
     }
     cv_.notify_all();   // taken: main's hand_over returns

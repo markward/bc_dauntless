@@ -354,6 +354,20 @@ private:
     FrameTimer& t_;
 };
 
+/// Declared right after begin_frame: a frame still open when this leaves
+/// scope (an early return, an exception) is dropped, so its scopes and any
+/// GPU query it began are closed rather than left running into the next
+/// frame. After end_frame it does nothing (drop_frame with no frame open).
+class FrameDropGuard {
+public:
+    explicit FrameDropGuard(FrameTimer& t) : t_(t) {}
+    ~FrameDropGuard() { t_.drop_frame(); }
+    FrameDropGuard(const FrameDropGuard&) = delete;
+    FrameDropGuard& operator=(const FrameDropGuard&) = delete;
+private:
+    FrameTimer& t_;
+};
+
 /// Main's half of the frame (GPU-incapable) and the render side's.
 FrameTimer& frame_timer_main();
 FrameTimer& frame_timer_render();

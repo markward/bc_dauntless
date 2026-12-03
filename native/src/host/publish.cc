@@ -140,6 +140,7 @@ void hand_over(std::unique_ptr<renderer::FramePacket> packet) {
     renderer::ScopedCurrentFrameTimer use_render(renderer::frame_timer_render());
     renderer::FrameTimer& timer = renderer::frame_timer_render();
     timer.begin_frame();
+    renderer::FrameDropGuard drop_if_thrown(timer);   // a draw that throws
     run_handed_over(pkt, renderer::gpu_queue(), release_cef_buffer,
                     [&](const std::function<void()>& release) {
                         render_side_draw(ctx, pkt, release, {});
