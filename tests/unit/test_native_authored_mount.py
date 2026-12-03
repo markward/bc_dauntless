@@ -3,7 +3,7 @@ posed parts, Task 3; spec
 docs/superpowers/specs/2026-11-01-native-combat-posed-parts-design.md §4.4,
 map docs/reference/engine/native-combat/posed-parts-map.md §3.4 and R3).
 
-`part_severance.authored_mount_subsystem(ship, point)` is a first-match scan
+`_h.severance_authored_mount_subsystem(ship, point)` is a first-match scan
 of `combat._iter_subsystems` order (each top-level subsystem, then its
 `_children`) with a per-axis `abs(mount - point) <= 1e-5` test. Native walks
 the pushed `mount_order` with the same test
@@ -100,7 +100,7 @@ def _row(obj):
 
 def _python(ship, point):
     """Python's answer as a handle: the subsystem's, or -1 for None."""
-    return _slot(part_severance.authored_mount_subsystem(ship, tuple(point)))
+    return _slot(_h.severance_authored_mount_subsystem(ship, tuple(point)))
 
 
 def _native(ship, point):
@@ -250,7 +250,7 @@ def test_parent_child_same_point_picks_parent(scene):
     names = articulation.posed_part_names(bop)
     assert slots == (names.index("left wing"), names.index("left wing01"))
 
-    assert part_severance.authored_mount_subsystem(bop, shared) is parent
+    assert _h.severance_authored_mount_subsystem(bop, shared) is parent
     assert _native(bop, shared) == _slot(parent)
     # Within 1e-5 of both, still the parent.
     near = (shared[0] + 0.5e-5, shared[1], shared[2] - 0.5e-5)
@@ -263,7 +263,7 @@ def test_parent_child_same_point_picks_parent(scene):
     later = tops[tops.index(parent) + 1]
     later_at = tuple(c for c in _mounts(bop) if c[0] is later)[0][1]
     _set_pos(child, later_at)
-    assert part_severance.authored_mount_subsystem(bop, later_at) is child
+    assert _h.severance_authored_mount_subsystem(bop, later_at) is child
     assert _native(bop, later_at) == _slot(child)
 
 
@@ -332,7 +332,7 @@ def test_unnamed_subsystem_before_a_match_asks(scene):
         == _slot(first)
     # The unnamed entry itself, a match after it, and no match at all
     # (the unnamed one might have matched): unknown, never None.
-    assert part_severance.authored_mount_subsystem(galaxy, ghost_at) \
+    assert _h.severance_authored_mount_subsystem(galaxy, ghost_at) \
         is ghost
     assert _native(galaxy, ghost_at) == ASK
     later_sub, later_at = _mounts(galaxy)[-1]

@@ -327,7 +327,7 @@ class PosedFight:
         # differ: the child's mount moves with the hinge, the parent's not.
         bank = next(w for w in ws_weapons(phasers)
                     if w.GetName() == SHARED_BANK)
-        assert part_severance.authored_mount_subsystem(
+        assert _h.severance_authored_mount_subsystem(
             self.galaxy, self.shared) is phasers
         assert tuple(articulation.part_transform_point(
             self.galaxy, self.shared, prop=physical_parents.property_of(
@@ -452,7 +452,7 @@ class PosedFight:
             p = tuple(a + rng.uniform(0.2, 0.8) * (b - a)
                       for a, b in zip(lo, hi))
             if (art_members.live_part(bop, None, p, False, None) == wing
-                    and part_severance.authored_mount_subsystem(bop, p)
+                    and _h.severance_authored_mount_subsystem(bop, p)
                     is None):
                 return p
         return None

@@ -137,7 +137,7 @@ is_detached = _h.death_is_detached
 #   mount) for every subsystem with an authored position (the hull
 #   excluded); keep_raising keeps one whose GetPosition raises as
 #   (sub, None) (native_combat._mount_order hands such a hit back).
-# authored_mount_subsystem(ship, point, eps=1e-5) (is_authored_mount is C
+# authored_mount_subsystem(ship, point, eps=1e-5) and is_authored_mount (C
 #   only): the subsystem whose authored mount is `point` bit for bit within
 #   eps (weapon_geometry.cc target_offset_world: a LOCK's offset vs a plain
 #   point).
@@ -146,5 +146,4 @@ is_detached = _h.death_is_detached
 MODEL_TO_SHIP = _h.SEVERANCE_MODEL_TO_SHIP
 record_hit = _h.severance_record_hit
 _mounted_subsystems = _h.severance_mounted_subsystems
-authored_mount_subsystem = _h.severance_authored_mount_subsystem
 _destroy_subsystems_on_part = _h.severance_destroy_subsystems_on_part

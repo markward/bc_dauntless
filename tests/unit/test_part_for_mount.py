@@ -195,7 +195,7 @@ def test_lights_use_the_same_rule(native):
 # `_mount_parts`. A subsystem lock's offset IS an authored mount, so it keeps
 # the shared rule. (C's target_offset_world, weapon_geometry.cc, poses an
 # offset only when it is a mount: these pin the two C pieces it is built
-# from on the fixture's ship, part_severance.authored_mount_subsystem and
+# from on the fixture's ship, _h.severance_authored_mount_subsystem and
 # articulation.part_transform_point, and its plain-point answer. The
 # deleted Python transform until hygiene slice 2.9.)
 
@@ -219,7 +219,7 @@ def test_a_manual_pick_on_a_folded_nacelle_aims_at_the_cursor(native):
     # Drawn nacelle surface, at the warp pose: stored as it is, aimed at as
     # it is -- exactly the cursor's point.
     pick = part_pose.apply(_warp_pose(), (-0.6, -1.0, -0.15))
-    assert part_severance.authored_mount_subsystem(target, pick) is None
+    assert _h.severance_authored_mount_subsystem(target, pick) is None
     assert _plain(target, pick) == tuple(pick)
 
 
@@ -229,7 +229,7 @@ def test_manual_offsets_never_scan_the_model_or_grow_the_cache(native):
     before = art_members.mount_parts()
     for i in range(50):
         p = (-0.6 + i * 0.001, -1.0, -0.15)
-        assert part_severance.authored_mount_subsystem(target, p) is None
+        assert _h.severance_authored_mount_subsystem(target, p) is None
         _plain(target, p)
     assert art_members.mount_parts() == before
 
@@ -237,7 +237,7 @@ def test_manual_offsets_never_scan_the_model_or_grow_the_cache(native):
 def test_a_subsystem_lock_offset_follows_its_part_by_the_mount_rule(native):
     target = _Target([_Sub("Port Warp", PORT_WARP)])
     articulation.force_part_pose(target, "wing left", _warp_pose())
-    assert part_severance.authored_mount_subsystem(
+    assert _h.severance_authored_mount_subsystem(
         target, PORT_WARP) is target._subs[0]
     assert tuple(articulation.part_transform_point(target, PORT_WARP)) == \
         pytest.approx(part_pose.apply(_warp_pose(), PORT_WARP))

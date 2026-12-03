@@ -49,8 +49,6 @@ def test_the_names_are_the_c_bindings():
     assert _h.BREAKUP_CHECK_INTERVAL == 0.5
     assert ps.record_hit is _h.severance_record_hit
     assert ps._mounted_subsystems is _h.severance_mounted_subsystems
-    assert ps.authored_mount_subsystem is \
-        _h.severance_authored_mount_subsystem
     assert ps._destroy_subsystems_on_part is \
         _h.severance_destroy_subsystems_on_part
     assert ps.MODEL_TO_SHIP == 0.01
@@ -115,8 +113,8 @@ def test_a_raising_mount_is_kept_only_when_asked():
     assert ps._mounted_subsystems(ship) == [(good, (1.0, 2.0, 3.0))]
     assert ps._mounted_subsystems(ship, keep_raising=True) == [
         (bad, None), (good, (1.0, 2.0, 3.0))]
-    assert ps.authored_mount_subsystem(ship, (1.0, 2.0, 3.000001)) is good
-    assert ps.authored_mount_subsystem(ship, (1.0, 2.0, 3.1)) is None
+    assert _h.severance_authored_mount_subsystem(ship, (1.0, 2.0, 3.000001)) is good
+    assert _h.severance_authored_mount_subsystem(ship, (1.0, 2.0, 3.1)) is None
     assert _h.severance_is_authored_mount(ship, (1.0, 2.0, 3.0)) is True
 
 

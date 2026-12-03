@@ -385,7 +385,7 @@ def _wing_pick(bop, part=WINGS[0], frac=(0.5, 0.5, 0.5)):
     lo, hi = articulation.part_boxes_for(LEAF)[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
     assert part_severance.part_for_point(LEAF, p) == part, p
-    assert part_severance.authored_mount_subsystem(bop, p) is None, p
+    assert _h.severance_authored_mount_subsystem(bop, p) is None, p
     return p
 
 
@@ -453,7 +453,7 @@ def test_near_mount_offset_is_plain_point(scene):
     sub, point = next((s, p) for s, p in _mounted(bop)
                       if _row(s)["part_slot"] >= 0)
     near = (point[0] + 1e-6, point[1], point[2])
-    assert part_severance.authored_mount_subsystem(bop, near) is sub
+    assert _h.severance_authored_mount_subsystem(bop, near) is sub
     got = _h.combat_test_target_offset_world(_slot(bop), near, _slot(sub))
     assert _hx(got) == _hx(ma.body(bop))          # the Python's plain point
     # The mount's own point is posed, so a plain point is a real change:
