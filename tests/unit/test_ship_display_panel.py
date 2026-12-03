@@ -126,6 +126,18 @@ def test_sdk_layout_calls_are_noops():
     assert panel.GetMaximumInteriorHeight() > 0
 
 
+def test_sdk_move_is_a_layout_noop():
+    """TacticalControlWindow.RepositionUI:504-508 nudges the enemy ship
+    display below the open officer menu with `pEnemyShipDisplay.Move(0.0,
+    DEFAULT_ST_INDENT_VERT, 0)`, unguarded, whenever a menu is up. Like
+    SetPosition/AlignTo it is BC pixel layout, which CSS owns here."""
+    from engine.ui.ship_display_panel import ShipDisplayPanel, ROLE_TARGET
+    panel = ShipDisplayPanel(ROLE_TARGET)
+    before = (panel.GetLeft(), panel.GetTop(), panel._snapshot())
+    panel.Move(0.0, 0.01, 0)
+    assert (panel.GetLeft(), panel.GetTop(), panel._snapshot()) == before
+
+
 def test_sdk_addchild_and_subview_positioning_are_noops():
     """Locks down that SDK ShipDisplay.Create's AddChild() and
     RepositionUI's pHealthGauge.SetPosition/GetHeight calls do not crash.
