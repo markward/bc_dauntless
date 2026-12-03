@@ -4,6 +4,7 @@
 // here as doubles exactly as Python's floats (the arithmetic itself is the
 // core's, time_slice_table.cc).
 #include "time_slice_bindings.h"
+#include "objects_native.h"  // objects::main_only (THE MAIN-THREAD RULE)
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "instance_dict.h"
@@ -435,6 +436,9 @@ PyObject* process_update(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 PyObject* pmp_update(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                      PyObject* kwnames) {
     DAUNTLESS_REQUIRE_GIL("time_slice pmp_update");
+    // THE MAIN-THREAD RULE first (hygiene Task 1b follow-up, Mark 2026-12-03):
+    // it runs SDK handlers, whose writes refuse off the main thread one by one.
+    if (objects::main_only(self, "Update") < 0) return nullptr;
     static const char* const names[] = {"dTimeAvailable"};
     PyObject* dt[1];
     if (!bind("Update", names, 1, 0, args, nargs, kwnames, dt)) return nullptr;
@@ -632,6 +636,9 @@ PyObject* manager_count(PyObject* self, PyObject*) {
 PyObject* manager_tick(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                        PyObject* kwnames) {
     DAUNTLESS_REQUIRE_GIL("time_slice manager_tick");
+    // THE MAIN-THREAD RULE first (hygiene Task 1b follow-up, Mark 2026-12-03):
+    // it runs SDK handlers, whose writes refuse off the main thread one by one.
+    if (objects::main_only(self, "tick") < 0) return nullptr;
     static const char* const names[] = {"game_time", "real_time"};
     PyObject* a[2];
     if (!bind("tick", names, 2, 2, args, nargs, kwnames, a)) return nullptr;

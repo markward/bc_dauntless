@@ -9,6 +9,7 @@
 // reversed copy and append, an exact dict's get (no Python method can be
 // substituted on an exact builtin), and an exact str's rfind and slices.
 #include "event_bus.h"
+#include "objects_native.h"  // objects::main_only (THE MAIN-THREAD RULE)
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "getters_internal.h"  // the helpers shared with the C getters
@@ -2420,6 +2421,9 @@ int init_names() {
 }
 
 PyObject* process_event(PyObject* self, PyObject* event) {
+    // THE MAIN-THREAD RULE first (hygiene Task 1b follow-up, Mark 2026-12-03):
+    // it runs SDK handlers, whose writes refuse off the main thread one by one.
+    if (objects::main_only(self, "ProcessEvent") < 0) return nullptr;
     PyObject* names = table_get(self, &Tables::handlers, event);
     if (names == nullptr) return nullptr;
     const int any = PyObject_IsTrue(names);
@@ -2449,6 +2453,9 @@ PyObject* process_event(PyObject* self, PyObject* event) {
 
 PyObject* call_next_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                             PyObject* kwnames) {
+    // THE MAIN-THREAD RULE first (hygiene Task 1b follow-up, Mark 2026-12-03):
+    // it runs SDK handlers, whose writes refuse off the main thread one by one.
+    if (objects::main_only(self, "CallNextHandler") < 0) return nullptr;
     // The body's signature, `CallNextHandler(self, event=None)`; the
     // argument is accepted and not read.
     static const char* const kQual = "CallNextHandler";
@@ -2496,6 +2503,9 @@ PyObject* call_next_handler(PyObject* self, PyObject* const* args, Py_ssize_t na
 }
 
 PyObject* wrapper_process_event(PyObject* self, PyObject* event) {
+    // THE MAIN-THREAD RULE first (hygiene Task 1b follow-up, Mark 2026-12-03):
+    // it runs SDK handlers, whose writes refuse off the main thread one by one.
+    if (objects::main_only(self, "ProcessEvent") < 0) return nullptr;
     PyObject* names = table_get(self, &Tables::wrapper_methods, event);
     if (names == nullptr) return nullptr;
     PyObject* py = get_py_wrapper(self);

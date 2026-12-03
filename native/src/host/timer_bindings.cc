@@ -11,6 +11,7 @@
 // clock's `time += delta` is Python's float add (no multiply to contract,
 // listed all the same, our design).
 #include "timer_bindings.h"
+#include "objects_native.h"  // objects::main_only (THE MAIN-THREAD RULE)
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 #include "object_ids.h"
@@ -704,6 +705,9 @@ PyObject* get_time(PyObject* self, PyObject*) {
 
 PyObject* tick(PyObject* self, PyObject* delta) {
     DAUNTLESS_REQUIRE_GIL("timers tick");
+    // THE MAIN-THREAD RULE first (hygiene Task 1b follow-up, Mark 2026-12-03):
+    // it runs SDK handlers, whose writes refuse off the main thread one by one.
+    if (objects::main_only(self, "tick") < 0) return nullptr;
     Table* t = table_of(self);  // held for the walk: its clock is read per turn
     if (t == nullptr) return nullptr;
     double d = 0.0;
