@@ -518,7 +518,6 @@ NATIVE_COMBAT_SURVIVORS = {
                   "by name",
     "_dmg_fresh_context": "a fresh context for a nested damage call",
     "_dmg_handle": "an operand's row handle of a kind",
-    "_dmg_held": "an H operand's handle",
     "_dmg_no_row": "A ROW-LESS TARGET's refusal; collision_stops.cc calls "
                    "it by name",
     "_dmg_point": "a TGPoint3 as three floats",
