@@ -63,6 +63,8 @@ def _cycle_models():
     return out
 
 
+# Its own pytest session would otherwise draw inline (tests/conftest.py).
+@pytest.mark.render_threaded
 def test_child(monkeypatch):
     out = os.environ.get("RENDER_STRESS_OUT")
     if not out:

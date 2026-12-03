@@ -37,6 +37,9 @@ import _dauntless_host as h  # noqa: E402
 
 from engine.paths import PROJECT_ROOT  # noqa: E402
 
+# Its subject is the render thread: never the suite's inline default.
+pytestmark = pytest.mark.render_threaded
+
 _MAJORS = os.path.join(PROJECT_ROOT, "native", "assets", "rocks", "majors")
 
 

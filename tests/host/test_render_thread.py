@@ -24,6 +24,9 @@ import pytest
 pytest.importorskip("_dauntless_host")
 import _dauntless_host as h  # noqa: E402
 
+# Its subject is the render thread: never the suite's inline default.
+pytestmark = pytest.mark.render_threaded
+
 # FrameTimer::kRingDepth: a frame's results resolve that many frames later.
 RING_DEPTH = 3
 

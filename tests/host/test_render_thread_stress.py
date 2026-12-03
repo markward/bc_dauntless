@@ -27,6 +27,9 @@ pytest.importorskip("_dauntless_host")
 
 from engine import paths  # noqa: E402
 
+# Its subject is the render thread: never the suite's inline default.
+pytestmark = pytest.mark.render_threaded
+
 ROOT = paths.PROJECT_ROOT
 CHILD = "tests/helpers/render_stress_child.py::test_child"
 

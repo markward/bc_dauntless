@@ -25,6 +25,9 @@ import pytest
 
 pytest.importorskip("_dauntless_host")
 
+# Its subject is the render thread: never the suite's inline default.
+pytestmark = pytest.mark.render_threaded
+
 DELAY_MS = 150
 
 

@@ -11,6 +11,7 @@ import ast
 import importlib
 import importlib.abc
 import importlib.machinery
+import os
 import re
 import sys
 import types
@@ -22,6 +23,22 @@ from engine.core import case_paths as _case_paths
 import tools.timeout_guard as timeout_guard
 
 _MISSION_TIMEOUT = 15  # seconds per mission before declaring a hang
+
+
+def default_render_inline_for_tests(environ) -> None:
+    """Twin of tests/conftest.py's draw-mode default (render-thread spec
+    2026-12-03 §6.11): under pytest, draw inline unless the test already
+    chose (a `render_threaded` test's "0" is kept). Tools and headless game
+    runs also use this harness and stay threaded, so the test is conftest's
+    own session marker, DAUNTLESS_UNDER_PYTEST, never `pytest in
+    sys.modules`: a process a test spawns inherits the marker without
+    importing pytest, and a tool that happens to import pytest is not a
+    test session."""
+    if environ.get("DAUNTLESS_UNDER_PYTEST") == "1":
+        environ.setdefault("DAUNTLESS_RENDER_INLINE", "1")
+
+
+default_render_inline_for_tests(os.environ)
 
 # Ensure project root is on sys.path whether run as script or imported in tests
 _PROJECT_ROOT = Path(__file__).parent.parent
