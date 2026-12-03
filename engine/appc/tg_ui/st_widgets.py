@@ -6,6 +6,7 @@ exist so Bridge/*MenuHandlers.CreateMenus() completes with real objects.
 """
 from engine.appc.characters import STButton, STMenu
 from engine.appc.tg_ui.widgets import TGPane
+from engine.appc.radar import _RadarDisplay
 from engine.appc.windows import _STStylizedWindow
 
 
@@ -473,7 +474,11 @@ def STButton_Cast(obj):
 
 
 def STStylizedWindow_Cast(obj):
-    return obj if isinstance(obj, _STStylizedWindow) else None
+    """Strict cast. Our radar shim is not an _STStylizedWindow, but BC's
+    RadarDisplay derives STStylizedWindow (app_surface_generated
+    'RadarDisplay') and ResizeTacticalEngineer:1692 casts the radar this way
+    and reads GetHeight() unguarded, so it casts too."""
+    return obj if isinstance(obj, (_STStylizedWindow, _RadarDisplay)) else None
 
 
 def STRoundedButton_Cast(obj):
