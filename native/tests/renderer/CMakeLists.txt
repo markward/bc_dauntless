@@ -12,6 +12,7 @@ add_executable(renderer_tests
     structure_parts_cache_test.cc
     plating_render_test.cc
     hull_interior_test.cc
+    hull_fill_cache_test.cc
     geosphere_draw_test.cc
     atmosphere_pass_test.cc
     atmosphere_surface_test.cc
