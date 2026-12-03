@@ -198,6 +198,7 @@ Each field the renderer reads moves into the packet. The main-side writers keep 
   - screenshots;
   - tests that read pixels after a frame;
   - `read_pixel`, which keeps its synchronous signature by flushing first.
+- **Accepted readback change:** `far_pump_atlas_uploads` returns the count pending at the last `frame()` (the render side publishes it), where it used to return the count after its own work. It lags one frame, never early: a prefetch just requested reads as at least 1 until the render thread has started it. Its callers (`far_tier` reconcile, the warp preload) pump until 0, so they stop one frame later at worst. Docstrings at `engine/renderer.py` and `engine/rocks/far_tier.py` say so.
 - GPU timer results are already polled from a 3-frame ring (`frame_timer.cc:342`). The timer becomes render-thread-owned; the host-side profiler scopes stay main-thread-owned. The profiler reports both threads (§6.9).
 
 ### 6.7 CEF

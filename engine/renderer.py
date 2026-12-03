@@ -795,8 +795,10 @@ def far_prefetch_atlases() -> None:
 
 def far_pump_atlas_uploads(max_uploads: int) -> int:
     """Upload at most `max_uploads` prefetched atlases whose decode finished
-    (never waits on one) and return how many are still pending (queued,
-    decoding, or decoded and not uploaded)."""
+    (never waits on one) and return how many were still pending (queued,
+    decoding, or decoded and not uploaded) at the last frame(). With the
+    render thread on that count lags one frame, never early: a prefetch just
+    requested reads as at least 1 until the render side has started it."""
     return _h.far_pump_atlas_uploads(int(max_uploads))
 
 
