@@ -145,6 +145,8 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <renderer/window.h>
+#include <renderer/render_clock.h>
+#include <renderer/thread_role.h>
 #include <renderer/text_input.h>
 #include <renderer/pipeline.h>
 #include <renderer/plating_damage.h>
@@ -976,7 +978,7 @@ void push_shield_hit(scenegraph::InstanceId id, const glm::vec3& point,
     if (inst == nullptr) return;
     const glm::vec3 body = scenegraph::relative_to_body(
         hit_pose_of(*inst, /*drawn=*/false).linear, point);
-    g_shield_pass->shield_hit(id, body, rgba, intensity, glfwGetTime(),
+    g_shield_pass->shield_hit(id, body, rgba, intensity, renderer::render_now(),
                               radius);
 }
 
@@ -1525,6 +1527,9 @@ void reset_frame_state() {
 }
 
 void init(int width, int height, const std::string& title) {
+    renderer::mark_main_thread();
+    renderer::configure_render_clock_from_env();
+    renderer::configure_render_inline_from_env();
     if (g_window) {
         throw std::runtime_error("_dauntless_host: init called while host already initialized");
     }
@@ -1614,7 +1619,7 @@ void init(int width, int height, const std::string& title) {
     g_dof_target->set_color_format(renderer::HdrColorFormat::R11g11b10f);
     g_shadow_target = std::make_unique<renderer::ShadowMapTarget>();
     g_shadow_target->resize(2048, 2048);
-    g_prev_frame_time_seconds = glfwGetTime();
+    g_prev_frame_time_seconds = renderer::render_now();
 }
 
 void shutdown() {
@@ -1885,7 +1890,7 @@ void frame() {
 
     auto lookup = resolve_model;
 
-    const double now = glfwGetTime();
+    const double now = renderer::render_now();
     const float  dt  = static_cast<float>(now - g_prev_frame_time_seconds);
     g_prev_frame_time_seconds = now;
 
@@ -4947,7 +4952,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         if (!in) return 0;
         const assets::Model* m = resolve_model(in->model_handle);
         if (!m) return 0;
-        return renderer::bind_clip(*in, *m, clip_index, opts, glfwGetTime());
+        return renderer::bind_clip(*in, *m, clip_index, opts, renderer::render_now());
     };
 
     m.def("set_instance_animation",
@@ -5104,7 +5109,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               g_bridge_node_anims.play(id.index,
                                        "embedded:" + std::to_string(clip_index),
                                        m->animations[clip_index],   // owned copy
-                                       glfwGetTime(), loop, reverse);
+                                       renderer::render_now(), loop, reverse);
           },
           py::arg("iid"), py::arg("clip_index"), py::arg("loop") = false,
           py::arg("reverse") = false,
@@ -5121,7 +5126,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (clips.empty()) return;               // NIF had no clips
               g_bridge_node_ids[id.index] = id;
               g_bridge_node_anims.play(id.index, path, std::move(clips[0]),
-                                       glfwGetTime(), loop, reverse);
+                                       renderer::render_now(), loop, reverse);
           },
           py::arg("iid"), py::arg("path"), py::arg("loop") = false,
           py::arg("reverse") = false,

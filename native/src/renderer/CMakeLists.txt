@@ -169,6 +169,8 @@ add_library(renderer STATIC
     pipeline.cc
     frame.cc
     frame_timer.cc
+    render_clock.cc
+    thread_role.cc
     hdr_msaa_target.cc
     hdr_target.cc
     cubemap_target.cc

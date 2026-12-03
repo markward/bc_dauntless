@@ -259,9 +259,20 @@ def _pump_music(dt) -> None:
 def _frame_clock() -> float:
     """The wall clock run() measures each frame's length with. A function so
     a test can drive the loop at a chosen frame rate
-    (tests/host/test_frame_rate_independence.py)."""
+    (tests/host/test_frame_rate_independence.py). With
+    DAUNTLESS_FIXED_CLOCK_STEP=<seconds> it returns n * step on its n-th call,
+    the Python half of the render clock's fixed step."""
+    global _fixed_clock_calls
+    import os
+    step = os.environ.get("DAUNTLESS_FIXED_CLOCK_STEP")
+    if step:
+        _fixed_clock_calls += 1
+        return _fixed_clock_calls * float(step)
     import time
     return time.monotonic()
+
+
+_fixed_clock_calls = 0
 
 
 def tick_audio(*, camera_position, camera_forward, camera_up, dt, player,

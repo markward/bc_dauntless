@@ -18,6 +18,7 @@ add_executable(renderer_tests
     decal_render_test.cc
     render_origin_precision_test.cc
     render_origin_math_test.cc
+    render_clock_test.cc
     test_cone_light_frame.cc
     explosion_light_frame_test.cc
     skinned_program_test.cc
