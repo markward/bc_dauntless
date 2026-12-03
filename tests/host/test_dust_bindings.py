@@ -34,7 +34,7 @@ def test_renderer_facade_exposes_dust_helpers():
     assert hasattr(renderer, "set_dust_enabled")
 
 
-def test_renderer_facade_callable_after_init():
+def test_dust_toggle_via_renderer_and_density_via_host_after_init():
     os.environ["OPEN_STBC_HOST_HEADLESS"] = "1"
     import _dauntless_host
     from engine import renderer
