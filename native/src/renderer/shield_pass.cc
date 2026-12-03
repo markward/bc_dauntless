@@ -193,7 +193,8 @@ void ShieldPass::submit(const scenegraph::World& world,
         // it needs the semi-axes in the same WORLD units as v_world_pos and
         // u_hit_points. aabb_half_extents is in NIF units, so recover the
         // uniform NIF→world factor from the instance matrix's column length
-        // (the host applies SHIP_SCALE there). Clamped away from zero: a
+        // (the host composes the instance's uniform scale there: the load-time
+        // natural scale times GetScale()). Clamped away from zero: a
         // degenerate axis would divide by 0 in the shader.
         const float scale_factor = glm::length(glm::vec3(inst->world[0]));
         const glm::vec3 semi_axes =

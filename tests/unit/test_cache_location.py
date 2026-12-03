@@ -27,22 +27,21 @@ def _tga(w: int, h: int) -> bytes:
 
 @potrace_required
 def test_weapon_traces_land_in_cache_dir(monkeypatch, tmp_path):
-    mod, sub = weapon_icons, "weapons"
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
     tga = tmp_path / "Synth.tga"
     tga.write_bytes(_tga(8, 8))
-    monkeypatch.setattr(mod, "ICON_REGISTRY",
+    monkeypatch.setattr(weapon_icons, "ICON_REGISTRY",
                         {999: icon_tracer.IconSpec(tga="Synth.tga", x=0, y=0, w=8, h=8)})
-    monkeypatch.setattr(mod, "_game_icon_file", lambda stem: tga)
-    monkeypatch.setattr(mod, "_CURATED_DIR", str(tmp_path / "no_curated"))
-    mod.reset_cache()
+    monkeypatch.setattr(weapon_icons, "_game_icon_file", lambda stem: tga)
+    monkeypatch.setattr(weapon_icons, "_CURATED_DIR", str(tmp_path / "no_curated"))
+    weapon_icons.reset_cache()
 
-    svg = mod.icon_svg_for_num(999)
+    svg = weapon_icons.icon_svg_for_num(999)
 
     assert svg is not None
-    expected = paths.cache_dir() / "icons" / sub / "999.svg"
+    expected = paths.cache_dir() / "icons" / "weapons" / "999.svg"
     assert expected.is_file()
-    mod.reset_cache()
+    weapon_icons.reset_cache()
 
 
 def test_ship_icon_png_written_only_in_dev_mode(monkeypatch, tmp_path):

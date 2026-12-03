@@ -294,6 +294,8 @@ def test_realize_comm_sets_assigns_stable_comm_set_ids_and_tags_instances(monkey
     # BridgeSet surface only (BC's SetClass has none).
     bridge = BridgeSet_Create(); bridge.SetName("bridge")
     bridge.AddObjectToSet(BridgeObjectClass("b.nif"), "bridge")
+    # Geometry, so the name alone keeps it out of the sweep.
+    bridge.SetBackgroundModel("bridge.nif")
     a = SetClass(); a.SetName("AlphaSet"); a.SetBackgroundModel("a.nif")
     b = SetClass(); b.SetName("BetaSet"); b.SetBackgroundModel("b2.nif")
     _App.g_kSetManager.AddSet(bridge, "bridge")
@@ -347,6 +349,8 @@ def test_realize_comm_sets_realizes_comm_set(monkeypatch):
 
     bridge = SetClass(); bridge.SetName("bridge")
     bridge.AddObjectToSet(BridgeObjectClass("b.nif"), "bridge")
+    # Geometry, so the name alone keeps it out of the sweep.
+    bridge.SetBackgroundModel("bridge.nif")
     comm = SetClass(); comm.SetName("StarbaseSet"); comm.SetBackgroundModel("c.nif")
     _App.g_kSetManager.AddSet(bridge, "bridge")
     _App.g_kSetManager.AddSet(comm, "StarbaseSet")

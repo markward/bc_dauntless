@@ -58,5 +58,3 @@ class Rect:
 def anchor_point(rect, anchor):
     fx, fy = ANCHOR_FRACTIONS[anchor]
     return (rect.left + fx * rect.width, rect.top + fy * rect.height)
-
-
