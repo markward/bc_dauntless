@@ -8,6 +8,10 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+#include <thread>
+#include <vector>
+
 using renderer::FrameTimer;
 using GpuTimer = renderer::FrameTimer::GpuTimer;
 
@@ -103,4 +107,70 @@ TEST(FrameTimerGpuFocus, OnlyANestedFocusScopeWithNoFocusOpenSplitsTheQuery) {
     EXPECT_TRUE(FrameTimer::focus_splits(4, true, false));
     EXPECT_FALSE(FrameTimer::focus_splits(3, true, true));
     EXPECT_FALSE(FrameTimer::focus_splits(3, false, false));
+}
+
+// ── Two timers (render-thread spec 6.9) ──────────────────────────────────────
+// Main's half of the frame and the render side's are timed apart; a scope
+// lands on the CALLING thread's current timer. None of these issue GL: every
+// timer here is GPU-incapable (the render timer probes the driver on its
+// first enabled frame, which needs a context: tests/host covers it).
+
+namespace {
+std::vector<std::string> raw_names(const FrameTimer& t) {
+    std::vector<std::string> out;
+    for (const auto& r : t.last_frame_raw()) out.push_back(r.name);
+    return out;
+}
+}  // namespace
+
+TEST(FrameTimerThreads, AScopeLandsOnTheCallingThreadsCurrentTimer) {
+    FrameTimer a(false), b(false);
+    a.set_enabled(true);
+    b.set_enabled(true);
+    a.begin_frame();
+    b.begin_frame();
+    {
+        renderer::ScopedCurrentFrameTimer use_a(a);
+        DAUNTLESS_FRAME_SCOPE("on_a");
+        {
+            renderer::ScopedCurrentFrameTimer use_b(b);
+            DAUNTLESS_FRAME_SCOPE("on_b");
+        }
+        DAUNTLESS_FRAME_SCOPE("on_a_again");
+    }
+    a.end_frame();
+    b.end_frame();
+    EXPECT_EQ(raw_names(a), (std::vector<std::string>{"on_a", "on_a_again"}));
+    EXPECT_EQ(raw_names(b), (std::vector<std::string>{"on_b"}));
+    // Restored: no scoped timer left, so the thread's timer is main's.
+    EXPECT_EQ(&renderer::frame_timer(), &renderer::frame_timer_main());
+}
+
+TEST(FrameTimerThreads, EachThreadHasItsOwnCurrentTimer) {
+    FrameTimer other(false);
+    renderer::FrameTimer* seen_there = nullptr;
+    std::thread t([&] {
+        renderer::ScopedCurrentFrameTimer use(other);
+        seen_there = &renderer::frame_timer();
+    });
+    t.join();
+    EXPECT_EQ(seen_there, &other);
+    EXPECT_EQ(&renderer::frame_timer(), &renderer::frame_timer_main());
+}
+
+TEST(FrameTimerThreads, TheMainTimerNeverTimesTheGpu) {
+    FrameTimer& m = renderer::frame_timer_main();
+    EXPECT_FALSE(m.gpu_capable());
+    EXPECT_TRUE(renderer::frame_timer_render().gpu_capable());
+    m.set_gpu_requested(true);
+    EXPECT_FALSE(m.gpu_requested());
+    // Enabled with no GL context: a GPU-capable timer would probe the driver
+    // here; main's issues no GL call at all.
+    m.set_enabled(true);
+    m.begin_frame();
+    { DAUNTLESS_FRAME_SCOPE("publish"); }
+    m.end_frame();
+    EXPECT_EQ(m.gpu_timer(), GpuTimer::None);
+    EXPECT_EQ(raw_names(m), (std::vector<std::string>{"publish"}));
+    m.set_enabled(false);
 }

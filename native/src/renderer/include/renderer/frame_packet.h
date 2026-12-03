@@ -16,13 +16,17 @@
 //   - shields: main's shield registry, ticked to `now` when the frame draws
 //     space, copied;
 //   - rocks: each rock field's draw state after main's step (the near band
-//     already built for the frame's one space camera).
-// Frame requests (Task 7) join it later.
+//     already built for the frame's one space camera);
+//   - cef: the newest painted CEF bitmap, a buffer held until the draw
+//     releases it (spec 6.7);
+//   - requests: main's one-shot requests since the previous packet (spec
+//     6.6, 6.8), each executed once by this packet's draw.
 #pragma once
 
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -30,6 +34,7 @@
 #include <glm/glm.hpp>
 
 #include <assets/asset.h>
+#include <renderer/cef_frame_ref.h>
 #include <renderer/cloak_pass.h>
 #include <renderer/debug_volume_pass.h>
 #include <renderer/dof.h>
@@ -52,17 +57,6 @@
 
 namespace renderer {
 
-/// The newest CEF bitmap for the render side to upload (spec 6.7). Defined
-/// here so the renderer never includes ui_cef. pixels == nullptr: nothing new
-/// since the last packet. Filled by Task 7.
-struct CefFrameRef {
-    const std::uint8_t* pixels = nullptr;
-    int w = 0, h = 0, stride = 0;
-    std::vector<std::array<int, 4>> dirty;
-    std::uint64_t generation = 0;
-    int buffer = -1;
-};
-
 /// The one space render a frame makes, decided on main (prepare_frame) so the
 /// near band can be built there for its camera: the main view outside bridge
 /// view, the viewscreen's scene feed in bridge view, or none (viewer mode,
@@ -84,6 +78,26 @@ struct RockFieldsDraw {
     rockfield::PuffField::DrawState puffs;
     /// The near band's fragments by list slot (catalogue order).
     std::vector<minors::Fragment> near_small_frags, near_large_frags;
+    /// Bumped by main on every far_set_catalogue: a new catalogue (new atlas
+    /// paths) clears the impostors the draw found unloadable.
+    std::uint64_t far_catalogue_serial = 0;
+};
+
+/// Main's one-shot requests since the previous packet (spec 6.3 "Requests"),
+/// moved into the packet that follows them and executed once by its draw
+/// (render_frame.cc). A request a JS->Python handler makes during the CEF pump
+/// lands in the NEXT packet (the pump runs after build_packet), as it landed
+/// in the next frame() before the split.
+struct FrameRequests {
+    /// request_frame_png: write the finished frame (overlay included) here.
+    std::optional<std::string> png_path;
+    /// nonfinite_probe_set_enabled ran: a dump the probe left pending
+    /// belongs to the old configuration and is dropped.
+    bool nonfinite_dump = false;
+    /// set_swap_interval: applied before this packet's present.
+    std::optional<int> swap_interval;
+    /// request_bridge_probe_capture: recapture every bridge probe.
+    bool bridge_probe_capture = false;
 };
 
 struct FramePacket {
@@ -149,10 +163,10 @@ struct FramePacket {
     std::vector<DebugSphere> debug_spheres;
     std::vector<DebugCone> debug_cones;
 
-    CefFrameRef cef;   // Task 7
-    /// request_frame_png's path, taken by this packet (Task 7 folds it into
-    /// the frame requests). Empty: none.
-    std::string frame_png_path;
+    /// The newest painted CEF bitmap (ui_cef::take_frame, taken after the
+    /// pump); the draw uploads it and releases the buffer.
+    CefFrameRef cef;
+    FrameRequests requests;
 };
 
 }  // namespace renderer

@@ -50,6 +50,7 @@ def _centre_red(h, path):
 
     h.request_frame_png(str(path))
     h.frame()
+    h.wait_for_render()   # the draw writes it (spec 6.6)
     assert path.exists(), "frame() wrote no PNG"
     with Image.open(path) as im:
         im = im.convert("RGB")

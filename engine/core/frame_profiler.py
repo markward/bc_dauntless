@@ -1,8 +1,9 @@
 """Frame-time measurement for the host loop's Python half.
 
-The renderer's C++ passes are timed by renderer::FrameTimer (CPU + GPU, via
-GL_TIMESTAMP queries) and read back through _dauntless_host.profiler_*. This
-module is the other half: the per-frame Python work in engine.host_loop, which
+The native half is timed by two renderer::FrameTimer instances (render-thread
+spec 6.9) and read back through _dauntless_host.profiler_*(thread): "main"
+(r.frame() = publish: prepare, build_packet, poll, CEF pump, hand_over) and
+"render" (the draw, CPU + opt-in GPU). This module is the other half: the per-frame Python work in engine.host_loop, which
 is the larger body of code and was equally unmeasured.
 
 MODEL — a flat timeline of mark() phases, with a nested scope() tree hanging
@@ -536,10 +537,32 @@ def _phase_tree() -> list[tuple[int, str]]:
     return rows
 
 
-def report_lines() -> list[str]:
-    """The merged report: Python loop phases, then render passes, then totals.
+# The rows each side spends waiting for the other (render-thread spec 6.2):
+# main for the render side to take its packet, the render thread for a packet.
+# Neither is entered while the draw runs inline on main; the headline then
+# reads 0 for both.
+MAIN_WAIT_SCOPE = "main.wait_render"
+RENDER_WAIT_SCOPE = "render.wait_packet"
 
-    Two things this states explicitly rather than leaving to the reader:
+
+def _scope_cpu(scopes, name) -> float:
+    for s in scopes:
+        if s.get("name") == name:
+            return float(s.get("cpu_ms", 0.0))
+    return 0.0
+
+
+def report_lines() -> list[str]:
+    """The merged report: the headline, the main thread's rows (Python loop
+    phases, then publish and its children), then the render thread's rows
+    (render and its passes), then totals.
+
+    Main and render are two timers (render-thread spec 6.9). Their rows do
+    not nest in each other and do not add: with the render thread on, the two
+    halves of a frame overlap. So the headline is the frame time -- the main
+    loop period -- and how long each side waited for the other, never a sum.
+
+    Two more things this states explicitly rather than leaving to the reader:
 
     * Whether vsync is capping the frame -- READ from the context, never
       assumed. Under swap interval 1 the `present` scope IS the wait for the
@@ -550,15 +573,17 @@ def report_lines() -> list[str]:
       report that hard-coded the vsync note told every headless capture the
       opposite of the truth. It now states the real value both in the header
       and next to `present`.
-    * Whether the render half is present at all. A stale extension module
-      yields an empty scope list, and a report that silently omitted the render
-      passes would read as "the render costs nothing".
+    * Whether the native half is present at all. A stale extension module
+      yields an empty scope list, and a report that silently omitted the
+      render passes would read as "the render costs nothing".
     """
     from engine import host_io
 
     lines: list[str] = []
-    native = host_io.profiler_frame()
-    scopes = host_io.profiler_scopes()
+    native = host_io.profiler_frame("render")
+    scopes = host_io.profiler_scopes("render")
+    main_native = host_io.profiler_frame("main")
+    main_scopes = host_io.profiler_scopes("main")
 
     # ASCII only, deliberately. Windows consoles default to cp1252, and a
     # box-drawing character in a printed line raises UnicodeEncodeError from
@@ -574,6 +599,12 @@ def report_lines() -> list[str]:
         cap = "swap interval unknown"
     lines.append("-- frame profile -- (EMA over %d frames, alpha %.2f, %s)"
                  % (_frames, EMA_ALPHA, cap))
+    lines.append("  frame = main loop period %.3f ms; waited: main %.3f ms, "
+                 "render %.3f ms"
+                 % (_frame_ms, _scope_cpu(main_scopes, MAIN_WAIT_SCOPE),
+                    _scope_cpu(scopes, RENDER_WAIT_SCOPE)))
+    lines.append("  (main and render are two threads: their rows do not nest "
+                 "in each other and do not add up)")
     lines.append(scene_summary())
     lines.append(rock_summary())
     lines.append(hull_summary())
@@ -592,6 +623,8 @@ def report_lines() -> list[str]:
     except Exception:
         pass
 
+    # ── main thread ──
+    lines.append("  == main thread ==")
     if _phases:
         lines.append("  %-32s %7s %5s" % ("python loop phases", "cpu ms",
                                           "calls"))
@@ -612,7 +645,23 @@ def report_lines() -> list[str]:
                          "Unmarked rows run once per frame.)" % PER_TICK_MARK)
     else:
         lines.append("  python loop phases: none recorded")
+    if main_scopes:
+        # Main's native half: r.frame() is publish, inside the Python loop.
+        lines.append("  %-32s %7s %5s" % ("main native (r.frame = publish)",
+                                          "cpu ms", "calls"))
+        for s in main_scopes:
+            label = "  " * int(s.get("depth", 0)) + str(s.get("name", "?"))
+            lines.append("    %-30s %7.3f %5d"
+                         % (_fit(label), s.get("cpu_ms", 0.0),
+                            s.get("calls", 0)))
+    elif main_native.get("enabled"):
+        lines.append("  main native: enabled, nothing resolved yet")
+    else:
+        lines.append("  main native: UNAVAILABLE "
+                     "(binding absent - rebuild the native module)")
 
+    # ── render thread ──
+    lines.append("  == render thread ==")
     # The GPU timer is picked from the counter bits the driver declares (see
     # renderer::FrameTimer::choose_gpu_timer). Absent from a stale .so, which
     # only ever used GL_TIMESTAMP.
@@ -653,7 +702,7 @@ def report_lines() -> list[str]:
                      "GL_TIMESTAMP counter, as Apple's GL does). Those queries "
                      "cannot nest, so only the top-level passes are timed: a "
                      "nested row shows '-' for gpu (not measured), and "
-                     "frame's gpu is the sum of the timed passes.")
+                     "render's gpu is the sum of the timed passes.")
         focus = list(native.get("gpu_focus") or [])
         if focus:
             lines.append("  GPU focus: %s -- also timed while nested, by "
@@ -690,13 +739,10 @@ def report_lines() -> list[str]:
         lines.append("  render passes: UNAVAILABLE "
                      "(binding absent - rebuild the native module)")
 
-    # The Python total already CONTAINS the render call: r.frame() is invoked
-    # from inside the loop body, so these are nested, not additive. Saying so
-    # here stops the two totals being summed into a number that is roughly
-    # double the truth.
-    lines.append("  totals: python loop %.3f ms (includes r.frame); "
-                 "render cpu %.3f ms, gpu %s over %d frames"
-                 % (_frame_ms, native.get("cpu_ms", 0.0),
+    # Per thread, never summed: see the docstring.
+    lines.append("  totals: main publish cpu %.3f ms; render cpu %.3f ms, "
+                 "gpu %s over %d frames"
+                 % (main_native.get("cpu_ms", 0.0), native.get("cpu_ms", 0.0),
                     "off" if gpu_off
                     else "UNAVAILABLE" if gpu_dead
                     else "%.3f ms" % native.get("gpu_ms", 0.0),
@@ -994,10 +1040,16 @@ def _spike_record_lines(context: str) -> list[str]:
             continue
         lines.append("    %-30s %9.1f %5d"
                      % (_fit("  " * depth + name), ms, _calls.get(name, 0)))
-    raw = host_io.profiler_last_frame_raw()
-    scopes = raw.get("scopes") or []
-    if scopes:
-        lines.append("  %-32s %9s %5s" % ("render (cpu)", "ms", "calls"))
+    # Both native timers, main's then the render side's (two threads: the
+    # rows do not nest in each other or add).
+    for thread in ("main", "render"):
+        raw = host_io.profiler_last_frame_raw(thread)
+        scopes = raw.get("scopes") or []
+        head = "%s (cpu)" % thread
+        if not scopes:
+            lines.append("  %s: none recorded" % head)
+            continue
+        lines.append("  %-32s %9s %5s" % (head, "ms", "calls"))
         for s in scopes:
             ms = float(s.get("cpu_ms", 0.0))
             if ms < SPIKE_ROW_FLOOR_MS:
@@ -1005,8 +1057,6 @@ def _spike_record_lines(context: str) -> list[str]:
             label = "  " * int(s.get("depth", 0)) + str(s.get("name", "?"))
             lines.append("    %-30s %9.1f %5d"
                          % (_fit(label), ms, int(s.get("calls", 0))))
-    else:
-        lines.append("  render (cpu): none recorded")
     return lines
 
 

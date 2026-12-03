@@ -2,12 +2,15 @@
 //
 // The draw body of frame() (render-thread spec 6.3, plan Task 6), moved out
 // of host_bindings.cc with its passes, order and profiler scopes unchanged.
+// Since Task 7 it runs inside hand_over (publish.cc) on the render timer, and
+// the present is hand_over's.
 // It reads the frame packet and RenderContext only: no host header but its
 // own, no host global (CTest RenderFrameIsolation.*). Settings come from
 // pkt.settings; the dauntless_* toggles answer from it too while the draw
 // runs (renderer::ScopedDrawSettings).
 #include "render_frame.h"
 
+#include <cassert>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -98,7 +101,7 @@ scenegraph::InstanceId id_of_key(std::uint64_t key) {
 
 // The requests main made through the settings since the last draw: a sky
 // rebake (backdrops changed), a motion-history reset (reset_render_origin)
-// and the non-finite probe's counter / pending-dump resets.
+// and the non-finite probe's counter reset.
 void apply_setting_requests(RenderContext& ctx, const renderer::SceneSettings& s) {
     if (s.sky_rebake_serial != ctx.applied_sky_serial) {
         ctx.applied_sky_serial = s.sky_rebake_serial;
@@ -117,16 +120,26 @@ void apply_setting_requests(RenderContext& ctx, const renderer::SceneSettings& s
         ctx.nfprobe.dumps = 0;
         ctx.nfprobe.last_cells.clear();
     }
-    if (s.nfprobe_dump_clear_serial != ctx.nfprobe.applied_dump_clear_serial) {
-        ctx.nfprobe.applied_dump_clear_serial = s.nfprobe_dump_clear_serial;
-        ctx.nfprobe.dump_pending = false;
+}
+
+// The packet's one-shot requests (FrameRequests), before anything draws. The
+// PNG is written at the end of the draw, from the finished back buffer.
+void apply_frame_requests(RenderContext& ctx, const renderer::FramePacket& pkt) {
+    const renderer::FrameRequests& rq = pkt.requests;
+    if (rq.nonfinite_dump) ctx.nfprobe.dump_pending = false;
+    if (rq.swap_interval && ctx.window) ctx.window->set_swap_interval(*rq.swap_interval);
+    if (rq.bridge_probe_capture && ctx.bridge_pass) ctx.bridge_pass->request_probe_capture();
+    // A new far catalogue has new atlas paths: what failed to load before
+    // may load now.
+    if (pkt.rocks.far_catalogue_serial != ctx.applied_far_catalogue_serial) {
+        ctx.applied_far_catalogue_serial = pkt.rocks.far_catalogue_serial;
+        ctx.far_dropped.clear();
     }
 }
 
 }  // namespace
 
-void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt,
-                   const std::function<void()>& main_between_scene_and_ui) {
+void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt) {
     DAUNTLESS_ASSERT_RENDER();
     // Every dauntless_* toggle, the plating dials and the decal overrides
     // answer from the packet while this draw runs on this thread.
@@ -142,6 +155,7 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt,
     ctx.submitter->reset_opaque_stats();
     ctx.submitter->reset_blended_stats();
     apply_setting_requests(ctx, S);
+    apply_frame_requests(ctx, pkt);
     if (ctx.dust_pass) ctx.dust_pass->set_enabled(S.dust_enabled);
     if (ctx.cloak_pass) ctx.cloak_pass->set_dials(S.cloak);
     if (ctx.bridge_pass) ctx.bridge_pass->apply_settings(S.bridge);
@@ -155,7 +169,7 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt,
 
     // The cameras as drawn: the main camera takes the framebuffer's aspect
     // where the draw always set it (after the viewscreen RTT), the bridge
-    // camera in the bridge pass. frame() mirrors both aspects back to main.
+    // camera in the bridge pass. publish sets main's to the same aspects.
     scenegraph::Camera cam_main = pkt.camera;
     scenegraph::Camera bridge_cam = pkt.bridge_camera;
 
@@ -165,10 +179,22 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt,
     // and pins. The orbit camera is supplied via set_camera by the host loop.
     const bool viewer_mode = S.hologram_only_mode;
 
-    // Same two flags prepare_frame() computes for its animation pass and its
-    // space view (frame_prepare.cc): keep the sites in step.
+    // The same two flags prepare_frame() computed on main for its animation
+    // pass and its space view (frame_prepare.cc), from the same settings:
+    // the space render they imply must be the one main decided
+    // (pkt.space_view), whose camera the near band was built for.
     const bool bridge_active = !viewer_mode && S.bridge_pass_enabled && ctx.bridge_pass;
     const bool viewscreen_on = bridge_active && S.viewscreen_enabled;
+    {
+        const renderer::SpaceView implied =
+            bridge_active ? (viewscreen_on && !S.comm_source.active
+                                 ? renderer::SpaceView::Viewscreen
+                                 : renderer::SpaceView::None)
+                          : (viewer_mode ? renderer::SpaceView::None
+                                         : renderer::SpaceView::Main);
+        assert(implied == pkt.space_view && "render_packet: main's space view disagrees");
+        (void)implied;
+    }
 
     // The far tier's state for this frame's builds: the packet's copy with
     // every impostor this context found unloadable dropped.
@@ -1169,20 +1195,13 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt,
         ctx.have_prev_viewproj = false;
     }
 
-    // Main's work that sits between the scene and the UI today (Task 6
-    // inline scaffolding; Task 7 moves it ahead of the hand-over): the key
-    // snapshot, the GLFW poll and the CEF pump. It runs outside this draw's
-    // settings, so a JS->Python handler reads and writes main's.
-    if (main_between_scene_and_ui) {
-        renderer::ScopedDrawSettings outside_the_draw(nullptr);
-        main_between_scene_and_ui();
-    }
-
 #ifdef DAUNTLESS_ENABLE_CEF
     {
-        // By default (`on_paint`) the composite uploads only on frames CEF
-        // repainted, and then only CEF's dirty rects (cef_dirty_rects.h; a
-        // size change or a mostly-dirty surface uploads whole). No PBO.
+        // The packet's CEF frame: the bitmap main took after its pump, held
+        // until hand_over releases it. By default (`on_paint`) the composite
+        // uploads only a frame CEF repainted, and then only the rects painted
+        // since the previous packet (cef_dirty_rects.h; a size change or a
+        // mostly-dirty surface uploads whole). No PBO.
         // DAUNTLESS_CEF_UPLOAD=always restores the old whole-surface upload
         // every frame (~14.7 MB of glTexSubImage2D at 2560x1440 BGRA). Upload
         // and draw are timed separately (docs/reference/engine/
@@ -1190,7 +1209,7 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt,
         DAUNTLESS_FRAME_SCOPE("cef.composite");
         {
             DAUNTLESS_FRAME_SCOPE("cef.upload");
-            dauntless::ui_cef::composite_upload();
+            dauntless::ui_cef::composite_upload(pkt.cef);
         }
         {
             DAUNTLESS_FRAME_SCOPE("cef.draw");
@@ -1223,22 +1242,18 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt,
 
     // A requested frame PNG (request_frame_png): the finished frame, overlay
     // included, read from the back buffer before the swap makes it undefined.
-    if (!pkt.frame_png_path.empty()) {
-        if (dauntless::dump_default_framebuffer_png(pkt.frame_png_path, fw, fh))
-            std::fprintf(stderr, "[frame-png] wrote %s (%dx%d)\n",
-                         pkt.frame_png_path.c_str(), fw, fh);
+    if (pkt.requests.png_path) {
+        const std::string& path = *pkt.requests.png_path;
+        if (dauntless::dump_default_framebuffer_png(path, fw, fh))
+            std::fprintf(stderr, "[frame-png] wrote %s (%dx%d)\n", path.c_str(), fw, fh);
         else
-            std::fprintf(stderr, "[frame-png] FAILED to write %s\n",
-                         pkt.frame_png_path.c_str());
+            std::fprintf(stderr, "[frame-png] FAILED to write %s\n", path.c_str());
     }
 
-    {
-        // Under vsync (glfwSwapInterval(1)) this scope IS the wait for the
-        // next refresh. A large `present` with small siblings means the frame
-        // finished early and blocked — not that presenting is slow.
-        DAUNTLESS_FRAME_SCOPE("present");
-        ctx.window->swap_buffers();
-    }
+    // What main mirrors once this packet retires (RenderStats).
+    ctx.stats.opaque_hull = ctx.submitter->opaque_stats();
+    ctx.stats.planet_detail_target =
+        ctx.planet_detail ? ctx.planet_detail->target() : std::nullopt;
 }
 
 }  // namespace dauntless::host

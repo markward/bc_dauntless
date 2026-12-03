@@ -17,8 +17,9 @@
 //     and the bridge pass's heavier setters (material overrides, spots, area
 //     lights, glow, glow captures, probe layers and state, layer values,
 //     probe capture, panel reload) that are not settings yet (Task 6 report);
-//   - readbacks of render state through bindings (spec 6.6), and the stat
-//     mirror frame() copies from it each frame (stats below).
+//   - readbacks of render state through bindings (spec 6.6), after
+//     wait_for_render() (publish.h), and the stat mirror publish copies from
+//     it after each packet retires (stats below).
 // MinorPass caches a VAO per model's mesh buffers, built at draw time: it is
 // render-owned and reads models only through the packet.
 #pragma once
@@ -92,10 +93,12 @@
 
 namespace dauntless::host {
 
-/// What a draw counted, for the profiler and the rock / hull stat bindings.
-/// Zeroed by render_packet, summed over the frame's drawn cameras; frame()
-/// copies it to main's mirrors at the start of the inline hook (before the
-/// CEF pump, where the draw used to write them).
+/// What a draw counted or chose, for the profiler and the rock / hull /
+/// planet-detail bindings Python reads. Zeroed by render_packet, summed over
+/// the frame's drawn cameras; publish (host_bindings.cc) copies it to main's
+/// mirrors once the packet has retired, at the end of frame(): Python after
+/// frame() reads this frame's draw, as before the split, and a JS->Python
+/// handler in the NEXT frame's pump reads it too (the newest retired draw).
 struct RenderStats {
     int minor_draw_calls = 0;
     int minor_drawn = 0;
@@ -108,10 +111,14 @@ struct RenderStats {
     int near_fading = 0;       // translucent (rock fade)
     int rock_specks_drawn = 0;
     int rock_puffs_drawn = 0;
+    renderer::HullDrawStats opaque_hull;   // the opaque submit, every camera
+    /// The planet surface-detail clipmap's target after this draw.
+    std::optional<scenegraph::InstanceId> planet_detail_target;
 };
 
-/// The developer non-finite probe's render-side counters; frame() mirrors
-/// frames / hits / dumps / last_cells to main (render_mirror.h timing).
+/// The developer non-finite probe's render-side counters; publish mirrors
+/// frames / hits / dumps / last_cells to main after the packet retires,
+/// once the draw has applied main's latest counter reset.
 struct NonfiniteProbeState {
     long long frames = 0;      // frames probed
     long long hits = 0;        // frames holding a non-finite texel
@@ -119,7 +126,6 @@ struct NonfiniteProbeState {
     bool dump_pending = false;   // set at probe time, serviced before the swap
     std::vector<std::pair<int, int>> last_cells;   // grid coords, bottom-left origin
     std::uint64_t applied_reset_serial = 0;        // SceneSettings::nfprobe_counter_reset_serial
-    std::uint64_t applied_dump_clear_serial = 0;   // SceneSettings::nfprobe_dump_clear_serial
 };
 
 struct RenderContext {
@@ -188,11 +194,13 @@ struct RenderContext {
     std::uint64_t puff_uploaded_version = 0;    // PuffField version last uploaded
     /// Catalogue rocks whose impostor atlas could not load: dropped from
     /// every packet's far draw state from then on (FarField::drop_impostor
-    /// on the copy). Cleared with a new far pass (reset_frame_state).
+    /// on the copy). Cleared with a new far pass (reset_frame_state) and by
+    /// a new catalogue (the packet's far_catalogue_serial changes).
     std::unordered_set<int> far_dropped;
+    std::uint64_t applied_far_catalogue_serial = 0;
     /// The far tier's per-instance fades this frame (key = index << 32 |
     /// generation), which the opaque passes read in place of the packet
-    /// instance's far_fade (FrameSubmitter::set_far_fades). frame() mirrors
+    /// instance's far_fade (FrameSubmitter::set_far_fades). publish mirrors
     /// them into main's still-flagged instances while the tier is on
     /// (render_mirror.h mirror_far_fades).
     std::unordered_map<std::uint64_t, float> far_fades;
@@ -207,12 +215,10 @@ struct RenderContext {
     std::vector<renderer::SpeckGpu> far_speck_staging;
 };
 
-/// Draw `pkt` (spec 6.3): reads only `pkt` and `ctx`. `main_between_scene_and_ui`
-/// is Task 6's inline scaffolding: main's key snapshot, poll and CEF pump,
-/// which today run after the scene and before the UI composite; it runs with
-/// no draw settings installed. Task 7 moves that work ahead of the hand-over
-/// and drops the parameter.
-void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt,
-                   const std::function<void()>& main_between_scene_and_ui = {});
+/// Draw `pkt` (spec 6.3) into the back buffer: reads only `pkt` and `ctx`,
+/// executes the packet's requests (FrameRequests) and uploads its CEF frame.
+/// It neither presents nor releases the CEF buffer: hand_over (publish.h)
+/// does both after it. Never calls Python or ui_cef::pump (spec 6.1).
+void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt);
 
 }  // namespace dauntless::host

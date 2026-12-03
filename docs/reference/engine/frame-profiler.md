@@ -5,6 +5,47 @@ and host loop had **no timing instrumentation of any kind** — no `perf_counter
 in the loop, no GL timer queries, no per-pass breakdown — so every statement
 about where the 16.67 ms goes was a guess.
 
+## Two threads: main and render (render-thread spec 6.9)
+
+Since the render-thread work (plan 2026-12-03, Task 7) the native half is two
+timers, and the report prints two blocks:
+
+* **main thread**: the Python loop phases, then `publish`, which is
+  `r.frame()`. Its children, in order: `prepare` (with `xform_sync`, `anim`
+  and the rock steps nested under it: they moved there with
+  `prepare_frame()`, Task 2), `build_packet`, `poll_events`, `cef.pump`,
+  `hand_over`. `main.wait_render` is main's wait for the render side to take
+  a packet. Main's timer is never GPU-timed (main holds no GL context once the
+  render thread owns it).
+* **render thread**: `render`, the draw of one packet. Its children are the
+  old `frame`'s passes (`space`, `bridge`, `bloom`, `post`, `cef.composite`,
+  ...) plus `render.uploads` (the GPU queue's drain and the passes' pending
+  applies, first) and `present` (last). `render.wait_packet` is the render
+  thread's wait for the next packet. All GPU timing is here.
+
+The old single `frame` row is gone. **The two blocks do not nest in each
+other and do not add**: with the render thread on they overlap. So the
+headline is
+
+```
+  frame = main loop period X ms; waited: main A ms, render B ms
+```
+
+the Python loop's period, and how long each side waited for the other (the
+two wait rows; both 0 while the draw runs inline, on main, inside
+`hand_over`: then `hand_over`'s CPU time is the whole draw). Which side
+waits is which side is not the bottleneck.
+
+A scope lands on the timer of the thread that runs it:
+`DAUNTLESS_FRAME_SCOPE` and `renderer::frame_timer()` name the calling
+thread's current timer (`renderer::ScopedCurrentFrameTimer`; main's when none
+is set). Bindings: `profiler_scopes(thread="main")`,
+`profiler_frame(thread="main")` and `profiler_last_frame_raw(thread="main")`
+take `"main"` or `"render"`; the enable, disable and reset bindings act on
+both; the GPU switches (`profiler_set_gpu_enabled`, `profiler_set_gpu_focus`)
+on the render timer. The spike log writes both threads' raw rows, `main (cpu)`
+then `render (cpu)`.
+
 ## Using it
 
 Launch with `--developer`, open the pause menu's **Developer Options →
@@ -126,7 +167,10 @@ binaries elsewhere are to be treated as stale.
 
 ```
 -- frame profile -- (EMA over 397 frames, alpha 0.15, swap interval 0 (uncapped))
+  frame = main loop period 18.402 ms; waited: main 0.000 ms, render 0.000 ms
+  (main and render are two threads: their rows do not nest in each other and do not add up)
   sim ticks: 4.0 avg, 4 last frame  (catch-up; ...)
+  == main thread ==
   python loop phases                cpu ms calls
     input                            0.034     1
     ui_panels                       10.698     1
@@ -139,18 +183,33 @@ binaries elsewhere are to be treated as stale.
         cb.projectiles               0.901     1
     (an indented row is included in its parent's total -- do not sum the column)
     (* = per tick: summed over this frame's catch-up ticks ...)
+  main native (r.frame = publish)   cpu ms calls
+    publish                          2.900     1
+      prepare                        0.290     1
+        anim                         0.171     1
+      build_packet                   0.120     1
+      poll_events                    0.020     1
+      cef.pump                       0.300     1
+      hand_over                      2.150     1
+  == render thread ==
   render passes                     cpu ms  gpu ms calls
-    frame                            2.611  20.621     1
-      anim                           0.171   0.001     1
-      space.opaque                   0.165   0.473     1
+    render                           2.140  20.621     1
+      render.uploads                 0.010   0.000     1
+      space                          0.900   4.700     1
+        space.opaque                 0.165       -     1
       present                        0.055  15.914     1   <- vsync wait ...
+  totals: main publish cpu 2.900 ms; render cpu 2.140 ms, gpu 20.621 ms over 397 frames
 ```
+
+(Illustrative numbers. Inline, `hand_over` contains the render block's whole
+CPU time.)
 
 ## The two halves
 
 | Half | Where | What it times |
 |---|---|---|
-| Render passes | `native/src/renderer/frame_timer.{h,cc}`, scopes in `host_bindings.cc:frame()` | CPU (`steady_clock`) per pass, genuinely nested; GPU by whichever timer the driver declares — `GL_TIMESTAMP` (every scope) or, on Apple's GL, `GL_TIME_ELAPSED` (**top-level passes only**; see "GPU timer selection") |
+| Main native (`publish`) | `renderer::frame_timer_main()`, scopes in `host_bindings.cc:publish()` and `frame_prepare.cc` | CPU only, nested; never a GPU query |
+| Render passes (`render`) | `renderer::frame_timer_render()` (`native/src/renderer/frame_timer.{h,cc}`), scopes in `publish.cc` (`render_side_frame`) and `render_frame.cc` | CPU (`steady_clock`) per pass, genuinely nested; GPU by whichever timer the driver declares — `GL_TIMESTAMP` (every scope) or, on Apple's GL, `GL_TIME_ELAPSED` (**top-level passes only**; see "GPU timer selection") |
 | Python phases | `engine/core/frame_profiler.py`, marks + scopes in `host_loop.py` | CPU per loop phase: a flat timeline of `mark()` phases with a nested `scope()` tree under each |
 
 The Python half's **top level** is a flat timeline: the loop body is one long
@@ -186,14 +245,14 @@ number and reach a wrong conclusion:
   it is EMA-smoothed, so dividing one of those by a single frame's raw count
   mixes an instantaneous value into an average.
 * **A GPU `-` means NOT MEASURED, never "free".** On Apple's GL the timer is
-  `GL_TIME_ELAPSED`, which cannot nest, so only the children of `frame` (the
+  `GL_TIME_ELAPSED`, which cannot nest, so only the children of `render` (the
   top-level passes: `space`, `bloom`, `post`, `present`, ...) carry a GPU
   figure. Every nested row (`space.opaque`, `space.shield`, ...) keeps its CPU
   time and prints `-` for GPU, and the report says so in a line above the
   table. To get a nested pass's GPU time, name it in
   `DAUNTLESS_PROFILE_GPU_FOCUS` (above), or run on a driver with a timestamp
   counter.
-* **`frame`'s GPU under `GL_TIME_ELAPSED` is the SUM of the timed passes**, not
+* **`render`'s GPU under `GL_TIME_ELAPSED` is the SUM of the timed passes**, not
   a span — they run in sequence, so the sum is the frame. GPU work outside
   every top-level scope is not covered (there is essentially none).
 * **A GPU column of `0.000` may be a dead driver, not a free GPU.** If the
@@ -214,13 +273,16 @@ number and reach a wrong conclusion:
   interval (and prints `-1` when it could not be read, which is not `0`);
   hard-coding `glfwSwapInterval(1)` here is what previously told every headless
   reader the wrong thing.
-* **The two totals nest, they do not add.** `r.frame()` runs inside the loop
-  body, so the Python total already contains the render total.
+* **Main and render do not nest in each other and do not add.** `r.frame()`
+  (`publish`) runs inside the Python loop body, so the Python phases contain
+  `publish`; the render block is another thread's time (inline: contained in
+  `hand_over`). Read the headline's waits, never a sum of the two totals.
 * **Under `GL_TIMESTAMP`, whole-frame GPU is first-timestamp-to-last, not a
   sum of scopes.** Scopes nest; summing them double-counts. "Last" means the last query **issued** —
   the outermost scope's end, which `end_frame()` issues *after* `present`'s.
   Taking the last sample *pushed* instead reported `present.end - frame.begin`
-  and disagreed with the `frame` row printed directly above it.
+  and disagreed with the outermost row (then `frame`, now `render`) printed
+  directly above it.
 * **A missing render half says UNAVAILABLE.** A stale extension module yields an
   empty scope list, and a report that silently omitted the render passes would
   read as "the render costs nothing".
@@ -551,11 +613,16 @@ ships at lower frequency; (c) move hot paths to C++.
   driver: timer chosen from the counter bits, no timestamp query on a 0-bit
   counter, `GL_TIME_ELAPSED` measuring exactly the top-level passes (nested
   rows unmeasured), resolution latency, per-frame `calls`, whole-frame total vs
-  the `frame` row, the dead-GPU-column signal, no pipeline stall. On this Mac
+  the `render` row, the dead-GPU-column signal, no pipeline stall, each
+  thread's outermost row, main's timer never GPU-timed. On this Mac
   it exercises the `GL_TIME_ELAPSED` branch only; the `GL_TIMESTAMP` branch
   has no driver here to run on.
 * `native/tests/renderer/frame_timer_test.cc` — `choose_gpu_timer` and
-  `elapsed_times_depth`, no GL.
+  `elapsed_times_depth`, and the two timers (`FrameTimerThreads.*`: a scope
+  lands on the calling thread's current timer, main's never times the GPU),
+  no GL.
+* `tests/unit/test_frame_profiler_two_threads.py` — the report's two blocks
+  and its headline. `tests/host/test_publish_order.py` — main's scope order.
 
 Two gaps, both deliberate and both worth knowing about:
 
@@ -584,11 +651,11 @@ targets on the first enabled frame (re-read on every enable) and picks
 | `GL_TIMESTAMP` bits | `GL_TIME_ELAPSED` bits | Timer | What gets a GPU figure |
 |---|---|---|---|
 | > 0 | any | `GL_TIMESTAMP` | every scope |
-| 0 | > 0 | `GL_TIME_ELAPSED` | depth-1 scopes (children of `frame`); `frame` = their sum |
+| 0 | > 0 | `GL_TIME_ELAPSED` | depth-1 scopes (children of `render`); `render` = their sum |
 | 0 | 0 | none | nothing — GPU TIMING UNAVAILABLE |
 
 A 0-bit `GL_TIMESTAMP` counter is **never queried** — not even to probe.
-`profiler_frame()` reports `gpu_timer`, `timestamp_bits`, `elapsed_bits`, and
+`profiler_frame("render")` reports `gpu_timer`, `timestamp_bits`, `elapsed_bits`, and
 `timestamp_queries` (issued since the last enable; the test that this stays 0
 on a 0-bit driver is how that rule is guarded). `profiler_scopes()` reports
 `gpu_measured` per row. This **supersedes** the parked

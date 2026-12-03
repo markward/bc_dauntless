@@ -6,6 +6,10 @@ reach and which is where a profiler most easily lies — by reporting zeros,
 by stalling on an unready query, or by never resolving at all.
 
 Headless GLFW is enough: timer queries are context state, not window state.
+
+Two timers (render-thread spec 6.9): the GPU is timed on the render side's
+("render", outermost scope `render`); main's ("main", outermost `publish`)
+is CPU-only and never issues a GL query.
 """
 import os
 
@@ -52,22 +56,22 @@ def test_cpu_only_mode_issues_no_gpu_queries_and_still_times_the_cpu(host):
     host.profiler_set_gpu_enabled(False)
     host.profiler_set_enabled(True)
     _run_frames(20)
-    f = host.profiler_frame()
+    f = host.profiler_frame("render")
     assert f["gpu_requested"] is False, f
     assert f["gpu_timer"] == "none", f
     assert f["gpu_queries"] is False, f
     assert f["timestamp_queries"] == 0, f
-    scopes = host.profiler_scopes()
+    scopes = host.profiler_scopes("render")
     assert scopes, "nothing resolved"
     assert not any(s["gpu_measured"] for s in scopes), scopes
-    frame_row = [s for s in scopes if s["name"] == "frame"][0]
+    frame_row = [s for s in scopes if s["name"] == "render"][0]
     assert frame_row["cpu_ms"] > 0.0, frame_row
 
 
 def test_requesting_gpu_timing_uses_the_drivers_timer(host):
     host.profiler_set_enabled(True)
     _run_frames(8)
-    f = host.profiler_frame()
+    f = host.profiler_frame("render")
     assert f["gpu_requested"] is True, f
     assert f["gpu_timer"] == _expected_timer(f["timestamp_bits"],
                                              f["elapsed_bits"]), f
@@ -80,8 +84,9 @@ def _run_frames(n):
 
 def test_disabled_records_nothing(host):
     _run_frames(5)
-    assert host.profiler_scopes() == []
-    assert host.profiler_frame()["frames"] == 0
+    for thread in ("main", "render"):
+        assert host.profiler_scopes(thread) == []
+        assert host.profiler_frame(thread)["frames"] == 0
 
 
 def test_enabling_resolves_scopes_within_the_ring_latency(host):
@@ -90,29 +95,45 @@ def test_enabling_resolves_scopes_within_the_ring_latency(host):
     frames, resolve() is silently dropping records as unavailable."""
     host.profiler_set_enabled(True)
     _run_frames(8)
-    scopes = host.profiler_scopes()
+    scopes = host.profiler_scopes("render")
     assert scopes, "no scopes resolved after 8 frames"
-    assert host.profiler_frame()["frames"] >= 1
+    assert host.profiler_frame("render")["frames"] >= 1
 
 
 def test_the_frame_scope_is_present_and_outermost(host):
+    """publish encloses main's half, render the draw; nothing else is at
+    depth 0 on either timer (the old single `frame` row is gone)."""
     host.profiler_set_enabled(True)
     _run_frames(8)
-    scopes = host.profiler_scopes()
-    by_name = {s["name"]: s for s in scopes}
-    assert "frame" in by_name, sorted(by_name)
-    assert by_name["frame"]["depth"] == 0
-    # Everything else nests inside it.
-    assert all(s["depth"] >= 1 for s in scopes if s["name"] != "frame")
+    for thread, outer in (("main", "publish"), ("render", "render")):
+        scopes = host.profiler_scopes(thread)
+        by_name = {s["name"]: s for s in scopes}
+        assert outer in by_name, (thread, sorted(by_name))
+        assert by_name[outer]["depth"] == 0
+        assert all(s["depth"] >= 1 for s in scopes if s["name"] != outer), scopes
+        assert "frame" not in by_name, sorted(by_name)
+
+
+def test_the_main_timer_never_times_the_gpu(host):
+    """Main holds no GL context once the render thread owns it: its timer
+    never issues a query, whatever is requested."""
+    host.profiler_set_enabled(True)
+    _run_frames(8)
+    f = host.profiler_frame("main")
+    assert f["gpu_timer"] == "none", f
+    assert f["gpu_queries"] is False, f
+    assert f["timestamp_queries"] == 0, f
+    assert not any(s["gpu_measured"] for s in host.profiler_scopes("main"))
 
 
 def test_cpu_time_is_actually_measured(host):
     """A scope reporting exactly 0.0 CPU ms would mean the clock never ran."""
     host.profiler_set_enabled(True)
     _run_frames(10)
-    by_name = {s["name"]: s for s in host.profiler_scopes()}
-    assert by_name["frame"]["cpu_ms"] > 0.0
-    assert host.profiler_frame()["cpu_ms"] > 0.0
+    for thread, outer in (("main", "publish"), ("render", "render")):
+        by_name = {s["name"]: s for s in host.profiler_scopes(thread)}
+        assert by_name[outer]["cpu_ms"] > 0.0
+        assert host.profiler_frame(thread)["cpu_ms"] > 0.0
 
 
 def test_a_dead_gpu_column_is_reported_as_unavailable_not_as_zeros(host):
@@ -134,13 +155,13 @@ def test_a_dead_gpu_column_is_reported_as_unavailable_not_as_zeros(host):
     host.profiler_set_enabled(True)
     _run_frames(max(40, fp.GPU_ZERO_FRAMES + 10))
 
-    scopes = host.profiler_scopes()
+    scopes = host.profiler_scopes("render")
     assert scopes, "nothing resolved"
     # Whatever the driver does, the numbers must at least be readable ones.
     for s in scopes:
         assert 0.0 <= s["gpu_ms"] < 1000.0, s     # a pass is not a second long
 
-    frame = host.profiler_frame()
+    frame = host.profiler_frame("render")
     fp.set_enabled(True, native=False)
     try:
         fp.begin_frame(); fp.mark("p"); fp.end_frame()
@@ -172,7 +193,7 @@ def test_the_gpu_timer_is_chosen_from_the_drivers_counter_bits(host):
     land on "elapsed"."""
     host.profiler_set_enabled(True)
     _run_frames(8)
-    f = host.profiler_frame()
+    f = host.profiler_frame("render")
     assert f["gpu_timer"] == _expected_timer(f["timestamp_bits"],
                                              f["elapsed_bits"]), f
     assert f["gpu_queries"] == (f["gpu_timer"] != "none"), f
@@ -184,7 +205,7 @@ def test_a_zero_bit_timestamp_counter_never_issues_a_timestamp_query(host):
     timestamp counter not one may be issued -- not even a probe's worth."""
     host.profiler_set_enabled(True)
     _run_frames(40)
-    f = host.profiler_frame()
+    f = host.profiler_frame("render")
     if f["timestamp_bits"] == 0:
         assert f["timestamp_queries"] == 0, f
     else:
@@ -192,13 +213,13 @@ def test_a_zero_bit_timestamp_counter_never_issues_a_timestamp_query(host):
 
 
 def test_time_elapsed_measures_the_top_level_passes_only(host):
-    """GL_TIME_ELAPSED cannot nest, so only the children of `frame` carry a
+    """GL_TIME_ELAPSED cannot nest, so only the children of `render` carry a
     GPU query. Nested rows keep their CPU time and are flagged unmeasured
     (the report prints "-"), never reported as a 0.000 that reads as free."""
     host.profiler_set_enabled(True)
     _run_frames(40)
-    f = host.profiler_frame()
-    scopes = host.profiler_scopes()
+    f = host.profiler_frame("render")
+    scopes = host.profiler_scopes("render")
     assert scopes
     if f["gpu_timer"] == "timestamp":
         assert all(s["gpu_measured"] for s in scopes), scopes
@@ -222,27 +243,28 @@ def test_call_counts_are_per_frame_not_cumulative(host):
     frame count it would be a running total wearing a per-frame label."""
     host.profiler_set_enabled(True)
     _run_frames(8)
-    early = {s["name"]: s["calls"] for s in host.profiler_scopes()}
+    early = {s["name"]: s["calls"] for s in host.profiler_scopes("render")}
     _run_frames(40)
-    late = {s["name"]: s["calls"] for s in host.profiler_scopes()}
-    assert early["frame"] == 1
-    assert late["frame"] == 1
+    late = {s["name"]: s["calls"] for s in host.profiler_scopes("render")}
+    assert early["render"] == 1
+    assert late["render"] == 1
     assert early == late
 
 
 def test_toggling_off_and_on_clears_the_table(host):
     host.profiler_set_enabled(True)
     _run_frames(8)
-    assert host.profiler_scopes()
+    assert host.profiler_scopes("render")
 
     host.profiler_set_enabled(False)
-    assert host.profiler_scopes() == []
-    assert host.profiler_frame()["frames"] == 0
+    for thread in ("main", "render"):
+        assert host.profiler_scopes(thread) == []
+        assert host.profiler_frame(thread)["frames"] == 0
 
     # And it recovers rather than staying dead.
     host.profiler_set_enabled(True)
     _run_frames(8)
-    assert host.profiler_scopes()
+    assert host.profiler_scopes("render")
 
 
 def test_resolving_does_not_stall_on_the_gpu(host):
@@ -304,7 +326,7 @@ def test_the_table_describes_the_frame_it_reports(host):
     """
     host.profiler_set_enabled(True)
     _run_frames(10)
-    scopes = host.profiler_scopes()
+    scopes = host.profiler_scopes("render")
 
     # Nothing inert is listed: a scope in the table ran.
     assert all(s["calls"] >= 1 for s in scopes), \
@@ -335,8 +357,8 @@ def test_the_table_describes_the_frame_it_reports(host):
 
 
 def test_the_whole_frame_gpu_total_agrees_with_the_frame_row(host):
-    """The headline GPU total and the `frame` row's own gpu_ms are the same
-    span, so they must not disagree.
+    """The render side's GPU total and its outermost `render` row's own
+    gpu_ms are the same span, so they must not disagree.
 
     They used to: the total was taken from `samples.back().q_end`, which is the
     last scope PUSHED (`present`), not the last one CLOSED (`frame`, which
@@ -346,33 +368,35 @@ def test_the_whole_frame_gpu_total_agrees_with_the_frame_row(host):
     """
     host.profiler_set_enabled(True)
     _run_frames(20)
-    by_name = {s["name"]: s for s in host.profiler_scopes()}
-    assert "frame" in by_name, sorted(by_name)
-    total = host.profiler_frame()["gpu_ms"]
+    by_name = {s["name"]: s for s in host.profiler_scopes("render")}
+    assert "render" in by_name, sorted(by_name)
+    total = host.profiler_frame("render")["gpu_ms"]
     # Both are EMA-smoothed with the same alpha from the same frames, so on a
     # driver that measures anything they track each other closely; on one that
     # returns zeros they are both 0.
-    assert abs(total - by_name["frame"]["gpu_ms"]) <= 0.5 + 0.05 * total, (
-        total, by_name["frame"])
+    assert abs(total - by_name["render"]["gpu_ms"]) <= 0.5 + 0.05 * total, (
+        total, by_name["render"])
 
 
 def test_last_frame_raw_is_available_immediately_and_unsmoothed(host):
     """The spike log reads the frame that JUST ended: no ring latency, and
-    the frame row's raw CPU time matches the whole-frame raw total."""
+    each thread's outermost row's raw CPU time is within its raw total."""
     host.profiler_set_enabled(True)
     _run_frames(1)
-    raw = host.profiler_last_frame_raw()
-    by_name = {s["name"]: s for s in raw["scopes"]}
-    assert "frame" in by_name, sorted(by_name)
-    assert by_name["frame"]["depth"] == 0
-    assert by_name["frame"]["cpu_ms"] > 0.0
-    assert by_name["frame"]["cpu_ms"] <= raw["cpu_ms"] + 1e-6
-    assert set(raw["scopes"][0]) == {"name", "cpu_ms", "calls", "depth"}
+    for thread, outer in (("main", "publish"), ("render", "render")):
+        raw = host.profiler_last_frame_raw(thread)
+        by_name = {s["name"]: s for s in raw["scopes"]}
+        assert outer in by_name, sorted(by_name)
+        assert by_name[outer]["depth"] == 0
+        assert by_name[outer]["cpu_ms"] > 0.0
+        assert by_name[outer]["cpu_ms"] <= raw["cpu_ms"] + 1e-6
+        assert set(raw["scopes"][0]) == {"name", "cpu_ms", "calls", "depth"}
 
 
 def test_last_frame_raw_is_empty_when_disabled(host):
     _run_frames(2)
-    assert host.profiler_last_frame_raw()["scopes"] == []
+    for thread in ("main", "render"):
+        assert host.profiler_last_frame_raw(thread)["scopes"] == []
 
 
 # ── GPU focus (perf-register.md M-1) ─────────────────────────────────────────
@@ -401,23 +425,23 @@ def _no_focus(host):
 def test_no_gpu_focus_by_default(host):
     host.profiler_set_enabled(True)
     _run_frames(8)
-    assert host.profiler_frame()["gpu_focus"] == []
+    assert host.profiler_frame("render")["gpu_focus"] == []
 
 
 def test_a_focus_scope_is_gpu_timed_while_nested(host, _no_focus):
     host.profiler_set_enabled(True)
     _run_frames(10)
-    pairs = _nested_rows_with_parents(host.profiler_scopes())
+    pairs = _nested_rows_with_parents(host.profiler_scopes("render"))
     assert pairs, "an empty headless frame has no nested scope to focus"
     target, parent = pairs[0]
 
     host.profiler_set_gpu_focus([target["name"]])
     _run_frames(40)
-    f = host.profiler_frame()
+    f = host.profiler_frame("render")
     assert f["gpu_focus"] == [target["name"]], f
     if f["gpu_timer"] != "elapsed":
         pytest.skip("focus only changes anything under GL_TIME_ELAPSED")
-    by_name = {s["name"]: s for s in host.profiler_scopes()}
+    by_name = {s["name"]: s for s in host.profiler_scopes("render")}
     assert by_name[target["name"]]["gpu_measured"], by_name[target["name"]]
     assert by_name[parent["name"]]["gpu_measured"], by_name[parent["name"]]
     # The parent's segments include the focus scope's, frame by frame, and
@@ -426,7 +450,7 @@ def test_a_focus_scope_is_gpu_timed_while_nested(host, _no_focus):
             >= by_name[target["name"]]["gpu_ms"]), (by_name[parent["name"]],
                                                      by_name[target["name"]])
     # Every other nested row is still unmeasured.
-    for s in host.profiler_scopes():
+    for s in host.profiler_scopes("render"):
         if s["depth"] >= 2 and s["name"] != target["name"]:
             assert not s["gpu_measured"], s
 
@@ -434,28 +458,28 @@ def test_a_focus_scope_is_gpu_timed_while_nested(host, _no_focus):
 def test_focus_keeps_the_frame_total_equal_to_the_frame_row(host, _no_focus):
     host.profiler_set_enabled(True)
     _run_frames(10)
-    pairs = _nested_rows_with_parents(host.profiler_scopes())
+    pairs = _nested_rows_with_parents(host.profiler_scopes("render"))
     assert pairs
     host.profiler_set_gpu_focus([p[0]["name"] for p in pairs])
     _run_frames(30)
-    by_name = {s["name"]: s for s in host.profiler_scopes()}
-    total = host.profiler_frame()["gpu_ms"]
-    assert abs(total - by_name["frame"]["gpu_ms"]) <= 0.5 + 0.05 * total, (
-        total, by_name["frame"])
+    by_name = {s["name"]: s for s in host.profiler_scopes("render")}
+    total = host.profiler_frame("render")["gpu_ms"]
+    assert abs(total - by_name["render"]["gpu_ms"]) <= 0.5 + 0.05 * total, (
+        total, by_name["render"])
 
 
 def test_clearing_the_focus_restores_the_top_level_rule(host, _no_focus):
     host.profiler_set_enabled(True)
     _run_frames(10)
-    pairs = _nested_rows_with_parents(host.profiler_scopes())
+    pairs = _nested_rows_with_parents(host.profiler_scopes("render"))
     assert pairs
     host.profiler_set_gpu_focus([pairs[0][0]["name"]])
     _run_frames(10)
     host.profiler_set_gpu_focus([])
     _run_frames(40)
-    if host.profiler_frame()["gpu_timer"] != "elapsed":
+    if host.profiler_frame("render")["gpu_timer"] != "elapsed":
         pytest.skip("only GL_TIME_ELAPSED has a top-level rule")
-    for s in host.profiler_scopes():
+    for s in host.profiler_scopes("render"):
         assert s["gpu_measured"] == (s["depth"] <= 1), s
 
 
@@ -467,6 +491,7 @@ def test_a_requested_frame_png_is_written_at_the_end_of_the_next_frame(
     host.request_frame_png(str(path))
     assert not path.exists(), "written before any frame ran"
     _run_frames(1)
+    host.wait_for_render()   # the draw writes it (render-thread spec 6.6)
     assert path.exists()
     data = path.read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
@@ -478,4 +503,5 @@ def test_a_requested_frame_png_is_written_at_the_end_of_the_next_frame(
     assert w > 0 and h > 0
     path.unlink()
     _run_frames(2)
+    host.wait_for_render()
     assert not path.exists(), "one request, one file"

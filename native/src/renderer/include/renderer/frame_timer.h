@@ -41,6 +41,16 @@
 // Disabled by default: push()/pop() are a predicted branch and nothing else,
 // and no GL object is ever created, so the production render path is
 // unaffected until a developer turns it on.
+//
+// TWO TIMERS (render-thread spec 6.9): frame_timer_main() times main's half
+// of a frame (publish: prepare, build_packet, the poll and pump, hand_over)
+// and frame_timer_render() the render side's (render: uploads, the passes,
+// present). The main timer is built GPU-incapable: it never issues or probes
+// a GL query, since main holds no GL context once the render thread owns it.
+// DAUNTLESS_FRAME_SCOPE and frame_timer() name the CALLING thread's current
+// timer (ScopedCurrentFrameTimer; main's when none is set), so a pass's scope
+// lands on whichever side runs it. The two timers' rows do not nest in each
+// other and do not add up.
 
 #include <cstdint>
 #include <string>
@@ -111,8 +121,12 @@ public:
         return depth == kElapsedDepth;
     }
 
-    FrameTimer() = default;
+    /// `gpu_capable` false: no GPU timer whatever is requested, and no GL
+    /// call at all (the main thread's timer).
+    explicit FrameTimer(bool gpu_capable = true) : gpu_capable_(gpu_capable) {}
     ~FrameTimer();
+
+    bool gpu_capable() const { return gpu_capable_; }
 
     FrameTimer(const FrameTimer&) = delete;
     FrameTimer& operator=(const FrameTimer&) = delete;
@@ -128,6 +142,7 @@ public:
     /// Opt in to (or out of) GPU timing. Off by default; see
     /// select_gpu_timer. A change while enabled resets the averages, like
     /// set_enabled, so one report never mixes timed and untimed frames.
+    /// Ignored by a GPU-incapable timer (it stays unrequested).
     void set_gpu_requested(bool v);
     bool gpu_requested() const { return gpu_requested_; }
 
@@ -262,6 +277,7 @@ private:
     unsigned int take_query(Record& rec);
     void resolve(Record& rec);
 
+    bool gpu_capable_ = true;
     bool enabled_ = false;
     bool gpu_probed_ = false;                    // counter bits read this enable
     GpuTimer gpu_timer_ = GpuTimer::None;
@@ -309,8 +325,26 @@ private:
     FrameTimer& t_;
 };
 
-/// The one instance the render passes and the host bindings share.
+/// Main's half of the frame (GPU-incapable) and the render side's.
+FrameTimer& frame_timer_main();
+FrameTimer& frame_timer_render();
+
+/// The calling thread's current timer: the one the innermost live
+/// ScopedCurrentFrameTimer on this thread set, else frame_timer_main().
 FrameTimer& frame_timer();
+
+/// Make `t` the calling thread's current timer for this object's lifetime,
+/// then restore the one before. The render side's draw runs under one set to
+/// frame_timer_render() (inline: inside publish's hand_over, on main).
+class ScopedCurrentFrameTimer {
+public:
+    explicit ScopedCurrentFrameTimer(FrameTimer& t);
+    ~ScopedCurrentFrameTimer();
+    ScopedCurrentFrameTimer(const ScopedCurrentFrameTimer&) = delete;
+    ScopedCurrentFrameTimer& operator=(const ScopedCurrentFrameTimer&) = delete;
+private:
+    FrameTimer* prev_;
+};
 
 }  // namespace renderer
 
@@ -320,7 +354,8 @@ FrameTimer& frame_timer();
 #define DAUNTLESS_FT_CAT2(a, b) a##b
 #define DAUNTLESS_FT_CAT(a, b) DAUNTLESS_FT_CAT2(a, b)
 
-/// Time the enclosing block as `name`. Compiles to a branch when disabled.
+/// Time the enclosing block as `name` on the calling thread's current timer
+/// (frame_timer()). Compiles to a branch when disabled.
 #define DAUNTLESS_FRAME_SCOPE(name)                \
     ::renderer::ScopedFrameTimer DAUNTLESS_FT_CAT( \
         dauntless_frame_scope_, __LINE__)(::renderer::frame_timer(), name)

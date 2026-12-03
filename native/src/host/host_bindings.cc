@@ -290,8 +290,23 @@
 #include <functional>
 #include <vector>
 
-// Pending request_frame_png path; empty = none. Read and cleared in frame().
-static std::string g_frame_png_path;
+// Main's one-shot requests for the next packet (renderer::FrameRequests,
+// frame_packet.h): request_frame_png, nonfinite_probe_set_enabled,
+// set_swap_interval and request_bridge_probe_capture write it; build_packet
+// takes it (render-thread spec 6.3 "Requests").
+static renderer::FrameRequests g_frame_requests;
+// Bumped by far_set_catalogue; the packet carries it so the draw clears the
+// impostors it found unloadable when a new catalogue arrives.
+static std::uint64_t g_far_catalogue_serial = 0;
+// Main's record of the swap interval: the window's at init(), then whatever
+// set_swap_interval last asked for (the draw applies it from the packet).
+// swap_interval() and the profiler report read this, never the window.
+static int g_swap_interval = -1;
+// Mirrors of the last retired draw that only this file reads (publish's
+// mirror_retired_draw): the opaque hull load and the planet surface-detail
+// target.
+static renderer::HullDrawStats g_opaque_hull_stats;
+static std::optional<scenegraph::InstanceId> g_planet_detail_target;
 
 namespace py = pybind11;
 
@@ -794,7 +809,8 @@ dauntless::host::PacketSources dauntless::host::globals::packet_sources() {
         .near_out = g_near_out_main,
         .near_small_frags = g_near_small_frags,
         .near_large_frags = g_near_large_frags,
-        .frame_png_path = g_frame_png_path,
+        .far_catalogue_serial = g_far_catalogue_serial,
+        .requests = g_frame_requests,
     };
 }
 // Declared in host_globals.h.
@@ -1349,6 +1365,9 @@ void far_zero_fades(const std::vector<std::uint64_t>& keys) {
 }
 
 void reset_frame_state() {
+    // A lifetime boundary drains the render side first (spec 6.10): a packet
+    // still being drawn names what this resets. Inline: nothing in flight.
+    dauntless::host::wait_for_render();
     g_interp.clear();
     g_interp_drawn.clear();
     g_handover.cancel();
@@ -1519,14 +1538,21 @@ void reset_frame_state() {
     g_settings.sky_rebake_serial = 0;
     g_settings.history_reset_serial = 0;
     g_settings.nfprobe_counter_reset_serial = 0;
-    g_settings.nfprobe_dump_clear_serial = 0;
     g_render_ctx.applied_sky_serial = 0;
     g_render_ctx.applied_history_serial = 0;
     g_render_ctx.nfprobe.applied_reset_serial = 0;
-    g_render_ctx.nfprobe.applied_dump_clear_serial = 0;
     g_render_ctx.far_dropped.clear();
+    // The catalogue (and its serial, main's) survives; the draw's record of
+    // it starts again, which costs one clear of an already empty set.
+    g_render_ctx.applied_far_catalogue_serial = 0;
     g_render_ctx.far_fades.clear();
     g_render_ctx.puff_uploaded_version = 0;
+    // Task 7: main's frame requests belong to the session (a bridge probe
+    // capture asked for with the host down waits in g_bridge_probe instead),
+    // and the mirrors of the last retired draw that only this file holds.
+    g_frame_requests = renderer::FrameRequests{};
+    g_opaque_hull_stats = renderer::HullDrawStats{};
+    g_planet_detail_target.reset();
 }
 
 void init(int width, int height, const std::string& title) {
@@ -1540,6 +1566,7 @@ void init(int width, int height, const std::string& title) {
     bool visible = std::getenv("OPEN_STBC_HOST_HEADLESS") == nullptr;
     g_window = std::make_unique<renderer::Window>(width, height, title, visible);
     g_render_ctx.window = g_window.get();   // the draw swaps it (spec 6.8)
+    g_swap_interval = g_window->swap_interval();   // the window's default
     // Asset uploads and GL deletes go through the GPU resource queue (spec
     // 2026-12-03-render-thread §6.4): load_model and friends return with the
     // CPU side built and GL names 0, and frame() drains the queue before it
@@ -1636,6 +1663,9 @@ void init(int width, int height, const std::string& title) {
 }
 
 void shutdown() {
+    // The render side first (spec 6.10): nothing may still draw a packet that
+    // names what is destroyed below. Inline: nothing in flight.
+    dauntless::host::wait_for_render();
     // Destroy GL-handle owners BEFORE the GL context (g_window) goes away.
     // Order matters: pipeline shaders and the submitter's white-fallback
     // texture are GL objects that must be released while the context is
@@ -1723,6 +1753,7 @@ void shutdown() {
     assets::set_gl_release_hook({});
     g_render_ctx.window = nullptr;
     g_window.reset();
+    g_swap_interval = -1;
     g_gl_max_samples = 0;
     // Every descriptor list, flag and cached matrix frame() consumes. Shared
     // with init() so the two ends cannot drift -- see reset_frame_state(). It
@@ -1793,17 +1824,56 @@ void dauntless::host::globals::finish_settings(renderer::SceneSettings& out) {
 
 namespace {
 
-void frame() {
+// Main's mirrors of the draw that just retired (render-thread spec 6.6: Python
+// reads main-side data), run at the end of publish, after hand_over:
+//   - Python after frame() reads this frame's draw, as it did when the draw
+//     wrote these in place;
+//   - a JS->Python handler in the NEXT frame's pump reads the newest retired
+//     draw: the same values Python read at the end of this frame (the pump
+//     now runs before that frame's draw, so no draw of its own exists yet);
+//   - main's own writes stay authoritative: far fades are written only to
+//     rocks still flagged while the tier is on (render_mirror.h), and the
+//     non-finite counters only once the draw has applied main's latest
+//     counter reset (a probe re-enabled after this packet was built keeps
+//     its zeros until a draw has reset).
+void mirror_retired_draw() {
+    const dauntless::host::RenderStats& st = g_render_ctx.stats;
+    g_minor_draw_calls = st.minor_draw_calls;
+    g_minor_drawn = st.minor_drawn;
+    g_far_impostors = st.far_impostors;
+    g_far_specks = st.far_specks;
+    g_far_draw_calls = st.far_draw_calls;
+    g_shadow_hull_stats = st.shadow_hull;
+    g_opaque_hull_stats = st.opaque_hull;
+    g_near_meshes = st.near_meshes;
+    g_near_billboards = st.near_billboards;
+    g_near_fading = st.near_fading;
+    g_rock_specks_drawn = st.rock_specks_drawn;
+    g_rock_puffs_drawn = st.rock_puffs_drawn;
+    g_planet_detail_target = st.planet_detail_target;
+    if (g_settings.nfprobe_counter_reset_serial == g_render_ctx.nfprobe.applied_reset_serial) {
+        g_nfprobe_frames = g_render_ctx.nfprobe.frames;
+        g_nfprobe_hits = g_render_ctx.nfprobe.hits;
+        g_nfprobe_dumps = g_render_ctx.nfprobe.dumps;
+        g_nfprobe_last_cells = g_render_ctx.nfprobe.last_cells;
+    }
+    dauntless::host::mirror_far_fades(g_world, g_render_ctx.far_fades,
+                                      g_far_flagged_keys, g_far_enabled);
+}
+
+// The frame binding (render-thread spec 6.2, 6.7; publish.h lists the
+// order). Main's half runs under the main timer's "publish" scope; the draw
+// runs under the render timer inside hand_over.
+void publish() {
     if (!g_window || !g_pipeline || !g_submitter) {
         throw std::runtime_error("_dauntless_host: frame called before init");
     }
-    // Whole-frame scope. Everything below nests inside it, so the report's
-    // top row is the real per-frame cost and the children account for it.
-    // The RAII object outlives end_frame() below (both are at function scope);
-    // that is fine and intended — end_frame() force-closes any scope still
+    // The RAII scope outlives end_frame() below (both are at function scope);
+    // that is fine and intended: end_frame() force-closes any scope still
     // open, and the trailing pop() on an already-ended frame is ignored.
-    renderer::frame_timer().begin_frame();
-    DAUNTLESS_FRAME_SCOPE("frame");
+    renderer::FrameTimer& timer = renderer::frame_timer_main();
+    timer.begin_frame();
+    DAUNTLESS_FRAME_SCOPE("publish");
 
     // Main-side CPU work (spec 6.5): transforms, render space, attached
     // lights, minor / near rock steps, the frame's space view and its near
@@ -1813,58 +1883,19 @@ void frame() {
         DAUNTLESS_FRAME_SCOPE("prepare");
         prepared = dauntless::host::prepare_frame();
     }
-    // This frame's packet (spec 6.3; publish.h): everything the draw reads.
-    // Its serial brackets the draw, so a GPU free handed over while it draws
-    // waits for it to retire.
+    // This frame's packet (spec 6.3; publish.h): everything the draw reads,
+    // main's frame requests included. Built BEFORE the poll and the pump:
+    // what a JS->Python handler writes there goes into the next packet.
     std::unique_ptr<renderer::FramePacket> pkt;
     {
-        DAUNTLESS_FRAME_SCOPE("publish");
+        DAUNTLESS_FRAME_SCOPE("build_packet");
         pkt = dauntless::host::build_packet(prepared);
     }
-    renderer::gpu_queue().note_published(pkt->serial);
-    struct RetireOnExit {
-        std::uint64_t serial;
-        ~RetireOnExit() { renderer::gpu_queue().note_retired(serial); }
-    } retire_on_exit{pkt->serial};
-
-    // GPU resource queue (spec 2026-12-03-render-thread §6.4): make the GL
-    // objects for everything loaded since the last frame, and free what the
-    // frames before this one no longer draw. Then the state main-side
-    // bindings stored for the GL thread (spec §4): the far pass's catalogue /
-    // prefetch / upload-budget requests, and a system nebula profile set or
-    // cleared since the last frame (its render() also applies, but a clear
-    // must free the textures when nothing draws).
-    renderer::gpu_queue().drain();
-    if (g_far_pass) g_far_pass->apply_requests();
-    if (g_system_nebula_pass) g_system_nebula_pass->apply_pending();
-
-    // The draw (render_frame.cc). Inline for now: main's key snapshot, poll
-    // and CEF pump still run where they always did, between the scene and
-    // the UI composite (Task 7 moves them ahead of the hand-over).
-    dauntless::host::render_packet(g_render_ctx, *pkt, [&pkt] {
-        // Main's mirrors of what the draw produced (render-thread spec 6.6:
-        // Python reads main-side data), first: the draw wrote these in place
-        // before the pump, so a JS->Python handler in the pump reads this
-        // frame's values and its own writes (far_set_enabled's zeroing, a
-        // probe re-enable) are the last word.
-        const dauntless::host::RenderStats& st = g_render_ctx.stats;
-        g_minor_draw_calls = st.minor_draw_calls;
-        g_minor_drawn = st.minor_drawn;
-        g_far_impostors = st.far_impostors;
-        g_far_specks = st.far_specks;
-        g_far_draw_calls = st.far_draw_calls;
-        g_shadow_hull_stats = st.shadow_hull;
-        g_near_meshes = st.near_meshes;
-        g_near_billboards = st.near_billboards;
-        g_near_fading = st.near_fading;
-        g_rock_specks_drawn = st.rock_specks_drawn;
-        g_rock_puffs_drawn = st.rock_puffs_drawn;
-        g_nfprobe_frames = g_render_ctx.nfprobe.frames;
-        g_nfprobe_hits = g_render_ctx.nfprobe.hits;
-        g_nfprobe_dumps = g_render_ctx.nfprobe.dumps;
-        g_nfprobe_last_cells = g_render_ctx.nfprobe.last_cells;
-        dauntless::host::mirror_far_fades(g_world, g_render_ctx.far_fades,
-                                          g_far_flagged_keys, g_far_enabled);
+    // The cameras' aspects as this frame draws them (the draw sets its own
+    // copies): main's camera takes the framebuffer's, the bridge camera too
+    // when the bridge pass draws. Before the pump, where the draw used to
+    // write them, so a handler there reads this frame's.
+    {
         const int fw = pkt->fb_w, fh = pkt->fb_h;
         if (fh > 0) {
             g_camera.aspect = static_cast<float>(fw) / static_cast<float>(fh);
@@ -1872,49 +1903,57 @@ void frame() {
             if (!s.hologram_only_mode && s.bridge_pass_enabled && g_bridge_pass)
                 g_bridge_camera.aspect = static_cast<float>(fw) / static_cast<float>(fh);
         }
+    }
 
-        // Snapshot tracked keys' current state BEFORE poll_events. The next
-        // tick's Python sees the post-poll state as `now` and this pre-poll
-        // state as `prev`, so any change made by this poll surfaces as a
-        // rising edge. (Snapshotting AFTER poll would make now==prev for
-        // every Python call, silently breaking key_pressed.)
-        for (auto& [k, prev] : g_prev_key_state) {
-            // Through the gate, like every other key read: a raw glfwGetKey here
-            // would make prev disagree with key_pressed's gated `now`.
-            prev = g_window->key_state(k);
-        }
-        for (auto& [b, prev] : g_prev_mouse_state) {
-            prev = (glfwGetMouseButton(g_window->native_handle(), b) == GLFW_PRESS);
-        }
-        // GLFW poll BEFORE CEF pump: on macOS both drain from the same NSApp
-        // event queue, and CefDoMessageLoopWork() consumes keyboard events
-        // (we observed SPACE / digit / R presses being lost when CEF pumped
-        // first). Polling GLFW first guarantees the GL window's window owner
-        // gets first crack at the OS event queue; CEF then drains whatever
-        // it needs for its own internal work afterward.
-        {
-            DAUNTLESS_FRAME_SCOPE("poll_events");
-            g_window->poll_events();
-        }
-#ifdef DAUNTLESS_ENABLE_CEF
+    // Snapshot tracked keys' current state BEFORE poll_events. The next
+    // tick's Python sees the post-poll state as `now` and this pre-poll
+    // state as `prev`, so any change made by this poll surfaces as a
+    // rising edge. (Snapshotting AFTER poll would make now==prev for
+    // every Python call, silently breaking key_pressed.)
+    for (auto& [k, prev] : g_prev_key_state) {
+        // Through the gate, like every other key read: a raw glfwGetKey here
+        // would make prev disagree with key_pressed's gated `now`.
+        prev = g_window->key_state(k);
+    }
+    for (auto& [b, prev] : g_prev_mouse_state) {
+        prev = (glfwGetMouseButton(g_window->native_handle(), b) == GLFW_PRESS);
+    }
+    // GLFW poll BEFORE CEF pump: on macOS both drain from the same NSApp
+    // event queue, and CefDoMessageLoopWork() consumes keyboard events
+    // (we observed SPACE / digit / R presses being lost when CEF pumped
+    // first). Polling GLFW first guarantees the GL window's window owner
+    // gets first crack at the OS event queue; CEF then drains whatever
+    // it needs for its own internal work afterward.
+    {
+        DAUNTLESS_FRAME_SCOPE("poll_events");
+        g_window->poll_events();
+    }
+    {
         // Pump CEF's message loop (may deliver OnPaint synchronously into
-        // g_client); the draw then composites the latest bitmap over the 3D
-        // scene. Runs AFTER poll_events to avoid stealing keyboard events
-        // from GLFW (see comment above poll_events).
-        {
-            DAUNTLESS_FRAME_SCOPE("cef.pump");
-            dauntless::ui_cef::pump();
-        }
+        // the paint buffers' write buffer; JS->Python handlers run here,
+        // on main, with no draw settings installed). Runs AFTER poll_events
+        // to avoid stealing keyboard events from GLFW (see above). The
+        // scope is entered without CEF too, so main's rows are the same in
+        // every build.
+        DAUNTLESS_FRAME_SCOPE("cef.pump");
+#ifdef DAUNTLESS_ENABLE_CEF
+        dauntless::ui_cef::pump();
 #endif
-    });
-
-    // A dump the draw wrote after the pump (it services dumps after the CEF
-    // composite): counted on main too, unless the pump re-enabled the probe,
-    // whose reset stands.
-    if (g_settings.nfprobe_counter_reset_serial == g_render_ctx.nfprobe.applied_reset_serial)
-        g_nfprobe_dumps = g_render_ctx.nfprobe.dumps;
-
-    renderer::frame_timer().end_frame();
+    }
+#ifdef DAUNTLESS_ENABLE_CEF
+    // The newest painted bitmap, this pump's paints included (spec 6.7): the
+    // draw uploads it, then hand_over releases the buffer.
+    pkt->cef = dauntless::ui_cef::take_frame();
+#endif
+    // The fixed test clock (DAUNTLESS_FIXED_CLOCK_STEP) steps once per
+    // published packet; the real clock ignores this.
+    renderer::advance_render_clock();
+    {
+        DAUNTLESS_FRAME_SCOPE("hand_over");
+        dauntless::host::hand_over(std::move(pkt));
+    }
+    mirror_retired_draw();
+    timer.end_frame();
 }
 
 // A fire-and-forget write to a render-owned pass from main (render-thread
@@ -1927,6 +1966,15 @@ template <class F>
 void render_post(F&& job) {
     if (renderer::on_render_thread()) job();
     else renderer::gpu_queue().push(std::forward<F>(job));
+}
+
+// The profiler bindings' timer by thread name (render-thread spec 6.9):
+// "main" (publish) or "render" (the draw).
+renderer::FrameTimer& profiler_timer(const std::string& thread) {
+    if (thread == "main") return renderer::frame_timer_main();
+    if (thread == "render") return renderer::frame_timer_render();
+    throw py::value_error("profiler: thread must be \"main\" or \"render\", not \""
+                          + thread + "\"");
 }
 
 // Re-derive the resolved ambient gradient from whatever directionals
@@ -3376,6 +3424,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // quietly shrinking the coverage. Safe with the host down; touches no GL.
     m.def("frame_state_debug",
           []() {
+              // Reads render-side state too (the passes' histories, the
+              // applied serials): after the render side has drawn every
+              // published packet (spec 6.6; test-only).
+              dauntless::host::wait_for_render();
               py::dict d;
               d["phaser_beams"]       = g_phaser_beams.size();
               d["tractor_beams"]      = g_tractor_beams.size();
@@ -3446,7 +3498,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Test-only snapshot of the per-frame state reset_frame_state() owns: "
           "list lengths and flag values. Never call this from game code.");
     m.def("should_close", &should_close);
-    m.def("frame", &frame);
+    m.def("frame", &publish);
     m.def("load_model", &load_model_impl,
           py::arg("nif_path"), py::arg("texture_search_path"),
           py::arg("texture_replacements") = py::none(),
@@ -4442,10 +4494,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // ── Planet surface-detail developer tuning (spec 2026-10-08 §7) ────────
     m.def("planet_detail_target_type",
           []() -> int {
-              if (!g_planet_detail) return 0;
-              auto target = g_planet_detail->target();
-              if (!target) return 0;
-              const scenegraph::Instance* inst = g_world.get(*target);
+              // Main's mirror of the target the last retired draw chose
+              // (publish): the dial readout asks every frame.
+              if (!g_planet_detail_target) return 0;
+              const scenegraph::Instance* inst = g_world.get(*g_planet_detail_target);
               return inst ? inst->surface.type : 0;
           },
           "The planet surface-detail clipmap's current target's Surface.type, "
@@ -5409,6 +5461,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("bridge_probe_state",
           []() -> py::object {
               if (!g_bridge_pass) return py::none();
+              // Render-pass state, read after the render side has drawn
+              // every published packet (spec 6.6: a diagnostic readback).
+              dauntless::host::wait_for_render();
               py::dict d;
               // What main set (the draw applies it each frame), then what
               // the pass's probes are doing (render state, spec 6.6).
@@ -5420,7 +5475,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       g_bridge_probe.scales[static_cast<std::size_t>(i)];
               d["scales"] = sc;
               d["probe_count"] = g_bridge_pass->probe_count();
-              d["capture_pending"] = !g_bridge_pass->probes_settled();
+              // A capture main asked for that the next draw has not applied
+              // yet already counts (it rides the next packet).
+              d["capture_pending"] = !g_bridge_pass->probes_settled()
+                                     || g_frame_requests.bridge_probe_capture;
               d["probes_valid"] = g_bridge_pass->probes_valid();
               d["alert_ambient_scale"] = g_bridge_ambient_scale;
               d["alert_level"] = g_bridge_alert_level;
@@ -5440,6 +5498,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("bridge_probe_signatures",
           []() -> py::object {
               if (!g_bridge_pass) return py::none();
+              dauntless::host::wait_for_render();   // render-pass state (spec 6.6)
               py::list l;
               for (int i = 0; i < g_bridge_pass->probe_count(); ++i)
                   l.append(py::int_(g_bridge_pass->probe_signature(i)));
@@ -5450,8 +5509,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("request_bridge_probe_capture",
           [] {
-              if (g_bridge_pass)
-                  render_post([] { if (g_bridge_pass) g_bridge_pass->request_probe_capture(); });
+              // A packet request the next draw applies; with no pass (host
+              // down), the stash init() hands to the pass it builds.
+              if (g_bridge_pass) g_frame_requests.bridge_probe_capture = true;
               else g_bridge_probe.capture_pending = true;
           },
           "Recapture every bridge reflection probe, time-sliced over the "
@@ -5862,6 +5922,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                dirs.size());
               g_far_field.set_catalogue(std::move(rocks), std::move(dirs));
               g_far_atlas_paths = std::move(paths);
+              // The draw drops what it found unloadable until a new catalogue.
+              ++g_far_catalogue_serial;
               // Recorded: frame() applies it (dropping the old decodes, which
               // joins the workers) on the GL thread, never blocking here.
               if (g_far_pass) g_far_pass->request_atlas_paths(g_far_atlas_paths);
@@ -5964,10 +6026,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
           []() {
               // The last frame's hull load: the opaque submit summed over
               // every camera it drew (main view + viewscreen feed), and the
-              // shadow casters. Read by frame_profiler.hull_summary.
+              // shadow casters. Main's mirror of the last retired draw
+              // (publish). Read by frame_profiler.hull_summary.
               py::dict d;
-              const renderer::HullDrawStats none;
-              const renderer::HullDrawStats& o = g_submitter ? g_submitter->opaque_stats() : none;
+              const renderer::HullDrawStats& o = g_opaque_hull_stats;
               d["opaque_instances"] = o.instances;
               d["opaque_culled"] = o.culled;
               d["opaque_mesh_draws"] = o.mesh_draws;
@@ -7286,7 +7348,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   g_nfprobe_last_cells.clear();
                   ++g_settings.nfprobe_counter_reset_serial;
               }
-              ++g_settings.nfprobe_dump_clear_serial;
+              g_frame_requests.nonfinite_dump = true;
           },
           py::arg("enabled"), py::arg("dump_dir") = std::string(),
           py::arg("max_dumps") = 8,
@@ -7299,6 +7361,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           []() -> std::string {
               if (!g_hdr_target)
                   throw std::runtime_error("hdr_scene_color_format: renderer not initialised");
+              dauntless::host::wait_for_render();   // a render target (spec 6.6)
               return g_hdr_target->color_format() == renderer::HdrColorFormat::R11g11b10f
                          ? "r11g11b10f" : "rgba16f";
           },
@@ -7347,31 +7410,38 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Toggle sun shadow maps. Default: on.");
 
     // ── Frame profiler ────────────────────────────────────────────────────
-    // Per-pass CPU + GPU timings for the render half of the frame. Off by
-    // default; enabling allocates GL timer queries lazily on the next frame.
+    // Per-pass CPU + GPU timings, two timers (render-thread spec 6.9): "main"
+    // (publish and its children; never GPU-timed) and "render" (the draw).
+    // Off by default; enabling allocates GL timer queries lazily on the
+    // render side's next frame. Enable, disable and reset act on both; the
+    // GPU switches act on the render timer, the only one that can time it.
     m.def("profiler_set_enabled",
-          [](bool enabled) { renderer::frame_timer().set_enabled(enabled); },
+          [](bool enabled) {
+              renderer::frame_timer_main().set_enabled(enabled);
+              renderer::frame_timer_render().set_enabled(enabled);
+          },
           py::arg("enabled"),
-          "Enable/disable per-pass frame timing. Off by default. Toggling "
-          "either way clears the accumulated averages.");
+          "Enable/disable per-pass frame timing, both threads. Off by "
+          "default. Toggling either way clears the accumulated averages.");
     m.def("profiler_enabled",
-          []() { return renderer::frame_timer().enabled(); },
+          []() { return renderer::frame_timer_main().enabled(); },
           "True when per-pass frame timing is recording.");
     m.def("profiler_set_gpu_enabled",
           [](bool enabled) {
-              renderer::frame_timer().set_gpu_requested(enabled);
+              renderer::frame_timer_render().set_gpu_requested(enabled);
           },
           py::arg("enabled"),
-          "Opt in to GPU timer queries. Off by default: on Apple's GL they "
-          "make the CPU wait for the GPU, adding about the GPU frame time, "
-          "so a GPU-timed capture is not a frame-time measurement "
-          "(docs/reference/engine/perf-register.md, M-6).");
+          "Opt in to GPU timer queries (the render thread's timer). Off by "
+          "default: on Apple's GL they make the CPU wait for the GPU, adding "
+          "about the GPU frame time, so a GPU-timed capture is not a "
+          "frame-time measurement (docs/reference/engine/perf-register.md, "
+          "M-6).");
     m.def("profiler_gpu_enabled",
-          []() { return renderer::frame_timer().gpu_requested(); },
+          []() { return renderer::frame_timer_render().gpu_requested(); },
           "True when GPU timing has been requested.");
     m.def("profiler_set_gpu_focus",
           [](std::vector<std::string> names) {
-              renderer::frame_timer().set_gpu_focus(std::move(names));
+              renderer::frame_timer_render().set_gpu_focus(std::move(names));
           },
           py::arg("names"),
           "Nested scopes to GPU-time under GL_TIME_ELAPSED, which otherwise "
@@ -7379,36 +7449,39 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "enclosing top-level pass's query is split around each one, so its "
           "own total is unchanged. Empty = top-level only (the default).");
     m.def("profiler_reset",
-          []() { renderer::frame_timer().reset(); },
-          "Drop all accumulated averages and the scope table.");
+          []() {
+              renderer::frame_timer_main().reset();
+              renderer::frame_timer_render().reset();
+          },
+          "Drop all accumulated averages and the scope tables, both threads.");
     m.def("set_swap_interval",
           [](int interval) {
               if (!g_window) {
                   throw std::runtime_error(
                       "set_swap_interval: init must be called first");
               }
-              // glfwSwapInterval acts on the current context: the render
-              // thread's. Rare (a profiling capture), so a blocking call
-              // until Task 7 makes it a packet request.
-              py::gil_scoped_release release;
-              renderer::render_call([interval] { g_window->set_swap_interval(interval); });
+              // glfwSwapInterval acts on the current context, the render
+              // side's: a request the next packet's draw applies before its
+              // present (spec 6.8). Main records it for swap_interval().
+              g_frame_requests.swap_interval = interval;
+              g_swap_interval = interval;
           },
           py::arg("interval"),
           "Buffer-swap interval: 1 = vsync, 0 = uncapped. A visible window "
           "defaults to 1 and a hidden one to 0. Turn it off for a profiling "
           "capture -- a vsync-capped frame measures the monitor.");
     m.def("swap_interval",
-          []() { return g_window ? g_window->swap_interval() : -1; },
+          []() { return g_window ? g_swap_interval : -1; },
           "The interval currently set, or -1 when there is no window. The "
           "profiler reports this rather than assuming vsync.");
     m.def("profiler_scopes",
-          []() {
+          [](const std::string& thread) {
               // One list of dicts per resolved frame, in pass order. Values are
               // EMA-smoothed milliseconds; `calls` is the raw count from the
               // last resolved frame, so a pass that ran twice (exterior +
               // viewscreen RTT) is visible as such rather than averaged away.
               py::list out;
-              for (const auto& r : renderer::frame_timer().results()) {
+              for (const auto& r : profiler_timer(thread).results()) {
                   py::dict d;
                   d["name"]   = r.name;
                   d["cpu_ms"] = r.cpu_ms;
@@ -7422,13 +7495,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
               return out;
           },
-          "Per-pass render timings from the last resolved frame.");
+          py::arg("thread") = "main",
+          "Per-scope timings from the last resolved frame of one thread's "
+          "timer: \"main\" (publish) or \"render\" (the draw).");
     m.def("profiler_last_frame_raw",
-          []() {
+          [](const std::string& thread) {
               // RAW CPU ms of the frame just closed -- not smoothed, not
               // lagged. The spike log reads one long frame's own numbers.
               py::list scopes;
-              const auto& t = renderer::frame_timer();
+              const auto& t = profiler_timer(thread);
               for (const auto& r : t.last_frame_raw()) {
                   py::dict d;
                   d["name"]   = r.name;
@@ -7442,11 +7517,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
               out["scopes"] = scopes;
               return out;
           },
-          "The last frame's raw (un-smoothed) render CPU times, no GPU.");
+          py::arg("thread") = "main",
+          "One thread's last frame, raw (un-smoothed) CPU times, no GPU: "
+          "\"main\" or \"render\".");
     m.def("profiler_frame",
-          []() {
+          [](const std::string& thread) {
               py::dict d;
-              const auto& t = renderer::frame_timer();
+              const auto& t = profiler_timer(thread);
               d["cpu_ms"] = t.frame_cpu_ms();
               // Whole-frame GPU: first-timestamp-to-last under GL_TIMESTAMP
               // (scopes nest, so a sum would double-count); the sum of the
@@ -7474,7 +7551,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // Reported, not assumed: a hidden window already runs uncapped,
               // so a report that hard-coded "present is the vsync wait" was
               // telling every headless capture the opposite of the truth.
-              d["swap_interval"] = g_window ? g_window->swap_interval() : -1;
+              d["swap_interval"] = g_window ? g_swap_interval : -1;
               return d;
           },
           "Whole-frame CPU/GPU totals and the number of frames resolved.");
@@ -8766,8 +8843,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (!g_window) {
                   throw std::runtime_error("read_pixel: init must be called first");
               }
-              // GL readback: on the render thread, main blocked for it
-              // (Task 7 puts wait_for_render() in front).
+              // The front buffer of the last packet drawn: every published
+              // packet retired first (spec 6.6), then the GL readback on the
+              // render thread, main blocked for it. The flush keeps the GIL:
+              // the render side never takes it, so the wait cannot deadlock.
+              dauntless::host::wait_for_render();
               py::gil_scoped_release release;
               return renderer::render_call([x, y] {
                   std::uint8_t rgba[4] = {0, 0, 0, 0};
@@ -8781,11 +8861,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     // Test/debug helper: return the current framebuffer size.
     m.def("request_frame_png",
-          [](const std::string& path) { g_frame_png_path = path; },
+          [](const std::string& path) { g_frame_requests.png_path = path; },
           py::arg("path"),
           "Write the next finished frame (default framebuffer, overlay "
-          "included) to `path` as a PNG, once. Developer diagnostics: the "
+          "included) to `path` as a PNG, once: a request the next packet "
+          "carries, written by its draw. Call wait_for_render() after that "
+          "frame() before reading the file. Developer diagnostics: the "
           "unattended runs' before/after screenshots (dev_scripted_run).");
+    m.def("wait_for_render",
+          []() {
+              // Blocks until the render side has drawn and retired every
+              // published packet (no-op inline).
+              py::gil_scoped_release release;
+              dauntless::host::wait_for_render();
+          },
+          "Return once every published frame has been drawn and retired and "
+          "the GPU queue is empty (render-thread spec 6.6). Call it before "
+          "reading what a frame wrote: a request_frame_png file, a probe "
+          "dump. A no-op while the draw runs inline.");
     m.def("framebuffer_size",
           []() {
               if (!g_window) {
@@ -8853,13 +8946,20 @@ PYBIND11_MODULE(_dauntless_host, m) {
           []() {
               // GL: on the render thread, main blocked for it. No engine
               // caller (frame() composites itself); kept for the facade.
+              // Takes the newest paint like a publish; the render side
+              // uploads, draws and releases it.
+              const renderer::CefFrameRef frame = dauntless::ui_cef::take_frame();
               py::gil_scoped_release release;
-              renderer::render_call([] { dauntless::ui_cef::composite(); });
+              renderer::render_call([frame] { dauntless::ui_cef::composite(frame); });
           },
           "Blit the latest CEF bitmap over the current framebuffer.");
 
     m.def("cef_shutdown",
-          []() { dauntless::ui_cef::shutdown(); },
+          []() {
+              // No packet may still hold a paint buffer (spec 6.10).
+              dauntless::host::wait_for_render();
+              dauntless::ui_cef::shutdown();
+          },
           "Tear down CEF. Call before the GL context is destroyed: the "
           "composite pass's GL objects are freed by the GPU queue's next "
           "drain (the host's shutdown drains it).");

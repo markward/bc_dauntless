@@ -59,7 +59,8 @@ struct Feeds {
     renderer::rockfield::PuffField puff_field;
     renderer::rockfield::NearOutput near_out;
     std::vector<renderer::minors::Fragment> near_small_frags, near_large_frags;
-    std::string frame_png_path;
+    std::uint64_t far_catalogue_serial = 0;
+    renderer::FrameRequests requests;
     std::unordered_map<scenegraph::ModelHandle, std::shared_ptr<const assets::Model>> loaded;
 
     PacketSources sources() {
@@ -107,7 +108,8 @@ struct Feeds {
             .near_out = near_out,
             .near_small_frags = near_small_frags,
             .near_large_frags = near_large_frags,
-            .frame_png_path = frame_png_path,
+            .far_catalogue_serial = far_catalogue_serial,
+            .requests = requests,
         };
     }
 };
@@ -278,7 +280,11 @@ TEST(FramePacket, CarriesSettingsShieldsRocksAndCatalogueModels) {
     f.minor_field.set_fragments(0, {renderer::minors::Fragment{11, 0, 57.0f}});
     f.near_large_frags = {renderer::minors::Fragment{0, 22, 57.0f}};
     f.near_out.mesh_count = 5;
-    f.frame_png_path = "/tmp/shot.png";
+    f.far_catalogue_serial = 3;
+    f.requests.png_path = "/tmp/shot.png";
+    f.requests.nonfinite_dump = true;
+    f.requests.swap_interval = 0;
+    f.requests.bridge_probe_capture = true;
 
     PreparedFrame prep;
     prep.now = 30.0;
@@ -304,8 +310,16 @@ TEST(FramePacket, CarriesSettingsShieldsRocksAndCatalogueModels) {
     ASSERT_EQ(pkt->rocks.near_large_frags.size(), 1u);
     ASSERT_TRUE(pkt->rocks.specks.instances);
     ASSERT_TRUE(pkt->rocks.puffs.instances);
-    EXPECT_EQ(pkt->frame_png_path, "/tmp/shot.png");
-    EXPECT_TRUE(f.frame_png_path.empty()) << "one request, one packet";
+    EXPECT_EQ(pkt->rocks.far_catalogue_serial, 3u);
+    // Main's requests are taken: one request, one packet.
+    EXPECT_EQ(pkt->requests.png_path, std::optional<std::string>("/tmp/shot.png"));
+    EXPECT_TRUE(pkt->requests.nonfinite_dump);
+    EXPECT_EQ(pkt->requests.swap_interval, std::optional<int>(0));
+    EXPECT_TRUE(pkt->requests.bridge_probe_capture);
+    EXPECT_FALSE(f.requests.png_path.has_value()) << "one request, one packet";
+    EXPECT_FALSE(f.requests.nonfinite_dump);
+    EXPECT_FALSE(f.requests.swap_interval.has_value());
+    EXPECT_FALSE(f.requests.bridge_probe_capture);
 
     // No space render this frame: the registry is not ticked.
     f.shields.push_hit(ship, glm::vec3(1.0f, 0.0f, 0.0f), glm::vec4(1.0f), 1.0f, 100.0);

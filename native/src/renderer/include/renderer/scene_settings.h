@@ -170,11 +170,14 @@ struct SceneSettings {
     int nfprobe_max_dumps = 8;
 
     // ── Requests to the render side, as serials main bumps and the draw
-    //    applies once each (Task 7 moves requests into their own list) ──
+    //    applies once each. They stay serials rather than one-shot
+    //    FrameRequests (frame_packet.h) because main compares them with the
+    //    draw's applied copy: frame_state_debug reports "as the next draw
+    //    will find it", and the non-finite counters' mirror waits until the
+    //    draw has applied main's latest reset (host_bindings.cc publish). ──
     std::uint64_t sky_rebake_serial = 0;      // set_backdrops changed the sky
     std::uint64_t history_reset_serial = 0;   // reset_render_origin: drop motion history
     std::uint64_t nfprobe_counter_reset_serial = 0;   // the probe was (re)enabled
-    std::uint64_t nfprobe_dump_clear_serial = 0;      // nonfinite_probe_set_enabled
 
     /// Per-instance hull-decal overrides (set_instance_decals), keyed by the
     /// full InstanceId (index << 32 | generation). Main's home: frame.cc.

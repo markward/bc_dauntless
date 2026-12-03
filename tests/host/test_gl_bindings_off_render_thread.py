@@ -16,14 +16,16 @@ blocking render_call:
   set_viewscreen_static_source stored; loaded at the next static draw
   prewarm_scuff_normal_texture decoded on main, uploaded by a GPU queue job
   msaa_max_samples             cached by init()
-  read_pixel, set_swap_interval  render_call (main blocks, GIL released)
+  read_pixel                   wait_for_render, then render_call (main
+                                 blocks, GIL released)
+  set_swap_interval            a packet request the next draw applies
   cef_initialize               the composite pass is made at the first
                                  composite (DAUNTLESS_TEST_CEF=1 only: it
                                  starts CEF's helper processes)
 
 Each is called on main (this thread); then frame() + wait_for_render(), and
 the effect is checked through the binding Python already reads back, or the
-apply's profiler scope in profiler_last_frame_raw().
+apply's profiler scope in profiler_last_frame_raw("render").
 
 Needs the render thread: Task 9 removes the skip.
 """
@@ -64,7 +66,7 @@ def _atlas(name):
 def _scopes_after_a_frame():
     h.frame()
     h.wait_for_render()
-    return {s["name"] for s in h.profiler_last_frame_raw()["scopes"]}
+    return {s["name"] for s in h.profiler_last_frame_raw("render")["scopes"]}
 
 
 @pytest.fixture

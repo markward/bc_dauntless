@@ -46,6 +46,7 @@ void FrameTimer::set_enabled(bool v) {
 }
 
 void FrameTimer::set_gpu_requested(bool v) {
+    if (!gpu_capable_) return;
     if (v == gpu_requested_) return;
     gpu_requested_ = v;
     // reset() also re-probes, so the next frame picks its timer from the new
@@ -166,7 +167,7 @@ void FrameTimer::begin_frame() {
     Record& next = ring_[frame_index_ % kRingDepth];
     if (next.pending) resolve(next);
 
-    if (!gpu_probed_) {
+    if (!gpu_probed_ && gpu_capable_) {
         // Here rather than in set_enabled(): this is the first point that is
         // guaranteed a current context. -1 survives a query the driver rejects,
         // and choose_gpu_timer reads it as "no counter".
@@ -429,9 +430,30 @@ void FrameTimer::resolve(Record& rec) {
     ++frames_resolved_;
 }
 
-FrameTimer& frame_timer() {
-    static FrameTimer instance;
+FrameTimer& frame_timer_main() {
+    static FrameTimer instance(/*gpu_capable=*/false);
     return instance;
+}
+
+FrameTimer& frame_timer_render() {
+    static FrameTimer instance(/*gpu_capable=*/true);
+    return instance;
+}
+
+namespace {
+thread_local FrameTimer* t_current = nullptr;
+}  // namespace
+
+FrameTimer& frame_timer() {
+    return t_current != nullptr ? *t_current : frame_timer_main();
+}
+
+ScopedCurrentFrameTimer::ScopedCurrentFrameTimer(FrameTimer& t) : prev_(t_current) {
+    t_current = &t;
+}
+
+ScopedCurrentFrameTimer::~ScopedCurrentFrameTimer() {
+    t_current = prev_;
 }
 
 }  // namespace renderer

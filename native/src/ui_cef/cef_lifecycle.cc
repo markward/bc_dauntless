@@ -5,6 +5,7 @@
 #include "cef_client.h"
 #include "cef_composite_pass.h"
 #include "cef_dirty_rects.h"
+#include "cef_paint_buffers.h"
 #include "cef_upload_policy.h"
 
 #include "platform/exe_path.h"
@@ -356,19 +357,49 @@ void pump() {
     // so panels still repaint on change without the blunt full-view force.
 }
 
-void composite_upload() {
-    if (!g_initialized || !g_client) return;
+renderer::CefFrameRef take_frame() {
+    if (!g_initialized || !g_client) return {};
+    const TakenPaint t = g_client->paints().take();
+    renderer::CefFrameRef f;
+    if (t.pixels == nullptr) return f;
+    f.pixels = t.pixels;
+    f.w = t.w;
+    f.h = t.h;
+    f.stride = t.w * 4;
+    f.dirty_full = t.dirty.full();
+    if (!f.dirty_full) {
+        f.dirty.reserve(t.dirty.rects().size());
+        for (const PixelRect& r : t.dirty.rects()) f.dirty.push_back({r.x, r.y, r.w, r.h});
+    }
+    f.generation = t.generation;
+    f.buffer = t.buffer;
+    return f;
+}
+
+void release_frame(int buffer) {
+    // The client outlives every packet that names its buffers: cef_shutdown
+    // waits for the render side first (host_bindings.cc).
+    if (g_client) g_client->paints().release(buffer);
+}
+
+void composite_upload(const renderer::CefFrameRef& frame) {
+    if (!frame.pixels) return;   // no CEF, or nothing painted yet
     ensure_composite_pass();
-    int w = 0, h = 0;
-    const std::uint8_t* pixels = g_client->latest_bitmap(&w, &h);
-    if (!pixels) return;
-    const std::uint64_t gen = g_client->paint_generation();
+    const int w = frame.w, h = frame.h;
+    const std::uint8_t* pixels = frame.pixels;
+    const std::uint64_t gen = frame.generation;
     const bool allocated = g_composite->allocated();
     const bool differs = g_composite->size_differs(w, h);
     if (should_upload(g_upload_mode, allocated, differs, gen, g_uploaded_gen)) {
-        // The rects every paint since the last upload copied into the bitmap;
-        // the rest of the texture already matches it (cef_dirty_rects.h).
-        const DirtyRegion dirty = g_client->take_dirty();
+        // The rects every paint since the previous packet's take copied into
+        // the bitmap; the rest of the texture already matches it
+        // (cef_dirty_rects.h, cef_paint_buffers.h).
+        DirtyRegion dirty;
+        if (frame.dirty_full) {
+            dirty.mark_full();
+        } else {
+            for (const auto& r : frame.dirty) dirty.add(PixelRect{r[0], r[1], r[2], r[3]}, w, h);
+        }
         if (upload_needs_full(g_upload_mode, allocated, differs, dirty)) {
             g_composite->upload(pixels, w, h);
         } else {
@@ -418,9 +449,10 @@ void composite_draw() {
     g_composite->draw();
 }
 
-void composite() {
-    composite_upload();
+void composite(const renderer::CefFrameRef& frame) {
+    composite_upload(frame);
     composite_draw();
+    release_frame(frame.buffer);
 }
 
 void toggle_devtools() {

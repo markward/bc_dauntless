@@ -76,8 +76,9 @@ struct PacketSources {
     //    (the shield submit did it there), then copied;
     //  - each rock field's draw state after main's step; the near band's
     //    output, built by prepare_frame for the frame's space camera, MOVED;
-    //  - the near band's fragments by list slot, copied;
-    //  - request_frame_png's path, taken.
+    //  - the near band's fragments by list slot, copied, and the far
+    //    catalogue's serial;
+    //  - main's frame requests, taken (left empty).
     const renderer::SceneSettings& settings;
     renderer::ShieldRegistry& shields;
     const renderer::minors::MinorField& minor_field;
@@ -88,7 +89,8 @@ struct PacketSources {
     renderer::rockfield::NearOutput& near_out;
     const std::vector<renderer::minors::Fragment>& near_small_frags;
     const std::vector<renderer::minors::Fragment>& near_large_frags;
-    std::string& frame_png_path;
+    std::uint64_t far_catalogue_serial;
+    renderer::FrameRequests& requests;
 };
 
 /// Build packet `serial` from `prepared` and `src`.
@@ -140,13 +142,14 @@ inline std::unique_ptr<renderer::FramePacket> assemble_packet(
     rocks.puffs = src.puff_field.draw_state();
     rocks.near_small_frags = src.near_small_frags;
     rocks.near_large_frags = src.near_large_frags;
+    rocks.far_catalogue_serial = src.far_catalogue_serial;
     for (const auto& [family, frags] : rocks.minors.fragments)
         for (const auto& fr : frags) { hold(fr.lod0); hold(fr.lod1); }
     for (const auto* frags : {&rocks.near_small_frags, &rocks.near_large_frags})
         for (const auto& fr : *frags) { hold(fr.lod0); hold(fr.lod1); }
 
-    pkt->frame_png_path = std::move(src.frame_png_path);
-    src.frame_png_path.clear();
+    pkt->requests = std::move(src.requests);
+    src.requests = {};
 
     auto take = [](auto& feed) {
         auto out = std::move(feed);
