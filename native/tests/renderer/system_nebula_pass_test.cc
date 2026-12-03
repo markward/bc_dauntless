@@ -846,3 +846,43 @@ TEST_F(SystemNebulaPassTest, TurningTheCameraLeavesNoTrailOfTheLastView) {
     EXPECT_LE(worst, 1e-6f * std::max(1.0f, scale))
         << "the frame after the turn still carries the previous view";
 }
+
+// Render thread (spec 6.3, plan Task 6): render() reads what main set through
+// a DrawState the frame packet carries, never the pass's main-side fields.
+TEST_F(SystemNebulaPassTest, DrawStateCarriesWhatMainSet) {
+    renderer::SystemNebulaPass pass;
+    renderer::SystemNebulaDrawState ds = pass.draw_state();
+    EXPECT_FALSE(ds.has_profile);
+    EXPECT_FALSE(ds.has_star);
+    pass.set_profile(band_profile(), renderer::atmosphere::LookParams{});
+    pass.set_star(glm::vec3(1.0f, 2.0f, 3.0f));
+    renderer::GodrayFlash f;
+    f.dir = glm::vec3(0.0f, 1.0f, 0.0f);
+    pass.set_flashes(std::vector<renderer::GodrayFlash>(6, f));
+    renderer::SystemNebulaPass::Dials d = pass.dials();
+    d.lane_size = 1234.0f;
+    pass.set_dials(d);
+    ds = pass.draw_state();
+    EXPECT_TRUE(ds.has_profile);
+    EXPECT_TRUE(ds.has_star);
+    EXPECT_EQ(ds.star, glm::vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_EQ(ds.flashes.size(), 4u) << "capped like set_flashes";
+    EXPECT_EQ(ds.dials.lane_size, 1234.0f);
+    EXPECT_EQ(ds.k_sys, band_profile().k_sys);
+    EXPECT_EQ(ds.cloud_rgb, band_profile().cloud_rgb);
+    EXPECT_EQ(ds.look.g, pass.dials().g);
+
+    // A state with no star draws no haze even though the pass has one.
+    renderer::SystemNebulaDrawState no_star = ds;
+    no_star.has_star = false;
+    renderer::HdrTarget hdr;
+    hdr.resize(32, 32);
+    hdr.bind();
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    scenegraph::Camera cam;
+    const glm::mat4 inv_vp = glm::inverse(cam.proj_matrix() * cam.view_matrix());
+    pass.render(no_star, cam, *pipeline, {}, renderer::Lighting{}, hdr.color_texture(),
+                hdr.depth_texture(), inv_vp, cam.eye, 0.0f);
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+}

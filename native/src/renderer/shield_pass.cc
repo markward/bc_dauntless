@@ -78,9 +78,18 @@ void ShieldPass::submit(const scenegraph::World& world,
                          double now_seconds,
                          const ModelLookup& model_lookup) {
     registry_.tick_all(now_seconds);
+    submit(registry_, world, camera, pipeline, now_seconds, model_lookup);
+}
+
+void ShieldPass::submit(const ShieldRegistry& registry,
+                         const scenegraph::World& world,
+                         const scenegraph::Camera& camera,
+                         Pipeline& pipeline,
+                         double now_seconds,
+                         const ModelLookup& model_lookup) {
 
     bool any_active = false;
-    for (const auto& [id, state] : registry_) {
+    for (const auto& [id, state] : registry) {
         if (state.active_count() > 0) { any_active = true; break; }
     }
     if (!any_active) return;
@@ -115,7 +124,7 @@ void ShieldPass::submit(const scenegraph::World& world,
     // their product capped around 7% however the blend was fixed. They also
     // could never exceed 1.0 and so could never reach the HDR bloom.
 
-    for (const auto& [id, state] : registry_) {
+    for (const auto& [id, state] : registry) {
         if (state.active_count() == 0) continue;
 
         const auto* inst = world.get(id);

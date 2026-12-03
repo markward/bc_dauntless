@@ -1,5 +1,6 @@
 // native/src/renderer/bridge_pass.cc
 #include "renderer/bridge_pass.h"
+#include "renderer/scene_settings.h"
 #include "renderer/alpha_blend.h"
 #include "renderer/blended_draw_scope.h"
 #include "renderer/bridge_light_cull.h"
@@ -1348,6 +1349,22 @@ float BridgePass::highlight_phase() const {
                 std::chrono::steady_clock::now().time_since_epoch()).count();
     }
     return static_cast<float>(t - std::floor(t));
+}
+
+void BridgePass::apply_settings(const BridgeSettings& s) {
+    set_alert_ambient_scale(s.alert_ambient_scale);
+    set_alert_level(s.alert_level);
+    set_ao_settings(ao_settings_for(s.quality));
+    set_ao_tuning(s.ao_tuning);
+    set_debug_view(static_cast<BridgeDebugView>(s.debug_view));
+    set_highlight(s.highlight_model, s.highlight_selected, s.highlight_hover);
+    set_probe_origin(s.probe_origin);
+    set_probe_scales(s.probe_scales);
+    set_wall_time(s.wall_time);
+    set_viewscreen_model(s.viewscreen_model);
+    set_viewscreen_off_texture(s.viewscreen_off_texture);
+    set_viewscreen_brightness(s.viewscreen_brightness);
+    set_pbr_enabled(s.pbr_enabled);
 }
 
 }  // namespace renderer

@@ -75,6 +75,22 @@ struct NebulaDrawPlan {
 NebulaDrawPlan plan_nebula_draws(bool volumetric_setting, bool has_profile,
                                  bool have_volumes, bool have_wake);
 
+/// What SystemNebulaPass::render reads that main sets (render-thread spec
+/// 6.3, plan Task 6): the star, the godray flashes, the dials and the
+/// profile's look and scalars, as a value the frame packet carries. The
+/// profile's tables travel separately, through the pass's pending upload.
+struct SystemNebulaDrawState {
+    bool has_profile = false;
+    bool has_star = false;
+    glm::vec3 star{0.0f};
+    std::vector<GodrayFlash> flashes;
+    SystemNebulaDials dials;
+    atmosphere::LookParams look;
+    float k_sys = 0.0f;
+    glm::vec3 cloud_rgb{0.0f};
+    glm::vec3 star_rgb{0.0f};
+};
+
 class SystemNebulaPass {
 public:
     using Dials = SystemNebulaDials;
@@ -150,8 +166,24 @@ public:
     void set_flashes(const std::vector<GodrayFlash>& flashes);
     int flash_count() const { return static_cast<int>(flashes_.size()); }
 
+    /// Main's side of the pass as the draw reads it (render-thread spec 6.3).
+    SystemNebulaDrawState draw_state() const;
+
     /// Same contract as NebulaVolumetricPass::render. Early-outs (zero GL
-    /// work) when there is neither a profile nor any volume.
+    /// work) when there is neither a profile nor any volume. Reads `ds`
+    /// (the packet's copy) and the pass's GL objects, never main's fields.
+    void render(const SystemNebulaDrawState& ds,
+                const scenegraph::Camera& camera,
+                Pipeline& pipeline,
+                const std::vector<NebulaVolume>& volumes,
+                const Lighting& lighting,
+                std::uint32_t hdr_color_tex,
+                std::uint32_t hdr_depth_tex,
+                const glm::mat4& inv_view_proj,
+                const glm::vec3& eye,
+                float time,
+                const glm::dvec3& render_origin = glm::dvec3(0.0));
+    /// render(draw_state(), ...): one thread, tests.
     void render(const scenegraph::Camera& camera,
                 Pipeline& pipeline,
                 const std::vector<NebulaVolume>& volumes,

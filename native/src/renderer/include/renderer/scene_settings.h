@@ -93,22 +93,6 @@ struct ViewscreenStatic {
     float intensity = 0.0f;
 };
 
-/// SystemNebulaPass's draw-time state (everything render() reads that main
-/// sets): the star, the godray flashes, the dials and the applied profile's
-/// scalars. The profile's tables travel separately, through the pass's
-/// pending upload.
-struct SystemNebulaDrawState {
-    bool has_profile = false;
-    bool has_star = false;
-    glm::vec3 star{0.0f};
-    std::vector<GodrayFlash> flashes;
-    SystemNebulaDials dials;
-    atmosphere::LookParams look;
-    float k_sys = 0.0f;
-    glm::vec3 cloud_rgb{0.0f};
-    glm::vec3 star_rgb{0.0f};
-};
-
 /// The bridge pass's settings (bridge lighting, alert, AO, probes, viewscreen
 /// look, editor overlays). The pass applies them at the start of each draw
 /// (BridgePass::apply_settings).
