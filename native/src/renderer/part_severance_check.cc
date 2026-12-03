@@ -208,7 +208,7 @@ std::vector<SeveredSplit> split_severed_parts(scenegraph::World& world,
     // Nothing changed since the last full check (same damage, same lost
     // parts, same deck break): it would find nothing new.
     const scenegraph::Instance::PartCheckStamp& last = p->part_check;
-    if (last.valid && last.revision == p->hull_damage.revision() &&
+    if (last.valid && last.revision == p->hull_damage.get().revision() &&
         last.severed_parts == p->severed_parts && last.deck_break == deck_break)
         return out;
     // Parts the draw cannot hide are never reported, but they still join the
@@ -237,7 +237,7 @@ std::vector<SeveredSplit> apply_severed_pieces(scenegraph::World& world,
     // re-checked with those parts gone finds nothing new.
     auto stamp = [&] {
         if (scenegraph::Instance* pi = world.get(parent))
-            pi->part_check = {true, pi->hull_damage.revision(), pi->severed_parts, deck_break};
+            pi->part_check = {true, pi->hull_damage.get().revision(), pi->severed_parts, deck_break};
     };
     if (world.get(parent) == nullptr) return out;
     for (const SeveredPiece& sp : pieces) {

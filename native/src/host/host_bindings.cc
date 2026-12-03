@@ -2935,7 +2935,7 @@ static void vent_on_breach_crossing(scenegraph::Instance& inst,
     if (kind != 1u || r.index < 0) return;
     const float breach = dauntless_plating::g_params[16];
     if (!(r.wear_before < breach && breach <= r.wear_after)) return;
-    const auto& rec = inst.hull_damage.records()[static_cast<std::size_t>(r.index)];
+    const auto& rec = inst.hull_damage.get().records()[static_cast<std::size_t>(r.index)];
     inst.breach_events.push(glm::vec3(rest_to_posed * glm::vec4(rec.centre_body, 1.0f)),
                             0.5f * rec.reach,
                             glm::mat3(rest_to_posed) * rec.normal_body,
@@ -4081,7 +4081,7 @@ void hull_damage_add(scenegraph::InstanceId id, const float point[3],
     // into the struck part's REST frame.
     const auto bf = to_body_frame(*inst, pw, nw, radius);
     const WearNode wn = wear_node_for(*inst, bf.point, rest_frame);
-    const auto r = inst->hull_damage.add(
+    const auto r = inst->hull_damage.mutate().add(
         glm::vec3(wn.to_rest * glm::vec4(bf.point, 1.0f)),
         glm::mat3(wn.to_rest) * bf.normal, bf.radius_model, wear,
         static_cast<scenegraph::HullDamageKind>(kind), wn.node);
@@ -4097,7 +4097,7 @@ void hull_damage_add_body(scenegraph::InstanceId id, const float point[3],
     const glm::vec3 pb(point[0], point[1], point[2]);
     const glm::vec3 nb(normal[0], normal[1], normal[2]);
     const WearNode wn = wear_node_for(*inst, pb, rest_frame);
-    const auto r = inst->hull_damage.add(
+    const auto r = inst->hull_damage.mutate().add(
         glm::vec3(wn.to_rest * glm::vec4(pb, 1.0f)), glm::mat3(wn.to_rest) * nb,
         radius_to_model(*inst, radius), wear,
         static_cast<scenegraph::HullDamageKind>(kind), wn.node);
@@ -4134,7 +4134,7 @@ void damage_decal_add(scenegraph::InstanceId id, const float point[3],
     // in model units. s = |world's X column| = the uniform NIF->world
     // scale baked into inst->world.
     const float radius_model = bf.radius_model;
-    inst->decals.add(pb, nb, radius_model, intensity,
+    inst->decals.mutate().add(pb, nb, radius_model, intensity,
                      static_cast<scenegraph::WeaponClass>(weapon_class),
                      time, tb, dent);
 }
@@ -8828,7 +8828,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::list out;
               auto* inst = g_world.get(id);
               if (inst == nullptr) return out;
-              for (const auto& r : inst->hull_damage.records()) {
+              for (const auto& r : inst->hull_damage.get().records()) {
                   if (!r.active) continue;
                   py::dict d;
                   d["centre"] = py::make_tuple(r.centre_body.x, r.centre_body.y,
@@ -8863,7 +8863,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::list out;
               auto* inst = g_world.get(id);
               if (inst == nullptr) return out;
-              for (const auto& dc : inst->decals.slots()) {
+              for (const auto& dc : inst->decals.get().slots()) {
                   if (!dc.active) continue;
                   py::dict d;
                   d["point"] = py::make_tuple(dc.point_body.x, dc.point_body.y,
@@ -8927,7 +8927,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               const renderer::SplitPoll poll = g_severance_jobs.poll(
                   g_world, id, std::move(seg),
                   [](const scenegraph::Instance& i) {
-                      return renderer::plating::build_damage_list(i.hull_damage,
+                      return renderer::plating::build_damage_list(i.hull_damage.get(),
                                                                   dauntless_plating::g_params);
                   },
                   dauntless_plating::g_params[24],
@@ -9324,7 +9324,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](float time) {
               g_decal_game_time = time;
               g_world.for_each_alive([&](scenegraph::Instance& inst) {
-                  inst.decals.tick(time);
+                  scenegraph::tick_decals(inst.decals, time);
                   inst.breach_events.tick(time);
               });
           },

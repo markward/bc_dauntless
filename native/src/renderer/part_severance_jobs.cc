@@ -57,7 +57,7 @@ SplitPoll SeveranceJobs::poll(scenegraph::World& world, scenegraph::InstanceId p
             std::fprintf(stderr, "[severance] check failed\n");
             ok = false;
         }
-        const bool current = ok && p->hull_damage.revision() == job.revision &&
+        const bool current = ok && p->hull_damage.get().revision() == job.revision &&
                              p->severed_parts == job.severed &&
                              job.deck_break == deck_break && job.seg == seg;
         jobs_.erase(it);
@@ -74,14 +74,14 @@ SplitPoll SeveranceJobs::poll(scenegraph::World& world, scenegraph::InstanceId p
     // Nothing changed since the last full check (same damage, same lost
     // parts, same deck break): it would find nothing new.
     const scenegraph::Instance::PartCheckStamp& last = p->part_check;
-    if (last.valid && last.revision == p->hull_damage.revision() &&
+    if (last.valid && last.revision == p->hull_damage.get().revision() &&
         last.severed_parts == p->severed_parts && last.deck_break == deck_break)
         return out;
 
     if (stats != nullptr) ++stats->checks;
     Job job;
     job.seg = seg;
-    job.revision = p->hull_damage.revision();
+    job.revision = p->hull_damage.get().revision();
     job.severed = p->severed_parts;
     job.deck_break = deck_break;
     // Everything the worker reads is captured BY VALUE here.

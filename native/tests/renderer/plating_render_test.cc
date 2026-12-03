@@ -146,8 +146,8 @@ protected:
         auto iid = world.create_instance(
             reinterpret_cast<scenegraph::ModelHandle>(&model));
         world.set_world_transform(iid, glm::mat4(1.0f));
-        world.get(iid)->hull_damage = ring;
-        if (decals != nullptr) world.get(iid)->decals = *decals;
+        world.get(iid)->hull_damage.mutate() = ring;
+        if (decals != nullptr) world.get(iid)->decals.mutate() = *decals;
         if (overrides != nullptr) world.get(iid)->node_overrides = *overrides;
         if (configure) configure(*world.get(iid));
         // far_fade 0: no u_dither_fade use() after draw_model, so the program
@@ -235,7 +235,7 @@ protected:
         for (const Placed& pl : placed) {
             auto iid = world.create_instance(reinterpret_cast<scenegraph::ModelHandle>(&model));
             world.set_world_transform(iid, pl.world);
-            world.get(iid)->hull_damage = pl.ring;
+            world.get(iid)->hull_damage.mutate() = pl.ring;
             world.get(iid)->severed_parts = pl.severed_parts;
             world.get(iid)->shown_parts = pl.shown_parts;
             world.get(iid)->node_overrides = pl.overrides;
@@ -728,7 +728,7 @@ TEST_F(PlatingRenderTest, PlatingListIsBuiltOncePerChange) {
     scenegraph::World world;
     auto iid = world.create_instance(reinterpret_cast<scenegraph::ModelHandle>(quad.get()));
     world.set_world_transform(iid, glm::mat4(1.0f));
-    world.get(iid)->hull_damage = internal_ring({0, 0, 0}, 30.0f, 10.0f);
+    world.get(iid)->hull_damage.mutate() = internal_ring({0, 0, 0}, 30.0f, 10.0f);
     const auto cam = quad_cam();
     renderer::reset_model_radius_cache();
     renderer::FrameSubmitter submitter;
@@ -748,7 +748,7 @@ TEST_F(PlatingRenderTest, PlatingListIsBuiltOncePerChange) {
     frame();
     frame();
     EXPECT_EQ(submitter.plating_list_builds() - b0, 1);
-    world.get(iid)->hull_damage.add({5, 0, 0}, glm::vec3(0.0f), 30.0f, 2.0f,
+    world.get(iid)->hull_damage.mutate().add({5, 0, 0}, glm::vec3(0.0f), 30.0f, 2.0f,
                                     scenegraph::HullDamageKind::Internal);
     frame();
     EXPECT_EQ(submitter.plating_list_builds() - b0, 2);
@@ -765,7 +765,7 @@ TEST_F(PlatingRenderTest, PlatingListRebuildsWhenAParamChanges) {
     scenegraph::World world;
     auto iid = world.create_instance(reinterpret_cast<scenegraph::ModelHandle>(quad.get()));
     world.set_world_transform(iid, glm::mat4(1.0f));
-    world.get(iid)->hull_damage = internal_ring({0, 0, 0}, 30.0f, 10.0f);
+    world.get(iid)->hull_damage.mutate() = internal_ring({0, 0, 0}, 30.0f, 10.0f);
     const auto cam = quad_cam();
     renderer::reset_model_radius_cache();
     renderer::FrameSubmitter submitter;
@@ -1027,8 +1027,8 @@ TEST_F(PlatingRenderTest, ListCachePrunesDestroyedInstances) {
     const auto b = world.create_instance(reinterpret_cast<scenegraph::ModelHandle>(quad.get()));
     world.set_world_transform(a, glm::mat4(1.0f));
     world.set_world_transform(b, glm::translate(glm::mat4(1.0f), glm::vec3(45.0f, 0.0f, 0.0f)));
-    world.get(a)->hull_damage = ring;
-    world.get(b)->hull_damage = ring;
+    world.get(a)->hull_damage.mutate() = ring;
+    world.get(b)->hull_damage.mutate() = ring;
     renderer::reset_model_radius_cache();
     renderer::FrameSubmitter submitter;
     const auto lookup = [](scenegraph::ModelHandle h) -> const assets::Model* {
@@ -1183,7 +1183,7 @@ TEST_F(PlatingRenderTest, PerMeshSubsetsComputedOncePerChange) {
     scenegraph::World world;
     auto iid = world.create_instance(reinterpret_cast<scenegraph::ModelHandle>(model.get()));
     world.set_world_transform(iid, glm::mat4(1.0f));
-    world.get(iid)->hull_damage = left_quad_ring();
+    world.get(iid)->hull_damage.mutate() = left_quad_ring();
     const auto cam = quad_cam();
     renderer::reset_model_radius_cache();
     renderer::FrameSubmitter submitter;
@@ -1225,7 +1225,7 @@ TEST_F(PlatingRenderTest, PerMeshSubsetsComputedOncePerChange) {
     EXPECT_EQ(renderer::plating_mesh_subset_computations() - c1, 0)
         << "nothing changed: the subsets must be reused by every draw and pass";
 
-    world.get(iid)->hull_damage.add({40.0f, 0.0f, 0.0f}, glm::vec3(0.0f), 6.0f, 2.0f,
+    world.get(iid)->hull_damage.mutate().add({40.0f, 0.0f, 0.0f}, glm::vec3(0.0f), 6.0f, 2.0f,
                                     scenegraph::HullDamageKind::Internal);
     frame(all_near_policy());
     frame(all_near_policy());

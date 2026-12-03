@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "scenegraph/breach_events.h"
+#include "scenegraph/cow.h"
 #include "scenegraph/damage_decals.h"
 #include "scenegraph/hull_damage.h"
 
@@ -242,12 +243,15 @@ struct Instance {
     SkeletalAnim anim;
 
     /// Per-instance persistent damage decals (object space, body frame).
-    /// Runtime VFX state only — never serialized to saves.
-    DamageDecalRing decals;
+    /// Runtime VFX state only — never serialized to saves. Copy-on-write
+    /// (cow.h): read with .get(), write with .mutate(); a frame packet's
+    /// world snapshot shares the block until main next writes it.
+    Cow<DamageDecalRing> decals;
 
     /// Per-instance layered hull damage (plating wear + holes, body frame).
     /// Merge-not-evict; runtime VFX only — never serialized to saves.
-    HullDamageStore hull_damage;
+    /// Copy-on-write like `decals`.
+    Cow<HullDamageStore> hull_damage;
 
     /// Structure parts (renderer::structure_parts_for indices) that have
     /// broken off this hull: bit i hides part i in the plating draw and its

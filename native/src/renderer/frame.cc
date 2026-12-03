@@ -1592,7 +1592,7 @@ void FrameSubmitter::submit_opaque(const scenegraph::World& world,
             select_instance_dynamic_lights(inst, m, dyn_lights, lights);
         if (m) draw_model(*m, inst.world, shader, pipeline.skinned_shader(),
                           white, black, rim_strength,
-                          inst.decals, inst.glow_regions, decal_time,
+                          inst.decals.get(), inst.glow_regions, decal_time,
                           inst.emissive_scale, palette,
                           lights, light_count,
                           &inst.node_overrides,
@@ -1606,7 +1606,7 @@ void FrameSubmitter::submit_opaque(const scenegraph::World& world,
                 BlendedDrawScope scope;
                 draw_model(*m, inst.world, shader, pipeline.skinned_shader(),
                            white, black, rim_strength,
-                           inst.decals, inst.glow_regions, decal_time,
+                           inst.decals.get(), inst.glow_regions, decal_time,
                            inst.emissive_scale, palette,
                            lights, light_count,
                            &inst.node_overrides,
@@ -1805,7 +1805,7 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
                                  (inst.severed_parts != 0 || inst.shown_parts != 0);
         if (m && !is_detail_draw &&
             ((dauntless_plating::g_params[0] > 0.5f &&
-              (inst.hull_damage.count() > 0 || force_plating)) ||
+              (inst.hull_damage.get().count() > 0 || force_plating)) ||
              part_hiding)) {
             plating_entry = &plating_entry_for(inst);
             plating_list = &plating_entry->list;
@@ -1885,7 +1885,7 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
         }
         if (m) draw_model(*m, inst.world, *static_shader, pipeline.skinned_shader(),
                           white, black, rim_strength,
-                          inst.decals, inst.glow_regions, decal_time,
+                          inst.decals.get(), inst.glow_regions, decal_time,
                           inst.emissive_scale, palette,
                           lights, light_count,
                           &inst.node_overrides,
@@ -1953,12 +1953,12 @@ FrameSubmitter::PlatingListCacheEntry& FrameSubmitter::plating_entry_for(
         const scenegraph::Instance& inst) {
     PlatingListCacheEntry& e = plating_list_cache_[inst.id];
     const float* params = dauntless_plating::g_params;
-    const bool same = e.valid && e.revision == inst.hull_damage.revision() &&
+    const bool same = e.valid && e.revision == inst.hull_damage.get().revision() &&
                       std::equal(e.params.begin(), e.params.end(), params);
     if (!same) {
-        e.list = plating::build_damage_list(inst.hull_damage, params);
+        e.list = plating::build_damage_list(inst.hull_damage.get(), params);
         e.deck_break = plating::deck_break_subset(e.list, params);
-        e.revision = inst.hull_damage.revision();
+        e.revision = inst.hull_damage.get().revision();
         std::copy(params, params + plating::kParamCount, e.params.begin());
         e.valid = true;
         e.subsets_valid = false;
@@ -2042,7 +2042,7 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
         // Rocks are marked too: their interior draw is the crater (the
         // interior pass's rock mode), not decks and rooms.
         const assets::Model* m = lookup(inst.model_handle);
-        if (!m || inst.hull_damage.count() == 0) return;
+        if (!m || inst.hull_damage.get().count() == 0) return;
         // Far hulls (InteriorPolicy) take no marking and no interior: their
         // holes were painted by the plating draw (wreckage, or rock).
         const ModelBounds& bounds = model_bounds(inst.model_handle, *m);
@@ -2212,7 +2212,7 @@ void FrameSubmitter::submit_opaque_instance(const scenegraph::World& world,
         select_instance_dynamic_lights(*inst, m, dyn_lights, lights);
     draw_model(*m, inst->world, shader, pipeline.skinned_shader(),
                white, black, rim_strength,
-               inst->decals, inst->glow_regions, decal_time,
+               inst->decals.get(), inst->glow_regions, decal_time,
                inst->emissive_scale, palette,
                lights, light_count,
                &inst->node_overrides,
@@ -2225,7 +2225,7 @@ void FrameSubmitter::submit_opaque_instance(const scenegraph::World& world,
             BlendedDrawScope scope;
             draw_model(*m, inst->world, shader, pipeline.skinned_shader(),
                        white, black, rim_strength,
-                       inst->decals, inst->glow_regions, decal_time,
+                       inst->decals.get(), inst->glow_regions, decal_time,
                        inst->emissive_scale, palette,
                        lights, light_count,
                        &inst->node_overrides,

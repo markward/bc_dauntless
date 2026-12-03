@@ -53,6 +53,14 @@ public:
     void set_officer_face(InstanceId id, int slot_a, int slot_b, float mix);
     void set_officer_jaw(InstanceId id, float openness);
 
+    /// The draw's copy of the scene (render-thread spec 6.3): every slot,
+    /// alive or not, with its generation, plus the free list and the render
+    /// origin, so ids resolve in the copy exactly as here. Each instance's
+    /// `anim` (the skeletal evaluation state) is left default: the draw reads
+    /// only bone_palette. `hull_damage` and `decals` are Cow members, so the
+    /// copy shares those blocks until this world next writes one.
+    World snapshot_for_draw() const;
+
     bool is_valid(InstanceId id) const noexcept;
     Instance* get(InstanceId id) noexcept;
     const Instance* get(InstanceId id) const noexcept;
