@@ -41,6 +41,28 @@ it sits:
   "builders", rows]``, whose rows hold ``[type, message]`` (or None) at
   ``[2]``.
 
+An engine LOG line or swallow site label is compared by its TAG (slice
+5W; Mark's ruling 2026-12-02, "same rule"): its leading ``[name]``, else
+its door, else nothing (:func:`log_tag`); the wording after it is not
+compared (the focused tests pin it). :func:`comparable_doc` reduces:
+
+* a swallow row's site label (the C log's TEST-ONLY observer, each
+  family's row): ``["swallow", label, type, ...]`` (rock_plan, sensor),
+  ``["swallowed", label, type]`` (debris_ghost, hit_present), ``[tick,
+  "swallowed", label, type]`` (damage_queue), ``[tick, "swallowed", None,
+  label, type, digests]`` (death_schedule) and ``["cond_fail", label,
+  type, message]`` (tick_queue); the type and a planted message exactly;
+* a captured log held as a tagged string, ``["str", "[name] ..."]``
+  (fire_glue's no-fire line): each line by its tag, the line count
+  exactly.
+
+The rock probes' logged swallows in the p2 files are reduced by their test
+(tests/helpers/p2_damage_scenes.py ``comparable_logs``). Two families stay
+exact under the STOP rule (two different lines in one case told apart only
+after the tag): the event bus's ``["stderr", text]`` rows (``[events]
+broadcast handler %r raised for event type %s``) and the defensive
+cloak's ``[cloak] <ship> -> <verb>`` lines (environment_step).
+
 A record whose place alone says it is an error (a test's own
 ``[type, message]`` answer: :func:`comparable_pair`; a message stored with
 no type: :func:`door`) is reduced by its test. Nothing else is touched:
@@ -69,6 +91,20 @@ def door(message):
         return None
     head = message.split(": ", 1)[0]
     return head if DOOR.fullmatch(head) else None
+
+
+#: A log line's bracket tag: ``[events]``, ``[native-combat]``.
+TAG = re.compile(r"\[[A-Za-z_][A-Za-z0-9_.\-]*\]")
+
+
+def log_tag(line):
+    """A stored engine log line's or swallow site label's tag: its leading
+    bracket name (:data:`TAG`), else its :func:`door`, else None. The
+    wording after it is not compared."""
+    if not isinstance(line, str):
+        return None
+    m = TAG.match(line)
+    return m.group(0) if m else door(line)
 
 
 def _is_raise(outcome) -> bool:
@@ -128,13 +164,46 @@ def _with(v, at, new):
     return type(v)(out)
 
 
+#: A swallow row's heads (the swallow observer's row in each family).
+SWALLOW_HEADS = frozenset(("swallow", "swallowed", "cond_fail"))
+
+
+def _swallow_label_at(doc):
+    """The index of a swallow row's site label (a str, followed by the
+    exception type's name or None), or None when `doc` is no swallow row:
+    ``[head, label, type, ...]``, ``[tick, "swallowed", label, type]`` or
+    ``[tick, "swallowed", None, label, type, digests]``."""
+    n = len(doc)
+    if n >= 3 and isinstance(doc[0], str) and doc[0] in SWALLOW_HEADS:
+        at = 1
+    elif n == 4 and isinstance(doc[0], int) and doc[1] == "swallowed":
+        at = 2
+    elif (n == 6 and isinstance(doc[0], int) and doc[1] == "swallowed"
+          and doc[2] is None):
+        at = 3
+    else:
+        return None
+    return at if isinstance(doc[at], str) and _msg(doc[at + 1]) else None
+
+
+def _is_captured_log(doc) -> bool:
+    return (_is_tagged(doc) and isinstance(doc[1], str)
+            and TAG.match(doc[1]) is not None)
+
+
 def _reduced(doc):
-    """`doc` reduced as one stored-error record, or None when it is not
-    one (its parts are then walked by :func:`comparable_doc`)."""
+    """`doc` reduced as one stored-error record, swallow row or captured
+    log, or None when it is not one (its parts are then walked by
+    :func:`comparable_doc`)."""
     if _is_raise(doc):
         return comparable(doc)
     n = len(doc)
     head = doc[0] if n else None
+    at = _swallow_label_at(doc)
+    if at is not None:
+        return _with(doc, at, log_tag(doc[at]))
+    if _is_captured_log(doc):
+        return type(doc)(("str", [log_tag(x) for x in doc[1].split("\n")]))
     if n == 5 and head == "result" and _is_raise(doc[2:]):
         return type(doc)(list(doc[:2]) + list(comparable(doc[2:])))
     if n >= 3 and head == "raise" and _is_type(doc[1]) and _msg(doc[2]):

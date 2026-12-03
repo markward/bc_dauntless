@@ -24,6 +24,7 @@ import pytest
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import tick_queue_diff as diff
+from tests.helpers import vector_outcome as vo
 from tests.unit.test_tick_queue_differential import _REQUIRED
 
 _FILE = Path(__file__).resolve().parents[1] / "fixtures" / "tick_queue_vectors.json"
@@ -66,12 +67,19 @@ def _record(live):
     _FILE.write_text(json.dumps(out, separators=(",", ":")) + "\n")
 
 
+def _replayed(vec, impl):
+    """`vec`'s stored trace and today's, each with a ``cond_fail`` row's
+    site label by its tag (tests/helpers/vector_outcome.py, slice 5W); its
+    planted message and everything else exactly."""
+    return tuple(vo.comparable_doc(t) for t in diff.replay_vector(vec, impl))
+
+
 def test_live_engine_replays_every_vector(live):
     if cv.recording(_FILE):
         _record(live)
         return
     for vec in _load()["vectors"]:
-        expected, actual = diff.replay_vector(vec, live)
+        expected, actual = _replayed(vec, live)
         where = diff.first_difference(expected, actual)
         assert where is None, "seed %d: %s" % (vec["seed"], where)
 
@@ -87,7 +95,7 @@ def test_a_replay_does_not_depend_on_the_event_type_counter(monkeypatch):
     impl = diff.LiveImpl(monkeypatch)
     try:
         vec = _load()["vectors"][0]
-        expected, actual = diff.replay_vector(vec, impl)
+        expected, actual = _replayed(vec, impl)
         assert diff.first_difference(expected, actual) is None
     finally:
         impl.clear_all()

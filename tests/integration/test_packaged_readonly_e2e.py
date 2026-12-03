@@ -76,19 +76,20 @@ mgr._current_mission_module = lambda: "Maelstrom.Episode1.E1M1"
 result["save_mission_state"] = mgr.SaveMissionState()
 result["load_missing"] = mgr.LoadFromFile("saves//Missing-E1M1Nothing.BCS")
 
-from engine.ui import icon_tracer, weapon_icons, damage_icons
-for mod, sub in ((weapon_icons, "weapons"), (damage_icons, "damage")):
-    if not icon_tracer._potrace_available():
-        result["skipped"].append(sub + ": potrace not installed")
-        continue
-    num = sorted(mod.ICON_REGISTRY)[0]
-    spec = mod.ICON_REGISTRY[num]
-    if not os.path.isfile(str(mod._game_icon_file(os.path.splitext(spec.tga)[0]))):
-        result["skipped"].append(sub + ": source TGA %s not found" % spec.tga)
-        continue
-    mod._CURATED_DIR = os.path.join(install, "no-curated-svgs")
-    mod.reset_cache()
-    result[sub + "_icon"] = [num, mod.icon_svg_for_num(num) is not None]
+from engine.ui import icon_tracer, weapon_icons
+if not icon_tracer._potrace_available():
+    result["skipped"].append("weapons: potrace not installed")
+else:
+    num = sorted(weapon_icons.ICON_REGISTRY)[0]
+    spec = weapon_icons.ICON_REGISTRY[num]
+    tga = weapon_icons._game_icon_file(os.path.splitext(spec.tga)[0])
+    if not os.path.isfile(str(tga)):
+        result["skipped"].append("weapons: source TGA %s not found" % spec.tga)
+    else:
+        weapon_icons._CURATED_DIR = os.path.join(install, "no-curated-svgs")
+        weapon_icons.reset_cache()
+        result["weapons_icon"] = [
+            num, weapon_icons.icon_svg_for_num(num) is not None]
 
 from engine.core import stub_telemetry
 stub_telemetry.persist_run()
@@ -175,11 +176,10 @@ def test_packaged_build_writes_only_to_user_folders(tmp_path):
             == dirs["cache"] / "structure_parts")
     assert Path(result["mods_root"]) == dirs["mods"]
 
-    for sub in ("weapons", "damage"):
-        if sub + "_icon" in result:
-            num, ok = result[sub + "_icon"]
-            assert ok
-            assert (dirs["cache"] / "icons" / sub / ("%d.svg" % num)).is_file()
+    if "weapons_icon" in result:
+        num, ok = result["weapons_icon"]
+        assert ok
+        assert (dirs["cache"] / "icons" / "weapons" / ("%d.svg" % num)).is_file()
 
     # Nothing outside the temp home and the (read-only) install was written.
     stray = [p for p in tmp_path.rglob("*")

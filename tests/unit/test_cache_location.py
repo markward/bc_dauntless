@@ -8,7 +8,7 @@ import struct
 import pytest
 
 from engine import dev_mode, paths
-from engine.ui import damage_icons, icon_tracer, ship_icons, weapon_icons
+from engine.ui import icon_tracer, ship_icons, weapon_icons
 
 potrace_required = pytest.mark.skipif(
     not icon_tracer._potrace_available(),
@@ -26,24 +26,22 @@ def _tga(w: int, h: int) -> bytes:
 
 
 @potrace_required
-@pytest.mark.parametrize("mod,sub", [(weapon_icons, "weapons"),
-                                     (damage_icons, "damage")])
-def test_weapon_and_damage_traces_land_in_cache_dir(monkeypatch, tmp_path, mod, sub):
+def test_weapon_traces_land_in_cache_dir(monkeypatch, tmp_path):
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
     tga = tmp_path / "Synth.tga"
     tga.write_bytes(_tga(8, 8))
-    monkeypatch.setattr(mod, "ICON_REGISTRY",
+    monkeypatch.setattr(weapon_icons, "ICON_REGISTRY",
                         {999: icon_tracer.IconSpec(tga="Synth.tga", x=0, y=0, w=8, h=8)})
-    monkeypatch.setattr(mod, "_game_icon_file", lambda stem: tga)
-    monkeypatch.setattr(mod, "_CURATED_DIR", str(tmp_path / "no_curated"))
-    mod.reset_cache()
+    monkeypatch.setattr(weapon_icons, "_game_icon_file", lambda stem: tga)
+    monkeypatch.setattr(weapon_icons, "_CURATED_DIR", str(tmp_path / "no_curated"))
+    weapon_icons.reset_cache()
 
-    svg = mod.icon_svg_for_num(999)
+    svg = weapon_icons.icon_svg_for_num(999)
 
     assert svg is not None
-    expected = paths.cache_dir() / "icons" / sub / "999.svg"
+    expected = paths.cache_dir() / "icons" / "weapons" / "999.svg"
     assert expected.is_file()
-    mod.reset_cache()
+    weapon_icons.reset_cache()
 
 
 def test_ship_icon_png_written_only_in_dev_mode(monkeypatch, tmp_path):
@@ -103,7 +101,6 @@ def test_icon_trace_write_failure_is_reported(monkeypatch, tmp_path, capsys):
 
 @pytest.mark.parametrize("mod,call", [
     (weapon_icons, lambda m, d: m.trace_atlas(None, {}, d)),
-    (damage_icons, lambda m, d: m.trace_all()),
 ])
 def test_unwritable_cache_dir_is_reported(monkeypatch, tmp_path, capsys, mod, call):
     paths._reset_write_failure_reports()

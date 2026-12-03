@@ -203,7 +203,7 @@ def _hx(p):
 
 def _mounted(ship):
     """The ship's subsystems with an authored mount (what
-    authored_mount_subsystem scans). ShipClass has no
+    _h.severance_authored_mount_subsystem scans). ShipClass has no
     GetNumChildSubsystems: the TGObject stub would make the list empty."""
     from engine.appc.part_severance import _mounted_subsystems
     subs = [sub for sub, _ in _mounted_subsystems(ship)]
@@ -214,14 +214,14 @@ def _mounted(ship):
 def _attribute(t, target):
     """Attribute the shot's aim offset to its mount, as the first steer of
     a (target, offset) does (`_mount_key` = (target, x, y, z, the mount
-    part_severance.authored_mount_subsystem finds there)); an offset that
+    _h.severance_authored_mount_subsystem finds there)); an offset that
     is no point attributes nothing."""
-    from engine.appc.part_severance import authored_mount_subsystem
     o = _sm.get(t, '_target_offset', None)
     if not isinstance(o, TGPoint3):
         return
-    _sm.put(t, _mount_key=(target, o.x, o.y, o.z, authored_mount_subsystem(
-        target, (o.x, o.y, o.z))))
+    _sm.put(t, _mount_key=(target, o.x, o.y, o.z,
+                           _h.severance_authored_mount_subsystem(
+                               target, (o.x, o.y, o.z))))
 
 
 def _rand_vec(rng, scale=1.0):

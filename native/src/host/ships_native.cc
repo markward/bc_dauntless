@@ -38,7 +38,6 @@ namespace {
 
 namespace cb = dauntless::combat;
 namespace mt = dauntless::host::method_table;
-namespace so = dauntless::host::store_offmain;
 using Row = cb::ObjectRow;
 
 // ── A strong reference ─────────────────────────────────────────────────────
@@ -1376,6 +1375,53 @@ int write_slot(PyObject* ship, int i, PyObject* value) {
     return slot_write(ship, static_cast<Slot>(i), value, kSlotGetters[i]);
 }
 
+namespace {
+
+// subsystem_belongs_to's "no" for an Exception (the deleted
+// _subsystem_belongs_to's `except Exception: return False`): 0, else -1
+// with the error kept.
+int exception_reads_no() {
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+    PyErr_Clear();
+    return 0;
+}
+
+// `sub in target.GetSubsystems()` for a parentless `sub` (THE LOCK-OWNERSHIP
+// RULE, ships_native.h). 1, 0, or -1.
+int slot_holds(PyObject* sub, PyObject* target, bool ask_other) {
+    if (real_ship(target)) {
+        // GetSubsystems' list: every slot read, then the Nones left out.
+        Ref values[kNumSlots];
+        for (int i = 0; i < kNumSlots; ++i) {
+            values[i].reset(slot_of(target, i));
+            if (!values[i]) return exception_reads_no();
+        }
+        for (const Ref& v : values) {
+            if (v.get() == Py_None) continue;
+            const int eq = PyObject_RichCompareBool(v.get(), sub, Py_EQ);
+            if (eq < 0) return exception_reads_no();
+            if (eq == 1) return 1;
+        }
+        return 0;
+    }
+    if (!ask_other) return 0;
+    static PyObject* const get_subsystems = PyUnicode_InternFromString("GetSubsystems");
+    if (get_subsystems == nullptr) return -1;
+    Ref subs(PyObject_CallMethodNoArgs(target, get_subsystems));
+    if (!subs) return exception_reads_no();
+    const int in = PySequence_Contains(subs.get(), sub);
+    return in < 0 ? exception_reads_no() : in;
+}
+
+}  // namespace
+
+int subsystem_belongs_to(PyObject* sub, PyObject* target, bool ask_other) {
+    Ref owner(subsystems::get_parent_ship(sub, nullptr));
+    if (!owner) return -1;
+    if (owner.get() != Py_None) return owner.get() == target ? 1 : 0;
+    return slot_holds(sub, target, ask_other);
+}
+
 int install(PyObject* module) {
     for (int s = 0; s < kSlotCount; ++s) {
         if ((n.slot_name[s] = intern(kSlots[s].attr)) == nullptr) return -1;
@@ -1890,22 +1936,17 @@ int clear_manual(PyObject* self, const char* method) {
     return dict_set(self, n.manual_offset, nullptr);
 }
 
-// The ship a lock is on: a ShipSubsystem's GetParentShip (its C function:
-// the field, else the climb), by its REAL type; None for anything else (no
-// ship to keep it on). NEW, or nullptr.
-PyObject* lock_owner(PyObject* lock) {
-    if (subsystems::is_subsystem(lock)) return subsystems::get_parent_ship(lock, nullptr);
-    Py_RETURN_NONE;
-}
-
 // A change of target to a ship drops a subsystem lock that is not on it
 // (SetTargetSubsystem(None), the target list's ship-click clear): the SDK's
 // keyboard retargets (CycleTarget, TargetNearest, TargetNextEnemy) and
 // missions call only SetTarget, and a lock left on the old ship would aim
 // the beams (K2's lock is ship-wide), the reticle and GetTargetOffsetTG at
-// it. A lock already on the new target is kept. SetTarget(None) keeps it:
-// the player's reconcile_subsystem_lock drops a lock with no target, and a
-// later target that is not its ship drops it here. 0, or -1.
+// it. A lock already on the new target is kept: THE LOCK-OWNERSHIP RULE
+// (subsystem_belongs_to, by the lock's REAL type), a target that is no
+// ShipClass never asked GetSubsystems() (a parentless lock is not its); a
+// lock that is no ShipSubsystem has no ship to be kept on. SetTarget(None)
+// keeps it: the player's reconcile_subsystem_lock drops a lock with no
+// target, and a later target that is not its ship drops it here. 0, or -1.
 int drop_foreign_lock(PyObject* self, PyObject* target) {
     if (target == Py_None) return 0;
     const Row* r = rrow(self, "SetTarget");
@@ -1913,9 +1954,11 @@ int drop_foreign_lock(PyObject* self, PyObject* target) {
     Ref lock(ref_read(self, r->_target_subsystem, n.target_subsystem_keep));
     if (!lock) return -1;
     if (lock.get() == Py_None) return 0;
-    Ref owner(lock_owner(lock.get()));
-    if (!owner) return -1;
-    if (owner.get() == target) return 0;
+    if (subsystems::is_subsystem(lock.get())) {
+        const int on = subsystem_belongs_to(lock.get(), target, false);
+        if (on < 0) return -1;
+        if (on == 1) return 0;
+    }
     Ref done(set_target_subsystem(self, Py_None));
     return done ? 0 : -1;
 }

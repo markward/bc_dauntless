@@ -117,8 +117,8 @@ void install(py::module_& m) {
                                                       offset);
               },
               py::arg("target"), py::arg("offset"),
-              "part_severance.authored_mount_subsystem: the subsystem "
-              "handle, -1 (None) or -2 (the mirror cannot tell).");
+              "The kernel's authored_mount_subsystem (part_pose.cc): the "
+              "subsystem handle, -1 (None) or -2 (the mirror cannot tell).");
         m.def("combat_test_mount_position",
               [](std::int64_t sub, std::int64_t ship) {
                   return vec(cb::subsystem_world_position(cb::mirror(), sub,

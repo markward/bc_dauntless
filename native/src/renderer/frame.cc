@@ -520,8 +520,8 @@ const std::vector<Aabb>& model_mesh_boxes(scenegraph::ModelHandle handle,
 // Task 10 wires a real caller). Instance world center = the world matrix's
 // translation column; bounding radius = the per-model cache (model-local
 // units) × the instance's uniform world scale, recovered from the world
-// matrix's column-0 length (same recovery shield_pass.cc uses for
-// SHIP_SCALE — BC models are uniform-scale).
+// matrix's column-0 length (the same recovery shield_pass.cc uses — BC
+// models are uniform-scale).
 int select_instance_dynamic_lights(
     const scenegraph::Instance& inst, const assets::Model* model,
     const std::vector<DynamicLightDescriptor>* lights,

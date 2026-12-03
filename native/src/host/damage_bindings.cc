@@ -289,7 +289,7 @@ namespace {
 // _dmg_handle(o, kind): app_rows.h.
 using dauntless::host::dmg_fast_handle;
 
-// _dmg_held(o): 1 with `*h` (-1 None, the row handle `o` carries, -2
+// An H operand's handle: 1 with `*h` (-1 None, the row handle `o` carries, -2
 // unnamed: no row). Always decided here since the handle lives in the
 // native base (native_base.h).
 int dmg_fast_held(PyObject* o, std::int64_t* h) {

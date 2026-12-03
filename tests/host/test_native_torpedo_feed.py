@@ -513,7 +513,10 @@ def test_skip_counts_reach_the_profiler_line(torpedo_scene, monkeypatch):
     assert nc.beam_feed_counts()["native"] == 0
 
 
-def test_the_skip_reason_lists_are_the_bindings_plus_the_python_ones():
+def test_the_skip_name_lists_are_the_combat_reasons_then_the_feeds_own():
+    """Each feed's skip names: the combat library's skip reasons
+    (combat_feed_skip_reasons, enum order), then the reasons the host feed
+    counts itself (render_feeds.cc beam() / torp())."""
     native = _h.combat_feed_skip_reasons()
     assert tuple(_h.combat_beam_skip_names()) == tuple(native["beam"]) + (
         "view_row",)

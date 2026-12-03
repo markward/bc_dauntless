@@ -332,3 +332,14 @@ def test_the_set_less_warning_is_once_per_reset():
         death.reset()
         death.begin(_make(App.GENUS_ASTEROID))
     assert logged.count("set-less dying rock: no breakup") == 2
+
+
+def test_a_swallowed_break_up_or_death_script_logs_its_site(monkeypatch):
+    """The site labels a rock death's swallows log, which the vectors
+    compare by tag only (tests/helpers/vector_outcome.py, slice 5W): the
+    break-up's and the death script's (named by its script)."""
+    rows = _trace(monkeypatch, _breakup_raises)
+    assert ("swallow", "rock breakup", "ValueError", "breakup boom") in rows
+    rows = _trace(monkeypatch, _script_scene(_raises))
+    assert ("swallow", "run death script %s._death_script" % __name__,
+            "RuntimeError", "script boom") in rows

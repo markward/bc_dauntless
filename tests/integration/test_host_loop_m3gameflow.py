@@ -23,7 +23,7 @@ pytest.importorskip("_dauntless_host")
 
 # Probe the BC game install. The bridge interior NIF
 # ("data/Models/Sets/DBridge/Dbridge.NIF") is loaded by the SDK path during
-# mission load (host_loop.realize_set via realize_all_sets) — a missing file there would
+# mission load (host_loop.realize_set via _realize_bridge) — a missing file there would
 # surface as a renderer-side RuntimeError. Skip rather than fail in
 # environments without BC assets.
 _BRIDGE_NIF = (

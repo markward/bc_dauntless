@@ -598,3 +598,148 @@ def test_beam_answers_takes_a_test_s_own_compare():
                 [["ValueError", case[0][1]]] + case[1:]):
         with pytest.raises(AssertionError):
             bv.answers("sensor", SENSOR_PAIR, bad, compare=pair_first)
+
+
+# ── engine log lines and swallow site labels: by their tag (slice 5W) ────────
+#
+# A stored engine log line or swallow site label compares by its leading tag
+# (``[name]``, else its door); the wording after it is free. Planted text
+# (a harness raise's message, a rock's name) stays exact, and so do the two
+# families the STOP rule left exact: the event bus's ``["stderr", text]``
+# rows and the defensive cloak's ``[cloak]`` lines.
+
+NO_ROW = ("[native-combat] fire control: a weapon system with no mirror row "
+          "-- does not fire (no_fire no_row)")
+BUS_LINE = ("[events] broadcast handler 'Owner.m0' raised for event type "
+            "1001 — continuing")
+
+
+@pytest.mark.parametrize("line, tag", [
+    (NO_ROW, "[native-combat]"),
+    (BUS_LINE, "[events]"),
+    ("hull_breakup.after_wear", "hull_breakup.after_wear"),
+    ("sensor_contacts._unknown_by_medium",
+     "sensor_contacts._unknown_by_medium"),
+    ("ShipClass.is_arriving: the ship has no native record",
+     "ShipClass.is_arriving"),
+    ("rock breakup", None),
+    ("set-less dying rock: no breakup", None),
+    ("SetAI on a rock ignored", None),
+    ("", None),
+    (None, None),
+])
+def test_a_log_line_s_tag_is_its_bracket_name_else_its_door(line, tag):
+    assert vo.log_tag(line) == tag
+
+
+@pytest.mark.parametrize("row, want", [
+    # rock_plan / sensor: the planted message and the type stay exact.
+    (["swallow", "rock breakup", "ValueError", "breakup boom"],
+     ["swallow", None, "ValueError", "breakup boom"]),
+    (["swallow", "set-less dying rock: no breakup", "RuntimeError", "Test"],
+     ["swallow", None, "RuntimeError", "Test"]),
+    (["swallow", "sensor_contacts._unknown_by_medium", "ValueError"],
+     ["swallow", "sensor_contacts._unknown_by_medium", "ValueError"]),
+    # debris_ghost / hit_present.
+    (["swallowed", "rock ghost separation", "RuntimeError"],
+     ["swallowed", None, "RuntimeError"]),
+    # damage_queue: [tick, "swallowed", context, type].
+    ([1, "swallowed", "hull_breakup.after_wear", "RuntimeError"],
+     [1, "swallowed", "hull_breakup.after_wear", "RuntimeError"]),
+    # death_schedule: [tick, "swallowed", label, context, type, digests].
+    ([5, "swallowed", None, "death cascade blast", "HarnessRaise", "aa/bb"],
+     [5, "swallowed", None, None, "HarnessRaise", "aa/bb"]),
+    # tick_queue: its planted message stays exact.
+    (["cond_fail", "AI add activation event", "QueueRaise", "planted 9"],
+     ["cond_fail", None, "QueueRaise", "planted 9"]),
+    (("swallow", "rock breakup", "ValueError", "breakup boom"),
+     ("swallow", None, "ValueError", "breakup boom")),
+])
+def test_a_swallow_row_compares_its_site_label_by_its_tag(row, want):
+    assert vo.comparable_doc(row) == want
+    assert type(vo.comparable_doc(row)) is type(row)
+
+
+def test_a_swallow_row_with_another_tag_or_type_compares_unequal():
+    row = ["swallow", "rock breakup", "ValueError", "breakup boom"]
+    assert _same(row, ["swallow", "a reworded label", "ValueError",
+                       "breakup boom"])
+    for bad in (["swallow", "rocks.breakup", "ValueError", "breakup boom"],
+                ["swallow", "[rocks] breakup", "ValueError", "breakup boom"],
+                ["swallow", "rock breakup", "KeyError", "breakup boom"],
+                ["swallow", "rock breakup", "ValueError", "breakup bang"]):
+        assert not _same(row, bad), bad
+
+
+def test_a_captured_log_compares_each_line_by_its_tag():
+    """fire_glue's captured stderr (a tagged ``["str", text]``): each line
+    by its tag, the line count exactly."""
+    text = NO_ROW + "\n"
+    want = ["str", ["[native-combat]", None]]
+    assert vo.comparable_doc(["str", text]) == want
+    assert _same(["str", text], ["str", "[native-combat] reworded\n"])
+    for bad in ("[combat] " + NO_ROW[16:] + "\n", NO_ROW + "\n" + NO_ROW,
+                NO_ROW):
+        assert not _same(["str", text], ["str", bad]), bad
+
+
+@pytest.mark.parametrize("doc", [
+    # The STOPped families: their log lines stay exact.
+    ["stderr", BUS_LINE + "\nTraceback (most recent call last):\n"],
+    "[cloak] S3 -> decloaking\n[cloak] S3 -> re-engaging (repaired 70%)\n",
+    [[], "[cloak] S2_2 -> cloaking\n", []],
+    # A tagged string that is no captured log, and effect_drain's planted
+    # logged row.
+    ["str", "Galaxy/Phasers"],
+    ["logged", "LOOP_STOP", "DrainRaise", "armed raise 6"],
+    ["swallow"],
+    ["swallow", 3, "ValueError"],
+])
+def test_the_stopped_families_and_other_rows_stay_exact(doc):
+    assert vo.comparable_doc(doc) == doc
+
+
+def test_a_whole_file_compare_takes_a_compare_form(tmp_path):
+    """contract_vectors.compare (the p2 files' whole-text drift test):
+    `form`, applied to both sides, decides; without it, the full text."""
+    target = tmp_path / "selftest_vectors.json.gz"
+    cv.write(target, {"rows": [["swallow", "rock breakup", "ValueError"]]})
+    retold = {"rows": [["swallow", "a reworded label", "ValueError"]]}
+    cv.compare(target, retold, form=vo.comparable_doc)
+    with pytest.raises(AssertionError):
+        cv.compare(target, retold)
+    with pytest.raises(AssertionError):
+        cv.compare(target, {"rows": [["swallow", "rock breakup",
+                                      "KeyError"]]},
+                   form=vo.comparable_doc)
+
+
+def test_the_rock_probes_logged_swallows_compare_by_their_tag():
+    """p2_rocks / p2_set_doors_behaviour: rock_behaviour's ``logged`` list
+    (a dict entry, or a pair once encoded) and _rocks_flags' rows (``[what,
+    result, [[label, type, message], ...], GetAI]``) by each label's tag;
+    the type, the rock's name and everything else exactly."""
+    from tests.helpers import p2_damage_scenes as p2d
+    label = "SetAI on a rock ignored"
+    case = [{"SetAI": None, "logged": [label]},
+            [["GetAI after SetAI", None], ["logged", [label]]]]
+    flags = [["SetAI plain", None, [[label, "RuntimeError", "Flag"]], None],
+             ["ClearAI", None, [], None]]
+    assert p2d.comparable_logs("p2_rocks_vectors.json.gz", "create",
+                               case) == [
+        {"SetAI": None, "logged": [None]},
+        [["GetAI after SetAI", None], ["logged", [None]]]]
+    assert p2d.comparable_logs("p2_rocks_vectors.json.gz", "flags",
+                               flags) == [
+        ["SetAI plain", None, [[None, "RuntimeError", "Flag"]], None],
+        ["ClearAI", None, [], None]]
+    # Only the flags case's rows are rows of logged swallows.
+    assert p2d.comparable_logs("p2_rocks_vectors.json.gz", "create",
+                               flags) == flags
+    doc = {"format": 1, "cases": {"create": case, "flags": flags}}
+    assert p2d.comparable_file("p2_rocks_vectors.json.gz", doc) == {
+        "format": 1, "cases": {
+            "create": p2d.comparable_logs("p2_rocks_vectors.json.gz",
+                                          "create", case),
+            "flags": p2d.comparable_logs("p2_rocks_vectors.json.gz",
+                                         "flags", flags)}}

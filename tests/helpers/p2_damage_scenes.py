@@ -892,6 +892,52 @@ def check_p2_hull_breakup(doc):
         assert name in calls, name
 
 
+#: The file and case whose rows are _rocks_flags' (``[what, result,
+#: [[label, type, message], ...], GetAI]``).
+_FLAGS = ("p2_rocks_vectors.json.gz", "flags")
+
+
+def _tagged_logs(value):
+    """`value` with every rock_behaviour ``logged`` list (a dict entry, or a
+    ``["logged", [label, ...]]`` pair once encoded) by each label's tag."""
+    from tests.helpers import vector_outcome as vo
+    if isinstance(value, dict):
+        return {k: ([vo.log_tag(x) for x in v]
+                    if k == "logged" and isinstance(v, list)
+                    and all(isinstance(x, str) for x in v)
+                    else _tagged_logs(v))
+                for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        if (len(value) == 2 and value[0] == "logged"
+                and isinstance(value[1], list)
+                and all(isinstance(x, str) for x in value[1])):
+            return [value[0], [vo.log_tag(x) for x in value[1]]]
+        return [_tagged_logs(v) for v in value]
+    return value
+
+
+def comparable_logs(fname, case, value):
+    """Case `case` of p2 file `fname` as a replay compares it: each swallow
+    the rock probes logged (the C log's TEST-ONLY observer) by its site
+    label's tag (tests/helpers/vector_outcome.py ``log_tag``, slice 5W): its
+    wording is free. The exception type, the rock's name and everything
+    else exactly. Both sides, replay only."""
+    from tests.helpers import vector_outcome as vo
+    value = _tagged_logs(value)
+    if (fname, case) == _FLAGS:
+        value = [[row[0], row[1],
+                  [[vo.log_tag(e[0])] + list(e[1:]) for e in row[2]],
+                  row[3]] for row in value]
+    return value
+
+
+def comparable_file(fname, doc):
+    """A whole p2 file (``{"format", "cases"}``) by :func:`comparable_logs`
+    case by case."""
+    return dict(doc, cases={c: comparable_logs(fname, c, v)
+                            for c, v in doc["cases"].items()})
+
+
 def check_p2_rocks(doc):
     cases = doc["cases"]
     assert sorted(cases) == sorted(ROCK_CASES)

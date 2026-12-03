@@ -26,7 +26,7 @@ def test_aggregate_suns_returns_empty_for_sun_with_no_texture():
         App.g_kSetManager.DeleteSet("_test_agg_suns_no_tex")
 
 
-def test_aggregate_suns_applies_astro_scale(tmp_path, monkeypatch):
+def test_aggregate_suns_derives_position_radius_corona_and_flare(tmp_path, monkeypatch):
     """Sun position, radius, corona_radius, and flare_texture_path are all
     derived correctly. corona_radius is a fixed 1.1x of body radius (the
     SDK atmosphere_thickness is gameplay-only and does not reach the
@@ -34,12 +34,11 @@ def test_aggregate_suns_applies_astro_scale(tmp_path, monkeypatch):
     import App
     from engine.appc.planet import Sun_Create
     from engine import host_loop
-    from engine.scale import ASTRO_SCALE
     import engine.host_loop as hl
     import pytest
 
-    tex_rel = "data/Textures/UniqueSunForAstroScaleTest.tga"
-    flare_rel = "data/Textures/Effects/UniqueFlareForAstroScaleTest.tga"
+    tex_rel = "data/Textures/UniqueSunForAggregateTest.tga"
+    flare_rel = "data/Textures/Effects/UniqueFlareForAggregateTest.tga"
     tex_abs = tmp_path / "game" / tex_rel
     flare_abs = tmp_path / "game" / flare_rel
     tex_abs.parent.mkdir(parents=True)
@@ -53,27 +52,25 @@ def test_aggregate_suns_applies_astro_scale(tmp_path, monkeypatch):
     pSun = Sun_Create(4000.0, 2000.0, 0.0, tex_rel, flare_rel)
     pSun.SetTranslateXYZ(10.0, 20.0, 30.0)
     pSet.AddObjectToSet(pSun, "Sun")
-    App.g_kSetManager.AddSet(pSet, "_test_agg_suns_astro_scale")
+    App.g_kSetManager.AddSet(pSet, "_test_agg_suns_derived")
     # Suns and realized planets come only from the VIEWED set.
-    App.g_kSetManager.MakeRenderedSet("_test_agg_suns_astro_scale")
+    App.g_kSetManager.MakeRenderedSet("_test_agg_suns_derived")
 
     monkeypatch.setattr(hl._paths, "game_root", lambda: tmp_path / "game")
     try:
         result = host_loop._aggregate_suns()
     finally:
         App.g_kSetManager.ClearRenderedSet()
-        App.g_kSetManager.DeleteSet("_test_agg_suns_astro_scale")
+        App.g_kSetManager.DeleteSet("_test_agg_suns_derived")
 
     expected_tex = str(tex_abs.resolve())
     expected_flare = str(flare_abs.resolve())
     matches = [d for d in result if d["base_texture_path"] == expected_tex]
     assert len(matches) == 1
     d = matches[0]
-    assert d["position"] == pytest.approx((10.0 * ASTRO_SCALE,
-                                           20.0 * ASTRO_SCALE,
-                                           30.0 * ASTRO_SCALE))
-    assert d["radius"]             == pytest.approx(4000.0 * ASTRO_SCALE)
-    assert d["corona_radius"]      == pytest.approx(4000.0 * 1.1 * ASTRO_SCALE)
+    assert d["position"] == pytest.approx((10.0, 20.0, 30.0))
+    assert d["radius"]             == pytest.approx(4000.0)
+    assert d["corona_radius"]      == pytest.approx(4000.0 * 1.1)
     assert d["flare_texture_path"] == expected_flare
 
 

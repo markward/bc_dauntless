@@ -36,8 +36,8 @@ def _second_install(game):
 
 # Every engine/ site that used to be a module-level constant. There are
 # EIGHT (not seven, and none of them was already exercised elsewhere): the
-# two here get a no-arg accessor; weapon_icons/ship_icons/damage_icons's
-# former no-arg _game_icons_dir()/_damage_dir() accessors were converted to
+# two here get a no-arg accessor; weapon_icons/ship_icons's former no-arg
+# _game_icons_dir() accessors were converted to
 # mod-aware single-file lookups (Task 7) and now take a stem argument, so
 # they moved to their own dedicated test below alongside name_resolver and
 # lip_sync_runtime, whose accessors either return a tuple (_tgl_roots) or
@@ -89,12 +89,11 @@ def test_tgl_roots_follow_a_later_configure(fake_bc_install, monkeypatch, tmp_pa
 @pytest.mark.parametrize("module_name,func_name,stem", [
     ("engine.ui.ship_icons", "_game_icon_file", "Galaxy"),
     ("engine.ui.weapon_icons", "_game_icon_file", "PhaserArcs"),
-    ("engine.ui.damage_icons", "_game_icon_file", "Hull"),
 ])
 def test_icon_file_accessors_follow_a_later_configure(
         fake_bc_install, module_name, func_name, stem):
-    """ship_icons/weapon_icons/damage_icons's _game_icon_file(stem) took
-    over from the old no-arg _game_icons_dir()/_damage_dir() accessors
+    """ship_icons/weapon_icons's _game_icon_file(stem) took
+    over from the old no-arg _game_icons_dir() accessors
     (Task 7) — same resolve-at-use contract, now with an argument."""
     game = fake_bc_install
     module = importlib.import_module(module_name)

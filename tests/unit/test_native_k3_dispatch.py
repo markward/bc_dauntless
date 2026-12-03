@@ -553,7 +553,6 @@ _SNAPSHOT_FUNCTIONS = (
     (combat, "_body_frame_delta"), (collisions, "world_radius"),
     (frames, "offset_between"), (frames, "containing_set"),
     (frames, "shifted"), (subsystems, "_is_offline"),
-    (part_severance, "authored_mount_subsystem"),
     (part_severance, "_mounted_subsystems"),
     (sensor_detection, "can_detect"), (host_io, "ray_trace_mesh"),
     (ids, "implements"),
@@ -1221,11 +1220,10 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     """A Manual Aim pick on a Bird of Prey wing: a point inside that part's
     box the box rule gives to it, and no subsystem's mount (so _RESOLVE
     finds none and the pick is authored=False)."""
-    from engine.appc import part_severance
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
     assert art_members.live_part(bop, None, p, False, None) == part, p
-    assert part_severance.authored_mount_subsystem(bop, p) is None, p
+    assert _h.severance_authored_mount_subsystem(bop, p) is None, p
     return p
 
 
@@ -1318,7 +1316,7 @@ def test_picked_spot_steers_at_body_point_natively(monkeypatch):
 #
 # A shot's first guided tick at a new (target, offset) attributes the mount
 # (`_steer_point`: `_mount_key = (target, x, y, z,
-# authored_mount_subsystem(...))`). The kernel does it natively for a
+# _h.severance_authored_mount_subsystem(...))`). The kernel does it natively for a
 # ShipClass target whose mount order it can read, and the row takes the
 # `_mount_key` at DONE (owned, Stage 3c: no Python write). A mount it cannot tell
 # (kMountUnknown), or a non-ShipClass target's, is the steer_point refusal.

@@ -297,21 +297,20 @@ void park_point(Vec3& field, std::int64_t& state, const Vec3* v) {
 double read_speed(const Ship& s) { return s.row->_current_speed; }
 
 // A point-or-None field's row state as its descriptor reads it: 0 None, 1
-// the point (no writer stores any other). 0.
-int row_point(std::int64_t state, const Vec3& v, int* have, Vec3* out) {
+// the point (no writer stores any other).
+void row_point(std::int64_t state, const Vec3& v, int* have, Vec3* out) {
     *have = state == 1 ? 1 : 0;
     if (*have) *out = v;
-    return 0;
 }
 
-// `_current_angular_velocity`: *have 0 when it is unset. 0, or -1.
-int read_cav(const Ship& s, int* have, Vec3* out) {
-    return row_point(s.row->_current_angular_velocity_state, s.row->_current_angular_velocity,
-                     have, out);
+// `_current_angular_velocity`: *have 0 when it is unset.
+void read_cav(const Ship& s, int* have, Vec3* out) {
+    row_point(s.row->_current_angular_velocity_state, s.row->_current_angular_velocity, have,
+              out);
 }
 
-int read_drift(const Ship& s, int* have, Vec3* out) {
-    return row_point(s.row->_drift_velocity_state, s.row->_drift_velocity, have, out);
+void read_drift(const Ship& s, int* have, Vec3* out) {
+    row_point(s.row->_drift_velocity_state, s.row->_drift_velocity, have, out);
 }
 
 // GetImpulseEngineSubsystem as kernel M reads it: the row's ref (-1 None).
@@ -576,7 +575,7 @@ PyObject* begin_turn_goal(Ship& s, const std::vector<double>& goal, const Mat3& 
     }
     int have;
     Vec3 cav;
-    if (read_cav(s, &have, &cav) < 0) return nullptr;
+    read_cav(s, &have, &cav);
     ml::TurnSteer st;
     try {
         st = ml::steer_turn_goal(goal, here, R, have ? cav : kZero, kSteerDt, max_aa);
@@ -645,7 +644,7 @@ int body_rotation(Ship& s, double pitch, double yaw, double roll, double dt, Mat
     const Vec3 cav{pitch, -roll, -yaw};
     int have;
     Vec3 old;
-    if (read_cav(s, &have, &old) < 0) return -1;
+    read_cav(s, &have, &old);
     if (have && write_cav(s, cav, what) < 0) return -1;
     Mat3 out;
     try {
@@ -923,7 +922,7 @@ PyObject* py_helm_seed_ship(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
     if (write_speed(s, in[0], kWhat) < 0) return nullptr;
     int have;
     Vec3 cav;
-    if (read_cav(s, &have, &cav) < 0) return nullptr;
+    read_cav(s, &have, &cav);
     if (have && write_cav(s, {in[1], -in[3], -in[2]}, kWhat) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -964,7 +963,7 @@ PyObject* py_helm_sync_from_ship(PyObject*, PyObject* player) {
     }
     int have;
     Vec3 cav;
-    if (read_cav(s, &have, &cav) < 0) return nullptr;
+    read_cav(s, &have, &cav);
     if (clear_setpoints(player, kWhat) < 0) return nullptr;
     if (!have) return Py_BuildValue("(dO)", speed, Py_None);
     return Py_BuildValue("(d(ddd))", speed, cav[0], -cav[2], -cav[1]);
@@ -992,7 +991,7 @@ PyObject* py_motion_body_rate(PyObject*, PyObject* ship) {
     if (ship_of(ship, "motion_body_rate", &s) < 0) return nullptr;
     int have;
     Vec3 cav;
-    if (read_cav(s, &have, &cav) < 0) return nullptr;
+    read_cav(s, &have, &cav);
     if (!have) Py_RETURN_NONE;
     return Py_BuildValue("(ddd)", cav[0], cav[1], cav[2]);
 }
@@ -1130,9 +1129,8 @@ PyObject* get_target_av_setpoint(PyObject* self, PyObject*) {
     if (ship_of(self, "GetTargetAngularVelocitySetpoint", &s) < 0) return nullptr;
     int have;
     Vec3 v;
-    if (row_point(s.row->_target_angular_velocity_setpoint_state,
-                  s.row->_target_angular_velocity_setpoint, &have, &v) < 0)
-        return nullptr;
+    row_point(s.row->_target_angular_velocity_setpoint_state,
+              s.row->_target_angular_velocity_setpoint, &have, &v);
     if (!have) Py_RETURN_NONE;
     return point(v);
 }
@@ -1146,7 +1144,7 @@ int body_rate(PyObject* self, const char* what, Vec3* out) {
     Ship s;
     if (ship_of(self, what, &s) < 0) return -1;
     int have;
-    if (read_cav(s, &have, out) < 0) return -1;
+    read_cav(s, &have, out);
     if (!have) {
         PyErr_SetString(PyExc_AttributeError, "_current_angular_velocity");
         return -1;
@@ -1254,7 +1252,7 @@ PyObject* set_velocity(PyObject* self, PyObject* v) {
     // Every impulse pod out: a standing drift snapshot takes the vector.
     int have;
     Vec3 drift;
-    if (read_drift(s, &have, &drift) < 0) return nullptr;
+    read_drift(s, &have, &drift);
     if (have && write_drift(s, &xyz, kQual) < 0) return nullptr;
     const std::vector<double> mv = s.row->_motion_vel;
     const double cs = read_speed(s);
@@ -1688,7 +1686,7 @@ int member_get(PyObject* ship, PyObject* name, PyObject** out) {
         const PointMember pm = point_member(*n, const_cast<cb::ObjectRow&>(*r), name);
         int have;
         Vec3 v;
-        if (row_point(*pm.state, *pm.vec, &have, &v) < 0) return -1;
+        row_point(*pm.state, *pm.vec, &have, &v);
         if (!have && name == n->cav) {
             PyErr_SetObject(PyExc_AttributeError, name);
             return -1;

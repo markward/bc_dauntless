@@ -717,11 +717,10 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     """A Manual Aim pick on a Bird of Prey wing: a point inside that part's
     box the box rule gives to it, and no subsystem's mount (so _RESOLVE
     finds none and the pick is a plain body point)."""
-    from engine.appc import part_severance
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
     assert art_members.live_part(bop, None, p, False, None) == part, p
-    assert part_severance.authored_mount_subsystem(bop, p) is None, p
+    assert _h.severance_authored_mount_subsystem(bop, p) is None, p
     return p
 
 

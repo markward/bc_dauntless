@@ -967,7 +967,7 @@ class SetManager:
         """(name, SetClass) pairs for every registered set.
 
         Engine-internal accessor (not on the SWIG surface) used by the host's
-        realize_all_sets to enumerate every SDK-created set after mission load.
+        _realize_comm_sets to enumerate every SDK-created set.
         """
         return self._sets.items()
 

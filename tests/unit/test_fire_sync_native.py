@@ -289,6 +289,29 @@ def test_sync_effects_are_the_recorded_effects(scene):
         assert engine["outcome"][1][3] == ("bool", False)
 
 
+def test_a_subsystem_parented_to_another_ship_is_not_the_targets(
+        monkeypatch):
+    """Mark 2026-12-03 ("parent first"; ships_native.h
+    subsystem_belongs_to): a subsystem still in the target's slot but
+    parented to another ship is not the target's, so the sync does not
+    choose it. With no parent ship, the same slot makes it the target's."""
+    w = fire_diff.World(monkeypatch)
+    try:
+        w.galaxy.SetTarget("Vorcha")
+        inst = _fire_script(w)
+        shield = _shield(w.vorcha)
+        shield.SetParentShip(w.galaxy)
+        assert w.vorcha.GetShieldSubsystem() is shield
+        inst.idTargetedSubsystem = shield.GetObjID()
+        ai_driver._sync_fire_script_target_subsystem(inst)
+        assert w.galaxy.GetTargetSubsystem() is None
+        shield.SetParentShip(None)
+        ai_driver._sync_fire_script_target_subsystem(inst)
+        assert w.galaxy.GetTargetSubsystem() is shield
+    finally:
+        w.close()
+
+
 def test_the_dead_weak_entry_is_popped_like_python():
     engine = _case("dead_id", _build("dead_id"), _sync_act)
     assert engine["outcome"][1][2] == ("bool", False)    # popped

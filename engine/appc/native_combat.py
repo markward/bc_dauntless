@@ -1958,16 +1958,6 @@ def _dmg_handle(obj, kind: str):
     return h
 
 
-def _dmg_held(obj) -> int:
-    """An H operand's handle (damage.h, Held): -1 None, the row of a
-    registered object, -2 one the mirror cannot name (its object is still
-    the one the entry holds)."""
-    if obj is None:
-        return REF_NONE
-    h = _h.handle_of(obj)
-    return REF_UNREPRESENTABLE if h is None else h
-
-
 #: The one applier context the native damage calls reuse (_dmg_context).
 _dmg_ctx = [None]
 

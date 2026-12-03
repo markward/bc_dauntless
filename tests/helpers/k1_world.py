@@ -1,6 +1,9 @@
 """THE K1 WORLD: the K1 dispatch tests' scene and its readers (moved
 verbatim out of tests/unit/test_native_k1_dispatch.py, C runtime phase 2
-hygiene Task 5 slice 5T, so no test imports another test module).
+hygiene Task 5 slice 5T, so test_k1_sdk_routes_native no longer imports a
+test module). Three modules still import the dispatch module itself
+(test_native_k1_no_fire, test_stage3e_property_ok,
+test_native_sdk_weapon_routes): they need its recordings and scenes too.
 
 `World` builds real ships in one set with a pinned weapon clock and records
 each system's and each bank's state and the weapon event log every tick;

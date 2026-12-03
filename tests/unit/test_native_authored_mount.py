@@ -1,9 +1,9 @@
-"""The native authored-mount lookup vs the Python it ports (native-combat
-posed parts, Task 3; spec
+"""The kernel's authored-mount lookup vs the C binding Python callers use
+(native-combat posed parts, Task 3; spec
 docs/superpowers/specs/2026-11-01-native-combat-posed-parts-design.md §4.4,
 map docs/reference/engine/native-combat/posed-parts-map.md §3.4 and R3).
 
-`part_severance.authored_mount_subsystem(ship, point)` is a first-match scan
+`_h.severance_authored_mount_subsystem(ship, point)` is a first-match scan
 of `combat._iter_subsystems` order (each top-level subsystem, then its
 `_children`) with a per-axis `abs(mount - point) <= 1e-5` test. Native walks
 the pushed `mount_order` with the same test
@@ -98,9 +98,9 @@ def _row(obj):
     return _h.combat_dump(_slot(obj))
 
 
-def _python(ship, point):
-    """Python's answer as a handle: the subsystem's, or -1 for None."""
-    return _slot(part_severance.authored_mount_subsystem(ship, tuple(point)))
+def _binding(ship, point):
+    """The binding's answer as a handle: the subsystem's, or -1 for None."""
+    return _slot(_h.severance_authored_mount_subsystem(ship, tuple(point)))
 
 
 def _native(ship, point):
@@ -175,7 +175,7 @@ def _offset(rng, mount):
     return tuple(rng.uniform(-10.0, 10.0) for _ in range(3)), kind
 
 
-def test_authored_mount_matches_python(scene):
+def test_authored_mount_matches_binding(scene):
     bop, galaxy = scene
     rng = random.Random(SEED)
     tally = {}
@@ -199,7 +199,7 @@ def test_authored_mount_matches_python(scene):
             mounts = _mounts(ship)
         _sub, mount = rng.choice(mounts)
         point, kind = _offset(rng, mount)
-        want = _python(ship, point)
+        want = _binding(ship, point)
         got = _native(ship, point)
         assert got == want, (case, kind, ship.GetName(), point)
         tally[kind] = tally.get(kind, 0) + 1
@@ -250,11 +250,11 @@ def test_parent_child_same_point_picks_parent(scene):
     names = articulation.posed_part_names(bop)
     assert slots == (names.index("left wing"), names.index("left wing01"))
 
-    assert part_severance.authored_mount_subsystem(bop, shared) is parent
+    assert _h.severance_authored_mount_subsystem(bop, shared) is parent
     assert _native(bop, shared) == _slot(parent)
     # Within 1e-5 of both, still the parent.
     near = (shared[0] + 0.5e-5, shared[1], shared[2] - 0.5e-5)
-    assert _python(bop, near) == _native(bop, near) == _slot(parent)
+    assert _binding(bop, near) == _native(bop, near) == _slot(parent)
 
     # A child of an EARLIER system sharing a LATER top-level system's
     # point: the walk reaches the child first.
@@ -263,7 +263,7 @@ def test_parent_child_same_point_picks_parent(scene):
     later = tops[tops.index(parent) + 1]
     later_at = tuple(c for c in _mounts(bop) if c[0] is later)[0][1]
     _set_pos(child, later_at)
-    assert part_severance.authored_mount_subsystem(bop, later_at) is child
+    assert _h.severance_authored_mount_subsystem(bop, later_at) is child
     assert _native(bop, later_at) == _slot(child)
 
 
@@ -272,11 +272,11 @@ def test_parent_child_same_point_picks_parent(scene):
 def test_mount_order_change_is_pushed(scene):
     bop, galaxy = scene
     fresh = (123.25, -45.5, 6.75)
-    assert _python(galaxy, fresh) == _native(galaxy, fresh) == NO_MOUNT
+    assert _binding(galaxy, fresh) == _native(galaxy, fresh) == NO_MOUNT
     extra = ss.ShipSubsystem("Extra")
     _set_pos(extra, fresh)
     galaxy.GetPhaserSystem().AddChildSubsystem(extra)
-    assert _python(galaxy, fresh) == _native(galaxy, fresh) == _slot(extra)
+    assert _binding(galaxy, fresh) == _native(galaxy, fresh) == _slot(extra)
 
     # The ORDER is pushed, not just membership: a child added to the first
     # system at a later subsystem's point now wins.
@@ -288,7 +288,7 @@ def test_mount_order_change_is_pushed(scene):
     early = ss.ShipSubsystem("Early")
     _set_pos(early, last_at)
     first.AddChildSubsystem(early)
-    assert _python(bop, last_at) == _native(bop, last_at) == _slot(early)
+    assert _binding(bop, last_at) == _native(bop, last_at) == _slot(early)
 
     # A new top-level slot.
     cloak_at = (-77.0, 8.5, 0.125)
@@ -296,7 +296,7 @@ def test_mount_order_change_is_pushed(scene):
     _set_pos(cloak, cloak_at)
     assert _native(galaxy, cloak_at) == NO_MOUNT
     galaxy.SetCloakingSubsystem(cloak)
-    assert _python(galaxy, cloak_at) == _native(galaxy, cloak_at) \
+    assert _binding(galaxy, cloak_at) == _native(galaxy, cloak_at) \
         == _slot(cloak)
 
 
@@ -328,17 +328,17 @@ def test_unnamed_subsystem_before_a_match_asks(scene):
     assert order[0] == _slot(first) and order[1] == ASK
 
     # A match before the unnamed entry: native answers.
-    assert _python(galaxy, first_at) == _native(galaxy, first_at) \
+    assert _binding(galaxy, first_at) == _native(galaxy, first_at) \
         == _slot(first)
     # The unnamed entry itself, a match after it, and no match at all
     # (the unnamed one might have matched): unknown, never None.
-    assert part_severance.authored_mount_subsystem(galaxy, ghost_at) \
+    assert _h.severance_authored_mount_subsystem(galaxy, ghost_at) \
         is ghost
     assert _native(galaxy, ghost_at) == ASK
     later_sub, later_at = _mounts(galaxy)[-1]
-    assert _python(galaxy, later_at) == _slot(later_sub)
+    assert _binding(galaxy, later_at) == _slot(later_sub)
     assert _native(galaxy, later_at) == ASK
-    assert _python(galaxy, (1e6, 1e6, 1e6)) == NO_MOUNT
+    assert _binding(galaxy, (1e6, 1e6, 1e6)) == NO_MOUNT
     assert _native(galaxy, (1e6, 1e6, 1e6)) == ASK
 
 
@@ -362,7 +362,7 @@ def test_unmatched_point_is_no_mount_and_bad_handle_raises(scene):
     with pytest.raises(ValueError):
         _h.combat_test_authored_mount(_slot(sub), (0.0, 0.0, 0.0))
     # Every mount order entry is walked: a point no mount claims is None.
-    assert _python(bop, (9e9, 0.0, 0.0)) == NO_MOUNT
+    assert _binding(bop, (9e9, 0.0, 0.0)) == NO_MOUNT
     assert _native(bop, (9e9, 0.0, 0.0)) == NO_MOUNT
     # The order is the iteration Python walks.
     assert _row(bop)["mount_order"] == [

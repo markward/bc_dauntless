@@ -438,6 +438,10 @@ def test_no_row_system_is_a_logged_no_fire():
     text, count = _result(run)[0]
     assert count == ("int", 2)
     assert text[1].count("no_fire no_row") == 1, text
+    # The whole line, once (the vector compares it by its tag only:
+    # tests/helpers/vector_outcome.py, slice 5W).
+    assert text[1] == ("[native-combat] fire control: a weapon system with "
+                       "no mirror row -- does not fire (no_fire no_row)\n")
 
 
 def test_a_session_before_configure_raises():

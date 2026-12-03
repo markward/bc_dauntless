@@ -50,7 +50,7 @@
 #include "ships_native.h"            // ships::get_target, get_target_subsystem, ...
 #include "startfire.h"               // startfire::start_firing, kind_of, reads_of (the K1 session family)
 #include "store_offmain.h"           // require_main
-#include "subsystems_native.h"       // subsystems::climb_to_ship, record_of
+#include "subsystems_native.h"       // subsystems::record_of
 #include "typefacts.h"               // typefacts::tag_for (the AI memo family)
 #include "dauntless/combat/ai_fire.h"
 #include "dauntless/combat/mirror.h"
@@ -2871,12 +2871,13 @@ PyMethodDef rng_draws_def = {
 //     GetTargetSubsystem and SetTargetSubsystem as their C functions
 //     (ships_native.h; C runtime phase 2 Task 13);
 //     any other ship has its methods called;
-//   * _subsystem_belongs_to: the C climb_to_ship only (the record's
-//     `_parent_ship` / `_parent_subsystem` chain; no GetParentSubsystem is
-//     called on any node), then, for a
-//     ShipClass target, GetSubsystems' 12 slots read and compared as `in`
-//     does (any other target has GetSubsystems() called), inside the
-//     body's `try` (an Exception -> False);
+//   * _subsystem_belongs_to: THE LOCK-OWNERSHIP RULE (ships_native.h
+//     subsystem_belongs_to, shared with SetTarget; Mark 2026-12-03,
+//     "parent first"): the parent climb (the record's `_parent_ship` /
+//     `_parent_subsystem` chain) decides; only a subsystem with no parent
+//     ship is looked for by slot, a ShipClass target's 12 slots read and
+//     compared as `in` does (any other target has GetSubsystems() called),
+//     an Exception there reading False;
 //   * sensor_media.subsystems_hidden: the native one (Task 6, B9, its
 //     fallbacks counted);
 //   * the write only on change (`is not`).
@@ -2897,7 +2898,6 @@ struct Host {
     PyObject *AI, *ShipClass, *ShipSubsystem;   // held
     PyObject *s_lWeapons, *s_dict, *s_idTargetedSubsystem, *s_pCodeAI, *s_GetShip;
     PyObject *s_SetTargetSubsystem, *s_GetTargetSubsystem, *s_GetTarget;
-    PyObject *s_climb_to_ship, *s_GetSubsystems;
 };
 
 using pyhelp::intern;
@@ -2920,8 +2920,6 @@ Host& host() {
         p->s_SetTargetSubsystem = intern("SetTargetSubsystem");
         p->s_GetTargetSubsystem = intern("GetTargetSubsystem");
         p->s_GetTarget = intern("GetTarget");
-        p->s_climb_to_ship = intern("_climb_to_ship");
-        p->s_GetSubsystems = intern("GetSubsystems");
         return p;
     }();
     return *h;
@@ -2952,52 +2950,14 @@ Ref object_by_id(PyObject* obj_id) {
     return own(dauntless::host::object_ids::get_object_by_id(obj_id));
 }
 
-// ShipSubsystem._climb_to_ship(sub), sub a ShipSubsystem: its C function.
-Ref climb_to_ship(PyObject* sub) {
-    return own(dauntless::host::subsystems::climb_to_ship(sub, nullptr));
-}
-
-// `subsystem in target.GetSubsystems()` inside `try: ... except Exception:
-// return False`.
-bool in_subsystems(PyObject* subsystem, PyObject* target) {
-    Host& h = host();
-    try {
-        if (is_a(target, h.ShipClass)) {
-            // GetSubsystems' list: every slot read, then the Nones left out.
-            Ref values[12];
-            for (int i = 0; i < 12; ++i)
-                values[i] = own(dauntless::host::ships::slot_of(target, i));
-            for (const Ref& v : values) {
-                if (v.p == Py_None) continue;
-                const int eq = PyObject_RichCompareBool(v.p, subsystem, Py_EQ);
-                if (eq < 0) throw py::error_already_set();
-                if (eq == 1) return true;
-            }
-            return false;
-        }
-        Ref subs = call0(target, h.s_GetSubsystems);
-        const int in = PySequence_Contains(subs.p, subsystem);
-        if (in < 0) throw py::error_already_set();
-        return in == 1;
-    } catch (py::error_already_set& e) {
-        if (!e.matches(PyExc_Exception)) throw;
-        return false;
-    }
-}
-
-// _subsystem_belongs_to(subsystem, target), subsystem a ShipSubsystem.
+// _subsystem_belongs_to(subsystem, target), subsystem a ShipSubsystem: THE
+// LOCK-OWNERSHIP RULE (ships_native.h subsystem_belongs_to, shared with
+// SetTarget's foreign-lock drop; Mark 2026-12-03, "parent first"), any
+// target that is no ShipClass asked GetSubsystems() for a parentless one.
 bool belongs_to(PyObject* subsystem, PyObject* target) {
-    Host& h = host();
-    // owner = subsystem.GetParentShip(): `_parent_ship`, else the climb.
-    Ref owner = climb_to_ship(subsystem);
-    if (owner.p == Py_None) {
-        // climb = getattr(subsystem, "_climb_to_ship", None); owner = climb()
-        Ref climb;
-        if (lookup(subsystem, h.s_climb_to_ship, climb) && PyCallable_Check(climb.p))
-            owner = climb_to_ship(subsystem);
-    }
-    if (owner.p == target) return true;
-    return in_subsystems(subsystem, target);
+    const int on = dauntless::host::ships::subsystem_belongs_to(subsystem, target, true);
+    if (on < 0) throw py::error_already_set();
+    return on == 1;
 }
 
 // `ship.SetTargetSubsystem(value)` for a ShipClass: its C function

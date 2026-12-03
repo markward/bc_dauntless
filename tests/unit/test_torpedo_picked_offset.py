@@ -32,7 +32,6 @@ from _dauntless_host import handle_of
 import _dauntless_host as _h
 
 from engine.appc import articulation
-from engine.appc import part_severance
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.projectiles import Torpedo
 from engine.systems import frames
@@ -83,7 +82,7 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
     assert art_members.live_part(bop, None, p, False, None) == part, p
-    assert part_severance.authored_mount_subsystem(bop, p) is None, p
+    assert _h.severance_authored_mount_subsystem(bop, p) is None, p
     return p
 
 
@@ -120,7 +119,7 @@ def _launch(target, offset):
 
 def _steer(t, target, shift=None):
     """The kernel's steer point for `t` at `target`, the shot's aim offset
-    attributed to the mount part_severance.authored_mount_subsystem finds
+    attributed to the mount _h.severance_authored_mount_subsystem finds
     there (as its first guided tick does), moved by `shift` (None: same
     set)."""
     # The step boundary's sweep: a posed target's part slots resolved, as
@@ -130,7 +129,7 @@ def _steer(t, target, shift=None):
     offset = mount = None
     if isinstance(o, TGPoint3):
         offset = (o.x, o.y, o.z)
-        mount = part_severance.authored_mount_subsystem(target, offset)
+        mount = _h.severance_authored_mount_subsystem(target, offset)
     got = _h.combat_test_steer_point(
         handle_of(target), offset, -1 if mount is None else handle_of(mount),
         shift or (0.0, 0.0, 0.0))
@@ -171,7 +170,7 @@ def test_a_subsystem_lock_still_follows_the_wing(ships):
     at_launch = _steer(t, bop)
     articulation.force_pose(bop, None)
     got = _steer(t, bop)
-    assert part_severance.authored_mount_subsystem(
+    assert _h.severance_authored_mount_subsystem(
         bop, (off.x, off.y, off.z)) is cannon
     assert _hx(got) == _hx(ma.offset(bop, cannon))
     assert _hx(got) != _hx(at_launch)       # it followed the wing
