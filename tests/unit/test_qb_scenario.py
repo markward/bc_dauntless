@@ -216,3 +216,24 @@ def test_same_setup_sees_wings():
     a, b = sc.default_scenario(), sc.default_scenario()
     b.wings = False
     assert not sc.same_setup(a, b)
+
+
+def test_older_preset_has_instincts_on():
+    d = sc.default_scenario().to_json()
+    d.pop("instincts", None)
+    assert sc.from_json(d).instincts is True
+
+
+def test_instincts_round_trip():
+    s = sc.default_scenario()
+    assert s.instincts is True
+    s.instincts = False
+    assert s.to_json()["instincts"] is False
+    assert sc.from_json(s.to_json()).instincts is False
+
+
+def test_bad_instincts_is_refused():
+    d = sc.default_scenario().to_json()
+    d["instincts"] = "off"
+    with pytest.raises(Exception, match="bad instincts"):
+        sc.from_json(d)

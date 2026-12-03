@@ -3,7 +3,7 @@ import copy
 import dataclasses
 import math
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Mapping, Optional
 
 from engine.wings import allies as _allies
 from engine.wings import assess, attack, dials, protect
@@ -69,6 +69,14 @@ class Context:
     # No first contact yet (the wing's contacted latch): target picks read
     # engage_gu instead of leash_gu (_reach_gu).
     opening: bool = False
+    # Temperament: per-decision score multipliers (decision name -> factor),
+    # applied once in pick. Empty = today's behaviour.
+    score_mult: Mapping[str, float] = field(default_factory=dict)
+    # The member a running sacrifice withdraw left behind (the wing's
+    # sacrifice latch), or None.
+    sacrifice: Optional[str] = None
+    # Wing.sacrifice_spent: a stayer picked since the cooldown last ran out.
+    sacrifice_spent: bool = False
 
 
 @dataclass
@@ -88,6 +96,9 @@ class Choice:
     hold_point: Optional[tuple] = None
     hold_kind: Optional[str] = None
     ally: Optional[str] = None
+    # A sacrifice withdraw (spec §10.2): the member that stays and fights
+    # while the rest withdraw (withdraw stays True).
+    stay: Optional[str] = None
 
 
 def _memo(ctx, kind, inputs, compute):
@@ -291,19 +302,72 @@ class Withdraw:
                     or (theirs > 0 and ours >= odds * 1.5 * theirs)):
                 return 0.0
             return 2.5
-        if ctx.player_commands or ctx.now < ctx.withdraw_cooldown_until:
+        if ctx.player_commands:
             return 0.0
-        if not ours < odds * theirs:
-            return 0.0
-        members = sum(assess.strength(m) for m in ctx.members)
-        if not members < dials.get("withdraw_wing_frac") * ctx.armed_strength:
-            return 0.0
-        return 2.5
+        if ctx.now >= ctx.withdraw_cooldown_until and ours < odds * theirs:
+            members = sum(assess.strength(m) for m in ctx.members)
+            if members < dials.get("withdraw_wing_frac") * ctx.armed_strength:
+                return 2.5
+        if (_may_sacrifice(ctx) and _hammered(ctx) is not None
+                and ours < odds * 1.5 * theirs):
+            # A sacrifice starts in the cooldown too, once: an ordinary
+            # withdraw at first contact must not lock it out (Mark's
+            # 2026-12-02 play test), and one that ended must not restart
+            # next tick (its start test is its end test's opposite). One
+            # its own end rule would end next tick never starts.
+            return 2.5
+        return 0.0
 
     def choose(self, ctx: Context) -> Choice:
         # Every member withdraws on its own line (brain._apply_moves): no
-        # gather, nobody waits for the commander.
-        return Choice(None, (), withdraw=True)
+        # gather, nobody waits for the commander. A sacrifice's stayer is
+        # kept while the withdraw runs, unless the dial is off (a handover
+        # to another temperament), it died or it now commands. A withdraw
+        # that has not spent its one sacrifice takes the most hammered
+        # member, at its start or later (a ship hammered while the wing
+        # withdraws cannot get away); once spent, nobody else is turned
+        # back, so the rest get away.
+        stay = ctx.sacrifice if ctx.withdraw_since is not None else None
+        if (stay is not None
+                and (dials.get("sacrifice") < 1 or stay == ctx.anchor.name
+                     or not any(m.name == stay for m in ctx.members))):
+            stay = None
+        if stay is None and _may_sacrifice(ctx):
+            stay = _hammered(ctx)
+        return Choice(None, (), withdraw=True, stay=stay)
+
+
+def _may_sacrifice(ctx) -> bool:
+    """A stayer may be picked: none picked since the cooldown last ran out
+    (a withdraw starting outside the cooldown starts afresh; brain resets
+    Wing.sacrifice_spent then)."""
+    if ctx.withdraw_since is None and ctx.now >= ctx.withdraw_cooldown_until:
+        return True
+    return not ctx.sacrifice_spent
+
+
+def _hammered(ctx):
+    """The member a sacrifice leaves behind, or None (dial `sacrifice` off,
+    or nobody hammered). Hammered: not the commander, an attacker within
+    engage_gu OF THE MEMBER (protect.attackers_of; the reach brain uses to
+    release an idle stayer, so a released one is not picked again) and at
+    least heavy_fire_frac of its strength lost in the window; the attacker
+    count alone never counts. The most hammered stays (ties by name)."""
+    if not dials.get("sacrifice"):
+        return None
+    reach = dials.get("engage_gu")
+    heavy = dials.get("heavy_fire_frac")
+    best = None
+    for m in ctx.members:
+        rate = ctx.rates.get(m.name, 0.0)
+        if m.name == ctx.anchor.name or rate < heavy:
+            continue
+        if not protect.attackers_of(m.name, ctx.enemies, m.pos, reach):
+            continue
+        key = (-rate, m.name)
+        if best is None or key < best:
+            best = key
+    return best[1] if best else None
 
 
 def swarm_choice(ctx: Context) -> Choice:
@@ -784,7 +848,8 @@ def pick(ctx: Context):
     the highest raw baseline score (ruling 2026-11-09: a sticky swarm at
     1.0 + 0.25 otherwise shut out every Phase C/D decision but disable)."""
     bonus = dials.get("stickiness")
-    scored = [(d, d.score(ctx)) for d in _registry]
+    mult = ctx.score_mult
+    scored = [(d, d.score(ctx) * mult.get(d.name, 1.0)) for d in _registry]
     base = [(d, s) for d, s in scored if d.name in BASELINE]
     if ctx.current not in BASELINE or not base:
         return _best(scored, ctx.current, bonus)

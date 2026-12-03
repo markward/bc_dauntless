@@ -12,6 +12,7 @@ import dataclasses
 import os
 import sys
 
+from engine.instincts import temperaments
 from engine.wings import (allies, assess, attack, chain, decisions, dials, plans,
                           protect, reserve, roster, rotate)
 
@@ -111,6 +112,8 @@ def arm_chain(wing) -> None:
     # Withdraw compares the live wing against this (spec §2).
     wing.armed_strength = armed
     wing.commander = wing.chain[0] if wing.chain else None
+    from engine.instincts import wing as _iw
+    _iw.refresh(wing, _find_anywhere(wing.commander) if wing.commander else None)
     _arm_reserve(wing, views)
 
 
@@ -269,7 +272,26 @@ def _enemy_views(wing, home, candidates, ship_of):
     return list(entry.views)
 
 
+_NO_DIALS: dict = {}
+_NO_MULT: dict = {}
+
+
+def _temper(wing):
+    """(dials, score_mult) of the wing's temperament. Default (and so
+    instincts Off) is empty and never touches the tables."""
+    if wing.temperament == "Default":
+        return _NO_DIALS, _NO_MULT
+    t = temperaments.get(wing.temperament)
+    return t.dials, t.score_mult
+
+
 def tick_wing(wing) -> None:
+    import contextlib
+    with contextlib.ExitStack() as stack:
+        _tick_wing(wing, stack)
+
+
+def _tick_wing(wing, stack) -> None:
     import App
     home = _home_set(wing)
     if home is None:
@@ -312,6 +334,13 @@ def tick_wing(wing) -> None:
                 log("%s handover %s -> %s"
                     % (wing.wing_id, wing.commander, commander))
             wing.commander = commander
+            if commander is not None:
+                from engine.instincts import wing as _iw
+                before = wing.temperament
+                _iw.refresh(wing, _find_anywhere(commander))
+                if wing.temperament != before:
+                    # The rest of this tick reads the new commander's dials.
+                    stack.enter_context(dials.overlay(_temper(wing)[0]))
         if commander is None:
             _go_leaderless(wing)
 
@@ -378,7 +407,9 @@ def tick_wing(wing) -> None:
         screen_ally=wing.screen_ally,
         screen_done=frozenset(wing.screen_done),
         escorts_player=wing.wing_id == service.player_wing_id(),
-        opening=not wing.contacted)
+        opening=not wing.contacted,
+        score_mult=_temper(wing)[1],
+        sacrifice=wing.sacrifice, sacrifice_spent=wing.sacrifice_spent)
     decisions.seed_near(ctx, near)       # one engage-range filter a tick
     decision = decisions.pick(ctx)
     if decision.name != wing.decision:
@@ -398,6 +429,8 @@ def tick_wing(wing) -> None:
     _track_disable(wing, decision.name, choice, now)
     _track_side(wing, decision.name, choice, now, ctx)
     if choice.withdraw and wing.withdraw_since is None:
+        if now >= wing.withdraw_cooldown_until:
+            wing.sacrifice_spent = False      # a fresh withdraw cycle
         wing.withdraw_since = now
         log("%s withdraw" % wing.wing_id)
     elif not choice.withdraw and wing.withdraw_since is not None:
@@ -405,9 +438,24 @@ def tick_wing(wing) -> None:
 
     # 5. Apply.
     player_target = _player_target(wing) if player_commands else None
-    if choice.withdraw or choice.hold_kind == "feint":
+    prios = None
+    if choice.withdraw and choice.stay in members:
+        # A sacrifice: the stayer fights whoever is near it. With nobody
+        # within engage_gu of it, it is released and withdraws too.
+        prios = _sacrifice_priorities(members[choice.stay], enemies) or None
+        if prios is None:
+            choice = dataclasses.replace(choice, stay=None)
+    if choice.withdraw:
+        # The latch follows the choice: released, dead, promoted to
+        # commander or a sacrifice-0 temperament all clear it. A stayer is
+        # logged when picked, at the withdraw's start or later.
+        if choice.stay is not None and choice.stay != wing.sacrifice:
+            log("%s sacrifice %s" % (wing.wing_id, choice.stay))
+            wing.sacrifice_spent = True
+        wing.sacrifice = choice.stay
+    if prios is None and (choice.withdraw or choice.hold_kind == "feint"):
         prios = {}                     # nobody turns back to fight
-    else:
+    elif prios is None:
         prios = plans.target_priorities(enemies, anchor, choice, km,
                                         player_target, player_commands)
     _write_group(wing.target_group, prios)
@@ -418,9 +466,12 @@ def tick_wing(wing) -> None:
     guards, fallers, withdrawers, holders = _apply_moves(
         wing, members, anchor, enemies, near, protectees, choice, now,
         _hold_toward(choice, ctx.allies, near, enemies))
+    # A sacrifice's stayer keeps the group's attackers: never ordered onto
+    # a secondary or a slot.
     busy = ({wing.commander} | guards | fallers | withdrawers | holders
             | {n for n, m in wing.members.items()
-               if m.is_player or m.reserve})
+               if m.is_player or m.reserve}
+            | ({choice.stay} if choice.stay is not None else set()))
     seconds = _assign_secondaries(wing, members, enemies, prios, busy,
                                   ship_of)
     slotted = _apply_attack(wing, members, enemies, choice,
@@ -453,6 +504,20 @@ def tick_wing(wing) -> None:
             for node in m.select_nodes:
                 node.ForceUpdate()
     _publish_status(wing, ctx, near, members, home)
+
+
+def _sacrifice_priorities(stayer, enemies):
+    """The wing target group while a sacrifice withdraw runs: the enemies
+    attacking the stayer within engage_gu of IT (the commander is pulling
+    away), nearest first at 3.0, the next two at 1.5, the rest 0.0. If none
+    is on it any more (they turned on the fleeing ships), the enemies within
+    engage_gu of it; {} with nobody there (the brain then releases it)."""
+    reach = dials.get("engage_gu")
+    near = (protect.attackers_of(stayer.name, enemies, stayer.pos, reach)
+            or [e for e in enemies if assess.dist(e.pos, stayer.pos) <= reach])
+    near.sort(key=lambda e: (assess.dist(e.pos, stayer.pos), e.name))
+    return {e.name: 3.0 if i == 0 else 1.5 if i < 3 else 0.0
+            for i, e in enumerate(near)}
 
 
 def _publish_status(wing, ctx, near, members, home) -> None:
@@ -746,7 +811,8 @@ def _apply_moves(wing, members, anchor, enemies, near, protectees, choice,
     the sets are disjoint."""
     # Exclusivity, all four rules (the player is never in any set):
     # 1. withdraw > everything: a withdrawing wing has no protectee and no
-    #    fallers, and tick_wing turns rejoin off for it;
+    #    fallers, and tick_wing turns rejoin off for it; a sacrifice's
+    #    stayer (choice.stay) is no withdrawer and has no move point;
     # 2. guard > fallback: guards are picked first and excluded from falling
     #    back; a ship already falling back (last tick's fallback_since) or
     #    with shields under rotate_out_shield is never a guard candidate;
@@ -771,14 +837,15 @@ def _apply_moves(wing, members, anchor, enemies, near, protectees, choice,
                else {})
     points.update(holders)
 
-    # Withdraw: every non-player member opens distance on its own line away
-    # from the enemy centroid, recomputed each tick; nobody rejoins.
+    # Withdraw: every non-player member but a sacrifice's stayer opens
+    # distance on its own line away from the enemy centroid, recomputed each
+    # tick; nobody rejoins.
     withdrawers = set()
     if choice.withdraw:
         away_from = assess.centroid(near or enemies)
         step = dials.get("withdraw_step_gu")
         for name, v in members.items():
-            if name in players:
+            if name in players or name == choice.stay:
                 continue
             withdrawers.add(name)
             points[name] = (rotate.fallback_point(v.pos, away_from, step)
@@ -897,8 +964,9 @@ def _assign_secondaries(wing, members, enemies, prios, busy, ship_of):
     secondary nearest it. Made before the primary's slots, so disable's
     all-hands assault cannot take them. The secondaries are the group's
     names at >= 1.5 other than its primary, live and uncloaked; none while
-    withdrawing or holding (the group is empty). Directions: envelop's,
-    spread over each secondary's holders by name."""
+    withdrawing or holding (the group is empty), but a sacrifice's stayer,
+    the one member not busy, may take one of its attackers. Directions:
+    envelop's, spread over each secondary's holders by name."""
     prev, wing.secondaries_prev = wing.secondaries_prev, {}
     primary = _primary_of(prios)
     views = {e.name: e for e in enemies}
@@ -971,8 +1039,9 @@ def _apply_attack(wing, members, enemies, choice, busy, ship_of,
             m.attack_target = None
             _push(m, "attack", False)
             continue
-        slot = (target, body_dir,
-                attack.holder_standoff(m.beam_range_gu, lo, hi))
+        standoff = (0.75 * m.keep_gu if m.keep_gu is not None
+                    else attack.holder_standoff(m.beam_range_gu, lo, hi))
+        slot = (target, body_dir, standoff)
         if slot != m.slot:
             m.slot_hold = False           # WingMoveTo re-enters on arrival
         m.slot = slot
@@ -1007,9 +1076,22 @@ def _apply_attack(wing, members, enemies, choice, busy, ship_of,
 
 
 def _end_withdraw(wing, now) -> None:
-    wing.withdraw_cooldown_until = now + dials.get("withdraw_cooldown_s")
+    # One that ended within withdraw_short_s (the odds swung straight back)
+    # re-arms after withdraw_short_s, not the whole cooldown (Mark's
+    # 2026-12-02 play test: a 1 s Romulan withdraw spent 2 minutes). Only
+    # once in a row: the odds count enemies near the anchor, so a withdraw
+    # can end early on its own running and would otherwise cycle.
+    ran = now - wing.withdraw_since if wing.withdraw_since is not None else 0.0
+    short = dials.get("withdraw_short_s")
+    if ran < short and not wing.short_rearmed:
+        wing.withdraw_cooldown_until = now + short
+        wing.short_rearmed = True
+    else:
+        wing.withdraw_cooldown_until = now + dials.get("withdraw_cooldown_s")
+        wing.short_rearmed = False
     wing.withdraw_since = None
     wing.clear_since = None
+    wing.sacrifice = None
     log("%s withdraw ends" % wing.wing_id)
 
 
@@ -1150,7 +1232,8 @@ def tick_safely(wing) -> None:
     """One wing's tick, an exception logged once (dev mode) and contained so
     it never stops the other wings."""
     try:
-        tick_wing(wing)
+        with dials.overlay(_temper(wing)[0]):
+            tick_wing(wing)
     except Exception as exc:  # noqa: BLE001 - one wing must not stop the rest
         wing.status = None            # allies never read a frozen status
         from engine import dev_mode

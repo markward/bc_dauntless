@@ -12,6 +12,7 @@ import App  # noqa: E402
 import loadspacehelper  # noqa: E402
 
 from engine.appc.sets import SetClass_Create  # noqa: E402
+from engine.instincts import temperaments  # noqa: E402
 from engine.wings import (  # noqa: E402
     assess, brain, decisions, dials, protect, roster, rotate)
 
@@ -342,6 +343,219 @@ def test_withdraw_tracks_clear_since_and_ends_when_clear(now):
     assert wing.decision != "withdraw" and wing.withdraw_since is None
 
 
+def _sacrifice_scene():
+    """_withdraw_scene with three members under Ferengi: m2 (20 GU behind
+    the commander) just lost half its strength under e1 and e2."""
+    enemies = [(120.0 + 10.0 * i, 10.0 * (i % 3), 0.0) for i in range(8)]
+    wing, ships = _scene(enemies, n_members=3)
+    for n in ("m1", "m2", "m3"):
+        ships[n].GetHull().SetConditionPercentage(0.3)
+    for e in ("e1", "e2"):
+        ships[e].SetTarget("m2")
+    s = assess.strength(brain.view_of(ships["m2"]))
+    roster.member("m2").strength_hist = [(-1.0, 2.0 * s)]
+    wing.temperament = "Ferengi"
+    return wing, ships
+
+
+def _tick(wing):
+    with dials.overlay(temperaments.get(wing.temperament).dials):
+        brain.tick_wing(wing)
+
+
+def test_sacrifice_stayer_fights_its_attackers_while_the_rest_withdraw(
+        monkeypatch, now, capsys):
+    monkeypatch.setenv("DAUNTLESS_WINGS_LOG", "1")
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.decision == "withdraw" and wing.withdraw_since == 0.0
+    assert wing.sacrifice == "m2"
+    assert _status("m1", "withdraw") == 1 and _status("m3", "withdraw") == 1
+    assert _status("m2", "withdraw") == 0
+    assert roster.member("m2").move_point is None
+    # The group holds m2's attackers (nearest it first), nobody else.
+    assert _group(wing) == {"e1": 3.0, "e2": 1.5}
+    # The commander and the third ship pull far away: the stayer's
+    # attackers are out of the commander's reach, still in the group.
+    ships["m1"].SetTranslateXYZ(-1000.0, 0.0, 0.0)
+    ships["m3"].SetTranslateXYZ(-1020.0, 0.0, 0.0)
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.decision == "withdraw" and wing.sacrifice == "m2"
+    assert _status("m2", "withdraw") == 0
+    assert _group(wing) == {"e1": 3.0, "e2": 1.5}
+    assert capsys.readouterr().err.count("[wings] blue sacrifice m2") == 1
+
+
+def test_a_member_hammered_during_a_withdraw_becomes_the_stayer(
+        monkeypatch, now, capsys):
+    """An ordinary Ferengi withdraw with nobody hammered yet: a member
+    hammered later stays behind (Mark's 2026-12-02 play test: the withdraw
+    at first contact had no stayer and its cooldown locked one out)."""
+    monkeypatch.setenv("DAUNTLESS_WINGS_LOG", "1")
+    wing, ships = _sacrifice_scene()
+    for e in ("e1", "e2"):
+        ships[e].SetTarget("")
+    roster.member("m2").strength_hist = []
+    # Spent in an earlier cycle whose cooldown has run out: this withdraw
+    # starts afresh.
+    wing.sacrifice_spent = True
+    _tick(wing)
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    assert not wing.sacrifice_spent
+    for e in ("e1", "e2"):
+        ships[e].SetTarget("m2")
+    s = assess.strength(brain.view_of(ships["m2"]))
+    roster.member("m2").strength_hist = [(0.0, 2.0 * s)]
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.decision == "withdraw" and wing.withdraw_since == 0.0
+    assert wing.sacrifice == "m2"
+    assert _status("m2", "withdraw") == 0
+    assert _group(wing) == {"e1": 3.0, "e2": 1.5}
+    assert capsys.readouterr().err.count("[wings] blue sacrifice m2") == 1
+
+
+def test_sacrifice_stayer_keeps_a_target_when_its_attackers_turn_away(now):
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    for e in ("e1", "e2"):
+        ships[e].SetTarget("m1")              # they chase the fleeing ships
+    now[0] = 1.0
+    _tick(wing)
+    group = _group(wing)
+    assert group and max(group.values()) == 3.0
+    m2 = brain.view_of(ships["m2"]).pos
+    nearest = min(("e%d" % i for i in range(1, 9)),
+                  key=lambda n: assess.dist(brain.view_of(ships[n]).pos, m2))
+    assert group[nearest] == 3.0
+
+
+def test_sacrifice_ends_like_a_withdraw_and_the_stayer_rejoins(now):
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    now[0] = dials.get("withdraw_max_s")
+    _tick(wing)
+    assert wing.decision != "withdraw" and wing.withdraw_since is None
+    assert wing.sacrifice is None
+    for n in ("m1", "m2", "m3"):
+        assert _status(n, "withdraw") == 0
+    # Still hammered and outmatched: it does not restart inside its own
+    # cooldown (review 2026-12-02: it restarted the next tick).
+    s = assess.strength(brain.view_of(ships["m2"]))
+    roster.member("m2").strength_hist = [(now[0], 2.0 * s)]
+    now[0] += 1.0
+    _tick(wing)
+    assert wing.decision != "withdraw" and wing.withdraw_since is None
+
+
+def test_one_stayer_per_withdraw(now):
+    """The stayer dies; another member hammered while fleeing is not turned
+    back: the rest get away (review 2026-12-02)."""
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    ships["m2"].SetDead()
+    for e in ("e1", "e2"):
+        ships[e].SetTarget("m3")
+    s = assess.strength(brain.view_of(ships["m3"]))
+    roster.member("m3").strength_hist = [(0.0, 2.0 * s)]
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    assert _status("m3", "withdraw") == 1
+
+
+def test_no_sacrifice_dial_withdraws_everyone_as_before(now):
+    wing, ships = _sacrifice_scene()
+    wing.temperament = "Default"
+    brain.tick_wing(wing)
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    for n in ("m1", "m2", "m3"):
+        assert _status(n, "withdraw") == 1
+    assert _group(wing) == {}
+
+
+def test_stayer_with_nobody_in_reach_withdraws_with_the_rest(
+        monkeypatch, now, capsys):
+    monkeypatch.setenv("DAUNTLESS_WINGS_LOG", "1")
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    for i in range(1, 9):                     # every enemy out of reach
+        ships["e%d" % i].SetTranslateXYZ(2000.0 + 10.0 * i, 0.0, 0.0)
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    for n in ("m1", "m2", "m3"):
+        assert _status(n, "withdraw") == 1
+    assert roster.member("m2").move_point is not None
+    assert _group(wing) == {}
+    now[0] = 2.0
+    _tick(wing)
+    assert wing.sacrifice is None and _status("m2", "withdraw") == 1
+    assert capsys.readouterr().err.count("sacrifice") == 1
+
+
+class _FireScript:
+    """The wing FireScript calls _apply_attack makes on a slot-holder."""
+
+    def SetTarget(self, name):
+        self.sTarget = name
+
+    def IgnoreSubsystemTargets(self):
+        pass
+
+    def RestoreSubsystemTargets(self):
+        pass
+
+
+def test_stayer_is_never_ordered_onto_a_secondary(now):
+    wing, ships = _sacrifice_scene()
+    for n in ("m1", "m2", "m3"):
+        roster.member(n).fire_script = _FireScript()
+    dials._dials["secondary_share"] = 1.0     # every free member, any wing
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    assert _group(wing) == {"e1": 3.0, "e2": 1.5}
+    assert wing.secondaries_prev == {}
+    m2 = roster.member("m2")
+    assert m2.slot is None and m2.attack_target is None
+
+
+def test_handover_to_a_no_sacrifice_commander_releases_the_stayer(
+        monkeypatch, now):
+    from engine.instincts import wing as iw
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    monkeypatch.setattr(iw, "temperament_of", lambda ship: "Default")
+    wing.chain = ["m3", "m1", "m2"]
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.commander == "m3" and wing.temperament == "Default"
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    assert _status("m2", "withdraw") == 1
+    assert _group(wing) == {}
+
+
+def test_stayer_promoted_to_commander_clears_the_latch(monkeypatch, now):
+    from engine.instincts import wing as iw
+    wing, ships = _sacrifice_scene()
+    _tick(wing)
+    assert wing.sacrifice == "m2"
+    monkeypatch.setattr(iw, "temperament_of", lambda ship: "Ferengi")
+    wing.chain = ["m2", "m1", "m3"]
+    now[0] = 1.0
+    _tick(wing)
+    assert wing.commander == "m2" and wing.temperament == "Ferengi"
+    assert wing.decision == "withdraw" and wing.sacrifice is None
+    assert _status("m2", "withdraw") == 1
+    assert _group(wing) == {}
+
+
 def test_withdraw_skips_fallback(now):
     wing, ships = _withdraw_scene()
     _set_shields(ships["m2"], 0.1)
@@ -506,8 +720,9 @@ def test_withdraw_ends_when_the_player_takes_command(monkeypatch, now):
     assert wing.commander == "p"
     assert wing.decision != "withdraw"
     assert wing.withdraw_since is None and wing.clear_since is None
+    # Ended 2 s in: the short re-arm, not the whole cooldown.
     assert wing.withdraw_cooldown_until == pytest.approx(
-        2.0 + dials.get("withdraw_cooldown_s"))
+        2.0 + dials.get("withdraw_short_s"))
     assert _status("m1", "withdraw") == 0 and _status("m2", "withdraw") == 0
     assert roster.member("m1").move_point is None
     assert roster.member("m2").move_point is None
@@ -530,9 +745,46 @@ def test_withdraw_ends_when_odds_recover(now):
     now[0] = 3.0
     brain.tick_wing(wing)
     assert wing.decision != "withdraw" and wing.withdraw_since is None
+    # It ran 3 s (the odds swung straight back): it re-arms after
+    # withdraw_short_s, not the whole cooldown (Mark's 2026-12-02 play
+    # test: a 1 s Romulan withdraw spent 2 minutes).
+    assert dials.get("withdraw_short_s") > 3.0
     assert wing.withdraw_cooldown_until == pytest.approx(
-        3.0 + dials.get("withdraw_cooldown_s"))
+        3.0 + dials.get("withdraw_short_s"))
     assert _status("m1", "withdraw") == 0 and _status("m2", "withdraw") == 0
+
+
+def test_only_one_short_rearm_in_a_row(now):
+    """Review 2026-12-02: the odds count enemies near the anchor, so a
+    withdraw can end early on its own running; a second early end takes
+    the whole cooldown."""
+    wing, _ships = _withdraw_scene()
+    short = dials.get("withdraw_short_s")
+    full = dials.get("withdraw_cooldown_s")
+    wing.withdraw_since = 0.0
+    brain._end_withdraw(wing, 2.0)
+    assert wing.withdraw_cooldown_until == pytest.approx(2.0 + short)
+    wing.withdraw_since = 10.0
+    brain._end_withdraw(wing, 12.0)
+    assert wing.withdraw_cooldown_until == pytest.approx(12.0 + full)
+    wing.withdraw_since = 200.0                  # ran its course
+    brain._end_withdraw(wing, 200.0 + short + 1.0)
+    assert wing.withdraw_cooldown_until == pytest.approx(201.0 + short + full)
+    wing.withdraw_since = 400.0                  # early again: short once more
+    brain._end_withdraw(wing, 401.0)
+    assert wing.withdraw_cooldown_until == pytest.approx(401.0 + short)
+
+
+def test_a_withdraw_that_ran_its_course_takes_the_whole_cooldown(now):
+    wing, ships = _withdraw_scene()
+    brain.tick_wing(wing)
+    for i in range(2, 9):
+        ships["e%d" % i].SetDead()
+    now[0] = dials.get("withdraw_short_s") + 1.0
+    brain.tick_wing(wing)
+    assert wing.withdraw_since is None
+    assert wing.withdraw_cooldown_until == pytest.approx(
+        now[0] + dials.get("withdraw_cooldown_s"))
 
 
 # ── final review fixes ─────────────────────────────────────────────────────

@@ -543,6 +543,27 @@ def test_beam_range_of_stock_ships(kind, want):
         pytest.approx(want))
 
 
+@pytest.mark.parametrize("kind", ["Galor", "Marauder", "Warbird", "Akira"])
+def test_longest_beam_range_is_the_max_over_the_same_banks(kind):
+    pSet = SetClass_Create()
+    App.g_kSetManager.AddSet(pSet, "WingTest")
+    ship = _ship(pSet, kind, "x", (0.0, 0.0, 0.0))
+    got = tree.longest_beam_range(ship)
+    distances = tree._beam_distances(ship)
+    assert distances and got == pytest.approx(max(distances))
+    assert got >= tree.beam_range(ship)
+
+
+def test_longest_beam_range_none_without_banks():
+    class _NoBeams:
+        def GetPhaserSystem(self):
+            return None
+
+        def GetPulseWeaponSystem(self):
+            return None
+    assert tree.longest_beam_range(_NoBeams()) is None
+
+
 def test_beam_range_skips_tractors():
     pSet = SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "WingTest")

@@ -66,6 +66,8 @@ class Scenario:
     victory: Victory = field(default_factory=Victory)
     # Battle-level: groups pick leaders and fight as wings (engine/wings).
     wings: bool = True
+    # Battle-level: each species' wings fight in their own temperament.
+    instincts: bool = True
 
     # ── lookup ──────────────────────────────────────────────────────────
     def group(self, gid) -> Optional[Group]:
@@ -187,6 +189,7 @@ class Scenario:
     # ── JSON ────────────────────────────────────────────────────────────
     def to_json(self) -> dict:
         return {"victory": _victory.to_json(self.victory), "wings": self.wings,
+                "instincts": self.instincts,
                 "groups": [{
             "id": g.id, "name": g.name, "custom_name": g.custom_name,
             "player": g.player, "allegiance": g.allegiance,
@@ -251,8 +254,10 @@ def from_json(d) -> Scenario:
     _req(len(pes) == 1 and pes[0] in pgs[0].entries, "need exactly one player entry")
     wings = d.get("wings", True)    # an older preset has no key: on
     _req(type(wings) is bool, "bad wings")
+    instincts = d.get("instincts", True)    # an older preset has no key: on
+    _req(type(instincts) is bool, "bad instincts")
     s = Scenario(groups=groups, victory=_victory.from_json(d.get("victory")),
-                 wings=wings)
+                 wings=wings, instincts=instincts)
     _victory.reconcile(s)
     return s
 
@@ -269,7 +274,8 @@ def _strip_ids(s: Scenario) -> list:
     out.append({"victory": {"conditions": [
         dict({k: v for k, v in c.items() if k != "id"},
              ships=[pos.get(eid) for eid in c["ships"]])
-        for c in j["victory"]["conditions"]]}, "wings": j["wings"]})
+        for c in j["victory"]["conditions"]]}, "wings": j["wings"],
+                "instincts": j["instincts"]})
     for g in j["groups"]:
         g = dict(g)
         g.pop("id")
@@ -417,6 +423,7 @@ class BattlePlan:
     victory: VictoryOrder = VictoryOrder()
     startable: bool = True
     wings: bool = True
+    instincts: bool = True
 
 
 def _bc_default_stem(class_id):
@@ -472,7 +479,8 @@ def battle_plan(scenario: "Scenario", index) -> BattlePlan:
                       # nothing: count the enemy ORDERS, not the entries.
                       startable=scenario.can_start()
                       and any(o.allegiance == "enemy" for o in orders),
-                      wings=scenario.wings)
+                      wings=scenario.wings,
+                      instincts=scenario.instincts)
 
 
 def _victory_order(scenario: "Scenario", spawned) -> VictoryOrder:

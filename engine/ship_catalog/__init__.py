@@ -14,3 +14,5 @@ from engine.ship_catalog.catalog import (  # noqa: F401
     entries, entry, incomplete, incomplete_ships, insignia_path, invalidate,
     reset_session, resolve_class_default, ships, skip_for_session, skipped,
     species, suggestions)
+from engine.ship_catalog.tables import species_for_number  # noqa: F401,E402
+from engine.ship_catalog.species_resolve import species_of  # noqa: F401,E402

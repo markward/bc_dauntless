@@ -241,6 +241,19 @@ def test_each_holder_uses_its_own_standoff(now):
                    "m4": dials.get("attack_standoff_gu")}
 
 
+def test_keep_member_holds_the_middle_of_its_band(now):
+    """Instincts spec §10.1: a `keep` member's slot standoff is 0.75 x its
+    keep reach (r x longest), not clamped to the slot dials; the others
+    keep holder_standoff."""
+    wing, ships = _scene([(150.0, 0.0, 0.0)])
+    _set_face(ships["e1"], _LEFT, 0.1)
+    roster.member("m3").keep_gu = 162.0
+    brain.tick_wing(wing)
+    got = {n: roster.member(n).slot[2] for n in _holders(wing)}
+    assert got["m3"] == pytest.approx(121.5)
+    assert got["m2"] == pytest.approx(48.0)
+
+
 def test_slot_eligible_counts_live_non_commanders(monkeypatch, now):
     wing, ships = _scene([(150.0, 0.0, 0.0)], n_members=5)
     seen = []
