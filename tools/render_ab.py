@@ -36,12 +36,14 @@ Debug build/ configured from HEAD's CMakeCache.txt.
 
 This LOADS THE GAME headless: on the shared perf machine, ask first.
 Each side runs twice per scene: pixels a side's own two runs disagree on
-form its noise mask, and a base-vs-HEAD difference inside the union of the
-masks is reported as noise, not a failure (--no-noise-mask: once).
+form its noise mask. A base-vs-HEAD difference inside BASE's mask is
+reported as noise, not a failure; a pixel in HEAD's mask but not base's is
+HEAD NOISE, a failure (--no-noise-mask: once per side).
 
 Exit 0: every runnable scene identical (or within --tolerance, or noise
-only); 1: a difference (ordering-only contact differences included); 2: an
-error (a side's two runs draining different contacts included), or NO
+only); 1: a difference (ordering-only contact differences and HEAD noise
+included); 2: an error (a side's two runs capturing different frames or
+sizes, or draining different contacts, included), or NO
 SIGNAL (a frame one colour on both sides, a zero-size image, no contact in a
 scene that expects them, or a noise mask over 5% of a frame); 3: the clock
 patch does not apply.

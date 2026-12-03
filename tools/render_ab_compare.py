@@ -21,13 +21,15 @@ zero-size image, or a scene flagged expect_contacts in which neither side
 drained a single contact, makes the scene NO SIGNAL, not identical. Every
 frame's distinct-colour count is reported.
 
-Noise masks: some pixels legitimately vary run to run on ONE side (the
-Lottie bridge panels upload from a worker thread). Each side runs twice; a
-side's noise mask is the pixels its own two runs disagree on. A base-vs-HEAD
-difference inside the union of both masks is NOISE (counted, never fails);
-outside it, a real difference. A mask over MAX_NOISE_FRACTION of a frame is
-NO SIGNAL (the mask would swallow the comparison), and a side whose two runs
-drained different contacts is an error (contacts have no noise).
+Noise masks: some pixels legitimately vary run to run (the Lottie bridge
+panels upload from a worker thread). Each side runs twice; a side's noise
+mask is the pixels its own two runs disagree on. Only BASE's mask excuses: a
+base-vs-HEAD difference inside it is NOISE (counted, never fails), outside it
+a real difference. A pixel in HEAD's mask but not base's is HEAD NOISE
+(exit 1): nondeterminism the branch added. A mask over MAX_NOISE_FRACTION of
+a frame is NO SIGNAL (it would swallow the comparison). A side whose two runs
+captured different frames or sizes, or drained different contacts, is an
+error (exit 2).
 """
 import json
 from dataclasses import dataclass, field
@@ -69,8 +71,11 @@ class ImageDiff:
     head_size: "tuple | None" = None
     distinct_base: int = 0  # distinct RGBA colours in the frame
     distinct_head: int = 0
-    noise: int = 0          # differing pixels inside the noise mask
-    mask_pixels: int = 0    # size of the union noise mask
+    noise: int = 0          # base-vs-HEAD differences inside base's mask
+    masked: bool = False    # noise masks were built (a side ran twice)
+    base_mask_pixels: int = 0
+    head_mask_pixels: int = 0
+    head_only_noise: int = 0  # HEAD-mask pixels outside base's mask
 
 
 @dataclass
@@ -107,12 +112,20 @@ def _distinct(r):
     return len(set(memoryview(r.rgba).cast("I")))
 
 
-def compare_image(frame, base, head, tolerance=0,
-                  mask=frozenset()) -> ImageDiff:
-    """`mask`: pixel indices (y * width + x) whose differences are noise."""
+def compare_image(frame, base, head, tolerance=0, base_mask=None,
+                  head_mask=None) -> ImageDiff:
+    """Masks are pixel indices (y * width + x) a side's own runs disagree
+    on (None: that side ran once). Only base's mask excuses a difference."""
+    masked = base_mask is not None or head_mask is not None
+    base_mask = base_mask or frozenset()
+    head_mask = head_mask or frozenset()
+    head_only = head_mask - base_mask
     d = ImageDiff(frame, "identical", base_size=_size(base),
                   head_size=_size(head), distinct_base=_distinct(base),
-                  distinct_head=_distinct(head), mask_pixels=len(mask))
+                  distinct_head=_distinct(head), masked=masked,
+                  base_mask_pixels=len(base_mask),
+                  head_mask_pixels=len(head_mask),
+                  head_only_noise=len(head_only))
     if base is None or head is None:
         d.status = ("missing in both" if base is None and head is None else
                     "missing in base" if base is None else "missing in HEAD")
@@ -127,6 +140,8 @@ def compare_image(frame, base, head, tolerance=0,
         d.status = "uniform"
         return d
     if base.rgba == head.rgba:
+        if d.head_only_noise:
+            d.status = "HEAD noise"
         return d
     stride = base.width * 4
     for y in range(base.height):
@@ -139,9 +154,12 @@ def compare_image(frame, base, head, tolerance=0,
             h_px = tuple(h_row[x * 4:x * 4 + 4])
             if b_px == h_px:
                 continue
-            if y * base.width + x in mask:
+            i = y * base.width + x
+            if i in base_mask:
                 d.noise += 1
                 continue
+            if i in head_only:
+                continue    # counted in head_only_noise: HEAD NOISE
             p = PixelDiff(x, y, b_px, h_px)
             d.pixels.append(p)
             d.max_delta = max(d.max_delta, p.delta)
@@ -154,6 +172,8 @@ def compare_image(frame, base, head, tolerance=0,
     d.differing = len(d.pixels)
     if d.over_tolerance:
         d.status = "differs"
+    elif d.head_only_noise:
+        d.status = "HEAD noise"
     elif d.differing:
         d.status = "within tolerance"
     else:
@@ -208,12 +228,16 @@ MAX_NOISE_FRACTION = 0.05
 
 def compare_scene(scene, base_images, head_images, base_contacts,
                   head_contacts, tolerance=0, frames=None,
-                  expect_contacts=False, masks=None) -> SceneResult:
-    """`masks`: {frame: noise mask} (see compare_scene_runs)."""
-    masks = masks or {}
+                  expect_contacts=False, base_masks=None,
+                  head_masks=None) -> SceneResult:
+    """`base_masks` / `head_masks`: {frame: noise mask}, None when that side
+    ran once (see compare_scene_runs)."""
+    def _mask(masks, f):
+        return None if masks is None else masks.get(f, frozenset())
     wanted = set(base_images) | set(head_images) | set(frames or ())
     images = [compare_image(f, base_images.get(f), head_images.get(f),
-                            tolerance, masks.get(f, frozenset()))
+                            tolerance, _mask(base_masks, f),
+                            _mask(head_masks, f))
               for f in sorted(wanted)]
     contacts = compare_contacts(base_contacts, head_contacts)
     no_signal = ["image frame %d: %s" % (i.frame, i.status) for i in images
@@ -221,21 +245,26 @@ def compare_scene(scene, base_images, head_images, base_contacts,
     for i in images:
         size = i.base_size or i.head_size
         total = size[0] * size[1] if size else 0
-        if total and i.mask_pixels > MAX_NOISE_FRACTION * total:
-            no_signal.append(
-                "image frame %d: noise mask covers %.1f%% of the frame "
-                "(%d px; over %g%%)" % (i.frame, 100.0 * i.mask_pixels / total,
-                                        i.mask_pixels,
-                                        100 * MAX_NOISE_FRACTION))
+        for side, n in (("base", i.base_mask_pixels),
+                        ("HEAD", i.head_mask_pixels)):
+            if total and n > MAX_NOISE_FRACTION * total:
+                no_signal.append(
+                    "image frame %d: %s's noise mask covers %.1f%% of the "
+                    "frame (%d px; over %g%%)" % (
+                        i.frame, side, 100.0 * n / total, n,
+                        100 * MAX_NOISE_FRACTION))
     if expect_contacts and contacts.base_total == contacts.head_total == 0:
         no_signal.append("no contacts drained on either side "
                          "(the scene expects contacts)")
     statuses = {i.status for i in images}
     if no_signal:
         status = "no signal"
-    elif (statuses - {"identical", "within tolerance", "noise only"}
+    elif (statuses - {"identical", "within tolerance", "noise only",
+                        "HEAD noise"}
             or contacts.status == "differs"):
         status = "differs"
+    elif "HEAD noise" in statuses:
+        status = "HEAD noise"
     elif contacts.status == "ordering only":
         status = "ordering only"
     elif "within tolerance" in statuses:
@@ -250,8 +279,8 @@ def compare_scene(scene, base_images, head_images, base_contacts,
 
 def noise_mask(a, b) -> frozenset:
     """Pixel indices (y * width + x) where one side's two runs disagree.
-    Empty when either run lacks the frame or the sizes differ (the base-vs-
-    HEAD compare reports those itself)."""
+    Empty when either run lacks the frame or the sizes differ:
+    compare_scene_runs refuses such runs (an error) before any mask."""
     if a is None or b is None or _size(a) != _size(b) or a.rgba == b.rgba:
         return frozenset()
     pa, pb = memoryview(a.rgba).cast("I"), memoryview(b.rgba).cast("I")
@@ -259,42 +288,56 @@ def noise_mask(a, b) -> frozenset:
 
 
 def _self_check(side, runs):
-    """None, or an error SceneResult field set when a side's runs drained
-    different contacts."""
-    first = runs[0][1]
-    for other in runs[1:]:
-        c = compare_contacts(first, other[1])
+    """None, or why a side's runs are not comparable to each other: other
+    frames, another size, or different contacts (contacts have no noise)."""
+    first_images, first_contacts = runs[0]
+    for k, (images, contacts) in enumerate(runs[1:], start=2):
+        if set(images) != set(first_images):
+            return ("%s's runs captured different frames: run 1 %s, run %d %s"
+                    % (side, sorted(first_images), k, sorted(images)))
+        for f in sorted(images):
+            a, b = _size(first_images[f]), _size(images[f])
+            if a != b:
+                return ("%s's frame %d is %s in run 1 and %s in run %d"
+                        % (side, f, a, b, k))
+        c = compare_contacts(first_contacts, contacts)
         if c.status != "identical":
             f = c.first
             return ("%s's own runs drained different contacts (%s): frame %d, "
-                    "%s[%d]: run 1 %s, run 2 %s" % (
+                    "%s[%d]: run 1 %s, run %d %s" % (
                         side, c.status, f["frame"], f["stream"], f["index"],
-                        json.dumps(f["base"], sort_keys=True),
+                        json.dumps(f["base"], sort_keys=True), k,
                         json.dumps(f["head"], sort_keys=True)))
     return None
+
+
+def _masks(runs):
+    """{frame: pixels the side's runs disagree on}, or None for one run."""
+    if len(runs) < 2:
+        return None
+    first = runs[0][0]
+    masks = {}
+    for images, _contacts in runs[1:]:
+        for f in first:
+            masks[f] = masks.get(f, frozenset()) | noise_mask(first[f],
+                                                              images[f])
+    return masks
 
 
 def compare_scene_runs(scene, base_runs, head_runs, tolerance=0, frames=None,
                        expect_contacts=False) -> SceneResult:
     """Each side's runs are [(images, contacts), ...]. Run 1 of each side is
-    compared; a side's further runs only build its noise mask and check its
-    contacts are deterministic."""
+    compared; later runs must capture the same frames, sizes and contacts,
+    and build that side's noise mask (only base's excuses a difference)."""
     for side, runs in (("base", base_runs), ("HEAD", head_runs)):
         err = _self_check(side, runs)
         if err:
             return SceneResult(scene, "error", error=err, side=side)
-    masks = {}
-    for runs in (base_runs, head_runs):
-        first = runs[0][0]
-        for other in runs[1:]:
-            for f in set(first) | set(other[0]):
-                m = noise_mask(first.get(f), other[0].get(f))
-                if m:
-                    masks[f] = masks.get(f, frozenset()) | m
     return compare_scene(scene, base_runs[0][0], head_runs[0][0],
                          base_runs[0][1], head_runs[0][1], tolerance=tolerance,
                          frames=frames, expect_contacts=expect_contacts,
-                         masks=masks)
+                         base_masks=_masks(base_runs),
+                         head_masks=_masks(head_runs))
 
 
 TAIL_LINES = 15
@@ -309,9 +352,12 @@ def _image_lines(i, tolerance):
         i.frame, i.status, i.distinct_base, i.distinct_head)
     if i.status == "size mismatch":
         return [head + ", size base %s HEAD %s" % (i.base_size, i.head_size)]
-    if i.mask_pixels:
-        head += "; noise mask %d px, %d differing pixels inside it" % (
-            i.mask_pixels, i.noise)
+    if i.masked:
+        head += ("; noise masks base %d HEAD %d px, %d base-vs-HEAD "
+                 "differences inside base's" % (
+                     i.base_mask_pixels, i.head_mask_pixels, i.noise))
+    if i.head_only_noise:
+        head += "; %d px of HEAD-only noise" % i.head_only_noise
     if i.first is None:
         return [head]
     out = [head + "; %d pixels differ (max channel delta %d, %d over "
@@ -370,7 +416,7 @@ def format_report(results, tolerance=0, notes=()) -> str:
 def exit_code(results) -> int:
     if any(r.status in ("error", "no signal") for r in results):
         return 2
-    if any(r.status in ("differs", "ordering only") for r in results):
+    if any(r.status in ("differs", "HEAD noise", "ordering only")
+           for r in results):
         return 1
     return 0
-

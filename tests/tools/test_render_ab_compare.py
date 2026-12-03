@@ -452,9 +452,10 @@ def test_a_difference_inside_the_mask_is_noise_and_passes():
     r = compare_scene_runs("e1m1", base, head)
     assert r.status == "noise only"
     i = r.images[0]
-    assert (i.noise, i.mask_pixels, i.differing) == (1, 1, 0)
+    assert (i.noise, i.base_mask_pixels, i.head_mask_pixels,
+            i.differing) == (1, 1, 0, 0)
     assert exit_code([r]) == 0
-    assert "noise mask 1 px" in format_report([r])
+    assert "noise masks base 1 HEAD 0 px" in format_report([r])
 
 
 def test_a_difference_outside_the_mask_still_fails():
@@ -469,13 +470,64 @@ def test_a_difference_outside_the_mask_still_fails():
     assert (i.first.x, i.first.y) == (5, 5)
 
 
-def test_the_mask_is_the_union_of_both_sides():
+def test_a_head_only_noise_pixel_fails():
+    """Only BASE's mask excuses a difference: noise HEAD has and base does
+    not is nondeterminism this branch added."""
     p, q = {(1, 0): (0, 0, 0, 255)}, {(2, 0): (0, 0, 0, 255)}
     base = [_run({5: _raster(10, 10)}), _run({5: _raster(10, 10, poke=p)})]
     head = [_run({5: _raster(10, 10, poke=q)}), _run({5: _raster(10, 10)})]
     r = compare_scene_runs("s", base, head)
+    assert r.status == "HEAD noise"
+    i = r.images[0]
+    assert (i.base_mask_pixels, i.head_mask_pixels, i.head_only_noise) \
+        == (1, 1, 1)
+    assert exit_code([r]) == 1
+    text = format_report([r])
+    assert "s: HEAD noise" in text
+    assert "frame 5" in text and "1 px of HEAD-only noise" in text
+
+
+def test_head_noise_inside_bases_mask_is_accepted():
+    p = {(1, 0): (0, 0, 0, 255)}
+    base = [_run({5: _raster(10, 10)}), _run({5: _raster(10, 10, poke=p)})]
+    head = [_run({5: _raster(10, 10, poke=p)}), _run({5: _raster(10, 10)})]
+    r = compare_scene_runs("s", base, head)
     assert r.status == "noise only"
-    assert r.images[0].mask_pixels == 2
+    assert r.images[0].head_only_noise == 0
+
+
+def test_a_base_noise_pixel_that_differs_base_vs_head_is_noise():
+    p = {(1, 0): (0, 0, 0, 255)}
+    q = {(1, 0): (200, 0, 0, 255)}
+    base = [_run({5: _raster(10, 10)}), _run({5: _raster(10, 10, poke=p)})]
+    head = [_run({5: _raster(10, 10, poke=q)}), _run({5: _raster(10, 10, poke=q)})]
+    r = compare_scene_runs("s", base, head)
+    assert r.status == "noise only"
+    assert (r.images[0].noise, r.images[0].differing) == (1, 0)
+
+
+def test_masks_are_reported_on_every_frame_even_when_empty():
+    base = [_run({5: _raster(4, 3)}), _run({5: _raster(4, 3)})]
+    r = compare_scene_runs("s", base, list(base))
+    assert "noise masks base 0 HEAD 0 px" in format_report([r])
+
+
+def test_a_frame_missing_from_a_sides_second_run_is_an_error():
+    base = [_run({5: _raster(4, 3), 9: _raster(4, 3)}),
+            _run({5: _raster(4, 3)})]
+    head = [_run({5: _raster(4, 3), 9: _raster(4, 3)})] * 2
+    r = compare_scene_runs("s", base, head)
+    assert r.status == "error" and r.side == "base"
+    assert "9" in r.error
+    assert exit_code([r]) == 2
+
+
+def test_a_frame_of_another_size_in_a_sides_second_run_is_an_error():
+    head = [_run({5: _raster(4, 3)}), _run({5: _raster(3, 4)})]
+    base = [_run({5: _raster(4, 3)})] * 2
+    r = compare_scene_runs("s", base, head)
+    assert r.status == "error" and r.side == "HEAD"
+    assert "frame 5" in r.error and "(4, 3)" in r.error and "(3, 4)" in r.error
 
 
 def test_a_mask_over_five_percent_is_no_signal():
@@ -503,7 +555,7 @@ def test_one_run_per_side_is_a_plain_compare():
     head = [_run({5: _raster(4, 3, poke={(0, 0): (0, 0, 0, 255)})})]
     r = compare_scene_runs("s", base, head)
     assert r.status == "differs"
-    assert r.images[0].mask_pixels == 0
+    assert r.images[0].base_mask_pixels == 0
 
 
 # --- the child seeds the native game RNG (review fix: diagnosis B) ------------
