@@ -376,9 +376,6 @@ namespace dauntless_ambient_gradient {
     void  set_enabled(bool);    // defined in frame.cc
 }
 
-namespace {
-
-}  // namespace
 // (Outside the anonymous namespace since Task 3 slice 3.12: the render feed
 // bindings read it, render_host_state.h.)
 scenegraph::World g_world;
@@ -388,10 +385,6 @@ namespace {
 // (without waiting) wherever g_world is reset, and an instance's job is
 // forgotten when it is destroyed.
 renderer::SeveranceJobs g_severance_jobs;
-// The floating render origin (VIEW-space, double). frame() subtracts it from
-// every Space-pass instance's double translation before narrowing to the
-// float matrix the passes read (World::resolve_render_space). Pushed from
-// Python via set_render_origin; (0,0,0) = render space IS view space.
 
 // What to add to a point computed from `inst.world` (RENDER space) to put it
 // back in VIEW space: the origin that world was last resolved against, for a
@@ -467,17 +460,12 @@ std::unique_ptr<renderer::AtmospherePass> g_atmosphere_pass;
 std::unique_ptr<renderer::planet_detail::PlanetDetailPass> g_planet_detail;
 std::unique_ptr<renderer::DustPass> g_dust_pass;
 // Minor rocks (docs/superpowers/specs/2026-10-01-minor-rocks-design.md). The
-// field is pure CPU state stepped in frame()'s xform_sync block; the pass owns
+// field is pure CPU state stepped in prepare_frame()'s xform_sync block; the pass owns
 // GL (VAOs, instance buffer) and lives with the context like the other passes.
 std::unique_ptr<renderer::MinorPass> g_minor_pass;
-// What the last frame actually drew, summed over every target that drew
-// minors (main view, or the bridge viewscreen RTT). Zeroed each frame.
 // Reused per-target bins: each drawn target re-bins the field against its own
 // camera and height (MinorField::build_bins), never the step's g_camera bins.
 std::vector<renderer::minors::Bin> g_minor_target_bins;
-// Model-space hull AABB per model handle, for the player's contact box.
-// compute_model_aabb walks every vertex, so it runs once per handle; cleared
-// with the handles (reset_frame_state) because handles are reissued.
 // Far tier (docs/superpowers/specs/2026-10-01-far-tier-design.md). The field
 // is pure CPU state, built per DRAWN camera in render_space_geometry (main
 // view or viewscreen RTT); the pass owns GL (atlases, VAOs) like g_minor_pass.
@@ -504,11 +492,10 @@ std::vector<renderer::SpeckGpu> g_far_speck_staging;
 // every one when the tier is disabled/cleared, gets far_fade written back to 0
 // so a stale fade can never hide its mesh.
 std::vector<std::uint64_t> g_far_flagged_keys;
-// What the last frame built and drew, summed over its drawn cameras.
 // The last frame's shadow-caster load (frame profiler `hulls:` line); the
 // opaque half lives on g_submitter (opaque_stats), reset beside this.
 // Rock fields near band (docs/superpowers/specs/2026-10-02-rock-fields-design.md).
-// Pure CPU state streamed + stepped in frame()'s xform_sync block around the
+// Pure CPU state streamed + stepped in prepare_frame()'s xform_sync block around the
 // player (or the main camera), built per DRAWN camera in render_space_geometry
 // and drawn through g_minor_pass (meshes) and g_far_pass (billboards). Gated
 // on g_far_enabled with the rest of the far tier.
@@ -519,12 +506,6 @@ renderer::rockfield::NearOutput g_near_out;
 renderer::rockfield::NearCatalogue g_near_catalogue;
 std::vector<renderer::minors::Fragment> g_near_small_frags;
 std::vector<renderer::minors::Fragment> g_near_large_frags;
-// > 0: the player's LARGE-rock contact box half extents x this (shields up).
-// The near band's own contact player (rockfield_set_player, pushed every
-// frame by far_tier.reconcile). Its own, not the minors' g_minor_player:
-// that one is pushed only while Minor Rocks is on and has a catalogue, and
-// scenery collisions must not hang off the minors toggle.
-// What the last frame built, summed over its drawn cameras.
 std::vector<renderer::NebulaVolume> g_nebulae;
 std::vector<renderer::NebulaWakePoint> g_nebula_wake;   // world pos, faded strength, pod size
 std::unique_ptr<renderer::NebulaPass> g_nebula_pass;
@@ -630,9 +611,6 @@ std::unique_ptr<renderer::TargetReticlePass> g_target_reticle_pass;
 renderer::StarMapScene                       g_starmap_scene;
 scenegraph::Camera                           g_starmap_camera;
 std::unique_ptr<renderer::StarMapPass>       g_starmap_pass;
-// "Hologram-only" frame mode: when on (set by the Ship Property Viewer while
-// open), frame() clears to g_hologram_bg and skips both the space scene and the
-// bridge pass, drawing only the hologram + subsystem pins.
 glm::vec3 g_hologram_bg{0.0f, 0.0f, 0.0f};
 // Ship Property Viewer render mode: when true, the inspected ship is drawn with
 // its real hull textures (full opaque lighting) instead of the Fresnel
@@ -718,9 +696,6 @@ scenegraph::Camera g_bridge_camera;
 renderer::viewscreen_rtt::Sizer g_viewscreen_rtt_sizer;
 std::optional<std::pair<unsigned long long, renderer::Aabb>> g_viewscreen_aabb;
 
-// Active comm source: when set, frame() renders this comm set from the given
-// camera into the viewscreen RTT instead of the forward space feed.
-
 // Active scene source: when set (and no comm source is active), frame() renders
 // the main exterior scene from this camera into the viewscreen RTT instead of
 // the fixed forward g_camera feed. Drives ViewscreenZoomTarget (host_loop
@@ -777,13 +752,6 @@ std::unique_ptr<assets::AssetCache> g_cache;
 // (after every override that borrows its ids is dropped), and again in init().
 assets::DecalMaskCache g_decal_mask_cache;
 std::vector<LoadedModel> g_loaded_models;  // index = our public ModelHandle - 1
-
-// Bridge-node animation store: the active non-skinned node clips (doors, chairs).
-// A SET per instance, merged on sample — doors and chairs animate the same bridge
-// node hierarchy and BC never arbitrates between them.
-
-// The store is keyed by InstanceId::index (it must not depend on scenegraph, so it
-// stays GL-free and unit-testable). World lookups need the full id, so keep it here.
 
 // get_instance_head_center's memo. Keyed by model handle, which init() and
 // shutdown() reissue, so both clear it beside g_loaded_models.
@@ -1124,10 +1092,6 @@ renderer::TextEventTranslator g_text_translator;
 // Mouse-button rising/falling-edge detection. Mirrors g_prev_key_state.
 std::unordered_map<int, bool> g_prev_mouse_state;
 std::unique_ptr<renderer::Pipeline> g_pipeline;
-// FrameSubmitter is a unique_ptr (not a static instance) so its destructor —
-// which calls glDeleteTextures on the white-fallback texture — runs from
-// shutdown() while the GL context is still alive, not from process-exit
-// static destruction order which would run after the Window is gone.
 
 // Parse one Python decal entry -- a 7-sequence (shape, origin3, u_axis3,
 // v_axis3, normal3, depth, mask_path), exactly `hull_decals.DecalSpec` --
@@ -1757,6 +1721,8 @@ void frame() {
 
     auto lookup = resolve_model;
 
+    // Same two flags prepare_frame() computes for its animation pass
+    // (frame_prepare.cc): keep the two sites in step.
     const bool bridge_active = !viewer_mode && g_bridge_pass_enabled && g_bridge_pass;
     const bool viewscreen_on = bridge_active && g_viewscreen_enabled;
 

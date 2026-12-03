@@ -26,7 +26,12 @@ def test_prepare_frame_runs_before_draw_and_once(host):
     host.profiler_set_enabled(True)
     for _ in range(8):
         host.frame()
-    names = [s["name"] for s in host.profiler_scopes()]
+    scopes = host.profiler_scopes()
+    names = [s["name"] for s in scopes]
     assert names.count("prepare") == 1, names
     assert "space.opaque" in names, names
     assert names.index("prepare") < names.index("space.opaque"), names
+    # frame_timer merges repeat runs of one scope name into one slot and adds
+    # to `calls`, so the count above cannot tell once from twice.
+    prepare = [s for s in scopes if s["name"] == "prepare"][0]
+    assert prepare["calls"] == 1, prepare

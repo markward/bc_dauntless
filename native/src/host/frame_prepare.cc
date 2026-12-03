@@ -156,6 +156,8 @@ PreparedFrame prepare_frame() {
 
     auto lookup = resolve_model;
     const bool viewer_mode = g_hologram_only_mode;
+    // Same two flags frame() computes for its draws (host_bindings.cc): keep
+    // the two sites in step.
     const bool bridge_active = !viewer_mode && g_bridge_pass_enabled && g_bridge_pass;
     const bool viewscreen_on = bridge_active && g_viewscreen_enabled;
 
