@@ -73,6 +73,8 @@ being off does not stop them. A mismatch means the draw saw a packet whose
 records main changed after building it: `tests/host/test_render_thread_stress.py`
 asserts there are none.
 
+With the render thread on, draw stats Python reads (`far_stats` and the other `RenderStats` mirrors) come back with the retired packet and are **one frame late**; see `docs/reference/engine/render-thread.md`.
+
 ## Using it
 
 Launch with `--developer`, open the pause menu's **Developer Options →
