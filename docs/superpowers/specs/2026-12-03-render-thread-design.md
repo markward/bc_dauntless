@@ -146,8 +146,8 @@ Python writes all of this in place through bindings, some of it mid-tick (`hit_p
 
 ### 6.2 Pipeline and pacing
 
-- There is one packet in flight and one being built (a depth-1 mailbox). The main thread publishes N+1 when it finishes building it.
-- If the render thread has not yet taken N+1 when the main thread wants to publish N+2, main **waits**. That wait bounds latency at one frame, as agreed.
+- **Strictly one frame of latency** (Mark's decision 2). The main thread builds N+1 while the render thread draws N. After publishing N+1, main **waits until the render thread has taken it** before starting N+2. A packet is therefore never queued behind another, and the frame period is max(main, render).
+- A queue slot that would let main run up to two frames ahead was considered and not adopted. It would smooth the light/heavy alternation of frames with and without a sim tick, but it costs a second frame of latency. Revisit only if stage-7 numbers show that alternation costs more than 15% (claude's call, 2026-12-03, from the review).
 - The render thread waits for a packet, drains the resource queue, draws, swaps (under vsync, the swap blocks only the render thread) and hands the packet back for recycling.
 - Both waits get profiler rows (`main.wait_render`, `render.wait_packet`). Those rows are how we see which half is the bottleneck.
 
@@ -225,9 +225,9 @@ Each field the renderer reads moves into the packet. The main-side writers keep 
 
 ### 6.11 Inline mode, tests and headless runs
 
-- An **inline** mode runs the render step on the calling thread at publish. It exists for pytest host tests, gtests and headless captures that need a frame finished when `frame()` returns.
-- It is chosen by the test harness and headless setup, not by players. It is not in Developer Options or settings.
-- The game runs threaded. The tests that read back after `frame()` (about 48 in `tests/host` and 2 in `tests/integration`) are repaired at the end, against inline mode or `wait_for_render()`.
+- An **inline** mode runs the render step on the calling thread at publish. It exists for pytest host tests, gtests and the stage-4 image captures, which need a frame finished when `frame()` returns.
+- It is chosen by the test harness, not by players. It is not in Developer Options or settings.
+- The game runs threaded, **including headless game runs** (`OPEN_STBC_HOST_HEADLESS=1`). Every perf capture is a headless game run, so inline headless runs would measure nothing. The tests that read back after `frame()` (about 48 in `tests/host` and 2 in `tests/integration`) are repaired at the end, against inline mode or `wait_for_render()`.
 - At least one test drives the threaded mode under stress (§7, stage 5).
 
 ### 6.12 Apple's multithreaded GL engine
@@ -238,13 +238,19 @@ Each field the renderer reads moves into the packet. The main-side writers keep 
 
 The build may be broken between stages 1 and 3 (Mark's ruling). Commit at every step anyway.
 
-0. **Baseline.** A fresh Release capture at 128 and 256 ships, `combat_stress`, uncapped, on `release/0.4` `1e0a65a2f`. Use the perf register's method, and record each frame's main-side and render-side split. **Needs Mark's OK at the time**: shared perf machine.
+**Every launch of `./build/dauntless`** asks Mark first, because this is the shared perf machine. That covers the stage-0 and stage-7 captures, the `kCGLCEMPEngine` A/B, and the stage-5 stress run if it runs the game binary. Ask in batches where possible, so the work isn't held up between asks.
+
+0. **Spike, then baseline.**
+   - **0a. Spike first:** a throwaway, on the branch, before stage 1. Create the window and context on main, make the context current on a second thread, then draw and swap there while main polls events and pumps CEF. Exercise resize, fullscreen, Alt+Enter, minimise and restore, and dragging the window. **If it fails, stop and report to Mark before building stages 1-4**; those stages are not worth having on their own.
+   - **0b. Baseline:** a fresh Release capture at 128 and 256 ships, `combat_stress`, uncapped, on `release/0.4` `1e0a65a2f`. Use the perf register's method, and record each frame's main-side and render-side split.
 1. **Sim work and Python-read state out of `frame()`** (§6.5), still one thread.
 2. **Resource queue** (§6.4). The queue drains synchronously at the start of `frame()`, still one thread.
 3. **The packet** (§6.3, 6.6-6.10). `frame()` splits into `publish()` (main) and `render(packet)`, called back to back on one thread.
 4. **Single-thread checkpoint.** Claude checks this alone; Mark need not look.
    - Golden fights A/B 11 of 11 identical.
    - Rendered-image comparison against `1e0a65a2f` for a fixed set of headless scenes: exterior combat, bridge, viewscreen, a planet with atmosphere, a rock field, a nebula, the SPV, CEF UI open. "Identical" means pixel-identical except where a documented ordering change makes a one-frame difference.
+     - Today nothing runs on a fixed clock: `frame()`'s dt, phasers, shield-hit stamps and animation clips read `glfwGetTime()`, and the tick accumulator runs on wall time. So a **test-only fixed clock** is added on the branch in stage 1. Every render-side time source and the frame dt read it, and it advances by a fixed step per frame. The base gets the same hook as a temporary, uncommitted patch in a detached comparison worktree.
+     - If patching the base proves impractical, fall back to two comparisons: (a) head inline against head threaded, pixel-exact, on the fixed clock; (b) base against head inline with a small per-pixel tolerance, every difference over tolerance explained. (Claude's call, from the review.)
    - Focused tests for touched modules.
    - The publish copy cost, measured.
 5. **Render thread on.**
@@ -268,7 +274,11 @@ The build may be broken between stages 1 and 3 (Mark's ruling). Commit at every 
 
 ## 8. Success criteria
 
-- At 128 and 256 ships (Release, uncapped), the frame time is within 15% of max(main-side work, render-side work), and lower than the stage-0 baseline.
+- At 128 and 256 ships (Release, uncapped), the mean frame period is lower than the stage-0 baseline's mean CPU frame.
+  - It is also within 15% of the mean over frames of max(main busy, render busy), where:
+    - main busy = the main loop period minus `main.wait_render`, so it **includes** `publish` and the work stage 1 moves onto main;
+    - render busy = the render loop period minus `render.wait_packet`.
+  - Both come from the threaded run's own rows. The stage-0 split is used only to explain the result, not to judge it.
 - Golden A/B is 11 of 11 identical.
 - The stage-4 image comparison is clean.
 - The stage-5 stress test is clean.
