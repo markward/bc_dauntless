@@ -169,3 +169,22 @@ TEST(GpuQueue, AClosedQueueRefusesPushIfOpen) {
     EXPECT_TRUE(q.push_if_open([] {}));
     EXPECT_EQ(q.pending_jobs(), 2u);
 }
+
+// Render-thread Task 10 (carried item 9): the render thread times its idle
+// drain apart from its wait for a packet only when the drain has something
+// to run: a job, or a free whose packets have all retired.
+TEST(GpuQueue, HasDueWorkSeesJobsAndDueFreesOnly) {
+    renderer::GpuQueue q;
+    EXPECT_FALSE(q.has_due_work());
+    q.push([] {});
+    EXPECT_TRUE(q.has_due_work());
+    q.drain();
+    EXPECT_FALSE(q.has_due_work());
+    q.note_published(1);
+    q.defer_free([] {});
+    EXPECT_FALSE(q.has_due_work()) << "packet 1 may still name the object";
+    q.note_retired(1);
+    EXPECT_TRUE(q.has_due_work());
+    q.drain();
+    EXPECT_FALSE(q.has_due_work());
+}

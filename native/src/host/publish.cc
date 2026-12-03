@@ -168,11 +168,27 @@ void drain_render_for_lifetime(const char* who) noexcept {
 void start_render_thread(RenderContext& ctx, GLFWwindow* window) {
     DAUNTLESS_ASSERT_MAIN();
     if (g_render_thread) throw std::runtime_error("start_render_thread: one is running");
-    g_render_thread = std::make_unique<RenderThread>(ctx, window);
-    // A process that exits without shutdown() (an exception past the host
-    // loop's own) must not destroy the GPU queue and the timers under a
-    // running thread, nor a joinable std::thread (std::terminate): stop it
-    // first. Registered after both statics exist, so it runs before they die.
+    try {
+        g_render_thread = std::make_unique<RenderThread>(ctx, window);
+    } catch (const std::exception& e) {
+        // The thread could not be made; the constructor gave the context
+        // back to main. Draw inline (hand_over with no render thread), as
+        // DAUNTLESS_RENDER_INLINE=1 does, rather than fail init.
+        std::fprintf(stderr,
+                     "[render-thread] could not start the render thread (%s): "
+                     "drawing inline on main\n",
+                     e.what());
+        return;
+    }
+    // The BACKSTOP for a process that exits without shutdown() and without
+    // the module's Python atexit having run (stop_render_thread_at_exit, the
+    // normal path: it runs inside Py_Finalize). Registered after the GPU
+    // queue and the timer statics exist, so it runs before THEY die and no
+    // joinable std::thread is destroyed (std::terminate). But it runs AFTER
+    // every function-local static first constructed later, which includes
+    // ones the draw touches on the render thread (frame.cc's uniform-name
+    // strings, model_draw_helpers.cc kEmpty, render_frame.cc kNoBins): a
+    // thread still drawing at that point could read a destroyed static.
     static const bool s_at_exit = [] {
         std::atexit([] {
             if (g_render_thread) {
@@ -183,6 +199,12 @@ void start_render_thread(RenderContext& ctx, GLFWwindow* window) {
         return true;
     }();
     (void)s_at_exit;
+}
+
+void stop_render_thread_at_exit() {
+    if (!g_render_thread) return;
+    std::fprintf(stderr, "[render-thread] stopped at exit (no shutdown() ran)\n");
+    stop_render_thread();
 }
 
 void stop_render_thread() {
@@ -204,6 +226,10 @@ renderer::FrameTimerView render_timer_view() {
 void render_timer_request(const std::function<void(renderer::FrameTimer&)>& fn) {
     if (g_render_thread) g_render_thread->post_profiler(fn);
     else fn(renderer::frame_timer_render());
+}
+
+std::uint64_t render_packets_in_flight() {
+    return g_render_thread ? g_render_thread->in_flight() : 0;
 }
 
 std::optional<RetiredDraw> take_retired_draw() {

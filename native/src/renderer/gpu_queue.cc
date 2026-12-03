@@ -139,6 +139,12 @@ void GpuQueue::set_between_phases_hook_for_test(std::function<void()> hook) {
     between_phases_hook_ = std::move(hook);
 }
 
+bool GpuQueue::has_due_work() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    // Serials only grow, so the front free is the first to fall due.
+    return !jobs_.empty() || (!frees_.empty() && frees_.front().serial <= retired_);
+}
+
 std::size_t GpuQueue::pending_jobs() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return jobs_.size();

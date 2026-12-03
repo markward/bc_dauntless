@@ -106,6 +106,10 @@ def _minor_cloud():
 # "clean". Written out rather than derived so that dropping a key from the
 # binding fails this test instead of silently shrinking its coverage.
 CLEAN = {
+    # Not a cleared value: the packets the reset found still in flight on
+    # the render thread (tests/host/test_reset_drains_render.py); 0 = the
+    # reset waited for the draw.
+    "render_in_flight_at_reset": 0,
     "phaser_beams": 0,
     "tractor_beams": 0,
     "spv_overlay_beams": 0,

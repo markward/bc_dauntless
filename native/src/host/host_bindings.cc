@@ -309,6 +309,12 @@ static int g_swap_interval = -1;
 // poll_events delivers while the render thread draws. 0 = off.
 static int g_test_resize_at = 0;
 static int g_publish_count = 0;
+// Test-only (render-thread Task 10, carried item 4): the most packets still
+// in flight on the render thread that any reset_frame_state() since init()
+// found when it began clearing state, after its drain. Must be 0;
+// frame_state_debug reports it. The most, not the last: shutdown resets
+// once the thread has stopped, which would hide an earlier reset's.
+static std::uint64_t g_render_in_flight_at_reset = 0;
 // Mirrors of the last retired draw that only this file reads (publish's
 // mirror_retired_draw): the opaque hull load and the planet surface-detail
 // target.
@@ -1376,6 +1382,8 @@ void reset_frame_state() {
     // still being drawn names what this resets. Inline: nothing in flight.
     // A render-thread failure is logged, not raised again (publish.h).
     dauntless::host::drain_render_for_lifetime("reset_frame_state");
+    g_render_in_flight_at_reset = std::max(g_render_in_flight_at_reset,
+                                           dauntless::host::render_packets_in_flight());
     g_interp.clear();
     g_interp_drawn.clear();
     g_handover.cancel();
@@ -1604,6 +1612,7 @@ void init(int width, int height, const std::string& title) {
     g_bridge_node_anims.clear();
     g_bridge_node_ids.clear();
     // Everything frame() consumes and Python can push: see reset_frame_state().
+    g_render_in_flight_at_reset = 0;   // a new session's record
     reset_frame_state();
     // Empty after any shutdown(); cleared here too so the two ends agree.
     g_decal_mask_cache.clear();
@@ -1959,8 +1968,11 @@ void publish() {
     // it needs for its own internal work afterward.
     {
         DAUNTLESS_FRAME_SCOPE("poll_events");
-        ++g_publish_count;
-        if (g_test_resize_at > 0 && g_publish_count == g_test_resize_at) {
+        // Counted only under the test switch, and only up to it: an int
+        // bumped every frame of a long session would overflow (signed:
+        // undefined).
+        if (g_test_resize_at > 0 && g_publish_count < g_test_resize_at
+            && ++g_publish_count == g_test_resize_at) {
             // CGL-LOCK POINT (Task 0 verdict pending): a resize on main
             // updates the render thread's context (GLFW's windowDidResize).
             int ww = 0, wh = 0;
@@ -3417,6 +3429,14 @@ void set_cloak_ships(
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
 
+    // A process that leaves without shutdown() (an exception past the host
+    // loop's own) stops the render thread from Python's atexit, which runs
+    // inside Py_Finalize: before any C++ static the draw touched is destroyed,
+    // which the C atexit in publish.cc (the backstop) is not. Main thread;
+    // the GIL is held, which is safe: the render thread never takes it.
+    py::module_::import("atexit").attr("register")(py::cpp_function(
+        [] { dauntless::host::stop_render_thread_at_exit(); }));
+
     // The version-tag helper's self-probe allocates: run it here, never first
     // from a scan that must not (instance_dict.h, type_tag). A failure turns
     // every tag cache off (exact, slower): say so once, or a future CPython's
@@ -3505,6 +3525,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // published packet (spec 6.6; test-only).
               dauntless::host::wait_for_render();
               py::dict d;
+              // Not state the reset clears: what it found (carried item 4).
+              d["render_in_flight_at_reset"] = g_render_in_flight_at_reset;
               d["phaser_beams"]       = g_phaser_beams.size();
               d["tractor_beams"]      = g_tractor_beams.size();
               d["spv_overlay_beams"]  = g_spv_overlay_beams.size();

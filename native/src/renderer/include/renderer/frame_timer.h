@@ -159,6 +159,10 @@ public:
     /// starts a new one; end_frame closes it. Both are no-ops when disabled.
     void begin_frame();
     void end_frame();
+    /// Abandon the frame begin_frame started: nothing of it is recorded or
+    /// resolved, its open scopes close untimed, and the next begin_frame
+    /// starts afresh in the same ring slot. No-op with no frame open.
+    void drop_frame();
 
     /// Open/close a timing scope. `name` must outlive the call (a string
     /// literal); it is copied into the slot table on first sight only.

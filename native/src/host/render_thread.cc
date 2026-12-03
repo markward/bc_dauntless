@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 #include <renderer/gpu_queue.h>
@@ -37,6 +38,8 @@ RenderThread::RenderThread(RenderContext& ctx, GLFWwindow* window)
     DAUNTLESS_ASSERT_MAIN();
     test_delay_ms_ = static_cast<int>(env_number("DAUNTLESS_RENDER_TEST_DELAY_MS"));
     test_throw_at_ = static_cast<std::uint64_t>(env_number("DAUNTLESS_RENDER_TEST_THROW_AT"));
+    test_throw_after_ =
+        static_cast<std::uint64_t>(env_number("DAUNTLESS_RENDER_TEST_THROW_AFTER"));
     // The switches main set before the thread existed (the timer is quiet:
     // nothing draws yet).
     renderer::FrameTimer& timer = renderer::frame_timer_render();
@@ -48,7 +51,19 @@ RenderThread::RenderThread(RenderContext& ctx, GLFWwindow* window)
     renderer::gpu_queue().reopen();   // a previous render thread closed it
     // Spec 6.8: the context leaves main for good (until stop()).
     glfwMakeContextCurrent(nullptr);
-    thread_ = std::thread([this] { run(); });
+    try {
+        if (env_number("DAUNTLESS_RENDER_TEST_START_FAIL") != 0)
+            throw std::system_error(
+                std::make_error_code(std::errc::resource_unavailable_try_again),
+                "DAUNTLESS_RENDER_TEST_START_FAIL");
+        thread_ = std::thread([this] { run(); });
+    } catch (...) {
+        // No thread (std::thread throws std::system_error when the OS will
+        // not make one): the context goes back to main, as it was, and the
+        // caller decides (start_render_thread draws inline).
+        glfwMakeContextCurrent(window_);
+        throw;
+    }
     // Main must not post to the render side before the thread holds the
     // render role: until then every thread passes for the render thread, and
     // render_post / render_call would run GL here, with no context.
@@ -60,7 +75,6 @@ RenderThread::~RenderThread() { stop(); }
 
 void RenderThread::throw_failure(std::unique_lock<std::mutex>& lk) {
     const std::string what = failed_ ? error_what_ : std::string("stopped");
-    error_ = nullptr;   // reported here; take_error() has nothing left
     lk.unlock();
     throw std::runtime_error("render thread: " + what);
 }
@@ -151,11 +165,6 @@ void RenderThread::stop() {
     if (left) release_cef_buffer(left->cef.buffer);
 }
 
-std::exception_ptr RenderThread::take_error() {
-    std::lock_guard<std::mutex> lk(m_);
-    return std::exchange(error_, nullptr);
-}
-
 void RenderThread::post_profiler(const std::function<void(renderer::FrameTimer&)>& fn) {
     DAUNTLESS_ASSERT_MAIN();
     fn(shadow_);
@@ -187,6 +196,11 @@ renderer::FrameTimerView RenderThread::timer_view() const {
 std::optional<RetiredDraw> RenderThread::take_retired() {
     std::lock_guard<std::mutex> lk(m_);
     return std::exchange(retired_, std::nullopt);
+}
+
+std::uint64_t RenderThread::in_flight() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return handed_ - completed_;
 }
 
 void RenderThread::apply_profiler_requests(renderer::FrameTimer& timer) {
@@ -221,90 +235,24 @@ void RenderThread::run() {
     cv_.notify_all();
 
     std::uint64_t drawn = 0;
-    for (;;) {
-        apply_profiler_requests(timer);
-        timer.begin_frame();
-
-        // 1. Wait for a packet, draining the GPU queue meanwhile (spec 6.4).
-        std::unique_ptr<renderer::FramePacket> pkt;
-        bool stopping = false;
-        bool requests = false;
-        timer.push(kScopeRenderWaitPacket);
-        for (;;) {
-            {
-                std::lock_guard<std::mutex> lk(m_);
-                if (stop_) { stopping = true; break; }
-                // Before the packet: a switch main flipped before handing it
-                // over applies to its frame.
-                if (!profiler_requests_.empty()) { requests = true; break; }
-                if (mailbox_) { pkt = std::move(mailbox_); break; }
-            }
-            renderer::gpu_queue().drain();
-            renderer::gpu_queue().wait_for_work(kIdleWait);
+    // The WHOLE loop body is under the catch (carried item 2): the draw, and
+    // around it the profiler requests, the timer's frame, the idle drain,
+    // the timer view and capture_retired. An exception from any of them is
+    // this thread's failure, reported on main; none may reach std::terminate.
+    try {
+        while (loop_once(timer, drawn)) {
         }
-        timer.pop();
-        if (stopping) break;
-        // Every request resets the timer, so the frame begun above is
-        // dropped with it.
-        if (requests) continue;
-        cv_.notify_all();   // taken: main's hand_over returns
-
-        // 2-7. Draw, release the CEF buffer, swap, retire.
-        // CGL-LOCK POINT (Task 0 verdict pending): render steps 3-6 (the
-        // drain, render_packet, the CEF release, the swap) would hold the
-        // CGL context lock here, paired with main's poll_events (publish).
-        ++drawn;
-        try {
-            const renderer::FramePacket& p = *pkt;
-            run_handed_over(p, renderer::gpu_queue(), release_cef_buffer,
-                            [&](const std::function<void()>& release) {
-                                render_side_draw(ctx_, p, release, [&] {
-                                    if (test_delay_ms_ > 0)
-                                        std::this_thread::sleep_for(
-                                            std::chrono::milliseconds(test_delay_ms_));
-                                    if (test_throw_at_ != 0 && drawn == test_throw_at_)
-                                        throw std::runtime_error(
-                                            "DAUNTLESS_RENDER_TEST_THROW_AT: packet "
-                                            + std::to_string(drawn));
-                                });
-                            });
-        } catch (const std::exception& e) {
-            std::lock_guard<std::mutex> lk(m_);
-            failed_ = true;
-            error_what_ = e.what();
-            error_ = std::current_exception();
-        } catch (...) {
-            std::lock_guard<std::mutex> lk(m_);
-            failed_ = true;
-            error_what_ = "unknown exception";
-            error_ = std::current_exception();
-        }
-        if (failed_) {   // written only by this thread
-            std::fprintf(stderr, "[render-thread] the draw failed: %s\n",
-                         error_what_.c_str());
-            break;
-        }
-        // The packet dies here, on the render thread: the last reference to
-        // a model it held frees that model's GL names through the GPU queue.
-        pkt.reset();
-        timer.end_frame();
-
-        // 8. Main's copies of the timer and of the draw's products.
-        renderer::FrameTimerView view;
-        const bool timed = timer.enabled();
-        if (timed) view = timer.view();
-        RetiredDraw retired = capture_retired(ctx_);
-        {
-            std::lock_guard<std::mutex> lk(m_);
-            if (timed) {
-                snapshot_ = std::move(view);
-                snapshot_gen_ = profiler_applied_;
-            }
-            retired_ = std::move(retired);
-            ++completed_;
-        }
-        cv_.notify_all();
+    } catch (const std::exception& e) {
+        std::lock_guard<std::mutex> lk(m_);
+        failed_ = true;
+        error_what_ = e.what();
+    } catch (...) {
+        std::lock_guard<std::mutex> lk(m_);
+        failed_ = true;
+        error_what_ = "unknown exception";
     }
+    if (failed_)   // written only by this thread
+        std::fprintf(stderr, "[render-thread] failed: %s\n", error_what_.c_str());
 
     // Exit: no render_call may wait on this thread from here on.
     renderer::mark_render_thread_stopped();
@@ -316,6 +264,92 @@ void RenderThread::run() {
         exited_ = true;
     }
     cv_.notify_all();
+}
+
+bool RenderThread::loop_once(renderer::FrameTimer& timer, std::uint64_t& drawn) {
+    apply_profiler_requests(timer);
+    timer.begin_frame();
+
+    // 1. Wait for a packet, draining the GPU queue meanwhile (spec 6.4).
+    std::unique_ptr<renderer::FramePacket> pkt;
+    bool requests = false;
+    timer.push(kScopeRenderWaitPacket);
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (stop_) return false;
+            // Before the packet: a switch main flipped before handing it
+            // over applies to its frame.
+            if (!profiler_requests_.empty()) { requests = true; break; }
+            if (mailbox_) { pkt = std::move(mailbox_); break; }
+        }
+        // What the idle drain runs (uploads, frees, a render_call) is work,
+        // not waiting: timed apart from the wait, and only when there is
+        // some, so an idle wait stays one row.
+        if (renderer::gpu_queue().has_due_work()) {
+            timer.pop();
+            {
+                DAUNTLESS_FRAME_SCOPE(kScopeRenderIdleUploads);
+                renderer::gpu_queue().drain();
+            }
+            timer.push(kScopeRenderWaitPacket);
+        }
+        renderer::gpu_queue().wait_for_work(kIdleWait);
+    }
+    timer.pop();
+    if (requests) {
+        // The frame begun above holds only this wait. Abandon it: the
+        // requests apply at the top of the next pass (one may reset the
+        // timer, another change nothing), and that pass begins afresh.
+        timer.drop_frame();
+        return true;
+    }
+    cv_.notify_all();   // taken: main's hand_over returns
+
+    // 2-7. Draw, release the CEF buffer, swap, retire.
+    // CGL-LOCK POINT (Task 0 verdict pending): render steps 3-6 (the
+    // drain, render_packet, the CEF release, the swap) would hold the
+    // CGL context lock here, paired with main's poll_events (publish).
+    ++drawn;
+    {
+        const renderer::FramePacket& p = *pkt;
+        run_handed_over(p, renderer::gpu_queue(), release_cef_buffer,
+                        [&](const std::function<void()>& release) {
+                            render_side_draw(ctx_, p, release, [&] {
+                                if (test_delay_ms_ > 0)
+                                    std::this_thread::sleep_for(
+                                        std::chrono::milliseconds(test_delay_ms_));
+                                if (test_throw_at_ != 0 && drawn == test_throw_at_)
+                                    throw std::runtime_error(
+                                        "DAUNTLESS_RENDER_TEST_THROW_AT: packet "
+                                        + std::to_string(drawn));
+                            });
+                        });
+    }
+    // The packet dies here, on the render thread: the last reference to a
+    // model it held frees that model's GL names through the GPU queue.
+    pkt.reset();
+    timer.end_frame();
+    if (test_throw_after_ != 0 && drawn == test_throw_after_)
+        throw std::runtime_error("DAUNTLESS_RENDER_TEST_THROW_AFTER: packet "
+                                 + std::to_string(drawn));
+
+    // 8. Main's copies of the timer and of the draw's products.
+    renderer::FrameTimerView view;
+    const bool timed = timer.enabled();
+    if (timed) view = timer.view();
+    RetiredDraw retired = capture_retired(ctx_);
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (timed) {
+            snapshot_ = std::move(view);
+            snapshot_gen_ = profiler_applied_;
+        }
+        retired_ = std::move(retired);
+        ++completed_;
+    }
+    cv_.notify_all();
+    return true;
 }
 
 }  // namespace dauntless::host

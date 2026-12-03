@@ -81,12 +81,19 @@ void wait_for_render();
 void drain_render_for_lifetime(const char* who) noexcept;
 
 /// Main (init, after every pass exists and the GL caps are read): hand the
-/// context to a new render thread. Not called inline.
+/// context to a new render thread. Not called inline. If the thread cannot
+/// be made (std::thread throws), logs it and leaves the draw inline, the
+/// context current on main.
 void start_render_thread(RenderContext& ctx, GLFWwindow* window);
 /// Main (shutdown, first): wait_for_render (a failure is logged, not
 /// thrown), then stop the thread; the context is current on main again and
 /// main holds the render role. No-op without a render thread.
 void stop_render_thread();
+
+/// Main, at process exit (the module's Python atexit): if a render thread
+/// still runs (no shutdown() ran), log it and stop_render_thread(). A no-op
+/// after shutdown, inline, or with no thread.
+void stop_render_thread_at_exit();
 
 /// The render side's draw of one packet (scope "render"): the GPU queue's
 /// drain and the passes' pending applies ("render.uploads"), `before_draw`
@@ -107,6 +114,11 @@ renderer::FrameTimerView render_timer_view();
 /// the render thread before its next frame, or at once with no thread.
 void render_timer_request(const std::function<void(renderer::FrameTimer&)>& fn);
 
+/// Packets handed to the render thread and not finished yet; 0 inline or
+/// with no render thread. Recorded by reset_frame_state once its drain
+/// returns (frame_state_debug "render_in_flight_at_reset").
+std::uint64_t render_packets_in_flight();
+
 /// Main: the newest finished draw's products not mirrored yet, or nothing.
 std::optional<RetiredDraw> take_retired_draw();
 
@@ -116,5 +128,10 @@ std::optional<RetiredDraw> take_retired_draw();
 /// packet.
 inline constexpr const char* kScopeMainWaitRender = "main.wait_render";
 inline constexpr const char* kScopeRenderWaitPacket = "render.wait_packet";
+/// The render thread's GPU-queue drain while it waits for a packet (uploads,
+/// frees, a render_call from main), timed apart from the wait, at the wait's
+/// depth. Not "render.uploads": that row sits under "render", and one name at
+/// two depths in a frame merges into the first's row (FrameTimer::push).
+inline constexpr const char* kScopeRenderIdleUploads = "render.idle_uploads";
 
 }  // namespace dauntless::host

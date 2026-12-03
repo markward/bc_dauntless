@@ -34,6 +34,9 @@ def threaded_env(monkeypatch):
     monkeypatch.setenv("DAUNTLESS_RENDER_INLINE", "0")
     monkeypatch.delenv("DAUNTLESS_RENDER_TEST_DELAY_MS", raising=False)
     monkeypatch.delenv("DAUNTLESS_RENDER_TEST_THROW_AT", raising=False)
+    monkeypatch.delenv("DAUNTLESS_RENDER_TEST_THROW_AFTER", raising=False)
+    monkeypatch.delenv("DAUNTLESS_RENDER_TEST_START_FAIL", raising=False)
+    monkeypatch.delenv("DAUNTLESS_RENDER_TEST_RESIZE_AT", raising=False)
     return monkeypatch
 
 
@@ -114,6 +117,28 @@ def test_strict_one_frame(threaded_env):
     assert scopes["main.wait_render"]["cpu_ms"] > 0.0, scopes["main.wait_render"]
 
 
+def test_idle_queue_work_is_not_timed_as_waiting(threaded_env):
+    # Carried item 9: GPU-queue work the render thread runs while it waits
+    # for a packet (here wait_for_render's fence job) is its own top-level
+    # row, render.idle_uploads, not part of render.wait_packet.
+    _start("test_idle_queue_work_is_not_timed_as_waiting")
+    try:
+        for _ in range(4):
+            h.frame()
+        h.wait_for_render()   # its fence job runs in the next frame's wait
+        h.frame()             # ends that frame
+        h.wait_for_render()
+        raw = h.profiler_last_frame_raw("render")["scopes"]
+    finally:
+        _stop()
+    rows = {r["name"]: r for r in raw}
+    assert "render.idle_uploads" in rows, sorted(rows)
+    assert rows["render.idle_uploads"]["depth"] == 0, rows["render.idle_uploads"]
+    assert rows["render.wait_packet"]["depth"] == 0, rows["render.wait_packet"]
+    # The draw's own drain stays under "render".
+    assert rows["render.uploads"]["depth"] == 1, rows["render.uploads"]
+
+
 def test_render_exception_surfaces(threaded_env):
     # Review Focus 5: an exception on the render thread reaches main as a
     # RuntimeError at the next frame(), with no hang and no std::terminate,
@@ -144,6 +169,70 @@ def test_render_exception_surfaces(threaded_env):
     assert ("RAISED_AT=11" in res.stdout or "RAISED_AT=12" in res.stdout), \
         (res.stdout, res.stderr)
     assert "render thread:" in res.stdout, res.stdout
+    # The teardown logged the failure instead of raising it again (publish.h
+    # drain_render_for_lifetime).
+    assert "[render-thread] cef_shutdown after a failure" in res.stderr, \
+        res.stderr
+
+
+def test_failure_outside_the_draw_surfaces(threaded_env):
+    # Carried item 2: the whole loop body is under the catch, so an exception
+    # after the draw (the timer view, capture_retired, ...) is the
+    # render-thread failure too, never std::terminate (exit -6).
+    # DAUNTLESS_RENDER_TEST_THROW_AFTER=<n> throws once packet n retired.
+    res = _run_child("""
+        raised_at = None
+        message = ""
+        for i in range(1, 31):
+            try:
+                h.frame()
+            except RuntimeError as e:
+                raised_at = i
+                message = str(e)
+                break
+        print("RAISED_AT=%r" % (raised_at,))
+        print("MESSAGE=%s" % message)
+        h.cef_shutdown()
+        h.shutdown()
+        print("SHUTDOWN_RETURNED")
+    """, {"DAUNTLESS_RENDER_TEST_THROW_AFTER": "10"})
+    assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
+    assert "SHUTDOWN_RETURNED" in res.stdout, (res.stdout, res.stderr)
+    assert ("RAISED_AT=11" in res.stdout or "RAISED_AT=12" in res.stdout), \
+        (res.stdout, res.stderr)
+    assert "DAUNTLESS_RENDER_TEST_THROW_AFTER: packet 10" in res.stdout, \
+        res.stdout
+
+
+def test_a_thread_that_cannot_start_falls_back_inline(threaded_env):
+    # Carried item 3: if the render thread cannot be created, init() gives
+    # the context back to main and draws inline, rather than failing init or
+    # leaving the context unbound. DAUNTLESS_RENDER_TEST_START_FAIL=1 stands
+    # in for std::thread throwing.
+    res = _run_child("""
+        h.profiler_set_gpu_enabled(False)
+        h.profiler_set_enabled(True)
+        for _ in range(6):
+            h.frame()
+        h.wait_for_render()
+        main = sorted(s["name"] for s in h.profiler_scopes("main"))
+        render = sorted(s["name"] for s in h.profiler_scopes("render"))
+        px = h.read_pixel(80, 45)
+        h.shutdown()
+        print("MAIN=%s" % ",".join(main))
+        print("RENDER=%s" % ",".join(render))
+        print("PIXEL_LEN=%d" % len(px))
+    """, {"DAUNTLESS_RENDER_TEST_START_FAIL": "1"}, timeout=60)
+    assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
+    assert "[render-thread] could not start" in res.stderr, res.stderr
+    out = dict(line.split("=", 1) for line in res.stdout.splitlines()
+               if "=" in line)
+    # Inline: the draw ran (its rows exist) inside main's hand_over, with no
+    # wait on either side.
+    assert "present" in out["RENDER"].split(","), out
+    assert "render.wait_packet" not in out["RENDER"].split(","), out
+    assert "main.wait_render" not in out["MAIN"].split(","), out
+    assert out["PIXEL_LEN"] == "4", out
 
 
 def test_render_call_while_the_render_thread_idles(threaded_env):
@@ -177,6 +266,8 @@ def test_resize_mid_frame(threaded_env, tmp_path):
     res = _run_child("""
         import struct
         before = h.framebuffer_size()
+        h.profiler_set_gpu_enabled(False)
+        h.profiler_set_enabled(True)
         h.nonfinite_probe_set_enabled(True)
         for _ in range(12):
             h.frame()
@@ -184,6 +275,7 @@ def test_resize_mid_frame(threaded_env, tmp_path):
         h.frame()
         h.wait_for_render()
         after = h.framebuffer_size()
+        render_rows = sorted(s["name"] for s in h.profiler_scopes("render"))
         stats = h.nonfinite_probe_stats()
         h.nonfinite_probe_set_enabled(False)
         h.shutdown()
@@ -195,10 +287,14 @@ def test_resize_mid_frame(threaded_env, tmp_path):
         print("PNG=%%d,%%d" %% (png_w, png_h))
         print("PROBED=%%d" %% stats["frames_probed"])
         print("FLAGGED=%%d" %% stats["frames_flagged"])
+        print("RENDER_ROWS=%%s" %% ",".join(render_rows))
     """ % (png, png), {"DAUNTLESS_RENDER_TEST_RESIZE_AT": "4"})
     assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
     out = dict(line.split("=", 1) for line in res.stdout.splitlines()
                if "=" in line)
+    # The draw really ran on the render thread: only its loop enters the
+    # wait-for-a-packet row.
+    assert "render.wait_packet" in out["RENDER_ROWS"].split(","), out
     assert out["BEFORE"] != out["AFTER"], (out, res.stderr)
     # The packets drawn after the resize carry the new framebuffer size: the
     # PNG is the default framebuffer as the last packet drew it.
@@ -219,3 +315,7 @@ def test_exit_without_shutdown_stops_the_thread_cleanly(threaded_env):
     """, {}, timeout=60)
     assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
     assert "LEAVING" in res.stdout, res.stdout
+    # Carried item 1: stopped by the module's Python atexit, inside
+    # Py_Finalize, before any C++ static the draw touches is destroyed (the
+    # C atexit is only the backstop).
+    assert "[render-thread] stopped at exit" in res.stderr, res.stderr

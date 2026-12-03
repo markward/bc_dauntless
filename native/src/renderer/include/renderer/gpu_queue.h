@@ -64,6 +64,9 @@ public:
     /// the context still current, just before it is destroyed.
     void drain_all_for_shutdown();
 
+    /// True when drain() would run something now: a queued job, or a free
+    /// whose packets have all retired.
+    bool has_due_work() const;
     /// Queued jobs / frees not yet run (diagnostics and tests).
     std::size_t pending_jobs() const;
     std::size_t pending_frees() const;

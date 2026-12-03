@@ -23,7 +23,12 @@ timers, and the report prints two blocks:
   applies, first) and `present` (last). `render.wait_packet` is the render
   thread's wait for the next packet: a top-level row BEFORE `render`, so the
   render timer's frame is the render loop's period (wait + draw), and render
-  busy = that frame minus the wait. All GPU timing is here.
+  busy = that frame minus the wait. GPU-queue work the render thread runs
+  while it waits (uploads, frees, a `render_call` from main) is not waiting:
+  it is the top-level row `render.idle_uploads`, entered only when there is
+  some, between pieces of the wait (not `render.uploads`, the draw's own
+  drain under `render`: one name at two depths in a frame would merge into
+  one row). All GPU timing is here.
 
 The old single `frame` row is gone. **The two blocks do not nest in each
 other and do not add**: with the render thread on they overlap. So the
@@ -50,9 +55,10 @@ on the render timer.
 With the render thread on, main never touches the render timer (it is not
 thread-safe, `native/src/host/render_thread.h`): the `"render"` readings are a
 copy the render thread takes at the end of each frame, and the switches are
-requests it applies before its next frame. Each one resets the timer, so
-until it is applied the `"render"` readings are empty and the switches read
-what main asked. `_h.wait_for_render()` returns once every request is
+requests it applies before its next frame; a request that arrives while the
+thread waits for a packet abandons the frame begun for that wait
+(`FrameTimer::drop_frame`). Until a request is applied the `"render"`
+readings are empty and the switches read what main asked. `_h.wait_for_render()` returns once every request is
 applied, so a test reads the render rows after a `frame()` and a
 `wait_for_render()`. The spike log writes both threads' raw rows, `main (cpu)`
 then `render (cpu)`.

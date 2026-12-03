@@ -212,3 +212,42 @@ TEST(FrameTimerThreads, AViewCopiesEveryReading) {
     EXPECT_EQ(v.timestamp_bits, t.timestamp_bits());
     EXPECT_EQ(v.elapsed_bits, t.elapsed_bits());
 }
+
+// Render-thread Task 10 (carried item 9): the render thread begins a frame
+// before it waits for a packet; a profiler request arriving in the wait
+// abandons that frame explicitly rather than beginning another over it.
+TEST(FrameTimerThreads, ADroppedFrameLeavesNoTrace) {
+    renderer::FrameTimer t(/*gpu_capable=*/false);
+    t.set_enabled(true);
+    t.begin_frame();
+    t.push("first");
+    t.pop();
+    t.end_frame();
+    t.begin_frame();
+    t.push("dropped");
+    t.push("left_open");   // an early exit with a scope still open
+    t.drop_frame();
+    t.push("after_drop");  // no frame open: ignored
+    t.pop();
+    t.end_frame();         // no frame open: records nothing
+    ASSERT_EQ(t.last_frame_raw().size(), 1u);
+    EXPECT_EQ(t.last_frame_raw()[0].name, "first");
+    t.drop_frame();        // nothing open: a no-op
+    t.begin_frame();
+    t.push("kept");
+    t.pop();
+    t.end_frame();
+    ASSERT_EQ(t.last_frame_raw().size(), 1u);
+    EXPECT_EQ(t.last_frame_raw()[0].name, "kept");
+    EXPECT_EQ(t.last_frame_raw()[0].depth, 0);
+    for (int i = 0; i < FrameTimer::kRingDepth; ++i) {
+        t.begin_frame();
+        t.end_frame();
+    }
+    // The two ended frames resolved, the newest last; the dropped one never
+    // did.
+    EXPECT_EQ(t.frames_resolved(), 2u);
+    std::vector<std::string> names;
+    for (const auto& r : t.results()) names.push_back(r.name);
+    EXPECT_EQ(names, (std::vector<std::string>{"kept"}));
+}

@@ -228,6 +228,23 @@ void FrameTimer::end_frame() {
     ++frame_index_;
 }
 
+void FrameTimer::drop_frame() {
+    if (!enabled_ || current_ == nullptr) return;
+    // A GL_TIME_ELAPSED query still running must end: the next begin's first
+    // depth-1 scope begins another on the same target.
+    if (elapsed_open_) end_segment();
+    open_.clear();
+    open_t0_.clear();
+    open_sample_.clear();
+    focus_open_ = false;
+    // Not pending and not counted: frame_index_ stays, so the next
+    // begin_frame re-initialises this slot (its queries back in the pool).
+    current_->pending = false;
+    current_->samples.clear();
+    current_->segments.clear();
+    current_ = nullptr;
+}
+
 void FrameTimer::push(const char* name) {
     if (!enabled_ || current_ == nullptr) return;
 
