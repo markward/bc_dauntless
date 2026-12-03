@@ -3492,6 +3492,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("set_asset_overrides",
           [](const std::map<std::string, std::string>& overrides) {
+              // As set_game_root: draw-time loads read the map, and boot
+              // installs it after init() started the render thread.
+              dauntless::host::wait_for_render();
               renderer::set_asset_overrides(overrides);
           },
           py::arg("overrides"),

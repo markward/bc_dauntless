@@ -85,3 +85,46 @@ def test_reset_right_after_a_publish_waits_for_the_draw():
     # begins (one more again) before the stop. profiler_frame("render")
     # reads the timer itself once the thread has stopped.
     assert int(out["AFTER"]) == int(out["BEFORE"]) + 2, out
+
+
+@pytest.mark.parametrize("setter", [
+    "set_game_root('game')",
+    "set_project_asset_root('assets')",
+    "set_asset_overrides({})",
+])
+def test_an_asset_path_setter_waits_for_the_draw(setter):
+    """The asset roots and the mod override map are read by the draw's lazy
+    asset loads, and their setters run with the render thread live (the
+    first-run paths.configure() re-entry; set_asset_overrides at boot, after
+    init() started the thread). Each drains first: when it returns, the packet
+    taken just before (held back by DAUNTLESS_RENDER_TEST_DELAY_MS) has been
+    drawn, so its checksum was compared."""
+    env = dict(os.environ)
+    env.update({"OPEN_STBC_HOST_HEADLESS": "1", "DAUNTLESS_RENDER_INLINE": "0",
+                "DAUNTLESS_RENDER_TEST_DELAY_MS": str(DELAY_MS),
+                "DAUNTLESS_RENDER_CHECKSUM": "1",
+                "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)})
+    for k in ("DAUNTLESS_RENDER_TEST_THROW_AT", "DAUNTLESS_RENDER_TEST_THROW_AFTER",
+              "DAUNTLESS_RENDER_TEST_START_FAIL", "DAUNTLESS_RENDER_TEST_RESIZE_AT"):
+        env.pop(k, None)
+    script = textwrap.dedent("""
+        import _dauntless_host as h
+        h.init(320, 180, "test_asset_setter_drains_render")
+        for _ in range(4):
+            h.frame()
+        h.wait_for_render()
+        h.frame()          # taken; the render thread sleeps before drawing it
+        h.%s
+        print("CHECKED=%%d" %% h.profiler_frame("render")["checksum_checked"])
+        h.shutdown()
+    """ % setter)
+    try:
+        res = subprocess.run([sys.executable, "-c", script], env=env,
+                             capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired as e:
+        pytest.fail("child hung:\nstdout:\n%s\nstderr:\n%s" % (e.stdout, e.stderr))
+    assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
+    out = dict(line.split("=", 1) for line in res.stdout.splitlines()
+               if "=" in line)
+    # Packet 5 was drawn before the setter returned.
+    assert int(out["CHECKED"]) == 5, out

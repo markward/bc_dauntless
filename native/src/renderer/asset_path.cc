@@ -138,10 +138,12 @@ std::string case_resolve(const std::string& path) {
 
 }  // namespace
 
-// The asset roots and overrides below are written on main only, and only
-// before any render thread exists (boot; the first-run paths.configure()
-// re-entry, which drains the render side first: render-thread spec 6.10),
-// while the draw's lazy loads read them. Not locked for that reason.
+// The asset roots and overrides below are written on main only, while the
+// draw's lazy loads read them on the render thread. Not locked: each binding
+// that writes one (set_game_root, set_project_asset_root,
+// set_asset_overrides; boot after init() and the first-run paths.configure()
+// re-entry, render-thread spec 6.10) calls wait_for_render() first, so no
+// draw runs during the write.
 void set_asset_overrides(const std::map<std::string, std::string>& overrides) {
     DAUNTLESS_ASSERT_MAIN();
     mutable_overrides() = overrides;
