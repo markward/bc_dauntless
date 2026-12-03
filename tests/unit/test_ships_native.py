@@ -417,9 +417,9 @@ def test_a_lock_on_the_same_or_the_new_target_is_kept():
 
 def test_a_lock_that_is_no_subsystem_is_dropped_by_any_ship_target():
     """5M m-3: a lock that is no ShipSubsystem (held unrepresentable) has no
-    ship to be kept on (ships_native.cc lock_owner: None), so a change of
-    target to any ship, the same one included, drops it. SetTarget(None)
-    keeps it, as it keeps a subsystem lock."""
+    ship to be kept on (ships_native.cc drop_foreign_lock asks no owner), so
+    a change of target to any ship, the same one included, drops it.
+    SetTarget(None) keeps it, as it keeps a subsystem lock."""
     s = _retarget_scene("RetargetForeignSet")
     hunter, a = s["Hunter"], s["A"]
     lock = object()

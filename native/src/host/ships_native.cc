@@ -38,7 +38,6 @@ namespace {
 
 namespace cb = dauntless::combat;
 namespace mt = dauntless::host::method_table;
-namespace so = dauntless::host::store_offmain;
 using Row = cb::ObjectRow;
 
 // ── A strong reference ─────────────────────────────────────────────────────
