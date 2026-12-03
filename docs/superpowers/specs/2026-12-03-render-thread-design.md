@@ -1,0 +1,296 @@
+# Render thread: draw frame N while the main thread builds frame N+1
+
+**Status:** draft for Mark's approval, 2026-12-03.
+**Branch:** `ws/render-thread`, off `release/0.4` `1e0a65a2f`, worktree `.claude/worktrees/render-thread`.
+**Later sessions:** the sim on its own thread (roadmap J) and a shared job system for per-ship work (roadmap I's per-core split). Both are out of scope here.
+
+## 1. Why
+
+The single-player campaign runs well. Large battles (128 ships and more) are still CPU-limited, and Mark wants higher frame rates there.
+
+Today one thread does everything, one piece after another. Python owns the loop. It runs the sim, the UI and the render feeds, then calls native `frame()`, which does all the GL drawing.
+
+At 128 ships (SIG-242: Release, headless 1280×720, uncapped, before C runtime phase 2), the CPU frame was about 7.1 ms. About 4.5 ms of it was `r.frame`, the render CPU work. The rest was Python plus the sim: about 4.5 ms per 60 Hz tick, landing roughly every other frame.
+
+If a second thread draws while the main thread builds the next frame, the frame time becomes roughly the **larger** of the two halves instead of their sum. That is the biggest available lever, and it does not touch game rules.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+- A dedicated render thread owns the GL context and does every GL call, the CEF texture upload and the buffer swap.
+- The main thread keeps window events, the CEF pump, embedded Python and the sim. At the end of each frame it publishes an immutable **frame packet**. The render thread draws only from packets.
+- At 128 and 256 ships in `combat_stress` (Release, uncapped), the frame time drops from about main + render to about max(main, render), with small overhead.
+- The game plays and looks the same, and Mark verifies that live at the end.
+
+**Non-goals**
+- Moving the sim or any Python off the main thread. That is roadmap J, for a later session.
+- Splitting per-ship work across cores. That is roadmap I's per-core split, for a later session.
+- GPU-side optimisation, new visual features, or a player-facing setting for the render thread.
+
+**Anti-goals** (a failure even if it runs)
+- Any change to the sim. The golden fights A/B must stay 11 of 11 byte-identical against the base. The renderer reads the sim and never feeds it.
+- Intermittent visual glitches: a hull drawn at the wrong pose, a flicker, an effect a frame early or late against its hull, a UI frame tearing. A race that shows once a minute is a failure.
+- The render thread calling Python or taking the GIL, ever.
+- A Python caller that now silently gets a stale or empty answer where it used to get the current one.
+
+## 3. Mark's decisions (2026-12-03)
+
+1. Approach A (rendering on its own thread) first. B (sim thread) and C (job system) come in later sessions.
+2. **One frame of extra latency is acceptable.** The render thread draws frame N while the main thread builds N+1.
+3. **New worktree and branch. The build does not have to work between stages.** Only the end result must work, and Mark verifies it live then.
+
+## 4. How it works today
+
+`HB` = `native/src/host/host_bindings.cc`, `HL` = `engine/host_loop.py`. The references are at `1e0a65a2f`.
+
+**Threads**
+- `host_main.cc:348` calls Python's `engine.host_loop.run()` on the process main thread. There is no C++ loop.
+- `init()` (HB:1527) creates the window, GL context, pipeline and every pass on that thread (`window.cc:60-138`).
+- `frame()` (HB:1865) holds the GIL throughout.
+- macOS turns on Apple's multithreaded GL engine (`kCGLCEMPEngine`, `window.cc:76-84`), so part of the driver work already runs on a driver thread.
+
+**One frame**, in order:
+1. Python's `while not r.should_close()` (HL:12617) runs CEF resize, input, `ui_panels` (`registry.render_all`, JS execution), then `_run_frame_sim` (HL:10451).
+2. Inside `_run_frame_sim`: the fixed 60 Hz tick accumulator, the pending mission-swap drain, ticks, post-tick work, then `_xform_buf.capture()` and `interp_compose(alpha)` (HL:9909).
+3. `render_prep`: camera and combat feeds.
+4. The SPV and star map.
+5. `scene_push`: lighting, environment, viewscreen, audio, letterbox, `hull_visibility.flush`.
+6. `r.frame()` (HL:13778), whose steps are:
+   - the transform-store sweep into instances (HB:1896);
+   - `resolve_render_space`;
+   - attached dynamic lights;
+   - **`step_minor_field` / `step_near_field` (HB:1923-1930): gameplay collision steps whose contacts Python drains next frame**;
+   - animation (`propagate`, `update_animations`, `update_bridge_node_anims`);
+   - every pass, the viewscreen RTT, post and letterbox;
+   - key/mouse previous-state snapshot (HB:2962);
+   - `poll_events` (HB:2978);
+   - `ui_cef::pump()` (HB:2988; JS→Python handlers run here, under the GIL);
+   - the CEF upload and composite;
+   - PNG/probe readbacks;
+   - `swap_buffers` (HB:3049);
+   - `frame_timer().end_frame()`.
+
+**Shared state.** About 160 `g_*` globals (HB:285-865) make up the render state:
+- `g_world` (the instance table) and `g_loaded_models`;
+- the camera and lighting;
+- per-frame descriptor vectors (lights, particles, torpedoes, beams, suns, nebulae, flares);
+- interpolation state, the rock fields and the passes.
+
+More lives in `renderer/frame.cc`: decal overrides, the lazy radius and box caches, toggle namespaces and stat counters.
+
+Python writes all of this in place through bindings, some of it mid-tick (`hit_present.cc` writes shield hits, decals and hull damage into instances). Nothing is snapshotted. `reset_frame_state()` (HB:1376) is the closest existing list of "what `frame()` consumes".
+
+**Bindings that make GL calls at call time** (must become queued work):
+- `load_model` (HB:1190), which uploads textures and meshes and appends to `g_loaded_models`;
+- `spawn_test_character`, `assemble_officer`;
+- `set_instance_decals` (mask uploads);
+- `set_system_nebula_profile` / `system_nebula_set_dials`;
+- `set_viewscreen_static_source`;
+- `dust_set_density`;
+- `far_pump_atlas_uploads`;
+- `prewarm_scuff_normal_texture`;
+- `msaa_max_samples`;
+- `set_swap_interval`;
+- `read_pixel`;
+- `cef_initialize` (composite pass);
+- `init`/`shutdown`/`reset_frame_state`.
+
+**Python reads of state that `frame()` writes:**
+- `get_instance_head_center` reads last frame's bone palette (officer picking, bridge camera watch, zoom look-at).
+- `instance_node_world` reads `node_overrides` (`bridge_node_anim.py:134`, deliberately one frame late).
+- `drawn=True` reads of `inst->world`: `hit_pose_of`, `instance_translation`, `world_to_body`, `instance_surface_points`, `get_instance_bounds`, and `ray_trace_mesh_pick` for the SPV decals pane and the bridge editor.
+- Rock contacts (`minors_drain_contacts`, `rockfield_drain_contacts`, `rockfield_query_large`).
+- Profiler results.
+
+**Safe reads:**
+- Model CPU data (`model_aabb`, `model_bounds`, traces on `Mesh::cpu_data`) is immutable after load. The exception is the lazily built `Model::trace_accel`; see `model.h:222`.
+- Hull boxes and radii are cached in Python at spawn.
+- The camera's `interp_sample` is CPU-side native state.
+
+**Existing worker patterns to reuse:**
+- The Lottie `PanelWorker` (fence plus texture ring, non-blocking `glClientWaitSync`);
+- `FarPass` (futures plus a budgeted upload pump on the GL thread);
+- `SpeckBand` (generation stamps, cancel flag);
+- `SeveranceJobs` (stale results discarded by revision);
+- `offmain_queue.h` (the main-thread ident).
+
+## 5. Approaches considered for the packet
+
+1. **Copy-on-publish packet (chosen).** The main thread keeps writing render state exactly as today, into what becomes the main-side "scene". At the end of the frame, a `publish` step builds the packet:
+   - per-frame descriptor vectors are **moved** into it;
+   - per-instance draw records are **copied** into it;
+   - large persistent per-instance data (hull damage records, decals) is shared by **version**: an immutable block re-made only when it changes.
+
+   The render thread owns the packet until it hands it back.
+   - Pros: writers barely change; the data flow is obvious; a packet can be dumped and compared.
+   - Cost: one copy per frame on the main thread, which is the thread we are relieving. Bounded by about a few hundred instance records plus the vectors. Measured at the checkpoint.
+2. **Render-owned state updated by a command stream.** Every binding becomes "record a command"; the render thread replays commands into its own state. No per-frame copy, but every one of ~110 binding names changes shape. Ordering bugs between commands and reads are easy to make, and a Python read of render state then needs its own main-side copy anyway. Rejected: more surface, same main-side copy for reads.
+3. **Double-buffered globals** (every `g_*` has a front and a back, swapped at publish). Persistent state must be copied forward each swap, or every writer must write both. This is option 1 with the copy hidden and harder to see. Rejected.
+
+## 6. Design
+
+### 6.1 Thread ownership
+
+| Main thread | Render thread |
+|---|---|
+| GLFW init, window creation, `poll_events`, key/mouse/cursor queries, cursor lock/shape, fullscreen, window size | The GL context (made current here after creation and never on main again) |
+| CEF initialise and `pump()`, `OnPaint` into a CPU bitmap, JS→Python handlers | CEF texture upload and composite |
+| Embedded Python, the sim, all render-feed writes, building and publishing the packet | Every pass, RTT, post, letterbox, star map, `swap_buffers`, swap interval |
+| CPU-side asset decode (`load_model` returns a usable `Model` with CPU data at once) | GPU uploads and frees from the resource queue |
+| Animation evaluation, transform sweep, render-space resolve, attached-light resolve (all CPU; Python reads them) | GPU timer queries and the render-side profiler scopes |
+| Minor and near rock-field steps (gameplay) | PNG and probe readbacks, delivered asynchronously |
+
+**Rules:**
+- The render thread never takes the GIL and never calls Python.
+- Everything a Python caller reads is main-side data.
+
+### 6.2 Pipeline and pacing
+
+- There is one packet in flight and one being built (a depth-1 mailbox). The main thread publishes N+1 when it finishes building it.
+- If the render thread has not yet taken N+1 when the main thread wants to publish N+2, main **waits**. That wait bounds latency at one frame, as agreed.
+- The render thread waits for a packet, drains the resource queue, draws, swaps (under vsync, the swap blocks only the render thread) and hands the packet back for recycling.
+- Both waits get profiler rows (`main.wait_render`, `render.wait_packet`). Those rows are how we see which half is the bottleneck.
+
+### 6.3 The frame packet
+
+Contents, by category (the builder finalises the list from `reset_frame_state` and the globals list):
+- **Views:** both cameras (space and bridge), the render origin, DOF, framebuffer size and the frame dt.
+- **Instance draw records:**
+  - world matrix and translation, visibility and hide mask, scale, flags, fades;
+  - bone palette and node overrides;
+  - a reference to the instance's model;
+  - hull-damage and decal blocks by version;
+  - per-instance render toggles (atmosphere, surface, officer face, glow regions, emissive).
+- **Per-frame vectors:** dynamic lights (resolved), particles, torpedoes, beams, shockwaves, hit VFX, shield hits, suns, backdrops, nebulae, flares, dust planets, running lights and levels, hull discharges.
+- **Scene settings:** lighting, bridge lighting, probes, spots and alert state; viewscreen sources, target and bars; letterbox; reticle; star map; SPV/hologram overlays; every render toggle and dial that `frame()` reads.
+- **Rock fields:** the draw-side state of the minor, near, far, speck and puff fields after main's step.
+- **CEF:** the generation of the newest painted bitmap and the dirty rects since the last upload (see 6.7).
+- **Requests:** a PNG, a probe dump, a swap-interval change, a bridge probe capture.
+
+Each field the renderer reads moves into the packet. The main-side writers keep their current bindings and write the main-side scene. Only the readers in `frame()` change.
+
+### 6.4 GPU resource queue
+
+- `load_model` and the other GL-at-call-time bindings (§4) split in two:
+  - a CPU part on main that returns at once, so `model_aabb` and friends work the same call;
+  - an **upload job** pushed onto a main→render queue.
+- The render thread drains the queue at the start of each frame, before drawing any packet that references the result.
+- Model and texture handles are stable: no vector reallocation while the other thread reads. `g_loaded_models` becomes stable storage.
+- Frees are queued too. A GPU object is freed only after the last packet that referenced it has been handed back.
+- `far_pump_atlas_uploads`'s budget moves to the render thread. Lazy texture loads that happen during drawing today (`ensure_texture`, particle textures) stay render-thread-local.
+- Between packets, the render thread drains the queue while it waits. A long synchronous load on main (a mission swap, the warp preload) then has its uploads done in parallel instead of serially: a side benefit.
+
+### 6.5 Sim work and Python-read state move out of `frame()`
+
+- `step_minor_field` and `step_near_field` run on main as part of publishing, **in the same position relative to the sim as today**: after the sim, with contacts drained by the next frame's sim. Rock-contact timing is unchanged. The golden fights do not cover rocks, so the builder adds a headless check that the contact stream matches the base for a scripted rock scene.
+- The transform-store sweep, `resolve_render_space`, attached-light resolution, `propagate`, `update_animations` and `update_bridge_node_anims` also run on main during publishing, in today's order. Python's same-frame and next-frame reads then see exactly what they see today. `get_instance_head_center` and `instance_node_world` read main-side data with today's timing.
+  - Cost: this work moves onto the main thread. The checkpoint measures it. If it is large, animation is the first candidate for the later job system, not for the render thread, because Python reads it.
+- `drawn=True` reads use the main-side instance state.
+
+### 6.6 Readbacks
+
+- `request_frame_png`, the nonfinite probe, `read_pixel` and bridge probe status become asynchronous: requested in a packet, delivered back on a render→main queue.
+- A blocking `wait_for_render()` (flush: wait until every published packet has been drawn and every queued upload has run) serves:
+  - screenshots;
+  - tests that read pixels after a frame;
+  - `read_pixel`, which keeps its synchronous signature by flushing first.
+- GPU timer results are already polled from a 3-frame ring (`frame_timer.cc:342`). The timer becomes render-thread-owned; the host-side profiler scopes stay main-thread-owned. The profiler reports both threads (§6.9).
+
+### 6.7 CEF
+
+- `pump()` stays on main, after `poll_events`, as today (the NSApp event-queue order at HB:2970).
+- `OnPaint` writes into the main-side bitmap. At publish, the packet takes the dirty rects since the last publish and a reference to an immutable copy of the bitmap (or of the dirty region). The builder picks whichever is cheaper. A two-bitmap swap with dirty-rect union is the expected choice.
+- The render thread uploads and composites.
+- JS→Python handlers keep running inside the main frame. They no longer run with GL current, so a handler that touched GL (fullscreen, MSAA, mission swap) now goes through the main-side scene, the resource queue or a packet request like everything else.
+
+### 6.8 Window
+
+- Fullscreen, resize, cursor and key state stay on main.
+- The packet carries the framebuffer size; the render thread resizes targets lazily, as `frame()` does today (HB:1878).
+- `glfwSwapInterval` needs the context, so a swap-interval change is a packet request. Fullscreen re-applies it (`window.cc:309-312`).
+- `glfwMakeContextCurrent(nullptr)` on main after `init()`, then current on the render thread.
+
+### 6.9 Profiler
+
+- The frame profiler reports two threads:
+  - main rows: today's Python rows plus `publish` and `main.wait_render`;
+  - render rows: today's `r.frame` children plus `render.wait_packet` and `render.uploads`.
+- The report's headline is the frame time (main loop period) and which side waited.
+- `docs/reference/engine/frame-profiler.md` is updated in the same change. Its readers must know that Python and render rows no longer nest or add.
+
+### 6.10 Lifetimes
+
+- `reset_frame_state`, the mission swap, `shutdown` and the first-run `paths.configure()` re-entry each **drain the render thread first** (`wait_for_render`). After that they reset both sides.
+- The pre-boot panel loop (`_run_preboot_panel`, HL:10102) and the boot notice use the same publish path. While main is inside a long synchronous load, the render thread has no new packet and presents nothing new; that is today's frozen-frame behaviour.
+
+### 6.11 Inline mode, tests and headless runs
+
+- An **inline** mode runs the render step on the calling thread at publish. It exists for pytest host tests, gtests and headless captures that need a frame finished when `frame()` returns.
+- It is chosen by the test harness and headless setup, not by players. It is not in Developer Options or settings.
+- The game runs threaded. The tests that read back after `frame()` (about 48 in `tests/host` and 2 in `tests/integration`) are repaired at the end, against inline mode or `wait_for_render()`.
+- At least one test drives the threaded mode under stress (§7, stage 5).
+
+### 6.12 Apple's multithreaded GL engine
+
+`kCGLCEMPEngine` stays as is through the checkpoint. After the thread is on, the builder measures with and without it on the render thread, and keeps whichever gives the shorter frame at 128 ships. Mark is told the result.
+
+## 7. Stages
+
+The build may be broken between stages 1 and 3 (Mark's ruling). Commit at every step anyway.
+
+0. **Baseline.** A fresh Release capture at 128 and 256 ships, `combat_stress`, uncapped, on `release/0.4` `1e0a65a2f`. Use the perf register's method, and record each frame's main-side and render-side split. **Needs Mark's OK at the time**: shared perf machine.
+1. **Sim work and Python-read state out of `frame()`** (§6.5), still one thread.
+2. **Resource queue** (§6.4). The queue drains synchronously at the start of `frame()`, still one thread.
+3. **The packet** (§6.3, 6.6-6.10). `frame()` splits into `publish()` (main) and `render(packet)`, called back to back on one thread.
+4. **Single-thread checkpoint.** Claude checks this alone; Mark need not look.
+   - Golden fights A/B 11 of 11 identical.
+   - Rendered-image comparison against `1e0a65a2f` for a fixed set of headless scenes: exterior combat, bridge, viewscreen, a planet with atmosphere, a rock field, a nebula, the SPV, CEF UI open. "Identical" means pixel-identical except where a documented ordering change makes a one-frame difference.
+   - Focused tests for touched modules.
+   - The publish copy cost, measured.
+5. **Render thread on.**
+   - The GL context moves.
+   - The mailbox and the waits are added.
+   - A stress test runs 10,000 frames of a busy scene threaded, with randomised main-side delays, and checks every packet's draw records against the main-side scene at publish. It should also run under ThreadSanitizer on Linux or macOS if the toolchain allows; the builder decides.
+6. **Tests repaired** (§6.11). Tree guards plus focused tests are green; no gate runs (per CLAUDE.md).
+7. **Measure.**
+   - Same captures as stage 0, plus the `kCGLCEMPEngine` comparison.
+   - Perf register signals.
+   - Docs: `frame-profiler.md`, this spec's outcomes section, CLAUDE.md rows that become wrong (frame profiler, ship-attached dynamic lights "resolved in `frame()`", letterbox, keyboard capture).
+8. **Mark's live check.** It covers:
+   - the campaign: E1M1 bridge and intro, a warp;
+   - Quick Battle at 128+ ships;
+   - the SPV and bridge editor;
+   - pause and the mission picker;
+   - fullscreen toggle, resize, Alt+Enter;
+   - the first-run screen and boot notice.
+
+   After that, the merge gate and merge on his go.
+
+## 8. Success criteria
+
+- At 128 and 256 ships (Release, uncapped), the frame time is within 15% of max(main-side work, render-side work), and lower than the stage-0 baseline.
+- Golden A/B is 11 of 11 identical.
+- The stage-4 image comparison is clean.
+- The stage-5 stress test is clean.
+- Mark's live check passes with no visual or input difference beyond the agreed one frame.
+
+## 9. Risks
+
+- **The publish copy eats the win.** The main thread may become the bottleneck, with the copy on top. Mitigation: version-shared blocks for large data; measure at the checkpoint before turning the thread on.
+- **A missed render global** read by the render thread while main writes it: an intermittent glitch. Mitigation:
+  - the packet is the render thread's only input, enforced by moving every `g_*` the passes read behind the packet;
+  - a debug check that asserts the render thread never touches main-side scene globals (thread-ident asserts in accessors);
+  - the stage-5 stress test.
+- **Main-thread waits under vsync.** With swap interval 1, the render thread blocks in swap. Main then waits once it is one packet ahead, so at 60 Hz the frame time is still 16.6 ms; this is expected. Uncapped measurements show the gain.
+- **macOS GL on a secondary thread with GLFW/Cocoa.** Context creation and window events stay on main. `NSOpenGLContext update` on resize may need main-thread coordination. Check early in stage 5 with a minimal spike on the branch.
+- **CEF bitmap copy cost** at large window sizes. Use dirty rects.
+
+## 10. Left to the builder
+
+- The exact packet layout and field list, and the copy-versus-version decision per field.
+- The bitmap handover mechanism for CEF.
+- Queue implementations, and how stable handles are stored.
+- Profiler row names (keep §6.9's meaning).
+- The scene list for the image comparison (cover §4's passes).
+- Whether ThreadSanitizer runs in stage 5.
+- Where in `HL` the `publish` call sits, provided §6.5's order is kept.
