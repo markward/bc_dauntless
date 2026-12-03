@@ -115,6 +115,16 @@ void wait_for_render() {
     }
 }
 
+void drain_render_for_lifetime(const char* who) noexcept {
+    try {
+        wait_for_render();
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[render-thread] %s after a failure: %s\n", who, e.what());
+    } catch (...) {
+        std::fprintf(stderr, "[render-thread] %s after a failure\n", who);
+    }
+}
+
 void start_render_thread(RenderContext& ctx, GLFWwindow* window) {
     DAUNTLESS_ASSERT_MAIN();
     if (g_render_thread) throw std::runtime_error("start_render_thread: one is running");
@@ -141,11 +151,7 @@ void stop_render_thread() {
     // Spec 6.10: nothing may still draw a packet that names what shutdown
     // destroys. After a failure the thread draws nothing: log and go on, so
     // shutdown() still returns.
-    try {
-        wait_for_render();
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "[render-thread] shutdown after a failure: %s\n", e.what());
-    }
+    drain_render_for_lifetime("shutdown");
     g_render_thread->stop();
     g_render_thread.reset();
 }

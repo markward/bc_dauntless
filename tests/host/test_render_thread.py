@@ -128,12 +128,18 @@ def test_render_exception_surfaces(threaded_env):
                 raised_at = i
                 message = str(e)
                 break
-        h.shutdown()
         print("RAISED_AT=%r" % (raised_at,))
         print("MESSAGE=%s" % message)
+        # The game's teardown order (engine/host_loop.py, the run loop's
+        # finally): CEF first, then the host. Neither may raise again: the
+        # failure was reported at the frame() that hit it.
+        h.cef_shutdown()
+        print("CEF_SHUTDOWN_RETURNED")
+        h.shutdown()
         print("SHUTDOWN_RETURNED")
     """, {"DAUNTLESS_RENDER_TEST_THROW_AT": "10"})
     assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
+    assert "CEF_SHUTDOWN_RETURNED" in res.stdout, (res.stdout, res.stderr)
     assert "SHUTDOWN_RETURNED" in res.stdout, res.stdout
     assert ("RAISED_AT=11" in res.stdout or "RAISED_AT=12" in res.stdout), \
         (res.stdout, res.stderr)
@@ -160,26 +166,46 @@ def test_render_call_while_the_render_thread_idles(threaded_env):
     assert "SHUTDOWN_RETURNED" in res.stdout, res.stdout
 
 
-def test_resize_mid_frame(threaded_env):
-    # Review Focus 3: the window resized on main while the render thread
-    # draws; the packet carries the framebuffer size and the render side
-    # resizes its targets lazily (spec 6.8).
-    if not hasattr(h, "set_window_size"):
-        pytest.skip("no set_window_size binding: the window cannot be resized "
-                    "from Python (no test-only binding is added for it)")
-    _start("test_resize_mid_frame", 320, 180)
-    try:
-        h.nonfinite_probe_set_enabled(True, "")
-        h.frame()
-        h.set_window_size(400, 240)
-        for _ in range(10):
+def test_resize_mid_frame(threaded_env, tmp_path):
+    # Review Focus 3: the window resized on main (as an OS resize delivered
+    # by poll_events would) while the render thread draws; the packet
+    # carries the framebuffer size and the render side resizes its targets
+    # lazily (spec 6.8). DAUNTLESS_RENDER_TEST_RESIZE_AT=<n> (read at init)
+    # has main grow the window before frame n's poll. In a child process: a
+    # resize that broke the context must fail this test, not the run.
+    png = str(tmp_path / "after_resize.png")
+    res = _run_child("""
+        import struct
+        before = h.framebuffer_size()
+        h.nonfinite_probe_set_enabled(True)
+        for _ in range(12):
             h.frame()
+        h.request_frame_png(%r)
+        h.frame()
         h.wait_for_render()
+        after = h.framebuffer_size()
         stats = h.nonfinite_probe_stats()
-    finally:
-        h.nonfinite_probe_set_enabled(False, "")
-        _stop()
-    assert stats["frames_flagged"] == 0, stats
+        h.nonfinite_probe_set_enabled(False)
+        h.shutdown()
+        with open(%r, "rb") as f:
+            head = f.read(24)
+        png_w, png_h = struct.unpack(">II", head[16:24])
+        print("BEFORE=%%d,%%d" %% tuple(before))
+        print("AFTER=%%d,%%d" %% tuple(after))
+        print("PNG=%%d,%%d" %% (png_w, png_h))
+        print("PROBED=%%d" %% stats["frames_probed"])
+        print("FLAGGED=%%d" %% stats["frames_flagged"])
+    """ % (png, png), {"DAUNTLESS_RENDER_TEST_RESIZE_AT": "4"})
+    assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
+    out = dict(line.split("=", 1) for line in res.stdout.splitlines()
+               if "=" in line)
+    assert out["BEFORE"] != out["AFTER"], (out, res.stderr)
+    # The packets drawn after the resize carry the new framebuffer size: the
+    # PNG is the default framebuffer as the last packet drew it.
+    assert out["PNG"] == out["AFTER"], (out, res.stderr)
+    assert int(out["PROBED"]) > 0, out
+    assert int(out["FLAGGED"]) == 0, out
+    assert "GL error" not in res.stderr, res.stderr
 
 
 def test_exit_without_shutdown_stops_the_thread_cleanly(threaded_env):

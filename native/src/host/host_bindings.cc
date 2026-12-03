@@ -302,6 +302,12 @@ static std::uint64_t g_far_catalogue_serial = 0;
 // set_swap_interval last asked for (the draw applies it from the packet).
 // swap_interval() and the profiler report read this, never the window.
 static int g_swap_interval = -1;
+// Test-only (render-thread Task 9 fix round 1, Review Focus 3):
+// DAUNTLESS_RENDER_TEST_RESIZE_AT=<n>, read at init(), has publish grow the
+// window before the n-th frame's poll, standing in for an OS resize that
+// poll_events delivers while the render thread draws. 0 = off.
+static int g_test_resize_at = 0;
+static int g_publish_count = 0;
 // Mirrors of the last retired draw that only this file reads (publish's
 // mirror_retired_draw): the opaque hull load and the planet surface-detail
 // target.
@@ -1367,7 +1373,8 @@ void far_zero_fades(const std::vector<std::uint64_t>& keys) {
 void reset_frame_state() {
     // A lifetime boundary drains the render side first (spec 6.10): a packet
     // still being drawn names what this resets. Inline: nothing in flight.
-    dauntless::host::wait_for_render();
+    // A render-thread failure is logged, not raised again (publish.h).
+    dauntless::host::drain_render_for_lifetime("reset_frame_state");
     g_interp.clear();
     g_interp_drawn.clear();
     g_handover.cancel();
@@ -1565,6 +1572,11 @@ void init(int width, int height, const std::string& title) {
     // Visible by default. Tests that need offscreen can set OPEN_STBC_HOST_HEADLESS=1.
     bool visible = std::getenv("OPEN_STBC_HOST_HEADLESS") == nullptr;
     g_window = std::make_unique<renderer::Window>(width, height, title, visible);
+    {
+        const char* r = std::getenv("DAUNTLESS_RENDER_TEST_RESIZE_AT");
+        g_test_resize_at = r != nullptr ? std::atoi(r) : 0;
+        g_publish_count = 0;
+    }
     g_render_ctx.window = g_window.get();   // the draw swaps it (spec 6.8)
     g_swap_interval = g_window->swap_interval();   // the window's default
     // Asset uploads and GL deletes go through the GPU resource queue (spec
@@ -1675,7 +1687,7 @@ void shutdown() {
     // the render role, for the GL teardown below (a render-thread failure is
     // logged there, so shutdown still returns). Inline: nothing in flight.
     dauntless::host::stop_render_thread();
-    dauntless::host::wait_for_render();
+    dauntless::host::drain_render_for_lifetime("shutdown");
     // Destroy GL-handle owners BEFORE the GL context (g_window) goes away.
     // Order matters: pipeline shaders and the submitter's white-fallback
     // texture are GL objects that must be released while the context is
@@ -1944,9 +1956,18 @@ void publish() {
     // it needs for its own internal work afterward.
     {
         DAUNTLESS_FRAME_SCOPE("poll_events");
+        ++g_publish_count;
+        if (g_test_resize_at > 0 && g_publish_count == g_test_resize_at) {
+            // CGL-LOCK POINT (Task 0 verdict pending): a resize on main
+            // updates the render thread's context (GLFW's windowDidResize).
+            int ww = 0, wh = 0;
+            g_window->window_size(&ww, &wh);
+            glfwSetWindowSize(g_window->native_handle(), ww + 64, wh + 36);
+        }
         // CGL-LOCK POINT (Task 0 verdict pending): main's poll_events would
         // hold the CGL context lock here (macOS), paired with the render
-        // thread's draw-and-swap (render_thread.cc).
+        // thread's draw-and-swap (render_thread.cc). It delivers resizes
+        // (windowDidResize -> [NSOpenGLContext update]).
         g_window->poll_events();
     }
     {
@@ -9024,8 +9045,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("cef_shutdown",
           []() {
-              // No packet may still hold a paint buffer (spec 6.10).
-              dauntless::host::wait_for_render();
+              // No packet may still hold a paint buffer (spec 6.10). A
+              // render-thread failure was raised at the frame() that met it;
+              // here it is logged, so CEF still shuts down (host_loop's
+              // teardown calls this, then shutdown, with no try).
+              dauntless::host::drain_render_for_lifetime("cef_shutdown");
               dauntless::ui_cef::shutdown();
           },
           "Tear down CEF. Call before the GL context is destroyed: the "

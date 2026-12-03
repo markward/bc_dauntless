@@ -72,6 +72,14 @@ void hand_over(std::unique_ptr<renderer::FramePacket> packet);
 /// (_h.wait_for_render) before reading a PNG or probe result it requested.
 void wait_for_render();
 
+/// Main: wait_for_render for a lifetime boundary (spec 6.10): cef_shutdown,
+/// reset_frame_state, shutdown. Returns once the render side is idle, or
+/// once the render thread has failed or exited; a failure is logged (with
+/// `who`), never thrown: it was raised already, at the frame() or
+/// wait_for_render() that met it, and the game's teardown (host_loop's run
+/// loop `finally`: cef_shutdown, then shutdown) must still run all of it.
+void drain_render_for_lifetime(const char* who) noexcept;
+
 /// Main (init, after every pass exists and the GL caps are read): hand the
 /// context to a new render thread. Not called inline.
 void start_render_thread(RenderContext& ctx, GLFWwindow* window);
