@@ -2716,38 +2716,56 @@ class _ViewModeController:
             dispatch_toggle_bridge_and_tactical()
 
 
+def _tcw_visible() -> bool:
+    """The TacticalControlWindow's own visibility, the window BC draws the
+    tactical HUD in. No TCW yet (before the bridge menus are built) counts
+    as visible: nothing has hidden it."""
+    from engine.appc.windows import TacticalControlWindow
+    tcw = TacticalControlWindow._instance
+    return tcw is None or bool(tcw.IsVisible())
+
+
 def _tactical_hud_visible(*, is_exterior: bool, spv_open: bool,
-                          cutscene_active: bool,
+                          tcw_visible: bool,
                           bridge_tactical_active: bool = False,
                           cinematic_active: bool = False) -> bool:
     """Whether the tactical HUD (ship displays, sensors, target list,
     weapons) should show this frame. It is an exterior-view element, but is
     ALSO shown on the bridge while the player is in bridge-tactical mode
     (the Tactical officer's menu is open, BC's g_bIsInBridgeTactical). Hidden
-    while the Ship Property Viewer owns the frame, and during a cutscene so the
-    letterbox frame stays cinematic (BC hides the tactical UI during
-    StartCutscene..EndCutscene).
+    while the Ship Property Viewer owns the frame.
+
+    `tcw_visible` (_tcw_visible): BC draws these inside the
+    TacticalControlWindow, so they hide when it does. That is how a cutscene
+    hides them -- MissionLib.StartCutscene:751-754 hides the TCW, EndCutscene
+    re-shows it on tactical -- and how they come BACK inside one when a menu
+    opens (the Refresh rule, engine.appc.windows.refresh_visibility). E1M2's
+    tactical tutorial relies on it: TacticalSelectTarget (:4858) opens Felix's
+    menu mid-cutscene and points the player at the target list. A blanket
+    "hidden in cutscene mode" hid that list (live, 2026-12-03).
 
     Also hidden in BC's cinematic mode (F9), which is a clean camera view.
     Unlike a cutscene it applies no letterbox — only the HUD goes."""
     return (is_exterior or bridge_tactical_active) and not spv_open \
-        and not cutscene_active and not cinematic_active
+        and tcw_visible and not cinematic_active
 
 
 def _tactical_orders_visible(*, tactical_menu_open: bool, spv_open: bool,
-                             cutscene_active: bool,
+                             tcw_visible: bool,
                              cinematic_active: bool = False) -> bool:
     """Whether the Orders/Tactics/Maneuvers command panes should show this
     frame. Shown whenever the Tactical crew menu is open, in EITHER view
     (matches SetupBridgeTactical + SetupTacticalTactical) — a broader gate
     than _tactical_hud_visible's bridge_tactical_active, which is
-    bridge-view-only. Hidden under SPV and during a cutscene.
+    bridge-view-only. Hidden under SPV, and with the TacticalControlWindow
+    they live in (tcw_visible: see _tactical_hud_visible; a cutscene hides
+    it, a menu opened inside one re-shows it — E1M2's tactical tutorial).
 
     Also hidden in BC's cinematic mode (F9), a clean camera view — the panel
     would otherwise stay on screen if the Tactical menu was open when the
     user pressed F9. cinematic_active carries that gate, mirroring
     _tactical_hud_visible/_reticle_visible."""
-    return (tactical_menu_open and not spv_open and not cutscene_active
+    return (tactical_menu_open and not spv_open and tcw_visible
             and not cinematic_active)
 
 
@@ -12756,10 +12774,11 @@ def run(mission_name: Optional[str] = None,
                 _bridge_tactical_active = (
                     view_mode.is_bridge
                     and crew_menu_panel.open_menu_label() == "Tactical")
+                _tcw_shown = _tcw_visible()
                 _tac_visible = _tactical_hud_visible(
                     is_exterior=view_mode.is_exterior,
                     spv_open=ship_property_viewer.is_open(),
-                    cutscene_active=_top_window.IsCutsceneMode(),
+                    tcw_visible=_tcw_shown,
                     bridge_tactical_active=_bridge_tactical_active,
                     cinematic_active=_top_window.is_cinematic_active())
                 target_list_view.visible    = _tac_visible
@@ -12776,7 +12795,7 @@ def run(mission_name: Optional[str] = None,
                 tactical_orders_panel.visible = _tactical_orders_visible(
                     tactical_menu_open=_tactical_menu_open,
                     spv_open=ship_property_viewer.is_open(),
-                    cutscene_active=_top_window.IsCutsceneMode(),
+                    tcw_visible=_tcw_shown,
                     cinematic_active=_top_window.is_cinematic_active())
 
                 # Contact membership AND per-row visibility — derived from the
