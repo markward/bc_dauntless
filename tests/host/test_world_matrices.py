@@ -122,13 +122,13 @@ def test_planet_live_matrix_columns_are_body_axes_in_world():
     matching the camera/physics view."""
     import math
     from engine import host_loop
-    from engine.scale import PLANET_NIF_NATIVE_RADIUS
 
     pose = _make_pose(0.0, 0.0, 0.0, radius=170.0)
     pose._rot.MakeZRotation(math.radians(45))
 
-    # Caller computes natural_scale = GetRadius() / NIF_extent at load.
-    natural_scale = 170.0 / PLANET_NIF_NATIVE_RADIUS
+    # Caller computes natural_scale = GetRadius() / NIF_extent at load (45.0:
+    # any NIF extent will do here).
+    natural_scale = 170.0 / 45.0
     m = _live_matrix(pose, natural_scale)
 
     rgt = pose._rot.GetCol(0)
@@ -153,10 +153,9 @@ def test_planet_live_matrix_scales_mesh_and_position():
     world-native (unchanged), mesh scaled by natural_scale with NO X-column
     negation (right-handed un-mirror)."""
     from engine import host_loop
-    from engine.scale import PLANET_NIF_NATIVE_RADIUS
 
     pose = _make_pose(100.0, 200.0, 300.0, radius=170.0)
-    natural_scale = 170.0 / PLANET_NIF_NATIVE_RADIUS  # ~3.78
+    natural_scale = 170.0 / 45.0  # ~3.78 (45.0: any NIF extent will do)
     m = _live_matrix(pose, natural_scale)
 
     assert len(m) == 16

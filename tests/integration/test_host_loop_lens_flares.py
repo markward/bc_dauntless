@@ -29,7 +29,7 @@ def test_aggregate_lens_flares_pulls_from_active_sets():
         App.g_kSetManager.ClearRenderedSet()
     assert len(out) == 1
     f = out[0]
-    # ASTRO_SCALE may be applied; assert structure rather than exact numbers.
+    # Structure, not exact numbers.
     assert isinstance(f["source_world_pos"], tuple)
     assert len(f["source_world_pos"]) == 3
     assert len(f["elements"]) == 1
