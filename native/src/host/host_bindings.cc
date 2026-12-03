@@ -150,6 +150,7 @@
 #include <renderer/render_clock.h>
 #include <renderer/thread_role.h>
 #include <renderer/gpu_queue.h>
+#include <renderer/render_call.h>
 #include <renderer/text_input.h>
 #include <renderer/pipeline.h>
 #include <renderer/plating_damage.h>
@@ -683,6 +684,10 @@ bool g_smaa_enabled = true;   // post-process SMAA 1x; default on. Set by smaa_s
 // the stock path: no multisample target is allocated and no blit occurs.
 // Set by msaa_set_samples; clamped against GL_MAX_SAMPLES at apply time.
 int g_msaa_samples = 0;
+// GL_MAX_SAMPLES, read once by init() with the context current
+// (query_gl_caps) so msaa_max_samples answers main without a GL call
+// (render-thread spec §4). 0 with no host.
+int g_gl_max_samples = 0;
 
 // Bridge pass state. Camera is set from Python via set_bridge_camera each
 // tick when bridge mode is active. The pass renders after the dust pass;
@@ -1484,6 +1489,7 @@ void init(int width, int height, const std::string& title) {
     assets::set_gl_release_hook(
         [](assets::GlWork free_fn) { renderer::gpu_queue().defer_free(std::move(free_fn)); });
     g_pipeline = std::make_unique<renderer::Pipeline>();
+    g_gl_max_samples = renderer::query_gl_caps().max_samples;
     g_submitter = std::make_unique<renderer::FrameSubmitter>();
     g_world = scenegraph::World{};
     g_severance_jobs.clear();
@@ -1656,6 +1662,7 @@ void shutdown() {
     assets::set_gl_upload_hook({});
     assets::set_gl_release_hook({});
     g_window.reset();
+    g_gl_max_samples = 0;
     // Every descriptor list, flag and cached matrix frame() consumes. Shared
     // with init() so the two ends cannot drift -- see reset_frame_state(). It
     // is pure CPU state, so it is safe here, after the GL context is gone.
@@ -1726,6 +1733,12 @@ void frame() {
     // `packet`: a delete handed over while it draws waits for it to retire.
     // One thread for now, so publish and retire bracket the draw here.
     renderer::gpu_queue().drain();
+    // State main-side bindings stored for the GL thread (spec §4): the far
+    // pass's catalogue / prefetch / upload-budget requests, and a system
+    // nebula profile set or cleared since the last frame (its render() also
+    // applies, but a clear must free the textures when nothing draws).
+    if (g_far_pass) g_far_pass->apply_requests();
+    if (g_system_nebula_pass) g_system_nebula_pass->apply_pending();
     static std::uint64_t s_packet_serial = 0;
     const std::uint64_t packet = ++s_packet_serial;
     renderer::gpu_queue().note_published(packet);
@@ -4261,11 +4274,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "this, never the BC install. Pushed at boot beside set_game_root.");
 
     m.def("prewarm_scuff_normal_texture",
-          []() { renderer::ensure_scuff_normal_texture(); },
+          []() { renderer::prewarm_scuff_normal_texture(); },
           "Load the collision-scuff normal map now rather than on the first "
           "scuff drawn: 12.6 MB, ~0.6 s in that frame in Debug "
-          "(perf-register P-11). Call after set_project_asset_root, with the "
-          "GL context current.");
+          "(perf-register P-11). Decodes on the caller; the GL upload is "
+          "queued for the next frame()'s GPU queue drain. Call after "
+          "set_project_asset_root.");
 
     m.def("set_asset_overrides",
           [](const std::map<std::string, std::string>& overrides) {
@@ -5723,6 +5737,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "holes; every other hull's holes are painted as far wreckage.");
     m.def("set_viewscreen_static_source",
           [](std::vector<std::string> paths) {
+              // Stored: the pass loads the frames at its next draw.
               if (g_viewscreen_static_pass)
                   g_viewscreen_static_pass->set_textures(paths);
           }, py::arg("paths"));
@@ -6452,7 +6467,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
               const auto [p, look] =
                   parse_system_nebula_profile(desc.cast<py::dict>());
-              // Validated above even with the host down; the upload needs GL.
+              // Validated above even with the host down. No GL here: the
+              // pass uploads at the next frame().
               if (!g_system_nebula_pass) return;
               g_system_nebula_pass->set_profile(p, look);
           },
@@ -6461,7 +6477,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "r, nebula (lists, GU / 0-1), k_sys, star_radius, cloud_rgb, "
           "star_rgb (3-tuples), optional g, floor, scatter, far_gu. Builds "
           "(CPU, seconds; cached per session, see system_nebula_prebuild) "
-          "and uploads the far-field table. Drawn "
+          "the far-field table; the next frame() uploads it. Drawn "
           "whenever Volumetric Nebulae is on.");
     m.def("system_nebula_prebuild",
           [](py::dict d) {
@@ -6717,7 +6733,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                dirs.size());
               g_far_field.set_catalogue(std::move(rocks), std::move(dirs));
               g_far_atlas_paths = std::move(paths);
-              if (g_far_pass) g_far_pass->set_atlas_paths(g_far_atlas_paths);
+              // Recorded: frame() applies it (dropping the old decodes, which
+              // joins the workers) on the GL thread, never blocking here.
+              if (g_far_pass) g_far_pass->request_atlas_paths(g_far_atlas_paths);
               g_near_catalogue = std::move(near);
               g_near_small_frags = std::move(small_frags);
               g_near_large_frags = std::move(large_frags);
@@ -6858,21 +6876,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "'draw_calls'} summed over the cameras the last frame drew.");
     m.def("far_prefetch_atlases",
           []() {
-              if (g_far_pass) g_far_pass->prefetch_atlases();
+              if (g_far_pass) g_far_pass->request_prefetch();
           },
           "Queue every impostor atlas the far pass has not loaded, failed "
           "or queued for decoding on worker threads (at most "
           "kMaxAtlasDecodesInFlight, which take queued atlases themselves "
-          "until none is left). No GL work; a no-op with no far pass.");
+          "until none is left), from the next frame() (after any catalogue "
+          "change before it). No GL work; a no-op with no far pass.");
     m.def("far_pump_atlas_uploads",
           [](int max_uploads) {
-              return g_far_pass ? g_far_pass->pump_atlas_uploads(max_uploads) : 0;
+              return g_far_pass ? g_far_pass->request_atlas_uploads(max_uploads) : 0;
           },
           py::arg("max_uploads"),
-          "Upload at most `max_uploads` prefetched atlases whose decode has "
-          "finished (never waits) and return how many are still pending "
-          "(queued, decoding, or decoded and not uploaded); 0 with no far "
-          "pass.");
+          "Have the next frame() upload at most `max_uploads` more "
+          "prefetched atlases whose decode has finished (never waits; "
+          "budgets from calls in one frame add up) and return how many were "
+          "pending (queued, decoding, or decoded and not uploaded) at the "
+          "last frame() -- at least 1 while a prefetch is not yet started. "
+          "0 with no far pass.");
     m.def("far_clear",
           []() {
               far_zero_fades(g_far_flagged_keys);
@@ -8234,7 +8255,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   throw std::runtime_error(
                       "set_swap_interval: init must be called first");
               }
-              g_window->set_swap_interval(interval);
+              // glfwSwapInterval acts on the current context: the render
+              // thread's. Rare (a profiling capture), so a blocking call
+              // until Task 7 makes it a packet request.
+              py::gil_scoped_release release;
+              renderer::render_call([interval] { g_window->set_swap_interval(interval); });
           },
           py::arg("interval"),
           "Buffer-swap interval: 1 = vsync, 0 = uncapped. A visible window "
@@ -8360,16 +8385,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("msaa_max_samples",
           []() {
-              // MUST be guarded on g_window. query_gl_caps calls glGetIntegerv,
-              // and with no context glad's function pointer is null -- calling
-              // this before init() SEGFAULTS the interpreter rather than
-              // raising. Returning 0 makes the UI offer no MSAA segments,
-              // which is the correct answer for "no context".
-              if (!g_window) return 0;
-              return renderer::query_gl_caps().max_samples;
+              // The value init() cached: no GL here (main may hold no
+              // context). Returning 0 with no host makes the UI offer no
+              // MSAA segments, the correct answer for "no context".
+              return g_window ? g_gl_max_samples : 0;
           },
-          "GL_MAX_SAMPLES for this context -- the ceiling the UI offers. "
-          "Returns 0 before init(), when there is no context to ask.");
+          "GL_MAX_SAMPLES for this context -- the ceiling the UI offers -- "
+          "as init() read it. Returns 0 before init(), when there is no "
+          "context to ask.");
 
     m.def("dust_set_density",
           [](int count) {
@@ -8378,7 +8401,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("count"),
           "TEST-ONLY (no engine caller since renderer.set_dust_density "
           "went; tests/host/test_dust_bindings.py): reseed the dust "
-          "particle buffer with `count` particles (clamped to [0, 50000]).");
+          "particle buffer with `count` particles (clamped to [0, 50000]) "
+          "at the dust pass's next draw.");
 
     m.def("model_aabb",
           [](scenegraph::ModelHandle h)
@@ -9609,11 +9633,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (!g_window) {
                   throw std::runtime_error("read_pixel: init must be called first");
               }
-              std::uint8_t rgba[4] = {0, 0, 0, 0};
-              glReadBuffer(GL_FRONT);
-              glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-              glReadBuffer(GL_BACK);  // restore default
-              return std::make_tuple(rgba[0], rgba[1], rgba[2], rgba[3]);
+              // GL readback: on the render thread, main blocked for it
+              // (Task 7 puts wait_for_render() in front).
+              py::gil_scoped_release release;
+              return renderer::render_call([x, y] {
+                  std::uint8_t rgba[4] = {0, 0, 0, 0};
+                  glReadBuffer(GL_FRONT);
+                  glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+                  glReadBuffer(GL_BACK);  // restore default
+                  return std::make_tuple(rgba[0], rgba[1], rgba[2], rgba[3]);
+              });
           },
           py::arg("x"), py::arg("y"));
 
@@ -9663,7 +9692,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           py::arg("view_width"), py::arg("view_height"), py::arg("html_path"),
           py::arg("device_scale_factor") = 1.0f,
-          "Initialise CEF and create the OSR overlay browser. "
+          "Initialise CEF and create the OSR overlay browser (no GL: the "
+          "composite pass is made by the first composite). "
           "device_scale_factor (default 1.0) tells CEF to render at "
           "view_width*dsf × view_height*dsf so the composite pass can "
           "blit 1:1 to a high-DPI framebuffer instead of bilinear-"
@@ -9687,12 +9717,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Run one iteration of CEF's message loop. Call once per frame.");
 
     m.def("cef_composite",
-          []() { dauntless::ui_cef::composite(); },
+          []() {
+              // GL: on the render thread, main blocked for it. No engine
+              // caller (frame() composites itself); kept for the facade.
+              py::gil_scoped_release release;
+              renderer::render_call([] { dauntless::ui_cef::composite(); });
+          },
           "Blit the latest CEF bitmap over the current framebuffer.");
 
     m.def("cef_shutdown",
           []() { dauntless::ui_cef::shutdown(); },
-          "Tear down CEF. Call before the GL context is destroyed.");
+          "Tear down CEF. Call before the GL context is destroyed: the "
+          "composite pass's GL objects are freed by the GPU queue's next "
+          "drain (the host's shutdown drains it).");
 
     m.def("cef_toggle_devtools",
           []() { dauntless::ui_cef::toggle_devtools(); },

@@ -4,6 +4,7 @@
 #include "renderer/pipeline.h"
 
 #include <renderer/asset_path.h>
+#include <renderer/frame_timer.h>
 #include <renderer/render_origin.h>
 
 #include <assets/texture.h>
@@ -197,8 +198,7 @@ void DustPass::set_density(int count) {
     if (count > 50000) count = 50000;
     // Note: setting count below kSeededCount caps the proximity density boost,
     // since draw_count in render() is clamped to particle_count_.
-    particle_count_ = count;
-    if (initialized_) rebuild_instance_buffer(kSeed, particle_count_);
+    requested_count_.store(count, std::memory_order_relaxed);
 }
 
 void DustPass::render(const scenegraph::Camera& camera,
@@ -211,6 +211,7 @@ void DustPass::render(const scenegraph::Camera& camera,
                       const glm::dvec3& origin,
                       float dash_intensity,
                       float profile_dust) {
+    particle_count_ = requested_count_.load(std::memory_order_relaxed);
     if (!enabled_ || particle_count_ <= 0) {
         // Still update prev_eye_ tracking so we don't get a phantom huge
         // velocity on the frame after re-enabling.
@@ -220,6 +221,10 @@ void DustPass::render(const scenegraph::Camera& camera,
         return;
     }
     initialize_gl();
+    if (buffered_count_ != particle_count_) {
+        DAUNTLESS_FRAME_SCOPE("dust.reseed");
+        rebuild_instance_buffer(kSeed, particle_count_);
+    }
     if (!ensure_texture()) return;
 
     // Camera velocity in world units / second. First frame and abnormal
@@ -382,6 +387,7 @@ void DustPass::rebuild_instance_buffer(std::uint32_t seed, int count) {
                  GL_STATIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     particle_count_ = count;
+    buffered_count_ = count;
 }
 
 bool DustPass::ensure_texture() {

@@ -14,6 +14,15 @@ namespace renderer {
 /// then draws the scuff's albedo terms with no relief rather than nothing.
 unsigned int ensure_scuff_normal_texture();
 
+/// Load the map ahead of the first scuff drawn (boot; perf-register P-11).
+/// No GL: decodes on the calling thread and pushes the upload onto the GPU
+/// queue, which the render thread's next drain runs (render-thread spec §4).
+/// A reset_scuff_normal_texture() before that drain drops the upload.
+void prewarm_scuff_normal_texture();
+
+/// The texture id loaded so far, or 0; never loads (test seam).
+unsigned int scuff_normal_texture_id();
+
 /// Release the texture while its GL context is still current (host shutdown)
 /// and forget the load attempt, so the next session reloads. A fresh context
 /// reuses GL ids from 1, so a stale id leaking into it binds something else

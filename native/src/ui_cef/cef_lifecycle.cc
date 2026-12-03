@@ -8,6 +8,7 @@
 #include "cef_upload_policy.h"
 
 #include "platform/exe_path.h"
+#include <renderer/gpu_queue.h>
 
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
@@ -40,6 +41,12 @@ CefRefPtr<DauntlessCefClient>             g_client;
 std::unique_ptr<CefCompositePass>         g_composite;
 bool                                      g_initialized = false;
 std::function<void()>                     g_capture_reset;
+
+// The composite pass, made by the first composite (the draw path, GL
+// current) rather than by initialize() (main, which may hold no context).
+void ensure_composite_pass() {
+    if (!g_composite) g_composite = std::make_unique<CefCompositePass>();
+}
 
 // Overlay upload policy (perf-register A-1, P-10). DAUNTLESS_CEF_UPLOAD picks
 // the mode at init; unset means `on_paint`: upload only a frame CEF repainted,
@@ -299,7 +306,8 @@ bool initialize(int view_width, int view_height,
     CefBrowserHost::CreateBrowser(window_info, g_client, url,
                                   browser_settings, nullptr, nullptr);
 
-    g_composite = std::make_unique<CefCompositePass>();
+    // No GL here: the composite pass is made by the first composite, on the
+    // thread that holds the context (render-thread spec §4).
     {
         const char* mode = std::getenv("DAUNTLESS_CEF_UPLOAD");
         g_upload_mode = parse_upload_mode(mode);
@@ -349,7 +357,8 @@ void pump() {
 }
 
 void composite_upload() {
-    if (!g_initialized || !g_client || !g_composite) return;
+    if (!g_initialized || !g_client) return;
+    ensure_composite_pass();
     int w = 0, h = 0;
     const std::uint8_t* pixels = g_client->latest_bitmap(&w, &h);
     if (!pixels) return;
@@ -404,7 +413,8 @@ void composite_upload() {
 }
 
 void composite_draw() {
-    if (!g_initialized || !g_composite) return;
+    if (!g_initialized) return;
+    ensure_composite_pass();
     g_composite->draw();
 }
 
@@ -555,7 +565,12 @@ void fire_capture_reset() {
 
 void shutdown() {
     if (!g_initialized) return;
-    g_composite.reset();  // releases GL handles while GL context is alive
+    // Its GL handles are deleted on the GL thread: the GPU queue's next
+    // drain (the host's shutdown drains it while the context is current).
+    if (g_composite) {
+        std::shared_ptr<CefCompositePass> pass(g_composite.release());
+        renderer::gpu_queue().defer_free([pass]() mutable { pass.reset(); });
+    }
     g_client = nullptr;
     CefShutdown();
     g_app = nullptr;

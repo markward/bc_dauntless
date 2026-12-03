@@ -285,6 +285,41 @@ int FarPass::pump_atlas_uploads(int max_uploads) {
     return static_cast<int>(pending_.size());
 }
 
+void FarPass::request_atlas_paths(std::vector<std::pair<std::string, std::string>> albedo_normal) {
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    requests_.has_paths = true;
+    requests_.paths = std::move(albedo_normal);
+    requests_.prefetch = false;   // for the old paths: the change drops it
+}
+
+void FarPass::request_prefetch() {
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    requests_.prefetch = true;
+}
+
+int FarPass::request_atlas_uploads(int max_uploads) {
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    if (max_uploads > 0) requests_.upload_budget += max_uploads;
+    const int pending = published_pending_.load(std::memory_order_relaxed);
+    return requests_.prefetch ? std::max(pending, 1) : pending;
+}
+
+void FarPass::apply_requests() {
+    Requests r;
+    {
+        std::lock_guard<std::mutex> lock(requests_mutex_);
+        r = std::move(requests_);
+        requests_ = Requests{};
+    }
+    if (r.has_paths) set_atlas_paths(std::move(r.paths));
+    if (r.prefetch) prefetch_atlases();
+    if (r.upload_budget > 0) {
+        DAUNTLESS_FRAME_SCOPE("rock.atlas.pump");
+        pump_atlas_uploads(r.upload_budget);
+    }
+    published_pending_.store(static_cast<int>(pending_.size()), std::memory_order_relaxed);
+}
+
 void FarPass::debug_pause_decode_workers(bool paused) {
     workers_paused_ = paused;
     if (!paused) start_decode_workers();

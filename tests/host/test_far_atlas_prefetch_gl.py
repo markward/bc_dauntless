@@ -1,9 +1,11 @@
 """The impostor-atlas prefetch bindings against a real GL context.
 
-far_prefetch_atlases starts decoding the far pass's atlases on worker threads;
-far_pump_atlas_uploads(n) uploads at most n finished ones and returns how many
-are still pending, so a warp can pay the decode during the tunnel. The decode,
-budget and failure rules are pinned in native/tests/renderer/far_pass_test.cc
+far_prefetch_atlases starts decoding the far pass's atlases on worker threads
+from the next frame(); far_pump_atlas_uploads(n) has the next frame() upload at
+most n finished ones and returns how many were pending at the last frame(), so
+a warp can pay the decode during the tunnel. No GL at the call (render-thread
+spec §4): the requests are applied by frame(). The decode, budget, request and
+failure rules are pinned in native/tests/renderer/far_pass_test.cc
 (FarPassPrefetchTest); this only checks the bindings reach the global pass.
 """
 import os
@@ -43,13 +45,18 @@ def test_prefetch_then_pump_drains_the_far_pass():
         renderer.far_set_catalogue(
             [_entry("carbonaceous_01"), _entry("icy_01")], [])
         renderer.far_prefetch_atlases()
+        assert renderer.far_pump_atlas_uploads(0) >= 1, \
+            "a prefetch frame() has not started yet still counts as pending"
+        h.frame()
         assert renderer.far_pump_atlas_uploads(0) == 2, \
             "both atlases pending on the global far pass"
         deadline = time.monotonic() + 60.0
         while renderer.far_pump_atlas_uploads(1) > 0:
             assert time.monotonic() < deadline, "prefetch never finished"
+            h.frame()
             time.sleep(0.001)
         renderer.far_prefetch_atlases()
+        h.frame()
         assert renderer.far_pump_atlas_uploads(4) == 0, \
             "loaded atlases are not prefetched again"
     finally:

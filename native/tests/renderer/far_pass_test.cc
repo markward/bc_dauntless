@@ -1422,3 +1422,65 @@ TEST_F(FarPassPrefetchTest, SetAtlasPathsClearsTheQueue) {
     EXPECT_EQ(pass.debug_decode_count(), 0) << "nothing queued for the old paths started";
     for (int i = 0; i < kN; ++i) EXPECT_FALSE(pass.atlas_loaded(i));
 }
+
+// Render-thread spec §4: far_set_catalogue, far_prefetch_atlases and
+// far_pump_atlas_uploads run on main, which will hold no GL context and must
+// never wait on the render thread's work (drop_decodes joins the decode
+// workers). The request_* front only records; apply_requests() -- the render
+// thread, each frame -- performs them in call order: new paths (dropping the
+// old decodes), then a prefetch, then the upload budget summed since the last
+// apply.
+TEST_F(FarPassPrefetchTest, RequestsRunAtTheNextApplyNotAtTheCall) {
+    renderer::FarPass pass;
+    pass.request_atlas_paths(atlas_paths(3));
+    pass.request_prefetch();
+    EXPECT_EQ(pass.debug_decodes_in_flight(), 0) << "request_prefetch decoded at the call";
+    EXPECT_EQ(pass.request_atlas_uploads(0), 1)
+        << "an unapplied prefetch counts as pending: the caller keeps pumping";
+    pass.apply_requests();
+    EXPECT_EQ(pass.debug_decodes_in_flight(), 3);
+    pass.debug_wait_atlas_decodes();
+    EXPECT_EQ(pass.request_atlas_uploads(2), 3) << "pending as of the last apply";
+    for (int i = 0; i < 3; ++i)
+        EXPECT_FALSE(pass.atlas_loaded(i)) << "request_atlas_uploads uploaded at the call";
+    pass.apply_requests();
+    int loaded = 0;
+    for (int i = 0; i < 3; ++i) loaded += pass.atlas_loaded(i) ? 1 : 0;
+    EXPECT_EQ(loaded, 2) << "the stored budget, spent once";
+    EXPECT_EQ(pass.request_atlas_uploads(0), 1);
+    pass.apply_requests();
+    EXPECT_EQ(pass.request_atlas_uploads(0), 1) << "a budget is spent by one apply only";
+    pass.request_atlas_uploads(0);
+    pass.apply_requests();
+    EXPECT_EQ(pass.request_atlas_uploads(1), 1);
+    pass.apply_requests();
+    EXPECT_EQ(pass.request_atlas_uploads(0), 0);
+    for (int i = 0; i < 3; ++i) EXPECT_TRUE(pass.atlas_loaded(i)) << "rock " << i;
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+}
+
+TEST_F(FarPassPrefetchTest, RequestAtlasPathsDropsDecodesAtTheApplyNotAtTheCall) {
+    renderer::FarPass pass;
+    pass.set_atlas_paths(atlas_paths(2));
+    pass.debug_pause_decode_workers(true);   // queued: the drop's job to clear
+    pass.prefetch_atlases();
+    pass.request_atlas_paths({});
+    EXPECT_EQ(pass.debug_decodes_in_flight(), 2) << "the drop ran on the caller";
+    pass.apply_requests();
+    EXPECT_EQ(pass.debug_decodes_in_flight(), 0);
+    pass.debug_pause_decode_workers(false);
+    EXPECT_EQ(pass.debug_decode_count(), 0) << "nothing for the old paths started";
+}
+
+// A prefetch requested BEFORE new paths is for the old paths, which the path
+// change drops -- as the two calls made immediately would.
+TEST_F(FarPassPrefetchTest, APrefetchRequestedBeforeNewPathsIsDropped) {
+    renderer::FarPass pass;
+    pass.request_atlas_paths(atlas_paths(2));
+    pass.apply_requests();
+    pass.request_prefetch();
+    pass.request_atlas_paths(atlas_paths(1));
+    pass.apply_requests();
+    EXPECT_EQ(pass.debug_decodes_in_flight(), 0);
+    EXPECT_EQ(pass.request_atlas_uploads(0), 0);
+}

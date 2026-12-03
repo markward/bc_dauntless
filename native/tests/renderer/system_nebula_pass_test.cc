@@ -69,6 +69,66 @@ TEST_F(SystemNebulaPassTest, ProfileUploadAndClear) {
     EXPECT_EQ(glGetError(), GL_NO_ERROR);
 }
 
+// Render-thread spec §4: set_system_nebula_profile / system_nebula_set_dials
+// run on main, which will hold no GL context. The profile (and its CPU table)
+// is stored; the textures are made at the pass's next draw, once per
+// generation however many sets came in between. has_profile() and
+// profile_rebuild_count() still answer at once, as before.
+TEST_F(SystemNebulaPassTest, ProfileUploadsAtTheNextDrawNotAtTheCall) {
+    renderer::SystemNebulaPass pass;
+    pass.set_profile(band_profile(), renderer::atmosphere::LookParams{});
+    EXPECT_TRUE(pass.has_profile());
+    EXPECT_EQ(pass.profile_rebuild_count(), 1);
+    EXPECT_EQ(pass.profile_upload_count(), 0) << "set_profile made a GL call";
+    EXPECT_FALSE(pass.profile_textures_live());
+    pass.apply_pending();
+    EXPECT_EQ(pass.profile_upload_count(), 1);
+    EXPECT_TRUE(pass.profile_textures_live());
+    pass.apply_pending();
+    EXPECT_EQ(pass.profile_upload_count(), 1) << "an unchanged generation uploads nothing";
+
+    renderer::SystemNebulaPass::Dials d = pass.dials();
+    d.g = 0.3f;
+    pass.set_dials(d);                       // a table rebuild: g changed
+    pass.set_profile(band_profile(), renderer::atmosphere::LookParams{});
+    EXPECT_EQ(pass.profile_rebuild_count(), 3);
+    EXPECT_EQ(pass.profile_upload_count(), 1) << "set_dials made a GL call";
+    pass.apply_pending();
+    EXPECT_EQ(pass.profile_upload_count(), 2) << "two sets, one upload: the latest";
+
+    pass.clear_profile();
+    EXPECT_FALSE(pass.has_profile());
+    EXPECT_TRUE(pass.profile_textures_live()) << "clear_profile made a GL call";
+    pass.apply_pending();
+    EXPECT_FALSE(pass.profile_textures_live());
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+}
+
+// The draw applies a stored profile itself: render() with no apply_pending()
+// call first still draws the haze (RendersVisibleHazeLookingAtTheStar).
+TEST_F(SystemNebulaPassTest, RenderAppliesAStoredProfile) {
+    renderer::SystemNebulaPass pass;
+    pass.set_profile(band_profile(), renderer::atmosphere::LookParams{});
+    pass.set_star(glm::vec3(0.0f));
+    renderer::HdrTarget target;
+    target.resize(64, 64);
+    target.bind();
+    scenegraph::Camera cam;
+    cam.eye = glm::vec3(0.0f, 300000.0f, 0.0f);
+    cam.target = glm::vec3(0.0f);
+    cam.up = glm::vec3(0.0f, 0.0f, 1.0f);
+    cam.aspect = 1.0f;
+    cam.near = 1.0f;
+    cam.far = 1.8e6f;
+    const glm::mat4 inv_vp = glm::inverse(cam.proj_matrix() * cam.view_matrix());
+    renderer::Lighting lighting;
+    pass.render(cam, *pipeline, {}, lighting, target.color_texture(),
+                target.depth_texture(), inv_vp, cam.eye, 0.0f);
+    EXPECT_EQ(pass.profile_upload_count(), 1);
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
 TEST_F(SystemNebulaPassTest, NoProfileNoVolumesDrawsNothing) {
     renderer::HdrTarget target;
     target.resize(64, 64);

@@ -8,6 +8,8 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 namespace scenegraph { struct Camera; }
@@ -82,16 +84,23 @@ public:
     SystemNebulaPass(const SystemNebulaPass&) = delete;
     SystemNebulaPass& operator=(const SystemNebulaPass&) = delete;
 
-    /// Upload the radial texels and far-field table: radial -> GL_RG32F
-    /// kRadialTexels x 1; table -> two GL_RGB32F kTableR x kTableMu (optical
-    /// depth, inscatter). The CPU build comes from the session TableCache: a
-    /// hit or finished prebuild() costs only the upload; a miss builds
-    /// synchronously (seconds). Needs a current context.
+    /// Set the profile: the radial texels and far-field table come from the
+    /// session TableCache on the CALLING thread (a hit or finished prebuild()
+    /// is free; a miss builds synchronously, seconds). No GL: the textures
+    /// (radial -> GL_RG32F kRadialTexels x 1; table -> two GL_RGB32F
+    /// kTableR x kTableMu, optical depth and inscatter) are made by
+    /// apply_pending() on the render thread at the next draw (render-thread
+    /// spec §4). has_profile() is true at once.
     void set_profile(const atmosphere::RadialProfile& profile,
                      const atmosphere::LookParams& look);
-    /// Delete the profile textures and forget the profile and the star; the
-    /// haze stops drawing.
+    /// Forget the profile and the star; the haze stops drawing. No GL: the
+    /// textures are deleted by the next apply_pending().
     void clear_profile();
+    /// Render thread: make the latest stored profile's textures (or delete
+    /// them after a clear) when its generation changed since the last apply;
+    /// otherwise nothing. render() calls it first; the host also calls it
+    /// each frame so a clear frees the textures even when nothing draws.
+    void apply_pending();
     bool has_profile() const { return has_profile_; }
 
     /// Start building (profile, look)'s table on a worker thread so a later
@@ -117,6 +126,10 @@ public:
     /// set_dials triggers) -- lets a test observe a rebuild without reading
     /// GPU texture contents back.
     int profile_rebuild_count() const { return profile_rebuild_count_; }
+    /// Test seam: profile texture uploads actually made (GL), and whether
+    /// profile textures exist now.
+    int profile_upload_count() const { return profile_upload_count_; }
+    bool profile_textures_live() const { return radial_tex_ != 0; }
 
     /// The star centre in RENDER space (relative to the floating origin).
     /// The host pushes it every frame, or clear_star() when the viewed set
@@ -179,6 +192,15 @@ private:
     std::vector<GodrayFlash> flashes_;
     Dials        dials_;
     int          profile_rebuild_count_ = 0;
+    int          profile_upload_count_ = 0;   // render side
+
+    // set_profile / clear_profile -> apply_pending hand-over. Guarded by
+    // pending_mutex_: main writes, the render thread reads. A null table is a
+    // clear.
+    std::mutex   pending_mutex_;
+    std::shared_ptr<const atmosphere::BuiltProfile> pending_built_;
+    std::uint64_t pending_gen_ = 0;
+    std::uint64_t applied_gen_ = 0;   // render side
     atmosphere::TableCache cache_;   // built tables, per session (never evicted)
 };
 

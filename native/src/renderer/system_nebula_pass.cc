@@ -4,6 +4,7 @@
 #include "renderer/nebula_noise.h"
 #include "renderer/nebula_pass.h"   // NebulaVolume
 #include "renderer/frame.h"          // Lighting
+#include "renderer/frame_timer.h"
 #include "renderer/pipeline.h"
 
 #include <scenegraph/camera.h>
@@ -83,8 +84,6 @@ void SystemNebulaPass::destroy_profile_textures() {
 
 void SystemNebulaPass::set_profile(const atmosphere::RadialProfile& profile,
                                    const atmosphere::LookParams& look) {
-    namespace atm = atmosphere;
-    destroy_profile_textures();
     profile_ = profile;
     look_ = look;
     // Keep dials_ in sync with whatever LookParams the pass actually renders
@@ -96,17 +95,38 @@ void SystemNebulaPass::set_profile(const atmosphere::RadialProfile& profile,
     dials_.floor = look.floor;
 
     // A cache hit (or a finished prebuild) skips the multi-second CPU build;
-    // a miss -- a new system, or a g/floor dial change -- builds here.
-    const std::shared_ptr<const atm::BuiltProfile> built = cache_.get(profile, look);
+    // a miss -- a new system, or a g/floor dial change -- builds here, on
+    // the caller's thread (the cache is main-thread only). The upload waits
+    // for apply_pending() on the render thread.
+    std::shared_ptr<const atmosphere::BuiltProfile> built = cache_.get(profile, look);
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        pending_built_ = std::move(built);
+        ++pending_gen_;
+    }
+    has_profile_ = true;
+    ++profile_rebuild_count_;
+}
 
+void SystemNebulaPass::apply_pending() {
+    namespace atm = atmosphere;
+    std::shared_ptr<const atm::BuiltProfile> built;
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        if (pending_gen_ == applied_gen_) return;
+        applied_gen_ = pending_gen_;
+        built = pending_built_;
+    }
+    DAUNTLESS_FRAME_SCOPE("system_nebula.upload");
+    destroy_profile_textures();
+    if (!built) return;   // a clear
     radial_tex_ = make_float_texture(GL_RG32F, GL_RG, atm::kRadialTexels, 1,
                                      &built->radial[0].x);
     table_tau_ = make_float_texture(GL_RGB32F, GL_RGB, atm::kTableR, atm::kTableMu,
                                     &built->tau[0].x);
     table_S_ = make_float_texture(GL_RGB32F, GL_RGB, atm::kTableR, atm::kTableMu,
                                   &built->inscatter[0].x);
-    has_profile_ = true;
-    ++profile_rebuild_count_;
+    ++profile_upload_count_;
 }
 
 void SystemNebulaPass::set_dials(const Dials& dials) {
@@ -134,7 +154,11 @@ void SystemNebulaPass::set_flashes(const std::vector<GodrayFlash>& flashes) {
 }
 
 void SystemNebulaPass::clear_profile() {
-    destroy_profile_textures();
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        pending_built_.reset();
+        ++pending_gen_;
+    }
     has_profile_ = false;
     profile_ = atmosphere::RadialProfile{};
     clear_star();
@@ -205,8 +229,10 @@ void SystemNebulaPass::render(const scenegraph::Camera& /*camera*/,
                               const glm::vec3& eye,
                               float time,
                               const glm::dvec3& origin) {
+    apply_pending();   // a profile stored since the last draw
     // The profile haze is star-centred: without a star it cannot be placed.
-    const bool draw_haze = has_profile_ && has_star_;
+    // radial_tex_: the APPLIED profile (has_profile_ is the requested one).
+    const bool draw_haze = radial_tex_ != 0 && has_star_;
     // Nothing to draw => zero GL work.
     if (!draw_haze && volumes.empty()) return;
     if (!initialized_) initialize_gl();
