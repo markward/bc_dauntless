@@ -22,8 +22,8 @@
 // WHERE PYTHON RAISES. field_strength_at catches every exception and answers
 // 0.0 (logging it). Two raises are reachable from these bodies: `x ** 2`
 // whose result overflows (OverflowError, errno ERANGE) and a float division
-// by zero (ZeroDivisionError: `-0.5 * z * z / (h * h)` with h == 0, or the
-// sphere ramp's `(R - d) / (R - inner)` with R == inner). Each throws
+// by zero (ZeroDivisionError: the sphere ramp's `(R - d) / (R - inner)` with
+// R == inner; evaluate answers h * h == 0 as a flat belt). Each throws
 // FieldRaises at the point Python raises; the binding then answers as the
 // `except` does. Every other operation here is total (no math.sqrt of a
 // negative, no math.exp overflow: its argument is never positive).

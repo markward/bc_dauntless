@@ -32,6 +32,20 @@ def test_vertical_falloff():
                         0.5 * math.exp(-0.5), rel_tol=1e-6)
 
 
+@pytest.mark.parametrize("frac, hmin", [(0.0, 0.0), (0.0, -5.0), (1e-200, 0.0)])
+def test_a_zero_scale_height_is_a_flat_belt(frac, hmin):
+    """h * h == 0 (both scale-height dials at 0, or an h so small its square
+    underflows) is the gaussian's limit, a belt with no thickness: the table's
+    a on the plane, 0 off it. It used to raise ZeroDivisionError."""
+    s = density.DiscSource(1, "X", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0),
+                           [(10.0, 0.3), (20.0, 0.7)], 15.0, frac, hmin,
+                           {"silicate": 1.0}, 1)
+    assert density.evaluate(s, (15.0, 0.0, 0.0)) == density.table_a(s, 15.0)
+    assert density.evaluate(s, (0.0, 0.0, 0.0)) == 0.3
+    assert density.evaluate(s, (15.0, 0.0, 1e-9)) == 0.0
+    assert density.evaluate(s, (15.0, 0.0, -3.0)) == 0.0
+
+
 def test_table_longer_than_the_shader_is_truncated(capsys, monkeypatch):
     rows = [(float(i * 1000), 0.5) for i in range(40)]
     s = density.DiscSource(1, "X", (0, 0, 0), (0, 0, 1), rows, 0.0, 0.03, 1000.0,

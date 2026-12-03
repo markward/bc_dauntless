@@ -82,14 +82,19 @@ def table_a(source, rho: float) -> float:
 def evaluate(source, point_gu: tuple) -> float:
     """a(x): table_a at the disc-plane radius times a vertical gaussian
     whose scale height is max(scale_height_frac * rho, scale_height_min_gu)
-    -- the twin of renderer::far::density_a."""
+    -- the twin of renderer::far::density_a. A scale height whose square is
+    0 (both dials at 0) is the gaussian's limit, a belt with no thickness:
+    table_a on the plane, 0 off it."""
     cx, cy, cz = source.centre_gu
     nx, ny, nz = source.normal
     dx, dy, dz = point_gu[0] - cx, point_gu[1] - cy, point_gu[2] - cz
     z = dx * nx + dy * ny + dz * nz
     rho = math.sqrt((dx - nx * z) ** 2 + (dy - ny * z) ** 2 + (dz - nz * z) ** 2)
     h = max(source.scale_height_frac * rho, source.scale_height_min_gu)
-    return table_a(source, rho) * math.exp(-0.5 * z * z / (h * h))
+    hh = h * h
+    if hh == 0.0:
+        return table_a(source, rho) if z == 0.0 else 0.0
+    return table_a(source, rho) * math.exp(-0.5 * z * z / hh)
 
 
 def profile_belt(system_name: str):

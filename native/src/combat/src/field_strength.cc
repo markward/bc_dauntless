@@ -88,8 +88,11 @@ double evaluate(const FieldSource& s, const double p[3]) {
     const double c = py_sq(dz - s.nz * z);
     const double rho = std::sqrt(sum_ab + c);
     const double h = py_max(s.scale_height_frac * rho, s.scale_height_min_gu);
+    const double hh = h * h;
+    // hh == 0: a belt with no thickness, table_a on the plane, 0 off it.
+    if (hh == 0.0) return z == 0.0 ? table_a(s, rho) : 0.0;
     const double ta = table_a(s, rho);
-    return ta * std::exp(py_div(-0.5 * z * z, h * h));
+    return ta * std::exp(py_div(-0.5 * z * z, hh));
 }
 
 // far_tier.source_strength (far_tier.py:404)

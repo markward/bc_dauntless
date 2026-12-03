@@ -517,30 +517,32 @@ def test_each_fallback_is_counted_and_answers_like_python(why, sets,
         dict.fromkeys(set(_HIDDEN_KEYS) - {why}, 0)
 
 
-def test_a_belt_that_raises_is_swallowed_like_python(sets, monkeypatch):
-    """A belt whose scale height is 0 (both far_tier dials at 0: h == 0)
-    raises ZeroDivisionError in density.evaluate. field_strength_at's
-    `except` swallows it through far_tier._swallow and answers 0.0; the
-    native fold raises the same error into the same _swallow (Task 6 review,
-    j2)."""
+def test_a_belt_with_no_scale_height_is_flat_and_never_raises(sets,
+                                                              monkeypatch):
+    """A belt whose scale height is 0 (both far_tier dials at 0) is a belt
+    with no thickness (density.evaluate): its a on the plane, 0 off it. The
+    Python fold and the native fold agree and nothing is swallowed. (Before,
+    h == 0 raised ZeroDivisionError into far_tier._swallow; the recorded
+    case keeps its old name, "belt_raises", and its answer, False.)"""
     from engine.rocks import far_dials
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
     monkeypatch.setitem(far_dials._dials, "scale_height_frac", 0.0)
     monkeypatch.setitem(far_dials._dials, "scale_height_min_gu", 0.0)
     v5 = sets.set("Vesuvi5", mapped=True)
     sets.view("Vesuvi5")
-    target = sets.ship(v5, "Target", (0.0, 0.0, _V5_Z + 10.0))
-    key = ("far_tier field_strength_at", "ZeroDivisionError")
+    above = sets.ship(v5, "Above", (0.0, 0.0, _V5_Z + 10.0))
+    on = sets.ship(v5, "On", (0.0, 0.0, _V5_Z))
     _h.dev_reset_swallowed()
-    # The Python fold (far_tier's own, which fills the belt): swallowed.
-    assert far_tier.field_strength_at(target) == 0.0
-    assert _h.dev_swallowed_counts().get(key) == 1
+    # The Python fold (far_tier's own, which fills the belt).
+    assert far_tier.field_strength_at(above) == 0.0
     assert _h.combat_field_dump()["belt_parsed"][0]["scale_height_min_gu"] == 0.0
-    assert _h.combat_field_strength_native(target) == 0.0
-    assert _h.dev_swallowed_counts().get(key) == 2
-    got = _h.combat_subsystems_hidden(target)
-    assert _h.dev_swallowed_counts().get(key) == 3
+    assert _h.combat_field_strength_native(above) == 0.0
+    got = _h.combat_subsystems_hidden(above)
     _case("belt_raises", got)
+    a_on = far_tier.field_strength_at(on)
+    assert a_on > 0.0
+    assert _h.combat_field_strength_native(on) == a_on
+    assert _h.dev_swallowed_counts() == {}
     assert _fallbacks() == dict.fromkeys(_HIDDEN_KEYS, 0)
 
 

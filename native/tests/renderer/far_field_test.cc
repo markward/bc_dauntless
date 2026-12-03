@@ -55,6 +55,20 @@ TEST(FarField, DensityFallsOffAboveThePlane) {
     EXPECT_NEAR(far::density_a(s, {0.0, rho, -2.0 * H}), 0.5f * std::exp(-2.0f), 1e-4f);
 }
 
+TEST(FarField, ZeroScaleHeightIsAFlatBelt) {
+    // H * H == 0 (both scale-height dials at 0): the twin of density.evaluate,
+    // the table's a on the plane and 0 off it; never NaN.
+    auto s = vesuvi_like();
+    s.scale_height_frac = 0.0f;
+    s.scale_height_min_gu = 0.0f;
+    const double rho = 278000.0;
+    EXPECT_EQ(far::density_a(s, {rho, 0.0, 0.0}), far::table_a(s, static_cast<float>(rho)));
+    EXPECT_EQ(far::density_a(s, {rho, 0.0, 1.0}), 0.0f);
+    EXPECT_EQ(far::density_a(s, {0.0, 0.0, 0.0}), 0.05f);
+    EXPECT_EQ(far::a_bound(s, {rho, 0.0, 0.0}, 10.0), 0.5f);
+    EXPECT_EQ(far::a_bound(s, {rho, 0.0, 100.0}, 10.0), 0.0f);
+}
+
 // Far tier spec §1-3: FarField::build — per-camera tiers for flagged rocks.
 
 namespace {
