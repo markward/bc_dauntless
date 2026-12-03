@@ -108,6 +108,11 @@ def test_child(monkeypatch):
     monkeypatch.setattr(h, "developer_mode", bool(spec["developer"]),
                         raising=False)
     random.seed(0)
+    # The SDK AI draws from App.g_kSystemWrapper.GetRandomNumber, which reads
+    # the C game stream; unseeded, it seeds itself from std::random_device
+    # (game_rng.cc), so every combat run fought a different battle.
+    import App
+    App.g_kSystemWrapper.SetRandomSeed(0)
 
     captures = set(spec["captures"])
     due = {}

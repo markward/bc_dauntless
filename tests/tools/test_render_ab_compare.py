@@ -369,3 +369,211 @@ def test_a_symlinked_build_is_left_alone(tmp_path):
     (tree / "build").symlink_to(real)
     assert render_ab.drop_failed_configure(tree) is False
     assert (real / "CMakeCache.txt").is_file()
+
+
+# --- the base patch also steps the fixed clock (review fix: diagnosis A) -----
+
+HB = "native/src/host/host_bindings.cc"
+_FRAME = ("    const double now = renderer::render_now();\n"
+          "    g_prev_frame_time_seconds = now;\n"
+          "\n"
+          "    draw();\n")
+
+
+def test_the_base_patch_steps_the_clock_after_the_now_read():
+    from tools import render_ab
+    want = render_ab.expected_base_files({HB: _FRAME, "x.h": "x\n"})
+    assert want["x.h"] == "x\n"
+    assert want[HB] == ("    const double now = renderer::render_now();\n"
+                        "    g_prev_frame_time_seconds = now;\n"
+                        "    renderer::advance_render_clock();\n"
+                        "\n"
+                        "    draw();\n")
+
+
+def test_the_advance_anchor_must_appear_exactly_once():
+    import pytest
+    from tools import render_ab
+    with pytest.raises(render_ab.PatchError):
+        render_ab.with_clock_advance("no anchor here\n")
+    with pytest.raises(render_ab.PatchError):
+        render_ab.with_clock_advance(_FRAME + _FRAME)
+
+
+def test_base_state_tells_clock_only_from_applied():
+    from tools import render_ab
+    clock = {HB: _FRAME, "new.cc": "n\n"}
+    original = {HB: "old\n", "new.cc": None}
+    applied = render_ab.expected_base_files(clock)
+    assert render_ab.classify_base(applied, clock, original) == "applied"
+    assert render_ab.classify_base(dict(clock), clock, original) == "clock only"
+    assert render_ab.classify_base(dict(original), clock, original) == "clean"
+    assert render_ab.classify_base({HB: "edited\n", "new.cc": None},
+                                   clock, original) == "other"
+
+
+def test_the_real_clock_commit_gets_the_advance_call():
+    """Against git (read-only): Task 1 never called advance_render_clock,
+    so the generated base files must add it, once, after the now read."""
+    import pytest
+    from tools import render_ab
+    try:
+        clock = render_ab.clock_contents(render_ab.resolve_sha(
+            render_ab.CLOCK_COMMIT))
+    except RuntimeError as e:
+        pytest.skip("clock commit not in this clone: %s" % e)
+    assert "advance_render_clock();" not in clock[HB]
+    hb = render_ab.expected_base_files(clock)[HB]
+    assert hb.count("renderer::advance_render_clock();") == 1
+    assert ("g_prev_frame_time_seconds = now;\n"
+            "    renderer::advance_render_clock();\n") in hb
+
+
+# --- per-side noise masks (review fix: diagnosis C) ---------------------------
+
+from tools.render_ab_compare import compare_scene_runs, noise_mask  # noqa: E402
+
+
+def _run(images, contacts=None):
+    return (images, contacts or {})
+
+
+def test_noise_mask_is_the_pixels_a_sides_own_runs_disagree_on():
+    a = _raster(4, 3)
+    b = _raster(4, 3, poke={(1, 0): (0, 0, 0, 255), (2, 2): (0, 0, 0, 255)})
+    assert noise_mask(a, b) == frozenset({1, 2 * 4 + 2})
+    assert noise_mask(a, a) == frozenset()
+
+
+def test_a_difference_inside_the_mask_is_noise_and_passes():
+    p = {(1, 0): (0, 0, 0, 255)}
+    base = [_run({5: _raster(10, 10)}), _run({5: _raster(10, 10, poke=p)})]
+    head = [_run({5: _raster(10, 10, poke=p)}), _run({5: _raster(10, 10, poke=p)})]
+    r = compare_scene_runs("e1m1", base, head)
+    assert r.status == "noise only"
+    i = r.images[0]
+    assert (i.noise, i.mask_pixels, i.differing) == (1, 1, 0)
+    assert exit_code([r]) == 0
+    assert "noise mask 1 px" in format_report([r])
+
+
+def test_a_difference_outside_the_mask_still_fails():
+    p, q = {(1, 0): (0, 0, 0, 255)}, {(5, 5): (0, 0, 0, 255)}
+    base = [_run({5: _raster(10, 10)}), _run({5: _raster(10, 10, poke=p)})]
+    head = [_run({5: _raster(10, 10, poke={**p, **q})}),
+            _run({5: _raster(10, 10, poke={**p, **q})})]
+    r = compare_scene_runs("e1m1", base, head)
+    assert r.status == "differs"
+    i = r.images[0]
+    assert (i.noise, i.differing) == (1, 1)
+    assert (i.first.x, i.first.y) == (5, 5)
+
+
+def test_the_mask_is_the_union_of_both_sides():
+    p, q = {(1, 0): (0, 0, 0, 255)}, {(2, 0): (0, 0, 0, 255)}
+    base = [_run({5: _raster(10, 10)}), _run({5: _raster(10, 10, poke=p)})]
+    head = [_run({5: _raster(10, 10, poke=q)}), _run({5: _raster(10, 10)})]
+    r = compare_scene_runs("s", base, head)
+    assert r.status == "noise only"
+    assert r.images[0].mask_pixels == 2
+
+
+def test_a_mask_over_five_percent_is_no_signal():
+    p = {(x, 0): (0, 0, 0, 255) for x in range(6)}     # 6 of 100 px = 6%
+    base = [_run({5: _raster(10, 10)}), _run({5: _raster(10, 10, poke=p)})]
+    head = [_run({5: _raster(10, 10)}), _run({5: _raster(10, 10)})]
+    r = compare_scene_runs("s", base, head)
+    assert r.status == "no signal"
+    assert exit_code([r]) == 2
+    assert "noise mask" in r.no_signal[0] and "6.0%" in r.no_signal[0]
+
+
+def test_a_sides_two_runs_disagreeing_on_contacts_is_an_error():
+    c1, c2 = {3: {"minors": [_rec(1)]}}, {3: {"minors": [_rec(2)]}}
+    base = [_run({5: _raster(4, 3)}, c1), _run({5: _raster(4, 3)}, c1)]
+    head = [_run({5: _raster(4, 3)}, c1), _run({5: _raster(4, 3)}, c2)]
+    r = compare_scene_runs("rocks", base, head)
+    assert r.status == "error" and r.side == "HEAD"
+    assert "frame 3" in r.error and "minors[0]" in r.error
+    assert exit_code([r]) == 2
+
+
+def test_one_run_per_side_is_a_plain_compare():
+    base = [_run({5: _raster(4, 3)})]
+    head = [_run({5: _raster(4, 3, poke={(0, 0): (0, 0, 0, 255)})})]
+    r = compare_scene_runs("s", base, head)
+    assert r.status == "differs"
+    assert r.images[0].mask_pixels == 0
+
+
+# --- the child seeds the native game RNG (review fix: diagnosis B) ------------
+
+def test_the_child_seeds_the_game_rng_before_the_run(monkeypatch, tmp_path):
+    """GetRandomNumber reads the C game stream (seeded from entropy), not
+    Python's random: the child must SetRandomSeed(0) before host_loop.run."""
+    import json
+    import App
+    import _dauntless_host
+    from engine import host_loop, renderer
+    from tests.helpers import render_ab_child
+    seen = []
+    monkeypatch.setattr(App.g_kSystemWrapper, "SetRandomSeed",
+                        lambda seed: seen.append(("seed", seed)))
+    monkeypatch.setattr(renderer, "frame", lambda: None)
+    monkeypatch.setattr(renderer, "request_frame_png", lambda path: None)
+    monkeypatch.setattr(_dauntless_host, "wait_for_render", lambda: None,
+                        raising=False)
+
+    def run(mission, max_ticks):
+        seen.append(("run", mission))
+        for _ in range(max_ticks):
+            renderer.frame()
+        return 0
+    monkeypatch.setattr(host_loop, "run", run)
+    monkeypatch.setenv("RENDER_AB_OUT", str(tmp_path))
+    monkeypatch.setenv("RENDER_AB_SCENE", json.dumps(
+        {"mission": "m", "frames": 2, "captures": [1], "actions": [],
+         "developer": False}))
+    render_ab_child.test_child(monkeypatch)
+    assert seen == [("seed", 0), ("run", "m")]
+
+
+# --- the runner runs each side twice for the noise mask -----------------------
+
+def _fake_sides(monkeypatch, render_ab, loads):
+    calls = []
+    monkeypatch.setattr(render_ab, "run_side",
+                        lambda tree, scene, d: calls.append((str(tree), d.name)))
+    it = iter(loads)
+    monkeypatch.setattr(render_ab, "load_side", lambda d: next(it))
+    return calls
+
+
+def test_run_scene_runs_each_side_twice_by_default(monkeypatch, tmp_path):
+    from tools import render_ab
+    img = {1: _raster(4, 3)}
+    calls = _fake_sides(monkeypatch, render_ab, [(img, {})] * 4)
+    s = render_ab.Scene("x", "m", frames=2, captures=(1,))
+    r = render_ab.run_scene(s, "B", "H", tmp_path, 0)
+    assert r.status == "identical"
+    assert calls == [("B", "run1"), ("B", "run2"), ("H", "run1"), ("H", "run2")]
+
+
+def test_run_scene_once_per_side_without_the_mask(monkeypatch, tmp_path):
+    from tools import render_ab
+    calls = _fake_sides(monkeypatch, render_ab, [({1: _raster(4, 3)}, {})] * 2)
+    s = render_ab.Scene("x", "m", frames=2, captures=(1,))
+    render_ab.run_scene(s, "B", "H", tmp_path, 0, runs=1)
+    assert calls == [("B", "run1"), ("H", "run1")]
+
+
+def test_run_scene_errors_when_a_sides_runs_disagree_on_contacts(monkeypatch,
+                                                                 tmp_path):
+    from tools import render_ab
+    img = {1: _raster(4, 3)}
+    _fake_sides(monkeypatch, render_ab, [
+        (img, {2: {"minors": [_rec(1)]}}), (img, {2: {"minors": [_rec(2)]}}),
+        (img, {}), (img, {})])
+    s = render_ab.Scene("x", "m", frames=3, captures=(1,))
+    r = render_ab.run_scene(s, "B", "H", tmp_path, 0)
+    assert r.status == "error" and r.side == "base"

@@ -18,7 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tools import golden_ab_build as gbuild  # noqa: E402
 from tools import golden_ab_side as gside  # noqa: E402
 from tools.render_ab_compare import (Raster, SceneResult,  # noqa: E402
-                                     compare_scene, exit_code, format_report)
+                                     compare_scene_runs, exit_code,
+                                     format_report)
 
 DESCRIPTION = """\
 Run each scene below at a base commit and at HEAD and report the first
@@ -34,10 +35,16 @@ Task 1's render clock as a TEMPORARY, UNCOMMITTED patch
 Debug build/ configured from HEAD's CMakeCache.txt.
 
 This LOADS THE GAME headless: on the shared perf machine, ask first.
-Exit 0: every runnable scene identical (or within --tolerance); 1: a
-difference (ordering-only contact differences included); 2: an error, or
-NO SIGNAL (a frame one colour on both sides, a zero-size image, or no
-contact in a scene that expects them); 3: the clock patch does not apply.
+Each side runs twice per scene: pixels a side's own two runs disagree on
+form its noise mask, and a base-vs-HEAD difference inside the union of the
+masks is reported as noise, not a failure (--no-noise-mask: once).
+
+Exit 0: every runnable scene identical (or within --tolerance, or noise
+only); 1: a difference (ordering-only contact differences included); 2: an
+error (a side's two runs draining different contacts included), or NO
+SIGNAL (a frame one colour on both sides, a zero-size image, no contact in a
+scene that expects them, or a noise mask over 5% of a frame); 3: the clock
+patch does not apply.
 """
 
 DEFAULT_BASE = "1e0a65a2f"     # release/0.4, the render thread's base
@@ -163,19 +170,79 @@ class PatchError(RuntimeError):
     pass
 
 
-def _apply_state(tree, patch_file, paths):
-    """'clean', 'applied' (exactly our patch on tracked files), or 'other'."""
-    changed = _git(["diff", "--name-only"], cwd=tree).stdout.split()
-    if not changed:
-        return "clean"
-    if set(changed) <= set(paths) and _git(
-            ["apply", "--reverse", "--check", str(patch_file)], cwd=tree,
-            check=False).returncode == 0:
+# Task 1 added advance_render_clock() but no caller (HEAD's came with Task 7,
+# in publish), so a base carrying only Task 1 draws every frame at t = 0. The
+# base gets the call too, after frame()'s `now` read and before its draw,
+# where HEAD's publish runs it relative to the draw: phaser_pass reads the
+# live clock mid-draw, so a call at the end of frame() would put its u_time
+# one step out (task-8-diagnosis.md, root cause A).
+ADVANCE_FILE = "native/src/host/host_bindings.cc"
+ADVANCE_ANCHOR = "g_prev_frame_time_seconds = now;"
+ADVANCE_CALL = "renderer::advance_render_clock();"
+
+
+def with_clock_advance(text) -> str:
+    """`text` with ADVANCE_CALL on the line after ADVANCE_ANCHOR, at its
+    indent. PatchError unless the anchor is exactly one line."""
+    lines = text.splitlines(keepends=True)
+    hits = [i for i, line in enumerate(lines) if line.strip() == ADVANCE_ANCHOR]
+    if len(hits) != 1:
+        raise PatchError("%s: expected the line %r exactly once in %s, found "
+                         "%d" % (ADVANCE_CALL, ADVANCE_ANCHOR, ADVANCE_FILE,
+                                 len(hits)))
+    i = hits[0]
+    indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+    return "".join(lines[:i + 1] + [indent + ADVANCE_CALL + "\n"]
+                   + lines[i + 1:])
+
+
+def expected_base_files(clock_files) -> dict:
+    """The patched base's files: the clock commit's, plus the advance."""
+    out = dict(clock_files)
+    out[ADVANCE_FILE] = with_clock_advance(clock_files[ADVANCE_FILE])
+    return out
+
+
+def classify_base(current, clock_files, original) -> str:
+    """'applied' (Task 1 + the advance), 'clock only' (Task 1, no advance:
+    the state a pre-fix run left), 'clean' (the base's own files) or
+    'other'. Each argument maps path -> text, None for an absent file."""
+    if current == expected_base_files(clock_files):
         return "applied"
+    if current == clock_files:
+        return "clock only"
+    if current == original:
+        return "clean"
     return "other"
 
 
-def ensure_base(sha, head_build, patch_paths, patch_text, use_patch, out):
+def _show(rev, path):
+    proc = _git(["show", "%s:%s" % (rev, path)], check=False)
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def clock_contents(clock_sha) -> dict:
+    """{path: text} of the clock commit's non-test files, at that commit."""
+    names = _git(["show", "--name-only", "--format=", clock_sha]).stdout
+    return {p: _show(clock_sha, p)
+            for p in clock_patch_paths(names.splitlines())}
+
+
+def _tree_files(tree, paths) -> dict:
+    out = {}
+    for p in paths:
+        f = Path(tree) / p
+        out[p] = f.read_text() if f.is_file() else None
+    return out
+
+
+def _write_advance(tree):
+    f = Path(tree) / ADVANCE_FILE
+    f.write_text(with_clock_advance(f.read_text()))
+
+
+def ensure_base(sha, clock_sha, head_build, patch_paths, patch_text,
+                use_patch, out):
     tree = base_tree_path(gbuild.main_root())
     if tree.exists():
         top = _git(["rev-parse", "--show-toplevel"], cwd=tree,
@@ -189,13 +256,18 @@ def ensure_base(sha, head_build, patch_paths, patch_text, use_patch, out):
         gbuild._checked(["git", "worktree", "add", "--detach", str(tree), sha])
     patch_file = Path(out) / "render_clock.patch"
     patch_file.write_text(patch_text)
-    state = _apply_state(tree, patch_file, patch_paths)
-    if state == "other" or (state == "applied" and not use_patch):
+    clock = clock_contents(clock_sha)
+    original = {p: _show(sha, p) for p in patch_paths}
+    changed = _git(["diff", "--name-only"], cwd=tree).stdout.split()
+    state = classify_base(_tree_files(tree, patch_paths), clock, original)
+    if set(changed) - set(patch_paths):
+        state = "other"
+    if state == "other" or (state != "clean" and not use_patch):
         raise RuntimeError(
-            "%s has tracked edits that are not %s; run `tools/render_ab.py "
-            "--prune` and rerun" % (
-                tree, "the render-clock patch" if use_patch else "expected "
-                "with --no-patch (it carries the patch)"))
+            "%s has edits that are not %s; run `tools/render_ab.py --prune` "
+            "and rerun" % (tree, "the render-clock patch (Task 1 + the clock "
+                           "advance)" if use_patch else "expected with "
+                           "--no-patch (it carries the patch)"))
     if use_patch and state == "clean":
         check = _git(["apply", "--check", str(patch_file)], cwd=tree,
                      check=False)
@@ -207,6 +279,15 @@ def ensure_base(sha, head_build, patch_paths, patch_text, use_patch, out):
                 "N listed and to be explained)." % (
                     patch_file, sha[:12], check.stderr.strip()))
         _git(["apply", str(patch_file)], cwd=tree)
+        state = "clock only"
+    if use_patch and state == "clock only":
+        _write_advance(tree)
+        print("render A/B: added %s after %r in %s/%s" % (
+            ADVANCE_CALL, ADVANCE_ANCHOR, tree, ADVANCE_FILE), file=sys.stderr)
+        if classify_base(_tree_files(tree, patch_paths), clock,
+                         original) != "applied":
+            raise PatchError("%s does not hold Task 1 + the clock advance "
+                             "after patching" % tree)
     _install_child(tree)
     head_cache = Path(head_build) / "CMakeCache.txt"
     if drop_failed_configure(tree):
@@ -329,24 +410,29 @@ def _write_pixel_lists(result, out):
                         "pixels": rows}))
 
 
-def run_scene(scene, base_tree, head_tree, out, tolerance):
+def run_scene(scene, base_tree, head_tree, out, tolerance, runs=2):
+    """Each side `runs` times (<out>/<side>/<scene>/run<k>): run 1 is
+    compared, later runs build that side's noise mask and must drain the
+    same contacts (render_ab_compare.compare_scene_runs)."""
     if scene.unsupported:
         return SceneResult(scene.name, "unsupported", reason=scene.unsupported)
     sides = {}
     for side, tree in (("base", base_tree), ("HEAD", head_tree)):
-        d = Path(out) / side / scene.name
-        try:
-            run_side(tree, scene, d)
-            sides[side] = load_side(d)
-        except gside.ChildError as e:
-            return SceneResult(scene.name, "error", error=e.tail, side=side)
-        except (OSError, ValueError) as e:
-            return SceneResult(scene.name, "error", side=side,
-                               error="%s: %s" % (type(e).__name__, e))
-    (bi, bc), (hi, hc) = sides["base"], sides["HEAD"]
-    result = compare_scene(scene.name, bi, hi, bc, hc, tolerance=tolerance,
-                           frames=scene.captures,
-                           expect_contacts=scene.expect_contacts)
+        sides[side] = []
+        for k in range(1, runs + 1):
+            d = Path(out) / side / scene.name / ("run%d" % k)
+            try:
+                run_side(tree, scene, d)
+                sides[side].append(load_side(d))
+            except gside.ChildError as e:
+                return SceneResult(scene.name, "error", error=e.tail,
+                                   side=side)
+            except (OSError, ValueError) as e:
+                return SceneResult(scene.name, "error", side=side,
+                                   error="%s: %s" % (type(e).__name__, e))
+    result = compare_scene_runs(scene.name, sides["base"], sides["HEAD"],
+                                tolerance=tolerance, frames=scene.captures,
+                                expect_contacts=scene.expect_contacts)
     _write_pixel_lists(result, out)
     return result
 
@@ -372,8 +458,9 @@ def plan_lines(base_sha, clock_sha, patch_paths, scenes, out, use_patch,
             tree, "exists" if tree.exists() else "to be created",
             base_sha),
         "clock patch: %s" % (
-            "git diff %s %s -- %s" % (base_sha[:12], clock_sha[:12],
-                                      " ".join(patch_paths))
+            "git diff %s %s -- %s, then %s after %r in %s frame()" % (
+                base_sha[:12], clock_sha[:12], " ".join(patch_paths),
+                ADVANCE_CALL, ADVANCE_ANCHOR, ADVANCE_FILE)
             if use_patch else "NOT applied (--no-patch: spec fallback)"),
         "base build: %s/build, configured from HEAD's CMakeCache.txt, "
         "_dauntless_host -j %s" % (tree, JOBS),
@@ -421,6 +508,11 @@ def _main(argv):
     ap.add_argument("--no-patch", action="store_true",
                     help="run the base WITHOUT the render-clock patch (spec "
                     "section 7 fallback; pair with --tolerance)")
+    ap.add_argument("--no-noise-mask", action="store_true",
+                    help="run each side once (default: twice, masking the "
+                    "pixels a side's own two runs disagree on, e.g. the "
+                    "async Lottie bridge panels; a mask over 5%% of a frame "
+                    "is NO SIGNAL)")
     ap.add_argument("--out", help="output directory (default: a new temp "
                     "dir, kept and printed)")
     ap.add_argument("--dry-run", action="store_true",
@@ -451,6 +543,9 @@ def _main(argv):
                                    args.out, not args.no_patch,
                                    args.tolerance, head_tree,
                                    gbuild.main_root())))
+        print("runs:       %s per side%s" % (
+            1 if args.no_noise_mask else 2, "" if args.no_noise_mask else
+            " (noise mask: pixels a side's own runs disagree on)"))
         return 0
 
     if Path(head_tree).resolve() != gside.PROJECT_ROOT.resolve():
@@ -463,12 +558,14 @@ def _main(argv):
     check_head(head_tree)
     _build(head_tree)
     try:
-        base_tree = ensure_base(base_sha, head_tree / "build", patch_paths,
-                                patch_text, not args.no_patch, out)
+        base_tree = ensure_base(base_sha, clock_sha, head_tree / "build",
+                                patch_paths, patch_text, not args.no_patch,
+                                out)
     except PatchError as e:
         print("error: %s" % e, file=sys.stderr)
         return 3
-    results = [run_scene(s, base_tree, head_tree, out, args.tolerance)
+    runs = 1 if args.no_noise_mask else 2
+    results = [run_scene(s, base_tree, head_tree, out, args.tolerance, runs)
                for s in scenes]
     notes = ["base %s%s; HEAD %s, DAUNTLESS_RENDER_INLINE=1; fixed step %s"
              % (base_sha[:12],
