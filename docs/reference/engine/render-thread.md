@@ -31,17 +31,37 @@ The packet holds `Cow` hull damage and decals, a world snapshot, and
 
 ## Main to render channels
 
-- the GPU resource queue (`renderer/gpu_queue.h`, `gpu_queue()`): deferred uploads and frees;
-- `render_call` (`renderer/render_call.h`): blocking, rare, small;
-- `render_post` (`host_bindings.cc`): fire-and-forget pass setters.
+Every way main hands the render side anything. A new one needs a reason the
+ones below don't fit.
+
+- **The frame packet** (`renderer/frame_packet.h`): everything the draw reads each frame, built by `build_packet`.
+- **The GPU resource queue** (`renderer/gpu_queue.h`, `gpu_queue()`): deferred uploads and frees. A free waits until every packet published before it has retired.
+- **`render_call`** (`renderer/render_call.h`): blocking, rare, small.
+- **`render_post`** (`host_bindings.cc`): fire-and-forget pass setters, run at the next GPU-queue drain.
+- **Pass pending slots**: main stores a request in the pass (under its mutex, or in an atomic), and the draw applies it.
+  - `FarPass::request_*` → `apply_requests` (atlas paths, prefetch, upload budget);
+  - `SystemNebulaPass` profile set/clear → `apply_pending`;
+  - `ViewscreenStaticPass::set_textures`, loaded at its next draw;
+  - `DustPass::set_density`, reseeded at its next render;
+  - `HullFillCache::prefetch`, which only touches the cache's mutex-guarded state and its worker.
+- **`FrameRequests`** (`frame_packet.h`, `g_frame_requests`): a PNG, a nonfinite-probe dump reset, a swap interval and a bridge probe capture. `build_packet` takes them into the packet.
+- **Settings serials** (`SceneSettings`: `sky_rebake_serial`, `history_reset_serial`, `nfprobe_counter_reset_serial`): main bumps a serial and the draw acts once when it differs from the one it last applied (`RenderContext::applied_*`).
 
 ## Waiting for the render side
 
 `wait_for_render()` is called by `reset_frame_state`, `shutdown`,
-`cef_shutdown`, `read_pixel`, `set_game_root` and the rare readbacks. After a
-render-thread failure, lifetime boundaries use `drain_render_for_lifetime`.
+`cef_shutdown`, `read_pixel`, the asset-path setters (`set_game_root`,
+`set_project_asset_root`, `set_asset_overrides`: the draw's lazy loads read
+them) and the rare readbacks. After a render-thread failure, lifetime
+boundaries use `drain_render_for_lifetime`.
 Draw stats reach Python through a render-to-main handback with the retired
 packet (`RetiredDraw`), so when threaded they are **one frame late**.
+
+**A mission swap needs no drain.** A packet holds a world snapshot and
+`shared_ptr`s to the models it draws, and a GPU free waits until the packets
+that may name it have retired, so nothing a swap clears on main is freed under
+a packet. `reset_frame_state` runs only at init and shutdown, never on a
+swap. The stress test's 19 real swaps were clean (spec §6.10, §11).
 
 ## Rules
 
@@ -64,8 +84,12 @@ None are in settings or Developer Options.
 
 ## CGL lock
 
-Pending the Task 0 spike verdict. The lock points are marked `CGL-LOCK POINT`
-in `window.cc` and `host_bindings.cc`.
+Not taken anywhere yet: macOS may need `CGLLockContext` where main and the
+render thread both touch the context. Pending the spike's verdict (spec §11,
+stage 0a). The lock points are marked `CGL-LOCK POINT` in `window.cc`
+(fullscreen and windowed `glfwSetWindowMonitor`), `host_bindings.cc`
+(`poll_events` and the test resize) and `render_thread.cc` (the draw,
+CEF release and swap, paired with `poll_events`).
 
 ## Tools and tests
 

@@ -225,7 +225,8 @@ Each field the renderer reads moves into the packet. The main-side writers keep 
 
 ### 6.10 Lifetimes
 
-- `reset_frame_state`, the mission swap, `shutdown` and the first-run `paths.configure()` re-entry each **drain the render thread first** (`wait_for_render`). After that they reset both sides.
+- `reset_frame_state` (init and shutdown), `shutdown` and the first-run `paths.configure()` re-entry each **drain the render thread first** (`wait_for_render`). After that they reset both sides. So do the asset-path setters (`set_game_root`, `set_project_asset_root`, `set_asset_overrides`), whose values the draw's lazy loads read.
+- **A mission swap needs no drain** (as built; this section first listed it). A packet holds a world snapshot and `shared_ptr`s to the models it draws, so nothing a swap clears on main is freed under a packet: a GPU free waits in the queue until every packet that may name it has retired (§6.4). `reset_frame_state` does not run on a swap, only at init and shutdown. The stress test's 19 real swaps (§11, stage 5) were clean.
 - The pre-boot panel loop (`_run_preboot_panel`, HL:10102) and the boot notice use the same publish path. While main is inside a long synchronous load, the render thread has no new packet and presents nothing new; that is today's frozen-frame behaviour.
 
 ### 6.11 Inline mode, tests and headless runs
@@ -350,6 +351,7 @@ The spike is built: `native/tools/render_thread_spike/`, behind `DAUNTLESS_BUILD
 - **Stress test** (`tests/host/test_render_thread_stress.py`, `DAUNTLESS_RENDER_CHECKSUM=1`):
   - Scene: 10,000 threaded frames of 64-ship `combat_stress`, with 19 mission swaps and 19 load/destroy cycles.
   - Clean run: 0 checksum mismatches.
+  - The swaps run with no render drain, and none is needed: packets hold world snapshots and `shared_ptr` models, so a swap frees nothing a packet draws (§6.10).
   - Mutation proofs:
     - The draw aliasing main's live world: 1,966 mismatches in 2,000 frames.
     - A no-clone `Cow::mutate`: 17 mismatches in 10,000 frames, all caught only by the after-draw recheck.
