@@ -158,6 +158,10 @@ int main(int argc, char** argv) {
         if (glfwGetKey(win, GLFW_KEY_ESCAPE) == GLFW_PRESS) break;
         bool f = glfwGetKey(win, GLFW_KEY_F) == GLFW_PRESS;
         if (f && !f_prev) {
+#ifdef __APPLE__
+            CGLContextObj mcgl = g_cgl.load();
+            if (g_cgl_lock && mcgl) CGLLockContext(mcgl);
+#endif
             if (!fullscreen) {
                 glfwGetWindowPos(win, &sx, &sy);
                 glfwGetWindowSize(win, &sw, &sh);
@@ -168,6 +172,9 @@ int main(int argc, char** argv) {
             } else {
                 glfwSetWindowMonitor(win, nullptr, sx, sy, sw, sh, 0);
             }
+#ifdef __APPLE__
+            if (g_cgl_lock && mcgl) CGLUnlockContext(mcgl);
+#endif
             fullscreen = !fullscreen;
         }
         f_prev = f;
