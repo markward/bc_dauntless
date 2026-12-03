@@ -2251,6 +2251,9 @@ PyObject* get_weapon_system_group(PyObject* self, PyObject* group) {
 
 // Cease fire on every weapon system; each raise-safe.
 PyObject* stop_firing_weapons(PyObject* self, PyObject*) {
+    // THE MAIN-THREAD RULE first: each StopFiring below refuses off the main
+    // thread, and the swallow would drop that refusal (hygiene Task 1b, Mark).
+    if (objects::main_only(self, "StopFiringWeapons") < 0) return nullptr;
     const Slot which[4] = {kPhaser, kTorpedo, kPulse, kTractor};
     Ref systems[4];
     for (int i = 0; i < 4; ++i) {

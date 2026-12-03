@@ -114,15 +114,18 @@ TEST(FieldStrength, EvaluateScaleHeightAtItsFloor) {
     EXPECT_EQ(eval_at(s, 12.0, 4.0, 7.0), 0x1.2636cbca39bc9p-2);
 }
 
-TEST(FieldStrength, EvaluateRaisesWherePythonRaises) {
-    // h == 0: `-0.5 * z * z / (h * h)` is Python's ZeroDivisionError.
-    const cb::FieldSource flat = disc(kTable, 15.0, 0.0, 0.0, 1.0, 0.0, 0.0);
-    try {
-        (void)eval_at(flat, 1.0, 2.0, 3.0);
-        FAIL() << "no FieldRaises";
-    } catch (const cb::FieldRaises& e) {
-        EXPECT_EQ(e.kind, cb::FieldRaises::Kind::ZeroDivision);
+TEST(FieldStrength, EvaluateZeroScaleHeightIsAFlatBelt) {
+    // h * h == 0 (density.evaluate): the table's a on the plane, 0 off it.
+    for (const auto& fh : {std::array<double, 2>{0.0, 0.0}, {0.0, -5.0}, {1e-200, 0.0}}) {
+        const cb::FieldSource flat = disc(kTable, 15.0, 0.0, 0.0, 1.0, fh[0], fh[1]);
+        EXPECT_EQ(eval_at(flat, 1.0, 2.0, 3.0), 0.3);
+        EXPECT_EQ(eval_at(flat, 16.0, 2.0, 3.0), cb::table_a(flat, 15.0));
+        EXPECT_EQ(eval_at(flat, 16.0, 2.0, 3.0 + 1e-9), 0.0);
+        EXPECT_EQ(eval_at(flat, 16.0, 2.0, 0.0), 0.0);
     }
+}
+
+TEST(FieldStrength, EvaluateRaisesWherePythonRaises) {
     // `x ** 2` past the double range: Python's OverflowError.
     try {
         (void)sphere_at(10.0, 0.2, 1e200, 0.0, 0.0);

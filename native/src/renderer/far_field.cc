@@ -76,6 +76,8 @@ float density_a(const DiscSource& s, const glm::dvec3& x) {
     double rho, z;
     disc_coords(s, x, rho, z);
     const double H = scale_height(s, static_cast<float>(rho));
+    // H * H == 0: a belt with no thickness (density.evaluate).
+    if (H * H == 0.0) return z == 0.0 ? table_a(s, static_cast<float>(rho)) : 0.0f;
     return table_a(s, static_cast<float>(rho)) * static_cast<float>(std::exp(-0.5 * z * z / (H * H)));
 }
 
@@ -94,6 +96,7 @@ float a_bound(const DiscSource& s, const glm::dvec3& c, double h) {
         if (row.x >= lo && row.x <= hi) amax = std::max(amax, row.y);
     const double zmin = std::max(0.0, std::fabs(z) - hd);
     const double H = scale_height(s, hi);
+    if (H * H == 0.0) return zmin == 0.0 ? amax : 0.0f;
     return amax * static_cast<float>(std::exp(-0.5 * zmin * zmin / (H * H)));
 }
 

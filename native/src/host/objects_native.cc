@@ -2397,7 +2397,9 @@ PyObject* disable_glow_alpha_maps(PyObject* self, PyObject*) {
 
 PyObject* remove_visible_damage(PyObject* self, PyObject*) {
     // visible_damage.clear_for's C function, directly (OVR-1 fix round 1
-    // F4: a patch of the module attribute is not called).
+    // F4: a patch of the module attribute is not called). THE MAIN-THREAD
+    // RULE first, as its binding dq_vd_clear_for (hygiene Task 1b, Mark).
+    if (refuse_off_main(self, "RemoveVisibleDamage") < 0) return nullptr;
     if (damage_queues::vd_clear_for(self) < 0) return nullptr;
     Py_RETURN_NONE;
 }
