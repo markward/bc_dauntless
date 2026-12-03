@@ -103,6 +103,10 @@ struct FrameRequests {
 struct FramePacket {
     /// Monotonic from 1; the GPU queue's publish / retire bracket.
     std::uint64_t serial = 0;
+    /// DAUNTLESS_RENDER_CHECKSUM=1 only: the checksum of this packet's draw
+    /// records at build (native/src/host/packet_checksum.h), which the draw
+    /// recomputes before it draws. Empty when the switch is off.
+    std::optional<std::uint64_t> checksum;
 
     // ── Views ────────────────────────────────────────────────────────────
     int fb_w = 0, fb_h = 0;

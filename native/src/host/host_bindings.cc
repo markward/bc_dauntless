@@ -99,6 +99,7 @@
 #include "render_host_state.h"
 #include "host_globals.h"
 #include "frame_prepare.h"
+#include "packet_checksum.h"
 #include "publish.h"
 #include "publish_core.h"
 #include "render_mirror.h"
@@ -1577,6 +1578,8 @@ void init(int width, int height, const std::string& title) {
         g_test_resize_at = r != nullptr ? std::atoi(r) : 0;
         g_publish_count = 0;
     }
+    // DAUNTLESS_RENDER_CHECKSUM, once, before the render thread starts.
+    dauntless::host::configure_packet_checksum_from_env();
     g_render_ctx.window = g_window.get();   // the draw swaps it (spec 6.8)
     g_swap_interval = g_window->swap_interval();   // the window's default
     // Asset uploads and GL deletes go through the GPU resource queue (spec
@@ -7637,6 +7640,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // so a report that hard-coded "present is the vsync wait" was
               // telling every headless capture the opposite of the truth.
               d["swap_interval"] = g_window ? g_swap_interval : -1;
+              if (thread == "render") {
+                  // DAUNTLESS_RENDER_CHECKSUM=1 (packet_checksum.h): the
+                  // packets the draw compared since init, and those whose
+                  // records had changed since build_packet. 0 and 0 when off.
+                  const auto c = dauntless::host::packet_checksum_counts();
+                  d["checksum_checked"] = c.checked;
+                  d["checksum_mismatch"] = c.mismatches;
+              }
               return d;
           },
           "Whole-frame CPU/GPU totals and the number of frames resolved.");

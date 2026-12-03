@@ -91,6 +91,7 @@
 #include <renderer/window.h>
 
 #include "frame_dump.h"   // dump_default_framebuffer_png: a GL readback, no state
+#include "packet_checksum.h"   // render_packet compares the packet's checksum
 
 namespace dauntless::host {
 

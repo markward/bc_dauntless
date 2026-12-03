@@ -2,8 +2,10 @@
 // see publish.h.
 #include "publish.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -18,16 +20,54 @@
 #endif
 
 #include "host_globals.h"
+#include "packet_checksum.h"
 #include "publish_core.h"
 #include "render_frame.h"
 #include "render_thread.h"
 
 namespace dauntless::host {
 
+namespace {
+
+// packet_checksum.h: the switch (written by init on main before any render
+// thread starts) and the render side's counts (read on main).
+std::atomic<bool> g_checksum_enabled{false};
+std::atomic<std::uint64_t> g_checksum_checked{0};
+std::atomic<std::uint64_t> g_checksum_mismatches{0};
+
+}  // namespace
+
+void configure_packet_checksum_from_env() {
+    const char* v = std::getenv("DAUNTLESS_RENDER_CHECKSUM");
+    g_checksum_enabled.store(v != nullptr && std::strcmp(v, "1") == 0,
+                             std::memory_order_relaxed);
+    g_checksum_checked.store(0, std::memory_order_relaxed);
+    g_checksum_mismatches.store(0, std::memory_order_relaxed);
+}
+
+bool packet_checksum_enabled() noexcept {
+    return g_checksum_enabled.load(std::memory_order_relaxed);
+}
+
+void note_packet_checksum(bool match) noexcept {
+    g_checksum_checked.fetch_add(1, std::memory_order_relaxed);
+    if (!match) g_checksum_mismatches.fetch_add(1, std::memory_order_relaxed);
+}
+
+PacketChecksumCounts packet_checksum_counts() noexcept {
+    return {g_checksum_checked.load(std::memory_order_relaxed),
+            g_checksum_mismatches.load(std::memory_order_relaxed)};
+}
+
 std::unique_ptr<renderer::FramePacket> build_packet(const PreparedFrame& prepared) {
     static std::uint64_t s_serial = 0;
     auto pkt = assemble_packet(prepared, ++s_serial, globals::packet_sources());
     globals::finish_settings(pkt->settings);
+    // DAUNTLESS_RENDER_CHECKSUM=1: the records as main built them, for the
+    // draw to compare (packet_checksum.h). After finish_settings, the last
+    // write to the packet on main; the CEF frame and draw_now that publish
+    // adds later are not hashed.
+    if (packet_checksum_enabled()) pkt->checksum = packet_checksum(*pkt);
     // Published from here on, for the GPU queue: a free handed over after
     // this (a JS->Python handler in this frame's pump, the next sim) may name
     // something this packet draws, so it waits for this packet to retire.

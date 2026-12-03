@@ -146,6 +146,13 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt) {
     renderer::ScopedDrawSettings draw_settings(&pkt.settings);
     const renderer::SceneSettings& S = pkt.settings;
     const scenegraph::World& world = pkt.world;
+    // DAUNTLESS_RENDER_CHECKSUM=1 (packet_checksum.h): the records main
+    // hashed at build, recomputed over the world this draw reads, before it
+    // draws. A difference is a write main made to something the packet
+    // still shares with it.
+    if (pkt.checksum)
+        dauntless::host::note_packet_checksum(
+            dauntless::host::packet_checksum(pkt, world) == *pkt.checksum);
     const int fw = pkt.fb_w, fh = pkt.fb_h;
     const double now = pkt.now;
     const float dt = pkt.dt;

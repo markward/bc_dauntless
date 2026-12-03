@@ -57,6 +57,14 @@ applied, so a test reads the render rows after a `frame()` and a
 `wait_for_render()`. The spike log writes both threads' raw rows, `main (cpu)`
 then `render (cpu)`.
 
+`profiler_frame("render")` also carries `checksum_checked` and
+`checksum_mismatch`, the packet checksum's counts since `init` (both 0 unless
+the test switch `DAUNTLESS_RENDER_CHECKSUM=1` was set at `init`;
+`native/src/host/packet_checksum.h`). They are not timings, and the profiler
+being off does not stop them. A mismatch means the draw saw a packet whose
+records main changed after building it: `tests/host/test_render_thread_stress.py`
+asserts there are none.
+
 ## Using it
 
 Launch with `--developer`, open the pause menu's **Developer Options →

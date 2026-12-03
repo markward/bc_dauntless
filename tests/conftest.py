@@ -851,6 +851,11 @@ def pytest_configure(config):
         "no_sensor_refusals lets it through, and fails if none happened)")
     config.addinivalue_line(
         "markers",
+        "slow: a long-running test (minutes), e.g. the render-thread stress "
+        "run; which gate tier it lands in is still decided by measurement "
+        "(tests/gate_tiers), never by this marker")
+    config.addinivalue_line(
+        "markers",
         "deep: runs only in the full gate (scripts/gate_full.sh); set from "
         "the GENERATED tests/gate_tiers/deep_pytest.txt, never by hand. The "
         "merge gate (scripts/gate_merge.sh) runs -m 'not deep'")
