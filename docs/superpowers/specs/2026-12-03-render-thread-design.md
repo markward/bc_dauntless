@@ -39,7 +39,7 @@ If a second thread draws while the main thread builds the next frame, the frame 
 2. **One frame of extra latency is acceptable.** The render thread draws frame N while the main thread builds N+1.
 3. **New worktree and branch. The build does not have to work between stages.** Only the end result must work, and Mark verifies it live then.
 4. **Every platform runs threaded.** There is one code path, and inline mode stays test-only. This branch is verified live on macOS only.
-   - Linux gets the stage-0a spike and a threaded headless smoke test in the GitHub CI.
+   - A threaded headless smoke test is written to run on any platform. No GitHub CI exists yet on `main` or `release/0.4`, so running it and the stage-0a spike on Linux belongs to the consolidation branch.
    - Windows and Linux are checked and polished in a **later consolidation branch**, once those machines are available to test on.
    - Known Windows risks go into that branch's checklist, written in this spec's outcomes section: the Win32 modal move/resize loop blocking `glfwPollEvents`, and driver behaviour with the context current on a second thread.
 
