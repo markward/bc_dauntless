@@ -406,3 +406,17 @@ def test_ensure_base_rejects_reused_tree_with_other_module_suffix(monkeypatch, t
     assert "cpython-314" in str(e.value) and "cpython-311" in str(e.value)
     assert str(tree) in str(e.value) and "--prune" in str(e.value)
     assert not any(c and c[0] == "cmake" for c in calls)
+
+
+def test_cache_options_treats_empty_fetch_entries_as_unset(tmp_path):
+    """HEAD's cache holds FETCHCONTENT_SOURCE_DIR_<DEP>= (empty): that is
+    not a source dir, so the build/_deps/<dep>-src fallback applies and the
+    base never clones from the network."""
+    cache = ("CMAKE_BUILD_TYPE:STRING=Debug\n"
+             "FETCHCONTENT_SOURCE_DIR_PYBIND11:PATH=\n"
+             "FETCHCONTENT_SOURCE_DIR_CEF:UNINITIALIZED=\n")
+    (tmp_path / "_deps/pybind11-src").mkdir(parents=True)
+    got = build.cache_options(cache, tmp_path)
+    assert "-DFETCHCONTENT_SOURCE_DIR_PYBIND11=%s" % (
+        tmp_path / "_deps/pybind11-src") in got
+    assert not any(o.endswith("=") for o in got), got

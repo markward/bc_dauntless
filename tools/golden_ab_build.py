@@ -33,7 +33,9 @@ def cache_options(cache_text: str, build_dir: Path) -> list:
     opts.append("-DDAUNTLESS_BUILD_TESTS=OFF")
     have = set()
     for k, v in entries.items():
-        if k.startswith(_FETCH):
+        # An empty entry (HEAD configured with the network fetch) names no
+        # source dir: leave it to the _deps fallback below.
+        if k.startswith(_FETCH) and v:
             have.add(k[len(_FETCH):])
             opts.append("-D%s=%s" % (k, v))
     deps = Path(build_dir) / "_deps"

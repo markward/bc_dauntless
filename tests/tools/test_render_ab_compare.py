@@ -302,3 +302,32 @@ def test_run_side_clears_a_stale_output_dir(monkeypatch, tmp_path):
     render_ab.run_side(tmp_path, render_ab.Scene("x", "m", frames=2,
                                                  captures=(1,)), out)
     assert not (out / "frame_00001.png").exists()
+
+
+def _stale_build(tree, generated):
+    b = tree / "build"
+    (b / "_deps/pybind11-subbuild").mkdir(parents=True)
+    (b / "CMakeCache.txt").write_text(
+        "CMAKE_GENERATOR:INTERNAL=Unix Makefiles\n")
+    if generated:
+        (b / "Makefile").write_text("all:\n")
+    return b
+
+
+def test_a_base_build_whose_configure_never_finished_is_removed(tmp_path):
+    from tools import render_ab
+    b = _stale_build(tmp_path, generated=False)
+    assert render_ab.drop_failed_configure(tmp_path) is True
+    assert not b.exists()
+
+
+def test_a_configured_base_build_is_kept(tmp_path):
+    from tools import render_ab
+    b = _stale_build(tmp_path, generated=True)
+    assert render_ab.drop_failed_configure(tmp_path) is False
+    assert (b / "CMakeCache.txt").is_file()
+
+
+def test_no_base_build_is_nothing_to_drop(tmp_path):
+    from tools import render_ab
+    assert render_ab.drop_failed_configure(tmp_path) is False

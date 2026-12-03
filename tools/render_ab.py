@@ -209,6 +209,9 @@ def ensure_base(sha, head_build, patch_paths, patch_text, use_patch, out):
         _git(["apply", str(patch_file)], cwd=tree)
     _install_child(tree)
     head_cache = Path(head_build) / "CMakeCache.txt"
+    if drop_failed_configure(tree):
+        print("render A/B: removed %s/build, whose last configure never "
+              "finished" % tree, file=sys.stderr)
     if not (tree / "build" / "CMakeCache.txt").is_file():
         gbuild._checked(["cmake", "-B", "build", "-S", "."]
                         + gbuild.cache_options(head_cache.read_text(),
@@ -222,6 +225,27 @@ def ensure_base(sha, head_build, patch_paths, patch_text, use_patch, out):
                            % (tree, have, want))
     _build(tree)
     return tree
+
+
+_GENERATED = {"Unix Makefiles": "Makefile", "Ninja": "build.ninja"}
+
+
+def drop_failed_configure(tree) -> bool:
+    """Remove <tree>/build when it has a CMakeCache.txt but no generated
+    build file: its last configure failed (e.g. a dependency clone), and
+    `cmake --build` would only re-run it with the same cached values.
+    True when it was removed. Touches nothing outside <tree>/build."""
+    build = Path(tree) / "build"
+    cache = build / "CMakeCache.txt"
+    if not cache.is_file():
+        return False
+    gen = gbuild._entries(cache.read_text()).get("CMAKE_GENERATOR")
+    names = [_GENERATED[gen]] if gen in _GENERATED else list(
+        _GENERATED.values())
+    if any((build / n).is_file() for n in names):
+        return False
+    shutil.rmtree(build)
+    return True
 
 
 def _install_child(tree):
