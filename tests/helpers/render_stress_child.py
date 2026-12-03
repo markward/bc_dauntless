@@ -28,8 +28,9 @@ only wraps `engine.renderer.frame`:
 
 The frame clock is stepped 1/60 s per call, so every frame runs about one
 sim tick whatever the wall time. Writes RENDER_STRESS_OUT (JSON): frames,
-reloads, model cycles, the render side's checksum counts, wall time, and the
-exception (None when the run finished).
+reloads, model cycles, the render side's checksum counts, whether the draw
+ran on the render thread (its render.wait_packet row), scene samples, wall
+time, and the exception (None when the run finished).
 """
 import json
 import os
@@ -129,6 +130,11 @@ def test_child(monkeypatch):
         samples.append([n, alive, hs["opaque_instances"], hs["opaque_mesh_draws"]])
 
     def frame():
+        if state["frame"] == 0:
+            # The render timer, for the proof below that the run was
+            # threaded (CPU only: GPU timing would stall the thread).
+            h.profiler_set_gpu_enabled(False)
+            h.profiler_set_enabled(True)
         time.sleep(rng.uniform(0.0, spec["max_sleep_ms"]) / 1000.0)
         real_frame()
         state["frame"] += 1
@@ -151,14 +157,21 @@ def test_child(monkeypatch):
         state["exception"] = "%s: %s\n%s" % (type(e).__name__, e,
                                              traceback.format_exc())
     wall = time.perf_counter() - t0
-    # host_loop.run's finally shut the host down; the counts outlive it.
+    # host_loop.run's finally shut the host down; the counts outlive it, and
+    # the render timer reads itself once the thread has stopped. Only the
+    # render thread's loop enters render.wait_packet: a run that drew inline
+    # (DAUNTLESS_RENDER_INLINE=1 leaking in) would compare every packet with
+    # itself on one thread and prove nothing.
     rf = h.profiler_frame("render")
+    threaded = "render.wait_packet" in {s["name"] for s in h.profiler_scopes("render")}
+    h.profiler_set_enabled(False)
     result = {
         "rc": rc, "frames": state["frame"], "reloads": state["reloads"],
         "model_cycles": state["cycles"], "wall_s": round(wall, 1),
         "checksum_checked": rf["checksum_checked"],
         "checksum_mismatch": rf["checksum_mismatch"],
         "exception": state["exception"],
+        "threaded": threaded,
         # [frame, live ships, opaque hull instances, opaque mesh draws]
         "samples": samples,
     }

@@ -146,6 +146,7 @@ def test_render_thread_stress(tmp_path):
     result = json.loads(out.read_text())
     print("\n[render-thread stress] %s" % json.dumps(result, sort_keys=True))
     assert result["exception"] is None, result
+    assert result["threaded"], result
     assert result["frames"] == frames, result
     # A reload after every RELOAD_EVERY frames but the last.
     assert result["reloads"] == (frames - 1) // RELOAD_EVERY, result
