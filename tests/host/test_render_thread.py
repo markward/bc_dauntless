@@ -322,3 +322,33 @@ def test_exit_without_shutdown_stops_the_thread_cleanly(threaded_env):
     # Py_Finalize, before any C++ static the draw touches is destroyed (the
     # C atexit is only the backstop).
     assert "[render-thread] stopped at exit" in res.stderr, res.stderr
+
+
+def test_window_ops_cycle_headless(threaded_env, tmp_path):
+    # DAUNTLESS_RENDER_TEST_WINDOW_OPS=<p> (read at init) runs the next op of
+    # a fixed cycle every p publishes, before poll_events, while the render
+    # thread draws. Headless, fullscreen and iconify/restore are skipped (a
+    # hidden test window must never take over a display).
+    png = str(tmp_path / "after_ops.png")
+    res = _run_child("""
+        h.profiler_set_gpu_enabled(False)
+        for _ in range(40):
+            h.frame()
+        h.request_frame_png(%r)
+        h.frame()
+        h.wait_for_render()
+        h.shutdown()
+        print("DONE")
+    """ % (png,), {"DAUNTLESS_RENDER_TEST_WINDOW_OPS": "3"})
+    assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
+    assert "DONE" in res.stdout, (res.stdout, res.stderr)
+    assert "RuntimeError" not in res.stderr, res.stderr
+    ops = [l for l in res.stderr.splitlines() if "[render-test] window op" in l]
+    assert any(l.endswith(": grow") for l in ops), ops
+    assert any(l.endswith(": shrink") for l in ops), ops
+    assert any(l.endswith(": move") for l in ops), ops
+    for name in ("fullscreen on", "fullscreen off", "iconify", "restore"):
+        assert any(("%s skipped (headless)" % name) in l for l in ops), (name, ops)
+    from PIL import Image
+    img = Image.open(png).convert("RGB")
+    assert any(lo != hi for lo, hi in img.getextrema()), "last frame is blank"

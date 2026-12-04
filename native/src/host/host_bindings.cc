@@ -309,6 +309,14 @@ static int g_swap_interval = -1;
 // poll_events delivers while the render thread draws. 0 = off.
 static int g_test_resize_at = 0;
 static int g_publish_count = 0;
+// Test-only: DAUNTLESS_RENDER_TEST_WINDOW_OPS=<p>, read at init(), has
+// publish run the next op of a fixed cycle (grow, shrink, move, fullscreen
+// on, off, iconify, restore) every p publishes, before poll_events. 0 = off.
+// Headless skips fullscreen and iconify/restore. The period counter resets
+// each time it fires and the op index wraps at 7, so neither overflows.
+static int g_test_window_ops = 0;
+static int g_window_ops_tick = 0;
+static int g_window_ops_next = 0;
 // Test-only: the most packets still
 // in flight on the render thread that any reset_frame_state() since init()
 // found when it began clearing state, after its drain. Must be 0;
@@ -1585,6 +1593,10 @@ void init(int width, int height, const std::string& title) {
         const char* r = std::getenv("DAUNTLESS_RENDER_TEST_RESIZE_AT");
         g_test_resize_at = r != nullptr ? std::atoi(r) : 0;
         g_publish_count = 0;
+        const char* w = std::getenv("DAUNTLESS_RENDER_TEST_WINDOW_OPS");
+        g_test_window_ops = w != nullptr ? std::atoi(w) : 0;
+        g_window_ops_tick = 0;
+        g_window_ops_next = 0;
     }
     // DAUNTLESS_RENDER_CHECKSUM, once, before the render thread starts.
     dauntless::host::configure_packet_checksum_from_env();
@@ -1979,6 +1991,61 @@ void publish() {
             int ww = 0, wh = 0;
             g_window->window_size(&ww, &wh);
             glfwSetWindowSize(g_window->native_handle(), ww + 64, wh + 36);
+        }
+        if (g_test_window_ops > 0 && ++g_window_ops_tick >= g_test_window_ops) {
+            g_window_ops_tick = 0;
+            static const char* const kNames[7] = {
+                "grow", "shrink", "move", "fullscreen on", "fullscreen off",
+                "iconify", "restore"};
+            const int op = g_window_ops_next;
+            g_window_ops_next = (g_window_ops_next + 1) % 7;
+            static int s_op_number = 0;
+            s_op_number = s_op_number % 1000000 + 1;
+            const bool headless = std::getenv("OPEN_STBC_HOST_HEADLESS") != nullptr;
+            GLFWwindow* gw = g_window->native_handle();
+            if (headless && op >= 3) {
+                std::fprintf(stderr,
+                             "[render-test] window op %d: %s skipped (headless)\n",
+                             s_op_number, kNames[op]);
+            } else {
+                std::fprintf(stderr, "[render-test] window op %d: %s\n",
+                             s_op_number, kNames[op]);
+                int ww = 0, wh = 0;
+                g_window->window_size(&ww, &wh);
+                switch (op) {
+                case 0:  // CGL-LOCK POINT: macOS may need CGLLockContext here; a resize
+                         // on main updates the render thread's context (GLFW's
+                         // windowDidResize). See docs/reference/engine/render-thread.md.
+                    glfwSetWindowSize(gw, ww + 64, wh + 36);
+                    break;
+                case 1:  // CGL-LOCK POINT: as the grow above.
+                    glfwSetWindowSize(gw, ww > 128 ? ww - 64 : ww,
+                                      wh > 72 ? wh - 36 : wh);
+                    break;
+                case 2:  // CGL-LOCK POINT: a move updates the context's surface too.
+                    {
+                        int px = 0, py = 0;
+                        glfwGetWindowPos(gw, &px, &py);
+                        glfwSetWindowPos(gw, px + 24, py + 16);
+                    }
+                    break;
+                case 3:
+                case 4:
+                    // CGL-LOCK POINT: Window::set_fullscreen (glfwSetWindowMonitor),
+                    // the same path the set_fullscreen binding takes, with the
+                    // swap interval re-applied through the next packet.
+                    g_window->set_fullscreen(op == 3);
+                    if (g_swap_interval >= 0)
+                        g_frame_requests.swap_interval = g_swap_interval;
+                    break;
+                case 5:  // CGL-LOCK POINT: iconify changes the surface's visibility.
+                    glfwIconifyWindow(gw);
+                    break;
+                case 6:  // CGL-LOCK POINT: as the iconify above.
+                    glfwRestoreWindow(gw);
+                    break;
+                }
+            }
         }
         // CGL-LOCK POINT: macOS may need CGLLockContext held over
         // poll_events here, paired with the render thread's draw-and-swap

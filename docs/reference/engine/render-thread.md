@@ -80,6 +80,8 @@ None are in settings or Developer Options.
 - `DAUNTLESS_FIXED_CLOCK_STEP`: fixed render clock step, for A/B captures.
 - `DAUNTLESS_RENDER_CHECKSUM`: packet checksum counts (see `frame-profiler.md`).
 - `DAUNTLESS_RENDER_TEST_DELAY_MS`, `_THROW_AT`, `_THROW_AFTER`, `_START_FAIL`, `_RESIZE_AT`: fault and timing injection for `tests/host/test_render_thread*.py`.
+- `DAUNTLESS_RENDER_TEST_WINDOW_OPS=<p>`: every p publishes, before `poll_events`, run the next window op of a cycle (grow, shrink, move, fullscreen on, off, iconify, restore), logged `[render-test] window op <n>: <name>`. Headless skips fullscreen and iconify/restore (logged `skipped (headless)`).
+- `DAUNTLESS_RENDER_TEST_SWAP=<frames>:<mod>[,<mod>...]`: `engine/host_loop.py run()` calls the controller's `swap_mission(<next mod>)` every `<frames>` frames, cycling the list (the dev mission picker's call), logged `[render-test] swap -> <mod>`. A malformed value warns once and is ignored.
 - `DAUNTLESS_GL_MP_ENGINE=0`: Apple's multithreaded GL engine off (existing).
 
 ## CGL lock
@@ -88,7 +90,7 @@ Not taken anywhere yet: macOS may need `CGLLockContext` where main and the
 render thread both touch the context. Pending the spike's verdict (spec §11,
 stage 0a). The lock points are marked `CGL-LOCK POINT` in `window.cc`
 (fullscreen and windowed `glfwSetWindowMonitor`), `host_bindings.cc`
-(`poll_events` and the test resize) and `render_thread.cc` (the draw,
+(`poll_events`, the test resize and the `WINDOW_OPS` cycle: size, move, fullscreen, iconify, restore) and `render_thread.cc` (the draw,
 CEF release and swap, paired with `poll_events`).
 
 ## Tools and tests
