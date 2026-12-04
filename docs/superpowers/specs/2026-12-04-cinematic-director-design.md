@@ -50,8 +50,10 @@ is deleted.
   fit or the DOF focus solver. That is the next stage (option B).
 - F2-F6 and every other camera: unchanged.
 - SDK-scripted cutscenes (`StartCutscene` ... `EndCutscene` with their own
-  camera): unchanged. The director replaces only what F9/F1 resolve to
-  (the `InvalidCinematic` -> `DropAndWatch` edge, §6.1).
+  camera): unchanged. A scripted set camera always wins over cinematic mode,
+  so warp run-ups and docking keep their authored cameras. The director
+  replaces the player camera's cinematic view whenever cinematic mode is on
+  and no scripted camera is live (§4.6).
 - A modding API for shots, replays, or tuning dials. Tuning lives in one
   header (§5.7); rebuild to tune.
 - **The 2x procedural-star brightness** from the spike. It changes every
@@ -186,8 +188,26 @@ the ranges in the spike.
 - **Slow motion**: during the kill shot the game's time scale ramps to 0.28
   and back. It slows the whole simulation: AI, physics, weapons and mission
   timers (the frame's sim time is scaled before the tick accumulator).
+  Only in player-started (interactive) cinematic mode: in script-started
+  cinematic mode the kill shot plays at normal speed (§4.6).
 
-### 4.6 Lifecycle
+### 4.6 Script-started cinematic mode (Mark 2026-12-04)
+
+The director runs **any time cinematic mode is on** and the player camera's
+cinematic view would be shown, whoever switched it on: F9/F1, or a script
+(`CameraScriptActions.StartCinematicMode`, `TopWindow.ToggleCinematicWindow`).
+A live scripted set camera still wins (BC's precedence, unchanged), so in
+stock content this mostly means `MissionLib.GameOver`'s fade-out after a
+failed mission (MissionLib.py:1950), plus any mod or mission script that
+switches cinematic mode on without its own camera.
+
+The one difference: **no slow motion** when the cinematic window is
+non-interactive (`CinematicWindow.IsInteractive()` false, which is how
+scripts start it; F9/F1 is interactive). Scripted sequences and their timers
+always run at normal speed. Everything else (shots, letterbox, DOF) is the
+same. *This was offered with the option Mark picked; confirm on review.*
+
+### 4.7 Lifecycle
 
 - Entering cinematic mode starts a fresh shot. Leaving it restores DOF,
   star scale, letterbox and time scale at once.
@@ -355,6 +375,7 @@ Ports of the spike's scratch checks, plus the grammar:
 - blast jolt: present within 10 radii, absent beyond, decays with tau 0.45 s;
   no shake without a blast;
 - kill shot: dolly-zoom endpoints and time-scale ramp to 0.28 and back;
+  time scale stays 1.0 when the scene is flagged non-interactive (§4.6);
 - DOF request only on ots, reverse and bystander; far blur never;
 - player dt 0 (pause) freezes the pose.
 
@@ -367,7 +388,9 @@ refuse off the main thread (ratchet tests updated).
 
 ### 8.3 Python bridge tests (pytest, focused)
 
-The switch in `_active_cutscene_camera` (Director vs Classic), F1-again calls
+The switch in `_active_cutscene_camera` (Director vs Classic; a live set
+camera still wins; script-started cinematic mode gets the director with no
+slow motion, e.g. a `MissionLib.GameOver` sequence), F1-again calls
 `next_shot`, time scale reaches `step_accumulator`, `reset_mission_state`
 resets, settings default and round-trip, Configuration row present. Existing
 focused files: camera_mode_stack, cutscene_camera, cutscene_camera_selection,
