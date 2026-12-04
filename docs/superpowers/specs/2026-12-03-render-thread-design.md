@@ -385,3 +385,11 @@ Perf register C-700..C-709 and SIG-262. Release, headless, muted, 1,500 frames, 
 - **Lock points.** The `CGL-LOCK POINT` markers are macOS-only. Decide whether Windows or Linux need any lock around a resize.
 - **Tests to run on Linux:** the Task 0 spike (`DAUNTLESS_BUILD_SPIKES=ON`), and `tests/host/test_render_thread.py` (the platform smoke test, spec decision 4).
 - **CI:** none exists yet. When it does, run the render-thread tests threaded.
+
+### Final checks at the tip (2026-12-04, `fd830fe6e`)
+
+- **Golden fights A/B** (`tools/golden_ab.py --base 1e0a65a2f`): 11 of 11 identical.
+- **Image and contact A/B with HEAD threaded** (`tools/render_ab.py --base 1e0a65a2f --head-threaded`). Each HEAD child asserted that it ran on the render thread.
+  - `combat_exterior`, `viewscreen_target`, `vesuvi`, `rock_field` and `spv` are pixel-identical to base, with no noise. The 6 contacts in `rock_field` are identical.
+  - `e1m1_bridge` differs only on the console strips, as it did inline. At frame 240, 34 px differ by at most 2 levels. At frame 480 the difference is "noise only". The cause is Lottie panel noise, which both trees share.
+- **ThreadSanitizer at the tip:** 0 warnings in 1,200 threaded frames, with `DAUNTLESS_RENDER_CHECKSUM=1`. 0 checksum mismatches, including during the draw.
