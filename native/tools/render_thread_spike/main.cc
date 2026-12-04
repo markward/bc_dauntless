@@ -1,9 +1,21 @@
 // Throwaway spike: GL context drawn on a second thread while main polls events.
-// Usage: render_thread_spike [--cgl-lock] [--auto [--no-fullscreen] [--repeat <k>]]
-// --cgl-lock is the game's design (docs/reference/engine/render-thread.md, "CGL
-// lock"): the render thread holds the CGL lock over its whole draw and swap;
-// main takes none itself, because AppKit's [NSOpenGLContext update] (called by
-// GLFW) takes it. Without it, only main's side (AppKit's) is locked.
+// Usage: render_thread_spike [--main-lock=none|ops|poll|both]
+//            [--render-lock=none|draw|swap] [--cgl-lock]
+//            [--auto [--no-fullscreen] [--repeat <k>]]
+// The CGL lock matrix (macOS; ignored elsewhere). AppKit's own lock inside
+// [NSOpenGLContext update] is always there; these add ours:
+//   --main-lock  what main locks: none (default); ops = each window-op call
+//                (glfwSetWindowSize, glfwSetWindowPos, the SetWindowMonitor
+//                paths, iconify, restore, the F key); poll = each
+//                glfwPollEvents; both = ops and poll (the first wide design).
+//   --render-lock what the render thread locks: none (default); draw = the
+//                whole clear, draw, readback and swap; swap = only
+//                glfwSwapBuffers.
+//   --cgl-lock   alias for --main-lock=none --render-lock=draw (the game's
+//                current design, docs/reference/engine/render-thread.md).
+// The RESULT line prints main_lock=<x> render_lock=<y>. A pixel mismatch also
+// prints GL_VIEWPORT, the drawable size probed by reads (see probe_drawable),
+// the last framebuffer-size callback and render frames since the op.
 // --no-fullscreen skips the fullscreen pairs and the up-front monitor check (for
 // runs with sleeping displays); --repeat <k> runs the resize section k times.
 // --auto runs a scripted window-op sequence from main and exits with a verdict
@@ -34,11 +46,81 @@ std::atomic<long> g_gl_errors{0};
 // Pixel check handshake: main sets req=1; render thread reads the back buffer
 // before swapping and answers res=1 (ok) or 2 (mismatch).
 std::atomic<int> g_px_req{0}, g_px_res{0};
-bool g_cgl_lock = false;   // the render thread's side; main's is inside AppKit's update
+enum class MainLock { None, Ops, Poll, Both };
+enum class RenderLock { None, Draw, Swap };
+MainLock g_main_lock = MainLock::None;
+RenderLock g_render_lock = RenderLock::None;
+const char* main_lock_name(MainLock m) {
+    switch (m) {
+    case MainLock::None: return "none";
+    case MainLock::Ops: return "ops";
+    case MainLock::Poll: return "poll";
+    case MainLock::Both: return "both";
+    }
+    return "?";
+}
+const char* render_lock_name(RenderLock r) {
+    switch (r) {
+    case RenderLock::None: return "none";
+    case RenderLock::Draw: return "draw";
+    case RenderLock::Swap: return "swap";
+    }
+    return "?";
+}
+bool main_locks_ops() { return g_main_lock == MainLock::Ops || g_main_lock == MainLock::Both; }
+bool main_locks_poll() { return g_main_lock == MainLock::Poll || g_main_lock == MainLock::Both; }
+#ifdef __APPLE__
+std::atomic<CGLContextObj> g_cgl{nullptr};   // set by the render thread
+#endif
+
+// Main-side hold of the CGL lock when `on` (and the context exists).
+struct MainCglLock {
+#ifdef __APPLE__
+    CGLContextObj cgl = nullptr;
+    explicit MainCglLock(bool on) : cgl(on ? g_cgl.load() : nullptr) {
+        if (cgl) CGLLockContext(cgl);
+    }
+    ~MainCglLock() {
+        if (cgl) CGLUnlockContext(cgl);
+    }
+#else
+    explicit MainCglLock(bool) {}
+#endif
+};
+
+// Diagnostics: the last framebuffer-size callback, and the render frame at
+// the start of the current op.
+std::atomic<long> g_fb_cb_count{0};
+std::atomic<long> g_fb_cb_frame{-1};   // render frame count when it last fired
+std::atomic<long> g_op_frame_base{0};
 
 void fb_cb(GLFWwindow*, int w, int h) {
     g_fb_w.store(w);
     g_fb_h.store(h);
+    g_fb_cb_count.fetch_add(1);
+    g_fb_cb_frame.store(g_render_frames.load());
+}
+
+// The drawable's real size, from the render thread. No public API gives it:
+// CGLGetSurface is private and returns surface IDs, not a size, and the GL
+// default framebuffer has no size query. So probe it: the frame was cleared
+// with alpha 1, and a read outside the drawable returns 0 (undefined by the
+// spec, 0 in practice), so the last row/column with alpha > 0 along y=0 and
+// x=0 is its extent. Binary search, ~12 reads a side; only on a mismatch.
+int probe_extent(int limit, bool along_x) {
+    auto inside = [&](int i) {
+        unsigned char p[4] = {0, 0, 0, 0};
+        glReadPixels(along_x ? i : 0, along_x ? 0 : i, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+        return p[3] > 0;
+    };
+    if (limit <= 0 || !inside(0)) return 0;
+    int lo = 0, hi = limit;   // inside(lo), and hi is past what we probe
+    while (hi - lo > 1) {
+        const int mid = lo + (hi - lo) / 2;
+        if (inside(mid)) lo = mid;
+        else hi = mid;
+    }
+    return lo + 1;
 }
 
 const char* kVs = R"(#version 410 core
@@ -74,6 +156,7 @@ void render_thread(GLFWwindow* win) {
         std::fprintf(stderr, "[gl] multithreaded engine: %s (%d)\n",
                      err == kCGLNoError ? "on" : "failed", (int)err);
     }
+    g_cgl.store(cgl);
 #endif
     glfwSwapInterval(1);
 
@@ -95,7 +178,7 @@ void render_thread(GLFWwindow* win) {
     auto t0 = std::chrono::steady_clock::now();
     while (!g_quit.load()) {
 #ifdef __APPLE__
-        if (g_cgl_lock) CGLLockContext(cgl);
+        if (g_render_lock == RenderLock::Draw) CGLLockContext(cgl);
 #endif
         float t = std::chrono::duration<float>(
                       std::chrono::steady_clock::now() - t0).count();
@@ -123,15 +206,33 @@ void render_thread(GLFWwindow* win) {
                        std::abs(p[2] - 51) <= 2;
             };
             bool ok = near(c) && !near(k);
-            if (!ok)
-                std::fprintf(stderr, "[auto] pixel mismatch %dx%d centre=%d,%d,%d corner=%d,%d,%d\n",
-                             w, h, c[0], c[1], c[2], k[0], k[1], k[2]);
+            if (!ok) {
+                GLint vp[4] = {0, 0, 0, 0};
+                glGetIntegerv(GL_VIEWPORT, vp);
+                // Probe a little past the viewport, in case the drawable is larger.
+                const int dw = probe_extent(w + 256, true);
+                const int dh = probe_extent(h + 256, false);
+                std::fprintf(stderr,
+                             "[auto] pixel mismatch %dx%d centre=%d,%d,%d corner=%d,%d,%d"
+                             " viewport=%d,%d,%dx%d drawable_probe=%dx%d"
+                             " fb_cb=%dx%d fb_cb_count=%ld fb_cb_frames_ago=%ld"
+                             " frames_since_op=%ld\n",
+                             w, h, c[0], c[1], c[2], k[0], k[1], k[2],
+                             vp[0], vp[1], vp[2], vp[3], dw, dh,
+                             g_fb_w.load(), g_fb_h.load(), g_fb_cb_count.load(),
+                             g_fb_cb_frame.load() < 0
+                                 ? -1L : g_render_frames.load() - g_fb_cb_frame.load(),
+                             g_render_frames.load() - g_op_frame_base.load());
+            }
             g_px_req.store(0);
             g_px_res.store(ok ? 1 : 2);
         }
+#ifdef __APPLE__
+        if (g_render_lock == RenderLock::Swap) CGLLockContext(cgl);
+#endif
         glfwSwapBuffers(win);
 #ifdef __APPLE__
-        if (g_cgl_lock) CGLUnlockContext(cgl);
+        if (g_render_lock != RenderLock::None) CGLUnlockContext(cgl);
 #endif
         g_render_frames.fetch_add(1);
     }
@@ -143,7 +244,7 @@ struct FsState {
     int sx = 0, sy = 0, sw = 800, sh = 600;
 };
 
-// Shared by the F key and --auto. No CGL lock here: AppKit's update takes it.
+// Shared by the F key and --auto. Callers lock per --main-lock (op()).
 void set_fullscreen(GLFWwindow* win, FsState& st, bool on) {
     if (on == st.fullscreen) return;
     if (on) {
@@ -160,11 +261,20 @@ void set_fullscreen(GLFWwindow* win, FsState& st, bool on) {
     st.fullscreen = on;
 }
 
-// Main's poll. No CGL lock around it, as in the game: the events reach the
-// context only through AppKit's update, which takes the lock itself.
+// Main's poll, under the CGL lock for --main-lock=poll|both.
 void poll() {
-    glfwPollEvents();
+    {
+        MainCglLock lock(main_locks_poll());
+        glfwPollEvents();
+    }
     g_main_frames.fetch_add(1);
+}
+
+// One window-op call, under the CGL lock for --main-lock=ops|both.
+template <class F>
+void op(F&& f) {
+    MainCglLock lock(main_locks_ops());
+    f();
 }
 
 void pump_ms(int ms) {
@@ -256,8 +366,9 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
         const long limit = to_iconified ? 5000 : 3000;
         begin_phase(n, name, limit, need);
         long base = g_render_frames.load();
+        g_op_frame_base.store(base);
         auto t0 = Clock::now();
-        body();
+        op(body);
         iconified = to_iconified;
         while (g_render_frames.load() - base < need) {
             poll();
@@ -314,8 +425,10 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
 
     // Leave nothing stranded: windowed and not iconified.
     begin_phase(n, "cleanup", 8000, 0);
-    if (glfwGetWindowMonitor(win) != nullptr) set_fullscreen(win, fs, false);
-    if (glfwGetWindowAttrib(win, GLFW_ICONIFIED)) glfwRestoreWindow(win);
+    op([&] {
+        if (glfwGetWindowMonitor(win) != nullptr) set_fullscreen(win, fs, false);
+        if (glfwGetWindowAttrib(win, GLFW_ICONIFIED)) glfwRestoreWindow(win);
+    });
     pump_ms(300);
 
     // Bounded exit: join within 3 s or the watchdog calls it a hang.
@@ -329,12 +442,14 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
     if (g_gl_errors.load() > 0) code = 3;
     else if (pixel_fail > 0) code = 4;
     if (code)
-        std::printf("RESULT: FAIL code=%d ops=%d gl_errors=%ld pixel_fail=%d cgl_lock=%d fullscreen=%d\n",
-                    code, n, g_gl_errors.load(), pixel_fail, g_cgl_lock ? 1 : 0,
-                    g_no_fullscreen ? 0 : 1);
+        std::printf("RESULT: FAIL code=%d ops=%d gl_errors=%ld pixel_fail=%d main_lock=%s"
+                    " render_lock=%s fullscreen=%d\n",
+                    code, n, g_gl_errors.load(), pixel_fail, main_lock_name(g_main_lock),
+                    render_lock_name(g_render_lock), g_no_fullscreen ? 0 : 1);
     else
-        std::printf("RESULT: PASS ops=%d gl_errors=0 pixel_fail=0 cgl_lock=%d fullscreen=%d\n", n,
-                    g_cgl_lock ? 1 : 0, g_no_fullscreen ? 0 : 1);
+        std::printf("RESULT: PASS ops=%d gl_errors=0 pixel_fail=0 main_lock=%s render_lock=%s"
+                    " fullscreen=%d\n", n, main_lock_name(g_main_lock),
+                    render_lock_name(g_render_lock), g_no_fullscreen ? 0 : 1);
     std::fflush(stdout);
     return code;
 }
@@ -344,7 +459,32 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
 int main(int argc, char** argv) {
     bool auto_mode = false;
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--cgl-lock") == 0) g_cgl_lock = true;
+        const char* a = argv[i];
+        if (std::strcmp(a, "--cgl-lock") == 0) {
+            g_main_lock = MainLock::None;
+            g_render_lock = RenderLock::Draw;
+        }
+        if (std::strncmp(a, "--main-lock=", 12) == 0) {
+            const char* v = a + 12;
+            if (std::strcmp(v, "none") == 0) g_main_lock = MainLock::None;
+            else if (std::strcmp(v, "ops") == 0) g_main_lock = MainLock::Ops;
+            else if (std::strcmp(v, "poll") == 0) g_main_lock = MainLock::Poll;
+            else if (std::strcmp(v, "both") == 0) g_main_lock = MainLock::Both;
+            else {
+                std::fprintf(stderr, "bad %s (none|ops|poll|both)\n", a);
+                return 1;
+            }
+        }
+        if (std::strncmp(a, "--render-lock=", 14) == 0) {
+            const char* v = a + 14;
+            if (std::strcmp(v, "none") == 0) g_render_lock = RenderLock::None;
+            else if (std::strcmp(v, "draw") == 0) g_render_lock = RenderLock::Draw;
+            else if (std::strcmp(v, "swap") == 0) g_render_lock = RenderLock::Swap;
+            else {
+                std::fprintf(stderr, "bad %s (none|draw|swap)\n", a);
+                return 1;
+            }
+        }
         if (std::strcmp(argv[i], "--auto") == 0) auto_mode = true;
         if (std::strcmp(argv[i], "--no-fullscreen") == 0) g_no_fullscreen = true;
         if (std::strcmp(argv[i], "--repeat") == 0 && i + 1 < argc) {
@@ -353,9 +493,13 @@ int main(int argc, char** argv) {
         }
     }
 #ifndef __APPLE__
-    if (g_cgl_lock) std::fprintf(stderr, "--cgl-lock is macOS only; ignored\n");
-    g_cgl_lock = false;
+    if (g_main_lock != MainLock::None || g_render_lock != RenderLock::None)
+        std::fprintf(stderr, "the CGL lock flags are macOS only; ignored\n");
+    g_main_lock = MainLock::None;
+    g_render_lock = RenderLock::None;
 #endif
+    std::fprintf(stderr, "[spike] main_lock=%s render_lock=%s\n",
+                 main_lock_name(g_main_lock), render_lock_name(g_render_lock));
 
     glfwInitHint(GLFW_COCOA_CHDIR_RESOURCES, GLFW_FALSE);
     if (!glfwInit()) return 1;
@@ -401,15 +545,17 @@ int main(int argc, char** argv) {
 
         if (glfwGetKey(win, GLFW_KEY_ESCAPE) == GLFW_PRESS) break;
         bool f = glfwGetKey(win, GLFW_KEY_F) == GLFW_PRESS;
-        if (f && !f_prev) set_fullscreen(win, fs, !fs.fullscreen);
+        if (f && !f_prev) op([&] { set_fullscreen(win, fs, !fs.fullscreen); });
         f_prev = f;
 
         auto now = std::chrono::steady_clock::now();
         if (now - last >= std::chrono::seconds(1)) {
             long r = g_render_frames.load(), m = g_main_frames.load();
             char title[128];
-            std::snprintf(title, sizeof(title), "render_thread_spike  render %ld fps  main %ld fps%s",
-                          r - last_render, m - last_main, g_cgl_lock ? "  [cgl-lock]" : "");
+            std::snprintf(title, sizeof(title),
+                          "render_thread_spike  render %ld fps  main %ld fps  [main %s, render %s]",
+                          r - last_render, m - last_main, main_lock_name(g_main_lock),
+                          render_lock_name(g_render_lock));
             glfwSetWindowTitle(win, title);
             last_render = r;
             last_main = m;
