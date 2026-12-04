@@ -1,5 +1,7 @@
 // Throwaway spike: GL context drawn on a second thread while main polls events.
-// Usage: render_thread_spike [--cgl-lock] [--auto]
+// Usage: render_thread_spike [--cgl-lock] [--auto [--no-fullscreen] [--repeat <k>]]
+// --no-fullscreen skips the fullscreen pairs and the up-front monitor check (for
+// runs with sleeping displays); --repeat <k> runs the resize section k times.
 // --auto runs a scripted window-op sequence from main and exits with a verdict
 // (0 pass, 2 hang, 3 GL errors, 4 pixel mismatch, 5 window state never
 // arrived, 6 no monitor: every display asleep, so nothing is meaningful).
@@ -207,6 +209,8 @@ std::atomic<long> g_phase_need{0};       // render frames needed (0 = time only)
 std::atomic<long> g_phase_base{0};
 std::atomic<bool> g_wd_stop{false};
 long g_run_start_ms = 0;
+bool g_no_fullscreen = false;
+int g_repeat = 1;
 
 void begin_phase(int n, const char* name, long limit_ms, long need) {
     g_op_n.store(n);
@@ -227,7 +231,7 @@ void watchdog_thread() {
     while (!g_wd_stop.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         long t = now_ms();
-        if (t - g_run_start_ms > 120000) hang_exit(g_op_n.load(), "overall-deadline");
+        if (t - g_run_start_ms > 120000L + 10000L * (g_repeat - 1)) hang_exit(g_op_n.load(), "overall-deadline");
         long lim = g_phase_limit_ms.load();
         if (lim <= 0) continue;
         long need = g_phase_need.load();
@@ -307,13 +311,13 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
 
     begin_phase(0, "settle", 3000, 0);
     pump_ms(500);
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < 10 * g_repeat; ++i)
         run("resize", false, [&] { glfwSetWindowSize(win, sizes[i % 2][0], sizes[i % 2][1]); },
             none, nullptr);
     for (int i = 0; i < 10; ++i)
         run("move", false, [&] { glfwSetWindowPos(win, 40 + 30 * i, 60 + 20 * (i % 3)); },
             none, nullptr);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < (g_no_fullscreen ? 0 : 4); ++i) {
         run("fullscreen_on", false, [&] { set_fullscreen(win, fs, true); },
             [&] { return glfwGetWindowMonitor(win) != nullptr; }, "fullscreen monitor");
         run("fullscreen_off", false, [&] { set_fullscreen(win, fs, false); },
@@ -345,11 +349,12 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
     if (g_gl_errors.load() > 0) code = 3;
     else if (pixel_fail > 0) code = 4;
     if (code)
-        std::printf("RESULT: FAIL code=%d ops=%d gl_errors=%ld pixel_fail=%d cgl_lock=%d\n",
-                    code, n, g_gl_errors.load(), pixel_fail, g_cgl_lock ? 1 : 0);
+        std::printf("RESULT: FAIL code=%d ops=%d gl_errors=%ld pixel_fail=%d cgl_lock=%d fullscreen=%d\n",
+                    code, n, g_gl_errors.load(), pixel_fail, g_cgl_lock ? 1 : 0,
+                    g_no_fullscreen ? 0 : 1);
     else
-        std::printf("RESULT: PASS ops=%d gl_errors=0 pixel_fail=0 cgl_lock=%d\n", n,
-                    g_cgl_lock ? 1 : 0);
+        std::printf("RESULT: PASS ops=%d gl_errors=0 pixel_fail=0 cgl_lock=%d fullscreen=%d\n", n,
+                    g_cgl_lock ? 1 : 0, g_no_fullscreen ? 0 : 1);
     std::fflush(stdout);
     return code;
 }
@@ -361,6 +366,11 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--cgl-lock") == 0) g_cgl_lock = true;
         if (std::strcmp(argv[i], "--auto") == 0) auto_mode = true;
+        if (std::strcmp(argv[i], "--no-fullscreen") == 0) g_no_fullscreen = true;
+        if (std::strcmp(argv[i], "--repeat") == 0 && i + 1 < argc) {
+            g_repeat = std::atoi(argv[++i]);
+            if (g_repeat < 1) g_repeat = 1;
+        }
     }
 #ifndef __APPLE__
     if (g_cgl_lock) std::fprintf(stderr, "--cgl-lock is macOS only; ignored\n");
@@ -369,7 +379,7 @@ int main(int argc, char** argv) {
 
     glfwInitHint(GLFW_COCOA_CHDIR_RESOURCES, GLFW_FALSE);
     if (!glfwInit()) return 1;
-    if (auto_mode && glfwGetPrimaryMonitor() == nullptr) {
+    if (auto_mode && !g_no_fullscreen && glfwGetPrimaryMonitor() == nullptr) {
         std::printf("RESULT: FAIL no monitor (every display asleep?)\n");
         std::fflush(stdout);
         glfwTerminate();
