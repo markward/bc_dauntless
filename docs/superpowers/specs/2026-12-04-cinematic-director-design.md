@@ -165,7 +165,19 @@ the ranges in the spike.
 - **Near-field bleed** in `dof.frag`: a blurred foreground hull spreads over
   the sharp pixels behind it, so out-of-focus edges read as soft rather than
   cut out. **This also changes what Camera Realism High players see
-  outside cinematic mode** and needs its own render review (§8.4).
+  outside cinematic mode** and needs its own render review (§8.4). It is
+  built behind a uniform from the start (on for the director; on for Camera
+  Realism High unless Mark's review says otherwise), so a "no" in that
+  review keeps it in cinematic mode only. *Author's call (builder check Q4).*
+- **DOF easing is native.** The spike's look includes the Python focus
+  solver's 0.35 s focus pull, its 0.25 s engage/release ramp at each cut, near
+  strength 1.0 and blur radius fraction 0.006. The director ports that easing
+  and copies those values into `cinematic_tuning.h`; the Python solver
+  (`engine/cameras/dof.py`) does not run while the director does. The
+  developer DOF nudge keys therefore do not affect cinematic mode. The two
+  homes re-join when the DOF solver moves native in the next stage.
+  *Author's call (builder check Q3): "as little Python as possible" over
+  dof.py's one-home rule, for one stage.*
 - **Motion blur**: suppressed for the one frame of a cut, so a cut never
   smears.
 - **Long-lens stars**: below 30 deg FOV the procedural sky is drawn per frame
@@ -259,7 +271,8 @@ owns one director instance and, each frame it runs:
 One system object, not a set of per-call bindings:
 
 ```
-_dauntless_host.cinematic.frame(player_dt) -> bool     # ran this frame
+_dauntless_host.cinematic.frame(real_dt) -> pose | None  # None: not running
+                                    # pose = (eye, target, up, fov_y)
 _dauntless_host.cinematic.time_scale() -> float
 _dauntless_host.cinematic.next_shot()
 _dauntless_host.cinematic.stop()                       # leaving cinematic
@@ -293,7 +306,13 @@ native (option B, next stage).
    a player, and the setting is Director, the director runs instead.
    `_push_space_camera`, the Python DOF focus update and `camera_shake.perturb`
    are skipped for that frame because the director has written the camera
-   itself.
+   itself. The pose `frame()` returns goes to every other Python reader of
+   the camera that frame: the audio listener (`tick_audio`),
+   `manual_aim.note_camera` and `_note_camera_eye` (the dynamic-light gate),
+   so sound and lights follow what the viewer sees. *Author's call (builder
+   check Q2).*
+   `real_dt` is the unscaled, unpaused real frame time, taken before the
+   slow-motion scale is applied, so the director never slows itself.
 2. **F1 again.** `bridge_set.AddModeHierarchy`: re-pointing
    `InvalidCinematic` -> `DropAndWatch` when that edge already exists calls
    `cinematic.next_shot()`.
@@ -398,7 +417,16 @@ cinematic, and his 3840x1200 display.
 - **Python first, native later**: dropped; it runs against "as little
   Python as possible".
 
-## 11. Left to the builder
+## 11. Notes from the builder check
+
+- The spike sits on 0.3.3 (`97b4b848b`), about 1,480 commits behind
+  `release/0.4`; host-loop, DOF and pose sources have moved since. Expect
+  porting differences; the live check (§8.5) is the arbiter.
+- Pause already forces the cinematic camera off in the host loop; keep the
+  director consistent with that.
+- A Camera Realism change made mid-cinematic is what the exit restores.
+
+## 12. Left to the builder
 
 - Exact binding spelling; file split inside `shots/`.
 - Locating the native points for blast events and the player's target.
