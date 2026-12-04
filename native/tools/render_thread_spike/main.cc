@@ -1,7 +1,8 @@
 // Throwaway spike: GL context drawn on a second thread while main polls events.
 // Usage: render_thread_spike [--cgl-lock] [--auto]
 // --auto runs a scripted window-op sequence from main and exits with a verdict
-// (0 pass, 2 hang, 3 GL errors, 4 pixel mismatch).
+// (0 pass, 2 hang, 3 GL errors, 4 pixel mismatch, 5 window state never
+// arrived, 6 no monitor: every display asleep, so nothing is meaningful).
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
@@ -146,7 +147,9 @@ void set_fullscreen(GLFWwindow* win, FsState& st, bool on) {
     if (on) {
         glfwGetWindowPos(win, &st.sx, &st.sy);
         glfwGetWindowSize(win, &st.sw, &st.sh);
+        // GLFW lists no monitor while every display sleeps (CGDisplayIsAsleep).
         GLFWmonitor* m = glfwGetPrimaryMonitor();
+        if (m == nullptr) return;
         const GLFWvidmode* vm = glfwGetVideoMode(m);
         glfwSetWindowMonitor(win, m, 0, 0, vm->width, vm->height, vm->refreshRate);
     } else {
@@ -366,6 +369,12 @@ int main(int argc, char** argv) {
 
     glfwInitHint(GLFW_COCOA_CHDIR_RESOURCES, GLFW_FALSE);
     if (!glfwInit()) return 1;
+    if (auto_mode && glfwGetPrimaryMonitor() == nullptr) {
+        std::printf("RESULT: FAIL no monitor (every display asleep?)\n");
+        std::fflush(stdout);
+        glfwTerminate();
+        return 6;
+    }
     if (auto_mode) glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
