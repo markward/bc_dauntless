@@ -188,83 +188,167 @@ void locked_op(F&& f) {
 #endif
 }
 
-int run_auto(GLFWwindow* win) {
-    struct Op { const char* name; bool iconified; };
+// ---- watchdog thread -------------------------------------------------------
+// Main's own waits cannot see a hang inside an op, glfwPollEvents or
+// CGLLockContext, so this thread polls atomics and ends the process.
+using Clock = std::chrono::steady_clock;
+long now_ms() {
+    return (long)std::chrono::duration_cast<std::chrono::milliseconds>(
+               Clock::now().time_since_epoch()).count();
+}
+std::atomic<int> g_op_n{0};
+std::atomic<const char*> g_op_name{"start"};
+std::atomic<long> g_phase_start_ms{0};
+std::atomic<long> g_phase_limit_ms{0};   // 0 = not watched
+std::atomic<long> g_phase_need{0};       // render frames needed (0 = time only)
+std::atomic<long> g_phase_base{0};
+std::atomic<bool> g_wd_stop{false};
+long g_run_start_ms = 0;
+
+void begin_phase(int n, const char* name, long limit_ms, long need) {
+    g_op_n.store(n);
+    g_op_name.store(name);
+    g_phase_base.store(g_render_frames.load());
+    g_phase_need.store(need);
+    g_phase_start_ms.store(now_ms());
+    g_phase_limit_ms.store(limit_ms);
+}
+
+[[noreturn]] void hang_exit(int n, const char* name) {
+    std::printf("RESULT: FAIL hang after op %d %s\n", n, name);
+    std::fflush(stdout);
+    std::_Exit(2);
+}
+
+void watchdog_thread() {
+    while (!g_wd_stop.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        long t = now_ms();
+        if (t - g_run_start_ms > 120000) hang_exit(g_op_n.load(), "overall-deadline");
+        long lim = g_phase_limit_ms.load();
+        if (lim <= 0) continue;
+        long need = g_phase_need.load();
+        if (need > 0 && g_render_frames.load() - g_phase_base.load() >= need) continue;
+        if (t - g_phase_start_ms.load() > lim) hang_exit(g_op_n.load(), g_op_name.load());
+    }
+}
+
+[[noreturn]] void state_fail(int n, const char* name, const char* what) {
+    std::printf("RESULT: FAIL state op %d %s: %s never arrived\n", n, name, what);
+    std::fflush(stdout);
+    std::_Exit(5);
+}
+
+// Pump events until pred() or 5 s; the watchdog allows 8 s for these phases.
+template <class P>
+bool wait_state(P&& pred) {
+    auto t0 = Clock::now();
+    while (!pred()) {
+        poll_locked(g_cgl_lock);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (Clock::now() - t0 > std::chrono::seconds(5)) return false;
+    }
+    return true;
+}
+
+int run_auto(GLFWwindow* win, std::thread& rt) {
     FsState fs;
     int n = 0, pixel_fail = 0;
     bool iconified = false;
     const int sizes[][2] = {{1280, 800}, {640, 480}};
-    auto finish = [&](int code) {
-        std::printf("RESULT: FAIL code=%d ops=%d gl_errors=%ld pixel_fail=%d cgl_lock=%d\n",
-                    code, n, g_gl_errors.load(), pixel_fail, g_cgl_lock ? 1 : 0);
-        std::fflush(stdout);
-        std::_Exit(code);
-    };
-    auto run = [&](const char* name, bool to_iconified, auto&& body) {
+    g_run_start_ms = now_ms();
+    std::thread wd(watchdog_thread);
+    wd.detach();
+
+    auto run = [&](const char* name, bool to_iconified, auto&& body, auto&& state_check,
+                   const char* state_name) {
         ++n;
+        const long need = to_iconified ? 1 : 5;
+        const long limit = to_iconified ? 5000 : 3000;
+        begin_phase(n, name, limit, need);
         long base = g_render_frames.load();
-        auto t0 = std::chrono::steady_clock::now();
+        auto t0 = Clock::now();
         locked_op(body);
         iconified = to_iconified;
-        const long need = iconified ? 1 : 5;
-        const int limit_ms = iconified ? 5000 : 3000;
         while (g_render_frames.load() - base < need) {
             poll_locked(g_cgl_lock);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now() - t0).count();
-            if (ms > limit_ms) {
-                std::printf("RESULT: FAIL hang after op %d %s\n", n, name);
-                std::fflush(stdout);
-                std::_Exit(2);
-            }
         }
         long k = g_render_frames.load() - base;
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                      std::chrono::steady_clock::now() - t0).count();
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
+        if (state_name) {
+            begin_phase(n, name, 8000, 0);
+            if (!wait_state(state_check)) state_fail(n, name, state_name);
+        }
+        bool px_bad = false;
         if (!iconified) {
+            begin_phase(n, name, 3000, 0);   // pixel wait
             g_px_res.store(0);
             g_px_req.store(1);
-            auto p0 = std::chrono::steady_clock::now();
             while (g_px_res.load() == 0) {
                 poll_locked(g_cgl_lock);
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                if (std::chrono::steady_clock::now() - p0 > std::chrono::seconds(3)) {
-                    std::printf("RESULT: FAIL hang after op %d %s (pixel read)\n", n, name);
-                    std::fflush(stdout);
-                    std::_Exit(2);
-                }
             }
             if (g_px_res.load() == 2) {
                 ++pixel_fail;
-                std::printf("[auto] op %d %s PIXEL MISMATCH\n", n, name);
+                px_bad = true;
             }
         }
-        std::printf("[auto] op %d %s ok render_frames+=%ld ms=%lld\n", n, name, k, (long long)ms);
+        std::printf("[auto] op %d %s %s render_frames+=%ld ms=%lld\n", n, name,
+                    px_bad ? "PIXEL MISMATCH" : "ok", k, (long long)ms);
         std::fflush(stdout);
+        begin_phase(n, name, 3000, 0);       // inter-op pump
         pump_ms(300);
     };
+    auto none = [] { return true; };
 
+    begin_phase(0, "settle", 3000, 0);
     pump_ms(500);
     for (int i = 0; i < 10; ++i)
-        run("resize", false, [&] { glfwSetWindowSize(win, sizes[i % 2][0], sizes[i % 2][1]); });
+        run("resize", false, [&] { glfwSetWindowSize(win, sizes[i % 2][0], sizes[i % 2][1]); },
+            none, nullptr);
     for (int i = 0; i < 10; ++i)
-        run("move", false, [&] { glfwSetWindowPos(win, 40 + 30 * i, 60 + 20 * (i % 3)); });
+        run("move", false, [&] { glfwSetWindowPos(win, 40 + 30 * i, 60 + 20 * (i % 3)); },
+            none, nullptr);
     for (int i = 0; i < 4; ++i) {
-        run("fullscreen_on", false, [&] { set_fullscreen(win, fs, true); });
-        run("fullscreen_off", false, [&] { set_fullscreen(win, fs, false); });
+        run("fullscreen_on", false, [&] { set_fullscreen(win, fs, true); },
+            [&] { return glfwGetWindowMonitor(win) != nullptr; }, "fullscreen monitor");
+        run("fullscreen_off", false, [&] { set_fullscreen(win, fs, false); },
+            [&] { return glfwGetWindowMonitor(win) == nullptr; }, "windowed monitor");
     }
     for (int i = 0; i < 3; ++i) {
-        run("iconify", true, [&] { glfwIconifyWindow(win); });
-        run("restore", false, [&] { glfwRestoreWindow(win); });
+        run("iconify", true, [&] { glfwIconifyWindow(win); },
+            [&] { return glfwGetWindowAttrib(win, GLFW_ICONIFIED) == 1; }, "iconified state");
+        run("restore", false, [&] { glfwRestoreWindow(win); },
+            [&] { return glfwGetWindowAttrib(win, GLFW_ICONIFIED) == 0; }, "restored state");
     }
 
-    if (g_gl_errors.load() > 0) finish(3);
-    if (pixel_fail > 0) finish(4);
-    std::printf("RESULT: PASS ops=%d gl_errors=0 pixel_fail=0 cgl_lock=%d\n", n, g_cgl_lock ? 1 : 0);
-    std::fflush(stdout);
+    // Leave nothing stranded: windowed and not iconified.
+    begin_phase(n, "cleanup", 8000, 0);
+    locked_op([&] {
+        if (glfwGetWindowMonitor(win) != nullptr) set_fullscreen(win, fs, false);
+        if (glfwGetWindowAttrib(win, GLFW_ICONIFIED)) glfwRestoreWindow(win);
+    });
+    pump_ms(300);
+
+    // Bounded exit: join within 3 s or the watchdog calls it a hang.
+    begin_phase(n, "exit-join", 3000, 0);
     g_quit = true;
-    return 0;
+    rt.join();
+    g_phase_limit_ms.store(0);
+    g_wd_stop = true;
+
+    int code = 0;
+    if (g_gl_errors.load() > 0) code = 3;
+    else if (pixel_fail > 0) code = 4;
+    if (code)
+        std::printf("RESULT: FAIL code=%d ops=%d gl_errors=%ld pixel_fail=%d cgl_lock=%d\n",
+                    code, n, g_gl_errors.load(), pixel_fail, g_cgl_lock ? 1 : 0);
+    else
+        std::printf("RESULT: PASS ops=%d gl_errors=0 pixel_fail=0 cgl_lock=%d\n", n,
+                    g_cgl_lock ? 1 : 0);
+    std::fflush(stdout);
+    return code;
 }
 
 }  // namespace
@@ -282,6 +366,7 @@ int main(int argc, char** argv) {
 
     glfwInitHint(GLFW_COCOA_CHDIR_RESOURCES, GLFW_FALSE);
     if (!glfwInit()) return 1;
+    if (auto_mode) glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -301,8 +386,7 @@ int main(int argc, char** argv) {
     std::thread rt(render_thread, win);
 
     if (auto_mode) {
-        int rc = run_auto(win);
-        rt.join();
+        int rc = run_auto(win, rt);
         glfwDestroyWindow(win);
         glfwTerminate();
         return rc;

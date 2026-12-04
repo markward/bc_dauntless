@@ -80,7 +80,7 @@ None are in settings or Developer Options.
 - `DAUNTLESS_FIXED_CLOCK_STEP`: fixed render clock step, for A/B captures.
 - `DAUNTLESS_RENDER_CHECKSUM`: packet checksum counts (see `frame-profiler.md`).
 - `DAUNTLESS_RENDER_TEST_DELAY_MS`, `_THROW_AT`, `_THROW_AFTER`, `_START_FAIL`, `_RESIZE_AT`: fault and timing injection for `tests/host/test_render_thread*.py`.
-- `DAUNTLESS_RENDER_TEST_WINDOW_OPS=<p>`: every p publishes, before `poll_events`, run the next window op of a cycle (grow, shrink, move, fullscreen on, off, iconify, restore), logged `[render-test] window op <n>: <name>`. Headless skips fullscreen and iconify/restore (logged `skipped (headless)`).
+- `DAUNTLESS_RENDER_TEST_WINDOW_OPS=<p>`: every p publishes, before `poll_events`, run the next window op of a cycle (grow, shrink, move, fullscreen on, off, iconify, restore), logged `[render-test] window op <n>: <name>`. Headless skips fullscreen and iconify/restore (logged `skipped (headless)`). Grow, shrink and move are skipped while fullscreen (`skipped (fullscreen)`), move alternates direction, and the end of each cycle returns the window to the fullscreen state it began in. Restore waits (up to 300 publishes, logged `deferred`, then `gave up`) until the window reads iconified, so use a period of at least ~10 publishes (a macOS minimise animation is ~0.3 s).
 - `DAUNTLESS_RENDER_TEST_SWAP=<frames>:<mod>[,<mod>...]`: `engine/host_loop.py run()` calls the controller's `swap_mission(<next mod>)` every `<frames>` frames, cycling the list (the dev mission picker's call), logged `[render-test] swap -> <mod>`. A malformed value warns once and is ignored.
 - `DAUNTLESS_GL_MP_ENGINE=0`: Apple's multithreaded GL engine off (existing).
 

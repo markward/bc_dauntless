@@ -349,6 +349,9 @@ def test_window_ops_cycle_headless(threaded_env, tmp_path):
     assert any(l.endswith(": move") for l in ops), ops
     for name in ("fullscreen on", "fullscreen off", "iconify", "restore"):
         assert any(("%s skipped (headless)" % name) in l for l in ops), (name, ops)
+    # The op counter resets per init and counts up by one per logged op.
+    nums = [int(l.split("window op ")[1].split(":")[0]) for l in ops]
+    assert nums == list(range(1, len(nums) + 1)), nums
     from PIL import Image
     img = Image.open(png).convert("RGB")
     assert any(lo != hi for lo, hi in img.getextrema()), "last frame is blank"

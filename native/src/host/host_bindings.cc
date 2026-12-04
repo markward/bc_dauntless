@@ -317,6 +317,10 @@ static int g_publish_count = 0;
 static int g_test_window_ops = 0;
 static int g_window_ops_tick = 0;
 static int g_window_ops_next = 0;
+static int g_window_ops_number = 0;        // op log counter, wraps
+static int g_window_ops_restore_wait = 0;  // publishes the restore op has waited
+static int g_window_ops_move_dir = 1;      // move alternates +/-
+static bool g_window_ops_start_fs = false; // fullscreen state at cycle start
 // Test-only: the most packets still
 // in flight on the render thread that any reset_frame_state() since init()
 // found when it began clearing state, after its drain. Must be 0;
@@ -1597,6 +1601,10 @@ void init(int width, int height, const std::string& title) {
         g_test_window_ops = w != nullptr ? std::atoi(w) : 0;
         g_window_ops_tick = 0;
         g_window_ops_next = 0;
+        g_window_ops_number = 0;
+        g_window_ops_restore_wait = 0;
+        g_window_ops_move_dir = 1;
+        g_window_ops_start_fs = false;
     }
     // DAUNTLESS_RENDER_CHECKSUM, once, before the render thread starts.
     dauntless::host::configure_packet_checksum_from_env();
@@ -1998,18 +2006,29 @@ void publish() {
                 "grow", "shrink", "move", "fullscreen on", "fullscreen off",
                 "iconify", "restore"};
             const int op = g_window_ops_next;
-            g_window_ops_next = (g_window_ops_next + 1) % 7;
-            static int s_op_number = 0;
-            s_op_number = s_op_number % 1000000 + 1;
             const bool headless = std::getenv("OPEN_STBC_HOST_HEADLESS") != nullptr;
             GLFWwindow* gw = g_window->native_handle();
+            bool advance = true;
+            auto log_op = [&](const char* suffix) {
+                g_window_ops_number = g_window_ops_number % 1000000 + 1;
+                std::fprintf(stderr, "[render-test] window op %d: %s%s\n",
+                             g_window_ops_number, kNames[op], suffix);
+            };
+            if (op == 0) g_window_ops_start_fs = g_window->is_fullscreen();
             if (headless && op >= 3) {
-                std::fprintf(stderr,
-                             "[render-test] window op %d: %s skipped (headless)\n",
-                             s_op_number, kNames[op]);
+                log_op(" skipped (headless)");
+            } else if (op <= 2 && g_window->is_fullscreen()) {
+                // A resize or move of a fullscreen window changes the display mode.
+                log_op(" skipped (fullscreen)");
+            } else if (op == 6 && glfwGetWindowAttrib(gw, GLFW_ICONIFIED) == 0
+                       && g_window_ops_restore_wait < 300) {
+                // Restore only works once the iconify animation has landed.
+                if (g_window_ops_restore_wait++ == 0) log_op(" deferred");
+                advance = false;
+                g_window_ops_tick = g_test_window_ops - 1;   // retry next publish
             } else {
-                std::fprintf(stderr, "[render-test] window op %d: %s\n",
-                             s_op_number, kNames[op]);
+                if (op == 6 && g_window_ops_restore_wait >= 300) log_op(" gave up");
+                else log_op("");
                 int ww = 0, wh = 0;
                 g_window->window_size(&ww, &wh);
                 switch (op) {
@@ -2026,7 +2045,9 @@ void publish() {
                     {
                         int px = 0, py = 0;
                         glfwGetWindowPos(gw, &px, &py);
-                        glfwSetWindowPos(gw, px + 24, py + 16);
+                        glfwSetWindowPos(gw, px + 24 * g_window_ops_move_dir,
+                                         py + 16 * g_window_ops_move_dir);
+                        g_window_ops_move_dir = -g_window_ops_move_dir;
                     }
                     break;
                 case 3:
@@ -2043,9 +2064,18 @@ void publish() {
                     break;
                 case 6:  // CGL-LOCK POINT: as the iconify above.
                     glfwRestoreWindow(gw);
+                    g_window_ops_restore_wait = 0;
+                    // End of the cycle: leave the window as the cycle found it.
+                    if (g_window->is_fullscreen() != g_window_ops_start_fs) {
+                        // CGL-LOCK POINT: Window::set_fullscreen, as op 3/4.
+                        g_window->set_fullscreen(g_window_ops_start_fs);
+                        if (g_swap_interval >= 0)
+                            g_frame_requests.swap_interval = g_swap_interval;
+                    }
                     break;
                 }
             }
+            if (advance) g_window_ops_next = (g_window_ops_next + 1) % 7;
         }
         // CGL-LOCK POINT: macOS may need CGLLockContext held over
         // poll_events here, paired with the render thread's draw-and-swap
