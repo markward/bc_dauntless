@@ -315,7 +315,24 @@ The build may be broken between stages 1 and 3 (Mark's ruling). Commit at every 
 
 ### Stage 0a spike (plan Task 0)
 
-The spike is built: `native/tools/render_thread_spike/`, behind `DAUNTLESS_BUILD_SPIKES`. **Mark's run is pending.** The verdict (plain vs `--cgl-lock`) goes here before Task 9 starts.
+The spike is built: `native/tools/render_thread_spike/`, behind `DAUNTLESS_BUILD_SPIKES`.
+
+**Verdict (2026-12-04): the CGL lock is needed.** Batch `~/Documents/dauntless-perf/rt-spike-batch-20261204-1412` (`SUMMARY.txt`): `--auto --no-fullscreen --repeat 3`, 10 runs a side, alternating, with the displays asleep (so no full-screen ops).
+
+- **No lock:** 10 of 10 runs FAIL, with 50 pixel mismatches (2 to 8 a run). Every one is a **grow** to 1280x800: 50 of the 150 grows, about 1 in 3. The centre read black, so the context was still drawing to the old, smaller surface at least 5 frames after the grow. Moves and iconify/restore: 0 failures.
+- **Lock** (then: main's whole poll and the render thread's whole draw): 10 of 10 PASS, 0 mismatches.
+- GL errors: 0 on both sides. Hangs: none.
+
+**What was missing was the render side.** A sampled stack (2026-12-04, macOS 26.6) shows `-[NSOpenGLContext update]` already takes the lock on main by itself (`update` -> `-[NSOpenGLContext lock]` -> `CGLLockContext`). So in the no-lock runs main was locked and the render thread was not.
+
+**The design (built):** narrow on main, the whole draw on the render thread. The lock is always on, with no switch.
+
+- **Render thread:** `render_side_draw` holds `renderer::GlContextLock` over the drain, `render_packet`, the CEF release and the swap, for the threaded and the inline path. The idle and exit GPU-queue drains take it too.
+- **Main:** the vendored GLFW holds it around its four `update` calls (`native/third_party/glfw/PATCHES.md`). It is not held over `glfwPollEvents`, which would make each main frame wait for the draw and swap.
+- **Recursion:** the lock is recursive on one thread, so GLFW's lock can nest around AppKit's. `gl_context_lock_test` pins this.
+- **Docs:** `docs/reference/engine/render-thread.md`, "CGL lock".
+
+The spike's `--cgl-lock` now means this design: the render side locks, and main locks nothing itself. Its re-check, `--auto --no-fullscreen --repeat 3 --cgl-lock`, is the controller's to run.
 
 ### Stage 4 checkpoint (plan Task 8), 2026-12-03
 
@@ -382,7 +399,7 @@ Perf register C-700..C-709 and SIG-262. Release, headless, muted, 1,500 frames, 
   - Check that the picture doesn't freeze for longer than it does today, and that `hand_over` resumes cleanly afterwards.
 - **Driver behaviour with the GL context current on a second thread.** Both Windows and Linux/Mesa: context unbind/rebind at `RenderThread` start and stop, `wglMakeCurrent` and `glXMakeCurrent` from the render thread, and swap from a non-main thread.
 - **Swap interval.** `set_fullscreen`'s swap interval goes through a packet request. Check it takes effect on the render thread on each driver.
-- **Lock points.** The `CGL-LOCK POINT` markers are macOS-only. Decide whether Windows or Linux need any lock around a resize.
+- **Lock points.** The CGL lock is macOS-only (`renderer::GlContextLock` is a no-op elsewhere; `render-thread.md` "CGL lock"). Decide whether Windows or Linux need any lock around a resize.
 - **Tests to run on Linux:** the Task 0 spike (`DAUNTLESS_BUILD_SPIKES=ON`), and `tests/host/test_render_thread.py` (the platform smoke test, spec decision 4).
 - **CI:** none exists yet. When it does, run the render-thread tests threaded.
 

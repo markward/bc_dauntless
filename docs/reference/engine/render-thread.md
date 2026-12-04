@@ -66,6 +66,7 @@ swap. The stress test's 19 real swaps were clean (spec §6.10, §11).
 ## Rules
 
 - Never call GL outside `render_frame.cc`'s call tree. Use `gpu_queue()`, `render_call` or `render_post`.
+- GL on the render thread runs under the CGL lock (see "CGL lock"). A new place that issues GL outside `render_side_draw` and the GPU-queue drains takes `renderer::GlContextLock`.
 - Never read a host global from draw code; the packet is its only input.
 - Python-read state is computed in `prepare_frame`, never in the draw.
 - GLFW key, cursor and window reads stay on main.
@@ -86,12 +87,48 @@ None are in settings or Developer Options.
 
 ## CGL lock
 
-Not taken anywhere yet: macOS may need `CGLLockContext` where main and the
-render thread both touch the context. Pending the spike's verdict (spec §11,
-stage 0a). The lock points are marked `CGL-LOCK POINT` in `window.cc`
-(fullscreen and windowed `glfwSetWindowMonitor`), `host_bindings.cc`
-(`poll_events`, the test resize and the `WINDOW_OPS` cycle: size, move, fullscreen, iconify, restore) and `render_thread.cc` (the draw,
-CEF release and swap, paired with `poll_events`).
+macOS only, always on (no switch). Apple's rule for a context used from two
+threads: hold `CGLLockContext` around `[NSOpenGLContext update]` and around
+drawing and flushing. Without it, the spike (spec §11, stage 0a) saw about 1
+window grow in 3 leave the context drawing to the old, smaller surface for
+several frames.
+
+**Render thread: the whole draw.** `render_side_draw` (`publish.cc`) holds
+`renderer::GlContextLock` (`renderer/gl_context_lock.h`, a no-op off Apple)
+over steps 3-6: the GPU-queue drain, `render_packet`, the CEF release and the
+swap. The idle drain while waiting for a packet and the exit drain take it
+too, since uploads and frees are GL. The inline path goes through the same
+`render_side_draw`, so it locks alike (uncontended: main draws and updates on
+one thread). The context comes from `Window::cgl_context()`.
+
+**Main: only where `update` is called, never over the poll.**
+`[NSOpenGLContext update]` runs on main from GLFW's Cocoa delegate
+(`windowDidResize`, `windowDidMove`, `updateLayer`,
+`applicationDidChangeScreenParameters`). The vendored GLFW holds the lock
+around each call (`native/third_party/glfw/PATCHES.md`). Every main-side window
+op (`poll_events`, `Window::set_fullscreen`, the test resize and the
+`WINDOW_OPS` cycle) reaches the context only through those calls, so none of
+them takes the lock itself; their comments say so. On macOS 26,
+`-[NSOpenGLContext update]` takes the same lock again internally (a sampled
+stack: `update` -> `-[NSOpenGLContext lock]` -> `CGLLockContext`).
+
+Why narrow: a lock held over the whole `glfwPollEvents` would make every main
+frame wait for the render thread's draw and swap, up to a frame under vsync,
+which throws away the overlap the render thread is for. Narrow, main waits
+only when an update fires (a resize, move or full-screen change).
+
+**Recursion.** The CGL lock is recursive on one thread, so GLFW's lock nesting
+around AppKit's is safe. Nothing else nests it: no code under the render
+thread's lock reaches GLFW's `update`. `native/tests/renderer/gl_context_lock_test.cc`
+pins the recursion, mutual exclusion across threads, and that a resize or a
+move on main waits while another thread holds the lock.
+
+**Outside the lock** on the render thread: the frame profiler's GPU-timer
+queries around the packet wait (`DAUNTLESS_PROFILE_GPU=1` only) and the timer's
+begin/end-frame query reads. They do not touch the drawable.
+
+The spike's `--cgl-lock` mode is this design: the render thread locks its
+draw and swap, main locks nothing itself.
 
 ## Tools and tests
 
