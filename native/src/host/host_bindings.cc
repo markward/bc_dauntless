@@ -1993,9 +1993,9 @@ void publish() {
         // undefined).
         if (g_test_resize_at > 0 && g_publish_count < g_test_resize_at
             && ++g_publish_count == g_test_resize_at) {
-            // CGL-LOCK POINT: macOS may need CGLLockContext here; a resize
-            // on main updates the render thread's context (GLFW's
-            // windowDidResize). See docs/reference/engine/render-thread.md.
+            // CGL lock: none here. The resize reaches the render thread's
+            // context only through GLFW's windowDidResize -> [NSOpenGLContext
+            // update], which takes the lock (render-thread.md "CGL lock").
             int ww = 0, wh = 0;
             g_window->window_size(&ww, &wh);
             glfwSetWindowSize(g_window->native_handle(), ww + 64, wh + 36);
@@ -2032,16 +2032,15 @@ void publish() {
                 int ww = 0, wh = 0;
                 g_window->window_size(&ww, &wh);
                 switch (op) {
-                case 0:  // CGL-LOCK POINT: macOS may need CGLLockContext here; a resize
-                         // on main updates the render thread's context (GLFW's
-                         // windowDidResize). See docs/reference/engine/render-thread.md.
+                case 0:  // CGL lock: none here; taken inside GLFW's update
+                         // (windowDidResize), see render-thread.md "CGL lock".
                     glfwSetWindowSize(gw, ww + 64, wh + 36);
                     break;
-                case 1:  // CGL-LOCK POINT: as the grow above.
+                case 1:  // CGL lock: as the grow above.
                     glfwSetWindowSize(gw, ww > 128 ? ww - 64 : ww,
                                       wh > 72 ? wh - 36 : wh);
                     break;
-                case 2:  // CGL-LOCK POINT: a move updates the context's surface too.
+                case 2:  // CGL lock: inside GLFW's update (windowDidMove).
                     {
                         int px = 0, py = 0;
                         glfwGetWindowPos(gw, &px, &py);
@@ -2052,22 +2051,24 @@ void publish() {
                     break;
                 case 3:
                 case 4:
-                    // CGL-LOCK POINT: Window::set_fullscreen (glfwSetWindowMonitor),
-                    // the same path the set_fullscreen binding takes, with the
-                    // swap interval re-applied through the next packet.
+                    // Window::set_fullscreen (glfwSetWindowMonitor), the same
+                    // path the set_fullscreen binding takes, with the swap
+                    // interval re-applied through the next packet. CGL lock:
+                    // inside GLFW's update, as the grow.
                     g_window->set_fullscreen(op == 3);
                     if (g_swap_interval >= 0)
                         g_frame_requests.swap_interval = g_swap_interval;
                     break;
-                case 5:  // CGL-LOCK POINT: iconify changes the surface's visibility.
+                case 5:  // CGL lock: none here; the surface update this causes
+                         // goes through GLFW's update (updateLayer), which takes it.
                     glfwIconifyWindow(gw);
                     break;
-                case 6:  // CGL-LOCK POINT: as the iconify above.
+                case 6:  // CGL lock: as the iconify above.
                     glfwRestoreWindow(gw);
                     g_window_ops_restore_wait = 0;
                     // End of the cycle: leave the window as the cycle found it.
                     if (g_window->is_fullscreen() != g_window_ops_start_fs) {
-                        // CGL-LOCK POINT: Window::set_fullscreen, as op 3/4.
+                        // Window::set_fullscreen, as op 3/4.
                         g_window->set_fullscreen(g_window_ops_start_fs);
                         if (g_swap_interval >= 0)
                             g_frame_requests.swap_interval = g_swap_interval;
@@ -2077,10 +2078,10 @@ void publish() {
             }
             if (advance) g_window_ops_next = (g_window_ops_next + 1) % 7;
         }
-        // CGL-LOCK POINT: macOS may need CGLLockContext held over
-        // poll_events here, paired with the render thread's draw-and-swap
-        // (render_thread.cc). It delivers resizes (windowDidResize ->
-        // [NSOpenGLContext update]). See docs/reference/engine/render-thread.md.
+        // CGL lock: not held over the poll. The events it delivers reach the
+        // render thread's context only through GLFW's [NSOpenGLContext
+        // update], which takes the lock itself, so main waits for the draw
+        // only when an update fires (render-thread.md "CGL lock").
         g_window->poll_events();
     }
     {
