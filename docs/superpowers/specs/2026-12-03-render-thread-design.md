@@ -317,23 +317,59 @@ The build may be broken between stages 1 and 3 (Mark's ruling). Commit at every 
 
 The spike is built: `native/tools/render_thread_spike/`, behind `DAUNTLESS_BUILD_SPIKES`.
 
-**Verdict (2026-12-04): the CGL lock is needed.** Batch `~/Documents/dauntless-perf/rt-spike-batch-20261204-1412` (`SUMMARY.txt`): `--auto --no-fullscreen --repeat 3`, 10 runs a side, alternating, with the displays asleep (so no full-screen ops).
+**Verdict (2026-12-04, corrected).**
+- The render thread takes the CGL lock over its draw. That is Apple's contract, not a fix for a stale surface.
+- Main takes no lock of its own.
+- The only effect the spike saw is a one-frame size race during a resize.
+- Four runs, in order, all in `~/Documents/dauntless-perf/`.
 
-- **No lock:** 10 of 10 runs FAIL, with 50 pixel mismatches (2 to 8 a run). Every one is a **grow** to 1280x800: 50 of the 150 grows, about 1 in 3. The centre read black, so the context was still drawing to the old, smaller surface at least 5 frames after the grow. Moves and iconify/restore: 0 failures.
-- **Lock** (then: main's whole poll and the render thread's whole draw): 10 of 10 PASS, 0 mismatches.
-- GL errors: 0 on both sides. Hangs: none.
+1. **`rt-spike-batch-20261204-1412`.** Setup: `--auto --no-fullscreen --repeat 3`, 10 runs a side, alternating.
+   - No lock: 10 of 10 FAIL, 50 mismatches. Lock (main's ops and poll, plus the render thread's draw): 10 of 10 PASS. GL errors: 0. Hangs: none.
+   - First reading (wrong): grows to 1280x800 left the context on a stale surface. The mismatch line printed the size the *frame* used, which made it look like a grow.
+   - Later logging shows the failing ops are the even-numbered ones, which are **shrinks** to 640x480.
+2. **`rt-spike-recheck-20261204-1439`.** The narrow design: the render thread locks its draw, and main relies on AppKit's lock inside `update`.
+   - Narrow: 8 of 10 FAIL, 14 mismatches. No-lock controls: 5 of 5 FAIL, 34 mismatches.
+   - A sampled stack (macOS 26.6) shows `-[NSOpenGLContext update]` takes the lock itself: `update` -> `-[NSOpenGLContext lock]` -> `CGLLockContext`.
+3. **`rt-spike-matrix-20261204-1448`.** Runs `--main-lock=none|ops|poll|both` against `--render-lock=none|draw|swap`, 5 runs each:
 
-**What was missing was the render side.** A sampled stack (2026-12-04, macOS 26.6) shows `-[NSOpenGLContext update]` already takes the lock on main by itself (`update` -> `-[NSOpenGLContext lock]` -> `CGLLockContext`). So in the no-lock runs main was locked and the render thread was not.
+   | main / render lock | runs failed (of 5) | mismatches |
+   |---|---|---|
+   | ops/draw | 0 | 0 |
+   | ops/swap | 0 | 0 |
+   | both/draw | 0 | 0 |
+   | both/swap | 0 | 0 |
+   | none/draw | 3 | 5 |
+   | poll/draw | 3 | 5 |
+   | poll/swap | 5 | 13 |
+   | none/none | 5 | 12 |
 
-**The design (built):** narrow on main, the whole draw on the render thread. The lock is always on, with no switch.
+   Locking main's **ops** is what hides the mismatches.
+4. **`rt-spike-snapback-1506`.** No lock, 2 runs, 8 mismatches, with size logging. Findings:
+   - Grows settle at 1280x800 and pass.
+   - Every mismatch is a shrink: `frame_used=1280x800`, `g_fb_at_readback=640x480`, `drawable_probe=640x480`, the callback 0 frames ago.
 
-- **Render thread:** `render_side_draw` holds `renderer::GlContextLock` over the drain, `render_packet`, the CEF release and the swap, for the threaded and the inline path. The idle and exit GPU-queue drains take it too.
-- **Main:** no lock of its own. AppKit's `-[NSOpenGLContext update]`, which GLFW's delegate calls, takes it (observed on macOS 26.6, the sampled stack above), so main waits for the draw only when an update fires. GLFW is not patched: a patch was built, then dropped, because no test could tell it from its absence. Nothing is held over `glfwPollEvents`, which would make each main frame wait for the draw and swap.
-- **If a future macOS stopped locking inside `update`:** `gl_context_lock_test`'s resize/move tests would fail, and so would the spike's `--cgl-lock` batch: `./build/native/tools/render_thread_spike/render_thread_spike --auto --no-fullscreen --repeat 3 --cgl-lock` (with `-DDAUNTLESS_BUILD_SPIKES=ON`).
-- **Recursion:** the lock is recursive on one thread; nothing nests it. `gl_context_lock_test` pins this.
-- **Docs:** `docs/reference/engine/render-thread.md`, "CGL lock".
+**The reading: a one-frame race in the size variable, not a stale surface.**
+- With the displays asleep, the swap does not block, so the render thread runs uncapped at thousands of frames a second.
+- A resize op is one synchronous `[NSWindow setFrame:display:]` on main, about 1 ms, and the framebuffer-size callback fires inside it.
+- So a frame that begins before the op, reading the old size, finishes after it. It draws at the old 1280x800 into the new, smaller 640x480 surface, and the centre reads black.
+- The next frame is correct, and nothing persists.
+- Locking the ops stops a frame from straddling one, which is why `ops/*` passes.
 
-The spike's `--cgl-lock` now means this design: the render side locks, and main locks nothing itself. Its re-check, `--auto --no-fullscreen --repeat 3 --cgl-lock`, is the controller's to run.
+**Rulings (2026-12-04):**
+- **(a) Keep the render-side lock.** It is Apple's documented contract for a context used from two threads: AppKit takes the lock inside `update` on main, which only protects anything if the render thread takes it too. Built: `render_side_draw` holds `renderer::GlContextLock` over the drain, `render_packet`, the CEF release and the swap, on the threaded and the inline path. The idle and exit GPU-queue drains, and the profiler's GPU-timer GL, take it in short holds. It is never held across the packet wait.
+- **(b) No main-side lock.** The only effect observed is a one-frame mis-scale during an active resize, which Mark judges in Monday's live drag test. GLFW is not patched: a patch around `update` was built and then dropped, since AppKit already locks there.
+
+**Follow-up.**
+- If Monday's live drag shows a visible glitch, lock main's window ops and its poll (matrix `both/*`: 0 failures), at the cost of main waiting on the draw.
+- The poll is needed as well as the ops because a mouse drag resizes from AppKit's live-resize loop inside `glfwPollEvents`, where there is no op call to wrap.
+
+**Still unverified:** every spike run so far had the displays asleep. That leaves two gaps:
+- the full-screen ops never ran (`--no-fullscreen`; GLFW lists no monitor);
+- the vsync-paced behaviour (a swap that blocks, a render thread at the display rate) was never seen.
+
+**Recursion.** The CGL lock is recursive on one thread, and nothing nests it. `gl_context_lock_test` pins both the recursion and that a resize or move on main waits while another thread holds the lock.
+
+**Docs:** `docs/reference/engine/render-thread.md`, "CGL lock".
 
 ### Stage 4 checkpoint (plan Task 8), 2026-12-03
 

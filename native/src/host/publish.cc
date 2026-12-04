@@ -94,10 +94,11 @@ void render_side_draw(RenderContext& ctx, const renderer::FramePacket& pkt,
                       const std::function<void()>& release,
                       const std::function<void()>& before_draw) {
     // The CGL lock (macOS; render-thread.md "CGL lock") over the whole draw:
-    // the drain, render_packet, the CEF release and the swap. Main's
-    // [NSOpenGLContext update] (a resize, move or full-screen change) waits
-    // for it, so the surface never changes under a draw or a flush. Taken
-    // before the "render" scope, so the scope's GPU query is inside it too.
+    // the drain, render_packet, the CEF release and the swap. Apple's
+    // contract for a context used from two threads: AppKit takes this lock
+    // inside [NSOpenGLContext update] on main, which serialises nothing
+    // unless the drawer takes it too. Taken before the "render" scope, so
+    // the scope's GPU query is inside it too.
     // Inline the same: uncontended (main draws and updates on one thread).
     renderer::GlContextLock cgl(cgl_context_of(ctx));
     DAUNTLESS_FRAME_SCOPE("render");

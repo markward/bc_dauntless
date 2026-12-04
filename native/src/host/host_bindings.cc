@@ -1993,9 +1993,9 @@ void publish() {
         // undefined).
         if (g_test_resize_at > 0 && g_publish_count < g_test_resize_at
             && ++g_publish_count == g_test_resize_at) {
-            // CGL lock: none here. The resize reaches the render thread's
-            // context only through GLFW's windowDidResize -> [NSOpenGLContext
-            // update], which AppKit locks itself (render-thread.md "CGL lock").
+            // CGL lock: none on main (ruled 2026-12-04). AppKit locks inside
+            // [NSOpenGLContext update]; a render frame straddling this resize
+            // may draw once at the old size (render-thread.md "CGL lock").
             int ww = 0, wh = 0;
             g_window->window_size(&ww, &wh);
             glfwSetWindowSize(g_window->native_handle(), ww + 64, wh + 36);
@@ -2032,15 +2032,15 @@ void publish() {
                 int ww = 0, wh = 0;
                 g_window->window_size(&ww, &wh);
                 switch (op) {
-                case 0:  // CGL lock: none here; AppKit's update takes it
-                         // (windowDidResize), see render-thread.md "CGL lock".
+                case 0:  // CGL lock: none on main, as the test resize above
+                         // (render-thread.md "CGL lock").
                     glfwSetWindowSize(gw, ww + 64, wh + 36);
                     break;
                 case 1:  // CGL lock: as the grow above.
                     glfwSetWindowSize(gw, ww > 128 ? ww - 64 : ww,
                                       wh > 72 ? wh - 36 : wh);
                     break;
-                case 2:  // CGL lock: AppKit's update takes it (windowDidMove).
+                case 2:  // CGL lock: none on main, as the grow.
                     {
                         int px = 0, py = 0;
                         glfwGetWindowPos(gw, &px, &py);
@@ -2054,13 +2054,12 @@ void publish() {
                     // Window::set_fullscreen (glfwSetWindowMonitor), the same
                     // path the set_fullscreen binding takes, with the swap
                     // interval re-applied through the next packet. CGL lock:
-                    // AppKit's update takes it, as the grow.
+                    // none on main, as the grow.
                     g_window->set_fullscreen(op == 3);
                     if (g_swap_interval >= 0)
                         g_frame_requests.swap_interval = g_swap_interval;
                     break;
-                case 5:  // CGL lock: none here; the surface update this causes
-                         // goes through AppKit's update (updateLayer), which takes it.
+                case 5:  // CGL lock: none on main, as the grow.
                     glfwIconifyWindow(gw);
                     break;
                 case 6:  // CGL lock: as the iconify above.
@@ -2078,11 +2077,11 @@ void publish() {
             }
             if (advance) g_window_ops_next = (g_window_ops_next + 1) % 7;
         }
-        // CGL lock: not held over the poll. The events it delivers reach the
-        // render thread's context only through GLFW's call to AppKit's
-        // [NSOpenGLContext update], which takes the lock itself (observed on
-        // macOS 26.6), so main waits for the draw
-        // only when an update fires (render-thread.md "CGL lock").
+        // CGL lock: not held over the poll (ruled 2026-12-04), so main waits
+        // for the draw only inside AppKit's [NSOpenGLContext update], which
+        // takes it itself. A mouse-drag resize runs in here; whether its
+        // one-frame size race shows is Monday's live check
+        // (render-thread.md "CGL lock").
         g_window->poll_events();
     }
     {
