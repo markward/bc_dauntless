@@ -30,9 +30,6 @@
 
 #include <sys/param.h> // For MAXPATHLEN
 
-// dauntless patch: CGL lock around update (render thread)
-#include <OpenGL/OpenGL.h>
-
 // Needed for _NSGetProgname
 #include <crt_externs.h>
 
@@ -415,13 +412,7 @@ static GLFWbool initializeTIS(void)
     for (_GLFWwindow* window = _glfw.windowListHead;  window;  window = window->next)
     {
         if (window->context.client != GLFW_NO_API)
-        {
-            // dauntless patch: CGL lock around update (render thread)
-            CGLContextObj cgl = [window->context.nsgl.object CGLContextObj];
-            if (cgl) CGLLockContext(cgl);
             [window->context.nsgl.object update];
-            if (cgl) CGLUnlockContext(cgl);
-        }
     }
 
     _glfwPollMonitorsCocoa();

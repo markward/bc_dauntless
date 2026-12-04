@@ -88,7 +88,6 @@ mouse input.
 - License: zlib/libpng
 - License text: `licenses/GLFW-LICENSE.txt`
   (`native/third_party/glfw/LICENSE.md`)
-- Local patches: `native/third_party/glfw/PATCHES.md`
 
 ### GLAD
 
