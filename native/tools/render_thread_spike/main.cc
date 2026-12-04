@@ -1,5 +1,9 @@
 // Throwaway spike: GL context drawn on a second thread while main polls events.
 // Usage: render_thread_spike [--cgl-lock] [--auto [--no-fullscreen] [--repeat <k>]]
+// --cgl-lock is the game's design (docs/reference/engine/render-thread.md, "CGL
+// lock"): the render thread holds the CGL lock over its whole draw and swap;
+// main takes none itself, because GLFW's [NSOpenGLContext update] takes it
+// (native/third_party/glfw/PATCHES.md). Without it, only main's side is locked.
 // --no-fullscreen skips the fullscreen pairs and the up-front monitor check (for
 // runs with sleeping displays); --repeat <k> runs the resize section k times.
 // --auto runs a scripted window-op sequence from main and exits with a verdict
@@ -30,10 +34,7 @@ std::atomic<long> g_gl_errors{0};
 // Pixel check handshake: main sets req=1; render thread reads the back buffer
 // before swapping and answers res=1 (ok) or 2 (mismatch).
 std::atomic<int> g_px_req{0}, g_px_res{0};
-bool g_cgl_lock = false;
-#ifdef __APPLE__
-std::atomic<CGLContextObj> g_cgl{nullptr};
-#endif
+bool g_cgl_lock = false;   // the render thread's side; main's is inside GLFW
 
 void fb_cb(GLFWwindow*, int w, int h) {
     g_fb_w.store(w);
@@ -73,7 +74,6 @@ void render_thread(GLFWwindow* win) {
         std::fprintf(stderr, "[gl] multithreaded engine: %s (%d)\n",
                      err == kCGLNoError ? "on" : "failed", (int)err);
     }
-    g_cgl.store(cgl);
 #endif
     glfwSwapInterval(1);
 
@@ -143,7 +143,7 @@ struct FsState {
     int sx = 0, sy = 0, sw = 800, sh = 600;
 };
 
-// Shared by the F key and --auto. Caller holds the CGL lock if requested.
+// Shared by the F key and --auto. No CGL lock here: GLFW's update takes it.
 void set_fullscreen(GLFWwindow* win, FsState& st, bool on) {
     if (on == st.fullscreen) return;
     if (on) {
@@ -160,37 +160,19 @@ void set_fullscreen(GLFWwindow* win, FsState& st, bool on) {
     st.fullscreen = on;
 }
 
-void poll_locked(bool cgl_lock) {
-#ifdef __APPLE__
-    CGLContextObj cgl = g_cgl.load();
-    if (cgl_lock && cgl) CGLLockContext(cgl);
-#endif
+// Main's poll. No CGL lock around it, as in the game: the events reach the
+// context only through GLFW's update, which takes the lock itself.
+void poll() {
     glfwPollEvents();
-#ifdef __APPLE__
-    if (cgl_lock && cgl) CGLUnlockContext(cgl);
-#endif
     g_main_frames.fetch_add(1);
 }
 
 void pump_ms(int ms) {
     auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (std::chrono::steady_clock::now() < end) {
-        poll_locked(g_cgl_lock);
+        poll();
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-}
-
-// Runs one op with the CGL lock held (when requested), as the F key does.
-template <class F>
-void locked_op(F&& f) {
-#ifdef __APPLE__
-    CGLContextObj cgl = g_cgl.load();
-    if (g_cgl_lock && cgl) CGLLockContext(cgl);
-#endif
-    f();
-#ifdef __APPLE__
-    if (g_cgl_lock && cgl) CGLUnlockContext(cgl);
-#endif
 }
 
 // ---- watchdog thread -------------------------------------------------------
@@ -251,7 +233,7 @@ template <class P>
 bool wait_state(P&& pred) {
     auto t0 = Clock::now();
     while (!pred()) {
-        poll_locked(g_cgl_lock);
+        poll();
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
         if (Clock::now() - t0 > std::chrono::seconds(5)) return false;
     }
@@ -275,10 +257,10 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
         begin_phase(n, name, limit, need);
         long base = g_render_frames.load();
         auto t0 = Clock::now();
-        locked_op(body);
+        body();
         iconified = to_iconified;
         while (g_render_frames.load() - base < need) {
-            poll_locked(g_cgl_lock);
+            poll();
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         long k = g_render_frames.load() - base;
@@ -293,7 +275,7 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
             g_px_res.store(0);
             g_px_req.store(1);
             while (g_px_res.load() == 0) {
-                poll_locked(g_cgl_lock);
+                poll();
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
             }
             if (g_px_res.load() == 2) {
@@ -332,10 +314,8 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
 
     // Leave nothing stranded: windowed and not iconified.
     begin_phase(n, "cleanup", 8000, 0);
-    locked_op([&] {
-        if (glfwGetWindowMonitor(win) != nullptr) set_fullscreen(win, fs, false);
-        if (glfwGetWindowAttrib(win, GLFW_ICONIFIED)) glfwRestoreWindow(win);
-    });
+    if (glfwGetWindowMonitor(win) != nullptr) set_fullscreen(win, fs, false);
+    if (glfwGetWindowAttrib(win, GLFW_ICONIFIED)) glfwRestoreWindow(win);
     pump_ms(300);
 
     // Bounded exit: join within 3 s or the watchdog calls it a hang.
@@ -417,28 +397,11 @@ int main(int argc, char** argv) {
     long last_render = 0, last_main = 0;
 
     while (!glfwWindowShouldClose(win) && !g_quit.load()) {
-#ifdef __APPLE__
-        CGLContextObj cgl = g_cgl.load();
-        if (g_cgl_lock && cgl) CGLLockContext(cgl);
-#endif
-        glfwPollEvents();
-#ifdef __APPLE__
-        if (g_cgl_lock && cgl) CGLUnlockContext(cgl);
-#endif
-        g_main_frames.fetch_add(1);
+        poll();
 
         if (glfwGetKey(win, GLFW_KEY_ESCAPE) == GLFW_PRESS) break;
         bool f = glfwGetKey(win, GLFW_KEY_F) == GLFW_PRESS;
-        if (f && !f_prev) {
-#ifdef __APPLE__
-            CGLContextObj mcgl = g_cgl.load();
-            if (g_cgl_lock && mcgl) CGLLockContext(mcgl);
-#endif
-            set_fullscreen(win, fs, !fs.fullscreen);
-#ifdef __APPLE__
-            if (g_cgl_lock && mcgl) CGLUnlockContext(mcgl);
-#endif
-        }
+        if (f && !f_prev) set_fullscreen(win, fs, !fs.fullscreen);
         f_prev = f;
 
         auto now = std::chrono::steady_clock::now();
