@@ -25,6 +25,15 @@ outcomes). This file is the working summary for whoever touches the draw path.
 Pacing is **strictly one frame**: main waits in `main.wait_render` until the
 render thread has taken packet N+1, so a packet is never queued behind another.
 
+Between packets the thread waits on the GPU queue's condition variable.
+`hand_over`, `stop` and the profiler requests kick it, so a packet is taken
+at once. The 1 ms `kIdleWait` is only a re-check: a 50 ms backstop measured
+no gain (perf register SIG-265).
+
+The draw of packet N overlaps the start of main's frame N+1. At 128 ships
+that overlap makes both sides slower: main's sim by about 30% a tick, the
+draw by about 35% (SIG-264, SIG-267, issue A-5).
+
 The packet holds `Cow` hull damage and decals, a world snapshot, and
 `shared_ptr` models. The CEF two-buffer handover lives in
 `native/src/ui_cef/cef_paint_buffers.h`.

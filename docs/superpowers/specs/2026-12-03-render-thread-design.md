@@ -426,8 +426,19 @@ Perf register C-700..C-709 and SIG-262. Release, headless, muted, 1,500 frames, 
 
 - **Main is the bound at both sizes.** The CPU cost of the threaded frame, max(main, render), falls about 25% at 128 ships and about 30% at 256.
 - **§8's second criterion** (frame period within 15% of max(main busy, render busy)) needs an uncapped frame. It is checked in Mark's live run, windowed with vsync off.
-- **Finding for B:** at 128 ships, every main-thread row is 15-50% slower per tick with the render thread running (`sim` 3.2 → 4.1-4.4 ms a tick), although the code is identical. This reads as contention from the second busy thread (inferred, not traced). It does not show at 256. Candidates: QoS and core placement of the two threads, shared cache. The net CPU frame still falls.
+- **Finding for B:** at 128 ships, every main-thread row is 15-50% slower per tick with the render thread running (`sim` 3.2 → 4.1-4.4 ms a tick), although the code is identical. This reads as contention from the second busy thread (inferred, not traced). It does not show at 256. Candidates: QoS and core placement of the two threads, shared cache. The net CPU frame still falls. Investigated 2026-12-04: see "Main-thread contention investigation" below (perf register SIG-264..SIG-268, A-5).
 - **`kCGLCEMPEngine`:** off is slower on both threads (main 6.4 / 7.0 ms, render 4.3 ms, at 128). It stays on (§6.12).
+
+### Main-thread contention investigation (2026-12-04)
+
+Perf register C-714..C-765, SIG-264..SIG-268, issue A-5. Release, headless, 128 ships (256 where named), interleaved, two or more runs a side.
+
+- **H0, real or cross-binary?** Real. The same binary, threaded against `DAUNTLESS_RENDER_INLINE=1`: `sim` a tick 4.28 against 3.35 ms (+28%), C++ kernels included (SIG-264).
+- **H1, the 1 ms idle poll:** not the cause. `hand_over`, `stop` and `post_profiler` already kick the condition variable the idle wait sleeps on, so a packet is never held back by the poll. A 50 ms backstop gained nothing (SIG-265). `kIdleWait` stays 1 ms.
+- **H2, QoS:** main is already USER_INTERACTIVE. The render thread at USER_INTERACTIVE draws ≈ 0.4 ms faster at 128, but main does not move outside the noise; BACKGROUND puts the draw on the E-cores (18 ms). No change (SIG-266).
+- **H3, `kCGLCEMPEngine`:** off does not help main and slows the draw; it stays on. **The CGL lock** costs nothing measurable against `72b1c7b38` (SIG-268).
+- **H4, the cause:** the draw overlapping main's sim. With the overlap removed (the draw skipped, or the packet handed over before `cef.pump` so the draw runs in main's pump wait) the slowdown goes: hand-over-first gives main CPU frame 4.48 against 6.22 ms, `sim` a tick 2.94 against 4.25, render busy 2.76 against 3.80 (SIG-267). The probe clock explains ≈ 6-10%; the rest is inferred to be the shared P-cluster (L2, memory bandwidth).
+- **Not committed.** Hand-over-first shows the previous pump's CEF bitmap with this frame's scene (the HUD one frame behind), and it only helps frames with slack. A version that keeps the HUD in step is issue A-5, for Mark to rule on.
 
 ### Windows / Linux consolidation branch: checklist
 
