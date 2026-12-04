@@ -306,8 +306,8 @@ void Window::set_fullscreen(bool on) {
         // CGL lock: none here. glfwSetWindowMonitor resizes the window on
         // main, and it reaches the context the render thread draws with only
         // through GLFW's windowDidResize / windowDidMove -> [NSOpenGLContext
-        // update], which takes the lock (cocoa_window.m; render-thread.md
-        // "CGL lock"). Same for the windowed branch below.
+        // update] (cocoa_window.m), which AppKit locks itself
+        // (render-thread.md "CGL lock"). Same for the windowed branch below.
         glfwSetWindowMonitor(handle_, monitor, 0, 0,
                              mode->width, mode->height, mode->refreshRate);
     } else {

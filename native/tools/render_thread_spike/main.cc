@@ -2,8 +2,8 @@
 // Usage: render_thread_spike [--cgl-lock] [--auto [--no-fullscreen] [--repeat <k>]]
 // --cgl-lock is the game's design (docs/reference/engine/render-thread.md, "CGL
 // lock"): the render thread holds the CGL lock over its whole draw and swap;
-// main takes none itself, because GLFW's [NSOpenGLContext update] takes it
-// (native/third_party/glfw/PATCHES.md). Without it, only main's side is locked.
+// main takes none itself, because AppKit's [NSOpenGLContext update] (called by
+// GLFW) takes it. Without it, only main's side (AppKit's) is locked.
 // --no-fullscreen skips the fullscreen pairs and the up-front monitor check (for
 // runs with sleeping displays); --repeat <k> runs the resize section k times.
 // --auto runs a scripted window-op sequence from main and exits with a verdict
@@ -34,7 +34,7 @@ std::atomic<long> g_gl_errors{0};
 // Pixel check handshake: main sets req=1; render thread reads the back buffer
 // before swapping and answers res=1 (ok) or 2 (mismatch).
 std::atomic<int> g_px_req{0}, g_px_res{0};
-bool g_cgl_lock = false;   // the render thread's side; main's is inside GLFW
+bool g_cgl_lock = false;   // the render thread's side; main's is inside AppKit's update
 
 void fb_cb(GLFWwindow*, int w, int h) {
     g_fb_w.store(w);
@@ -143,7 +143,7 @@ struct FsState {
     int sx = 0, sy = 0, sw = 800, sh = 600;
 };
 
-// Shared by the F key and --auto. No CGL lock here: GLFW's update takes it.
+// Shared by the F key and --auto. No CGL lock here: AppKit's update takes it.
 void set_fullscreen(GLFWwindow* win, FsState& st, bool on) {
     if (on == st.fullscreen) return;
     if (on) {
@@ -161,7 +161,7 @@ void set_fullscreen(GLFWwindow* win, FsState& st, bool on) {
 }
 
 // Main's poll. No CGL lock around it, as in the game: the events reach the
-// context only through GLFW's update, which takes the lock itself.
+// context only through AppKit's update, which takes the lock itself.
 void poll() {
     glfwPollEvents();
     g_main_frames.fetch_add(1);

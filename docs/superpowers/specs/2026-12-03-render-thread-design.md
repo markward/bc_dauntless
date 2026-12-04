@@ -328,8 +328,9 @@ The spike is built: `native/tools/render_thread_spike/`, behind `DAUNTLESS_BUILD
 **The design (built):** narrow on main, the whole draw on the render thread. The lock is always on, with no switch.
 
 - **Render thread:** `render_side_draw` holds `renderer::GlContextLock` over the drain, `render_packet`, the CEF release and the swap, for the threaded and the inline path. The idle and exit GPU-queue drains take it too.
-- **Main:** the vendored GLFW holds it around its four `update` calls (`native/third_party/glfw/PATCHES.md`). It is not held over `glfwPollEvents`, which would make each main frame wait for the draw and swap.
-- **Recursion:** the lock is recursive on one thread, so GLFW's lock can nest around AppKit's. `gl_context_lock_test` pins this.
+- **Main:** no lock of its own. AppKit's `-[NSOpenGLContext update]`, which GLFW's delegate calls, takes it (observed on macOS 26.6, the sampled stack above), so main waits for the draw only when an update fires. GLFW is not patched: a patch was built, then dropped, because no test could tell it from its absence. Nothing is held over `glfwPollEvents`, which would make each main frame wait for the draw and swap.
+- **If a future macOS stopped locking inside `update`:** `gl_context_lock_test`'s resize/move tests would fail, and so would the spike's `--cgl-lock` batch: `./build/native/tools/render_thread_spike/render_thread_spike --auto --no-fullscreen --repeat 3 --cgl-lock` (with `-DDAUNTLESS_BUILD_SPIKES=ON`).
+- **Recursion:** the lock is recursive on one thread; nothing nests it. `gl_context_lock_test` pins this.
 - **Docs:** `docs/reference/engine/render-thread.md`, "CGL lock".
 
 The spike's `--cgl-lock` now means this design: the render side locks, and main locks nothing itself. Its re-check, `--auto --no-fullscreen --repeat 3 --cgl-lock`, is the controller's to run.

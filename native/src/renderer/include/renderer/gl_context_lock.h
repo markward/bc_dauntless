@@ -3,10 +3,11 @@
 // RAII hold of the macOS CGL context lock (CGLLockContext / CGLUnlockContext)
 // on a renderer::Window's context (Window::cgl_context()). Apple's rule for a
 // context touched from two threads: lock around [NSOpenGLContext update] and
-// around drawing and flushing. Main's side is inside the vendored GLFW
-// (native/third_party/glfw/PATCHES.md); the render side holds this over its
-// draw and its GPU-queue drains (docs/reference/engine/render-thread.md,
-// "CGL lock"). Always on: there is no switch.
+// around drawing and flushing. Main takes none of its own: AppKit's
+// -[NSOpenGLContext update], which GLFW's delegate calls, takes the lock
+// itself (observed on macOS 26.6). The render side holds this over its draw
+// and its GPU-queue drains (docs/reference/engine/render-thread.md, "CGL
+// lock"). Always on: there is no switch.
 //
 // A no-op off Apple and for a null context. The lock is recursive on one
 // thread (pinned by native/tests/renderer/gl_context_lock_test.cc), but the

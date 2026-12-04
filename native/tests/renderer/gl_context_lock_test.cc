@@ -6,13 +6,11 @@
 //   - renderer::GlContextLock holds it (a no-op for null);
 //   - a resize or a move on main waits while another thread (the render
 //     thread's draw) holds it. GLFW's delegate calls [NSOpenGLContext update],
-//     which on macOS 26 takes the lock itself (-[NSOpenGLContext lock] ->
-//     CGLLockContext, sampled 2026-12-04); the vendored GLFW takes it around
-//     the call too (native/third_party/glfw/PATCHES.md). These tests pin the
-//     behaviour the render thread needs, not which of the two supplies it;
-//   - CGLLockContext is recursive on one thread, which is what makes the GLFW
-//     patch's lock safe to nest around AppKit's. The design never nests it
-//     otherwise.
+//     which takes the lock itself (-[NSOpenGLContext lock] -> CGLLockContext,
+//     sampled on macOS 26.6, 2026-12-04). Main relies on that and takes no
+//     lock of its own, so these tests fail if a macOS stops doing it;
+//   - CGLLockContext is recursive on one thread. The design never nests it;
+//     this pins the platform fact the docs state.
 #include <gtest/gtest.h>
 
 #include <renderer/gl_context_lock.h>

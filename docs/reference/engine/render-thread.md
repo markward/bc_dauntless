@@ -101,27 +101,39 @@ too, since uploads and frees are GL. The inline path goes through the same
 `render_side_draw`, so it locks alike (uncontended: main draws and updates on
 one thread). The context comes from `Window::cgl_context()`.
 
-**Main: only where `update` is called, never over the poll.**
+**Main: no lock of its own; AppKit's `update` takes it.**
 `[NSOpenGLContext update]` runs on main from GLFW's Cocoa delegate
 (`windowDidResize`, `windowDidMove`, `updateLayer`,
-`applicationDidChangeScreenParameters`). The vendored GLFW holds the lock
-around each call (`native/third_party/glfw/PATCHES.md`). Every main-side window
-op (`poll_events`, `Window::set_fullscreen`, the test resize and the
-`WINDOW_OPS` cycle) reaches the context only through those calls, so none of
-them takes the lock itself; their comments say so. On macOS 26,
-`-[NSOpenGLContext update]` takes the same lock again internally (a sampled
-stack: `update` -> `-[NSOpenGLContext lock]` -> `CGLLockContext`).
+`applicationDidChangeScreenParameters`), and AppKit takes the CGL lock inside
+it. Observed on macOS 26.6 (2026-12-04): a stack sampled while main waited on a
+resize read `-[GLFWWindowDelegate windowDidResize:]` ->
+`-[NSOpenGLContext update]` -> `-[NSOpenGLContext lock]` -> `CGLLockContext`.
+Every main-side window op (`poll_events`, `Window::set_fullscreen`, the test
+resize and the `WINDOW_OPS` cycle) reaches the context only through that
+call, so none of them takes the lock; their comments say so. GLFW is not
+patched.
 
-Why narrow: a lock held over the whole `glfwPollEvents` would make every main
-frame wait for the render thread's draw and swap, up to a frame under vsync,
-which throws away the overlap the render thread is for. Narrow, main waits
-only when an update fires (a resize, move or full-screen change).
+So main's lock is as narrow as it can be: main waits for the draw only when
+an update fires (a resize, move or full-screen change). A lock held over the
+whole `glfwPollEvents` would make every main frame wait for the render
+thread's draw and swap, up to a frame under vsync, which throws away the
+overlap the render thread is for.
 
-**Recursion.** The CGL lock is recursive on one thread, so GLFW's lock nesting
-around AppKit's is safe. Nothing else nests it: no code under the render
-thread's lock reaches GLFW's `update`. `native/tests/renderer/gl_context_lock_test.cc`
-pins the recursion, mutual exclusion across threads, and that a resize or a
-move on main waits while another thread holds the lock.
+**If a future macOS stopped locking inside `update`**, main's side would be
+gone. Two checks would show it:
+- `gl_context_lock_test`'s `GlfwResizeWaitsForTheLock` / `GlfwMoveWaitsForTheLock`
+  would fail;
+- the spike's `--cgl-lock` batch would show pixel mismatches on grows again.
+  Build it with `-DDAUNTLESS_BUILD_SPIKES=ON`, then run it windowed (it opens a
+  window, so ask first on the shared machine):
+  `./build/native/tools/render_thread_spike/render_thread_spike --auto --no-fullscreen --repeat 3 --cgl-lock`
+  It must print `RESULT: PASS ... pixel_fail=0`.
+
+**Recursion.** The CGL lock is recursive on one thread. Nothing nests it: no
+code under the render thread's lock reaches `update`.
+`native/tests/renderer/gl_context_lock_test.cc` pins the recursion, mutual
+exclusion across threads, and that a resize or a move on main waits while
+another thread holds the lock.
 
 **Outside the lock** on the render thread: the frame profiler's GPU-timer
 queries around the packet wait (`DAUNTLESS_PROFILE_GPU=1` only) and the timer's
