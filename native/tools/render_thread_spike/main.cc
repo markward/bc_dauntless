@@ -14,8 +14,11 @@
 //   --cgl-lock   alias for --main-lock=none --render-lock=draw (the game's
 //                current design, docs/reference/engine/render-thread.md).
 // The RESULT line prints main_lock=<x> render_lock=<y>. A pixel mismatch also
-// prints GL_VIEWPORT, the drawable size probed by reads (see probe_drawable),
-// the last framebuffer-size callback and render frames since the op.
+// prints GL_VIEWPORT, the drawable size probed by reads (see probe_extent),
+// the size the frame used and the one g_fb held at its readback, the last
+// framebuffer-size callback and render frames since the op. --auto also logs
+// every framebuffer-size callback ([fbcb]) and each op's settled window and
+// framebuffer size ([auto] op <n> settled ...), on stdout.
 // --no-fullscreen skips the fullscreen pairs and the up-front monitor check (for
 // runs with sleeping displays); --repeat <k> runs the resize section k times.
 // --auto runs a scripted window-op sequence from main and exits with a verdict
@@ -93,12 +96,21 @@ struct MainCglLock {
 std::atomic<long> g_fb_cb_count{0};
 std::atomic<long> g_fb_cb_frame{-1};   // render frame count when it last fired
 std::atomic<long> g_op_frame_base{0};
+std::atomic<int> g_op_n{0};   // the --auto op in progress (0 = settle)
+bool g_auto_log = false;      // --auto: log every framebuffer-size callback
 
 void fb_cb(GLFWwindow*, int w, int h) {
     g_fb_w.store(w);
     g_fb_h.store(h);
     g_fb_cb_count.fetch_add(1);
-    g_fb_cb_frame.store(g_render_frames.load());
+    const long frame = g_render_frames.load();
+    g_fb_cb_frame.store(frame);
+    // Main thread (inside an op or a poll), so it interleaves in order with
+    // the [auto] op lines on stdout.
+    if (g_auto_log) {
+        std::printf("[fbcb] %dx%d render_frame=%ld op=%d\n", w, h, frame, g_op_n.load());
+        std::fflush(stdout);
+    }
 }
 
 // The drawable's real size, from the render thread. No public API gives it:
@@ -200,6 +212,9 @@ void render_thread(GLFWwindow* win) {
             unsigned char c[4] = {0, 0, 0, 0}, k[4] = {0, 0, 0, 0};
             glReadBuffer(GL_BACK);
             glReadPixels(w / 2, h / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+            // What g_fb holds at the readback (the frame used w x h, read at
+            // its start): a callback mid-frame shows here.
+            const int now_w = g_fb_w.load(), now_h = g_fb_h.load();
             glReadPixels(2, 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, k);
             auto near = [](const unsigned char* p) {
                 return std::abs(p[0] - 255) <= 2 && std::abs(p[1] - 230) <= 2 &&
@@ -215,10 +230,11 @@ void render_thread(GLFWwindow* win) {
                 std::fprintf(stderr,
                              "[auto] pixel mismatch %dx%d centre=%d,%d,%d corner=%d,%d,%d"
                              " viewport=%d,%d,%dx%d drawable_probe=%dx%d"
+                             " frame_used=%dx%d g_fb_at_readback=%dx%d"
                              " fb_cb=%dx%d fb_cb_count=%ld fb_cb_frames_ago=%ld"
                              " frames_since_op=%ld\n",
                              w, h, c[0], c[1], c[2], k[0], k[1], k[2],
-                             vp[0], vp[1], vp[2], vp[3], dw, dh,
+                             vp[0], vp[1], vp[2], vp[3], dw, dh, w, h, now_w, now_h,
                              g_fb_w.load(), g_fb_h.load(), g_fb_cb_count.load(),
                              g_fb_cb_frame.load() < 0
                                  ? -1L : g_render_frames.load() - g_fb_cb_frame.load(),
@@ -293,7 +309,6 @@ long now_ms() {
     return (long)std::chrono::duration_cast<std::chrono::milliseconds>(
                Clock::now().time_since_epoch()).count();
 }
-std::atomic<int> g_op_n{0};
 std::atomic<const char*> g_op_name{"start"};
 std::atomic<long> g_phase_start_ms{0};
 std::atomic<long> g_phase_limit_ms{0};   // 0 = not watched
@@ -359,6 +374,9 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
     std::thread wd(watchdog_thread);
     wd.detach();
 
+    // The size a resize op asks for (0 = the op asks for none), for the
+    // settled log line.
+    int req_w = 0, req_h = 0;
     auto run = [&](const char* name, bool to_iconified, auto&& body, auto&& state_check,
                    const char* state_name) {
         ++n;
@@ -368,6 +386,7 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
         long base = g_render_frames.load();
         g_op_frame_base.store(base);
         auto t0 = Clock::now();
+        req_w = req_h = 0;
         op(body);
         iconified = to_iconified;
         while (g_render_frames.load() - base < need) {
@@ -379,6 +398,17 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
         if (state_name) {
             begin_phase(n, name, 8000, 0);
             if (!wait_state(state_check)) state_fail(n, name, state_name);
+        }
+        {
+            // The window's real size once the op's frames have drawn (main).
+            int ww = 0, wh = 0, fw = 0, fh = 0;
+            glfwGetWindowSize(win, &ww, &wh);
+            glfwGetFramebufferSize(win, &fw, &fh);
+            char req[32] = "-";
+            if (req_w > 0) std::snprintf(req, sizeof(req), "%dx%d", req_w, req_h);
+            std::printf("[auto] op %d settled window=%dx%d fb=%dx%d requested=%s"
+                        " render_frame=%ld\n", n, ww, wh, fw, fh, req, g_render_frames.load());
+            std::fflush(stdout);
         }
         bool px_bad = false;
         if (!iconified) {
@@ -405,7 +435,11 @@ int run_auto(GLFWwindow* win, std::thread& rt) {
     begin_phase(0, "settle", 3000, 0);
     pump_ms(500);
     for (int i = 0; i < 10 * g_repeat; ++i)
-        run("resize", false, [&] { glfwSetWindowSize(win, sizes[i % 2][0], sizes[i % 2][1]); },
+        run("resize", false, [&] {
+                req_w = sizes[i % 2][0];
+                req_h = sizes[i % 2][1];
+                glfwSetWindowSize(win, req_w, req_h);
+            },
             none, nullptr);
     for (int i = 0; i < 10; ++i)
         run("move", false, [&] { glfwSetWindowPos(win, 40 + 30 * i, 60 + 20 * (i % 3)); },
@@ -510,6 +544,7 @@ int main(int argc, char** argv) {
         return 6;
     }
     if (auto_mode) glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);
+    g_auto_log = auto_mode;
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
