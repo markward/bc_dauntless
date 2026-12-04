@@ -12,6 +12,7 @@
 #include <utility>
 
 #include <renderer/frame_timer.h>
+#include <renderer/gl_context_lock.h>
 #include <renderer/gpu_queue.h>
 #include <renderer/thread_role.h>
 
@@ -92,6 +93,13 @@ void release_cef_buffer(int buffer) {
 void render_side_draw(RenderContext& ctx, const renderer::FramePacket& pkt,
                       const std::function<void()>& release,
                       const std::function<void()>& before_draw) {
+    // The CGL lock (macOS; render-thread.md "CGL lock") over the whole draw:
+    // the drain, render_packet, the CEF release and the swap. Main's
+    // [NSOpenGLContext update] (a resize, move or full-screen change) waits
+    // for it, so the surface never changes under a draw or a flush. Taken
+    // before the "render" scope, so the scope's GPU query is inside it too.
+    // Inline the same: uncontended (main draws and updates on one thread).
+    renderer::GlContextLock cgl(cgl_context_of(ctx));
     DAUNTLESS_FRAME_SCOPE("render");
     {
         // GPU resource queue (spec 6.4): the GL objects for everything

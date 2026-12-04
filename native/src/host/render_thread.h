@@ -21,7 +21,7 @@
 //      begin the render timer's frame;
 //   2. wait for a packet ("render.wait_packet"), draining the GPU queue while
 //      it waits ("render.idle_uploads", entered only when the queue has due
-//      work): GpuQueue::wait_for_work wakes on a push (so a blocking
+//      work; under the CGL lock, as 3): GpuQueue::wait_for_work wakes on a push (so a blocking
 //      render_call between packets runs at once) or a kick (a packet, a
 //      stop, a profiler request), and times out every 1 ms. A profiler
 //      request arriving here drops the frame begun in 1 (FrameTimer::
@@ -29,7 +29,8 @@
 //      skips 4 (stop, an exception: FrameDropGuard);
 //   3. draw it (publish.h render_side_draw, scope "render"): the GPU queue's
 //      drain and the passes' pending applies ("render.uploads"),
-//      render_packet, the CEF buffer's release, the swap ("present"); the
+//      render_packet, the CEF buffer's release, the swap ("present"), all
+//      under the CGL lock (macOS; render-thread.md "CGL lock"); the
 //      packet retires on every exit, a throw included (publish_core.h
 //      run_handed_over);
 //   4. end the timer's frame; hand main a copy of the timer (FrameTimerView)
@@ -46,7 +47,8 @@
 //
 // Exit (stop, or a failure): mark_render_thread_stopped(), close the GPU queue
 // (a render_call pushed after this is refused and throws), one last drain (a
-// job pushed before the close still runs), release the context. stop() then
+// job pushed before the close still runs; under the CGL lock), release the
+// context. stop() then
 // makes the context current on main and gives main the render role back, so
 // shutdown's GL teardown runs there.
 //

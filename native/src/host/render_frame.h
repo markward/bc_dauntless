@@ -234,6 +234,12 @@ struct RetiredDraw {
     std::unordered_map<std::uint64_t, float> far_fades;
 };
 
+/// The window's CGL context for renderer::GlContextLock (null off Apple, or
+/// with no window): docs/reference/engine/render-thread.md, "CGL lock".
+inline void* cgl_context_of(const RenderContext& ctx) {
+    return ctx.window != nullptr ? ctx.window->cgl_context() : nullptr;
+}
+
 /// Render side: the copy of `ctx`'s draw products main mirrors.
 inline RetiredDraw capture_retired(const RenderContext& ctx) {
     RetiredDraw r;

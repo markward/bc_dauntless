@@ -10,6 +10,7 @@
 #include <system_error>
 #include <utility>
 
+#include <renderer/gl_context_lock.h>
 #include <renderer/gpu_queue.h>
 #include <renderer/thread_role.h>
 
@@ -259,7 +260,10 @@ void RenderThread::run() {
     // Exit: no render_call may wait on this thread from here on.
     renderer::mark_render_thread_stopped();
     renderer::gpu_queue().close();
-    renderer::gpu_queue().drain();
+    {
+        renderer::GlContextLock cgl(cgl_context_of(ctx_));   // GL: see the idle drain
+        renderer::gpu_queue().drain();
+    }
     glfwMakeContextCurrent(nullptr);
     {
         std::lock_guard<std::mutex> lk(m_);
@@ -294,6 +298,9 @@ bool RenderThread::loop_once(renderer::FrameTimer& timer, std::uint64_t& drawn) 
         if (renderer::gpu_queue().has_due_work()) {
             timer.pop();
             {
+                // Uploads and frees are GL on the shared context: under the
+                // CGL lock, as the draw (render-thread.md "CGL lock").
+                renderer::GlContextLock cgl(cgl_context_of(ctx_));
                 DAUNTLESS_FRAME_SCOPE(kScopeRenderIdleUploads);
                 renderer::gpu_queue().drain();
             }
@@ -311,11 +318,9 @@ bool RenderThread::loop_once(renderer::FrameTimer& timer, std::uint64_t& drawn) 
     }
     cv_.notify_all();   // taken: main's hand_over returns
 
-    // 2-7. Draw, release the CEF buffer, swap, retire.
-    // CGL-LOCK POINT: macOS may need CGLLockContext here, held over render
-    // steps 3-6 (the drain, render_packet, the CEF release, the swap) and
-    // paired with main's poll_events (publish); see
-    // docs/reference/engine/render-thread.md.
+    // 2-7. Draw, release the CEF buffer, swap, retire. render_side_draw holds
+    // the CGL lock over the drain, render_packet, the CEF release and the
+    // swap (render-thread.md "CGL lock").
     ++drawn;
     {
         const renderer::FramePacket& p = *pkt;

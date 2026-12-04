@@ -99,7 +99,8 @@ void stop_render_thread_at_exit();
 /// drain and the passes' pending applies ("render.uploads"), `before_draw`
 /// (the render thread's test switches; may be empty), render_packet,
 /// `release` (the CEF buffer goes back to main), the swap ("present"). On the
-/// render thread, or inline on main, with the render timer current.
+/// render thread, or inline on main, with the render timer current. All of
+/// it under the CGL lock (macOS; render-thread.md "CGL lock").
 void render_side_draw(RenderContext& ctx, const renderer::FramePacket& pkt,
                       const std::function<void()>& release,
                       const std::function<void()>& before_draw);
