@@ -37,9 +37,9 @@ is deleted.
 3. The director's core is a pure C++ library with no Python or GL dependency,
    fed a scene snapshot, so every behaviour Mark signed off has a
    deterministic gtest.
-4. A player-facing Configuration setting chooses **Director** (default) or
-   **Classic** (BC's original DropAndWatch). No hidden toggle (memory
-   `feedback_no_hidden_dev_toggles_for_features`).
+4. The director is not configurable: it replaces BC's DropAndWatch view
+   outright, with no setting and no hidden toggle (Mark 2026-12-04: "I don't
+   think it needs to be configurable"). See §7.
 5. Gameplay determinism is untouched when the director is not running, and the
    director never draws from the gameplay RNG (§5.6).
 
@@ -323,7 +323,7 @@ native (option B, next stage).
 
 1. **Who gets the camera.** In `host_loop._active_cutscene_camera`'s
    cinematic branch: when the resolved mode is a `DropAndWatchMode`, there is
-   a player, and the setting is Director, the director runs instead.
+   a player, the director runs instead.
    `_push_space_camera`, the Python DOF focus update and `camera_shake.perturb`
    are skipped for that frame because the director has written the camera
    itself. The pose `frame()` returns goes to every other Python reader of
@@ -342,20 +342,15 @@ native (option B, next stage).
    transition) while it runs, as the spike did, because the animator is still
    Python.
 5. **Mission swap.** `reset_mission_state` calls `cinematic.reset()`.
-6. **Setting.** The Configuration row (§7) is read at use, so changing it
-   takes effect on the next F9.
 
 ## 7. Setting
 
-- Key: `graphics.cinematic_camera` = `"director"` | `"classic"`, default
-  `"director"`, in `settings_store`'s graphics section beside
-  `camera_realism`. Follow its version and migration conventions; a missing
-  key reads the default.
-- Configuration panel row next to Camera Realism: **Cinematic Camera:
-  Director / Classic**, with a one-line hint ("Director cuts between shots of
-  the action; Classic is the original Bridge Commander view").
-- Classic runs BC's DropAndWatch exactly as today: no director, no
-  letterbox change, no DOF override.
+None. Mark 2026-12-04: "I don't think it needs to be configurable unless
+there's very little additional effort to keep it so." Keeping it was small
+(a setting, a Configuration row, two bindings) but would keep a second camera
+path alive that every later native camera stage would have to keep working,
+so it was dropped. BC's DropAndWatch still runs as the fallback for a frame
+the director cannot serve (no player, an untracked player).
 
 ## 8. Testing
 
@@ -388,11 +383,11 @@ refuse off the main thread (ratchet tests updated).
 
 ### 8.3 Python bridge tests (pytest, focused)
 
-The switch in `_active_cutscene_camera` (Director vs Classic; a live set
+The switch in `_active_cutscene_camera` (director for DropAndWatch; a live set
 camera still wins; script-started cinematic mode gets the director with no
 slow motion, e.g. a `MissionLib.GameOver` sequence), F1-again calls
 `next_shot`, time scale reaches `step_accumulator`, `reset_mission_state`
-resets, settings default and round-trip, Configuration row present. Existing
+resets. Existing
 focused files: camera_mode_stack, cutscene_camera, cutscene_camera_selection,
 letterbox_pump, frame_rate_independence, renderer_binding_manifest,
 dof_bindings, plus the cheap tree guards.
@@ -409,7 +404,7 @@ dof_bindings, plus the cheap tree guards.
 ### 8.5 Live check
 
 Mark play-tests the branch build: cruise, a fight in Quick Battle, torpedo
-runs, a kill, pause during a shot, the Classic setting, a mission swap while
+runs, a kill, pause during a shot, a mission swap while
 cinematic, and his 3840x1200 display.
 
 ## 9. Spike changes and where they go
@@ -455,5 +450,4 @@ cinematic, and his 3840x1200 display.
 - Locating the native points for blast events and the player's target.
 - Whether the long-lens sky binding lives in the cinematic adapter or the
   renderer's bindings family.
-- Settings-store version bump, if its conventions require one for a new key.
 - Task order and checkpoints.

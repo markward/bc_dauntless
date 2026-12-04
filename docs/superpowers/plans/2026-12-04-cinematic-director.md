@@ -4,7 +4,7 @@
 
 **Goal:** Replace BC's F9/F1 DropAndWatch with the signed-off auto-cutting cinematic director, written in C++ as the first stage of a native camera system.
 
-**Architecture:** A pure C++ library `native/src/camera/` (`dauntless_camera`: no Python, no GL) turns a per-frame `SceneView` snapshot into a `CameraPose`. A host adapter (`native/src/host/cinematic_bindings.{h,cc}`) fills the snapshot from native stores (render roster, mirror rows, K3 torpedo table, interp drawn poses), steps the director, applies its render effects (DOF, motion-blur cut, star scale), and exposes one `_dauntless_host.cinematic` submodule. Python keeps six named bridge lines (spec §6).
+**Architecture:** A pure C++ library `native/src/camera/` (`dauntless_camera`: no Python, no GL) turns a per-frame `SceneView` snapshot into a `CameraPose`. A host adapter (`native/src/host/cinematic_bindings.{h,cc}`) fills the snapshot from native stores (render roster, mirror rows, K3 torpedo table, interp drawn poses), steps the director, applies its render effects (DOF, motion-blur cut, star scale), and exposes one `_dauntless_host.cinematic` submodule. Python keeps a few named bridge lines (spec §6; Task 9 lists the six edits).
 
 **Tech Stack:** C++20, pybind11, GoogleTest, GLSL 410, Python 3.11 / pytest.
 
@@ -13,7 +13,7 @@
 ## Deviations from the spec (found in recon; flagged to Mark with the plan)
 
 1. **The camera pose is pushed by Python, not written natively (spec §5.4 step 3).** On `release/0.4` the exterior camera is solved in the VIEWED set's coordinates and moved by the render origin in Python (`_view_pose_of`, `_frames.view_to_render` inside `_push_space_camera`). Reproducing that in C++ would port the frames system too. So `cinematic.frame()` returns the pose (which spec §6.1 already requires for audio and aim) and the existing `_push_space_camera` sends it. DOF, motion blur, star scale and the letterbox cover are still applied natively. The push joins the native camera system in the next stage.
-2. **The setting is an On/Off toggle "Cinematic Director" (`graphics.cinematic_director_on`, default On), not a Director/Classic choice (spec §7).** The Configuration panel's trailing-toggle pattern (`camera_shake`) fits it with no new control type. Off = BC's original view, as specified.
+2. ~~Setting~~ superseded: the spec now has no setting (§7, Mark 2026-12-04). The director always replaces DropAndWatch; there is no `set_enabled`, no Configuration row and no settings task (the plan now has 10 tasks).
 
 ## Global Constraints
 
@@ -64,7 +64,6 @@ native/src/renderer/shaders/{backdrop,dof}.frag      star scale; near-field blee
 native/src/renderer/{frame,backdrop_pass,dof_pass}.cc star scale + bleed flag plumbing
 engine/host_loop.py, engine/appc/bridge_set.py       bridge lines (spec §6)
 engine/renderer.py                                   wrappers + _REQUIRED_BINDINGS
-engine/settings_store.py, engine/ui/configuration_panel.py, native/assets/ui-cef/js/configuration_panel.js
 ```
 
 ---
@@ -301,10 +300,9 @@ stop() -> None          # restores DOF enable+params, motion blur, star scale, n
 reset() -> None         # stop() + director.reset(new seed)
 letterbox_cover() -> float   # target cover while running, else 0.0
 current_shot() -> str
-set_enabled(on: bool) / enabled() -> bool   # the setting (Director vs Classic); default True
 ```
 - `frame` builds a `SceneView`: `others` = ships in the player's containing set within `kNearbyGu`, not hidden. `target_id` = the `ship_target` handle when that row is alive and not dead. `player_firing` = any bank whose `_parent_ship` is the player with `_firing`. `player_torps` = alive K3 rows with `source` == the player. Positions come from drawn poses (interp, with `alpha`); torpedoes come from their transform-store row. Then it steps the director, and while running: DOF enabled with params (focus, blend, `kDofNearStrength`, far 0, far ceiling 0, `kDofMaxRadiusFrac`, near_sharp, near_full); motion blur off for the frame of a cut, then restored; star scale `min(1, fov/kStarScaleRefDeg)`; near bleed on. On its first running frame it saves what it overrides. `stop()` and the next `frame` that returns None restore it. A row-less or untracked player returns None. In developer mode it prints `[cine] cut -> <shot>` on each cut (`dauntless::is_developer_mode()`).
-- Off-main: `frame next_shot stop reset set_enabled` refuse first. `time_scale letterbox_cover current_shot enabled` are reads.
+- Off-main: `frame next_shot stop reset` refuse first. `time_scale letterbox_cover current_shot` are reads.
 
 - [ ] **Step 1: Failing tests** in `tests/unit/test_cinematic_bindings.py`. Use `tests/helpers/k1_fight`'s combat_stress scene (S = a ship, a target in range); the renderer state is read back through the existing getters (`dof_enabled`, `motion_blur_enabled`, `procedural_sky` star scale getter added in Task 7 if missing):
   - `test_frame_returns_pose_and_overrides_dof`: with DOF off before, `frame(...)` returns a 4-tuple, `dof_enabled()` is True, and `current_shot()` is one of the shot names.
@@ -313,7 +311,7 @@ set_enabled(on: bool) / enabled() -> bool   # the setting (Director vs Classic);
   - `test_no_player_returns_none`: `frame(None, ...)` returns None and leaves the renderer untouched.
   - `test_time_scale_one_when_idle`: `time_scale() == 1.0` before any frame and after `stop()`.
   - `test_letterbox_cover`: running at 3840x1200 gives `letterbox_cover() == 0.08` ± 1e-6; idle gives 0.0.
-  - In `test_offmain_ratchet.py`: walk `_h.cinematic` too; `frame next_shot stop reset set_enabled` go in REFUSES with their shapes, and the reads go in ALLOWLIST with reasons.
+  - In `test_offmain_ratchet.py`: walk `_h.cinematic` too; `frame next_shot stop reset` go in REFUSES with their shapes, and the reads go in ALLOWLIST with reasons.
 - [ ] **Step 2: Build and run** `cmake --build build --target _dauntless_host dauntless -j 8 && .venv/bin/python -m pytest tests/unit/test_cinematic_bindings.py tests/unit/test_offmain_ratchet.py tests/unit/test_offmain_ratchet_types.py -q`. Expected: FAIL.
 - [ ] **Step 3: Implement** the adapter.
 - [ ] **Step 4: Run** the same. Expected: PASS.
@@ -328,18 +326,18 @@ set_enabled(on: bool) / enabled() -> bool   # the setting (Director vs Classic);
 **Interfaces:**
 - Consumes: Task 8's submodule.
 - Bridge lines, each with a comment `# BRIDGE (cinematic director, spec §6): removed when the camera stack goes native`:
-  1. `_active_cutscene_camera`: in the cinematic branch, when the resolved player-camera mode is a `DropAndWatchMode`, a player exists and `cinematic.enabled()`, return `(_pcam, _CINE)`, where `_CINE` is a module sentinel. A live set camera still wins (it is checked first, unchanged). Script-started cinematic mode is included.
+  1. `_active_cutscene_camera`: in the cinematic branch, when the resolved player-camera mode is a `DropAndWatchMode`, and a player exists, return `(_pcam, _CINE)`, where `_CINE` is a module sentinel. A live set camera still wins (it is checked first, unchanged). Script-started cinematic mode is included.
   2. Exterior block: when `_cc[1] is _CINE`, call `cinematic.frame(player, real_dt, _interp_alpha, interactive, fb_w, fb_h)`. `real_dt` = `_wall_dt` (0 when `pause.sim_frozen`); `interactive` = the cinematic window's `IsInteractive()`; fb size from `host_io.framebuffer_size()`. Use the returned `(eye, look, up, fov)` for `_push_space_camera`, `manual_aim.note_camera`, `_note_camera_eye` and `tick_audio` in place of the computed pose and `director.effective_fov_y_rad`. Skip `camera_shake.perturb` and the `_focus_solver`/`r.set_dof_params` block for that frame. If it returns None, fall back to BC's DropAndWatch mode for that frame. When the previous frame ran the director and this one does not, call `cinematic.stop()`.
   3. Accumulator: `_frame_dt = _frame_dt * _h.cinematic.time_scale()` right before `step_accumulator`.
   4. `_pump_letterbox`: while the director ran this frame, pass the snapshot `{"visible": True, "covered": cinematic.letterbox_cover(), "transition_s": 0.8}` (the snapshot keys `letterbox_snapshot()` returns).
   5. `reset_mission_state`: `cinematic.reset()`.
   6. `bridge_set.AddModeHierarchy`: when parent is `"InvalidCinematic"`, child is `"DropAndWatch"` and the existing edge is already `"DropAndWatch"`, call `cinematic.next_shot()`.
-- `engine/renderer.py`: `cinematic_enabled()` / `set_cinematic_enabled(on)` wrappers, with the binding names in `_REQUIRED_BINDINGS`.
+- `engine/renderer.py`: wrappers for the `cinematic` functions the bridge calls, with the binding names in `_REQUIRED_BINDINGS`.
 
 - [ ] **Step 1: Failing tests** in `tests/host/test_cinematic_bridge.py`, in the style of `test_cutscene_camera_selection.py`'s fakes:
   - `test_f9_selects_director`: cinematic active, DropAndWatch resolved, player present → `_active_cutscene_camera()[1] is _CINE`.
   - `test_set_camera_wins`: a live set camera → its mode, not `_CINE`.
-  - `test_classic_setting_keeps_dropandwatch`: `cinematic.set_enabled(False)` → the DropAndWatch mode.
+  - `test_no_player_keeps_dropandwatch`: no player → the DropAndWatch mode, not `_CINE`.
   - `test_script_started_cinematic_gets_director_non_interactive`: `StartCinematicMode(None, 0)` → `_CINE`, and the exterior block passes `interactive=False` (spy on `cinematic.frame`).
   - `test_f1_again_requests_next_shot`: two `AddModeHierarchy("InvalidCinematic","DropAndWatch")` calls → `next_shot` called once.
   - `test_time_scale_scales_frame_dt`: monkeypatch `time_scale` to 0.5 → the accumulator receives half the frame dt.
@@ -351,30 +349,13 @@ set_enabled(on: bool) / enabled() -> bool   # the setting (Director vs Classic);
 - [ ] **Step 4: Run** the new file plus the seven files listed above and the tree guards. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(cinematic): host loop bridge`.
 
-### Task 10: Setting and Configuration row
+### Task 10: Docs, A/B, live check
 
 **Files:**
-- Modify: `engine/settings_store.py` (a `Setting("cinematic_director", "graphics", "cinematic_director_on", bool, lambda c: c.r.cinematic_enabled(), lambda c, v: c.r.set_cinematic_enabled(v), reset_default=True)` beside `camera_shake`), `engine/ui/configuration_panel.py` (the `camera_shake` pattern: field, setter arg, action `toggle:cinematic_director`, focus order lists at ~855/~867), `native/assets/ui-cef/js/configuration_panel.js` (`CP_GRAPHICS_TRAILING` gains `['cinematic_director', 'Cinematic Director']`), `engine/host_loop.py` (pass `set_cinematic_director=r.set_cinematic_enabled` at ~12167)
-- Test: `tests/unit/test_settings_store.py`, `tests/unit/test_configuration_panel.py`
-
-**Interfaces:**
-- The row label is **Cinematic Director**: On = director (default), Off = BC's original. Its hint: "Cinematic view (F9) cuts between shots of the action. Off: the original Bridge Commander view."
-
-- [ ] **Step 1: Failing tests:**
-  - `test_settings_store.py`: `cinematic_director` defaults True, round-trips False through save/load, and an absent key reads True with no migration.
-  - `test_configuration_panel.py`: the row is present in the snapshot, `toggle:cinematic_director` flips it and calls the setter, and the JS/Python focus orders still match (`test_js_graphics_focusables_match_python`).
-- [ ] **Step 2: Run** `.venv/bin/python -m pytest tests/unit/test_settings_store.py tests/unit/test_configuration_panel.py -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Bump `settings_store`'s version only if its header comment's rules require one for a new key (they do not for an additive key with a default; check).
-- [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit** `feat(settings): Cinematic Director toggle`.
-
-### Task 11: Docs, A/B, live check
-
-**Files:**
-- Modify: `CLAUDE.md` (one Key-reference row: "Cinematic director — native camera system stage 1"; paths, the six bridge lines, the Director/Classic toggle, ⚠️ slow motion only when interactive, ⚠️ RNG private)
+- Modify: `CLAUDE.md` (one Key-reference row: "Cinematic director — native camera system stage 1"; paths, the six bridge lines, ⚠️ no setting: always replaces DropAndWatch, ⚠️ slow motion only when interactive, ⚠️ RNG private)
 
 - [ ] **Step 1:** Add the CLAUDE.md row and run `.venv/bin/python -m pytest tests/docs -q`. Expected: PASS. Commit `docs: cinematic director row`.
 - [ ] **Step 2: Golden A/B** with the director off by construction (no F9): `tools/golden_ab.py` against `release/0.4` 2a582ea4f, following its usage text. Expected: 11/11 identical. Record the result in the commit message of the next step, or report a difference and stop.
 - [ ] **Step 3: DOF near-bleed render A/B for Mark.** Produce before/after screenshots at Camera Realism High outside cinematic mode, with bleed on vs off (`dauntless_dof::set_near_bleed`). ⛔ This needs a game run, so ask Mark first and let him choose the scene. Record his verdict. If he says no, set Camera Realism High to bleed off (the director still forces it on) and add a test pinning that.
-- [ ] **Step 4: Live check by Mark** (spec §8.5): cruise, a Quick Battle fight, torpedo runs, a kill, pause mid-shot, the toggle Off, a mission swap while cinematic, a failed-mission fade (script-started, no slow motion), on his 3840x1200 display. Give him the plain launch command for this worktree's build; do not launch it yourself.
+- [ ] **Step 4: Live check by Mark** (spec §8.5): cruise, a Quick Battle fight, torpedo runs, a kill, pause mid-shot, a mission swap while cinematic, a failed-mission fade (script-started, no slow motion), on his 3840x1200 display. Give him the plain launch command for this worktree's build; do not launch it yourself.
 - [ ] **Step 5:** After Mark's OK, and only when he says merge: run the merge gate once (`scripts/gate_merge.sh`), then `--no-ff` merge to `release/0.4`.
