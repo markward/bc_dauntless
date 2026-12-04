@@ -273,16 +273,40 @@ void RenderThread::run() {
 }
 
 bool RenderThread::loop_once(renderer::FrameTimer& timer, std::uint64_t& drawn) {
-    apply_profiler_requests(timer);
-    timer.begin_frame();
+    // The frame profiler's GPU timer (DAUNTLESS_PROFILE_GPU=1) issues GL
+    // queries in begin_frame (the probe, and resolve's reads of an old
+    // frame), push/pop, end_frame and drop_frame: each runs under the CGL
+    // lock, like the draw (render-thread.md "CGL lock"), but only briefly.
+    void* const cgl = cgl_context_of(ctx_);
+    {
+        renderer::GlContextLock lock(cgl);
+        apply_profiler_requests(timer);
+        timer.begin_frame();
+    }
     // Every exit that skips end_frame below (stop, a profiler request, an
-    // exception) drops the frame, with the context still current here.
-    renderer::FrameDropGuard drop_if_left_open(timer);
+    // exception) drops the frame, with the context still current here, and
+    // under the CGL lock (drop_frame may end a GPU query).
+    struct LockedFrameDrop {
+        renderer::FrameTimer& timer;
+        void* cgl;
+        ~LockedFrameDrop() {
+            renderer::GlContextLock lock(cgl);
+            timer.drop_frame();
+        }
+    } drop_if_left_open{timer, cgl};
+    auto locked_timer = [&](auto&& op) {
+        renderer::GlContextLock lock(cgl);
+        op();
+    };
 
     // 1. Wait for a packet, draining the GPU queue meanwhile (spec 6.4).
+    // NEVER hold the CGL lock across this wait: main, waiting for the lock in
+    // AppKit's [NSOpenGLContext update] (a resize inside poll_events), would
+    // never hand over the packet this thread waits for: a deadlock. Lock only
+    // around each GL step in it (the timer's push/pop, the idle drain).
     std::unique_ptr<renderer::FramePacket> pkt;
     bool requests = false;
-    timer.push(kScopeRenderWaitPacket);
+    locked_timer([&] { timer.push(kScopeRenderWaitPacket); });
     for (;;) {
         {
             std::lock_guard<std::mutex> lk(m_);
@@ -296,11 +320,12 @@ bool RenderThread::loop_once(renderer::FrameTimer& timer, std::uint64_t& drawn) 
         // not waiting: timed apart from the wait, and only when there is
         // some, so an idle wait stays one row.
         if (renderer::gpu_queue().has_due_work()) {
+            // Uploads and frees are GL on the shared context: under the CGL
+            // lock, as the draw (render-thread.md "CGL lock"), with the
+            // timer's pop and push around them. Released before the wait.
+            renderer::GlContextLock lock(cgl);
             timer.pop();
             {
-                // Uploads and frees are GL on the shared context: under the
-                // CGL lock, as the draw (render-thread.md "CGL lock").
-                renderer::GlContextLock cgl(cgl_context_of(ctx_));
                 DAUNTLESS_FRAME_SCOPE(kScopeRenderIdleUploads);
                 renderer::gpu_queue().drain();
             }
@@ -308,7 +333,7 @@ bool RenderThread::loop_once(renderer::FrameTimer& timer, std::uint64_t& drawn) 
         }
         renderer::gpu_queue().wait_for_work(kIdleWait);
     }
-    timer.pop();
+    locked_timer([&] { timer.pop(); });
     if (requests) {
         // The frame begun above holds only this wait. Abandon it (the
         // guard's drop): the requests apply at the top of the next pass (one
@@ -340,7 +365,7 @@ bool RenderThread::loop_once(renderer::FrameTimer& timer, std::uint64_t& drawn) 
     // The packet dies here, on the render thread: the last reference to a
     // model it held frees that model's GL names through the GPU queue.
     pkt.reset();
-    timer.end_frame();
+    locked_timer([&] { timer.end_frame(); });
     if (test_throw_after_ != 0 && drawn == test_throw_after_)
         throw std::runtime_error("DAUNTLESS_RENDER_TEST_THROW_AFTER: packet "
                                  + std::to_string(drawn));

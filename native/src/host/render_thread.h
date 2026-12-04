@@ -18,10 +18,12 @@
 //
 // The thread's loop, per packet:
 //   1. apply main's profiler requests (enable, reset, GPU switches), then
-//      begin the render timer's frame;
+//      begin the render timer's frame (both under the CGL lock: the GPU
+//      timer's queries are GL);
 //   2. wait for a packet ("render.wait_packet"), draining the GPU queue while
 //      it waits ("render.idle_uploads", entered only when the queue has due
-//      work; under the CGL lock, as 3): GpuQueue::wait_for_work wakes on a push (so a blocking
+//      work; under the CGL lock, as 3, but NEVER across the wait itself:
+//      main may be waiting for the lock in AppKit's update): GpuQueue::wait_for_work wakes on a push (so a blocking
 //      render_call between packets runs at once) or a kick (a packet, a
 //      stop, a profiler request), and times out every 1 ms. A profiler
 //      request arriving here drops the frame begun in 1 (FrameTimer::
@@ -33,7 +35,7 @@
 //      under the CGL lock (macOS; render-thread.md "CGL lock"); the
 //      packet retires on every exit, a throw included (publish_core.h
 //      run_handed_over);
-//   4. end the timer's frame; hand main a copy of the timer (FrameTimerView)
+//   4. end the timer's frame (under the CGL lock); hand main a copy of the timer (FrameTimerView)
 //      and of the draw's products (render_frame.h RetiredDraw); count the
 //      packet completed.
 //

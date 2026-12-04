@@ -66,7 +66,7 @@ swap. The stress test's 19 real swaps were clean (spec §6.10, §11).
 ## Rules
 
 - Never call GL outside `render_frame.cc`'s call tree. Use `gpu_queue()`, `render_call` or `render_post`.
-- GL on the render thread runs under the CGL lock (see "CGL lock"). A new place that issues GL outside `render_side_draw` and the GPU-queue drains takes `renderer::GlContextLock`.
+- GL on the render thread runs under the CGL lock (see "CGL lock"). A new place that issues GL outside `render_side_draw` and the GPU-queue drains takes `renderer::GlContextLock`, and never holds it across a wait on main.
 - Never read a host global from draw code; the packet is its only input.
 - Python-read state is computed in `prepare_frame`, never in the draw.
 - GLFW key, cursor and window reads stay on main.
@@ -135,9 +135,14 @@ code under the render thread's lock reaches `update`.
 exclusion across threads, and that a resize or a move on main waits while
 another thread holds the lock.
 
-**Outside the lock** on the render thread: the frame profiler's GPU-timer
-queries around the packet wait (`DAUNTLESS_PROFILE_GPU=1` only) and the timer's
-begin/end-frame query reads. They do not touch the drawable.
+**The frame profiler's GL** on the render thread (the GPU timer's queries,
+`DAUNTLESS_PROFILE_GPU=1`) is locked too, in short holds: `apply_profiler_requests`
+with `begin_frame` (the counter-bits probe and `resolve`'s query reads),
+the `push`/`pop` of the packet-wait scope, `end_frame`, and `drop_frame` on
+every early exit. **The lock is never held across the packet wait:** main,
+waiting for it in AppKit's `update` during a resize, would never hand over
+the packet the render thread waits for, which is a deadlock. The inline path
+needs none of this: main draws and updates on one thread.
 
 The spike's `--cgl-lock` mode is this design: the render thread locks its
 draw and swap, main locks nothing itself.
