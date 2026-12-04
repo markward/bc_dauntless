@@ -113,6 +113,11 @@ public:
 
     GLFWwindow* native_handle() noexcept { return handle_; }
 
+    /// macOS: the window's CGLContextObj (as void*, so this header stays
+    /// free of Apple types), for renderer::GlContextLock; null elsewhere.
+    /// Taken at construction, while the context is current on this thread.
+    void* cgl_context() const noexcept { return cgl_context_; }
+
     /// Set the buffer-swap interval: 1 = vsync (default for a visible window),
     /// 0 = uncapped. Profiling a vsync-capped frame measures the monitor, not
     /// the renderer, so a capture run needs to turn it off.
@@ -134,6 +139,7 @@ public:
 private:
     GLFWwindow* handle_ = nullptr;
     GLFWcursor* crosshair_cursor_ = nullptr;
+    void*       cgl_context_ = nullptr;   // CGLContextObj on macOS
     int         swap_interval_ = 1;
     double      scroll_y_accum_ = 0.0;
     double      mouse_dx_accum_ = 0.0;

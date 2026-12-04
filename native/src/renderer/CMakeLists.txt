@@ -167,6 +167,7 @@ add_library(renderer STATIC
     asset_path.cc
     alpha_blend.cc
     window.cc
+    gl_context_lock.cc
     text_input.cc
     key_gate.cc
     gl_caps.cc

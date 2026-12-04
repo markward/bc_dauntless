@@ -21,6 +21,7 @@ add_executable(renderer_tests
     render_origin_math_test.cc
     render_clock_test.cc
     gpu_queue_test.cc
+    gl_context_lock_test.cc
     render_call_test.cc
     scuff_texture_test.cc
     test_cone_light_frame.cc
@@ -143,6 +144,10 @@ target_link_libraries(renderer_tests
         renderer
         GTest::gtest_main
 )
+# gl_context_lock_test.cc calls CGLLockContext directly (the recursion probe).
+if(APPLE)
+    target_link_libraries(renderer_tests PRIVATE "-framework OpenGL")
+endif()
 
 # Tests that read project files off disk (the mesh fixes, the undamaged-hull
 # reference in data/, shader sources) need the project root to find them from

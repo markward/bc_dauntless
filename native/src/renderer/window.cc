@@ -15,7 +15,7 @@
 #include <string>
 
 #ifdef __APPLE__
-#include <OpenGL/OpenGL.h>   // CGLEnable / kCGLCEMPEngine (phase 5a experiment)
+#include <OpenGL/OpenGL.h>   // CGLGetCurrentContext, CGLEnable / kCGLCEMPEngine
 #endif
 
 namespace renderer {
@@ -70,6 +70,8 @@ Window::Window(int width, int height, const std::string& title, bool visible) {
     glfwMakeContextCurrent(handle_);
 
 #ifdef __APPLE__
+    // The CGL lock's context (renderer/gl_context_lock.h).
+    cgl_context_ = CGLGetCurrentContext();
     // Apple's multithreaded GL engine moves driver work (the per-draw
     // validation behind space.opaque, and the swap) onto a driver thread:
     // ≈ 1 ms of main-thread render at 64 ships (perf register SIG-194).
@@ -77,7 +79,7 @@ Window::Window(int width, int height, const std::string& title, bool visible) {
     // the phase 5a build; DAUNTLESS_GL_MP_ENGINE=0 turns it off.
     const char* mp = std::getenv("DAUNTLESS_GL_MP_ENGINE");
     if (!(mp != nullptr && std::strcmp(mp, "0") == 0)) {
-        const CGLError err = CGLEnable(CGLGetCurrentContext(), kCGLCEMPEngine);
+        const CGLError err = CGLEnable(static_cast<CGLContextObj>(cgl_context_), kCGLCEMPEngine);
         if (err == kCGLNoError)
             std::fprintf(stderr, "[gl] multithreaded engine: on\n");
         else
@@ -175,6 +177,7 @@ Window::~Window() {
 Window::Window(Window&& other) noexcept
     : handle_(other.handle_),
       crosshair_cursor_(other.crosshair_cursor_),
+      cgl_context_(other.cgl_context_),
       scroll_y_accum_(other.scroll_y_accum_),
       mouse_dx_accum_(other.mouse_dx_accum_),
       mouse_dy_accum_(other.mouse_dy_accum_),
@@ -187,6 +190,7 @@ Window::Window(Window&& other) noexcept
       polled_keys_(std::move(other.polled_keys_)) {
     other.handle_ = nullptr;
     other.crosshair_cursor_ = nullptr;
+    other.cgl_context_ = nullptr;
     other.scroll_y_accum_ = 0.0;
     other.mouse_dx_accum_ = 0.0;
     other.mouse_dy_accum_ = 0.0;
@@ -206,6 +210,8 @@ Window& Window::operator=(Window&& other) noexcept {
         handle_ = other.handle_;
         crosshair_cursor_ = other.crosshair_cursor_;
         other.crosshair_cursor_ = nullptr;
+        cgl_context_ = other.cgl_context_;
+        other.cgl_context_ = nullptr;
         scroll_y_accum_ = other.scroll_y_accum_;
         mouse_dx_accum_ = other.mouse_dx_accum_;
         mouse_dy_accum_ = other.mouse_dy_accum_;
