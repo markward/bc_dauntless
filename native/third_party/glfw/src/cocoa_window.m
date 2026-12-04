@@ -31,6 +31,9 @@
 #include <float.h>
 #include <string.h>
 
+// dauntless patch: CGL lock around update (render thread)
+#include <OpenGL/OpenGL.h>
+
 // HACK: This enum value is missing from framework headers on OS X 10.11 despite
 //       having been (according to documentation) added in Mac OS X 10.7
 #define NSWindowCollectionBehaviorFullScreenNone (1 << 9)
@@ -229,7 +232,13 @@ static const NSRange kEmptyRange = { NSNotFound, 0 };
 - (void)windowDidResize:(NSNotification *)notification
 {
     if (window->context.source == GLFW_NATIVE_CONTEXT_API)
+    {
+        // dauntless patch: CGL lock around update (render thread)
+        CGLContextObj cgl = [window->context.nsgl.object CGLContextObj];
+        if (cgl) CGLLockContext(cgl);
         [window->context.nsgl.object update];
+        if (cgl) CGLUnlockContext(cgl);
+    }
 
     if (_glfw.ns.disabledCursorWindow == window)
         _glfwCenterCursorInContentArea(window);
@@ -264,7 +273,13 @@ static const NSRange kEmptyRange = { NSNotFound, 0 };
 - (void)windowDidMove:(NSNotification *)notification
 {
     if (window->context.source == GLFW_NATIVE_CONTEXT_API)
+    {
+        // dauntless patch: CGL lock around update (render thread)
+        CGLContextObj cgl = [window->context.nsgl.object CGLContextObj];
+        if (cgl) CGLLockContext(cgl);
         [window->context.nsgl.object update];
+        if (cgl) CGLUnlockContext(cgl);
+    }
 
     if (_glfw.ns.disabledCursorWindow == window)
         _glfwCenterCursorInContentArea(window);
@@ -386,7 +401,13 @@ static const NSRange kEmptyRange = { NSNotFound, 0 };
 - (void)updateLayer
 {
     if (window->context.source == GLFW_NATIVE_CONTEXT_API)
+    {
+        // dauntless patch: CGL lock around update (render thread)
+        CGLContextObj cgl = [window->context.nsgl.object CGLContextObj];
+        if (cgl) CGLLockContext(cgl);
         [window->context.nsgl.object update];
+        if (cgl) CGLUnlockContext(cgl);
+    }
 
     _glfwInputWindowDamage(window);
 }
