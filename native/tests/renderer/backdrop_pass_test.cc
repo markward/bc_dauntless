@@ -387,6 +387,44 @@ TEST_F(BackdropPassTest, StarScaleShrinksCore) {
     EXPECT_EQ(glGetError(), GL_NO_ERROR);
 }
 
+// The cubemap holds the unscaled sky: a long-lens (or near-1) star scale set
+// while it bakes must never be baked into it (it is reused at every lens).
+TEST_F(BackdropPassTest, BakeIgnoresStarScale) {
+    renderer::Backdrop base;
+    base.texture_path = "";
+    base.kind = renderer::BackdropKind::Star;
+    base.proc_kind = 0;
+    base.seed = 1.0f;
+
+    auto baked_lit_pixels = [&](float scale) {
+        renderer::BackdropPass pass;
+        {
+            StarScaleGuard g(scale);
+            EXPECT_TRUE(pass.bake({base}, *pipeline, 0.0f));
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, 256, 256);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        scenegraph::Camera cam;
+        cam.eye = glm::vec3(0.0f);
+        cam.target = glm::vec3(0, 0, 1);
+        cam.aspect = 1.0f;
+        pass.render_cubemap(cam, *pipeline);
+        std::vector<unsigned char> buf(256 * 256 * 4);
+        glReadPixels(0, 0, 256, 256, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
+        int n = 0;
+        for (int i = 0; i < 256 * 256; ++i)
+            if (buf[i*4] + buf[i*4+1] + buf[i*4+2] > 12) ++n;
+        return n;
+    };
+
+    const int full = baked_lit_pixels(1.0f);
+    ASSERT_GT(full, 20) << "fixture must show baked stars at scale 1";
+    EXPECT_EQ(baked_lit_pixels(0.25f), full);
+    EXPECT_EQ(glGetError(), GL_NO_ERROR);
+}
+
 TEST(BackdropPassPolicy, LongLensSkipsBake) {
     EXPECT_TRUE(renderer::sky_uses_cubemap(/*bakeable=*/true, 1.0f));
     EXPECT_TRUE(renderer::sky_uses_cubemap(true, 0.999f));

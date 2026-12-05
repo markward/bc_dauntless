@@ -305,7 +305,6 @@ namespace dauntless_procedural_sky {
     float star_scale();        // defined in frame.cc
     void set_star_scale(float v);
 }
-float g_sky_bake_time = 0.0f;  // the baked sky's u_time (long-lens direct draw reuses it)
 // Developer diagnostic: opaque.frag reports the non-finite shading term as a
 // code in alpha. Driven from nonfinite_probe_set_enabled (see below).
 namespace dauntless_nan_debug {
@@ -337,15 +336,15 @@ namespace {
 // only High turns it on.
 bool                 g_enabled = false;
 renderer::DofParams  g_params;
+// Near-field bleed: separate from params, which Python replaces whole each
+// frame. Default on (Camera Realism High's review decides); the cinematic
+// director sets it.
+bool                 g_near_bleed = true;
 }
 static bool enabled() { return g_enabled; }
 static void set_enabled(bool e) { g_enabled = e; }
 static const renderer::DofParams& params() { return g_params; }
 static void set_params(const renderer::DofParams& p) { g_params = p; }
-// Near-field bleed: separate from params, which Python replaces whole each
-// frame. Default on (Camera Realism High's review decides); the cinematic
-// director sets it. External linkage so the director's adapter can reach it.
-bool g_near_bleed = true;
 bool near_bleed() { return g_near_bleed; }
 void set_near_bleed(bool v) { g_near_bleed = v; }
 }  // namespace dauntless_dof
@@ -459,6 +458,7 @@ struct BridgeProbeSettings {
 BridgeProbeSettings g_bridge_probe;
 std::vector<renderer::Backdrop> g_backdrops;
 bool g_sky_dirty = true;            // cubemap needs (re)baking
+float g_sky_bake_time = 0.0f;       // the baked sky's u_time (long-lens direct draw reuses it)
 bool g_sky_last_procedural = false; // procedural-toggle state at the last frame
 std::unique_ptr<renderer::BackdropPass> g_backdrop_pass;
 std::vector<renderer::SunDescriptor> g_suns;
@@ -1981,8 +1981,10 @@ void frame() {
     const bool sky_bakeable =
         sky_procedural && renderer::backdrops_are_procedural(g_backdrops);
     bool sky_use_cubemap = false;
-    const bool sky_telephoto = !renderer::sky_uses_cubemap(true, dauntless_procedural_sky::star_scale());
-    if (sky_bakeable && g_backdrop_pass && !sky_telephoto) {
+    // The one bake decision: a long lens draws the sky per frame instead.
+    const bool sky_cubemap = renderer::sky_uses_cubemap(
+        sky_bakeable, dauntless_procedural_sky::star_scale());
+    if (sky_cubemap && g_backdrop_pass) {
         if (g_sky_dirty || !g_backdrop_pass->has_cubemap()) {
             DAUNTLESS_FRAME_SCOPE("sky.bake");
             g_backdrop_pass->bake(g_backdrops, *g_pipeline,
@@ -2092,7 +2094,7 @@ void frame() {
                                         // telephoto direct draw: freeze the sky
                                         // at its baked time so nebula drift does
                                         // not jump on a cut.
-                                        (sky_telephoto && sky_bakeable)
+                                        (sky_bakeable && !sky_cubemap)
                                             ? g_sky_bake_time
                                             : static_cast<float>(now));
         }
