@@ -82,6 +82,14 @@ inline constexpr double kBystanderFitMargin = 1.4;
 inline constexpr double kBystanderFovLoDeg = 3.0;
 inline constexpr double kBystanderFovHiDeg = 55.0;
 
+inline constexpr double kUnderpassFovFloorDeg = 38.0;  // underpass never goes tighter than this
+inline constexpr double kChaseFovBaseDeg = 48.0;       // chase lens at rest
+inline constexpr double kChaseFovSpeedDeg = 14.0;      // ...widened by this at full speed
+inline constexpr double kChaseFullSpeedGups = 6.0;     // speed (GU/s) that counts as full
+inline constexpr double kGlideFovLoDeg = 50.0;         // glide lens is drawn from this...
+inline constexpr double kGlideFovHiDeg = 62.0;         // ...to this
+inline constexpr double kOrbitFovDeg = 40.0;           // orbit lens
+
 inline constexpr double kNearMissFitMargin = 1.15;
 inline constexpr double kNearMissFovLoDeg = 6.0;
 inline constexpr double kNearMissFovHiDeg = 85.0;

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "dauntless/camera/cinematic_tuning.h"
+#include "dauntless/camera/draw.h"
 #include "dauntless/camera/framing.h"
 #include "dauntless/camera/shot.h"
 #include "dauntless/camera/spring_body.h"
@@ -25,14 +26,8 @@ namespace {
 constexpr double kPi = std::numbers::pi;
 double deg2rad(double d) { return d * kPi / 180.0; }
 
-// --- randomness: one helper, std::uniform_real_distribution everywhere -----
-// (the spike's random.uniform / random.choice / random.random)
-double uniform(std::mt19937& rng, double lo, double hi) {
-    return std::uniform_real_distribution<double>(lo, hi)(rng);
-}
-double coin(std::mt19937& rng) { return uniform(rng, 0.0, 1.0); }  // random.random()
-// random.choice((-1, 1)): a fair draw from [0, 1) below one half.
-double sign(std::mt19937& rng) { return coin(rng) < 0.5 ? -1.0 : 1.0; }
+// Random draws come from draw.h (portable, built on raw mt19937 output).
+double coin(std::mt19937& rng) { return uniform01(rng); }  // random.random()
 
 double smooth(double t) {
     t = clamp(t, 0.0, 1.0);
@@ -172,7 +167,8 @@ public:
         const Vec3 sd = unit(cross(heading, c.up), c.right);
         const Vec3 up = unit(cross(sd, heading), c.up);
         const double lateral = uniform(rng, 1.6, 2.8);
-        const double vert = sign(rng) * uniform(rng, 0.2, 1.1);
+        const double vs = sign(rng);  // the spike draws the sign first
+        const double vert = vs * uniform(rng, 0.2, 1.1);
         eye_ = c.pos + ahead + sd * (side_ * lateral * r) + up * (vert * r);
         length_ = moving ? 2.0 * lead + 1.6 : uniform(rng, 5.0, 7.0);
         dutch_ = deg2rad(uniform(rng, -4.0, 4.0));
@@ -215,7 +211,7 @@ public:
 protected:
     std::optional<CameraPose> step(const Ctx& c, double dt) override {
         auto p = FlybyShot::step(c, dt);
-        if (p) p->fov_y = std::max(p->fov_y, deg2rad(38.0));
+        if (p) p->fov_y = std::max(p->fov_y, deg2rad(kUnderpassFovFloorDeg));
         return p;
     }
 };
@@ -242,8 +238,8 @@ protected:
         prev_fwd_ = c.fwd;
         const double bank = approach(bank_, clamp(yaw * 0.9, -0.45, 0.45), 0.4, dt);
         const Vec3 look = c.pos + c.fwd * (2.5 * r);
-        const double kph_frac = clamp(c.speed / 6.0, 0.0, 1.0);
-        const double fov = approach(fov_, deg2rad(48.0 + 14.0 * kph_frac), 0.5, dt);
+        const double kph_frac = clamp(c.speed / kChaseFullSpeedGups, 0.0, 1.0);
+        const double fov = approach(fov_, deg2rad(kChaseFovBaseDeg + kChaseFovSpeedDeg * kph_frac), 0.5, dt);
         return pose(eye, look, c.up, fov, c.player_id, bank);
     }
 
@@ -268,7 +264,7 @@ public:
         f0_ = f0;
         f1_ = f1;
         s_ = side_ * uniform(rng, 1.15, 1.45);
-        fov_ = deg2rad(uniform(rng, 50.0, 62.0));
+        fov_ = deg2rad(uniform(rng, kGlideFovLoDeg, kGlideFovHiDeg));
     }
 
 protected:
@@ -293,7 +289,8 @@ public:
         rate_ = side_ * uniform(rng, 0.18, 0.3);
         dist_ = uniform(rng, 2.4, 3.4);
         e0_ = uniform(rng, -0.5, 0.5);
-        e1_ = clamp(e0_ + sign(rng) * 0.6, -0.8, 0.8);
+        const double es = sign(rng);
+        e1_ = clamp(e0_ + es * 0.6, -0.8, 0.8);
     }
 
 protected:
@@ -303,7 +300,7 @@ protected:
         const double r = c.r * dist_;
         const Vec3 horiz = c.fwd * std::cos(ang_) + c.right * std::sin(ang_);
         const Vec3 off = horiz * (r * std::cos(el)) + c.up * (r * std::sin(el));
-        return pose(c.pos + off, c.pos, c.up, deg2rad(40.0), c.player_id);
+        return pose(c.pos + off, c.pos, c.up, deg2rad(kOrbitFovDeg), c.player_id);
     }
 
 private:

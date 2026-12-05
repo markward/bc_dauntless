@@ -34,10 +34,10 @@ struct FovLimits {
 FovLimits fov_limits(ShotKind k) {
     switch (k) {
         case ShotKind::Flyby:        return {deg2rad(kFlybyFovLoDeg), deg2rad(kFlybyFovHiDeg)};
-        case ShotKind::Underpass:    return {deg2rad(38.0), deg2rad(kFlybyFovHiDeg)};  // spike floors it at 38
-        case ShotKind::Chase:        return {deg2rad(48.0), deg2rad(62.0)};
-        case ShotKind::Glide:        return {deg2rad(50.0), deg2rad(62.0)};
-        case ShotKind::Orbit:        return {deg2rad(40.0), deg2rad(40.0)};
+        case ShotKind::Underpass:    return {deg2rad(kUnderpassFovFloorDeg), deg2rad(kFlybyFovHiDeg)};  // spike floors it at 38
+        case ShotKind::Chase:        return {deg2rad(kChaseFovBaseDeg), deg2rad(kChaseFovBaseDeg + kChaseFovSpeedDeg)};
+        case ShotKind::Glide:        return {deg2rad(kGlideFovLoDeg), deg2rad(kGlideFovHiDeg)};
+        case ShotKind::Orbit:        return {deg2rad(kOrbitFovDeg), deg2rad(kOrbitFovDeg)};
         case ShotKind::Drone:        return {deg2rad(kDroneFovLoDeg), deg2rad(kDroneFovHiDeg)};
         case ShotKind::NearMiss:     return {deg2rad(kNearMissFovLoDeg), deg2rad(kNearMissFovHiDeg)};
         case ShotKind::Establishing: return {deg2rad(kEstablishingFovLoDeg), deg2rad(kEstablishingFovHiDeg)};
@@ -57,6 +57,8 @@ struct Band {
     double lo, hi;
 };
 
+// NOTE: the pinned ranges are seed-1234 REGRESSION pins of the spike's design,
+// not design bands (the spike's own range over many seeds is wider).
 // The brief's band is [0.45, 0.70] of the frame; the group shots (drone) are
 // (0, 0.70]. Kinds whose own spike design measures outside it keep the spike's
 // framing and have their MEASURED range pinned here (+-0.01), identical at
