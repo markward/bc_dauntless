@@ -448,9 +448,8 @@ bool shot_valid(ShotKind k, const SceneView& s) {
             Vec3 ctr;
             double spread;
             c.action_centre(ctr, spread);
-            // The ships standing with the player (the player makes it a fight, not the third).
-            const int ships = int(c.action.size()) - 1;
-            return ships >= kEstablishingMinShips && spread < kActionGu;
+            // Spike: n counts the player ("a group of 3+ ships").
+            return int(c.action.size()) >= kEstablishingMinShips && spread < kActionGu;
         }
         default:
             return false;  // Tasks 4-5

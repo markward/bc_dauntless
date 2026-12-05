@@ -160,7 +160,8 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST(CruiseShots, EstablishingValidity) {
     EXPECT_TRUE(shot_valid(ShotKind::Establishing, crowd_scene(3, 100)));
-    EXPECT_FALSE(shot_valid(ShotKind::Establishing, crowd_scene(2, 100)));
+    EXPECT_TRUE(shot_valid(ShotKind::Establishing, crowd_scene(2, 100)));   // player + 2
+    EXPECT_FALSE(shot_valid(ShotKind::Establishing, crowd_scene(1, 100)));  // player + 1
     EXPECT_FALSE(shot_valid(ShotKind::Establishing, crowd_scene(3, 200)));
 }
 
