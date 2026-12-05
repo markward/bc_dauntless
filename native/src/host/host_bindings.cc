@@ -97,6 +97,8 @@
 #include "k1_session_bindings.h"
 #include "kernel_bindings.h"
 #include "render_host_state.h"
+#include "camera_fx_state.h"
+#include "cinematic_bindings.h"
 #include "field_strength_bindings.h"
 #include "preprocessor_entry_bindings.h"
 #include "transform_bindings.h"
@@ -299,11 +301,10 @@ namespace dauntless_hdr_lens_flare {
     float strength_scale();           // defined in frame.cc
     void set_strength_scale(float v); // defined in frame.cc
 }
+// (star_scale / set_star_scale: camera_fx_state.h.)
 namespace dauntless_procedural_sky {
     bool enabled();            // defined in frame.cc
     void set_enabled(bool v);  // defined in frame.cc
-    float star_scale();        // defined in frame.cc
-    void set_star_scale(float v);
 }
 // Developer diagnostic: opaque.frag reports the non-finite shading term as a
 // code in alpha. Driven from nonfinite_probe_set_enabled (see below).
@@ -322,10 +323,7 @@ namespace dauntless_filmic {
     void set_enabled(bool v);  // defined in frame.cc
     float ambient_scale();     // defined in frame.cc (0.8 when on, 1.0 when off)
 }
-namespace dauntless_motion_blur {
-    bool enabled();            // defined in frame.cc
-    void set_enabled(bool v);  // defined in frame.cc
-}
+// (dauntless_motion_blur's enabled / set_enabled: camera_fx_state.h.)
 // Depth-of-field state. `enabled` is the Camera Realism master; `params`
 // arrives whole from Python each frame. Deliberately no tuned defaults here
 // -- engine/cameras/dof.py is the single home for every look-affecting
@@ -341,10 +339,11 @@ renderer::DofParams  g_params;
 // director sets it.
 bool                 g_near_bleed = true;
 }
-static bool enabled() { return g_enabled; }
-static void set_enabled(bool e) { g_enabled = e; }
-static const renderer::DofParams& params() { return g_params; }
-static void set_params(const renderer::DofParams& p) { g_params = p; }
+// External (camera_fx_state.h): the cinematic adapter overrides them.
+bool enabled() { return g_enabled; }
+void set_enabled(bool e) { g_enabled = e; }
+const renderer::DofParams& params() { return g_params; }
+void set_params(const renderer::DofParams& p) { g_params = p; }
 bool near_bleed() { return g_near_bleed; }
 void set_near_bleed(bool v) { g_near_bleed = v; }
 }  // namespace dauntless_dof
@@ -936,6 +935,9 @@ void apply_interp_snap(scenegraph::InstanceId id) {
     }
 }
 
+}  // namespace
+// (Outside the anonymous namespace: the cinematic adapter reads drawn poses,
+// render_host_state.h.)
 // The DRAWN pose of a tracked instance, the one interp_sample returns and
 // interp_compose draws: the live store pose for an interp_live instance (when
 // its source is valid), else lerp(prev, cur, alpha), then the handover blend
@@ -958,6 +960,7 @@ bool interp_drawn_pose(const scenegraph::Instance& inst, double alpha,
                                                        : truth;
     return true;
 }
+namespace {
 
 // The instance_translation binding's body: the instance's double VIEW-space
 // hit-pose translation, or nullopt for a stale id. Shared with K2's trace
@@ -8251,6 +8254,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("procedural_sky_enabled",
           []() { return dauntless_procedural_sky::enabled(); },
           "Read the procedural-sky toggle (Modern VFX). Default: on.");
+    m.def("procedural_sky_star_scale",
+          []() { return dauntless_procedural_sky::star_scale(); },
+          "Read the long-lens star scale (1 = unscaled; < 1 draws the sky per "
+          "frame with smaller stars). Set by the cinematic director only.");
     m.def("filmic_set_enabled",
           [](bool enabled) { dauntless_filmic::set_enabled(enabled); },
           py::arg("enabled"),
@@ -8274,6 +8281,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("dof_enabled",
           []() { return dauntless_dof::enabled(); },
           "Whether depth of field is enabled.");
+    m.def("dof_near_bleed",
+          []() { return dauntless_dof::near_bleed(); },
+          "Whether the DOF pass's near-field bleed is on (default on). Set "
+          "by the cinematic director only.");
     m.def("dof_set_params",
           [](float focus_gu, float blend, float near_strength,
              float far_strength, float far_ceiling, float max_radius_frac,
@@ -10408,4 +10419,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // K4's counts (k4_eligibility_bindings.h).
         k4_eligibility_bindings::install_counts(m);
     }
+    // The cinematic director (cinematic_bindings.h): _dauntless_host.cinematic.
+    cinematic_bindings::install(m);
 }

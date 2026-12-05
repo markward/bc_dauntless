@@ -46,7 +46,8 @@ _REQUIRED_BINDINGS = frozenset({
     "clear_viewscreen_comm_source", "clear_viewscreen_scene_source",
     "consume_mouse_delta", "create_bridge_instance", "create_comm_instance",
     "create_instance", "damage_decals_tick",
-    "destroy_instance", "dof_enabled", "dof_set_enabled", "dof_set_params",
+    "destroy_instance", "dof_enabled", "dof_near_bleed", "dof_set_enabled",
+    "dof_set_params",
     "dust_set_enabled", "filmic_enabled",
     "filmic_set_enabled", "frame", "get_instance_bounds",
     "get_instance_head_center", "hdr_lens_flare_enabled",
@@ -68,7 +69,8 @@ _REQUIRED_BINDINGS = frozenset({
     "normal_map_set_strength",
     "play_instance_gesture", "play_instance_idle",
     "play_instance_walk",
-    "procedural_sky_enabled", "procedural_sky_set_enabled", "restore_rest_pose",
+    "procedural_sky_enabled", "procedural_sky_set_enabled",
+    "procedural_sky_star_scale", "restore_rest_pose",
     "rim_set_enabled", "set_asset_overrides", "set_backdrops",
     "set_bridge_ambient_scale",
     "set_bridge_camera", "set_bridge_debug_view", "set_bridge_lighting",
@@ -470,6 +472,12 @@ def set_backdrops(backdrops: list) -> None:
 def procedural_sky_enabled() -> bool:
     """True when the procedural sky (Modern VFX) is on; False = stock BC."""
     return _h.procedural_sky_enabled()
+
+
+def procedural_sky_star_scale() -> float:
+    """The long-lens star scale (1.0 = unscaled). Only the cinematic director
+    sets it; read-only here."""
+    return float(_h.procedural_sky_star_scale())
 
 
 def set_procedural_sky_enabled(enabled: bool) -> None:
@@ -1055,6 +1063,12 @@ def set_dof_enabled(enabled: bool) -> None:
 def dof_enabled() -> bool:
     """Whether depth of field is enabled."""
     return bool(_h.dof_enabled())
+
+
+def dof_near_bleed() -> bool:
+    """Whether the DOF pass's near-field bleed is on (default on). Only the
+    cinematic director sets it; read-only here."""
+    return bool(_h.dof_near_bleed())
 
 
 def set_dof_params(focus_gu: float, blend: float,
