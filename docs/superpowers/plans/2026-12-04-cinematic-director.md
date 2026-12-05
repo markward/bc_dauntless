@@ -12,7 +12,7 @@
 
 ## Deviations from the spec (found in recon; flagged to Mark with the plan)
 
-1. **The camera pose is pushed by Python, not written natively (spec §5.4 step 3).** On `release/0.4` the exterior camera is solved in the VIEWED set's coordinates and moved by the render origin in Python (`_view_pose_of`, `_frames.view_to_render` inside `_push_space_camera`). Reproducing that in C++ would port the frames system too. So `cinematic.frame()` returns the pose (which spec §6.1 already requires for audio and aim) and the existing `_push_space_camera` sends it. DOF, motion blur, star scale and the letterbox cover are still applied natively. The push joins the native camera system in the next stage.
+1. **The camera pose is pushed by Python, not written natively (spec §5.4 step 3).** On `release/0.4` the exterior camera is solved in the VIEWED set's coordinates and moved by the render origin in Python (`_view_pose_of`, `_frames.view_to_render` inside `_push_space_camera`). Reproducing that in C++ would port the frames system too. So `cinematic.frame()` returns the pose (which spec §6.1 already requires for audio and aim) and the existing `_push_space_camera` sends it. DOF, motion blur, star scale and the letterbox cover are still applied natively. The push is parked for the frame-loop work (Mark 2026-12-05): the camera stack and the floating render origin move native with C++ owning the frame order, in a follow-on release/0.4 session. Do not move the push or the render origin in this plan.
 2. ~~Setting~~ superseded: the spec now has no setting (§7, Mark 2026-12-04). The director always replaces DropAndWatch; there is no `set_enabled`, no Configuration row and no settings task (the plan now has 10 tasks).
 
 ## Global Constraints
