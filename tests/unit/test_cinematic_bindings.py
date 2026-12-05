@@ -229,3 +229,60 @@ def test_scene_holds_only_the_players_torpedoes(scene):
     torps = _h.cinematic._test_only_scene()["player_torps"]
     assert len(torps) == 1
     assert torps[0] & (1 << 62)          # never an Object handle
+
+
+@pytest.mark.parametrize("bad", [0.0, -2.0, math.nan, math.inf, -math.inf])
+def test_scene_radius_ignores_a_bad_scale(scene, bad):
+    """GetRadius's guard (getters_rows.cc radius_reads): a bad scale is
+    ignored, so no NaN radius reaches the director."""
+    scene.player.SetScale(bad)
+    _frame(scene)
+    radius = _h.cinematic._test_only_scene()["player_radius"]
+    assert math.isfinite(radius)
+    assert radius == pytest.approx(scene.player.GetRadius())
+
+
+def test_scene_player_rotation_is_the_drawn_columns(scene):
+    from engine.appc.math import TGMatrix3
+    m = TGMatrix3()
+    m.MakeZRotation(0.7)
+    scene.player.SetMatrixRotation(m)
+    _h.interp_snap(scene.iid[id(scene.player)])
+    _frame(scene)
+    rot = _h.interp_sample(scene.iid[id(scene.player)], 1.0)[1]
+    cols = _h.cinematic._test_only_scene()["player_rot"]
+    for j in range(3):
+        assert cols[j] == pytest.approx((rot[j], rot[3 + j], rot[6 + j]))
+    assert cols[0] != pytest.approx((1.0, 0.0, 0.0))    # really turned
+
+
+def test_motion_blur_changed_mid_cinematic_survives_stop(scene):
+    """The player turns Motion Blur off while the director runs: stop()
+    restores the player's new choice, not the value saved on entry."""
+    _h.motion_blur_set_enabled(True)
+    for _ in range(4):
+        _frame(scene)
+    assert _h.motion_blur_enabled() is True      # past the cut frame
+    _h.motion_blur_set_enabled(False)            # the player, mid-cinematic
+    _frame(scene)
+    assert _h.motion_blur_enabled() is False     # and the director keeps it
+    _h.cinematic.stop()
+    assert _h.motion_blur_enabled() is False
+
+
+def test_motion_blur_changed_just_before_stop_survives(scene):
+    _h.motion_blur_set_enabled(True)
+    for _ in range(4):
+        _frame(scene)
+    _h.motion_blur_set_enabled(False)
+    _h.cinematic.stop()
+    assert _h.motion_blur_enabled() is False
+
+
+def test_dof_turned_off_mid_cinematic_survives_stop(scene):
+    _h.dof_set_enabled(True)
+    _frame(scene)
+    _h.dof_set_enabled(False)                    # Camera Realism off
+    _frame(scene)
+    _h.cinematic.stop()
+    assert _h.dof_enabled() is False

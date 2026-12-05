@@ -589,7 +589,7 @@ GIL = (
     "callable on any thread holding the GIL (a finalizer's, the SDK's ProximityCheck writers); no released compute reads what it writes (the hygiene phase, Ruling H-5)")
 
 ALLOWLIST = {
-    # READ (523)
+    # READ (524)
     'DamageableObject_Cast': READ,
     'DamageableObject_GetObjectByID': READ,
     'ObjectClass_Cast': READ,
@@ -689,6 +689,7 @@ ALLOWLIST = {
     'chunk_row': READ,
     'chunks_counts': READ,
     'chunks_live': READ,
+    'cinematic._test_only_scene': READ,
     'cinematic.current_shot': READ,
     'cinematic.letterbox_cover': READ,
     'cinematic.time_scale': READ,
@@ -1785,11 +1786,10 @@ ALLOWLIST = {
     'torpedo_set_next_id': TIERC,
     'warp_make_heading_flight': TIERC,
     'warp_make_set_course_flight': TIERC,
-    # SEAM (46)
+    # SEAM (45)
     '_test_death_clear_last_sound': SEAM,
     '_test_death_spy': SEAM,
     '_test_death_stream': SEAM,
-    'cinematic._test_only_scene': SEAM,
     '_type_tag_force_fail': SEAM,
     'ai_set_ensure_select_observer': SEAM,
     'ai_set_fire_ai_done_observer': SEAM,

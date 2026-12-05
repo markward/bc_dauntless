@@ -9,7 +9,8 @@
 //    - the player: its render roster entry (render_roster::find_key; the
 //      instance by the entry's code, the Object row by its live handle), the
 //      DRAWN pose (interp_drawn_pose, at `alpha`), the row's _velocity and
-//      _radius x _scale. No entry, no live row or nothing drawn: no player.
+//      _radius x _scale (GetRadius's guard: a bad scale is ignored). No
+//      entry, no live row or nothing drawn: no player.
 //    - target_id: the row's ship_target, when that row is live, not dying or
 //      dead, in the player's containing set and drawn.
 //    - others: every other roster entry with a live row in the player's set
@@ -33,7 +34,9 @@
 //    on a cut frame, else the saved setting; star scale
 //    min(1, fov / kStarScaleRefDeg); near-field bleed on. Its first running
 //    frame saves what it overrides; stop(), reset() and the next frame that
-//    returns None restore exactly that. The camera itself is returned to
+//    returns None restore exactly that, except a Motion Blur or DOF enable
+//    the player changed meanwhile (read back different from the adapter's
+//    last write): that new value is kept. The camera itself is returned to
 //    Python, which pushes it (plan deviation 1: the render origin is
 //    Python's).
 //
@@ -50,6 +53,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
@@ -103,6 +107,10 @@ struct State {
     cam::CinematicDirector director{clock_seed()};
     std::optional<Saved> saved;
     double cover = 0.0;  // the running frame's target letterbox cover
+    // What the adapter last WROTE to the settings the player can also change
+    // (Motion Blur, Camera Realism's DOF enable). A different value read back
+    // means someone else changed it mid-cinematic: adopted into `saved`.
+    std::optional<bool> wrote_blur, wrote_dof;
     cam::SceneView last;  // the last frame's scene (_test_only_scene)
 };
 
@@ -136,7 +144,11 @@ cam::ShipView ship_view(int64_t h, const cb::ObjectRow& r, const dauntless::Pose
     v.pos = vec(p.pos);
     v.rot = columns(p.rot);
     v.vel = vec(r._velocity);
-    v.radius = r._radius * r._scale;
+    // GetRadius's guard (getters_rows.cc radius_reads): a bad scale is
+    // ignored; a non-finite radius never reaches the director.
+    const double sv = r._scale;
+    v.radius = (sv > 0.0 && std::isfinite(sv)) ? r._radius * sv : r._radius;
+    if (!std::isfinite(v.radius)) v.radius = 0.0;
     v.dying = r._dying != 0;
     v.dead = r._dead != 0;
     v.hidden = r._hidden != 0;
@@ -223,9 +235,20 @@ void save_renderer(State& S) {
     S.saved = v;
 }
 
+// The player changed Motion Blur or DOF enable since the adapter's last
+// write: that is the value to keep (and to restore on leaving).
+void adopt_outside_changes(State& S) {
+    if (!S.saved) return;
+    if (S.wrote_blur && dauntless_motion_blur::enabled() != *S.wrote_blur)
+        S.saved->motion_blur = dauntless_motion_blur::enabled();
+    if (S.wrote_dof && dauntless_dof::enabled() != *S.wrote_dof)
+        S.saved->dof_on = dauntless_dof::enabled();
+}
+
 void restore_renderer(State& S) {
     S.cover = 0.0;
     if (!S.saved) return;
+    adopt_outside_changes(S);
     const Saved& v = *S.saved;
     dauntless_dof::set_enabled(v.dof_on);
     dauntless_dof::set_params(v.dof);
@@ -233,9 +256,12 @@ void restore_renderer(State& S) {
     dauntless_procedural_sky::set_star_scale(v.star_scale);
     dauntless_dof::set_near_bleed(v.near_bleed);
     S.saved.reset();
+    S.wrote_blur.reset();
+    S.wrote_dof.reset();
 }
 
 void apply_renderer(State& S, const cam::CameraPose& p, int fb_w, int fb_h) {
+    adopt_outside_changes(S);
     save_renderer(S);
     renderer::DofParams d;
     d.focus_gu = static_cast<float>(p.dof.focus_gu);
@@ -250,7 +276,10 @@ void apply_renderer(State& S, const cam::CameraPose& p, int fb_w, int fb_h) {
     dauntless_dof::set_params(d);
     dauntless_dof::set_near_bleed(true);
     // A cut never smears: blur off for its one frame, then the saved setting.
-    dauntless_motion_blur::set_enabled(p.cut ? false : S.saved->motion_blur);
+    const bool blur = p.cut ? false : S.saved->motion_blur;
+    dauntless_motion_blur::set_enabled(blur);
+    S.wrote_blur = blur;
+    S.wrote_dof = true;
     const double fov_deg = p.fov_y * 180.0 / kPi;
     dauntless_procedural_sky::set_star_scale(
         static_cast<float>(std::min(1.0, fov_deg / cam::kStarScaleRefDeg)));
@@ -326,6 +355,10 @@ void install(py::module_& m) {
               const cam::SceneView& s = st().last;
               py::dict d, others;
               d["player_id"] = s.have_player ? py::object(py::int_(s.player.id)) : py::none();
+              d["player_radius"] = s.player.radius;
+              const auto t3 = [](const cam::Vec3& v) { return py::make_tuple(v.x, v.y, v.z); };
+              d["player_rot"] = py::make_tuple(t3(s.player.rot[0]), t3(s.player.rot[1]),
+                                               t3(s.player.rot[2]));
               d["target_id"] = s.target_id ? py::object(py::int_(*s.target_id)) : py::none();
               for (const cam::ShipView& o : s.others)
                   others[py::int_(o.id)] = py::make_tuple(o.pos.x, o.pos.y, o.pos.z);
@@ -336,7 +369,8 @@ void install(py::module_& m) {
               d["player_torps"] = torps;
               return d;
           },
-          "TEST-ONLY: the last frame's scene: player_id, target_id, others "
+          "TEST-ONLY: the last frame's scene: player_id, player_radius, "
+          "player_rot (right, fwd, up columns), target_id, others "
           "{id: drawn pos}, player_firing, player_torps [ids].");
 }
 
