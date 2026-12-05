@@ -141,7 +141,9 @@ the ranges in the spike.
 
 - Framing fits the **visible** frame: the framebuffer aspect with the
   letterbox removed. The fitted spheres fill the height **or** the width,
-  whichever binds (spike `_fit_fov`), within each shot's FOV limits.
+  whichever binds (spike `_fit_fov`), within each shot's FOV limits. The pushed lens compensates for the bars
+  (the letterbox is an overlay on the full framebuffer), so every display
+  shows the framing signed off at cover 0.08 in its visible band.
 - What was measured: the port reproduces the spike's own framing exactly
   (verified by loading the spike with the port's random draws). Per-shot
   bounding-sphere fill at seed 1234: underpass 0.59-1.30, chase 0.76-0.85,

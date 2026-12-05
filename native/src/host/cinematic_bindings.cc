@@ -106,6 +106,7 @@ uint32_t clock_seed() {
 struct State {
     cam::CinematicDirector director{clock_seed()};
     std::optional<Saved> saved;
+    double fov_band = 0.0;  // the director's last fov_y (band-framed)
     double cover = 0.0;  // the running frame's target letterbox cover
     // What the adapter last WROTE to the settings the player can also change
     // (Motion Blur, Camera Realism's DOF enable). A different value read back
@@ -261,6 +262,12 @@ void restore_renderer(State& S) {
     S.wrote_dof.reset();
 }
 
+// The lens Python pushes: the director frames the band between the bars, the letterbox is an
+// overlay on the full framebuffer (framing.h screen_fov).
+double screen_fov_of(const cam::CameraPose& p, int fb_w, int fb_h) {
+    return cam::screen_fov(p.fov_y, cam::letterbox_cover(fb_w, fb_h));
+}
+
 void apply_renderer(State& S, const cam::CameraPose& p, int fb_w, int fb_h) {
     adopt_outside_changes(S);
     save_renderer(S);
@@ -281,7 +288,7 @@ void apply_renderer(State& S, const cam::CameraPose& p, int fb_w, int fb_h) {
     dauntless_motion_blur::set_enabled(blur);
     S.wrote_blur = blur;
     S.wrote_dof = true;
-    const double fov_deg = p.fov_y * 180.0 / kPi;
+    const double fov_deg = screen_fov_of(p, fb_w, fb_h) * 180.0 / kPi;
     dauntless_procedural_sky::set_star_scale(
         static_cast<float>(std::min(1.0, fov_deg / cam::kStarScaleRefDeg)));
     S.cover = cam::letterbox_cover(fb_w, fb_h);
@@ -298,10 +305,12 @@ py::object frame(py::handle player, double real_dt, double alpha, bool interacti
         return py::none();
     }
     apply_renderer(S, *pose, fb_w, fb_h);
+    S.fov_band = pose->fov_y;
     if (pose->cut && dauntless::is_developer_mode())
         std::fprintf(stderr, "[cine] cut -> %s\n", pose->shot);
     const auto t3 = [](const cam::Vec3& v) { return py::make_tuple(v.x, v.y, v.z); };
-    return py::make_tuple(t3(pose->eye), t3(pose->look), t3(pose->up), pose->fov_y);
+    return py::make_tuple(t3(pose->eye), t3(pose->look), t3(pose->up),
+                          screen_fov_of(*pose, fb_w, fb_h));
 }
 
 }  // namespace
@@ -358,6 +367,7 @@ void install(py::module_& m) {
               d["player_id"] = s.have_player ? py::object(py::int_(s.player.id)) : py::none();
               d["player_radius"] = s.player.radius;
               d["player_set"] = s.player_set;
+              d["director_fov"] = st().fov_band;
               const auto t3 = [](const cam::Vec3& v) { return py::make_tuple(v.x, v.y, v.z); };
               d["player_rot"] = py::make_tuple(t3(s.player.rot[0]), t3(s.player.rot[1]),
                                                t3(s.player.rot[2]));

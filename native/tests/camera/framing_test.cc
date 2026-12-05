@@ -65,3 +65,11 @@ TEST(FitFov, DegenerateFinite) {
         EXPECT_LE(deg(v), 75.0 + 1e-9);
     }
 }
+
+TEST(ScreenFov, KeepsTheSignedOffLook) {
+    EXPECT_EQ(screen_fov(0.7, kLookCoverRef), 0.7);
+    const double cover = 0.256;
+    const double wide = screen_fov(0.7, cover);
+    EXPECT_NEAR(std::tan(wide / 2) / std::tan(0.35), (1.0 - kLookCoverRef) / (1.0 - cover), 1e-12);
+    EXPECT_GT(wide, 0.7);
+}

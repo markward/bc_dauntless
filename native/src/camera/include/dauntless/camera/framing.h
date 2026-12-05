@@ -15,6 +15,9 @@ struct Sphere {
 double visible_aspect(int fb_w, int fb_h);
 // Total bar fraction (both bars) for a 2.39:1 frame; >= kLetterboxMin, <= 0.5.
 double letterbox_cover(int fb_w, int fb_h);
+// The lens to push for a band-framed `band_fov` (radians): the letterbox is an overlay on the
+// full framebuffer, so widen it to show the framing signed off at kLookCoverRef in the visible band.
+double screen_fov(double band_fov, double cover);
 // Vertical FOV (radians) that makes `radius` fill `fill` of the half-height.
 double frame_fov(double radius, double dist, double fill, double lo_deg, double hi_deg);
 // Vertical FOV (radians) holding every sphere in the visible frame times

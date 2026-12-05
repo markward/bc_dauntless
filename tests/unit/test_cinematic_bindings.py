@@ -193,6 +193,17 @@ def test_scene_carries_the_players_containing_set(scene):
         scene.player.GetContainingSet())
 
 
+def test_pushed_fov_keeps_the_signed_off_look(scene):
+    ret = _h.cinematic.frame(scene.player, DT, 1.0, True, 3840, 1200)
+    band = _h.cinematic._test_only_scene()["director_fov"]
+    assert ret[3] == band
+    ret = _h.cinematic.frame(scene.player, DT, 1.0, True, 1920, 1080)
+    band = _h.cinematic._test_only_scene()["director_fov"]
+    cover = _h.cinematic.letterbox_cover()
+    assert math.tan(ret[3] / 2) / math.tan(band / 2) == pytest.approx(
+        (1 - 0.08) / (1 - cover), abs=1e-9)
+
+
 def test_scene_skips_hidden_ships(scene):
     hidden = _others(scene)[0]
     _move(scene, hidden, (50.0, 0.0, 0.0))

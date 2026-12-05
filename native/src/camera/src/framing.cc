@@ -49,3 +49,13 @@ double fit_fov(const Vec3& eye, const Vec3& look, const Vec3& up_ref,
 }
 
 }  // namespace dauntless::camera
+
+namespace dauntless::camera {
+
+double screen_fov(double band_fov, double cover) {
+    const double k = (1.0 - kLookCoverRef) / (1.0 - cover);
+    if (k == 1.0) return band_fov;
+    return 2.0 * std::atan(std::tan(band_fov * 0.5) * k);
+}
+
+}  // namespace dauntless::camera

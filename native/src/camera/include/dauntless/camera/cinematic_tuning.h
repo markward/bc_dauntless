@@ -53,6 +53,9 @@ inline constexpr double kParkedWUnderpass = 1.0;  // parked: underpass
 // --- letterbox -------------------------------------------------------------
 inline constexpr double kLetterboxAspect = 2.39;      // cinema frame
 inline constexpr double kLetterboxMin = 0.08;         // thin bars even on displays wider than 2.39:1
+// Cover the shots were signed off at (Mark's 3840x1200, 2026-12-04): every display shows that
+// framing in its visible band.
+inline constexpr double kLookCoverRef = kLetterboxMin;
 inline constexpr double kLetterboxTransitionS = 0.8;  // bars slide in/out
 
 // --- explosion jolt --------------------------------------------------------
