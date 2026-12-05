@@ -2,6 +2,8 @@
 # (spec docs/superpowers/specs/2026-12-04-cinematic-director-design.md)
 set(DAUNTLESS_CAMERA_SOURCES
     src/framing.cc
+    src/spring_body.cc
+    src/finishing.cc
 )
 
 add_library(dauntless_camera STATIC ${DAUNTLESS_CAMERA_SOURCES})

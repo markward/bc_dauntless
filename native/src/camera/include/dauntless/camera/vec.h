@@ -1,5 +1,6 @@
 #pragma once
 // Small vector kit for the cinematic camera (the spike's tuple helpers).
+#include <array>
 #include <cmath>
 
 namespace dauntless::camera {
@@ -7,6 +8,9 @@ namespace dauntless::camera {
 struct Vec3 {
     double x = 0.0, y = 0.0, z = 0.0;
 };
+
+// Rotation as COLUMNS: [0]=right, [1]=forward, [2]=up (v_world = R * v_body).
+using Mat3 = std::array<Vec3, 3>;
 
 inline Vec3 operator+(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 inline Vec3 operator-(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
