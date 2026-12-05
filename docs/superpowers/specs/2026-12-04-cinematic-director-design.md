@@ -117,7 +117,9 @@ the ranges in the spike.
 
 ### 4.2 Choosing shots
 
-- Shot length 4.5-8.0 s, then a weighted pick from the table for the
+- Shots draw their own lengths (default 4.5-8.0 s; e.g. gunner 3.5-5.5,
+  glide and drone up to 9, kill 5, torpedo until impact + 1.8 s hold, capped
+  at 30 s by us), then a weighted pick from the table for the
   situation, never repeating the current shot.
 - **Cruise** weights: flyby 2.5, near_miss 2, drone 2, underpass 1.2,
   glide 2, bystander 1.5, orbit 0.8, chase 1.
@@ -140,9 +142,14 @@ the ranges in the spike.
 - Framing fits the **visible** frame: the framebuffer aspect with the
   letterbox removed. The fitted spheres fill the height **or** the width,
   whichever binds (spike `_fit_fov`), within each shot's FOV limits.
-- Measured fill in the spike at visible aspect 3.48: most shots 0.45-0.70 of
-  height; crossfire and establishing smaller per ship because the group spans
-  the width. That is the acceptance band.
+- What was measured: the port reproduces the spike's own framing exactly
+  (verified by loading the spike with the port's random draws). Per-shot
+  bounding-sphere fill at seed 1234: underpass 0.59-1.30, chase 0.76-0.85,
+  glide 1.49-1.87, orbit 0.89, near_miss 0.64-0.97, establishing 0.74-0.76,
+  flyby 0.61-0.64, drone 0.38-0.51, ots 0.34, gunner 0.15-0.59, bystander
+  0.24-0.49 (by aspect), reverse 0.48-0.49, crossfire 0.14-0.17. Bounding-sphere
+  fill overstates long hulls. There is no numeric acceptance band: acceptance
+  is Mark's live check.
 
 ### 4.4 Finishing (every frame, after the shot)
 
@@ -156,8 +163,9 @@ the ranges in the spike.
 ### 4.5 Effects
 
 - **Letterbox**: 2.39:1 bars, at least LETTERBOX_MIN (0.08) total cover even
-  on displays wider than 2.39:1; slides in over 0.8 s on entry, out on exit,
-  through the existing native letterbox pass.
+  on displays wider than 2.39:1; slides in over 0.8 s on entry, out over 0.8 s on exit,
+  through the existing native letterbox pass. While a script cutscene's bars
+  are up the larger cover wins.
 - **Depth of field**: on for the whole time the director runs, whatever the
   Camera Realism setting; restored to the player's setting on exit. Only
   foreground blur: far blur off; near blur only on shots flagged DOF (ots,
@@ -359,10 +367,10 @@ Focused tests only during development (CLAUDE.md "Test gate").
 ### 8.1 Core gtests (synthetic `SceneView`, fixed seed)
 
 Ports of the spike's scratch checks, plus the grammar:
-- every shot, at visible aspects 16:9, 2.39:1 and 3.48:1: subject fill in the
-  §4.3 band, eye clear of every hull (>= 1.02 r), FOV within the shot's limits;
+- every shot, at visible aspects 16:9, 2.39:1 and 3.48:1: subject fill as pinned
+  per shot (§4.3), eye clear of every hull (>= 1.02 r), FOV within the shot's limits;
 - validity rules for ots, crossfire, drone, establishing and bystander;
-- cut timing within 4.5-8.0 s; no immediate repeats; weight tables by
+- cut timing within each shot's own length range (§4.2); no immediate repeats; weight tables by
   situation (statistical, fixed seed);
 - interrupts in priority order: lost subject, kill in and out of range,
   torpedo chance and 25 s cooldown, phaser cut chance, `next_shot`;
