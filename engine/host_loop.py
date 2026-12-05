@@ -2923,9 +2923,17 @@ def _pump_letterbox(renderer, animator, dt: float) -> float:
     from engine.appc.top_window import TopWindow_GetTopWindow
     snap = TopWindow_GetTopWindow().letterbox_snapshot()
     # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
-    if _cine_cc is not None:      # the director drew this frame: its bars
-        snap = {"visible": True, "covered": r.cinematic_letterbox_cover(),
-                "transition_s": 0.8}
+    # The director drew this frame: its bars, or a visible script
+    # cutscene's when larger (MissionLib.GameOver: StartCutscene, then a
+    # script cinematic). The frame it stops: slide out (spec §4.5), unless
+    # a script cutscene keeps its own bars.
+    if _cine_cc is not None:
+        cover = r.cinematic_letterbox_cover()
+        if snap.get("visible"):
+            cover = max(float(snap.get("covered", 0.0)), cover)
+        snap = {"visible": True, "covered": cover, "transition_s": 0.8}
+    elif _cine_stopped and not snap.get("visible"):
+        snap = {"visible": False, "covered": 0.0, "transition_s": 0.8}
     covered = animator.update(dt, snap)
     renderer.letterbox_set(covered)
     return covered
@@ -7277,8 +7285,8 @@ def reset_mission_state(renderer=None) -> None:
     from engine.appc import ship_lifecycle
     ship_lifecycle.reset()
     # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
-    global _cine_cc
-    _cine_cc = None
+    global _cine_cc, _cine_stopped
+    _cine_cc, _cine_stopped = None, False
     r.cinematic_reset()
     _backdrop_memo_clear()
     hull_visibility.clear()
@@ -8461,6 +8469,8 @@ _CINE = _CinematicDirectorCamera()
 # The (camera, _CINE) the director drew last frame, else None: how leaving
 # is seen (stop() once) and what a paused frame holds.
 _cine_cc = None
+# True on the frame the director stopped (its bars slide out then).
+_cine_stopped = False
 
 
 # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
@@ -8478,7 +8488,7 @@ def _cinematic_director_step(cc, player, real_dt, alpha, *, frozen):
       when it is invalid, as before the director).
     - The first frame the director does not draw after one it did: stop().
     """
-    global _cine_cc
+    global _cine_cc, _cine_stopped
     if frozen and cc is None and _cine_cc is not None:
         cc = _cine_cc
     pose = None
@@ -8498,7 +8508,8 @@ def _cinematic_director_step(cc, player, real_dt, alpha, *, frozen):
             eye = _frames.in_view(_view, _pset, *pose[0]) or tuple(pose[0])
             look = _frames.in_view(_view, _pset, *pose[1]) or tuple(pose[1])
             pose = (eye, look, tuple(pose[2]), pose[3])
-    if pose is None and _cine_cc is not None:
+    _cine_stopped = pose is None and _cine_cc is not None
+    if _cine_stopped:
         r.cinematic_stop()
     _cine_cc = cc if pose is not None else None
     return cc, pose
@@ -10620,6 +10631,8 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         _native_combat.drain()
     # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
     # The director's slow motion (1.0 unless its kill shot runs).
+    # _player_dt is derived after this, so it slows during the kill shot too
+    # (music ramps, listener Doppler and letterbox easing included).
     _frame_dt = _frame_dt * r.cinematic_time_scale()
     _accumulator, _sim_ticks_this_frame = step_accumulator(
         _accumulator, _frame_dt, TICK_DT, MAX_FRAME_DT

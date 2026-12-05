@@ -69,7 +69,7 @@ def spies(monkeypatch):
     monkeypatch.setattr(r, "cinematic_letterbox_cover", s.cover)
     monkeypatch.setattr(hl.host_io, "framebuffer_size", lambda: (1920, 1080))
     yield s
-    hl._cine_cc = None
+    hl._cine_cc, hl._cine_stopped = None, False
 
 
 def _current_game():
@@ -254,6 +254,75 @@ def test_letterbox_takes_the_director_cover(spies):
     assert rr.pushed[-1] == 0.0
 
 
+class _RecordingAnimator:
+    """A LetterboxAnimator that keeps every snapshot it is handed."""
+
+    def __init__(self):
+        from engine.ui.letterbox import LetterboxAnimator
+        self.inner = LetterboxAnimator()
+        self.snaps = []
+
+    def update(self, dt, snap):
+        self.snaps.append(dict(snap))
+        return self.inner.update(dt, snap)
+
+
+class _LetterboxR:
+    def __init__(self):
+        self.pushed = []
+
+    def letterbox_set(self, covered):
+        self.pushed.append(covered)
+
+
+@pytest.mark.parametrize("script, director, want", [
+    (0.125, 0.1, 0.125),          # MissionLib.GameOver's bars, larger: kept
+    (0.125, 0.2, 0.2),            # the director's, larger: its own
+])
+def test_letterbox_with_a_script_cutscene_takes_the_larger_cover(
+        spies, script, director, want):
+    tw, game, ship = _f9_with_player()
+    tw.StartCutscene(1.0, script, 1)
+    spies.cover.result = director
+    _step(hl._active_cutscene_camera(), ship)
+    rr, anim = _LetterboxR(), _RecordingAnimator()
+    hl._pump_letterbox(rr, anim, 99.0)
+    assert anim.snaps[-1]["visible"] is True
+    assert anim.snaps[-1]["transition_s"] == 0.8
+    assert rr.pushed[-1] == pytest.approx(want)
+
+
+def test_leaving_slides_the_bars_out(spies):
+    """Exit (spec §4.5): the bars slide out over 0.8 s, not BC's 0.0 snap."""
+    tw, game, ship = _f9_with_player()
+    _step(hl._active_cutscene_camera(), ship)
+    rr, anim = _LetterboxR(), _RecordingAnimator()
+    hl._pump_letterbox(rr, anim, 99.0)
+    _step(None, ship)                                # the exit frame
+    hl._pump_letterbox(rr, anim, 0.4)
+    exit_snap = anim.snaps[-1]
+    assert exit_snap["visible"] is False
+    assert exit_snap["transition_s"] == 0.8
+    assert 0.0 < rr.pushed[-1] < 0.1                 # mid-slide
+    _step(None, ship)                                # after it: BC's snapshot
+    hl._pump_letterbox(rr, anim, 0.4)
+    assert anim.snaps[-1] == tw.letterbox_snapshot()
+    hl._pump_letterbox(rr, anim, 0.4)
+    assert rr.pushed[-1] == 0.0                      # slid all the way out
+
+
+def test_leaving_under_a_script_cutscene_keeps_its_bars(spies):
+    tw, game, ship = _f9_with_player()
+    tw.StartCutscene(1.0, 0.125, 1)
+    _step(hl._active_cutscene_camera(), ship)
+    rr, anim = _LetterboxR(), _RecordingAnimator()
+    hl._pump_letterbox(rr, anim, 99.0)
+    _step(None, ship)
+    hl._pump_letterbox(rr, anim, 99.0)
+    assert anim.snaps[-1] == tw.letterbox_snapshot()
+    assert rr.pushed[-1] == pytest.approx(0.125)
+
+
 def test_mission_swap_resets_director(spies):
     tw, game, ship = _f9_with_player()
     _step(hl._active_cutscene_camera(), ship)
@@ -288,9 +357,11 @@ def _run_cinematic(monkeypatch, spies, frames=20):
     monkeypatch.setattr(hl, "_frame_clock", clock)
     monkeypatch.setattr(hl, "_active_cutscene_camera",
                         lambda: (object(), hl._CINE))
-    got = types.SimpleNamespace(aim=[], audio=[], camera=[], dof=0)
+    got = types.SimpleNamespace(aim=[], audio=[], camera=[], dof=0,
+                                light_eye=[])
     real_aim, real_audio = manual_aim.note_camera, hl.tick_audio
     real_set_camera, real_dof = r.set_camera, r.set_dof_params
+    real_note_eye = hl._note_camera_eye
 
     def aim(eye, target, up, fov, *a, **k):
         got.aim.append((tuple(eye), tuple(target), tuple(up), fov))
@@ -304,6 +375,11 @@ def _run_cinematic(monkeypatch, spies, frames=20):
         got.camera.append(k["fov_y_rad"])
         return real_set_camera(**k)
 
+    def note_eye(eye):
+        if eye is not None:
+            got.light_eye.append(tuple(eye))
+        return real_note_eye(eye)
+
     def dof(*a, **k):
         got.dof += 1
         return real_dof(*a, **k)
@@ -313,6 +389,7 @@ def _run_cinematic(monkeypatch, spies, frames=20):
         return (eye[0] + 7.0, eye[1], eye[2]), target, up
     monkeypatch.setattr(manual_aim, "note_camera", aim)
     monkeypatch.setattr(hl, "tick_audio", audio)
+    monkeypatch.setattr(hl, "_note_camera_eye", note_eye)
     monkeypatch.setattr(r, "set_camera", set_camera)
     monkeypatch.setattr(r, "set_dof_params", dof)
     monkeypatch.setattr(camera_shake_mod, "perturb", perturb)
@@ -331,6 +408,7 @@ def test_pose_feeds_audio_and_aim(monkeypatch, spies, _hermetic_mods):
     assert spies.frame.calls, "the director never ran"
     assert got.aim and all(a == (eye, look, up, fov) for a in got.aim)
     assert got.audio and all(p == eye for p in got.audio)
+    assert got.light_eye and all(p == eye for p in got.light_eye)
     assert got.camera and all(f == fov for f in got.camera)
     assert got.dof == 0                     # the director owns DOF
     # (and the eyes above are unshaken: the stand-in shake moves an eye)
