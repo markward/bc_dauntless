@@ -13,6 +13,7 @@
 #include "dauntless/camera/finishing.h"
 #include "dauntless/camera/framing.h"
 #include "dauntless/camera/shot.h"
+#include "fill_helpers.h"
 #include "scene_fixtures.h"
 
 using namespace dauntless::camera;
@@ -20,16 +21,9 @@ using namespace dauntless::camera::fixtures;
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
-double deg2rad(double d) { return d * kPi / 180.0; }
-
 const ShotKind kCruiseKinds[] = {
     ShotKind::Flyby, ShotKind::Underpass, ShotKind::Chase,    ShotKind::Glide,
     ShotKind::Orbit, ShotKind::Drone,     ShotKind::NearMiss, ShotKind::Establishing};
-
-struct FovLimits {
-    double lo, hi;  // radians
-};
 
 FovLimits fov_limits(ShotKind k) {
     switch (k) {
@@ -52,10 +46,6 @@ SceneView scene_for(ShotKind k, double aspect) {
     s.aspect = aspect;
     return s;
 }
-
-struct Band {
-    double lo, hi;
-};
 
 // NOTE: the pinned ranges are seed-1234 REGRESSION pins of the spike's design,
 // not design bands (the spike's own range over many seeds is wider).
@@ -81,26 +71,6 @@ Band band_for(ShotKind k, double /*aspect*/) {
     }
 }
 
-// Fill = on-screen angular height of the subject(s) / fov_y. Each sphere (centre
-// c, radius r, eye distance d) spans its centre's elevation angle (above the
-// view axis, in the up/forward plane) +- asin(r/d); the group's height is the
-// top of the highest minus the bottom of the lowest. For one centred sphere
-// that is exactly 2*asin(r/d) / fov_y.
-double fill_of(const CameraPose& p, const std::vector<Sphere>& group) {
-    const Vec3 fwd = unit(p.look - p.eye);
-    const Vec3 up = unit(p.up - fwd * dot(p.up, fwd));
-    double top = -1e9, bot = 1e9;
-    for (const Sphere& s : group) {
-        const Vec3 v = s.c - p.eye;
-        const double d = length(v);
-        const double half = d > s.r ? std::asin(s.r / d) : kPi / 2.0;
-        const double el = std::atan2(dot(v, up), dot(v, fwd));
-        top = std::max(top, el + half);
-        bot = std::min(bot, el - half);
-    }
-    return (top - bot) / p.fov_y;
-}
-
 // The subject(s) a kind frames: the player; drone adds the target; establishing
 // the whole fight (the player and the ships within kActionGu).
 std::vector<Sphere> subjects_of(ShotKind k, const SceneView& s) {
@@ -111,8 +81,6 @@ std::vector<Sphere> subjects_of(ShotKind k, const SceneView& s) {
             if (length(o.pos - s.player.pos) < kActionGu) g.push_back({o.pos, o.radius});
     return g;
 }
-
-bool finite(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
 }  // namespace
 

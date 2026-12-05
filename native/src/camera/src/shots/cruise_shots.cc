@@ -1,16 +1,7 @@
 // Cruise and free-floating shots: Flyby, Underpass, Chase, Glide, Orbit, Drone,
 // NearMiss, Establishing. Ported from the spike's cinematic_director.py, with
 // every random draw taken from the caller's std::mt19937 in the spike's order.
-#include <algorithm>
-#include <cmath>
-#include <numbers>
-#include <vector>
-
-#include "dauntless/camera/cinematic_tuning.h"
-#include "dauntless/camera/draw.h"
-#include "dauntless/camera/framing.h"
-#include "dauntless/camera/shot.h"
-#include "dauntless/camera/spring_body.h"
+#include "shot_common.h"
 
 namespace dauntless::camera {
 
@@ -22,135 +13,6 @@ const char* shot_name(ShotKind k) {
 }
 
 namespace {
-
-constexpr double kPi = std::numbers::pi;
-double deg2rad(double d) { return d * kPi / 180.0; }
-
-// Random draws come from draw.h (portable, built on raw mt19937 output).
-double coin(std::mt19937& rng) { return uniform01(rng); }  // random.random()
-
-double smooth(double t) {
-    t = clamp(t, 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
-Vec3 rotate(const Vec3& v, const Vec3& axis, double ang) {
-    const Vec3 k = unit(axis);
-    const double c = std::cos(ang), s = std::sin(ang);
-    return v * c + cross(k, v) * s + k * (dot(k, v) * (1.0 - c));
-}
-
-// Exponential approach; the first call (no current value) snaps to the target.
-Vec3 approach(std::optional<Vec3>& cur, const Vec3& target, double tau, double dt) {
-    if (!cur || tau <= 0.0) cur = target;
-    else cur = lerp(*cur, target, 1.0 - std::exp(-dt / tau));
-    return *cur;
-}
-double approach(std::optional<double>& cur, double target, double tau, double dt) {
-    if (!cur || tau <= 0.0) cur = target;
-    else cur = *cur + (target - *cur) * (1.0 - std::exp(-dt / tau));
-    return *cur;
-}
-
-// The frame's facts, gathered once from the scene (spike _Ctx).
-struct Ctx {
-    Vec3 pos, right, fwd, up, vel;
-    double r = 0.3, speed = 0.0;
-    int64_t player_id = 0;
-    double aspect = 16.0 / 9.0;
-    bool has_target = false;
-    Vec3 t_pos;
-    double t_r = 0.3, t_dist = 0.0;
-    // Ships within kActionGu of the player, and the player: the fight.
-    std::vector<Sphere> action;
-
-    explicit Ctx(const SceneView& s) {
-        const ShipView& p = s.player;
-        pos = p.pos;
-        right = p.rot[0];
-        fwd = p.rot[1];
-        up = p.rot[2];
-        vel = p.vel;
-        r = std::max(p.radius, 0.3);
-        speed = length(vel);
-        player_id = p.id;
-        aspect = s.aspect;
-        if (s.target_id) {
-            for (const ShipView& o : s.others) {
-                if (o.id != *s.target_id) continue;
-                has_target = true;
-                t_pos = o.pos;
-                t_r = std::max(o.radius, 0.3);
-                t_dist = length(t_pos - pos);
-                break;
-            }
-        }
-        action.push_back({pos, r});
-        for (const ShipView& o : s.others)
-            if (length(o.pos - pos) < kActionGu) action.push_back({o.pos, std::max(o.radius, 0.3)});
-    }
-
-    // Centroid and spread of the fight: us plus anyone within kActionGu.
-    void action_centre(Vec3& c, double& spread) const {
-        c = {};
-        for (const Sphere& sp : action) c = c + sp.c;
-        c = c * (1.0 / double(action.size()));
-        spread = 0.0;
-        for (const Sphere& sp : action) spread = std::max(spread, length(sp.c - c) + sp.r);
-    }
-};
-
-// (axis, side, up): the fight's axis (us -> target, else our heading) and a
-// perpendicular frame around it (spike _action_frame).
-void action_frame(const Ctx& c, Vec3& axis, Vec3& side, Vec3& up) {
-    if (c.has_target && c.t_dist > 1e-3) {
-        axis = unit(c.t_pos - c.pos);
-    } else {
-        axis = c.speed > 0.2 * c.r ? unit(c.vel, c.fwd) : c.fwd;
-    }
-    side = unit(cross(axis, c.up), c.right);
-    up = unit(cross(side, axis), c.up);
-}
-
-// Shared by the eight: a clock, a length and a side (spike _Shot).
-class CruiseShot : public Shot {
-public:
-    CruiseShot(const SceneView& scene, std::mt19937& rng, const char* name)
-        : name_(name), ctx_(scene) {
-        length_ = uniform(rng, kShotMinS, kShotMaxS);
-        side_ = sign(rng);
-    }
-
-    std::optional<CameraPose> frame(const SceneView& s, double dt) final {
-        ctx_ = Ctx(s);
-        if (t_ > length_) return std::nullopt;  // spike: checked before framing
-        std::optional<CameraPose> p = step(ctx_, dt);
-        if (!p) return std::nullopt;
-        p->shot = name_;
-        p->cut = false;
-        t_ += dt;
-        return p;
-    }
-
-protected:
-    virtual std::optional<CameraPose> step(const Ctx& c, double dt) = 0;
-
-    CameraPose pose(const Vec3& eye, const Vec3& look, const Vec3& up, double fov,
-                    std::optional<int64_t> subject, double roll = 0.0) const {
-        CameraPose p;
-        p.eye = eye;
-        p.look = look;
-        p.up = up;
-        p.fov_y = fov;
-        p.roll = roll;
-        p.subject = subject;
-        return p;
-    }
-
-    const char* name_;
-    Ctx ctx_;
-    double t_ = 0.0, length_ = 0.0, side_ = 1.0;
-};
 
 // Camera waits where the ship is going and pans as it roars past; telephoto
 // while far, wide at the closest pass.
@@ -448,8 +310,14 @@ bool shot_valid(ShotKind k, const SceneView& s) {
             // Spike: n counts the player ("a group of 3+ ships").
             return int(c.action.size()) >= kEstablishingMinShips && spread < kActionGu;
         }
+        case ShotKind::Ots:
+        case ShotKind::Reverse:
+        case ShotKind::Gunner:
+        case ShotKind::Crossfire:
+        case ShotKind::Bystander:
+            return combat_shot_valid(k, s);
         default:
-            return false;  // Tasks 4-5
+            return false;  // Task 5
     }
 }
 
@@ -464,6 +332,11 @@ std::unique_ptr<Shot> make_shot(ShotKind k, const SceneView& s, std::mt19937& rn
         case ShotKind::Drone:        return std::make_unique<DroneShot>(s, rng);
         case ShotKind::NearMiss:     return std::make_unique<NearMissShot>(s, rng);
         case ShotKind::Establishing: return std::make_unique<EstablishingShot>(s, rng);
+        case ShotKind::Ots:
+        case ShotKind::Reverse:
+        case ShotKind::Gunner:
+        case ShotKind::Crossfire:
+        case ShotKind::Bystander:    return make_combat_shot(k, s, rng);
         default:                     return nullptr;
     }
 }
