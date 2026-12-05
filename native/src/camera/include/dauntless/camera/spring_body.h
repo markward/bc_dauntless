@@ -7,7 +7,7 @@ namespace dauntless::camera {
 
 class SpringBody {
 public:
-    void reset(const Vec3& p) { pos_ = p; vel_ = {}; }
+    void reset(const Vec3& p, const Vec3& v = {}) { pos_ = p; vel_ = v; }
     Vec3 step(const Vec3& goal, double dt, double omega, double zeta, double vmax);
     const Vec3& pos() const { return pos_; }
     const Vec3& vel() const { return vel_; }

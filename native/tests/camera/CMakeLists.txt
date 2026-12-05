@@ -1,6 +1,7 @@
 add_executable(camera_tests
     framing_test.cc
     finishing_test.cc
+    cruise_shots_test.cc
 )
 target_link_libraries(camera_tests
     PRIVATE
