@@ -462,3 +462,15 @@ def test_merge_tier_never_reports_a_baselined_deep_test_as_passing(monkeypatch, 
     monkeypatch.setattr("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a))))
     assert gate.main() == 0
     assert not any("NOW PASSING" in p for p in printed)
+
+
+def test_build_native_uses_bounded_jobs(monkeypatch):
+    calls = []
+
+    class _Proc:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.setattr(gate, "_run", lambda cmd, **kw: calls.append(cmd) or _Proc())
+    assert gate.build_native() is True
+    assert calls == [["cmake", "--build", "build", "-j", gate.BUILD_JOBS]]
+    assert gate.BUILD_JOBS.isdigit() and int(gate.BUILD_JOBS) > 0
