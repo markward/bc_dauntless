@@ -27,7 +27,10 @@ struct SceneView {
     ShipView player;
     bool have_player = false;
     std::optional<int64_t> target_id;     // player's live target
-    std::vector<ShipView> others;         // same set, within kNearbyGu, not hidden
+    // Same set. The player's live target is always here, at any distance and even
+    // when hidden; every other ship is within kNearbyGu and not hidden.
+    std::vector<ShipView> others;
+    int64_t player_set = -1;              // the player's containing set; a change restarts the shot
     bool player_firing = false;           // any player phaser bank firing
     std::vector<TorpView> player_torps;   // in flight, source == player
     double aspect = 16.0 / 9.0;           // visible aspect

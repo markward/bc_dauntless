@@ -1872,6 +1872,20 @@ ALLOWLIST = {
 SUBMODULES = ('cinematic',)
 
 
+# Submodules deliberately NOT walked: audio is a whole facade (its own
+# gating), keys is a constant table.
+UNWALKED_SUBMODULES = ('audio', 'keys')
+
+
+def test_every_submodule_is_walked_or_named_unwalked():
+    """A new `_dauntless_host` submodule fails here until it is walked
+    (SUBMODULES) or named unwalked with its reason."""
+    import types
+    found = {n for n in dir(_h) if isinstance(getattr(_h, n), types.ModuleType)}
+    assert found == set(SUBMODULES) | set(UNWALKED_SUBMODULES)
+    assert not set(SUBMODULES) & set(UNWALKED_SUBMODULES)
+
+
 def _callables():
     names = {n for n in dir(_h) if not n.startswith("__") and callable(getattr(_h, n))}
     for sub in SUBMODULES:

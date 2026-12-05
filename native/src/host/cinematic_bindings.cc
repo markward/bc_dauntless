@@ -172,6 +172,7 @@ cam::SceneView fill_scene(PyObject* player, double alpha, bool interactive, int 
     s.player = ship_view(ph, *prow, pp);
     s.have_player = true;
     const int64_t pset = prow->_containing_set;
+    s.player_set = pset;
 
     // The live target: alive, not dying or dead, in the player's set.
     int64_t target = -1;
@@ -356,6 +357,7 @@ void install(py::module_& m) {
               py::dict d, others;
               d["player_id"] = s.have_player ? py::object(py::int_(s.player.id)) : py::none();
               d["player_radius"] = s.player.radius;
+              d["player_set"] = s.player_set;
               const auto t3 = [](const cam::Vec3& v) { return py::make_tuple(v.x, v.y, v.z); };
               d["player_rot"] = py::make_tuple(t3(s.player.rot[0]), t3(s.player.rot[1]),
                                                t3(s.player.rot[2]));

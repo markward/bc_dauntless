@@ -653,3 +653,41 @@ TEST(Director, Deterministic) {
         ASSERT_STREQ(a.current_shot(), b.current_shot()) << i;
     }
 }
+
+// The player's set changes mid-shot (in-system hand-off, ChangeRegion): the old
+// set's world points are void, so cut at once, and ships left behind are not deaths.
+TEST(Director, PlayerSetChangeRestartsShot) {
+    SceneView s = cruise_scene();
+    s.player_set = 4;
+    ShipView x = ship(7, {0, 500, 0}, {1, 0, 0}, 1.0);
+    x.dying = true;
+    s.others.push_back(x);
+    CinematicDirector gone(kSeed), kept(kSeed);
+    CameraPose last;
+    for (int i = 0; i < kFps; ++i) {
+        last = *gone.update(s, kDt);
+        kept.update(s, kDt);
+    }
+    // The dying ship sits at the lens, then the player crosses into another set.
+    s.others[0].pos = last.eye + Vec3{1, 0, 0};
+    gone.update(s, kDt);
+    kept.update(s, kDt);
+    SceneView next = s;
+    next.player_set = 5;
+    SceneView leave = next;
+    leave.others.clear();
+    auto g = gone.update(leave, kDt);
+    auto k = kept.update(next, kDt);
+    ASSERT_TRUE(g.has_value());
+    EXPECT_TRUE(g->cut);
+    ASSERT_TRUE(k.has_value());
+    EXPECT_TRUE(k->cut);
+    for (int i = 0; i < kFps; ++i) {
+        g = gone.update(leave, kDt);
+        k = kept.update(leave, kDt);
+        EXPECT_FALSE(g->cut) << i;
+        EXPECT_NEAR(g->up.x, k->up.x, 1e-6) << i;  // no blast kick from the ship left behind
+        EXPECT_NEAR(g->up.y, k->up.y, 1e-6) << i;
+        EXPECT_NEAR(g->up.z, k->up.z, 1e-6) << i;
+    }
+}

@@ -218,11 +218,11 @@ same. *This was offered with the option Mark picked; confirm on review.*
 ### 4.7 Lifecycle
 
 - Entering cinematic mode starts a fresh shot. Leaving it restores DOF,
-  star scale, letterbox and time scale at once.
+  star scale and time scale at once; the letterbox slides out over 0.8 s.
 - A mission swap resets the director (`reset_mission_state`).
-- **Pause** freezes the director: it advances on the player's unpaused real
-  time (the `_player_dt` the letterbox already uses), not on wall clock and
-  not on game time (so slow motion does not slow its own camera moves).
+- **Pause** freezes the director: it advances on unscaled `_wall_dt` (0 while
+  frozen), not on `_player_dt` (which slows during the kill shot) and not on
+  game time (so slow motion does not slow its own camera moves).
   *Builder's call made by the author: the spike used wall clock with a
   0.5 s gap restart; this is the cleaner rule and keeps the letterbox and
   camera in step.*
@@ -288,9 +288,9 @@ owns one director instance and, each frame it runs:
 
 1. fills `SceneView`;
 2. steps the director;
-3. writes the result straight to the renderer's state: camera
-   (eye/target/up/fov/near/far, the same values `_push_space_camera` sends
-   today), DOF enable and params, motion-blur skip on a cut, sky star scale
+3. writes the result to the renderer's state, except the camera: the adapter
+   RETURNS the pose to Python, which pushes it via `_push_space_camera`
+   (plan deviation 1, parked for the frame-loop work). It writes DOF enable and params, motion-blur skip on a cut, sky star scale
    and per-frame sky below 30 deg, letterbox cover. On exit it restores
    what it overrode.
 

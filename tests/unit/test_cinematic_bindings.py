@@ -187,6 +187,12 @@ def test_scene_holds_the_target_at_any_distance(scene):
     assert view["player_id"] == _h.handle_of(scene.player)
 
 
+def test_scene_carries_the_players_containing_set(scene):
+    _frame(scene)
+    assert _h.cinematic._test_only_scene()["player_set"] == _h.handle_of(
+        scene.player.GetContainingSet())
+
+
 def test_scene_skips_hidden_ships(scene):
     hidden = _others(scene)[0]
     _move(scene, hidden, (50.0, 0.0, 0.0))

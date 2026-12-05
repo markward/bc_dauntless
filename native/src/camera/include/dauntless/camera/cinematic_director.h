@@ -56,6 +56,7 @@ private:
     uint64_t serial_ = 0;  // counts shot starts: a change this frame is a cut
     bool fresh_ = true;
     int64_t player_id_ = 0;
+    int64_t player_set_ = -1;
 
     std::unordered_set<int64_t> dying_seen_;
     std::optional<int64_t> last_torp_;

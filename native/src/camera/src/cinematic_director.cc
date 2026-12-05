@@ -110,7 +110,9 @@ std::optional<CameraPose> CinematicDirector::update(const SceneView& s, double r
         stop();
         return std::nullopt;
     }
-    if (s.player.id != player_id_) fresh_ = true;  // re-aimed at a new player
+    // A new player, or the player's set changed (hand-off, ChangeRegion): stored
+    // world points and the blast diff belong to the old set.
+    if (s.player.id != player_id_ || s.player_set != player_set_) fresh_ = true;
     const double step = clamp(real_dt, 0.0, kMaxStepS);
     if (step <= 0.0 && !fresh_ && last_pose_) {  // paused: frozen, no draws, no clocks
         CameraPose p = *last_pose_;
@@ -148,6 +150,7 @@ std::optional<CameraPose> CinematicDirector::update(const SceneView& s, double r
 void CinematicDirector::begin(const SceneView& s) {
     fresh_ = false;
     player_id_ = s.player.id;
+    player_set_ = s.player_set;
     shot_.reset();
     age_ = 0;
     dying_seen_.clear();
