@@ -263,6 +263,12 @@ namespace dauntless_procedural_sky {
     bool g_procedural_sky_enabled = true;
     bool enabled() { return g_procedural_sky_enabled; }
     void set_enabled(bool v) { g_procedural_sky_enabled = v; }
+    // < 1 on a long lens (cinematic director): the sky renders per frame
+    // instead of from the cubemap, with proc_stars' angular radius scaled by
+    // it so a star stays a pinpoint instead of growing with the zoom.
+    float g_star_scale = 1.0f;
+    float star_scale() { return g_star_scale; }
+    void set_star_scale(float v) { g_star_scale = v; }
 }
 
 namespace dauntless_filmic {

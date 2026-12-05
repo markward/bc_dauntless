@@ -10,6 +10,11 @@
 #include <glad/glad.h>
 #include <glm/glm.hpp>
 
+namespace dauntless_procedural_sky {
+float star_scale();
+void set_star_scale(float v);
+}
+
 namespace {
 
 // Fixture used by the bake/sample fidelity test: skips when there is no GL
@@ -340,6 +345,53 @@ TEST(BackdropHelpers, EqualDetectsAnyFieldChange) {
     auto c = a;
     c.pop_back();                          // changed size
     EXPECT_FALSE(renderer::backdrops_equal(a, c));
+}
+
+// RAII so a failing assertion cannot leak a long-lens scale into later tests.
+struct StarScaleGuard {
+    explicit StarScaleGuard(float v) { dauntless_procedural_sky::set_star_scale(v); }
+    ~StarScaleGuard() { dauntless_procedural_sky::set_star_scale(1.0f); }
+};
+
+TEST_F(BackdropPassTest, StarScaleShrinksCore) {
+    renderer::Backdrop base;
+    base.texture_path = "";
+    base.kind = renderer::BackdropKind::Star;
+    base.proc_kind = 0;
+    base.seed = 1.0f;
+
+    auto lit_pixels = [&](float scale) {
+        StarScaleGuard g(scale);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, 256, 256);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        renderer::BackdropPass pass;
+        scenegraph::Camera cam;
+        cam.eye = glm::vec3(0.0f);
+        cam.target = glm::vec3(0, 0, 1);
+        cam.aspect = 1.0f;
+        pass.render({base}, cam, *pipeline, /*procedural=*/true, 0.0f);
+        std::vector<unsigned char> buf(256 * 256 * 4);
+        glReadPixels(0, 0, 256, 256, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
+        int n = 0;
+        for (int i = 0; i < 256 * 256; ++i)
+            if (buf[i*4] + buf[i*4+1] + buf[i*4+2] > 12) ++n;
+        return n;
+    };
+
+    const int full  = lit_pixels(1.0f);
+    const int small = lit_pixels(0.25f);
+    ASSERT_GT(full, 20) << "fixture must show stars at scale 1";
+    EXPECT_LT(small, full * 0.5);
+    EXPECT_EQ(glGetError(), GL_NO_ERROR);
+}
+
+TEST(BackdropPassPolicy, LongLensSkipsBake) {
+    EXPECT_TRUE(renderer::sky_uses_cubemap(/*bakeable=*/true, 1.0f));
+    EXPECT_TRUE(renderer::sky_uses_cubemap(true, 0.999f));
+    EXPECT_FALSE(renderer::sky_uses_cubemap(true, 0.5f));
+    EXPECT_FALSE(renderer::sky_uses_cubemap(false, 1.0f));
 }
 
 }  // namespace

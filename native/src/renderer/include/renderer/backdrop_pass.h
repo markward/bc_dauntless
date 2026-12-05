@@ -78,6 +78,10 @@ private:
 
 /// True iff `backdrops` is non-empty and every entry is procedural (empty
 /// texture_path) — the map-driven sky case that the cubemap bake handles.
+/// Whether the sky is drawn from the baked cubemap: `bakeable` (all-procedural
+/// backdrops) and no long-lens star scale (< 0.999 draws per frame instead).
+bool sky_uses_cubemap(bool bakeable, float star_scale);
+
 bool backdrops_are_procedural(const std::vector<Backdrop>& backdrops);
 
 /// True iff `a` and `b` are the same length and every field of every entry is

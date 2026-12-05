@@ -15,7 +15,15 @@
 #include <cstdio>
 #include <fstream>
 
+namespace dauntless_procedural_sky { float star_scale(); }  // frame.cc
+
 namespace renderer {
+
+bool sky_uses_cubemap(bool bakeable, float star_scale) {
+    // A long lens (< 0.999) magnifies the 1024 px cubemap texels into blocks,
+    // so the sky draws per frame instead, with stars shrunk to stay pinpoints.
+    return bakeable && star_scale >= 0.999f;
+}
 
 BackdropPass::~BackdropPass() {
     // assets::Mesh / assets::Texture destructors release GL handles.
@@ -136,6 +144,7 @@ void BackdropPass::draw_backdrops(const std::vector<Backdrop>& backdrops,
         shader.set_float("u_coverage", b.coverage);
         shader.set_float("u_seed", b.seed);
         shader.set_float("u_time", now_seconds);
+        shader.set_float("u_star_scale", ::dauntless_procedural_sky::star_scale());
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, tex ? tex->id() : 0);

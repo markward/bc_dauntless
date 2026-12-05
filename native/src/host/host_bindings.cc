@@ -302,7 +302,10 @@ namespace dauntless_hdr_lens_flare {
 namespace dauntless_procedural_sky {
     bool enabled();            // defined in frame.cc
     void set_enabled(bool v);  // defined in frame.cc
+    float star_scale();        // defined in frame.cc
+    void set_star_scale(float v);
 }
+float g_sky_bake_time = 0.0f;  // the baked sky's u_time (long-lens direct draw reuses it)
 // Developer diagnostic: opaque.frag reports the non-finite shading term as a
 // code in alpha. Driven from nonfinite_probe_set_enabled (see below).
 namespace dauntless_nan_debug {
@@ -339,6 +342,12 @@ static bool enabled() { return g_enabled; }
 static void set_enabled(bool e) { g_enabled = e; }
 static const renderer::DofParams& params() { return g_params; }
 static void set_params(const renderer::DofParams& p) { g_params = p; }
+// Near-field bleed: separate from params, which Python replaces whole each
+// frame. Default on (Camera Realism High's review decides); the cinematic
+// director sets it. External linkage so the director's adapter can reach it.
+bool g_near_bleed = true;
+bool near_bleed() { return g_near_bleed; }
+void set_near_bleed(bool v) { g_near_bleed = v; }
 }  // namespace dauntless_dof
 namespace dauntless_warp_vfx {
     float streak_intensity(); float flash_intensity();
@@ -1972,11 +1981,13 @@ void frame() {
     const bool sky_bakeable =
         sky_procedural && renderer::backdrops_are_procedural(g_backdrops);
     bool sky_use_cubemap = false;
-    if (sky_bakeable && g_backdrop_pass) {
+    const bool sky_telephoto = !renderer::sky_uses_cubemap(true, dauntless_procedural_sky::star_scale());
+    if (sky_bakeable && g_backdrop_pass && !sky_telephoto) {
         if (g_sky_dirty || !g_backdrop_pass->has_cubemap()) {
             DAUNTLESS_FRAME_SCOPE("sky.bake");
             g_backdrop_pass->bake(g_backdrops, *g_pipeline,
                                   static_cast<float>(now));
+            g_sky_bake_time = static_cast<float>(now);
             g_sky_dirty = false;
         }
         sky_use_cubemap = g_backdrop_pass->has_cubemap();  // false if alloc failed
@@ -2078,7 +2089,12 @@ void frame() {
             else
                 g_backdrop_pass->render(g_backdrops, cam, *g_pipeline,
                                         dauntless_procedural_sky::enabled(),
-                                        static_cast<float>(now));
+                                        // telephoto direct draw: freeze the sky
+                                        // at its baked time so nebula drift does
+                                        // not jump on a cut.
+                                        (sky_telephoto && sky_bakeable)
+                                            ? g_sky_bake_time
+                                            : static_cast<float>(now));
         }
         {
             DAUNTLESS_FRAME_SCOPE("space.suns");
@@ -2776,11 +2792,13 @@ void frame() {
     if (dof_on) {
         DAUNTLESS_FRAME_SCOPE("dof");
         g_dof_target->resize(fw, fh);
+        renderer::DofParams dof_params = dauntless_dof::params();
+        dof_params.near_bleed = dauntless_dof::near_bleed();
         g_dof_pass->draw(g_hdr_target->color_texture(),
                          g_hdr_target->depth_texture(),
                          g_dof_target->fbo(), fw, fh,
                          g_camera.near, g_camera.far,
-                         dauntless_dof::params());
+                         dof_params);
         scene_tex = g_dof_target->color_texture();
     }
 
