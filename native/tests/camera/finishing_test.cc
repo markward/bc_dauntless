@@ -132,3 +132,26 @@ TEST(Boom, WeakerKickNeverReduces) {
     b.kick({8.0, 0, 0}, 1.0, {0, 0, 0});
     EXPECT_EQ(b.angle_rad(), a);
 }
+
+// Only live hulls push the lens (spike _clear_hulls reads ctx.others, alive only).
+TEST(ClearHulls, SkipsDyingAndDead) {
+    SceneView s;
+    s.others.push_back(ship(2, {0, 0, 0}, {0, 1, 0}, 10.0));
+    s.others[0].dying = true;
+    Vec3 eye{3, 0, 0};
+    clear_hulls(eye, s);
+    EXPECT_DOUBLE_EQ(eye.x, 3.0);
+    s.others[0].dying = false;
+    s.others[0].dead = true;
+    clear_hulls(eye, s);
+    EXPECT_DOUBLE_EQ(eye.x, 3.0);
+}
+
+// A hull with no radius still keeps the lens kMinShipRadiusGu out (spike floor).
+TEST(ClearHulls, RadiusFloor) {
+    SceneView s;
+    s.others.push_back(ship(2, {0, 0, 0}, {0, 1, 0}, 0.0));
+    Vec3 eye{0.1, 0, 0};
+    clear_hulls(eye, s);
+    EXPECT_NEAR(length(eye), kHullClearance * kMinShipRadiusGu, 1e-12);
+}

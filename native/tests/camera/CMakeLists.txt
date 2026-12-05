@@ -4,6 +4,7 @@ add_executable(camera_tests
     cruise_shots_test.cc
     combat_shots_test.cc
     event_shots_test.cc
+    director_test.cc
 )
 target_link_libraries(camera_tests
     PRIVATE

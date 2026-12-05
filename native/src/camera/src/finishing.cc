@@ -17,8 +17,9 @@ void push_out(Vec3& eye, const Vec3& c, double r) {
 }  // namespace
 
 void clear_hulls(Vec3& eye, const SceneView& s) {
-    if (s.have_player) push_out(eye, s.player.pos, s.player.radius);
-    for (const ShipView& o : s.others) push_out(eye, o.pos, o.radius);
+    if (s.have_player) push_out(eye, s.player.pos, std::max(s.player.radius, kMinShipRadiusGu));
+    for (const ShipView& o : s.others)  // live hulls only (spike ctx.others)
+        if (!o.dying && !o.dead) push_out(eye, o.pos, std::max(o.radius, kMinShipRadiusGu));
 }
 
 void apply_roll(CameraPose& p) {

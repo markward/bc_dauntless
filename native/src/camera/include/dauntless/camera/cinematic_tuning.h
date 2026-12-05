@@ -13,6 +13,43 @@ inline constexpr double kFireCutChance = 0.45;    // chance a phaser volley forc
 inline constexpr double kKillRangeGu = 900.0;     // a dying ship this close gets the kill shot
 inline constexpr double kSlowmoScale = 0.28;      // game time scale at the bottom of the kill ramp
 
+inline constexpr double kCombatGu = 1500.0;       // a live target closer than this means combat (spike ctx.combat)
+inline constexpr double kParkedSpeedRadii = 0.3;  // parked: speed under this x radius and no combat
+inline constexpr double kTorpCutMinShotAgeS = 2.5;// torpedo cut only once the current shot has run this long
+inline constexpr double kFireCutMinShotAgeS = 1.5;// phaser cut only once the current shot has run this long
+inline constexpr double kWatchdogMinShotAgeS = 0.4;// the watchdog leaves a shot this young alone
+inline constexpr double kMaxStepS = 0.1;          // the director's step is clamped to this (hitch guard)
+inline constexpr int kMaxShotAttempts = 4;        // shots tried in one frame before falling back to orbit
+
+// --- shot weights: cruise (spec 4.2) ---------------------------------------
+inline constexpr double kCruiseWFlyby = 2.5;      // cruise: flyby
+inline constexpr double kCruiseWNearMiss = 2.0;   // cruise: near_miss
+inline constexpr double kCruiseWDrone = 2.0;      // cruise: drone
+inline constexpr double kCruiseWUnderpass = 1.2;  // cruise: underpass
+inline constexpr double kCruiseWGlide = 2.0;      // cruise: glide
+inline constexpr double kCruiseWBystander = 1.5;  // cruise: bystander
+inline constexpr double kCruiseWOrbit = 0.8;      // cruise: orbit
+inline constexpr double kCruiseWChase = 1.0;      // cruise: chase
+
+// --- shot weights: combat, a live target (spec 4.2) ------------------------
+inline constexpr double kCombatWDrone = 3.0;      // combat: drone
+inline constexpr double kCombatWCrossfire = 3.0;  // combat: crossfire
+inline constexpr double kCombatWBystander = 2.5;  // combat: bystander
+inline constexpr double kCombatWNearMiss = 2.0;   // combat: near_miss
+inline constexpr double kCombatWEstablishing = 1.2;// combat: establishing
+inline constexpr double kCombatWOts = 2.0;        // combat: ots
+inline constexpr double kCombatWReverse = 2.0;    // combat: reverse
+inline constexpr double kCombatWGunner = 1.0;     // combat: gunner
+inline constexpr double kCombatWChase = 1.0;      // combat: chase
+inline constexpr double kCombatWFlyby = 1.0;      // combat: flyby
+inline constexpr double kCombatWUnderpass = 0.5;  // combat: underpass
+
+// --- shot weights: parked, no combat (spec 4.2 kinds; weights the spike's) -
+inline constexpr double kParkedWOrbit = 2.0;      // parked: orbit
+inline constexpr double kParkedWGlide = 3.0;      // parked: glide
+inline constexpr double kParkedWFlyby = 1.5;      // parked: flyby
+inline constexpr double kParkedWUnderpass = 1.0;  // parked: underpass
+
 // --- letterbox -------------------------------------------------------------
 inline constexpr double kLetterboxAspect = 2.39;      // cinema frame
 inline constexpr double kLetterboxMin = 0.08;         // thin bars even on displays wider than 2.39:1
@@ -23,11 +60,26 @@ inline constexpr double kBoomMaxDeg = 1.6;        // jolt at full strength
 inline constexpr double kBoomTauS = 0.45;         // jolt decay
 inline constexpr double kBoomReachRadii = 10.0;   // a blast jolts the lens within this many radii
 
+inline constexpr double kBlastDyingScale = 0.6;   // a ship starting to die jolts at this strength
+inline constexpr double kBlastDeadScale = 1.0;    // ...its final blast at this
+inline constexpr double kTorpBlastRadiusGu = 2.0; // a torpedo impact counts as a blast this big (spike)
+inline constexpr double kTorpBlastScale = 0.5;    // ...at this strength
+inline constexpr double kJoltPhaseMaxS = 100.0;   // the jolt waveform starts at a random phase in [0, this)
+inline constexpr double kJoltYawFreq[3] = {17.0, 9.3, 3.1};   // jolt yaw: sine frequencies (rad/s)
+inline constexpr double kJoltYawPhase[3] = {0.0, 1.3, 0.4};   // jolt yaw: sine phases
+inline constexpr double kJoltYawGain[3] = {0.5, 0.35, 0.15};  // jolt yaw: sine weights
+inline constexpr double kJoltPitchFreq[3] = {15.1, 8.1, 2.7}; // jolt pitch: sine frequencies (rad/s)
+inline constexpr double kJoltPitchPhase[3] = {2.1, 0.2, 2.9}; // jolt pitch: sine phases
+inline constexpr double kJoltPitchGain[3] = {0.5, 0.35, 0.15};// jolt pitch: sine weights
+inline constexpr double kFovMinDeg = 1.5;         // finished lens never tighter than this
+inline constexpr double kFovMaxDeg = 100.0;       // ...nor wider than this
+
 // --- scene queries ---------------------------------------------------------
 inline constexpr double kActionGu = 150.0;        // establishing/crossfire: ships closer than this
 inline constexpr double kNearbyGu = 900.0;        // ships considered "nearby"
 inline constexpr double kBystanderGu = 400.0;     // bystander candidates within this
 inline constexpr double kHullClearance = 1.02;    // eye pushed out to this x radius of nearby hulls
+inline constexpr double kMinShipRadiusGu = 0.3;   // radius floor for clearance and the watchdog (spike)
 
 // --- subject watchdog and torpedo ------------------------------------------
 inline constexpr double kWatchdogS = 0.6;         // subject out of frame this long forces a cut
@@ -42,6 +94,8 @@ inline constexpr double kDofNearStrength = 1.0;   // near-field blur strength
 inline constexpr double kDofMaxRadiusFrac = 0.006;// max blur radius, fraction of frame height
 inline constexpr double kDofNearSharpFrac = 0.5;  // near blur starts at this fraction of focus dist
 inline constexpr double kDofNearFullFrac = 0.2;   // near blur is full at this fraction
+inline constexpr double kDofMinFocusGu = 0.5;     // a subject nearer than this is no subject (dof.py MIN_FOCUS_GU)
+inline constexpr double kDofBlendEpsilon = 1e-3;  // a releasing blend below this snaps to 0 (dof.py)
 
 // --- per-shot fit margins, FOV limits (deg), validity (spec §4.1) ----------
 inline constexpr double kFlybyFitMargin = 1.3; // flyby: framing margin around the subject

@@ -5,7 +5,8 @@
 
 namespace dauntless::camera {
 
-// Push the eye out to kHullClearance * radius of the player and every hull.
+// Push the eye out to kHullClearance * radius of the player and every live hull
+// (dying and dead ones are skipped; radii floored at kMinShipRadiusGu).
 void clear_hulls(Vec3& eye, const SceneView& s);
 // Rotate up about (look - eye) by p.roll.
 void apply_roll(CameraPose& p);
