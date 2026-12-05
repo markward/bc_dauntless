@@ -118,10 +118,10 @@ inline void action_frame(const Ctx& c, Vec3& axis, Vec3& side, Vec3& up) {
     up = unit(cross(side, axis), c.up);
 }
 
-// Shared by the eight: a clock, a length and a side (spike _Shot).
-class CruiseShot : public Shot {
+// Shared by every shot: a clock, a length and a side (spike _Shot).
+class ShotBase : public Shot {
 public:
-    CruiseShot(const SceneView& scene, std::mt19937& rng, const char* name)
+    ShotBase(const SceneView& scene, std::mt19937& rng, const char* name)
         : name_(name), ctx_(scene) {
         length_ = uniform(rng, kShotMinS, kShotMaxS);
         side_ = sign(rng);

@@ -44,41 +44,51 @@ inline constexpr double kDofNearSharpFrac = 0.5;  // near blur starts at this fr
 inline constexpr double kDofNearFullFrac = 0.2;   // near blur is full at this fraction
 
 // --- per-shot fit margins, FOV limits (deg), validity (spec §4.1) ----------
-inline constexpr double kFlybyFitMargin = 1.3;
-inline constexpr double kFlybyFovLoDeg = 4.0;
-inline constexpr double kFlybyFovHiDeg = 75.0;
+inline constexpr double kFlybyFitMargin = 1.3; // flyby: framing margin around the subject
+inline constexpr double kFlybyFovLoDeg = 4.0; // flyby: tightest lens
+inline constexpr double kFlybyFovHiDeg = 75.0; // flyby: widest lens
 
-inline constexpr double kOtsFitMargin = 2.6;
-inline constexpr double kOtsFovLoDeg = 6.0;
-inline constexpr double kOtsFovHiDeg = 55.0;
+inline constexpr double kOtsFitMargin = 2.6; // ots: framing margin around the subject
+inline constexpr double kOtsFovLoDeg = 6.0; // ots: tightest lens
+inline constexpr double kOtsFovHiDeg = 55.0; // ots: widest lens
 inline constexpr double kOtsMinDistRadii = 4.0;     // valid when 4r < target dist
 inline constexpr double kOtsMaxDistRadii = 25.0;    // ... < 25(r + r_t)
-inline constexpr double kOtsBackLo = 1.5, kOtsBackHi = 2.1;    // eye behind the player, x r
-inline constexpr double kOtsLatLo = 0.9, kOtsLatHi = 1.3;       // eye off to the side, x r
-inline constexpr double kOtsHighLo = 0.3, kOtsHighHi = 0.6;     // eye above the player, x r
-inline constexpr double kOtsDutchLoDeg = 3.0, kOtsDutchHiDeg = 9.0;
+inline constexpr double kOtsBackLo = 1.5; // eye behind the player, x r, lowest
+inline constexpr double kOtsBackHi = 2.1; // eye behind the player, x r, highest
+inline constexpr double kOtsLatLo = 0.9; // eye off to the side, x r, lowest
+inline constexpr double kOtsLatHi = 1.3; // eye off to the side, x r, highest
+inline constexpr double kOtsHighLo = 0.3; // eye above the player, x r, lowest
+inline constexpr double kOtsHighHi = 0.6; // eye above the player, x r, highest
+inline constexpr double kOtsDutchLoDeg = 3.0; // dutch roll, lowest
+inline constexpr double kOtsDutchHiDeg = 9.0; // dutch roll, highest
 inline constexpr double kOtsLookBlend = 0.8;        // look point: player -> target at this fraction
 inline constexpr double kOtsEyeTauS = 0.25;         // eye smoothing
 
-inline constexpr double kReverseFitMargin = 2.0;
-inline constexpr double kReverseFovLoDeg = 3.0;
-inline constexpr double kReverseFovHiDeg = 45.0;
+inline constexpr double kReverseFitMargin = 2.0; // reverse: framing margin around the subject
+inline constexpr double kReverseFovLoDeg = 3.0; // reverse: tightest lens
+inline constexpr double kReverseFovHiDeg = 45.0; // reverse: widest lens
 inline constexpr double kReverseMinDistRadii = 5.0;  // valid when target dist > 5r
 inline constexpr double kReverseBehindTargetR = 1.6; // eye this many target radii behind the target
-inline constexpr double kReverseLatLo = 0.9, kReverseLatHi = 1.4;    // x target radius
-inline constexpr double kReverseHighLo = 0.2, kReverseHighHi = 0.7;  // x target radius
-inline constexpr double kReverseDutchLoDeg = 2.0, kReverseDutchHiDeg = 7.0;
-inline constexpr double kReverseEyeTauS = 0.2;
-inline constexpr double kReverseFovTauS = 0.6;
+inline constexpr double kReverseLatLo = 0.9; // x target radius, lowest
+inline constexpr double kReverseLatHi = 1.4; // x target radius, highest
+inline constexpr double kReverseHighLo = 0.2; // x target radius, lowest
+inline constexpr double kReverseHighHi = 0.7; // x target radius, highest
+inline constexpr double kReverseDutchLoDeg = 2.0; // dutch roll, lowest
+inline constexpr double kReverseDutchHiDeg = 7.0; // dutch roll, highest
+inline constexpr double kReverseEyeTauS = 0.2; // eye smoothing
+inline constexpr double kReverseFovTauS = 0.6; // lens smoothing
 
-inline constexpr double kGunnerFitMargin = 1.6;
-inline constexpr double kGunnerFovLoDeg = 1.5;
-inline constexpr double kGunnerFovHiDeg = 30.0;
+inline constexpr double kGunnerFitMargin = 1.6; // gunner: framing margin around the subject
+inline constexpr double kGunnerFovLoDeg = 1.5; // gunner: tightest lens
+inline constexpr double kGunnerFovHiDeg = 30.0; // gunner: widest lens
 inline constexpr double kGunnerMinDistRadii = 6.0;   // valid when target dist > 6 r_t
-inline constexpr double kGunnerLenLoS = 3.5, kGunnerLenHiS = 5.5;    // shot length
-inline constexpr double kGunnerLatLo = 0.3, kGunnerLatHi = 0.7;      // eye off centre, x r
-inline constexpr double kGunnerDutchHiDeg = 5.0;
-inline constexpr double kGunnerEyeUp = 0.75, kGunnerEyeFwd = 0.2;    // eye on the player's hull, x r
+inline constexpr double kGunnerLenLoS = 3.5; // shot length, shortest
+inline constexpr double kGunnerLenHiS = 5.5; // shot length, longest
+inline constexpr double kGunnerLatLo = 0.3; // eye off centre, x r, lowest
+inline constexpr double kGunnerLatHi = 0.7; // eye off centre, x r, highest
+inline constexpr double kGunnerDutchHiDeg = 5.0; // gunner: largest dutch roll
+inline constexpr double kGunnerEyeUp = 0.75; // eye on the player's hull, x r, highest
+inline constexpr double kGunnerEyeFwd = 0.2; // eye on the player's hull, x r, highest
 inline constexpr double kGunnerWideMaxDeg = 65.0;    // crash zoom opens at most this wide...
 inline constexpr double kGunnerWideMult = 4.0;       // ...or this many times the tight lens
 inline constexpr double kGunnerZoomDelayS = 0.15;    // crash zoom starts after this
@@ -86,39 +96,46 @@ inline constexpr double kGunnerZoomS = 0.45;         // ...and takes this long
 
 inline constexpr double kKillDist0Vr = 7.0;         // dolly zoom start distance, x v*r
 inline constexpr double kKillDist1Vr = 2.4;         // dolly zoom end distance, x v*r
-inline constexpr double kKillFov0Deg = 18.0;
+inline constexpr double kKillFov0Deg = 18.0; // kill: dolly zoom start lens
 
-inline constexpr double kDroneFitMargin = 1.25;
-inline constexpr double kDroneFovLoDeg = 8.0;
-inline constexpr double kDroneFovHiDeg = 75.0;
+inline constexpr double kDroneFitMargin = 1.25; // drone: framing margin around the subject
+inline constexpr double kDroneFovLoDeg = 8.0; // drone: tightest lens
+inline constexpr double kDroneFovHiDeg = 75.0; // drone: widest lens
 inline constexpr double kDroneBothMaxRadii = 30.0;  // fit both if dist < 30(r + r_t)
 
-inline constexpr double kCrossfireFitMargin = 1.12;
-inline constexpr double kCrossfireFovLoDeg = 15.0;
-inline constexpr double kCrossfireFovHiDeg = 95.0;
-inline constexpr double kCrossfireHeightLo = 0.14;
-inline constexpr double kCrossfireHeightHi = 0.22;
+inline constexpr double kCrossfireFitMargin = 1.12; // crossfire: framing margin around the subject
+inline constexpr double kCrossfireFovLoDeg = 15.0; // crossfire: tightest lens
+inline constexpr double kCrossfireFovHiDeg = 95.0; // crossfire: widest lens
+inline constexpr double kCrossfireHeightLo = 0.14; // crossfire: subject height, fraction of frame, lowest
+inline constexpr double kCrossfireHeightHi = 0.22; // crossfire: subject height, fraction of frame, highest
 inline constexpr double kCrossfireMaxDistRadii = 25.0;  // valid dist < 25(r + r_t)
 inline constexpr double kCrossfireMinDistRadii = 4.0;   // valid when 4r < dist
-inline constexpr double kCrossfireLenLoS = 5.0, kCrossfireLenHiS = 7.5;
-inline constexpr double kCrossfireULo = 0.35, kCrossfireUHi = 0.6;    // eye position along the line
+inline constexpr double kCrossfireLenLoS = 5.0; // shot length, shortest
+inline constexpr double kCrossfireLenHiS = 7.5; // shot length, longest
+inline constexpr double kCrossfireULo = 0.35; // eye position along the line, lowest
+inline constexpr double kCrossfireUHi = 0.6; // eye position along the line, highest
 inline constexpr double kCrossfireTiltRad = 0.6;     // eye angle around the line, +-
 inline constexpr double kCrossfireDriftPerS = 0.03; // slide along the line, +- per second
-inline constexpr double kCrossfireUMin = 0.2, kCrossfireUMax = 0.8;
+inline constexpr double kCrossfireUMin = 0.2; // eye position along the line, lowester clamp
+inline constexpr double kCrossfireUMax = 0.8; // eye position along the line, upper clamp
 inline constexpr double kCrossfireDutchDeg = 10.0;   // +-
-inline constexpr double kCrossfireOmega = 1.4, kCrossfireZeta = 0.8;  // camera spring
+inline constexpr double kCrossfireOmega = 1.4; // camera spring, natural frequency
+inline constexpr double kCrossfireZeta = 0.8; // camera spring, damping ratio
 
-inline constexpr double kBystanderFitMargin = 1.4;
-inline constexpr double kBystanderFovLoDeg = 3.0;
-inline constexpr double kBystanderFovHiDeg = 55.0;
+inline constexpr double kBystanderFitMargin = 1.4; // bystander: framing margin around the subject
+inline constexpr double kBystanderFovLoDeg = 3.0; // bystander: tightest lens
+inline constexpr double kBystanderFovHiDeg = 55.0; // bystander: widest lens
 inline constexpr int kBystanderCandidates = 3;      // pick among the nearest this many
 inline constexpr double kBystanderBehindR = 1.3;    // eye behind the bystander, x its radius
-inline constexpr double kBystanderLatLo = 1.0, kBystanderLatHi = 1.5;
-inline constexpr double kBystanderHighLo = 0.2, kBystanderHighHi = 0.7;
+inline constexpr double kBystanderLatLo = 1.0; // eye off to the side, x its radius, lowest
+inline constexpr double kBystanderLatHi = 1.5; // eye off to the side, x its radius, highest
+inline constexpr double kBystanderHighLo = 0.2; // eye above the bystander, x its radius, lowest
+inline constexpr double kBystanderHighHi = 0.7; // eye above the bystander, x its radius, highest
 inline constexpr double kBystanderDutchDeg = 6.0;   // +-
 inline constexpr double kBystanderTargetLook = 0.2; // look leans this far toward our target
-inline constexpr double kBystanderOmega = 2.0, kBystanderZeta = 0.9;  // camera spring
-inline constexpr double kBystanderFovTauS = 0.6;
+inline constexpr double kBystanderOmega = 2.0; // camera spring, natural frequency
+inline constexpr double kBystanderZeta = 0.9; // camera spring, damping ratio
+inline constexpr double kBystanderFovTauS = 0.6; // lens smoothing
 
 inline constexpr double kUnderpassFovFloorDeg = 38.0;  // underpass never goes tighter than this
 inline constexpr double kChaseFovBaseDeg = 48.0;       // chase lens at rest
@@ -128,13 +145,13 @@ inline constexpr double kGlideFovLoDeg = 50.0;         // glide lens is drawn fr
 inline constexpr double kGlideFovHiDeg = 62.0;         // ...to this
 inline constexpr double kOrbitFovDeg = 40.0;           // orbit lens
 
-inline constexpr double kNearMissFitMargin = 1.15;
-inline constexpr double kNearMissFovLoDeg = 6.0;
-inline constexpr double kNearMissFovHiDeg = 85.0;
+inline constexpr double kNearMissFitMargin = 1.15; // nearmiss: framing margin around the subject
+inline constexpr double kNearMissFovLoDeg = 6.0; // nearmiss: tightest lens
+inline constexpr double kNearMissFovHiDeg = 85.0; // nearmiss: widest lens
 
-inline constexpr double kEstablishingFitMargin = 1.12;
-inline constexpr double kEstablishingFovLoDeg = 12.0;
-inline constexpr double kEstablishingFovHiDeg = 85.0;
+inline constexpr double kEstablishingFitMargin = 1.12; // establishing: framing margin around the subject
+inline constexpr double kEstablishingFovLoDeg = 12.0; // establishing: tightest lens
+inline constexpr double kEstablishingFovHiDeg = 85.0; // establishing: widest lens
 inline constexpr int kEstablishingMinShips = 3;     // n >= 3, spread < kActionGu
 
 }  // namespace dauntless::camera

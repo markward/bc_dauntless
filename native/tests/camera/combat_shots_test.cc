@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "dauntless/camera/cinematic_tuning.h"
+#include "dauntless/camera/finishing.h"
 #include "dauntless/camera/framing.h"
 #include "dauntless/camera/shot.h"
 #include "fill_helpers.h"
@@ -30,7 +31,7 @@ FovLimits fov_limits(ShotKind k) {
     switch (k) {
         case ShotKind::Ots:       return {deg2rad(kOtsFovLoDeg), deg2rad(kOtsFovHiDeg)};
         case ShotKind::Reverse:   return {deg2rad(kReverseFovLoDeg), deg2rad(kReverseFovHiDeg)};
-        case ShotKind::Gunner:    return {deg2rad(kGunnerFovLoDeg), deg2rad(65.0)};  // crash zoom opens wide, <= 65
+        case ShotKind::Gunner:    return {deg2rad(kGunnerFovLoDeg), deg2rad(kGunnerWideMaxDeg)};  // crash zoom opens wide
         case ShotKind::Crossfire: return {deg2rad(kCrossfireFovLoDeg), deg2rad(kCrossfireFovHiDeg)};
         case ShotKind::Bystander: return {deg2rad(kBystanderFovLoDeg), deg2rad(kBystanderFovHiDeg)};
         default:                  return {0, 10};
@@ -101,11 +102,12 @@ TEST_P(CombatShotsFill, FillBand) {
         EXPECT_GE(pose->fov_y, lim.lo - 1e-9) << shot_name(kind) << " frame " << i;
         EXPECT_LE(pose->fov_y, lim.hi + 1e-9) << shot_name(kind) << " frame " << i;
         EXPECT_TRUE(finite(pose->eye) && finite(pose->look) && std::isfinite(pose->fov_y));
-        // Ots and gunner put the eye on the player's own hull by design; the
-        // finishing stage's hull guard (not the shot) pushes it clear.
-        if (kind != ShotKind::Ots && kind != ShotKind::Gunner)
-            EXPECT_GE(length(pose->eye - scene.player.pos), kHullClearance * scene.player.radius - 1e-9)
-                << shot_name(kind) << " frame " << i;
+        // Gunner puts the eye on the player's own hull by design; the finishing
+        // stage's hull guard (not the shot) pushes it clear, so prove that.
+        Vec3 eye = pose->eye;
+        if (kind == ShotKind::Gunner) clear_hulls(eye, scene);
+        EXPECT_GE(length(eye - scene.player.pos), kHullClearance * scene.player.radius - 1e-9)
+            << shot_name(kind) << " frame " << i;
         for (const ShipView& o : scene.others)
             EXPECT_GE(length(pose->eye - o.pos), kHullClearance * o.radius - 1e-9)
                 << shot_name(kind) << " frame " << i;
@@ -141,6 +143,32 @@ TEST(CombatShots, CrossfireValidity) {
     EXPECT_TRUE(shot_valid(ShotKind::Crossfire, combat_scene(10.0 * (r + rt))));
     EXPECT_FALSE(shot_valid(ShotKind::Crossfire, combat_scene(kCrossfireMaxDistRadii * (r + rt))));
     EXPECT_FALSE(shot_valid(ShotKind::Crossfire, combat_scene(26.0 * (r + rt))));
+    EXPECT_TRUE(shot_valid(ShotKind::Crossfire, combat_scene(kCrossfireMinDistRadii * r + 1.0)));
+    EXPECT_FALSE(shot_valid(ShotKind::Crossfire, combat_scene(3.0 * r)));  // under the 4r lower bound
+}
+
+TEST(CombatShots, DyingTargetIsNotFramed) {
+    SceneView s = combat_scene(fight_dist());
+    ASSERT_TRUE(shot_valid(ShotKind::Ots, s));
+    std::mt19937 rng(1234);
+    auto ots = make_shot(ShotKind::Ots, s, rng);
+    ASSERT_NE(ots, nullptr);
+    ASSERT_TRUE(ots->frame(s, 1.0 / 60.0).has_value());
+    s.others[0].dying = true;
+    EXPECT_FALSE(shot_valid(ShotKind::Ots, s));
+    EXPECT_FALSE(ots->frame(s, 1.0 / 60.0).has_value());
+}
+
+TEST(CombatShots, DroneDoesNotFrameDyingTarget) {
+    SceneView s = combat_scene(fight_dist());
+    std::mt19937 rng(1234);
+    auto drone = make_shot(ShotKind::Drone, s, rng);
+    ASSERT_NE(drone, nullptr);
+    s.others[0].dying = true;
+    auto pose = drone->frame(s, 1.0 / 60.0);
+    ASSERT_TRUE(pose.has_value());
+    // A live target would pull the look 30% toward it; a dying one is ignored.
+    EXPECT_LT(length(pose->look - s.player.pos), 1e-9);
 }
 
 TEST(CombatShots, ReverseAndGunnerValidity) {

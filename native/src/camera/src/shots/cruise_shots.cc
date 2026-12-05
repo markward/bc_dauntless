@@ -16,10 +16,10 @@ namespace {
 
 // Camera waits where the ship is going and pans as it roars past; telephoto
 // while far, wide at the closest pass.
-class FlybyShot : public CruiseShot {
+class FlybyShot : public ShotBase {
 public:
     FlybyShot(const SceneView& s, std::mt19937& rng, const char* name = "flyby")
-        : CruiseShot(s, rng, name) {
+        : ShotBase(s, rng, name) {
         const Ctx& c = ctx_;
         const double r = c.r;
         const bool moving = c.speed > 0.4 * r;
@@ -80,9 +80,9 @@ protected:
 
 // Lagging spring chase: the ship swings in the frame when it turns and the
 // camera banks into the turn. Speed widens the lens.
-class ChaseShot : public CruiseShot {
+class ChaseShot : public ShotBase {
 public:
-    ChaseShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "chase") {
+    ChaseShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "chase") {
         back_ = uniform(rng, 2.0, 2.9);
         high_ = uniform(rng, 0.25, 0.6);
         lat_ = side_ * uniform(rng, 0.0, 0.5);
@@ -114,9 +114,9 @@ private:
 
 // Beauty pass: rigid to the ship, dollying slowly along the hull close in with
 // a wide lens, the look point sliding with it.
-class GlideShot : public CruiseShot {
+class GlideShot : public ShotBase {
 public:
-    GlideShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "glide") {
+    GlideShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "glide") {
         length_ = uniform(rng, 6.5, 9.0);
         const double vs = sign(rng);
         v_ = vs * uniform(rng, 0.15, 0.55);
@@ -144,9 +144,9 @@ private:
 };
 
 // Slow orbit with a crane move: keeps a parked ship alive.
-class OrbitShot : public CruiseShot {
+class OrbitShot : public ShotBase {
 public:
-    OrbitShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "orbit") {
+    OrbitShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "orbit") {
         ang_ = uniform(rng, 0.0, 2.0 * kPi);
         rate_ = side_ * uniform(rng, 0.18, 0.3);
         dist_ = uniform(rng, 2.4, 3.4);
@@ -171,9 +171,9 @@ private:
 
 // A camera ship flying with the fight: keeps station off our flank toward the
 // action with real inertia, framing us AND the target.
-class DroneShot : public CruiseShot {
+class DroneShot : public ShotBase {
 public:
-    DroneShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "drone") {
+    DroneShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "drone") {
         length_ = uniform(rng, 6.0, 9.0);
         k_side_ = side_ * uniform(rng, 2.5, 4.0);
         k_up_ = uniform(rng, -1.2, 1.6);
@@ -211,9 +211,9 @@ private:
 
 // Float right beside our path, drifting the other way: we go past close enough
 // to touch, the lens whip-panning to keep up.
-class NearMissShot : public CruiseShot {
+class NearMissShot : public ShotBase {
 public:
-    NearMissShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "near_miss") {
+    NearMissShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "near_miss") {
         const Ctx& c = ctx_;
         const double r = c.r;
         const bool moving = c.speed > 0.4 * r;
@@ -251,9 +251,9 @@ private:
 };
 
 // Pull out among the ships and take the whole fight in, drifting.
-class EstablishingShot : public CruiseShot {
+class EstablishingShot : public ShotBase {
 public:
-    EstablishingShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "establishing") {
+    EstablishingShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "establishing") {
         length_ = uniform(rng, 4.5, 6.5);
         Vec3 c;
         double spread;

@@ -14,9 +14,9 @@ CameraPose with_dof(CameraPose p, const Vec3& subject_pos) {
 
 // Over the player's shoulder at the target: hull large and soft in the
 // foreground corner, the enemy sharp beyond it.
-class OtsShot : public CruiseShot {
+class OtsShot : public ShotBase {
 public:
-    OtsShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "ots") {
+    OtsShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "ots") {
         back_ = uniform(rng, kOtsBackLo, kOtsBackHi);
         const double lat = uniform(rng, kOtsLatLo, kOtsLatHi);
         lat_ = side_ * lat;
@@ -47,9 +47,9 @@ private:
 
 // From behind the TARGET, a long lens back at the player charging in; the
 // target's hull a soft wall in the foreground.
-class ReverseShot : public CruiseShot {
+class ReverseShot : public ShotBase {
 public:
-    ReverseShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "reverse") {
+    ReverseShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "reverse") {
         const double lat = uniform(rng, kReverseLatLo, kReverseLatHi);
         lat_ = side_ * lat;
         high_ = uniform(rng, kReverseHighLo, kReverseHighHi);
@@ -81,9 +81,9 @@ private:
 };
 
 // Long lens from the player's hull onto the target, opened with a crash zoom.
-class GunnerShot : public CruiseShot {
+class GunnerShot : public ShotBase {
 public:
-    GunnerShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "gunner") {
+    GunnerShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "gunner") {
         length_ = uniform(rng, kGunnerLenLoS, kGunnerLenHiS);
         const double lat = uniform(rng, kGunnerLatLo, kGunnerLatHi);
         lat_ = side_ * lat;
@@ -111,9 +111,9 @@ private:
 
 // Hang beside the line between us and the target, close in, wide lens: the two
 // ships at opposite edges of frame, the fire crossing the middle.
-class CrossfireShot : public CruiseShot {
+class CrossfireShot : public ShotBase {
 public:
-    CrossfireShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "crossfire") {
+    CrossfireShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "crossfire") {
         length_ = uniform(rng, kCrossfireLenLoS, kCrossfireLenHiS);
         u_ = uniform(rng, kCrossfireULo, kCrossfireUHi);
         h_ = uniform(rng, kCrossfireHeightLo, kCrossfireHeightHi);
@@ -151,9 +151,9 @@ private:
 
 // Off another ship's shoulder (a wingman, a second enemy), looking at us
 // through the fight. That ship is a soft wall in the foreground.
-class BystanderShot : public CruiseShot {
+class BystanderShot : public ShotBase {
 public:
-    BystanderShot(const SceneView& s, std::mt19937& rng) : CruiseShot(s, rng, "bystander") {
+    BystanderShot(const SceneView& s, std::mt19937& rng) : ShotBase(s, rng, "bystander") {
         std::vector<Ctx::Other> cands;
         for (const Ctx::Other& o : bystanders(ctx_))
             if (length(o.pos - ctx_.pos) < kBystanderGu) cands.push_back(o);
