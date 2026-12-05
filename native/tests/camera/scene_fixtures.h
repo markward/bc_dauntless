@@ -2,6 +2,7 @@
 // Test-only scene builders shared by the camera tests.
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 
 #include "dauntless/camera/scene_view.h"
 
@@ -43,7 +44,7 @@ inline SceneView combat_scene(double dist) {
 inline SceneView crowd_scene(int n, double spread) {
     SceneView s = cruise_scene();
     for (int i = 0; i < n; ++i) {
-        const double a = 2.0 * M_PI * i / (n > 0 ? n : 1);
+        const double a = 2.0 * std::numbers::pi * i / (n > 0 ? n : 1);
         const Vec3 p{spread * std::cos(a), spread * std::sin(a), 0.0};
         s.others.push_back(ship(2 + i, p, {-std::sin(a), std::cos(a), 0}, 2.0));
     }

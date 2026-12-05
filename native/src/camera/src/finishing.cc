@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 #include "dauntless/camera/cinematic_tuning.h"
 
@@ -42,7 +43,7 @@ void BlastBoom::step(double dt) {
 }
 
 double BlastBoom::angle_rad() const {
-    return boom_ * kBoomMaxDeg * (M_PI / 180.0);
+    return boom_ * kBoomMaxDeg * (std::numbers::pi / 180.0);
 }
 
 }  // namespace dauntless::camera

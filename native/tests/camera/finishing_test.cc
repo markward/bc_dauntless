@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <numbers>
 
 #include "dauntless/camera/cinematic_tuning.h"
 #include "dauntless/camera/finishing.h"
@@ -36,7 +37,7 @@ TEST(Boom, WithinReach) {
     BlastBoom b;
     b.kick({5.0, 0, 0}, 1.0, {0, 0, 0});
     EXPECT_GT(b.angle_rad(), 0.0);
-    EXPECT_LE(b.angle_rad(), kBoomMaxDeg * M_PI / 180.0);
+    EXPECT_LE(b.angle_rad(), kBoomMaxDeg * std::numbers::pi / 180.0);
 }
 
 TEST(Boom, BeyondReach) {
@@ -82,4 +83,51 @@ TEST(Roll, KeepsOrthonormal) {
     const Vec3 k = unit(p.look - p.eye);
     EXPECT_NEAR(length(p.up), 1.0, 1e-9);
     EXPECT_NEAR(dot(p.up, k), 0.0, 1e-9);
+}
+
+TEST(Spring, SpeedCapBinds) {
+    SpringBody sb;
+    sb.reset({0, 0, 0});
+    const double vmax = 2.0;
+    double peak = 0.0;
+    for (int i = 0; i < 600; ++i) {
+        sb.step({100, 0, 0}, 0.01, 0.9, 0.6, vmax);
+        const double sp = length(sb.vel());
+        EXPECT_LE(sp, vmax + 1e-9);
+        peak = std::max(peak, sp);
+    }
+    EXPECT_NEAR(peak, vmax, 1e-9);
+}
+
+TEST(Roll, AngleAndSign) {
+    CameraPose p;
+    p.eye = {0, 0, 0};
+    p.look = {0, 10, 0};
+    p.up = {0, 0, 1};
+    p.roll = 0.5;
+    apply_roll(p);
+    EXPECT_NEAR(dot(p.up, Vec3{0, 0, 1}), std::cos(0.5), 1e-9);
+    // spike _rotate: up' = up*c + cross(k, up)*s; k=+Y, up=+Z gives +X
+    EXPECT_NEAR(p.up.x, std::sin(0.5), 1e-9);
+}
+
+TEST(Boom, ScaleIsLinear) {
+    BlastBoom full, part;
+    full.kick({5.0, 0, 0}, 1.0, {0, 0, 0});
+    part.kick({5.0, 0, 0}, 1.0, {0, 0, 0}, 0.6);
+    EXPECT_NEAR(part.angle_rad(), 0.6 * full.angle_rad(), 1e-12);
+}
+
+TEST(Boom, FalloffIsSquaredLinear) {
+    BlastBoom b;
+    b.kick({5.0, 0, 0}, 1.0, {0, 0, 0});  // k = 0.5 -> 0.25
+    EXPECT_NEAR(b.angle_rad(), 0.25 * kBoomMaxDeg * std::numbers::pi / 180.0, 1e-12);
+}
+
+TEST(Boom, WeakerKickNeverReduces) {
+    BlastBoom b;
+    b.kick({0, 0, 0}, 1.0, {0, 0, 0});
+    const double a = b.angle_rad();
+    b.kick({8.0, 0, 0}, 1.0, {0, 0, 0});
+    EXPECT_EQ(b.angle_rad(), a);
 }
