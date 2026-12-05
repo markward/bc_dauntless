@@ -470,9 +470,13 @@ def run_inproc(root, deep=None, artefacts=None):
     return failed, skipped, error
 
 
+# Never a bare -j: this machine is shared and used for perf captures.
+BUILD_JOBS = "6"
+
+
 def build_native():
-    print("== build (cmake --build build -j) ==", flush=True)
-    proc = _run(["cmake", "--build", "build", "-j"])
+    print("== build (cmake --build build -j %s) ==" % BUILD_JOBS, flush=True)
+    proc = _run(["cmake", "--build", "build", "-j", BUILD_JOBS])
     if proc.returncode != 0:
         sys.stdout.write((proc.stdout + proc.stderr)[-3000:])
         print("  !! native build failed", flush=True)
