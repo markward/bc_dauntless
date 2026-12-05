@@ -41,7 +41,8 @@ _REQUIRED_BINDINGS = frozenset({
     "set_bridge_ao_tuning",
     "cef_composite", "cef_devtools_open", "cef_initialize", "cef_pump",
     "cef_reload", "cef_shutdown",
-    "cef_toggle_devtools", "clear_glow_regions", "clear_hologram_ship",
+    "cef_toggle_devtools", "cinematic", "clear_glow_regions",
+    "clear_hologram_ship",
     "clear_subsystem_pins",
     "clear_viewscreen_comm_source", "clear_viewscreen_scene_source",
     "consume_mouse_delta", "create_bridge_instance", "create_comm_instance",
@@ -1086,6 +1087,51 @@ def set_dof_params(focus_gu: float, blend: float,
                       float(near_strength), float(far_strength),
                       float(far_ceiling), float(max_radius_frac),
                       float(near_sharp_gu), float(near_full_gu))
+
+
+# ── Cinematic director (_dauntless_host.cinematic) ───────────────────────────
+# BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+# The director itself is native (native/src/host/cinematic_bindings.cc); these
+# are the only Python callers' way in, from engine/host_loop.py and
+# engine/appc/bridge_set.py. Spec docs/superpowers/specs/
+# 2026-12-04-cinematic-director-design.md.
+
+def cinematic_frame(player, real_dt: float, alpha: float, interactive: bool,
+                    fb_w: int, fb_h: int):
+    """Step the director on `player`'s scene (drawn poses at `alpha`;
+    `real_dt` the unscaled wall frame time, 0 while paused) and apply its
+    renderer state. Returns ((eye), (look point), (up), fov_y radians) in
+    the player's set's coordinates, or None (no player, or a row-less or
+    untracked one), which restores the renderer."""
+    return _h.cinematic.frame(player, float(real_dt), float(alpha),
+                              bool(interactive), int(fb_w), int(fb_h))
+
+
+def cinematic_time_scale() -> float:
+    """The game time scale the director wants (1.0 unless its kill shot is
+    slowing the game)."""
+    return float(_h.cinematic.time_scale())
+
+
+def cinematic_next_shot() -> None:
+    """Cut to a new shot on the director's next frame (F1 again)."""
+    _h.cinematic.next_shot()
+
+
+def cinematic_stop() -> None:
+    """Left cinematic mode: restore what the director overrode; the next
+    frame starts a fresh shot."""
+    _h.cinematic.stop()
+
+
+def cinematic_reset() -> None:
+    """stop(), and a fresh director (mission swap)."""
+    _h.cinematic.reset()
+
+
+def cinematic_letterbox_cover() -> float:
+    """The total letterbox cover the director wants while it runs, else 0."""
+    return float(_h.cinematic.letterbox_cover())
 
 
 def set_msaa_samples(samples: int) -> None:

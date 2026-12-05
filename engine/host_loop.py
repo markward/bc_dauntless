@@ -2921,7 +2921,12 @@ def _pump_letterbox(renderer, animator, dt: float) -> float:
     Spec: docs/superpowers/specs/2026-07-13-letterbox-renderer-pass-design.md
     """
     from engine.appc.top_window import TopWindow_GetTopWindow
-    covered = animator.update(dt, TopWindow_GetTopWindow().letterbox_snapshot())
+    snap = TopWindow_GetTopWindow().letterbox_snapshot()
+    # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+    if _cine_cc is not None:      # the director drew this frame: its bars
+        snap = {"visible": True, "covered": r.cinematic_letterbox_cover(),
+                "transition_s": 0.8}
+    covered = animator.update(dt, snap)
     renderer.letterbox_set(covered)
     return covered
 
@@ -7271,6 +7276,10 @@ def reset_mission_state(renderer=None) -> None:
     """
     from engine.appc import ship_lifecycle
     ship_lifecycle.reset()
+    # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+    global _cine_cc
+    _cine_cc = None
+    r.cinematic_reset()
     _backdrop_memo_clear()
     hull_visibility.clear()
     from engine.appc import collision_state as _collision_state
@@ -8425,9 +8434,74 @@ def _active_cutscene_camera():
         _pcam = _game.GetPlayerCamera() if _game is not None else None
         if _pcam is not None:
             _mode = _pcam.GetCurrentCameraMode()       # hierarchy-resolved
+            # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+            # BC's DropAndWatch (F9/F1, or a script's cinematic mode) with a
+            # player: the native cinematic director takes the frame.
+            from engine.appc.camera_modes import DropAndWatchMode as _DAW
+            if isinstance(_mode, _DAW) and _game.GetPlayer() is not None:
+                return (_pcam, _CINE)
             if _mode is not None and _mode.IsValid():
                 return (_pcam, _mode)
     return None
+
+
+# BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+class _CinematicDirectorCamera:
+    """The mode slot of `_active_cutscene_camera`'s (camera, mode) when the
+    native cinematic director (`_dauntless_host.cinematic`) owns the frame.
+    Not a CameraMode: run() hands it to `_cinematic_director_step`, never to
+    `_cutscene_pose`."""
+
+    def __repr__(self):
+        return "<cinematic director>"
+
+
+_CINE = _CinematicDirectorCamera()
+
+# The (camera, _CINE) the director drew last frame, else None: how leaving
+# is seen (stop() once) and what a paused frame holds.
+_cine_cc = None
+
+
+# BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+def _cinematic_director_step(cc, player, real_dt, alpha, *, frozen):
+    """Run the native director when `cc` (this frame's `_active_cutscene_camera`)
+    names it. Returns (cc, pose): pose is (eye, look POINT, up, fov_y) in the
+    VIEWED set's coordinates, or None when the director did not draw.
+
+    - `real_dt` is the unscaled wall frame time; frozen (pause) passes 0 and
+      the director that drew last frame holds its shot (spec §4.7: run()
+      resolves no cutscene camera while frozen).
+    - interactive = the cinematic window's IsInteractive(): F9/F1 is, a
+      script's StartCinematicMode is not, and gets no slow motion (§4.6).
+    - None from the director: BC's DropAndWatch for this frame (or nothing
+      when it is invalid, as before the director).
+    - The first frame the director does not draw after one it did: stop().
+    """
+    global _cine_cc
+    if frozen and cc is None and _cine_cc is not None:
+        cc = _cine_cc
+    pose = None
+    if cc is not None and cc[1] is _CINE:
+        import App as _App
+        _win = _App.TopWindow_GetTopWindow().FindMainWindow(_App.MWT_CINEMATIC)
+        interactive = bool(_win.IsInteractive()) if _win is not None else True
+        fb_w, fb_h = host_io.framebuffer_size()
+        pose = r.cinematic_frame(player, 0.0 if frozen else real_dt, alpha,
+                                 interactive, fb_w, fb_h)
+        if pose is None:
+            _mode = None if frozen else cc[0].GetCurrentCameraMode()
+            cc = (cc[0], _mode) if _mode is not None and _mode.IsValid() else None
+        else:
+            # Player-set coordinates -> the viewed set's (same set: as is).
+            _view, _pset = _frames.viewing_set(), _frames.containing_set(player)
+            eye = _frames.in_view(_view, _pset, *pose[0]) or tuple(pose[0])
+            look = _frames.in_view(_view, _pset, *pose[1]) or tuple(pose[1])
+            pose = (eye, look, tuple(pose[2]), pose[3])
+    if pose is None and _cine_cc is not None:
+        r.cinematic_stop()
+    _cine_cc = cc if pose is not None else None
+    return cc, pose
 
 
 def _is_bridge_set(pSet) -> bool:
@@ -10544,6 +10618,9 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # pending frees and off-main pushes are applied here (no
         # kernel session is open between frames).
         _native_combat.drain()
+    # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+    # The director's slow motion (1.0 unless its kill shot runs).
+    _frame_dt = _frame_dt * r.cinematic_time_scale()
     _accumulator, _sim_ticks_this_frame = step_accumulator(
         _accumulator, _frame_dt, TICK_DT, MAX_FRAME_DT
     )
@@ -13075,6 +13152,11 @@ def run(mission_name: Optional[str] = None,
             # render-target authority; bridge_flag()/GetRenderedSet() are
             # untouched). Reverts when CutsceneCameraEnd pops the mode.
             _cc = None if pause.sim_frozen else _active_cutscene_camera()
+            # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+            # The director runs here, before any reader of _cc: a frame it
+            # cannot serve falls back to BC's DropAndWatch (_cc re-resolved).
+            _cc, _cine_pose = _cinematic_director_step(
+                _cc, player, _wall_dt, _interp_alpha, frozen=pause.sim_frozen)
             with frame_profiler.scope("prep.crew"):
                 _apply_bridge_pass_state(
                     view_mode.is_bridge and _cc is None, _h, view_mode)
@@ -13111,13 +13193,19 @@ def run(mission_name: Optional[str] = None,
                         player=player, dt=_player_dt, pose_of=_cam_pose_of)
                     # Cutscene camera (computed above) drives the main-scene pose,
                     # converting the mode's forward DIRECTION to a look-at POINT.
-                    if _cc is not None:
+                    # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+                    # The director's pose, unshaken (it has its own shake).
+                    if _cine_pose is not None:
+                        eye, target, up_vec = _cine_pose[:3]
+                    elif _cc is not None:
                         eye, target, up_vec = _cutscene_pose(
                             _cc[1], _player_dt, _cam_pose_of)
                     # Camera shake — apply to the exterior view. The bridge
                     # first-person camera below gets its own perturb call
                     # against the shared shake state.
-                    eye, target, up_vec = camera_shake.perturb(eye, target, up_vec)
+                    if _cine_pose is None:
+                        eye, target, up_vec = camera_shake.perturb(
+                            eye, target, up_vec)
                     # If a cutscene camera path is queued or playing, pull the
                     # view back to bridge so the update pump below can reach it.
                     if cutscene.has_pending_camera() and not pause.sim_frozen:
@@ -13431,12 +13519,15 @@ def run(mission_name: Optional[str] = None,
                     r.set_hologram_only_mode(False, (0.0, 0.0, 0.0))
                     r.set_spv_hull_mode(False)
                     _spv_hidden_iid = None
-                _push_space_camera(r, eye, target, up_vec,
-                                   director.effective_fov_y_rad,
+                # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+                # The director's lens while it draws.
+                _scene_fov = (_cine_pose[3] if _cine_pose is not None
+                              else director.effective_fov_y_rad)
+                _push_space_camera(r, eye, target, up_vec, _scene_fov,
                                    SCENE_NEAR_GU, SCENE_FAR_GU)
                 # Data only -- no mutation here. near/far are positional
                 # and NOT interchangeable; see note_camera's docstring.
-                manual_aim.note_camera(eye, target, up_vec, director.effective_fov_y_rad,
+                manual_aim.note_camera(eye, target, up_vec, _scene_fov,
                                        SCENE_NEAR_GU, SCENE_FAR_GU)
                 # Feed the dynamic-light distance gate. Read by next frame's
                 # _advance_combat, which runs upstream of this solve.
@@ -13447,35 +13538,38 @@ def run(mission_name: Optional[str] = None,
                 # nothing means blend 0, which makes the host skip the pass
                 # entirely. Measured from `eye`, this frame's actual camera
                 # position, so a shaken or cutscene camera focuses correctly.
-                from engine.cameras import dof as _dof
-                _dof_mode = _cc[1] if _cc is not None else None
-                # The foreground ramp is sized in PLAYER SHIP RADII, so the
-                # hull reads the same on every ship (the chase camera sits at
-                # ~1.5x the radius).
-                # The foreground ramp spans the player's hull itself, so the
-                # whole ship defocuses and the ramp follows the chase camera's
-                # zoom. Both inputs come from this frame's real geometry --
-                # a guessed camera multiple got the chase distance wrong (1.5x
-                # assumed, 2.58x actual) and left the nacelles reading sharp.
-                _dof_r = (player.GetRadius()
-                          if (player is not None and hasattr(player, "GetRadius"))
-                          else None)
-                _focus_solver.set_foreground_frame(
-                    _dof_r,
-                    _dof.subject_distance_gu(eye, player)
-                    if player is not None else None)
-                _dof_solver_out = _focus_solver.update(
-                    _dof.subject_distance_gu(
-                        eye, _dof.focus_subject(player, _dof_mode)),
-                    _player_dt)
-                r.set_dof_params(_dof_solver_out.focus_gu,
-                                 _dof_solver_out.blend,
-                                 _dof_solver_out.near_strength,
-                                 _dof_solver_out.far_strength,
-                                 _dof_solver_out.far_ceiling,
-                                 _dof_solver_out.max_radius_frac,
-                                 _dof_solver_out.near_sharp_gu,
-                                 _dof_solver_out.near_full_gu)
+                # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+                # The director set its own DOF this frame (natively).
+                if _cine_pose is None:
+                    from engine.cameras import dof as _dof
+                    _dof_mode = _cc[1] if _cc is not None else None
+                    # The foreground ramp is sized in PLAYER SHIP RADII, so the
+                    # hull reads the same on every ship (the chase camera sits at
+                    # ~1.5x the radius).
+                    # The foreground ramp spans the player's hull itself, so the
+                    # whole ship defocuses and the ramp follows the chase camera's
+                    # zoom. Both inputs come from this frame's real geometry --
+                    # a guessed camera multiple got the chase distance wrong (1.5x
+                    # assumed, 2.58x actual) and left the nacelles reading sharp.
+                    _dof_r = (player.GetRadius()
+                              if (player is not None and hasattr(player, "GetRadius"))
+                              else None)
+                    _focus_solver.set_foreground_frame(
+                        _dof_r,
+                        _dof.subject_distance_gu(eye, player)
+                        if player is not None else None)
+                    _dof_solver_out = _focus_solver.update(
+                        _dof.subject_distance_gu(
+                            eye, _dof.focus_subject(player, _dof_mode)),
+                        _player_dt)
+                    r.set_dof_params(_dof_solver_out.focus_gu,
+                                     _dof_solver_out.blend,
+                                     _dof_solver_out.near_strength,
+                                     _dof_solver_out.far_strength,
+                                     _dof_solver_out.far_ceiling,
+                                     _dof_solver_out.max_radius_frac,
+                                     _dof_solver_out.near_sharp_gu,
+                                     _dof_solver_out.near_full_gu)
                 # Reticle is an exterior-view HUD element; in bridge view it
                 # would draw over the bridge scene. Also hidden during a
                 # cutscene started with bHideReticle (BC's clean cinematic
