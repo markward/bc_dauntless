@@ -129,19 +129,20 @@ public:
 
     std::optional<CameraPose> frame(const SceneView& s, double dt) final {
         ctx_ = Ctx(s);
-        scene_ = &s;
-        if (t_ > length_) return std::nullopt;  // spike: checked before framing
-        std::optional<CameraPose> p = step(ctx_, dt);
+        if (past_length()) return std::nullopt;  // spike: checked before framing
+        std::optional<CameraPose> p = step(ctx_, s, dt);
         if (!p) return std::nullopt;
         p->shot = name_;
         p->cut = false;
         t_ += dt;
-        scene_ = nullptr;
         return p;
     }
 
 protected:
-    virtual std::optional<CameraPose> step(const Ctx& c, double dt) = 0;
+    // `s` is the frame being shaped, for the few shots that need more than ctx.
+    virtual std::optional<CameraPose> step(const Ctx& c, const SceneView& s, double dt) = 0;
+    // Has the shot's clock run out? A shot may exempt a phase from its length.
+    virtual bool past_length() const { return t_ > length_; }
 
     CameraPose pose(const Vec3& eye, const Vec3& look, const Vec3& up, double fov,
                     std::optional<int64_t> subject, double roll = 0.0) const {
@@ -157,7 +158,6 @@ protected:
 
     const char* name_;
     Ctx ctx_;
-    const SceneView* scene_ = nullptr;  // the frame being shaped; valid inside step() only
     double t_ = 0.0, length_ = 0.0, side_ = 1.0;
 };
 }  // namespace

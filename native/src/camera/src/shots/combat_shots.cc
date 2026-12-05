@@ -26,7 +26,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double dt) override {
         if (!c.has_target) return std::nullopt;
         const Vec3 d = unit(c.t_pos - c.pos);
         const Vec3 sd = unit(cross(d, c.up), c.right);
@@ -58,7 +58,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double dt) override {
         if (!c.has_target) return std::nullopt;
         const double tr = c.t_r;
         const Vec3 d = unit(c.t_pos - c.pos);  // player -> target
@@ -92,7 +92,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double /*dt*/) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double /*dt*/) override {
         if (!c.has_target) return std::nullopt;
         const Vec3 eye = c.pos + c.up * (kGunnerEyeUp * c.r) + c.right * (lat_ * c.r) +
                          c.fwd * (kGunnerEyeFwd * c.r);
@@ -123,7 +123,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double dt) override {
         if (!c.has_target) return std::nullopt;
         Vec3 axis, sd, up;
         action_frame(c, axis, sd, up);
@@ -179,7 +179,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double dt) override {
         if (!who_) return std::nullopt;
         const Ctx::Other* bp = nullptr;
         for (const Ctx::Other& o : c.others)

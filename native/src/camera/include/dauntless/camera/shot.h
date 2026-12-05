@@ -29,7 +29,7 @@ public:
 // Can this shot start now? (spike validity rules, spec §4.1)
 bool shot_valid(ShotKind, const SceneView&);
 
-// nullptr for a kind that is not built yet.
+// nullptr only for Torpedo/Kill without a subject (both are about one object).
 std::unique_ptr<Shot> make_shot(ShotKind, const SceneView&, std::mt19937&,
                                 std::optional<int64_t> subject = {});
 

@@ -167,3 +167,46 @@ TEST(EventShots, KillSurvivesVictimVanishing) {
     ASSERT_TRUE(p.has_value());
     EXPECT_LT(length(p->look - vpos), 1e-9);
 }
+
+// kTorpLengthS is our safety cap (the spike has none); it must never cut the
+// impact hold short. Ride until just before the cap, then the torpedo hits.
+TEST(EventShots, TorpedoHoldOutlivesCap) {
+    SceneView s = torp_scene({0, 10, 0});
+    std::mt19937 rng(1234);
+    auto shot = make_shot(ShotKind::Torpedo, s, rng, kTorpId);
+    ASSERT_NE(shot, nullptr);
+    const double dt = 0.1;
+    double t = 0.0;
+    while (t < kTorpLengthS - 0.5) {
+        ASSERT_TRUE(shot->frame(s, dt).has_value()) << "t " << t;
+        t += dt;
+    }
+    s.player_torps.clear();
+    int held = 0;
+    while (shot->frame(s, dt)) ASSERT_LT(++held, 1000);
+    EXPECT_NEAR(held * dt, kTorpHoldS, 2.0 * dt);
+}
+
+// A tiny victim is framed from the radius floor, not its own radius.
+TEST(EventShots, KillRadiusFloor) {
+    SceneView s = kill_scene(0.2);
+    std::mt19937 rng(1234);
+    auto shot = make_shot(ShotKind::Kill, s, rng, kVictimId);
+    ASSERT_NE(shot, nullptr);
+    auto p = shot->frame(s, kDt);
+    ASSERT_TRUE(p.has_value());
+    EXPECT_NEAR(length(p->eye - s.others[0].pos), kKillDist0Vr * kKillMinRadius, 1e-9);
+}
+
+// The slow-motion ramp: on the floor by 1.0 s, back to full speed by 3.9 s.
+TEST(EventShots, KillRampTiming) {
+    SceneView s = kill_scene(4.0);
+    std::mt19937 rng(1234);
+    auto shot = make_shot(ShotKind::Kill, s, rng, kVictimId);
+    ASSERT_NE(shot, nullptr);
+    const double dt = 0.1;
+    for (int i = 0; i < 10; ++i) ASSERT_TRUE(shot->frame(s, dt).has_value());
+    EXPECT_DOUBLE_EQ(shot->time_scale(), kSlowmoScale);  // t = 1.0 s
+    for (int i = 0; i < 29; ++i) ASSERT_TRUE(shot->frame(s, dt).has_value());
+    EXPECT_DOUBLE_EQ(shot->time_scale(), 1.0);  // t = 3.9 s
+}

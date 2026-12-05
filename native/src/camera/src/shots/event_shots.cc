@@ -20,9 +20,12 @@ public:
     bool exempt_from_watchdog() const override { return true; }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    // kTorpLengthS is our safety cap on the ride; the impact hold always completes.
+    bool past_length() const override { return !gone_ && t_ > length_; }
+
+    std::optional<CameraPose> step(const Ctx& c, const SceneView& s, double dt) override {
         const TorpView* torp = nullptr;
-        for (const TorpView& t : scene_->player_torps)
+        for (const TorpView& t : s.player_torps)
             if (t.id == torp_id_) torp = &t;
         if (!gone_ && !torp) {
             gone_ = true;
@@ -82,10 +85,10 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double) override {
-        interactive_ = scene_->interactive;
+    std::optional<CameraPose> step(const Ctx& c, const SceneView& s, double) override {
+        interactive_ = s.interactive;
         // Dying ships are dropped from ctx, so the victim comes from the scene.
-        if (const ShipView* v = find(*scene_)) vpos_ = v->pos;
+        if (const ShipView* v = find(s)) vpos_ = v->pos;
         if (!vpos_) return std::nullopt;
         if (!axis_) {
             const Vec3 base = unit(c.pos - *vpos_, c.fwd);

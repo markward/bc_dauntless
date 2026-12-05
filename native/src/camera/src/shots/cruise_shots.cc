@@ -37,7 +37,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double dt) override {
         // Operator lag on the pan, so a fast pass slips a touch off-centre.
         const Vec3 look = approach(look_, c.pos, 0.12, dt);
         const double d = length(c.pos - eye_);
@@ -71,8 +71,8 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
-        auto p = FlybyShot::step(c, dt);
+    std::optional<CameraPose> step(const Ctx& c, const SceneView& s, double dt) override {
+        auto p = FlybyShot::step(c, s, dt);
         if (p) p->fov_y = std::max(p->fov_y, deg2rad(kUnderpassFovFloorDeg));
         return p;
     }
@@ -90,7 +90,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double dt) override {
         const double r = c.r;
         const Vec3 want = c.pos + c.fwd * (-back_ * r) + c.up * (high_ * r) + c.right * (lat_ * r);
         const Vec3 eye = approach(eye_, want, 0.30, dt);
@@ -130,7 +130,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double) override {
         const double k = smooth(t_ / length_);
         const double f = f0_ + (f1_ - f0_) * k;
         const double r = c.r;
@@ -156,7 +156,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double dt) override {
         ang_ += rate_ * dt;
         const double el = e0_ + (e1_ - e0_) * smooth(t_ / length_);
         const double r = c.r * dist_;
@@ -183,7 +183,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double dt) override {
         const Vec3 eye = body_.step(goal(c), dt, 0.9, 0.6, std::max(c.speed * 1.15, 2.0 * c.r));
         const Vec3 aim = c.has_target ? lerp(c.pos, c.t_pos, 0.3) : c.pos;
         const Vec3 look = approach(look_, aim, 0.35, dt);
@@ -233,7 +233,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double dt) override {
         pos_ = pos_ + vel_ * dt;  // pure drift, no steering
         const Vec3 look = approach(look_, c.pos, 0.06, dt);
         const Sphere sp{c.pos, c.r};
@@ -270,7 +270,7 @@ public:
     }
 
 protected:
-    std::optional<CameraPose> step(const Ctx& c, double dt) override {
+    std::optional<CameraPose> step(const Ctx& c, const SceneView&, double dt) override {
         Vec3 ctr;
         double spread;
         c.action_centre(ctr, spread);
