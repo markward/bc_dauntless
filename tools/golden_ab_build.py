@@ -5,8 +5,14 @@ import sys
 from pathlib import Path
 
 WORKTREE_PREFIX = "golden-ab-base-"
+# PYTHON_EXECUTABLE is pybind11's own (PYBIND11_FINDPYTHON=OFF): it picks the
+# headers and the module name. Without it the base finds the first python3 on
+# PATH, which may be a newer Python the base's code does not compile against.
 _COPIED = ("CMAKE_BUILD_TYPE", "DAUNTLESS_ENABLE_CEF", "Python3_EXECUTABLE",
-           "Python3_ROOT_DIR", "Python3_FIND_FRAMEWORK", "Python3_FIND_STRATEGY")
+           "Python3_ROOT_DIR", "Python3_FIND_FRAMEWORK", "Python3_FIND_STRATEGY",
+           "PYTHON_EXECUTABLE")
+# Never a bare -j: this machine is shared and used for perf captures.
+BUILD_JOBS = "6"
 _FETCH = "FETCHCONTENT_SOURCE_DIR_"
 
 
@@ -99,26 +105,28 @@ def ensure_base(sha: str, head_build: Path) -> Path:
     cache = (Path(head_build) / "CMakeCache.txt").read_text()
     _checked(["cmake", "-B", "build", "-S", "."]
              + cache_options(cache, Path(head_build)), cwd=str(tree))
-    _checked(["cmake", "--build", "build", "--target", "_dauntless_host", "-j"],
-             cwd=str(tree))
+    _checked(["cmake", "--build", "build", "--target", "_dauntless_host",
+              "-j", BUILD_JOBS], cwd=str(tree))
     return tree
 
 
-def _build_type(cache_path: Path):
+def _cache_value(cache_path: Path, key: str):
     try:
-        return _entries(Path(cache_path).read_text()).get("CMAKE_BUILD_TYPE")
+        return _entries(Path(cache_path).read_text()).get(key)
     except OSError:
         return None
 
 
 def _revalidate(tree: Path, head_build: Path) -> None:
-    """A reused, built base must still match HEAD's build type and be unedited."""
-    want = _build_type(Path(head_build) / "CMakeCache.txt")
-    have = _build_type(tree / "build" / "CMakeCache.txt")
-    if have != want:
-        raise RuntimeError(
-            "%s was built as %s but HEAD is %s; run `tools/golden_ab.py "
-            "--prune` and rerun" % (tree, have, want))
+    """A reused, built base must still match HEAD's build type and Python
+    module suffix, and be unedited."""
+    for key in ("CMAKE_BUILD_TYPE", "PYTHON_MODULE_EXTENSION"):
+        want = _cache_value(Path(head_build) / "CMakeCache.txt", key)
+        have = _cache_value(tree / "build" / "CMakeCache.txt", key)
+        if have != want:
+            raise RuntimeError(
+                "%s was built with %s %s but HEAD has %s; run "
+                "`tools/golden_ab.py --prune` and rerun" % (tree, key, have, want))
     status = _run(["git", "-C", str(tree), "status", "--porcelain",
                    "--untracked-files=no"]).stdout.strip()
     if status:
@@ -136,7 +144,8 @@ def build_head(tree) -> None:
     if home and Path(home).resolve() != Path(tree).resolve():
         raise RuntimeError("%s was configured for %s, not %s (symlinked build?)"
                            % (build, home, tree))
-    _checked(["cmake", "--build", str(build), "--target", "_dauntless_host", "-j"])
+    _checked(["cmake", "--build", str(build), "--target", "_dauntless_host",
+              "-j", BUILD_JOBS])
 
 
 def _git_lines(cmd) -> list:
