@@ -316,13 +316,16 @@ bool shot_valid(ShotKind k, const SceneView& s) {
         case ShotKind::Crossfire:
         case ShotKind::Bystander:
             return combat_shot_valid(k, s);
+        case ShotKind::Torpedo:
+        case ShotKind::Kill:
+            return event_shot_valid(k, s);
         default:
-            return false;  // Task 5
+            return false;
     }
 }
 
 std::unique_ptr<Shot> make_shot(ShotKind k, const SceneView& s, std::mt19937& rng,
-                                std::optional<int64_t>) {
+                                std::optional<int64_t> subject) {
     switch (k) {
         case ShotKind::Flyby:        return std::make_unique<FlybyShot>(s, rng);
         case ShotKind::Underpass:    return std::make_unique<UnderpassShot>(s, rng);
@@ -337,6 +340,8 @@ std::unique_ptr<Shot> make_shot(ShotKind k, const SceneView& s, std::mt19937& rn
         case ShotKind::Gunner:
         case ShotKind::Crossfire:
         case ShotKind::Bystander:    return make_combat_shot(k, s, rng);
+        case ShotKind::Torpedo:
+        case ShotKind::Kill:         return make_event_shot(k, s, rng, subject);
         default:                     return nullptr;
     }
 }

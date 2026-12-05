@@ -6,6 +6,7 @@ set(DAUNTLESS_CAMERA_SOURCES
     src/finishing.cc
     src/shots/cruise_shots.cc
     src/shots/combat_shots.cc
+    src/shots/event_shots.cc
 )
 
 add_library(dauntless_camera STATIC ${DAUNTLESS_CAMERA_SOURCES})

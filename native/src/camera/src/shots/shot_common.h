@@ -129,12 +129,14 @@ public:
 
     std::optional<CameraPose> frame(const SceneView& s, double dt) final {
         ctx_ = Ctx(s);
+        scene_ = &s;
         if (t_ > length_) return std::nullopt;  // spike: checked before framing
         std::optional<CameraPose> p = step(ctx_, dt);
         if (!p) return std::nullopt;
         p->shot = name_;
         p->cut = false;
         t_ += dt;
+        scene_ = nullptr;
         return p;
     }
 
@@ -155,9 +157,14 @@ protected:
 
     const char* name_;
     Ctx ctx_;
+    const SceneView* scene_ = nullptr;  // the frame being shaped; valid inside step() only
     double t_ = 0.0, length_ = 0.0, side_ = 1.0;
 };
 }  // namespace
+
+// Event shots (event_shots.cc): Torpedo, Kill.
+bool event_shot_valid(ShotKind, const SceneView&);
+std::unique_ptr<Shot> make_event_shot(ShotKind, const SceneView&, std::mt19937&, std::optional<int64_t> subject);
 
 // Combat shots (combat_shots.cc): Ots, Reverse, Gunner, Crossfire, Bystander.
 bool combat_shot_valid(ShotKind, const SceneView&);

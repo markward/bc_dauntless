@@ -97,6 +97,27 @@ inline constexpr double kGunnerZoomS = 0.45;         // ...and takes this long
 inline constexpr double kKillDist0Vr = 7.0;         // dolly zoom start distance, x v*r
 inline constexpr double kKillDist1Vr = 2.4;         // dolly zoom end distance, x v*r
 inline constexpr double kKillFov0Deg = 18.0; // kill: dolly zoom start lens
+inline constexpr double kKillLengthS = 5.0;         // kill shot length
+inline constexpr double kKillDollyS = 4.2;          // the dolly zoom takes this long
+inline constexpr double kKillMinRadius = 0.5;       // victim radius floor, GU
+inline constexpr double kKillSwing = 0.9;           // eye swung off the player->victim line, x side
+inline constexpr double kKillLift = 0.35;           // eye lifted above the line
+inline constexpr double kKillRollDeg = 6.0;         // roll reached at the end of the dolly, x side
+inline constexpr double kKillSlowmoInS = 0.25;      // time scale falls to the slow-motion floor this fast
+inline constexpr double kKillSlowmoHoldUntilS = 2.6;// ...stays there until this time
+inline constexpr double kKillSlowmoOutS = 1.2;      // ...and climbs back to 1 over this long
+
+inline constexpr double kTorpLengthS = 30.0;        // torpedo shot cap (it ends when the torpedo does)
+inline constexpr double kTorpOffLo = 0.6;           // eye off the flight line, GU, x side, lowest
+inline constexpr double kTorpOffHi = 1.2;           // eye off the flight line, GU, x side, highest
+inline constexpr double kTorpRideBaseGu = 3.0;      // eye this far behind the torpedo at first
+inline constexpr double kTorpRideGrowGups = 1.5;    // ...easing back at this rate
+inline constexpr double kTorpRideGrowMaxS = 3.0;    // ...for at most this long
+inline constexpr double kTorpEyeUpGu = 0.6;         // eye above the flight line
+inline constexpr double kTorpLookTarget = 0.25;     // look leans this far from the torpedo toward the target
+inline constexpr double kTorpLookAheadGu = 15.0;    // look this far ahead when there is no target
+inline constexpr double kTorpFovDeg = 52.0;         // lens while riding
+inline constexpr double kTorpHoldFovDeg = 42.0;     // lens while holding the impact
 
 inline constexpr double kDroneFitMargin = 1.25; // drone: framing margin around the subject
 inline constexpr double kDroneFovLoDeg = 8.0; // drone: tightest lens
