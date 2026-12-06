@@ -409,3 +409,25 @@ def test_cloak_scale_never_reaches_another_ships_scope(monkeypatch, created, att
     with attack_range.building(w):
         App.BuilderAI_Create(w, "AlertLevel Builder", "AI.Compound.CloakAttack")
     assert _in_range(created) == [pytest.approx(56.0), 25.0]
+
+
+def test_activate_builds_a_real_builders_blocks(monkeypatch):
+    """`_activate` runs the real BuilderAI activation, not a stand-in: the
+    other tests replace it, which hid a call to a deleted ai_driver helper
+    (every Klingon/Romulan/Cardassian/Ferengi Quick Battle build raised)."""
+    from engine.appc.ai import BuilderAI, PlainAI
+    from engine.appc.ships import ShipClass
+    made = []
+
+    def create(ship):
+        made.append(ship.GetName())
+        return PlainAI(ship, "Leaf")
+    mod = types.ModuleType("_instincts_activate_probe")
+    mod.BuilderCreate1 = create
+    monkeypatch.setitem(sys.modules, mod.__name__, mod)
+    ship = ShipClass()
+    ship.SetName("Probe")
+    builder = BuilderAI(ship, "Root", mod.__name__)
+    builder.AddAIBlock("A", "BuilderCreate1")
+    attack_range._activate(builder)
+    assert made == ["Probe"]

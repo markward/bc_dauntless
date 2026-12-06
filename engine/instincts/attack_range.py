@@ -133,8 +133,8 @@ def keep_gu(profile):
 
 
 def _activate(node) -> None:
-    from engine.appc import ai_driver
-    ai_driver._activate_builder(node)
+    import _dauntless_host
+    _dauntless_host.aitree_activate_builder(node)
 
 
 def _cloak_scale(top, module):
