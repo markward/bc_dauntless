@@ -13601,7 +13601,7 @@ def run(mission_name: Optional[str] = None,
                     # Mirrors the exterior camera set above; the label
                     # projection must use the same frustum as the box.
                     _rcam = _ReticleCam(eye=eye, target=target, up=up_vec,
-                                        fov_y_rad=director.effective_fov_y_rad,
+                                        fov_y_rad=_scene_fov,
                                         near=SCENE_NEAR_GU, far=SCENE_FAR_GU)
                     r.set_reticle_text(build_reticle_text(
                         player, _rcam, (_CEF_VIEW_W, _CEF_VIEW_H)))
