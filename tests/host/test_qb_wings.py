@@ -698,7 +698,8 @@ def _no_random(monkeypatch):
 def _built_tree(root):
     """Every node under `root`, each BuilderAI activated first (our AI walk
     activates them at the tree's first visit)."""
-    from engine.appc import ai as aimod, ai_driver
+    import _dauntless_host
+    from engine.appc import ai as aimod
     seen = set()
     while True:
         todo = [a for a in root.GetAllAIsInTree()
@@ -708,7 +709,7 @@ def _built_tree(root):
         for b in todo:
             seen.add(id(b))
             if b.GetContainedAI() is None:
-                ai_driver._activate_builder(b)
+                _dauntless_host.aitree_activate_builder(b)
 
 
 def _in_range(root):
