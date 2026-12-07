@@ -30,9 +30,10 @@ Between packets the thread waits on the GPU queue's condition variable.
 at once. The 1 ms `kIdleWait` is only a re-check: a 50 ms backstop measured
 no gain (perf register SIG-265).
 
-The draw of packet N overlaps the start of main's frame N+1. At 128 ships
-that overlap makes both sides slower: main's sim by about 30% a tick, the
-draw by about 35% (SIG-264, SIG-267, issue A-5).
+The draw of packet N overlaps the start of main's frame N+1. Headless at
+128 ships that overlap made both sides slower: main's sim by about 30% a
+tick, the draw by about 35% (SIG-264, SIG-267). In awake windowed play it
+does not show (SIG-269), so A-5 is not built.
 
 The packet holds `Cow` hull damage and decals, a world snapshot, and
 `shared_ptr` models. The CEF two-buffer handover lives in
@@ -137,9 +138,19 @@ spec §11 stage 0a), because no frame can straddle a locked op. A player's
 mouse drag would need the poll locked as well: AppKit's live resize runs
 inside `glfwPollEvents`, where there is no op call to wrap.
 
-**Open: Monday's live drag check.** If dragging the window edge shows a
-visible glitch, lock main's window ops and its poll (matrix `both/*`: 0
-failures), at the cost of main waiting on the draw.
+**Live drag check: passed** (Mark, 2026-12-07): no visible glitch while
+dragging, resizing or toggling fullscreen, so main stays unlocked.
+
+**Main's wait is bounded by the pacing, not by the lock.** Each frame the
+render thread releases the lock and waits for the next packet, which main
+cannot hand over until `poll_events` returns. So main, waiting inside
+`update`, waits for one draw at most. A drawer that loops lock, draw, swap,
+unlock with no wait of its own starves main instead: the spike's free-running
+render loop kept main in `update` for up to 3 s with the displays awake
+(SIG-270). **Never let the render thread free-run while it takes this lock.**
+The game, 58 scripted window ops awake: no frame of 40 ms or more at a resize
+or move (SIG-270). Releasing the lock before the swap is worse: the resize
+race shows on every spike run (SIG-270).
 
 **If a future macOS stopped locking inside `update`:**
 `gl_context_lock_test`'s `GlfwResizeWaitsForTheLock` /

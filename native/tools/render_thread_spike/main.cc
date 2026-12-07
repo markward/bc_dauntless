@@ -1,6 +1,6 @@
 // Throwaway spike: GL context drawn on a second thread while main polls events.
 // Usage: render_thread_spike [--main-lock=none|ops|poll|both]
-//            [--render-lock=none|draw|swap] [--cgl-lock]
+//            [--render-lock=none|draw|swap|noswap] [--cgl-lock]
 //            [--auto [--no-fullscreen] [--repeat <k>]]
 // The CGL lock matrix (macOS; ignored elsewhere). AppKit's own lock inside
 // [NSOpenGLContext update] is always there; these add ours:
@@ -10,7 +10,8 @@
 //                glfwPollEvents; both = ops and poll (the first wide design).
 //   --render-lock what the render thread locks: none (default); draw = the
 //                whole clear, draw, readback and swap; swap = only
-//                glfwSwapBuffers.
+//                glfwSwapBuffers; noswap = the clear, draw and readback,
+//                released before glfwSwapBuffers.
 //   --cgl-lock   alias for --main-lock=none --render-lock=draw (the game's
 //                current design, docs/reference/engine/render-thread.md).
 // The RESULT line prints main_lock=<x> render_lock=<y>. A pixel mismatch also
@@ -24,6 +25,8 @@
 // --auto runs a scripted window-op sequence from main and exits with a verdict
 // (0 pass, 2 hang, 3 GL errors, 4 pixel mismatch, 5 window state never
 // arrived, 6 no monitor: every display asleep, so nothing is meaningful).
+// On a hang it first runs `sample` on itself (every thread's stack) into
+// $SPIKE_SAMPLE_FILE when that is set.
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
@@ -34,6 +37,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+
+#include <unistd.h>
 
 #ifdef __APPLE__
 #include <OpenGL/OpenGL.h>
@@ -50,7 +55,7 @@ std::atomic<long> g_gl_errors{0};
 // before swapping and answers res=1 (ok) or 2 (mismatch).
 std::atomic<int> g_px_req{0}, g_px_res{0};
 enum class MainLock { None, Ops, Poll, Both };
-enum class RenderLock { None, Draw, Swap };
+enum class RenderLock { None, Draw, Swap, NoSwap };
 MainLock g_main_lock = MainLock::None;
 RenderLock g_render_lock = RenderLock::None;
 const char* main_lock_name(MainLock m) {
@@ -67,6 +72,7 @@ const char* render_lock_name(RenderLock r) {
     case RenderLock::None: return "none";
     case RenderLock::Draw: return "draw";
     case RenderLock::Swap: return "swap";
+    case RenderLock::NoSwap: return "noswap";
     }
     return "?";
 }
@@ -190,7 +196,8 @@ void render_thread(GLFWwindow* win) {
     auto t0 = std::chrono::steady_clock::now();
     while (!g_quit.load()) {
 #ifdef __APPLE__
-        if (g_render_lock == RenderLock::Draw) CGLLockContext(cgl);
+        if (g_render_lock == RenderLock::Draw || g_render_lock == RenderLock::NoSwap)
+            CGLLockContext(cgl);
 #endif
         float t = std::chrono::duration<float>(
                       std::chrono::steady_clock::now() - t0).count();
@@ -245,10 +252,12 @@ void render_thread(GLFWwindow* win) {
         }
 #ifdef __APPLE__
         if (g_render_lock == RenderLock::Swap) CGLLockContext(cgl);
+        if (g_render_lock == RenderLock::NoSwap) CGLUnlockContext(cgl);
 #endif
         glfwSwapBuffers(win);
 #ifdef __APPLE__
-        if (g_render_lock != RenderLock::None) CGLUnlockContext(cgl);
+        if (g_render_lock == RenderLock::Draw || g_render_lock == RenderLock::Swap)
+            CGLUnlockContext(cgl);
 #endif
         g_render_frames.fetch_add(1);
     }
@@ -329,6 +338,12 @@ void begin_phase(int n, const char* name, long limit_ms, long need) {
 }
 
 [[noreturn]] void hang_exit(int n, const char* name) {
+    if (const char* f = std::getenv("SPIKE_SAMPLE_FILE")) {
+        char cmd[1024];
+        std::snprintf(cmd, sizeof cmd, "/usr/bin/sample %d 3 -mayDie -file '%s' >/dev/null 2>&1",
+                      (int)getpid(), f);
+        std::system(cmd);
+    }
     std::printf("RESULT: FAIL hang after op %d %s\n", n, name);
     std::fflush(stdout);
     std::_Exit(2);
@@ -514,8 +529,9 @@ int main(int argc, char** argv) {
             if (std::strcmp(v, "none") == 0) g_render_lock = RenderLock::None;
             else if (std::strcmp(v, "draw") == 0) g_render_lock = RenderLock::Draw;
             else if (std::strcmp(v, "swap") == 0) g_render_lock = RenderLock::Swap;
+            else if (std::strcmp(v, "noswap") == 0) g_render_lock = RenderLock::NoSwap;
             else {
-                std::fprintf(stderr, "bad %s (none|draw|swap)\n", a);
+                std::fprintf(stderr, "bad %s (none|draw|swap|noswap)\n", a);
                 return 1;
             }
         }

@@ -468,3 +468,10 @@ Displays awake, windowed, render thread on. **Every item passed; Mark noted no i
 - Pause menu and Load Mission; a large Quick Battle. Mark: performance is "noticeably improved". His screenshot shows 74 fps / 13.5 ms at 3840×1200 in the Debug build (an observation, not a perf-register capture).
 - Ship Property Viewer and Bridge Editor picking.
 - First-run screen (an invalid `DAUNTLESS_GAME_DIR`).
+
+### Awake runs after the live check (2026-12-07, displays awake, no screen lock during any run)
+
+- **fps, Release, windowed, vsync off, 128 ships** (C-766..C-771, SIG-269): every run sits at the 120 Hz display cap. Main's CPU frame: release/0.4 6.27 / 6.64 ms, branch 3.13 / 2.93, branch inline 6.21 / 5.94. `sim` a tick does not slow beside the draw (branch 3.59 / 3.34 against inline 3.29 / 3.39), so issue A-5 is not built.
+- **Spike with fullscreen** (`rt-awake-20261207-0946`, `rt-spike-hang-20261207-0955`): the game's locking (render thread over draw and swap, main none) passed 4 of 5 runs, with one pixel mismatch and no hang in that batch. One earlier run ended "hang after op 5". It was main starved of the lock by the spike's free-running render loop (the render thread drew 110-350 frames during each slow op), not a deadlock. Releasing the lock before the swap failed pixels on every run. The spike gained `--render-lock=noswap` and a `sample` of itself on a hang (`SPIKE_SAMPLE_FILE`).
+- **The game under scripted window ops** (`rt-game-ops-20261207-1013`, 58 ops, Release): no frame of 40 ms or more at a resize, move, minimise or restore. Fullscreen on and off cost ≈ 0.55 s each on main while the render thread waited for a packet (SIG-270). Whether release/0.4 pays the same is not measured.
+
