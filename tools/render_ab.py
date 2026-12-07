@@ -312,8 +312,8 @@ def ensure_base(sha, clock_sha, head_build, patch_paths, patch_text,
                         + gbuild.cache_options(head_cache.read_text(),
                                                Path(head_build)),
                         cwd=str(tree))
-    have = gbuild._build_type(tree / "build" / "CMakeCache.txt")
-    want = gbuild._build_type(head_cache)
+    have = gbuild._cache_value(tree / "build" / "CMakeCache.txt", "CMAKE_BUILD_TYPE")
+    want = gbuild._cache_value(head_cache, "CMAKE_BUILD_TYPE")
     if have != want:
         raise RuntimeError("%s/build is %s but HEAD is %s; run "
                            "`tools/render_ab.py --prune` and rerun"
