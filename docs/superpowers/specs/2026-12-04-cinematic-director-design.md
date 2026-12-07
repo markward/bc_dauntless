@@ -408,7 +408,10 @@ dof_bindings, plus the cheap tree guards.
   and for the DOF near-field bleed.
 - **Render A/B** for the DOF bleed with Camera Realism High outside cinematic
   mode: Mark looks at the before and after; the change is kept only on his
-  OK.
+  OK. **Done 2026-12-07, kept on** (combat_stress exterior, 16 ships, a
+  target selected): the defocused player hull's silhouette and glows gain a
+  soft fringe. GPU cost of the DOF pass while engaged, Debug, headless:
+  0.24-0.30 ms without the bleed, 1.95-1.99 ms with it at 3840x1200.
 - Golden A/B 11/11 identical (director off, so gameplay must not move).
 
 ### 8.5 Live check
