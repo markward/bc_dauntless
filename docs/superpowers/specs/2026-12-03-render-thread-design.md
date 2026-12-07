@@ -458,3 +458,13 @@ Perf register C-714..C-765, SIG-264..SIG-268, issue A-5. Release, headless, 128 
   - `combat_exterior`, `viewscreen_target`, `vesuvi`, `rock_field` and `spv` are pixel-identical to base, with no noise. The 6 contacts in `rock_field` are identical.
   - `e1m1_bridge` differs only on the console strips, as it did inline. At frame 240, 34 px differ by at most 2 levels. At frame 480 the difference is "noise only". The cause is Lottie panel noise, which both trees share.
 - **ThreadSanitizer at the tip:** 0 warnings in 1,200 threaded frames, with `DAUNTLESS_RENDER_CHECKSUM=1`. 0 checksum mismatches, including during the draw.
+
+### Stage 8: Mark's live check (2026-12-07, Debug `build/`, branch rebased onto release/0.4 at `1aeae3a98`)
+
+Displays awake, windowed, render thread on. **Every item passed; Mark noted no issues.**
+
+- Boot notice; E1M1 bridge intro and a warp.
+- Window: edge drags (growing and shrinking, slow and fast), moving, fullscreen on and off with Alt+Enter, minimise and restore. No visible one-frame mis-scale was reported, so main takes no CGL lock of its own (stage 0a ruling stands).
+- Pause menu and Load Mission; a large Quick Battle. Mark: performance is "noticeably improved". His screenshot shows 74 fps / 13.5 ms at 3840×1200 in the Debug build (an observation, not a perf-register capture).
+- Ship Property Viewer and Bridge Editor picking.
+- First-run screen (an invalid `DAUNTLESS_GAME_DIR`).
