@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "scenegraph/breach_events.h"
+#include "scenegraph/cow.h"
 #include "scenegraph/damage_decals.h"
 #include "scenegraph/hull_damage.h"
 
@@ -157,15 +158,18 @@ struct Instance {
     std::vector<glm::mat4> bone_palette;
 
     /// Per-instance officer FACE override (lip-sync). When face_active, the
-    /// bridge sub-pass blends the HEAD meshes' base texture between face_tex_a
-    /// and face_tex_b by face_mix (0 = a, 1 = b). A 0 id falls back to the
-    /// head's own base texture (= neutral), so ("neutral","neutral",0) renders
+    /// bridge sub-pass blends the HEAD meshes' base texture between the face
+    /// textures in slots face_slot_a and face_slot_b by face_mix (0 = a,
+    /// 1 = b). A slot is an index into the model's Model::textures (the value
+    /// Model::face_textures maps a slot name to), resolved to a GL id at draw
+    /// time; -1 (or a texture with no GL name) falls back to the head's own
+    /// base texture (= neutral), so ("neutral","neutral",0) renders
     /// byte-identically to the un-overridden head. Off (face_active=false) for
     /// every officer that never speaks. Runtime state, never serialized.
-    bool          face_active = false;
-    std::uint32_t face_tex_a  = 0;  // GL texture id
-    std::uint32_t face_tex_b  = 0;  // GL texture id
-    float         face_mix    = 0.0f;
+    bool  face_active = false;
+    int   face_slot_a = -1;  // Model::textures index; -1 = neutral
+    int   face_slot_b = -1;  // Model::textures index; -1 = neutral
+    float face_mix    = 0.0f;
 
     /// Per-instance officer JAW override (lip-sync). When jaw_active, the
     /// bridge sub-pass rotates the "Bip01 Ponytail1" bone by jaw_openness
@@ -239,12 +243,15 @@ struct Instance {
     SkeletalAnim anim;
 
     /// Per-instance persistent damage decals (object space, body frame).
-    /// Runtime VFX state only — never serialized to saves.
-    DamageDecalRing decals;
+    /// Runtime VFX state only — never serialized to saves. Copy-on-write
+    /// (cow.h): read with .get(), write with .mutate(); a frame packet's
+    /// world snapshot shares the block until main next writes it.
+    Cow<DamageDecalRing> decals;
 
     /// Per-instance layered hull damage (plating wear + holes, body frame).
     /// Merge-not-evict; runtime VFX only — never serialized to saves.
-    HullDamageStore hull_damage;
+    /// Copy-on-write like `decals`.
+    Cow<HullDamageStore> hull_damage;
 
     /// Structure parts (renderer::structure_parts_for indices) that have
     /// broken off this hull: bit i hides part i in the plating draw and its

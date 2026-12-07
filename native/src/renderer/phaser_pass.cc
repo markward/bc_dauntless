@@ -50,7 +50,7 @@ void PhaserPass::ensure_texture() {
             static_cast<std::streamsize>(size));
     try {
         assets::Image img = assets::decode_tga(bytes);
-        assets::Texture tex = assets::upload_image(img, /*generate_mipmaps=*/true);
+        assets::Texture tex = assets::upload_image_now(img, /*generate_mipmaps=*/true);
         texture_ = std::make_unique<assets::Texture>(std::move(tex));
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[phaser_pass] failed to decode '%s': %s\n",
@@ -116,6 +116,7 @@ void PhaserPass::ensure_mesh(const std::vector<PhaserBeamDescriptor>& beams) {
 void PhaserPass::render(const std::vector<PhaserBeamDescriptor>& beams,
                          const scenegraph::Camera& camera,
                          Pipeline& pipeline,
+                         double now,
                          bool depth_test) {
     if (beams.empty()) return;
     ensure_texture();
@@ -127,7 +128,7 @@ void PhaserPass::render(const std::vector<PhaserBeamDescriptor>& beams,
     const glm::mat4 vp = camera.proj_matrix() * camera.view_matrix();
     shader.set_mat4("u_view_proj", vp);
     shader.set_int ("u_texture",    0);
-    const float time = static_cast<float>(glfwGetTime());
+    const float time = static_cast<float>(now);
     shader.set_float("u_time", time);
 
     glEnable(GL_BLEND);

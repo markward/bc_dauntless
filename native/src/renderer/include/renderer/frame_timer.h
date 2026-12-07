@@ -41,12 +41,24 @@
 // Disabled by default: push()/pop() are a predicted branch and nothing else,
 // and no GL object is ever created, so the production render path is
 // unaffected until a developer turns it on.
+//
+// TWO TIMERS (render-thread spec 6.9): frame_timer_main() times main's half
+// of a frame (publish: prepare, build_packet, the poll and pump, hand_over)
+// and frame_timer_render() the render side's (render: uploads, the passes,
+// present). The main timer is built GPU-incapable: it never issues or probes
+// a GL query, since main holds no GL context once the render thread owns it.
+// DAUNTLESS_FRAME_SCOPE and frame_timer() name the CALLING thread's current
+// timer (ScopedCurrentFrameTimer; main's when none is set), so a pass's scope
+// lands on whichever side runs it. The two timers' rows do not nest in each
+// other and do not add up.
 
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace renderer {
+
+struct FrameTimerView;
 
 class FrameTimer {
 public:
@@ -111,8 +123,12 @@ public:
         return depth == kElapsedDepth;
     }
 
-    FrameTimer() = default;
+    /// `gpu_capable` false: no GPU timer whatever is requested, and no GL
+    /// call at all (the main thread's timer).
+    explicit FrameTimer(bool gpu_capable = true) : gpu_capable_(gpu_capable) {}
     ~FrameTimer();
+
+    bool gpu_capable() const { return gpu_capable_; }
 
     FrameTimer(const FrameTimer&) = delete;
     FrameTimer& operator=(const FrameTimer&) = delete;
@@ -128,6 +144,7 @@ public:
     /// Opt in to (or out of) GPU timing. Off by default; see
     /// select_gpu_timer. A change while enabled resets the averages, like
     /// set_enabled, so one report never mixes timed and untimed frames.
+    /// Ignored by a GPU-incapable timer (it stays unrequested).
     void set_gpu_requested(bool v);
     bool gpu_requested() const { return gpu_requested_; }
 
@@ -142,6 +159,10 @@ public:
     /// starts a new one; end_frame closes it. Both are no-ops when disabled.
     void begin_frame();
     void end_frame();
+    /// Abandon the frame begin_frame started: nothing of it is recorded or
+    /// resolved, its open scopes close untimed, and the next begin_frame
+    /// starts afresh in the same ring slot. No-op with no frame open.
+    void drop_frame();
 
     /// Open/close a timing scope. `name` must outlive the call (a string
     /// literal); it is copied into the slot table on first sight only.
@@ -191,6 +212,11 @@ public:
     /// glQueryCounter(GL_TIMESTAMP) calls since the last reset. Exists so a
     /// test can prove a 0-bit driver is never sent one.
     std::uint64_t timestamp_queries_issued() const { return timestamp_queries_; }
+
+    /// A copy of every reading above: the render
+    /// thread takes one at the end of each frame for main to read, since a
+    /// FrameTimer is not thread-safe.
+    FrameTimerView view() const;
 
     /// Drop all averages, slots, and the per-record query pool. Safe without a
     /// GL context: the query NAMES are abandoned rather than deleted, because
@@ -262,6 +288,7 @@ private:
     unsigned int take_query(Record& rec);
     void resolve(Record& rec);
 
+    bool gpu_capable_ = true;
     bool enabled_ = false;
     bool gpu_probed_ = false;                    // counter bits read this enable
     GpuTimer gpu_timer_ = GpuTimer::None;
@@ -298,6 +325,24 @@ private:
     double last_raw_cpu_ms_ = 0.0;
 };
 
+/// FrameTimer::view(): the readings, by value.
+struct FrameTimerView {
+    std::vector<FrameTimer::ScopeResult> results;
+    std::vector<FrameTimer::ScopeResult> last_raw;
+    double last_raw_cpu_ms = 0.0;
+    double frame_cpu_ms = 0.0;
+    double frame_gpu_ms = 0.0;
+    FrameTimer::GpuTimer gpu_timer = FrameTimer::GpuTimer::None;
+    bool gpu_queries_active = false;
+    bool gpu_requested = false;
+    std::vector<std::string> gpu_focus;
+    int timestamp_bits = -1;
+    int elapsed_bits = -1;
+    std::uint64_t timestamp_queries = 0;
+    std::uint64_t frames_resolved = 0;
+    bool enabled = false;
+};
+
 /// RAII scope. Zero cost when the timer is disabled.
 class ScopedFrameTimer {
 public:
@@ -309,8 +354,40 @@ private:
     FrameTimer& t_;
 };
 
-/// The one instance the render passes and the host bindings share.
+/// Declared right after begin_frame: a frame still open when this leaves
+/// scope (an early return, an exception) is dropped, so its scopes and any
+/// GPU query it began are closed rather than left running into the next
+/// frame. After end_frame it does nothing (drop_frame with no frame open).
+class FrameDropGuard {
+public:
+    explicit FrameDropGuard(FrameTimer& t) : t_(t) {}
+    ~FrameDropGuard() { t_.drop_frame(); }
+    FrameDropGuard(const FrameDropGuard&) = delete;
+    FrameDropGuard& operator=(const FrameDropGuard&) = delete;
+private:
+    FrameTimer& t_;
+};
+
+/// Main's half of the frame (GPU-incapable) and the render side's.
+FrameTimer& frame_timer_main();
+FrameTimer& frame_timer_render();
+
+/// The calling thread's current timer: the one the innermost live
+/// ScopedCurrentFrameTimer on this thread set, else frame_timer_main().
 FrameTimer& frame_timer();
+
+/// Make `t` the calling thread's current timer for this object's lifetime,
+/// then restore the one before. The render side's draw runs under one set to
+/// frame_timer_render() (inline: inside publish's hand_over, on main).
+class ScopedCurrentFrameTimer {
+public:
+    explicit ScopedCurrentFrameTimer(FrameTimer& t);
+    ~ScopedCurrentFrameTimer();
+    ScopedCurrentFrameTimer(const ScopedCurrentFrameTimer&) = delete;
+    ScopedCurrentFrameTimer& operator=(const ScopedCurrentFrameTimer&) = delete;
+private:
+    FrameTimer* prev_;
+};
 
 }  // namespace renderer
 
@@ -320,7 +397,8 @@ FrameTimer& frame_timer();
 #define DAUNTLESS_FT_CAT2(a, b) a##b
 #define DAUNTLESS_FT_CAT(a, b) DAUNTLESS_FT_CAT2(a, b)
 
-/// Time the enclosing block as `name`. Compiles to a branch when disabled.
+/// Time the enclosing block as `name` on the calling thread's current timer
+/// (frame_timer()). Compiles to a branch when disabled.
 #define DAUNTLESS_FRAME_SCOPE(name)                \
     ::renderer::ScopedFrameTimer DAUNTLESS_FT_CAT( \
         dauntless_frame_scope_, __LINE__)(::renderer::frame_timer(), name)

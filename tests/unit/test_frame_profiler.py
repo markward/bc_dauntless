@@ -193,10 +193,11 @@ def test_report_says_so_when_the_render_half_is_missing(monkeypatch):
     """A report that silently omitted the render passes would read as
     'the render costs nothing' — the single most misleading thing it could do."""
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
+        lambda thread="main": {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
     )
     fp.set_enabled(True, native=False)
     fp.begin_frame(); fp.mark("p"); fp.end_frame()
@@ -207,13 +208,14 @@ def test_report_says_so_when_the_render_half_is_missing(monkeypatch):
 
 def _present_report(monkeypatch, swap_interval):
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [
         {"name": "space", "cpu_ms": 1.0, "gpu_ms": 2.0, "calls": 1, "depth": 1},
         {"name": "present", "cpu_ms": 9.0, "gpu_ms": 0.0, "calls": 1, "depth": 1},
     ])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 12.0, "gpu_ms": 3.0, "frames": 10, "enabled": True,
+        lambda thread="main": {"cpu_ms": 12.0, "gpu_ms": 3.0, "frames": 10, "enabled": True,
                  "swap_interval": swap_interval},
     )
     fp.set_enabled(True, native=False)
@@ -243,20 +245,24 @@ def test_report_says_unknown_rather_than_guessing(monkeypatch):
     assert "unknown" in lines[0]
 
 
-def test_report_states_that_the_totals_nest(monkeypatch):
-    """python-loop total INCLUDES the render call. Without saying so, a reader
-    adds the two totals and gets roughly double the real frame cost."""
+def test_report_states_that_the_threads_do_not_add(monkeypatch):
+    """Main and render are two timers (render-thread spec 6.9). Without
+    saying so, a reader adds the two totals and gets a number no frame took
+    (with the render thread on, the halves overlap)."""
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 5.0, "gpu_ms": 4.0, "frames": 3, "enabled": True},
+        lambda thread="main": {"cpu_ms": 5.0, "gpu_ms": 4.0, "frames": 3, "enabled": True},
     )
     fp.set_enabled(True, native=False)
     fp.begin_frame(); fp.mark("p"); fp.end_frame()
 
     text = "\n".join(fp.report_lines())
-    assert "includes r.frame" in text
+    assert "do not nest" in text and "do not add up" in text
+    totals = [ln for ln in text.splitlines() if ln.strip().startswith("totals:")][0]
+    assert "main publish" in totals and "render cpu" in totals, totals
 
 
 def test_a_phase_that_stops_running_decays_toward_zero():
@@ -342,10 +348,11 @@ def test_the_report_indents_children_under_their_parent(monkeypatch):
     all of it at one indentation put children ABOVE their parents with nothing
     marking the relation, so the column summed to ~3x the real frame."""
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
+        lambda thread="main": {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
     )
     fp.set_enabled(True, native=False)
     _nested_frame()
@@ -373,10 +380,11 @@ def test_the_report_says_the_phase_column_must_not_be_summed(monkeypatch):
     """Indentation alone still invites adding the column up. The nesting is
     stated in words as well, because that sum is ~3x the real frame cost."""
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
+        lambda thread="main": {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
     )
     fp.set_enabled(True, native=False)
     _nested_frame()
@@ -393,10 +401,11 @@ def test_per_tick_rows_are_marked_apart_from_per_frame_ones(monkeypatch):
     still treated `sim.combat` as per frame, two days after combat moved into
     the tick loop.)"""
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
+        lambda thread="main": {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
     )
     fp.set_enabled(True, native=False)
     _nested_frame()
@@ -418,10 +427,11 @@ def test_the_phase_table_carries_per_frame_call_counts(monkeypatch):
     """The generic backstop for the per-tick problem: a row entered 3 times in
     one frame says so, so nobody has to guess which rows are sums."""
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
+        lambda thread="main": {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
     )
     fp.set_enabled(True, native=False)
     _nested_frame()
@@ -448,10 +458,11 @@ def test_sim_ticks_is_smoothed_like_every_other_number_beside_it(monkeypatch):
     assert fp.sim_ticks_avg() > 1.0            # smoothed, still remembers the 10s
 
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
+        lambda thread="main": {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
     )
     tick_line = [ln for ln in fp.report_lines() if "sim ticks" in ln]
     assert tick_line, fp.report_lines()
@@ -463,13 +474,14 @@ def test_report_flags_a_dead_gpu_column_rather_than_printing_zeros(monkeypatch):
     yields a full column of 0.000, which reads as 'the GPU is free' -- the
     exact misreading the UNAVAILABLE line exists to prevent elsewhere."""
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [
-        {"name": "frame", "cpu_ms": 8.0, "gpu_ms": 0.0, "calls": 1, "depth": 0},
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [
+        {"name": "render", "cpu_ms": 8.0, "gpu_ms": 0.0, "calls": 1, "depth": 0},
         {"name": "present", "cpu_ms": 7.0, "gpu_ms": 0.0, "calls": 1, "depth": 1},
     ])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 8.0, "gpu_ms": 0.0, "frames": 400, "enabled": True,
+        lambda thread="main": {"cpu_ms": 8.0, "gpu_ms": 0.0, "frames": 400, "enabled": True,
                  "swap_interval": 0},
     )
     fp.set_enabled(True, native=False)
@@ -478,14 +490,15 @@ def test_report_flags_a_dead_gpu_column_rather_than_printing_zeros(monkeypatch):
     assert "GPU TIMING UNAVAILABLE" in text
     # And the column itself must not read as a measured zero.
     frame_row = [ln for ln in fp.report_lines()
-                 if ln.strip().startswith("frame ")][0]
+                 if ln.strip().startswith("render ")][0]
     assert "0.000" not in frame_row, frame_row
 
 
 def _elapsed_report(monkeypatch, timer="elapsed", frames=400):
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [
-        {"name": "frame", "cpu_ms": 8.0, "gpu_ms": 5.0, "calls": 1, "depth": 0,
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [
+        {"name": "render", "cpu_ms": 8.0, "gpu_ms": 5.0, "calls": 1, "depth": 0,
          "gpu_measured": timer != "none"},
         {"name": "space", "cpu_ms": 3.0, "gpu_ms": 4.25, "calls": 1, "depth": 1,
          "gpu_measured": timer != "none"},
@@ -494,7 +507,7 @@ def _elapsed_report(monkeypatch, timer="elapsed", frames=400):
     ])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 8.0, "gpu_ms": 5.0 if timer != "none" else 0.0,
+        lambda thread="main": {"cpu_ms": 8.0, "gpu_ms": 5.0 if timer != "none" else 0.0,
                  "frames": frames, "enabled": True, "swap_interval": 0,
                  "gpu_timer": timer},
     )
@@ -533,15 +546,16 @@ def test_a_driver_with_no_gpu_timer_is_unavailable_from_the_first_frame(monkeypa
 
 def _cpu_only_report(monkeypatch):
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [
-        {"name": "frame", "cpu_ms": 8.0, "gpu_ms": 0.0, "calls": 1, "depth": 0,
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [
+        {"name": "render", "cpu_ms": 8.0, "gpu_ms": 0.0, "calls": 1, "depth": 0,
          "gpu_measured": False},
         {"name": "space", "cpu_ms": 3.0, "gpu_ms": 0.0, "calls": 1, "depth": 1,
          "gpu_measured": False},
     ])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 8.0, "gpu_ms": 0.0, "frames": 400, "enabled": True,
+        lambda thread="main": {"cpu_ms": 8.0, "gpu_ms": 0.0, "frames": 400, "enabled": True,
                  "swap_interval": 0, "gpu_timer": "none",
                  "gpu_requested": False},
     )
@@ -579,13 +593,14 @@ def test_a_working_gpu_column_is_not_flagged(monkeypatch):
     """The flag must key on 'zero across many resolved frames', not on any
     zero: a cheap pass legitimately measures 0.000."""
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [
-        {"name": "frame", "cpu_ms": 8.0, "gpu_ms": 5.0, "calls": 1, "depth": 0},
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [
+        {"name": "render", "cpu_ms": 8.0, "gpu_ms": 5.0, "calls": 1, "depth": 0},
         {"name": "anim", "cpu_ms": 1.0, "gpu_ms": 0.0, "calls": 1, "depth": 1},
     ])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 8.0, "gpu_ms": 5.0, "frames": 400, "enabled": True,
+        lambda thread="main": {"cpu_ms": 8.0, "gpu_ms": 5.0, "frames": 400, "enabled": True,
                  "swap_interval": 0},
     )
     fp.set_enabled(True, native=False)
@@ -599,12 +614,13 @@ def test_an_over_long_label_is_visibly_marked_not_silently_clipped(monkeypatch):
     (`ui.<panel name>`, indented under ui.render_all) do overflow the column."""
     from engine import host_io
     long_name = "ui.a_panel_with_a_really_long_name_indeed"
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [
         {"name": long_name, "cpu_ms": 1.0, "gpu_ms": 1.0, "calls": 1, "depth": 2},
     ])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 1.0, "gpu_ms": 1.0, "frames": 10, "enabled": True,
+        lambda thread="main": {"cpu_ms": 1.0, "gpu_ms": 1.0, "frames": 10, "enabled": True,
                  "swap_interval": 0},
     )
     fp.set_enabled(True, native=False)
@@ -627,13 +643,14 @@ def test_report_is_ascii_only(monkeypatch):
     UnicodeEncodeError there — the profiler taking down the game it measures.
     This caught exactly that on the first live run."""
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [
-        {"name": "frame", "cpu_ms": 8.0, "gpu_ms": 5.0, "calls": 1, "depth": 0},
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [
+        {"name": "render", "cpu_ms": 8.0, "gpu_ms": 5.0, "calls": 1, "depth": 0},
         {"name": "present", "cpu_ms": 7.0, "gpu_ms": 0.0, "calls": 1, "depth": 1},
     ])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 8.0, "gpu_ms": 5.0, "frames": 9, "enabled": True},
+        lambda thread="main": {"cpu_ms": 8.0, "gpu_ms": 5.0, "frames": 9, "enabled": True},
     )
     fp.set_enabled(True, native=False)
     fp.begin_frame(); fp.mark("p"); fp.end_frame()
@@ -665,10 +682,11 @@ def test_report_names_an_idle_capture_as_idle(monkeypatch):
                         lambda: "  scene: 9 ships, 0 projectiles in flight, "
                                 "0 hull-damaged   <- IDLE: no combat")
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 1.0, "gpu_ms": 1.0, "frames": 5, "enabled": True,
+        lambda thread="main": {"cpu_ms": 1.0, "gpu_ms": 1.0, "frames": 5, "enabled": True,
                  "swap_interval": 0},
     )
     fp.set_enabled(True, native=False)
@@ -816,9 +834,10 @@ def test_rock_summary_never_raises(monkeypatch):
 
 def test_the_report_carries_the_rock_line(monkeypatch):
     from engine import host_io, renderer
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(host_io, "profiler_frame",
-                        lambda: {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0,
+                        lambda thread="main": {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0,
                                  "enabled": False})
     monkeypatch.setattr(renderer, "far_enabled", lambda: True)
     monkeypatch.setattr(renderer, "far_stats", lambda: dict(_FAR))
@@ -848,8 +867,9 @@ def test_a_gpu_focus_turns_gpu_timing_on(monkeypatch):
 
 def test_the_report_names_the_focus_scopes(monkeypatch):
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [
-        {"name": "frame", "cpu_ms": 8.0, "gpu_ms": 5.0, "calls": 1, "depth": 0,
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [
+        {"name": "render", "cpu_ms": 8.0, "gpu_ms": 5.0, "calls": 1, "depth": 0,
          "gpu_measured": True},
         {"name": "space", "cpu_ms": 3.0, "gpu_ms": 4.25, "calls": 1, "depth": 1,
          "gpu_measured": True},
@@ -860,7 +880,7 @@ def test_the_report_names_the_focus_scopes(monkeypatch):
     ])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 8.0, "gpu_ms": 5.0, "frames": 400, "enabled": True,
+        lambda thread="main": {"cpu_ms": 8.0, "gpu_ms": 5.0, "frames": 400, "enabled": True,
                  "swap_interval": 0, "gpu_timer": "elapsed",
                  "gpu_requested": True, "gpu_focus": ["space.opaque"]},
     )
@@ -905,10 +925,11 @@ def test_the_report_says_whether_the_native_feeds_ran(monkeypatch):
     from engine import host_io
     import _dauntless_host as _h
     from engine.appc import native_combat as nc
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
+        lambda thread="main": {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False},
     )
     monkeypatch.setattr(nc, "beam_feed_counts", lambda: {
         "native": 118,

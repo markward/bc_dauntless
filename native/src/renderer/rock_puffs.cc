@@ -107,12 +107,13 @@ void PuffField::set_sources(const std::vector<far::DiscSource>& active) {
 
 void PuffField::clear() {
     sources_.clear();
-    instances_.clear();
+    instances_ = std::make_shared<const std::vector<PuffGpu>>();
     dirty_ = true;
+    ++version_;
 }
 
 void PuffField::rebuild() {
-    instances_.clear();
+    std::vector<PuffGpu> instances;
     origin_ = glm::dvec3(0.0);
     int n = 0;
     for (const auto& s : sources_) { origin_ += s.centre; ++n; }
@@ -122,10 +123,12 @@ void PuffField::rebuild() {
         auto puffs = place_puffs(s, dials_, &pos);
         for (std::size_t i = 0; i < puffs.size(); ++i) {
             puffs[i].pos = glm::vec3(pos[i] - origin_);
-            instances_.push_back(puffs[i]);
+            instances.push_back(puffs[i]);
         }
     }
+    instances_ = std::make_shared<const std::vector<PuffGpu>>(std::move(instances));
     dirty_ = true;
+    ++version_;
 }
 
 }  // namespace renderer::rockfield

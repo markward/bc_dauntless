@@ -240,6 +240,21 @@ public:
     void clear();   // sources, rocks, frame; keeps catalogue
     void build(const BuildInput&, FarOutput&);
 
+    // Everything build reads, as a value the frame packet carries (render-
+    // thread spec 6.3): the draw builds from it per drawn camera
+    // and drops an impostor whose atlas cannot load on its OWN copy.
+    // build(draw_state(), in, out) == build(in, out).
+    struct DrawState {
+        FarDials dials;
+        std::vector<CatalogueRock> catalogue;
+        ImpostorViews views;
+        std::vector<FlaggedRock> rocks;
+        glm::dvec3 anchor{0.0};
+        void drop_impostor(int index);   // as FarField::drop_impostor
+    };
+    DrawState draw_state() const { return {dials_, catalogue_, views_, rocks_, anchor_}; }
+    static void build(const DrawState&, const BuildInput&, FarOutput&);
+
     std::size_t source_count() const { return sources_.size(); }
     std::size_t rock_count() const { return rocks_.size(); }
     const std::vector<DiscSource>& active_sources() const { return active_; }

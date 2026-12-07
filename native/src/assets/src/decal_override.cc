@@ -39,7 +39,7 @@ DecalOverride build_decal_override(const Model& model,
                                    const DecalMaskResolver& resolve_mask) {
     DecalOverride out;
     out.mesh_masks.assign(model.meshes.size(), 0);
-    std::vector<std::string> slot_keys;  // decal_mask_key of texture_ids[s]
+    std::vector<std::string> slot_keys;  // decal_mask_key of textures[s]
 
     for (std::size_t r = 0; r < requests.size(); ++r) {
         const auto& req = requests[r];
@@ -91,10 +91,10 @@ DecalOverride build_decal_override(const Model& model,
                 }
                 continue;
             }
-            const std::uint32_t tex = resolve_mask ? resolve_mask(req.mask) : 0u;
-            if (tex == 0) continue;  // the resolver warns about its own failures
+            TextureRef tex = resolve_mask ? resolve_mask(req.mask) : nullptr;
+            if (!tex) continue;  // the resolver warns about its own failures
             slot_keys.push_back(mask_key);
-            out.texture_ids.push_back(tex);
+            out.textures.push_back(std::move(tex));
         }
 
         ModelDecal decal;
@@ -116,14 +116,14 @@ DecalOverride build_decal_override(const Model& model,
 
 DecalMaskCache::DecalMaskCache(Uploader upload) : upload_(std::move(upload)) {}
 
-std::uint32_t DecalMaskCache::get(const fs::path& mask) {
+TextureRef DecalMaskCache::get(const fs::path& mask) {
     const std::string key = mask.string();
     std::error_code ec;
     const auto mtime = fs::last_write_time(mask, ec);
     auto it = textures_.find(key);
     if (it != textures_.end()) {
         // A vanished file (ec set) keeps serving the texture it last loaded.
-        if (ec || it->second.mtime == mtime) return it->second.texture.id();
+        if (ec || it->second.mtime == mtime) return it->second.texture.gpu_names();
     }
     Image image;
     try {
@@ -135,25 +135,25 @@ std::uint32_t DecalMaskCache::get(const fs::path& mask) {
                 "skipping decal\n", key.c_str(), e.what());
         }
         // Mid-export (Gimp writing the file): keep the previous texture.
-        return it != textures_.end() ? it->second.texture.id() : 0u;
+        return it != textures_.end() ? it->second.texture.gpu_names() : nullptr;
     }
     detail::premultiply_decal_mask(image);
     Texture tex = upload_ ? upload_(image, /*generate_mipmaps=*/true)
                           : upload_image(image, /*generate_mipmaps=*/true);
-    const std::uint32_t id = tex.id();
+    TextureRef ref = tex.gpu_names();
     if (it != textures_.end()) {
         retired_.push_back(std::move(it->second.texture));
-        // Bounded: drop the OLDEST retired texture. We are inside
-        // set_instance_decals, so the GL context is current (this same call
-        // just uploaded). A texture this many reloads old belongs to an
-        // override that every later push has already replaced -- the only
-        // caller is the SPV previewing ONE instance.
+        // Bounded: drop the OLDEST retired texture (its delete goes through
+        // the release hook when the host set one). A texture this many
+        // reloads old belongs to an override that every later push has
+        // already replaced -- the only caller is the SPV previewing ONE
+        // instance.
         if (retired_.size() > kMaxRetired) retired_.erase(retired_.begin());
         it->second = Entry{std::move(tex), mtime};
     } else {
         textures_.emplace(key, Entry{std::move(tex), mtime});
     }
-    return id;
+    return ref;
 }
 
 void DecalMaskCache::clear() {

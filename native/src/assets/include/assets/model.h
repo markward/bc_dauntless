@@ -77,7 +77,7 @@ inline constexpr int kMaxDecalMasks = 4;
 /// unit-length, body frame; a fragment whose body normal disagrees
 /// (dot <= 0) is outside. `depth` bounds |w|. `mask_slot` (0..3) indexes the
 /// list's deduplicated masks -- Model::decal_masks for a baked list,
-/// DecalOverride::texture_ids for an override -- and is the texture unit
+/// DecalOverride::textures for an override -- and is the texture unit
 /// 8 + mask_slot the shader samples. Which meshes a decal may paint is
 /// Mesh::decal_mask() bit i, for decals[i].
 struct ModelDecal {
@@ -142,6 +142,11 @@ struct Model {
     std::vector<Texture>          textures;
     std::vector<Material>         materials;
     Skeleton                      skeleton;
+    /// MAIN ONLY (render-thread spec 6.5): load_instance_clip appends to it
+    /// on main (host_bindings.cc) while the render thread may draw a packet
+    /// holding this Model, so the render side must never read it. Animation
+    /// is evaluated on main (prepare_frame); the draw reads the packet's
+    /// bone palettes and node overrides instead.
     std::vector<AnimationClip>    animations;
     std::vector<TextureAnimation> texture_animations;
     /// One per external albedo an INTERIOR load decoded; empty for every other

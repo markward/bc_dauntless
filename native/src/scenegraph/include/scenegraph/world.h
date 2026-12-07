@@ -49,9 +49,17 @@ public:
     void set_emissive_scale(InstanceId id, float scale);
     void set_atmosphere(InstanceId id, const Instance::Atmosphere& atmosphere);
     void set_surface(InstanceId id, const Instance::Surface& surface);
-    void set_officer_face(InstanceId id, std::uint32_t tex_a,
-                          std::uint32_t tex_b, float mix);
+    /// slot_a / slot_b: Model::textures indices, -1 = neutral (Instance).
+    void set_officer_face(InstanceId id, int slot_a, int slot_b, float mix);
     void set_officer_jaw(InstanceId id, float openness);
+
+    /// The draw's copy of the scene (render-thread spec 6.3): every slot,
+    /// alive or not, with its generation, plus the free list and the render
+    /// origin, so ids resolve in the copy exactly as here. Each instance's
+    /// `anim` (the skeletal evaluation state) is left default: the draw reads
+    /// only bone_palette. `hull_damage` and `decals` are Cow members, so the
+    /// copy shares those blocks until this world next writes one.
+    World snapshot_for_draw() const;
 
     bool is_valid(InstanceId id) const noexcept;
     Instance* get(InstanceId id) noexcept;
@@ -89,6 +97,12 @@ public:
     /// state (e.g. decal rings) regardless of visibility.
     template <typename Fn>
     void for_each_alive(Fn&& fn) {
+        for (std::size_t i = 0; i < slots_.size(); ++i) {
+            if (slots_[i].alive) fn(slots_[i].instance);
+        }
+    }
+    template <typename Fn>
+    void for_each_alive(Fn&& fn) const {
         for (std::size_t i = 0; i < slots_.size(); ++i) {
             if (slots_[i].alive) fn(slots_[i].instance);
         }

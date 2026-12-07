@@ -89,16 +89,20 @@ void HullFillCache::worker_main() {
     }
 }
 
+// Any thread (main's prefetch_hull_fill binding; the draw's get_for_source).
+// Reads only mu_-guarded state -- never by_source_, which the draw owns -- and
+// starts the one worker under the same lock, so concurrent prefetches start
+// it exactly once.
 void HullFillCache::prefetch(const std::filesystem::path& source) {
     if (source.empty()) return;
     const std::string key = source.string();
-    if (by_source_.count(key) != 0) return;
     {
         std::lock_guard<std::mutex> lk(mu_);
+        if (entered_.count(key) != 0) return;
         if (!requested_.insert(key).second) return;
         queue_.push_back(key);
+        if (!worker_.joinable()) worker_ = std::thread([this] { worker_main(); });
     }
-    if (!worker_.joinable()) worker_ = std::thread([this] { worker_main(); });
     cv_.notify_one();
 }
 
@@ -130,6 +134,10 @@ const HullFillCache::Entry* HullFillCache::get_for_source(
     }
 
     Entry& e = by_source_[key];
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        entered_.insert(key);
+    }
     if (fill.occ.empty()) return nullptr;
     upload_texture(e, fill);
     return (e.tex3d != 0) ? &e : nullptr;
@@ -150,6 +158,7 @@ const HullFillCache::Entry* HullFillCache::put_for_source(
         decoded_.erase(key);
         queue_.erase(std::remove(queue_.begin(), queue_.end(), key), queue_.end());
         requested_.erase(key);
+        entered_.insert(key);
     }
     Entry& e = by_source_[key];
     upload_texture(e, fill);

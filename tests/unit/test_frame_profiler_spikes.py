@@ -15,7 +15,7 @@ from engine.core import frame_profiler as fp
 def _isolated_profiler(monkeypatch):
     from engine import host_io
     monkeypatch.setattr(host_io, "profiler_last_frame_raw",
-                        lambda: {"cpu_ms": 0.0, "scopes": []})
+                        lambda thread="main": {"cpu_ms": 0.0, "scopes": []})
     fp.set_enabled(False, native=False)
     fp.reset()
     fp.configure_spike_log(None)
@@ -104,20 +104,33 @@ def test_context_is_recorded(tmp_path):
 
 
 def test_native_raw_scopes_are_written(tmp_path, monkeypatch):
+    """Main's half (publish: here a slow near-band stream in prepare) and the
+    render side's (here a slow atlas load), each under its own heading."""
     from engine import host_io
-    monkeypatch.setattr(host_io, "profiler_last_frame_raw", lambda: {
-        "cpu_ms": 812.0,
-        "scopes": [
-            {"name": "frame", "cpu_ms": 812.0, "calls": 1, "depth": 0},
+    raw = {
+        "main": {"cpu_ms": 812.0, "scopes": [
+            {"name": "publish", "cpu_ms": 812.0, "calls": 1, "depth": 0},
             {"name": "rock.near.stream", "cpu_ms": 790.5, "calls": 1,
+             "depth": 2},
+        ]},
+        "render": {"cpu_ms": 40.0, "scopes": [
+            {"name": "render", "cpu_ms": 40.0, "calls": 1, "depth": 0},
+            {"name": "rock.atlas.load", "cpu_ms": 33.5, "calls": 1,
              "depth": 1},
-        ]})
+        ]},
+    }
+    monkeypatch.setattr(host_io, "profiler_last_frame_raw",
+                        lambda thread="main": raw[thread])
     log = tmp_path / "spikes.log"
     fp.configure_spike_log(log, threshold_ms=5.0, native=False)
     _frame(0.010)
     fp.maybe_log_spike()
     text = log.read_text(encoding="utf-8")
     assert "rock.near.stream" in text and "790.5" in text
+    assert "rock.atlas.load" in text and "33.5" in text
+    assert text.index("main (cpu)") < text.index("rock.near.stream")
+    assert text.index("render (cpu)") < text.index("rock.atlas.load")
+    assert text.index("rock.near.stream") < text.index("render (cpu)")
 
 
 def test_disabled_capture_never_writes(tmp_path):

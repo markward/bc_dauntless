@@ -69,6 +69,66 @@ TEST_F(SystemNebulaPassTest, ProfileUploadAndClear) {
     EXPECT_EQ(glGetError(), GL_NO_ERROR);
 }
 
+// Render-thread spec §4: set_system_nebula_profile / system_nebula_set_dials
+// run on main, which will hold no GL context. The profile (and its CPU table)
+// is stored; the textures are made at the pass's next draw, once per
+// generation however many sets came in between. has_profile() and
+// profile_rebuild_count() still answer at once, as before.
+TEST_F(SystemNebulaPassTest, ProfileUploadsAtTheNextDrawNotAtTheCall) {
+    renderer::SystemNebulaPass pass;
+    pass.set_profile(band_profile(), renderer::atmosphere::LookParams{});
+    EXPECT_TRUE(pass.has_profile());
+    EXPECT_EQ(pass.profile_rebuild_count(), 1);
+    EXPECT_EQ(pass.profile_upload_count(), 0) << "set_profile made a GL call";
+    EXPECT_FALSE(pass.profile_textures_live());
+    pass.apply_pending();
+    EXPECT_EQ(pass.profile_upload_count(), 1);
+    EXPECT_TRUE(pass.profile_textures_live());
+    pass.apply_pending();
+    EXPECT_EQ(pass.profile_upload_count(), 1) << "an unchanged generation uploads nothing";
+
+    renderer::SystemNebulaPass::Dials d = pass.dials();
+    d.g = 0.3f;
+    pass.set_dials(d);                       // a table rebuild: g changed
+    pass.set_profile(band_profile(), renderer::atmosphere::LookParams{});
+    EXPECT_EQ(pass.profile_rebuild_count(), 3);
+    EXPECT_EQ(pass.profile_upload_count(), 1) << "set_dials made a GL call";
+    pass.apply_pending();
+    EXPECT_EQ(pass.profile_upload_count(), 2) << "two sets, one upload: the latest";
+
+    pass.clear_profile();
+    EXPECT_FALSE(pass.has_profile());
+    EXPECT_TRUE(pass.profile_textures_live()) << "clear_profile made a GL call";
+    pass.apply_pending();
+    EXPECT_FALSE(pass.profile_textures_live());
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+}
+
+// The draw applies a stored profile itself: render() with no apply_pending()
+// call first still draws the haze (RendersVisibleHazeLookingAtTheStar).
+TEST_F(SystemNebulaPassTest, RenderAppliesAStoredProfile) {
+    renderer::SystemNebulaPass pass;
+    pass.set_profile(band_profile(), renderer::atmosphere::LookParams{});
+    pass.set_star(glm::vec3(0.0f));
+    renderer::HdrTarget target;
+    target.resize(64, 64);
+    target.bind();
+    scenegraph::Camera cam;
+    cam.eye = glm::vec3(0.0f, 300000.0f, 0.0f);
+    cam.target = glm::vec3(0.0f);
+    cam.up = glm::vec3(0.0f, 0.0f, 1.0f);
+    cam.aspect = 1.0f;
+    cam.near = 1.0f;
+    cam.far = 1.8e6f;
+    const glm::mat4 inv_vp = glm::inverse(cam.proj_matrix() * cam.view_matrix());
+    renderer::Lighting lighting;
+    pass.render(cam, *pipeline, {}, lighting, target.color_texture(),
+                target.depth_texture(), inv_vp, cam.eye, 0.0f);
+    EXPECT_EQ(pass.profile_upload_count(), 1);
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
 TEST_F(SystemNebulaPassTest, NoProfileNoVolumesDrawsNothing) {
     renderer::HdrTarget target;
     target.resize(64, 64);
@@ -785,4 +845,44 @@ TEST_F(SystemNebulaPassTest, TurningTheCameraLeavesNoTrailOfTheLastView) {
     // Same view, same time, same dither: identical but for nothing.
     EXPECT_LE(worst, 1e-6f * std::max(1.0f, scale))
         << "the frame after the turn still carries the previous view";
+}
+
+// Render thread (spec 6.3): render() reads what main set through
+// a DrawState the frame packet carries, never the pass's main-side fields.
+TEST_F(SystemNebulaPassTest, DrawStateCarriesWhatMainSet) {
+    renderer::SystemNebulaPass pass;
+    renderer::SystemNebulaDrawState ds = pass.draw_state();
+    EXPECT_FALSE(ds.has_profile);
+    EXPECT_FALSE(ds.has_star);
+    pass.set_profile(band_profile(), renderer::atmosphere::LookParams{});
+    pass.set_star(glm::vec3(1.0f, 2.0f, 3.0f));
+    renderer::GodrayFlash f;
+    f.dir = glm::vec3(0.0f, 1.0f, 0.0f);
+    pass.set_flashes(std::vector<renderer::GodrayFlash>(6, f));
+    renderer::SystemNebulaPass::Dials d = pass.dials();
+    d.lane_size = 1234.0f;
+    pass.set_dials(d);
+    ds = pass.draw_state();
+    EXPECT_TRUE(ds.has_profile);
+    EXPECT_TRUE(ds.has_star);
+    EXPECT_EQ(ds.star, glm::vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_EQ(ds.flashes.size(), 4u) << "capped like set_flashes";
+    EXPECT_EQ(ds.dials.lane_size, 1234.0f);
+    EXPECT_EQ(ds.k_sys, band_profile().k_sys);
+    EXPECT_EQ(ds.cloud_rgb, band_profile().cloud_rgb);
+    EXPECT_EQ(ds.look.g, pass.dials().g);
+
+    // A state with no star draws no haze even though the pass has one.
+    renderer::SystemNebulaDrawState no_star = ds;
+    no_star.has_star = false;
+    renderer::HdrTarget hdr;
+    hdr.resize(32, 32);
+    hdr.bind();
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    scenegraph::Camera cam;
+    const glm::mat4 inv_vp = glm::inverse(cam.proj_matrix() * cam.view_matrix());
+    pass.render(no_star, cam, *pipeline, {}, renderer::Lighting{}, hdr.color_texture(),
+                hdr.depth_texture(), inv_vp, cam.eye, 0.0f);
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
 }

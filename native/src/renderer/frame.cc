@@ -13,6 +13,7 @@
 #include "renderer/hull_cull.h"
 #include <cfloat>
 #include "renderer/part_severance_check.h"
+#include "renderer/thread_role.h"
 #include <renderer/atmosphere_math.h>
 #include <renderer/asset_path.h>
 #include <renderer/model_textures.h>   // find_base_texture_id
@@ -52,6 +53,21 @@
 #include <array>
 #include <vector>
 
+#include "renderer/scene_settings.h"
+
+// The dauntless_* toggles below, as one value (renderer::RenderToggles). Main
+// writes g_main_toggles through the setters; the getters answer from
+// active_toggles(): the packet's copy while a draw runs on the calling thread
+// (renderer::ScopedDrawSettings, render-thread spec 6.3), main's storage
+// otherwise. Plating's dials keep their own array (dauntless_plating::g_params).
+namespace {
+renderer::RenderToggles g_main_toggles;
+const renderer::RenderToggles& active_toggles() {
+    const renderer::SceneSettings* s = renderer::draw_settings();
+    return s != nullptr ? s->toggles : g_main_toggles;
+}
+}  // namespace
+
 // Toggle for the opaque-pass specular term. Default on so existing
 // renders look identical until the user flips the Configuration row.
 // host_bindings.cc calls set_enabled(); frame.cc reads enabled() when
@@ -77,17 +93,12 @@ namespace dauntless_specular {
 // (-Y) maps, contradicting the documented authoring convention. Flip this
 // switch off only to accommodate a map that was itself authored -Y.
 namespace dauntless_normal_map {
-namespace {
-    bool  g_enabled    = true;
-    float g_strength   = 1.0f;
-    bool  g_flip_green = true;
-}
-    bool  enabled()    { return g_enabled; }
-    void  set_enabled(bool v) { g_enabled = v; }
-    float strength()   { return g_strength; }
-    void  set_strength(float v) { g_strength = v; }
-    bool  flip_green() { return g_flip_green; }
-    void  set_flip_green(bool v) { g_flip_green = v; }
+    bool  enabled()    { return active_toggles().normal_map; }
+    void  set_enabled(bool v) { g_main_toggles.normal_map = v; }
+    float strength()   { return active_toggles().normal_strength; }
+    void  set_strength(float v) { g_main_toggles.normal_strength = v; }
+    bool  flip_green() { return active_toggles().normal_flip_green; }
+    void  set_flip_green(bool v) { g_main_toggles.normal_flip_green = v; }
 }
 
 // Developer diagnostic: makes opaque.frag report WHICH shading term went
@@ -96,11 +107,8 @@ namespace {
 // has, so the production path is unchanged. Driven from the same Python call
 // that enables the probe: the code is only meaningful while the probe runs.
 namespace dauntless_nan_debug {
-namespace {
-    bool g_nan_debug = false;
-}
-    bool enabled() { return g_nan_debug; }
-    void set_enabled(bool v) { g_nan_debug = v; }
+    bool enabled() { return active_toggles().nan_debug; }
+    void set_enabled(bool v) { g_main_toggles.nan_debug = v; }
 }
 
 // Toggle for the opaque-pass Fresnel rim term. Default on so the
@@ -108,11 +116,8 @@ namespace {
 // set_enabled; frame.cc reads enabled() per draw when binding the
 // opaque shader's u_rim_strength.
 namespace dauntless_rim {
-namespace {
-    bool g_rim_enabled = true;
-}
-    bool enabled() { return g_rim_enabled; }
-    void set_enabled(bool v) { g_rim_enabled = v; }
+    bool enabled() { return active_toggles().rim; }
+    void set_enabled(bool v) { g_main_toggles.rim = v; }
 
     // Applied to Instance::rim_strength (SpecularCoef / the 0.1 default)
     // before it reaches the shader: authored values read too bright at
@@ -127,11 +132,8 @@ namespace {
 // host_bindings.cc forward-declares set_enabled; frame() reads enabled()
 // when calling g_resolve_pass->set_hdr_enabled().
 namespace dauntless_hdr {
-namespace {
-    bool g_hdr_enabled = true;
-}
-    bool enabled() { return g_hdr_enabled; }
-    void set_enabled(bool v) { g_hdr_enabled = v; }
+    bool enabled() { return active_toggles().hdr; }
+    void set_enabled(bool v) { g_main_toggles.hdr = v; }
 }
 
 // Toggle for the image-based ("modern") lens flare (Modern VFX). Default on;
@@ -142,23 +144,18 @@ namespace {
 // strength_scale() multiplies the flare's additive composite strength. It is
 // the Camera Realism level's lever: Medium (the default) = 0.5, High = 1.0.
 namespace dauntless_hdr_lens_flare {
-namespace {
-    bool g_enabled = true;
-    float g_strength_scale = 0.5f;
-}
-    bool enabled() { return g_enabled; }
-    void set_enabled(bool v) { g_enabled = v; }
-    float strength_scale() { return g_strength_scale; }
-    void set_strength_scale(float v) { g_strength_scale = v < 0.0f ? 0.0f : v; }
+    bool enabled() { return active_toggles().hdr_lens_flare; }
+    void set_enabled(bool v) { g_main_toggles.hdr_lens_flare = v; }
+    float strength_scale() { return active_toggles().hdr_lens_flare_strength; }
+    void set_strength_scale(float v) {
+        g_main_toggles.hdr_lens_flare_strength = v < 0.0f ? 0.0f : v;
+    }
 }
 
 // Toggle for sun shadow maps (depth pre-pass + PCF in opaque). Default on.
 namespace dauntless_shadows {
-namespace {
-    bool g_shadows_enabled = true;
-}
-    bool enabled() { return g_shadows_enabled; }
-    void set_enabled(bool v) { g_shadows_enabled = v; }
+    bool enabled() { return active_toggles().shadows; }
+    void set_enabled(bool v) { g_main_toggles.shadows = v; }
 }
 
 // Directional-ambient strength. Not a player-facing preference yet -- the
@@ -182,14 +179,16 @@ namespace dauntless_ambient_gradient {
         //
         // Above 1.0 the term goes negative and starts subtracting ambient,
         // which is why set_strength clamps.
+        // (RenderToggles::ambient_gradient's default is this value.)
         constexpr float kTunedDefault = 0.8f;
-        float g_strength = kTunedDefault;
     }
-    float strength() { return g_strength; }
+    float strength() { return active_toggles().ambient_gradient; }
     void  set_strength(float v) {
-        g_strength = (v < 0.0f) ? 0.0f : (v > 1.0f ? 1.0f : v);
+        g_main_toggles.ambient_gradient = (v < 0.0f) ? 0.0f : (v > 1.0f ? 1.0f : v);
     }
-    void  set_enabled(bool on) { g_strength = on ? kTunedDefault : 0.0f; }
+    void  set_enabled(bool on) {
+        g_main_toggles.ambient_gradient = on ? kTunedDefault : 0.0f;
+    }
 }
 
 // Toggle for the opaque-pass persistent damage decals (Phase 2). Default on
@@ -256,47 +255,48 @@ namespace dauntless_plating {
     }();
     }  // namespace
     const float* param_defaults() { return s_param_defaults.data(); }
+    // The dials a draw reads: the packet's copy inside a draw on this thread,
+    // g_params otherwise.
+    const float* active_params() {
+        const renderer::SceneSettings* s = renderer::draw_settings();
+        return s != nullptr ? s->toggles.plating.data() : g_params;
+    }
 }
 
 // Toggle for the procedural sky (Modern VFX). Default on; off = stock BC.
 namespace dauntless_procedural_sky {
-    bool g_procedural_sky_enabled = true;
-    bool enabled() { return g_procedural_sky_enabled; }
-    void set_enabled(bool v) { g_procedural_sky_enabled = v; }
+    bool enabled() { return active_toggles().procedural_sky; }
+    void set_enabled(bool v) { g_main_toggles.procedural_sky = v; }
 }
 
 namespace dauntless_filmic {
-    bool g_filmic_enabled = true;
-    bool enabled() { return g_filmic_enabled; }
-    void set_enabled(bool v) { g_filmic_enabled = v; }
+    bool enabled() { return active_toggles().filmic; }
+    void set_enabled(bool v) { g_main_toggles.filmic = v; }
     // Ambient light is dimmed to this fraction on the exterior view when filmic
     // is on (the exterior-only scope is enforced at the host call site).
     constexpr float kFilmicAmbientScale = 0.3f;   // -70% ambient on exterior when filmic on
-    float ambient_scale() { return g_filmic_enabled ? kFilmicAmbientScale : 1.0f; }
+    float ambient_scale() { return enabled() ? kFilmicAmbientScale : 1.0f; }
 }
 
 // Toggle for Volumetric Nebulae (Modern VFX). Default on; Task 5 wires the
 // volumetric render path to this toggle — until then it is state-only.
 namespace dauntless_volumetric_nebulae {
-namespace { bool g_enabled = true; }
-    bool enabled() { return g_enabled; }
-    void set_enabled(bool v) { g_enabled = v; }
+    bool enabled() { return active_toggles().volumetric_nebulae; }
+    void set_enabled(bool v) { g_main_toggles.volumetric_nebulae = v; }
 }
 
 // Toggle for Nebula Lightning (Modern VFX). Default on; wired to the
 // lightning render pass when that pass is built.
 namespace dauntless_nebula_lightning {
-namespace { bool g_enabled = true; }
-    bool enabled() { return g_enabled; }
-    void set_enabled(bool v) { g_enabled = v; }
+    bool enabled() { return active_toggles().nebula_lightning; }
+    void set_enabled(bool v) { g_main_toggles.nebula_lightning = v; }
 }
 
 // Toggle for camera motion blur (Modern VFX). Default on. Exterior-only;
 // host_bindings.cc gates on view + a valid previous-frame view-projection.
 namespace dauntless_motion_blur {
-    bool g_motion_blur_enabled = true;
-    bool enabled() { return g_motion_blur_enabled; }
-    void set_enabled(bool v) { g_motion_blur_enabled = v; }
+    bool enabled() { return active_toggles().motion_blur; }
+    void set_enabled(bool v) { g_main_toggles.motion_blur = v; }
 }
 
 // Per-frame state channel for the procedural warp flythrough. All three are
@@ -305,15 +305,14 @@ namespace dauntless_motion_blur {
 // There is no enable flag — the cinematic is part of how warp reads, and the
 // Python sequence builder decides whether a flythrough happens at all.
 namespace dauntless_warp_vfx {
-    float     g_streak  = 0.0f;                  // 0..1 star-streak intensity
-    float     g_flash   = 0.0f;                  // 0..1 warp-flash intensity
-    glm::vec3 g_travel(0.0f, 1.0f, 0.0f);        // world-space travel direction
-    float     streak_intensity()  { return g_streak; }
-    float     flash_intensity()   { return g_flash; }
-    glm::vec3 travel_dir()        { return g_travel; }
-    void      set_streak(float v) { g_streak = v; }
-    void      set_flash(float v)  { g_flash = v; }
-    void      set_travel(glm::vec3 v) { g_travel = v; }
+    // 0..1 star-streak intensity, 0..1 warp-flash intensity, world-space
+    // travel direction (RenderToggles::warp_*).
+    float     streak_intensity()  { return active_toggles().warp_streak; }
+    float     flash_intensity()   { return active_toggles().warp_flash; }
+    glm::vec3 travel_dir()        { return active_toggles().warp_travel; }
+    void      set_streak(float v) { g_main_toggles.warp_streak = v; }
+    void      set_flash(float v)  { g_main_toggles.warp_flash = v; }
+    void      set_travel(glm::vec3 v) { g_main_toggles.warp_travel = v; }
 }
 
 // Per-frame state channel for the player's in-system-warp DASH (Set Course /
@@ -326,9 +325,9 @@ namespace dauntless_warp_vfx {
 // channel instead (engine/host_loop.py combines both flashes with `max`
 // before pushing it), so there is no separate flash channel here.
 namespace dauntless_dash_vfx {
-    float g_intensity = 0.0f;                    // 0..1 dash intensity
-    float intensity()          { return g_intensity; }
-    void  set_intensity(float v) { g_intensity = v; }
+    // 0..1 dash intensity (RenderToggles::dash).
+    float intensity()          { return active_toggles().dash; }
+    void  set_intensity(float v) { g_main_toggles.dash = v; }
 }
 
 namespace renderer {
@@ -474,7 +473,9 @@ std::unordered_map<scenegraph::ModelHandle, ModelBounds> g_model_radius_cache;
 const std::vector<Aabb>& model_mesh_boxes(scenegraph::ModelHandle handle,
                                           const assets::Model& model);
 
+// Render-thread only, like every lazy draw cache (render-thread spec 6.3).
 const ModelBounds& model_bounds(scenegraph::ModelHandle handle, const assets::Model& model) {
+    DAUNTLESS_ASSERT_RENDER();
     auto it = g_model_radius_cache.find(handle);
     if (it != g_model_radius_cache.end()) return it->second;
     const Aabb box = compute_model_aabb(model);
@@ -510,6 +511,7 @@ std::unordered_map<scenegraph::ModelHandle, std::vector<Aabb>> g_mesh_boxes_cach
 
 const std::vector<Aabb>& model_mesh_boxes(scenegraph::ModelHandle handle,
                                           const assets::Model& model) {
+    DAUNTLESS_ASSERT_RENDER();
     auto it = g_mesh_boxes_cache.find(handle);
     if (it != g_mesh_boxes_cache.end()) return it->second;
     return g_mesh_boxes_cache.emplace(handle, mesh_body_aabbs(model)).first->second;
@@ -581,9 +583,12 @@ void clear_instance_decal_override(scenegraph::InstanceId id) {
 
 void clear_instance_decal_overrides() { g_decal_overrides.clear(); }
 
+// Inside a draw on this thread: the packet's copy (render-thread spec 6.3).
 const assets::DecalOverride* instance_decal_override(scenegraph::InstanceId id) {
-    auto it = g_decal_overrides.find(decal_override_key(id));
-    return it != g_decal_overrides.end() ? &it->second : nullptr;
+    const SceneSettings* s = draw_settings();
+    const auto& overrides = s != nullptr ? s->decal_overrides : g_decal_overrides;
+    auto it = overrides.find(decal_override_key(id));
+    return it != overrides.end() ? &it->second : nullptr;
 }
 
 std::size_t instance_decal_override_count() { return g_decal_overrides.size(); }
@@ -972,7 +977,7 @@ static void draw_model_pass(const assets::Model& model,
         const std::vector<voxel::StructurePart>* const plating_parts =
             plating_mesh_records != nullptr ? plating_mesh_records->parts
                                             : renderer::structure_parts_for(model.source);
-        upload_plating(prog, *plating_list, plating_parts, world, dauntless_plating::g_params,
+        upload_plating(prog, *plating_list, plating_parts, world, dauntless_plating::active_params(),
                        /*mark=*/false, plating_far,
                        /*upload_list=*/!plating_per_mesh, plating_rock,
                        plating_mesh_records != nullptr ? plating_mesh_records->hidden_parts : 0u,
@@ -1100,9 +1105,11 @@ static void draw_model_pass(const assets::Model& model,
     // enable mask.
     DecalSlotIds decal_slot_ids{};
     if (decal_override != nullptr) {
-        const auto& ids = decal_override->texture_ids;
-        for (std::size_t s = 0; s < decal_slot_ids.size() && s < ids.size(); ++s)
-            decal_slot_ids[s] = ids[s];
+        // Resolved here, at draw time: the masks' uploads may have been
+        // queued after the override was built.
+        const auto& texs = decal_override->textures;
+        for (std::size_t s = 0; s < decal_slot_ids.size() && s < texs.size(); ++s)
+            decal_slot_ids[s] = texs[s] ? texs[s]->tex : 0u;
     } else {
         for (std::size_t s = 0; s < decal_slot_ids.size() && s < model.decal_masks.size(); ++s) {
             const int t = model.decal_masks[s];
@@ -1590,7 +1597,7 @@ void FrameSubmitter::submit_opaque(const scenegraph::World& world,
             select_instance_dynamic_lights(inst, m, dyn_lights, lights);
         if (m) draw_model(*m, inst.world, shader, pipeline.skinned_shader(),
                           white, black, rim_strength,
-                          inst.decals, inst.glow_regions, decal_time,
+                          inst.decals.get(), inst.glow_regions, decal_time,
                           inst.emissive_scale, palette,
                           lights, light_count,
                           &inst.node_overrides,
@@ -1604,7 +1611,7 @@ void FrameSubmitter::submit_opaque(const scenegraph::World& world,
                 BlendedDrawScope scope;
                 draw_model(*m, inst.world, shader, pipeline.skinned_shader(),
                            white, black, rim_strength,
-                           inst.decals, inst.glow_regions, decal_time,
+                           inst.decals.get(), inst.glow_regions, decal_time,
                            inst.emissive_scale, palette,
                            lights, light_count,
                            &inst.node_overrides,
@@ -1689,7 +1696,7 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
         std::vector<ByDistance> sorted;
         const glm::vec3 eye = glm::vec3(glm::inverse(camera.view_matrix())[3]);
         world.for_each_visible_in_pass(pass, [&](const scenegraph::Instance& inst) {
-            if (inst.far_fade >= 1.0f) return;
+            if (far_fade_of(inst) >= 1.0f) return;
             const assets::Model* m = lookup(inst.model_handle);
             if (m == nullptr || !assets::model_has_blended_material(*m)) return;
             const ModelBounds& b = model_bounds(inst.model_handle, *m);
@@ -1792,7 +1799,7 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
         bool use_plating = false;
         // params[26] (perf probe): every non-rock, non-skinned hull takes the
         // plating program, with an empty list when it has no records.
-        const bool force_plating = dauntless_plating::g_params[26] > 0.5f && m &&
+        const bool force_plating = dauntless_plating::active_params()[26] > 0.5f && m &&
                                    !inst.surface_is_rock && !draws_skinned(*m, palette);
         // A hull that has lost a structure part (or a chunk that is one)
         // hides it in the plating draw (u_part_hidden_mask / u_part_show_mask):
@@ -1802,13 +1809,13 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
         const bool part_hiding = m && !is_detail_draw && !draws_skinned(*m, palette) &&
                                  (inst.severed_parts != 0 || inst.shown_parts != 0);
         if (m && !is_detail_draw &&
-            ((dauntless_plating::g_params[0] > 0.5f &&
-              (inst.hull_damage.count() > 0 || force_plating)) ||
+            ((dauntless_plating::active_params()[0] > 0.5f &&
+              (inst.hull_damage.get().count() > 0 || force_plating)) ||
              part_hiding)) {
             plating_entry = &plating_entry_for(inst);
             plating_list = &plating_entry->list;
             use_plating = force_plating || part_hiding ||
-                          plating::wants_plating(*plating_list, dauntless_plating::g_params);
+                          plating::wants_plating(*plating_list, dauntless_plating::active_params());
         }
         // The parts and per-mesh subsets this draw uploads, cached on the
         // entry (the mark below reuses them). A skinned draw has no plating
@@ -1844,18 +1851,18 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
         // Far tier: a fading mesh screen-doors against its impostor. Set on
         // every program that may draw (draw_model picks one); reset only when
         // set, so a far_fade-0 instance leaves every uniform untouched.
-        if (inst.far_fade != 0.0f) {
+        if (far_fade_of(inst) != 0.0f) {
             shader.use();
-            shader.set_float("u_dither_fade", inst.far_fade);
+            shader.set_float("u_dither_fade", far_fade_of(inst));
             pipeline.skinned_shader().use();
-            pipeline.skinned_shader().set_float("u_dither_fade", inst.far_fade);
+            pipeline.skinned_shader().set_float("u_dither_fade", far_fade_of(inst));
             if (detail_target) {
                 pipeline.planet_shader().use();
-                pipeline.planet_shader().set_float("u_dither_fade", inst.far_fade);
+                pipeline.planet_shader().set_float("u_dither_fade", far_fade_of(inst));
             }
             if (plating_configured) {
                 pipeline.plating_shader().use();
-                pipeline.plating_shader().set_float("u_dither_fade", inst.far_fade);
+                pipeline.plating_shader().set_float("u_dither_fade", far_fade_of(inst));
             }
         }
         // Planet surface atmosphere (spec 2026-10-07 §6): the sun direction
@@ -1883,7 +1890,7 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
         }
         if (m) draw_model(*m, inst.world, *static_shader, pipeline.skinned_shader(),
                           white, black, rim_strength,
-                          inst.decals, inst.glow_regions, decal_time,
+                          inst.decals.get(), inst.glow_regions, decal_time,
                           inst.emissive_scale, palette,
                           lights, light_count,
                           &inst.node_overrides,
@@ -1897,7 +1904,7 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
                           // every mesh plating.
                           (force_plating || part_hiding) ? nullptr : &shader,
                           inst.surface_is_rock, blend);
-        if (inst.far_fade != 0.0f) {
+        if (far_fade_of(inst) != 0.0f) {
             shader.use();
             shader.set_float("u_dither_fade", 0.0f);
             pipeline.skinned_shader().use();
@@ -1917,7 +1924,7 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
         world.for_each_visible_in_pass(pass, [&](const scenegraph::Instance& inst) {
             // Far tier (far-tier spec §3): a mesh fully handed to its impostor is
             // not drawn at all.
-            if (inst.far_fade >= 1.0f) return;
+            if (far_fade_of(inst) >= 1.0f) return;
             const assets::Model* m = lookup(inst.model_handle);
             // Phase 5a: a hull wholly outside THIS camera's frustum is skipped
             // before any per-instance work (the viewscreen feed culls against its
@@ -1950,13 +1957,13 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
 FrameSubmitter::PlatingListCacheEntry& FrameSubmitter::plating_entry_for(
         const scenegraph::Instance& inst) {
     PlatingListCacheEntry& e = plating_list_cache_[inst.id];
-    const float* params = dauntless_plating::g_params;
-    const bool same = e.valid && e.revision == inst.hull_damage.revision() &&
+    const float* params = dauntless_plating::active_params();
+    const bool same = e.valid && e.revision == inst.hull_damage.get().revision() &&
                       std::equal(e.params.begin(), e.params.end(), params);
     if (!same) {
-        e.list = plating::build_damage_list(inst.hull_damage, params);
+        e.list = plating::build_damage_list(inst.hull_damage.get(), params);
         e.deck_break = plating::deck_break_subset(e.list, params);
-        e.revision = inst.hull_damage.revision();
+        e.revision = inst.hull_damage.get().revision();
         std::copy(params, params + plating::kParamCount, e.params.begin());
         e.valid = true;
         e.subsets_valid = false;
@@ -1991,6 +1998,15 @@ PlatingMeshRecords FrameSubmitter::plating_mesh_records_for(PlatingListCacheEntr
     return r;
 }
 
+float FrameSubmitter::far_fade_of(const scenegraph::Instance& inst) const {
+    if (far_fades_ != nullptr) {
+        const std::uint64_t key =
+            (static_cast<std::uint64_t>(inst.id.index) << 32) | inst.id.generation;
+        if (auto it = far_fades_->find(key); it != far_fades_->end()) return it->second;
+    }
+    return inst.far_fade;
+}
+
 const plating::DamageList& FrameSubmitter::plating_list_for(const scenegraph::Instance& inst) {
     return plating_entry_for(inst).list;
 }
@@ -2008,7 +2024,7 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
     plating_interiors_last_frame_ = 0;
     plating_mark_mesh_draws_ = 0;
     plating_interior_mesh_draws_ = 0;
-    if (dauntless_plating::g_params[0] <= 0.5f) return;
+    if (dauntless_plating::active_params()[0] <= 0.5f) return;
 
     // Same per-frame uniforms submit_opaque_in_pass gives the plating_
     // program (the interior draw sets its own).
@@ -2036,11 +2052,11 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
 
     world.for_each_visible_in_pass(scenegraph::Pass::Space, [&](const scenegraph::Instance& inst) {
         if (next_value > 255) return;
-        if (inst.far_fade >= 1.0f) return;
+        if (far_fade_of(inst) >= 1.0f) return;
         // Rocks are marked too: their interior draw is the crater (the
         // interior pass's rock mode), not decks and rooms.
         const assets::Model* m = lookup(inst.model_handle);
-        if (!m || inst.hull_damage.count() == 0) return;
+        if (!m || inst.hull_damage.get().count() == 0) return;
         // Far hulls (InteriorPolicy) take no marking and no interior: their
         // holes were painted by the plating draw (wreckage, or rock).
         const ModelBounds& bounds = model_bounds(inst.model_handle, *m);
@@ -2048,7 +2064,7 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
             return;
         PlatingListCacheEntry& entry = plating_entry_for(inst);
         const plating::DamageList& list = entry.list;
-        if (!plating::wants_plating(list, dauntless_plating::g_params) ||
+        if (!plating::wants_plating(list, dauntless_plating::active_params()) ||
             !list.torn_possible)
             return;
         std::vector<glm::mat4> palette;
@@ -2082,9 +2098,9 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
         ++next_value;
         ++plating_marks_last_frame_;
 
-        if (inst.far_fade != 0.0f) {
+        if (far_fade_of(inst) != 0.0f) {
             shader.use();
-            shader.set_float("u_dither_fade", inst.far_fade);
+            shader.set_float("u_dither_fade", far_fade_of(inst));
         }
         const PlatingMeshRecords records = plating_mesh_records_for(entry, inst, *m);
         // Blended meshes (NiAlphaProperty, spec 2026-11-12) are see-through
@@ -2094,17 +2110,17 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
         if (assets::model_has_blended_material(*m)) solid_mask = assets::solid_mesh_mask(*m);
         const std::vector<std::uint8_t>* mark_mask = solid_mask.empty() ? nullptr : &solid_mask;
         plating_mark_mesh_draws_ +=
-            draw_plating_mark(*m, inst.world, shader, list, dauntless_plating::g_params,
+            draw_plating_mark(*m, inst.world, shader, list, dauntless_plating::active_params(),
                               &inst.node_overrides, records, plating_skip_record_free_,
                               inst.surface_is_rock, mark_mask);
-        if (inst.far_fade != 0.0f) {
+        if (far_fade_of(inst) != 0.0f) {
             shader.use();
             shader.set_float("u_dither_fade", 0.0f);
         }
         // The decks and rooms behind this hull's cuts (a rock's crater, shaded
         // with its own base texture), under the value just stamped, before the
         // next hull is marked.
-        if (dauntless_plating::g_params[25] > 0.5f) {
+        if (dauntless_plating::active_params()[25] > 0.5f) {
             const HullFillCache::Entry* fill =
                 fill_cache != nullptr ? fill_cache->get_for_source(m->source) : nullptr;
             // The mark drew no record-free mesh, so none holds this value
@@ -2130,7 +2146,7 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
             plating_interior_mesh_draws_ += hull_interior_.draw(
                 *m, inst.world, camera, pipeline, list,
                 plating_record_culling_ ? entry.deck_break : plating::full_deck_break_set(list),
-                dauntless_plating::g_params,
+                dauntless_plating::active_params(),
                 fill ? fill->tex3d : 0u,
                 fill ? fill->origin : glm::vec3(0.0f),
                 fill ? fill->cell : glm::vec3(1.0f),
@@ -2210,7 +2226,7 @@ void FrameSubmitter::submit_opaque_instance(const scenegraph::World& world,
         select_instance_dynamic_lights(*inst, m, dyn_lights, lights);
     draw_model(*m, inst->world, shader, pipeline.skinned_shader(),
                white, black, rim_strength,
-               inst->decals, inst->glow_regions, decal_time,
+               inst->decals.get(), inst->glow_regions, decal_time,
                inst->emissive_scale, palette,
                lights, light_count,
                &inst->node_overrides,
@@ -2223,7 +2239,7 @@ void FrameSubmitter::submit_opaque_instance(const scenegraph::World& world,
             BlendedDrawScope scope;
             draw_model(*m, inst->world, shader, pipeline.skinned_shader(),
                        white, black, rim_strength,
-                       inst->decals, inst->glow_regions, decal_time,
+                       inst->decals.get(), inst->glow_regions, decal_time,
                        inst->emissive_scale, palette,
                        lights, light_count,
                        &inst->node_overrides,
@@ -2346,6 +2362,26 @@ void set_active_shadow(const ShadowLight& light,
     g_active_shadow_light   = light;
     g_active_shadow_tex     = depth_tex;
     g_active_shadow_enabled = enabled;
+}
+
+namespace {
+thread_local const SceneSettings* t_draw_settings = nullptr;
+}  // namespace
+
+const SceneSettings* draw_settings() noexcept { return t_draw_settings; }
+
+ScopedDrawSettings::ScopedDrawSettings(const SceneSettings* s) noexcept
+    : prev_(t_draw_settings) {
+    t_draw_settings = s;
+}
+
+ScopedDrawSettings::~ScopedDrawSettings() { t_draw_settings = prev_; }
+
+void snapshot_renderer_settings(SceneSettings& out) {
+    out.toggles = g_main_toggles;
+    std::copy(std::begin(dauntless_plating::g_params),
+              std::end(dauntless_plating::g_params), out.toggles.plating.begin());
+    out.decal_overrides = g_decal_overrides;
 }
 
 const ShadowLight& active_shadow_light() noexcept { return g_active_shadow_light; }

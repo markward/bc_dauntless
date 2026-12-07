@@ -5,6 +5,7 @@ add_executable(scenegraph_tests
     hull_damage_test.cc
     breach_events_test.cc
     render_space_test.cc
+    world_snapshot_test.cc
 )
 target_link_libraries(scenegraph_tests
     PRIVATE

@@ -29,6 +29,7 @@
 namespace scenegraph { class World; struct Camera; }
 
 namespace renderer {
+struct BridgeSettings;   // scene_settings.h
 
 class Pipeline;
 
@@ -195,6 +196,15 @@ public:
     /// texture animations on bridge materials. Host loop calls this
     /// once per tick with time.monotonic().
     void set_wall_time(double t) { wall_time_ = t; }
+
+    /// Apply the frame packet's bridge settings (render-thread spec 6.3):
+    /// alert scale and level, AO quality and tuning, the debug
+    /// view, the editor highlight, the probe origin and scales, the wall
+    /// time, the viewscreen model, off texture and brightness, and the PBR
+    /// switch -- each exactly as its setter below sets it. The draw calls it
+    /// once per frame before any bridge render, so main never writes the
+    /// pass these fields live in.
+    void apply_settings(const BridgeSettings& s);
 
     /// Bridge Lottie panels (spec 2026-10-28-bridge-lottie-panels-design.md
     /// §6-7): once per frame, BEFORE any render() of the frame (main view or

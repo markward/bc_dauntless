@@ -152,10 +152,22 @@ embed_shader(SHADER_SKYBOX_FS shaders/skybox.frag skybox_fs)
 embed_shader(SHADER_CLOAK_REFRACTION_VS shaders/cloak_refraction.vert cloak_refraction_vs)
 embed_shader(SHADER_CLOAK_REFRACTION_FS shaders/cloak_refraction.frag cloak_refraction_fs)
 
+# Thread roles + the main->render GPU resource queue (spec 2026-12-03-render-
+# thread-design §6.1, §6.4). Its own library because the assets library needs
+# both (Texture::id() asserts the render role; uploads and frees go through the
+# queue's hooks) and the renderer already depends on assets. No GL, no GLFW.
+add_library(render_threading STATIC
+    thread_role.cc
+    gpu_queue.cc
+)
+target_include_directories(render_threading PUBLIC include)
+target_compile_features(render_threading PUBLIC cxx_std_20)
+
 add_library(renderer STATIC
     asset_path.cc
     alpha_blend.cc
     window.cc
+    gl_context_lock.cc
     text_input.cc
     key_gate.cc
     gl_caps.cc
@@ -169,6 +181,7 @@ add_library(renderer STATIC
     pipeline.cc
     frame.cc
     frame_timer.cc
+    render_clock.cc
     hdr_msaa_target.cc
     hdr_target.cc
     cubemap_target.cc
@@ -280,7 +293,7 @@ else()
     set_source_files_properties(head_center.cc PROPERTIES
         COMPILE_OPTIONS "-ffp-contract=off;$<$<CONFIG:Debug>:-O2>")
 endif()
-target_link_libraries(renderer PUBLIC assets scenegraph voxel glad glfw glm)
+target_link_libraries(renderer PUBLIC render_threading assets scenegraph voxel glad glfw glm)
 # Bridge Lottie panels: BridgePass holds a lottie::PanelWorker (bridge_panels.h).
 target_link_libraries(renderer PUBLIC lottie)
 # Phase 5a: window.cc's DAUNTLESS_GL_MP_ENGINE experiment calls CGLEnable.

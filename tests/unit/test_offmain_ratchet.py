@@ -1181,7 +1181,7 @@ ALLOWLIST = {
     'point_make': PURE,
     'rock_debris_specs': PURE,
     'rock_strip_inward': PURE,
-    # RENDER (418)
+    # RENDER (419)
     '_debug_bridge_node_anim_active_count': RENDER,
     '_test_only_breach_events': RENDER,
     '_test_only_damage_decals': RENDER,
@@ -1596,6 +1596,7 @@ ALLOWLIST = {
     'tractor_beams_debug': RENDER,
     'volumetric_nebulae_enabled': RENDER,
     'volumetric_nebulae_set_enabled': RENDER,
+    'wait_for_render': RENDER,
     'warp_in_flash_advance': RENDER,
     'warp_in_flash_reset': RENDER,
     'warp_in_flash_set_params': RENDER,

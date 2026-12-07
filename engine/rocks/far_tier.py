@@ -23,7 +23,8 @@ Once the catalogue is pushed and the viewed set has rock content (belt or
 field sources, or a flagged catalogue rock), with the far tier on, every
 impostor atlas starts decoding on the far pass's worker threads
 (far_prefetch_atlases); each reconcile then uploads at most one finished
-atlas (far_pump_atlas_uploads(1)) until none is pending. Without this an
+atlas (far_pump_atlas_uploads(1), whose pending count is the one at the
+last frame(): it lags a frame, never early) until none is pending. Without this an
 atlas loaded on its rock's first draw, ~120 ms a rock in Debug, mostly PNG
 decode + dilate (perf-register P-11). A set with no rocks loads none. The
 warp preload does the same for a warp's destination.

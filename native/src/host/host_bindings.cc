@@ -97,6 +97,12 @@
 #include "k1_session_bindings.h"
 #include "kernel_bindings.h"
 #include "render_host_state.h"
+#include "host_globals.h"
+#include "frame_prepare.h"
+#include "packet_checksum.h"
+#include "publish.h"
+#include "publish_core.h"
+#include "render_mirror.h"
 #include "field_strength_bindings.h"
 #include "preprocessor_entry_bindings.h"
 #include "transform_bindings.h"
@@ -145,6 +151,10 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <renderer/window.h>
+#include <renderer/render_clock.h>
+#include <renderer/thread_role.h>
+#include <renderer/gpu_queue.h>
+#include <renderer/render_call.h>
 #include <renderer/text_input.h>
 #include <renderer/pipeline.h>
 #include <renderer/plating_damage.h>
@@ -281,10 +291,52 @@
 #include <functional>
 #include <vector>
 
-// Pending request_frame_png path; empty = none. Read and cleared in frame().
-static std::string g_frame_png_path;
+// Main's one-shot requests for the next packet (renderer::FrameRequests,
+// frame_packet.h): request_frame_png, nonfinite_probe_set_enabled,
+// set_swap_interval and request_bridge_probe_capture write it; build_packet
+// takes it (render-thread spec 6.3 "Requests").
+static renderer::FrameRequests g_frame_requests;
+// Bumped by far_set_catalogue; the packet carries it so the draw clears the
+// impostors it found unloadable when a new catalogue arrives.
+static std::uint64_t g_far_catalogue_serial = 0;
+// Main's record of the swap interval: the window's at init(), then whatever
+// set_swap_interval last asked for (the draw applies it from the packet).
+// swap_interval() and the profiler report read this, never the window.
+static int g_swap_interval = -1;
+// Test-only:
+// DAUNTLESS_RENDER_TEST_RESIZE_AT=<n>, read at init(), has publish grow the
+// window before the n-th frame's poll, standing in for an OS resize that
+// poll_events delivers while the render thread draws. 0 = off.
+static int g_test_resize_at = 0;
+static int g_publish_count = 0;
+// Test-only: DAUNTLESS_RENDER_TEST_WINDOW_OPS=<p>, read at init(), has
+// publish run the next op of a fixed cycle (grow, shrink, move, fullscreen
+// on, off, iconify, restore) every p publishes, before poll_events. 0 = off.
+// Headless skips fullscreen and iconify/restore. The period counter resets
+// each time it fires and the op index wraps at 7, so neither overflows.
+static int g_test_window_ops = 0;
+static int g_window_ops_tick = 0;
+static int g_window_ops_next = 0;
+static int g_window_ops_number = 0;        // op log counter, wraps
+static int g_window_ops_restore_wait = 0;  // publishes the restore op has waited
+static int g_window_ops_move_dir = 1;      // move alternates +/-
+static bool g_window_ops_start_fs = false; // fullscreen state at cycle start
+// Test-only: the most packets still
+// in flight on the render thread that any reset_frame_state() since init()
+// found when it began clearing state, after its drain. Must be 0;
+// frame_state_debug reports it. The most, not the last: shutdown resets
+// once the thread has stopped, which would hide an earlier reset's.
+static std::uint64_t g_render_in_flight_at_reset = 0;
+// Mirrors of the last retired draw that only this file reads (publish's
+// mirror_retired_draw): the opaque hull load and the planet surface-detail
+// target.
+static renderer::HullDrawStats g_opaque_hull_stats;
+static std::optional<scenegraph::InstanceId> g_planet_detail_target;
 
 namespace py = pybind11;
+
+// The globals frame_prepare.cc shares (host_globals.h), seen unqualified here.
+using namespace dauntless::host::globals;
 
 // Toggle for the HDR resolve pass. Defined in frame.cc (librenderer).
 // Forward-declared here (before the anonymous namespace) so frame() inside
@@ -369,10 +421,6 @@ namespace dauntless_ambient_gradient {
     void  set_enabled(bool);    // defined in frame.cc
 }
 
-namespace {
-
-std::unique_ptr<renderer::Window> g_window;
-}  // namespace
 // (Outside the anonymous namespace since Task 3 slice 3.12: the render feed
 // bindings read it, render_host_state.h.)
 scenegraph::World g_world;
@@ -382,11 +430,6 @@ namespace {
 // (without waiting) wherever g_world is reset, and an instance's job is
 // forgotten when it is destroyed.
 renderer::SeveranceJobs g_severance_jobs;
-// The floating render origin (VIEW-space, double). frame() subtracts it from
-// every Space-pass instance's double translation before narrowing to the
-// float matrix the passes read (World::resolve_render_space). Pushed from
-// Python via set_render_origin; (0,0,0) = render space IS view space.
-glm::dvec3 g_render_origin{0.0};
 
 // What to add to a point computed from `inst.world` (RENDER space) to put it
 // back in VIEW space: the origin that world was last resolved against, for a
@@ -398,39 +441,38 @@ glm::dvec3 view_offset_of(const scenegraph::Instance& inst) {
                                                 : glm::dvec3(0.0);
 }
 
-scenegraph::Camera g_camera;
-renderer::Lighting g_lighting;
+renderer::Lighting& g_lighting = g_settings.lighting;
 // Separate lighting state for the bridge pass. Populated by the Python
 // host loop via set_bridge_lighting() each tick, mirroring the space
 // pass's set_lighting() flow. Decoupled because the bridge interior's
 // ambient is authored on its own SetClass and is typically much
 // brighter than the space scene's.
-renderer::Lighting g_bridge_lighting;
+renderer::Lighting& g_bridge_lighting = g_settings.bridge_lighting;
 // Ambient multiplier for the bridge INTERIOR only: the alert-level scale
 // (engine/bridge_lighting.py -- green x1.5, yellow/red x1.0). Applied
 // where the main bridge pass renders, never to the comm-set RTT feed — the
 // viewscreen shows another ship's room, whose lighting must not follow our
 // alert level.
-float g_bridge_ambient_scale = 1.0f;
+float& g_bridge_ambient_scale = g_settings.bridge.alert_ambient_scale;
 // Player alert level (0 green, 1 yellow, 2 red) choosing the bridge's
 // emissive sibling-map variant (BridgePass::set_alert_level). Per-frame
 // state like g_bridge_ambient_scale: pushed every frame by host_loop, reset
 // to green by reset_frame_state() (init and shutdown).
-int g_bridge_alert_level = 0;
+int& g_bridge_alert_level = g_settings.bridge.alert_level;
 // Bridge AO quality preset (Low/Medium/High), set via set_bridge_quality().
 // Applied to g_bridge_pass's AO settings both where it is constructed and on
 // every set_bridge_quality() call, so a quality change takes effect even
 // mid-mission without waiting for the next init().
-renderer::BridgeQuality g_bridge_quality = renderer::kDefaultBridgeQuality;
+renderer::BridgeQuality& g_bridge_quality = g_settings.bridge.quality;
 // Bridge AO kernel look, from the developer dials (engine/bridge_ao_dials.py)
 // via set_bridge_ao_tuning(). Applied where g_bridge_pass is constructed and
 // on every call. Session-wide like the dials themselves: init() keeps it.
-renderer::BridgeAoTuning g_bridge_ao_tuning;
+renderer::BridgeAoTuning& g_bridge_ao_tuning = g_settings.bridge.ao_tuning;
 // Developer Options -> Lighting tab "Bridge Debug View" (see
 // renderer::BridgeDebugView). set_bridge_debug_view is a no-op without
 // --developer, so this stays 0 (Off) in production regardless of what
 // Python sends.
-int g_bridge_debug_view = 0;
+int& g_bridge_debug_view = g_settings.bridge.debug_view;
 // Developer-only bridge editor selection tint (set_bridge_highlight). Held
 // here, not only on the pass, so it survives the pass being (re)created and
 // is readable headless (bridge_highlight()). model 0 = none.
@@ -449,118 +491,84 @@ struct BridgeProbeSettings {
 };
 BridgeProbeSettings g_bridge_probe;
 std::vector<renderer::Backdrop> g_backdrops;
-bool g_sky_dirty = true;            // cubemap needs (re)baking
-bool g_sky_last_procedural = false; // procedural-toggle state at the last frame
-std::unique_ptr<renderer::BackdropPass> g_backdrop_pass;
+bool& g_sky_dirty = g_render_ctx.sky_dirty;   // cubemap needs (re)baking (render-owned)
+bool& g_sky_last_procedural = g_render_ctx.sky_last_procedural;
+std::unique_ptr<renderer::BackdropPass>& g_backdrop_pass = g_render_ctx.backdrop_pass;
 std::vector<renderer::SunDescriptor> g_suns;
 std::vector<glm::vec4> g_dust_planets;   // xyz = world pos, w = radius
-float g_dust_profile = 0.0f;   // radial-profile `dust` column at the camera, 0-1
-std::unique_ptr<renderer::SunPass> g_sun_pass;
+float& g_dust_profile = g_settings.dust_profile;   // radial-profile `dust` column at the camera, 0-1
+std::unique_ptr<renderer::SunPass>& g_sun_pass = g_render_ctx.sun_pass;
 // Planet atmosphere shells (docs/superpowers/specs/2026-10-07-planet-atmosphere-design.md §5).
-std::unique_ptr<renderer::AtmospherePass> g_atmosphere_pass;
+std::unique_ptr<renderer::AtmospherePass>& g_atmosphere_pass = g_render_ctx.atmosphere_pass;
 // Planet surface detail (spec 2026-10-08 §5.5): one target planet's clipmap,
 // baked once per frame from g_camera; sampled by every space render.
-std::unique_ptr<renderer::planet_detail::PlanetDetailPass> g_planet_detail;
-std::unique_ptr<renderer::DustPass> g_dust_pass;
+std::unique_ptr<renderer::planet_detail::PlanetDetailPass>& g_planet_detail = g_render_ctx.planet_detail;
+std::unique_ptr<renderer::DustPass>& g_dust_pass = g_render_ctx.dust_pass;
 // Minor rocks (docs/superpowers/specs/2026-10-01-minor-rocks-design.md). The
-// field is pure CPU state stepped in frame()'s xform_sync block; the pass owns
+// field is pure CPU state stepped in prepare_frame()'s xform_sync block; the pass owns
 // GL (VAOs, instance buffer) and lives with the context like the other passes.
-renderer::minors::MinorField g_minor_field;
-std::unique_ptr<renderer::MinorPass> g_minor_pass;
-bool g_minors_enabled = true;
-std::optional<scenegraph::InstanceId> g_minor_player;
-// What the last frame actually drew, summed over every target that drew
-// minors (main view, or the bridge viewscreen RTT). Zeroed each frame.
-int g_minor_draw_calls = 0;
-int g_minor_drawn = 0;
+std::unique_ptr<renderer::MinorPass>& g_minor_pass = g_render_ctx.minor_pass;
 // Reused per-target bins: each drawn target re-bins the field against its own
 // camera and height (MinorField::build_bins), never the step's g_camera bins.
-std::vector<renderer::minors::Bin> g_minor_target_bins;
-// Model-space hull AABB per model handle, for the player's contact box.
-// compute_model_aabb walks every vertex, so it runs once per handle; cleared
-// with the handles (reset_frame_state) because handles are reissued.
-std::unordered_map<std::uint64_t, renderer::Aabb> g_minor_player_aabbs;
+std::vector<renderer::minors::Bin>& g_minor_target_bins = g_render_ctx.minor_target_bins;
 // Far tier (docs/superpowers/specs/2026-10-01-far-tier-design.md). The field
 // is pure CPU state, built per DRAWN camera in render_space_geometry (main
 // view or viewscreen RTT); the pass owns GL (atlases, VAOs) like g_minor_pass.
-renderer::far::FarField g_far_field;
-std::unique_ptr<renderer::FarPass> g_far_pass;
+std::unique_ptr<renderer::FarPass>& g_far_pass = g_render_ctx.far_pass;
 // Atlas paths by catalogue index (far_set_catalogue). Like the FarField's
 // catalogue they outlive a session -- not mission content -- and init() hands
 // them to each new FarPass, so a catalogue pushed with the host down draws.
 std::vector<std::pair<std::string, std::string>> g_far_atlas_paths;
-bool g_far_enabled = true;
 // Rock-field puffs: soft lit billboards placed by the field density,
 // drawn in the MSAA pass after every opaque writer.
-bool g_rock_puffs_enabled = true;
+bool& g_rock_puffs_enabled = g_settings.rock_puffs_enabled;
 renderer::rockfield::PuffField g_puff_field;
-int g_rock_puffs_drawn = 0;
 // Rock-field speck band (2026-10-04): the near
 // band's large rocks past their billboard edge as GPU-faded specks.
-bool g_rock_specks_enabled = true;
-renderer::rockfield::SpeckBand g_speck_band;
 // The SpeckBand::version() last uploaded: a swap or a clear() moves the
 // band's version, so a cleared band uploads (and draws) nothing at once.
-std::uint64_t g_speck_uploaded_version = 0;
-int g_rock_specks_drawn = 0;        // instances submitted (GPU culls/fades them)
+std::uint64_t& g_speck_uploaded_version = g_render_ctx.speck_uploaded_version;
 // The last camera's build; reused across cameras so the vectors keep their
 // capacity. Its specks and g_minor_specks draw in ONE render_specks call.
-renderer::far::FarOutput g_far_out;
-std::vector<renderer::SpeckGpu> g_minor_specks;
-std::vector<renderer::SpeckGpu> g_far_speck_staging;
+renderer::far::FarOutput& g_far_out = g_render_ctx.far_out;
+std::vector<renderer::SpeckGpu>& g_minor_specks = g_render_ctx.minor_specks;
+std::vector<renderer::SpeckGpu>& g_far_speck_staging = g_render_ctx.far_speck_staging;
 // Instance keys currently flagged (far_set_rocks): an instance unflagged, or
 // every one when the tier is disabled/cleared, gets far_fade written back to 0
 // so a stale fade can never hide its mesh.
 std::vector<std::uint64_t> g_far_flagged_keys;
-// What the last frame built and drew, summed over its drawn cameras.
-int g_far_impostors = 0;
-int g_far_specks = 0;
-int g_far_draw_calls = 0;
 // The last frame's shadow-caster load (frame profiler `hulls:` line); the
 // opaque half lives on g_submitter (opaque_stats), reset beside this.
-renderer::HullDrawStats g_shadow_hull_stats;
 // Rock fields near band (docs/superpowers/specs/2026-10-02-rock-fields-design.md).
-// Pure CPU state streamed + stepped in frame()'s xform_sync block around the
+// Pure CPU state streamed + stepped in prepare_frame()'s xform_sync block around the
 // player (or the main camera), built per DRAWN camera in render_space_geometry
 // and drawn through g_minor_pass (meshes) and g_far_pass (billboards). Gated
 // on g_far_enabled with the rest of the far tier.
-renderer::rockfield::NearField g_near_field;
-renderer::rockfield::NearOutput g_near_out;
+renderer::rockfield::NearOutput& g_near_out = g_near_out_main;
 // What NearField was last handed (far_set_catalogue), and each list slot's
 // fragment (lod0/lod1 handles + bound) for the near FragmentLookup. Model
 // handles die with the session, so reset_frame_state empties all three.
 renderer::rockfield::NearCatalogue g_near_catalogue;
 std::vector<renderer::minors::Fragment> g_near_small_frags;
 std::vector<renderer::minors::Fragment> g_near_large_frags;
-// > 0: the player's LARGE-rock contact box half extents x this (shields up).
-float g_near_shield_inflate = 0.0f;
-// The near band's own contact player (rockfield_set_player, pushed every
-// frame by far_tier.reconcile). Its own, not the minors' g_minor_player:
-// that one is pushed only while Minor Rocks is on and has a catalogue, and
-// scenery collisions must not hang off the minors toggle.
-std::optional<scenegraph::InstanceId> g_near_player;
-// What the last frame built, summed over its drawn cameras.
-int g_near_meshes = 0;
-int g_near_billboards = 0;   // solid/dithered + translucent
-int g_near_fading = 0;       // translucent (rock fade): drawn in rock.fade.draw
 std::vector<renderer::NebulaVolume> g_nebulae;
 std::vector<renderer::NebulaWakePoint> g_nebula_wake;   // world pos, faded strength, pod size
-std::unique_ptr<renderer::NebulaPass> g_nebula_pass;
-std::unique_ptr<renderer::NebulaVolumetricPass> g_nebula_volumetric_pass;
+std::unique_ptr<renderer::NebulaPass>& g_nebula_pass = g_render_ctx.nebula_pass;
+std::unique_ptr<renderer::NebulaVolumetricPass>& g_nebula_volumetric_pass = g_render_ctx.nebula_volumetric_pass;
 // System-scale nebula (star-centred atmosphere). On in production: frame()
 // runs it whenever Volumetric Nebulae is on and a profile is pushed.
-std::unique_ptr<renderer::SystemNebulaPass> g_system_nebula_pass;
+std::unique_ptr<renderer::SystemNebulaPass>& g_system_nebula_pass = g_render_ctx.system_nebula_pass;
 std::vector<renderer::GodrayFlash> g_nebula_godrays;
-std::unique_ptr<renderer::NebulaGodrayPass> g_nebula_godray_pass;
-std::unique_ptr<renderer::ShieldPass> g_shield_pass;
+std::unique_ptr<renderer::NebulaGodrayPass>& g_nebula_godray_pass = g_render_ctx.nebula_godray_pass;
+std::unique_ptr<renderer::ShieldPass>& g_shield_pass = g_render_ctx.shield_pass;
 std::vector<renderer::LensFlareDescriptor> g_lens_flares;
-std::unique_ptr<renderer::LensFlarePass>   g_lens_flare_pass;
+std::unique_ptr<renderer::LensFlarePass>& g_lens_flare_pass = g_render_ctx.lens_flare_pass;
 }  // namespace
 // (Outside the anonymous namespace since Task 3 slice 3.1: the kernel
 // bindings write these feeds, render_host_state.h.)
 std::vector<renderer::TorpedoDescriptor>   g_torpedoes;
 namespace {
-std::unique_ptr<renderer::TorpedoPass>     g_torpedo_pass;
+std::unique_ptr<renderer::TorpedoPass>& g_torpedo_pass = g_render_ctx.torpedo_pass;
 }  // namespace
 // (Outside the anonymous namespace since Task 3 slice 3.1: the kernel
 // bindings write these feeds, render_host_state.h.)
@@ -580,26 +588,26 @@ std::vector<renderer::DynamicLightDescriptor> g_explosion_lights_pending;
 bool g_torpedo_lights_ready = false;
 namespace {
 std::vector<renderer::ShockwaveDescriptor> g_shockwaves;
-std::unique_ptr<renderer::ShockwavePass>   g_shockwave_pass;
+std::unique_ptr<renderer::ShockwavePass>& g_shockwave_pass = g_render_ctx.shockwave_pass;
 // Warp-in flashes (warp-in spec 6.3): full-replace per-frame list and the
 // "warp in" dial look, both pushed by host_loop every frame.
 std::vector<renderer::WarpInFlashDescriptor> g_warp_in_flashes;
-renderer::WarpInFlashParams                  g_warp_in_flash_params;
-std::unique_ptr<renderer::WarpInFlashPass>   g_warp_in_flash_pass;
+renderer::WarpInFlashParams&                 g_warp_in_flash_params = g_settings.warp_in_flash_params;
+std::unique_ptr<renderer::WarpInFlashPass>& g_warp_in_flash_pass = g_render_ctx.warp_in_flash_pass;
 std::vector<renderer::HitVfxDescriptor>    g_hit_vfx;
-std::unique_ptr<renderer::HitVfxPass>      g_hit_vfx_pass;
+std::unique_ptr<renderer::HitVfxPass>& g_hit_vfx_pass = g_render_ctx.hit_vfx_pass;
 std::vector<renderer::HullDischarge>       g_hull_discharges;
-std::unique_ptr<renderer::HullDischargePass> g_hull_discharge_pass;
+std::unique_ptr<renderer::HullDischargePass>& g_hull_discharge_pass = g_render_ctx.hull_discharge_pass;
 
 // Ship running lights (running-lights spec §4.4). The store is per-instance
 // and Python-fed at spawn; levels arrive every frame.
 renderer::RunningLightStore                  g_running_lights;
-renderer::RunningLightDials                  g_running_light_dials;
-bool                                         g_running_lights_enabled = true;
-std::unique_ptr<renderer::RunningLightPass>  g_running_light_pass;
-std::unique_ptr<renderer::NebulaWakePass> g_nebula_wake_pass;
+renderer::RunningLightDials&                 g_running_light_dials = g_settings.running_light_dials;
+bool&                                        g_running_lights_enabled = g_settings.running_lights_enabled;
+std::unique_ptr<renderer::RunningLightPass>& g_running_light_pass = g_render_ctx.running_light_pass;
+std::unique_ptr<renderer::NebulaWakePass>& g_nebula_wake_pass = g_render_ctx.nebula_wake_pass;
 std::vector<renderer::ParticleEmitterDescriptor> g_particle_emitters;
-std::unique_ptr<renderer::ParticlePass>          g_particle_pass;
+std::unique_ptr<renderer::ParticlePass>& g_particle_pass = g_render_ctx.particle_pass;
 }  // namespace
 // (Outside the anonymous namespace since Task 3 slice 3.1: the kernel
 // bindings write these feeds, render_host_state.h.)
@@ -609,21 +617,21 @@ std::vector<renderer::PhaserBeamDescriptor> g_phaser_beams;
 std::vector<renderer::PhaserBeamDescriptor> g_tractor_beams;
 namespace {
 std::vector<renderer::PhaserBeamDescriptor> g_spv_overlay_beams;
-std::unique_ptr<renderer::PhaserPass>      g_phaser_pass;
-renderer::HologramShip                       g_hologram_ship;
-std::unique_ptr<renderer::HologramPass>      g_hologram_pass;
+std::unique_ptr<renderer::PhaserPass>& g_phaser_pass = g_render_ctx.phaser_pass;
+renderer::HologramShip&                      g_hologram_ship = g_settings.hologram_ship;
+std::unique_ptr<renderer::HologramPass>& g_hologram_pass = g_render_ctx.hologram_pass;
 // Cloaking ships drawn as refractive shells this frame (set each frame from
 // Python via set_cloak_ships). The pass bends + chromatically disperses the
 // scene behind each hull; empty list → zero GL work.
 std::vector<renderer::CloakShipDescriptor>   g_cloak_ships;
-std::unique_ptr<renderer::CloakRefractionPass> g_cloak_pass;
+std::unique_ptr<renderer::CloakRefractionPass>& g_cloak_pass = g_render_ctx.cloak_pass;
 // Shared static hull fill cache: each hull's ORIGINAL fill volume (its
 // _vox.nif) as a GL_R8 3D texture, built once per hull source path. Read by
 // the hull interior pass (the left-the-ship test behind a plating cut). Owns
 // GL textures; lives/dies with the GL context.
-std::unique_ptr<renderer::HullFillCache>     g_fill_cache;
+std::unique_ptr<renderer::HullFillCache>& g_fill_cache = g_render_ctx.fill_cache;
 std::vector<renderer::SubsystemPin>          g_subsystem_pins;
-std::unique_ptr<renderer::SubsystemPinPass>  g_subsystem_pin_pass;
+std::unique_ptr<renderer::SubsystemPinPass>& g_subsystem_pin_pass = g_render_ctx.subsystem_pin_pass;
 // Developer debug overlay (Ship Property Viewer "Glow Regions" toggle):
 // world-space wireframe cylinders set each frame from Python. Empty list →
 // zero GL work; only rendered in viewer_mode.
@@ -631,108 +639,76 @@ std::vector<renderer::DebugCylinder>         g_debug_cylinders;
 std::vector<renderer::DebugBox>              g_debug_boxes;
 std::vector<renderer::DebugSphere>           g_debug_spheres;
 std::vector<renderer::DebugCone>             g_debug_cones;
-std::unique_ptr<renderer::DebugVolumePass>   g_debug_volume_pass;
+std::unique_ptr<renderer::DebugVolumePass>& g_debug_volume_pass = g_render_ctx.debug_volume_pass;
 // Ship Property Viewer transform gizmo: three coloured arrows set each frame
 // from Python. length == 0 -> hidden (production frames never touch it, so
 // the render path stays byte-identical when unset).
-renderer::GizmoPass::Gizmo                   g_transform_gizmo;
-std::unique_ptr<renderer::GizmoPass>         g_gizmo_pass;
-renderer::TargetReticle                      g_target_reticle;
-std::unique_ptr<renderer::TargetReticlePass> g_target_reticle_pass;
+renderer::GizmoPass::Gizmo&                  g_transform_gizmo = g_settings.transform_gizmo;
+std::unique_ptr<renderer::GizmoPass>& g_gizmo_pass = g_render_ctx.gizmo_pass;
+renderer::TargetReticle&                     g_target_reticle = g_settings.target_reticle;
+std::unique_ptr<renderer::TargetReticlePass>& g_target_reticle_pass = g_render_ctx.target_reticle_pass;
 // Helm -> Set Course star map. Drawn into a scissored sub-rect of FBO 0 after
 // the post chain resolves and before ui_cef::composite(), so the map is not
 // tonemapped and the CEF modal chrome lands on top of it. It has its OWN
 // camera (an orbit rig anchored on the player's system, driven from
 // engine/ui/star_map.py) -- g_camera is the gameplay camera and is still
 // rendering the live scene around the modal.
-renderer::StarMapScene                       g_starmap_scene;
-scenegraph::Camera                           g_starmap_camera;
-std::unique_ptr<renderer::StarMapPass>       g_starmap_pass;
-// "Hologram-only" frame mode: when on (set by the Ship Property Viewer while
-// open), frame() clears to g_hologram_bg and skips both the space scene and the
-// bridge pass, drawing only the hologram + subsystem pins.
-bool      g_hologram_only_mode = false;
-glm::vec3 g_hologram_bg{0.0f, 0.0f, 0.0f};
+renderer::StarMapScene&                      g_starmap_scene = g_settings.starmap_scene;
+scenegraph::Camera&                          g_starmap_camera = g_settings.starmap_camera;
+std::unique_ptr<renderer::StarMapPass>& g_starmap_pass = g_render_ctx.starmap_pass;
+glm::vec3& g_hologram_bg = g_settings.hologram_bg;
 // Ship Property Viewer render mode: when true, the inspected ship is drawn with
 // its real hull textures (full opaque lighting) instead of the Fresnel
 // hologram. Default false = hologram. Only consulted while g_hologram_ship is
 // active (i.e. the viewer is open).
-bool      g_spv_hull_mode = false;
-std::unique_ptr<renderer::BridgePass>      g_bridge_pass;
-std::unique_ptr<renderer::HdrTarget>       g_hdr_target;
+bool&     g_spv_hull_mode = g_settings.spv_hull_mode;
+std::unique_ptr<renderer::HdrTarget>& g_hdr_target = g_render_ctx.hdr_target;
 // Multisample target for the opaque space pass. Constructed unconditionally
 // but allocates NO GL objects until resize() is called with samples >= 2,
 // which only happens when the player has actually selected an MSAA mode.
-std::unique_ptr<renderer::HdrMsaaTarget>   g_msaa_target;
-std::unique_ptr<renderer::HdrTarget>       g_viewscreen_hdr;
-std::unique_ptr<renderer::BloomPass>       g_bloom_pass;
+std::unique_ptr<renderer::HdrMsaaTarget>& g_msaa_target = g_render_ctx.msaa_target;
+std::unique_ptr<renderer::HdrTarget>& g_viewscreen_hdr = g_render_ctx.viewscreen_hdr;
+std::unique_ptr<renderer::BloomPass>& g_bloom_pass = g_render_ctx.bloom_pass;
 // Developer-only NaN/Inf detector for the HDR target. Off by default even under
 // --developer: it inspects every texel and does a synchronous readback.
-std::unique_ptr<renderer::NonfiniteProbe>  g_nonfinite_probe;
-// opaque.frag's u_nan_debug cause codes, index == code. Keep in lockstep with
-// the if/else chain at the end of that shader's main().
-const char* const kNanCauseNames[] = {
-    "none",
-    "n (normalize(v_normal_ws) - zero/degenerate vertex normal)",     //  1
-    "V (view vector - camera at the fragment)",                       //  2
-    "sun_sf (sun_shadow_factor)",                                     //  3
-    "lit_dir (directional diffuse)",                                  //  4
-    "spec_acc (specular - normalize(L+V) with L == -V)",              //  5
-    "lit_dyn (dynamic lights - cone 0/0, or att*nl*Inf)",             //  6
-    "n_body (body-frame normal)",                                     //  7
-    "base.rgb (base colour texture)",                                 //  8
-    "decal_emissive (damage-decal ember / heat-glow)",                //  9
-    "glow_flicker (decal glow flicker)",                              // 10
-    "lit (combined diffuse, post-decal soot mix)",                    // 11
-    "spec (specular * specular map)",                                 // 12
-    "rim (Fresnel rim)",                                              // 13
-    "nac/region_gain (glow_region_mult)",                             // 14
-    "glow_rgb (hue_rotate of the glow map)",                          // 15
-    "self_illum (self illumination)",                                 // 16
-    "final_color (finite inputs, non-finite result)",                 // 17
-};
-bool        g_nfprobe_enabled   = false;
-std::string g_nfprobe_dump_dir;              // absolute; empty = no PNG dumps
-int         g_nfprobe_max_dumps = 8;         // cap so a steady source can't fill the disk
+std::unique_ptr<renderer::NonfiniteProbe>& g_nonfinite_probe = g_render_ctx.nonfinite_probe;
+bool&       g_nfprobe_enabled   = g_settings.nfprobe_enabled;
+std::string& g_nfprobe_dump_dir = g_settings.nfprobe_dump_dir;   // absolute; empty = no PNG dumps
+int&        g_nfprobe_max_dumps = g_settings.nfprobe_max_dumps;   // cap so a steady source can't fill the disk
 int         g_nfprobe_dumps     = 0;
 long long   g_nfprobe_frames    = 0;         // frames probed
 long long   g_nfprobe_hits      = 0;         // frames holding a non-finite texel
-bool        g_nfprobe_dump_pending = false;  // set at probe time, serviced pre-swap
 std::vector<std::pair<int, int>> g_nfprobe_last_cells;  // grid coords, bottom-left origin
-std::unique_ptr<renderer::LensFlareHdrPass> g_lens_flare_hdr_pass;  // image-based screen-space flare
-std::unique_ptr<renderer::ResolvePass>     g_resolve_pass;
-std::unique_ptr<renderer::LdrTarget>       g_ldr_target;
-std::unique_ptr<renderer::LdrTarget>       g_ldr_target2;   // SMAA→filmic intermediate
-std::unique_ptr<renderer::FilmicPass>      g_filmic_pass;
-std::unique_ptr<renderer::SmaaPass>        g_smaa_pass;
-std::unique_ptr<renderer::MotionBlurPass>  g_motion_blur_pass;
-std::unique_ptr<renderer::DofPass>    g_dof_pass;
-std::unique_ptr<renderer::HdrTarget>  g_dof_target;
-glm::mat4 g_prev_viewproj = glm::mat4(1.0f);   // previous exterior frame proj*view
-glm::dvec3 g_prev_viewproj_origin{0.0};       // the render origin g_prev_viewproj was in
-bool      g_have_prev_viewproj = false;         // false until first exterior frame
-// Motion blur is normalised to this frame rate. At or above it the shutter
-// scale is 1.0 and the blur is exactly as tuned; below it the blur shrinks in
-// proportion, instead of growing because the frame took longer.
-constexpr double kMotionBlurRefDt = 1.0 / 60.0;
+std::unique_ptr<renderer::LensFlareHdrPass>& g_lens_flare_hdr_pass = g_render_ctx.lens_flare_hdr_pass;  // image-based screen-space flare
+std::unique_ptr<renderer::ResolvePass>& g_resolve_pass = g_render_ctx.resolve_pass;
+std::unique_ptr<renderer::LdrTarget>& g_ldr_target = g_render_ctx.ldr_target;
+std::unique_ptr<renderer::LdrTarget>& g_ldr_target2 = g_render_ctx.ldr_target2;   // SMAA→filmic intermediate
+std::unique_ptr<renderer::FilmicPass>& g_filmic_pass = g_render_ctx.filmic_pass;
+std::unique_ptr<renderer::SmaaPass>& g_smaa_pass = g_render_ctx.smaa_pass;
+std::unique_ptr<renderer::MotionBlurPass>& g_motion_blur_pass = g_render_ctx.motion_blur_pass;
+std::unique_ptr<renderer::DofPass>& g_dof_pass = g_render_ctx.dof_pass;
+std::unique_ptr<renderer::HdrTarget>& g_dof_target = g_render_ctx.dof_target;
+glm::mat4& g_prev_viewproj = g_render_ctx.prev_viewproj;   // previous exterior frame proj*view
+glm::dvec3& g_prev_viewproj_origin = g_render_ctx.prev_viewproj_origin;
+bool&     g_have_prev_viewproj = g_render_ctx.have_prev_viewproj;   // false until first exterior frame
 // Sun shadow map: depth-only caster FBO rendered once per frame from the sun's
 // POV (see frame()), shared by the main view and the viewscreen RTT. Owned here
 // so its GL handles are released in shutdown() while the context is current.
-std::unique_ptr<renderer::ShadowMapTarget> g_shadow_target;
-bool g_smaa_enabled = true;   // post-process SMAA 1x; default on. Set by smaa_set_enabled.
+std::unique_ptr<renderer::ShadowMapTarget>& g_shadow_target = g_render_ctx.shadow_target;
+bool& g_smaa_enabled = g_settings.smaa_enabled;   // post-process SMAA 1x; default on. Set by smaa_set_enabled.
 // Requested MSAA sample count for the opaque space pass. 0 == off, which is
 // the stock path: no multisample target is allocated and no blit occurs.
 // Set by msaa_set_samples; clamped against GL_MAX_SAMPLES at apply time.
-int g_msaa_samples = 0;
-double g_prev_frame_time_seconds = 0.0;
-float g_decal_game_time = 0.0f;  // game-time secs for decal ember; set by damage_decals_tick
+int& g_msaa_samples = g_settings.msaa_samples;
+// GL_MAX_SAMPLES, read once by init() with the context current
+// (query_gl_caps) so msaa_max_samples answers main without a GL call
+// (render-thread spec §4). 0 with no host.
+int g_gl_max_samples = 0;
 
 // Bridge pass state. Camera is set from Python via set_bridge_camera each
 // tick when bridge mode is active. The pass renders after the dust pass;
 // see frame().
 scenegraph::Camera g_bridge_camera;
-bool g_bridge_pass_enabled = false;
-bool g_viewscreen_enabled = false;
 
 // The viewscreen render-to-texture feed (16:9) is sized each frame to the
 // viewscreen mesh's on-screen pixel height (renderer/viewscreen_rtt_size.h),
@@ -742,40 +718,34 @@ bool g_viewscreen_enabled = false;
 renderer::viewscreen_rtt::Sizer g_viewscreen_rtt_sizer;
 std::optional<std::pair<unsigned long long, renderer::Aabb>> g_viewscreen_aabb;
 
-// Active comm source: when set, frame() renders this comm set from the given
-// camera into the viewscreen RTT instead of the forward space feed.
-struct CommSource { bool active = false; std::uint32_t set_id = 0; scenegraph::Camera cam; };
-CommSource g_comm_source;
-
 // Active scene source: when set (and no comm source is active), frame() renders
 // the main exterior scene from this camera into the viewscreen RTT instead of
 // the fixed forward g_camera feed. Drives ViewscreenZoomTarget (host_loop
 // _viewscreen_scene_feed). active == false → byte-identical forward feed.
-struct SceneSource { bool active = false; scenegraph::Camera cam; };
-SceneSource g_scene_source;
+using SceneSource = renderer::ViewscreenScene;
+SceneSource& g_scene_source = g_settings.scene_source;
 
 // The viewscreen feed's target (set_viewscreen_target_instance, pushed every
 // frame by host_loop): on the viewscreen render only this hull gets decks and
 // rooms behind its holes (renderer/hull_interior_policy.h). nullopt = none.
-std::optional<scenegraph::InstanceId> g_viewscreen_target;
+std::optional<scenegraph::InstanceId>& g_viewscreen_target = g_settings.viewscreen_target;
 
 // Rooms near distance (InteriorPolicy::near_gu) for the main view: the
 // policy is rebuilt per render from this. Only Developer Options -> "Hull
 // damage" writes it (set_interior_near_gu); production keeps the default.
-float g_interior_near_gu = renderer::InteriorPolicy{}.near_gu;
+float& g_interior_near_gu = g_settings.interior_near_gu;
 
 // Viewscreen static/"snow" overlay: composited over the viewscreen RTT after
 // the feed (comm or forward) is rendered. on/intensity are pushed per frame by
 // host_loop (intensity = SDK fMin/fMax flicker); textures come from the
 // "View Screen Static" icon group paths resolved in Python.
-struct ViewscreenStatic { bool on = false; float intensity = 0.0f; };
-ViewscreenStatic g_viewscreen_static;
-std::unique_ptr<renderer::ViewscreenStaticPass> g_viewscreen_static_pass;
+renderer::ViewscreenStatic& g_viewscreen_static = g_settings.viewscreen_static;
+std::unique_ptr<renderer::ViewscreenStaticPass>& g_viewscreen_static_pass = g_render_ctx.viewscreen_static_pass;
 
 // Target name / range bands drawn INTO the viewscreen RTT on the scene (target)
 // feed only. Pushed per frame by host_loop; font loaded once at init.
-renderer::ViewscreenBars g_viewscreen_bars;
-std::unique_ptr<renderer::ViewscreenBarsPass> g_viewscreen_bars_pass;
+renderer::ViewscreenBars& g_viewscreen_bars = g_settings.viewscreen_bars;
+std::unique_ptr<renderer::ViewscreenBarsPass>& g_viewscreen_bars_pass = g_render_ctx.viewscreen_bars_pass;
 
 struct LoadedModel {
     std::filesystem::path nif_path;
@@ -799,19 +769,11 @@ struct LoadedModel {
 
 std::unique_ptr<assets::AssetCache> g_cache;
 // Hull-decal mask textures for set_instance_decals overrides, loaded once per
-// path. Owns GL textures: cleared in shutdown() while the context is current
-// (after every override that borrows its ids is dropped), and again in init().
+// path. Owns GL textures (uploads queued, deletes deferred through the GPU
+// queue): cleared in shutdown() after every override that names them is
+// dropped and before the queue's final drain, and again in init().
 assets::DecalMaskCache g_decal_mask_cache;
 std::vector<LoadedModel> g_loaded_models;  // index = our public ModelHandle - 1
-
-// Bridge-node animation store: the active non-skinned node clips (doors, chairs).
-// A SET per instance, merged on sample — doors and chairs animate the same bridge
-// node hierarchy and BC never arbitrates between them.
-renderer::BridgeNodeAnimStore g_bridge_node_anims;
-
-// The store is keyed by InstanceId::index (it must not depend on scenegraph, so it
-// stays GL-free and unit-testable). World lookups need the full id, so keep it here.
-std::unordered_map<std::uint32_t, scenegraph::InstanceId> g_bridge_node_ids;
 
 // get_instance_head_center's memo. Keyed by model handle, which init() and
 // shutdown() reissue, so both clear it beside g_loaded_models.
@@ -819,10 +781,71 @@ renderer::HeadCenterCache g_head_center_cache;
 
 // Resolve a model handle to its loaded asset (or nullptr). File-scope so both
 // frame()'s draw lookup and the get_instance_bounds binding share one path.
-const assets::Model* resolve_model(scenegraph::ModelHandle h) {
+}  // namespace
+// Outside the anonymous namespace: prepare_frame (frame_prepare.cc) resolves
+// models through it. Declared in host_globals.h.
+const assets::Model* dauntless::host::globals::resolve_model(scenegraph::ModelHandle h) {
     if (h == 0 || h > g_loaded_models.size()) return nullptr;
     return g_loaded_models[h - 1].handle.get();
 }
+// Declared in host_globals.h; build_packet's inputs (publish.cc).
+dauntless::host::PacketSources dauntless::host::globals::packet_sources() {
+    return dauntless::host::PacketSources{
+        .world = g_world,
+        // The storage resolve_model reads, by shared ownership.
+        .model_of = [](scenegraph::ModelHandle h) -> std::shared_ptr<const assets::Model> {
+            if (h == 0 || h > g_loaded_models.size()) return nullptr;
+            return g_loaded_models[h - 1].handle;
+        },
+        .camera = g_camera,
+        .bridge_camera = g_bridge_camera,
+        .dof = dauntless_dof::params(),
+        .suns = g_suns,
+        .dust_planets = g_dust_planets,
+        .nebulae = g_nebulae,
+        .nebula_wake = g_nebula_wake,
+        .nebula_godrays = g_nebula_godrays,
+        .hull_discharges = g_hull_discharges,
+        .lens_flares = g_lens_flares,
+        .backdrops = g_backdrops,
+        .dynamic_lights = g_dynamic_lights,
+        .particle_emitters = g_particle_emitters,
+        .torpedoes = g_torpedoes,
+        .phaser_beams = g_phaser_beams,
+        .tractor_beams = g_tractor_beams,
+        .shockwaves = g_shockwaves,
+        .warp_in_flashes = g_warp_in_flashes,
+        .hit_vfx = g_hit_vfx,
+        .cloak_ships = g_cloak_ships,
+        .running_lights = g_running_lights,
+        .spv_overlay_beams = g_spv_overlay_beams,
+        .subsystem_pins = g_subsystem_pins,
+        .debug_cylinders = g_debug_cylinders,
+        .debug_boxes = g_debug_boxes,
+        .debug_spheres = g_debug_spheres,
+        .debug_cones = g_debug_cones,
+        .settings = g_settings,
+        .shields = g_shield_registry,
+        .minor_field = g_minor_field,
+        .far_field = g_far_field,
+        .near_field = g_near_field,
+        .speck_band = g_speck_band,
+        .puff_field = g_puff_field,
+        .near_out = g_near_out_main,
+        .near_small_frags = g_near_small_frags,
+        .near_large_frags = g_near_large_frags,
+        .far_catalogue_serial = g_far_catalogue_serial,
+        .requests = g_frame_requests,
+    };
+}
+// Declared in host_globals.h.
+const std::vector<renderer::minors::Fragment>& dauntless::host::globals::near_small_frags() {
+    return g_near_small_frags;
+}
+const std::vector<renderer::minors::Fragment>& dauntless::host::globals::near_large_frags() {
+    return g_near_large_frags;
+}
+namespace {
 
 // The pose every gameplay point query reads (native motion phase 3a): the
 // SIM pose, composed from the live transform store through the instance's
@@ -976,8 +999,8 @@ void push_shield_hit(scenegraph::InstanceId id, const glm::vec3& point,
     if (inst == nullptr) return;
     const glm::vec3 body = scenegraph::relative_to_body(
         hit_pose_of(*inst, /*drawn=*/false).linear, point);
-    g_shield_pass->shield_hit(id, body, rgba, intensity, glfwGetTime(),
-                              radius);
+    // Main's registry (the packet carries a copy for the draw).
+    g_shield_registry.push_hit(id, body, rgba, intensity, renderer::render_now(), radius);
 }
 
 // The ray_trace_mesh binding's body: ONE implementation, two callers -- the
@@ -1147,12 +1170,7 @@ std::unordered_map<int, bool> g_prev_key_state;
 renderer::TextEventTranslator g_text_translator;
 // Mouse-button rising/falling-edge detection. Mirrors g_prev_key_state.
 std::unordered_map<int, bool> g_prev_mouse_state;
-std::unique_ptr<renderer::Pipeline> g_pipeline;
-// FrameSubmitter is a unique_ptr (not a static instance) so its destructor —
-// which calls glDeleteTextures on the white-fallback texture — runs from
-// shutdown() while the GL context is still alive, not from process-exit
-// static destruction order which would run after the Window is gone.
-std::unique_ptr<renderer::FrameSubmitter> g_submitter;
+std::unique_ptr<renderer::Pipeline>& g_pipeline = g_render_ctx.pipeline;
 
 // Parse one Python decal entry -- a 7-sequence (shape, origin3, u_axis3,
 // v_axis3, normal3, depth, mask_path), exactly `hull_decals.DecalSpec` --
@@ -1197,7 +1215,7 @@ scenegraph::ModelHandle load_model_impl(
     bool interior,
     const std::vector<std::string>& sibling_overlay_dirs) {
     if (!g_window) {
-        throw std::runtime_error("load_model: init must be called first (asset upload needs a GL context)");
+        throw std::runtime_error("load_model: init must be called first (asset uploads are queued for the host's frame())");
     }
 
     // Accept either a single str or a sequence of strs. Ship NIFs whose
@@ -1372,6 +1390,12 @@ void far_zero_fades(const std::vector<std::uint64_t>& keys) {
 }
 
 void reset_frame_state() {
+    // A lifetime boundary drains the render side first (spec 6.10): a packet
+    // still being drawn names what this resets. Inline: nothing in flight.
+    // A render-thread failure is logged, not raised again (publish.h).
+    dauntless::host::drain_render_for_lifetime("reset_frame_state");
+    g_render_in_flight_at_reset = std::max(g_render_in_flight_at_reset,
+                                           dauntless::host::render_packets_in_flight());
     g_interp.clear();
     g_interp_drawn.clear();
     g_handover.cancel();
@@ -1522,16 +1546,80 @@ void reset_frame_state() {
     g_near_meshes = 0;
     g_near_billboards = 0;
     g_near_fading = 0;
+
+    // Settings that once lived on a pass, which a new pass reset to its
+    // defaults (a value set with the host down was dropped):
+    // the bridge viewscreen model, off texture and brightness, its wall
+    // clock and PBR switch, the cloak's look, the dust toggle; and main's
+    // shield registry, which lived in the shield pass.
+    g_settings.bridge.viewscreen_model = 0;
+    g_settings.bridge.viewscreen_off_texture.clear();
+    g_settings.bridge.viewscreen_brightness = 1.0f;
+    g_settings.bridge.wall_time = 0.0;
+    g_settings.bridge.pbr_enabled = true;
+    g_settings.cloak = renderer::CloakDials{};
+    g_settings.dust_enabled = true;
+    g_shield_registry = renderer::ShieldRegistry{};
+    // The request serials and the render side's record of them, both ends
+    // (spec 6.10: a lifetime boundary resets both sides); the far tier's
+    // render-side drops and fades and the puff upload (a fresh FarPass).
+    g_settings.sky_rebake_serial = 0;
+    g_settings.history_reset_serial = 0;
+    g_settings.nfprobe_counter_reset_serial = 0;
+    g_render_ctx.applied_sky_serial = 0;
+    g_render_ctx.applied_history_serial = 0;
+    g_render_ctx.nfprobe.applied_reset_serial = 0;
+    g_render_ctx.far_dropped.clear();
+    // The catalogue (and its serial, main's) survives; the draw's record of
+    // it starts again, which costs one clear of an already empty set.
+    g_render_ctx.applied_far_catalogue_serial = 0;
+    g_render_ctx.far_fades.clear();
+    g_render_ctx.puff_uploaded_version = 0;
+    // Main's frame requests belong to the session (a bridge probe
+    // capture asked for with the host down waits in g_bridge_probe instead),
+    // and the mirrors of the last retired draw that only this file holds.
+    g_frame_requests = renderer::FrameRequests{};
+    g_opaque_hull_stats = renderer::HullDrawStats{};
+    g_planet_detail_target.reset();
 }
 
 void init(int width, int height, const std::string& title) {
+    renderer::mark_main_thread();
+    renderer::configure_render_clock_from_env();
+    renderer::configure_render_inline_from_env();
     if (g_window) {
         throw std::runtime_error("_dauntless_host: init called while host already initialized");
     }
     // Visible by default. Tests that need offscreen can set OPEN_STBC_HOST_HEADLESS=1.
     bool visible = std::getenv("OPEN_STBC_HOST_HEADLESS") == nullptr;
     g_window = std::make_unique<renderer::Window>(width, height, title, visible);
+    {
+        const char* r = std::getenv("DAUNTLESS_RENDER_TEST_RESIZE_AT");
+        g_test_resize_at = r != nullptr ? std::atoi(r) : 0;
+        g_publish_count = 0;
+        const char* w = std::getenv("DAUNTLESS_RENDER_TEST_WINDOW_OPS");
+        g_test_window_ops = w != nullptr ? std::atoi(w) : 0;
+        g_window_ops_tick = 0;
+        g_window_ops_next = 0;
+        g_window_ops_number = 0;
+        g_window_ops_restore_wait = 0;
+        g_window_ops_move_dir = 1;
+        g_window_ops_start_fs = false;
+    }
+    // DAUNTLESS_RENDER_CHECKSUM, once, before the render thread starts.
+    dauntless::host::configure_packet_checksum_from_env();
+    g_render_ctx.window = g_window.get();   // the draw swaps it (spec 6.8)
+    g_swap_interval = g_window->swap_interval();   // the window's default
+    // Asset uploads and GL deletes go through the GPU resource queue (spec
+    // 2026-12-03-render-thread §6.4): load_model and friends return with the
+    // CPU side built and GL names 0, and frame() drains the queue before it
+    // draws. shutdown() runs what is left and clears both hooks.
+    assets::set_gl_upload_hook(
+        [](assets::GlWork job) { renderer::gpu_queue().push(std::move(job)); });
+    assets::set_gl_release_hook(
+        [](assets::GlWork free_fn) { renderer::gpu_queue().defer_free(std::move(free_fn)); });
     g_pipeline = std::make_unique<renderer::Pipeline>();
+    g_gl_max_samples = renderer::query_gl_caps().max_samples;
     g_submitter = std::make_unique<renderer::FrameSubmitter>();
     g_world = scenegraph::World{};
     g_severance_jobs.clear();
@@ -1544,6 +1632,7 @@ void init(int width, int height, const std::string& title) {
     g_bridge_node_anims.clear();
     g_bridge_node_ids.clear();
     // Everything frame() consumes and Python can push: see reset_frame_state().
+    g_render_in_flight_at_reset = 0;   // a new session's record
     reset_frame_state();
     // Empty after any shutdown(); cleared here too so the two ends agree.
     g_decal_mask_cache.clear();
@@ -1614,10 +1703,23 @@ void init(int width, int height, const std::string& title) {
     g_dof_target->set_color_format(renderer::HdrColorFormat::R11g11b10f);
     g_shadow_target = std::make_unique<renderer::ShadowMapTarget>();
     g_shadow_target->resize(2048, 2048);
-    g_prev_frame_time_seconds = glfwGetTime();
+    g_prev_frame_time_seconds = renderer::render_now();
+    // Every pass exists and the GL caps are read (g_gl_max_samples): the
+    // context moves to the render thread for good (spec 6.1, 6.8), unless the
+    // draw runs inline (DAUNTLESS_RENDER_INLINE=1, the test path). Headless
+    // game runs are threaded too (spec 6.11).
+    if (!renderer::render_inline())
+        dauntless::host::start_render_thread(g_render_ctx, g_window->native_handle());
 }
 
 void shutdown() {
+    // The render side first (spec 6.10): nothing may still draw a packet that
+    // names what is destroyed below. Threaded: wait_for_render, then the
+    // render thread stops and the context is current on main again, with
+    // the render role, for the GL teardown below (a render-thread failure is
+    // logged there, so shutdown still returns). Inline: nothing in flight.
+    dauntless::host::stop_render_thread();
+    dauntless::host::drain_render_for_lifetime("shutdown");
     // Destroy GL-handle owners BEFORE the GL context (g_window) goes away.
     // Order matters: pipeline shaders and the submitter's white-fallback
     // texture are GL objects that must be released while the context is
@@ -1695,7 +1797,18 @@ void shutdown() {
     g_msaa_target.reset();
     g_viewscreen_hdr.reset();
     g_shadow_target.reset();
+    // Every GL owner above has handed its deletes to the GPU queue, and
+    // uploads may still be queued: run all of it while the context is
+    // current. Then unhook, so a Texture / Mesh that dies after this (none
+    // should) cannot queue a delete into the NEXT session's context, where
+    // its name would belong to some other object.
+    renderer::gpu_queue().drain_all_for_shutdown();
+    assets::set_gl_upload_hook({});
+    assets::set_gl_release_hook({});
+    g_render_ctx.window = nullptr;
     g_window.reset();
+    g_swap_interval = -1;
+    g_gl_max_samples = 0;
     // Every descriptor list, flag and cached matrix frame() consumes. Shared
     // with init() so the two ends cannot drift -- see reset_frame_state(). It
     // is pure CPU state, so it is safe here, after the GL context is gone.
@@ -1706,80 +1819,13 @@ bool should_close() {
     return !g_window || g_window->should_close();
 }
 
-// Sample active bridge-node clips into each instance's node_overrides.
-// Called once per frame() after update_animations so skinned characters
-// and non-skinned bridge geometry are both up to date before any draw pass.
-void update_bridge_node_anims(double now) {
-    for (std::uint32_t index : g_bridge_node_anims.instances()) {
-        auto id_it = g_bridge_node_ids.find(index);
-        if (id_it == g_bridge_node_ids.end()) { g_bridge_node_anims.stop(index); continue; }
-        scenegraph::Instance* inst = g_world.get(id_it->second);
-        if (!inst) {                                  // instance destroyed
-            g_bridge_node_anims.stop(index);
-            g_bridge_node_ids.erase(id_it);
-            continue;
-        }
-        const assets::Model* m = resolve_model(inst->model_handle);
-        if (!m) continue;
-        inst->node_overrides = g_bridge_node_anims.sample(index, *m, now);
-    }
-}
-
-// Recompose the world matrix of every store-bound instance from the transform
-// store. Run once at the top of frame(), before anything reads inst->world, so
-// a bound object's position/rotation never has to cross into Python and back
-// as sixteen floats.
-//
-// Unbound instances (xform_index < 0) are untouched: they keep whatever
-// set_world_transform last pushed. A stale handle (the object was collected
-// but its render instance outlived it) unbinds itself and freezes on its last
-// matrix rather than reading whatever object recycled the slot.
-//
-// The Transform& from at() is used immediately and never retained — the
-// store's backing vector reallocates on growth.
-void sync_instance_transforms_from_store() {
-    dauntless::TransformStore& store = dauntless::transform_store();
-    g_world.for_each_alive([&store](scenegraph::Instance& inst) {
-        if (inst.xform_index < 0) return;
-        const auto index = static_cast<std::uint32_t>(inst.xform_index);
-        if (!store.valid(index, inst.xform_generation)) {
-            inst.xform_index = -1;
-            return;
-        }
-        // The translation stays DOUBLE here; it is narrowed only after the
-        // render origin is subtracted (resolve_render_space, below).
-        dauntless::compose_world_linear_translation(
-            store.at(index), inst.xform_scale, inst.world_linear,
-            inst.world_translation_d);
-    });
-}
-
-// A player's contact box for this frame, or nullopt when there is no
-// player, its instance is gone, or its model is unresolved. The hull AABB
-// cache is per model handle, shared by the minors' and the near band's player.
-std::optional<renderer::minors::PlayerBox> player_box_of(
-        const std::optional<scenegraph::InstanceId>& player) {
-    if (!player) return std::nullopt;
-    const scenegraph::Instance* inst = g_world.get(*player);
-    if (inst == nullptr) return std::nullopt;
-    auto it = g_minor_player_aabbs.find(inst->model_handle);
-    if (it == g_minor_player_aabbs.end()) {
-        const assets::Model* m = resolve_model(inst->model_handle);
-        if (m == nullptr) return std::nullopt;
-        it = g_minor_player_aabbs.emplace(inst->model_handle,
-                                          renderer::compute_model_aabb(*m)).first;
-    }
-    return renderer::minors::PlayerBox{inst->world, it->second.center,
-                                       it->second.half_extents};
-}
-
 // The viewscreen feed height wanted this frame: the viewscreen mesh's
 // on-screen footprint through the bridge camera at fw x fh. nullopt when no
 // viewscreen mesh is drawn or none of it is on screen, so the sizer keeps
 // the size it has.
 std::optional<int> viewscreen_wanted_height(int fw, int fh) {
     if (!g_bridge_pass || fw <= 0 || fh <= 0) return std::nullopt;
-    const unsigned long long handle = g_bridge_pass->viewscreen_model();
+    const unsigned long long handle = g_settings.bridge.viewscreen_model;
     if (handle == 0) return std::nullopt;
     if (!g_viewscreen_aabb || g_viewscreen_aabb->first != handle) {
         const assets::Model* m = resolve_model(handle);
@@ -1806,1152 +1852,119 @@ std::optional<int> viewscreen_wanted_height(int fw, int fh) {
     return renderer::viewscreen_rtt::height_for_extent(*px);
 }
 
-// One MinorField step for frame(). Instance anchors are keyed
-// (index<<32)|generation and resolve to the instance's RENDER-space origin.
-void step_minor_field(float viewport_h) {
-    renderer::minors::StepInput in;
-    in.game_time = g_decal_game_time;
-    in.render_origin = g_world.render_origin();
-    in.view = g_camera.view_matrix();
-    in.proj = g_camera.proj_matrix();
-    in.viewport_h = viewport_h;
-    in.anchor_of = [](std::uint64_t key, glm::vec3& out) {
-        const scenegraph::InstanceId id{static_cast<std::uint32_t>(key >> 32),
-                                        static_cast<std::uint32_t>(key & 0xffffffffu)};
-        const scenegraph::Instance* inst = g_world.get(id);
-        if (inst == nullptr) return false;
-        out = glm::vec3(inst->world[3]);
-        return true;
-    };
-    in.player = player_box_of(g_minor_player);
-    // A player that vanished this frame must not be swept from its last pose
-    // when it (or a successor) reappears.
-    if (!in.player) g_minor_field.reset_player();
-    g_minor_field.step(in);
+}  // namespace
+
+// Declared in host_globals.h: prepare_frame sizes the viewscreen RTT on main.
+std::pair<int, int> dauntless::host::globals::viewscreen_rtt_size(int fw, int fh,
+                                                                  double now) {
+    const int vs_h = g_viewscreen_rtt_sizer.update(viewscreen_wanted_height(fw, fh), now);
+    return {renderer::viewscreen_rtt::width_for_height(vs_h), vs_h};
 }
 
-// Near band: stream around its own player's contact box (else the main
-// camera eye), then step its contacts against that box. System = render
-// origin + render position + the far frame's anchor. A player that vanished is not swept from its last pose
-// (NearField::step resets the sweep on an unset player).
-void step_near_field() {
-    const auto player = player_box_of(g_near_player);
-    const glm::dvec3 to_sys = g_world.render_origin() + g_far_field.anchor();
-    const glm::dvec3 centre_render = player
-        ? glm::dvec3(player->world * glm::vec4(player->center_mu, 1.0f))
-        : glm::dvec3(g_camera.eye);
-    g_near_field.stream(centre_render + to_sys);
-    if (g_rock_specks_enabled)
-        g_speck_band.stream(centre_render + to_sys, g_near_field.dials().dash_collapse_step_gu);
-    renderer::rockfield::NearStepInput in;
-    in.game_time = g_decal_game_time;
-    in.render_origin = g_world.render_origin();
-    in.anchor_sys = g_far_field.anchor();
-    in.player = player;
-    in.shield_inflate = g_near_shield_inflate;
-    in.minor_dials = g_minor_field.dials();
-    g_near_field.step(in);
+// Declared in host_globals.h: the packet's settings that g_settings does not
+// hold itself.
+void dauntless::host::globals::finish_settings(renderer::SceneSettings& out) {
+    renderer::snapshot_renderer_settings(out);
+    out.dof_enabled = dauntless_dof::enabled();
+    out.letterbox_covered = renderer::letterbox::covered();
+    out.bridge.highlight_model = g_bridge_highlight.model;
+    out.bridge.highlight_selected = g_bridge_highlight.selected;
+    out.bridge.highlight_hover = g_bridge_highlight.hover;
+    out.bridge.probe_origin = g_bridge_probe.origin;
+    out.bridge.probe_scales = g_bridge_probe.scales;
+    out.system_nebula = g_system_nebula_pass ? g_system_nebula_pass->draw_state()
+                                             : renderer::SystemNebulaDrawState{};
 }
 
-// The near band's bins: slot = index into the catalogue's class list.
-const renderer::minors::Fragment* near_fragment(int family, int slot) {
-    const auto* frags = family == renderer::rockfield::kNearSmallFamily ? &g_near_small_frags
-                      : family == renderer::rockfield::kNearLargeFamily ? &g_near_large_frags
-                      : nullptr;
-    if (frags == nullptr || slot < 0 || slot >= static_cast<int>(frags->size())) return nullptr;
-    return &(*frags)[static_cast<std::size_t>(slot)];
+namespace {
+
+// Main's mirrors of the newest retired draw (render-thread spec 6.6: Python
+// reads main-side data), run at the end of publish, after hand_over, from the
+// copy the render side took when that draw finished (render_frame.h
+// RetiredDraw; publish.h take_retired_draw), never from RenderContext:
+//   - inline, Python after frame() reads this frame's draw, as it did when
+//     the draw wrote these in place; threaded, hand_over returns once the
+//     render thread has TAKEN this frame's packet, so the newest finished
+//     draw is the previous packet's (one frame behind, spec 6.2);
+//   - a JS->Python handler in the NEXT frame's pump reads the same values
+//     Python read at the end of this frame;
+//   - main's own writes stay authoritative: far fades are written only to
+//     rocks still flagged while the tier is on (render_mirror.h), and the
+//     non-finite counters only once the draw has applied main's latest
+//     counter reset (a probe re-enabled after this packet was built keeps
+//     its zeros until a draw has reset).
+// No finished draw since the last mirror (the first threaded frame): nothing
+// changes.
+void mirror_retired_draw() {
+    std::optional<dauntless::host::RetiredDraw> retired =
+        dauntless::host::take_retired_draw();
+    if (!retired) return;
+    const dauntless::host::RenderStats& st = retired->stats;
+    g_minor_draw_calls = st.minor_draw_calls;
+    g_minor_drawn = st.minor_drawn;
+    g_far_impostors = st.far_impostors;
+    g_far_specks = st.far_specks;
+    g_far_draw_calls = st.far_draw_calls;
+    g_shadow_hull_stats = st.shadow_hull;
+    g_opaque_hull_stats = st.opaque_hull;
+    g_near_meshes = st.near_meshes;
+    g_near_billboards = st.near_billboards;
+    g_near_fading = st.near_fading;
+    g_rock_specks_drawn = st.rock_specks_drawn;
+    g_rock_puffs_drawn = st.rock_puffs_drawn;
+    g_planet_detail_target = st.planet_detail_target;
+    if (g_settings.nfprobe_counter_reset_serial == retired->nf_applied_reset_serial) {
+        g_nfprobe_frames = retired->nf_frames;
+        g_nfprobe_hits = retired->nf_hits;
+        g_nfprobe_dumps = retired->nf_dumps;
+        g_nfprobe_last_cells = std::move(retired->nf_last_cells);
+    }
+    dauntless::host::mirror_far_fades(g_world, retired->far_fades,
+                                      g_far_flagged_keys, g_far_enabled);
 }
 
-void frame() {
+// The frame binding (render-thread spec 6.2, 6.7; publish.h lists the
+// order). Main's half runs under the main timer's "publish" scope; the draw
+// runs under the render timer inside hand_over.
+void publish() {
     if (!g_window || !g_pipeline || !g_submitter) {
         throw std::runtime_error("_dauntless_host: frame called before init");
     }
-    // Whole-frame scope. Everything below nests inside it, so the report's
-    // top row is the real per-frame cost and the children account for it.
-    // The RAII object outlives end_frame() below (both are at function scope);
-    // that is fine and intended — end_frame() force-closes any scope still
+    // The RAII scope outlives end_frame() below (both are at function scope);
+    // that is fine and intended: end_frame() force-closes any scope still
     // open, and the trailing pop() on an already-ended frame is ignored.
-    renderer::frame_timer().begin_frame();
-    DAUNTLESS_FRAME_SCOPE("frame");
+    renderer::FrameTimer& timer = renderer::frame_timer_main();
+    timer.begin_frame();
+    DAUNTLESS_FRAME_SCOPE("publish");
 
-    int fw = 0, fh = 0;
-    g_window->framebuffer_size(&fw, &fh);
-
-    // Route 3D scene into the HDR target. resize() is a no-op when unchanged.
-    // Hologram-only mode (Ship Property Viewer open): clear to a solid colour
-    // and skip the whole space scene + bridge pass, drawing just the hologram
-    // and pins. The orbit camera is supplied via set_camera by the host loop.
-    const bool viewer_mode = g_hologram_only_mode;
-
-    auto lookup = resolve_model;
-
-    const double now = glfwGetTime();
-    const float  dt  = static_cast<float>(now - g_prev_frame_time_seconds);
-    g_prev_frame_time_seconds = now;
-
+    // Main-side CPU work (spec 6.5): transforms, render space, attached
+    // lights, minor / near rock steps, the frame's space view and its near
+    // build, animation. No GL.
+    dauntless::host::PreparedFrame prepared;
     {
-        // Store-bound instances first: everything below (animation, culling,
-        // every draw pass) reads inst->world.
-        DAUNTLESS_FRAME_SCOPE("xform_sync");
-        sync_instance_transforms_from_store();
-        // The floating render origin's one per-frame narrowing: every alive
-        // instance's float `world` = [linear | float(translation_d - origin)]
-        // (origin zero off the Space pass). Follows the sweep, which fills the
-        // double translations; everything below reads the RENDER-space
-        // inst->world it produces.
-        g_world.resolve_render_space(g_render_origin);
-        // Attached dynamic lights resolve through the SAME inst->world the
-        // hull draws with this frame. Must follow the sweep + resolve
-        // (store-bound ships) and every set_world_transform push
-        // (interpolated ships, which landed before frame() was entered).
-        renderer::resolve_attached_dynamic_lights(g_world, g_dynamic_lights);
-        // Minor rocks step against the same RENDER-space inst->world the
-        // hulls draw with: Instance anchors and the player's contact box.
-        g_minor_draw_calls = 0;   // the draws below add to these, if they run
-        g_minor_drawn = 0;
-        g_far_impostors = 0;      // likewise the far tier's per-camera builds
-        g_far_specks = 0;
-        g_far_draw_calls = 0;
-        g_shadow_hull_stats = renderer::HullDrawStats{};
-        if (g_submitter) g_submitter->reset_opaque_stats();
-        if (g_submitter) g_submitter->reset_blended_stats();
-        g_near_meshes = 0;
-        g_near_billboards = 0;
-        g_near_fading = 0;
-        g_rock_specks_drawn = 0;
-        g_rock_puffs_drawn = 0;
-        if (g_minors_enabled) {
-            DAUNTLESS_FRAME_SCOPE("space.minors.step");
-            step_minor_field(static_cast<float>(fh));
-        }
-        if (g_far_enabled) {
-            DAUNTLESS_FRAME_SCOPE("rock.near.stream");
-            step_near_field();
-        }
+        DAUNTLESS_FRAME_SCOPE("prepare");
+        prepared = dauntless::host::prepare_frame();
     }
-
-    const bool bridge_active = !viewer_mode && g_bridge_pass_enabled && g_bridge_pass;
-    const bool viewscreen_on = bridge_active && g_viewscreen_enabled;
-
+    // This frame's packet (spec 6.3; publish.h): everything the draw reads,
+    // main's frame requests included. Built BEFORE the poll and the pump:
+    // what a JS->Python handler writes there goes into the next packet.
+    std::unique_ptr<renderer::FramePacket> pkt;
     {
-        DAUNTLESS_FRAME_SCOPE("anim");
-        g_world.propagate();
-        // SP2: rebuild each animated instance's bone palette for this frame BEFORE
-        // anything consumes it (the space skinned draw and the bridge pass). Shares
-        // the `now` wall clock with draw_model / flip controllers.
-        //
-        // Only for instances a pass draws THIS frame: in the exterior view the
-        // crew and every realized comm set's faces are not drawn, and re-posing
-        // them cost a flat ~1.5 ms a frame (Debug). The draws below must stay in
-        // step with these flags: the bridge pass runs iff bridge_active, a comm
-        // set only through the viewscreen's comm feed.
-        renderer::DrawnPasses drawn;
-        drawn.bridge = bridge_active;
-        drawn.comm = viewscreen_on && g_comm_source.active;
-        drawn.comm_set_id = g_comm_source.set_id;
-        {
-            DAUNTLESS_FRAME_SCOPE("anim.skin");
-            renderer::update_animations(g_world, lookup, now, drawn);
-        }
-        {
-            DAUNTLESS_FRAME_SCOPE("anim.node_clips");
-            update_bridge_node_anims(now);
-        }
+        DAUNTLESS_FRAME_SCOPE("build_packet");
+        pkt = dauntless::host::build_packet(prepared);
     }
-
-    // ── Cubemap sky bake (static-per-system) ───────────────────────────────
-    // The map-driven procedural sky is fixed per vantage; bake it once into a
-    // cubemap (on first sight or when the descriptor diff flagged a change) and
-    // sample it each frame instead of re-rendering 14 noise spheres. Stock-BC
-    // and the unmapped-authored fallback keep the per-frame textured path.
-    const bool sky_procedural = dauntless_procedural_sky::enabled();
-    if (sky_procedural != g_sky_last_procedural) {
-        g_sky_dirty = true;
-        g_sky_last_procedural = sky_procedural;
-    }
-    const bool sky_bakeable =
-        sky_procedural && renderer::backdrops_are_procedural(g_backdrops);
-    bool sky_use_cubemap = false;
-    if (sky_bakeable && g_backdrop_pass) {
-        if (g_sky_dirty || !g_backdrop_pass->has_cubemap()) {
-            DAUNTLESS_FRAME_SCOPE("sky.bake");
-            g_backdrop_pass->bake(g_backdrops, *g_pipeline,
-                                  static_cast<float>(now));
-            g_sky_dirty = false;
-        }
-        sky_use_cubemap = g_backdrop_pass->has_cubemap();  // false if alloc failed
-    }
-    // The space scene renders in two phases.
-    //
-    // PHASE 1 (here) — depth-writing geometry: backdrop, suns, hulls, breach,
-    // shields. It reads no scene textures, which is precisely why it can be
-    // multisampled: nothing in it samples the surface it is drawing into.
-    // Renders into EITHER the plain HDR target (msaa == nullptr, the stock
-    // path) or a multisample target the caller then resolves into the HDR
-    // target. Exactly one of hdr/msaa is non-null.
-    //
-    // PHASE 2 is render_space_vfx below; see its comment for why it can never
-    // be multisampled.
-    // `dyn_lights` is an explicit parameter rather than a captured global so
-    // every call site has to state what it wants. The viewscreen passes
-    // nullptr: emitter, torpedo and explosion lights are all suppressed on
-    // that feed, leaving only the sun (a separate pass plus the directionals
-    // in g_lighting, neither of which is a dynamic light).
-    //
-    // This is a CPU saving, not a fill saving. The RTT is small (footprint-sized), but
-    // select_instance_dynamic_lights runs PER INSTANCE and scores EVERY light
-    // in the list, which costs the same at any resolution — and with the
-    // bridge up that whole selection currently runs twice per frame.
-    auto render_space_geometry = [&](const scenegraph::Camera& cam,
-                                     renderer::HdrTarget* hdr,
-                                     renderer::HdrMsaaTarget* msaa,
-                                     float ambient_scale,
-                                     const std::vector<renderer::DynamicLightDescriptor>*
-                                         dyn_lights) {
-        if (msaa != nullptr) msaa->bind(); else hdr->bind();
-        // The drawn target's framebuffer size: the viewscreen RTT is
-        // sized this frame (g_viewscreen_rtt_sizer); the main view (plain or
-        // MSAA) is fw x fh.
-        const bool to_viewscreen = hdr != nullptr && hdr == g_viewscreen_hdr.get();
-        // Which hulls get rooms behind their holes in THIS render: on the
-        // viewscreen only its target; the main view by distance (the default).
-        if (g_submitter) {
-            renderer::InteriorPolicy interior_policy;
-            interior_policy.near_gu = g_interior_near_gu;
-            if (to_viewscreen) {
-                interior_policy.viewscreen = true;
-                interior_policy.viewscreen_target = g_viewscreen_target;
-            }
-            g_submitter->set_interior_policy(interior_policy);
-        }
-        const float target_h = to_viewscreen ? static_cast<float>(hdr->height())
-                                             : static_cast<float>(fh);
-        const int target_w = to_viewscreen ? hdr->width() : fw;
-        // Instance::rim_strength's 0.1 default, gated + scaled as
-        // FrameSubmitter does for every opaque instance (minors + impostors).
-        const float rim = dauntless_rim::enabled()
-            ? 0.1f * dauntless_rim::strength_scale() : 0.0f;
-        if (g_far_pass) g_far_pass->reset_counts();
-        // The translucent lists are drawn by render_space_vfx (rock.fade.draw)
-        // for THIS camera: never replay a list a skipped build left behind.
-        g_near_out.billboards_fading.clear();
-        // Far tier build for THIS camera, before the hull draw: it writes each
-        // flagged rock's far_fade, which space.opaque reads (dither / skip).
-        if (g_far_enabled) {
-            DAUNTLESS_FRAME_SCOPE("space.far.build");
-            renderer::far::BuildInput in;
-            in.view = cam.view_matrix();
-            in.proj = cam.proj_matrix();
-            in.viewport_h = target_h;
-            in.render_origin = g_world.render_origin();
-            in.game_time = g_decal_game_time;
-            in.world_of = [](std::uint64_t key, glm::mat4& world) {
-                const scenegraph::Instance* inst = far_instance_of(key);
-                // A hidden rock is unplaceable: fade 0, no impostor or speck.
-                if (inst == nullptr || !inst->visible) return false;
-                world = inst->world;
-                return true;
-            };
-            g_far_field.build(in, g_far_out);
-            // Impostor availability is one truth: a bin whose atlas cannot
-            // load (loaded here, GL current, before space.opaque reads the
-            // fades) drops that rock's impostor in FarField, and THIS camera
-            // rebuilds, so the rock keeps its mesh instead of vanishing.
-            if (g_far_pass) {
-                bool dropped = false;
-                for (const auto& bin : g_far_out.impostors)
-                    if (!bin.items.empty() && !g_far_pass->has_atlas(bin.rock)) {
-                        g_far_field.drop_impostor(bin.rock);
-                        dropped = true;
-                    }
-                if (dropped) g_far_field.build(in, g_far_out);
-            }
-            for (const auto& [key, fade] : g_far_out.fades)
-                if (scenegraph::Instance* inst = far_instance_of(key)) inst->far_fade = fade;
-            for (const auto& bin : g_far_out.impostors)
-                g_far_impostors += static_cast<int>(bin.items.size());
-        }
-        {
-            DAUNTLESS_FRAME_SCOPE("space.backdrop");
-            if (sky_use_cubemap)
-                g_backdrop_pass->render_cubemap(cam, *g_pipeline);
-            else
-                g_backdrop_pass->render(g_backdrops, cam, *g_pipeline,
-                                        dauntless_procedural_sky::enabled(),
-                                        static_cast<float>(now));
-        }
-        {
-            DAUNTLESS_FRAME_SCOPE("space.suns");
-            g_sun_pass->render(g_suns, cam, *g_pipeline, now);
-        }
-        {
-            // The hull draw. Hulls wholly outside THIS camera's frustum are
-            // skipped (phase 5a, renderer/hull_cull.h; DAUNTLESS_HULL_CULL=0
-            // submits every one); no distance cull. The profiler's `hulls:`
-            // line shows drawn vs culled against this scope's cost.
-            DAUNTLESS_FRAME_SCOPE("space.opaque");
-            g_submitter->submit_opaque_in_pass(
-                g_world, cam, *g_pipeline, lookup, g_lighting,
-                scenegraph::Pass::Space, g_decal_game_time,
-                ambient_scale, dyn_lights, &g_suns, g_planet_detail.get());
-        }
-        // Minor rocks. The step culled against g_camera; this target may be
-        // the bridge viewscreen RTT (its own camera and size) --
-        // in bridge view, the ONLY space render -- so re-bin the stepped poses
-        // against the camera and height actually drawn with.
-        g_minor_specks.clear();
-        if (g_minors_enabled && g_minor_pass) {
-            DAUNTLESS_FRAME_SCOPE("space.minors.draw");
-            int drawn = 0;
-            // With the far tier on, the sub-min_pixel_radius band becomes
-            // specks (drawn below with the far specks) instead of vanishing.
-            g_minor_field.build_bins(cam.view_matrix(), cam.proj_matrix(), target_h,
-                                     g_minor_target_bins, &drawn,
-                                     g_far_enabled ? &g_minor_specks : nullptr);
-            g_minor_pass->render(g_minor_field, g_minor_target_bins, cam, *g_pipeline,
-                                 [](std::uint64_t h) { return resolve_model(h); },
-                                 g_lighting, ambient_scale, rim);
-            g_minor_draw_calls += g_minor_pass->last_draw_calls();
-            g_minor_drawn += drawn;
-        }
-        // Near band for THIS camera: meshes through the minors' instanced
-        // draw, billboards through the far impostor draw (catalogue atlases
-        // FarPass already loads).
-        if (g_far_enabled && g_far_pass && g_minor_pass) {
-            DAUNTLESS_FRAME_SCOPE("rock.near.draw");
-            renderer::rockfield::NearBuildInput in;
-            in.view = cam.view_matrix();
-            in.proj = cam.proj_matrix();
-            in.viewport_h = target_h;
-            in.render_origin = g_world.render_origin();
-            in.anchor_sys = g_far_field.anchor();
-            in.game_time = g_decal_game_time;
-            in.lod0_pixel_radius = g_minor_field.dials().lod0_pixel_radius;
-            {
-                DAUNTLESS_FRAME_SCOPE("rock.near.build");
-                g_near_field.build(in, g_near_out);
-            }
-            {
-                DAUNTLESS_FRAME_SCOPE("rock.near.mesh_draw");
-                g_minor_pass->render(near_fragment, g_near_out.meshes, cam, *g_pipeline,
-                                     [](std::uint64_t h) { return resolve_model(h); },
-                                     g_lighting, ambient_scale, rim);
-            }
-            g_far_draw_calls += g_minor_pass->last_draw_calls();
-            {
-                DAUNTLESS_FRAME_SCOPE("rock.impostor.draw");
-                g_far_pass->render_impostors(g_near_out.billboards, cam, *g_pipeline, g_lighting,
-                                             ambient_scale, rim);
-            }
-            // billboards_fading draw translucent in render_space_vfx (rock.fade.draw).
-            // A billboard bin whose atlas cannot load is skipped by
-            // render_impostors (its rock still draws in the mesh tier); the
-            // field is never mutated from the draw. Count what DREW.
-            g_near_meshes += g_near_out.mesh_count;
-            for (const auto& bin : g_near_out.billboards)
-                if (!bin.items.empty() && g_far_pass->has_atlas(bin.rock))
-                    g_near_billboards += static_cast<int>(bin.items.size());
-            for (const auto& bin : g_near_out.billboards_fading)
-                if (!bin.items.empty() && g_far_pass->has_atlas(bin.rock)) {
-                    g_near_billboards += static_cast<int>(bin.items.size());
-                    g_near_fading += static_cast<int>(bin.items.size());
-                }
-        }
-        if (g_far_enabled && g_far_pass) {
-            DAUNTLESS_FRAME_SCOPE("space.far.impostors");
-            g_far_pass->render_impostors(g_far_out.impostors, cam, *g_pipeline, g_lighting,
-                                         ambient_scale, rim);
-        }
-        // Hull interior under the plating tear: stencil-marks where the hull is
-        // cut through and draws the deck-and-room interior there. One marking
-        // draw plus one interior draw per hull that can tear; nothing
-        // otherwise. Both are issued inside this scope, so the marking draw's
-        // cost is part of space.hull_interior, not space.opaque.
-        if (g_submitter && g_fill_cache) {
-            DAUNTLESS_FRAME_SCOPE("space.hull_interior");
-            g_submitter->submit_plating_interior(g_world, cam, *g_pipeline, lookup,
-                                                 g_fill_cache.get(), g_lighting,
-                                                 ambient_scale, g_decal_game_time);
-        }
-        // Far + minor specks in ONE instanced draw, after every opaque writer
-        // (hull, minors, impostors, hull interior) so they depth-test against all of
-        // it. render_specks leaves depth test/writes on, cull on, blend off --
-        // the state space.shield's submit sets up from anyway.
-        if (g_far_enabled && g_far_pass) {
-            DAUNTLESS_FRAME_SCOPE("space.far.specks");
-            g_far_speck_staging.clear();
-            g_far_speck_staging.insert(g_far_speck_staging.end(),
-                                       g_far_out.specks.begin(), g_far_out.specks.end());
-            g_far_speck_staging.insert(g_far_speck_staging.end(),
-                                       g_minor_specks.begin(), g_minor_specks.end());
-            g_far_pass->render_specks(g_far_speck_staging, cam, *g_pipeline, g_lighting,
-                                      ambient_scale, g_far_field.dials().speck_gain,
-                                      target_w, static_cast<int>(target_h));
-            g_far_specks += static_cast<int>(g_far_speck_staging.size());
-        }
-        // Puffs: soft lit billboards, depth-tested in the MSAA pass so
-        // a hull in front antialiases against them like any geometry.
-        if (g_far_enabled && g_far_pass && g_rock_puffs_enabled) {
-            DAUNTLESS_FRAME_SCOPE("rock.puffs.draw");
-            if (g_puff_field.take_dirty()) g_far_pass->upload_rock_puffs(g_puff_field.instances());
-            const glm::vec3 offset = glm::vec3(g_puff_field.origin_sys() -
-                                               (g_world.render_origin() + g_far_field.anchor()));
-            g_far_pass->render_rock_puffs(offset, g_puff_field.dials(), cam, *g_pipeline,
-                                          g_lighting, ambient_scale);
-            g_rock_puffs_drawn += g_far_pass->rock_puff_count();
-        }
-        // Speck band: one instanced draw, radius + alpha on the GPU.
-        // Phase 1, after every opaque writer AND the puffs: a speck writes no
-        // depth, so drawn first every puff blended over it, nearer or not.
-        if (g_far_enabled && g_far_pass && g_rock_specks_enabled && !g_speck_band.hidden()) {
-            DAUNTLESS_FRAME_SCOPE("rock.specks.draw");
-            if (g_speck_band.version() != g_speck_uploaded_version) {
-                g_far_pass->upload_rock_specks(g_speck_band.instances());
-                g_speck_uploaded_version = g_speck_band.version();
-            }
-            renderer::FarPass::RockSpeckDraw d;
-            d.offset = glm::vec3(g_speck_band.origin_sys() -
-                                 (g_world.render_origin() + g_far_field.anchor()));
-            d.in_gu = g_near_field.effective_dials().large.billboard_gu;
-            d.in_fade_gu = g_near_field.effective_dials().fade_gu;
-            const auto& sd = g_speck_band.dials();
-            d.out_gu = sd.out_gu;
-            d.out_fade_gu = sd.out_fade_gu;
-            d.keep_d0_gu = renderer::rockfield::speck_keep_d0(sd, d.in_gu, d.in_fade_gu);
-            d.keep_band = sd.keep_band;
-            d.keep_power = sd.keep_power;
-            d.gain = sd.gain;
-            g_far_pass->render_rock_specks(d, cam, *g_pipeline, g_lighting, ambient_scale,
-                                           g_far_field.dials().speck_gain,
-                                           target_w, static_cast<int>(target_h));
-            g_rock_specks_drawn += g_far_pass->rock_speck_count();
-        }
-        if (g_far_pass) g_far_draw_calls += g_far_pass->last_draw_calls();
-        {
-            // Blended (NiAlphaProperty) shapes, after every solid writer.
-            DAUNTLESS_FRAME_SCOPE("space.blended");
-            g_submitter->submit_blended_in_pass(
-                g_world, cam, *g_pipeline, lookup, g_lighting,
-                scenegraph::Pass::Space, g_decal_game_time,
-                ambient_scale, dyn_lights, &g_suns, g_planet_detail.get());
-        }
-        if (g_shield_pass) {
-            DAUNTLESS_FRAME_SCOPE("space.shield");
-            g_shield_pass->submit(g_world, cam, *g_pipeline, now, lookup);
-        }
-    };
-
-    // PHASE 2 — everything transparent, additive, or reading the scene back,
-    // rendered into `target` whose color/depth textures and viewport dims
-    // (vw, vh) drive the framebuffer-coupled passes.
-    //
-    // ALWAYS single-sample, and that is a hard constraint rather than a
-    // preference: nebula_volumetric samples target.depth_texture() to
-    // terminate its raymarch, and both nebula_godray and cloak_pass sample
-    // target.color_texture() as u_scene while drawing into that same target.
-    // Those reads need a resolved, sampleable surface — a multisample
-    // renderbuffer cannot be sampled by an ordinary sampler2D at all.
-    //
-    // The viewscreen RTT renders every pass the main view does — dust
-    // (camera-anchored smear, keyed off for_viewscreen so the cockpit isn't
-    // smeared except during warp streaking), nebulae, godrays, lens flares,
-    // hull discharges, shockwaves, particles, and cloak refraction — so the
-    // bridge viewscreen matches the exterior view.
-    auto render_space_vfx = [&](const scenegraph::Camera& cam,
-                                bool for_viewscreen,
-                                renderer::HdrTarget& target,
-                                int vw, int vh, float ambient_scale) {
-        target.bind();
-        // Planet atmosphere shells: first in phase 2, additive, depth test
-        // off, the march ended by this target's resolved depth (plan
-        // deviation D1). Draws nothing -- and touches no GL state -- unless
-        // an instance has an enabled atmosphere on a sphere-mapped model.
-        if (g_atmosphere_pass) {
-            DAUNTLESS_FRAME_SCOPE("space.atmosphere");
-            g_atmosphere_pass->render(g_world, cam, *g_pipeline, lookup, g_lighting,
-                                      g_suns, target.depth_texture(),
-                                      target.width(), target.height());   // gl_FragCoord space
-        }
-        // Dust is normally skipped on the viewscreen RTT (a camera-anchored
-        // cockpit smear), but the WARP STREAK lives in this pass — so during
-        // warp (streak > 0) we DO render it onto the viewscreen so the bridge
-        // crew see the streaks too. Safe re: the dust pass's cross-frame state
-        // (prev_eye_/warp_drift_phase_): the main and viewscreen render_space
-        // calls are mutually exclusive per frame (main only when !bridge_active,
-        // viewscreen only when bridge_active), so the state advances exactly
-        // once per frame either way, and the viewscreen reuses g_camera's eye.
-        const bool warp_streaking =
-            dauntless_warp_vfx::streak_intensity() > 0.0f;
-        if (g_dust_pass && (!for_viewscreen || warp_streaking)) {
-            DAUNTLESS_FRAME_SCOPE("space.dust");
-            g_dust_pass->render(cam, dt, *g_pipeline, g_suns, g_dust_planets,
-                                dauntless_warp_vfx::streak_intensity(),
-                                dauntless_warp_vfx::travel_dir(),
-                                g_world.render_origin(),
-                                dauntless_dash_vfx::intensity(),
-                                g_dust_profile);
-        }
-        // Rock fade (2026-10-03): the near impostors fading in from
-        // (or out to) nothing, TRANSLUCENT, built for THIS camera by
-        // render_space_geometry. Here in phase 2, into the resolved
-        // single-sample target against its depth (depth test on, no depth
-        // writes, premultiplied). Every phase-1 writer (hull, rocks, impostors, breach, specks,
-        // shields) is underneath; dust (drawn above) is attenuated where a
-        // fading rock lies behind it (accepted). No MSAA (accepted). The list
-        // is already sorted far to near by its build. Leaves blending off,
-        // depth test/writes on.
-        if (g_far_enabled && g_far_pass) {
-            DAUNTLESS_FRAME_SCOPE("rock.fade.draw");
-            g_far_pass->reset_counts();
-            const float rim = dauntless_rim::enabled()
-                ? 0.1f * dauntless_rim::strength_scale() : 0.0f;   // as render_space_geometry
-            g_far_pass->render_impostors_blended(g_near_out.billboards_fading, cam, *g_pipeline,
-                                                 g_lighting, ambient_scale, rim);
-            g_far_draw_calls += g_far_pass->last_draw_calls();
-        }
-        // System-scale nebula: follows the Volumetric Nebulae setting. With it
-        // off (or no profile pushed) the legacy branch runs.
-        const renderer::NebulaDrawPlan neb_plan = renderer::plan_nebula_draws(
-            dauntless_volumetric_nebulae::enabled(),
-            g_system_nebula_pass && g_system_nebula_pass->has_profile(),
-            !g_nebulae.empty(), !g_nebula_wake.empty());
-        if (neb_plan.system && g_system_nebula_pass) {
-            DAUNTLESS_FRAME_SCOPE("space.system_nebula");
-            const glm::mat4 inv_vp =
-                glm::inverse(cam.proj_matrix() * cam.view_matrix());
-            g_system_nebula_pass->render(
-                cam, *g_pipeline, g_nebulae, g_lighting,
-                target.color_texture(), target.depth_texture(),
-                inv_vp, cam.eye, static_cast<float>(now),
-                g_world.render_origin());
-        } else if (neb_plan.legacy) {
-            DAUNTLESS_FRAME_SCOPE("space.nebula");
-            if (dauntless_volumetric_nebulae::enabled() && g_nebula_volumetric_pass) {
-                // VOLUMETRIC (Modern VFX): raymarch the fbm field, blended
-                // into the HDR target, occluded by the scene depth texture.
-                const glm::mat4 inv_vp =
-                    glm::inverse(cam.proj_matrix() * cam.view_matrix());
-                g_nebula_volumetric_pass->render(
-                    cam, *g_pipeline, g_nebulae, g_lighting,
-                    target.color_texture(), target.depth_texture(),
-                    inv_vp, cam.eye, static_cast<float>(now),
-                    g_world.render_origin());
-            } else if (g_nebula_pass) {
-                g_nebula_pass->render(cam, *g_pipeline, g_nebulae,  // V1 faithful
-                                      g_world.render_origin());
-            }
-        }
-        // Decoupled additive wake trail (Plan B #1) -- drawn over whichever
-        // cloud branch ran, so it survives under the system nebula pass too.
-        if (neb_plan.wake && g_nebula_wake_pass)
-            g_nebula_wake_pass->render(cam, *g_pipeline, g_nebula_wake,
-                                       static_cast<float>(now));
-        if (dauntless_nebula_lightning::enabled()
-                && g_nebula_godray_pass && !g_nebula_godrays.empty())
-            g_nebula_godray_pass->render(cam, *g_pipeline, g_nebula_godrays,
-                                         target.color_texture(),
-                                         target.depth_texture());
-        if (g_lens_flare_pass) {
-            DAUNTLESS_FRAME_SCOPE("space.lens_flare");
-            g_lens_flare_pass->render(g_lens_flares, cam, *g_pipeline, vw, vh, now);
-        }
-        {
-            DAUNTLESS_FRAME_SCOPE("space.weapons");
-            if (g_torpedo_pass) g_torpedo_pass->render(g_torpedoes,    cam, *g_pipeline);
-            if (g_phaser_pass)  g_phaser_pass ->render(g_phaser_beams, cam, *g_pipeline);
-            if (g_phaser_pass)  g_phaser_pass ->render(g_tractor_beams, cam, *g_pipeline);
-            if (g_hit_vfx_pass) g_hit_vfx_pass->render(g_hit_vfx, g_world, cam, *g_pipeline);
-        }
-        if (g_running_lights_enabled && g_running_light_pass && g_running_lights.size() > 0) {
-            DAUNTLESS_FRAME_SCOPE("space.running_lights");
-            const auto sprites = g_running_lights.build_sprites(
-                g_world, g_decal_game_time, g_running_light_dials,
-                cam.eye, cam.proj_matrix()[1][1], vh);
-            g_running_light_pass->render(cam, *g_pipeline, sprites);
-        }
-        if (dauntless_nebula_lightning::enabled()
-                && g_hull_discharge_pass && !g_hull_discharges.empty())
-            g_hull_discharge_pass->render(cam, *g_pipeline, g_hull_discharges);
-        if (g_shockwave_pass)
-            g_shockwave_pass->render(cam, g_shockwaves, *g_pipeline);
-        if (g_warp_in_flash_pass)
-            g_warp_in_flash_pass->render(cam, g_warp_in_flashes,
-                                         g_warp_in_flash_params, *g_pipeline);
-        // Venting jets: build per-frame descriptors from active breach events
-        // and append to a combined emitter list for the particle pass.
-        // Never mutate g_particle_emitters in place (Python-owned).
-        if (g_particle_pass) {
-            DAUNTLESS_FRAME_SCOPE("space.particles");
-            std::vector<renderer::ParticleEmitterDescriptor> all_emitters = g_particle_emitters;
-            // Venting jets and debris for every instance with live breach
-            // events; an instance with none builds nothing.
-            g_world.for_each_visible_in_pass(
-                scenegraph::Pass::Space,
-                [&](const scenegraph::Instance& inst) {
-                    if (inst.breach_events.count() == 0) return;
-                    auto vent = renderer::build_venting_descriptors(
-                        inst.breach_events, inst.id, g_decal_game_time,
-                        inst.surface_is_rock);
-                    all_emitters.insert(all_emitters.end(),
-                                        vent.begin(), vent.end());
-                    auto debris = renderer::build_debris_descriptors(
-                        inst.breach_events, inst.id, g_decal_game_time,
-                        inst.surface_is_rock);
-                    all_emitters.insert(all_emitters.end(),
-                                        debris.begin(), debris.end());
-                });
-            g_particle_pass->render(all_emitters, g_world, cam, *g_pipeline);
-        }
-        // Cloak refraction: bend + chromatically disperse the scene behind each
-        // cloaking hull. Runs last (the target holds the fully lit scene and is
-        // still bound). Now shared by both the main view and the viewscreen RTT.
-        if (g_cloak_pass && !g_cloak_ships.empty()) {
-            DAUNTLESS_FRAME_SCOPE("space.cloak");
-            g_cloak_pass->render(g_cloak_ships, g_world, cam, *g_pipeline, lookup,
-                                 static_cast<float>(now), g_lighting, ambient_scale,
-                                 g_decal_game_time, g_world.render_origin());
-        }
-    };
-
-    // ── Sun shadow map (depth-only pre-pass) ───────────────────────────────
-    // Computed once per frame from the sun's POV, BEFORE any render_space call
-    // (both the main view and the viewscreen RTT sample the same map). The box
-    // is player-centered: there is no C++ "player ship" handle, so we use the
-    // rim_eligible Space instance nearest the exterior camera's look-at point
-    // (g_camera.target) — the same point the camera orbits the player ship —
-    // as the player, and its model AABB radius (× instance scale, matching
-    // get_instance_bounds) as the bound radius. compute_light_matrix clamps the
-    // radius into [R_min, R_max] and pads the depth slab, so this is robust.
-    //
-    // OFF path: when dauntless_shadows::enabled() is false we touch no GL state
-    // and only call set_active_shadow(..., false), which makes the opaque pass
-    // (Task 6) a no-op — the production render path stays byte-identical.
-    if (dauntless_shadows::enabled() && g_shadow_target) {
-        // The focus: the hull nearest the camera target, its radius from the
-        // per-model cache (an uncached compute_model_aabb here walked every
-        // vertex of each nearer hull, every frame: ~3 ms at 17 ships, Debug).
-        renderer::frame_timer().push("shadow.fit");
-        const renderer::ShadowFocus sf =
-            renderer::pick_shadow_focus(g_world, g_camera.target, lookup);
-        renderer::frame_timer().pop();
-        const scenegraph::Instance* player = sf.instance;
-        const float player_radius_gu = sf.radius_gu;
-
-        if (player != nullptr) {
-            renderer::ShadowFitParams fp;  // defaults
-            glm::vec3 light_dir = g_lighting.directional_dir_ws[0];
-            renderer::ShadowLight sl = renderer::compute_light_matrix(
-                glm::vec3(player->world[3]), player_radius_gu, light_dir, fp);
-
-            DAUNTLESS_FRAME_SCOPE("shadow");
-            GLint prev_fbo = 0;
-            glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
-            g_shadow_target->bind();   // sets the 2048² viewport
-            glClear(GL_DEPTH_BUFFER_BIT);
-            renderer::submit_shadow_depth(g_world, sl, *g_pipeline, lookup,
-                                          &g_shadow_hull_stats);
-            glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
-
-            renderer::set_active_shadow(sl, g_shadow_target->depth_texture(), true);
-        } else {
-            renderer::set_active_shadow({}, 0, false);
-        }
-    } else {
-        renderer::set_active_shadow({}, 0, false);
-    }
-
-    // ── Planet surface detail (spec 2026-10-08 §5.5) ───────────────────────
-    // Top-level (GPU-timed), main camera only: pick the target planet and bake
-    // this frame's budgeted strips BEFORE any space render samples them. Every
-    // space render (main view, viewscreen RTT) samples the same clipmap; none
-    // of them bakes. Skipped when no space scene is drawn at all.
-    if (g_planet_detail && !viewer_mode && (!bridge_active || viewscreen_on)) {
-        DAUNTLESS_FRAME_SCOPE("planet_detail");
-        g_planet_detail->update(g_world, g_camera, fh, lookup);
-    }
-
-    // ── Bridge Lottie panels (spec 2026-10-28-bridge-lottie-panels §6-7) ────
-    // Once per frame, before ANY bridge render (the viewscreen's comm set
-    // below, the main bridge later): upload the frames the worker finished
-    // and queue the next ones for the panels last frame drew. Never waits on
-    // a raster; a bridge with no panel files does nothing here.
-    if (g_bridge_pass) {
-        DAUNTLESS_FRAME_SCOPE("bridge_lottie");
-        g_bridge_pass->update_panels(g_bridge_quality);
-    }
-
-    // ── Viewscreen render-to-texture (bridge view, screen on) ──────────────
-    // The forward space view (g_camera is already forward-from-ship in bridge
-    // mode — see host_loop._compute_camera) renders into an offscreen HDR
-    // target, which the bridge pass samples onto the viewscreen instance.
-    if (viewscreen_on) {
-        // The bridge viewscreen re-renders the whole space scene into an
-        // offscreen target. Its children appear in the report with calls=2
-        // whenever the exterior view is also drawing them.
-        DAUNTLESS_FRAME_SCOPE("viewscreen.rtt");
-        // Sized to the viewscreen's on-screen footprint (see
-        // viewscreen_wanted_height); held while it is off screen.
-        const int vs_h = g_viewscreen_rtt_sizer.update(
-            viewscreen_wanted_height(fw, fh), now);
-        const int vs_w = renderer::viewscreen_rtt::width_for_height(vs_h);
-        g_viewscreen_hdr->resize(vs_w, vs_h);
-        g_viewscreen_hdr->bind();
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-        if (g_comm_source.active && g_bridge_pass) {
-            scenegraph::Camera ccam = g_comm_source.cam;
-            ccam.aspect = static_cast<float>(vs_w)
-                        / static_cast<float>(vs_h);
-            g_bridge_pass->render(g_world, ccam, *g_pipeline, lookup,
-                                  g_bridge_lighting, scenegraph::Pass::Comm,
-                                  g_comm_source.set_id);
-        } else if (g_scene_source.active) {
-            scenegraph::Camera scam = g_scene_source.cam;
-            scam.aspect = static_cast<float>(vs_w)
-                        / static_cast<float>(vs_h);
-            // The viewscreen RTT is deliberately never multisampled: it is a
-            // small in-world surface where edge quality barely reads.
-            const float vs_ambient = dauntless_filmic::ambient_scale();
-            render_space_geometry(scam, g_viewscreen_hdr.get(), nullptr,
-                                  vs_ambient, /*dyn_lights=*/nullptr);
-            render_space_vfx(scam, /*for_viewscreen=*/true, *g_viewscreen_hdr,
-                        vs_w, vs_h, vs_ambient);
-        } else {
-            scenegraph::Camera vcam = g_camera;
-            vcam.aspect = static_cast<float>(vs_w)
-                        / static_cast<float>(vs_h);
-            const float vs_ambient = dauntless_filmic::ambient_scale();
-            render_space_geometry(vcam, g_viewscreen_hdr.get(), nullptr,
-                                  vs_ambient, /*dyn_lights=*/nullptr);
-            render_space_vfx(vcam, /*for_viewscreen=*/true, *g_viewscreen_hdr,
-                        vs_w, vs_h, vs_ambient);
-        }
-        // Static/"snow" overlay over the feed (degraded-signal hail look).
-        if (g_viewscreen_static.on && g_viewscreen_static_pass
-                && g_viewscreen_static_pass->has_textures()) {
-            g_viewscreen_static_pass->render(
-                g_pipeline->viewscreen_static_shader(),
-                g_viewscreen_static.intensity, now);
-        }
-        // Target readout (dot + name, detail line): scene (target) feed only,
-        // over the static.
-        // The space passes above may have changed the viewport; restore the RTT's.
-        if (!g_comm_source.active && g_scene_source.active
-                && g_viewscreen_bars.visible && g_viewscreen_bars_pass) {
-            g_viewscreen_hdr->bind();
-            glViewport(0, 0, vs_w, vs_h);
-            g_viewscreen_bars_pass->ensure_font(renderer::project_asset_root());
-            g_viewscreen_bars_pass->render(
-                g_pipeline->viewscreen_bars_shader(), g_viewscreen_bars,
-                vs_w, vs_h);
-        }
-        g_bridge_pass->set_viewscreen_texture(g_viewscreen_hdr->color_texture());
-    } else if (g_bridge_pass) {
-        // Off -> the bridge pass falls back to the SDK's SetOffTexture image
-        // (the mission loading screen), or to the NIF material if none is set.
-        g_bridge_pass->set_viewscreen_texture(0);
-    }
-
-    // ── Main HDR target ────────────────────────────────────────────────────
+    // The cameras' aspects as this frame draws them (the draw sets its own
+    // copies): main's camera takes the framebuffer's, the bridge camera too
+    // when the bridge pass draws. Before the pump, where the draw used to
+    // write them, so a handler there reads this frame's.
     {
-        DAUNTLESS_FRAME_SCOPE("hdr.clear");
-        // R11F_G11F_B10F (half the bandwidth) unless the dev nonfinite probe
-        // runs: it reads opaque.frag's cause code from alpha and needs
-        // negatives / -Inf, which R11F drops. The MSAA twin always matches,
-        // because its resolve into g_hdr_target is a same-format blit; a toggle
-        // reallocates both at the next resize.
-        const renderer::HdrColorFormat scene_fmt =
-            g_nfprobe_enabled ? renderer::HdrColorFormat::Rgba16f
-                              : renderer::HdrColorFormat::R11g11b10f;
-        g_hdr_target->set_color_format(scene_fmt);
-        g_msaa_target->set_color_format(scene_fmt);
-        g_hdr_target->resize(fw, fh);
-        g_hdr_target->bind();   // sets viewport to fw x fh
-        if (viewer_mode) {
-            glClearColor(g_hologram_bg.r, g_hologram_bg.g, g_hologram_bg.b, 1.0f);
-        } else {
-            glClearColor(0.05f, 0.07f, 0.10f, 1.0f);
+        const int fw = pkt->fb_w, fh = pkt->fb_h;
+        if (fh > 0) {
+            g_camera.aspect = static_cast<float>(fw) / static_cast<float>(fh);
+            const auto& s = pkt->settings;
+            if (!s.hologram_only_mode && s.bridge_pass_enabled && g_bridge_pass)
+                g_bridge_camera.aspect = static_cast<float>(fw) / static_cast<float>(fh);
         }
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-    }
-    if (fh > 0) g_camera.aspect = static_cast<float>(fw) / static_cast<float>(fh);
-
-    // Space scene goes to the main view only outside bridge view (in bridge
-    // view it went to the RTT above, or nowhere when the screen is off — the
-    // bridge pass fills the screen either way). This also retires the old
-    // "wasted space render in bridge mode".
-    if (!viewer_mode && !bridge_active) {
-        DAUNTLESS_FRAME_SCOPE("space");
-        const float ex_ambient = dauntless_filmic::ambient_scale();
-
-        // MSAA path: the depth-writing geometry renders multisampled, then
-        // resolves colour+depth into g_hdr_target so every VFX pass and the
-        // whole post chain receive exactly the single-sample textures they
-        // already expect. Nothing downstream of the resolve is aware of MSAA.
-        //
-        // Falls through to the stock path whenever the requested count clamps
-        // to 0, or the driver refused the allocation (!valid()) — we never
-        // trust RGBA16F / R11F_G11F_B10F multisample on the strength of the
-        // spec alone.
-        const int msaa = renderer::clamp_msaa_samples(
-            g_msaa_samples, renderer::query_gl_caps());
-        if (msaa >= 2) g_msaa_target->resize(fw, fh, msaa);
-        if (msaa >= 2 && g_msaa_target->valid()) {
-            // The multisample target is a DIFFERENT buffer from g_hdr_target
-            // and does not inherit the clear applied to it above; without this
-            // it would carry the previous frame's colour and a stale depth
-            // buffer. glClearColor is still set from that block and nothing
-            // between here and there touches it, so the two match by
-            // construction rather than by a duplicated literal.
-            g_msaa_target->bind();
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-            render_space_geometry(g_camera, nullptr, g_msaa_target.get(),
-                                  ex_ambient, &g_dynamic_lights);
-            g_msaa_target->resolve_to(*g_hdr_target);
-            // resolve_to leaves the READ/DRAW bindings split; the VFX phase
-            // re-binds g_hdr_target as GL_FRAMEBUFFER before it draws.
-        } else {
-            render_space_geometry(g_camera, g_hdr_target.get(), nullptr,
-                                  ex_ambient, &g_dynamic_lights);
-        }
-        render_space_vfx(g_camera, /*for_viewscreen=*/false, *g_hdr_target,
-                         fw, fh, ex_ambient);
-    }
-
-    if (g_hologram_ship.active) {
-        DAUNTLESS_FRAME_SCOPE("hologram");
-        if (g_spv_hull_mode && g_submitter) {
-            // Hull-texture mode: draw just the inspected ship through the full
-            // opaque path (real textures + system lighting) on the isolated
-            // solid background. The space scene is skipped in viewer_mode, so
-            // this single-instance draw is the only hull render.
-            g_submitter->submit_opaque_instance(
-                g_world, g_hologram_ship.instance, g_camera, *g_pipeline, lookup,
-                g_lighting, g_decal_game_time, &g_dynamic_lights);
-        } else if (g_hologram_pass) {
-            g_hologram_pass->render(g_hologram_ship, g_world, g_camera,
-                                    *g_pipeline, lookup);
-        }
-    }
-    if (viewer_mode && g_hologram_ship.active && g_running_lights_enabled
-            && g_running_light_pass) {
-        // The viewer freezes the sim, so blink on wall-clock time. Lights are
-        // forced fully on (no power-plant state in the viewer). The hologram
-        // pass writes no depth: in hull mode the opaque hull did, so keep the
-        // pass's depth test; otherwise test nothing (like the pins).
-        static const auto t0 = std::chrono::steady_clock::now();
-        const float t = std::chrono::duration<float>(
-            std::chrono::steady_clock::now() - t0).count();
-        const auto sprites = g_running_lights.build_sprites_for(
-            g_hologram_ship.instance, g_world, t, g_running_light_dials,
-            g_camera.eye, g_camera.proj_matrix()[1][1], fh, 1.0f);
-        g_running_light_pass->render(g_camera, *g_pipeline, sprites,
-                                     /*depth_test=*/g_spv_hull_mode);
-    }
-    if (viewer_mode && g_phaser_pass && !g_spv_overlay_beams.empty())
-        g_phaser_pass->render(g_spv_overlay_beams, g_camera, *g_pipeline,
-                              /*depth_test=*/false);
-    if (viewer_mode && g_debug_volume_pass && !g_debug_cylinders.empty())
-        g_debug_volume_pass->render(g_debug_cylinders, g_camera);
-    if (viewer_mode && g_debug_volume_pass && !g_debug_boxes.empty())
-        g_debug_volume_pass->render(g_debug_boxes, g_camera);
-    if (viewer_mode && g_debug_volume_pass && !g_debug_spheres.empty())
-        g_debug_volume_pass->render(g_debug_spheres, g_camera);
-    if (viewer_mode && g_debug_volume_pass && !g_debug_cones.empty())
-        g_debug_volume_pass->render(g_debug_cones, g_camera);
-    if (viewer_mode && g_gizmo_pass && g_transform_gizmo.length > 0.0f)
-        g_gizmo_pass->render(g_transform_gizmo, g_camera);
-    if (g_subsystem_pin_pass && !g_subsystem_pins.empty()) {
-        DAUNTLESS_FRAME_SCOPE("pins");
-        // Device-pixel ratio = framebuffer / logical window height, so pins
-        // keep a constant apparent size on HiDPI/Retina displays.
-        int fb_w = 0, fb_h = 0, win_w = 0, win_h = 0;
-        g_window->framebuffer_size(&fb_w, &fb_h);
-        g_window->window_size(&win_w, &win_h);
-        const float dsf = (win_h > 0) ? static_cast<float>(fb_h) / static_cast<float>(win_h) : 1.0f;
-        g_subsystem_pin_pass->render(g_subsystem_pins, g_camera, *g_pipeline, dsf);
-    }
-    if (g_target_reticle_pass && g_target_reticle.visible) {
-        DAUNTLESS_FRAME_SCOPE("reticle");
-        // Same device-pixel ratio the subsystem pins use, so the reticule
-        // keeps a constant apparent size on HiDPI/Retina displays.
-        int fb_w = 0, fb_h = 0, win_w = 0, win_h = 0;
-        g_window->framebuffer_size(&fb_w, &fb_h);
-        g_window->window_size(&win_w, &win_h);
-        const float dsf = (win_h > 0) ? static_cast<float>(fb_h) / static_cast<float>(win_h) : 1.0f;
-        g_target_reticle_pass->render(g_target_reticle, g_camera, *g_pipeline, dsf);
-    }
-
-    // ── Bridge pass ──────────────────────────────────────────────────────
-    // Renders bridge-tagged instances with the bridge camera, after a
-    // color + depth clear so the bridge geometry overlays the space
-    // scene cleanly (without the space pass's color leaking through any
-    // gaps in the bridge interior). In bridge mode the main-target space
-    // render is now skipped entirely (see the `!bridge_active` guard
-    // above); the forward space view instead renders into the viewscreen
-    // RTT and the bridge pass samples it onto the viewscreen instance.
-    if (bridge_active) {
-        DAUNTLESS_FRAME_SCOPE("bridge");
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-        if (fh > 0) g_bridge_camera.aspect = static_cast<float>(fw) / static_cast<float>(fh);
-        // Warp boom flash on the bridge is confined to the viewscreen feed (the
-        // surrounding interior must not flash); the main resolve-pass flash is
-        // suppressed below when bridge_active. 0 when not warping.
-        g_bridge_pass->set_viewscreen_flash(dauntless_warp_vfx::flash_intensity());
-        // The alert-level ambient scale applies to the interior render only;
-        // the comm-set RTT above uses the unscaled g_bridge_lighting so the viewscreen
-        // feed's brightness stays constant across alert levels.
-        // UNSCALED: the pass applies the alert scale to the main view itself
-        // (set_alert_ambient_scale), so its probe captures stay unscaled.
-        g_bridge_pass->render(g_world, g_bridge_camera, *g_pipeline,
-                              lookup, g_bridge_lighting);
-    }
-
-    // ── Non-finite probe (developer diagnostic) ────────────────────────────
-    // Runs BEFORE the bloom chain, and that ordering is the whole point.
-    // bloom_prefilter.frag now sanitises its input, so a NaN/Inf in the HDR
-    // target leaves no trace downstream — the black rectangles it used to
-    // produce are exactly what we fixed. Watching the HDR target keeps the
-    // SOURCE observable after its symptom is gone. See nonfinite_probe.h.
-    if (g_nfprobe_enabled && g_nonfinite_probe) {
-        DAUNTLESS_FRAME_SCOPE("nfprobe");
-        const auto& probe = g_nonfinite_probe->run(g_hdr_target->color_texture(),
-                                                    fw, fh);
-        ++g_nfprobe_frames;
-        if (probe.any) {
-            ++g_nfprobe_hits;
-            g_nfprobe_last_cells.clear();
-            constexpr int GW = renderer::NonfiniteProbe::kGridW;
-            constexpr int GH = renderer::NonfiniteProbe::kGridH;
-            for (int y = 0; y < GH; ++y) {
-                for (int x = 0; x < GW; ++x) {
-                    if (probe.grid[static_cast<std::size_t>(y) * GW + x])
-                        g_nfprobe_last_cells.emplace_back(x, y);
-                }
-            }
-            // Cell coords are bottom-left origin; report the first hit in
-            // pixels too, so it can be matched against what was on screen.
-            const int cx = g_nfprobe_last_cells.front().first;
-            const int cy = g_nfprobe_last_cells.front().second;
-            const int code = probe.max_code;
-            const int n_names = static_cast<int>(
-                sizeof(kNanCauseNames) / sizeof(kNanCauseNames[0]));
-            // Code 1 also means "flagged, cause not recorded" -- alpha's normal
-            // value. Only claim a cause when the shader-side debug was on AND
-            // the writer emitted a real code.
-            const char* cause =
-                (!dauntless_nan_debug::enabled() || code <= 0)
-                    ? "unknown (shader cause-probe off)"
-                : (code < n_names) ? kNanCauseNames[code]
-                                   : "unrecognised code (non-opaque pass?)";
-            std::fprintf(stderr,
-                "[nonfinite] frame %lld: %d/%d cells; first cell (%d,%d) "
-                "~= pixels x[%d..%d] y[%d..%d] (bottom-left origin); "
-                "cause=%d %s\n",
-                g_nfprobe_frames, probe.flagged_cells, GW * GH, cx, cy,
-                cx * fw / GW, (cx + 1) * fw / GW,
-                cy * fh / GH, (cy + 1) * fh / GH,
-                code, cause);
-            g_nfprobe_dump_pending =
-                !g_nfprobe_dump_dir.empty() && g_nfprobe_dumps < g_nfprobe_max_dumps;
-        }
-    }
-
-    const bool exterior = !viewer_mode && !bridge_active;
-
-    // Depth of field. Runs in HDR BEFORE bloom, which is the whole point: a
-    // defocused nav light has to still be bright when it spreads, or it reads
-    // as a grey smudge rather than bokeh. Physically it is also the right
-    // order -- lens defocus happens before the sensor.
-    //
-    // Skipped entirely unless a subject is actually focused (blend > 0), so
-    // the default deep-focus frame is byte-identical to the pre-DOF renderer:
-    // bloom and resolve read g_hdr_target exactly as they always did.
-    std::uint32_t scene_tex = g_hdr_target->color_texture();
-    const bool dof_on = dauntless_dof::enabled()
-                        && dauntless_dof::params().blend > 0.0f
-                        && exterior
-                        && g_dof_pass && g_dof_target;
-    if (dof_on) {
-        DAUNTLESS_FRAME_SCOPE("dof");
-        g_dof_target->resize(fw, fh);
-        g_dof_pass->draw(g_hdr_target->color_texture(),
-                         g_hdr_target->depth_texture(),
-                         g_dof_target->fbo(), fw, fh,
-                         g_camera.near, g_camera.far,
-                         dauntless_dof::params());
-        scene_tex = g_dof_target->color_texture();
-    }
-
-    // Compute bloom from the HDR target while the HDR FBO is still in use.
-    // bloom_tex is set to the HDR color texture as a harmless dummy when HDR is
-    // off — the resolve's OFF branch never samples u_bloom.
-    std::uint32_t bloom_tex = scene_tex;
-    if (dauntless_hdr::enabled()) {
-        DAUNTLESS_FRAME_SCOPE("bloom");
-        bloom_tex = g_bloom_pass->render(scene_tex, fw, fh);
-    }
-
-    // Resolve the HDR target, then run any active optional LDR post passes
-    // (SMAA -> motion blur -> filmic) as a 2-target ping-pong, the last writing
-    // the backbuffer. With none active, resolve writes straight to the
-    // backbuffer (unchanged, zero-added-cost path). CEF composite + swap run
-    // after this so the overlay composites on top of the resolved 3D scene.
-    const bool aa_on    = g_smaa_enabled;
-    const bool filmic_on = dauntless_filmic::enabled() && exterior;
-    bool mblur_on  = dauntless_motion_blur::enabled() && exterior
-                     && g_have_prev_viewproj;
-    // Current-camera matrices for the blur, shared by the skip test and the
-    // pass lambda below. Last frame's matrix was in last frame's render
-    // space; the origin followed the camera since (render_origin.h).
-    glm::mat4 mb_inv_proj{1.0f}, mb_prev{1.0f};
-    glm::mat3 mb_cam_rot{1.0f};
-    glm::vec3 mb_cam_pos{0.0f};
-    float mb_shutter = 1.0f;
-    if (mblur_on) {
-        mb_inv_proj = glm::inverse(g_camera.proj_matrix());
-        mb_cam_rot  = glm::mat3(glm::inverse(g_camera.view_matrix()));
-        mb_cam_pos  = g_camera.eye;
-        mb_prev     = renderer::render_origin::rebase_prev_viewproj(
-            g_prev_viewproj, g_prev_viewproj_origin, g_world.render_origin());
-        // Shutter: frame-rate normalised and faded out by the dash intensity
-        // (renderer/motion_blur_shutter.h documents both). `dt` is the
-        // wall-clock frame time already computed at the top of frame().
-        mb_shutter = renderer::motion_blur_shutter(
-            dt, kMotionBlurRefDt, dauntless_dash_vfx::intensity());
-        // Skip the pass when the reprojection moves under half a pixel.
-        // g_prev_viewproj still updates every frame below.
-        mblur_on = renderer::motion_blur_max_px(
-                       mb_inv_proj, mb_cam_rot, mb_cam_pos, mb_prev,
-                       mb_shutter, fw, fh) >= renderer::kMotionBlurSkipPx;
-    }
-
-    // Optional LDR post passes run, in order, after the HDR resolve:
-    //   SMAA -> motion blur -> filmic.
-    // Ping-pong between two LDR targets; the LAST active pass writes the
-    // backbuffer. With none active, resolve writes straight to the backbuffer
-    // (the original zero-cost path, byte-identical).
-    const bool any_post = aa_on || mblur_on || filmic_on;
-
-    // Image-based ("modern") lens flare: generate a half-res flare texture from
-    // the bloom bright-buffer and composite it in the resolve. Exterior-only
-    // (no flares on the bridge interior), and only when HDR + the toggle are on
-    // (the toggle also suppresses the classic billboard flares in host_loop).
-    std::uint32_t lens_flare_tex = scene_tex;  // dummy when off
-    float lens_flare_strength = 0.0f;
-    if (dauntless_hdr::enabled() && dauntless_hdr_lens_flare::enabled()
-            && exterior && g_lens_flare_hdr_pass) {
-        DAUNTLESS_FRAME_SCOPE("lens_flare");
-        lens_flare_tex = g_lens_flare_hdr_pass->render(
-            bloom_tex, g_bloom_pass ? g_bloom_pass->coarsest_texture() : 0u,
-            fw, fh);
-        // additive flare intensity (0.15 -20% -10%), times the Camera
-        // Realism level's scale (Medium 0.5, High 1.0).
-        lens_flare_strength = 0.108f * dauntless_hdr_lens_flare::strength_scale();
-    }
-
-    if (any_post) { g_ldr_target->resize(fw, fh); g_ldr_target->bind(); }
-    else { glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, fw, fh); }
-    g_resolve_pass->set_hdr_enabled(dauntless_hdr::enabled());
-    g_resolve_pass->set_lens_flare_strength(lens_flare_strength);
-    // On the bridge the warp flash is confined to the viewscreen feed (applied
-    // in the bridge pass); suppress it on the main resolve so the interior
-    // doesn't white out. Exterior view keeps the full-screen flash.
-    g_resolve_pass->set_warp_flash(
-        bridge_active ? 0.0f : dauntless_warp_vfx::flash_intensity());
-    {
-        DAUNTLESS_FRAME_SCOPE("resolve");
-        g_resolve_pass->draw(scene_tex, bloom_tex, lens_flare_tex);
-    }
-
-    if (any_post) {
-        DAUNTLESS_FRAME_SCOPE("post");
-        g_ldr_target2->resize(fw, fh);
-
-        // Active optional passes as uniform (src_tex, dst_fbo) callables.
-        std::vector<std::function<void(std::uint32_t, std::uint32_t)>> passes;
-        if (aa_on)
-            passes.emplace_back([&](std::uint32_t s, std::uint32_t d) {
-                g_smaa_pass->draw(s, d, fw, fh);
-            });
-        if (mblur_on) {
-            const glm::mat4 inv_proj = mb_inv_proj;
-            const glm::mat3 cam_rot  = mb_cam_rot;
-            const glm::vec3 cam_pos  = mb_cam_pos;
-            const glm::mat4 prev     = mb_prev;
-            const float shutter      = mb_shutter;
-            passes.emplace_back([inv_proj, cam_rot, cam_pos, prev, fw, fh, shutter]
-                                (std::uint32_t s, std::uint32_t d) {
-                g_motion_blur_pass->draw(s, d, fw, fh, inv_proj, cam_rot,
-                                         cam_pos, prev, shutter);
-            });
-        }
-        if (filmic_on)
-            passes.emplace_back([&](std::uint32_t s, std::uint32_t d) {
-                g_filmic_pass->draw(s, d, fw, fh, static_cast<float>(now));
-            });
-
-        // resolve wrote into target[0]; ping-pong to target[1], alternating.
-        renderer::LdrTarget* targets[2] = { g_ldr_target.get(), g_ldr_target2.get() };
-        std::uint32_t cur_tex = targets[0]->color_texture();
-        int dst_idx = 1;
-        for (std::size_t i = 0; i < passes.size(); ++i) {
-            const bool last = (i + 1 == passes.size());
-            const std::uint32_t dst_fbo = last ? 0u : targets[dst_idx]->fbo();
-            passes[i](cur_tex, dst_fbo);
-            if (!last) { cur_tex = targets[dst_idx]->color_texture(); dst_idx ^= 1; }
-        }
-    }
-
-    // Cutscene letterbox — the final image is now in FBO 0 whether or not the
-    // post chain ran. Draw the bars over the scene but BEFORE the CEF
-    // composite below, so every UI element (subtitles, crew menus, info boxes,
-    // pause menu) lands on top of them. No-op outside a cutscene.
-    //
-    // Skipped in viewer_mode: the Ship Property Viewer owns the whole frame
-    // (it already skips the space scene AND the bridge pass above), and the
-    // bars are scene framing, not a UI overlay -- the SPV can be opened from
-    // the pause menu mid-cutscene (ESC freezes _player_dt at 0, which holds
-    // the animator's last value), and without this gate the frozen bars sit
-    // over the hologram and its subsystem pins. This is NOT the same as the
-    // "unconditional, not view-gated" rule from the design spec, which is
-    // about bridge-vs-exterior view (BC letterboxes bridge cutscenes too,
-    // and that must keep working) -- viewer_mode isn't a view, it's a
-    // separate full-frame override that pre-empts the space scene entirely.
-    if (!viewer_mode) {
-        DAUNTLESS_FRAME_SCOPE("letterbox");
-        renderer::letterbox::draw(fw, fh);
-    }
-
-    // ── Helm -> Set Course star map ──────────────────────────────────────
-    // Slot matters: AFTER the post chain has resolved into FBO 0 (so the map
-    // is not tonemapped along with the scene) and BEFORE ui_cef::composite()
-    // (so the modal's chrome, labels and buttons land on top of it). It draws
-    // into a scissored sub-rect, leaving the live scene visible around the
-    // modal, and saves/restores viewport + scissor itself.
-    if (g_starmap_pass && g_starmap_scene.enabled) {
-        DAUNTLESS_FRAME_SCOPE("starmap");
-        // Bind FBO 0 explicitly, as letterbox::draw does for itself: the post
-        // chain does land here, but viewer_mode skips the letterbox draw, so
-        // this slot must not inherit its framebuffer from a neighbour.
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        int fb_w = 0, fb_h = 0, win_w = 0, win_h = 0;
-        g_window->framebuffer_size(&fb_w, &fb_h);
-        g_window->window_size(&win_w, &win_h);
-        const float dsf = (win_h > 0) ? static_cast<float>(fb_h) / static_cast<float>(win_h) : 1.0f;
-        g_starmap_pass->render(g_starmap_scene, g_starmap_camera, *g_pipeline, dsf);
-    }
-
-    // Cache this exterior frame's view-projection for next frame's motion blur.
-    // Non-exterior frames invalidate it so re-entering the exterior view skips
-    // one frame of blur instead of smearing across the transition.
-    if (exterior) {
-        g_prev_viewproj = g_camera.proj_matrix() * g_camera.view_matrix();
-        g_prev_viewproj_origin = g_world.render_origin();
-        g_have_prev_viewproj = true;
-    } else {
-        g_have_prev_viewproj = false;
     }
 
     // Snapshot tracked keys' current state BEFORE poll_events. The next
@@ -2975,81 +1988,155 @@ void frame() {
     // it needs for its own internal work afterward.
     {
         DAUNTLESS_FRAME_SCOPE("poll_events");
+        // Counted only under the test switch, and only up to it: an int
+        // bumped every frame of a long session would overflow (signed:
+        // undefined).
+        if (g_test_resize_at > 0 && g_publish_count < g_test_resize_at
+            && ++g_publish_count == g_test_resize_at) {
+            // CGL lock: none on main (ruled 2026-12-04). AppKit locks inside
+            // [NSOpenGLContext update]; a render frame straddling this resize
+            // may draw once at the old size (render-thread.md "CGL lock").
+            int ww = 0, wh = 0;
+            g_window->window_size(&ww, &wh);
+            glfwSetWindowSize(g_window->native_handle(), ww + 64, wh + 36);
+        }
+        if (g_test_window_ops > 0 && ++g_window_ops_tick >= g_test_window_ops) {
+            g_window_ops_tick = 0;
+            static const char* const kNames[7] = {
+                "grow", "shrink", "move", "fullscreen on", "fullscreen off",
+                "iconify", "restore"};
+            const int op = g_window_ops_next;
+            const bool headless = std::getenv("OPEN_STBC_HOST_HEADLESS") != nullptr;
+            GLFWwindow* gw = g_window->native_handle();
+            bool advance = true;
+            auto log_op = [&](const char* suffix) {
+                g_window_ops_number = g_window_ops_number % 1000000 + 1;
+                std::fprintf(stderr, "[render-test] window op %d: %s%s\n",
+                             g_window_ops_number, kNames[op], suffix);
+            };
+            if (op == 0) g_window_ops_start_fs = g_window->is_fullscreen();
+            if (headless && op >= 3) {
+                log_op(" skipped (headless)");
+            } else if (op <= 2 && g_window->is_fullscreen()) {
+                // A resize or move of a fullscreen window changes the display mode.
+                log_op(" skipped (fullscreen)");
+            } else if (op == 6 && glfwGetWindowAttrib(gw, GLFW_ICONIFIED) == 0
+                       && g_window_ops_restore_wait < 300) {
+                // Restore only works once the iconify animation has landed.
+                if (g_window_ops_restore_wait++ == 0) log_op(" deferred");
+                advance = false;
+                g_window_ops_tick = g_test_window_ops - 1;   // retry next publish
+            } else {
+                if (op == 6 && g_window_ops_restore_wait >= 300) log_op(" gave up");
+                else log_op("");
+                int ww = 0, wh = 0;
+                g_window->window_size(&ww, &wh);
+                switch (op) {
+                case 0:  // CGL lock: none on main, as the test resize above
+                         // (render-thread.md "CGL lock").
+                    glfwSetWindowSize(gw, ww + 64, wh + 36);
+                    break;
+                case 1:  // CGL lock: as the grow above.
+                    glfwSetWindowSize(gw, ww > 128 ? ww - 64 : ww,
+                                      wh > 72 ? wh - 36 : wh);
+                    break;
+                case 2:  // CGL lock: none on main, as the grow.
+                    {
+                        int px = 0, py = 0;
+                        glfwGetWindowPos(gw, &px, &py);
+                        glfwSetWindowPos(gw, px + 24 * g_window_ops_move_dir,
+                                         py + 16 * g_window_ops_move_dir);
+                        g_window_ops_move_dir = -g_window_ops_move_dir;
+                    }
+                    break;
+                case 3:
+                case 4:
+                    // Window::set_fullscreen (glfwSetWindowMonitor), the same
+                    // path the set_fullscreen binding takes, with the swap
+                    // interval re-applied through the next packet. CGL lock:
+                    // none on main, as the grow.
+                    g_window->set_fullscreen(op == 3);
+                    if (g_swap_interval >= 0)
+                        g_frame_requests.swap_interval = g_swap_interval;
+                    break;
+                case 5:  // CGL lock: none on main, as the grow.
+                    glfwIconifyWindow(gw);
+                    break;
+                case 6:  // CGL lock: as the iconify above.
+                    glfwRestoreWindow(gw);
+                    g_window_ops_restore_wait = 0;
+                    // End of the cycle: leave the window as the cycle found it.
+                    if (g_window->is_fullscreen() != g_window_ops_start_fs) {
+                        // Window::set_fullscreen, as op 3/4.
+                        g_window->set_fullscreen(g_window_ops_start_fs);
+                        if (g_swap_interval >= 0)
+                            g_frame_requests.swap_interval = g_swap_interval;
+                    }
+                    break;
+                }
+            }
+            if (advance) g_window_ops_next = (g_window_ops_next + 1) % 7;
+        }
+        // CGL lock: not held over the poll (ruled 2026-12-04), so main waits
+        // for the draw only inside AppKit's [NSOpenGLContext update], which
+        // takes it itself. A mouse-drag resize runs in here; whether its
+        // one-frame size race shows is Monday's live check
+        // (render-thread.md "CGL lock").
         g_window->poll_events();
     }
-
-#ifdef DAUNTLESS_ENABLE_CEF
-    // Pump CEF's message loop (may deliver OnPaint synchronously into
-    // g_client), then composite the latest bitmap over the 3D scene with
-    // premultiplied-alpha blend. Runs AFTER poll_events to avoid stealing
-    // keyboard events from GLFW (see comment above poll_events).
     {
+        // Pump CEF's message loop (may deliver OnPaint synchronously into
+        // the paint buffers' write buffer; JS->Python handlers run here,
+        // on main, with no draw settings installed). Runs AFTER poll_events
+        // to avoid stealing keyboard events from GLFW (see above). The
+        // scope is entered without CEF too, so main's rows are the same in
+        // every build.
         DAUNTLESS_FRAME_SCOPE("cef.pump");
+#ifdef DAUNTLESS_ENABLE_CEF
         dauntless::ui_cef::pump();
-    }
-    {
-        // By default (`on_paint`) the composite uploads only on frames CEF
-        // repainted, and then only CEF's dirty rects (cef_dirty_rects.h; a
-        // size change or a mostly-dirty surface uploads whole). No PBO.
-        // DAUNTLESS_CEF_UPLOAD=always restores the old whole-surface upload
-        // every frame (~14.7 MB of glTexSubImage2D at 2560x1440 BGRA). Upload
-        // and draw are timed separately (docs/reference/engine/
-        // perf-register.md, A-1 and P-10).
-        DAUNTLESS_FRAME_SCOPE("cef.composite");
-        {
-            DAUNTLESS_FRAME_SCOPE("cef.upload");
-            dauntless::ui_cef::composite_upload();
-        }
-        {
-            DAUNTLESS_FRAME_SCOPE("cef.draw");
-            dauntless::ui_cef::composite_draw();
-        }
-    }
 #endif
-
-    // Serviced here, not at probe time: the artefact only exists once the
-    // resolve + post chain + UI have composited into the back buffer, and this
-    // is the last moment before it is presented and lost.
-    if (g_nfprobe_dump_pending) {
-        g_nfprobe_dump_pending = false;
-        char name[128];
-        std::snprintf(name, sizeof(name), "/nonfinite_%04d_frame%lld.png",
-                      g_nfprobe_dumps, g_nfprobe_frames);
-        const std::string path = g_nfprobe_dump_dir + name;
-        if (dauntless::dump_default_framebuffer_png(path, fw, fh)) {
-            ++g_nfprobe_dumps;
-            std::fprintf(stderr, "[nonfinite] wrote %s\n", path.c_str());
-            if (g_nfprobe_dumps >= g_nfprobe_max_dumps) {
-                std::fprintf(stderr,
-                    "[nonfinite] dump cap (%d) reached; still counting hits\n",
-                    g_nfprobe_max_dumps);
-            }
-        } else {
-            std::fprintf(stderr, "[nonfinite] FAILED to write %s\n", path.c_str());
-        }
     }
-
-    // A requested frame PNG (request_frame_png): the finished frame, overlay
-    // included, read from the back buffer before the swap makes it undefined.
-    if (!g_frame_png_path.empty()) {
-        if (dauntless::dump_default_framebuffer_png(g_frame_png_path, fw, fh))
-            std::fprintf(stderr, "[frame-png] wrote %s (%dx%d)\n",
-                         g_frame_png_path.c_str(), fw, fh);
-        else
-            std::fprintf(stderr, "[frame-png] FAILED to write %s\n",
-                         g_frame_png_path.c_str());
-        g_frame_png_path.clear();
-    }
-
+#ifdef DAUNTLESS_ENABLE_CEF
+    // The newest painted bitmap, this pump's paints included (spec 6.7): the
+    // draw uploads it, then hand_over releases the buffer.
+    pkt->cef = dauntless::ui_cef::take_frame();
+#endif
+    // The fixed test clock (DAUNTLESS_FIXED_CLOCK_STEP) steps once per
+    // published packet; the real clock ignores this. The packet carries the
+    // clock as it stands now, which the phaser scroll read live when the
+    // draw ran here.
+    renderer::advance_render_clock();
+    pkt->draw_now = renderer::render_now();
     {
-        // Under vsync (glfwSwapInterval(1)) this scope IS the wait for the
-        // next refresh. A large `present` with small siblings means the frame
-        // finished early and blocked — not that presenting is slow.
-        DAUNTLESS_FRAME_SCOPE("present");
-        g_window->swap_buffers();
+        DAUNTLESS_FRAME_SCOPE("hand_over");
+        dauntless::host::hand_over(std::move(pkt));
     }
+    mirror_retired_draw();
+    timer.end_frame();
+}
 
-    renderer::frame_timer().end_frame();
+// A fire-and-forget write to a render-owned pass from main (render_call
+// without the wait): the job holds its values by copy and runs on the render
+// side -- at once when this thread is the render thread (inline mode, or
+// before any render thread exists), else at the render thread's next
+// GPU-queue drain. A job reaches its pass through g_render_ctx
+// when it RUNS, so one that outlives the pass finds none and does nothing.
+template <class F>
+void render_post(F&& job) {
+    if (renderer::on_render_thread()) job();
+    else renderer::gpu_queue().push(std::forward<F>(job));
+}
+
+// The profiler bindings' readings by thread name (render-thread spec 6.9):
+// "main" (publish) or "render" (the draw). FrameTimer is not thread-safe, so
+// main never reads the render timer while a render thread runs: it reads the
+// copy the thread took at the end of its last frame (publish.h
+// render_timer_view), and changes it through render_timer_request.
+renderer::FrameTimerView profiler_view(const std::string& thread) {
+    if (thread == "main") return renderer::frame_timer_main().view();
+    if (thread == "render") return dauntless::host::render_timer_view();
+    throw py::value_error("profiler: thread must be \"main\" or \"render\", not \""
+                          + thread + "\"");
 }
 
 // Re-derive the resolved ambient gradient from whatever directionals
@@ -3123,7 +2210,7 @@ static void vent_on_breach_crossing(scenegraph::Instance& inst,
     if (kind != 1u || r.index < 0) return;
     const float breach = dauntless_plating::g_params[16];
     if (!(r.wear_before < breach && breach <= r.wear_after)) return;
-    const auto& rec = inst.hull_damage.records()[static_cast<std::size_t>(r.index)];
+    const auto& rec = inst.hull_damage.get().records()[static_cast<std::size_t>(r.index)];
     inst.breach_events.push(glm::vec3(rest_to_posed * glm::vec4(rec.centre_body, 1.0f)),
                             0.5f * rec.reach,
                             glm::mat3(rest_to_posed) * rec.normal_body,
@@ -4096,6 +3183,21 @@ py::dict type_params_to_dict(const renderer::planet_detail::TypeParams& p) {
     return d;
 }
 
+// Main's copy of the surface type table (get/set_surface_type_params): the
+// render side's live_params is written only by the jobs set posts, so main
+// never reads it while the render thread bakes from it. Starts at the
+// defaults, as live_params does; nothing else writes either table.
+std::array<renderer::planet_detail::TypeParams, 6>& surface_type_params_shadow() {
+    static std::array<renderer::planet_detail::TypeParams, 6> table = [] {
+        std::array<renderer::planet_detail::TypeParams, 6> t{};
+        for (int i = 0; i <= 5; ++i)
+            t[static_cast<std::size_t>(i)] = renderer::planet_detail::default_params(
+                static_cast<renderer::planet_detail::SurfaceType>(i));
+        return t;
+    }();
+    return table;
+}
+
 void apply_type_params_from_dict(renderer::planet_detail::TypeParams& p, const py::dict& params) {
     for (auto item : params) {
         const std::string key = item.first.cast<std::string>();
@@ -4269,7 +3371,7 @@ void hull_damage_add(scenegraph::InstanceId id, const float point[3],
     // into the struck part's REST frame.
     const auto bf = to_body_frame(*inst, pw, nw, radius);
     const WearNode wn = wear_node_for(*inst, bf.point, rest_frame);
-    const auto r = inst->hull_damage.add(
+    const auto r = inst->hull_damage.mutate().add(
         glm::vec3(wn.to_rest * glm::vec4(bf.point, 1.0f)),
         glm::mat3(wn.to_rest) * bf.normal, bf.radius_model, wear,
         static_cast<scenegraph::HullDamageKind>(kind), wn.node);
@@ -4285,7 +3387,7 @@ void hull_damage_add_body(scenegraph::InstanceId id, const float point[3],
     const glm::vec3 pb(point[0], point[1], point[2]);
     const glm::vec3 nb(normal[0], normal[1], normal[2]);
     const WearNode wn = wear_node_for(*inst, pb, rest_frame);
-    const auto r = inst->hull_damage.add(
+    const auto r = inst->hull_damage.mutate().add(
         glm::vec3(wn.to_rest * glm::vec4(pb, 1.0f)), glm::mat3(wn.to_rest) * nb,
         radius_to_model(*inst, radius), wear,
         static_cast<scenegraph::HullDamageKind>(kind), wn.node);
@@ -4322,7 +3424,7 @@ void damage_decal_add(scenegraph::InstanceId id, const float point[3],
     // in model units. s = |world's X column| = the uniform NIF->world
     // scale baked into inst->world.
     const float radius_model = bf.radius_model;
-    inst->decals.add(pb, nb, radius_model, intensity,
+    inst->decals.mutate().add(pb, nb, radius_model, intensity,
                      static_cast<scenegraph::WeaponClass>(weapon_class),
                      time, tb, dent);
 }
@@ -4426,6 +3528,14 @@ void set_cloak_ships(
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
 
+    // A process that leaves without shutdown() (an exception past the host
+    // loop's own) stops the render thread from Python's atexit, which runs
+    // inside Py_Finalize: before any C++ static the draw touched is destroyed,
+    // which the C atexit in publish.cc (the backstop) is not. Main thread;
+    // the GIL is held, which is safe: the render thread never takes it.
+    py::module_::import("atexit").attr("register")(py::cpp_function(
+        [] { dauntless::host::stop_render_thread_at_exit(); }));
+
     // The version-tag helper's self-probe allocates: run it here, never first
     // from a scan that must not (instance_dict.h, type_tag). A failure turns
     // every tag cache off (exact, slower): say so once, or a future CPython's
@@ -4448,28 +3558,42 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("shutdown", &shutdown);
 
     m.def("set_game_root",
-          [](const std::string& root) { renderer::set_game_root(root); },
+          [](const std::string& root) {
+              // The first-run paths.configure() re-entry lands here with the
+              // host live (spec 6.10): the draw's lazy asset loads read this
+              // string, so the render side drains first.
+              dauntless::host::wait_for_render();
+              renderer::set_game_root(root);
+          },
           py::arg("root"),
           "Absolute path to the BC game install. Every relative asset path "
           "the renderer resolves is joined onto this. Default is the literal "
           "\"game\" (cwd-relative). Callable more than once.");
 
     m.def("set_project_asset_root",
-          [](const std::string& root) { renderer::set_project_asset_root(root); },
+          [](const std::string& root) {
+              // As set_game_root: draw-time loads read it (spec 6.10).
+              dauntless::host::wait_for_render();
+              renderer::set_project_asset_root(root);
+          },
           py::arg("root"),
           "Absolute path to the checkout's native/assets: project-authored "
           "renderer textures (the collision-scuff normal map) resolve against "
           "this, never the BC install. Pushed at boot beside set_game_root.");
 
     m.def("prewarm_scuff_normal_texture",
-          []() { renderer::ensure_scuff_normal_texture(); },
+          []() { renderer::prewarm_scuff_normal_texture(); },
           "Load the collision-scuff normal map now rather than on the first "
           "scuff drawn: 12.6 MB, ~0.6 s in that frame in Debug "
-          "(perf-register P-11). Call after set_project_asset_root, with the "
-          "GL context current.");
+          "(perf-register P-11). Decodes on the caller; the GL upload is "
+          "queued for the next frame()'s GPU queue drain. Call after "
+          "set_project_asset_root.");
 
     m.def("set_asset_overrides",
           [](const std::map<std::string, std::string>& overrides) {
+              // As set_game_root: draw-time loads read the map, and boot
+              // installs it after init() started the render thread.
+              dauntless::host::wait_for_render();
               renderer::set_asset_overrides(overrides);
           },
           py::arg("overrides"),
@@ -4498,7 +3622,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // quietly shrinking the coverage. Safe with the host down; touches no GL.
     m.def("frame_state_debug",
           []() {
+              // Reads render-side state too (the passes' histories, the
+              // applied serials): after the render side has drawn every
+              // published packet (spec 6.6; test-only).
+              dauntless::host::wait_for_render();
               py::dict d;
+              // Not state the reset clears: what the resets found.
+              d["render_in_flight_at_reset"] = g_render_in_flight_at_reset;
               d["phaser_beams"]       = g_phaser_beams.size();
               d["tractor_beams"]      = g_tractor_beams.size();
               d["spv_overlay_beams"]  = g_spv_overlay_beams.size();
@@ -4532,19 +3662,25 @@ PYBIND11_MODULE(_dauntless_host, m) {
               d["viewscreen_enabled"]     = g_viewscreen_enabled;
               d["bridge_pass_enabled"]    = g_bridge_pass_enabled;
               d["transform_gizmo_length"] = g_transform_gizmo.length;
-              d["have_prev_viewproj"]     = g_have_prev_viewproj;
+              // Render state as the next draw will find it: a history reset
+              // or a sky rebake main asked for and the draw has not applied
+              // yet already counts (render_frame.cc apply_setting_requests).
+              const bool history_kept =
+                  g_settings.history_reset_serial == g_render_ctx.applied_history_serial;
+              d["have_prev_viewproj"]     = g_have_prev_viewproj && history_kept;
               d["render_origin"] = py::make_tuple(
                   g_render_origin.x, g_render_origin.y, g_render_origin.z);
               d["dust_motion_history"] =
-                  g_dust_pass ? g_dust_pass->has_motion_history() : false;
+                  g_dust_pass && history_kept ? g_dust_pass->has_motion_history() : false;
               // The legacy volumetric pass only; the system pass (which draws
               // the volumes with Volumetric Nebulae on) keeps no history
               // since 2026-10-19.
               d["nebula_history"] =
-                  g_nebula_volumetric_pass
+                  g_nebula_volumetric_pass && history_kept
                   && g_nebula_volumetric_pass->has_history();
               d["letterbox_covered"]      = renderer::letterbox::covered();
-              d["sky_dirty"]              = g_sky_dirty;
+              d["sky_dirty"]              = g_sky_dirty
+                  || g_settings.sky_rebake_serial != g_render_ctx.applied_sky_serial;
               d["prev_input_edges"]       = g_prev_key_state.size()
                                           + g_prev_mouse_state.size();
               d["minor_clouds"]           = g_minor_field.cloud_count();
@@ -4562,7 +3698,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Test-only snapshot of the per-frame state reset_frame_state() owns: "
           "list lengths and flag values. Never call this from game code.");
     m.def("should_close", &should_close);
-    m.def("frame", &frame);
+    m.def("frame", &publish);
     m.def("load_model", &load_model_impl,
           py::arg("nif_path"), py::arg("texture_search_path"),
           py::arg("texture_replacements") = py::none(),
@@ -4633,10 +3769,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // every pass that remembers last frame's origin forget it, so
               // the jump is never read as a smear or reprojected history.
               g_render_origin = glm::dvec3(0.0);
-              if (g_dust_pass) g_dust_pass->reset_motion_history();
-              if (g_nebula_volumetric_pass)
-                  g_nebula_volumetric_pass->reset_history();
-              g_have_prev_viewproj = false;
+              // The dust pass's motion history, the volumetric nebula's
+              // history and the motion blur's previous view-projection are
+              // dropped at the next draw (render_frame.cc).
+              ++g_settings.history_reset_serial;
           },
           "Reset the floating render origin to (0,0,0) for a new mission, and "
           "drop the origin-dependent history of the dust, volumetric-nebula "
@@ -4834,7 +3970,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // read permanently false there and silently no-op every caller.
     m.def("_test_only_sync_instance_transforms",
           []() {
-              sync_instance_transforms_from_store();
+              dauntless::host::sync_instance_transforms_from_store();
               g_world.resolve_render_space(g_render_origin);
           },
           "Test hook: run the per-frame store->instance sweep (and the render "
@@ -4915,17 +4051,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (!in) return;
               const assets::Model* m = resolve_model(in->model_handle);
               if (!m) return;
-              // Resolve a slot name to a GL texture id. "neutral" (or any
-              // unknown slot) -> 0, which the renderer falls back to the head's
-              // own base texture for.
-              auto gid = [&](const std::string& slot) -> std::uint32_t {
-                  if (slot == "neutral") return 0u;
+              // Resolve a slot name to its Model::textures index; the bridge
+              // pass turns that into a GL id at draw time (the texture's
+              // upload may still be queued here). "neutral" (or any unknown
+              // slot) -> -1, which the renderer falls back to the head's own
+              // base texture for.
+              auto slot_index = [&](const std::string& slot) -> int {
+                  if (slot == "neutral") return -1;
                   auto it = m->face_textures.find(slot);
-                  return it != m->face_textures.end()
-                      ? m->textures[static_cast<std::size_t>(it->second)].id()
-                      : 0u;
+                  return it != m->face_textures.end() ? it->second : -1;
               };
-              g_world.set_officer_face(id, gid(slot_a), gid(slot_b), mix);
+              g_world.set_officer_face(id, slot_index(slot_a), slot_index(slot_b), mix);
           },
           py::arg("id"), py::arg("slot_a"), py::arg("slot_b"), py::arg("mix"),
           "Lip-sync: blend an officer instance's head face texture between two "
@@ -4947,7 +4083,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         if (!in) return 0;
         const assets::Model* m = resolve_model(in->model_handle);
         if (!m) return 0;
-        return renderer::bind_clip(*in, *m, clip_index, opts, glfwGetTime());
+        return renderer::bind_clip(*in, *m, clip_index, opts, renderer::render_now());
     };
 
     m.def("set_instance_animation",
@@ -5104,7 +4240,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               g_bridge_node_anims.play(id.index,
                                        "embedded:" + std::to_string(clip_index),
                                        m->animations[clip_index],   // owned copy
-                                       glfwGetTime(), loop, reverse);
+                                       renderer::render_now(), loop, reverse);
           },
           py::arg("iid"), py::arg("clip_index"), py::arg("loop") = false,
           py::arg("reverse") = false,
@@ -5121,7 +4257,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (clips.empty()) return;               // NIF had no clips
               g_bridge_node_ids[id.index] = id;
               g_bridge_node_anims.play(id.index, path, std::move(clips[0]),
-                                       glfwGetTime(), loop, reverse);
+                                       renderer::render_now(), loop, reverse);
           },
           py::arg("iid"), py::arg("path"), py::arg("loop") = false,
           py::arg("reverse") = false,
@@ -5217,7 +4353,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   renderer::clear_instance_decal_override(id);
                   return;
               }
-              if (!g_window) return;  // mask upload needs the GL context
+              // The host is down: nothing would drain the masks' queued
+              // uploads (or the release hook would be unset).
+              if (!g_window) return;
               const scenegraph::Instance* inst = g_world.get(id);
               if (inst == nullptr) return;  // stale / unknown id
               const assets::Model* model = resolve_model(inst->model_handle);
@@ -5556,10 +4694,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // ── Planet surface-detail developer tuning (spec 2026-10-08 §7) ────────
     m.def("planet_detail_target_type",
           []() -> int {
-              if (!g_planet_detail) return 0;
-              auto target = g_planet_detail->target();
-              if (!target) return 0;
-              const scenegraph::Instance* inst = g_world.get(*target);
+              // Main's mirror of the target the last retired draw chose
+              // (publish): the dial readout asks every frame.
+              if (!g_planet_detail_target) return 0;
+              const scenegraph::Instance* inst = g_world.get(*g_planet_detail_target);
               return inst ? inst->surface.type : 0;
           },
           "The planet surface-detail clipmap's current target's Surface.type, "
@@ -5568,8 +4706,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](int type) {
               if (type < 0 || type > 5)
                   throw py::value_error("get_surface_type_params: type out of range");
-              return type_params_to_dict(renderer::planet_detail::live_params(
-                  static_cast<renderer::planet_detail::SurfaceType>(type)));
+              return type_params_to_dict(surface_type_params_shadow()[
+                  static_cast<std::size_t>(type)]);
           },
           py::arg("type"),
           "The live (dev-tunable) TypeParams for one surface type, as a dict.");
@@ -5577,8 +4715,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](int type, py::dict params) {
               if (type < 0 || type > 5)
                   throw py::value_error("set_surface_type_params: type out of range");
-              apply_type_params_from_dict(renderer::planet_detail::live_params(
-                  static_cast<renderer::planet_detail::SurfaceType>(type)), params);
+              // The draw's bake reads live_params on the render side; main
+              // reads and edits its own copy (never live_params, which the
+              // render thread may be writing), and the whole new value goes
+              // over (parsed here, where an unknown key raises). Two sets
+              // in a row both land: each starts from main's copy.
+              const auto t = static_cast<renderer::planet_detail::SurfaceType>(type);
+              renderer::planet_detail::TypeParams p =
+                  surface_type_params_shadow()[static_cast<std::size_t>(type)];
+              apply_type_params_from_dict(p, params);
+              surface_type_params_shadow()[static_cast<std::size_t>(type)] = p;
+              render_post([t, p] { renderer::planet_detail::live_params(t) = p; });
           },
           py::arg("type"), py::arg("params"),
           "Write named fields into live_params(type); unknown keys raise. Shape "
@@ -5587,12 +4734,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "which PlanetDetailPass detects and cold-refills; the other fields "
           "apply at the next bake with no extra wiring.");
     m.def("set_planet_detail_budget",
-          [](long long cost) { if (g_planet_detail) g_planet_detail->set_budget(cost); },
+          [](long long cost) {
+              render_post([cost] { if (g_planet_detail) g_planet_detail->set_budget(cost); });
+          },
           py::arg("cost"),
           "Per-frame bake cost budget for the planet surface-detail clipmap "
           "(spec default 65536*8).");
     m.def("set_planet_detail_debug",
-          [](bool on) { if (g_planet_detail) g_planet_detail->set_debug(on); },
+          [](bool on) {
+              render_post([on] { if (g_planet_detail) g_planet_detail->set_debug(on); });
+          },
           py::arg("on"), "Tint the sampled clipmap level (debug visualisation).");
 
     m.def("create_bridge_instance",
@@ -5710,7 +4861,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (!g_window) {
                   throw std::runtime_error(
                       "assemble_officer: init must be called first "
-                      "(asset upload needs a GL context)");
+                      "(asset uploads are queued for the host's frame())");
               }
               auto as_path = [](const py::object& o)
                   -> std::filesystem::path {
@@ -5859,15 +5010,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("enabled"),
           "Enable or disable the bridge render pass.");
     m.def("set_viewscreen_model",
-          [](unsigned long long h) { if (g_bridge_pass) g_bridge_pass->set_viewscreen_model(h); });
+          [](unsigned long long h) { g_settings.bridge.viewscreen_model = h; });
     m.def("set_viewscreen_off_texture",
           [](const std::string& path) {
-              if (g_bridge_pass) g_bridge_pass->set_viewscreen_off_texture(path);
+              g_settings.bridge.viewscreen_off_texture = path;
           }, py::arg("path"));
     m.def("set_viewscreen_enabled",
           [](bool on) { g_viewscreen_enabled = on; });
     m.def("set_viewscreen_brightness",
-          [](float b) { if (g_bridge_pass) g_bridge_pass->set_viewscreen_brightness(b); },
+          [](float b) { g_settings.bridge.viewscreen_brightness = b; },
           py::arg("b"));
     m.def("set_viewscreen_comm_source",
           [](unsigned int set_id,
@@ -5922,6 +5073,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "holes; every other hull's holes are painted as far wreckage.");
     m.def("set_viewscreen_static_source",
           [](std::vector<std::string> paths) {
+              // Stored: the pass loads the frames at its next draw.
               if (g_viewscreen_static_pass)
                   g_viewscreen_static_pass->set_textures(paths);
           }, py::arg("paths"));
@@ -6020,7 +5172,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_bridge_ambient_scale",
           [](float s) {
               g_bridge_ambient_scale = s;
-              if (g_bridge_pass) g_bridge_pass->set_alert_ambient_scale(s);
+
           },
           py::arg("scale"),
           "Ambient multiplier for the bridge INTERIOR render only: the "
@@ -6032,7 +5184,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_bridge_alert_level",
           [](int level) {
               g_bridge_alert_level = level;
-              if (g_bridge_pass) g_bridge_pass->set_alert_level(level);
+
           },
           py::arg("level"),
           "Bridge state (0 green, 1 yellow, 2 red, 3 offline, 4 special; anything else reads as "
@@ -6044,8 +5196,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_bridge_quality",
           [](int q) {
               g_bridge_quality = renderer::clamp_bridge_quality(q);
-              if (g_bridge_pass)
-                  g_bridge_pass->set_ao_settings(renderer::ao_settings_for(g_bridge_quality));
+
           },
           py::arg("level"),
           "Bridge rendering quality: 0 Low, 1 Medium (default), 2 High. "
@@ -6054,7 +5205,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("reload_bridge_panels",
           [] {
-              if (g_bridge_pass) g_bridge_pass->reload_panels();
+              render_post([] { if (g_bridge_pass) g_bridge_pass->reload_panels(); });
           },
           "Developer reload: re-probe every Lottie bridge panel's files and "
           "clear the warning set. No-op before the bridge pass exists.");
@@ -6070,7 +5221,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                     main_final, detail_samples,
                                     detail_radius, detail_strength, detail_bias,
                                     detail_direct, detail_final};
-              if (g_bridge_pass) g_bridge_pass->set_ao_tuning(g_bridge_ao_tuning);
+
           },
           py::arg("radius"), py::arg("strength"), py::arg("bias"),
           py::arg("bias_dist"), py::arg("bias_facing"), py::arg("min_len"),
@@ -6094,10 +5245,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](int v) {
               if (!dauntless::is_developer_mode()) return;
               v = std::clamp(v, 0, 11);
-              g_bridge_debug_view = v;
-              if (g_bridge_pass)
-                  g_bridge_pass->set_debug_view(
-                      static_cast<renderer::BridgeDebugView>(v));
+              g_bridge_debug_view = v;   // the draw applies it (BridgeSettings)
           },
           py::arg("view"),
           "DEV ONLY (--developer; no-op otherwise): Developer Options -> "
@@ -6111,18 +5259,23 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_bridge_material_overrides",
           [](py::object instance_id, std::vector<std::tuple<int, float, float>> overrides) {
               if (!g_bridge_pass) return;
-              if (instance_id.is_none()) { g_bridge_pass->clear_material_overrides(); return; }
+              auto clear = [] {
+                  render_post([] { if (g_bridge_pass) g_bridge_pass->clear_material_overrides(); });
+              };
+              if (instance_id.is_none()) { clear(); return; }
               scenegraph::Instance* inst = nullptr;
               try {
                   inst = g_world.get(instance_id.cast<scenegraph::InstanceId>());
               } catch (const py::cast_error&) {
                   inst = nullptr;   // not an InstanceId: treated as stale
               }
-              if (inst == nullptr) { g_bridge_pass->clear_material_overrides(); return; }
+              if (inst == nullptr) { clear(); return; }
               std::vector<renderer::BridgeMaterialOverride> v;
               v.reserve(overrides.size());
               for (const auto& [mesh, r, mt] : overrides) v.push_back({mesh, r, mt});
-              g_bridge_pass->set_material_overrides(inst->model_handle, std::move(v));
+              render_post([h = inst->model_handle, v = std::move(v)]() mutable {
+                  if (g_bridge_pass) g_bridge_pass->set_material_overrides(h, std::move(v));
+              });
           },
           py::arg("instance_id"), py::arg("overrides"),
           "Per-mesh roughness/metalness overrides for the bridge (mesh, rough, metal; "
@@ -6188,8 +5341,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   v.push_back(sp);
               }
               const std::size_t cap = static_cast<std::size_t>(renderer::kBridgeMaxSpots);
-              if (!g_bridge_pass) return invalid + (v.size() > cap ? v.size() - cap : 0);
-              return invalid + g_bridge_pass->set_spots(std::move(v));
+              const std::size_t over_cap = v.size() > cap ? v.size() - cap : 0;
+              if (!g_bridge_pass) return invalid + over_cap;
+              // The pass counts what it keeps: on the render side, main
+              // blocked for the answer.
+              return invalid + [&v, over_cap]() -> std::size_t {
+                  py::gil_scoped_release release;
+                  return renderer::render_call([&v, over_cap] {
+                      return g_bridge_pass ? g_bridge_pass->set_spots(std::move(v)) : over_cap;
+                  });
+              }();
           },
           py::arg("spots"), py::arg("captures") = py::none(),
           "Static bridge spot lights: [(pos3, dir3, inner_deg, outer_deg, range, "
@@ -6209,7 +5370,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               std::vector<glm::vec3> v;
               v.reserve(radiance.size());
               for (const auto& [r, g, b] : radiance) v.emplace_back(r, g, b);
-              g_bridge_pass->set_spot_radiance(v);
+              render_post([v = std::move(v)] {
+                  if (g_bridge_pass) g_bridge_pass->set_spot_radiance(v);
+              });
           },
           py::arg("radiance"),
           "Live LINEAR radiance per bridge spot, in set_bridge_spots order (spec "
@@ -6271,8 +5434,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   v.push_back(al);
               }
               const std::size_t cap = static_cast<std::size_t>(renderer::kBridgeMaxAreaLights);
-              if (!g_bridge_pass) return invalid + (v.size() > cap ? v.size() - cap : 0);
-              return invalid + g_bridge_pass->set_area_lights(std::move(v));
+              const std::size_t over_cap = v.size() > cap ? v.size() - cap : 0;
+              if (!g_bridge_pass) return invalid + over_cap;
+              // The pass counts what it keeps: on the render side, main
+              // blocked for the answer.
+              return invalid + [&v, over_cap]() -> std::size_t {
+                  py::gil_scoped_release release;
+                  return renderer::render_call([&v, over_cap] {
+                      return g_bridge_pass ? g_bridge_pass->set_area_lights(std::move(v)) : over_cap;
+                  });
+              }();
           },
           py::arg("areas"), py::arg("captures") = py::none(), py::arg("joins") = py::none(),
           "Static bridge area lights (strips / panels): [(centre3, half_u3, half_v3, "
@@ -6289,7 +5460,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               std::vector<glm::vec3> v;
               v.reserve(radiance.size());
               for (const auto& [r, g, b] : radiance) v.emplace_back(r, g, b);
-              g_bridge_pass->set_area_radiance(v);
+              render_post([v = std::move(v)] {
+                  if (g_bridge_pass) g_bridge_pass->set_area_radiance(v);
+              });
           },
           py::arg("radiance"),
           "Live LINEAR radiance per bridge area light, in set_bridge_area_lights "
@@ -6308,7 +5481,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       inst = nullptr;   // not an InstanceId: treated as stale
                   }
               }
-              if (inst == nullptr) { g_bridge_pass->clear_glow(); return; }
+              if (inst == nullptr) {
+                  render_post([] { if (g_bridge_pass) g_bridge_pass->clear_glow(); });
+                  return;
+              }
               std::vector<renderer::BridgeGlow> v;
               v.reserve(glow.size());
               for (const auto& [mesh, src, rgb, level] : glow) {
@@ -6318,7 +5494,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       continue;
                   v.push_back({mesh, src, c, level});
               }
-              g_bridge_pass->set_glow(inst->model_handle, std::move(v));
+              render_post([h = inst->model_handle, v = std::move(v)]() mutable {
+                  if (g_bridge_pass) g_bridge_pass->set_glow(h, std::move(v));
+              });
           },
           py::arg("instance_id"), py::arg("glow"),
           "Per-mesh emitter glow for the bridge (spec 2026-10-08-bridge-emitters "
@@ -6328,8 +5506,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("set_bridge_pbr_enabled",
           [](bool on) {
-              if (!dauntless::is_developer_mode() || !g_bridge_pass) return;
-              g_bridge_pass->set_pbr_enabled(on);
+              if (!dauntless::is_developer_mode()) return;
+              g_settings.bridge.pbr_enabled = on;
           },
           py::arg("on"), "Developer-only A/B: bridge PBR on/off (default on).");
 
@@ -6340,7 +5518,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](std::tuple<float, float, float> p) {
               g_bridge_probe.origin = glm::vec3(std::get<0>(p), std::get<1>(p),
                                                 std::get<2>(p));
-              if (g_bridge_pass) g_bridge_pass->set_probe_origin(g_bridge_probe.origin);
+
           },
           py::arg("origin"),
           "Bridge reflection probe capture point (x, y, z), bridge world space "
@@ -6353,7 +5531,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               for (int i = 0; i < renderer::kBridgeStates; ++i)
                   g_bridge_probe.scales[static_cast<std::size_t>(i)] =
                       scales[static_cast<std::size_t>(i)];
-              if (g_bridge_pass) g_bridge_pass->set_probe_scales(g_bridge_probe.scales);
+
           },
           py::arg("scales"),
           "Ambient multipliers the five state probes (green, yellow, red, "
@@ -6367,7 +5545,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   throw py::value_error(
                       "set_bridge_probe_layers needs one identity per state");
               if (!g_bridge_pass) return 0;
-              return g_bridge_pass->set_probe_layers(states, identities);
+              // The pass counts what it drops: on the render side, main
+              // blocked for the answer.
+              return [&states, &identities]() -> std::size_t {
+                  py::gil_scoped_release release;
+                  return renderer::render_call([&states, &identities]() -> std::size_t {
+                      return g_bridge_pass ? g_bridge_pass->set_probe_layers(states, identities)
+                                           : 0;
+                  });
+              }();
           },
           py::arg("states"), py::arg("identities"),
           "The state each animation layer's probe belongs to (spec 2026-10-17 "
@@ -6389,7 +5575,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       inst = nullptr;   // not an InstanceId: treated as stale
                   }
               }
-              if (inst == nullptr) { g_bridge_pass->clear_glow_captures(); return; }
+              auto clear = [] {
+                  render_post([] { if (g_bridge_pass) g_bridge_pass->clear_glow_captures(); });
+              };
+              if (inst == nullptr) { clear(); return; }
               std::vector<renderer::BridgeGlowCapture> v;
               try {
                   for (auto item : rows) {
@@ -6417,10 +5606,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       if (finite) v.push_back(gc);
                   }
               } catch (const py::cast_error&) {
-                  g_bridge_pass->clear_glow_captures();
+                  clear();
                   return;
               }
-              g_bridge_pass->set_glow_captures(inst->model_handle, std::move(v));
+              render_post([h = inst->model_handle, v = std::move(v)]() mutable {
+                  if (g_bridge_pass) g_bridge_pass->set_glow_captures(h, std::move(v));
+              });
           },
           py::arg("instance_id"), py::arg("rows"),
           "Per-mesh glow contribution to the probes (spec 2026-10-17 §4.5): "
@@ -6432,7 +5623,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](int state, float dt) {
               // Spec 2026-10-17 §4.2: the base cross-fade runs in the pass.
               // No pass yet: nothing to fade, the next frame pushes again.
-              if (g_bridge_pass) g_bridge_pass->set_probe_state(state, dt);
+              if (g_bridge_pass)
+                  render_post([state, dt] {
+                      if (g_bridge_pass) g_bridge_pass->set_probe_state(state, dt);
+                  });
           },
           py::arg("state"), py::arg("dt"),
           "Shown bridge state (0-4) and the paused-aware bridge dt; the pass "
@@ -6444,7 +5638,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               v.reserve(values.size());
               for (float x : values)
                   v.push_back(std::isfinite(x) ? std::clamp(x, 0.0f, 1.0f) : 0.0f);
-              if (g_bridge_pass) g_bridge_pass->set_layer_values(std::move(v));
+              if (g_bridge_pass)
+                  render_post([v = std::move(v)]() mutable {
+                      if (g_bridge_pass) g_bridge_pass->set_layer_values(std::move(v));
+                  });
           },
           py::arg("values"),
           "Live value per reflection layer (w^2.2), clamped to [0, 1]; "
@@ -6469,18 +5666,27 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("bridge_probe_state",
           []() -> py::object {
               if (!g_bridge_pass) return py::none();
+              // Render-pass state, read after the render side has drawn
+              // every published packet (spec 6.6: a diagnostic readback).
+              dauntless::host::wait_for_render();
               py::dict d;
-              const glm::vec3 o = g_bridge_pass->probe_origin();
+              // What main set (the draw applies it each frame), then what
+              // the pass's probes are doing (render state, spec 6.6).
+              const glm::vec3 o = g_bridge_probe.origin;
               d["origin"] = py::make_tuple(o.x, o.y, o.z);
               py::tuple sc(renderer::kBridgeStates);
               for (int i = 0; i < renderer::kBridgeStates; ++i)
-                  sc[static_cast<std::size_t>(i)] = g_bridge_pass->probe_scale(i);
+                  sc[static_cast<std::size_t>(i)] =
+                      g_bridge_probe.scales[static_cast<std::size_t>(i)];
               d["scales"] = sc;
               d["probe_count"] = g_bridge_pass->probe_count();
-              d["capture_pending"] = !g_bridge_pass->probes_settled();
+              // A capture main asked for that the next draw has not applied
+              // yet already counts (it rides the next packet).
+              d["capture_pending"] = !g_bridge_pass->probes_settled()
+                                     || g_frame_requests.bridge_probe_capture;
               d["probes_valid"] = g_bridge_pass->probes_valid();
-              d["alert_ambient_scale"] = g_bridge_pass->alert_ambient_scale();
-              d["alert_level"] = g_bridge_pass->alert_level();
+              d["alert_ambient_scale"] = g_bridge_ambient_scale;
+              d["alert_level"] = g_bridge_alert_level;
               py::tuple bw(renderer::kBridgeStates);
               for (int i = 0; i < renderer::kBridgeStates; ++i)
                   bw[static_cast<std::size_t>(i)] = g_bridge_pass->base_weight(i);
@@ -6497,6 +5703,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("bridge_probe_signatures",
           []() -> py::object {
               if (!g_bridge_pass) return py::none();
+              dauntless::host::wait_for_render();   // render-pass state (spec 6.6)
               py::list l;
               for (int i = 0; i < g_bridge_pass->probe_count(); ++i)
                   l.append(py::int_(g_bridge_pass->probe_signature(i)));
@@ -6507,7 +5714,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("request_bridge_probe_capture",
           [] {
-              if (g_bridge_pass) g_bridge_pass->request_probe_capture();
+              // A packet request the next draw applies; with no pass (host
+              // down), the stash init() hands to the pass it builds.
+              if (g_bridge_pass) g_frame_requests.bridge_probe_capture = true;
               else g_bridge_probe.capture_pending = true;
           },
           "Recapture every bridge reflection probe, time-sliced over the "
@@ -6522,7 +5731,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "not under --developer.");
 
     m.def("set_bridge_wall_time",
-          [](double t) { if (g_bridge_pass) g_bridge_pass->set_wall_time(t); },
+          [](double t) { g_settings.bridge.wall_time = t; },
           py::arg("t"),
           "Wall-clock seconds used to advance NiFlipController-driven "
           "texture animations on bridge materials (e.g. EBridge's LCARS "
@@ -6563,8 +5772,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   }
                   next.push_back(std::move(b));
               }
+              // The draw rebakes the sky cubemap at its next frame.
               if (!renderer::backdrops_equal(next, g_backdrops)) {
-                  g_sky_dirty = true;
+                  ++g_settings.sky_rebake_serial;
               }
               g_backdrops = std::move(next);
           },
@@ -6651,7 +5861,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
               const auto [p, look] =
                   parse_system_nebula_profile(desc.cast<py::dict>());
-              // Validated above even with the host down; the upload needs GL.
+              // Validated above even with the host down. No GL here: the
+              // pass uploads at the next frame().
               if (!g_system_nebula_pass) return;
               g_system_nebula_pass->set_profile(p, look);
           },
@@ -6660,7 +5871,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "r, nebula (lists, GU / 0-1), k_sys, star_radius, cloud_rgb, "
           "star_rgb (3-tuples), optional g, floor, scatter, far_gu. Builds "
           "(CPU, seconds; cached per session, see system_nebula_prebuild) "
-          "and uploads the far-field table. Drawn "
+          "the far-field table; the next frame() uploads it. Drawn "
           "whenever Volumetric Nebulae is on.");
     m.def("system_nebula_prebuild",
           [](py::dict d) {
@@ -6916,7 +6127,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                dirs.size());
               g_far_field.set_catalogue(std::move(rocks), std::move(dirs));
               g_far_atlas_paths = std::move(paths);
-              if (g_far_pass) g_far_pass->set_atlas_paths(g_far_atlas_paths);
+              // The draw drops what it found unloadable until a new catalogue.
+              ++g_far_catalogue_serial;
+              // Recorded: frame() applies it (dropping the old decodes, which
+              // joins the workers) on the GL thread, never blocking here.
+              if (g_far_pass) g_far_pass->request_atlas_paths(g_far_atlas_paths);
               g_near_catalogue = std::move(near);
               g_near_small_frags = std::move(small_frags);
               g_near_large_frags = std::move(large_frags);
@@ -7016,10 +6231,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
           []() {
               // The last frame's hull load: the opaque submit summed over
               // every camera it drew (main view + viewscreen feed), and the
-              // shadow casters. Read by frame_profiler.hull_summary.
+              // shadow casters. Main's mirror of the last retired draw
+              // (publish). Read by frame_profiler.hull_summary.
               py::dict d;
-              const renderer::HullDrawStats none;
-              const renderer::HullDrawStats& o = g_submitter ? g_submitter->opaque_stats() : none;
+              const renderer::HullDrawStats& o = g_opaque_hull_stats;
               d["opaque_instances"] = o.instances;
               d["opaque_culled"] = o.culled;
               d["opaque_mesh_draws"] = o.mesh_draws;
@@ -7057,21 +6272,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "'draw_calls'} summed over the cameras the last frame drew.");
     m.def("far_prefetch_atlases",
           []() {
-              if (g_far_pass) g_far_pass->prefetch_atlases();
+              if (g_far_pass) g_far_pass->request_prefetch();
           },
           "Queue every impostor atlas the far pass has not loaded, failed "
           "or queued for decoding on worker threads (at most "
           "kMaxAtlasDecodesInFlight, which take queued atlases themselves "
-          "until none is left). No GL work; a no-op with no far pass.");
+          "until none is left), from the next frame() (after any catalogue "
+          "change before it). No GL work; a no-op with no far pass.");
     m.def("far_pump_atlas_uploads",
           [](int max_uploads) {
-              return g_far_pass ? g_far_pass->pump_atlas_uploads(max_uploads) : 0;
+              return g_far_pass ? g_far_pass->request_atlas_uploads(max_uploads) : 0;
           },
           py::arg("max_uploads"),
-          "Upload at most `max_uploads` prefetched atlases whose decode has "
-          "finished (never waits) and return how many are still pending "
-          "(queued, decoding, or decoded and not uploaded); 0 with no far "
-          "pass.");
+          "Have the next frame() upload at most `max_uploads` more "
+          "prefetched atlases whose decode has finished (never waits; "
+          "budgets from calls in one frame add up) and return how many were "
+          "pending (queued, decoding, or decoded and not uploaded) at the "
+          "last frame() -- at least 1 while a prefetch is not yet started. "
+          "0 with no far pass.");
     m.def("far_clear",
           []() {
               far_zero_fades(g_far_flagged_keys);
@@ -7917,17 +7135,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](float strength, float dispersion, std::array<float, 3> tint,
              float opacity_floor, float opacity_ceiling, float shimmer_amp,
              float shimmer_speed, float vertex_wobble, float normal_bias) {
-              if (g_cloak_pass) {
-                  g_cloak_pass->set_strength(strength);
-                  g_cloak_pass->set_dispersion(dispersion);
-                  g_cloak_pass->set_tint({tint[0], tint[1], tint[2]});
-                  g_cloak_pass->set_opacity_floor(opacity_floor);
-                  g_cloak_pass->set_opacity_ceiling(opacity_ceiling);
-                  g_cloak_pass->set_shimmer_amp(shimmer_amp);
-                  g_cloak_pass->set_shimmer_speed(shimmer_speed);
-                  g_cloak_pass->set_vertex_wobble(vertex_wobble);
-                  g_cloak_pass->set_normal_bias(normal_bias);
-              }
+              // The draw hands these to the cloak pass (CloakDials).
+              renderer::CloakDials& d = g_settings.cloak;
+              d.strength = strength;
+              d.dispersion = dispersion;
+              d.tint = {tint[0], tint[1], tint[2]};
+              d.opacity_floor = opacity_floor;
+              d.opacity_ceiling = opacity_ceiling;
+              d.shimmer_amp = shimmer_amp;
+              d.shimmer_speed = shimmer_speed;
+              d.vertex_wobble = vertex_wobble;
+              d.normal_bias = normal_bias;
           },
           py::arg("strength"), py::arg("dispersion"),
           py::arg("tint") = std::array<float, 3>{0.20f, 0.85f, 0.55f},
@@ -8189,7 +7407,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("dust_set_enabled",
           [](bool enabled) {
-              if (g_dust_pass) g_dust_pass->set_enabled(enabled);
+              g_settings.dust_enabled = enabled;   // the draw applies it
           },
           py::arg("enabled"),
           "Toggle the space-dust pass at runtime. Default: on.");
@@ -8326,13 +7544,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // while this is running, and it costs a pile of finiteness tests
               // per hull fragment, so it rides the same switch.
               dauntless_nan_debug::set_enabled(enabled);
+              // The counters (main's mirror now, the draw's at its next
+              // frame) and a pending dump.
               if (enabled) {
                   g_nfprobe_frames = 0;
                   g_nfprobe_hits   = 0;
                   g_nfprobe_dumps  = 0;
                   g_nfprobe_last_cells.clear();
+                  ++g_settings.nfprobe_counter_reset_serial;
               }
-              g_nfprobe_dump_pending = false;
+              g_frame_requests.nonfinite_dump = true;
           },
           py::arg("enabled"), py::arg("dump_dir") = std::string(),
           py::arg("max_dumps") = 8,
@@ -8345,6 +7566,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           []() -> std::string {
               if (!g_hdr_target)
                   throw std::runtime_error("hdr_scene_color_format: renderer not initialised");
+              dauntless::host::wait_for_render();   // a render target (spec 6.6)
               return g_hdr_target->color_format() == renderer::HdrColorFormat::R11g11b10f
                          ? "r11g11b10f" : "rgba16f";
           },
@@ -8393,31 +7615,44 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Toggle sun shadow maps. Default: on.");
 
     // ── Frame profiler ────────────────────────────────────────────────────
-    // Per-pass CPU + GPU timings for the render half of the frame. Off by
-    // default; enabling allocates GL timer queries lazily on the next frame.
+    // Per-pass CPU + GPU timings, two timers (render-thread spec 6.9): "main"
+    // (publish and its children; never GPU-timed) and "render" (the draw).
+    // Off by default; enabling allocates GL timer queries lazily on the
+    // render side's next frame. Enable, disable and reset act on both; the
+    // GPU switches act on the render timer, the only one that can time it.
+    // The render timer is reached only through render_timer_request /
+    // render_timer_view (publish.h): applied by the render thread before its
+    // next frame, read from its end-of-frame copy (see profiler_view).
     m.def("profiler_set_enabled",
-          [](bool enabled) { renderer::frame_timer().set_enabled(enabled); },
+          [](bool enabled) {
+              renderer::frame_timer_main().set_enabled(enabled);
+              dauntless::host::render_timer_request(
+                  [enabled](renderer::FrameTimer& t) { t.set_enabled(enabled); });
+          },
           py::arg("enabled"),
-          "Enable/disable per-pass frame timing. Off by default. Toggling "
-          "either way clears the accumulated averages.");
+          "Enable/disable per-pass frame timing, both threads. Off by "
+          "default. Toggling either way clears the accumulated averages.");
     m.def("profiler_enabled",
-          []() { return renderer::frame_timer().enabled(); },
+          []() { return renderer::frame_timer_main().enabled(); },
           "True when per-pass frame timing is recording.");
     m.def("profiler_set_gpu_enabled",
           [](bool enabled) {
-              renderer::frame_timer().set_gpu_requested(enabled);
+              dauntless::host::render_timer_request(
+                  [enabled](renderer::FrameTimer& t) { t.set_gpu_requested(enabled); });
           },
           py::arg("enabled"),
-          "Opt in to GPU timer queries. Off by default: on Apple's GL they "
-          "make the CPU wait for the GPU, adding about the GPU frame time, "
-          "so a GPU-timed capture is not a frame-time measurement "
-          "(docs/reference/engine/perf-register.md, M-6).");
+          "Opt in to GPU timer queries (the render thread's timer). Off by "
+          "default: on Apple's GL they make the CPU wait for the GPU, adding "
+          "about the GPU frame time, so a GPU-timed capture is not a "
+          "frame-time measurement (docs/reference/engine/perf-register.md, "
+          "M-6).");
     m.def("profiler_gpu_enabled",
-          []() { return renderer::frame_timer().gpu_requested(); },
+          []() { return dauntless::host::render_timer_view().gpu_requested; },
           "True when GPU timing has been requested.");
     m.def("profiler_set_gpu_focus",
           [](std::vector<std::string> names) {
-              renderer::frame_timer().set_gpu_focus(std::move(names));
+              dauntless::host::render_timer_request(
+                  [names](renderer::FrameTimer& t) { t.set_gpu_focus(names); });
           },
           py::arg("names"),
           "Nested scopes to GPU-time under GL_TIME_ELAPSED, which otherwise "
@@ -8425,32 +7660,40 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "enclosing top-level pass's query is split around each one, so its "
           "own total is unchanged. Empty = top-level only (the default).");
     m.def("profiler_reset",
-          []() { renderer::frame_timer().reset(); },
-          "Drop all accumulated averages and the scope table.");
+          []() {
+              renderer::frame_timer_main().reset();
+              dauntless::host::render_timer_request(
+                  [](renderer::FrameTimer& t) { t.reset(); });
+          },
+          "Drop all accumulated averages and the scope tables, both threads.");
     m.def("set_swap_interval",
           [](int interval) {
               if (!g_window) {
                   throw std::runtime_error(
                       "set_swap_interval: init must be called first");
               }
-              g_window->set_swap_interval(interval);
+              // glfwSwapInterval acts on the current context, the render
+              // side's: a request the next packet's draw applies before its
+              // present (spec 6.8). Main records it for swap_interval().
+              g_frame_requests.swap_interval = interval;
+              g_swap_interval = interval;
           },
           py::arg("interval"),
           "Buffer-swap interval: 1 = vsync, 0 = uncapped. A visible window "
           "defaults to 1 and a hidden one to 0. Turn it off for a profiling "
           "capture -- a vsync-capped frame measures the monitor.");
     m.def("swap_interval",
-          []() { return g_window ? g_window->swap_interval() : -1; },
+          []() { return g_window ? g_swap_interval : -1; },
           "The interval currently set, or -1 when there is no window. The "
           "profiler reports this rather than assuming vsync.");
     m.def("profiler_scopes",
-          []() {
+          [](const std::string& thread) {
               // One list of dicts per resolved frame, in pass order. Values are
               // EMA-smoothed milliseconds; `calls` is the raw count from the
               // last resolved frame, so a pass that ran twice (exterior +
               // viewscreen RTT) is visible as such rather than averaged away.
               py::list out;
-              for (const auto& r : renderer::frame_timer().results()) {
+              for (const auto& r : profiler_view(thread).results) {
                   py::dict d;
                   d["name"]   = r.name;
                   d["cpu_ms"] = r.cpu_ms;
@@ -8464,14 +7707,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
               return out;
           },
-          "Per-pass render timings from the last resolved frame.");
+          py::arg("thread") = "main",
+          "Per-scope timings from the last resolved frame of one thread's "
+          "timer: \"main\" (publish) or \"render\" (the draw).");
     m.def("profiler_last_frame_raw",
-          []() {
+          [](const std::string& thread) {
               // RAW CPU ms of the frame just closed -- not smoothed, not
               // lagged. The spike log reads one long frame's own numbers.
               py::list scopes;
-              const auto& t = renderer::frame_timer();
-              for (const auto& r : t.last_frame_raw()) {
+              const renderer::FrameTimerView t = profiler_view(thread);
+              for (const auto& r : t.last_raw) {
                   py::dict d;
                   d["name"]   = r.name;
                   d["cpu_ms"] = r.cpu_ms;
@@ -8480,43 +7725,54 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   scopes.append(std::move(d));
               }
               py::dict out;
-              out["cpu_ms"] = t.last_frame_raw_cpu_ms();
+              out["cpu_ms"] = t.last_raw_cpu_ms;
               out["scopes"] = scopes;
               return out;
           },
-          "The last frame's raw (un-smoothed) render CPU times, no GPU.");
+          py::arg("thread") = "main",
+          "One thread's last frame, raw (un-smoothed) CPU times, no GPU: "
+          "\"main\" or \"render\".");
     m.def("profiler_frame",
-          []() {
+          [](const std::string& thread) {
               py::dict d;
-              const auto& t = renderer::frame_timer();
-              d["cpu_ms"] = t.frame_cpu_ms();
+              const renderer::FrameTimerView t = profiler_view(thread);
+              d["cpu_ms"] = t.frame_cpu_ms;
               // Whole-frame GPU: first-timestamp-to-last under GL_TIMESTAMP
               // (scopes nest, so a sum would double-count); the sum of the
               // sequential top-level spans under GL_TIME_ELAPSED.
-              d["gpu_ms"] = t.frame_gpu_ms();
+              d["gpu_ms"] = t.frame_gpu_ms;
               using GpuTimer = renderer::FrameTimer::GpuTimer;
-              const GpuTimer timer = t.gpu_timer();
+              const GpuTimer timer = t.gpu_timer;
               d["gpu_timer"] = timer == GpuTimer::Timestamp ? "timestamp"
                              : timer == GpuTimer::Elapsed   ? "elapsed"
                                                             : "none";
-              d["gpu_queries"] = t.gpu_queries_active();
+              d["gpu_queries"] = t.gpu_queries_active;
               // False = CPU-only by choice (the default), not a dead driver.
-              d["gpu_requested"] = t.gpu_requested();
+              d["gpu_requested"] = t.gpu_requested;
               // Nested scopes timed by splitting their top-level pass's query.
               py::list focus;
-              for (const auto& f : t.gpu_focus()) focus.append(f);
+              for (const auto& f : t.gpu_focus) focus.append(f);
               d["gpu_focus"] = focus;
               // What the driver declared (GL_QUERY_COUNTER_BITS), -1 until the
               // first enabled frame has read it.
-              d["timestamp_bits"] = t.timestamp_bits();
-              d["elapsed_bits"] = t.elapsed_bits();
-              d["timestamp_queries"] = t.timestamp_queries_issued();
-              d["frames"] = t.frames_resolved();
-              d["enabled"] = t.enabled();
+              d["timestamp_bits"] = t.timestamp_bits;
+              d["elapsed_bits"] = t.elapsed_bits;
+              d["timestamp_queries"] = t.timestamp_queries;
+              d["frames"] = t.frames_resolved;
+              d["enabled"] = t.enabled;
               // Reported, not assumed: a hidden window already runs uncapped,
               // so a report that hard-coded "present is the vsync wait" was
               // telling every headless capture the opposite of the truth.
-              d["swap_interval"] = g_window ? g_window->swap_interval() : -1;
+              d["swap_interval"] = g_window ? g_swap_interval : -1;
+              if (thread == "render") {
+                  // DAUNTLESS_RENDER_CHECKSUM=1 (packet_checksum.h): the
+                  // packets the draw compared since init, and those whose
+                  // records had changed since build_packet. 0 and 0 when off.
+                  const auto c = dauntless::host::packet_checksum_counts();
+                  d["checksum_checked"] = c.checked;
+                  d["checksum_mismatch"] = c.mismatches;
+                  d["checksum_mismatch_during_draw"] = c.mismatches_during_draw;
+              }
               return d;
           },
           "Whole-frame CPU/GPU totals and the number of frames resolved.");
@@ -8559,16 +7815,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("msaa_max_samples",
           []() {
-              // MUST be guarded on g_window. query_gl_caps calls glGetIntegerv,
-              // and with no context glad's function pointer is null -- calling
-              // this before init() SEGFAULTS the interpreter rather than
-              // raising. Returning 0 makes the UI offer no MSAA segments,
-              // which is the correct answer for "no context".
-              if (!g_window) return 0;
-              return renderer::query_gl_caps().max_samples;
+              // The value init() cached: no GL here (main may hold no
+              // context). Returning 0 with no host makes the UI offer no
+              // MSAA segments, the correct answer for "no context".
+              return g_window ? g_gl_max_samples : 0;
           },
-          "GL_MAX_SAMPLES for this context -- the ceiling the UI offers. "
-          "Returns 0 before init(), when there is no context to ask.");
+          "GL_MAX_SAMPLES for this context -- the ceiling the UI offers -- "
+          "as init() read it. Returns 0 before init(), when there is no "
+          "context to ask.");
 
     m.def("dust_set_density",
           [](int count) {
@@ -8577,7 +7831,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("count"),
           "TEST-ONLY (no engine caller since renderer.set_dust_density "
           "went; tests/host/test_dust_bindings.py): reseed the dust "
-          "particle buffer with `count` particles (clamped to [0, 50000]).");
+          "particle buffer with `count` particles (clamped to [0, 50000]) "
+          "at the dust pass's next draw.");
 
     m.def("model_aabb",
           [](scenegraph::ModelHandle h)
@@ -8662,7 +7917,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               const glm::vec3 ah(std::get<0>(aabb_half_extents),
                                   std::get<1>(aabb_half_extents),
                                   std::get<2>(aabb_half_extents));
-              g_shield_pass->register_ship(
+              g_shield_registry.register_instance(
                   id, static_cast<renderer::ShieldMode>(mode),
                   decay_seconds, dc, ac, ah);
           },
@@ -8675,7 +7930,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("shield_unregister",
           [](scenegraph::InstanceId id) {
-              if (g_shield_pass) g_shield_pass->unregister_ship(id);
+              if (g_shield_pass) g_shield_registry.unregister_instance(id);
           },
           py::arg("instance_id"),
           "Remove a ship's shield state. No-op if unregistered.");
@@ -8891,8 +8146,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (!instance_id.is_none())
                   inst = g_world.get(instance_id.cast<scenegraph::InstanceId>());
               // None or a stale id -> handle 0, which clears.
+              // State only: the draw applies it (BridgeSettings).
               dauntless::apply_bridge_highlight(
-                  g_bridge_highlight, g_bridge_pass.get(),
+                  g_bridge_highlight, nullptr,
                   inst ? inst->model_handle : 0ull, selected, hover);
           },
           py::arg("instance_id"), py::arg("selected"), py::arg("hover"),
@@ -9003,7 +8259,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::list out;
               auto* inst = g_world.get(id);
               if (inst == nullptr) return out;
-              for (const auto& r : inst->hull_damage.records()) {
+              for (const auto& r : inst->hull_damage.get().records()) {
                   if (!r.active) continue;
                   py::dict d;
                   d["centre"] = py::make_tuple(r.centre_body.x, r.centre_body.y,
@@ -9038,7 +8294,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::list out;
               auto* inst = g_world.get(id);
               if (inst == nullptr) return out;
-              for (const auto& dc : inst->decals.slots()) {
+              for (const auto& dc : inst->decals.get().slots()) {
                   if (!dc.active) continue;
                   py::dict d;
                   d["point"] = py::make_tuple(dc.point_body.x, dc.point_body.y,
@@ -9102,7 +8358,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               const renderer::SplitPoll poll = g_severance_jobs.poll(
                   g_world, id, std::move(seg),
                   [](const scenegraph::Instance& i) {
-                      return renderer::plating::build_damage_list(i.hull_damage,
+                      return renderer::plating::build_damage_list(i.hull_damage.get(),
                                                                   dauntless_plating::g_params);
                   },
                   dauntless_plating::g_params[24],
@@ -9499,7 +8755,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](float time) {
               g_decal_game_time = time;
               g_world.for_each_alive([&](scenegraph::Instance& inst) {
-                  inst.decals.tick(time);
+                  scenegraph::tick_decals(inst.decals, time);
                   inst.breach_events.tick(time);
               });
           },
@@ -9609,6 +8865,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   throw std::runtime_error("set_fullscreen: init must be called first");
               }
               g_window->set_fullscreen(on);
+              // glfwSetWindowMonitor may drop the swap interval with the
+              // surface change; re-applying it needs the context, the render
+              // side's: a request the next packet's draw applies (spec 6.8).
+              if (g_swap_interval >= 0) g_frame_requests.swap_interval = g_swap_interval;
           },
           py::arg("on"),
           "Put the window full-screen on the monitor it currently occupies, "
@@ -9808,21 +9068,42 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (!g_window) {
                   throw std::runtime_error("read_pixel: init must be called first");
               }
-              std::uint8_t rgba[4] = {0, 0, 0, 0};
-              glReadBuffer(GL_FRONT);
-              glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-              glReadBuffer(GL_BACK);  // restore default
-              return std::make_tuple(rgba[0], rgba[1], rgba[2], rgba[3]);
+              // The front buffer of the last packet drawn: every published
+              // packet retired first (spec 6.6), then the GL readback on the
+              // render thread, main blocked for it. The flush keeps the GIL:
+              // the render side never takes it, so the wait cannot deadlock.
+              dauntless::host::wait_for_render();
+              py::gil_scoped_release release;
+              return renderer::render_call([x, y] {
+                  std::uint8_t rgba[4] = {0, 0, 0, 0};
+                  glReadBuffer(GL_FRONT);
+                  glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+                  glReadBuffer(GL_BACK);  // restore default
+                  return std::make_tuple(rgba[0], rgba[1], rgba[2], rgba[3]);
+              });
           },
           py::arg("x"), py::arg("y"));
 
     // Test/debug helper: return the current framebuffer size.
     m.def("request_frame_png",
-          [](const std::string& path) { g_frame_png_path = path; },
+          [](const std::string& path) { g_frame_requests.png_path = path; },
           py::arg("path"),
           "Write the next finished frame (default framebuffer, overlay "
-          "included) to `path` as a PNG, once. Developer diagnostics: the "
+          "included) to `path` as a PNG, once: a request the next packet "
+          "carries, written by its draw. Call wait_for_render() after that "
+          "frame() before reading the file. Developer diagnostics: the "
           "unattended runs' before/after screenshots (dev_scripted_run).");
+    m.def("wait_for_render",
+          []() {
+              // Blocks until the render side has drawn and retired every
+              // published packet (no-op inline).
+              py::gil_scoped_release release;
+              dauntless::host::wait_for_render();
+          },
+          "Return once every published frame has been drawn and retired and "
+          "the GPU queue is empty (render-thread spec 6.6). Call it before "
+          "reading what a frame wrote: a request_frame_png file, a probe "
+          "dump. A no-op while the draw runs inline.");
     m.def("framebuffer_size",
           []() {
               if (!g_window) {
@@ -9862,7 +9143,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           py::arg("view_width"), py::arg("view_height"), py::arg("html_path"),
           py::arg("device_scale_factor") = 1.0f,
-          "Initialise CEF and create the OSR overlay browser. "
+          "Initialise CEF and create the OSR overlay browser (no GL: the "
+          "composite pass is made by the first composite). "
           "device_scale_factor (default 1.0) tells CEF to render at "
           "view_width*dsf × view_height*dsf so the composite pass can "
           "blit 1:1 to a high-DPI framebuffer instead of bilinear-"
@@ -9886,12 +9168,29 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Run one iteration of CEF's message loop. Call once per frame.");
 
     m.def("cef_composite",
-          []() { dauntless::ui_cef::composite(); },
+          []() {
+              // GL: on the render thread, main blocked for it. No engine
+              // caller (frame() composites itself); kept for the facade.
+              // Takes the newest paint like a publish; the render side
+              // uploads, draws and releases it.
+              const renderer::CefFrameRef frame = dauntless::ui_cef::take_frame();
+              py::gil_scoped_release release;
+              renderer::render_call([frame] { dauntless::ui_cef::composite(frame); });
+          },
           "Blit the latest CEF bitmap over the current framebuffer.");
 
     m.def("cef_shutdown",
-          []() { dauntless::ui_cef::shutdown(); },
-          "Tear down CEF. Call before the GL context is destroyed.");
+          []() {
+              // No packet may still hold a paint buffer (spec 6.10). A
+              // render-thread failure was raised at the frame() that met it;
+              // here it is logged, so CEF still shuts down (host_loop's
+              // teardown calls this, then shutdown, with no try).
+              dauntless::host::drain_render_for_lifetime("cef_shutdown");
+              dauntless::ui_cef::shutdown();
+          },
+          "Tear down CEF. Call before the GL context is destroyed: the "
+          "composite pass's GL objects are freed by the GPU queue's next "
+          "drain (the host's shutdown drains it).");
 
     m.def("cef_toggle_devtools",
           []() { dauntless::ui_cef::toggle_devtools(); },

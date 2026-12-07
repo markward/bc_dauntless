@@ -61,6 +61,9 @@ public:
     ///
     /// Idempotent: setting the state it is already in does nothing, so a
     /// settings pass that re-applies every value cannot flicker the window.
+    ///
+    /// Main thread. It does not re-apply the swap interval (that needs the
+    /// context): the caller queues it for the render side.
     void set_fullscreen(bool on);
     bool is_fullscreen() const noexcept;
 
@@ -110,9 +113,15 @@ public:
 
     GLFWwindow* native_handle() noexcept { return handle_; }
 
+    /// macOS: the window's CGLContextObj (as void*, so this header stays
+    /// free of Apple types), for renderer::GlContextLock; null elsewhere.
+    /// Taken at construction, while the context is current on this thread.
+    void* cgl_context() const noexcept { return cgl_context_; }
+
     /// Set the buffer-swap interval: 1 = vsync (default for a visible window),
     /// 0 = uncapped. Profiling a vsync-capped frame measures the monitor, not
     /// the renderer, so a capture run needs to turn it off.
+    /// Render thread only (the context's thread); main queues a request.
     void set_swap_interval(int interval) noexcept;
 
     /// The interval last set on this context. The frame profiler reports it
@@ -130,6 +139,7 @@ public:
 private:
     GLFWwindow* handle_ = nullptr;
     GLFWcursor* crosshair_cursor_ = nullptr;
+    void*       cgl_context_ = nullptr;   // CGLContextObj on macOS
     int         swap_interval_ = 1;
     double      scroll_y_accum_ = 0.0;
     double      mouse_dx_accum_ = 0.0;

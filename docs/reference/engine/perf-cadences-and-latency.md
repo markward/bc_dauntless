@@ -27,6 +27,7 @@ This file is the detail; `CLAUDE.md` carries only the one-line pointer.
 | AI ship glow state poll | `AI_GLOW_POLL_S` | 0.05 s game time | `engine/appc/subsystem_glow.py` |
 | Hum reallocation | `HUM_REALLOC_PERIOD_S` | 0.1 s wall + on scene switch / removal / death | `engine/audio/hum_allocator.py` |
 | Wing brain (Quick Battle wings) | dial `brain_period_s` ("wings") | 1.0 s / 1 Hz game time, wings phase-staggered | `engine/wings/service.py` (`tick`), `engine/wings/brain.py`; section 8 |
+| Render thread (threaded only, not a cadence) | none (`DAUNTLESS_RENDER_INLINE=1` draws on main) | one frame of display latency; draw stats one frame late | `native/src/host/{publish,render_thread,render_frame}.cc`; section 9 |
 
 The avoidance and AI-sleep cadences are environment-overridable — `DAUNTLESS_AVOID_EVADE_DELAY_S` and
 `DAUNTLESS_AI_MAX_SLEEP`. Setting the avoid delay to `0.0` restores the SDK's
@@ -523,3 +524,22 @@ Phase C: an attack slot's point tracks the live target pose every 0.2 s in
 
 Phase D: a wing reads its allies' statuses as published at their last brain
 tick, so an ally's status is up to one brain period (1 s) old.
+
+## 9. The render thread adds one frame of display latency (not a cadence)
+
+With GL drawing on its own thread, main builds packet N+1 while the render
+thread draws N, and main waits until the render thread has taken N+1 before it
+starts N+2 (`main.wait_render`). What is on screen is therefore the state as of
+the previous publish: **one frame later than the old single-thread loop**
+(spec decision 2, `docs/superpowers/specs/2026-12-03-render-thread-design.md`
+6.2). A longer queue was refused because it would cost a second frame. Input
+-> pixel latency is one frame longer; the sim and Python see no change.
+
+Python also reads **draw stats one frame late** when threaded (the draw stats and
+far fades Python mirrors after `frame()`, `far_pump_atlas_uploads`' pending
+count): they come back from the render thread with the retired packet
+(`RetiredDraw`, `native/src/host/render_frame.h`). Inline mode
+(`DAUNTLESS_RENDER_INLINE=1`, the pytest default) has neither delay. Not a
+bug: a stat that reflects the previous draw, or a screenshot that misses an
+effect by one frame, is this. Tools that need the finished frame call
+`wait_for_render()` first.

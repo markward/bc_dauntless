@@ -259,9 +259,25 @@ def _pump_music(dt) -> None:
 def _frame_clock() -> float:
     """The wall clock run() measures each frame's length with. A function so
     a test can drive the loop at a chosen frame rate
-    (tests/host/test_frame_rate_independence.py)."""
-    import time
-    return time.monotonic()
+    (tests/host/test_frame_rate_independence.py). With
+    DAUNTLESS_FIXED_CLOCK_STEP=<seconds> it returns n * step on its n-th call,
+    the Python half of the render clock's fixed step. The switch is read at
+    the first call, never at import, and kept for the process."""
+    global _fixed_clock_calls, _fixed_clock_step
+    step = _fixed_clock_step
+    if step is None:
+        raw = _os_mod.environ.get("DAUNTLESS_FIXED_CLOCK_STEP")
+        step = _fixed_clock_step = float(raw) if raw else 0.0
+    if step:
+        _fixed_clock_calls += 1
+        return _fixed_clock_calls * step
+    return _time_mod.monotonic()
+
+
+_fixed_clock_calls = 0
+# DAUNTLESS_FIXED_CLOCK_STEP as _frame_clock read it at its first call: None
+# until then, 0.0 for the real clock.
+_fixed_clock_step = None
 
 
 def tick_audio(*, camera_position, camera_forward, camera_up, dt, player,
@@ -10213,6 +10229,28 @@ def _run_first_run_screen(resolution, resolver=None, view_w=1280, view_h=720):
     return panel.resolution
 
 
+def _test_swap_plan_from_env(environ):
+    """DAUNTLESS_RENDER_TEST_SWAP=<frames>:<mod>[,<mod>...] -> (frames, mods).
+
+    Test-only: run() swaps to the next module every <frames> frames. Unset or
+    empty is None silently; a malformed value warns once and is None.
+    """
+    raw = environ.get("DAUNTLESS_RENDER_TEST_SWAP", "")
+    if not raw:
+        return None
+    head, sep, tail = raw.partition(":")
+    mods = [m.strip() for m in tail.split(",") if m.strip()]
+    try:
+        frames = int(head)
+    except ValueError:
+        frames = 0
+    if not sep or frames <= 0 or not mods:
+        print("[render-test] DAUNTLESS_RENDER_TEST_SWAP ignored: expected "
+              "<frames>:<mod>[,<mod>...], got %r" % raw, file=sys.stderr)
+        return None
+    return frames, mods
+
+
 def _boot_notice_wanted(environ, max_ticks, cef_ready, modules=None) -> bool:
     """Whether run() shows the boot notice splash.
 
@@ -12404,6 +12442,8 @@ def run(mission_name: Optional[str] = None,
         # (_combat_tick_boundary), not the end of the GameLoop tick.
         loop = GameLoop(owns_boundary=False)
         ticks = 0
+        _test_swap = _test_swap_plan_from_env(_os_mod.environ)
+        _test_swap_i = 0
         init_audio()
         _bootstrap_firing_pipeline()
 
@@ -13824,6 +13864,11 @@ def run(mission_name: Optional[str] = None,
             if frame_profiler.should_report():
                 frame_profiler.print_report()
             ticks += 1
+            if _test_swap is not None and ticks % _test_swap[0] == 0:
+                _swap_mod = _test_swap[1][_test_swap_i % len(_test_swap[1])]
+                _test_swap_i += 1
+                print("[render-test] swap -> %s" % _swap_mod, file=sys.stderr)
+                controller.swap_mission(_swap_mod)
             if max_ticks is not None and ticks >= max_ticks:
                 break
             # A dev mission may ask to end the run (felix_destroy, after the

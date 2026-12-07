@@ -168,6 +168,31 @@ public:
     void build_bins(const glm::mat4& view, const glm::mat4& proj, float viewport_h,
                     std::vector<Bin>& out, int* drawn = nullptr,
                     std::vector<SpeckGpu>* specks = nullptr) const;
+    // The last step's poses as the draw bins them (render-thread spec 6.3):
+    // everything build_bins reads, per posed minor, as a value
+    // the frame packet carries, so the render side never reads the field main
+    // keeps stepping. build_bins(draw_state(), ...) == build_bins(...).
+    struct DrawMinor {
+        glm::vec3 pos{0.0f};          // render space
+        float radius = 0.0f;          // GU, the cloud's fade applied
+        glm::vec3 tumble_axis{0.0f, 0.0f, 1.0f};
+        float angle = 0.0f;           // radians, at the step's game time
+        int family = 0;
+        std::uint32_t mesh_u = 0;
+    };
+    struct DrawState {
+        bool stepped = false;
+        Dials dials;
+        bool specks_on = false;
+        float speck_p_min = 0.25f;
+        std::unordered_map<int, std::vector<Fragment>> fragments;
+        std::vector<DrawMinor> minors;   // build_bins' order
+        const std::vector<Fragment>& fragments_of(int family) const;
+    };
+    DrawState draw_state() const;
+    static void build_bins(const DrawState& ds, const glm::mat4& view, const glm::mat4& proj,
+                           float viewport_h, std::vector<Bin>& out, int* drawn = nullptr,
+                           std::vector<SpeckGpu>* specks = nullptr);
     // Far tier: draw the sub-min_pixel_radius band as specks (off by default).
     void set_specks(bool on, float p_min) { specks_on_ = on; speck_p_min_ = p_min; }
     Stats stats() const { return stats_; }
@@ -202,6 +227,7 @@ private:
     Stats stats_;
     void step_contact(const PlayerBox& box, const glm::dvec3& render_origin,
                       double t, double dt, float tau);
+    template <class F> void for_each_posed(F&& f) const;
     double last_time_ = -1.0;
     bool stepped_ = false;                // last_time_ is valid
     std::vector<Contact> contacts_;

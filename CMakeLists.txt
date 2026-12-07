@@ -6,3 +6,8 @@ project(dauntless)
 enable_testing()
 
 add_subdirectory(native)
+
+option(DAUNTLESS_BUILD_SPIKES "throwaway spikes" OFF)
+if(DAUNTLESS_BUILD_SPIKES)
+    add_subdirectory(native/tools/render_thread_spike)
+endif()

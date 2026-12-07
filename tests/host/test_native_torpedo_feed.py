@@ -496,10 +496,11 @@ def test_skip_counts_reach_the_profiler_line(torpedo_scene, monkeypatch):
         "native": 1,
         "skips": dict(dict.fromkeys(_h.combat_beam_skip_names(), 0),
                       ship_row=2)}
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False})
+        lambda thread="main": {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False})
     fp.set_enabled(True, native=False)
     try:
         fp.begin_frame(); fp.mark("p"); fp.end_frame()

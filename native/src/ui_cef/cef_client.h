@@ -3,9 +3,11 @@
 // CefClient + CefRenderHandler + CefLifeSpanHandler + CefDisplayHandler
 // + CefLoadHandler.
 // CEF calls OnPaint each time the browser produces a new bitmap; we
-// cache it for the next composite. CEF runs in single-threaded
+// copy it into the write buffer of a two-buffer handover
+// (cef_paint_buffers.h), which publish hands to the render side
+// (cef_lifecycle take_frame / release_frame). CEF runs in single-threaded
 // message-loop mode (see cef_lifecycle.cc), so OnPaint arrives on the
-// main thread between pump() and composite() — no mutex.
+// main thread, inside pump().
 //
 // OnConsoleMessage is the JS→C++ event channel: JS emits
 // `console.info("dauntless-event:" + name)`, this client recognises
@@ -28,7 +30,7 @@
 #include "include/cef_render_handler.h"
 #include "include/cef_request_handler.h"
 
-#include "cef_dirty_rects.h"
+#include "cef_paint_buffers.h"
 
 #include <cstdint>
 #include <functional>
@@ -116,22 +118,9 @@ public:
     // handler, which runs with the gate already open.
     bool page_loaded() const { return page_loaded_; }
 
-    // Returns nullptr if no bitmap has arrived yet.
-    const std::uint8_t* latest_bitmap(int* out_width, int* out_height) const;
-
-    // Bumped by every overlay OnPaint. The composite compares it with the
-    // generation it last uploaded to tell a repainted frame from a stale one.
-    std::uint64_t paint_generation() const { return paint_generation_; }
-
-    // Hands over the rects OnPaint copied since the last take (full after a
-    // first paint, a size change or past the area threshold) and clears
-    // them. The composite takes them only when it uploads, so a skipped
-    // frame keeps accumulating.
-    DirtyRegion take_dirty() {
-        DirtyRegion taken = dirty_;
-        dirty_.clear();
-        return taken;
-    }
+    // The overlay bitmap's two-buffer handover: OnPaint writes it, publish
+    // takes from it (main), the render side releases what it took.
+    PaintBuffers& paints() { return paints_; }
 
     CefRefPtr<CefBrowser> browser() const { return browser_; }
 
@@ -151,12 +140,7 @@ private:
     int view_width_;
     int view_height_;
 
-    std::vector<std::uint8_t> bitmap_;
-    int bitmap_width_  = 0;
-    int bitmap_height_ = 0;
-    bool ready_ = false;
-    std::uint64_t paint_generation_ = 0;
-    DirtyRegion dirty_;
+    PaintBuffers paints_;
 
     CefRefPtr<CefBrowser> browser_;
 

@@ -898,7 +898,9 @@ def starmap_set_scene(discs, lines, points, brackets, starclouds) -> None:
 
 
 # ── Frame profiler ───────────────────────────────────────────────────────────
-# Per-pass render timings from renderer::FrameTimer. Optional bindings: a stale
+# Per-scope timings from renderer::FrameTimer, two timers (render-thread spec
+# 6.9): thread="main" (publish and its children) and thread="render" (the
+# draw). Optional bindings: a stale
 # .so must leave the profiler reporting "render half unavailable" rather than
 # crashing the dev keybinding that toggles it.
 
@@ -947,8 +949,8 @@ def profiler_gpu_enabled() -> bool:
     return bool(fn()) if fn is not None else False
 
 
-def profiler_scopes() -> List[dict]:
-    """Per-pass render timings: [{name, cpu_ms, gpu_ms, gpu_measured, calls,
+def profiler_scopes(thread: str = "main") -> List[dict]:
+    """One thread's per-scope timings ("main" or "render"): [{name, cpu_ms, gpu_ms, gpu_measured, calls,
     depth}, ...]. `gpu_measured` False means no GPU query covered the scope
     (nested under GL_TIME_ELAPSED): its gpu_ms is NOT MEASURED, not free.
 
@@ -959,21 +961,23 @@ def profiler_scopes() -> List[dict]:
     Empty when the binding is absent or nothing has resolved yet.
     """
     fn = getattr(_h, "profiler_scopes", None)
-    return list(fn()) if fn is not None else []
+    return list(fn(thread)) if fn is not None else []
 
 
-def profiler_last_frame_raw() -> dict:
-    """The last frame's RAW render CPU times, not smoothed and not lagged:
+def profiler_last_frame_raw(thread: str = "main") -> dict:
+    """One thread's last frame, RAW CPU times ("main" or "render"), not smoothed and not lagged:
     {cpu_ms, scopes: [{name, cpu_ms, calls, depth}, ...]}. No GPU -- that
     resolves frames later. For the spike log; empty when the binding is absent."""
     fn = getattr(_h, "profiler_last_frame_raw", None)
     if fn is None:
         return {"cpu_ms": 0.0, "scopes": []}
-    return dict(fn())
+    return dict(fn(thread))
 
 
-def profiler_frame() -> dict:
-    """Whole-frame render totals: {cpu_ms, gpu_ms, frames, enabled, ...}.
+def profiler_frame(thread: str = "main") -> dict:
+    """One thread's whole-frame totals ("main" or "render"): {cpu_ms, gpu_ms,
+    frames, enabled, ...}. Only the render timer times the GPU; main's
+    reports gpu_timer "none".
 
     Also `gpu_timer` ("timestamp" | "elapsed" | "none"), chosen from the
     driver's declared counter bits (`timestamp_bits`, `elapsed_bits`), and
@@ -992,7 +996,7 @@ def profiler_frame() -> dict:
     if fn is None:
         return {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False,
                 "swap_interval": -1}
-    return dict(fn())
+    return dict(fn(thread))
 
 
 def set_swap_interval(interval: int) -> None:

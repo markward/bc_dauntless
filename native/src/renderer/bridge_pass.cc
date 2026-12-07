@@ -1,5 +1,6 @@
 // native/src/renderer/bridge_pass.cc
 #include "renderer/bridge_pass.h"
+#include "renderer/scene_settings.h"
 #include "renderer/alpha_blend.h"
 #include "renderer/blended_draw_scope.h"
 #include "renderer/bridge_light_cull.h"
@@ -110,7 +111,7 @@ void BridgePass::ensure_off_texture() {
         return;
     }
     try {
-        off_tex_ = assets::upload_image(assets::decode_tga(*bytes),
+        off_tex_ = assets::upload_image_now(assets::decode_tga(*bytes),
                                         /*generate_mipmaps=*/false);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[bridge] viewscreen off texture: decode '%s': %s\n",
@@ -149,6 +150,15 @@ void walk_bridge_meshes(const scenegraph::World& world,
                 }
             }
         });
+}
+
+/// An officer's lip-sync face slot (Instance::face_slot_a/_b, a
+/// Model::textures index) as a GL id, resolved at draw time; 0 = neutral
+/// (slot -1, out of range, or no GL name), which draw_mesh falls back to the
+/// head's own base texture for.
+GLuint face_texture_id(const assets::Model& model, int slot) {
+    if (slot < 0 || slot >= static_cast<int>(model.textures.size())) return 0u;
+    return model.textures[static_cast<std::size_t>(slot)].id();
 }
 
 void draw_mesh(const assets::Model& model,
@@ -224,8 +234,10 @@ void draw_mesh(const assets::Model& model,
     if (face_blend) shader.set_float("u_face_mix", face_mix);
     glActiveTexture(GL_TEXTURE0);
     if (face_blend) {
-        // unit0 = face_tex_a (or the head's own base texture when 0 = neutral);
-        // unit2 = face_tex_b (or the same as unit0). The frag lerps by u_face_mix.
+        // unit0 = face slot a's texture (or the head's own base texture when
+        // 0 = neutral: slot -1, or a face texture with no GL name);
+        // unit2 = face slot b's (or the same as unit0). The frag lerps by
+        // u_face_mix.
         const GLuint a = face_a ? face_a
             : (base_tex >= 0 ? model.textures[base_tex].id() : white_fallback);
         const GLuint b = face_b ? face_b : a;
@@ -734,7 +746,8 @@ void BridgePass::render(const scenegraph::World& world,
                         const bool face = inst.face_active && is_head;
                         draw_mesh(*m, mesh, mat, skin_shader, inst.world, white, t, 0u,
                                   /*override_flip_v=*/true, 1.0f, 0.0f,
-                                  face, inst.face_tex_a, inst.face_tex_b,
+                                  face, face_texture_id(*m, inst.face_slot_a),
+                                  face_texture_id(*m, inst.face_slot_b),
                                   inst.face_mix, mesh_id_counter++,
                                   /*highlight=*/0, pbr,  // officers: no overrides
                                   -1.0f, -1.0f, emissive_alert);
@@ -1336,6 +1349,22 @@ float BridgePass::highlight_phase() const {
                 std::chrono::steady_clock::now().time_since_epoch()).count();
     }
     return static_cast<float>(t - std::floor(t));
+}
+
+void BridgePass::apply_settings(const BridgeSettings& s) {
+    set_alert_ambient_scale(s.alert_ambient_scale);
+    set_alert_level(s.alert_level);
+    set_ao_settings(ao_settings_for(s.quality));
+    set_ao_tuning(s.ao_tuning);
+    set_debug_view(static_cast<BridgeDebugView>(s.debug_view));
+    set_highlight(s.highlight_model, s.highlight_selected, s.highlight_hover);
+    set_probe_origin(s.probe_origin);
+    set_probe_scales(s.probe_scales);
+    set_wall_time(s.wall_time);
+    set_viewscreen_model(s.viewscreen_model);
+    set_viewscreen_off_texture(s.viewscreen_off_texture);
+    set_viewscreen_brightness(s.viewscreen_brightness);
+    set_pbr_enabled(s.pbr_enabled);
 }
 
 }  // namespace renderer

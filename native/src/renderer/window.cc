@@ -4,6 +4,8 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
+#include "renderer/thread_role.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -13,7 +15,7 @@
 #include <string>
 
 #ifdef __APPLE__
-#include <OpenGL/OpenGL.h>   // CGLEnable / kCGLCEMPEngine (phase 5a experiment)
+#include <OpenGL/OpenGL.h>   // CGLGetCurrentContext, CGLEnable / kCGLCEMPEngine
 #endif
 
 namespace renderer {
@@ -68,6 +70,8 @@ Window::Window(int width, int height, const std::string& title, bool visible) {
     glfwMakeContextCurrent(handle_);
 
 #ifdef __APPLE__
+    // The CGL lock's context (renderer/gl_context_lock.h).
+    cgl_context_ = CGLGetCurrentContext();
     // Apple's multithreaded GL engine moves driver work (the per-draw
     // validation behind space.opaque, and the swap) onto a driver thread:
     // ≈ 1 ms of main-thread render at 64 ships (perf register SIG-194).
@@ -75,7 +79,7 @@ Window::Window(int width, int height, const std::string& title, bool visible) {
     // the phase 5a build; DAUNTLESS_GL_MP_ENGINE=0 turns it off.
     const char* mp = std::getenv("DAUNTLESS_GL_MP_ENGINE");
     if (!(mp != nullptr && std::strcmp(mp, "0") == 0)) {
-        const CGLError err = CGLEnable(CGLGetCurrentContext(), kCGLCEMPEngine);
+        const CGLError err = CGLEnable(static_cast<CGLContextObj>(cgl_context_), kCGLCEMPEngine);
         if (err == kCGLNoError)
             std::fprintf(stderr, "[gl] multithreaded engine: on\n");
         else
@@ -150,6 +154,9 @@ Window::Window(int width, int height, const std::string& title, bool visible) {
 }
 
 void Window::set_swap_interval(int interval) noexcept {
+    // glfwSwapInterval acts on the CURRENT context: the render thread's
+    // (spec 6.8). Main asks for a change with a packet request.
+    DAUNTLESS_ASSERT_RENDER();
     if (!handle_) return;
     glfwSwapInterval(interval);
     swap_interval_ = interval;
@@ -170,6 +177,7 @@ Window::~Window() {
 Window::Window(Window&& other) noexcept
     : handle_(other.handle_),
       crosshair_cursor_(other.crosshair_cursor_),
+      cgl_context_(other.cgl_context_),
       scroll_y_accum_(other.scroll_y_accum_),
       mouse_dx_accum_(other.mouse_dx_accum_),
       mouse_dy_accum_(other.mouse_dy_accum_),
@@ -182,6 +190,7 @@ Window::Window(Window&& other) noexcept
       polled_keys_(std::move(other.polled_keys_)) {
     other.handle_ = nullptr;
     other.crosshair_cursor_ = nullptr;
+    other.cgl_context_ = nullptr;
     other.scroll_y_accum_ = 0.0;
     other.mouse_dx_accum_ = 0.0;
     other.mouse_dy_accum_ = 0.0;
@@ -201,6 +210,8 @@ Window& Window::operator=(Window&& other) noexcept {
         handle_ = other.handle_;
         crosshair_cursor_ = other.crosshair_cursor_;
         other.crosshair_cursor_ = nullptr;
+        cgl_context_ = other.cgl_context_;
+        other.cgl_context_ = nullptr;
         scroll_y_accum_ = other.scroll_y_accum_;
         mouse_dx_accum_ = other.mouse_dx_accum_;
         mouse_dy_accum_ = other.mouse_dy_accum_;
@@ -292,6 +303,10 @@ void Window::set_fullscreen(bool on) {
         GLFWmonitor* monitor = monitor_for(handle_);
         const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
         if (monitor == nullptr || mode == nullptr) return;  // no display to go to
+        // CGL lock: none on main (ruled 2026-12-04). AppKit locks inside
+        // [NSOpenGLContext update] (GLFW's windowDidResize / windowDidMove);
+        // a render frame straddling this resize may draw once at the old size
+        // (render-thread.md "CGL lock"). Same for the windowed branch below.
         glfwSetWindowMonitor(handle_, monitor, 0, 0,
                              mode->width, mode->height, mode->refreshRate);
     } else {
@@ -302,14 +317,18 @@ void Window::set_fullscreen(bool on) {
             windowed_w_ = 1280;
             windowed_h_ = 720;
         }
+        // CGL lock: see the branch above.
         glfwSetWindowMonitor(handle_, nullptr, windowed_x_, windowed_y_,
                              windowed_w_, windowed_h_, 0);
     }
 
     // glfwSetWindowMonitor does not preserve the swap interval across the
     // context's surface change on every driver, and a silently-unsynced
-    // window renders as a tearing, uncapped frame rate.
-    glfwSwapInterval(swap_interval_);
+    // window renders as a tearing, uncapped frame rate. Re-applying it needs
+    // the GL context, which this thread (main) no longer holds once the
+    // render thread owns it: the caller asks the render side for it (the
+    // host's set_fullscreen binding queues a swap-interval request, spec
+    // 6.8), never glfwSwapInterval here.
 }
 
 bool Window::is_fullscreen() const noexcept {

@@ -13,6 +13,20 @@ import pytest
 # Default audio to the null backend during tests so no device is opened.
 os.environ.setdefault("OPEN_STBC_AUDIO", "0")
 
+# Draw inline under pytest (render-thread spec 2026-12-03 §6.11): every real
+# process runs the render thread, but a test that reads back after frame()
+# needs the draw finished when frame() returns, which only inline gives.
+# Forced, not setdefault: a leftover shell value must not flip the whole
+# suite. Child processes inherit it. A test marked `render_threaded` gets
+# "0" instead (pytest_runtest_setup below, before its fixtures, so a
+# module-scoped fixture's init sees it too). DAUNTLESS_UNDER_PYTEST names
+# the session for this file's twin, tools/mission_harness.py, which is also
+# used by tools and headless game runs that must stay threaded.
+RENDER_INLINE_ENV = "DAUNTLESS_RENDER_INLINE"
+UNDER_PYTEST_ENV = "DAUNTLESS_UNDER_PYTEST"
+os.environ[UNDER_PYTEST_ENV] = "1"
+os.environ[RENDER_INLINE_ENV] = "1"
+
 PROJECT_ROOT = Path(__file__).parent.parent
 
 # Resolved once per pytest session. conftest is exempt from the
@@ -851,9 +865,20 @@ def pytest_configure(config):
         "no_sensor_refusals lets it through, and fails if none happened)")
     config.addinivalue_line(
         "markers",
+        "slow: a long-running test (minutes), e.g. the render-thread stress "
+        "run; which gate tier it lands in is still decided by measurement "
+        "(tests/gate_tiers), never by this marker")
+    config.addinivalue_line(
+        "markers",
         "deep: runs only in the full gate (scripts/gate_full.sh); set from "
         "the GENERATED tests/gate_tiers/deep_pytest.txt, never by hand. The "
         "merge gate (scripts/gate_merge.sh) runs -m 'not deep'")
+    config.addinivalue_line(
+        "markers",
+        "render_threaded: the test runs the render thread "
+        "(DAUNTLESS_RENDER_INLINE=0, it and the processes it spawns); "
+        "every other test draws inline (render-thread spec 2026-12-03 "
+        "§6.11). Read back after frame() only after wait_for_render()")
 
     # The twin of tools/mission_harness.setup_sdk(): refuse a broken install
     # first (StockInstallError naming the file, spec decision 7).
@@ -971,6 +996,16 @@ def pytest_configure(config):
             _il.import_module("Maelstrom.Episode7.Episode7")
         except Exception:
             pass
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    """Each test's draw mode, set before any of its fixtures (a higher-
+    scoped one included) is set up: inline, or threaded for a test marked
+    `render_threaded`. Native reads it at init() (thread_role.cc
+    configure_render_inline_from_env)."""
+    threaded = item.get_closest_marker("render_threaded") is not None
+    os.environ[RENDER_INLINE_ENV] = "0" if threaded else "1"
 
 
 @pytest.hookimpl(hookwrapper=True)

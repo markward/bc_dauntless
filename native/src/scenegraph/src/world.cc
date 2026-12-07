@@ -22,6 +22,14 @@ InstanceId World::create_instance(ModelHandle model) {
     return new_id;
 }
 
+World World::snapshot_for_draw() const {
+    World out = *this;
+    // Copied above with the rest, then dropped: only officers (a handful of
+    // skinned bridge instances) carry channels, so this costs little.
+    for (Slot& s : out.slots_) s.instance.anim = Instance::SkeletalAnim{};
+    return out;
+}
+
 void World::destroy_instance(InstanceId id) {
     if (!is_valid(id)) return;
     slots_[id.index].alive = false;
@@ -80,12 +88,11 @@ void World::set_bone_palette(InstanceId id, std::vector<glm::mat4> palette) {
     if (auto* inst = get(id)) inst->bone_palette = std::move(palette);
 }
 
-void World::set_officer_face(InstanceId id, std::uint32_t tex_a,
-                             std::uint32_t tex_b, float mix) {
+void World::set_officer_face(InstanceId id, int slot_a, int slot_b, float mix) {
     if (auto* inst = get(id)) {
         inst->face_active = true;
-        inst->face_tex_a = tex_a;
-        inst->face_tex_b = tex_b;
+        inst->face_slot_a = slot_a;
+        inst->face_slot_b = slot_b;
         inst->face_mix = mix;
     }
 }

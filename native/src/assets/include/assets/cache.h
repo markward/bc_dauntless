@@ -1,9 +1,14 @@
 // native/src/assets/include/assets/cache.h
 //
-// Refcounted, NIF-path-keyed asset cache. Single-threaded by design;
-// caller must ensure a current GL 3.3 core context is on the calling thread
-// at load() time and at AssetCache destruction time (the destructor releases
-// GL handles via Texture / Mesh dtors).
+// Refcounted, NIF-path-keyed asset cache. Single-threaded by design (one
+// thread calls load / evict / the destructor). With the host's GPU hooks set
+// (assets/gpu_names.h) it needs no GL context at all: load() builds the CPU
+// side and returns at once, the textures' and meshes' GL objects are made by
+// jobs on the host's GPU resource queue, and the destructor's (and an
+// eviction's) GL deletes are deferred through the same queue until no frame
+// in flight can draw them. Without the hooks (tools, unit tests) uploads and
+// deletes run in the call, so a current GL 3.3 core context is needed at
+// load() time and at destruction, as before.
 #pragma once
 
 #include <assets/asset.h>
@@ -37,7 +42,8 @@ public:
     struct Config {
         bool keep_cpu_data = false;
         // Test-only injection points. Production callers leave both empty;
-        // the cache substitutes upload_image / upload_mesh.
+        // the cache substitutes upload_image / upload_mesh (deferred when the
+        // host's upload hook is set).
         std::function<Texture(const Image&, bool)> texture_uploader;
         std::function<Mesh(MeshCpu)>               mesh_uploader;
 

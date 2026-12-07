@@ -25,7 +25,11 @@ guards the source:
 - no combat_* binding releases the GIL any other way, and can_detect keeps
   it (a single short call: spec §2 goal 3). K4 releases since native App
   layer Stage 11+12 Task B2 (spec 2026-11-20 §5.2 B2: its input, the step
-  scan, is the native roster read).
+  scan, is the native roster read);
+- outside the helper, the only releases are the named BLOCKING_WAITS: a
+  binding that blocks on another thread or the OS (pick_folder's modal
+  panel; a render_call waiting for the render thread) releases around that
+  ONE call and nothing else.
 
 The behavioural half (the release really happens; a throw re-acquires) is
 tests/unit/test_native_gil_release.py.
@@ -446,6 +450,52 @@ def test_no_other_combat_binding_releases_the_gil(source):
         assert token not in entries, token
 
 
+# Releases that are NOT compute: a binding that blocks on another thread or
+# the OS releases the GIL around that one call, so every other Python thread
+# keeps running meanwhile. binding -> the one call its release wraps.
+#
+# They do not go through released_compute, by design: that helper is for
+# CPU compute run off the lock, and each of its sites is a ComputeSite with a
+# compute timer and a frame-profiler COMPUTE_ROWS row (SITE_TIMERS below),
+# whose lambda is one combat-library call (the A1 rule below). A blocking
+# wait is not compute -- timing it as compute would put the render thread's
+# whole frame, or a player choosing a folder, into a compute row -- and its
+# callee is not the combat library. What carries over from A1 is the shape:
+# the release's scope holds exactly that one call
+# (test_each_blocking_wait_releases_around_its_one_call), and a render_call's
+# job names no Python (the render thread runs it while main waits without
+# the GIL; render-thread spec 2026-12-03 §4).
+BLOCKING_WAITS = {
+    # First-run folder picker: modal, for as long as the player takes.
+    "pick_folder": "dauntless::platform::pick_folder",
+    # render_call (renderer/render_call.h): main blocks until the render
+    # thread has run the GL call (render-thread spec §4). set_swap_interval
+    # is not here: a packet request, it does not block.
+    "read_pixel": "renderer::render_call",
+    "cef_composite": "renderer::render_call",
+    # wait_for_render (publish.h): main blocks until every published packet
+    # has retired (render-thread spec 6.6).
+    "wait_for_render": "dauntless::host::wait_for_render",
+    # The bridge setters whose answer the pass computes: main blocks for the
+    # render side's count.
+    "set_bridge_spots": "renderer::render_call",
+    "set_bridge_area_lights": "renderer::render_call",
+    "set_bridge_probe_layers": "renderer::render_call",
+}
+
+
+def _binding_spans(source, name):
+    """[(start, end)] of every m.def("<name>", ...) call in the split set
+    (cef_* bindings are defined twice: the CEF build's and the stubs)."""
+    text, code = source
+    return [_call_span(code, m.start())
+            for m in re.finditer(r'm\.def\("%s"' % re.escape(name), text)]
+
+
+def _release_sites(code):
+    return [k.start() for k in re.finditer(r"gil_scoped_release", code)]
+
+
 def test_the_helper_releases_before_the_span_and_runs_only_compute(source):
     """released_compute: the release is declared first, so the compute
     timer's span closes before the GIL is re-acquired (the wait for it is
@@ -469,15 +519,57 @@ def test_the_helper_releases_before_the_span_and_runs_only_compute(source):
     span = body.index("ComputeSpan")
     assert release < span
     assert "compute()" in body
-    # The release appears once in the helper and nowhere else in the
-    # combat bindings' file except the first-run folder picker.
-    sites = [k.start() for k in re.finditer(r"gil_scoped_release", code)]
-    assert len(sites) == 2, len(sites)
+    # The release appears once in the helper; every other release is one
+    # named blocking wait's, one each: a new, unnamed release fails here.
+    sites = _release_sites(code)
     other = [s for s in sites if not body_start <= s <= j]
-    assert len(other) == 1
-    m = re.search(r'm\.def\("pick_folder"', text)
-    s, e = _call_span(code, m.start())
-    assert s < other[0] < e, "the other release is not pick_folder's"
+    assert len(sites) - len(other) == 1, "the helper releases once"
+    owned = {}
+    for site in other:
+        names = [n for n in BLOCKING_WAITS
+                 if any(s < site < e for s, e in _binding_spans(source, n))]
+        assert len(names) == 1, ("a release outside released_compute and "
+                                 "every named blocking wait", site,
+                                 text[site - 200:site + 80])
+        owned.setdefault(names[0], []).append(site)
+    for name in BLOCKING_WAITS:
+        assert len(owned.get(name, ())) == 1, (name, owned.get(name))
+
+
+@pytest.mark.parametrize("name", sorted(BLOCKING_WAITS))
+def test_each_blocking_wait_releases_around_its_one_call(source, name):
+    """The release is a named guard, and the rest of its scope is exactly
+    one statement: the named call (returned or not), nothing before it is
+    released and nothing after it. A render_call's job has no CPython."""
+    text, code = source
+    callee = BLOCKING_WAITS[name]
+    spans = [(s, e) for s, e in _binding_spans(source, name)
+             if _release_sites(code[s:e])]
+    assert len(spans) == 1, (name, spans)
+    s, e = spans[0]
+    binding = code[s:e]
+    decl = re.search(r"py::gil_scoped_release\s+release\s*;", binding)
+    assert decl, (name, "not a named release guard")
+    # The rest of the release's scope: up to the "}" closing its block.
+    depth, end = 0, None
+    for k in range(decl.end(), len(binding)):
+        if binding[k] in "([{":
+            depth += 1
+        elif binding[k] in ")]}":
+            if depth == 0:
+                end = k
+                break
+            depth -= 1
+    assert end is not None and binding[end] == "}", (name, "no enclosing block")
+    stmts = _statements(binding[decl.end():end])
+    assert len(stmts) == 1, (name, stmts)
+    m = re.fullmatch(r"(?:return\s+)?(%s\s*\()" % re.escape(callee),
+                     stmts[0][:stmts[0].index("(") + 1], re.S)
+    assert m, (name, stmts[0])
+    call_s, call_e = _call_span(stmts[0], 0)
+    assert stmts[0][call_e:].strip() == "", (name, stmts[0])
+    if callee == "renderer::render_call":
+        assert not _PYTHON_TOKENS.search(stmts[0]), (name, stmts[0])
 
 
 # ── Stage 11+12 Task A1 (spec 2026-11-20-native-app-stage11-12-design.md

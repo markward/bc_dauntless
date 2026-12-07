@@ -2,6 +2,8 @@
 // Far tier impostors (docs/superpowers/specs/2026-10-01-far-tier-design.md, §3).
 #include "renderer/far_pass.h"
 
+#include "renderer/thread_role.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -62,7 +64,7 @@ GLuint make_1x1(const std::uint8_t rgba[4]) {
 
 // Upload an atlas image that is ALREADY dilated (GL; main thread only).
 assets::Texture upload_dilated(const assets::Image& img) {
-    assets::Texture t = assets::upload_image(img, /*generate_mipmaps=*/true);
+    assets::Texture t = assets::upload_image_now(img, /*generate_mipmaps=*/true);
     // Cells tile the atlas: never wrap one edge's texels onto the other.
     glBindTexture(GL_TEXTURE_2D, t.id());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -283,6 +285,51 @@ int FarPass::pump_atlas_uploads(int max_uploads) {
         if (finish_pending(index)) ++uploaded;
     }
     return static_cast<int>(pending_.size());
+}
+
+void FarPass::request_atlas_paths(std::vector<std::pair<std::string, std::string>> albedo_normal) {
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    requests_.has_paths = true;
+    requests_.paths = std::move(albedo_normal);
+    requests_.prefetch = false;   // for the old paths: the change drops it
+}
+
+void FarPass::request_prefetch() {
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    requests_.prefetch = true;
+}
+
+int FarPass::request_atlas_uploads(int max_uploads) {
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    if (max_uploads > 0) requests_.upload_budget += max_uploads;
+    const int pending = published_pending_.load(std::memory_order_relaxed);
+    return requests_.prefetch ? std::max(pending, 1) : pending;
+}
+
+void FarPass::apply_requests() {
+    DAUNTLESS_ASSERT_RENDER();
+    Requests r;
+    {
+        std::lock_guard<std::mutex> lock(requests_mutex_);
+        r = std::move(requests_);
+        requests_ = Requests{};
+        // Until the store at the end, a request_atlas_uploads() from main
+        // reads published_pending_ with the prefetch flag already cleared:
+        // keep it "pending" through the window, or a caller pumping until
+        // 0 stops before the prefetch has started.
+        if (r.prefetch) {
+            const int was = published_pending_.load(std::memory_order_relaxed);
+            published_pending_.store(std::max(was, 1), std::memory_order_relaxed);
+        }
+    }
+    if (apply_window_hook_) apply_window_hook_();
+    if (r.has_paths) set_atlas_paths(std::move(r.paths));
+    if (r.prefetch) prefetch_atlases();
+    if (r.upload_budget > 0) {
+        DAUNTLESS_FRAME_SCOPE("rock.atlas.pump");
+        pump_atlas_uploads(r.upload_budget);
+    }
+    published_pending_.store(static_cast<int>(pending_.size()), std::memory_order_relaxed);
 }
 
 void FarPass::debug_pause_decode_workers(bool paused) {

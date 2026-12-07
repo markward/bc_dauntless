@@ -462,9 +462,10 @@ void reset_decal_mask_sampler();
 /// spv-decal-editing-design.md §2.5): while set, `ov` REPLACES the instance's
 /// model's baked Model::decals in every opaque draw of that instance (an empty
 /// list draws no decal). Keyed by the FULL InstanceId, so a recycled index
-/// never inherits it. `ov.texture_ids` are borrowed, not owned: the caller
-/// (the host's DecalMaskCache) must keep them alive while the override is
-/// set, and clear the override before releasing them. Pure CPU state.
+/// never inherits it. `ov.textures` name GL textures borrowed, not owned
+/// (resolved to ids at draw time): the caller (the host's DecalMaskCache)
+/// must keep them alive while the override is set, and clear the override
+/// before releasing them. Pure CPU state.
 void set_instance_decal_override(scenegraph::InstanceId id,
                                  assets::DecalOverride ov);
 /// Drop one instance's override (its draws go back to Model::decals). No-op
@@ -625,6 +626,15 @@ public:
     const HullDrawStats& opaque_stats() const { return opaque_stats_; }
     void reset_opaque_stats() { opaque_stats_ = HullDrawStats{}; }
 
+    /// The far tier's fades for this draw (key = index << 32 | generation),
+    /// read in place of Instance::far_fade where present (render-thread spec
+    /// 6.3: the draw writes no instance of the packet's world). nullptr: read
+    /// Instance::far_fade. The map must outlive the submits that read it.
+    void set_far_fades(const std::unordered_map<std::uint64_t, float>* fades) {
+        far_fades_ = fades;
+    }
+    float far_fade_of(const scenegraph::Instance& inst) const;
+
     /// submit_blended_in_pass's load, summed like opaque_stats() since the
     /// last reset_blended_stats() (the host resets both together).
     /// `instances` / `culled` count only instances with a blended material.
@@ -646,6 +656,7 @@ public:
                                 const std::vector<DynamicLightDescriptor>* dyn_lights = nullptr);
 
 private:
+    const std::unordered_map<std::uint64_t, float>* far_fades_ = nullptr;
     /// submit_opaque_in_pass (Solid) and submit_blended_in_pass (Blended):
     /// one per-instance body for both phases.
     void submit_in_pass_impl(const scenegraph::World& world,
