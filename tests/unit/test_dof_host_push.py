@@ -30,6 +30,34 @@ def _block_of_each_call(node, out, block=None):
     return out
 
 
+def _block_owners(node, out, containing=None):
+    """Map every statement list to (the list containing its owner, the owner
+    statement, the field) -- how a block is walked up to its enclosing one."""
+    for field in ("body", "orelse", "finalbody"):
+        lst = getattr(node, field, None)
+        if not isinstance(lst, list):
+            continue
+        out[id(lst)] = (containing, node, field)
+        for stmt in lst:
+            if isinstance(stmt, ast.stmt):
+                _block_owners(stmt, out, id(lst))
+    return out
+
+
+def _is_director_gate(owner, field):
+    """`if _cine_pose is None:` body -- the cinematic director (spec
+    2026-12-04 §6) skips the Python DOF solve on the frames it draws, since
+    it writes DOF natively. The only branch the push may sit under."""
+    if not (isinstance(owner, ast.If) and field == "body"):
+        return False
+    t = owner.test
+    return (isinstance(t, ast.Compare)
+            and isinstance(t.left, ast.Name) and t.left.id == "_cine_pose"
+            and len(t.ops) == 1 and isinstance(t.ops[0], ast.Is)
+            and isinstance(t.comparators[0], ast.Constant)
+            and t.comparators[0].value is None)
+
+
 def _calls_named(tree, name):
     out = []
     for node in ast.walk(tree):
@@ -66,15 +94,33 @@ def test_dof_push_sits_in_the_same_block_as_the_exterior_set_camera():
     solve from the bridge one except by accident of spacing. This check can
     tell them apart by construction, and no amount of prose between the calls
     can break it.
+
+    The one sanctioned nesting is the cinematic director's gate: the push may
+    sit inside `if _cine_pose is None:` blocks directly in the camera's block
+    (the director writes DOF natively on the frames it draws). Any other
+    branch between them -- or the push leaving the block -- still fails.
+    The camera is the EXTERIOR one: its eye argument is the frame's `eye`.
     """
     tree = ast.parse(HOST_LOOP.read_text(encoding="utf-8"))
     blocks = _block_of_each_call(tree, {})
-    cam_blocks = {blocks[id(c)] for c in _calls_named(tree, SPACE_CAMERA)}
-    dof_blocks = {blocks[id(c)] for c in _calls_named(tree, "set_dof_params")}
-    assert dof_blocks, "no set_dof_params call"
-    assert cam_blocks & dof_blocks, (
-        "set_dof_params does not share a block with any set_camera call"
-    )
+    owners = _block_owners(tree, {})
+    exterior = [c for c in _calls_named(tree, SPACE_CAMERA)
+                if len(c.args) > 1 and isinstance(c.args[1], ast.Name)
+                and c.args[1].id == "eye"]
+    assert len(exterior) == 1, "expected one exterior _push_space_camera(r, eye, ...)"
+    cam_block = blocks[id(exterior[0])]
+    dofs = _calls_named(tree, "set_dof_params")
+    assert dofs, "no set_dof_params call"
+    for dof in dofs:
+        b = blocks[id(dof)]
+        while b != cam_block:
+            containing, owner, field = owners[b]
+            assert _is_director_gate(owner, field), (
+                "set_dof_params does not share a block with the exterior "
+                "set_camera (only the director's `if _cine_pose is None:` "
+                "may sit between them)"
+            )
+            b = containing
 
 
 def test_the_bridge_camera_solve_is_a_different_block():

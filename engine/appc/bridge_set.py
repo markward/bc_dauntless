@@ -519,6 +519,12 @@ class CameraObjectClass(_LoudStub):
         in GetCurrentCameraMode."""
         if "_mode_hierarchy" not in self.__dict__:
             self._mode_hierarchy = {}
+        # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+        # F1 while the edge is already DropAndWatch: the director's next shot.
+        if (str(parent) == "InvalidCinematic" and str(child) == "DropAndWatch"
+                and self._mode_hierarchy.get("InvalidCinematic") == "DropAndWatch"):
+            from engine import renderer as _renderer
+            _renderer.cinematic_next_shot()
         self._mode_hierarchy[str(parent)] = str(child)
 
     def GetNamedCameraMode(self, name, *args):

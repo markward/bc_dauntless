@@ -1,6 +1,7 @@
 """THE OFF-MAIN RATCHET (CPA-53; final review I1, the fix wave's part 1).
 
-Every callable `_dauntless_host` exports is in exactly one of two lists:
+Every callable `_dauntless_host` exports (and each one of the SUBMODULES,
+listed as "<sub>.<name>") is in exactly one of two lists:
 
 * REFUSES: proven to refuse off the main thread. The test below calls each
   one with the main thread named elsewhere (test_set_main_ident) and the
@@ -104,6 +105,10 @@ REFUSES = {
     'chunk_spawn_from_parent': (None, None, None, None, None, None, None),
     'chunks_clear': (),
     'chunks_tick': (0,),
+    'cinematic.frame': (S, 0.0, 0.0, True, 1, 1),
+    'cinematic.next_shot': (),
+    'cinematic.reset': (),
+    'cinematic.stop': (),
     'class_facts_forget': (),
     'class_facts_write': (S, 0),
     'coll_push_constants': ({},),
@@ -584,7 +589,7 @@ GIL = (
     "callable on any thread holding the GIL (a finalizer's, the SDK's ProximityCheck writers); no released compute reads what it writes (the hygiene phase, Ruling H-5)")
 
 ALLOWLIST = {
-    # READ (520)
+    # READ (524)
     'DamageableObject_Cast': READ,
     'DamageableObject_GetObjectByID': READ,
     'ObjectClass_Cast': READ,
@@ -684,6 +689,10 @@ ALLOWLIST = {
     'chunk_row': READ,
     'chunks_counts': READ,
     'chunks_live': READ,
+    'cinematic._test_only_scene': READ,
+    'cinematic.current_shot': READ,
+    'cinematic.letterbox_cover': READ,
+    'cinematic.time_scale': READ,
     'cloak_last_push': READ,
     'cloak_ships_current': READ,
     'coll_constants': READ,
@@ -1181,7 +1190,7 @@ ALLOWLIST = {
     'point_make': PURE,
     'rock_debris_specs': PURE,
     'rock_strip_inward': PURE,
-    # RENDER (419)
+    # RENDER (421)
     '_debug_bridge_node_anim_active_count': RENDER,
     '_test_only_breach_events': RENDER,
     '_test_only_damage_decals': RENDER,
@@ -1270,6 +1279,7 @@ ALLOWLIST = {
     'debug_instance_anim': RENDER,
     'destroy_instance': RENDER,
     'dof_enabled': RENDER,
+    'dof_near_bleed': RENDER,
     'dof_set_enabled': RENDER,
     'dof_set_params': RENDER,
     'drain_text_events': RENDER,
@@ -1403,6 +1413,7 @@ ALLOWLIST = {
     'prewarm_trace_accel': RENDER,
     'procedural_sky_enabled': RENDER,
     'procedural_sky_set_enabled': RENDER,
+    'procedural_sky_star_scale': RENDER,
     'profiler_enabled': RENDER,
     'profiler_frame': RENDER,
     'profiler_gpu_enabled': RENDER,
@@ -1858,8 +1869,39 @@ ALLOWLIST = {
 }
 
 
+# The submodules walked as "<sub>.<name>" (their functions are bindings too).
+SUBMODULES = ('cinematic',)
+
+
+# Submodules deliberately NOT walked: audio is a whole facade (its own
+# gating), keys is a constant table.
+UNWALKED_SUBMODULES = ('audio', 'keys')
+
+
+def test_every_submodule_is_walked_or_named_unwalked():
+    """A new `_dauntless_host` submodule fails here until it is walked
+    (SUBMODULES) or named unwalked with its reason."""
+    import types
+    found = {n for n in dir(_h) if isinstance(getattr(_h, n), types.ModuleType)}
+    assert found == set(SUBMODULES) | set(UNWALKED_SUBMODULES)
+    assert not set(SUBMODULES) & set(UNWALKED_SUBMODULES)
+
+
 def _callables():
-    return {n for n in dir(_h) if not n.startswith("__") and callable(getattr(_h, n))}
+    names = {n for n in dir(_h) if not n.startswith("__") and callable(getattr(_h, n))}
+    for sub in SUBMODULES:
+        mod = getattr(_h, sub)
+        names |= {"%s.%s" % (sub, n) for n in dir(mod)
+                  if not n.startswith("__") and callable(getattr(mod, n))}
+    return names
+
+
+def _binding(name):
+    """A listed name's callable: `_h.<name>`, or `_h.<sub>.<name>`."""
+    obj = _h
+    for part in name.split("."):
+        obj = getattr(obj, part)
+    return obj
 
 
 def test_every_binding_is_in_refuses_or_allowlist():
@@ -1903,7 +1945,7 @@ def test_every_proven_binding_refuses_off_the_main_thread(monkeypatch):
             kwargs = {k: resolve(v) for k, v in kwargs.items()}
             _h.test_set_main_ident(other)
             try:
-                getattr(_h, name)(*args, **kwargs)
+                _binding(name)(*args, **kwargs)
                 failed.append((name, "ran off the main thread"))
             except RuntimeError as e:
                 if not main_thread.REFUSAL.match(str(e)):

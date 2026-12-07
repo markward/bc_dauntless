@@ -189,6 +189,7 @@ struct RenderContext {
     // ── Render-owned state carried from frame to frame ──────────────────
     bool sky_dirty = true;              // cubemap needs (re)baking
     bool sky_last_procedural = false;   // procedural-toggle state at the last frame
+    float sky_bake_time = 0.0f;         // the baked sky's u_time (long-lens direct draw reuses it)
     std::uint64_t applied_sky_serial = 0;
     glm::mat4 prev_viewproj{1.0f};      // previous exterior frame proj*view
     glm::dvec3 prev_viewproj_origin{0.0};   // the render origin it was in

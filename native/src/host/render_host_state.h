@@ -14,6 +14,11 @@
 // render_feed_interp_mode) and apply_glow_ops (render_feed_glow_update).
 // Their owner stays the renderer host, host_bindings.cc.
 //
+// Since the cinematic director (Task 8 of its plan, spec docs/superpowers/
+// specs/2026-12-04-cinematic-director-design.md §5.4) also interp_drawn_pose:
+// the cinematic adapter (cinematic_bindings.cc) frames DRAWN poses, the ones
+// interp_compose draws. Its owner stays the renderer host, host_bindings.cc.
+//
 // Global: file-private in host_bindings.cc until the Task 3 split; external
 // since, on purpose: another file uses each name declared here (Task 5 slice
 // 5O kept it all).
@@ -26,7 +31,10 @@
 #include <pybind11/pybind11.h>
 
 #include <renderer/frame.h>   // the beam, torpedo and dynamic-light descriptors
+#include <scenegraph/instance.h>
 #include <scenegraph/world.h>
+
+#include "dauntless/interp_buffer.h"   // dauntless::Pose
 
 #include "dauntless/combat/render_feed.h"   // GlowOp, ShipOp
 
@@ -55,3 +63,9 @@ void apply_ship_ops(const std::vector<dauntless::combat::ShipOp>& ops,
                     const std::vector<scenegraph::InstanceId>& ids,
                     const std::vector<pybind11::handle>& objs,
                     const pybind11::object& log);
+
+// The DRAWN pose of a tracked instance (host_bindings.cc, where it is
+// documented): set-local, before scale and view offset; false when there is
+// nothing to draw.
+bool interp_drawn_pose(const scenegraph::Instance& inst, double alpha,
+                       dauntless::Pose& out);

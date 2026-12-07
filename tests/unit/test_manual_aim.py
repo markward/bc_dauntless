@@ -500,16 +500,33 @@ def test_host_loop_runs_manual_aim_update_in_the_sim_block():
     assert "tcw=" in body and "player=player" in body
 
 
+# The note reads the same lens local as the exterior _push_space_camera.
+_NOTE_CAMERA_CALL = "manual_aim.note_camera(eye, target, up_vec, _scene_fov,"
+
+
+def _assert_scene_fov_is_the_exterior_lens(src):
+    """`_scene_fov` is assigned once, falling back to the speed-linked
+    effective FOV whenever the cinematic director is not drawing."""
+    import re
+    flat = re.sub(r"\s+", " ", src)
+    assert ("_scene_fov = (_cine_pose[3] if _cine_pose is not None "
+            "else director.effective_fov_y_rad)") in flat
+    assert flat.count("_scene_fov =") == 1
+
+
 def test_host_loop_notes_the_camera_after_the_exterior_set_camera():
     src = _host_loop_src()
     # The exterior camera goes to the renderer through _push_space_camera
     # (render space, system-frames Plan 3 Task 6) -- same arguments, in view
     # coordinates, which is what note_camera must see too.
-    anchor = ("_push_space_camera(r, eye, target, up_vec,\n"
-              "                                   director.effective_fov_y_rad,\n"
+    # Both read the frame's lens `_scene_fov` (the cinematic director's fov
+    # while it draws, else director.effective_fov_y_rad; pinned by
+    # _assert_scene_fov_is_the_exterior_lens).
+    _assert_scene_fov_is_the_exterior_lens(src)
+    anchor = ("_push_space_camera(r, eye, target, up_vec, _scene_fov,\n"
               "                                   SCENE_NEAR_GU, SCENE_FAR_GU)")
     i_cam = src.index(anchor)
-    i_note = src.index("manual_aim.note_camera(eye, target, up_vec, director.effective_fov_y_rad,")
+    i_note = src.index(_NOTE_CAMERA_CALL)
     # A 600-character proximity budget, which is a proxy for "these two calls
     # sit together". Keep prose out of the gap: the note_camera argument-order
     # contract lives in note_camera's own docstring, where every call site
@@ -526,7 +543,8 @@ def test_host_loop_notes_the_camera_with_the_same_frustum_in_the_same_order():
     still reporting itself live. Hence the ordered substring, not two
     independent `in` checks."""
     src = _host_loop_src()
-    i_note = src.index("manual_aim.note_camera(eye, target, up_vec, director.effective_fov_y_rad,")
+    _assert_scene_fov_is_the_exterior_lens(src)
+    i_note = src.index(_NOTE_CAMERA_CALL)
     call = src[i_note: src.index(")", i_note) + 1]
     assert "SCENE_NEAR_GU, SCENE_FAR_GU" in call
 

@@ -325,4 +325,47 @@ TEST_F(DofPassTest, AZeroSpanRampLeavesTheForegroundSharp) {
     EXPECT_EQ(transition_width(read_edge_row(dst)), 0);
 }
 
+// NEAR-FIELD BLEED. A sharp pixel (here an in-focus background) beside a
+// blurred foreground quad must pick up the foreground colour when bleed is
+// on, and stay exactly as it was when bleed is off.
+TEST_F(DofPassTest, NearBleedSpreadsForeground) {
+    renderer::HdrTarget src, dst;
+    src.resize(kSize, kSize);
+    src.bind();
+    glEnable(GL_SCISSOR_TEST);
+    // Left half: black, exactly at the focus distance -- sharp.
+    glClearDepth(static_cast<double>(depth_for_z(100.0f)));
+    glScissor(0, 0, kSize / 2, kSize);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    // Right half: white foreground at full near blur.
+    glClearDepth(static_cast<double>(depth_for_z(15.0f)));
+    glScissor(kSize / 2, 0, kSize / 2, kSize);
+    glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    glClearDepth(1.0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    dst.resize(kSize, kSize);
+
+    auto sharp_side_pixel = [&](bool bleed) {
+        renderer::DofParams p = params_at(100.0f);
+        p.near_bleed = bleed;
+        renderer::DofPass pass;
+        pass.draw(src.color_texture(), src.depth_texture(), dst.fbo(),
+                  kSize, kSize, kNear, kFar, p);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, dst.fbo());
+        float px[4];
+        glReadPixels(kSize / 2 - 1, kSize / 2, 1, 1, GL_RGBA, GL_FLOAT, px);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        return px[0];
+    };
+
+    EXPECT_FLOAT_EQ(sharp_side_pixel(false), 0.0f)
+        << "bleed off must leave the sharp pixel untouched";
+    EXPECT_GT(sharp_side_pixel(true), 0.05f)
+        << "bleed on must lay the blurred foreground over the sharp pixel";
+    EXPECT_EQ(glGetError(), GL_NO_ERROR);
+}
+
 }  // namespace

@@ -50,7 +50,7 @@
 // answer from pkt.settings.toggles while ScopedDrawSettings is installed.
 namespace dauntless_hdr { bool enabled(); }
 namespace dauntless_hdr_lens_flare { bool enabled(); float strength_scale(); }
-namespace dauntless_procedural_sky { bool enabled(); }
+namespace dauntless_procedural_sky { bool enabled(); float star_scale(); }
 namespace dauntless_nan_debug { bool enabled(); }
 namespace dauntless_shadows { bool enabled(); }
 namespace dauntless_filmic { bool enabled(); float ambient_scale(); }
@@ -253,10 +253,14 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt) {
     const bool sky_bakeable =
         sky_procedural && renderer::backdrops_are_procedural(pkt.backdrops);
     bool sky_use_cubemap = false;
-    if (sky_bakeable && ctx.backdrop_pass) {
+    // The one bake decision: a long lens draws the sky per frame instead.
+    const bool sky_cubemap = renderer::sky_uses_cubemap(
+        sky_bakeable, dauntless_procedural_sky::star_scale());
+    if (sky_cubemap && ctx.backdrop_pass) {
         if (ctx.sky_dirty || !ctx.backdrop_pass->has_cubemap()) {
             DAUNTLESS_FRAME_SCOPE("sky.bake");
             ctx.backdrop_pass->bake(pkt.backdrops, pipeline, static_cast<float>(now));
+            ctx.sky_bake_time = static_cast<float>(now);
             ctx.sky_dirty = false;
         }
         sky_use_cubemap = ctx.backdrop_pass->has_cubemap();  // false if alloc failed
@@ -361,7 +365,12 @@ void render_packet(RenderContext& ctx, const renderer::FramePacket& pkt) {
             else
                 ctx.backdrop_pass->render(pkt.backdrops, cam, pipeline,
                                           dauntless_procedural_sky::enabled(),
-                                          static_cast<float>(now));
+                                          // telephoto direct draw: freeze the sky
+                                          // at its baked time so nebula drift does
+                                          // not jump on a cut.
+                                          (sky_bakeable && !sky_cubemap)
+                                              ? ctx.sky_bake_time
+                                              : static_cast<float>(now));
         }
         {
             DAUNTLESS_FRAME_SCOPE("space.suns");

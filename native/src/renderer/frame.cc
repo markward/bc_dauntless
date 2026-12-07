@@ -267,6 +267,11 @@ namespace dauntless_plating {
 namespace dauntless_procedural_sky {
     bool enabled() { return active_toggles().procedural_sky; }
     void set_enabled(bool v) { g_main_toggles.procedural_sky = v; }
+    // < 1 on a long lens (cinematic director): the sky renders per frame
+    // instead of from the cubemap, with proc_stars' angular radius scaled by
+    // it so a star stays a pinpoint instead of growing with the zoom.
+    float star_scale() { return active_toggles().star_scale; }
+    void set_star_scale(float v) { g_main_toggles.star_scale = v; }
 }
 
 namespace dauntless_filmic {

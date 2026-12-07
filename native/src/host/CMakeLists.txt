@@ -38,6 +38,7 @@ set(HOST_BINDINGS_SOURCES
     k1_fire_control_bindings.cc
     k2_beam_bindings.cc
     render_feed_bindings.cc
+    cinematic_bindings.cc
     k3_torpedo_bindings.cc
     effect_queue_bindings.cc
     step_scan_bindings.cc
@@ -386,7 +387,7 @@ set_target_properties(dauntless_host_core PROPERTIES POSITION_INDEPENDENT_CODE O
 # Python extension module (.so / .pyd / .dylib) for pytest.
 pybind11_add_module(_dauntless_host MODULE ${HOST_BINDINGS_SOURCES})
 target_compile_features(_dauntless_host PRIVATE cxx_std_20)
-target_link_libraries(_dauntless_host PRIVATE dauntless_host_core renderer scenegraph assets dauntless_audio dauntless_transforms dauntless_combat platform)
+target_link_libraries(_dauntless_host PRIVATE dauntless_host_core renderer scenegraph assets dauntless_audio dauntless_transforms dauntless_combat dauntless_camera platform)
 set_target_properties(_dauntless_host PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/python"
 )
@@ -411,6 +412,7 @@ target_link_libraries(dauntless
         dauntless_audio
         dauntless_transforms
         dauntless_combat
+        dauntless_camera
         platform
 )
 

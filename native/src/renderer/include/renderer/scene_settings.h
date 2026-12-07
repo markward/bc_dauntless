@@ -70,6 +70,9 @@ struct RenderToggles {
     float warp_flash = 0.0f;
     glm::vec3 warp_travel{0.0f, 1.0f, 0.0f};
     float dash = 0.0f;
+    /// dauntless_procedural_sky::star_scale (the cinematic director's long
+    /// lens; 1 = the baked cubemap sky).
+    float star_scale = 1.0f;
     /// dauntless_plating::g_params (hull plating dials).
     std::array<float, plating::kParamCount> plating{};
 };
