@@ -69,7 +69,10 @@ def _threaded_env(tmp_path, extra):
 
 def _run_host_child(body, env, timeout=120):
     """`body` in a fresh interpreter after a threaded headless init."""
+    # `import engine` first: on Windows it registers build/ as a DLL
+    # directory, without which the extension's DLLs do not load.
     script = textwrap.dedent("""
+        import engine
         import _dauntless_host as h
         h.init(160, 90, "test_render_thread_stress")
         h.set_camera(eye=(0.0, 0.0, 100.0), target=(0.0, 0.0, 0.0),
