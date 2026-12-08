@@ -540,8 +540,6 @@ def main():
     current = set()
     skipped = set()
     harness_error = False
-    root = content_root() if do_inproc or do_ctest else None
-    mods_root_path = mods_root() if do_inproc or do_ctest else None
     deep_gtest = gt.load_deep_gtest()
 
     def _phase(name, t0):
@@ -552,6 +550,11 @@ def main():
         if not build_native():
             return 2
         _phase("build", t0)
+    # After the build: engine.paths imports _dauntless_host, so on a tree
+    # with no build yet the lookup fails and reads as "no content root" --
+    # the asset-backed gtests then skip and the skip check switches off.
+    root = content_root() if do_inproc or do_ctest else None
+    mods_root_path = mods_root() if do_inproc or do_ctest else None
     if do_pytest:
         t0 = time.time()
         f, err = run_pytest(tier, art)

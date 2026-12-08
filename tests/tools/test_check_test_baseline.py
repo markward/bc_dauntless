@@ -474,3 +474,37 @@ def test_build_native_uses_bounded_jobs(monkeypatch):
     assert gate.build_native() is True
     assert calls == [["cmake", "--build", "build", "-j", gate.BUILD_JOBS]]
     assert gate.BUILD_JOBS.isdigit() and int(gate.BUILD_JOBS) > 0
+
+
+def test_content_and_mods_roots_resolve_after_the_build(monkeypatch, tmp_path):
+    """engine.paths imports _dauntless_host, so on a tree with no build yet
+    the lookup fails and reads as 'no content root': the asset-backed gtests
+    then skip and the skip check switches off, and the gate passes blind.
+    main() must ask only once its own build has run."""
+    order = []
+
+    def _content_root():
+        order.append("content_root")
+        return "/bc/game"
+
+    def _mods_root():
+        order.append("mods_root")
+        return "/bc/mods"
+
+    def _run_inproc(root, deep=None, artefacts=None):
+        order.append(("run_inproc", root))
+        return set(), set(), False
+
+    monkeypatch.setattr(gate, "_load_baseline", lambda: set())
+    monkeypatch.setattr(gate, "build_native", lambda: order.append("build") or True)
+    monkeypatch.setattr(gate, "run_pytest", lambda tier, art: (set(), False))
+    monkeypatch.setattr(gate, "run_inproc", _run_inproc)
+    monkeypatch.setattr(gate, "content_root", _content_root)
+    monkeypatch.setattr(gate, "mods_root", _mods_root)
+    monkeypatch.setenv("GATE_ARTEFACT_DIR", str(tmp_path))
+    monkeypatch.setattr(gate.sys, "argv", ["x", "--tier", "merge"])
+    monkeypatch.setattr("builtins.print", lambda *a, **k: None)
+    assert gate.main() == 0
+    assert order.index("build") < order.index("content_root")
+    assert order.index("build") < order.index("mods_root")
+    assert ("run_inproc", "/bc/game") in order
