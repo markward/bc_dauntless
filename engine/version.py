@@ -54,6 +54,17 @@ def read_build_info() -> Dict[str, Any]:
         return {}
 
 
+def display_version() -> str:
+    """The version a player sees (the boot notice's corner, the log banner).
+
+    The marker's version wins over VERSION: in a packaged build the marker is
+    what the packaging script actually stamped, and if the two disagree the
+    shipped file is the truth about the shipped bytes. A checkout has no
+    marker and shows VERSION. Never raises (read_build_info degrades to {}).
+    """
+    return str(read_build_info().get(_KEY_VERSION) or VERSION)
+
+
 def banner() -> str:
     """One line naming this build, for the top of the log.
 
@@ -68,8 +79,4 @@ def banner() -> str:
         value = info.get(key)
         if value:
             bits.append(str(value))
-    # The marker's version wins over VERSION: in a packaged build the marker is
-    # what the packaging script actually stamped, and if the two disagree the
-    # shipped file is the truth about the shipped bytes.
-    version = info.get(_KEY_VERSION) or VERSION
-    return f"BC Dauntless {version} (" + ", ".join(bits) + ")"
+    return f"BC Dauntless {display_version()} (" + ", ".join(bits) + ")"

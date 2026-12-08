@@ -88,5 +88,17 @@
     color: #ffcc66;
 }
 
+/* The build's version in the bottom-right corner. .bn-text is not
+   positioned, so this sits against #boot-notice (fixed, the whole frame)
+   while still fading with .bn-text's opacity. */
+#boot-notice .bn-version {
+    position: absolute;
+    right: 2.4vh;
+    bottom: 2vh;
+    font-size: 1.8vh;
+    letter-spacing: 0.04em;
+    color: #ffcc66;
+}
+
 #boot-notice .bn-credit { margin-top: 1.4vh; }
 #boot-notice .bn-ai-credit { margin-top: 0.8vh; }

@@ -62,6 +62,30 @@ def test_the_first_payload_carries_every_line_at_zero_opacity():
     assert p["ack"] is True
 
 
+def test_the_first_payload_carries_the_build_version(monkeypatch):
+    from engine import version
+    monkeypatch.setattr(version, "display_version", lambda: "1.2.3")
+    panel = bn.BootNoticePanel(clock=FakeClock())
+    assert _payload(panel.render_payload())["version"] == "v1.2.3"
+
+
+def test_the_version_is_read_at_use_not_at_import(monkeypatch):
+    """A first-run pick can re-point the install root after import, so the
+    marker (and with it the version) is resolved when the notice is armed."""
+    from engine import version
+    panel = bn.BootNoticePanel(clock=FakeClock())
+    monkeypatch.setattr(version, "display_version", lambda: "4.5.6")
+    assert _payload(panel.render_payload())["version"] == "v4.5.6"
+
+
+def test_the_page_puts_the_version_in_its_slot():
+    """The page and the panel agree on the element the version lands in."""
+    root = paths.PROJECT_ROOT / "native" / "assets" / "ui-cef"
+    assert 'id="bn-version"' in (root / "index.html").read_text(encoding="utf-8")
+    js = (root / "js" / "boot_notice.js").read_text(encoding="utf-8")
+    assert "bn-version" in js and "payload.version" in js
+
+
 # ── schedule ────────────────────────────────────────────────────────────
 
 def test_the_schedule_is_one_second_in_two_hold_two_out():

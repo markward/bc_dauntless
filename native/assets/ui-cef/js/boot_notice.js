@@ -16,6 +16,9 @@ function setBootNotice(payload) {
         document.getElementById('bn-credit').textContent = payload.lines[1];
         document.getElementById('bn-ai-credit').textContent = payload.lines[2];
     }
+    if (payload.version) {
+        document.getElementById('bn-version').textContent = payload.version;
+    }
     root.style.display = 'flex';
     document.getElementById('bn-text').style.opacity = String(payload.opacity);
     if (payload.ack) {
