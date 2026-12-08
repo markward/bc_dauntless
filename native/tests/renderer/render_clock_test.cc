@@ -7,6 +7,17 @@
 #include <cstdlib>
 #include <thread>
 
+#ifdef _WIN32
+// setenv(3)/unsetenv(3) are POSIX; the MSVC CRT spells them _putenv_s, where
+// an empty value removes the variable (as host_main.cc does).
+namespace {
+int setenv(const char* name, const char* value, int /*overwrite*/) {
+    return _putenv_s(name, value);
+}
+int unsetenv(const char* name) { return _putenv_s(name, ""); }
+}  // namespace
+#endif
+
 TEST(RenderClock, FixedStepAdvancesOnlyOnAdvance) {
     setenv("DAUNTLESS_FIXED_CLOCK_STEP", "0.01", 1);
     renderer::configure_render_clock_from_env();

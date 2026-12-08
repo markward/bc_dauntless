@@ -116,6 +116,16 @@ void render_side_draw(RenderContext& ctx, const renderer::FramePacket& pkt,
         if (ctx.system_nebula_pass) ctx.system_nebula_pass->apply_pending();
     }
     if (before_draw) before_draw();
+    if (pkt.fb_w <= 0 || pkt.fb_h <= 0) {
+        // A minimised window on Windows has a 0x0 framebuffer (macOS keeps
+        // its size). Drawing then resizes the render targets to nothing and
+        // every draw into them raises GL_INVALID_FRAMEBUFFER_OPERATION, which
+        // the next upload's error check took for its own and failed the game.
+        // Nothing would be visible: skip the draw and the swap. The queue
+        // above still drained, so uploads and frees keep flowing.
+        release();
+        return;
+    }
     render_packet(ctx, pkt);
     release();   // uploaded: main may paint into this buffer again
     {

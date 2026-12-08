@@ -64,7 +64,10 @@ def _run_child(body, env_extra, timeout=120):
     env.update({"OPEN_STBC_HOST_HEADLESS": "1", "DAUNTLESS_RENDER_INLINE": "0",
                 "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)})
     env.update(env_extra)
+    # `import engine` first: on Windows it registers build/ as a DLL
+    # directory, without which the extension's DLLs do not load.
     script = textwrap.dedent("""
+        import engine
         import _dauntless_host as h
         h.init(160, 90, "test_render_thread_child")
         h.set_camera(eye=(0.0, 0.0, 100.0), target=(0.0, 0.0, 0.0),
