@@ -35,6 +35,7 @@ PRESENTATION_MODULES = (
     "engine/bridge_idle_gestures.py",
     "engine/bridge_hit_reactions.py",
     "engine/bridge_seated_reactions.py",
+    "engine/bridge_extra_gestures.py",
     "engine/compat/fx_api/NanoFX_Lib.py",
     "engine/compat/fx_api/NanoFX_ScriptActions.py",
 )

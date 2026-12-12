@@ -42,11 +42,11 @@ this doc.
 
 ## What stands out
 
-1. **Picard's hit set** (`DB_Hit_*_P*`, 5 clips, M body). In place, every one
-   ends back at its start, 1.3-1.7 s (one 7.3 s). The only unused hit clips that
-   are safe as-is. They would give the M-body standing officers (Saffi at her
-   post, Data, the guest, the extras) hit variety beyond the shared
-   `HitStanding` lean.
+1. **Picard's hit set** (`DB_Hit_*_P*`, 5 clips, M body) is **not** reusable
+   on other officers. Each ends back at its start (1.3-1.7 s, one 7.3 s), but
+   the root is baked at one spot, (50.5, 73.2, 21.4): seated (hips 21 units up)
+   in a Galaxy bridge chair. Anyone else who played them would jump there. They
+   fit only Picard himself, seated at that spot.
 2. **Falls and medics** (Galaxy and Sovereign `G2`/`G3` extras, M body). The
    `Hit_Hard_Flat`/`_Roll` clips throw an extra to the floor (36-48 units down,
    84-164 away) with no get-up clip. Each fall has a matching `Hit_Medic` clip
@@ -57,8 +57,11 @@ this doc.
    where they land.
 3. **Idle fidgets that return to their start**: `Head_Scratch_Felix_L`,
    `Stretch_S` (Brex/Miguel), `shrug_left`, `shake_head`, `Rest_Start`,
-   `_lean_left/right`, `Turbo_Lift_Arms_Folded_M` / `_At_Ease_M`. Drop-in
-   candidates for the idle gesture rotation.
+   `_lean_left/right`, `Turbo_Lift_Arms_Folded_M` / `_At_Ease_M`. The first
+   four key only the head, arms and spine, with no root, so they play seated or
+   standing, and all their bones exist on the bodies that play them. **They are
+   now in the idle rotation** (`engine/bridge_extra_gestures.py`). The rest key
+   the legs, so they fit standing officers only.
    `Rest_Saffi_Start_M` / `_End_M` is a pair: settle into a rest pose, then out
    of it. **`Neck_Rub_Miguel_S` cannot play on any body as it stands**: its
    bones are named `Miguel …`, not `Bip01 …`, and the channel binder matches
@@ -311,6 +314,8 @@ this doc.
   - "away", "higher", "lower" and "turned" compare its first and last keys;
   - "pose differs" is the largest end-versus-start rotation among the spine,
     neck, head, upper arm, thigh, calf and pelvis bones.
-- **Dauntless use.** The four seated jolts are played by
-  `engine/bridge_seated_reactions.py` (the bridge hit-reaction fallback). They
-  are the only unused clips we play today.
+- **Dauntless use.** We play eight of these clips:
+  - the four seated jolts, through `engine/bridge_seated_reactions.py` (the
+    bridge hit-reaction fallback);
+  - `Head_Scratch_Felix_L`, `Stretch_S`, `shrug_left` and `shake_head` in the
+    idle rotation, through `engine/bridge_extra_gestures.py`.
