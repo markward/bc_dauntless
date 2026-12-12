@@ -26,9 +26,14 @@ Two more of OUR rules, so a hit is never silently ignored:
   reaches Fly only from a console explosion (DoCrewReactions), which we do not
   drive; our only path to it is this damage band, where torpedoes (400-900)
   land, and only background crew register a Fly.
-- A seated officer (seated breathe idle) with no key for the reaction plays a
-  seated jolt from engine/bridge_seated_reactions.py, sided by the bearing.
-  Any key the SDK or a mod registers wins over it.
+- An officer with no key for the reaction falls back by the posture of his
+  breathe idle, so every officer reacts to every hit. Seated: a seated jolt
+  from engine/bridge_seated_reactions.py, sided by the bearing. Standing: the
+  SDK's own shared standing builders (CommonAnimations.ReactLeft/Right,
+  HitStanding, HitHardStanding), as it registers them for Galaxy Brex and
+  Miguel; this covers the guest and second-commander posts, which register
+  no hit at all. No breathe idle, no fallback. Any key the SDK or a mod
+  registers wins over it.
 """
 from engine.bridge_idle_gestures import build_sequence_clips
 
@@ -90,6 +95,8 @@ def _is_standing(character, location) -> bool:
 
 
 _SEATED_MODULE = "engine.bridge_seated_reactions."
+_STANDING_MODULE = "Bridge.Characters.CommonAnimations."
+_STANDING_FALLBACK = {"Hit": "HitStanding", "HitHard": "HitHardStanding"}
 
 
 def resolve_reaction(character, location, verb, side) -> str:
@@ -101,10 +108,14 @@ def resolve_reaction(character, location, verb, side) -> str:
         path = _registered(character, reaction_key(location, v, standing))
         if path:
             return path
-    if _breathe_posture(character, location) != "seated":
-        return ""
-    kind = "Explode" if verbs[-1] == "HitHard" else "React"
-    return _SEATED_MODULE + "Seated" + kind + side
+    final = verbs[-1]
+    posture = _breathe_posture(character, location)
+    if posture == "seated":
+        kind = "Explode" if final == "HitHard" else "React"
+        return _SEATED_MODULE + "Seated" + kind + side
+    if posture == "standing":
+        return _STANDING_MODULE + _STANDING_FALLBACK.get(final, final)
+    return ""
 
 
 def _bearing_dot(ship, hit_point) -> float:

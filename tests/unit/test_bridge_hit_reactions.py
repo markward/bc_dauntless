@@ -272,11 +272,22 @@ def test_standing_officer_plays_his_hit_hard_standing_on_a_torpedo(monkeypatch):
     assert _fire(monkeypatch, ch, 500.0) == [_CA + "HitHardStanding"]
 
 
-def test_standing_officer_gets_no_seated_fallback(monkeypatch):
-    ch = _Char(location="DBEngineer", animations=[
-        ("DBEngineerBreathe", _CA + "StandingConsole")])
-    assert _fire(monkeypatch, ch, 30.0) == []
-    assert ch.cleared == 0
+def _standing_guest():
+    """Picard at a standing guest post: the SDK registers no hit there."""
+    return _Char(location="DBGuest1", animations=[
+        ("DBGuest1Breathe", _CA + "Standing")])
+
+
+def test_standing_officer_with_no_hit_plays_the_shared_standing_builders(monkeypatch):
+    """The SDK's own shared standing reactions (what it registers for Galaxy
+    Brex and Miguel), never a seated clip."""
+    for damage, hit, want in ((5.0, _PORT, "ReactLeft"),
+                              (5.0, _STARBOARD, "ReactRight"),
+                              (30.0, _PORT, "HitStanding"),
+                              (80.0, _PORT, "HitHardStanding"),
+                              (500.0, _PORT, "HitHardStanding")):
+        ch = _standing_guest()
+        assert _fire(monkeypatch, ch, damage, hit) == [_CA + want], damage
 
 
 def test_seated_fallback_needs_a_seated_breathe(monkeypatch):
