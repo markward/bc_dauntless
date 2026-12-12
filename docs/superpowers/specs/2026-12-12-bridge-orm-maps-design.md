@@ -104,12 +104,15 @@ real occlusion bake, is left alone). Output is 24-bit RLE TGA.
 |---|---|---|
 | DBridge `Map 16`, `Map 20`, `Map 27` | `_rough` (tracked) | `_orm`; `_rough` deleted on the branch |
 | EBridge `wallpanel_H` | `_rough` + `_metal` (tracked) | `_orm`; pair deleted on the branch |
-| EBridge `alcovecolor`, `wallcolor` | pair, untracked in Mark's main checkout | `_orm` written beside them; pair left for Mark to delete |
-| EBridge `crew_chair` | pair + Mark's `_orm`, untracked | untouched; pair left for Mark to delete |
+| EBridge `alcovecolor`, `wallcolor` | pair, untracked in Mark's main checkout | `_orm` written beside them; pair deleted after the match check |
+| EBridge `crew_chair` | pair + Mark's `_orm`, untracked | `_orm` untouched; pair deleted after the match check |
 
 The untracked EBridge files are Mark's work in progress and are not on this
-branch. The script is run over his checkout's folder only to add the `_orm`
-files; it deletes nothing there.
+branch. The script is run over his checkout's folder to add the `_orm` files.
+Mark approved deleting the six old files there (2026-12-12) once each `_orm`
+is verified: G equals the old roughness map's red channel and B the old
+metalness map's red channel, pixel for pixel. They are uncommitted, so the
+check comes first and a file that fails it is kept.
 
 **Tests.** `native/tests/assets/cpu/model_build_test.cc` (probe and slot),
 `native/tests/renderer/bridge_pbr_frame_test.cc` and `bridge_pbr_test.cc`
