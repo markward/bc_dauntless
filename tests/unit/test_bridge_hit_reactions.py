@@ -1,17 +1,34 @@
-from engine.bridge_hit_reactions import select_reaction, HitReactionHandler
+from engine.bridge_hit_reactions import (
+    select_reaction, reaction_key, HitReactionHandler)
 
 # Severity thresholds (verify against combat damage magnitudes in tuning):
-#   damage < 15  -> light lean (ReactLeft/ReactRight by bearing)
-#   15..50       -> HitStanding
-#   >= 50        -> HitHardStanding ; >= 120 -> Blast
+#   damage < 15  -> React, Left/Right by bearing
+#   15..50       -> Hit
+#   >= 50        -> HitHard ; >= 120 -> Fly
+#
+# The KEY is BC's grammar (BridgeObjectClass::DoCrewReactions, RE repo
+# bridge-character-system.md §6.4): <Location> + verb [+ "Standing"], or
+# <Location> + "Fly". An unregistered key plays nothing.
 
 
 def test_select_reaction_by_severity_and_direction():
     assert select_reaction(bearing_dot=+1.0, damage=5.0) == "ReactRight"
     assert select_reaction(bearing_dot=-1.0, damage=5.0) == "ReactLeft"
-    assert select_reaction(bearing_dot=0.2, damage=30.0) == "HitStanding"
-    assert select_reaction(bearing_dot=0.2, damage=80.0) == "HitHardStanding"
-    assert select_reaction(bearing_dot=0.2, damage=200.0) == "Blast"
+    assert select_reaction(bearing_dot=0.2, damage=30.0) == "Hit"
+    assert select_reaction(bearing_dot=0.2, damage=80.0) == "HitHard"
+    assert select_reaction(bearing_dot=0.2, damage=200.0) == "Fly"
+
+
+def test_reaction_key_follows_bc_grammar():
+    assert reaction_key("EBEngineer", "Hit", standing=False) == "EBEngineerHit"
+    assert reaction_key("DBEngineer", "HitHard", standing=True) == \
+        "DBEngineerHitHardStanding"
+    assert reaction_key("DBScience", "ReactLeft", standing=True) == \
+        "DBScienceReactLeftStanding"
+    assert reaction_key("EBHelm", "ReactRight", standing=False) == \
+        "EBHelmReactRight"
+    # Fly never takes the Standing suffix.
+    assert reaction_key("EBG2M", "Fly", standing=True) == "EBG2MFly"
 
 
 class _Controller:
@@ -39,17 +56,24 @@ class _Ship:
     def GetWorldRotation(self): return _Col(_Vec(1.0, 0.0, 0.0))   # right = +X
 
 
+_CA = "Bridge.Characters.CommonAnimations."
+
+
 class _Char:
     CAT_NON_INTERRUPTABLE = 2
 
-    def __init__(self):
+    def __init__(self, location="DBGuest", animations=None, standing=0):
         self._render_instance = 3
-        self._animations = [("DBGuestReactRight",
-                             "Bridge.Characters.CommonAnimations.ReactRight")]
+        self._location = location
+        self._standing = standing
+        self._animations = list(animations if animations is not None else [
+            ("DBGuestReactRight", _CA + "ReactRight")])
         self._going_to_animate = 0
         self.cleared = 0
         self.enqueued = []
 
+    def GetLocation(self): return self._location
+    def IsStanding(self): return self._standing
     def IsHidden(self): return 0
 
     def ClearExtraAnimations(self):
@@ -70,99 +94,154 @@ class _Event:
     def GetHitPoint(self): return self._h
 
 
-def test_handler_submits_directional_reaction(monkeypatch):
+_STARBOARD = _Vec(10.0, 0.0, 0.0)     # bearing_dot > 0
+_PORT = _Vec(-10.0, 0.0, 0.0)         # bearing_dot < 0
+
+
+def _fire(monkeypatch, ch, damage, hit=_STARBOARD):
+    """Fire one player hit at `ch`; return the builder module paths the handler
+    resolved (one per enqueued reaction)."""
     import engine.bridge_hit_reactions as mod
-    monkeypatch.setattr(mod, "build_sequence_clips",
-                        lambda module_path, ch, anim_mgr: [("react.nif", 0.4)])
-    ctrl = _Controller()
+    built = []
+
+    def _build(module_path, character, anim_mgr):
+        built.append(module_path)
+        return [(module_path + ".nif", 0.5)]
+    monkeypatch.setattr(mod, "build_sequence_clips", _build)
     ship = _Ship()
-    ch = _Char()
-    handler = HitReactionHandler(ctrl, get_player=lambda: ship,
+    handler = HitReactionHandler(_Controller(), get_player=lambda: ship,
                                  get_characters=lambda: [ch], anim_mgr=None)
+    handler.on_weapon_hit(_Event(ship, damage, hit))
+    return built
+
+
+def test_handler_submits_directional_reaction(monkeypatch):
+    ch = _Char()
     # Hit to starboard (+X): bearing_dot > 0 -> ReactRight, key DBGuestReactRight.
-    handler.on_weapon_hit(_Event(ship, 5.0, _Vec(10.0, 0.0, 0.0)))
+    built = _fire(monkeypatch, ch, 5.0)
     assert ch.cleared == 1                          # ClearExtraAnimations ran first
+    assert built == [_CA + "ReactRight"]
     assert len(ch.enqueued) == 1
     play, category = ch.enqueued[0]
     assert category == 2                            # CAT_NON_INTERRUPTABLE
-    assert play == [("react.nif", 0.4)]
+    assert play == [(_CA + "ReactRight.nif", 0.5)]
 
 
 def test_handler_ignores_non_player_hits():
-    ctrl = _Controller()
     ship, other = _Ship(), _Ship()
     ch = _Char()
-    handler = HitReactionHandler(ctrl, get_player=lambda: ship,
+    handler = HitReactionHandler(_Controller(), get_player=lambda: ship,
                                  get_characters=lambda: [ch], anim_mgr=None)
     handler.on_weapon_hit(_Event(other, 99.0, _Vec(1, 0, 0)))
     assert ch.enqueued == []
     assert ch.cleared == 0
 
 
-class _CharBlast:
-    """Officer whose Blast reaction is registered with a *Fly* key (as in the SDK)."""
-    CAT_NON_INTERRUPTABLE = 2
-
-    def __init__(self):
-        self._render_instance = 7
-        self._animations = [
-            ("EBG2MFly", "Bridge.Characters.CommonAnimations.Blast"),
-        ]
-        self._going_to_animate = 0
-        self.cleared = 0
-        self.enqueued = []
-
-    def IsHidden(self): return 0
-
-    def ClearExtraAnimations(self):
-        self.cleared += 1
-
-    def IsGoingToAnimate(self):
-        return self._going_to_animate
-
-    def SetCurrentAnimation(self, play, category, flags=0, name=None, **kw):
-        self.enqueued.append((play, category))
-
-
-def test_blast_resolves_via_fly_keyed_registration(monkeypatch):
-    """Blast reaction must resolve even though the SDK key ends in 'Fly', not 'Blast'.
-
-    Under the old endswith(reaction) logic this test fails because
-    'EBG2MFly'.endswith('Blast') is False.  The fix matches on the module-path
-    function name (entry[1].rsplit('.',1)[-1] == reaction) which is unambiguous.
-    """
-    import engine.bridge_hit_reactions as mod
-    monkeypatch.setattr(mod, "build_sequence_clips",
-                        lambda module_path, ch, anim_mgr: [("blast.nif", 1.2)])
-    ctrl = _Controller()
-    ship = _Ship()
-    ch = _CharBlast()
-    handler = HitReactionHandler(ctrl, get_player=lambda: ship,
-                                 get_characters=lambda: [ch], anim_mgr=None)
-    # damage >= 120 -> Blast severity
-    handler.on_weapon_hit(_Event(ship, 150.0, _Vec(5.0, 0.0, 0.0)))
+def test_blast_resolves_the_location_fly_key(monkeypatch):
+    """A blast plays the officer's "<Location>Fly" registration (EBG2MFly in
+    the SDK), whatever its builder function is called."""
+    ch = _Char(location="EBG2M",
+               animations=[("EBG2MFly", _CA + "Blast")])
+    built = _fire(monkeypatch, ch, 150.0, _Vec(5.0, 0.0, 0.0))
     assert ch.cleared == 1
-    assert len(ch.enqueued) == 1, (
-        "Blast reaction never resolved — _resolve_key still using key suffix?"
-    )
-    play, category = ch.enqueued[0]
-    assert category == 2   # CAT_NON_INTERRUPTABLE
-    assert play == [("blast.nif", 1.2)]
+    assert built == [_CA + "Blast"]
+    assert ch.enqueued[0][1] == 2
 
 
 def test_handler_skips_reaction_when_already_going_to_animate(monkeypatch):
     """RE gate: ClearExtraAnimations() runs unconditionally, but the reaction
     is only enqueued if the officer is not already committed to a queued
     animation (a cat2/3/4 record already sitting in the queue)."""
-    import engine.bridge_hit_reactions as mod
-    monkeypatch.setattr(mod, "build_sequence_clips",
-                        lambda module_path, ch, anim_mgr: [("react.nif", 0.4)])
-    ctrl = _Controller()
-    ship = _Ship()
     ch = _Char()
     ch._going_to_animate = 1
-    handler = HitReactionHandler(ctrl, get_player=lambda: ship,
-                                 get_characters=lambda: [ch], anim_mgr=None)
-    handler.on_weapon_hit(_Event(ship, 5.0, _Vec(10.0, 0.0, 0.0)))
+    _fire(monkeypatch, ch, 5.0)
     assert ch.cleared == 1          # ClearExtraAnimations still ran
     assert ch.enqueued == []        # but the reaction was not enqueued
+
+
+# --- Posture: seated stations never take the Standing keys -----------------
+#
+# The Sovereign registers only *Standing* hit reactions for Brex and Miguel,
+# though both SIT there (their breathe idle is SeatedS). The standing clips
+# (_lean_*, _hit_hard_*) key the legs, so playing them stood the officer up in
+# his chair. A station's posture comes from its "<Location>Breathe" builder:
+# Seated* = seated, Standing* = standing.
+
+def _ebridge_brex():
+    return _Char(location="EBEngineer", animations=[
+        ("SeatedEBEngineer", _CA + "SeatedS"),
+        ("EBEngineerBreathe", _CA + "SeatedS"),
+        ("EBEngineerHitStanding", _CA + "HitStanding"),
+        ("EBEngineerHitHardStanding", _CA + "HitHardStanding"),
+        ("EBEngineerReactLeftStanding", _CA + "ReactLeft"),
+        ("EBEngineerReactRightStanding", _CA + "ReactRight"),
+    ])
+
+
+def test_seated_sovereign_engineer_plays_no_standing_hit(monkeypatch):
+    for damage in (5.0, 30.0, 80.0):
+        ch = _ebridge_brex()
+        assert _fire(monkeypatch, ch, damage) == [], damage
+        assert ch.enqueued == [], damage
+        assert ch.cleared == 0     # nothing to play: his idle gesture is left alone
+
+
+def test_seated_officer_ignores_the_flag_bcs_walk_on_sets(monkeypatch):
+    """BC's own Sovereign walk-on posts CS_STANDING even though it sits the
+    officer down; a seated station still never takes a Standing key."""
+    ch = _ebridge_brex()
+    ch._standing = 1
+    assert _fire(monkeypatch, ch, 30.0) == []
+
+
+def test_standing_galaxy_engineer_keeps_his_standing_hit(monkeypatch):
+    ch = _Char(location="DBEngineer", animations=[
+        ("DBEngineerBreathe", _CA + "StandingConsole"),
+        ("DBEngineerHitStanding", _CA + "HitStanding"),
+        ("DBEngineerHitHardStanding", _CA + "HitHardStanding"),
+        ("DBEngineerReactLeftStanding", _CA + "ReactLeft"),
+    ])
+    assert _fire(monkeypatch, ch, 30.0) == [_CA + "HitStanding"]
+    ch = _Char(location="DBEngineer", animations=ch._animations)
+    assert _fire(monkeypatch, ch, 5.0, _PORT) == [_CA + "ReactLeft"]
+
+
+def test_seated_galaxy_helm_plays_her_seated_hit(monkeypatch):
+    ch = _Char(location="DBHelm", animations=[
+        ("DBHelmBreathe", _CA + "SeatedM"),
+        ("DBHelmHit", "Bridge.Characters.MediumAnimations.HHit"),
+        ("DBHelmHitHard", "Bridge.Characters.MediumAnimations.HHitHard"),
+    ])
+    assert _fire(monkeypatch, ch, 30.0) == [
+        "Bridge.Characters.MediumAnimations.HHit"]
+
+
+def test_registrations_for_another_station_are_ignored(monkeypatch):
+    """After a Galaxy -> Sovereign swap Saffi still carries her DBCommander
+    registrations (AddAnimation only appends). On the Sovereign only her
+    EBCommander keys count: no Hit (hers is commented out in the SDK), React
+    only."""
+    galaxy = [
+        ("DBCommanderBreathe", _CA + "SeatedM"),
+        ("DBCommanderHit", "Bridge.Characters.MediumAnimations.CHit"),
+        ("DBCommanderHitStanding", _CA + "HitStanding"),
+        ("DBCommanderHitHardStanding", _CA + "HitHardStanding"),
+    ]
+    sovereign = [
+        ("EBCommanderBreathe", _CA + "SeatedM"),
+        ("EBCommanderReactLeft", _CA + "ReactLeft"),
+        ("EBCommanderReactRight", _CA + "ReactRight"),
+    ]
+    ch = _Char(location="EBCommander", animations=galaxy + sovereign)
+    assert _fire(monkeypatch, ch, 30.0) == []
+    ch = _Char(location="EBCommander", animations=galaxy + sovereign)
+    assert _fire(monkeypatch, ch, 5.0, _PORT) == [_CA + "ReactLeft"]
+
+
+def test_no_breathe_registration_falls_back_to_cs_standing(monkeypatch):
+    anims = [("X1HitStanding", _CA + "HitStanding"),
+             ("X1Hit", "Bridge.Characters.MediumAnimations.CHit")]
+    assert _fire(monkeypatch, _Char("X1", anims, standing=1), 30.0) == [
+        _CA + "HitStanding"]
+    assert _fire(monkeypatch, _Char("X1", anims, standing=0), 30.0) == [
+        "Bridge.Characters.MediumAnimations.CHit"]
