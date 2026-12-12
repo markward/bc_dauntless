@@ -110,6 +110,16 @@ class _Hit:
         return self._damage
 
 
+class _AlwaysBig:
+    """An rng that always rolls the big reaction."""
+
+    def random(self):
+        return 0.0
+
+    def uniform(self, a, b):
+        return a
+
+
 def test_crew_hit_reactions_and_fired_timers_do_not_pile_up(world):
     """The player taking hits makes every visible officer react: each
     reaction calls an SDK builder (CommonAnimations.HitStanding, ...) that
@@ -136,7 +146,9 @@ def test_crew_hit_reactions_and_fired_timers_do_not_pile_up(world):
         assert officers(), "Quick Battle has no bridge officers to react"
         handler = HitReactionHandler(
             None, get_player=lambda: App.Game_GetCurrentGame().GetPlayer(),
-            get_characters=officers, anim_mgr=App.g_kAnimationManager)
+            get_characters=officers, anim_mgr=App.g_kAnimationManager,
+            big_chance={"React": 1, "Hit": 1, "HitHard": 1, "Fly": 1},
+            rng=_AlwaysBig())
         player = App.Game_GetCurrentGame().GetPlayer()
         from engine.core.loop import GameLoop
         loop = GameLoop()
