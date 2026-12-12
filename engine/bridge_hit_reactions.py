@@ -20,6 +20,15 @@ but its own Sovereign walk-ons post CS_STANDING while sitting the officer down
 up in his chair. We take posture from the station's own "<Location>Breathe"
 builder (CommonAnimations.Seated* vs Standing*), and fall back to CS_STANDING
 only for an officer who registers no breathe idle.
+
+Two more of OUR rules, so a hit is never silently ignored:
+- Past the Fly band an officer with no "<Location>Fly" plays his HitHard. BC
+  reaches Fly only from a console explosion (DoCrewReactions), which we do not
+  drive; our only path to it is this damage band, where torpedoes (400-900)
+  land, and only background crew register a Fly.
+- A seated officer (seated breathe idle) with no key for the reaction plays a
+  seated jolt from engine/bridge_seated_reactions.py, sided by the bearing.
+  Any key the SDK or a mod registers wins over it.
 """
 from engine.bridge_idle_gestures import build_sequence_clips
 
@@ -57,19 +66,45 @@ def _registered(character, key):
     return found
 
 
-def _is_standing(character, location) -> bool:
-    """Posture from the station's "<Location>Breathe" builder: Seated* = seated,
-    Standing* = standing. No breathe registered: BC's CS_STANDING flag."""
+def _breathe_posture(character, location):
+    """"seated" / "standing" from the station's "<Location>Breathe" builder
+    (CommonAnimations.Seated* / Standing*), or None when it says neither."""
     breathe = _registered(character, str(location) + "Breathe")
     func = breathe.rsplit(".", 1)[-1]
     if func.startswith("Seated"):
-        return False
+        return "seated"
     if func.startswith("Standing"):
-        return True
+        return "standing"
+    return None
+
+
+def _is_standing(character, location) -> bool:
+    """Posture from the breathe idle; none registered: BC's CS_STANDING flag."""
+    posture = _breathe_posture(character, location)
+    if posture is not None:
+        return posture == "standing"
     try:
         return bool(character.IsStanding())
     except Exception:
         return False
+
+
+_SEATED_MODULE = "engine.bridge_seated_reactions."
+
+
+def resolve_reaction(character, location, verb, side) -> str:
+    """The builder module path `character` plays for `verb`, or "" for none.
+    `side` ("Left"/"Right") sides the seated fallback."""
+    standing = _is_standing(character, location)
+    verbs = (verb, "HitHard") if verb == "Fly" else (verb,)
+    for v in verbs:
+        path = _registered(character, reaction_key(location, v, standing))
+        if path:
+            return path
+    if _breathe_posture(character, location) != "seated":
+        return ""
+    kind = "Explode" if verbs[-1] == "HitHard" else "React"
+    return _SEATED_MODULE + "Seated" + kind + side
 
 
 def _bearing_dot(ship, hit_point) -> float:
@@ -103,6 +138,7 @@ class HitReactionHandler:
         hit_point = event.GetHitPoint()
         bearing = _bearing_dot(player, hit_point) if hit_point is not None else 0.0
         verb = select_reaction(bearing, float(event.GetDamage()))
+        side = "Right" if bearing >= 0.0 else "Left"
         for ch in self._get_characters():
             if getattr(ch, "_render_instance", None) is None or ch.IsHidden():
                 continue
@@ -112,8 +148,7 @@ class HitReactionHandler:
                 continue
             if not location:
                 continue
-            key = reaction_key(location, verb, _is_standing(ch, location))
-            module_path = _registered(ch, key)
+            module_path = resolve_reaction(ch, location, verb, side)
             if not module_path:
                 continue             # unregistered key: PlayAnimation no-op
             clips = build_sequence_clips(module_path, ch, self._anim_mgr)

@@ -178,12 +178,19 @@ def _ebridge_brex():
     ])
 
 
+_SR = "engine.bridge_seated_reactions."
+
+
 def test_seated_sovereign_engineer_plays_no_standing_hit(monkeypatch):
-    for damage in (5.0, 30.0, 80.0):
+    """No seated key is registered, so the seated jolt fallback plays: never
+    one of his Standing clips."""
+    for damage, hit, want in ((5.0, _STARBOARD, "SeatedReactRight"),
+                              (30.0, _PORT, "SeatedReactLeft"),
+                              (80.0, _STARBOARD, "SeatedExplodeRight"),
+                              (500.0, _PORT, "SeatedExplodeLeft")):
         ch = _ebridge_brex()
-        assert _fire(monkeypatch, ch, damage) == [], damage
-        assert ch.enqueued == [], damage
-        assert ch.cleared == 0     # nothing to play: his idle gesture is left alone
+        assert _fire(monkeypatch, ch, damage, hit) == [_SR + want], damage
+        assert ch.cleared == 1
 
 
 def test_seated_officer_ignores_the_flag_bcs_walk_on_sets(monkeypatch):
@@ -191,7 +198,7 @@ def test_seated_officer_ignores_the_flag_bcs_walk_on_sets(monkeypatch):
     officer down; a seated station still never takes a Standing key."""
     ch = _ebridge_brex()
     ch._standing = 1
-    assert _fire(monkeypatch, ch, 30.0) == []
+    assert _fire(monkeypatch, ch, 30.0) == [_SR + "SeatedReactRight"]
 
 
 def test_standing_galaxy_engineer_keeps_his_standing_hit(monkeypatch):
@@ -219,8 +226,8 @@ def test_seated_galaxy_helm_plays_her_seated_hit(monkeypatch):
 def test_registrations_for_another_station_are_ignored(monkeypatch):
     """After a Galaxy -> Sovereign swap Saffi still carries her DBCommander
     registrations (AddAnimation only appends). On the Sovereign only her
-    EBCommander keys count: no Hit (hers is commented out in the SDK), React
-    only."""
+    EBCommander keys count: her own React, and the seated fallback for a Hit
+    (hers is commented out in the SDK)."""
     galaxy = [
         ("DBCommanderBreathe", _CA + "SeatedM"),
         ("DBCommanderHit", "Bridge.Characters.MediumAnimations.CHit"),
@@ -233,7 +240,7 @@ def test_registrations_for_another_station_are_ignored(monkeypatch):
         ("EBCommanderReactRight", _CA + "ReactRight"),
     ]
     ch = _Char(location="EBCommander", animations=galaxy + sovereign)
-    assert _fire(monkeypatch, ch, 30.0) == []
+    assert _fire(monkeypatch, ch, 30.0) == [_SR + "SeatedReactRight"]
     ch = _Char(location="EBCommander", animations=galaxy + sovereign)
     assert _fire(monkeypatch, ch, 5.0, _PORT) == [_CA + "ReactLeft"]
 
@@ -245,3 +252,64 @@ def test_no_breathe_registration_falls_back_to_cs_standing(monkeypatch):
         _CA + "HitStanding"]
     assert _fire(monkeypatch, _Char("X1", anims, standing=0), 30.0) == [
         "Bridge.Characters.MediumAnimations.CHit"]
+
+
+def test_seated_galaxy_helm_plays_her_hit_hard_on_a_torpedo(monkeypatch):
+    """Nobody main registers a Fly: a hit past the Fly band plays HitHard."""
+    ch = _Char(location="DBHelm", animations=[
+        ("DBHelmBreathe", _CA + "SeatedM"),
+        ("DBHelmHitHard", "Bridge.Characters.MediumAnimations.HHitHard"),
+    ])
+    assert _fire(monkeypatch, ch, 500.0) == [
+        "Bridge.Characters.MediumAnimations.HHitHard"]
+
+
+def test_standing_officer_plays_his_hit_hard_standing_on_a_torpedo(monkeypatch):
+    ch = _Char(location="DBEngineer", animations=[
+        ("DBEngineerBreathe", _CA + "StandingConsole"),
+        ("DBEngineerHitHardStanding", _CA + "HitHardStanding"),
+    ])
+    assert _fire(monkeypatch, ch, 500.0) == [_CA + "HitHardStanding"]
+
+
+def test_standing_officer_gets_no_seated_fallback(monkeypatch):
+    ch = _Char(location="DBEngineer", animations=[
+        ("DBEngineerBreathe", _CA + "StandingConsole")])
+    assert _fire(monkeypatch, ch, 30.0) == []
+    assert ch.cleared == 0
+
+
+def test_seated_fallback_needs_a_seated_breathe(monkeypatch):
+    """Posture known only from CS_STANDING is not enough for the fallback: the
+    seated clips key the legs, so they play only where the station's own idle
+    is a seated one."""
+    ch = _Char("X1", [], standing=0)
+    assert _fire(monkeypatch, ch, 30.0) == []
+
+
+def test_seated_fallback_builders_load_the_seated_clips():
+    """Each fallback builds one TGAnimAction on the officer's anim node, for
+    the seated clip of its side, then returns him to his default."""
+    import App
+    import engine.bridge_seated_reactions as sr
+    from engine.appc.actions import TGAnimAction
+
+    class _Node:
+        pass
+
+    class _Ch:
+        def GetAnimNode(self):
+            return _Node()
+
+    want = {"SeatedReactLeft": "seated_react_console_left",
+            "SeatedReactRight": "seated_react_console_right",
+            "SeatedExplodeLeft": "seated_console_explode_left",
+            "SeatedExplodeRight": "seated_console_explode_right"}
+    for func, clip in want.items():
+        seq = getattr(sr, func)(_Ch())
+        anims = [seq.GetAction(i) for i in range(seq.GetNumActions())
+                 if isinstance(seq.GetAction(i), TGAnimAction)]
+        assert [a._clip for a in anims] == [clip], func
+        path = App.g_kAnimationManager.path_for(clip)
+        assert path and path.lower().endswith(
+            "data/animations/" + clip + ".nif"), (func, path)
