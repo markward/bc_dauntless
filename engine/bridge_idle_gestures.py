@@ -5,11 +5,13 @@ Each visible officer runs an independent random timer. On fire we pick one of
 its registered AddRandomAnimation entries (respecting SITTING_ONLY/STANDING_ONLY
 mode), call the SDK's CommonAnimations builder to get the gesture's clip list,
 and submit it to BridgeCharacterAnimController at idle priority. The clip CHOICES
-come entirely from the SDK; we own only the timing.
+come from the SDK, plus a few BC fidgets no SDK script plays
+(engine/bridge_extra_gestures.py, OUR design); we own the timing.
 """
 import importlib
 
 from engine.appc.characters import CharacterClass
+from engine.bridge_extra_gestures import extra_entries
 
 
 def build_sequence_clips(module_path, character, anim_mgr):
@@ -141,8 +143,12 @@ class IdleGestureScheduler:
                 self._timers[key] = t
                 continue
             self._timers[key] = self._next_delay()
-            entries = [e for e in getattr(ch, "_random_animations", [])
-                       if e and _mode_ok(e, ch)]
+            # The SDK's registrations, plus BC fidgets no script plays
+            # (OUR design: engine/bridge_extra_gestures.py).
+            registered = list(getattr(ch, "_random_animations", []))
+            if hasattr(ch, "GetCharacterName"):
+                registered += extra_entries(ch)
+            entries = [e for e in registered if e and _mode_ok(e, ch)]
             if not entries:
                 continue
             entry = entries[self._rng.randrange(len(entries))]
