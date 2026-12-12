@@ -4093,6 +4093,21 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("id"), py::arg("openness"),
           "Lip-sync: set an officer's jaw openness in [0,1]; drives the "
           "Bip01 Ponytail1 bone. 0 = closed (rest). No-op for a bad id.");
+    m.def("add_officer_hit_sway",
+          [](scenegraph::InstanceId id, float dir_x, float dir_y,
+             float peak_deg, float delay_s, float rise_s, float settle_s) {
+              constexpr float kDegToRad = 3.14159265358979f / 180.0f;
+              g_world.add_officer_hit_sway(
+                  id, dir_x, dir_y, peak_deg * kDegToRad,
+                  renderer::render_now() + static_cast<double>(delay_s),
+                  rise_s, settle_s);
+          },
+          py::arg("id"), py::arg("dir_x"), py::arg("dir_y"),
+          py::arg("peak_deg"), py::arg("delay_s"), py::arg("rise_s"),
+          py::arg("settle_s"),
+          "Add a hit-sway impulse to an officer instance: lean toward "
+          "(dir_x, dir_y) by peak_deg, starting delay_s from now, rising over "
+          "rise_s and settling over settle_s. No-op for a bad id.");
     // Bind a clip onto an instance's channel table. Returns bones bound
     // (0 = dead clip on this skeleton — BC's silent no-op).
     auto bind_instance_clip = [](scenegraph::InstanceId id, int clip_index,

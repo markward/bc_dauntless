@@ -136,7 +136,7 @@ _OPTIONAL_BINDINGS = frozenset({
     "clear_transform_gizmo",
     "set_debug_boxes", "set_debug_cones", "set_debug_cylinders", "set_debug_spheres",
     "set_officer_face",
-    "set_officer_jaw", "set_spv_overlay_beams",
+    "set_officer_jaw", "add_officer_hit_sway", "set_spv_overlay_beams",
     "set_target_reticle", "set_transform_gizmo",
     "spawn_test_character", "stop_instance_node_anim",
     "planet_detail_target_type", "get_surface_type_params", "set_surface_type_params",
@@ -1423,6 +1423,17 @@ def set_officer_jaw(iid: InstanceId, openness: float) -> None:
     r.* wrappers."""
     if hasattr(_h, "set_officer_jaw"):
         _h.set_officer_jaw(iid, float(openness))
+
+
+def add_officer_hit_sway(iid: InstanceId, dir_x: float, dir_y: float,
+                         peak_deg: float, delay_s: float, rise_s: float,
+                         settle_s: float) -> None:
+    """Add a hit-sway impulse to a bridge officer. No-op without an
+    engine/renderer (hasattr-guarded), mirroring set_officer_jaw."""
+    if hasattr(_h, "add_officer_hit_sway"):
+        _h.add_officer_hit_sway(iid, float(dir_x), float(dir_y),
+                                float(peak_deg), float(delay_s),
+                                float(rise_s), float(settle_s))
 
 
 def load_instance_clip(iid: InstanceId, nif_path: str) -> int:
