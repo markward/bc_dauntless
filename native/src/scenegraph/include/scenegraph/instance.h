@@ -177,6 +177,21 @@ struct Instance {
     bool  jaw_active = false;
     float jaw_openness = 0.0f;   // 0 = closed (rest), 1 = fully open
 
+    /// Officer hit sway: up to two overlapping procedural leans composed onto
+    /// the spine/neck/head bones (renderer/hit_sway.h). peak_rad == 0 marks an
+    /// empty slot. Times are on the officer animation clock. Runtime only.
+    struct HitSwayNudge {
+        float dir_x = 0, dir_y = 0;   // unit lean direction, model XY
+        float peak_rad = 0;
+        double start = 0;
+        float rise_s = 0.15f;
+        float settle_s = 1.0f;
+    };
+    std::array<HitSwayNudge, 2> hit_sway{};
+    /// The cached palette carries a sway lean: re-pose once more after the
+    /// last nudge expires so it relaxes back instead of latching.
+    bool hit_sway_posed = false;
+
     /// Per-instance node-local overrides for NON-SKINNED instances:
     /// node_index -> replacement local_transform. Empty = every node uses its
     /// model's static local (byte-identical to the un-animated render).

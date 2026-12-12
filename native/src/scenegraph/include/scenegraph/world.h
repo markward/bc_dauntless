@@ -52,6 +52,12 @@ public:
     /// slot_a / slot_b: Model::textures indices, -1 = neutral (Instance).
     void set_officer_face(InstanceId id, int slot_a, int slot_b, float mix);
     void set_officer_jaw(InstanceId id, float openness);
+    /// Adds a hit-sway nudge: fills an empty or expired slot, else replaces
+    /// the one with the earliest start. Direction is normalised; a zero
+    /// vector is ignored.
+    void add_officer_hit_sway(InstanceId id, float dir_x, float dir_y,
+                              float peak_rad, double start, float rise_s,
+                              float settle_s);
 
     /// The draw's copy of the scene (render-thread spec 6.3): every slot,
     /// alive or not, with its generation, plus the free list and the render
