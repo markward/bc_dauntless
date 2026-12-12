@@ -84,9 +84,17 @@ std::vector<int> posed_owners(const assets::Model& model,
 /// KEY rather than the set's rest pose (db_chair_H_face_capt_reverse rest =
 /// Rz(-60), keys -60 -> 0).
 ///
-/// FALLBACK, when no placed duplicate matches (a lone node whose placement lives
-/// on a differently-named parent): retarget the motion as a delta against the
-/// clip's own rest, applied in the model node's frame —
+/// NEAR MISS, when no placed duplicate matches but the track keys NO
+/// translation (EBridge's EB_chair_E_* / EB_chair_S_* clips, whose rest z is
+/// 2.5 units off the NIF's): bind to the nearest same-name node and write the
+/// keyed channels absolutely, every unkeyed channel taken from that MODEL node
+/// (NiKeyframeController overwrites only what it keys). The chair turns in
+/// place and the rest rotation is never consulted.
+///
+/// FALLBACK, when no placed duplicate matches and the track keys translation (a
+/// lone node whose placement lives on a differently-named parent; DBridge's
+/// DB_door_L3): retarget the motion as a delta against the clip's own rest,
+/// applied in the model node's frame —
 ///
 ///     override = model_local * inverse(clip_rest) * clip_sampled
 ///
