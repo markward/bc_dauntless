@@ -191,6 +191,7 @@ class HitReactionHandler:
         self._big_chance = dict(_BIG_CHANCE if big_chance is None
                                 else big_chance)
         self._last_big = {}
+        self._last_gate = {}
 
     def _sway_renderer(self):
         if self._renderer is None:
@@ -220,6 +221,18 @@ class HitReactionHandler:
                 continue
             if not location:
                 continue
+            # Burst guard: the native layer holds 2 nudges and drops the
+            # oldest on a third, a one-frame snap. So one officer gets at
+            # most one hit per min_gap_s, for the nudge AND the big-clip
+            # roll. Stamped whenever the gate is passed (not only when a
+            # nudge went out), so a sway-off or no-direction hit still
+            # spaces the big-clip rolls the same way.
+            gate_name = ch.GetName()
+            gate_now = self._now()
+            if gate_now - self._last_gate.get(gate_name, -1e18) \
+                    < dials["min_gap_s"]:
+                continue
+            self._last_gate[gate_name] = gate_now
             if lean is not None and dials["sway_scale"] > 0.0:
                 peak = (_SWAY_PEAK_DEG[band] * dials["sway_scale"]
                         * rng.uniform(0.6, 1.3))

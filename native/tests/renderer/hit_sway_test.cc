@@ -161,3 +161,22 @@ TEST(HitSway, SettledInstanceIsReposedWhileSwaying) {
     EXPECT_EQ(0, std::memcmp(plain.data(), world.get(id)->bone_palette.data(),
                              sizeof(glm::mat4) * 6));
 }
+
+TEST(HitSway, KeepsBoneScale) {
+    assets::Model m = chain_model();
+    auto l = locals_of(m);
+    for (auto& b : l) {
+        glm::vec4 t = b[3];
+        b = b * glm::scale(glm::mat4(1.0f), glm::vec3(2.0f));
+        b[3] = t;
+    }
+    auto inst = nudged(1, 0, renderer::kHitSwayMaxRad);
+    renderer::apply_hit_sway(m, l, inst, 0.15);
+    int swayed = 0;
+    for (std::size_t i = 0; i < l.size(); ++i) {
+        for (int c = 0; c < 3; ++c)
+            EXPECT_NEAR(glm::length(glm::vec3(l[i][c])), 2.0f, 1e-4f);
+        if (glm::angle(glm::quat_cast(glm::mat3(l[i]) / 2.0f)) > 1e-4f) ++swayed;
+    }
+    EXPECT_GE(swayed, 1);
+}

@@ -94,9 +94,8 @@ void apply_hit_sway(const assets::Model& model, std::vector<glm::mat4>& locals,
     for (int e = 0; e < ne; ++e) {
         glm::mat4& l = locals[edits[e].bi];
         const glm::quat q = glm::angleAxis(edits[e].ang, glm::normalize(edits[e].axis_local));
-        const glm::vec4 t = l[3];
-        l = glm::mat4_cast(q * glm::quat_cast(glm::mat3(l)));
-        l[3] = t;
+        const glm::mat3 m = glm::mat3_cast(q) * glm::mat3(l);
+        for (int c = 0; c < 3; ++c) l[c] = glm::vec4(m[c], l[c][3]);
     }
 }
 

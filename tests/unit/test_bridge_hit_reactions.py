@@ -505,3 +505,84 @@ def test_no_direction_still_rolls_the_big_clip(_built):
     h.on_weapon_hit(_Event(ship, 80.0, None))
     assert rend.calls == []
     assert len(ch.enqueued) == 1
+
+
+def _burst(h, ship, clock, hits_per_s, seconds, damage=30.0):
+    ev = _Event(ship, damage, _Vec(10, 0, 0))
+    for i in range(int(hits_per_s * seconds)):
+        clock.t = 100.0 + i / hits_per_s
+        h.on_weapon_hit(ev)
+
+
+def test_burst_nudges_once_per_gap_window_per_officer(_built):
+    chars = [_named(_Char(), "A", 11), _named(_Char(), "B", 12)]
+    rend = _Renderer()
+    clock = _Clock()
+    h, ship = _handler(chars, renderer=rend, clock=clock)
+    _burst(h, ship, clock, 10, 2)
+    for iid in (11, 12):
+        assert len([c for c in rend.calls if c[0] == iid]) == 4
+
+
+def test_zero_gap_nudges_on_every_hit(_built):
+    _dials._dials["min_gap_s"] = 0.0
+    ch = _named(_Char(), "A", 11)
+    rend = _Renderer()
+    clock = _Clock()
+    h, ship = _handler([ch], renderer=rend, clock=clock)
+    _burst(h, ship, clock, 10, 2)
+    assert len(rend.calls) == 20
+
+
+def test_hits_inside_the_gap_never_roll_the_big_clip(_built):
+    class _Counting(_Rng):
+        rolls = 0
+
+        def random(self):
+            self.rolls += 1
+            return 0.0
+
+    ch = _big("A", 11)
+    clock = _Clock()
+    rng = _Counting(0.0)
+    h, ship = _handler([ch], rng=rng, clock=clock)
+    ev = _Event(ship, 80.0, _Vec(10, 0, 0))
+    h.on_weapon_hit(ev)
+    assert rng.rolls == 1 and len(ch.enqueued) == 1
+    ch.cleared = 0
+    for _ in range(2):
+        clock.t += 0.2
+        h.on_weapon_hit(ev)
+    assert rng.rolls == 1 and ch.cleared == 0 and len(ch.enqueued) == 1
+    clock.t += 0.2
+    h.on_weapon_hit(ev)
+    assert rng.rolls == 2
+
+
+def test_gate_is_independent_per_officer(_built):
+    a = _named(_Char(), "A", 11)
+    b = _named(_Char(), "B", 12)
+    chars = [a]
+    rend = _Renderer()
+    clock = _Clock()
+    h, ship = _handler(chars, renderer=rend, clock=clock)
+    ev = _Event(ship, 30.0, _Vec(10, 0, 0))
+    h.on_weapon_hit(ev)
+    clock.t += 0.2
+    chars.append(b)
+    h.on_weapon_hit(ev)
+    assert [c[0] for c in rend.calls] == [11, 12]
+
+
+def test_winning_roll_on_a_busy_officer_leaves_no_cooldown(_built):
+    ch = _big("A", 11)
+    ch._going_to_animate = 1
+    clock = _Clock()
+    h, ship = _handler([ch], rng=_Rng(0.0), clock=clock)
+    ev = _Event(ship, 80.0, _Vec(10, 0, 0))
+    h.on_weapon_hit(ev)
+    assert ch.enqueued == []
+    ch._going_to_animate = 0
+    clock.t += 1.0
+    h.on_weapon_hit(ev)
+    assert len(ch.enqueued) == 1

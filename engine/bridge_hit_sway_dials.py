@@ -10,12 +10,13 @@ DEFAULTS: dict = {
     "rise_s": 0.15,           # seconds to reach the peak
     "settle_s": 1.0,          # seconds to ease back to rest
     "big_chance_scale": 1.0,  # multiplies each band's big-clip chance
+    "min_gap_s": 0.5,         # per-officer gap between nudges (burst guard)
 }
 DIAL_ORDER: tuple = tuple(DEFAULTS)
 _STEP = {"sway_scale": 0.1, "rise_s": 0.01, "settle_s": 0.05,
-         "big_chance_scale": 0.1}
+         "big_chance_scale": 0.1, "min_gap_s": 0.05}
 _MIN = {"sway_scale": 0.0, "rise_s": 0.05, "settle_s": 0.3,
-        "big_chance_scale": 0.0}
+        "big_chance_scale": 0.0, "min_gap_s": 0.0}
 
 _dials: dict = dict(DEFAULTS)
 
