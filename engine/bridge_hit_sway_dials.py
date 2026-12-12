@@ -6,7 +6,7 @@ engine/bridge_hit_reactions.py on every hit. Tuned live with the shared
 "crew sway" (engine/dev_dial_groups.py). Not persisted.
 """
 DEFAULTS: dict = {
-    "sway_scale": 1.0,        # multiplies every band's peak lean
+    "sway_scale": 2.0,        # multiplies every band's peak lean (Mark 2026-12-12: doubled)
     "rise_s": 0.15,           # seconds to reach the peak
     "settle_s": 1.0,          # seconds to ease back to rest
     "big_chance_scale": 1.0,  # multiplies each band's big-clip chance

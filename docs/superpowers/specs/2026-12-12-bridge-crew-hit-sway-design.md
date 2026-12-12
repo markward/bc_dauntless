@@ -74,6 +74,10 @@ officer:
 **Dials.** A "crew sway" group on `/ L O` (`engine/dev_dial_groups.py`):
 strength scale, rise time, settle time, big-clip chance scale.
 
+Later change (Mark 2026-12-12, after the first build): intensity doubled
+to try it. The strength scale default is 2.0 and the native total cap is 16°
+(was 8°), so heavy hits double too instead of flattening at the cap.
+
 ## Left to the builder
 
 - Confirm the bridge set's axes match the ship body frame (X starboard, Y

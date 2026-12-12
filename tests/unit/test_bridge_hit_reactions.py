@@ -443,7 +443,8 @@ def test_nudge_numbers_follow_band_and_dials(_built):
     h, ship = _handler([ch], renderer=rend, rng=_Rng(0.99, "lo"))
     h.on_weapon_hit(_Event(ship, 30.0, _Vec(10, 0, 0)))     # Hit band: 3.0
     iid, dx, dy, peak, delay, rise, settle = rend.calls[0]
-    assert peak == pytest.approx(3.0 * 0.6)
+    scale = _dials.DEFAULTS["sway_scale"]
+    assert peak == pytest.approx(3.0 * scale * 0.6)
     assert delay == 0.0
     assert rise == 0.15
     assert settle == pytest.approx(0.8)
@@ -451,7 +452,7 @@ def test_nudge_numbers_follow_band_and_dials(_built):
     h, ship = _handler([ch], renderer=rend2, rng=_Rng(0.99, "hi"))
     h.on_weapon_hit(_Event(ship, 30.0, _Vec(10, 0, 0)))
     _, _, _, peak, delay, _, settle = rend2.calls[0]
-    assert peak == pytest.approx(3.0 * 1.3)
+    assert peak == pytest.approx(3.0 * scale * 1.3)
     assert delay == 0.15
     assert settle == pytest.approx(1.2)
     _dials._dials["sway_scale"] = 0.0

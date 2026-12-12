@@ -10,7 +10,7 @@
 
 namespace renderer {
 
-inline constexpr float kHitSwayMaxRad = 0.13963f;  // 8 degrees
+inline constexpr float kHitSwayMaxRad = 0.27925f;  // 16 degrees (Mark 2026-12-12: doubled from 8)
 
 inline constexpr float kHitSwayShareSpine = 0.30f;   // "Bip01 Spine"
 inline constexpr float kHitSwayShareSpine1 = 0.25f;  // "Bip01 Spine1"
