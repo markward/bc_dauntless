@@ -6,6 +6,10 @@ ship's starboard axis (GetCol(0)) and the damage severity, pick a reaction verb
 (Hit/HitHard/ReactLeft/ReactRight/Fly), compose each visible officer's key with
 BC's grammar and enqueue the SDK-built clip sequence it is registered to.
 
+Every hit also leans each visible officer (a small shared sway, engine/
+bridge_hit_sway_dials.py); the big clip plays only on a per-band roll with a
+per-officer cooldown. That gating is OUR design, not BC's.
+
 The KEY is BC's (BridgeObjectClass::DoCrewReactions 0x006642B0; RE repo
 docs/gameplay/bridge-character-system.md §6.4): ``<Location>`` + verb +
 ``"Standing"`` when the officer stands, or ``<Location>Fly``. An unregistered
@@ -35,7 +39,17 @@ Two more of OUR rules, so a hit is never silently ignored:
   no hit at all. No breathe idle, no fallback. Any key the SDK or a mod
   registers wins over it.
 """
+import math
+import time
+
+from engine import bridge_hit_sway_dials
 from engine.bridge_idle_gestures import build_sequence_clips
+
+# OUR design (BC has no hit sway): every hit leans every visible officer a
+# little, one shared direction; the big clip plays only on a roll.
+_SWAY_PEAK_DEG = {"React": 1.5, "Hit": 3.0, "HitHard": 5.0, "Fly": 6.0}
+_BIG_CHANCE = {"React": 0.0, "Hit": 0.10, "HitHard": 0.25, "Fly": 0.40}
+_BIG_COOLDOWN_S = 8.0
 
 # Damage severity bands (tune against engine/appc/combat.py magnitudes).
 _LIGHT_MAX = 15.0
@@ -131,8 +145,36 @@ def _bearing_dot(ship, hit_point) -> float:
         return 0.0
 
 
+def reaction_band(verb) -> str:
+    return "React" if verb in ("ReactLeft", "ReactRight") else verb
+
+
+def hit_lean_direction(ship, hit_point):
+    """The hit's horizontal direction from the ship centre, in the bridge set
+    frame: ship body (bx, by) (right, forward) becomes (-bx, -by); None with
+    no hit point or no horizontal component."""
+    if hit_point is None:
+        return None
+    try:
+        loc = ship.GetWorldLocation()
+        rot = ship.GetWorldRotation()
+        right, fwd = rot.GetCol(0), rot.GetCol(1)
+        d = (hit_point.GetX() - loc.GetX(), hit_point.GetY() - loc.GetY(),
+             hit_point.GetZ() - loc.GetZ())
+        bx = d[0] * right.GetX() + d[1] * right.GetY() + d[2] * right.GetZ()
+        by = d[0] * fwd.GetX() + d[1] * fwd.GetY() + d[2] * fwd.GetZ()
+    except Exception:
+        return None
+    n = math.hypot(bx, by)
+    if n < 1e-6:
+        return None
+    return (-bx / n, -by / n)
+
+
 class HitReactionHandler:
-    def __init__(self, controller, *, get_player, get_characters, anim_mgr):
+    def __init__(self, controller, *, get_player, get_characters, anim_mgr,
+                 renderer=None, now=time.monotonic, rng=None,
+                 big_chance=None):
         # `controller` is retained only to keep the host loop's constructor
         # call unchanged; the handler now enqueues through the CharacterClass
         # queue door directly (SetCurrentAnimation) rather than submitting to
@@ -141,6 +183,20 @@ class HitReactionHandler:
         self._get_player = get_player
         self._get_characters = get_characters
         self._anim_mgr = anim_mgr
+        self._renderer = renderer
+        self._now = now
+        if rng is None:
+            from engine.appc import presentation_rng as rng
+        self._rng = rng
+        self._big_chance = dict(_BIG_CHANCE if big_chance is None
+                                else big_chance)
+        self._last_big = {}
+
+    def _sway_renderer(self):
+        if self._renderer is None:
+            from engine import renderer
+            self._renderer = renderer
+        return self._renderer
 
     def on_weapon_hit(self, event) -> None:
         player = self._get_player()
@@ -150,6 +206,11 @@ class HitReactionHandler:
         bearing = _bearing_dot(player, hit_point) if hit_point is not None else 0.0
         verb = select_reaction(bearing, float(event.GetDamage()))
         side = "Right" if bearing >= 0.0 else "Left"
+        band = reaction_band(verb)
+        lean = hit_lean_direction(player, hit_point)
+        dials = bridge_hit_sway_dials.current()
+        chance = self._big_chance[band] * dials["big_chance_scale"]
+        rng = self._rng
         for ch in self._get_characters():
             if getattr(ch, "_render_instance", None) is None or ch.IsHidden():
                 continue
@@ -158,6 +219,22 @@ class HitReactionHandler:
             except Exception:
                 continue
             if not location:
+                continue
+            if lean is not None and dials["sway_scale"] > 0.0:
+                peak = (_SWAY_PEAK_DEG[band] * dials["sway_scale"]
+                        * rng.uniform(0.6, 1.3))
+                delay = rng.uniform(0.0, 0.15)
+                settle = dials["settle_s"] + rng.uniform(-0.2, 0.2)
+                add = getattr(self._sway_renderer(),
+                              "add_officer_hit_sway", None)
+                if add is not None:
+                    add(ch._render_instance, lean[0], lean[1], peak, delay,
+                        dials["rise_s"], settle)
+            if not rng.random() < chance:
+                continue
+            name = ch.GetName()
+            now = self._now()
+            if now - self._last_big.get(name, -1e18) < _BIG_COOLDOWN_S:
                 continue
             module_path = resolve_reaction(ch, location, verb, side)
             if not module_path:
@@ -177,3 +254,4 @@ class HitReactionHandler:
             ch.ClearExtraAnimations()
             if not ch.IsGoingToAnimate():
                 ch.SetCurrentAnimation(clips, ch.CAT_NON_INTERRUPTABLE, 0, None)
+                self._last_big[name] = now

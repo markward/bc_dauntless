@@ -73,6 +73,7 @@ class _Char:
         self.enqueued = []
 
     def GetLocation(self): return self._location
+    def GetName(self): return self._location
     def IsStanding(self): return self._standing
     def IsHidden(self): return 0
 
@@ -98,6 +99,29 @@ _STARBOARD = _Vec(10.0, 0.0, 0.0)     # bearing_dot > 0
 _PORT = _Vec(-10.0, 0.0, 0.0)         # bearing_dot < 0
 
 
+_ALWAYS = {"React": 1, "Hit": 1, "HitHard": 1, "Fly": 1}
+
+
+class _Renderer:
+    def __init__(self):
+        self.calls = []
+
+    def add_officer_hit_sway(self, *args):
+        self.calls.append(args)
+
+
+class _Rng:
+    """Fixed draws: random() -> `roll`, uniform(a, b) -> a / b / midpoint."""
+    def __init__(self, roll, pick="lo"):
+        self._roll, self._pick = roll, pick
+
+    def random(self):
+        return self._roll
+
+    def uniform(self, a, b):
+        return {"lo": a, "hi": b}[self._pick]
+
+
 def _fire(monkeypatch, ch, damage, hit=_STARBOARD):
     """Fire one player hit at `ch`; return the builder module paths the handler
     resolved (one per enqueued reaction)."""
@@ -109,8 +133,10 @@ def _fire(monkeypatch, ch, damage, hit=_STARBOARD):
         return [(module_path + ".nif", 0.5)]
     monkeypatch.setattr(mod, "build_sequence_clips", _build)
     ship = _Ship()
-    handler = HitReactionHandler(_Controller(), get_player=lambda: ship,
-                                 get_characters=lambda: [ch], anim_mgr=None)
+    handler = HitReactionHandler(
+        _Controller(), get_player=lambda: ship,
+        get_characters=lambda: [ch], anim_mgr=None,
+        renderer=_Renderer(), rng=_Rng(0.0), big_chance=_ALWAYS)
     handler.on_weapon_hit(_Event(ship, damage, hit))
     return built
 
@@ -324,3 +350,158 @@ def test_seated_fallback_builders_load_the_seated_clips():
         path = App.g_kAnimationManager.path_for(clip)
         assert path and path.lower().endswith(
             "data/animations/" + clip + ".nif"), (func, path)
+
+
+# --- Shared lean per hit, big clips on a roll (OUR design) -------------------
+
+import pytest
+import engine.bridge_hit_reactions as _mod
+from engine import bridge_hit_sway_dials as _dials
+
+
+@pytest.fixture(autouse=True)
+def _reset_sway_dials():
+    _dials.reset()
+    yield
+    _dials.reset()
+
+
+class _Rot:
+    def __init__(self, right, fwd): self._c = (right, fwd)
+    def GetCol(self, i): return self._c[i]
+
+
+class _OriginShip:
+    def GetWorldLocation(self): return _Vec(0.0, 0.0, 0.0)
+    def GetWorldRotation(self):
+        return _Rot(_Vec(1.0, 0.0, 0.0), _Vec(0.0, 1.0, 0.0))
+
+
+def test_hit_lean_direction_maps_into_the_bridge_frame():
+    ship = _OriginShip()
+    assert _mod.hit_lean_direction(ship, _Vec(10, 0, 0)) == (-1.0, 0.0)
+    assert _mod.hit_lean_direction(ship, _Vec(0, 10, 0)) == (0.0, -1.0)
+    assert _mod.hit_lean_direction(ship, _Vec(0, 0, 10)) is None
+    assert _mod.hit_lean_direction(ship, None) is None
+
+
+def test_reaction_band_folds_the_sides():
+    assert _mod.reaction_band("ReactLeft") == "React"
+    assert _mod.reaction_band("ReactRight") == "React"
+    assert _mod.reaction_band("HitHard") == "HitHard"
+
+
+class _Clock:
+    def __init__(self): self.t = 100.0
+    def __call__(self): return self.t
+
+
+def _handler(chars, *, rng=None, clock=None, renderer=None, big_chance=None):
+    ship = _OriginShip()
+    h = HitReactionHandler(
+        _Controller(), get_player=lambda: ship, get_characters=lambda: chars,
+        anim_mgr=None, renderer=renderer or _Renderer(),
+        now=clock or _Clock(), rng=rng or _Rng(0.99), big_chance=big_chance)
+    return h, ship
+
+
+@pytest.fixture
+def _built(monkeypatch):
+    monkeypatch.setattr(_mod, "build_sequence_clips",
+                        lambda mp, c, m: [(mp + ".nif", 0.5)])
+
+
+def _big(name, iid):
+    return _named(_Char(animations=[
+        ("DBGuestHit", _CA + "Hit"), ("DBGuestHitHard", _CA + "HitHard")]),
+        name, iid)
+
+
+def _named(ch, name, iid):
+    ch.GetName = lambda: name
+    ch._render_instance = iid
+    return ch
+
+
+def test_every_officer_gets_one_nudge_in_one_shared_direction(_built):
+    chars = [_named(_Char(), "A", 11), _named(_Char(), "B", 12),
+             _named(_Char(), "C", 13)]
+    hidden = _named(_Char(), "H", 14)
+    hidden.IsHidden = lambda: 1
+    nori = _named(_Char(), "N", 15)
+    nori._render_instance = None
+    rend = _Renderer()
+    h, ship = _handler(chars + [hidden, nori], renderer=rend)
+    h.on_weapon_hit(_Event(ship, 30.0, _Vec(10, 0, 0)))
+    assert [c[0] for c in rend.calls] == [11, 12, 13]
+    assert {c[1:3] for c in rend.calls} == {(-1.0, 0.0)}
+
+
+def test_nudge_numbers_follow_band_and_dials(_built):
+    ch = _named(_Char(), "A", 11)
+    rend = _Renderer()
+    h, ship = _handler([ch], renderer=rend, rng=_Rng(0.99, "lo"))
+    h.on_weapon_hit(_Event(ship, 30.0, _Vec(10, 0, 0)))     # Hit band: 3.0
+    iid, dx, dy, peak, delay, rise, settle = rend.calls[0]
+    assert peak == pytest.approx(3.0 * 0.6)
+    assert delay == 0.0
+    assert rise == 0.15
+    assert settle == pytest.approx(0.8)
+    rend2 = _Renderer()
+    h, ship = _handler([ch], renderer=rend2, rng=_Rng(0.99, "hi"))
+    h.on_weapon_hit(_Event(ship, 30.0, _Vec(10, 0, 0)))
+    _, _, _, peak, delay, _, settle = rend2.calls[0]
+    assert peak == pytest.approx(3.0 * 1.3)
+    assert delay == 0.15
+    assert settle == pytest.approx(1.2)
+    _dials._dials["sway_scale"] = 0.0
+    rend3 = _Renderer()
+    h, ship = _handler([ch], renderer=rend3)
+    h.on_weapon_hit(_Event(ship, 30.0, _Vec(10, 0, 0)))
+    assert rend3.calls == []
+
+
+def test_light_hits_never_play_a_big_clip(_built):
+    ch = _named(_Char(), "A", 11)
+    _dials._dials["big_chance_scale"] = 10.0
+    h, ship = _handler([ch], rng=_Rng(0.0))
+    h.on_weapon_hit(_Event(ship, 5.0, _Vec(10, 0, 0)))
+    assert ch.enqueued == [] and ch.cleared == 0
+
+
+def test_big_clip_plays_on_a_winning_roll_only(_built):
+    win = _big("A", 11)
+    h, ship = _handler([win], rng=_Rng(0.05))
+    h.on_weapon_hit(_Event(ship, 30.0, _Vec(10, 0, 0)))
+    assert len(win.enqueued) == 1
+    lose = _big("B", 12)
+    h, ship = _handler([lose], rng=_Rng(0.5))
+    h.on_weapon_hit(_Event(ship, 30.0, _Vec(10, 0, 0)))
+    assert lose.enqueued == []
+
+
+def test_big_clip_cooldown_is_per_officer(_built):
+    a = _big("A", 11)
+    b = _big("B", 12)
+    clock = _Clock()
+    chars = [a]
+    h, ship = _handler(chars, rng=_Rng(0.0), clock=clock)
+    hit = _Event(ship, 80.0, _Vec(10, 0, 0))
+    h.on_weapon_hit(hit)
+    clock.t += 2.0
+    chars.append(b)
+    h.on_weapon_hit(hit)
+    assert len(a.enqueued) == 1
+    assert len(b.enqueued) == 1
+    clock.t += 6.5
+    h.on_weapon_hit(hit)
+    assert len(a.enqueued) == 2
+
+
+def test_no_direction_still_rolls_the_big_clip(_built):
+    ch = _big("A", 11)
+    rend = _Renderer()
+    h, ship = _handler([ch], rng=_Rng(0.0), renderer=rend)
+    h.on_weapon_hit(_Event(ship, 80.0, None))
+    assert rend.calls == []
+    assert len(ch.enqueued) == 1
