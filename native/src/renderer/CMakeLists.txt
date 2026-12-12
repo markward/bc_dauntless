@@ -178,6 +178,7 @@ add_library(renderer STATIC
     node_anim.cc
     bridge_node_anim_store.cc
     animation_update.cc
+    hit_sway.cc
     pipeline.cc
     frame.cc
     frame_timer.cc

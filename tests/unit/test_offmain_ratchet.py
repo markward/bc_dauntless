@@ -1532,6 +1532,7 @@ ALLOWLIST = {
     'set_nebulae': RENDER,
     'set_officer_face': RENDER,
     'set_officer_jaw': RENDER,
+    'add_officer_hit_sway': RENDER,
     'set_particle_emitters': RENDER,
     'set_phaser_beams': RENDER,
     'set_planet_detail_budget': RENDER,

@@ -104,6 +104,37 @@ void World::set_officer_jaw(InstanceId id, float openness) {
     }
 }
 
+void World::add_officer_hit_sway(InstanceId id, float dir_x, float dir_y,
+                                 float peak_rad, double start, float rise_s,
+                                 float settle_s) {
+    Instance* inst = get(id);
+    if (!inst) return;
+    const float len = std::sqrt(dir_x * dir_x + dir_y * dir_y);
+    if (!(len > 0.0f)) return;
+    Instance::HitSwayNudge n;
+    n.dir_x = dir_x / len;
+    n.dir_y = dir_y / len;
+    n.peak_rad = peak_rad;
+    n.start = start;
+    n.rise_s = rise_s;
+    n.settle_s = settle_s;
+    std::size_t slot = 0;
+    bool found = false;
+    for (std::size_t i = 0; i < inst->hit_sway.size(); ++i) {
+        const auto& s = inst->hit_sway[i];
+        if (s.peak_rad == 0.0f || start >= s.start + s.settle_s) {
+            slot = i;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        for (std::size_t i = 1; i < inst->hit_sway.size(); ++i)
+            if (inst->hit_sway[i].start < inst->hit_sway[slot].start) slot = i;
+    }
+    inst->hit_sway[slot] = n;
+}
+
 void World::set_visible(InstanceId id, bool visible) {
     if (auto* inst = get(id)) inst->visible = visible;
 }

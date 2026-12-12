@@ -11908,6 +11908,7 @@ def run(mission_name: Optional[str] = None,
             get_player=_get_player,
             get_characters=_live_bridge_characters,
             anim_mgr=_App.g_kAnimationManager,
+            renderer=r,
         )
         _hit_wrapper = _App.TGPythonInstanceWrapper()
         _hit_wrapper.SetPyWrapper(_hit_reactions)
@@ -12115,6 +12116,8 @@ def run(mission_name: Optional[str] = None,
                 _instinct_dials.register()
                 from engine.appc import running_light_dials as _rl_dials
                 _rl_dials.register()
+                from engine import bridge_hit_sway_dials as _sway_dials
+                _sway_dials.register()
                 from engine.appc import warp_in_dials as _warp_in_dials
                 _warp_in_dials.register()
                 from engine.appc import plating_dials as _plating_dials
