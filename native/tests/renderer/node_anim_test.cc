@@ -2,10 +2,12 @@
 #include <renderer/node_anim.h>
 #include <assets/model.h>
 #include <assets/animation.h>
+#include <assets/pose_sample.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 #include <glm/gtx/quaternion.hpp>
 #include <cmath>
+#include <string>
 
 namespace {
 // Two-node chain: root at origin, child translated +Y by 5.
@@ -403,6 +405,199 @@ TEST(ResolveOverriddenNode, ResolvesToThePlacedNodeTheRestBakedClipOverrides) {
     auto anim = renderer::compose_node_worlds(m, glm::mat4(1.0f), ov);
     expect_rot_z(rest[idx], 0.0f);
     expect_rot_z(anim[idx], -60.0f);
+}
+
+// --- Near-miss clip translation (the EBridge outer-chair bug) --------------
+//
+// EBridge.nif places 'chair 01' (engineering) and 'chair 02' (science) at
+// z = 43.018, but BC's EB_chair_E_* / EB_chair_S_* clips record the node's rest
+// at z = 45.529 (48.029 for the _out clips): a 2.5-unit authoring mismatch, so
+// no node matches the clip's rest translation exactly. These clips key ROTATION
+// only. BC's NiKeyframeController binds by NAME and overwrites only the
+// channels it keys, so the chair must take the keyed rotation ABSOLUTELY and
+// keep its own translation. The rest-delta retarget instead mirrored every
+// rest-baked clip: deselecting left engineering at -1.5 (not -31.5) and science
+// at -30 (not 0) -- the chair faced the front of the bridge.
+namespace {
+const glm::vec3 kEngChairT(176.616f, -5.780f, 43.018f);   // EBridge.nif 'chair 01'
+const glm::vec3 kSciChairT(-178.195f, -5.780f, 43.018f);  // EBridge.nif 'chair 02'
+constexpr float kClipZ = 45.529f;                         // the clips' rest z
+
+// EBridge shape: root -> 'Normal' (identity) -> the lone placed chair node.
+assets::Model ebridge_chair(const std::string& name, const glm::vec3& t,
+                            float rest_deg) {
+    assets::Model m;
+    assets::Node root; root.name = "root"; root.parent_index = -1;
+    root.local_transform = glm::mat4(1.0f);
+    assets::Node normal; normal.name = "Normal"; normal.parent_index = 0;
+    normal.local_transform = glm::mat4(1.0f);
+    assets::Node chair; chair.name = name; chair.parent_index = 1;
+    chair.local_transform = glm::translate(glm::mat4(1.0f), t) * rot_z(rest_deg);
+    m.nodes = {root, normal, chair};
+    m.root_node = 0;
+    return m;
+}
+
+// A rotation-only chair clip whose rest is baked to its FIRST key and sits at
+// the clip's own (mismatched) translation.
+assets::AnimationClip near_miss_chair_clip(const std::string& name,
+                                           const glm::vec3& model_t,
+                                           float from_deg, float to_deg) {
+    assets::AnimationClip clip; clip.duration_seconds = 1.0f;
+    assets::AnimationClip::NodeTrack s; s.target_node_name = name;
+    s.rotation = {
+        {0.0f, glm::angleAxis(glm::radians(from_deg), glm::vec3(0, 0, 1))},
+        {1.0f, glm::angleAxis(glm::radians(to_deg), glm::vec3(0, 0, 1))}};
+    clip.tracks = {s};
+    const glm::vec3 clip_t(model_t.x, model_t.y, kClipZ);
+    clip.rest_locals[name] =
+        glm::translate(glm::mat4(1.0f), clip_t) * rot_z(from_deg);
+    return clip;
+}
+
+void expect_at(const glm::mat4& m, const glm::vec3& want) {
+    EXPECT_LT(glm::length(glm::vec3(m[3]) - want), 1e-3f)
+        << "at (" << m[3].x << ", " << m[3].y << ", " << m[3].z << ")";
+}
+}  // namespace
+
+TEST(SampleNodeOverrides, EngineeringChairDeselectReturnsToItsConsole) {
+    // EB_chair_E_face_capt_reverse: keys -61.5 -> -31.5, rest baked at -61.5.
+    auto m = ebridge_chair("chair 01", kEngChairT, -31.5f);
+    auto clip = near_miss_chair_clip("chair 01", kEngChairT, -61.5f, -31.5f);
+    auto w0 = renderer::compose_node_worlds(
+        m, glm::mat4(1.0f), renderer::sample_node_overrides(clip, m, 0.0f));
+    expect_rot_z(w0[2], -61.5f);                  // still facing the captain
+    expect_at(w0[2], kEngChairT);
+    auto w1 = renderer::compose_node_worlds(
+        m, glm::mat4(1.0f), renderer::sample_node_overrides(clip, m, 1.0f));
+    expect_rot_z(w1[2], -31.5f);                  // the bug left it at -1.5
+    expect_at(w1[2], kEngChairT);                 // turned in place, no 2.5 jump
+}
+
+TEST(SampleNodeOverrides, ScienceChairDeselectReturnsToItsConsole) {
+    // EB_chair_S_face_capt_reverse: keys 30 -> 0, rest baked at 30.
+    auto m = ebridge_chair("chair 02", kSciChairT, 0.0f);
+    auto clip = near_miss_chair_clip("chair 02", kSciChairT, 30.0f, 0.0f);
+    auto w0 = renderer::compose_node_worlds(
+        m, glm::mat4(1.0f), renderer::sample_node_overrides(clip, m, 0.0f));
+    expect_rot_z(w0[2], 30.0f);
+    expect_at(w0[2], kSciChairT);
+    auto w1 = renderer::compose_node_worlds(
+        m, glm::mat4(1.0f), renderer::sample_node_overrides(clip, m, 1.0f));
+    expect_rot_z(w1[2], 0.0f);                    // the bug left it at -30
+    expect_at(w1[2], kSciChairT);
+}
+
+TEST(SampleNodeOverrides, EngineeringChairSelectTurnsTowardTheCaptain) {
+    // EB_chair_E_face_capt: keys -31.5 -> -61.5 (its rest IS the model rest, so
+    // this already worked; it must keep working).
+    auto m = ebridge_chair("chair 01", kEngChairT, -31.5f);
+    auto clip = near_miss_chair_clip("chair 01", kEngChairT, -31.5f, -61.5f);
+    auto w = renderer::compose_node_worlds(
+        m, glm::mat4(1.0f), renderer::sample_node_overrides(clip, m, 1.0f));
+    expect_rot_z(w[2], -61.5f);
+    expect_at(w[2], kEngChairT);
+}
+
+TEST(SampleNodeOverrides, EngineeringChairWalkOnEndsAtItsConsole) {
+    // EB_chair_E_in: keys 28.5 -> -31.5, rest baked at 28.5 (the bug: -91.5).
+    auto m = ebridge_chair("chair 01", kEngChairT, -31.5f);
+    auto clip = near_miss_chair_clip("chair 01", kEngChairT, 28.5f, -31.5f);
+    auto w = renderer::compose_node_worlds(
+        m, glm::mat4(1.0f), renderer::sample_node_overrides(clip, m, 1.0f));
+    expect_rot_z(w[2], -31.5f);
+    expect_at(w[2], kEngChairT);
+}
+
+TEST(SampleNodeOverrides, NearMissRotationClipDrivesThePlacedDuplicate) {
+    // DBridge-style nested duplicate (placed outer + identity-local mesh child)
+    // with a near-miss clip translation: the nearest same-name node is the
+    // PLACED one; writing the absolute rotation into the identity child instead
+    // would add the placement's rotation twice.
+    assets::Model m;
+    assets::Node root; root.name = "root"; root.parent_index = -1;
+    root.local_transform = glm::mat4(1.0f);
+    assets::Node placed; placed.name = "chair 01"; placed.parent_index = 0;
+    placed.local_transform =
+        glm::translate(glm::mat4(1.0f), kEngChairT) * rot_z(-31.5f);
+    assets::Node mesh; mesh.name = "chair 01"; mesh.parent_index = 1;
+    mesh.local_transform = glm::mat4(1.0f);
+    m.nodes = {root, placed, mesh};
+    m.root_node = 0;
+    auto clip = near_miss_chair_clip("chair 01", kEngChairT, -61.5f, -31.5f);
+
+    auto ov = renderer::sample_node_overrides(clip, m, 1.0f);
+    EXPECT_TRUE(ov.count(1)) << "must drive the PLACED duplicate";
+    EXPECT_FALSE(ov.count(2)) << "must not drive the identity-local mesh child";
+    auto w = renderer::compose_node_worlds(m, glm::mat4(1.0f), ov);
+    expect_rot_z(w[2], -31.5f);
+    expect_at(w[2], kEngChairT);
+}
+
+TEST(SampleNodeOverrides, ExactMatchClipIsWrittenUnchanged) {
+    // EBridge 'chair NAV' shape: the clip's rest translation matches the node
+    // exactly. The override is exactly the clip's sampled key, unkeyed
+    // channels from the CLIP's rest -- as before this fix.
+    const glm::vec3 kNavT(-26.198f, -59.236f, 33.183f);
+    auto m = ebridge_chair("chair NAV", kNavT, 0.0f);
+    assets::AnimationClip clip; clip.duration_seconds = 1.0f;
+    assets::AnimationClip::NodeTrack s; s.target_node_name = "chair NAV";
+    s.rotation = {
+        {0.0f, glm::angleAxis(glm::radians(59.5f), glm::vec3(0, 0, 1))},
+        {1.0f, glm::angleAxis(glm::radians(-0.5f), glm::vec3(0, 0, 1))}};
+    clip.tracks = {s};
+    clip.rest_locals["chair NAV"] =
+        glm::translate(glm::mat4(1.0f), kNavT) * rot_z(59.5f);
+    for (float t : {0.0f, 0.5f, 1.0f}) {
+        auto ov = renderer::sample_node_overrides(clip, m, t);
+        ASSERT_TRUE(ov.count(2));
+        const glm::mat4 want =
+            assets::sample_track_trs(s, t, kNavT,
+                                     glm::quat_cast(glm::mat3(rot_z(59.5f))), 1.0f);
+        for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r)
+                EXPECT_FLOAT_EQ(ov[2][c][r], want[c][r]) << "t=" << t;
+    }
+}
+
+TEST(SampleNodeOverrides, NearMissSlidingDoorKeepsTheRestDeltaRetarget) {
+    // DBridge DB_door_L3 shape: 'door 01a' is a nested duplicate whose placed
+    // node sits ~1 unit and ~1 deg off the clip's rest, and the clip keys
+    // TRANSLATION (in its own frame). Writing that key absolutely would leave
+    // the door ~1 unit out of its doorway; the rest-delta retarget on the mesh
+    // child keeps it at rest and slides it by the authored delta only.
+    const glm::vec3 kPlacedT(183.657f, -90.360f, 45.045f);
+    const glm::vec3 kClipT(184.410f, -89.662f, 45.045f);
+    assets::Model m;
+    assets::Node root; root.name = "root"; root.parent_index = -1;
+    root.local_transform = glm::mat4(1.0f);
+    assets::Node placed; placed.name = "door 01a"; placed.parent_index = 0;
+    placed.local_transform =
+        glm::translate(glm::mat4(1.0f), kPlacedT) * rot_z(-54.55f);
+    assets::Node mesh; mesh.name = "door 01a"; mesh.parent_index = 1;
+    mesh.local_transform = glm::mat4(1.0f);
+    m.nodes = {root, placed, mesh};
+    m.root_node = 0;
+
+    assets::AnimationClip clip; clip.duration_seconds = 1.0f;
+    assets::AnimationClip::NodeTrack d; d.target_node_name = "door 01a";
+    d.translation = {{0.0f, kClipT},
+                     {0.5f, kClipT + glm::vec3(0, 18, 0)},
+                     {1.0f, kClipT}};
+    clip.tracks = {d};
+    clip.rest_locals["door 01a"] =
+        glm::translate(glm::mat4(1.0f), kClipT) * rot_z(-53.5f);
+
+    for (float t : {0.0f, 1.0f}) {
+        auto w = renderer::compose_node_worlds(
+            m, glm::mat4(1.0f), renderer::sample_node_overrides(clip, m, t));
+        expect_at(w[2], kPlacedT);                // in its doorway, no jump
+        expect_rot_z(w[2], -54.55f);
+    }
+    auto wm = renderer::compose_node_worlds(
+        m, glm::mat4(1.0f), renderer::sample_node_overrides(clip, m, 0.5f));
+    EXPECT_NEAR(glm::length(glm::vec3(wm[2][3]) - kPlacedT), 18.0f, 1e-3f);
 }
 
 TEST(ResolveOverriddenNode, AnimAndRestResolveToSameOverriddenNode) {
