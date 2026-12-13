@@ -46,7 +46,7 @@ struct ModelBuildContext {
     /// checkerboard, silently. For geometry-only builds (probe_smoothing).
     bool                                skip_texture_decode = false;
     /// Interior sibling-map lookup policy (spec 2026-10-08-bridge-emitters
-    /// §9.2/§9.3): when true, a sibling `_rough`/`_metal`/`_normal` probe is
+    /// §9.2/§9.3): when true, a sibling `_orm`/`_normal` probe is
     /// restricted to EITHER `sibling_overlay_dirs` (when the resolved albedo
     /// lives in the stock dir -- the last entry of texture_search_paths) OR
     /// just the albedo's own directory (otherwise); an empty resulting list
@@ -88,11 +88,11 @@ bool filename_is_emissive(std::string_view fname);
 /// resolve to the SAME normal map — matching sibling_specular_filename.
 std::string sibling_normal_filename(std::string_view fname);
 
-/// Given a texture filename and a sibling suffix (e.g. "_rough", "_metal",
-/// "_normal"), produce the sibling map's filename: strips a trailing "_glow"
+/// Given a texture filename and a sibling suffix (e.g. "_orm", "_normal"),
+/// produce the sibling map's filename: strips a trailing "_glow"
 /// (case-insensitive) from the stem, then appends `suffix` before the
 /// extension. `sibling_normal_filename` is sibling_map_filename(fname,
-/// "_normal"); shared by the bridge PBR roughness/metalness siblings.
+/// "_normal"); shared by the bridge PBR `_orm` sibling.
 std::string sibling_map_filename(std::string_view fname, std::string_view suffix);
 
 Model build_model(const nif::File& f, const ModelBuildContext& ctx);

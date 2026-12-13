@@ -137,10 +137,11 @@ public:
                      float scale, bool geosphere, bool interior);
 
     /// Load as an interior model with an explicit sibling-overlay search
-    /// list for the bridge PBR roughness/metalness/normal maps (spec
+    /// list for the bridge PBR `_orm` (R occlusion, G roughness, B metalness)
+    /// and normal maps (spec
     /// 2026-10-09-bridge-pbr §9.2/§9.3): when `interior` is true AND the
     /// resolved albedo lives in the stock dir (the last entry of
-    /// `texture_search_paths`), a `_rough`/`_metal`/`_normal` sibling is
+    /// `texture_search_paths`), a `_orm`/`_normal` sibling is
     /// probed ONLY in `sibling_overlay_dirs`; otherwise ONLY beside the
     /// albedo itself. `sibling_overlay_dirs` is folded into the cache key
     /// like scale/geosphere/interior, so two loads differing only in it are

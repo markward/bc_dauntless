@@ -391,6 +391,26 @@ protected:
         out.write(reinterpret_cast<const char*>(bytes.data()),
                   static_cast<std::streamsize>(bytes.size()));
     }
+    // A valid `width`x1 24-bit uncompressed TGA: tells two files apart by the
+    // size of the texture they bind (with sized_texture as the uploader).
+    static void write_tga_wide_at(const fs::path& full_path, std::uint8_t width) {
+        std::vector<std::uint8_t> bytes = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                           width, 0, 1, 0, 24, 0};
+        bytes.resize(bytes.size() + 3u * width, 0x80);
+        std::ofstream out(full_path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+    }
+    // An uploader that keeps the decoded image's size (stub_texture is 1x1).
+    static assets::Texture sized_texture(const assets::Image& img, bool) {
+        return assets::Texture(/*id=*/0, img.width, img.height, false);
+    }
+    // Width of the texture bound to `slot` of material 0, or 0 when unbound.
+    static std::uint32_t stage_width(const assets::Model& m,
+                                     assets::Material::StageSlot slot) {
+        const int idx = m.materials[0].stages[static_cast<std::size_t>(slot)].texture_index;
+        return idx < 0 ? 0u : m.textures[static_cast<std::size_t>(idx)].width();
+    }
 
     // Index of the sole material's Base-stage texture, or -2 if no material.
     static int base_texture_index(const assets::Model& m) {
@@ -747,30 +767,41 @@ TEST_F(ModelBuildTest, SyntheticHullWithNormalSiblingGetsBumpFromDisk) {
 
 TEST(ModelBuildFilenames, SiblingMapAppendsSuffixAndStripsGlow) {
     using assets::detail::sibling_map_filename;
-    EXPECT_EQ(sibling_map_filename("Map 3.tga", "_rough"), "Map 3_rough.tga");
-    EXPECT_EQ(sibling_map_filename("wall_glow.TGA", "_metal"), "wall_metal.TGA");
-    EXPECT_EQ(sibling_map_filename("noext", "_rough"), "noext_rough");
+    EXPECT_EQ(sibling_map_filename("Map 3.tga", "_orm"), "Map 3_orm.tga");
+    EXPECT_EQ(sibling_map_filename("wall_glow.TGA", "_orm"), "wall_orm.TGA");
+    EXPECT_EQ(sibling_map_filename("noext", "_orm"), "noext_orm");
 }
 
-TEST_F(ModelBuildTest, RoughAndMetalSiblingsBindTheirStages) {
+TEST_F(ModelBuildTest, OrmSiblingBindsTheOrmStage) {
     write_tga("hull_ID.tga");
-    write_tga("hull_ID_rough.tga");
-    write_tga("hull_ID_metal.tga");
+    write_tga("hull_ID_orm.tga");
     auto f = file_with_textured_shape();
     auto model = assets::detail::build_model(f, make_ctx());
     using S = assets::Material::StageSlot;
     const auto& m = model.materials[0];
-    EXPECT_GE(m.stages[static_cast<size_t>(S::Roughness)].texture_index, 0);
-    EXPECT_GE(m.stages[static_cast<size_t>(S::Metalness)].texture_index, 0);
+    EXPECT_GE(m.stages[static_cast<size_t>(S::Orm)].texture_index, 0);
 }
 
-TEST_F(ModelBuildTest, NoSiblingsLeavesRoughAndMetalEmpty) {
+TEST_F(ModelBuildTest, NoSiblingsLeavesOrmEmpty) {
     write_tga("hull_ID.tga");
     auto f = file_with_textured_shape();
     auto model = assets::detail::build_model(f, make_ctx());
     using S = assets::Material::StageSlot;
-    EXPECT_EQ(model.materials[0].stages[static_cast<size_t>(S::Roughness)].texture_index, -1);
-    EXPECT_EQ(model.materials[0].stages[static_cast<size_t>(S::Metalness)].texture_index, -1);
+    EXPECT_EQ(model.materials[0].stages[static_cast<size_t>(S::Orm)].texture_index, -1);
+}
+
+// The separate `_rough` / `_metal` maps the `_orm` map replaced are no longer
+// read: with only those beside the albedo, nothing binds and nothing loads.
+TEST_F(ModelBuildTest, OldRoughAndMetalSiblingsAreIgnored) {
+    write_tga("hull_ID.tga");
+    const std::size_t bare_count =
+        assets::detail::build_model(file_with_textured_shape(), make_ctx()).textures.size();
+    write_tga("hull_ID_rough.tga");
+    write_tga("hull_ID_metal.tga");
+    auto model = assets::detail::build_model(file_with_textured_shape(), make_ctx());
+    using S = assets::Material::StageSlot;
+    EXPECT_EQ(model.materials[0].stages[static_cast<size_t>(S::Orm)].texture_index, -1);
+    EXPECT_EQ(model.textures.size(), bare_count);
 }
 
 // Interior policy (spec §9.2): a STOCK albedo takes siblings only from the
@@ -779,32 +810,30 @@ TEST_F(ModelBuildTest, InteriorStockAlbedoTakesSiblingsOnlyFromTheOverlay) {
     const fs::path stock = tmp_dir / "stock", mod = tmp_dir / "mod", overlay = tmp_dir / "overlay";
     for (const auto& d : {stock, mod, overlay}) fs::create_directories(d);
     write_tga_at(stock / "hull_ID.tga");
-    write_tga_at(mod / "hull_ID_rough.tga");      // a mod's map for a STOCK albedo: must be ignored
-    write_tga_at(overlay / "hull_ID_metal.tga");  // our overlay map: must be used
+    write_tga_wide_at(mod / "hull_ID_orm.tga", 3);      // a mod's map for a STOCK albedo: must be ignored
+    write_tga_wide_at(overlay / "hull_ID_orm.tga", 5);  // our overlay map: must be used
     auto ctx = make_ctx();
+    ctx.texture_uploader = sized_texture;
     ctx.texture_search_paths = {mod, stock};      // stock dir is LAST, as game_asset_dirs orders it
     ctx.sibling_overlay_dirs = {overlay};
     ctx.interior_sibling_policy = true;
     auto model = assets::detail::build_model(file_with_textured_shape(), ctx);
-    using S = assets::Material::StageSlot;
-    EXPECT_EQ(model.materials[0].stages[static_cast<size_t>(S::Roughness)].texture_index, -1);
-    EXPECT_GE(model.materials[0].stages[static_cast<size_t>(S::Metalness)].texture_index, 0);
+    EXPECT_EQ(stage_width(model, assets::Material::StageSlot::Orm), 5u);
 }
 
 TEST_F(ModelBuildTest, InteriorModAlbedoTakesSiblingsOnlyBesideItself) {
     const fs::path stock = tmp_dir / "stock", mod = tmp_dir / "mod", overlay = tmp_dir / "overlay";
     for (const auto& d : {stock, mod, overlay}) fs::create_directories(d);
-    write_tga_at(mod / "hull_ID.tga");            // the mod overrides the albedo
-    write_tga_at(overlay / "hull_ID_rough.tga");  // our stock-only map: must be ignored
-    write_tga_at(mod / "hull_ID_metal.tga");      // the mod's own map: used
+    write_tga_at(mod / "hull_ID.tga");                  // the mod overrides the albedo
+    write_tga_wide_at(overlay / "hull_ID_orm.tga", 3);  // our stock-only map: must be ignored
+    write_tga_wide_at(mod / "hull_ID_orm.tga", 5);      // the mod's own map: used
     auto ctx = make_ctx();
+    ctx.texture_uploader = sized_texture;
     ctx.texture_search_paths = {mod, stock};
     ctx.sibling_overlay_dirs = {overlay};
     ctx.interior_sibling_policy = true;
     auto model = assets::detail::build_model(file_with_textured_shape(), ctx);
-    using S = assets::Material::StageSlot;
-    EXPECT_EQ(model.materials[0].stages[static_cast<size_t>(S::Roughness)].texture_index, -1);
-    EXPECT_GE(model.materials[0].stages[static_cast<size_t>(S::Metalness)].texture_index, 0);
+    EXPECT_EQ(stage_width(model, assets::Material::StageSlot::Orm), 5u);
 }
 
 TEST_F(ModelBuildTest, ShipLoadsKeepProbingEverySearchPath) {
@@ -981,6 +1010,8 @@ TEST_F(ModelBuildTest, LottieAtLoadSetsAsideEmissiveSiblings) {
     for (const auto& d : {stock, mod}) fs::create_directories(d);
     write_tga_at(mod / "hull_ID.tga");
     write_text(mod / "hull_ID.json");
+    // The ORM map is not an emissive sibling: a Lottie panel keeps it.
+    write_tga_at(mod / "hull_ID_orm.tga");
     for (const char* n : {"hull_ID_emissive.tga", "hull_ID_emissive_y.tga",
                           "hull_ID_emissive_r.tga", "hull_ID_emissive_s.tga"})
         write_tga_at(mod / n);
@@ -988,13 +1019,15 @@ TEST_F(ModelBuildTest, LottieAtLoadSetsAsideEmissiveSiblings) {
                                              interior_mod_ctx(make_ctx(), mod, stock));
     using S = assets::Material::StageSlot;
     const auto& st = model.materials[0].stages;
+    EXPECT_GE(st[static_cast<size_t>(S::Orm)].texture_index, 0);
     EXPECT_EQ(st[static_cast<size_t>(S::Emissive)].texture_index, -1);
     EXPECT_EQ(st[static_cast<size_t>(S::EmissiveYellow)].texture_index, -1);
     EXPECT_EQ(st[static_cast<size_t>(S::EmissiveRed)].texture_index, -1);
     EXPECT_EQ(st[static_cast<size_t>(S::EmissiveSpecial)].texture_index, -1);
     EXPECT_EQ(model.panel_sources.size(), 1u);
-    // Set aside means never decoded: only the albedo is a texture.
-    EXPECT_EQ(model.textures.size(), 1u);
+    // Set aside means never decoded: only the albedo and the ORM map are
+    // textures.
+    EXPECT_EQ(model.textures.size(), 2u);
 }
 
 TEST_F(ModelBuildTest, EmissiveSiblingsStayWithoutLottie) {
@@ -1029,7 +1062,7 @@ TEST_F(ModelBuildTest, LottieAtLoadClearsFlipbook) {
 }
 
 // An `_emissive*` file referenced as an image is a derived map: no sibling of
-// any kind is probed for it (it would otherwise hunt "<x>_emissive_rough.tga").
+// any kind is probed for it (it would otherwise hunt "<x>_emissive_orm.tga").
 TEST_F(ModelBuildTest, EmissiveNamedImagesAreNeverProbedForSiblings) {
     for (const char* name : {"panel_emissive.tga", "panel_emissive_y.tga",
                              "panel_EMISSIVE_R.tga"}) {
@@ -1037,7 +1070,7 @@ TEST_F(ModelBuildTest, EmissiveNamedImagesAreNeverProbedForSiblings) {
         for (const auto& d : {stock, mod}) fs::create_directories(d);
         const std::string stem = fs::path(name).stem().string();
         write_tga_at(mod / name);
-        for (const char* suffix : {"_emissive", "_rough", "_metal", "_normal"})
+        for (const char* suffix : {"_emissive", "_orm", "_normal"})
             write_tga_at(mod / (stem + suffix + ".tga"));
         auto f = file_with_textured_shape();
         std::get<nif::NiImage>(f.blocks[5]).file_name = name;

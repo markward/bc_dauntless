@@ -369,6 +369,8 @@ in a dedicated iteration.
 
 ### 9.2 Material sources — layered, per channel *(Mark, 2026-10-09)*
 
+> Note (2026-12-12): the `_rough` / `_metal` pair was replaced by one `_orm` map (G roughness, B metalness, R occlusion unread). See `docs/superpowers/specs/2026-12-12-bridge-orm-maps-design.md`. Tier A's `_rough.tga` / `_metal.tga` in the table below is now that one `_orm.tga`, so the two channels are no longer resolved independently at the map tier: a texture with an `_orm` map takes BOTH channels from it, and a per-shape metalness override no longer applies on a texture that used to have only a `_rough` map.
+
 Roughness and metalness are each resolved independently, first hit wins:
 
 | Order | Source | Detail |

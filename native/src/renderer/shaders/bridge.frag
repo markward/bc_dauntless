@@ -89,15 +89,15 @@ uniform float u_highlight_time;
 // u_pbr = 1 on the main bridge view (static bridge + officers) unless the
 // developer A/B switch turned it off; 0 for comm sets, which keep the legacy
 // shading below. Per channel the first hit wins: map -> per-shape override
-// (< 0 = none) -> default (roughness 1, metalness 0). Debug views 6..10 are
-// read only inside the PBR branch. CPU twins: renderer/bridge_pbr.h.
+// (< 0 = none) -> default (roughness 1, metalness 0). Both channels come
+// from ONE packed `_orm` map: R occlusion (stored, never sampled here), G
+// roughness, B metalness. Debug views 6..10 are read only inside the PBR
+// branch. CPU twins: renderer/bridge_pbr.h.
 uniform int       u_pbr;
 uniform sampler2D u_normal_map;   // unit 1: tangent-space normal (Bump stage)
-uniform sampler2D u_rough_map;    // unit 5: roughness in .r
-uniform sampler2D u_metal_map;    // unit 6: metalness in .r
+uniform sampler2D u_orm_map;      // unit 5: R occlusion, G roughness, B metalness
 uniform int       u_has_normal_map;
-uniform int       u_has_rough_map;
-uniform int       u_has_metal_map;
+uniform int       u_has_orm_map;  // 0: unit 5 holds the white fallback, never read
 uniform float     u_rough_override;
 uniform float     u_metal_override;
 // Scales every Fresnel term -- F0, the spots' and area lights' F, the
@@ -594,8 +594,10 @@ float glow_dip(vec2 uv) {
     return 1.0 - m * clamp(u_glow_level, 0.0, 1.0);
 }
 
-float channel(int has_map, sampler2D map, float override_v, float dflt) {
-    if (has_map != 0) return texture(map, v_uv).r;
+// One material channel: component `comp` of `map` when the material has one,
+// else the override (< 0 = none), else the default.
+float channel(int has_map, sampler2D map, int comp, float override_v, float dflt) {
+    if (has_map != 0) return texture(map, v_uv)[comp];
     return override_v >= 0.0 ? override_v : dflt;
 }
 
@@ -615,7 +617,7 @@ void main() {
         // feed is black (it changes every frame; a probe is captured once).
         if (u_unlit != 0) { FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
         vec3 nc = shading_normal();
-        float metal_c = clamp(channel(u_has_metal_map, u_metal_map, u_metal_override, 0.0), 0.0, 1.0);
+        float metal_c = clamp(channel(u_has_orm_map, u_orm_map, 2, u_metal_override, 0.0), 0.0, 1.0);
         float hc = clamp(dot(nc, u_up) * 0.5 + 0.5, 0.0, 1.0);
         vec3 albedo_c = decode(base.rgb);
         vec3 lit = albedo_c * (1.0 - metal_c)
@@ -626,7 +628,7 @@ void main() {
         // above does not -- ~4% at F0 0.04. Accepted: the probe only feeds
         // the (small) dielectric reflection.
         if (u_spot_count > 0 || u_area_count > 0) {
-            float rough_c = clamp(channel(u_has_rough_map, u_rough_map, u_rough_override, 1.0), 0.04, 1.0);
+            float rough_c = clamp(channel(u_has_orm_map, u_orm_map, 1, u_rough_override, 1.0), 0.04, 1.0);
             vec3 Vc = normalize(u_eye - v_world);
             vec3 spec_unused = vec3(0.0);
             accumulate_spots(nc, Vc, max(dot(nc, Vc), 1e-4), albedo_c, metal_c, rough_c,
@@ -683,8 +685,8 @@ void main() {
         vec3 N = n;
         if (u_has_normal_map != 0)
             N = perturb_normal(n, base_uv, texture(u_normal_map, base_uv).xyz * 2.0 - 1.0);
-        float rough = clamp(channel(u_has_rough_map, u_rough_map, u_rough_override, 1.0), 0.04, 1.0);
-        float metal = clamp(channel(u_has_metal_map, u_metal_map, u_metal_override, 0.0), 0.0, 1.0);
+        float rough = clamp(channel(u_has_orm_map, u_orm_map, 1, u_rough_override, 1.0), 0.04, 1.0);
+        float metal = clamp(channel(u_has_orm_map, u_orm_map, 2, u_metal_override, 0.0), 0.0, 1.0);
         if (u_debug_view == 6) { FragColor = vec4(vec3(rough), 1.0); return; }
         if (u_debug_view == 7) { FragColor = vec4(vec3(metal), 1.0); return; }
         if (u_debug_view == 10) { FragColor = vec4(N * 0.5 + 0.5, 1.0); return; }

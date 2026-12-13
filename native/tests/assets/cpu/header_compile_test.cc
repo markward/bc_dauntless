@@ -25,10 +25,11 @@ TEST(AssetsHeaders, AllPublicHeadersInclude) {
 }
 
 TEST(AssetsHeaders, MaterialStageSlotCount) {
-    // 15 since EmissiveSpecial (`_emissive_s`, spec 2026-10-08-bridge-emitters §13.1).
-    EXPECT_EQ(static_cast<int>(assets::Material::StageSlot::Count), 15);
+    // 14 since one packed `_orm` slot replaced the separate roughness and
+    // metalness slots (EmissiveSpecial, `_emissive_s`, made it 15).
+    EXPECT_EQ(static_cast<int>(assets::Material::StageSlot::Count), 14);
     assets::Material m;
-    EXPECT_EQ(m.stages.size(), 15u);
+    EXPECT_EQ(m.stages.size(), 14u);
     EXPECT_EQ(m.stages[0].texture_index, -1);  // unused by default
 }
 

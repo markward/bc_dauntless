@@ -177,11 +177,17 @@ protected:
         return v;
     }
 
-    /// Give the corner's material a solid-colour texture in `slot`.
-    void set_map(assets::Material::StageSlot slot, glm::vec4 rgba) {
+    /// Give material `material_index` a solid-colour texture in `slot` (on
+    /// the red-wall corner: 0 = the floor, 1 = the wall).
+    void set_map_on(int material_index, assets::Material::StageSlot slot, glm::vec4 rgba) {
         model->textures.push_back(solid_1x1(rgba));
-        model->materials[0].stages[static_cast<std::size_t>(slot)].texture_index =
+        model->materials[static_cast<std::size_t>(material_index)]
+            .stages[static_cast<std::size_t>(slot)].texture_index =
             static_cast<int>(model->textures.size()) - 1;
+    }
+    /// Give the corner's material 0 (the floor) a solid-colour texture in `slot`.
+    void set_map(assets::Material::StageSlot slot, glm::vec4 rgba) {
+        set_map_on(0, slot, rgba);
     }
     void set_base(glm::vec4 rgba) { set_map(assets::Material::StageSlot::Base, rgba); }
 
@@ -282,7 +288,7 @@ TEST_F(BridgePbrFrame, DefaultMaterialMatchesLegacyWithinFresnel) {
 TEST_F(BridgePbrFrame, MetalnessMapDarkensTheDiffuse) {
     set_base({0.6f, 0.6f, 0.6f, 1.0f});
     const glm::vec3 dielectric = render_floor();
-    set_map(assets::Material::StageSlot::Metalness, {1, 1, 1, 1});
+    set_map(assets::Material::StageSlot::Orm, {1, 1, 1, 1});   // G rough 1, B metal 1
     const glm::vec3 metal = render_floor();   // no probe yet: a metal has ~no diffuse
     EXPECT_LT(metal.r, dielectric.r * 0.5f);
 }
@@ -305,7 +311,7 @@ TEST_F(BridgePbrFrame, OverrideForAnotherModelDoesNotApply) {
 
 TEST_F(BridgePbrFrame, MapBeatsOverride) {
     set_base({0.6f, 0.6f, 0.6f, 1.0f});
-    set_map(assets::Material::StageSlot::Metalness, {0, 0, 0, 1});   // map says dielectric
+    set_map(assets::Material::StageSlot::Orm, {1, 1, 0, 1});   // B: map says dielectric
     const glm::vec3 by_map = render_floor();
     pass->set_material_overrides(handle(), {{0, -1.0f, 1.0f}});        // override says metal
     EXPECT_NEAR(render_floor().r, by_map.r, 1e-4f);
@@ -351,7 +357,7 @@ TEST_F(BridgePbrFrame, CommSetAndOfficersDrawCleanWithPbrOn) {
 // comm set's floor exactly the legacy colour.
 TEST_F(BridgePbrFrame, CommSetKeepsLegacyShading) {
     set_base({0.6f, 0.6f, 0.6f, 1.0f});
-    set_map(assets::Material::StageSlot::Metalness, {1, 1, 1, 1});
+    set_map(assets::Material::StageSlot::Orm, {1, 1, 1, 1});   // G rough 1, B metal 1
     pass->set_pbr_enabled(false);
     const glm::vec3 legacy = render_floor();
     pass->set_pbr_enabled(true);
@@ -383,15 +389,89 @@ TEST_F(BridgePbrFrame, RoughnessAndMetalnessViewsShowTheResolvedChannel) {
     pass->set_debug_view(renderer::BridgeDebugView::Off);
 }
 
-// Units 1/5/6 are unbound when render() returns: the next pass never inherits
+// The packed `_orm` map: roughness is its green channel, metalness its blue
+// (R is occlusion, stored for later and never read here).
+TEST_F(BridgePbrFrame, OrmMapDrivesRoughnessFromGreenAndMetalnessFromBlue) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 0.5f, 1.0f, 1.0f});
+    pass->set_debug_view(renderer::BridgeDebugView::Roughness);
+    EXPECT_NEAR(render_floor().r, 0.5f, 2.0f / 255.0f);
+    pass->set_debug_view(renderer::BridgeDebugView::Metalness);
+    EXPECT_NEAR(render_floor().r, 1.0f, 2.0f / 255.0f);
+    pass->set_debug_view(renderer::BridgeDebugView::Off);
+}
+
+// The occlusion channel (R) changes nothing in the VIEW path: two floor maps
+// that differ only in R shade the floor identically. The floor is half metal
+// and reflects the red wall, so the view reading R as roughness, metalness
+// or occlusion would show. (The floor map is not what the probe sees of the
+// wall: the capture path is the next test.)
+TEST_F(BridgePbrFrame, OrmOcclusionChannelIsNotRead) {
+    use_red_wall_corner();
+    pass->set_probe_origin({60.0f, 0.0f, 40.0f});
+    pass->request_probe_capture();
+    ASSERT_TRUE(pass->pbr_enabled());
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 0.5f, 0.5f, 1.0f});
+    render_floor();   // first render captures the probes; compare settled frames
+    const glm::vec3 dark_r = render_floor();
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 0.5f, 0.5f, 1.0f});
+    const glm::vec3 bright_r = render_floor();
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(bright_r[i], dark_r[i]) << i;
+}
+
+// The probe CAPTURE path reads metalness from the ORM map's blue channel and
+// never its red. The WALL carries the map and the smooth metal floor shows
+// the wall only through the probe, recaptured before each compared render.
+// Positive control: a fully metal wall (B 1) has no diffuse in the capture,
+// so the reflected red drops; that is the capture branch being seen. Then
+// an R-only swap leaves the reflection unchanged. (The capture's roughness
+// read feeds only the discarded specular of its spots/area lights, so it
+// cannot show in a probe; nothing to test there.)
+TEST_F(BridgePbrFrame, ProbeCaptureReadsMetalnessFromBlueAndIgnoresRed) {
+    use_red_wall_corner();
+    set_floor_override(/*rough=*/0.05f, /*metal=*/1.0f);
+    pass->set_probe_origin({60.0f, 0.0f, 40.0f});
+    ASSERT_TRUE(pass->pbr_enabled());
+    auto reflected = [&](glm::vec4 wall_orm) {
+        set_map_on(1, assets::Material::StageSlot::Orm, wall_orm);
+        pass->request_probe_capture();
+        return render_floor();
+    };
+    const glm::vec3 dielectric = reflected({0.0f, 0.5f, 0.0f, 1.0f});
+    const glm::vec3 metal = reflected({0.0f, 0.5f, 1.0f, 1.0f});
+    EXPECT_GT(dielectric.r, 0.05f);
+    EXPECT_GT(dielectric.r, dielectric.g * 1.5f);   // the floor shows the red wall
+    EXPECT_LT(metal.r, dielectric.r * 0.5f);        // a metal wall drops out of the probe
+    const glm::vec3 dark_r = reflected({0.0f, 0.5f, 0.5f, 1.0f});
+    const glm::vec3 bright_r = reflected({1.0f, 0.5f, 0.5f, 1.0f});
+    EXPECT_GT(dark_r.r, 0.02f);                     // a half-metal wall still shows
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(bright_r[i], dark_r[i]) << i;
+}
+
+// With no `_orm` map the white fallback on unit 5 is never read as a map:
+// the channels fall to the per-shape override, then the defaults.
+TEST_F(BridgePbrFrame, NoOrmMapUsesOverrideThenDefault) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    pass->set_debug_view(renderer::BridgeDebugView::Roughness);
+    EXPECT_NEAR(render_floor().r, 1.0f, 1e-3f);    // default roughness 1
+    pass->set_debug_view(renderer::BridgeDebugView::Metalness);
+    EXPECT_NEAR(render_floor().r, 0.0f, 1e-3f);    // default metalness 0
+    pass->set_material_overrides(handle(), {{0, 0.3f, 0.7f}});
+    pass->set_debug_view(renderer::BridgeDebugView::Roughness);
+    EXPECT_NEAR(render_floor().r, 0.3f, 1e-3f);
+    pass->set_debug_view(renderer::BridgeDebugView::Metalness);
+    EXPECT_NEAR(render_floor().r, 0.7f, 1e-3f);
+    pass->set_debug_view(renderer::BridgeDebugView::Off);
+}
+
+// Units 1/5 are unbound when render() returns: the next pass never inherits
 // a bridge map.
 TEST_F(BridgePbrFrame, MapUnitsAreUnboundAfterRender) {
     set_base({0.6f, 0.6f, 0.6f, 1.0f});
     set_map(assets::Material::StageSlot::Bump, {0.5f, 0.5f, 1.0f, 1.0f});
-    set_map(assets::Material::StageSlot::Roughness, {0.5f, 0.5f, 0.5f, 1.0f});
-    set_map(assets::Material::StageSlot::Metalness, {0.0f, 0.0f, 0.0f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 0.5f, 0.0f, 1.0f});
     render_floor();
-    for (GLenum unit : {GL_TEXTURE1, GL_TEXTURE5, GL_TEXTURE6}) {
+    for (GLenum unit : {GL_TEXTURE1, GL_TEXTURE5}) {
         glActiveTexture(unit);
         GLint bound = -1;
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);

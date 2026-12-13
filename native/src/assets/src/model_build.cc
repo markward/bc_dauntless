@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -127,7 +128,7 @@ std::string sibling_specular_filename(std::string_view fname) {
 }
 
 /// Interior sibling policy (spec 2026-10-08-bridge-emitters §9.2/§9.3): the
-/// directories probed for a `_rough`/`_metal`/`_normal` sibling of
+/// directories probed for a `_orm`/`_normal` sibling of
 /// `resolved_albedo`. Policy OFF (every ship load) keeps today's behaviour:
 /// probe every entry of ctx.texture_search_paths. Policy ON: a STOCK albedo
 /// (its directory IS the last entry of texture_search_paths -- game_asset_dirs
@@ -171,12 +172,10 @@ struct TextureLoadResult {
     /// sibling "<basename>_normal.tga" found on disk beside it.
     std::unordered_map<std::uint32_t, int> sibling_normal_for_image;
     /// NIF link_id of a non-derived NiImage -> Model::textures index of a
-    /// sibling "<basename>_rough.tga" found on disk beside it (bridge PBR
-    /// roughness map; spec 2026-10-08-bridge-emitters §9.2).
-    std::unordered_map<std::uint32_t, int> sibling_rough_for_image;
-    /// Same as sibling_rough_for_image for "<basename>_metal.tga" (bridge PBR
-    /// metalness map).
-    std::unordered_map<std::uint32_t, int> sibling_metal_for_image;
+    /// sibling "<basename>_orm.tga" found on disk beside it (bridge PBR
+    /// map: R occlusion, G roughness, B metalness; spec
+    /// 2026-10-08-bridge-emitters §9.2).
+    std::unordered_map<std::uint32_t, int> sibling_orm_for_image;
     /// Same for the emissive siblings "<basename>_emissive.tga" (default /
     /// green), "_emissive_y" (yellow alert), "_emissive_r" (red alert).
     /// Probed on INTERIOR loads only (ctx.interior_sibling_policy).
@@ -327,30 +326,31 @@ TextureLoadResult load_all_textures(
                 // through to black_fallback in the renderer.
             }
 
-            // Sibling normal / roughness / metalness maps. Split resolve
-            // from decode so a missing file (the common case) stays silent
-            // while a corrupt one is reported. The probe directory set
-            // depends on the interior sibling policy (sibling_dirs_for) --
+            // Sibling normal / ORM / emissive maps. Split resolve from
+            // decode so a missing file (the common case) stays silent while
+            // a corrupt one is reported. The probe directory set depends on
+            // the interior sibling policy (sibling_dirs_for) --
             // ctx.texture_search_paths, byte-identical to today, when the
             // policy is off (every ship load); computed once per image
-            // since all three suffixes share the same albedo.
+            // since every suffix shares the same albedo.
             struct SiblingMapProbe {
                 const char*                              suffix;
                 std::unordered_map<std::uint32_t, int>*  sink;
                 bool                                      reconstruct_z;
             };
             // The emissive siblings (task 17) are interior-only: a ship load
-            // probes exactly the three maps it always has.
+            // probes only those before kFirstEmissiveProbe (normal, ORM).
+            constexpr std::size_t kFirstEmissiveProbe = 2;
             const SiblingMapProbe all_probes[] = {
                 {"_normal", &out.sibling_normal_for_image, /*reconstruct_z=*/true},
-                {"_rough",  &out.sibling_rough_for_image,  false},
-                {"_metal",  &out.sibling_metal_for_image,  false},
+                {"_orm",    &out.sibling_orm_for_image,    false},
                 {"_emissive",   &out.sibling_emissive_for_image,   false},
                 {"_emissive_y", &out.sibling_emissive_y_for_image, false},
                 {"_emissive_r", &out.sibling_emissive_r_for_image, false},
                 {"_emissive_s", &out.sibling_emissive_s_for_image, false},
             };
-            const std::size_t probe_count = ctx.interior_sibling_policy ? 7 : 3;
+            const std::size_t probe_count = ctx.interior_sibling_policy
+                ? std::size(all_probes) : kFirstEmissiveProbe;
             const auto sibling_dirs = resolved_albedo.empty()
                 ? ctx.texture_search_paths
                 : sibling_dirs_for(ctx, resolved_albedo);
@@ -393,7 +393,7 @@ TextureLoadResult load_all_textures(
                     // No sibling on disk. Most models have none.
                 }
                 if (!found) continue;
-                if (lottie && pi >= 3) {
+                if (lottie && pi >= kFirstEmissiveProbe) {
                     if (!set_aside.empty()) set_aside += ", ";
                     set_aside += map_path.filename().string();
                     continue;
@@ -412,8 +412,8 @@ TextureLoadResult load_all_textures(
                     model.textures.push_back(std::move(map_tex));
                 } catch (const std::exception& e) {
                     // SKIP, do not substitute the checkerboard the base-texture
-                    // path uses: a checkerboard bound as a normal/rough/metal
-                    // map is violent garbage lighting input, not a legible
+                    // path uses: a checkerboard bound as a normal / ORM /
+                    // emissive map is violent garbage lighting input, not a legible
                     // error. The stage stays empty and the hull renders
                     // exactly as it does today.
                     std::fprintf(stderr,
@@ -534,8 +534,7 @@ MaterialInputs gather_material_inputs(
     const std::unordered_map<std::uint32_t, int>& sibling_specular_for_image,
     const std::unordered_set<std::uint32_t>& normal_image_links,
     const std::unordered_map<std::uint32_t, int>& sibling_normal_for_image,
-    const std::unordered_map<std::uint32_t, int>& sibling_rough_for_image,
-    const std::unordered_map<std::uint32_t, int>& sibling_metal_for_image,
+    const std::unordered_map<std::uint32_t, int>& sibling_orm_for_image,
     const LinkResolver& resolver)
 {
     MaterialInputs in;
@@ -545,8 +544,7 @@ MaterialInputs gather_material_inputs(
     in.sibling_specular_for_image = &sibling_specular_for_image;
     in.normal_image_links = &normal_image_links;
     in.sibling_normal_for_image = &sibling_normal_for_image;
-    in.sibling_rough_for_image = &sibling_rough_for_image;
-    in.sibling_metal_for_image = &sibling_metal_for_image;
+    in.sibling_orm_for_image = &sibling_orm_for_image;
 
     auto consider = [&](std::uint32_t link) {
         auto idx = resolver.resolve(link);
@@ -1138,8 +1136,7 @@ Model build_model(const nif::File& f, const ModelBuildContext& ctx) {
             tex_result.sibling_specular_for_image,
             tex_result.normal_image_links,
             tex_result.sibling_normal_for_image,
-            tex_result.sibling_rough_for_image,
-            tex_result.sibling_metal_for_image, resolver);
+            tex_result.sibling_orm_for_image, resolver);
         mat_inputs.image_filename_for_link = &tex_result.image_filename_for_link;
         mat_inputs.glow_alpha_image_links = &tex_result.glow_alpha_image_links;
         mat_inputs.sibling_emissive_for_image = &tex_result.sibling_emissive_for_image;
