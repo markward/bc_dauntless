@@ -32,8 +32,9 @@ struct Material {
     /// Decal0..2 mirror the NIF NiTexturingProperty decal slots only; they
     /// are NOT project hull-name decals, which live on Model::decals.
     ///
-    /// Roughness/Metalness: `<stem>_rough` / `<stem>_metal` siblings, read
-    /// only by the bridge PBR path (spec 2026-10-08-bridge-emitters §9.2).
+    /// Orm: the `<stem>_orm` sibling, packed R occlusion (stored, not read
+    /// yet), G roughness, B metalness; read only by the bridge PBR path
+    /// (spec 2026-10-08-bridge-emitters §9.2).
     ///
     /// Emissive / EmissiveYellow / EmissiveRed / EmissiveSpecial:
     /// `<stem>_emissive`, `_emissive_y`, `_emissive_r`, `_emissive_s` siblings
@@ -42,7 +43,7 @@ struct Material {
     /// spec 2026-10-08-bridge-emitters §13.1).
     enum class StageSlot {
         Base = 0, Dark, Detail, Gloss, Glow, Bump, Decal0, Decal1, Decal2,
-        Roughness, Metalness,
+        Orm,
         Emissive, EmissiveYellow, EmissiveRed, EmissiveSpecial,
         Count
     };

@@ -258,10 +258,12 @@ void draw_mesh(const assets::Model& model,
     }
     // Bridge PBR (spec 2026-10-08-bridge-emitters §9.2): per channel the first
     // hit wins -- map, then the per-shape override (< 0 = none), then the
-    // default. Units 1 (normal / Bump), 5 (roughness), 6 (metalness) are bound
-    // on EVERY draw, the white fallback when the material has no map, so no
-    // declared sampler is ever left on a stale or unbound unit. Set every draw
-    // so a flag never sticks to the next mesh.
+    // default. Units 1 (normal / Bump) and 5 (the packed `_orm` map: R
+    // occlusion, G roughness, B metalness) are bound on EVERY draw, the white
+    // fallback when the material has no map, so no declared sampler is ever
+    // left on a stale or unbound unit; the u_has_* flag keeps the fallback
+    // from ever being read as a map. Set every draw so a flag never sticks to
+    // the next mesh.
     shader.set_int("u_pbr", pbr);
     shader.set_float("u_rough_override", rough_override);
     shader.set_float("u_metal_override", metal_override);
@@ -284,8 +286,7 @@ void draw_mesh(const assets::Model& model,
         glBindTexture(GL_TEXTURE_2D, id != 0 ? id : white_fallback);
     };
     bind_map(GL_TEXTURE1, assets::Material::StageSlot::Bump, "u_has_normal_map");
-    bind_map(GL_TEXTURE5, assets::Material::StageSlot::Roughness, "u_has_rough_map");
-    bind_map(GL_TEXTURE6, assets::Material::StageSlot::Metalness, "u_has_metal_map");
+    bind_map(GL_TEXTURE5, assets::Material::StageSlot::Orm, "u_has_orm_map");
     // Emissive sibling map (task 17), chosen per alert level; same contract
     // as the maps above (white fallback + flag, set every draw).
     {
@@ -494,8 +495,7 @@ void BridgePass::render(const scenegraph::World& world,
         s.set_float("u_highlight_time", pulse_phase);
         // Bridge PBR material maps: own units (draw_mesh binds them per draw).
         s.set_int("u_normal_map", 1);
-        s.set_int("u_rough_map", 5);
-        s.set_int("u_metal_map", 6);
+        s.set_int("u_orm_map", 5);
         s.set_int("u_emissive_map", kBridgeEmissiveUnit);
         s.set_float("u_emissive_scale", kEmissiveScale);
         // Reflection probes + BRDF LUT: units 7/9 assigned on EVERY use,
@@ -807,7 +807,7 @@ void BridgePass::render(const scenegraph::World& world,
 
     glBindVertexArray(0);
     // The PBR map units (bound per draw) never leak to the next pass.
-    for (GLenum unit : {GLenum{GL_TEXTURE1}, GLenum{GL_TEXTURE5}, GLenum{GL_TEXTURE6},
+    for (GLenum unit : {GLenum{GL_TEXTURE1}, GLenum{GL_TEXTURE5},
                         GLenum{GL_TEXTURE9},
                         static_cast<GLenum>(GL_TEXTURE0 + kBridgeEmissiveUnit)}) {
         glActiveTexture(unit);

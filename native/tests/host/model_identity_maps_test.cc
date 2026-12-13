@@ -26,10 +26,11 @@ namespace {
 
 using S = assets::Material::StageSlot;
 
-assets::Model model_with_one_material_with_roughness() {
+// One material whose packed `_orm` map (G roughness, B metalness) is bound.
+assets::Model model_with_one_material_with_orm() {
     assets::Model model;
     assets::Material mat;
-    mat.stages[static_cast<std::size_t>(S::Roughness)].texture_index = 0;
+    mat.stages[static_cast<std::size_t>(S::Orm)].texture_index = 0;
     model.materials.push_back(mat);
     return model;
 }
@@ -37,12 +38,12 @@ assets::Model model_with_one_material_with_roughness() {
 }  // namespace
 
 TEST(SafeMaterialIndex, InRangeIndexPassesThrough) {
-    assets::Model model = model_with_one_material_with_roughness();
+    assets::Model model = model_with_one_material_with_orm();
     EXPECT_EQ(dauntless::safe_material_index(model, 0), 0);
 }
 
 TEST(SafeMaterialIndex, NegativeIndexStaysNegativeOne) {
-    assets::Model model = model_with_one_material_with_roughness();
+    assets::Model model = model_with_one_material_with_orm();
     EXPECT_EQ(dauntless::safe_material_index(model, -1), -1);
 }
 
@@ -50,12 +51,12 @@ TEST(SafeMaterialIndex, IndexEqualToSizeIsOutOfRange) {
     // model.materials.size() == 1, so index 1 is one past the end --
     // material_or_default would read model.materials[1] with operator[],
     // out of bounds, if this were not clamped first.
-    assets::Model model = model_with_one_material_with_roughness();
+    assets::Model model = model_with_one_material_with_orm();
     EXPECT_EQ(dauntless::safe_material_index(model, 1), -1);
 }
 
 TEST(SafeMaterialIndex, FarOutOfRangeIndexIsClamped) {
-    assets::Model model = model_with_one_material_with_roughness();
+    assets::Model model = model_with_one_material_with_orm();
     EXPECT_EQ(dauntless::safe_material_index(model, 1000), -1);
 }
 
@@ -65,11 +66,26 @@ TEST(SafeMaterialIndex, EmptyMaterialsListIndexZeroIsOutOfRange) {
 }
 
 TEST(MeshIdentityMaps, InRangeIndexReadsTheRealMaterialStages) {
-    assets::Model model = model_with_one_material_with_roughness();
+    assets::Model model = model_with_one_material_with_orm();
     const dauntless::MeshMaps maps = dauntless::mesh_identity_maps(model, 0);
     EXPECT_TRUE(maps.roughness);
-    EXPECT_FALSE(maps.metalness);
+    EXPECT_TRUE(maps.metalness);
     EXPECT_FALSE(maps.normal);
+}
+
+// One `_orm` map carries both channels: roughness and metalness are reported
+// together, true with the Orm stage bound and false without it.
+TEST(MeshIdentityMaps, OrmStageReportsRoughnessAndMetalnessTogether) {
+    const dauntless::MeshMaps with = dauntless::mesh_identity_maps(
+        model_with_one_material_with_orm(), 0);
+    EXPECT_TRUE(with.roughness);
+    EXPECT_TRUE(with.metalness);
+
+    assets::Model bare;
+    bare.materials.push_back(assets::Material{});
+    const dauntless::MeshMaps without = dauntless::mesh_identity_maps(bare, 0);
+    EXPECT_FALSE(without.roughness);
+    EXPECT_FALSE(without.metalness);
 }
 
 TEST(MeshIdentityMaps, OutOfRangeIndexIsAllFalseNotAnOutOfBoundsRead) {
@@ -81,7 +97,7 @@ TEST(MeshIdentityMaps, OutOfRangeIndexIsAllFalseNotAnOutOfBoundsRead) {
     // confirmed live by temporarily reverting mesh_identity_maps to the
     // unguarded call, which turned this into a read of whatever garbage
     // byte followed the vector's single element (see the task report).
-    assets::Model model = model_with_one_material_with_roughness();
+    assets::Model model = model_with_one_material_with_orm();
     const dauntless::MeshMaps maps = dauntless::mesh_identity_maps(model, 1);
     EXPECT_FALSE(maps.roughness);
     EXPECT_FALSE(maps.metalness);
@@ -89,19 +105,18 @@ TEST(MeshIdentityMaps, OutOfRangeIndexIsAllFalseNotAnOutOfBoundsRead) {
 }
 
 TEST(MeshIdentityMaps, NoMaterialIndexIsAllFalse) {
-    assets::Model model = model_with_one_material_with_roughness();
+    assets::Model model = model_with_one_material_with_orm();
     const dauntless::MeshMaps maps = dauntless::mesh_identity_maps(model, -1);
     EXPECT_FALSE(maps.roughness);
     EXPECT_FALSE(maps.metalness);
     EXPECT_FALSE(maps.normal);
 }
 
-TEST(MeshIdentityMaps, AllThreeStagesReadIndependently) {
+TEST(MeshIdentityMaps, OrmAndBumpStagesReadIndependently) {
     assets::Model model;
     assets::Material mat;
-    mat.stages[static_cast<std::size_t>(S::Roughness)].texture_index = 0;
-    mat.stages[static_cast<std::size_t>(S::Metalness)].texture_index = 1;
-    mat.stages[static_cast<std::size_t>(S::Bump)].texture_index = 2;
+    mat.stages[static_cast<std::size_t>(S::Orm)].texture_index = 0;
+    mat.stages[static_cast<std::size_t>(S::Bump)].texture_index = 1;
     model.materials.push_back(mat);
     const dauntless::MeshMaps maps = dauntless::mesh_identity_maps(model, 0);
     EXPECT_TRUE(maps.roughness);
@@ -116,7 +131,7 @@ TEST(MeshIdentityMaps, ReportsAnEmissiveMap) {
     model.materials.push_back(mat);
     EXPECT_TRUE(dauntless::mesh_identity_maps(model, 0).emissive);
     EXPECT_FALSE(dauntless::mesh_identity_maps(model, -1).emissive);
-    EXPECT_FALSE(dauntless::mesh_identity_maps(model_with_one_material_with_roughness(), 0).emissive);
+    EXPECT_FALSE(dauntless::mesh_identity_maps(model_with_one_material_with_orm(), 0).emissive);
 }
 
 // A Lottie panel's static emissive maps are set aside at load, so the stage is
