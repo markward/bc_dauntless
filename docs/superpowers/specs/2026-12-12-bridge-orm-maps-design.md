@@ -134,6 +134,10 @@ the size refusal, no overwrite.
 - Focused C++ and Python tests above.
 - Mark's in-game check: DBridge and EBridge look unchanged with Bridge PBR
   on; debug views 6 and 7 show the same maps as before.
+- Live-verified by Mark 2026-12-13, DBridge only: a test texture in place
+  of `Map 27_orm.tga`, run from the branch's build, visibly drove the
+  surface. EBridge's three `_orm` maps (`alcovecolor`, `wallcolor`,
+  `crew_chair`) have not been seen in game.
 
 ## What comes next
 
