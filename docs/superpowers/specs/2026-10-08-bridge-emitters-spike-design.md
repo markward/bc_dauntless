@@ -369,6 +369,8 @@ in a dedicated iteration.
 
 ### 9.2 Material sources — layered, per channel *(Mark, 2026-10-09)*
 
+> Note (2026-12-12): the `_rough` / `_metal` pair was replaced by one `_orm` map (G roughness, B metalness, R occlusion unread). See `docs/superpowers/specs/2026-12-12-bridge-orm-maps-design.md`.
+
 Roughness and metalness are each resolved independently, first hit wins:
 
 | Order | Source | Detail |
