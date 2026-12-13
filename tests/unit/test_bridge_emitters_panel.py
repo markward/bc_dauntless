@@ -15,7 +15,8 @@ INFO = {
         {"mesh": 1, "block": 7, "name": "redalertpanel",
          "node_chain": ["Scene Root", "Red On GlowAlpha"],
          "textures": ["redalertpanel.tga"], "material": 1,
-         "maps": {"roughness": True, "metalness": False, "normal": False}},
+         # One `_orm` map drives both channels: they are always equal.
+         "maps": {"roughness": True, "metalness": True, "normal": False}},
         # Stock DBridge: every shape is unnamed; the owning node names it.
         {"mesh": 2, "block": 11, "name": "",
          "node_chain": ["", "Gamma", "wall side pnls 11"],
@@ -172,9 +173,10 @@ def test_map_wins_and_is_reported(env_rt):
     p.open()
     click(p, h, (400.0, 300.0))
     p.dispatch_event("material-new")
+    p.dispatch_event("finish:metalness:0.8")          # a stored value loses to the map
     mat = payload(p)["selected"]["material_data"]["finish"]
-    assert mat["roughness"]["source"] == "map"
-    assert mat["metalness"]["source"] == "default"
+    assert mat["roughness"] == {"value": 1.0, "source": "map"}
+    assert mat["metalness"] == {"value": 0.0, "source": "map"}
 
 
 def test_light_add_places_at_the_hit_facing_the_normal(env_rt):
@@ -475,15 +477,16 @@ def test_an_unnamed_shape_round_trips_through_save_and_revert(env):
 
 
 def test_material_override_edit_and_sources(env):
-    # mesh 1 (redalertpanel) has a roughness MAP (see test_map_wins_and_is_reported
-    # for that case) -- metalness has no map, so it still exercises the plain
+    # mesh 2 (Map 20) has no maps (mesh 1's ORM map always reports "map": see
+    # test_map_wins_and_is_reported), so it exercises the plain
     # default -> override -> clear flow.
     p, io, h, *_ = env
     p.open()
+    io.layers = [2]
     click(p, h, (400.0, 300.0))
     p.dispatch_event("material-new")
     st = payload(p)["selected"]["material_data"]["finish"]
-    assert st == {"roughness": {"value": 1.0, "source": "map"},
+    assert st == {"roughness": {"value": 1.0, "source": "default"},
                   "metalness": {"value": 0.0, "source": "default"},
                   "emission": {"value": 0.0, "source": "default"}}
     assert p.dispatch_event("finish:metalness:0.35")
@@ -497,6 +500,7 @@ def test_material_override_edit_and_sources(env):
 def test_material_value_is_clamped_and_garbage_ignored(env):
     p, io, h, *_ = env
     p.open()
+    io.layers = [2]                           # no maps: the stored value shows
     click(p, h, (400.0, 300.0))
     p.dispatch_event("material-new")
     p.dispatch_event("finish:metalness:7")
@@ -508,11 +512,11 @@ def test_material_value_is_clamped_and_garbage_ignored(env):
 
 
 def test_undo_restores_the_previous_document(env):
-    # metalness, not roughness: mesh 1 has a roughness MAP (see
-    # test_map_wins_and_is_reported), which always reports "map" regardless
-    # of any stored override.
+    # mesh 2, not mesh 1: mesh 1's ORM map (see test_map_wins_and_is_reported)
+    # always reports "map" regardless of any stored override.
     p, io, h, *_ = env
     p.open()
+    io.layers = [2]
     click(p, h, (400.0, 300.0))
     p.dispatch_event("material-new")
     p.dispatch_event("finish:metalness:0.2")
@@ -524,19 +528,20 @@ def test_undo_restores_the_previous_document(env):
 
 
 def test_save_writes_the_project_file_and_revert_reloads(env):
-    # metalness: mesh 1's roughness MAP always reports "map" (its stored
-    # value never surfaces in the live state -- see test_map_wins_and_is_reported),
-    # so the round-trip-through-value check needs the unmapped channel.
+    # mesh 2: mesh 1's ORM map always reports "map" (its stored value never
+    # surfaces in the live state -- see test_map_wins_and_is_reported), so the
+    # round-trip-through-value check needs a mesh with no maps.
     p, io, h, t, tmp = env
     p.open()
+    io.layers = [2]
     click(p, h, (400.0, 300.0))
     p.dispatch_event("material-new")
     p.dispatch_event("finish:metalness:0.25")
     p.dispatch_event("save")
     path = tmp / "bridge_lighting" / f"{HASH}.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["materials"][saved["objects"]["7:redalertpanel"]["material"]] == {
-        "metalness": 0.25, "texture": "redalertpanel.tga"}
+    assert saved["materials"][saved["objects"]["11:"]["material"]] == {
+        "metalness": 0.25, "texture": "map 20.tga"}
     assert payload(p)["dirty"] is False
     p.dispatch_event("finish:metalness:0.9")
     p.dispatch_event("revert")
@@ -763,8 +768,16 @@ def test_finish_source_reports_map_material_default(env_rt):
     p.dispatch_event("material-new")
     p.dispatch_event("finish:metalness:0.8")
     fin = payload(p)["selected"]["material_data"]["finish"]
-    assert fin["roughness"]["source"] == "map"           # mesh 1 has a roughness map
+    assert fin["roughness"]["source"] == "map"           # mesh 1 has an ORM map
+    assert fin["metalness"]["source"] == "map"           # ...for both channels
+    io = env_rt[1]
+    io.layers = [2]                                      # mesh 2: no maps
+    click(p, h, (400.0, 300.0))
+    p.dispatch_event("material-new")
+    p.dispatch_event("finish:metalness:0.8")
+    fin = payload(p)["selected"]["material_data"]["finish"]
     assert fin["metalness"] == {"value": 0.8, "source": "material"}
+    assert fin["roughness"] == {"value": 1.0, "source": "default"}
 
 
 def test_every_edit_is_one_undo_step(env_rt):

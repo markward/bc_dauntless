@@ -44,8 +44,10 @@ def _stems(folder):
 
 
 def pack_folder(folder):
+    """Write `<stem>_orm.tga` for every stem without one. Every stem's sizes
+    are checked first: a mismatch raises before any file is written."""
     folder = pathlib.Path(folder)
-    written = []
+    todo = []
     for stem in _stems(folder):
         if _find(folder, stem, "_orm") is not None:
             continue
@@ -56,6 +58,9 @@ def pack_folder(folder):
         if r is not None and m is not None and r.size != m.size:
             raise ValueError(
                 f"{stem}: rough is {r.size} but metal is {m.size}")
+        todo.append((stem, r, m))
+    written = []
+    for stem, r, m in todo:
         size = (r or m).size
         white = Image.new("L", size, 255)
         if r is None:

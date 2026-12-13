@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -338,7 +339,8 @@ TextureLoadResult load_all_textures(
                 bool                                      reconstruct_z;
             };
             // The emissive siblings (task 17) are interior-only: a ship load
-            // probes only the first two (normal, ORM).
+            // probes only those before kFirstEmissiveProbe (normal, ORM).
+            constexpr std::size_t kFirstEmissiveProbe = 2;
             const SiblingMapProbe all_probes[] = {
                 {"_normal", &out.sibling_normal_for_image, /*reconstruct_z=*/true},
                 {"_orm",    &out.sibling_orm_for_image,    false},
@@ -347,7 +349,8 @@ TextureLoadResult load_all_textures(
                 {"_emissive_r", &out.sibling_emissive_r_for_image, false},
                 {"_emissive_s", &out.sibling_emissive_s_for_image, false},
             };
-            const std::size_t probe_count = ctx.interior_sibling_policy ? 6 : 2;
+            const std::size_t probe_count = ctx.interior_sibling_policy
+                ? std::size(all_probes) : kFirstEmissiveProbe;
             const auto sibling_dirs = resolved_albedo.empty()
                 ? ctx.texture_search_paths
                 : sibling_dirs_for(ctx, resolved_albedo);
@@ -390,7 +393,7 @@ TextureLoadResult load_all_textures(
                     // No sibling on disk. Most models have none.
                 }
                 if (!found) continue;
-                if (lottie && pi >= 2) {
+                if (lottie && pi >= kFirstEmissiveProbe) {
                     if (!set_aside.empty()) set_aside += ", ";
                     set_aside += map_path.filename().string();
                     continue;

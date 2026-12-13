@@ -141,11 +141,11 @@ def test_model_identity_meshes_report_maps(monkeypatch):
             return {"source": b"/x.nif", "content_hash": "ab", "meshes": [
                 {"mesh": 0, "block": 3, "name": b"floor", "node_chain": [],
                  "material": 0, "textures": [b"floor.tga"],
-                 "maps": {"roughness": True, "metalness": False, "normal": False}}]}
+                 "maps": {"roughness": True, "metalness": True, "normal": False}}]}
 
     monkeypatch.setattr(host_io, "_h", FakeHost)
     mesh = host_io.model_identity(0)["meshes"][0]
-    assert mesh["maps"] == {"roughness": True, "metalness": False, "normal": False}
+    assert mesh["maps"] == {"roughness": True, "metalness": True, "normal": False}
 
 
 # Bridge PBR (plan 2026-10-09-bridge-pbr Task 4): per-shape material

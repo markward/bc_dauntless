@@ -1010,6 +1010,8 @@ TEST_F(ModelBuildTest, LottieAtLoadSetsAsideEmissiveSiblings) {
     for (const auto& d : {stock, mod}) fs::create_directories(d);
     write_tga_at(mod / "hull_ID.tga");
     write_text(mod / "hull_ID.json");
+    // The ORM map is not an emissive sibling: a Lottie panel keeps it.
+    write_tga_at(mod / "hull_ID_orm.tga");
     for (const char* n : {"hull_ID_emissive.tga", "hull_ID_emissive_y.tga",
                           "hull_ID_emissive_r.tga", "hull_ID_emissive_s.tga"})
         write_tga_at(mod / n);
@@ -1017,13 +1019,15 @@ TEST_F(ModelBuildTest, LottieAtLoadSetsAsideEmissiveSiblings) {
                                              interior_mod_ctx(make_ctx(), mod, stock));
     using S = assets::Material::StageSlot;
     const auto& st = model.materials[0].stages;
+    EXPECT_GE(st[static_cast<size_t>(S::Orm)].texture_index, 0);
     EXPECT_EQ(st[static_cast<size_t>(S::Emissive)].texture_index, -1);
     EXPECT_EQ(st[static_cast<size_t>(S::EmissiveYellow)].texture_index, -1);
     EXPECT_EQ(st[static_cast<size_t>(S::EmissiveRed)].texture_index, -1);
     EXPECT_EQ(st[static_cast<size_t>(S::EmissiveSpecial)].texture_index, -1);
     EXPECT_EQ(model.panel_sources.size(), 1u);
-    // Set aside means never decoded: only the albedo is a texture.
-    EXPECT_EQ(model.textures.size(), 1u);
+    // Set aside means never decoded: only the albedo and the ORM map are
+    // textures.
+    EXPECT_EQ(model.textures.size(), 2u);
 }
 
 TEST_F(ModelBuildTest, EmissiveSiblingsStayWithoutLottie) {
