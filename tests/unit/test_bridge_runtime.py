@@ -861,22 +861,32 @@ def test_a_failing_replan_push_is_not_retried_every_tick(proj, monkeypatch):
     assert logged.count("bridge runtime push") == 1
 
 
-def test_spike_a_projecting_spot_is_pushed_after_the_spots(proj):
+def _projecting_doc():
     d = ld.empty_doc("x")
     ld.object_entry(d, 3, "floor")["lights"] = [
         {"position": [0, 0, 9], "direction": [0, 0, -1], "project": True, "project_soft": 0.5,
          "project_roll": -45}]
+    return d
+
+
+def test_a_projecting_spot_travels_with_the_spots_in_one_call(proj):
+    d = _projecting_doc()
     lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
     io = FakeIO()
     rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
     rt.attach("iid")
-    assert last(io, "set_bridge_spot_projections") == (
-        "set_bridge_spot_projections", "iid", [(0, 0, 0.5, -45)])
-    order = names(io)
-    assert (len(order) - 1 - order[::-1].index("set_bridge_spots")
-            < order.index("set_bridge_spot_projections"))
-    # Nothing projecting: the call is never made.
+    call = last(io, "set_bridge_spots")
+    assert len(call[1]) == 1                       # the one spot row...
+    assert call[2:] == ("iid", [(0, 0, 0.5, -45)])  # ...and its projection, together
+    assert "set_bridge_spot_projections" not in names(io)   # no second call
+
+
+def test_spots_without_a_projection_are_pushed_as_plain_rows(proj):
+    d = _projecting_doc()
     d["objects"]["3:floor"]["lights"][0].pop("project")
-    io.calls.clear()
-    rt.push(d)
-    assert "set_bridge_spot_projections" not in names(io)
+    lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    call = last(io, "set_bridge_spots")
+    assert len(call) == 2 and len(call[1]) == 1    # (name, rows): no extra argument

@@ -139,11 +139,13 @@ RestAttribution attribute_rest_point(
 std::vector<std::array<glm::vec3, 3>> mesh_triangles_linear(
     const assets::Model& model, const glm::mat3& linear, int mesh);
 
-/// SPIKE (spot texture projection): one mesh's UV bounding box and the
-/// area-weighted directions of increasing U and V across its rest-pose
-/// triangles, through `linear` (instance-relative directions; zero when the
-/// mesh has no usable UVs). `valid` false for an unknown mesh or one with no
-/// CPU data.
+/// For a projecting bridge spot (spec
+/// 2026-12-14-bridge-spot-texture-projection): one mesh's UV bounding box
+/// and the area-weighted directions of increasing U and V across its
+/// rest-pose triangles, through `linear` (instance-relative directions; zero
+/// when the mesh has no usable UVs). A box with no area in U or V (a mesh
+/// authored without UVs) is given as the whole texture, 0..1. `valid` false
+/// for an unknown mesh or one with no CPU data.
 struct MeshUvFrame {
     bool      valid = false;
     glm::vec2 uv_min{0.0f};

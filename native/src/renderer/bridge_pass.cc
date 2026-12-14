@@ -436,12 +436,15 @@ void BridgePass::render(const scenegraph::World& world,
         spot_rad[i] = capture_light_radiance(sp, cap_state, cap_layer);
         spot_params[i] = glm::vec4(sp.cos_inner, sp.cos_outer, sp.range, 0.0f);
     }
-    // SPIKE (spot texture projection): the first kBridgeMaxSpotProjections
-    // projecting spots get a slot (spot_params.w = slot + 1): the mesh's Base
-    // texture (the current flipbook frame, or a Lottie panel's live image),
-    // and an image frame perpendicular to the axis whose right / up follow
-    // the world directions of increasing U / V on the mesh, pre-divided by
-    // tan(outer half-angle) so the cone's edge is the UV box's half-size.
+    // Texture projection (spec 2026-12-14-bridge-spot-texture-projection):
+    // the first kBridgeMaxSpotProjections projecting spots get a slot
+    // (spot_params.w = slot + 1): the mesh's Base texture (the current
+    // flipbook frame, or a Lottie panel's live image), and an image frame
+    // perpendicular to the axis whose right / up follow the world directions
+    // of increasing U / V on the mesh, pre-divided by tan(outer half-angle)
+    // so the cone's edge is the UV box's half-size. A spot whose mesh,
+    // material or texture is missing, and any past the last slot, lights
+    // plain. PBR path only: the legacy shading never runs the spots.
     int proj_count = 0;
     GLuint proj_tex[kBridgeMaxSpotProjections] = {};
     glm::vec3 proj_r[kBridgeMaxSpotProjections];
@@ -463,11 +466,19 @@ void BridgePass::render(const scenegraph::World& world,
             const int ti = assets::animated_base_texture(*pm, pmat, wall_time_);
             if (ti < 0 || ti >= static_cast<int>(pm->textures.size())) continue;
             const assets::Texture& tex = pm->textures[static_cast<std::size_t>(ti)];
+            // The softness picks a mip level, so it needs the size of the
+            // texture actually bound: a live panel image has its own.
             GLuint id = tex.id();
-            if (pmat.panel_index >= 0)
-                if (GLuint live = panels_.live_texture(spot_project_model_, *pm,
-                                                       pmat.panel_index))
-                    id = live;
+            std::uint32_t tex_w = tex.width(), tex_h = tex.height();
+            if (pmat.panel_index >= 0) {
+                const BridgePanels::LiveImage live =
+                    panels_.live_image(spot_project_model_, *pm, pmat.panel_index);
+                if (live.tex != 0) {
+                    id = live.tex;
+                    tex_w = live.width;
+                    tex_h = live.height;
+                }
+            }
             if (id == 0) continue;
             const glm::vec3 a = sp.direction;
             auto perp = [&](glm::vec3 x) { return x - glm::dot(x, a) * a; };
@@ -504,9 +515,7 @@ void BridgePass::render(const scenegraph::World& world,
             proj_r[k] = r * inv_tan;
             proj_u[k] = u * inv_tan;
             proj_uv[k] = glm::vec4(sp.project_uv_min, sp.project_uv_max - sp.project_uv_min);
-            const float levels = std::log2(static_cast<float>(
-                std::max<std::uint32_t>({tex.width(), tex.height(), 1u})));
-            proj_lod[k] = sp.project_soft * std::max(levels - 1.0f, 0.0f);
+            proj_lod[k] = spot_projection_lod(sp.project_soft, tex_w, tex_h);
             spot_params[i].w = static_cast<float>(k + 1);
         }
     }
@@ -603,7 +612,8 @@ void BridgePass::render(const scenegraph::World& world,
             s.set_vec3_array("u_spot_radiance", spot_rad, spot_count);
             s.set_vec4_array("u_spot_params", spot_params, spot_count);
         }
-        // SPIKE: the projection samplers keep their own units on every use.
+        // The projection samplers keep their own units on every use, bound
+        // or not (see u_probes above).
         s.set_int("u_spot_proj_tex0", kBridgeSpotProjUnit0 + 0);
         s.set_int("u_spot_proj_tex1", kBridgeSpotProjUnit0 + 1);
         s.set_int("u_spot_proj_tex2", kBridgeSpotProjUnit0 + 2);
@@ -634,8 +644,8 @@ void BridgePass::render(const scenegraph::World& world,
     std::optional<ScopedFrameTimer> sub_scope;
     if (time_main) sub_scope.emplace(frame_timer(), "bridge.shell");
 
-    // SPIKE: the projected textures, bound once for both sub-passes (a slot
-    // not in use holds the white fallback, never read).
+    // The projected textures, bound once for both sub-passes (a slot not in
+    // use holds the white fallback, never read).
     {
         const GLuint white_proj = ensure_white_texture();
         for (int k = 0; k < kBridgeMaxSpotProjections; ++k) {
@@ -912,7 +922,7 @@ void BridgePass::render(const scenegraph::World& world,
         glActiveTexture(unit);
         glBindTexture(GL_TEXTURE_2D, 0);
     }
-    for (int k = 0; k < kBridgeMaxSpotProjections; ++k) {   // SPIKE: projections
+    for (int k = 0; k < kBridgeMaxSpotProjections; ++k) {   // the projected textures
         glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + kBridgeSpotProjUnit0 + k));
         glBindTexture(GL_TEXTURE_2D, 0);
     }
@@ -987,7 +997,7 @@ std::uint64_t BridgePass::probe_signature(int probe) const {
     for (const auto& sp : spots_) {
         h.add(sp.position); h.add(sp.direction);
         h.add(sp.cos_inner); h.add(sp.cos_outer); h.add(sp.range);
-        // SPIKE: the projected image is part of what a capture sees.
+        // The projected image is part of what a capture sees.
         h.add(sp.project_mesh);
         if (sp.project_mesh >= 0) {
             h.add(sp.project_soft);
@@ -1083,41 +1093,52 @@ void BridgePass::clear_material_overrides() {
     overrides_model_ = 0;
 }
 
-std::size_t BridgePass::set_spots(std::vector<BridgeSpot> spots) {
+std::size_t BridgePass::set_spots(std::vector<BridgeSpot> spots,
+                                  unsigned long long project_model) {
     const std::size_t cap = static_cast<std::size_t>(kBridgeMaxSpots);
     const std::size_t dropped = spots.size() > cap ? spots.size() - cap : 0;
     if (dropped > 0) spots.resize(cap);
+    bool projects = false;
     for (auto& sp : spots) {
         const float len = glm::length(sp.direction);
         sp.direction = (std::isfinite(len) && len > 1e-6f)
             ? sp.direction / len : glm::vec3(0.0f, 0.0f, -1.0f);
         sp.cos_outer = std::min(sp.cos_outer, sp.cos_inner);
         freeze_capture_colour(sp);
+        // The projection: the ranges the lighting document accepts; anything
+        // unusable makes the spot a plain one (never a NaN in the shader).
+        const auto finite2 = [](glm::vec2 v) { return std::isfinite(v.x) && std::isfinite(v.y); };
+        const auto finite3 = [](glm::vec3 v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        };
+        if (sp.project_mesh >= 0 &&
+            (project_model == 0 || !std::isfinite(sp.project_soft) ||
+             !std::isfinite(sp.project_roll) || !finite2(sp.project_uv_min) ||
+             !finite2(sp.project_uv_max) || !finite3(sp.project_u) ||
+             !finite3(sp.project_v)))
+            sp.project_mesh = -1;
+        if (sp.project_mesh < 0) {
+            // One stored form for "plain", whatever came with it.
+            const BridgeSpot plain;
+            sp.project_mesh = -1;
+            sp.project_soft = plain.project_soft;
+            sp.project_uv_min = plain.project_uv_min;
+            sp.project_uv_max = plain.project_uv_max;
+            sp.project_u = plain.project_u;
+            sp.project_v = plain.project_v;
+            sp.project_roll = plain.project_roll;
+        } else {
+            sp.project_soft = std::clamp(sp.project_soft, 0.0f, 1.0f);
+            sp.project_roll = std::clamp(sp.project_roll, -90.0f, 90.0f);
+            projects = true;
+        }
     }
     // The probes hold the room lit by the spots' diffuse; the SANITISED list
     // is what probe_signature reads, so an alert change that re-pushes the
     // same list queues nothing.
     spots_ = std::move(spots);
+    spot_project_model_ = projects ? project_model : 0;
     return dropped;
-}
-
-void BridgePass::set_spot_projections(unsigned long long model_handle,
-                                      const std::vector<BridgeSpotProjection>& rows) {
-    for (auto& sp : spots_) sp.project_mesh = -1;
-    bool any = false;
-    for (const auto& r : rows) {
-        if (r.spot < 0 || r.spot >= static_cast<int>(spots_.size()) || r.mesh < 0) continue;
-        BridgeSpot& sp = spots_[static_cast<std::size_t>(r.spot)];
-        sp.project_mesh = r.mesh;
-        sp.project_soft = std::isfinite(r.soft) ? std::clamp(r.soft, 0.0f, 1.0f) : 0.3f;
-        sp.project_uv_min = r.uv_min;
-        sp.project_uv_max = r.uv_max;
-        sp.project_u = r.u;
-        sp.project_v = r.v;
-        sp.project_roll = std::isfinite(r.roll) ? std::clamp(r.roll, -180.0f, 180.0f) : 0.0f;
-        any = true;
-    }
-    spot_project_model_ = any ? model_handle : 0;
 }
 
 void BridgePass::set_spot_radiance(const std::vector<glm::vec3>& radiance) {
@@ -1234,6 +1255,7 @@ bool BridgePass::sync_probe_storage() {
 
 void BridgePass::swap_inputs(ProbeInputs& in) {
     std::swap(spots_, in.spots);
+    std::swap(spot_project_model_, in.spot_project_model);
     std::swap(area_lights_, in.areas);
     std::swap(glow_capture_model_, in.glow_capture_model);
     std::swap(glow_captures_, in.glow_captures);
@@ -1248,7 +1270,7 @@ void BridgePass::swap_inputs(ProbeInputs& in) {
 void BridgePass::begin_probe(int probe) {
     snapshot_ = ProbeInputs{spots_, area_lights_, glow_capture_model_, glow_captures_,
                             overrides_model_, overrides_, scales_, layer_states_,
-                            probe_origin_, capture_ambient_};
+                            probe_origin_, capture_ambient_, spot_project_model_};
     snapshot_sig_ = probe_signature(probe);
     probes_.begin(probe);
 }

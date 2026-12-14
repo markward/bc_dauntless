@@ -2158,7 +2158,8 @@ TEST_F(BridgePbrFrame, JoinedStripHalvesMatchOneStripAtTheJoint) {
     EXPECT_GT(unjoined, joined + 0.01f);                  // the doubling this guards against
 }
 
-// ── SPIKE: a spot projects its surface's texture ───────────────────────────
+// ── A spot projects its surface's texture ──────────────────────────────────
+// Spec 2026-12-14-bridge-spot-texture-projection.
 namespace {
 
 // A 2x2 RGBA8 texture, NEAREST: (u<.5, v<.5) red, (u>.5, v<.5) green,
@@ -2178,13 +2179,16 @@ assets::Texture quadrant_2x2() {
 
 // Grey floor (mesh 0) and a "lamp" quad on the wall x = 0 (mesh 1): y in
 // [-50, 50] -> U 0..1, z in [10, 110] -> V 0..1, textured with `lamp`.
-std::unique_ptr<assets::Model> make_lamp_room(assets::Texture lamp) {
+// with_uvs false: every uv of the lamp is 0 (a mesh authored without UVs).
+std::unique_ptr<assets::Model> make_lamp_room(assets::Texture lamp, bool with_uvs = true) {
     auto m = make_two_mesh_corner({0.6f, 0.6f, 0.6f}, {0.0f, 0.0f, 0.0f});
     const glm::vec3 c[4] = {{0, -50, 10}, {0, 50, 10}, {0, 50, 110}, {0, -50, 110}};
     assets::MeshCpu cpu;
     append_quad(cpu, c, {1, 0, 0}, glm::ivec2(-1));
     for (auto& v : cpu.vertices)
-        v.uv = {(v.position.y + 50.0f) / 100.0f, (v.position.z - 10.0f) / 100.0f};
+        v.uv = with_uvs ? glm::vec2((v.position.y + 50.0f) / 100.0f,
+                                    (v.position.z - 10.0f) / 100.0f)
+                        : glm::vec2(0.0f);
     cpu.material_index = 1;
     cpu.node_index = 0;
     m->meshes[1] = assets::upload_mesh(cpu);
@@ -2193,26 +2197,39 @@ std::unique_ptr<assets::Model> make_lamp_room(assets::Texture lamp) {
     return m;
 }
 
+bool finite3(glm::vec3 v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
 }  // namespace
 
 class BridgeSpotProjectionFrame : public BridgePbrFrame {
 protected:
     const glm::vec3 spot_pos_{1.0f, 0.0f, 60.0f};
+    const glm::vec3 centre_{25.0f, 0.0f, 0.0f};   // where the beam meets the floor
     renderer::BridgeSpot spot() const {
-        return {spot_pos_, glm::normalize(glm::vec3(25.0f, 0.0f, 0.0f) - spot_pos_),
+        return {spot_pos_, glm::normalize(centre_ - spot_pos_),
                 std::cos(glm::radians(20.0f)), std::cos(glm::radians(30.0f)),
                 300.0f, glm::vec3(4000.0f)};
     }
-    void project(float soft = 0.0f, float roll = 0.0f) {
+    /// spot(), projecting the lamp (mesh 1) with the frame the binding
+    /// would resolve for it.
+    renderer::BridgeSpot projecting(float soft = 0.0f, float roll = 0.0f) const {
         const renderer::MeshUvFrame f =
             renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 1);
-        ASSERT_TRUE(f.valid);
-        EXPECT_NEAR(f.uv_min.x, 0.0f, 1e-5f);
-        EXPECT_NEAR(f.uv_max.y, 1.0f, 1e-5f);
-        EXPECT_GT(f.u_dir.y, 0.99f);     // U runs along world +y on the lamp
-        EXPECT_GT(f.v_dir.z, 0.99f);     // V runs along world +z
-        pass->set_spot_projections(handle(), {{0, 1, soft, f.uv_min, f.uv_max,
-                                               f.u_dir, f.v_dir, roll}});
+        EXPECT_TRUE(f.valid);
+        renderer::BridgeSpot sp = spot();
+        sp.project_mesh = 1;
+        sp.project_soft = soft;
+        sp.project_roll = roll;
+        sp.project_uv_min = f.uv_min;
+        sp.project_uv_max = f.uv_max;
+        sp.project_u = f.u_dir;
+        sp.project_v = f.v_dir;
+        return sp;
+    }
+    void project(float soft = 0.0f, float roll = 0.0f) {
+        pass->set_spots({projecting(soft, roll)}, handle());
     }
     glm::vec3 at(glm::vec3 floor_point) {
         sample_ = floor_point;
@@ -2220,7 +2237,22 @@ protected:
         dark.ambient = {0.0f, 0.0f, 0.0f};
         return render_floor_with(dark);
     }
+    void expect_same(glm::vec3 a, glm::vec3 b) {
+        for (int i = 0; i < 3; ++i) EXPECT_EQ(a[i], b[i]) << i;
+    }
 };
+
+TEST_F(BridgeSpotProjectionFrame, TheLampsUvFrameFollowsItsSurface) {
+    model = make_lamp_room(quadrant_2x2());
+    const renderer::MeshUvFrame f = renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 1);
+    ASSERT_TRUE(f.valid);
+    EXPECT_NEAR(f.uv_min.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(f.uv_max.y, 1.0f, 1e-5f);
+    EXPECT_GT(f.u_dir.y, 0.99f);     // U runs along world +y on the lamp
+    EXPECT_GT(f.v_dir.z, 0.99f);     // V runs along world +z
+    EXPECT_FALSE(renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 7).valid);
+    EXPECT_FALSE(renderer::mesh_uv_frame(*model, glm::mat3(1.0f), -1).valid);
+}
 
 // Each quadrant of the lamp's texture lands on the floor the same way up as
 // it sits on the lamp: more U toward world +y, more V further from the wall
@@ -2243,53 +2275,128 @@ TEST_F(BridgeSpotProjectionFrame, EachTextureQuadrantLandsWhereTheSurfaceShowsIt
     EXPECT_GT(white.r, 0.05f);
     EXPECT_NEAR(white.r, white.g, 1e-3f);
     EXPECT_NEAR(white.r, white.b, 1e-3f);
-    // Setting the spots again drops the option: today's frame exactly.
+    // A plain list replaces it: the frame without the option, exactly.
     pass->set_spots({spot()});
-    const glm::vec3 again = at({17.0f, -10.0f, 0.0f});
-    for (int i = 0; i < 3; ++i) EXPECT_EQ(again[i], plain[i]) << i;
+    expect_same(at({17.0f, -10.0f, 0.0f}), plain);
 }
 
 // A black texture blocks the light; a white one changes nothing.
 TEST_F(BridgeSpotProjectionFrame, BlackBlocksAndWhitePasses) {
     model = make_lamp_room(solid_1x1({1, 1, 1, 1}));
     pass->set_spots({spot()});
-    const glm::vec3 plain = at({25.0f, 0.0f, 0.0f});
+    const glm::vec3 plain = at(centre_);
     project(0.3f);
-    const glm::vec3 white = at({25.0f, 0.0f, 0.0f});
+    const glm::vec3 white = at(centre_);
     for (int i = 0; i < 3; ++i) EXPECT_NEAR(white[i], plain[i], 1e-4f) << i;
     model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
-    pass->set_spots({spot()});
     project(0.3f);
-    const glm::vec3 black = at({25.0f, 0.0f, 0.0f});
+    const glm::vec3 black = at(centre_);
     EXPECT_LT(black.r, 1e-3f);
     ASSERT_GT(plain.r, 0.05f);
 }
 
 // The option is a probe-signature input: turning it on queues a recapture,
-// and the capture itself shows the projected (here: blocked) light.
-TEST_F(BridgeSpotProjectionFrame, TheOptionRecapturesTheProbes) {
+// and the capture itself shows the projected (here: blocked) light. Pushing
+// the same list again queues nothing.
+TEST_F(BridgeSpotProjectionFrame, TheOptionRecapturesTheProbesOnce) {
     model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
     pass->set_spots({spot()});
     pass->request_probe_capture();
-    at({25.0f, 0.0f, 0.0f});
+    at(centre_);
     ASSERT_TRUE(pass->probes_settled());
     project();
     EXPECT_FALSE(pass->probes_settled());
-    at({25.0f, 0.0f, 0.0f});
+    at(centre_);
+    EXPECT_TRUE(pass->probes_settled());
+    project();
     EXPECT_TRUE(pass->probes_settled());
 }
 
-// Five projecting spots: the first four project, and the draw stays clean.
+// Every projection input moves the signature (so any change recaptures).
+TEST_F(BridgeSpotProjectionFrame, EveryProjectionInputIsInTheProbeSignature) {
+    model = make_lamp_room(quadrant_2x2());
+    const renderer::BridgeSpot base = projecting(0.25f, 10.0f);
+    pass->set_spots({base}, handle());
+    const std::uint64_t sig = pass->probe_signature(0);
+    auto differs = [&](renderer::BridgeSpot sp, unsigned long long h, const char* what) {
+        pass->set_spots({sp}, h);
+        EXPECT_NE(pass->probe_signature(0), sig) << what;
+    };
+    renderer::BridgeSpot sp = base;
+    sp.project_mesh = 0;                 differs(sp, handle(), "mesh");
+    sp = base; sp.project_soft = 0.5f;   differs(sp, handle(), "soft");
+    sp = base; sp.project_roll = 20.0f;  differs(sp, handle(), "roll");
+    sp = base; sp.project_uv_min.x = 0.25f; differs(sp, handle(), "uv min x");
+    sp = base; sp.project_uv_min.y = 0.25f; differs(sp, handle(), "uv min y");
+    sp = base; sp.project_uv_max.x = 0.75f; differs(sp, handle(), "uv max x");
+    sp = base; sp.project_uv_max.y = 0.75f; differs(sp, handle(), "uv max y");
+    sp = base; sp.project_u = {0, 0, 1};  differs(sp, handle(), "u axis");
+    sp = base; sp.project_v = {0, 1, 0};  differs(sp, handle(), "v axis");
+    differs(base, handle() + 8, "model (the texture's identity)");
+    differs(spot(), handle(), "off");
+    pass->set_spots({base}, handle());
+    EXPECT_EQ(pass->probe_signature(0), sig);
+}
+
+// Roll and softness are held to the ranges the lighting document accepts.
+TEST_F(BridgeSpotProjectionFrame, RollAndSoftnessAreClamped) {
+    model = make_lamp_room(quadrant_2x2());
+    auto sig = [&](float soft, float roll) {
+        project(soft, roll);
+        return pass->probe_signature(0);
+    };
+    EXPECT_EQ(sig(0.0f, 400.0f), sig(0.0f, 90.0f));
+    EXPECT_EQ(sig(0.0f, -400.0f), sig(0.0f, -90.0f));
+    EXPECT_NE(sig(0.0f, 90.0f), sig(0.0f, -90.0f));
+    EXPECT_EQ(sig(7.0f, 0.0f), sig(1.0f, 0.0f));
+    EXPECT_EQ(sig(-3.0f, 0.0f), sig(0.0f, 0.0f));
+    // ...and in the frame: a roll past the range draws as the range's end.
+    project(0.0f, 90.0f);
+    const glm::vec3 quarter = at({17.0f, -10.0f, 0.0f});
+    project(0.0f, 135.0f);
+    expect_same(at({17.0f, -10.0f, 0.0f}), quarter);
+}
+
+// A projection that cannot be used leaves an ordinary spot: never a NaN.
+TEST_F(BridgeSpotProjectionFrame, AnUnusableProjectionLightsPlain) {
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    pass->set_spots({spot()});
+    const glm::vec3 plain = at(centre_);
+    ASSERT_GT(plain.r, 0.05f);
+    const std::uint64_t plain_sig = pass->probe_signature(0);   // after a draw: the room's box is known
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    auto expect_plain = [&](renderer::BridgeSpot sp, unsigned long long h, const char* what) {
+        pass->set_spots({sp}, h);
+        EXPECT_EQ(pass->probe_signature(0), plain_sig) << what;
+        const glm::vec3 c = at(centre_);
+        for (int i = 0; i < 3; ++i) EXPECT_EQ(c[i], plain[i]) << what << " " << i;
+    };
+    renderer::BridgeSpot sp = projecting();
+    expect_plain(sp, 0, "no model");
+    sp.project_roll = nan;      expect_plain(sp, handle(), "roll nan");
+    sp = projecting(); sp.project_soft = inf;    expect_plain(sp, handle(), "soft inf");
+    sp = projecting(); sp.project_uv_max.x = nan; expect_plain(sp, handle(), "uv nan");
+    sp = projecting(); sp.project_u.y = nan;      expect_plain(sp, handle(), "u nan");
+    sp = projecting(); sp.project_v.z = inf;      expect_plain(sp, handle(), "v inf");
+    // A mesh the model does not have, or a model that is gone: plain light.
+    sp = projecting(); sp.project_mesh = 99;
+    pass->set_spots({sp}, handle());
+    expect_same(at(centre_), plain);
+    pass->set_spots({projecting()}, handle() + 8);     // lookup() finds nothing
+    expect_same(at(centre_), plain);
+}
+
+// Five projecting spots: the first four project, the fifth lights plain, and
+// the draw stays clean.
 TEST_F(BridgeSpotProjectionFrame, OnlyFourSpotsProject) {
     model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
-    pass->set_spots({spot(), spot(), spot(), spot(), spot()});
-    const renderer::MeshUvFrame f = renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 1);
-    std::vector<renderer::BridgeSpotProjection> rows;
-    for (int i = 0; i < 5; ++i) rows.push_back({i, 1, 0.0f, f.uv_min, f.uv_max, f.u_dir, f.v_dir});
-    pass->set_spot_projections(handle(), rows);
-    const glm::vec3 five = at({25.0f, 0.0f, 0.0f});
+    const renderer::BridgeSpot sp = projecting();
+    pass->set_spots({sp, sp, sp, sp, sp}, handle());
+    const glm::vec3 five = at(centre_);
     pass->set_spots({spot()});
-    const glm::vec3 one_plain = at({25.0f, 0.0f, 0.0f});
+    const glm::vec3 one_plain = at(centre_);
+    ASSERT_GT(one_plain.r, 0.05f);
     // Four blocked by the black texture, the fifth lights plain.
     for (int i = 0; i < 3; ++i) EXPECT_NEAR(five[i], one_plain[i], 1e-4f) << i;
 }
@@ -2299,19 +2406,157 @@ TEST_F(BridgeSpotProjectionFrame, OnlyFourSpotsProject) {
 // Roll 0 is the frame without the field.
 TEST_F(BridgeSpotProjectionFrame, RollTurnsThePictureAboutTheBeam) {
     model = make_lamp_room(quadrant_2x2());
-    pass->set_spots({spot()});
     const glm::vec3 pts[4] = {{17.0f, -10.0f, 0.0f}, {17.0f, 10.0f, 0.0f},
                               {33.0f, -10.0f, 0.0f}, {33.0f, 10.0f, 0.0f}};
-    project();
+    renderer::BridgeSpot unset = projecting();
+    pass->set_spots({unset}, handle());                       // roll left at its default
     glm::vec3 unrolled[4];
     for (int i = 0; i < 4; ++i) unrolled[i] = at(pts[i]);     // red, green, blue, white
     project(0.0f, 0.0f);
-    for (int i = 0; i < 4; ++i)
-        for (int ch = 0; ch < 3; ++ch) EXPECT_EQ(at(pts[i])[ch], unrolled[i][ch]) << i;
+    for (int i = 0; i < 4; ++i) expect_same(at(pts[i]), unrolled[i]);
     project(0.0f, 90.0f);
     const glm::vec3 a = at(pts[0]), b = at(pts[1]), c = at(pts[2]), d = at(pts[3]);
     EXPECT_GT(a.b, 0.05f); EXPECT_LT(a.r, 1e-3f); EXPECT_LT(a.g, 1e-3f);   // was red: now blue
     EXPECT_GT(b.r, 0.05f); EXPECT_LT(b.g, 1e-3f); EXPECT_LT(b.b, 1e-3f);   // was green: now red
     EXPECT_GT(c.r, 0.05f); EXPECT_NEAR(c.r, c.g, 1e-3f); EXPECT_NEAR(c.r, c.b, 1e-3f);  // white
     EXPECT_GT(d.g, 0.05f); EXPECT_LT(d.r, 1e-3f); EXPECT_LT(d.b, 1e-3f);   // was white: now green
+}
+
+// A mesh authored without UVs projects the whole texture through a stable
+// frame: with a flat texture that is a uniform tint, never black or NaN.
+TEST_F(BridgeSpotProjectionFrame, AMeshWithoutUvsTintsTheLight) {
+    model = make_lamp_room(solid_1x1({1.0f, 0.5f, 0.0f, 1.0f}), /*with_uvs=*/false);
+    const renderer::MeshUvFrame f = renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 1);
+    ASSERT_TRUE(f.valid);
+    EXPECT_EQ(f.uv_min, glm::vec2(0.0f));
+    EXPECT_EQ(f.uv_max, glm::vec2(1.0f));
+    EXPECT_EQ(f.u_dir, glm::vec3(0.0f));
+    EXPECT_EQ(f.v_dir, glm::vec3(0.0f));
+    pass->set_spots({spot()});
+    const glm::vec3 plain = at(centre_);
+    project(0.5f);
+    const glm::vec3 tinted = at(centre_);
+    ASSERT_TRUE(finite3(tinted));
+    EXPECT_NEAR(tinted.r, plain.r, 1e-3f);       // red passes whole
+    EXPECT_GT(tinted.g, 0.02f);                  // green in part
+    EXPECT_LT(tinted.g, plain.g - 0.02f);
+    EXPECT_LT(tinted.b, 1e-3f);                  // blue not at all
+}
+
+// A zero-area UV box (handed in directly) is one texel for the whole cone.
+TEST_F(BridgeSpotProjectionFrame, AZeroAreaUvBoxIsAUniformTint) {
+    model = make_lamp_room(quadrant_2x2());
+    renderer::BridgeSpot sp = projecting();
+    sp.project_uv_min = sp.project_uv_max = {0.75f, 0.25f};   // the green texel
+    pass->set_spots({sp}, handle());
+    for (glm::vec3 pt : {glm::vec3{17.0f, -10.0f, 0.0f}, glm::vec3{33.0f, 10.0f, 0.0f}}) {
+        const glm::vec3 c = at(pt);
+        ASSERT_TRUE(finite3(c));
+        EXPECT_GT(c.g, 0.05f);
+        EXPECT_LT(c.r, 1e-3f);
+        EXPECT_LT(c.b, 1e-3f);
+    }
+}
+
+// The cone's extremes (a needle, a half-space, an axis along the surface)
+// and a degenerate U/V frame never put a NaN in the frame.
+TEST_F(BridgeSpotProjectionFrame, ExtremeConesAndFramesStayFinite) {
+    model = make_lamp_room(quadrant_2x2());
+    const glm::vec3 pts[3] = {centre_, {17.0f, -10.0f, 0.0f}, {120.0f, 40.0f, 0.0f}};
+    auto check = [&](renderer::BridgeSpot sp, const char* what) {
+        pass->set_spots({sp}, handle());
+        for (glm::vec3 pt : pts) {
+            const glm::vec3 c = at(pt);
+            EXPECT_TRUE(finite3(c)) << what;
+            EXPECT_GE(std::min({c.r, c.g, c.b}), 0.0f) << what;
+        }
+    };
+    renderer::BridgeSpot sp = projecting();
+    sp.cos_inner = sp.cos_outer = 1.0f;          check(sp, "outer 0 degrees");
+    sp = projecting(); sp.cos_inner = 0.5f; sp.cos_outer = 0.0f;   check(sp, "outer 90 degrees");
+    sp = projecting(); sp.cos_inner = 0.0f; sp.cos_outer = -1.0f;  check(sp, "outer 180 degrees");
+    sp = projecting(); sp.direction = {1.0f, 0.0f, 0.0f};          check(sp, "axis along the floor");
+    sp = projecting(); sp.project_u = sp.project_v = sp.direction; check(sp, "U and V along the axis");
+    sp = projecting(); sp.project_v = sp.project_u;                check(sp, "U parallel to V");
+    sp = projecting(); sp.project_u = glm::vec3(0.0f);             check(sp, "no U");
+    sp = projecting(); sp.direction = {0.0f, 0.0f, -1.0f};
+    sp.project_u = sp.project_v = glm::vec3(0.0f);                 check(sp, "no frame, axis down");
+}
+
+// The projected textures' units are the pass's own: nothing stays bound on
+// them, and the passes that never run the spots draw as they did.
+TEST_F(BridgeSpotProjectionFrame, TheProjectionUnitsDoNotLeak) {
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    officer = make_green_officer();              // the skinned sub-pass shares the program state
+    project();
+    // Units other passes keep textures on across frames (the hull-decal
+    // masks 8..11, whose "fallback is bound" cache the opaque pass trusts;
+    // the planet atlas 12; the rock-puff hash 13) must come back untouched.
+    const assets::Texture sentinel = solid_1x1({1, 0, 1, 1});
+    for (int unit = 8; unit <= 13; ++unit) {
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
+        glBindTexture(GL_TEXTURE_2D, sentinel.id());
+    }
+    glActiveTexture(GL_TEXTURE0);
+    GLint max_units = 0;
+    glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &max_units);
+    ASSERT_LE(renderer::kBridgeSpotProjUnit0 + renderer::kBridgeMaxSpotProjections, max_units);
+    at(centre_);                                 // render_impl checks glGetError
+    for (int unit = 8; unit <= 13; ++unit) {
+        if (unit == 9 || unit == 10) continue;   // the bridge pass's own BRDF LUT / emissive units
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
+        GLint bound = -1;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+        EXPECT_EQ(static_cast<GLuint>(bound), sentinel.id()) << unit;
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    for (int k = 0; k < renderer::kBridgeMaxSpotProjections; ++k) {
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + renderer::kBridgeSpotProjUnit0 + k));
+        GLint bound = -1;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+        EXPECT_EQ(bound, 0) << k;
+    }
+    glActiveTexture(GL_TEXTURE0);
+}
+
+// Comm sets and the legacy (non-PBR) path never light from the spots, so a
+// projecting spot changes nothing there.
+TEST_F(BridgeSpotProjectionFrame, CommSetsAndTheLegacyPathIgnoreAProjectingSpot) {
+    model = make_lamp_room(solid_1x1({1, 1, 1, 1}));
+    sample_ = centre_;
+    pass->set_spots({});
+    const glm::vec3 comm = render_as_comm_set();
+    pass->set_pbr_enabled(false);
+    const glm::vec3 legacy = render_floor();
+    pass->set_pbr_enabled(true);
+    project();
+    expect_same(render_as_comm_set(), comm);
+    pass->set_pbr_enabled(false);
+    expect_same(render_floor(), legacy);
+}
+
+// clear_spots drops the projection with the spots.
+TEST_F(BridgeSpotProjectionFrame, ClearingTheSpotsClearsTheProjection) {
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    at(centre_);                                 // a draw: the room's box is known
+    const std::uint64_t empty_sig = pass->probe_signature(0);
+    project();
+    pass->clear_spots();
+    EXPECT_EQ(pass->probe_signature(0), empty_sig);
+    pass->set_spots({spot()});
+    const glm::vec3 plain = at(centre_);
+    EXPECT_GT(plain.r, 0.05f);                   // not blocked by the old black slide
+}
+
+// The blur level comes from the size of the texture that is bound.
+TEST(BridgeSpotProjectionLod, FollowsTheBoundTexturesSize) {
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(0.5f, 256, 256), 3.5f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(1.0f, 1024, 64), 9.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(0.5f, 1024, 1024),
+                    renderer::spot_projection_lod(0.5f, 256, 256) + 1.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(0.0f, 512, 512), 0.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(1.0f, 1, 1), 0.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(1.0f, 2, 2), 0.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(1.0f, 0, 0), 0.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(9.0f, 256, 256), 7.0f);
 }

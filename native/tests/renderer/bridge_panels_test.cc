@@ -198,6 +198,21 @@ TEST_F(BridgePanels, MarkedPanelGetsALiveTexture) {
     EXPECT_NE(live(), model->textures[0].id());
 }
 
+// The live image is sized by the bridge quality, not by the still: what picks
+// a mip level of it (a projecting spot's softness) reads the size from here.
+TEST_F(BridgePanels, LiveImageReportsTheLiveTexturesOwnSize) {
+    EXPECT_EQ(panels->live_image(handle, *model, 0).tex, 0u);     // nothing yet
+    EXPECT_EQ(panels->live_image(handle, *model, 0).width, 0u);
+    place("solid_red_wide.json");
+    ASSERT_TRUE(pump(0.0, [&] { return live() != 0; }));
+    const renderer::BridgePanels::LiveImage img = panels->live_image(handle, *model, 0);
+    EXPECT_EQ(img.tex, live());
+    const Readback r = read_texture(img.tex);
+    EXPECT_EQ(static_cast<int>(img.width), r.w);
+    EXPECT_EQ(static_cast<int>(img.height), r.h);
+    EXPECT_NE(img.width, model->textures[0].width());             // not the still's
+}
+
 TEST_F(BridgePanels, ImageChangesWithTime) {
     place("slide.json");
     ASSERT_TRUE(pump(0.0, [&] { return live() != 0; }));

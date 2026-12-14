@@ -163,16 +163,19 @@ class BridgeRuntime:
             for w in warnings:
                 dev_mode.log_swallowed(
                     "bridge lighting emitters", ld.BridgeLightingError(w))
-            dropped = self._io.set_bridge_spots(spot_list)
+            # A projecting spot goes with its projection in ONE call (spec
+            # 2026-12-14-bridge-spot-texture-projection): rows are named by
+            # their index in spot_list. Nothing projecting: the plain call.
+            if built.spot_projections:
+                dropped = self._io.set_bridge_spots(
+                    spot_list, self._iid, built.spot_projections)
+            else:
+                dropped = self._io.set_bridge_spots(spot_list)
             if dropped:
                 msg = f"{dropped} bridge light(s) dropped as invalid (non-finite values)"
                 warnings.append(msg)
                 dev_mode.log_swallowed(
                     "bridge lighting spots dropped", ld.BridgeLightingError(msg))
-            # SPIKE: set_bridge_spots resets every spot to plain, so this is
-            # only needed when a spot projects (never called otherwise).
-            if built.spot_projections and not dropped:
-                self._io.set_bridge_spot_projections(self._iid, built.spot_projections)
             dropped = self._io.set_bridge_area_lights(area_list)
             if dropped:
                 msg = (f"{dropped} bridge area light(s) dropped as invalid "

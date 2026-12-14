@@ -169,10 +169,16 @@ uniform vec3 u_spot_pos[MAX_SPOTS];
 uniform vec3 u_spot_dir[MAX_SPOTS];       // unit cone axis
 uniform vec3 u_spot_radiance[MAX_SPOTS];
 uniform vec4 u_spot_params[MAX_SPOTS];    // x cos_inner, y cos_outer, z range, w projection slot + 1 (0 none)
-// SPIKE (spot texture projection): a spot with a slot multiplies its light by
-// its mesh's texture, stretched over the outer cone like a slide.
+// Texture projection (spec 2026-12-14-bridge-spot-texture-projection): a spot
+// with a slot multiplies its radiance (diffuse and specular, in the view and
+// in a probe capture) by its object's Base texture, decoded to linear and
+// stretched over the outer cone like a slide: the UV box's half-size meets
+// the cone's half-angle. At most MAX_SPOT_PROJ spots have a slot; the rest
+// light plain. One sampler per slot, each on its own unit on every use
+// (BridgePass binds a white texture on a slot not in use), picked by a
+// constant comparison: GLSL 4.10 cannot index samplers by a variable.
 const int MAX_SPOT_PROJ = 4;             // renderer::kBridgeMaxSpotProjections
-uniform sampler2D u_spot_proj_tex0;      // units 11..14 (kBridgeSpotProjUnit0)
+uniform sampler2D u_spot_proj_tex0;      // units 14..17 (kBridgeSpotProjUnit0)
 uniform sampler2D u_spot_proj_tex1;
 uniform sampler2D u_spot_proj_tex2;
 uniform sampler2D u_spot_proj_tex3;
@@ -381,8 +387,12 @@ float spot_cone(float cos_angle, float cos_outer, float cos_inner) {
     return s * s;
 }
 
-// SPIKE: the projected image's linear colour for spot `i` in slot `k`, along
-// `dir` (unit, light -> fragment). Explicit LOD: no derivatives in the loop.
+// The projected image's linear colour for spot `i` in slot `k`, along `dir`
+// (unit, light -> fragment). The image plane sits at distance 1 along the
+// axis; u_spot_proj_r/u are already divided by tan(outer half-angle), which
+// BridgePass keeps away from 0 and infinity, and `along` is floored, so a
+// fragment beside or behind the light (where spot_cone is 0 anyway) gets a
+// large but finite uv. Explicit LOD: no derivatives inside the spot loop.
 vec3 spot_projection(int i, int k, vec3 dir) {
     float along = max(dot(dir, u_spot_dir[i]), 1e-4);
     vec2 xy = vec2(dot(dir, u_spot_proj_r[k]), dot(dir, u_spot_proj_u[k])) / along;
