@@ -134,6 +134,7 @@ def test_optional_holds_exactly_the_soft_guarded_bindings():
         "set_bridge_glow_captures", "set_bridge_probe_layers",
         "bridge_probe_signatures", "bridge_quality", "reload_bridge_panels",
         "set_bridge_probe_state", "set_bridge_layer_values",
+        "reload_bridge_model",
     })
 
 

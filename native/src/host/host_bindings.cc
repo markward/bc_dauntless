@@ -779,6 +779,16 @@ struct LoadedModel {
     // path string so the lookup is exact-match (same as the dedup in
     // load_model_impl).  Only populated for officer models (is_officer=true).
     std::unordered_map<std::string, int> appended_clips;
+    // What an INTERIOR load was asked for, kept so reload_bridge_model can
+    // ask the cache for the same model again (the Bridge Editor's Refresh).
+    // Null for every other model.
+    struct InteriorLoad {
+        std::vector<std::filesystem::path>      search_paths;
+        std::vector<assets::TextureReplacement> replacements;
+        std::vector<assets::DecalRequest>       decals;
+        std::vector<std::filesystem::path>      overlay_dirs;
+    };
+    std::shared_ptr<const InteriorLoad> interior_load;
 };
 
 std::unique_ptr<assets::AssetCache> g_cache;
@@ -1364,6 +1374,11 @@ scenegraph::ModelHandle load_model_impl(
     lm.nif_path         = std::move(canonical);
     lm.handle           = std::move(handle);
     lm.replacements_key = std::move(rep_key);
+    if (interior) {
+        lm.interior_load = std::make_shared<const LoadedModel::InteriorLoad>(
+            LoadedModel::InteriorLoad{search_paths, replacements, decal_requests,
+                                      overlay_dirs});
+    }
     g_loaded_models.push_back(std::move(lm));
     return static_cast<scenegraph::ModelHandle>(g_loaded_models.size());
 }
@@ -5242,6 +5257,61 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           "Developer reload: re-probe every Lottie bridge panel's files and "
           "clear the warning set. No-op before the bridge pass exists.");
+
+    // The Bridge Editor's Refresh (spec 2026-12-14-bridge-editor-refresh):
+    // the instance's interior model is built again from the files on disk
+    // and swapped in under the SAME model handle, so the instance and all
+    // that is keyed by handle or mesh index (overrides, glow, spots,
+    // projections, the highlight) carry over. The build runs here, on main;
+    // its GL uploads are queued like any load's, the old model's GL objects
+    // are freed once no frame in flight draws it, and the bridge pass is told
+    // on the render side (boxes, Lottie panels, probes).
+    m.def("reload_bridge_model",
+          [](py::object instance_id) -> py::object {
+              if (instance_id.is_none() || !g_cache) return py::none();
+              scenegraph::Instance* inst = nullptr;
+              try {
+                  inst = g_world.get(instance_id.cast<scenegraph::InstanceId>());
+              } catch (const py::cast_error&) {
+                  inst = nullptr;   // not an InstanceId: treated as stale
+              }
+              if (inst == nullptr) return py::none();
+              const auto h = inst->model_handle;
+              if (h == 0 || h > g_loaded_models.size()) return py::none();
+              LoadedModel& lm = g_loaded_models[h - 1];
+              if (!lm.interior_load) return py::none();
+              const auto args = lm.interior_load;
+              assets::ReloadReport report;
+              py::dict out;
+              py::list failed;
+              try {
+                  auto fresh = g_cache->reload(
+                      lm.nif_path, args->search_paths, args->replacements,
+                      args->decals, 1.0f, /*geosphere=*/false, /*interior=*/true,
+                      args->overlay_dirs, &report, lm.handle);
+                  out["textures"] = static_cast<int>(fresh->textures.size());
+                  lm.handle = std::move(fresh);
+                  out["error"] = "";
+              } catch (const std::exception& e) {
+                  // The NIF itself did not load: the bridge stays as it was.
+                  out["textures"] = 0;
+                  out["error"] = std::string(e.what());
+              }
+              // Names cross as BYTES (a file name is whatever is on disk).
+              for (const auto& f : report.failed_files) failed.append(py::bytes(f));
+              out["failed"] = std::move(failed);
+              render_post([h] { if (g_bridge_pass) g_bridge_pass->model_reloaded(h); });
+              return out;
+          },
+          py::arg("instance_id"),
+          "Developer reload: build the instance's INTERIOR model again from "
+          "disk (NIF, mesh fix, every texture and sibling map, Lottie files) "
+          "and swap it in under the same model handle. Returns {textures, "
+          "failed, error}: the model's texture count, the names (BYTES) of "
+          "files found but not decoded (each keeps its previous texture when "
+          "it had one), and the reason when the model itself did not load "
+          "(nothing is swapped then). None for a stale id or a model that was "
+          "not loaded as an interior. Never raises.");
 
     m.def("set_bridge_ao_tuning",
           [](float radius, float strength, float bias, float bias_dist,

@@ -276,13 +276,6 @@ TextureLoadResult load_all_textures(
             // Substitute a visible checkerboard and carry on so geometry always
             // renders and the offending texture is obvious both on-screen and
             // in the log.
-            std::fprintf(stderr,
-                "[model_build] NiImage block %u ('%s'): %s; substituting "
-                "checkerboard\n",
-                i,
-                (img->use_external != 0 ? img->file_name.c_str() : "<embedded>"),
-                e.what());
-            decoded = make_checkerboard();
             // Found but not decoded (a half-written export), as opposed to
             // missing: reported, and a reload keeps what the file last gave.
             if (!resolved_albedo.empty()) {
@@ -290,6 +283,14 @@ TextureLoadResult load_all_textures(
                 kept_albedo = previous_texture_file(
                     ctx, texture_file_key(resolved_albedo, false));
             }
+            std::fprintf(stderr,
+                "[model_build] NiImage block %u ('%s'): %s; %s\n",
+                i,
+                (img->use_external != 0 ? img->file_name.c_str() : "<embedded>"),
+                e.what(),
+                kept_albedo ? "keeping the previous texture"
+                            : "substituting checkerboard");
+            decoded = make_checkerboard();
         }
         const bool albedo_rgba = kept_albedo
             ? kept_albedo->rgba

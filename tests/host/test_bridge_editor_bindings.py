@@ -867,3 +867,122 @@ def test_probe_state_holds_without_a_valid_base(probe_stash_guard, dbridge):
     h, _iid = dbridge
     h.set_bridge_probe_state(2, 1.0)
     assert h.bridge_probe_state()["base_weights"] == (0.0,) * 5
+
+
+# ── Refresh: reload_bridge_model (spec 2026-12-14-bridge-editor-refresh) ────
+# The bridge model is built again from disk and swapped in under the SAME
+# model handle and instance. Uses the committed cube fixture in a temp
+# directory, so it needs no BC install.
+
+def _write_tga(path, width):
+    """A valid `width`x1 24-bit uncompressed TGA."""
+    path.write_bytes(bytes([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, width, 0, 1, 0, 24, 0])
+                     + bytes([0x80]) * (3 * width))
+
+
+@pytest.fixture
+def cube_bridge(tmp_path):
+    """Headless host with the cube loaded as an interior from a temp mod
+    directory; yields (module, InstanceId, mod_dir, load) where load() runs
+    the same load_model call again."""
+    import pathlib
+    import shutil
+    cube = (pathlib.Path(__file__).resolve().parents[2] / "native" / "tests"
+            / "assets" / "fixtures" / "animate_test_cube")
+    mod, stock = tmp_path / "mod", tmp_path / "stock"
+    mod.mkdir()
+    stock.mkdir()
+    shutil.copy(cube / "AnimateTest.nif", mod / "AnimateTest.nif")
+    for i in range(1, 5):
+        _write_tga(mod / f"00{i}_glow.tga", 2)
+    os.environ["OPEN_STBC_HOST_HEADLESS"] = "1"
+    import _dauntless_host
+    try:
+        _dauntless_host.init(256, 256, "bridge-editor-refresh-tests")
+    except RuntimeError as e:
+        os.environ.pop("OPEN_STBC_HOST_HEADLESS", None)
+        pytest.skip(f"no GL context: {e}")
+    try:
+        def load():
+            return _dauntless_host.load_model(str(mod / "AnimateTest.nif"),
+                                              [str(mod), str(stock)], interior=True)
+        yield _dauntless_host, _dauntless_host.create_bridge_instance(load()), mod, load
+    finally:
+        _dauntless_host.shutdown()
+        os.environ.pop("OPEN_STBC_HOST_HEADLESS", None)
+
+
+def _maps(h, iid):
+    info = h.model_identity(iid)
+    return [m["maps"] for m in info["meshes"] if m["textures"]]
+
+
+def test_reload_bridge_model_binding_exists(host_module):
+    assert hasattr(host_module, "reload_bridge_model")
+
+
+def test_reload_bridge_model_of_a_stale_id_is_none(host_module):
+    assert host_module.reload_bridge_model(host_module.InstanceId()) is None
+    assert host_module.reload_bridge_model(None) is None
+
+
+def test_reload_bridge_model_finds_new_maps_and_drops_deleted_ones(cube_bridge):
+    h, iid, mod, load = cube_bridge
+    _write_tga(mod / "001_emissive.tga", 3)
+    assert h.reload_bridge_model(iid)["failed"] == []
+    before = _maps(h, iid)
+    assert before and all(m["emissive"] and not m["roughness"] for m in before)
+
+    _write_tga(mod / "001_orm.tga", 4)          # created since the load
+    (mod / "001_emissive.tga").unlink()         # deleted since the load
+    handle = h.instance_model(iid)
+    result = h.reload_bridge_model(iid)
+
+    assert result["failed"] == []
+    assert result["textures"] >= 5              # four frames and the new map
+    after = _maps(h, iid)
+    assert all(m["roughness"] and m["metalness"] and not m["emissive"] for m in after)
+    # Same instance, same handle: everything keyed by them stays valid, and a
+    # later load of the bridge gets the refreshed model, not a second one.
+    assert h.instance_model(iid) == handle
+    assert load() == handle
+
+
+def test_reload_bridge_model_reports_a_file_that_does_not_decode(cube_bridge):
+    h, iid, mod, _load = cube_bridge
+    _write_tga(mod / "001_orm.tga", 4)
+    assert h.reload_bridge_model(iid)["failed"] == []
+    (mod / "001_orm.tga").write_bytes(b"\xde\xad\xbe\xef\x01\x02")   # half-written
+    (mod / "002_glow.tga").write_bytes(b"\xde\xad\xbe\xef\x01\x02")
+    result = h.reload_bridge_model(iid)
+    assert sorted(result["failed"]) == [b"001_orm.tga", b"002_glow.tga"]
+    # The map the file last decoded to is kept.
+    assert all(m["roughness"] for m in _maps(h, iid))
+
+
+def test_reload_bridge_model_requests_a_probe_capture(probe_stash_guard, cube_bridge):
+    h, iid, _mod, _load = cube_bridge
+    assert h.bridge_probe_state()["capture_pending"] is False
+    h.reload_bridge_model(iid)
+    assert h.bridge_probe_state()["capture_pending"] is True
+
+
+def test_reload_bridge_model_refuses_a_model_that_is_not_an_interior(cube_bridge):
+    h, _iid, mod, _load = cube_bridge
+    plain = h.load_model(str(mod / "AnimateTest.nif"), [str(mod)])
+    other = h.create_bridge_instance(plain)
+    assert h.reload_bridge_model(other) is None
+
+
+def test_host_io_reload_bridge_model_degrades_and_forwards(monkeypatch):
+    monkeypatch.setattr(host_io, "_h", None)
+    assert host_io.reload_bridge_model(0) is None
+
+    class H:
+        @staticmethod
+        def reload_bridge_model(iid):
+            return {"textures": 7, "failed": [b"Map\xa03_orm.tga"], "error": ""}
+
+    monkeypatch.setattr(host_io, "_h", H)
+    assert host_io.reload_bridge_model("i") == {
+        "textures": 7, "failed": ["Map�3_orm.tga"], "error": ""}
