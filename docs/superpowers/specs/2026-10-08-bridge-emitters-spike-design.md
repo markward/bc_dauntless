@@ -849,7 +849,9 @@ steady).
   never changed, §12.2). ▶/⏸ is the preview clock. ✕ leaves the editor. One
   hint line under it: `Hold Shift: fly · WASD · Q/E · scroll: speed · click:
   select · Alt+click: surface behind · materials layer over the object's
-  texture`.
+  texture`. The bar also has **Refresh** (after Revert): it reads the
+  bridge's textures from disk again; see
+  `2026-12-14-bridge-editor-refresh-design.md`.
 - **Fly controls**: hold
   **Shift** (not RMB) to fly with mouse-look; the scroll wheel sets the fly
   speed; Alt-slow goes; RMB is freed.
