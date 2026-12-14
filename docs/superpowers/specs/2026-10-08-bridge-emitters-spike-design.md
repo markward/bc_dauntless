@@ -614,7 +614,8 @@ in display space exactly like §9.7's term (so it can bloom). `emitter.glow`:
   those four lights only them.
 - **A shape with a glow replaces its texture-level default.** Shapes without
   `emitter.glow` keep §9.7 unchanged (sibling map × `kEmissiveScale`).
-- **Received-light dip (§6.1):** received light (diffuse and specular) ×
+- **Received-light dip (§6.1):** received DIFFUSE light (not specular since
+  2026-12-14: a glowing screen keeps its reflection and highlights) ×
   `(1 − m × clamp(level·wave, 0, 1))`, where `m` = 1 for `texture`/`flat` and
   the emissive texel's max channel for `emissive` (so a map's black ribs stay
   ordinary receivers). At level 0 the shape is an ordinary surface.

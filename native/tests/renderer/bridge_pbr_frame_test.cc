@@ -1956,6 +1956,24 @@ TEST_F(BridgePbrFrame, GlowLevelDipsTheReceivedLight) {
     EXPECT_LT(render_floor().r, 1e-3f);
 }
 
+// The dip is for DIFFUSE only: a glowing screen is still glass, and keeps its
+// reflection at any level. A smooth metal floor shows the red wall through
+// the probe; a black glow at level 1 on it changes nothing.
+TEST_F(BridgePbrFrame, GlowLevelNeverDimsTheReflection) {
+    use_red_wall_corner();
+    set_floor_override(/*rough=*/0.05f, /*metal=*/1.0f);
+    pass->set_probe_origin({60.0f, 0.0f, 40.0f});
+    pass->request_probe_capture();
+    ASSERT_TRUE(pass->pbr_enabled());
+    render_floor();   // first render captures the probes; compare settled frames
+    const glm::vec3 plain = render_floor();
+    ASSERT_GT(plain.r, 0.05f);
+    ASSERT_GT(plain.r, plain.g * 1.5f);                  // the floor shows the red wall
+    pass->set_glow(handle(), {{0, 2, {0.0f, 0.0f, 0.0f}, 1.0f}});
+    const glm::vec3 glowing = render_floor();
+    for (int i = 0; i < 3; ++i) EXPECT_NEAR(glowing[i], plain[i], 1e-4f) << i;
+}
+
 TEST_F(BridgePbrFrame, GlowAppliesOnlyToItsMeshAndModel) {
     set_base({0, 0, 0, 1});
     pass->set_glow(handle(), {{1, 2, {0.5f, 0.5f, 0.5f}, 0.0f}});   // another mesh
