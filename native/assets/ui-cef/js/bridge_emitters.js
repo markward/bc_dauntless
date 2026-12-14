@@ -175,7 +175,24 @@ function _beLightFields(l, i) {
         + ' onchange="dauntlessEvent(\'bridge-emitters/' + a + 'project:\' + (this.checked ? 1 : 0))">'
         + '</div>'
         + (l.project ? _beSlider('softness', a + 'project_soft',
-                                 l.project_soft === undefined ? 0.3 : l.project_soft, 1, 1) : '');
+                                 l.project_soft === undefined ? 0.3 : l.project_soft, 1, 1)
+                       + _beRollSlider('rotation°', a + 'project_roll', l.project_roll || 0) : '');
+}
+
+// SPIKE: -90..90 in whole degrees, the number shown; the pencil swaps in a
+// typed box like _beSlider's.
+function _beRollSlider(label, action, value) {
+    const v = Number(value);
+    const commit = ' onchange="dauntlessEvent(\'bridge-emitters/' + action + ':\' + this.value)"';
+    let html = '<div class="be-row"><label>' + _beEsc(label) + '</label>';
+    if (_beTyping[action]) {
+        html += '<input type="number" min="-90" max="90" step="1" value="' + v
+            + '" class="be-typed"' + commit + '>';
+    } else {
+        html += '<input type="range" min="-90" max="90" step="1" value="' + v + '"' + commit + '>'
+            + '<span class="be-value">' + v.toFixed(0) + '</span>';
+    }
+    return html + '<button class="be-pencil" onclick="_beToggleType(\'' + action + '\')">✎</button></div>';
 }
 
 function _beObjectTab(s) {

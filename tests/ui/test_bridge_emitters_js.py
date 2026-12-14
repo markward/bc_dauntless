@@ -477,7 +477,8 @@ def test_spike_a_spot_offers_project_texture_and_softness_when_on():
             "outer_deg": 60, "range": 200, "intensity": 2000}
     [out] = _run([{"state": _state(selected=_sel(lights=[spot], expanded=["light:0"]))}])
     assert "Project texture" in out["body"] and "light:0:project:" in out["body"]
-    assert "light:0:project_soft" not in out["body"]
+    assert "light:0:project_soft" not in out["body"] and "light:0:project_roll" not in out["body"]
     [out] = _run([{"state": _state(selected=_sel(lights=[dict(spot, project=True)],
                                                  expanded=["light:0"]))}])
     assert "checked" in out["body"] and "light:0:project_soft" in out["body"]
+    assert "light:0:project_roll" in out["body"] and 'min="-90"' in out["body"]

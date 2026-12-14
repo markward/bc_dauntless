@@ -92,7 +92,7 @@ class Built:
     warnings: list = field(default_factory=list)
     spot_lit: list = field(default_factory=list)    # (light, material, has_map) per spot row
     area_lit: list = field(default_factory=list)    # (light, material, has_map) per area row
-    # SPIKE: (spot row index, mesh, softness 0..1) per projecting spot.
+    # SPIKE: (spot row index, mesh, softness 0..1, roll degrees) per projecting spot.
     spot_projections: list = field(default_factory=list)
 
 
@@ -160,7 +160,8 @@ def build(doc, matched, resolved, frame_for=lambda mesh: None, mapped=frozenset(
                     else:
                         out.spot_projections.append(
                             (len(out.spot_rows) - 1, mesh,
-                             light.get("project_soft", DEFAULT_PROJECT_SOFT)))
+                             light.get("project_soft", DEFAULT_PROJECT_SOFT),
+                             light.get("project_roll", 0.0)))
                 continue
             for r in rects:
                 out.area_rows.append((r.centre, r.half_u, r.half_v,

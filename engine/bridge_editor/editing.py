@@ -21,7 +21,8 @@ _WAVE_DEFAULTS = {"sine": {}, "square": {"duty": 0.5, "soft": 0.0}}
 # any other field for that shape so an edit can never write a document the
 # validator -- and so a save -- would refuse.
 _SHAPE_FIELDS = {
-    "spot": {"inner_deg", "outer_deg", "range", "intensity", "project", "project_soft"},
+    "spot": {"inner_deg", "outer_deg", "range", "intensity", "project", "project_soft",
+             "project_roll"},
     "strip": {"edge", "start", "end", "offset", "range", "intensity"},
     "panel": {"x0", "x1", "y0", "y1", "offset", "range", "intensity"},
 }
@@ -309,6 +310,8 @@ def set_light(light, field, raw):
             light.pop("project", None)
     elif field == "project_soft":
         light[field] = min(1.0, max(0.0, v))
+    elif field == "project_roll":   # degrees about the spot's axis
+        light[field] = min(90.0, max(-90.0, v))
     elif field in ("inner_deg", "outer_deg"):
         v = min(90.0, max(0.0, v))
         light[field] = v

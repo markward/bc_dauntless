@@ -353,10 +353,10 @@ def test_area_rows_carry_per_state_captures_and_joins_last():
 
 def test_a_projecting_spot_is_listed_by_row_mesh_and_softness():
     d = _doc()
-    d["objects"]["6:lamp"]["lights"][0].update(project=True, project_soft=0.7)
+    d["objects"]["6:lamp"]["lights"][0].update(project=True, project_soft=0.7, project_roll=90)
     d["objects"]["5:roof"]["lights"][1]["project"] = True
     b = lights.build(d, MATCHED, _links(d, MATCHED))
-    assert b.spot_projections == [(1, 1, lights.DEFAULT_PROJECT_SOFT), (2, 2, 0.7)]
+    assert b.spot_projections == [(1, 1, lights.DEFAULT_PROJECT_SOFT, 0.0), (2, 2, 0.7, 90)]
     assert len(b.spot_rows[0]) == 10          # the row shape is unchanged
     assert lights.build(_doc(), MATCHED, _links(_doc(), MATCHED)).spot_projections == []
 

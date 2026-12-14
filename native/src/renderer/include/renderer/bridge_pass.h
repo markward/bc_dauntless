@@ -109,6 +109,9 @@ struct BridgeSpot {
     glm::vec2 project_uv_max{1.0f};
     glm::vec3 project_u{0.0f};
     glm::vec3 project_v{0.0f};
+    /// Degrees the image frame turns about the spot's axis (right-handed:
+    /// clockwise seen from the light, looking along the beam).
+    float     project_roll = 0.0f;
 };
 
 /// SPIKE: how many spots may project a texture (bridge.frag's
@@ -125,6 +128,7 @@ struct BridgeSpotProjection {
     glm::vec2 uv_max{1.0f};
     glm::vec3 u{0.0f};
     glm::vec3 v{0.0f};
+    float     roll = 0.0f;     // degrees about the spot's axis
 };
 
 /// One static bridge area light (spec 2026-10-08-bridge-emitters §16.3): a

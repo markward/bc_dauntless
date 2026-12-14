@@ -756,12 +756,12 @@ def set_bridge_spots(spots) -> int:
 
 
 def set_bridge_spot_projections(instance_id, rows) -> None:
-    """SPIKE (spot texture projection): [(spot_row, mesh, soft 0..1)] -- those
+    """SPIKE (spot texture projection): [(spot_row, mesh, soft 0..1, roll_deg)] -- those
     rows of the list just pushed by set_bridge_spots project their mesh's
     Base texture across the outer cone. No-op headless."""
     fn = getattr(_h, "set_bridge_spot_projections", None) if _h is not None else None
     if fn is not None:
-        fn(instance_id, [(int(r), int(m), float(s)) for r, m, s in rows])
+        fn(instance_id, [(int(r), int(m), float(s), float(roll)) for r, m, s, roll in rows])
 
 
 def set_bridge_spot_colours(colours) -> None:

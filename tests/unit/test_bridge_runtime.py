@@ -864,13 +864,14 @@ def test_a_failing_replan_push_is_not_retried_every_tick(proj, monkeypatch):
 def test_spike_a_projecting_spot_is_pushed_after_the_spots(proj):
     d = ld.empty_doc("x")
     ld.object_entry(d, 3, "floor")["lights"] = [
-        {"position": [0, 0, 9], "direction": [0, 0, -1], "project": True, "project_soft": 0.5}]
+        {"position": [0, 0, 9], "direction": [0, 0, -1], "project": True, "project_soft": 0.5,
+         "project_roll": -45}]
     lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
     io = FakeIO()
     rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
     rt.attach("iid")
     assert last(io, "set_bridge_spot_projections") == (
-        "set_bridge_spot_projections", "iid", [(0, 0, 0.5)])
+        "set_bridge_spot_projections", "iid", [(0, 0, 0.5, -45)])
     order = names(io)
     assert (len(order) - 1 - order[::-1].index("set_bridge_spots")
             < order.index("set_bridge_spot_projections"))

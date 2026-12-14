@@ -272,6 +272,10 @@ def test_spike_spot_projection_fields():
     ed.set_light(light, "project", "1")
     ed.set_light(light, "project_soft", "1.7")
     assert light["project"] is True and light["project_soft"] == 1.0
+    ed.set_light(light, "project_roll", "90")
+    assert light["project_roll"] == 90.0
+    ed.set_light(light, "project_roll", "-400")
+    assert light["project_roll"] == -90.0
     ld.validate(d)
     ed.set_light(light, "project", "0")
     assert "project" not in light

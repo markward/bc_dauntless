@@ -488,6 +488,15 @@ void BridgePass::render(const scenegraph::World& world,
                 r = glm::normalize(glm::cross(k, a));
                 u = glm::cross(a, r);
             }
+            // The owner's roll: both axes turn about the spot's axis
+            // (perpendicular to it, so v' = v cos + (a x v) sin).
+            if (sp.project_roll != 0.0f) {
+                const float ang = glm::radians(sp.project_roll);
+                const float c = std::cos(ang), s = std::sin(ang);
+                const glm::vec3 r0 = r, u0 = u;
+                r = r0 * c + glm::cross(a, r0) * s;
+                u = u0 * c + glm::cross(a, u0) * s;
+            }
             const float co = std::clamp(sp.cos_outer, 0.05f, 0.9999f);
             const float inv_tan = co / std::sqrt(1.0f - co * co);
             const int k = proj_count++;
@@ -985,6 +994,7 @@ std::uint64_t BridgePass::probe_signature(int probe) const {
             h.add(glm::vec3(sp.project_uv_min, sp.project_uv_max.x));
             h.add(sp.project_uv_max.y);
             h.add(sp.project_u); h.add(sp.project_v);
+            h.add(sp.project_roll);
             h.add(spot_project_model_);
         }
     }
@@ -1104,6 +1114,7 @@ void BridgePass::set_spot_projections(unsigned long long model_handle,
         sp.project_uv_max = r.uv_max;
         sp.project_u = r.u;
         sp.project_v = r.v;
+        sp.project_roll = std::isfinite(r.roll) ? std::clamp(r.roll, -180.0f, 180.0f) : 0.0f;
         any = true;
     }
     spot_project_model_ = any ? model_handle : 0;

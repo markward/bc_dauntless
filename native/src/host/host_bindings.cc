@@ -5405,7 +5405,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // box and U/V world axes are resolved here from its CPU data.
     m.def("set_bridge_spot_projections",
           [](py::object instance_id,
-             const std::vector<std::tuple<int, int, float>>& rows) {
+             const std::vector<std::tuple<int, int, float, float>>& rows) {
               if (!g_bridge_pass) return;
               scenegraph::Instance* inst = nullptr;
               if (!instance_id.is_none()) {
@@ -5421,11 +5421,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   inst != nullptr ? resolve_model(inst->model_handle) : nullptr;
               if (model != nullptr) {
                   h = inst->model_handle;
-                  for (const auto& [spot, mesh, soft] : rows) {
+                  for (const auto& [spot, mesh, soft, roll] : rows) {
                       const renderer::MeshUvFrame f =
                           renderer::mesh_uv_frame(*model, inst->world_linear, mesh);
-                      if (!f.valid || !std::isfinite(soft)) continue;
-                      v.push_back({spot, mesh, soft, f.uv_min, f.uv_max, f.u_dir, f.v_dir});
+                      if (!f.valid || !std::isfinite(soft) || !std::isfinite(roll)) continue;
+                      v.push_back({spot, mesh, soft, f.uv_min, f.uv_max, f.u_dir, f.v_dir, roll});
                   }
               }
               render_post([h, v = std::move(v)] {
@@ -5433,7 +5433,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
           },
           py::arg("instance_id"), py::arg("rows"),
-          "SPIKE: [(spot_row, mesh, soft 0..1)]: those spots of the current "
+          "SPIKE: [(spot_row, mesh, soft 0..1, roll_deg)]: those spots of the current "
           "set_bridge_spots list project their mesh's Base texture across the "
           "outer cone. Call after set_bridge_spots (which resets every spot to "
           "plain). None / a stale id / [] clears. Never raises.");

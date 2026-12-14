@@ -2203,7 +2203,7 @@ protected:
                 std::cos(glm::radians(20.0f)), std::cos(glm::radians(30.0f)),
                 300.0f, glm::vec3(4000.0f)};
     }
-    void project(float soft = 0.0f) {
+    void project(float soft = 0.0f, float roll = 0.0f) {
         const renderer::MeshUvFrame f =
             renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 1);
         ASSERT_TRUE(f.valid);
@@ -2212,7 +2212,7 @@ protected:
         EXPECT_GT(f.u_dir.y, 0.99f);     // U runs along world +y on the lamp
         EXPECT_GT(f.v_dir.z, 0.99f);     // V runs along world +z
         pass->set_spot_projections(handle(), {{0, 1, soft, f.uv_min, f.uv_max,
-                                               f.u_dir, f.v_dir}});
+                                               f.u_dir, f.v_dir, roll}});
     }
     glm::vec3 at(glm::vec3 floor_point) {
         sample_ = floor_point;
@@ -2292,4 +2292,26 @@ TEST_F(BridgeSpotProjectionFrame, OnlyFourSpotsProject) {
     const glm::vec3 one_plain = at({25.0f, 0.0f, 0.0f});
     // Four blocked by the black texture, the fifth lights plain.
     for (int i = 0; i < 3; ++i) EXPECT_NEAR(five[i], one_plain[i], 1e-4f) << i;
+}
+
+// Roll 90 turns the picture a quarter turn about the beam (clockwise seen
+// from the light): each quadrant's colour moves to the neighbouring one.
+// Roll 0 is the frame without the field.
+TEST_F(BridgeSpotProjectionFrame, RollTurnsThePictureAboutTheBeam) {
+    model = make_lamp_room(quadrant_2x2());
+    pass->set_spots({spot()});
+    const glm::vec3 pts[4] = {{17.0f, -10.0f, 0.0f}, {17.0f, 10.0f, 0.0f},
+                              {33.0f, -10.0f, 0.0f}, {33.0f, 10.0f, 0.0f}};
+    project();
+    glm::vec3 unrolled[4];
+    for (int i = 0; i < 4; ++i) unrolled[i] = at(pts[i]);     // red, green, blue, white
+    project(0.0f, 0.0f);
+    for (int i = 0; i < 4; ++i)
+        for (int ch = 0; ch < 3; ++ch) EXPECT_EQ(at(pts[i])[ch], unrolled[i][ch]) << i;
+    project(0.0f, 90.0f);
+    const glm::vec3 a = at(pts[0]), b = at(pts[1]), c = at(pts[2]), d = at(pts[3]);
+    EXPECT_GT(a.b, 0.05f); EXPECT_LT(a.r, 1e-3f); EXPECT_LT(a.g, 1e-3f);   // was red: now blue
+    EXPECT_GT(b.r, 0.05f); EXPECT_LT(b.g, 1e-3f); EXPECT_LT(b.b, 1e-3f);   // was green: now red
+    EXPECT_GT(c.r, 0.05f); EXPECT_NEAR(c.r, c.g, 1e-3f); EXPECT_NEAR(c.r, c.b, 1e-3f);  // white
+    EXPECT_GT(d.g, 0.05f); EXPECT_LT(d.r, 1e-3f); EXPECT_LT(d.b, 1e-3f);   // was white: now green
 }
