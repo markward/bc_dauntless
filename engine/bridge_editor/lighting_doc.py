@@ -142,7 +142,13 @@ def _light(l, where):
 
 def _spot(l, where):
     _obj(l, where, {"shape", "position", "direction", "inner_deg", "outer_deg", "range",
-                    "intensity", "light_scale"}, ("position", "direction"))
+                    "intensity", "light_scale", "project", "project_soft"},
+         ("position", "direction"))
+    # SPIKE (spot texture projection): the spot projects its object's texture.
+    if "project" in l and not isinstance(l["project"], bool):
+        _fail(f"{where}.project", "must be true or false")
+    if "project_soft" in l:
+        _num(l["project_soft"], f"{where}.project_soft", 0, 1)
     _vec3(l["position"], f"{where}.position")
     _vec3(l["direction"], f"{where}.direction")
     if sum(c * c for c in l["direction"]) < 1e-12:

@@ -169,6 +169,10 @@ class BridgeRuntime:
                 warnings.append(msg)
                 dev_mode.log_swallowed(
                     "bridge lighting spots dropped", ld.BridgeLightingError(msg))
+            # SPIKE: set_bridge_spots resets every spot to plain, so this is
+            # only needed when a spot projects (never called otherwise).
+            if built.spot_projections and not dropped:
+                self._io.set_bridge_spot_projections(self._iid, built.spot_projections)
             dropped = self._io.set_bridge_area_lights(area_list)
             if dropped:
                 msg = (f"{dropped} bridge area light(s) dropped as invalid "

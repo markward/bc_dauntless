@@ -436,6 +436,71 @@ void BridgePass::render(const scenegraph::World& world,
         spot_rad[i] = capture_light_radiance(sp, cap_state, cap_layer);
         spot_params[i] = glm::vec4(sp.cos_inner, sp.cos_outer, sp.range, 0.0f);
     }
+    // SPIKE (spot texture projection): the first kBridgeMaxSpotProjections
+    // projecting spots get a slot (spot_params.w = slot + 1): the mesh's Base
+    // texture (the current flipbook frame, or a Lottie panel's live image),
+    // and an image frame perpendicular to the axis whose right / up follow
+    // the world directions of increasing U / V on the mesh, pre-divided by
+    // tan(outer half-angle) so the cone's edge is the UV box's half-size.
+    int proj_count = 0;
+    GLuint proj_tex[kBridgeMaxSpotProjections] = {};
+    glm::vec3 proj_r[kBridgeMaxSpotProjections];
+    glm::vec3 proj_u[kBridgeMaxSpotProjections];
+    glm::vec4 proj_uv[kBridgeMaxSpotProjections];   // xy uv_min, zw uv size
+    float proj_lod[kBridgeMaxSpotProjections];
+    if (spot_project_model_ != 0) {
+        const assets::Model* pm = lookup(spot_project_model_);
+        for (int i = 0; pm != nullptr && i < spot_count &&
+                        proj_count < kBridgeMaxSpotProjections; ++i) {
+            const BridgeSpot& sp = spots_[static_cast<std::size_t>(i)];
+            if (sp.project_mesh < 0 ||
+                sp.project_mesh >= static_cast<int>(pm->meshes.size()))
+                continue;
+            const int mat_i =
+                pm->meshes[static_cast<std::size_t>(sp.project_mesh)].material_index();
+            if (mat_i < 0 || mat_i >= static_cast<int>(pm->materials.size())) continue;
+            const assets::Material& pmat = pm->materials[static_cast<std::size_t>(mat_i)];
+            const int ti = assets::animated_base_texture(*pm, pmat, wall_time_);
+            if (ti < 0 || ti >= static_cast<int>(pm->textures.size())) continue;
+            const assets::Texture& tex = pm->textures[static_cast<std::size_t>(ti)];
+            GLuint id = tex.id();
+            if (pmat.panel_index >= 0)
+                if (GLuint live = panels_.live_texture(spot_project_model_, *pm,
+                                                       pmat.panel_index))
+                    id = live;
+            if (id == 0) continue;
+            const glm::vec3 a = sp.direction;
+            auto perp = [&](glm::vec3 x) { return x - glm::dot(x, a) * a; };
+            glm::vec3 r = perp(sp.project_u);
+            glm::vec3 u = perp(sp.project_v);
+            const bool r_ok = glm::length(r) > 1e-3f, u_ok = glm::length(u) > 1e-3f;
+            if (r_ok) {
+                r = glm::normalize(r);
+                if (u_ok) u = u - glm::dot(u, r) * r;
+                // V parallel to the axis (or to U): any perpendicular.
+                u = (u_ok && glm::length(u) > 1e-3f) ? glm::normalize(u) : glm::cross(r, a);
+            } else if (u_ok) {
+                u = glm::normalize(u);
+                r = glm::cross(a, u);
+            } else {
+                // No usable UV axes: any stable frame around the axis.
+                const glm::vec3 k = std::abs(a.z) < 0.9f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+                r = glm::normalize(glm::cross(k, a));
+                u = glm::cross(a, r);
+            }
+            const float co = std::clamp(sp.cos_outer, 0.05f, 0.9999f);
+            const float inv_tan = co / std::sqrt(1.0f - co * co);
+            const int k = proj_count++;
+            proj_tex[k] = id;
+            proj_r[k] = r * inv_tan;
+            proj_u[k] = u * inv_tan;
+            proj_uv[k] = glm::vec4(sp.project_uv_min, sp.project_uv_max - sp.project_uv_min);
+            const float levels = std::log2(static_cast<float>(
+                std::max<std::uint32_t>({tex.width(), tex.height(), 1u})));
+            proj_lod[k] = sp.project_soft * std::max(levels - 1.0f, 0.0f);
+            spot_params[i].w = static_cast<float>(k + 1);
+        }
+    }
 
     // Static area lights (spec §16.3), packed like the spots.
     const int area_count = main_bridge ? static_cast<int>(area_lights_.size()) : 0;
@@ -529,6 +594,17 @@ void BridgePass::render(const scenegraph::World& world,
             s.set_vec3_array("u_spot_radiance", spot_rad, spot_count);
             s.set_vec4_array("u_spot_params", spot_params, spot_count);
         }
+        // SPIKE: the projection samplers keep their own units on every use.
+        s.set_int("u_spot_proj_tex0", kBridgeSpotProjUnit0 + 0);
+        s.set_int("u_spot_proj_tex1", kBridgeSpotProjUnit0 + 1);
+        s.set_int("u_spot_proj_tex2", kBridgeSpotProjUnit0 + 2);
+        s.set_int("u_spot_proj_tex3", kBridgeSpotProjUnit0 + 3);
+        if (proj_count > 0) {
+            s.set_vec3_array("u_spot_proj_r", proj_r, proj_count);
+            s.set_vec3_array("u_spot_proj_u", proj_u, proj_count);
+            s.set_vec4_array("u_spot_proj_uv", proj_uv, proj_count);
+            s.set_float_array("u_spot_proj_lod", proj_lod, proj_count);
+        }
         s.set_int("u_area_count", area_count);
         if (area_count > 0) {
             s.set_vec4_array("u_area_center_range", area_cr, area_count);
@@ -548,6 +624,17 @@ void BridgePass::render(const scenegraph::World& world,
     const bool time_main = main_bridge && !normal_pass_ && !capture_pass_;
     std::optional<ScopedFrameTimer> sub_scope;
     if (time_main) sub_scope.emplace(frame_timer(), "bridge.shell");
+
+    // SPIKE: the projected textures, bound once for both sub-passes (a slot
+    // not in use holds the white fallback, never read).
+    {
+        const GLuint white_proj = ensure_white_texture();
+        for (int k = 0; k < kBridgeMaxSpotProjections; ++k) {
+            glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + kBridgeSpotProjUnit0 + k));
+            glBindTexture(GL_TEXTURE_2D, k < proj_count ? proj_tex[k] : white_proj);
+        }
+        glActiveTexture(GL_TEXTURE0);
+    }
 
     // ── Sub-pass A: base geometry, opaque, downlit, alpha-test ─────────────
     auto& base_shader = pipeline.bridge_shader();
@@ -816,6 +903,10 @@ void BridgePass::render(const scenegraph::World& world,
         glActiveTexture(unit);
         glBindTexture(GL_TEXTURE_2D, 0);
     }
+    for (int k = 0; k < kBridgeMaxSpotProjections; ++k) {   // SPIKE: projections
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + kBridgeSpotProjUnit0 + k));
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
     // ...nor the probe array.
     glActiveTexture(GL_TEXTURE7);
     glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, 0);
@@ -887,6 +978,15 @@ std::uint64_t BridgePass::probe_signature(int probe) const {
     for (const auto& sp : spots_) {
         h.add(sp.position); h.add(sp.direction);
         h.add(sp.cos_inner); h.add(sp.cos_outer); h.add(sp.range);
+        // SPIKE: the projected image is part of what a capture sees.
+        h.add(sp.project_mesh);
+        if (sp.project_mesh >= 0) {
+            h.add(sp.project_soft);
+            h.add(glm::vec3(sp.project_uv_min, sp.project_uv_max.x));
+            h.add(sp.project_uv_max.y);
+            h.add(sp.project_u); h.add(sp.project_v);
+            h.add(spot_project_model_);
+        }
     }
     for (const auto& al : area_lights_) {
         h.add(al.center); h.add(al.half_u); h.add(al.half_v); h.add(al.range);
@@ -989,6 +1089,24 @@ std::size_t BridgePass::set_spots(std::vector<BridgeSpot> spots) {
     // same list queues nothing.
     spots_ = std::move(spots);
     return dropped;
+}
+
+void BridgePass::set_spot_projections(unsigned long long model_handle,
+                                      const std::vector<BridgeSpotProjection>& rows) {
+    for (auto& sp : spots_) sp.project_mesh = -1;
+    bool any = false;
+    for (const auto& r : rows) {
+        if (r.spot < 0 || r.spot >= static_cast<int>(spots_.size()) || r.mesh < 0) continue;
+        BridgeSpot& sp = spots_[static_cast<std::size_t>(r.spot)];
+        sp.project_mesh = r.mesh;
+        sp.project_soft = std::isfinite(r.soft) ? std::clamp(r.soft, 0.0f, 1.0f) : 0.3f;
+        sp.project_uv_min = r.uv_min;
+        sp.project_uv_max = r.uv_max;
+        sp.project_u = r.u;
+        sp.project_v = r.v;
+        any = true;
+    }
+    spot_project_model_ = any ? model_handle : 0;
 }
 
 void BridgePass::set_spot_radiance(const std::vector<glm::vec3>& radiance) {

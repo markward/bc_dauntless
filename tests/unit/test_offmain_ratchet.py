@@ -1190,7 +1190,7 @@ ALLOWLIST = {
     'point_make': PURE,
     'rock_debris_specs': PURE,
     'rock_strip_inward': PURE,
-    # RENDER (421)
+    # RENDER (422)
     '_debug_bridge_node_anim_active_count': RENDER,
     '_test_only_breach_events': RENDER,
     '_test_only_damage_decals': RENDER,
@@ -1486,6 +1486,7 @@ ALLOWLIST = {
     'set_bridge_probe_state': RENDER,
     'set_bridge_quality': RENDER,
     'set_bridge_spot_colours': RENDER,
+    'set_bridge_spot_projections': RENDER,
     'set_bridge_spots': RENDER,
     'set_bridge_wall_time': RENDER,
     'set_camera': RENDER,

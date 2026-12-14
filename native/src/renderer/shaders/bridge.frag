@@ -168,7 +168,18 @@ uniform int  u_spot_count;
 uniform vec3 u_spot_pos[MAX_SPOTS];
 uniform vec3 u_spot_dir[MAX_SPOTS];       // unit cone axis
 uniform vec3 u_spot_radiance[MAX_SPOTS];
-uniform vec4 u_spot_params[MAX_SPOTS];    // x cos_inner, y cos_outer, z range
+uniform vec4 u_spot_params[MAX_SPOTS];    // x cos_inner, y cos_outer, z range, w projection slot + 1 (0 none)
+// SPIKE (spot texture projection): a spot with a slot multiplies its light by
+// its mesh's texture, stretched over the outer cone like a slide.
+const int MAX_SPOT_PROJ = 4;             // renderer::kBridgeMaxSpotProjections
+uniform sampler2D u_spot_proj_tex0;      // units 11..14 (kBridgeSpotProjUnit0)
+uniform sampler2D u_spot_proj_tex1;
+uniform sampler2D u_spot_proj_tex2;
+uniform sampler2D u_spot_proj_tex3;
+uniform vec3  u_spot_proj_r[MAX_SPOT_PROJ];   // image right / tan(outer)
+uniform vec3  u_spot_proj_u[MAX_SPOT_PROJ];   // image up / tan(outer)
+uniform vec4  u_spot_proj_uv[MAX_SPOT_PROJ];  // xy uv_min, zw uv size
+uniform float u_spot_proj_lod[MAX_SPOT_PROJ];
 
 // ── Static area lights: strips and panels (spec 2026-10-08-bridge-emitters §16.3) ──
 // Rectangles: centre (xyz) + range (w), perpendicular half-axes u and v;
@@ -370,6 +381,21 @@ float spot_cone(float cos_angle, float cos_outer, float cos_inner) {
     return s * s;
 }
 
+// SPIKE: the projected image's linear colour for spot `i` in slot `k`, along
+// `dir` (unit, light -> fragment). Explicit LOD: no derivatives in the loop.
+vec3 spot_projection(int i, int k, vec3 dir) {
+    float along = max(dot(dir, u_spot_dir[i]), 1e-4);
+    vec2 xy = vec2(dot(dir, u_spot_proj_r[k]), dot(dir, u_spot_proj_u[k])) / along;
+    vec2 uv = u_spot_proj_uv[k].xy + (xy * 0.5 + 0.5) * u_spot_proj_uv[k].zw;
+    float lod = u_spot_proj_lod[k];
+    vec3 c;
+    if (k == 0)      c = textureLod(u_spot_proj_tex0, uv, lod).rgb;
+    else if (k == 1) c = textureLod(u_spot_proj_tex1, uv, lod).rgb;
+    else if (k == 2) c = textureLod(u_spot_proj_tex2, uv, lod).rgb;
+    else             c = textureLod(u_spot_proj_tex3, uv, lod).rgb;
+    return decode(c);
+}
+
 // Adds every spot's linear diffuse and GGX specular at this fragment. The
 // probe capture passes its own normal/view and ignores `spec`.
 void accumulate_spots(vec3 N, vec3 V, float NdotV, vec3 albedo, float metal,
@@ -388,6 +414,8 @@ void accumulate_spots(vec3 N, vec3 V, float NdotV, vec3 albedo, float metal,
         float NdotH = max(dot(N, H), 0.0);
         vec3 F = F_schlick(max(dot(V, H), 0.0), F0) * u_reflectance;
         vec3 radiance = u_spot_radiance[i] * att * NdotL;
+        int slot = int(u_spot_params[i].w + 0.5) - 1;
+        if (slot >= 0) radiance *= spot_projection(i, slot, -L);
         diffuse += (vec3(1.0) - F) * (1.0 - metal) * albedo / kPi * radiance;
         spec += D_ggx(NdotH, rough) * G_smith(NdotV, NdotL, rough) * F
               / max(4.0 * NdotV * NdotL, 1e-4) * radiance;

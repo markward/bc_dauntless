@@ -21,7 +21,7 @@ _WAVE_DEFAULTS = {"sine": {}, "square": {"duty": 0.5, "soft": 0.0}}
 # any other field for that shape so an edit can never write a document the
 # validator -- and so a save -- would refuse.
 _SHAPE_FIELDS = {
-    "spot": {"inner_deg", "outer_deg", "range", "intensity"},
+    "spot": {"inner_deg", "outer_deg", "range", "intensity", "project", "project_soft"},
     "strip": {"edge", "start", "end", "offset", "range", "intensity"},
     "panel": {"x0", "x1", "y0", "y1", "offset", "range", "intensity"},
 }
@@ -302,7 +302,14 @@ def set_light(light, field, raw):
     v = _num(raw)
     if v is None:
         return
-    if field in ("inner_deg", "outer_deg"):
+    if field == "project":          # SPIKE: project the object's texture
+        if v:
+            light["project"] = True
+        else:
+            light.pop("project", None)
+    elif field == "project_soft":
+        light[field] = min(1.0, max(0.0, v))
+    elif field in ("inner_deg", "outer_deg"):
         v = min(90.0, max(0.0, v))
         light[field] = v
         if field == "inner_deg" and light.get("outer_deg", 90.0) < v:

@@ -263,3 +263,20 @@ def test_a_state_can_be_switched_to_lights_only_and_back():
     assert "glows" not in m["modifiers"][0]
     ed.set_modifier(m, 1, "glows", "false")
     assert "glows" not in m["modifiers"][1]
+
+
+def test_spike_spot_projection_fields():
+    d = _doc()
+    ed.add_light(d, 1, "a", (1, 2, 3), (0, 0, -1))
+    light = d["objects"]["1:a"]["lights"][0]
+    ed.set_light(light, "project", "1")
+    ed.set_light(light, "project_soft", "1.7")
+    assert light["project"] is True and light["project_soft"] == 1.0
+    ld.validate(d)
+    ed.set_light(light, "project", "0")
+    assert "project" not in light
+    ld.validate(d)
+    light["project"] = 1
+    import pytest
+    with pytest.raises(ld.BridgeLightingError):
+        ld.validate(d)

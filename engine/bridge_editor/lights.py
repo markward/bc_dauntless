@@ -20,6 +20,10 @@ from dataclasses import dataclass, field
 from engine.bridge_editor import behaviour, edge_snap, probe_layers
 
 MAX_LIGHTS = 32
+# SPIKE (spot texture projection): how many spots may project their object's
+# texture (renderer::kBridgeMaxSpotProjections); a further one lights plain.
+MAX_PROJECTIONS = 4
+DEFAULT_PROJECT_SOFT = 0.3
 DEFAULT_INTENSITY = 2000.0
 DEFAULT_AREA_INTENSITY = 1.0
 DEFAULT_RANGE = 200.0
@@ -88,6 +92,8 @@ class Built:
     warnings: list = field(default_factory=list)
     spot_lit: list = field(default_factory=list)    # (light, material, has_map) per spot row
     area_lit: list = field(default_factory=list)    # (light, material, has_map) per area row
+    # SPIKE: (spot row index, mesh, softness 0..1) per projecting spot.
+    spot_projections: list = field(default_factory=list)
 
 
 def build(doc, matched, resolved, frame_for=lambda mesh: None, mapped=frozenset(),
@@ -146,6 +152,15 @@ def build(doc, matched, resolved, frame_for=lambda mesh: None, mapped=frozenset(
                                       light.get("range", DEFAULT_RANGE), green,
                                       _intensity(light), caps, layers, rgbs))
                 out.spot_lit.append((light, mat, has_map))
+                if light.get("project"):
+                    if len(out.spot_projections) >= MAX_PROJECTIONS:
+                        out.warnings.append(
+                            f"{label}: lights without its texture (only "
+                            f"{MAX_PROJECTIONS} spots can project one)")
+                    else:
+                        out.spot_projections.append(
+                            (len(out.spot_rows) - 1, mesh,
+                             light.get("project_soft", DEFAULT_PROJECT_SOFT)))
                 continue
             for r in rects:
                 out.area_rows.append((r.centre, r.half_u, r.half_v,

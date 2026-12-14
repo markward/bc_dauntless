@@ -347,3 +347,24 @@ def test_area_rows_carry_per_state_captures_and_joins_last():
     assert len(row) == 10
     assert row[6][0] == pytest.approx((1.0, 1.0, 1.0)) and row[7] == [-1, -1, 0, -1, -1]
     assert len(row[8]) == 5 and isinstance(row[9], int)
+
+
+# ── SPIKE: a spot projects its object's texture ─────────────────────────────
+
+def test_a_projecting_spot_is_listed_by_row_mesh_and_softness():
+    d = _doc()
+    d["objects"]["6:lamp"]["lights"][0].update(project=True, project_soft=0.7)
+    d["objects"]["5:roof"]["lights"][1]["project"] = True
+    b = lights.build(d, MATCHED, _links(d, MATCHED))
+    assert b.spot_projections == [(1, 1, lights.DEFAULT_PROJECT_SOFT), (2, 2, 0.7)]
+    assert len(b.spot_rows[0]) == 10          # the row shape is unchanged
+    assert lights.build(_doc(), MATCHED, _links(_doc(), MATCHED)).spot_projections == []
+
+
+def test_a_fifth_projecting_spot_lights_plain_with_a_warning():
+    d = _doc()
+    spot = {"position": [0, 0, 1], "direction": [0, 0, -1], "project": True}
+    d["objects"]["6:lamp"]["lights"] = [dict(spot) for _ in range(5)]
+    b = lights.build(d, {"6:lamp": 2}, _links(d, {"6:lamp": 2}))
+    assert len(b.spot_rows) == 5 and len(b.spot_projections) == lights.MAX_PROJECTIONS
+    assert len(b.warnings) == 1 and "6:lamp light 5" in b.warnings[0]

@@ -470,3 +470,14 @@ def test_a_state_entry_offers_glows_or_lights_only():
     assert "mod:0:glows:true" in body and "mod:0:glows:false" in body
     lights_only = body.split("mod:0:glows:false")[0].rsplit("<button", 1)[1]
     assert 'be-chip active"' in lights_only
+
+
+def test_spike_a_spot_offers_project_texture_and_softness_when_on():
+    spot = {"position": [1, 2, 3], "direction": [0, 0, -1], "inner_deg": 30,
+            "outer_deg": 60, "range": 200, "intensity": 2000}
+    [out] = _run([{"state": _state(selected=_sel(lights=[spot], expanded=["light:0"]))}])
+    assert "Project texture" in out["body"] and "light:0:project:" in out["body"]
+    assert "light:0:project_soft" not in out["body"]
+    [out] = _run([{"state": _state(selected=_sel(lights=[dict(spot, project=True)],
+                                                 expanded=["light:0"]))}])
+    assert "checked" in out["body"] and "light:0:project_soft" in out["body"]

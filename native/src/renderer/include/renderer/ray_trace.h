@@ -139,4 +139,18 @@ RestAttribution attribute_rest_point(
 std::vector<std::array<glm::vec3, 3>> mesh_triangles_linear(
     const assets::Model& model, const glm::mat3& linear, int mesh);
 
+/// SPIKE (spot texture projection): one mesh's UV bounding box and the
+/// area-weighted directions of increasing U and V across its rest-pose
+/// triangles, through `linear` (instance-relative directions; zero when the
+/// mesh has no usable UVs). `valid` false for an unknown mesh or one with no
+/// CPU data.
+struct MeshUvFrame {
+    bool      valid = false;
+    glm::vec2 uv_min{0.0f};
+    glm::vec2 uv_max{1.0f};
+    glm::vec3 u_dir{0.0f};
+    glm::vec3 v_dir{0.0f};
+};
+MeshUvFrame mesh_uv_frame(const assets::Model& model, const glm::mat3& linear, int mesh);
+
 }  // namespace renderer

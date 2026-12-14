@@ -168,7 +168,14 @@ function _beLightFields(l, i) {
         + '</div>'
         // HALF-angles from the axis; CEF OSR shows no tooltips, so say so.
         + _beNumberRow('inner half-angle°', a + 'inner_deg', l.inner_deg, 0.1)
-        + _beNumberRow('outer half-angle°', a + 'outer_deg', l.outer_deg, 0.1) + tail;
+        + _beNumberRow('outer half-angle°', a + 'outer_deg', l.outer_deg, 0.1) + tail
+        // SPIKE: the spot projects this object's texture over its outer cone.
+        + '<div class="be-row"><label>Project texture</label>'
+        + '<input type="checkbox"' + (l.project ? ' checked' : '')
+        + ' onchange="dauntlessEvent(\'bridge-emitters/' + a + 'project:\' + (this.checked ? 1 : 0))">'
+        + '</div>'
+        + (l.project ? _beSlider('softness', a + 'project_soft',
+                                 l.project_soft === undefined ? 0.3 : l.project_soft, 1, 1) : '');
 }
 
 function _beObjectTab(s) {

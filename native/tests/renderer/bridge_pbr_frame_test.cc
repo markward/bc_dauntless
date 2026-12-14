@@ -17,6 +17,7 @@
 #include <renderer/frame.h>
 #include <renderer/hdr_target.h>
 #include <renderer/pipeline.h>
+#include <renderer/ray_trace.h>
 #include <renderer/window.h>
 #include <scenegraph/camera.h>
 #include <scenegraph/instance.h>
@@ -2155,4 +2156,140 @@ TEST_F(BridgePbrFrame, JoinedStripHalvesMatchOneStripAtTheJoint) {
     // 0.0025) to 0.008 -- two 8-bit colour steps (1/255 ~ 0.0039 each).
     EXPECT_NEAR(joined, one, 0.008f);
     EXPECT_GT(unjoined, joined + 0.01f);                  // the doubling this guards against
+}
+
+// ── SPIKE: a spot projects its surface's texture ───────────────────────────
+namespace {
+
+// A 2x2 RGBA8 texture, NEAREST: (u<.5, v<.5) red, (u>.5, v<.5) green,
+// (u<.5, v>.5) blue, (u>.5, v>.5) white.
+assets::Texture quadrant_2x2() {
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    const unsigned char px[16] = {255, 0, 0, 255,   0, 255, 0, 255,
+                                  0, 0, 255, 255,   255, 255, 255, 255};
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return assets::Texture(t, 2, 2, false);
+}
+
+// Grey floor (mesh 0) and a "lamp" quad on the wall x = 0 (mesh 1): y in
+// [-50, 50] -> U 0..1, z in [10, 110] -> V 0..1, textured with `lamp`.
+std::unique_ptr<assets::Model> make_lamp_room(assets::Texture lamp) {
+    auto m = make_two_mesh_corner({0.6f, 0.6f, 0.6f}, {0.0f, 0.0f, 0.0f});
+    const glm::vec3 c[4] = {{0, -50, 10}, {0, 50, 10}, {0, 50, 110}, {0, -50, 110}};
+    assets::MeshCpu cpu;
+    append_quad(cpu, c, {1, 0, 0}, glm::ivec2(-1));
+    for (auto& v : cpu.vertices)
+        v.uv = {(v.position.y + 50.0f) / 100.0f, (v.position.z - 10.0f) / 100.0f};
+    cpu.material_index = 1;
+    cpu.node_index = 0;
+    m->meshes[1] = assets::upload_mesh(cpu);
+    m->meshes[1].set_cpu_data(cpu);
+    m->textures[1] = std::move(lamp);
+    return m;
+}
+
+}  // namespace
+
+class BridgeSpotProjectionFrame : public BridgePbrFrame {
+protected:
+    const glm::vec3 spot_pos_{1.0f, 0.0f, 60.0f};
+    renderer::BridgeSpot spot() const {
+        return {spot_pos_, glm::normalize(glm::vec3(25.0f, 0.0f, 0.0f) - spot_pos_),
+                std::cos(glm::radians(20.0f)), std::cos(glm::radians(30.0f)),
+                300.0f, glm::vec3(4000.0f)};
+    }
+    void project(float soft = 0.0f) {
+        const renderer::MeshUvFrame f =
+            renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 1);
+        ASSERT_TRUE(f.valid);
+        EXPECT_NEAR(f.uv_min.x, 0.0f, 1e-5f);
+        EXPECT_NEAR(f.uv_max.y, 1.0f, 1e-5f);
+        EXPECT_GT(f.u_dir.y, 0.99f);     // U runs along world +y on the lamp
+        EXPECT_GT(f.v_dir.z, 0.99f);     // V runs along world +z
+        pass->set_spot_projections(handle(), {{0, 1, soft, f.uv_min, f.uv_max,
+                                               f.u_dir, f.v_dir}});
+    }
+    glm::vec3 at(glm::vec3 floor_point) {
+        sample_ = floor_point;
+        renderer::Lighting dark;
+        dark.ambient = {0.0f, 0.0f, 0.0f};
+        return render_floor_with(dark);
+    }
+};
+
+// Each quadrant of the lamp's texture lands on the floor the same way up as
+// it sits on the lamp: more U toward world +y, more V further from the wall
+// (the lamp's +z, tipped onto the floor by the spot's downward axis).
+TEST_F(BridgeSpotProjectionFrame, EachTextureQuadrantLandsWhereTheSurfaceShowsIt) {
+    model = make_lamp_room(quadrant_2x2());
+    pass->set_spots({spot()});
+    const glm::vec3 plain = at({17.0f, -10.0f, 0.0f});
+    ASSERT_GT(plain.r, 0.05f);
+    EXPECT_NEAR(plain.r, plain.g, 1e-3f);
+    project();
+    const glm::vec3 red = at({17.0f, -10.0f, 0.0f});
+    const glm::vec3 green = at({17.0f, 10.0f, 0.0f});
+    const glm::vec3 blue = at({33.0f, -10.0f, 0.0f});
+    const glm::vec3 white = at({33.0f, 10.0f, 0.0f});
+    EXPECT_NEAR(red.r, plain.r, 1e-3f);          // a full-bright texel passes all the light
+    EXPECT_LT(red.g, 1e-3f);   EXPECT_LT(red.b, 1e-3f);
+    EXPECT_GT(green.g, 0.05f); EXPECT_LT(green.r, 1e-3f); EXPECT_LT(green.b, 1e-3f);
+    EXPECT_GT(blue.b, 0.05f);  EXPECT_LT(blue.r, 1e-3f);  EXPECT_LT(blue.g, 1e-3f);
+    EXPECT_GT(white.r, 0.05f);
+    EXPECT_NEAR(white.r, white.g, 1e-3f);
+    EXPECT_NEAR(white.r, white.b, 1e-3f);
+    // Setting the spots again drops the option: today's frame exactly.
+    pass->set_spots({spot()});
+    const glm::vec3 again = at({17.0f, -10.0f, 0.0f});
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(again[i], plain[i]) << i;
+}
+
+// A black texture blocks the light; a white one changes nothing.
+TEST_F(BridgeSpotProjectionFrame, BlackBlocksAndWhitePasses) {
+    model = make_lamp_room(solid_1x1({1, 1, 1, 1}));
+    pass->set_spots({spot()});
+    const glm::vec3 plain = at({25.0f, 0.0f, 0.0f});
+    project(0.3f);
+    const glm::vec3 white = at({25.0f, 0.0f, 0.0f});
+    for (int i = 0; i < 3; ++i) EXPECT_NEAR(white[i], plain[i], 1e-4f) << i;
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    pass->set_spots({spot()});
+    project(0.3f);
+    const glm::vec3 black = at({25.0f, 0.0f, 0.0f});
+    EXPECT_LT(black.r, 1e-3f);
+    ASSERT_GT(plain.r, 0.05f);
+}
+
+// The option is a probe-signature input: turning it on queues a recapture,
+// and the capture itself shows the projected (here: blocked) light.
+TEST_F(BridgeSpotProjectionFrame, TheOptionRecapturesTheProbes) {
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    pass->set_spots({spot()});
+    pass->request_probe_capture();
+    at({25.0f, 0.0f, 0.0f});
+    ASSERT_TRUE(pass->probes_settled());
+    project();
+    EXPECT_FALSE(pass->probes_settled());
+    at({25.0f, 0.0f, 0.0f});
+    EXPECT_TRUE(pass->probes_settled());
+}
+
+// Five projecting spots: the first four project, and the draw stays clean.
+TEST_F(BridgeSpotProjectionFrame, OnlyFourSpotsProject) {
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    pass->set_spots({spot(), spot(), spot(), spot(), spot()});
+    const renderer::MeshUvFrame f = renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 1);
+    std::vector<renderer::BridgeSpotProjection> rows;
+    for (int i = 0; i < 5; ++i) rows.push_back({i, 1, 0.0f, f.uv_min, f.uv_max, f.u_dir, f.v_dir});
+    pass->set_spot_projections(handle(), rows);
+    const glm::vec3 five = at({25.0f, 0.0f, 0.0f});
+    pass->set_spots({spot()});
+    const glm::vec3 one_plain = at({25.0f, 0.0f, 0.0f});
+    // Four blocked by the black texture, the fifth lights plain.
+    for (int i = 0; i < 3; ++i) EXPECT_NEAR(five[i], one_plain[i], 1e-4f) << i;
 }

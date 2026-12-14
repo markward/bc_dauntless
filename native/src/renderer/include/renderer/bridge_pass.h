@@ -95,6 +95,36 @@ struct BridgeSpot {
     /// and its at-peak radiance in that layer.
     int       layer[kBridgeStates] = {-1, -1, -1, -1, -1};
     glm::vec3 layer_radiance[kBridgeStates] = {};
+    /// SPIKE (spot texture projection): >= 0 = the spot projects the Base
+    /// texture of this mesh of the projection model
+    /// (BridgePass::set_spot_projection_model) across its outer cone, like a
+    /// slide projector. `project_uv_min/max` is the mesh's UV box,
+    /// `project_u/_v` the world directions of increasing U / V on the mesh
+    /// (not yet perpendicular to the axis: render() does that), and
+    /// `project_soft` 0..1 blurs the image (mip LOD). Only the first
+    /// kBridgeMaxSpotProjections projecting spots project.
+    int       project_mesh = -1;
+    float     project_soft = 0.3f;
+    glm::vec2 project_uv_min{0.0f};
+    glm::vec2 project_uv_max{1.0f};
+    glm::vec3 project_u{0.0f};
+    glm::vec3 project_v{0.0f};
+};
+
+/// SPIKE: how many spots may project a texture (bridge.frag's
+/// u_spot_proj_tex0..3, texture units kBridgeSpotProjUnit0..+3).
+inline constexpr int kBridgeMaxSpotProjections = 4;
+inline constexpr int kBridgeSpotProjUnit0 = 11;
+
+/// SPIKE: one row of BridgePass::set_spot_projections.
+struct BridgeSpotProjection {
+    int       spot = -1;       // index into the current set_spots list
+    int       mesh = -1;
+    float     soft = 0.3f;
+    glm::vec2 uv_min{0.0f};
+    glm::vec2 uv_max{1.0f};
+    glm::vec3 u{0.0f};
+    glm::vec3 v{0.0f};
 };
 
 /// One static bridge area light (spec 2026-10-08-bridge-emitters §16.3): a
@@ -448,6 +478,13 @@ public:
     /// Extra entries are ignored, missing ones keep their value, non-finite
     /// becomes 0. Never dirties the probes.
     void set_spot_radiance(const std::vector<glm::vec3>& radiance);
+    /// SPIKE: mark spots of the CURRENT set_spots list as projecting a mesh's
+    /// texture (call after set_spots, which resets every spot to plain).
+    /// `model_handle` is the model the mesh indices belong to. A probe
+    /// signature input.
+    void set_spot_projections(unsigned long long model_handle,
+                              const std::vector<BridgeSpotProjection>& rows);
+    void set_spot_projection_model(unsigned long long h) { spot_project_model_ = h; }
     /// Static area lights (spec §16.3), main bridge view + its probe
     /// captures only. Keeps the first kBridgeMaxAreaLights, returns how many
     /// were dropped; a signature input like the spots (geometry, range and
@@ -579,6 +616,8 @@ private:
     bool        capture_pass_ = false;
     /// Static spot lights, at most kBridgeMaxSpots (set_spots truncates).
     std::vector<BridgeSpot> spots_;
+    /// SPIKE: the model BridgeSpot::project_mesh indexes (0 = none).
+    unsigned long long spot_project_model_ = 0;
     /// Static area lights, at most kBridgeMaxAreaLights.
     std::vector<BridgeAreaLight> area_lights_;
     /// Per-shape emitter glow of the model `glow_model_` (0 = none).
