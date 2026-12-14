@@ -485,6 +485,9 @@ void BridgePass::render(const scenegraph::World& world,
         s.set_float("u_ao_final", ao_.tuning().detail_final);
         s.set_float("u_ao_main_direct", ao_.tuning().main_direct);
         s.set_float("u_ao_main_final", ao_.tuning().main_final);
+        // Baked occlusion (the `_orm` map's red): read by the PBR view AND
+        // the probe capture, which both come through here.
+        s.set_float("u_ao_map", ao_.tuning().map_occlusion);
         // Per-draw culling masks: set per mesh by sub-pass A; the officers
         // (sub-pass B) skip nothing.
         s.set_int("u_spot_skip", 0);

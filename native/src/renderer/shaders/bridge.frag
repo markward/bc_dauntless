@@ -70,6 +70,7 @@ uniform float     u_ao_direct;    // 0..1: detail AO (.g) on spot/area diffuse
 uniform float     u_ao_final;     // 0..1: detail AO applied after the diffuse ceiling
 uniform float     u_ao_main_direct; // 0..1: main AO (.b) on spot/area diffuse
 uniform float     u_ao_main_final;  // 0..1: main AO applied after the diffuse ceiling
+uniform float     u_ao_map;         // 0..1: share of the _orm map's baked occlusion (R) applied
 uniform int       u_output_normal;
 
 // ── Developer Options debug view (Lighting tab) ────────────────────────
@@ -90,9 +91,11 @@ uniform float u_highlight_time;
 // developer A/B switch turned it off; 0 for comm sets, which keep the legacy
 // shading below. Per channel the first hit wins: map -> per-shape override
 // (< 0 = none) -> default (roughness 1, metalness 0). Both channels come
-// from ONE packed `_orm` map: R occlusion (stored, never sampled here), G
-// roughness, B metalness. Debug views 6..10 are read only inside the PBR
-// branch. CPU twins: renderer/bridge_pbr.h.
+// from ONE packed `_orm` map: R occlusion, G roughness, B metalness. The
+// occlusion (map_occlusion(), scaled by u_ao_map) darkens all diffuse after
+// the ceiling and the probe reflection, in the view and in a probe capture;
+// never emission, never the legacy path. Debug views 6..10 are read only
+// inside the PBR branch. CPU twins: renderer/bridge_pbr.h.
 uniform int       u_pbr;
 uniform sampler2D u_normal_map;   // unit 1: tangent-space normal (Bump stage)
 uniform sampler2D u_orm_map;      // unit 5: R occlusion, G roughness, B metalness
@@ -304,7 +307,7 @@ vec3 F_schlick_rough(float cos_t, vec3 f0, float rough) {
 vec3 f0_for(vec3 albedo_lin, float metal) { return mix(vec3(0.04), albedo_lin, metal); }
 
 // Lit diffuse is capped (encoded) under bloom; specular adds on top uncapped.
-// `post` scales the ceilinged diffuse (u_ao_final); 1 = none.
+// `post` scales the ceilinged diffuse (u_ao_final, u_ao_map); 1 = none.
 vec3 combine(vec3 diffuse_lin, vec3 spec_lin, float diffuse_max, float post) {
     vec3 d = encode(diffuse_lin);
     vec3 ds = encode(diffuse_lin + spec_lin);
@@ -601,6 +604,11 @@ float channel(int has_map, sampler2D map, int comp, float override_v, float dflt
     return override_v >= 0.0 ? override_v : dflt;
 }
 
+// Baked occlusion from the _orm map's red, scaled by the dial; 1 = open.
+float map_occlusion() {
+    return u_has_orm_map != 0 ? mix(1.0, texture(u_orm_map, v_uv).r, u_ao_map) : 1.0;
+}
+
 void main() {
     vec2 base_uv = v_uv;
     if (u_flip_v != 0) {
@@ -653,9 +661,11 @@ void main() {
         }
         // The view caps lit diffuse in display space; the probe stores the
         // same capped radiance, back in linear -- then the glow, decoded and
-        // UNCAPPED (> 1 stays HDR, so a reflected emitter can bloom).
-        FragColor = vec4(decode(diffuse_ceiling(encode(lit), u_diffuse_max)) + decode(glow_c),
-                         1.0);
+        // UNCAPPED (> 1 stays HDR, so a reflected emitter can bloom). The
+        // baked occlusion scales the capped diffuse in display space, as the
+        // view's combine() does, so a reflected surface matches itself.
+        FragColor = vec4(decode(diffuse_ceiling(encode(lit), u_diffuse_max) * map_occlusion())
+                         + decode(glow_c), 1.0);
         return;
     }
     if (u_unlit != 0) {
@@ -675,7 +685,11 @@ void main() {
              ? mix(ao_t.b, 1.0, u_ao_main_final) * mix(ao_t.g, 1.0, u_ao_final)
              : ao_t.r;
     float ao_post = mix(1.0, ao_t.b, u_ao_main_final) * mix(1.0, ao_t.g, u_ao_final);
-    if (u_debug_view == 3) { FragColor = vec4(vec3(ao), 1.0); return; }
+    // "AO Only" shows the baked occlusion too, where the PBR path applies it.
+    if (u_debug_view == 3) {
+        FragColor = vec4(vec3(ao * (u_pbr != 0 ? map_occlusion() : 1.0)), 1.0);
+        return;
+    }
     if (u_debug_view == 4 || u_debug_view == 5) {
         uint id = uint(u_debug_view == 4 ? gl_PrimitiveID : u_mesh_id);
         FragColor = vec4(hash_color(id), 1.0);
@@ -687,6 +701,7 @@ void main() {
             N = perturb_normal(n, base_uv, texture(u_normal_map, base_uv).xyz * 2.0 - 1.0);
         float rough = clamp(channel(u_has_orm_map, u_orm_map, 1, u_rough_override, 1.0), 0.04, 1.0);
         float metal = clamp(channel(u_has_orm_map, u_orm_map, 2, u_metal_override, 0.0), 0.0, 1.0);
+        float occ = map_occlusion();
         if (u_debug_view == 6) { FragColor = vec4(vec3(rough), 1.0); return; }
         if (u_debug_view == 7) { FragColor = vec4(vec3(metal), 1.0); return; }
         if (u_debug_view == 10) { FragColor = vec4(N * 0.5 + 0.5, 1.0); return; }
@@ -717,7 +732,7 @@ void main() {
             vec3 pre = sample_probes(Rb, mip);
             vec2 ab = texture(u_brdf_lut, vec2(NdotV, rough)).rg;
             spec = pre * (F0 * ab.x + ab.y * u_reflectance)
-                 * specular_occlusion(NdotV, ao, rough);
+                 * specular_occlusion(NdotV, ao * occ, rough);
         }
         // Static spots and area lights: direct light, never multiplied by the
         // main AO. Their diffuse goes through the ceiling in combine(); only
@@ -735,7 +750,7 @@ void main() {
         diffuse *= dip;
         spec *= dip;
         if (u_debug_view == 8) { FragColor = vec4(encode(spec), 1.0); return; }
-        vec3 col = (combine(diffuse, spec, u_diffuse_max, ao_post) + emissive_term(base_uv, base.rgb))
+        vec3 col = (combine(diffuse, spec, u_diffuse_max, ao_post * occ) + emissive_term(base_uv, base.rgb))
                  * u_viewscreen_brightness;
         col = mix(col, vec3(1.0), clamp(u_viewscreen_flash, 0.0, 1.0));
         if (u_blend_output != 0) {

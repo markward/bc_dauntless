@@ -390,7 +390,7 @@ TEST_F(BridgePbrFrame, RoughnessAndMetalnessViewsShowTheResolvedChannel) {
 }
 
 // The packed `_orm` map: roughness is its green channel, metalness its blue
-// (R is occlusion, stored for later and never read here).
+// (R is occlusion: the OrmOcclusion tests below).
 TEST_F(BridgePbrFrame, OrmMapDrivesRoughnessFromGreenAndMetalnessFromBlue) {
     set_base({0.6f, 0.6f, 0.6f, 1.0f});
     set_map(assets::Material::StageSlot::Orm, {0.0f, 0.5f, 1.0f, 1.0f});
@@ -401,33 +401,176 @@ TEST_F(BridgePbrFrame, OrmMapDrivesRoughnessFromGreenAndMetalnessFromBlue) {
     pass->set_debug_view(renderer::BridgeDebugView::Off);
 }
 
-// The occlusion channel (R) changes nothing in the VIEW path: two floor maps
-// that differ only in R shade the floor identically. The floor is half metal
-// and reflects the red wall, so the view reading R as roughness, metalness
-// or occlusion would show. (The floor map is not what the probe sees of the
-// wall: the capture path is the next test.)
-TEST_F(BridgePbrFrame, OrmOcclusionChannelIsNotRead) {
+// ── `_orm` red: baked occlusion (spec 2026-12-14-bridge-orm-occlusion) ──────
+// occ = mix(1, red, BridgeAoTuning::map_occlusion), on the PBR paths only.
+
+// Red darkens the floor's diffuse; the dial at 0 switches it off exactly.
+TEST_F(BridgePbrFrame, OrmOcclusionDarkensDiffuse) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 open = render_floor();
+    set_map(assets::Material::StageSlot::Orm, {0.5f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 half = render_floor();
+    EXPECT_GT(open.r, 0.1f);
+    // Applied after the ceiling, in display space: about half.
+    EXPECT_NEAR(half.r, open.r * 0.5f, 0.03f);
+    renderer::BridgeAoTuning off;
+    off.map_occlusion = 0.0f;
+    pass->set_ao_tuning(off);
+    const glm::vec3 dial0 = render_floor();
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(dial0[i], open[i]) << i;
+}
+
+// The anti-goal: with the dial at 0 a fully occluded (red 0) map draws
+// exactly as an open (red 1) one.
+TEST_F(BridgePbrFrame, OrmOcclusionDialAtZeroIgnoresABlackMap) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    renderer::BridgeAoTuning off;
+    off.map_occlusion = 0.0f;
+    pass->set_ao_tuning(off);
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 open = render_floor();
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 black = render_floor();
+    EXPECT_GT(open.r, 0.1f);
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(black[i], open[i]) << i;
+}
+
+// Red at 1 (255) is today's picture at any dial value.
+TEST_F(BridgePbrFrame, OrmOcclusionAtFullRedChangesNothing) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 dial1 = render_floor();
+    renderer::BridgeAoTuning t;
+    t.map_occlusion = 0.5f;
+    pass->set_ao_tuning(t);
+    const glm::vec3 dial_half = render_floor();
+    t.map_occlusion = 0.0f;
+    pass->set_ao_tuning(t);
+    const glm::vec3 dial0 = render_floor();
+    EXPECT_GT(dial1.r, 0.1f);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(dial_half[i], dial1[i]) << i;
+        EXPECT_EQ(dial0[i], dial1[i]) << i;
+    }
+}
+
+// A half-strength dial lands halfway: mix(1, red, dial).
+TEST_F(BridgePbrFrame, OrmOcclusionDialScalesTheMap) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 open = render_floor();
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 1.0f, 0.0f, 1.0f});
+    renderer::BridgeAoTuning t;
+    t.map_occlusion = 0.5f;
+    pass->set_ao_tuning(t);
+    const glm::vec3 half = render_floor();
+    EXPECT_GT(open.r, 0.1f);
+    EXPECT_NEAR(half.r, open.r * 0.5f, 0.03f);
+    t.map_occlusion = 1.0f;                     // as baked: red 0 is black
+    pass->set_ao_tuning(t);
+    EXPECT_LT(render_floor().r, 1e-3f);
+}
+
+// Red lowers the probe reflection on a smooth metal floor (specular
+// occlusion). The floor is fully metal, so it has no diffuse: all that is
+// read here is the reflection of the red wall. The probes are recaptured
+// before each compared render, as in the capture test below.
+TEST_F(BridgePbrFrame, OrmOcclusionLowersTheReflection) {
     use_red_wall_corner();
     pass->set_probe_origin({60.0f, 0.0f, 40.0f});
-    pass->request_probe_capture();
     ASSERT_TRUE(pass->pbr_enabled());
-    set_map(assets::Material::StageSlot::Orm, {0.0f, 0.5f, 0.5f, 1.0f});
-    render_floor();   // first render captures the probes; compare settled frames
-    const glm::vec3 dark_r = render_floor();
-    set_map(assets::Material::StageSlot::Orm, {1.0f, 0.5f, 0.5f, 1.0f});
-    const glm::vec3 bright_r = render_floor();
-    for (int i = 0; i < 3; ++i) EXPECT_EQ(bright_r[i], dark_r[i]) << i;
+    auto reflected = [&](float red) {
+        set_map(assets::Material::StageSlot::Orm, {red, 0.05f, 1.0f, 1.0f});
+        pass->request_probe_capture();
+        return render_floor();
+    };
+    const glm::vec3 open = reflected(1.0f);
+    const glm::vec3 occluded = reflected(0.3f);
+    EXPECT_GT(open.r, 0.05f);
+    EXPECT_GT(open.r, open.g * 1.5f);           // the floor shows the red wall
+    EXPECT_LT(occluded.r, open.r * 0.8f);
+    EXPECT_GT(occluded.r, 0.0f);
+    // The dial at 0 gives the open reflection back exactly.
+    renderer::BridgeAoTuning off;
+    off.map_occlusion = 0.0f;
+    pass->set_ao_tuning(off);
+    const glm::vec3 dial0 = reflected(0.3f);
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(dial0[i], open[i]) << i;
+}
+
+// Emission is not occluded: with no received light the floor shows its
+// emissive map alone, the same under a red-0 map as under a red-1 one.
+TEST_F(BridgePbrFrame, OrmOcclusionNeverDarkensEmission) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Emissive, {0.5f, 0.5f, 0.5f, 1.0f});
+    renderer::Lighting dark;
+    dark.ambient = glm::vec3(0.0f);
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 open = render_floor_with(dark);
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 occluded = render_floor_with(dark);
+    EXPECT_NEAR(open.r, 0.5f * renderer::kEmissiveScale, 3e-3f);
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(occluded[i], open[i]) << i;
+    // And in a lit room the glow survives a fully occluded texel whole.
+    const glm::vec3 lit = render_floor();
+    for (int i = 0; i < 3; ++i) EXPECT_NEAR(lit[i], open[i], 1e-5f) << i;
+}
+
+// An _orm map on a UV-less mesh is harmless: every uv is 0, so the whole
+// mesh reads the map's one texel there. Finite, non-negative, not black,
+// and the plain mix of that texel.
+TEST_F(BridgePbrFrame, OrmOcclusionOnAUvLessMeshIsHarmless) {
+    model = make_corner(/*with_uvs=*/false);
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    const glm::vec3 no_map = render_floor();
+    set_map(assets::Material::StageSlot::Orm, {0.5f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 with_map = render_floor();
+    EXPECT_GT(no_map.r, 0.1f);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(std::isfinite(with_map[i])) << i;
+        EXPECT_GT(with_map[i], 0.0f) << i;
+        // G 1 / B 0 are the channel defaults, so only the occlusion differs.
+        EXPECT_NEAR(with_map[i], no_map[i] * 0.5f, 0.03f) << i;
+    }
+}
+
+// "AO Only" (debug view 3) shows the map's occlusion on the PBR path, and
+// never on the legacy one.
+TEST_F(BridgePbrFrame, AoOnlyViewShowsTheMapOcclusionOnThePbrPathOnly) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {0.5f, 1.0f, 0.0f, 1.0f});
+    pass->set_debug_view(renderer::BridgeDebugView::AoOnly);
+    EXPECT_NEAR(render_floor().r, 0.5f, 2.0f / 255.0f);   // screen-space AO is off: 1 x occ
+    pass->set_pbr_enabled(false);
+    EXPECT_EQ(render_floor().r, 1.0f);
+    pass->set_pbr_enabled(true);
+    pass->set_debug_view(renderer::BridgeDebugView::Off);
+}
+
+// Comm sets (legacy shading) never read the occlusion: a red-0 map leaves a
+// comm set's floor exactly as a red-1 map does.
+TEST_F(BridgePbrFrame, OrmOcclusionNeverReachesACommSet) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 open = render_as_comm_set();
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 occluded = render_as_comm_set();
+    EXPECT_GT(open.r, 0.1f);
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(occluded[i], open[i]) << i;
 }
 
 // The probe CAPTURE path reads metalness from the ORM map's blue channel and
-// never its red. The WALL carries the map and the smooth metal floor shows
-// the wall only through the probe, recaptured before each compared render.
-// Positive control: a fully metal wall (B 1) has no diffuse in the capture,
-// so the reflected red drops; that is the capture branch being seen. Then
-// an R-only swap leaves the reflection unchanged. (The capture's roughness
+// occlusion from its red. The WALL carries the map and the smooth metal floor
+// shows the wall only through the probe, recaptured before each compared
+// render. Positive control: a fully metal wall (B 1) has no diffuse in the
+// capture, so the reflected red drops; that is the capture branch being seen.
+// Then a wall whose red is 0.5 reflects less than the same wall with red 1:
+// the capture applies the map after its own ceiling, as the view does, so a
+// reflected surface agrees with the surface itself. (The capture's roughness
 // read feeds only the discarded specular of its spots/area lights, so it
 // cannot show in a probe; nothing to test there.)
-TEST_F(BridgePbrFrame, ProbeCaptureReadsMetalnessFromBlueAndIgnoresRed) {
+TEST_F(BridgePbrFrame, ProbeCaptureReadsMetalnessFromBlueAndOcclusionFromRed) {
     use_red_wall_corner();
     set_floor_override(/*rough=*/0.05f, /*metal=*/1.0f);
     pass->set_probe_origin({60.0f, 0.0f, 40.0f});
@@ -437,15 +580,15 @@ TEST_F(BridgePbrFrame, ProbeCaptureReadsMetalnessFromBlueAndIgnoresRed) {
         pass->request_probe_capture();
         return render_floor();
     };
-    const glm::vec3 dielectric = reflected({0.0f, 0.5f, 0.0f, 1.0f});
-    const glm::vec3 metal = reflected({0.0f, 0.5f, 1.0f, 1.0f});
+    const glm::vec3 dielectric = reflected({1.0f, 0.5f, 0.0f, 1.0f});
+    const glm::vec3 metal = reflected({1.0f, 0.5f, 1.0f, 1.0f});
     EXPECT_GT(dielectric.r, 0.05f);
     EXPECT_GT(dielectric.r, dielectric.g * 1.5f);   // the floor shows the red wall
     EXPECT_LT(metal.r, dielectric.r * 0.5f);        // a metal wall drops out of the probe
-    const glm::vec3 dark_r = reflected({0.0f, 0.5f, 0.5f, 1.0f});
     const glm::vec3 bright_r = reflected({1.0f, 0.5f, 0.5f, 1.0f});
-    EXPECT_GT(dark_r.r, 0.02f);                     // a half-metal wall still shows
-    for (int i = 0; i < 3; ++i) EXPECT_EQ(bright_r[i], dark_r[i]) << i;
+    const glm::vec3 dark_r = reflected({0.5f, 0.5f, 0.5f, 1.0f});
+    EXPECT_LT(dark_r.r, bright_r.r * 0.8f);         // an occluded wall reflects less
+    EXPECT_GT(dark_r.r, 0.01f);                     // and still some
 }
 
 // With no `_orm` map the white fallback on unit 5 is never read as a map:

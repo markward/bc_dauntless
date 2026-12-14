@@ -56,6 +56,11 @@ struct BridgeAoTuning {
     /// all diffuse (lights included); the ceiling's knee flattens darkening
     /// on a bright wall applied before it.
     float detail_final    = 1.0f;
+    /// 0..1: how much of a material's `_orm` red channel (baked occlusion)
+    /// is applied (bridge.frag u_ao_map): on all diffuse after the ceiling
+    /// and on the probe reflection's specular occlusion. 0 = the map is
+    /// ignored, 1 = as baked.
+    float map_occlusion   = 1.0f;
 };
 
 /// Screen-space ambient occlusion for the main bridge view. Owns a
