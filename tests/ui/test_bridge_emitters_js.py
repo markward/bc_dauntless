@@ -120,6 +120,17 @@ def test_the_bar_carries_the_five_states_preview_and_file_actions():
     assert "BRIDGE EDITOR" in bar
 
 
+def test_the_bar_has_a_refresh_button_beside_the_file_actions():
+    [out] = _run([{"state": _state()}])
+    bar = out["bar"]
+    assert "bridge-emitters/refresh" in bar
+    # Beside Undo / Revert / Save, and never disabled: it reads the disk.
+    at = bar.index("bridge-emitters/refresh")
+    assert bar.index("bridge-emitters/undo") < at < bar.index("bridge-emitters/close")
+    button = bar[bar.rindex("<button", 0, at):at]
+    assert "disabled" not in button
+
+
 def test_the_dock_is_hidden_without_a_selection():
     [out] = _run([{"state": _state()}])
     assert out["dock_display"] == "none"

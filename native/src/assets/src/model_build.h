@@ -64,7 +64,21 @@ struct ModelBuildContext {
     /// and otherwise discards it; compose_officer_model needs it to tell a
     /// body's uniform slot from its skin slot. nullptr -> not recorded.
     std::vector<std::string>*           out_texture_sources = nullptr;
+    /// A developer reload (AssetCache::reload) of an interior model: the model
+    /// this build replaces. A texture file that is found but does not decode
+    /// takes the previous model's texture for that file (Texture::share, by
+    /// Model::texture_files) instead of the fallback. nullptr -> a plain load.
+    const Model*                        previous = nullptr;
+    /// Optional sink: the name of each texture file that was found on disk
+    /// but did not decode (albedos and the interior sibling maps; kept or
+    /// not). nullptr -> not recorded.
+    std::vector<std::string>*           failed_files = nullptr;
 };
+
+/// Model::texture_files key for a decoded file: its resolved path, marked
+/// when the blue channel was rebuilt for a normal map (a `_normal` file can
+/// be both a NiImage and a sibling, and only the sibling is rebuilt).
+std::string texture_file_key(const std::filesystem::path& file, bool reconstructed_z);
 
 class ModelBuildError : public std::runtime_error {
 public:

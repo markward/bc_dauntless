@@ -3,7 +3,8 @@ docs/superpowers/specs/2026-10-08-bridge-emitters-spike-design.md §4, §13).
 
 A top-left bar is the editor's chrome -- its presence IS bridge editing mode:
 the five bridge-state squares (the preview state; the game is never changed),
-the preview clock, Undo / Revert / Save and ✕. The side panel appears only
+the preview clock, Undo / Revert / Refresh / Save and ✕ (Refresh reads the
+bridge's textures from disk again; the session survives it). The side panel appears only
 while an object (one NIF shape) is selected, with two tabs:
 
 - **Object**: the material it links to from the bridge's library (used-by
@@ -34,7 +35,7 @@ from engine.bridge_editor.picking import PickCycle, identity_for, pick_hit, pick
 from engine.ui.panel import Panel
 
 DOCK_CSS_PX = 360          # width of the docked panel, CSS px (bridge_emitters.css)
-BAR_CSS_W = 560            # the top-left .be-top block, CSS px (bridge_emitters.css)
+BAR_CSS_W = 640            # the top-left .be-top block, CSS px (bridge_emitters.css)
 BAR_CSS_H = 120            # bar + hint + hover/status; .be-top's max-height
 # Bridge Settings (Mark 2026-10-12): a cog at the bottom right of the free
 # view (left of the dock when it shows) opens a panel above it. Must match
@@ -373,10 +374,12 @@ class BridgeEmittersPanel(Panel):
             self._last_pushed = None
             return True
         if self._doc is None:
-            return (action in ("save", "revert", "undo")
+            return (action in ("save", "revert", "undo", "refresh")
                     or action.startswith(_EDIT_PREFIXES + _ROOM_PREFIXES))
         if action == "save":
             self._save()
+        elif action == "refresh":
+            self._refresh()
         elif action == "revert":
             self._disarm_aim()
             self._attach_reload()
@@ -659,6 +662,46 @@ class BridgeEmittersPanel(Panel):
         self._info = None
         self._attach(iid)
         self._selected = sel
+
+    def _refresh(self):
+        """Read the bridge's files from disk again (spec
+        2026-12-14-bridge-editor-refresh): the renderer builds the model anew
+        under the same instance -- every texture and sibling map, maps created
+        or deleted since the load included. The session is kept: the document
+        with its unsaved edits and undo steps, the selection (found again by
+        block + name), the tab, the camera. Nothing is written.
+
+        Only the bridge the editor is attached to is reloaded: with none, or
+        with another one about to be attached by handle_input, it does
+        nothing."""
+        iid = self._iid()
+        if iid is None or not self._info or iid != self._attached_iid:
+            return
+        result = self._io.reload_bridge_model(iid)
+        if result is None:
+            self._status = "Refresh: this bridge cannot be reloaded"
+            return
+        if result["error"]:
+            self._status = f"Refresh failed, bridge unchanged: {result['error']}"
+            return
+        self._info = self._io.model_identity(iid) or self._info
+        if self._selected is not None:
+            key = self._selected.key
+            self._selected = next(
+                (ident for ident in (identity_for(self._info, m["mesh"])
+                                     for m in self._info.get("meshes", ()))
+                 if ident is not None and ident.key == key), None)
+            if self._selected is None:
+                self._last_hit = None
+                self._disarm_aim()
+        self._cycle.reset()
+        if self._runtime is not None:
+            self._runtime.model_reloaded()
+        self._after_change()
+        self._status = f"Refreshed {result['textures']} textures"
+        if result["failed"]:
+            self._status += ("; could not read (kept as they were): "
+                             + ", ".join(result["failed"]))
 
     # ── payload ──────────────────────────────────────────────────────────
     def _selected_mesh_info(self):

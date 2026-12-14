@@ -1227,6 +1227,13 @@ void BridgePass::request_probe_capture() {
     probes_.abandon();
 }
 
+void BridgePass::model_reloaded(unsigned long long handle) {
+    model_boxes_.erase(handle);
+    std::erase_if(mesh_boxes_, [handle](const auto& kv) { return kv.first.first == handle; });
+    panels_.reload();
+    request_probe_capture();
+}
+
 void BridgePass::reset_probes() {
     capture_requested_ = false;
     storage_failed_ = false;

@@ -890,3 +890,64 @@ def test_spots_without_a_projection_are_pushed_as_plain_rows(proj):
     rt.attach("iid")
     call = last(io, "set_bridge_spots")
     assert len(call) == 2 and len(call[1]) == 1    # (name, rows): no extra argument
+
+
+# ── model_reloaded: the editor's Refresh rebuilt the model in place ─────────
+
+def test_model_reloaded_reads_the_identity_again_for_the_next_push(proj):
+    """Which maps exist can change in a refresh: a mesh whose texture gained
+    an `_emissive` map glows as painted from the next push on."""
+    info = {"source": "/x.nif", "content_hash": HASH, "meshes": [
+        {"mesh": 0, "block": 3, "name": "floor", "node_chain": [], "material": 0,
+         "textures": ["a.tga"],
+         "maps": {"roughness": False, "metalness": False, "normal": False,
+                  "emissive": False}}]}
+    io = FakeIO(info)
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0.0, 87.0, 50.0), alert=lambda: 0)
+    rt.attach("iid")
+    from engine.bridge_editor import editing
+    doc = ld.empty_doc("x")
+    doc["materials"][editing.texture_material(doc, "a.tga")]["emission"] = 1.0
+
+    def glow_sources():
+        del io.calls[:]
+        rt.push(doc)
+        rows = [c for c in io.calls if c[0] == "set_bridge_glow"][-1][2]
+        return [row[1] for row in rows]
+
+    unmapped = glow_sources()
+    assert len(unmapped) == 1          # glows from its own texture
+    mapped = {**info, "meshes": [{**info["meshes"][0],
+                                  "maps": {**info["meshes"][0]["maps"], "emissive": True}}]}
+    io.info = mapped
+    assert glow_sources() == unmapped  # the identity is cached per attach
+    rt.model_reloaded()
+    assert glow_sources() != unmapped  # now from the new `_emissive` map
+
+
+def test_model_reloaded_measures_the_geometry_again(proj):
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0.0, 87.0, 50.0), alert=lambda: 0)
+    rt.attach("iid")
+    rt._frame_for(0)
+    rt._frame_for(0)
+    assert names(io).count("bridge_mesh_geometry") == 1
+    rt.model_reloaded()
+    rt._frame_for(0)
+    assert names(io).count("bridge_mesh_geometry") == 2
+
+
+def test_model_reloaded_when_detached_or_failing_never_raises(proj, monkeypatch):
+    class Raising(FakeIO):
+        def model_identity(self, iid):
+            raise RuntimeError("boom")
+
+    rt = runtime.BridgeRuntime(io=FakeIO(), eye=lambda: (0.0, 0.0, 0.0), alert=lambda: 0)
+    rt.model_reloaded()                # detached: nothing to read
+    io = Raising()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0.0, 0.0, 0.0), alert=lambda: 0)
+    rt._iid = "iid"
+    seen = []
+    swallow_observer.intercept(monkeypatch, lambda ctx, exc: seen.append(ctx))
+    rt.model_reloaded()
+    assert seen

@@ -1426,6 +1426,7 @@ ALLOWLIST = {
     'ray_trace_mesh': RENDER,
     'ray_trace_mesh_pick': RENDER,
     'read_pixel': RENDER,
+    'reload_bridge_model': RENDER,
     'reload_bridge_panels': RENDER,
     'render_feed_clear_dark': RENDER,
     'render_feed_emitters_clear': RENDER,

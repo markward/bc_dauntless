@@ -258,6 +258,13 @@ public:
     /// Developer reload: every panel drawn so far looks for its `.json` files
     /// again (one added, edited or deleted since load) and reloads them.
     void reload_panels() { panels_.reload(); }
+    /// Developer reload (the Bridge Editor's Refresh): the model behind
+    /// `handle` was built again from disk and swapped in under the same
+    /// handle. Its cached boxes are dropped (a changed mesh fix may have
+    /// moved geometry), every Lottie panel looks for its files again, and
+    /// every probe recaptures (textures feed them, and are no signature
+    /// input), its old content showing until then. Never per frame.
+    void model_reloaded(unsigned long long handle);
 
     /// Identify the viewscreen instance by its model handle and supply the
     /// render-to-texture color texture to draw on it. When a Pass::Bridge

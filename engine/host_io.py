@@ -96,6 +96,7 @@ _OPTIONAL_BINDINGS = frozenset({
     "set_bridge_glow_captures", "set_bridge_probe_layers",
     "bridge_probe_signatures", "bridge_quality", "reload_bridge_panels",
     "set_bridge_probe_state", "set_bridge_layer_values",
+    "reload_bridge_model",
 })
 
 
@@ -639,6 +640,23 @@ def reload_bridge_panels() -> None:
     fn = getattr(_h, "reload_bridge_panels", None) if _h is not None else None
     if fn is not None:
         fn()
+
+
+def reload_bridge_model(instance_id):
+    """The Bridge Editor's Refresh: build the instance's interior model again
+    from the files on disk (every texture and sibling map, the mesh fix, the
+    Lottie files) and swap it in under the same model handle. Returns
+    {textures, failed, error}: the texture count, the names of files found
+    but not decoded, and why the model itself did not load ("" when it did).
+    None headless, for a stale id, for a model that is not an interior, or
+    when the binding is missing."""
+    fn = getattr(_h, "reload_bridge_model", None) if _h is not None else None
+    result = None if fn is None else fn(instance_id)
+    if result is None:
+        return None
+    return {"textures": int(result.get("textures", 0)),
+            "failed": [_lossy_str(f) for f in result.get("failed", ())],
+            "error": _lossy_str(result.get("error", ""))}
 
 
 def set_bridge_probe_origin(origin) -> None:

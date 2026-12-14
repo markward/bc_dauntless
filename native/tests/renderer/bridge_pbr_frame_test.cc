@@ -952,6 +952,26 @@ TEST_F(BridgePbrFrame, OfficerDiffuseHasNoFresnelLoss) {
     EXPECT_LT(c.r + c.b, 1e-4f);
 }
 
+// The Bridge Editor's Refresh swaps a rebuilt model in under the same handle.
+// Textures are no probe-signature input, so the pass is told: every probe
+// recaptures, and the box is measured again from the model drawn now.
+TEST_F(BridgePbrFrame, AReloadedModelRecapturesEveryProbe) {
+    use_red_wall_corner();
+    pass->set_probe_origin({60.0f, 0.0f, 40.0f});
+    pass->request_probe_capture();
+    render_floor();
+    ASSERT_TRUE(pass->probes_settled());
+    const std::vector<int> first = completed();
+    pass->model_reloaded(handle());
+    EXPECT_FALSE(pass->probes_settled());
+    render_floor();
+    EXPECT_TRUE(pass->probes_settled());
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    const std::vector<int> second = completed();
+    ASSERT_EQ(first.size(), second.size());
+    for (std::size_t i = 0; i < first.size(); ++i) EXPECT_EQ(second[i], first[i] + 1) << i;
+}
+
 // A map_occlusion step requeues the probes (the capture reads it); a step of
 // a dial the capture does not read leaves them settled.
 TEST_F(BridgePbrFrame, AMapOcclusionChangeRecapturesTheProbes) {

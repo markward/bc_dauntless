@@ -152,6 +152,15 @@ struct Model {
     /// One per external albedo an INTERIOR load decoded; empty for every other
     /// model. Material::panel_index indexes it.
     std::vector<PanelSource>      panel_sources;
+    /// One texture file an INTERIOR load decoded: where it sits in `textures`
+    /// and whether it had an alpha channel. Lets a developer reload
+    /// (AssetCache::reload) keep the texture of a file that no longer
+    /// decodes. Keyed by detail::texture_file_key. Empty for every other load.
+    struct TextureFile {
+        int  index = -1;
+        bool rgba = false;
+    };
+    std::unordered_map<std::string, TextureFile> texture_files;
     /// Hull decals, in request order, at most kMaxDecals. Composited in this
     /// order by opaque.frag. Per-mesh enablement is Mesh::decal_mask(); each
     /// mesh records its source shape as Mesh::shape_name().
