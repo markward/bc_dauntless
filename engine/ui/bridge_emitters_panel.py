@@ -54,6 +54,8 @@ _VIEW_ACTIONS = ("state:", "preview-toggle", "tab:", "expand:", "deselect", "set
 # Bridge-level edits: no selection needed.
 _ROOM_PREFIXES = ("room:", "room-clear:")
 _EDIT_PREFIXES = ("material", "light", "finish", "emission-source:", "mod")
+# The status line while "Aim at next click" waits for its click.
+_AIM_PROMPT = "Click the point this light should shine at"
 
 
 class BridgeEmittersPanel(Panel):
@@ -88,7 +90,7 @@ class BridgeEmittersPanel(Panel):
         self._undo = []
         self._selected = None          # ShapeIdentity
         self._last_hit = None          # (point, normal) from the last CLICK trace
-        self._aim_pending = None       # spike: light index awaiting a target click
+        self._aim_pending = None       # (object key, light index) awaiting a target click
         self._hover_mesh = -1
         self._cycle = PickCycle()
         self._status = ""
@@ -184,6 +186,7 @@ class BridgeEmittersPanel(Panel):
             # document. The old selection means nothing on the new model.
             self._attach(iid)
             self._selected = None
+            self._disarm_aim()
             self._cycle.reset()
 
         now = self._clock()
@@ -289,13 +292,22 @@ class BridgeEmittersPanel(Panel):
         # leaves the right one behind.
         captured = {}
 
-        # Spike: an armed "Aim at next click" takes this click as the light's
-        # target and leaves the selection alone.
+        # An armed "Aim at next click" (spec
+        # 2026-12-14-bridge-spot-texture-projection) takes this click as the
+        # light's target and leaves the selection alone. It is armed for one
+        # light of one object; whatever could make (key, index) name another
+        # light disarms it first (_disarm_aim), and the key is checked again
+        # here.
         if self._aim_pending is not None:
-            i, self._aim_pending = self._aim_pending, None
-            lights = (self._object() or {}).get("lights", []) if self._selected else []
+            key, i = self._aim_pending
+            self._disarm_aim()
+            lights = []
+            if self._selected is not None and self._selected.key == key:
+                lights = (self._object() or {}).get("lights", [])
             hit = pick_hit(trace, xy, fb, pose, ())
-            if hit is None or not 0 <= i < len(lights) or "position" not in lights[i]:
+            if (hit is None or not 0 <= i < len(lights)
+                    or lights[i].get("shape", "spot") != "spot"
+                    or "position" not in lights[i]):
                 self._status = "Aim cancelled: nothing under that click"
                 self._last_pushed = None
                 return
@@ -333,6 +345,17 @@ class BridgeEmittersPanel(Panel):
             point, normal = captured["hit"][0], captured["hit"][1]
             self._last_hit = (tuple(point), tuple(normal))
 
+    def _disarm_aim(self):
+        """Drop an armed "Aim at next click" and its prompt. Called wherever
+        the armed (object, light index) could stop meaning the light the
+        owner pressed the button on: the selection going away, a bridge
+        swap, undo, revert, a light removed. close() and open() reset the
+        whole session."""
+        if self._aim_pending is not None:
+            self._aim_pending = None
+            if self._status == _AIM_PROMPT:
+                self._status = ""
+
     def _push_highlight(self, iid):
         sel = self._selected.mesh if self._selected else -1
         state = (iid, sel, self._hover_mesh)
@@ -355,8 +378,10 @@ class BridgeEmittersPanel(Panel):
         if action == "save":
             self._save()
         elif action == "revert":
+            self._disarm_aim()
             self._attach_reload()
         elif action == "undo":
+            self._disarm_aim()
             if self._undo:
                 self._doc = self._undo.pop()
             self._after_change()
@@ -387,6 +412,7 @@ class BridgeEmittersPanel(Panel):
         elif action == "deselect":
             self._selected = None
             self._last_hit = None
+            self._disarm_aim()
         elif action == "settings-toggle":
             self._settings_open = not self._settings_open
 
@@ -495,7 +521,7 @@ class BridgeEmittersPanel(Panel):
             elif shape in ld.LIGHT_SHAPES:
                 anchor = self._last_hit[0] if self._last_hit is not None else None
                 self._edit(lambda: editing.add_area_light(self._doc, b, n, shape, anchor))
-        elif head in ("light-remove", "light-place", "light-aim", "light-aim-click",
+        elif head in ("light-remove", "light-place", "light-aim-click",
                       "light-snap", "light-unsnap", "light"):
             self._light_action(head, rest)
         elif head == "mod-add":
@@ -516,9 +542,10 @@ class BridgeEmittersPanel(Panel):
         if not 0 <= i < len(lights):
             return
         light = lights[i]
-        if head in ("light-place", "light-aim", "light-aim-click") and light.get("shape", "spot") != "spot":
+        if head in ("light-place", "light-aim-click") and light.get("shape", "spot") != "spot":
             return                     # a strip / panel is placed by its object (spec §16.2)
         if head == "light-remove":
+            self._disarm_aim()         # the indices after `i` all move
             b, n = self._selected.block, self._selected.name
             self._edit(lambda: editing.remove_light(self._doc, b, n, i))
         elif head == "light-snap":
@@ -533,12 +560,8 @@ class BridgeEmittersPanel(Panel):
                 pos = list(self._last_hit[0])
                 self._edit(lambda: light.__setitem__("position", pos))
         elif head == "light-aim-click":
-            self._aim_pending = i
-            self._status = "Click the point this light should shine at"
-        elif head == "light-aim":
-            if self._camera is not None:
-                fwd = list(self._camera.forward())
-                self._edit(lambda: light.__setitem__("direction", fwd))
+            self._aim_pending = (self._selected.key, i)
+            self._status = _AIM_PROMPT
         else:
             field, _, raw = tail.partition(":")
             self._edit(lambda: editing.set_light(light, field, raw))
