@@ -485,6 +485,9 @@ void BridgePass::render(const scenegraph::World& world,
         s.set_float("u_ao_final", ao_.tuning().detail_final);
         s.set_float("u_ao_main_direct", ao_.tuning().main_direct);
         s.set_float("u_ao_main_final", ao_.tuning().main_final);
+        // Baked occlusion (the `_orm` map's red): read by the PBR view AND
+        // the probe capture, which both come through here.
+        s.set_float("u_ao_map", ao_.tuning().map_occlusion);
         // Per-draw culling masks: set per mesh by sub-pass A; the officers
         // (sub-pass B) skip nothing.
         s.set_int("u_spot_skip", 0);
@@ -878,6 +881,9 @@ std::uint64_t BridgePass::probe_signature(int probe) const {
     h.add(probe_origin_);
     h.add(box_handle_);
     h.add(capture_ambient_);
+    // The capture multiplies its diffuse by the _orm map's red scaled by this
+    // (bridge.frag u_ao_map). No other AO tuning field reaches a capture.
+    h.add(ao_.tuning().map_occlusion);
     for (const auto& sp : spots_) {
         h.add(sp.position); h.add(sp.direction);
         h.add(sp.cos_inner); h.add(sp.cos_outer); h.add(sp.range);

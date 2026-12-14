@@ -254,6 +254,9 @@ public:
     void set_ao_settings(const BridgeAoSettings& s) { ao_settings_ = s; }
 
     /// AO kernel look (radius, bias, detail kernel). Read at the next render().
+    /// `map_occlusion` is the one field the probe capture reads, so it is a
+    /// signature input of every probe (probe_signature): a different value
+    /// queues them all. No other field queues anything.
     void set_ao_tuning(const BridgeAoTuning& t) { ao_.set_tuning(t); }
 
     /// Test seam: false skips the AO entirely (u_ao_on = 0). Default true;
@@ -345,8 +348,8 @@ public:
         return kBridgeStates + static_cast<int>(layer_states_.size());
     }
     /// FNV-1a over exactly the inputs probe `probe` reads (spec §4.5): the
-    /// shared ones (overrides, origin, box, unscaled ambient, light geometry,
-    /// glow-capture shapes) plus, for a base, its scale and per-state capture
+    /// shared ones (overrides, origin, box, unscaled ambient, the AO tuning's
+    /// map_occlusion, light geometry, glow-capture shapes) plus, for a base, its scale and per-state capture
     /// colours; for a layer, its state and its members' at-peak values. Live
     /// radiance and set_glow never enter. Out of range -> 0.
     std::uint64_t probe_signature(int probe) const;
@@ -389,9 +392,9 @@ public:
     /// differs from probe_signature() now -- so a setter never requests one;
     /// changing an input a probe reads (spots, area lights, overrides,
     /// scales, glow captures, layers, the origin, the bridge model, the
-    /// unscaled ambient render() is handed) queues exactly the probes that
-    /// read it. Nothing is captured before the first request (the bridge
-    /// load makes it). Each main-bridge render(), before its AO pre-pass,
+    /// unscaled ambient render() is handed, the AO tuning's map_occlusion)
+    /// queues exactly the probes that read it. Nothing is captured before
+    /// the first request (the bridge load makes it). Each main-bridge render(), before its AO pre-pass,
     /// runs kBridgeProbeStepsPerFrame steps of the probe in flight, picked by
     /// next_probe with set_probe_state's state as the shown state. A probe in
     /// flight draws every face from the inputs snapshotted at its first step;

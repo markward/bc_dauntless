@@ -25,6 +25,7 @@ sampler unit freed.
   should darken a bridge depends on how the set lighting works, and that is
   about to be revisited (see "What comes next"). Until then R is carried in
   the file and ignored by the shader.
+  Read since 2026-12-14: see `2026-12-14-bridge-orm-occlusion-design.md`.
 - No change to the non-PBR bridge path, to comm sets, to ships, or to the
   Bridge Editor's material file format.
 

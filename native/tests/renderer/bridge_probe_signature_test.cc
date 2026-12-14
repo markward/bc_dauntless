@@ -135,6 +135,44 @@ TEST(BridgeProbeSignature, GlowCaptureBaseMovesItsState) {
     EXPECT_EQ(moved(before, sigs(p)), std::vector<int>({0}));
 }
 
+// The capture multiplies its diffuse by the _orm map's red scaled by
+// BridgeAoTuning::map_occlusion (bridge.frag u_ao_map), so that one tuning
+// field is an input of every probe. The capture has no screen-space AO: no
+// other tuning field is.
+TEST(BridgeProbeSignature, MapOcclusionMovesEveryProbe) {
+    renderer::BridgePass p;
+    p.set_probe_layers({0, 3});
+    renderer::BridgeAoTuning t;
+    p.set_ao_tuning(t);
+    const auto before = sigs(p);
+    t.map_occlusion = 0.5f;
+    p.set_ao_tuning(t);
+    EXPECT_EQ(moved(before, sigs(p)).size(), static_cast<std::size_t>(p.probe_count()));
+}
+
+TEST(BridgeProbeSignature, OtherAoTuningFieldsMoveNothing) {
+    renderer::BridgePass p;
+    p.set_probe_layers({0, 3});
+    const auto before = sigs(p);
+    renderer::BridgeAoTuning t;
+    t.radius = 12.0f;
+    t.strength = 0.3f;
+    t.bias = 0.9f;
+    t.bias_dist = 0.05f;
+    t.bias_facing = 1.0f;
+    t.min_len = 0.5f;
+    t.main_direct = 1.0f;
+    t.main_final = 1.0f;
+    t.detail_samples = 0;
+    t.detail_radius = 4.0f;
+    t.detail_strength = 0.2f;
+    t.detail_bias = 0.3f;
+    t.detail_direct = 1.0f;
+    t.detail_final = 0.0f;
+    p.set_ao_tuning(t);
+    EXPECT_TRUE(moved(before, sigs(p)).empty());
+}
+
 TEST(BridgeProbeSignature, OutOfRangeLayerStatesAreDropped) {
     renderer::BridgePass p;
     EXPECT_EQ(p.set_probe_layers({2, -1, 5, 4}), static_cast<std::size_t>(2));

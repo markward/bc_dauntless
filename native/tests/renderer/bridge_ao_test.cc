@@ -378,6 +378,7 @@ TEST(BridgeAoTuning, DefaultsAreMarksLivePick) {
     EXPECT_EQ(t.detail_strength, 1.0f);
     EXPECT_EQ(t.detail_direct, 0.0f);
     EXPECT_EQ(t.detail_final, 1.0f);
+    EXPECT_EQ(t.map_occlusion, 1.0f);
 }
 
 TEST_F(BridgeAoFrame, CommSetRenderNeverBindsAo) {
