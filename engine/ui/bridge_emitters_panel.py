@@ -88,6 +88,7 @@ class BridgeEmittersPanel(Panel):
         self._undo = []
         self._selected = None          # ShapeIdentity
         self._last_hit = None          # (point, normal) from the last CLICK trace
+        self._aim_pending = None       # spike: light index awaiting a target click
         self._hover_mesh = -1
         self._cycle = PickCycle()
         self._status = ""
@@ -288,6 +289,26 @@ class BridgeEmittersPanel(Panel):
         # leaves the right one behind.
         captured = {}
 
+        # Spike: an armed "Aim at next click" takes this click as the light's
+        # target and leaves the selection alone.
+        if self._aim_pending is not None:
+            i, self._aim_pending = self._aim_pending, None
+            lights = (self._object() or {}).get("lights", []) if self._selected else []
+            hit = pick_hit(trace, xy, fb, pose, ())
+            if hit is None or not 0 <= i < len(lights) or "position" not in lights[i]:
+                self._status = "Aim cancelled: nothing under that click"
+                return
+            light = lights[i]
+            d = [float(t) - float(p0) for t, p0 in zip(hit[0], light["position"])]
+            n = sum(c * c for c in d) ** 0.5
+            if n < 1e-6:
+                self._status = "Aim cancelled: the target is the light's own position"
+                return
+            aim = [c / n for c in d]
+            self._edit(lambda: light.__setitem__("direction", aim))
+            self._status = ""
+            return
+
         def _pick(exclude):
             hit = pick_hit(trace, xy, fb, pose, exclude)
             if hit is not None:
@@ -468,7 +489,8 @@ class BridgeEmittersPanel(Panel):
             elif shape in ld.LIGHT_SHAPES:
                 anchor = self._last_hit[0] if self._last_hit is not None else None
                 self._edit(lambda: editing.add_area_light(self._doc, b, n, shape, anchor))
-        elif head in ("light-remove", "light-place", "light-aim", "light-snap", "light-unsnap", "light"):
+        elif head in ("light-remove", "light-place", "light-aim", "light-aim-click",
+                      "light-snap", "light-unsnap", "light"):
             self._light_action(head, rest)
         elif head == "mod-add":
             def add():
@@ -488,7 +510,7 @@ class BridgeEmittersPanel(Panel):
         if not 0 <= i < len(lights):
             return
         light = lights[i]
-        if head in ("light-place", "light-aim") and light.get("shape", "spot") != "spot":
+        if head in ("light-place", "light-aim", "light-aim-click") and light.get("shape", "spot") != "spot":
             return                     # a strip / panel is placed by its object (spec §16.2)
         if head == "light-remove":
             b, n = self._selected.block, self._selected.name
@@ -504,6 +526,9 @@ class BridgeEmittersPanel(Panel):
             if self._last_hit is not None:
                 pos = list(self._last_hit[0])
                 self._edit(lambda: light.__setitem__("position", pos))
+        elif head == "light-aim-click":
+            self._aim_pending = i
+            self._status = "Click the point this light should shine at"
         elif head == "light-aim":
             if self._camera is not None:
                 fwd = list(self._camera.forward())
