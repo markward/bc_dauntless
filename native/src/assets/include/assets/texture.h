@@ -43,6 +43,11 @@ public:
     Texture& operator=(const Texture&) = delete;
     ~Texture();
 
+    /// A second owner of the same GL texture (a reloaded model keeping the
+    /// texture of a file that no longer decodes): the GL object is deleted
+    /// when the last owner dies. Safe while another thread draws this one.
+    Texture share() const;
+
     /// The GL name: draw code only (render thread). 0 until the upload ran.
     GLuint id() const noexcept {
         DAUNTLESS_ASSERT_RENDER();

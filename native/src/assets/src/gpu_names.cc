@@ -25,7 +25,7 @@ void delete_names(GpuNames& n) {
     if (n.vao) glDeleteVertexArrays(1, &n.vao);
     if (n.vbo) glDeleteBuffers(1, &n.vbo);
     if (n.ebo) glDeleteBuffers(1, &n.ebo);
-    n = GpuNames{};
+    n.tex = n.vao = n.vbo = n.ebo = 0;
 }
 
 bool all_zero(const GpuNames& n) {
@@ -49,6 +49,8 @@ void submit_gl_upload(GlWork work) {
 
 void release_gl_names(std::shared_ptr<GpuNames> names) {
     if (!names) return;
+    // Another Texture owns these names too (Texture::share): it deletes them.
+    if (names->owners.fetch_sub(1, std::memory_order_acq_rel) > 1) return;
     // Sole owner with nothing created: no upload job is pending on these
     // names (it would hold a reference), so there is nothing to free. The
     // job that wrote the names ran on the render thread and dropped its

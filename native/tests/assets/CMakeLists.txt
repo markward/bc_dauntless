@@ -3,6 +3,7 @@ add_executable(assets_tests
     cpu/header_compile_test.cc
     cpu/animation_build_test.cc
     cpu/cache_test.cc
+    cpu/cache_reload_test.cc
     cpu/material_build_test.cc
     cpu/mesh_build_test.cc
     cpu/mesh_fix_parse_test.cc

@@ -30,6 +30,14 @@ Texture& Texture::operator=(Texture&& o) noexcept {
     return *this;
 }
 
+Texture Texture::share() const {
+    if (!names_) return Texture();
+    // Counted before the copy exists, so no owner can see itself as the last
+    // while this one is being made (release_gl_names decrements).
+    names_->owners.fetch_add(1, std::memory_order_relaxed);
+    return Texture(names_, width_, height_, mipmaps_);
+}
+
 Texture::~Texture() {
     detail::release_gl_names(std::move(names_));
 }

@@ -212,6 +212,42 @@ ModelHandle AssetCache::load(
     bool geosphere,
     bool interior,
     const std::vector<fs::path>& sibling_overlay_dirs) {
+    return load_or_reload(nif_path, search_paths, texture_replacements, decals,
+                          scale, geosphere, interior, sibling_overlay_dirs,
+                          /*reload=*/false, nullptr, nullptr);
+}
+
+ModelHandle AssetCache::reload(
+    const fs::path& nif_path,
+    const std::vector<fs::path>& search_paths,
+    const std::vector<TextureReplacement>& texture_replacements,
+    const std::vector<DecalRequest>& decals,
+    float scale,
+    bool geosphere,
+    bool interior,
+    const std::vector<fs::path>& sibling_overlay_dirs,
+    ReloadReport* report,
+    ModelHandle previous) {
+    // A directory listing cached at the first load would still name a file
+    // deleted since; forgotten, every resolve below sees the disk as it is.
+    impl_->resolver.forget_listings();
+    return load_or_reload(nif_path, search_paths, texture_replacements, decals,
+                          scale, geosphere, interior, sibling_overlay_dirs,
+                          /*reload=*/true, report, std::move(previous));
+}
+
+ModelHandle AssetCache::load_or_reload(
+    const fs::path& nif_path,
+    const std::vector<fs::path>& search_paths,
+    const std::vector<TextureReplacement>& texture_replacements,
+    const std::vector<DecalRequest>& decals,
+    float scale,
+    bool geosphere,
+    bool interior,
+    const std::vector<fs::path>& sibling_overlay_dirs,
+    bool reload,
+    ReloadReport* report,
+    ModelHandle previous) {
     // glTF/GLB path: an entirely separate build (build_model_from_gltf), with
     // no mesh fixes, no texture replacements and no decals -- those are all
     // BC-NIF-specific features that don't apply to rock-catalogue meshes.
@@ -237,7 +273,7 @@ ModelHandle AssetCache::load(
                         "asset already loaded with different texture_search_paths: "
                         + canon);
                 }
-                return live;
+                if (!reload) return live;
             }
         }
 
@@ -294,6 +330,9 @@ ModelHandle AssetCache::load(
                  + fix_key + std::string(geosphere ? "|geosphere" : "")
                  + std::string(interior ? "|interior" : "")
                  + overlay_dirs_key(sibling_overlay_dirs);
+    // A reload builds again whatever the cache holds; the model it replaces
+    // (kept alive here until the new one is built) lends its texture to any
+    // file that no longer decodes.
     auto it = impl_->entries.find(canon);
     if (it != impl_->entries.end()) {
         if (auto live = it->second.live.lock()) {
@@ -302,7 +341,8 @@ ModelHandle AssetCache::load(
                     "asset already loaded with different texture_search_paths: "
                     + canon);
             }
-            return live;
+            if (!reload) return live;
+            if (!previous) previous = std::move(live);
         }
     }
 
@@ -332,6 +372,8 @@ ModelHandle AssetCache::load(
     ctx.generate_missing_normals = interior;
     ctx.interior_sibling_policy  = interior;
     ctx.sibling_overlay_dirs     = sibling_overlay_dirs;
+    ctx.previous                 = previous.get();
+    ctx.failed_files             = report ? &report->failed_files : nullptr;
 
     Model built = detail::build_model(file, ctx);
     if (interior) built.content_hash = fnv1a64_hex(read_file_bytes(nif_path));
@@ -354,6 +396,13 @@ ModelHandle AssetCache::load(
     entry.pinned       = model;
     entry.search_paths = search_paths;
     impl_->entries[canon] = std::move(entry);
+    // The replaced model may sit under another key (a mesh fix file added or
+    // removed since changes it): that entry would pin it for good.
+    if (previous) {
+        std::erase_if(impl_->entries, [&](const auto& kv) {
+            return kv.second.pinned == previous;
+        });
+    }
     return model;
 }
 

@@ -201,6 +201,23 @@ struct TextureLoadResult {
     std::unordered_map<std::uint32_t, fs::path> lottie_json_for_link;
 };
 
+/// The previous model's texture for `key` (ModelBuildContext::previous), or
+/// nullptr: no previous model, or it never decoded that file.
+const Model::TextureFile* previous_texture_file(const ModelBuildContext& ctx,
+                                                const std::string& key) {
+    if (ctx.previous == nullptr) return nullptr;
+    const auto it = ctx.previous->texture_files.find(key);
+    if (it == ctx.previous->texture_files.end()) return nullptr;
+    if (it->second.index < 0 ||
+        it->second.index >= static_cast<int>(ctx.previous->textures.size()))
+        return nullptr;
+    return &it->second;
+}
+
+void note_failed_file(const ModelBuildContext& ctx, const fs::path& file) {
+    if (ctx.failed_files) ctx.failed_files->push_back(file.filename().string());
+}
+
 /// Walk all NiImage blocks; load + decode + upload referenced TGAs or NIF
 /// image files (or embedded NiRawImageData). Returns: nif block index of NiImage -> Model::textures index.
 TextureLoadResult load_all_textures(
@@ -225,6 +242,9 @@ TextureLoadResult load_all_textures(
         // sibling policy to an unresolved path).
         fs::path resolved_albedo;
         bool albedo_decoded = false;  // real file decoded, not the checkerboard
+        // A reload's found-but-undecodable albedo: the previous model's
+        // texture for the same file, used in place of the checkerboard.
+        const Model::TextureFile* kept_albedo = nullptr;
         if (ctx.skip_texture_decode) {
             decoded = make_checkerboard();
         } else try {
@@ -263,8 +283,28 @@ TextureLoadResult load_all_textures(
                 (img->use_external != 0 ? img->file_name.c_str() : "<embedded>"),
                 e.what());
             decoded = make_checkerboard();
+            // Found but not decoded (a half-written export), as opposed to
+            // missing: reported, and a reload keeps what the file last gave.
+            if (!resolved_albedo.empty()) {
+                note_failed_file(ctx, resolved_albedo);
+                kept_albedo = previous_texture_file(
+                    ctx, texture_file_key(resolved_albedo, false));
+            }
         }
-        Texture tex = upload(decoded, /*generate_mipmaps=*/true);
+        const bool albedo_rgba = kept_albedo
+            ? kept_albedo->rgba
+            : (albedo_decoded && decoded.format == Image::Format::RGBA8);
+        Texture tex = kept_albedo
+            ? ctx.previous->textures[static_cast<std::size_t>(kept_albedo->index)].share()
+            : upload(decoded, /*generate_mipmaps=*/true);
+        // The kept texture IS the file's last good decode: from here on it
+        // counts as decoded (panel sources, the glow-alpha rule).
+        if (kept_albedo) albedo_decoded = true;
+        if (ctx.interior_sibling_policy && albedo_decoded && !resolved_albedo.empty()) {
+            model.texture_files.emplace(
+                texture_file_key(resolved_albedo, false),
+                Model::TextureFile{static_cast<int>(model.textures.size()), albedo_rgba});
+        }
         // Key by the NIF block's *link ID* (the value other blocks store
         // in their cross-references), not the array index. BC NIFs use
         // arbitrary 8-digit link IDs that don't equal the block array
@@ -280,7 +320,7 @@ TextureLoadResult load_all_textures(
         }
         if (img->use_external != 0 && filename_is_glow(img->file_name)) {
             out.glow_image_links.insert(link_id);
-            if (albedo_decoded && decoded.format == Image::Format::RGBA8) {
+            if (albedo_rgba) {
                 out.glow_alpha_image_links.insert(link_id);
             }
         }
@@ -398,6 +438,8 @@ TextureLoadResult load_all_textures(
                     set_aside += map_path.filename().string();
                     continue;
                 }
+                const std::string map_key =
+                    texture_file_key(map_path, probe.reconstruct_z);
                 try {
                     auto map_bytes = read_file(map_path);
                     Image map_decoded = decode_tga(map_bytes);
@@ -409,8 +451,28 @@ TextureLoadResult load_all_textures(
                     Texture map_tex = upload(map_decoded, true);
                     const int map_idx = static_cast<int>(model.textures.size());
                     (*probe.sink)[link_id] = map_idx;
+                    if (ctx.interior_sibling_policy) {
+                        model.texture_files.emplace(map_key, Model::TextureFile{
+                            map_idx, map_decoded.format == Image::Format::RGBA8});
+                    }
                     model.textures.push_back(std::move(map_tex));
                 } catch (const std::exception& e) {
+                    note_failed_file(ctx, map_path);
+                    // A reload keeps the map this file last decoded to.
+                    if (const auto* kept = previous_texture_file(ctx, map_key)) {
+                        const int map_idx = static_cast<int>(model.textures.size());
+                        (*probe.sink)[link_id] = map_idx;
+                        model.texture_files.emplace(
+                            map_key, Model::TextureFile{map_idx, kept->rgba});
+                        model.textures.push_back(
+                            ctx.previous->textures[static_cast<std::size_t>(kept->index)]
+                                .share());
+                        std::fprintf(stderr,
+                            "[model_build] sibling map '%s': %s; keeping the "
+                            "previous texture\n",
+                            map_name.c_str(), e.what());
+                        continue;
+                    }
                     // SKIP, do not substitute the checkerboard the base-texture
                     // path uses: a checkerboard bound as a normal / ORM /
                     // emissive map is violent garbage lighting input, not a legible
@@ -937,6 +999,10 @@ std::string sibling_map_filename(std::string_view fname, std::string_view suffix
         if (tail == "_glow") stem.resize(stem.size() - 5);
     }
     return stem + std::string(suffix) + ext;
+}
+
+std::string texture_file_key(const std::filesystem::path& file, bool reconstructed_z) {
+    return file.string() + (reconstructed_z ? "|z" : "");
 }
 
 std::string sibling_normal_filename(std::string_view fname) {

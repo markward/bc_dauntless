@@ -13,6 +13,7 @@
 // thread drops the last owner; it fences (gpu_names.cc) before reading.
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -25,6 +26,9 @@ struct GpuNames {
     GLuint vao = 0;  // Mesh
     GLuint vbo = 0;  // Mesh
     GLuint ebo = 0;  // Mesh
+    /// Textures that own these names (Texture::share adds one). The GL
+    /// objects are deleted when the last owner lets go; always 1 for a Mesh.
+    std::atomic<int> owners{1};
 };
 
 /// A texture as a draw resolves it: `ref->tex` at draw time. Null = none.
