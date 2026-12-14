@@ -151,7 +151,7 @@ def test_object_tab_lights_are_indexed_entries():
     body = out["body"]
     assert "expand:light:0" in body and "expand:light:1" in body
     assert "light:1:intensity:" in body and "light:0:intensity:" not in body
-    assert "light-place:1" in body and "light-aim:1" in body and "light-remove:0" in body
+    assert "light-place:1" in body and "light-aim-click:1" in body and "light-aim:1" not in body and "light-remove:0" in body
 
 
 def test_material_tab_shows_finish_with_emission_and_the_modifier_stack():
@@ -403,7 +403,7 @@ def test_a_strip_shows_edge_chips_and_start_end_sliders_not_place_and_aim():
     assert 'be-chip active"' in body.split("light:0:edge:left")[0].rsplit("<button", 1)[1]
     assert "light:0:start" in body and "light:0:end" in body
     assert "light:0:offset:" in body and "light:0:intensity:" in body
-    assert "light-place:0" not in body and "light-aim:0" not in body
+    assert "light-place:0" not in body and "light-aim-click:0" not in body
 
 
 def test_a_panel_shows_x_and_y_spans():

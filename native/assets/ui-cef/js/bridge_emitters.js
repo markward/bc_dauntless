@@ -164,7 +164,6 @@ function _beLightFields(l, i) {
     }
     return '<div class="be-row">'
         + '<button onclick="dauntlessEvent(\'bridge-emitters/light-place:' + i + '\')">Place here</button>'
-        + '<button onclick="dauntlessEvent(\'bridge-emitters/light-aim:' + i + '\')">Aim where I\'m looking</button>'
         + '<button onclick="dauntlessEvent(\'bridge-emitters/light-aim-click:' + i + '\')">Aim at next click</button>'
         + '</div>'
         // HALF-angles from the axis; CEF OSR shows no tooltips, so say so.
