@@ -64,7 +64,23 @@ slide projector. First use: the EBridge alcove roof lights.
 
 - A spot and its projection travel to the renderer in ONE call, so no frame
   draws a projecting spot un-projected and a dropped (non-finite) spot can
-  never shift projections onto the wrong light.
+  never shift projections onto the wrong light: `set_bridge_spots(spots,
+  captures, instance_id, projections)`, each projection naming a row of that
+  call's `spots` by index.
 - The renderer clamps `project_roll` and `project_soft` to the same ranges
   the document validator accepts.
 - The dead "aim where I'm looking" handler and its tests are removed.
+- A non-finite projection value, an unknown mesh or a missing model leaves
+  an ordinary spot (a NaN roll drew the whole beam black).
+- An armed **Aim at next click** names one light of one object and is
+  dropped by anything that could make that name mean another light:
+  deselecting, a bridge swap, undo, revert, removing a light, closing the
+  editor. It is never armed on a strip or panel.
+- Softness picks its mip level from the size of the texture actually bound:
+  a Lottie panel's live image has its own size, not its still's.
+- The projected textures use texture units 14-17, which no other pass uses.
+  The spike's 11-14 overlapped the hull-decal masks (8-11, whose "fallback
+  is bound" cache the opaque pass trusts), the planet atlas (12) and the
+  rock-puff hash (13).
+- The model the projecting meshes belong to is part of a probe capture's
+  input snapshot, like the spots themselves.
