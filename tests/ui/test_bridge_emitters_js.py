@@ -151,7 +151,7 @@ def test_object_tab_lights_are_indexed_entries():
     body = out["body"]
     assert "expand:light:0" in body and "expand:light:1" in body
     assert "light:1:intensity:" in body and "light:0:intensity:" not in body
-    assert "light-place:1" in body and "light-aim:1" in body and "light-remove:0" in body
+    assert "light-place:1" in body and "light-aim-click:1" in body and "light-aim:1" not in body and "light-remove:0" in body
 
 
 def test_material_tab_shows_finish_with_emission_and_the_modifier_stack():
@@ -403,7 +403,7 @@ def test_a_strip_shows_edge_chips_and_start_end_sliders_not_place_and_aim():
     assert 'be-chip active"' in body.split("light:0:edge:left")[0].rsplit("<button", 1)[1]
     assert "light:0:start" in body and "light:0:end" in body
     assert "light:0:offset:" in body and "light:0:intensity:" in body
-    assert "light-place:0" not in body and "light-aim:0" not in body
+    assert "light-place:0" not in body and "light-aim-click:0" not in body
 
 
 def test_a_panel_shows_x_and_y_spans():
@@ -470,3 +470,31 @@ def test_a_state_entry_offers_glows_or_lights_only():
     assert "mod:0:glows:true" in body and "mod:0:glows:false" in body
     lights_only = body.split("mod:0:glows:false")[0].rsplit("<button", 1)[1]
     assert 'be-chip active"' in lights_only
+
+
+def test_a_spot_offers_project_texture_with_its_sliders_only_when_on():
+    spot = {"position": [1, 2, 3], "direction": [0, 0, -1], "inner_deg": 30,
+            "outer_deg": 60, "range": 200, "intensity": 2000}
+    [out] = _run([{"state": _state(selected=_sel(lights=[spot], expanded=["light:0"]))}])
+    assert "Project texture" in out["body"] and "light:0:project:" in out["body"]
+    assert "light:0:project_soft" not in out["body"] and "light:0:project_roll" not in out["body"]
+    [out] = _run([{"state": _state(selected=_sel(lights=[dict(spot, project=True)],
+                                                 expanded=["light:0"]))}])
+    assert "checked" in out["body"] and "light:0:project_soft" in out["body"]
+    assert "light:0:project_roll" in out["body"] and 'min="-90"' in out["body"]
+
+
+def test_area_lights_never_offer_project_texture():
+    for light in ({"shape": "strip", "edge": "top", "project": True, "project_soft": 0.5},
+                  {"shape": "panel", "project": True, "project_roll": 10}):
+        [out] = _run([{"state": _state(selected=_sel(lights=[light], expanded=["light:0"]))}])
+        assert "Project texture" not in out["body"] and ":project" not in out["body"]
+
+
+def test_a_hostile_rotation_value_never_reaches_the_markup():
+    spot = {"position": [1, 2, 3], "direction": [0, 0, -1], "inner_deg": 30,
+            "outer_deg": 60, "range": 200, "intensity": 2000, "project": True,
+            "project_roll": '"><img src=x onerror=alert(1)>'}
+    [out] = _run([{"state": _state(selected=_sel(lights=[spot], expanded=["light:0"]))}])
+    assert "<img" not in out["body"] and "onerror" not in out["body"]
+    assert "light:0:project_roll" in out["body"] and "NaN" not in out["body"]

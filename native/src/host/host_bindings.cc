@@ -5329,13 +5329,43 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // nothing is stored: the spots are pushed at bridge load, after the pass
     // exists). BridgePass::set_spots marks the probes dirty itself when the
     // list changed. Never raises for a stale/empty state.
+    //
+    // Texture projection (spec 2026-12-14-bridge-spot-texture-projection):
+    // `projections` names rows of THIS call's `spots` by their input index,
+    // and each is resolved onto the spot built from that row before any row
+    // is dropped, so a spot and its projection reach the pass together and a
+    // dropped row can never move a projection onto another light.
     m.def("set_bridge_spots",
           [](const std::vector<std::tuple<std::tuple<float, float, float>,
                                           std::tuple<float, float, float>,
                                           float, float, float,
                                           std::tuple<float, float, float>,
                                           float>>& spots,
-             py::object captures) -> std::size_t {
+             py::object captures, py::object instance_id,
+             py::object projections) -> std::size_t {
+              // Which input rows project (row -> mesh, soft, roll), and the
+              // model their meshes belong to. Anything unusable (no rows, a
+              // stale id, a bad cast) leaves every spot plain.
+              std::unordered_map<std::size_t, std::tuple<int, float, float>> proj;
+              const scenegraph::Instance* proj_inst = nullptr;
+              const assets::Model* proj_model = nullptr;
+              if (!projections.is_none() && !instance_id.is_none()) {
+                  try {
+                      for (const auto& [row, mesh, soft, roll] : projections.cast<
+                               std::vector<std::tuple<int, int, float, float>>>())
+                          if (row >= 0)
+                              proj[static_cast<std::size_t>(row)] = {mesh, soft, roll};
+                      if (!proj.empty())
+                          proj_inst = g_world.get(instance_id.cast<scenegraph::InstanceId>());
+                  } catch (const py::cast_error&) {
+                      proj.clear();
+                  } catch (const py::error_already_set&) {
+                      proj.clear();
+                  }
+                  if (proj_inst != nullptr) proj_model = resolve_model(proj_inst->model_handle);
+              }
+              const unsigned long long proj_handle =
+                  proj_model != nullptr ? proj_inst->model_handle : 0;
               // Spec 2026-10-08-bridge-emitters §11.4: per-spot probe-capture
               // colours (green, yellow/red), in input order, x that spot's
               // intensity. A length mismatch ignores them (the PBR-step rule:
@@ -5374,6 +5404,25 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   sp.range = std::max(range, 0.0f);
                   sp.radiance = bridge_v3(rgb) * intensity;
                   if (!caps.empty()) apply_bridge_capture(sp, caps[i], intensity);
+                  if (proj_model != nullptr) {
+                      if (const auto it = proj.find(i); it != proj.end()) {
+                          const auto& [mesh, soft, roll] = it->second;
+                          // The mesh's UV box and U/V world axes, from its
+                          // CPU data. BridgePass::set_spots clamps soft and
+                          // roll and refuses non-finite values.
+                          const renderer::MeshUvFrame f = renderer::mesh_uv_frame(
+                              *proj_model, proj_inst->world_linear, mesh);
+                          if (f.valid) {
+                              sp.project_mesh = mesh;
+                              sp.project_soft = soft;
+                              sp.project_roll = roll;
+                              sp.project_uv_min = f.uv_min;
+                              sp.project_uv_max = f.uv_max;
+                              sp.project_u = f.u_dir;
+                              sp.project_v = f.v_dir;
+                          }
+                      }
+                  }
                   v.push_back(sp);
               }
               const std::size_t cap = static_cast<std::size_t>(renderer::kBridgeMaxSpots);
@@ -5381,14 +5430,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (!g_bridge_pass) return invalid + over_cap;
               // The pass counts what it keeps: on the render side, main
               // blocked for the answer.
-              return invalid + [&v, over_cap]() -> std::size_t {
+              return invalid + [&v, over_cap, proj_handle]() -> std::size_t {
                   py::gil_scoped_release release;
-                  return renderer::render_call([&v, over_cap] {
-                      return g_bridge_pass ? g_bridge_pass->set_spots(std::move(v)) : over_cap;
+                  return renderer::render_call([&v, over_cap, proj_handle] {
+                      return g_bridge_pass
+                          ? g_bridge_pass->set_spots(std::move(v), proj_handle) : over_cap;
                   });
               }();
           },
           py::arg("spots"), py::arg("captures") = py::none(),
+          py::arg("instance_id") = py::none(), py::arg("projections") = py::none(),
           "Static bridge spot lights: [(pos3, dir3, inner_deg, outer_deg, range, "
           "(r, g, b), intensity)]; inner_deg/outer_deg are HALF-angles from the "
           "axis. Spots with any non-finite value are dropped; the rest keep the "
@@ -5398,7 +5449,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "captures (optional): [((r,g,b) green, (r,g,b) yellow/red)] per spot, x "
           "its intensity: what each probe capture sees; the live colour "
           "(set_bridge_spot_colours) then never recaptures (spec "
-          "2026-10-08-bridge-emitters §11.4). A length mismatch ignores them.");
+          "2026-10-08-bridge-emitters §11.4). A length mismatch ignores them. "
+          "projections (optional, with instance_id = the bridge instance): "
+          "[(row, mesh, soft 0..1, roll_deg -90..90)], row an index into THIS "
+          "call's spots: that spot projects the mesh's Base texture across its "
+          "outer cone (spec 2026-12-14-bridge-spot-texture-projection). soft and "
+          "roll are clamped; a non-finite one, an unknown mesh, a stale id or a "
+          "row that is dropped projects nothing, and never moves to another spot.");
 
     m.def("set_bridge_spot_colours",
           [](const std::vector<std::tuple<float, float, float>>& radiance) {

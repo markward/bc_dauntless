@@ -724,4 +724,52 @@ std::vector<std::array<glm::vec3, 3>> mesh_triangles_linear(
     return out;
 }
 
+MeshUvFrame mesh_uv_frame(const assets::Model& model, const glm::mat3& linear, int mesh)
+{
+    MeshUvFrame out;
+    if (mesh < 0 || mesh >= static_cast<int>(model.meshes.size()) || model.nodes.empty())
+        return out;
+    const auto& cpu_opt = model.meshes[static_cast<std::size_t>(mesh)].cpu_data();
+    if (!cpu_opt) return out;
+    const auto& idx = cpu_opt->indices;
+    const auto& verts = cpu_opt->vertices;
+    const TraceAccel& accel = ensure_trace_accel(model);
+    glm::vec2 lo(std::numeric_limits<float>::max());
+    glm::vec2 hi(std::numeric_limits<float>::lowest());
+    glm::vec3 usum(0.0f), vsum(0.0f);
+    for (const TraceTri& t : accel.tris) {
+        if (t.mesh != mesh || t.tri < 0) continue;
+        const std::size_t k = static_cast<std::size_t>(t.tri) * 3;
+        if (k + 2 >= idx.size() || idx[k] >= verts.size() || idx[k + 1] >= verts.size() ||
+            idx[k + 2] >= verts.size()) continue;
+        const glm::vec2 a = verts[idx[k]].uv, b = verts[idx[k + 1]].uv, c = verts[idx[k + 2]].uv;
+        if (!std::isfinite(a.x + a.y + b.x + b.y + c.x + c.y)) continue;
+        lo = glm::min(lo, glm::min(a, glm::min(b, c)));
+        hi = glm::max(hi, glm::max(a, glm::max(b, c)));
+        const glm::vec3 e1 = linear * (t.v1 - t.v0), e2 = linear * (t.v2 - t.v0);
+        const glm::vec2 d1 = b - a, d2 = c - a;
+        const float det = d1.x * d2.y - d2.x * d1.y;
+        const float area = 0.5f * glm::length(glm::cross(e1, e2));
+        if (std::abs(det) < 1e-12f || area <= 0.0f) continue;
+        const glm::vec3 du = (e1 * d2.y - e2 * d1.y) / det;
+        const glm::vec3 dv = (e2 * d1.x - e1 * d2.x) / det;
+        const float lu = glm::length(du), lv = glm::length(dv);
+        if (std::isfinite(lu) && lu > 1e-12f) usum += du / lu * area;
+        if (std::isfinite(lv) && lv > 1e-12f) vsum += dv / lv * area;
+    }
+    if (lo.x > hi.x) return out;
+    out.valid = true;
+    // A UV-less mesh (every uv equal): the whole texture.
+    if (hi.x - lo.x < 1e-6f || hi.y - lo.y < 1e-6f) {
+        out.uv_min = glm::vec2(0.0f);
+        out.uv_max = glm::vec2(1.0f);
+    } else {
+        out.uv_min = lo;
+        out.uv_max = hi;
+    }
+    if (glm::length(usum) > 1e-6f) out.u_dir = glm::normalize(usum);
+    if (glm::length(vsum) > 1e-6f) out.v_dir = glm::normalize(vsum);
+    return out;
+}
+
 }  // namespace renderer

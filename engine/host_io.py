@@ -732,15 +732,23 @@ def _capture_row(caps, layers, rgbs):
     return ([_v3(c) for c in caps], [int(i) for i in layers], [_v3(c) for c in rgbs])
 
 
-def set_bridge_spots(spots) -> int:
+def set_bridge_spots(spots, instance_id=None, projections=()) -> int:
     """Bridge spot lights (production, not developer-gated): `spots` is
     [(pos3, dir3, inner_deg, outer_deg, range, (r, g, b), intensity
     [, caps5, layers5, layer_rgbs5])], the angles HALF-angles from the axis.
     With capture data (spec 2026-10-17 §4.1, every spot or none) the probes
     see those -- five LINEAR state colours, the animation layer per state
     (-1 none) and its at-peak colour -- and the live colour
-    (set_bridge_spot_colours) never recaptures. Returns how many were
-    DROPPED (invalid + over the cap). 0 headless."""
+    (set_bridge_spot_colours) never recaptures.
+
+    `projections` (spec 2026-12-14-bridge-spot-texture-projection) is
+    [(row, mesh, soft 0..1, roll_deg)]: spot `row` of THIS list projects the
+    Base texture of `mesh` of the bridge `instance_id` across its outer
+    cone. They go to the renderer in the same call as the spots, so a spot
+    never draws without its projection, and a spot the renderer drops takes
+    its projection with it. Without both, the call is the plain one.
+
+    Returns how many spots were DROPPED (invalid + over the cap). 0 headless."""
     fn = getattr(_h, "set_bridge_spots", None) if _h is not None else None
     if fn is None:
         return 0
@@ -750,7 +758,11 @@ def set_bridge_spots(spots) -> int:
         rows.append((_v3(p), _v3(d), float(i), float(o), float(r), _v3(c), float(k)))
         if len(s) >= 10:
             caps.append(_capture_row(s[7], s[8], s[9]))
-    if caps and len(caps) == len(rows):
+    has_caps = bool(caps) and len(caps) == len(rows)
+    proj = [(int(row), int(m), float(soft), float(roll)) for row, m, soft, roll in projections]
+    if proj and instance_id is not None:
+        return int(fn(rows, caps if has_caps else None, instance_id, proj))
+    if has_caps:
         return int(fn(rows, caps))
     return int(fn(rows))
 

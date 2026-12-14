@@ -207,7 +207,9 @@ throws into the room.
 - Fields: `position` (bridge-local; default = the pick's hit point),
   `direction` (default = the surface normal at the hit; the editor's "aim
   where I'm looking" re-points it), `inner_deg`, `outer_deg`, `range`,
-  `intensity`.
+  `intensity`. Later additions: `project`, `project_soft`, `project_roll`,
+  and "Aim at next click" in place of "aim where I'm looking": see
+  `2026-12-14-bridge-spot-texture-projection-design.md`.
 - **Physically sensible units, so PBR doesn't force a rework:**
   - distance falloff = inverse-square with a smooth window to zero at
     `range`: `(clamp(1 − (d/range)⁴, 0, 1))² / (d² + 1)`;
@@ -998,7 +1000,7 @@ holds only spots).
 
 | `shape` | keys |
 |---|---|
-| `spot` | as §13.4: `position`, `direction`, `inner_deg`, `outer_deg`, `range`, `intensity` |
+| `spot` | as §13.4: `position`, `direction`, `inner_deg`, `outer_deg`, `range`, `intensity`; optional `project`, `project_soft`, `project_roll` (spec `2026-12-14-bridge-spot-texture-projection-design.md`) |
 | `strip` | `edge` (`top` / `bottom` / `left` / `right`), `start`, `end` (0-1 along the edge, defaults 0 and 1, `start` <= `end`), `offset`, `range`, `intensity` |
 | `panel` | `x`, `y` (each `[from, to]`, 0-1 across the front rectangle, default `[0, 1]`, from <= to), `offset`, `range`, `intensity` |
 

@@ -164,11 +164,38 @@ function _beLightFields(l, i) {
     }
     return '<div class="be-row">'
         + '<button onclick="dauntlessEvent(\'bridge-emitters/light-place:' + i + '\')">Place here</button>'
-        + '<button onclick="dauntlessEvent(\'bridge-emitters/light-aim:' + i + '\')">Aim where I\'m looking</button>'
+        + '<button onclick="dauntlessEvent(\'bridge-emitters/light-aim-click:' + i + '\')">Aim at next click</button>'
         + '</div>'
         // HALF-angles from the axis; CEF OSR shows no tooltips, so say so.
         + _beNumberRow('inner half-angle°', a + 'inner_deg', l.inner_deg, 0.1)
-        + _beNumberRow('outer half-angle°', a + 'outer_deg', l.outer_deg, 0.1) + tail;
+        + _beNumberRow('outer half-angle°', a + 'outer_deg', l.outer_deg, 0.1) + tail
+        // Spots only (spec 2026-12-14-bridge-spot-texture-projection): the
+        // spot projects this object's texture over its outer cone; the two
+        // sliders show only while it does.
+        + '<div class="be-row"><label>Project texture</label>'
+        + '<input type="checkbox"' + (l.project ? ' checked' : '')
+        + ' onchange="dauntlessEvent(\'bridge-emitters/' + a + 'project:\' + (this.checked ? 1 : 0))">'
+        + '</div>'
+        + (l.project ? _beSlider('softness', a + 'project_soft',
+                                 l.project_soft === undefined ? 0.3 : l.project_soft, 1, 1)
+                       + _beRollSlider('rotation°', a + 'project_roll', l.project_roll || 0) : '');
+}
+
+// A projecting spot's rotation: -90..90 in whole degrees, the number shown;
+// the pencil swaps in a typed box like _beSlider's. Only a number ever
+// reaches the markup.
+function _beRollSlider(label, action, value) {
+    const v = Number(value) || 0;
+    const commit = ' onchange="dauntlessEvent(\'bridge-emitters/' + action + ':\' + this.value)"';
+    let html = '<div class="be-row"><label>' + _beEsc(label) + '</label>';
+    if (_beTyping[action]) {
+        html += '<input type="number" min="-90" max="90" step="1" value="' + v
+            + '" class="be-typed"' + commit + '>';
+    } else {
+        html += '<input type="range" min="-90" max="90" step="1" value="' + v + '"' + commit + '>'
+            + '<span class="be-value">' + v.toFixed(0) + '</span>';
+    }
+    return html + '<button class="be-pencil" onclick="_beToggleType(\'' + action + '\')">✎</button></div>';
 }
 
 function _beObjectTab(s) {

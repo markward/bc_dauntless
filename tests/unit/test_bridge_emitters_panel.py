@@ -190,16 +190,6 @@ def test_light_add_places_at_the_hit_facing_the_normal(env_rt):
     assert (light["inner_deg"], light["outer_deg"], light["range"], light["intensity"]) == (30, 60, 200, 2000)
 
 
-def test_light_aim_uses_the_fly_camera_forward(env_rt):
-    p, io, h, *_ = env_rt
-    p.open()
-    click(p, h, (400.0, 300.0))
-    p.dispatch_event("light-add")
-    p.dispatch_event("light-aim:0")
-    d = payload(p)["selected"]["lights"][0]["direction"]
-    assert abs(d[1] - 1.0) < 1e-6                 # POSE looks along +Y
-
-
 def test_light_fields_clamp_and_keep_inner_le_outer(env_rt):
     p, io, h, *_ = env_rt
     p.open()
@@ -1009,10 +999,16 @@ def test_place_and_aim_do_nothing_to_an_area_light(env_rt):
     p.dispatch_event("light-add:panel")
     before = payload(p)["selected"]["lights"]
     p.dispatch_event("light-place:0")
-    p.dispatch_event("light-aim:0")
+    p.dispatch_event("light-aim-click:0")
     lights = payload(p)["selected"]["lights"]
     assert "position" not in lights[0] and "direction" not in lights[0]
     assert lights == before
+    # Nothing was armed: the next click is an ordinary selecting click.
+    io.hit_mesh = 2
+    click(p, h, (400.0, 300.0))
+    p.invalidate()
+    assert payload(p)["selected"]["block"] == 11
+    assert p._doc["objects"]["7:redalertpanel"]["lights"] == before
 
 
 def test_saved_area_lights_validate(env_rt):
@@ -1054,3 +1050,130 @@ def test_add_strip_with_no_click_on_record_is_unsnapped(env_rt):
     p.dispatch_event("light-add:strip")
     light = payload(p)["selected"]["lights"][0]
     assert "anchor" not in light and light["edge"] == "top"
+
+
+# ── Aim at next click (spec 2026-12-14-bridge-spot-texture-projection) ──────
+
+def _state(p):
+    """The panel's current payload, whether or not it changed since the last."""
+    p.invalidate()
+    return payload(p)
+
+
+def _armed_spot(env_rt, lights=1):
+    """Open, select the red alert panel, add `lights` spots there and arm the
+    aim on light 0. FakeIO's hit is (0, 10, 50), so a light at (0, 10, 60)
+    aims straight down, [0, 0, -1]; an untouched one keeps its hit normal."""
+    p, io, h, t, tmp, rt = env_rt
+    p.open()
+    click(p, h, (400.0, 300.0))
+    for _ in range(lights):
+        p.dispatch_event("light-add")
+    for light in p._object()["lights"]:
+        light["position"] = [0, 10, 60]
+    p.dispatch_event("light-aim-click:0")
+    return p, io, h, rt
+
+
+def _directions(p):
+    return [light["direction"] for light in p._doc["objects"]["7:redalertpanel"]["lights"]]
+
+
+def test_aim_at_next_click_points_the_spot_at_the_clicked_point(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    before = _state(p)["selected"]
+    assert _state(p)["status"]                      # the armed prompt shows
+    pushes = len(rt.pushes)
+    io.hit_mesh = 2                                  # the target is another object
+    click(p, h, (400.0, 300.0))
+    # The click itself re-pushes to the renderer: no further event needed.
+    assert len(rt.pushes) == pushes + 1
+    sel = _state(p)["selected"]
+    assert [round(c, 6) for c in sel["lights"][0]["direction"]] == [0.0, 0.0, -1.0]
+    assert sel["block"] == before["block"]             # the selection did not move
+    assert _state(p)["can_undo"]
+    # One click only: the next is an ordinary selecting click again.
+    p._object()["lights"][0]["position"] = [0, 60, 50]
+    click(p, h, (400.0, 300.0))
+    assert _state(p)["selected"]["block"] == 11
+    assert [round(c, 6) for c in _directions(p)[0]] == [0.0, 0.0, -1.0]
+
+
+def test_an_armed_aim_is_cancelled_by_a_click_on_nothing(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    io.hit_mesh = None
+    click(p, h, (400.0, 300.0))
+    assert _directions(p) == [[0, -1, 0]]
+    assert _state(p)["selected"]["block"] == 7       # a cancel keeps the selection
+    io.hit_mesh = 1
+    click(p, h, (400.0, 300.0))                      # disarmed
+    assert _directions(p) == [[0, -1, 0]]
+
+
+def test_deselecting_drops_an_armed_aim(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    p.dispatch_event("deselect")
+    assert not _state(p)["status"]
+    click(p, h, (400.0, 300.0))                      # selects the same object again
+    assert _state(p)["selected"]["block"] == 7
+    assert _directions(p) == [[0, -1, 0]]
+
+
+def test_a_bridge_swap_drops_an_armed_aim(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    p._iid = lambda: "other"
+    p.handle_input(h)                                # re-attaches: nothing selected
+    assert _state(p)["selected"] is None
+    click(p, h, (400.0, 300.0))
+    assert _state(p)["selected"]["block"] == 7       # an ordinary selecting click
+
+
+def test_closing_the_editor_drops_an_armed_aim(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    p.close()
+    p.open()
+    click(p, h, (400.0, 300.0))
+    assert _state(p)["selected"]["block"] == 7       # an ordinary selecting click
+
+
+def test_revert_drops_an_armed_aim(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    p.dispatch_event("save")                         # the light survives the revert
+    p.dispatch_event("light-aim-click:0")
+    p.dispatch_event("revert")
+    click(p, h, (400.0, 300.0))
+    assert _directions(p) == [[0, -1, 0]]
+
+
+def test_undo_drops_an_armed_aim_so_a_new_light_is_not_re_aimed(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    p.dispatch_event("undo")                         # the armed light is gone
+    assert "7:redalertpanel" not in p._doc["objects"] or not _directions(p)
+    p.dispatch_event("light-add")                    # a different light, same index
+    p._object()["lights"][0]["position"] = [0, 10, 60]
+    click(p, h, (400.0, 300.0))
+    assert _directions(p) == [[0, -1, 0]]
+
+
+def test_removing_a_light_drops_an_armed_aim(env_rt):
+    p, io, h, rt = _armed_spot(env_rt, lights=2)
+    p.dispatch_event("light-remove:0")               # light 1 is now light 0
+    assert not _state(p)["status"]
+    click(p, h, (400.0, 300.0))
+    assert _directions(p) == [[0, -1, 0]]
+
+
+def test_a_stale_armed_aim_never_reaches_another_objects_light(env_rt):
+    """Belt and braces: the armed aim names its object, so even if the
+    selection moved without disarming it, the click cannot aim another
+    object's light of the same index."""
+    p, io, h, rt = _armed_spot(env_rt)
+    armed = p._aim_pending
+    p.dispatch_event("deselect")
+    io.hit_mesh = 2
+    click(p, h, (400.0, 300.0))
+    p.dispatch_event("light-add")
+    p._object()["lights"][0]["position"] = [0, 10, 60]
+    p._aim_pending = armed
+    click(p, h, (400.0, 300.0))
+    assert p._object()["lights"][0]["direction"] == [0, -1, 0]

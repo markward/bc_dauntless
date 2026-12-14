@@ -95,7 +95,48 @@ struct BridgeSpot {
     /// and its at-peak radiance in that layer.
     int       layer[kBridgeStates] = {-1, -1, -1, -1, -1};
     glm::vec3 layer_radiance[kBridgeStates] = {};
+    /// Texture projection (spec 2026-12-14-bridge-spot-texture-projection):
+    /// `project_mesh` >= 0 = the spot multiplies its light by the Base
+    /// texture of that mesh of the model handed to BridgePass::set_spots
+    /// (`project_model`), stretched across its outer cone like a slide:
+    /// the mesh's UV box (`project_uv_min/max`) meets the cone's edge.
+    /// `project_u/_v` are the world directions of increasing U / V on the
+    /// mesh (render() makes them perpendicular to the axis; a zero or
+    /// parallel one falls back to a stable frame), `project_soft` 0..1 blurs
+    /// the image (a mip level of the texture bound) and `project_roll` turns
+    /// it about the axis, in degrees -90..90 (clockwise seen from the light,
+    /// looking along the beam). set_spots clamps soft and roll to those
+    /// ranges and turns a spot with any non-finite projection value, or no
+    /// model, into a plain one. Only the first kBridgeMaxSpotProjections
+    /// projecting spots of the list project; later ones light plain.
+    int       project_mesh = -1;
+    float     project_soft = 0.3f;
+    glm::vec2 project_uv_min{0.0f};
+    glm::vec2 project_uv_max{1.0f};
+    glm::vec3 project_u{0.0f};
+    glm::vec3 project_v{0.0f};
+    float     project_roll = 0.0f;
 };
+
+/// How many spots may project a texture (bridge.frag's u_spot_proj_tex0..3,
+/// texture units kBridgeSpotProjUnit0..+3: bound for the bridge pass's draws
+/// and unbound again before it returns). Units 14..17 because no other pass
+/// uses them: the hull-decal masks own 8..11 (and the opaque pass caches
+/// "the fallback is bound there", frame.cc g_decal_units_fallback), the
+/// planet atlas 12, the rock-puff hash 13.
+inline constexpr int kBridgeMaxSpotProjections = 4;
+inline constexpr int kBridgeSpotProjUnit0 = 14;
+
+/// The mip level a projecting spot samples: `soft` 0..1 of the way down the
+/// chain of a `width` x `height` texture, stopping one short of the 1x1
+/// level (which would be a flat tint). 0 for a 1x1 or 2x2 texture. The size
+/// is that of the texture BOUND: a Lottie panel's live image, not its still.
+inline float spot_projection_lod(float soft, std::uint32_t width, std::uint32_t height) {
+    const std::uint32_t size = std::max<std::uint32_t>({width, height, 1u});
+    int levels = 0;                       // floor(log2(size))
+    for (std::uint32_t s = size; s > 1u; s >>= 1) ++levels;
+    return std::clamp(soft, 0.0f, 1.0f) * static_cast<float>(std::max(levels - 1, 0));
+}
 
 /// One static bridge area light (spec 2026-10-08-bridge-emitters §16.3): a
 /// rectangle, centre + perpendicular half-axes, emitting toward
@@ -439,11 +480,18 @@ public:
     /// normalises). Defensively, this normalises the axis again (a zero axis
     /// becomes straight down, -Z) and lowers cos_outer to cos_inner if the
     /// two arrive swapped.
-    std::size_t set_spots(std::vector<BridgeSpot> spots);
+    ///
+    /// `project_model` is the model the spots' `project_mesh` indices belong
+    /// to (0 = none: every spot is plain). A spot and its projection arrive
+    /// together, so no frame draws a projecting spot plain. Projection
+    /// values are sanitised as BridgeSpot documents, and are signature
+    /// inputs like the rest of the row.
+    std::size_t set_spots(std::vector<BridgeSpot> spots,
+                          unsigned long long project_model = 0);
     /// Drop every spot (paired with reset_probes(), which drops the captures
     /// and the request, so nothing is queued by it). The host
     /// does not call it: a new session builds a fresh BridgePass.
-    void clear_spots() { spots_.clear(); }
+    void clear_spots() { spots_.clear(); spot_project_model_ = 0; }
     /// Live radiance for the current spots in set_spots order (spec §11.4).
     /// Extra entries are ignored, missing ones keep their value, non-finite
     /// becomes 0. Never dirties the probes.
@@ -579,6 +627,8 @@ private:
     bool        capture_pass_ = false;
     /// Static spot lights, at most kBridgeMaxSpots (set_spots truncates).
     std::vector<BridgeSpot> spots_;
+    /// The model BridgeSpot::project_mesh indexes (0 = no spot projects).
+    unsigned long long spot_project_model_ = 0;
     /// Static area lights, at most kBridgeMaxAreaLights.
     std::vector<BridgeAreaLight> area_lights_;
     /// Per-shape emitter glow of the model `glow_model_` (0 = none).
@@ -603,6 +653,7 @@ private:
         std::vector<int> layer_states;
         glm::vec3 origin{0.0f};
         glm::vec3 ambient{0.0f};
+        unsigned long long spot_project_model = 0;   // what spots' project_mesh indexes
     };
     ProbeInputs   snapshot_;
     std::uint64_t snapshot_sig_ = 0;

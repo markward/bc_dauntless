@@ -142,7 +142,18 @@ def _light(l, where):
 
 def _spot(l, where):
     _obj(l, where, {"shape", "position", "direction", "inner_deg", "outer_deg", "range",
-                    "intensity", "light_scale"}, ("position", "direction"))
+                    "intensity", "light_scale", "project", "project_soft",
+                    "project_roll"},
+         ("position", "direction"))
+    # Texture projection (spec 2026-12-14-bridge-spot-texture-projection):
+    # spots only. All three are optional; a document without them is
+    # unchanged.
+    if "project" in l and not isinstance(l["project"], bool):
+        _fail(f"{where}.project", "must be true or false")
+    if "project_soft" in l:
+        _num(l["project_soft"], f"{where}.project_soft", 0, 1)
+    if "project_roll" in l:
+        _num(l["project_roll"], f"{where}.project_roll", -90, 90)
     _vec3(l["position"], f"{where}.position")
     _vec3(l["direction"], f"{where}.direction")
     if sum(c * c for c in l["direction"]) < 1e-12:

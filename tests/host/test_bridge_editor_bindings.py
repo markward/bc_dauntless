@@ -400,6 +400,90 @@ def test_host_io_set_bridge_spots_forwards(monkeypatch):
                        (1.0, 0.5, 0.0), 2000.0)]]
 
 
+def test_host_io_set_bridge_spots_sends_projections_in_the_same_call(monkeypatch):
+    from engine import host_io
+    calls = []
+
+    class FakeHost:
+        @staticmethod
+        def set_bridge_spots(*a):
+            calls.append(a)
+            return 0
+
+    monkeypatch.setattr(host_io, "_h", FakeHost)
+    spot = ((1, 2, 3), (0, 0, -1), 20, 30, 100, (1, 0.5, 0), 2000)
+    row = ((1.0, 2.0, 3.0), (0.0, 0.0, -1.0), 20.0, 30.0, 100.0, (1.0, 0.5, 0.0), 2000.0)
+    host_io.set_bridge_spots([spot], "iid", [(0, 4, 1, -45)])
+    assert calls == [([row], None, "iid", [(0, 4, 1.0, -45.0)])]
+    assert not hasattr(host_io, "set_bridge_spot_projections")
+    # No projections (or no instance to resolve them on): today's call exactly.
+    calls.clear()
+    host_io.set_bridge_spots([spot], "iid", [])
+    host_io.set_bridge_spots([spot], None, [(0, 4, 1, -45)])
+    host_io.set_bridge_spots([spot])
+    assert calls == [([row],)] * 3
+
+
+def test_set_bridge_spots_takes_projections_and_never_raises(host_module):
+    h = host_module
+    assert not hasattr(h, "set_bridge_spot_projections")
+    stale = h.InstanceId()
+    nan = float("nan")
+    assert h.set_bridge_spots([_SPOT], None, stale, [(0, 0, 0.3, 0.0)]) == 0
+    assert h.set_bridge_spots([_SPOT], None, None, [(0, 0, 0.3, 0.0)]) == 0
+    assert h.set_bridge_spots([_SPOT], None, stale, [(5, -1, nan, nan)]) == 0
+    assert h.set_bridge_spots([_SPOT], None, stale, "not rows") == 0
+    assert h.set_bridge_spots([_SPOT], instance_id="nope", projections=[(0, 0, 0.3, 0.0)]) == 0
+    assert h.set_bridge_spots([]) == 0
+
+
+def _textured_mesh(h, iid):
+    """A DBridge mesh the projection can resolve (it has triangles)."""
+    for m in h.model_identity(iid)["meshes"]:
+        if m["textures"] and h.bridge_mesh_geometry(iid, m["mesh"]):
+            return m["mesh"]
+    pytest.skip("no textured DBridge mesh with geometry")
+
+
+def test_a_projection_stays_with_its_own_row_when_another_is_dropped(probe_stash_guard, dbridge):
+    """Rows are named by their index in the call; a dropped (non-finite) row
+    before one must not move its projection onto a different light."""
+    h, iid = dbridge
+    mesh = _textured_mesh(h, iid)
+    nan = float("nan")
+    bad = ((nan, 0.0, 50.0), (0.0, 0.0, -1.0), 30.0, 60.0, 120.0, (1.0, 1.0, 1.0), 2000.0)
+    other = ((9.0, 0.0, 50.0), (0.0, 0.0, -1.0), 30.0, 60.0, 120.0, (1.0, 1.0, 1.0), 2000.0)
+
+    def sigs(spots, projections=None):
+        h.set_bridge_spots(spots, None, iid, projections)
+        return h.bridge_probe_signatures()
+
+    plain = sigs([_SPOT, other])
+    first = sigs([_SPOT, other], [(0, mesh, 0.3, 0.0)])
+    second = sigs([_SPOT, other], [(1, mesh, 0.3, 0.0)])
+    assert len({tuple(plain), tuple(first), tuple(second)}) == 3
+    # The same lights with a bad row in front: one dropped, same projection.
+    assert h.set_bridge_spots([bad, _SPOT, other], None, iid, [(2, mesh, 0.3, 0.0)]) == 1
+    assert h.bridge_probe_signatures() == second
+    assert sigs([bad, _SPOT, other], [(1, mesh, 0.3, 0.0)]) == first
+    # A projection naming the dropped row projects nothing at all.
+    assert sigs([bad, _SPOT, other], [(0, mesh, 0.3, 0.0)]) == plain
+    # Out-of-range rows and meshes, and non-finite values: plain too.
+    assert sigs([_SPOT, other], [(7, mesh, 0.3, 0.0), (-1, mesh, 0.3, 0.0)]) == plain
+    assert sigs([_SPOT, other], [(0, 10 ** 6, 0.3, 0.0)]) == plain
+    assert sigs([_SPOT, other], [(0, mesh, nan, 0.0)]) == plain
+    assert sigs([_SPOT, other], [(0, mesh, 0.3, nan)]) == plain
+    # Clamped as the lighting document validates: roll -90..90, soft 0..1.
+    assert sigs([_SPOT, other], [(0, mesh, 0.3, 400.0)]) == sigs(
+        [_SPOT, other], [(0, mesh, 0.3, 90.0)])
+    assert sigs([_SPOT, other], [(0, mesh, 5.0, 0.0)]) == sigs(
+        [_SPOT, other], [(0, mesh, 1.0, 0.0)])
+    # An identical push changes nothing; a plain push drops the projection.
+    assert sigs([_SPOT, other], [(0, mesh, 0.3, 0.0)]) == first
+    assert sigs([_SPOT, other]) == plain
+    h.set_bridge_spots([])
+
+
 def test_set_bridge_spots_drops_and_counts_non_finite_lights(host_module):
     nan, inf = float("nan"), float("inf")
     bad_pos = ((nan, 0.0, 50.0), (0.0, 0.0, -1.0), 30.0, 60.0, 120.0, (1.0, 1.0, 1.0), 2000.0)
