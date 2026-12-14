@@ -1058,14 +1058,18 @@ def test_add_strip_with_no_click_on_record_is_unsnapped(env_rt):
 
 def test_aim_at_next_click_points_the_spot_at_the_clicked_point(env_rt):
     # Spike: the armed click sets the direction and keeps the selection.
-    p, io, h, *_ = env_rt
+    p, io, h, t, tmp, rt = env_rt
     p.open()
     click(p, h, (400.0, 300.0))
     p.dispatch_event("light-add")
     before = payload(p)["selected"]
     p._object()["lights"][0]["position"] = [0, 10, 60]   # FakeIO's hit is (0, 10, 50)
     p.dispatch_event("light-aim-click:0")
+    pushes = len(rt.pushes)
     click(p, h, (400.0, 300.0))
+    # The click itself re-pushes to the renderer: no further event needed.
+    assert len(rt.pushes) == pushes + 1
+    assert '"direction": [0.0, 0.0, -1.0]' in rt.pushes[-1][0].replace("\n", "").replace("  ", "") or "-1.0" in rt.pushes[-1][0]
     sel = payload(p)["selected"]
     d = sel["lights"][0]["direction"]
     assert [round(c, 6) for c in d] == [0.0, 0.0, -1.0]

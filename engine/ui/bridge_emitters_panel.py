@@ -297,16 +297,22 @@ class BridgeEmittersPanel(Panel):
             hit = pick_hit(trace, xy, fb, pose, ())
             if hit is None or not 0 <= i < len(lights) or "position" not in lights[i]:
                 self._status = "Aim cancelled: nothing under that click"
+                self._last_pushed = None
                 return
             light = lights[i]
             d = [float(t) - float(p0) for t, p0 in zip(hit[0], light["position"])]
             n = sum(c * c for c in d) ** 0.5
             if n < 1e-6:
                 self._status = "Aim cancelled: the target is the light's own position"
+                self._last_pushed = None
                 return
             aim = [c / n for c in d]
             self._edit(lambda: light.__setitem__("direction", aim))
             self._status = ""
+            # An edit made by a click, not a page event: do what
+            # dispatch_event does after one.
+            self._after_change()
+            self._last_pushed = None
             return
 
         def _pick(exclude):
