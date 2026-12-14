@@ -145,7 +145,9 @@ def _spot(l, where):
                     "intensity", "light_scale", "project", "project_soft",
                     "project_roll"},
          ("position", "direction"))
-    # SPIKE (spot texture projection): the spot projects its object's texture.
+    # Texture projection (spec 2026-12-14-bridge-spot-texture-projection):
+    # spots only. All three are optional; a document without them is
+    # unchanged.
     if "project" in l and not isinstance(l["project"], bool):
         _fail(f"{where}.project", "must be true or false")
     if "project_soft" in l:

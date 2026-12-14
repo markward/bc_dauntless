@@ -349,7 +349,7 @@ def test_area_rows_carry_per_state_captures_and_joins_last():
     assert len(row[8]) == 5 and isinstance(row[9], int)
 
 
-# ── SPIKE: a spot projects its object's texture ─────────────────────────────
+# ── A spot projects its object's texture (spec 2026-12-14) ─────────────────
 
 def test_a_projecting_spot_is_listed_by_row_mesh_and_softness():
     d = _doc()
@@ -368,3 +368,32 @@ def test_a_fifth_projecting_spot_lights_plain_with_a_warning():
     b = lights.build(d, {"6:lamp": 2}, _links(d, {"6:lamp": 2}))
     assert len(b.spot_rows) == 5 and len(b.spot_projections) == lights.MAX_PROJECTIONS
     assert len(b.warnings) == 1 and "6:lamp light 5" in b.warnings[0]
+    assert [r for r, *_ in b.spot_projections] == [0, 1, 2, 3]
+
+
+def test_the_projection_fields_leave_the_spot_rows_untouched():
+    """A document without the fields builds what it always did, and one with
+    them builds the SAME rows: the projection only rides beside them."""
+    plain = lights.build(_doc(), MATCHED, _links(_doc(), MATCHED))
+    d = _doc()
+    for o in d["objects"].values():
+        for light in o.get("lights", []):
+            if light.get("shape", "spot") == "spot":
+                light.update(project=True, project_soft=0.9, project_roll=-30)
+    b = lights.build(d, MATCHED, _links(d, MATCHED))
+    assert b.spot_rows == plain.spot_rows and b.area_rows == plain.area_rows
+    assert plain.spot_projections == [] and plain.warnings == b.warnings
+    assert len(b.spot_projections) == min(len(b.spot_rows), lights.MAX_PROJECTIONS)
+
+
+def test_a_projection_names_the_row_its_spot_was_built_into():
+    """A light that does not fit the budget has no row: the projections
+    after it still name their own rows."""
+    d = _doc()
+    spot = {"position": [0, 0, 1], "direction": [0, 0, -1]}
+    d["objects"] = {"6:lamp": {"lights": [dict(spot) for _ in range(lights.MAX_LIGHTS + 2)]}}
+    d["objects"]["6:lamp"]["lights"][lights.MAX_LIGHTS - 1]["project"] = True
+    d["objects"]["6:lamp"]["lights"][lights.MAX_LIGHTS + 1]["project"] = True
+    b = lights.build(d, {"6:lamp": 2}, _links(d, {"6:lamp": 2}))
+    assert len(b.spot_rows) == lights.MAX_LIGHTS
+    assert b.spot_projections == [(lights.MAX_LIGHTS - 1, 2, lights.DEFAULT_PROJECT_SOFT, 0.0)]

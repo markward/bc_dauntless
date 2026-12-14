@@ -265,7 +265,7 @@ def test_a_state_can_be_switched_to_lights_only_and_back():
     assert "glows" not in m["modifiers"][1]
 
 
-def test_spike_spot_projection_fields():
+def test_spot_projection_fields_clamp_and_validate():
     d = _doc()
     ed.add_light(d, 1, "a", (1, 2, 3), (0, 0, -1))
     light = d["objects"]["1:a"]["lights"][0]
@@ -284,3 +284,14 @@ def test_spike_spot_projection_fields():
     import pytest
     with pytest.raises(ld.BridgeLightingError):
         ld.validate(d)
+
+
+def test_projection_fields_cannot_be_set_on_an_area_light():
+    d = _doc()
+    ed.add_area_light(d, 1, "a", "strip", None)
+    light = d["objects"]["1:a"]["lights"][0]
+    before = dict(light)
+    for field, raw in (("project", "1"), ("project_soft", "0.5"), ("project_roll", "45")):
+        ed.set_light(light, field, raw)
+    assert light == before
+    ld.validate(d)

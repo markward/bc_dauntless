@@ -303,7 +303,7 @@ def set_light(light, field, raw):
     v = _num(raw)
     if v is None:
         return
-    if field == "project":          # SPIKE: project the object's texture
+    if field == "project":          # the spot projects its object's texture
         if v:
             light["project"] = True
         else:

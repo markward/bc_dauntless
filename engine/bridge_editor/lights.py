@@ -14,16 +14,24 @@ glow lights steady white. A capture colour is the steady value in that
 state, 0 when an animation runs there -- the wave then lives in a probe
 layer (probe_layers, spec 2026-10-17 §4.1): a row carries, per state, that
 layer's index (-1 none) and the light's at-peak colour. A strip or panel's rectangle comes
-from its object's frame (light_shapes, §16.2) via edge_snap."""
+from its object's frame (light_shapes, §16.2) via edge_snap.
+
+A spot with `project` set (spec 2026-12-14-bridge-spot-texture-projection)
+also multiplies its light by its object's Base texture, like a slide. The
+spot's row is the same row either way: `Built.spot_projections` lists, beside
+the rows, which of them project -- (row index, mesh, softness, roll) -- and
+the runtime sends both in one call. This module is the ONE place the limit of
+MAX_PROJECTIONS projecting spots per bridge is counted: a further one keeps
+its row, lights as an ordinary spot, and is named in the warnings."""
 from dataclasses import dataclass, field
 
 from engine.bridge_editor import behaviour, edge_snap, probe_layers
 
 MAX_LIGHTS = 32
-# SPIKE (spot texture projection): how many spots may project their object's
-# texture (renderer::kBridgeMaxSpotProjections); a further one lights plain.
+# How many spots of one bridge may project their object's texture (the
+# renderer has that many slots: renderer::kBridgeMaxSpotProjections).
 MAX_PROJECTIONS = 4
-DEFAULT_PROJECT_SOFT = 0.3
+DEFAULT_PROJECT_SOFT = 0.3    # `project_soft` when the light does not set it
 DEFAULT_INTENSITY = 2000.0
 DEFAULT_AREA_INTENSITY = 1.0
 DEFAULT_RANGE = 200.0
@@ -92,7 +100,7 @@ class Built:
     warnings: list = field(default_factory=list)
     spot_lit: list = field(default_factory=list)    # (light, material, has_map) per spot row
     area_lit: list = field(default_factory=list)    # (light, material, has_map) per area row
-    # SPIKE: (spot row index, mesh, softness 0..1, roll degrees) per projecting spot.
+    # (spot_rows index, mesh, softness 0..1, roll degrees) per projecting spot.
     spot_projections: list = field(default_factory=list)
 
 
@@ -155,8 +163,9 @@ def build(doc, matched, resolved, frame_for=lambda mesh: None, mapped=frozenset(
                 if light.get("project"):
                     if len(out.spot_projections) >= MAX_PROJECTIONS:
                         out.warnings.append(
-                            f"{label}: lights without its texture (only "
-                            f"{MAX_PROJECTIONS} spots can project one)")
+                            f"{label}: Project texture is ignored, it lights as an "
+                            f"ordinary spot (a bridge can have at most "
+                            f"{MAX_PROJECTIONS} projecting spots)")
                     else:
                         out.spot_projections.append(
                             (len(out.spot_rows) - 1, mesh,

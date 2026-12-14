@@ -491,3 +491,62 @@ def test_only_a_state_has_glows():
         {"type": "animation", "scope": ["green"], "shape": "sine", "period_s": 2, "glows": False}]}
     with pytest.raises(ld.BridgeLightingError, match="glows"):
         ld.validate(d)
+
+
+# ── spot texture projection (spec 2026-12-14-bridge-spot-texture-projection) ──
+
+def _spot_doc(**extra):
+    d = ld.empty_doc("x")
+    ld.object_entry(d, 3, "lamp")["lights"] = [
+        dict({"position": [0, 0, 9], "direction": [0, 0, -1]}, **extra)]
+    return d
+
+
+@pytest.mark.parametrize("extra", [
+    {"project": True}, {"project": False},
+    {"project": True, "project_soft": 0, "project_roll": -90},
+    {"project": True, "project_soft": 1.0, "project_roll": 90.0},
+    {"project_soft": 0.3}, {"project_roll": 12.5},
+])
+def test_a_spot_accepts_the_projection_fields(extra):
+    ld.validate(_spot_doc(**extra))
+
+
+@pytest.mark.parametrize("extra", [
+    {"project": 1}, {"project": "yes"}, {"project": None},
+    {"project_soft": -0.01}, {"project_soft": 1.01}, {"project_soft": "0.3"},
+    {"project_soft": True}, {"project_soft": float("nan")},
+    {"project_roll": 90.5}, {"project_roll": -91}, {"project_roll": "5"},
+    {"project_roll": False}, {"project_roll": float("inf")},
+    {"project_texture": True}, {"project_scale": 1.0},
+])
+def test_a_spot_rejects_bad_projection_fields(extra):
+    with pytest.raises(ld.BridgeLightingError):
+        ld.validate(_spot_doc(**extra))
+
+
+@pytest.mark.parametrize("shape", [{"shape": "strip", "edge": "top"}, {"shape": "panel"}])
+@pytest.mark.parametrize("key,value", [
+    ("project", True), ("project_soft", 0.3), ("project_roll", 10)])
+def test_area_lights_reject_the_projection_fields(shape, key, value):
+    d = ld.empty_doc("x")
+    ld.object_entry(d, 3, "lamp")["lights"] = [dict(shape)]
+    ld.validate(d)
+    d["objects"]["3:lamp"]["lights"][0][key] = value
+    with pytest.raises(ld.BridgeLightingError):
+        ld.validate(d)
+
+
+def test_the_projection_fields_round_trip_through_the_writer(tmp_path):
+    from engine.bridge_editor import lighting_writer as lw
+    d = _spot_doc(project=True, project_soft=0.30000004, project_roll=-45.0)
+    text = lw.dumps(d)
+    assert lw.dumps(json.loads(text)) == text            # stable under load -> save
+    path = tmp_path / "bridge.json"
+    lw.save(d, path)
+    again = json.loads(path.read_text(encoding="utf-8"))
+    ld.validate(again)
+    light = again["objects"]["3:lamp"]["lights"][0]
+    assert (light["project"], light["project_soft"], light["project_roll"]) == (True, 0.3, -45)
+    lw.save(again, path)
+    assert path.read_text(encoding="utf-8") == text
