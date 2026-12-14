@@ -19,6 +19,9 @@ the diffuse ceiling's knee, which flattens any darkening before it:
 `detail_final` applies that share of the detail AO after the ceiling instead.
 `main_direct` / `main_final` do the same for the main kernel (the pool under a
 chair, which the ceiling strips otherwise light in full).
+
+`map_occlusion` scales a material's baked `_orm` occlusion: 0 ignores it, 1 is
+as baked.
 """
 from typing import Callable, Optional
 
@@ -37,21 +40,22 @@ DEFAULTS: dict = {
     "detail_bias": 0.1,
     "detail_direct": 0.0,     # 0..1 of the detail AO on spot/area diffuse
     "detail_final": 1.0,      # 0..1 of the detail AO after the diffuse ceiling
+    "map_occlusion": 1.0,     # 0..1 of a material's baked _orm occlusion
 }
 DIAL_ORDER: tuple = tuple(DEFAULTS)
 _STEP = {"radius": 2.0, "strength": 0.1, "bias": 0.1, "bias_dist": 0.002,
          "bias_facing": 0.1, "min_len": 0.01, "main_direct": 0.25,
          "main_final": 0.25, "detail_samples": 4,
          "detail_radius": 0.5, "detail_strength": 0.1, "detail_bias": 0.05,
-         "detail_direct": 0.25, "detail_final": 0.25}
+         "detail_direct": 0.25, "detail_final": 0.25, "map_occlusion": 0.25}
 _MIN = {"radius": 1.0, "strength": 0.0, "bias": 0.0, "bias_dist": 0.0,
         "bias_facing": 0.0, "min_len": 0.01, "main_direct": 0.0,
         "main_final": 0.0, "detail_samples": 0,
         "detail_radius": 0.5, "detail_strength": 0.0, "detail_bias": 0.0,
-        "detail_direct": 0.0, "detail_final": 0.0}
+        "detail_direct": 0.0, "detail_final": 0.0, "map_occlusion": 0.0}
 _MAX = {"bias_facing": 1.0, "min_len": 1.0, "main_direct": 1.0,
         "main_final": 1.0, "detail_samples": 32,
-        "detail_direct": 1.0, "detail_final": 1.0}
+        "detail_direct": 1.0, "detail_final": 1.0, "map_occlusion": 1.0}
 
 _dials: dict = dict(DEFAULTS)
 _push: Optional[Callable[[dict], None]] = None

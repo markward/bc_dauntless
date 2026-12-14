@@ -5248,12 +5248,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
              float bias_facing, float min_len, float main_direct,
              float main_final, int detail_samples,
              float detail_radius, float detail_strength, float detail_bias,
-             float detail_direct, float detail_final) {
+             float detail_direct, float detail_final, float map_occlusion) {
               g_bridge_ao_tuning = {radius, strength, bias, bias_dist,
                                     bias_facing, min_len, main_direct,
                                     main_final, detail_samples,
                                     detail_radius, detail_strength, detail_bias,
-                                    detail_direct, detail_final};
+                                    detail_direct, detail_final,
+                                    map_occlusion};
 
           },
           py::arg("radius"), py::arg("strength"), py::arg("bias"),
@@ -5262,12 +5263,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("detail_samples"), py::arg("detail_radius"),
           py::arg("detail_strength"), py::arg("detail_bias"),
           py::arg("detail_direct"), py::arg("detail_final"),
+          py::arg("map_occlusion"),
           "Bridge AO kernel look (renderer::BridgeAoTuning): the main kernel's "
           "radius/strength/bias, its distance bias and how far that is scaled "
           "by grazing (0..1), its shortest sample as a fraction of the radius, "
           "how much of it darkens spot/area diffuse or applies after the "
           "diffuse ceiling (0..1), the small detail kernel (0 samples = off) and how much of it also "
-          "darkens spot/area diffuse or applies after the diffuse ceiling (0..1). "
+          "darkens spot/area diffuse or applies after the diffuse ceiling (0..1), "
+          "and how much of a material's baked _orm occlusion is applied (0..1). "
           "Developer dials.");
 
     m.def("bridge_quality",
