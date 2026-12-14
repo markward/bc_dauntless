@@ -46,6 +46,8 @@ function _beBar(state) {
         + '<button' + (state.can_undo ? '' : ' disabled')
         + ' onclick="dauntlessEvent(\'bridge-emitters/undo\')">Undo</button>'
         + '<button onclick="dauntlessEvent(\'bridge-emitters/revert\')">Revert</button>'
+        + '<button title="Read this bridge\'s textures from disk again"'
+        + ' onclick="dauntlessEvent(\'bridge-emitters/refresh\')">Refresh</button>'
         + '<button' + (state.can_save ? '' : ' disabled')
         + ' onclick="dauntlessEvent(\'bridge-emitters/save\')">Save' + (state.dirty ? '*' : '')
         + '</button><span class="be-sep">|</span>'

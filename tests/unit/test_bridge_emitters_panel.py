@@ -1177,3 +1177,266 @@ def test_a_stale_armed_aim_never_reaches_another_objects_light(env_rt):
     p._aim_pending = armed
     click(p, h, (400.0, 300.0))
     assert p._object()["lights"][0]["direction"] == [0, -1, 0]
+
+
+# ── Refresh (spec 2026-12-14-bridge-editor-refresh) ─────────────────────────
+# The bar's Refresh rebuilds the bridge model from the files on disk, under
+# the same instance. The editor's session survives it.
+
+import copy as _copy
+import re as _re
+from pathlib import Path as _Path
+
+
+class RefreshIO(FakeIO):
+    """FakeIO whose model can be reloaded: `after` is the identity the
+    renderer reports once reload_bridge_model has run."""
+
+    def __init__(self):
+        super().__init__()
+        self.info = INFO
+        self.after = INFO
+        self.result = {"textures": 12, "failed": [], "error": ""}
+        self.reloads = []
+        self.log = []
+
+    def model_identity(self, iid):
+        return self.info
+
+    def reload_bridge_model(self, iid):
+        self.reloads.append(iid)
+        self.log.append("reload")
+        if self.result is not None and not self.result["error"]:
+            self.info = self.after
+        return self.result
+
+
+class RefreshRuntime(FakeRuntime):
+    def __init__(self, log):
+        super().__init__()
+        self._log = log
+        self.reloaded = 0
+
+    def model_reloaded(self):
+        self.reloaded += 1
+        self._log.append("model_reloaded")
+
+    def push(self, doc, matched=None):
+        self._log.append("push")
+        return super().push(doc, matched)
+
+
+@pytest.fixture
+def env_refresh(tmp_path, monkeypatch):
+    monkeypatch.setattr(ld.paths, "game_asset_dirs", lambda rel: [tmp_path / "stock" / rel])
+    monkeypatch.setattr(ld.paths, "project_asset_root", lambda: tmp_path)
+    io = RefreshIO()
+    rt = RefreshRuntime(io.log)
+    p = bep.BridgeEmittersPanel(pose_provider=lambda: POSE,
+                                instance_provider=lambda: "iid",
+                                in_bridge_provider=lambda: True,
+                                clock=lambda: 0.0, io=io, runtime=rt)
+    return p, io, FakeH(), rt, tmp_path
+
+
+def _files(root):
+    return sorted(str(f.relative_to(root)) for f in root.rglob("*") if f.is_file())
+
+
+def test_refresh_reloads_the_attached_bridge_once(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)
+    assert p.dispatch_event("refresh") is True
+    assert io.reloads == ["iid"]
+    assert rt.reloaded == 1
+
+
+def test_refresh_keeps_the_selection_tab_and_unsaved_edits(env_refresh):
+    p, io, h, rt, tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    p.dispatch_event("material-new")
+    p.dispatch_event("finish:metalness:0.8")          # unsaved
+    p.dispatch_event("tab:material")
+    before = payload(p)
+    files = _files(tmp)
+
+    p.dispatch_event("refresh")
+
+    st = payload(p)
+    assert st["selected"]["key"] == before["selected"]["key"] == "7:redalertpanel"
+    assert st["selected"]["tab"] == "material"
+    assert st["selected"]["material_data"] == before["selected"]["material_data"]
+    assert st["dirty"] is True and st["can_undo"] is True
+    assert _files(tmp) == files                       # Refresh writes nothing
+    # ...and Undo still steps back through the edits made before it.
+    p.dispatch_event("undo")
+    assert "0.8" not in json.dumps(payload(p)["selected"]["material_data"]["finish"])
+
+
+def test_refresh_pushes_the_unsaved_document_to_the_reloaded_model(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    p.dispatch_event("material-new")
+    p.dispatch_event("finish:metalness:0.8")
+    del io.log[:]
+    p.dispatch_event("refresh")
+    # The model is rebuilt, the runtime reads its identity again, and only
+    # then is the document applied.
+    assert io.log == ["reload", "model_reloaded", "push"]
+    doc, matched = rt.pushes[-1]
+    assert '"metalness": 0.8' in doc
+    assert matched.get("7:redalertpanel") == 1
+
+
+def test_refresh_follows_the_selection_to_its_new_mesh_index(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))                       # mesh 1, block 7
+    p.dispatch_event("material-new")                  # the document names it
+    moved = _copy.deepcopy(INFO)
+    moved["meshes"][1]["mesh"], moved["meshes"][2]["mesh"] = 2, 1
+    io.after = moved
+    p.dispatch_event("refresh")
+    p.handle_input(h)
+    assert payload(p)["selected"]["key"] == "7:redalertpanel"
+    assert io.highlights[-1][1] == 2                  # the highlight follows
+    assert rt.pushes[-1][1].get("7:redalertpanel") == 2
+
+
+def test_refresh_deselects_a_shape_that_is_gone(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    gone = _copy.deepcopy(INFO)
+    del gone["meshes"][1]
+    io.after = gone
+    p.dispatch_event("refresh")
+    assert payload(p)["selected"] is None
+
+
+def test_refresh_shows_a_map_created_since_the_bridge_loaded(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    assert payload(p)["selected"]["has_emission_map"] is False
+    mapped = _copy.deepcopy(INFO)
+    mapped["meshes"][1]["maps"] = {"roughness": True, "metalness": True,
+                                   "normal": True, "emissive": True}
+    io.after = mapped
+    p.dispatch_event("refresh")
+    assert payload(p)["selected"]["has_emission_map"] is True
+
+
+def test_refresh_keeps_the_fly_camera_and_the_previewed_state(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)
+    p.dispatch_event("state:red")
+    h.held.add(FakeKeys.KEY_LEFT_SHIFT)
+    h.held.add(FakeKeys.KEY_W)
+    p._clock = iter([1.0, 1.05, 1.1, 1.15, 1.2]).__next__
+    p.handle_input(h)
+    p.handle_input(h)                                 # the camera has flown
+    pose = p.camera_pose()
+    assert pose != POSE
+    p.dispatch_event("refresh")
+    assert p.camera_pose() == pose
+    assert payload(p)["state"] == "red"
+
+
+def test_refresh_status_gives_the_count(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)
+    p.dispatch_event("refresh")
+    assert "12" in payload(p)["status"]
+
+
+def test_refresh_status_names_the_files_that_did_not_decode(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)
+    io.result = {"textures": 12, "failed": ["Map 3_orm.tga", "floor_normal.tga"], "error": ""}
+    p.dispatch_event("refresh")
+    status = payload(p)["status"]
+    assert "Map 3_orm.tga" in status and "floor_normal.tga" in status
+    # The rest of the bridge was refreshed all the same.
+    assert io.log[-1] == "push"
+
+
+def test_refresh_replaces_its_own_status_on_the_next_press(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)
+    io.result = {"textures": 12, "failed": ["Map 3_orm.tga"], "error": ""}
+    p.dispatch_event("refresh")
+    io.result = {"textures": 12, "failed": [], "error": ""}
+    p.dispatch_event("refresh")
+    assert "Map 3_orm.tga" not in payload(p)["status"]
+
+
+def test_refresh_that_cannot_load_the_model_leaves_the_session_alone(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    p.dispatch_event("material-new")
+    io.result = {"textures": 0, "failed": [], "error": "nif parse error at 12"}
+    del io.log[:]
+    assert p.dispatch_event("refresh") is True
+    st = payload(p)
+    assert "nif parse error at 12" in st["status"]
+    assert st["selected"]["key"] == "7:redalertpanel" and st["dirty"] is True
+    assert io.log == ["reload"]                       # nothing re-read, nothing pushed
+
+
+def test_refresh_of_a_bridge_that_cannot_be_reloaded_says_so(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    io.result = None                                  # headless, or not an interior
+    del io.log[:]
+    assert p.dispatch_event("refresh") is True
+    st = payload(p)
+    assert st["status"] and st["selected"] is not None
+    assert io.log == ["reload"]
+
+
+def test_refresh_with_no_bridge_attached_does_nothing(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()                                          # no frame yet: nothing attached
+    assert p.dispatch_event("refresh") is True
+    assert io.reloads == [] and rt.pushes == []
+    p.handle_input(h)
+    p._iid = lambda: None                             # the bridge went away
+    assert p.dispatch_event("refresh") is True
+    assert io.reloads == []
+
+
+def test_refresh_does_not_reload_a_bridge_the_editor_is_not_attached_to(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)                                 # attached to "iid"
+    p._iid = lambda: "another"                        # swapped; not attached yet
+    p.dispatch_event("refresh")
+    assert io.reloads == []
+
+
+def test_refresh_without_a_runtime_does_not_raise(env):
+    p, io, h, *_ = env
+    io.reload_bridge_model = lambda iid: {"textures": 3, "failed": [], "error": ""}
+    p.open()
+    click(p, h, (400.0, 300.0))
+    assert p.dispatch_event("refresh") is True
+    assert payload(p)["selected"] is not None
+
+
+def test_the_bar_width_matches_the_stylesheet():
+    """Clicks over the bar belong to the page: the panel's rectangle and the
+    stylesheet's must be the same size."""
+    css = (_Path(__file__).resolve().parents[2]
+           / "native/assets/ui-cef/css/bridge_emitters.css").read_text()
+    m = _re.search(r"\.be-top\s*\{[^}]*max-width:\s*(\d+)px", css)
+    assert m and int(m.group(1)) == bep.BAR_CSS_W

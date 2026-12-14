@@ -189,6 +189,22 @@ class BridgeRuntime:
         self.last_warnings = warnings
         return warnings
 
+    def model_reloaded(self):
+        """The bridge model was built again from disk under the same instance
+        (the editor's Refresh, host_io.reload_bridge_model): which sibling
+        maps each mesh has may have changed, and a changed mesh fix may have
+        moved geometry. Read the identity again and forget the measured
+        frames; the caller pushes its document next. Never raises; a no-op
+        when detached."""
+        if self._iid is None:
+            return
+        try:
+            info = self._io.model_identity(self._iid) or {}
+            self._meshes = info.get("meshes", [])
+            self._frames = {}
+        except Exception as e:  # noqa: BLE001 - never let bridge data kill the frame
+            dev_mode.log_swallowed("bridge runtime model reloaded", e)
+
     def _frame_for(self, mesh):
         """The object's light_shapes.Frame (spec §16.2), fetched once per mesh
         per attach: the geometry is static, the eye is the bridge camera's.
