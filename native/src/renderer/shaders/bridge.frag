@@ -583,7 +583,7 @@ vec3 emissive_term(vec2 uv, vec3 albedo) {
     return src * u_glow_rgb;
 }
 
-// The received light a glowing texel keeps (spec §6.1, §11.2): a lit screen
+// The received DIFFUSE light a glowing texel keeps (spec §6.1, §11.2): a lit screen
 // shows its emission, not emission + room light. m = 1 for albedo / flat,
 // the emissive texel's max channel for a map (its black areas stay ordinary
 // receivers).
@@ -747,8 +747,9 @@ void main() {
                 + (diffuse - diffuse_received)
                   * mix(1.0, ao_t.g, u_ao_direct) * mix(1.0, ao_t.b, u_ao_main_direct);
         float dip = glow_dip(base_uv);
+        // Diffuse only: a glowing screen is still glass, and keeps its
+        // reflection and highlights at any level.
         diffuse *= dip;
-        spec *= dip;
         if (u_debug_view == 8) { FragColor = vec4(encode(spec), 1.0); return; }
         vec3 col = (combine(diffuse, spec, u_diffuse_max, ao_post * occ) + emissive_term(base_uv, base.rgb))
                  * u_viewscreen_brightness;

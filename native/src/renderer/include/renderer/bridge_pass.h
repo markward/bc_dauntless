@@ -122,7 +122,7 @@ struct BridgeAreaLight {
 /// pushed every frame. `src`: 0 the alert's emissive sibling map, 1 the
 /// albedo (the current flipbook frame), 2 flat. `rgb` = profile tint x level
 /// x wave x scale, DISPLAY space, added after the diffuse ceiling; `level` =
-/// level x wave x scale, which dips the received light (1 - m x clamp(level)).
+/// level x wave x scale, which dips the received diffuse light (1 - m x clamp(level)); never specular.
 struct BridgeGlow {
     int       mesh = -1;
     int       src = 0;
