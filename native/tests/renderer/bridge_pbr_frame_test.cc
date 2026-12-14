@@ -951,6 +951,29 @@ TEST_F(BridgePbrFrame, OfficerDiffuseHasNoFresnelLoss) {
     EXPECT_LT(c.r + c.b, 1e-4f);
 }
 
+// A map_occlusion step requeues the probes (the capture reads it); a step of
+// a dial the capture does not read leaves them settled.
+TEST_F(BridgePbrFrame, AMapOcclusionChangeRecapturesTheProbes) {
+    use_red_wall_corner();
+    pass->set_probe_origin({60.0f, 0.0f, 40.0f});
+    pass->request_probe_capture();
+    render_floor();
+    ASSERT_TRUE(pass->probes_settled());
+    const std::vector<int> first = completed();
+    renderer::BridgeAoTuning t;
+    t.radius = 12.0f;
+    pass->set_ao_tuning(t);
+    EXPECT_TRUE(pass->probes_settled());
+    t.map_occlusion = 0.5f;
+    pass->set_ao_tuning(t);
+    EXPECT_FALSE(pass->probes_settled());
+    render_floor();
+    EXPECT_TRUE(pass->probes_settled());
+    const std::vector<int> second = completed();
+    ASSERT_EQ(first.size(), second.size());
+    for (std::size_t i = 0; i < first.size(); ++i) EXPECT_EQ(second[i], first[i] + 1) << i;
+}
+
 // A request made before any bridge is drawn (the host requests at bridge
 // load, possibly before the instance exists) stays pending: it is not spent
 // capturing an empty, black room.
