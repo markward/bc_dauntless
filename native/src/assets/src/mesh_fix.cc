@@ -1103,9 +1103,10 @@ std::string validate_texture(const BlocksWithAdded& blocks, const MeshFixTexture
 }
 
 /// Give shape `t.block` its OWN NiTextureProperty, appended with fresh link
-/// ids. gather_material_inputs visits the shape's own property_links before
-/// any ancestor's, so it wins over the inherited (shared) texture while
-/// siblings keep theirs.
+/// ids and linked FIRST in its property_links. gather_material_inputs visits
+/// the shape's own links in order before any ancestor's, and the first
+/// texture property wins, so it beats both an inherited (shared) texture and
+/// one the shape carries itself, while siblings keep theirs.
 ///
 /// Plain op: property -> one external NiImage (`t.albedo`); field values
 /// mirror the stock DBridge pair (NiTextureProperty flags 0; NiImage
@@ -1164,7 +1165,11 @@ void apply_texture(nif::File& file, const MeshFixTexture& t) {
         }
     }
 
-    std::get<nif::NiTriShape>(file.blocks[t.block]).av.property_links.push_back(prop_id);
+    // FIRST, not last: gather_material_inputs takes the first texture
+    // property among the shape's own links, so a shape with its own stock
+    // texture property (EBridge blocks 16, 106) would otherwise keep it.
+    auto& links = std::get<nif::NiTriShape>(file.blocks[t.block]).av.property_links;
+    links.insert(links.begin(), prop_id);
 }
 
 }  // namespace

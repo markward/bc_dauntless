@@ -576,6 +576,10 @@ def test_verify_refuses_a_wrong_added_triangle():
     with pytest.raises(ShapeDiffError, match="new: texture wall.tga did not bind"):
         verify.check([s], [s, dict(good, textures=["Map 1.tga"])], {}, {21: "wall.tga"},
                      added_objects=objs)
+    # Present but not first: the shape's first own texture is the one drawn.
+    with pytest.raises(ShapeDiffError, match="new: texture wall.tga did not bind"):
+        verify.check([s], [s, dict(good, textures=["Map 1.tga", "wall.tga"])], {},
+                     {21: "wall.tga"}, added_objects=objs)
     with pytest.raises(ShapeDiffError, match="block 21 holds added shape 'other', not 'new'"):
         verify.check([s], [s, dict(good, name="other")], {}, {21: "wall.tga"},
                      added_objects=objs)

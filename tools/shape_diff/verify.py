@@ -154,7 +154,9 @@ def check(stock_shapes, applied_shapes, edited, albedos=None, added=None, added_
         _compare(name, applied[block], mesh)
         _no_twin_under_added(name, applied[block], (added or {}).get(block, 0))
         want = (albedos or {}).get(block)
-        if want is not None and want not in applied[block]["textures"]:
+        # The shape's FIRST own texture is the one the renderer draws; one
+        # merely present further down the list never shows.
+        if want is not None and applied[block]["textures"][:1] != [want]:
             raise ShapeDiffError(f"verify: {name}: texture {want} did not bind")
     return len(edited) + len(added_objects)
 
