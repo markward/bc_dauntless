@@ -109,6 +109,36 @@ TEST(MeshFixShapeEdit, NoColoursAndOneUvSetIgnoresThoseFields) {
     EXPECT_EQ(data(s).uv_sets[0].size(), 5u);
 }
 
+// EBridge b0089/b0102/b0158/b0225 carry no UV set; `--delete` empties them
+// with a removal-only edit, which needs no UV0.
+TEST(MeshFixShapeEdit, RemovalOnAShapeWithoutUvSetsApplies) {
+    auto s = make();
+    auto& d0 = std::get<nif::NiTriShapeData>(s.f.blocks[2]);
+    d0.has_uv = false; d0.uv_sets.clear();
+    auto e = base_edit();
+    e.remove_triangles = {0, 1};
+    ASSERT_EQ(assets::apply_mesh_fix(s.f, fix_of(e)), "");
+    EXPECT_EQ(data(s).num_triangles, 0);
+    EXPECT_TRUE(data(s).triangles.empty());
+    EXPECT_TRUE(data(s).uv_sets.empty());
+}
+
+TEST(MeshFixShapeEdit, UvEditOrAddedVertexOnAShapeWithoutUvSetsIsRefused) {
+    auto no_uv = [](nif::File& f) {
+        auto& d = std::get<nif::NiTriShapeData>(f.blocks[2]);
+        d.has_uv = false; d.uv_sets.clear();
+    };
+    { auto s = make(); no_uv(s.f);
+      auto e = base_edit(); e.uvs = {{0, {0.5f, 0.5f}}};
+      EXPECT_NE(assets::apply_mesh_fix(s.f, fix_of(e)), ""); }
+    { auto s = make(); no_uv(s.f);
+      auto e = base_edit();
+      e.add_vertices = {{{0.5f, 0.5f, 1.0f}, {0.1f, 0.2f}, {0.3f, 0.4f}, {1, 1, 1, 1}}};
+      e.add_triangles = {{0, 1, 4}};
+      EXPECT_NE(assets::apply_mesh_fix(s.f, fix_of(e)), "");
+      EXPECT_EQ(data(s).num_vertices, 4); }
+}
+
 namespace {
 void expect_refused(assets::MeshFix fix, const char* why,
                     void (*mutate)(Synthetic&) = nullptr) {

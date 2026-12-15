@@ -78,6 +78,11 @@ public:
     int source_block() const noexcept { return source_block_; }
     void set_source_block(int block) noexcept { source_block_ = block; }
 
+    /// True for a mesh built from a shape a mesh fix added to the NIF
+    /// (nif::File::added_shape_blocks). Such a shape takes only its own texture.
+    bool added() const noexcept { return added_; }
+    void set_added(bool a) noexcept { added_ = a; }
+
     /// Per-mesh hull-decal enable mask: bit i => Model::decals[i] may paint
     /// this mesh. Defaults to all sixteen bits (kMaxDecals); build_model
     /// clears bit i on every mesh whose shape_name() differs from decal i's
@@ -99,6 +104,7 @@ private:
     int node_index_ = -1;
     std::string shape_name_;
     int source_block_ = -1;
+    bool added_ = false;
     std::uint16_t decal_mask_ = 0xFFFF;
     std::optional<MeshCpu> cpu_data_;
     std::vector<Mesh> lod_chain_;

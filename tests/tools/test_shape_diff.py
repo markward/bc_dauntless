@@ -142,6 +142,22 @@ def test_write_then_read_welds_by_position_and_keeps_uvs(tmp_path):
     assert "usemtl Map_1.tga" in obj.read_text(encoding="utf-8")
 
 
+def test_shape_without_uvs_writes_faces_with_no_uv_index(tmp_path):
+    # EBridge's b0089/b0102/b0158/b0225 carry no UV set: a `v/vt` face there
+    # named UVs never written, the reader refused the whole file and Blender
+    # dropped the faces on import.
+    obj, mtl = tmp_path / "s.obj", tmp_path / "s.mtl"
+    bare = _shape(block=10, parent="Normal")
+    bare["uvs"] = []
+    obj_io.write_obj([bare, _shape(block=11, offset=(5.0, 0.0, 0.0))], obj, mtl,
+                     lambda name: None)
+    objs = obj_io.read_objects(obj)
+    assert [uv for f in objs["b0010_Normal"].faces for _, uv in f] == [None] * 6
+    uvs = {tuple(round(c, 6) for c in uv)
+           for f in objs["b0011_wall_side_pnls_01"].faces for _, uv in f}
+    assert (0.5, 1.0) in uvs
+
+
 def test_read_objects_ignores_colours_normals_and_groups(tmp_path):
     p = tmp_path / "b.obj"
     (tmp_path / "b.mtl").write_text("newmtl m\n")
@@ -313,7 +329,7 @@ def _seam_shape(block=11, parent="wall side pnls 01"):
 def test_unchanged_edit_produces_no_edits(tmp_path):
     s = _shape()
     objs = _export_read(tmp_path, [s])
-    assert match.diff([s], objs, objs) == []
+    assert match.diff([s], objs, objs) == ([], [])
 
 
 def test_move_moves_every_welded_duplicate(tmp_path):
@@ -499,7 +515,7 @@ def test_diff_partial_skips_unsupported_objects_but_keeps_supported(tmp_path):
     with pytest.raises(ShapeDiffError, match="winding"):
         match.diff(shapes, base, edit)
 
-    edits, skipped = match.diff(shapes, base, edit, partial=True)
+    edits, _, skipped = match.diff(shapes, base, edit, partial=True)
     assert [e["block"] for e in edits] == [11]
     assert len(skipped) == 1
     name, reason = skipped[0]
@@ -877,6 +893,27 @@ def test_added_zero_area_triangle_is_refused(tmp_path):
         match.diff_shape(s, base, edit)
 
 
+def test_added_sliver_that_collapses_once_snapped_is_dropped(tmp_path):
+    # EBridge b0265: a new vertex within POS_TOL of an original is stored as
+    # a reference to it, so the loader puts it exactly there. A face on it and
+    # that original had area in the OBJ but none in the fix; mesh_fix.cc
+    # refused the whole fix. It renders nothing either way, so it is dropped.
+    s, base = _sliver_base(tmp_path)
+    edit = _copy(base)
+    edit.positions.append((2.00005, 0.0, 0.0))        # within POS_TOL of orig 7
+    n = len(edit.positions) - 1
+    edit.faces.append([_corner(base, (2, 0, 0), (0.2, 0.0)),
+                       _corner(base, (2, 1, 0), (0.2, 1.0)),
+                       (n, (0.2, 0.0))])               # the sliver
+    edit.faces.append([(n, (0.2, 0.0)),
+                       _corner(base, (5, 0, 0), (0.5, 0.0)),
+                       _corner(base, (2, 1, 0), (0.2, 1.0))])
+    e = match.diff_shape(s, base, edit)
+    n_orig = len(s["vertices"])
+    assert e["add_triangles"] == [(n_orig, 2, 8)]
+    assert e["add_vertices"][0]["pos"] == payload.Ref(s["block"], 7)
+
+
 def test_flipped_winding_on_an_existing_face_is_refused(tmp_path):
     s, base = _sliver_base(tmp_path)
     edit = _copy(base)
@@ -1050,7 +1087,7 @@ def test_retextured_object_records_a_texture_op(tmp_path):
     base, edit = _tex_pair(tmp_path, [s],
                            "newmtl Map_1.tga.001\nmap_Kd /blender/new panel.tga\n")
     dirs = _tex_dirs(tmp_path, overlay_files=["new panel.tga"])
-    edits = match.diff([s], base, edit, texture_dirs=dirs)
+    edits, _ = match.diff([s], base, edit, texture_dirs=dirs)
     assert edits == [{"block": 11, "orig_vertex_count": 5, "orig_triangle_count": 3,
                       "moves": [], "uvs": [], "remove_triangles": [],
                       "add_triangles": [], "albedo": "new panel.tga"}]
@@ -1060,13 +1097,23 @@ def test_same_texture_under_a_renamed_material_is_no_op(tmp_path):
     s = _shape()
     base, edit = _tex_pair(tmp_path, [s],
                            "newmtl Map_1.tga.001\nmap_Kd D:\\other\\tree\\Map 1.tga\n")
-    assert match.diff([s], base, edit, texture_dirs=_tex_dirs(tmp_path)) == []
+    assert match.diff([s], base, edit, texture_dirs=_tex_dirs(tmp_path)) == ([], [])
+
+
+def test_unedited_shape_without_uvs_is_no_op(tmp_path):
+    # EBridge b0089: the triangle-source lookup indexed the shape's empty UV list.
+    s = _shape()
+    s["uvs"] = []
+    base_obj = tmp_path / "base.obj"
+    obj_io.write_obj([s], base_obj, tmp_path / "base.mtl", lambda n: None)
+    base = obj_io.read_objects(base_obj)
+    assert match.diff([s], base, obj_io.read_objects(base_obj)) == ([], [])
 
 
 def test_object_without_map_kd_records_no_texture_op(tmp_path):
     s = _shape()
     base, edit = _tex_pair(tmp_path, [s], "newmtl Map_1.tga\nKd 1 1 1\n")
-    assert match.diff([s], base, edit, texture_dirs=_tex_dirs(tmp_path)) == []
+    assert match.diff([s], base, edit, texture_dirs=_tex_dirs(tmp_path)) == ([], [])
 
 
 def test_two_albedos_on_one_object_is_refused(tmp_path):
@@ -1096,7 +1143,7 @@ def test_texture_found_in_the_stock_dir_case_insensitively(tmp_path):
     s = _shape()
     base, edit = _tex_pair(tmp_path, [s], "newmtl m\nmap_Kd /blender/MAP 7.TGA\n")
     dirs = _tex_dirs(tmp_path, stock_files=["Map 7.tga"])
-    [e] = match.diff([s], base, edit, texture_dirs=dirs)
+    [e], _ = match.diff([s], base, edit, texture_dirs=dirs)
     assert e["albedo"] == "MAP 7.TGA"
 
 
@@ -1117,7 +1164,7 @@ def test_texture_op_coexists_with_a_move_on_the_same_object(tmp_path):
     lines[i] = "v 0.000000 0.500000 0.000000 1.000000 1.000000 1.000000"
     base, edit = _tex_pair(tmp_path, [s], "newmtl m\nmap_Kd /b/new.tga\n",
                            "\n".join(lines) + "\n")
-    [e] = match.diff([s], base, edit,
+    [e], _ = match.diff([s], base, edit,
                      texture_dirs=_tex_dirs(tmp_path, overlay_files=["new.tga"]))
     assert e["albedo"] == "new.tga" and [i for i, _ in e["moves"]] == [0]
 
@@ -1134,7 +1181,7 @@ def test_partial_skips_an_object_with_a_refused_texture_entirely(tmp_path):
     lines[u] = "usemtl gone"                                               # ...plus a bad texture
     mtl = "newmtl Map_1.tga\nmap_Kd /s/Map 1.tga\nnewmtl gone\nmap_Kd /b/gone.tga\n"
     base, edit = _tex_pair(tmp_path, [a, b], mtl, "\n".join(lines) + "\n")
-    edits, skipped = match.diff([a, b], base, edit, partial=True,
+    edits, _, skipped = match.diff([a, b], base, edit, partial=True,
                                 texture_dirs=_tex_dirs(tmp_path))
     assert edits == []
     assert [n for n, _ in skipped] == ["b0012_console_top"]
@@ -1268,7 +1315,7 @@ def test_move_snapped_onto_another_shapes_vertex_is_a_position_reference(tmp_pat
     base = objs[obj_io.object_name(a)]
     k = _local(base, (0, 1, 0))                          # original 3
     edit = _moved(base, k, (3.0, 1.0, 0.0))              # onto B's original 3
-    [e] = match.diff([a, b], objs, dict(objs, **{obj_io.object_name(a): edit}))
+    [e], _ = match.diff([a, b], objs, dict(objs, **{obj_io.object_name(a): edit}))
     assert e["block"] == 11
     assert e["moves"] == [(3, Ref(12, 3))]
 
@@ -1281,11 +1328,11 @@ def test_snapped_move_prefers_the_target_shape_then_lowest_block_and_index(tmp_p
     base = objs[obj_io.object_name(a)]
     # (2, 0, 0) is B's and C's original 1 AND 4 (seam twins): lowest block, lowest index
     edit = _moved(base, _local(base, (0, 0, 0)), (2.0, 0.0, 0.0))
-    [e] = match.diff([a, b, c], objs, dict(objs, **{obj_io.object_name(a): edit}))
+    [e], _ = match.diff([a, b, c], objs, dict(objs, **{obj_io.object_name(a): edit}))
     assert e["moves"] == [(0, Ref(12, 1))]
     # (1, 0, 0) is A's own 1/4 AND B/C's 0: the target shape wins
     edit = _moved(base, _local(base, (0, 1, 0)), (1.0, 0.0, 0.0))
-    [e] = match.diff([a, b, c], objs, dict(objs, **{obj_io.object_name(a): edit}))
+    [e], _ = match.diff([a, b, c], objs, dict(objs, **{obj_io.object_name(a): edit}))
     assert e["moves"] == [(3, Ref(11, 1))]
 
 
@@ -1293,7 +1340,7 @@ def test_move_to_a_fresh_position_stays_literal(tmp_path):
     a, b, objs = _two_shapes(tmp_path)
     base = objs[obj_io.object_name(a)]
     edit = _moved(base, _local(base, (0, 1, 0)), (0.5, 1.5, 0.25))
-    [e] = match.diff([a, b], objs, dict(objs, **{obj_io.object_name(a): edit}))
+    [e], _ = match.diff([a, b], objs, dict(objs, **{obj_io.object_name(a): edit}))
     assert _moves(a, e) == [(3, pytest.approx((0.5, 1.5, 0.25)))]
 
 
@@ -1305,7 +1352,7 @@ def test_uv_equal_to_the_position_references_uv_is_a_uv_reference(tmp_path):
     k = _local(base, (0, 1, 0))                          # original 3, UV (0, 1)
     edit = _moved(base, k, (3.0, 1.0, 0.0))              # onto B's 3...
     edit = _retex(edit, {(1, k): (0.6, 0.4)})            # ...taking B's 3's UV
-    [e] = match.diff([a, b], objs, dict(objs, **{obj_io.object_name(a): edit}))
+    [e], _ = match.diff([a, b], objs, dict(objs, **{obj_io.object_name(a): edit}))
     assert e["moves"] == [(3, Ref(12, 3))]
     assert e["uvs"] == [(3, Ref(12, 3))]
 
@@ -1547,7 +1594,7 @@ def test_new_vertex_on_another_shapes_vertex_references_that_shape(tmp_path):
     n = _add_vertex(edit, (4.0, 1.0, 0.0))                 # B's original 2
     edit.faces.append([_corner(base, (1, 0, 0), (0.5, 0.0)), (n, (0.9, 0.9)),
                        _corner(base, (1, 1, 0), (0.5, 1.0))])
-    [e] = match.diff([a, b], objs, dict(objs, **{obj_io.object_name(a): edit}))
+    [e], _ = match.diff([a, b], objs, dict(objs, **{obj_io.object_name(a): edit}))
     assert e["add_vertices"] == [{"pos": Ref(12, 2), "uv0": Ref(12, 2), "attr_src": 2}]
     assert e["add_triangles"] == [(1, 5, 2)]
 
@@ -1669,8 +1716,8 @@ def test_diff_excludes_listed_blocks_even_when_they_would_be_refused(tmp_path):
     edit[obj_io.object_name(b)] = flipped
     with pytest.raises(ShapeDiffError, match="winding"):
         match.diff([a, b], base, edit)
-    assert [e["block"] for e in match.diff([a, b], base, edit, exclude=[12])] == [11]
-    edits, skipped = match.diff([a, b], base, edit, partial=True, exclude=[12])
+    assert [e["block"] for e in match.diff([a, b], base, edit, exclude=[12])[0]] == [11]
+    edits, _, skipped = match.diff([a, b], base, edit, partial=True, exclude=[12])
     assert [e["block"] for e in edits] == [11] and skipped == []
 
 
@@ -1776,7 +1823,7 @@ def _removal_and_dependent(tmp_path, offset):
 
 def test_partial_skips_a_removal_whose_replacement_was_skipped(tmp_path):
     shapes, base, edit, na, nb = _removal_and_dependent(tmp_path, (7.0, 0.0, 0.0))
-    edits, skipped = match.diff(shapes, base, edit, partial=True)
+    edits, _, skipped = match.diff(shapes, base, edit, partial=True)
     assert edits == []
     reasons = dict(skipped)
     assert set(reasons) == {na, nb}
@@ -1785,7 +1832,7 @@ def test_partial_skips_a_removal_whose_replacement_was_skipped(tmp_path):
 
 def test_partial_keeps_a_removal_no_skipped_edit_touches(tmp_path):
     shapes, base, edit, na, nb = _removal_and_dependent(tmp_path, (50.0, 0.0, 0.0))
-    edits, skipped = match.diff(shapes, base, edit, partial=True)
+    edits, _, skipped = match.diff(shapes, base, edit, partial=True)
     assert [e["block"] for e in edits] == [175]
     assert [n for n, _ in skipped] == [nb]
 
@@ -1794,8 +1841,8 @@ def test_excluding_a_removals_replacement_refuses_unless_both_are_excluded(tmp_p
     shapes, base, edit, na, nb = _removal_and_dependent(tmp_path, (7.0, 0.0, 0.0))
     with pytest.raises(ShapeDiffError, match=f"depends on excluded {nb}"):
         match.diff(shapes, base, edit, exclude=[180])
-    assert match.diff(shapes, base, edit, exclude=[175, 180]) == []
-    edits, skipped = match.diff(shapes, base, edit, partial=True, exclude=[180])
+    assert match.diff(shapes, base, edit, exclude=[175, 180]) == ([], [])
+    edits, _, skipped = match.diff(shapes, base, edit, partial=True, exclude=[180])
     assert edits == [] and [n for n, _ in skipped] == [na]
 
 
@@ -1892,10 +1939,10 @@ def test_real_dbridge_build_fix_verifies_and_catches_a_corrupted_edit(tmp_path, 
     real = match.diff
 
     def corrupt(*a, **k):
-        edits = real(*a, **k)
+        edits, added = real(*a, **k)
         i, p = edits[0]["moves"][0]
         edits[0]["moves"][0] = (i, payload.Ref(p.block, p.vertex, (0.0, 0.0, 0.0)))
-        return edits
+        return edits, added
     monkeypatch.setattr(match, "diff", corrupt)
     with pytest.raises(ShapeDiffError, match="b0468_Material_D_walls_1"):
         cli.build_fix(DBRIDGE, base, edit)
@@ -1975,7 +2022,7 @@ def test_numbered_frame_run_records_a_flipbook_up_to_the_first_gap(tmp_path):
     s, base, edit = _flip_pair(tmp_path, "running_0.tga")
     dirs = _tex_dirs(tmp_path, overlay_files=["running_0.tga", "running_1.tga",
                                               "running_2.tga", "running_4.tga"])
-    [e] = match.diff([s], base, edit, texture_dirs=dirs)
+    [e], _ = match.diff([s], base, edit, texture_dirs=dirs)
     assert e["albedo"] == "running_0.tga"
     assert e["flipbook"] == {"frames": ["running_0.tga", "running_1.tga", "running_2.tga"],
                              "fps": 5.0}
@@ -1985,7 +2032,7 @@ def test_flipbook_frames_resolve_across_both_dirs_case_insensitively(tmp_path):
     s, base, edit = _flip_pair(tmp_path, "RUN_0.TGA")
     dirs = _tex_dirs(tmp_path, overlay_files=["run_0.tga", "Run_2.tga"],
                      stock_files=["run_1.TGA"])
-    [e] = match.diff([s], base, edit, texture_dirs=dirs, flipbook_fps=12.0)
+    [e], _ = match.diff([s], base, edit, texture_dirs=dirs, flipbook_fps=12.0)
     # frame 0 is the albedo as the .mtl names it (the loader requires
     # albedo == frames[0]); later frames are the names found on disk.
     assert e["flipbook"] == {"frames": ["RUN_0.TGA", "run_1.TGA", "Run_2.tga"], "fps": 12.0}
@@ -1999,7 +2046,7 @@ def test_flipbook_frames_resolve_across_both_dirs_case_insensitively(tmp_path):
 ])
 def test_no_flipbook_without_a_run_starting_at_frame_0(tmp_path, albedo, files):
     s, base, edit = _flip_pair(tmp_path, albedo)
-    [e] = match.diff([s], base, edit, texture_dirs=_tex_dirs(tmp_path, overlay_files=files))
+    [e], _ = match.diff([s], base, edit, texture_dirs=_tex_dirs(tmp_path, overlay_files=files))
     assert e["albedo"] == albedo and "flipbook" not in e
 
 
@@ -2148,7 +2195,7 @@ def test_with_deletions_stands_an_empty_object_in_for_a_deleted_block(tmp_path):
     assert set(full) == set(base)
     gone = full[obj_io.object_name(b)]
     assert gone.positions == [] and gone.faces == []
-    edits = match.diff([a, b], base, full)
+    edits, _ = match.diff([a, b], base, full)
     assert [e["block"] for e in edits] == [12]
     # every triangle the export carries; tri 2 is zero-area once welded (1, 4
     # coincide), never reaches the OBJ, and renders nothing where it stays

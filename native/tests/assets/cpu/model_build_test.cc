@@ -532,6 +532,60 @@ TEST_F(ModelBuildTest, MaterialBaseTextureNameFollowsAnInheritedProperty) {
               "Map 3.tga");
 }
 
+// Root carries a NiMultiTextureProperty (Base + Glow images); Saucer (block 1)
+// is stock, Bridge (block 6) is marked as an added shape with its own texture.
+TEST_F(ModelBuildTest, AddedShapeIgnoresInheritedTextureStages) {
+    auto f = file_with_two_textured_shapes("hull_saucer.tga", "own.tga");
+    nif::NiMultiTextureProperty nmt;            // 11
+    nmt.elements[0].has_image = true;
+    nmt.elements[0].image_link = 12;
+    nmt.elements[3].has_image = true;
+    nmt.elements[3].image_link = 13;
+    f.blocks.push_back(nmt);
+    for (const char* n : {"inherited_base.tga", "inherited_glow.tga"}) {
+        nif::NiImage im;
+        im.use_external = 1;
+        im.file_name = n;
+        f.blocks.push_back(im);
+    }
+    std::get<nif::NiNode>(f.blocks[0]).av.property_links = {11};
+    f.block_ids = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
+    f.added_shape_blocks = {6};
+    auto model = assets::detail::build_model(f, make_ctx());
+    ASSERT_EQ(model.meshes.size(), 2u);
+    using S = assets::Material::StageSlot;
+    const auto& added = model.materials[model.meshes[1].material_index()];
+    EXPECT_FALSE(model.meshes[0].added());
+    EXPECT_TRUE(model.meshes[1].added());
+    EXPECT_EQ(added.base_texture_name, "own.tga");
+    EXPECT_EQ(added.stages[static_cast<std::size_t>(S::Glow)].texture_index, -1);
+}
+
+TEST_F(ModelBuildTest, StockSiblingUnderSameNodeUnchanged) {
+    auto f = file_with_two_textured_shapes("hull_saucer.tga", "own.tga");
+    nif::NiMultiTextureProperty nmt;            // 11
+    nmt.elements[0].has_image = true;
+    nmt.elements[0].image_link = 12;
+    nmt.elements[3].has_image = true;
+    nmt.elements[3].image_link = 13;
+    f.blocks.push_back(nmt);
+    for (const char* n : {"inherited_base.tga", "inherited_glow.tga"}) {
+        nif::NiImage im;
+        im.use_external = 1;
+        im.file_name = n;
+        f.blocks.push_back(im);
+    }
+    std::get<nif::NiNode>(f.blocks[0]).av.property_links = {11};
+    f.block_ids = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
+    f.added_shape_blocks = {6};
+    auto model = assets::detail::build_model(f, make_ctx());
+    ASSERT_EQ(model.meshes.size(), 2u);
+    using S = assets::Material::StageSlot;
+    const auto& stock = model.materials[model.meshes[0].material_index()];
+    EXPECT_EQ(stock.base_texture_name, "inherited_base.tga");
+    EXPECT_NE(stock.stages[static_cast<std::size_t>(S::Glow)].texture_index, -1);
+}
+
 TEST_F(ModelBuildTest, UntexturedMaterialHasNoBaseTextureName) {
     auto f = trivial_file_with_one_trishape();
     auto model = assets::detail::build_model(f, make_ctx());

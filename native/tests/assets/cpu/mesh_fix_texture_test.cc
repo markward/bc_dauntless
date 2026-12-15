@@ -275,6 +275,55 @@ TEST(MeshFixTexture, RealDbridgeRoundTwoTargetsAllTakeTheSwap) {
         EXPECT_EQ(base_source_of(model, sources, "T" + std::to_string(b)), "Map 7.tga") << b;
 }
 
+// A shape that carries its OWN texture property (not inherited) must still
+// take the swap. The op used to append its property AFTER the shape's own,
+// and the first own texture wins, so the stock one kept drawing: EBridge
+// block 16 kept stationcolor.tga and block 106 kept flooredge.tga.
+TEST(MeshFixTexture, ShapeWithItsOwnTexturePropertyTakesTheSwap) {
+    auto f = make();
+    {   // Left gets its own texture property (id 20 -> image id 21, own.tga)
+        nif::NiTextureProperty own; own.flags = 0x0000; own.image_link = 21;
+        nif::NiImage img; img.use_external = 1; img.file_name = "own.tga";
+        f.blocks.push_back(own);
+        f.blocks.push_back(img);
+        f.block_ids.push_back(20);
+        f.block_ids.push_back(21);
+        f.root = nif::BlockHandle{&f.blocks.front()};
+        std::get<nif::NiTriShape>(f.blocks[1]).av.property_links = {20};
+    }
+    ASSERT_EQ(assets::apply_mesh_fix(f, fix_of(1, "b.tga")), "");
+
+    auto dir = temp_dir("own");
+    write_tga(dir / "a.tga");
+    write_tga(dir / "b.tga");
+    write_tga(dir / "own.tga");
+    assets::PathResolver resolver;
+    std::vector<std::string> sources;
+    auto model = build(f, resolver, {dir}, &sources);
+    EXPECT_EQ(base_source_of(model, sources, "Left"), "b.tga");
+    EXPECT_EQ(base_source_of(model, sources, "Right"), "a.tga");
+    fs::remove_all(dir);
+}
+
+TEST(MeshFixTexture, RealEbridgeBlocks16And106TakeTheSwap) {
+    const fs::path nif = test_support::game_root() / "data/Models/Sets/EBridge/EBridge.nif";
+    const fs::path tex = test_support::game_root() / "data/Models/Sets/EBridge/High";
+    if (!fs::exists(nif)) GTEST_SKIP() << "EBridge not installed";
+
+    auto f = nif::load(nif);
+    assets::MeshFix fix;
+    for (std::uint32_t b : {16u, 106u}) fix.textures.push_back({b, "ceilingwhite.tga"});
+    ASSERT_EQ(assets::apply_mesh_fix(f, fix), "");
+    for (std::uint32_t b : {16u, 106u})
+        std::get<nif::NiTriShape>(f.blocks[b]).av.obj.name = "T" + std::to_string(b);
+
+    assets::PathResolver resolver;
+    std::vector<std::string> sources;
+    auto model = build(f, resolver, {tex}, &sources);
+    for (std::uint32_t b : {16u, 106u})
+        EXPECT_EQ(base_source_of(model, sources, "T" + std::to_string(b)), "ceilingwhite.tga") << b;
+}
+
 namespace {
 // A valid merge (target "saucer" idx1/data idx2, patch "id" idx3/data idx4),
 // the same layout as mesh_fix_shape_edit_test.cc's merge fixture.

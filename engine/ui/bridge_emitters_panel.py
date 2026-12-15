@@ -640,6 +640,9 @@ class BridgeEmittersPanel(Panel):
             self._status = "Save refused: " + (self._load.error if self._load else "no document")
             return
         path = lw.target_path(self._load.path, self._info["content_hash"])
+        ld.renumber_added(self._doc, self._info["meshes"])
+        if self._selected is not None:
+            self._selected = identity_for(self._info, self._selected.mesh)
         try:
             lw.save(self._doc, path)
         except (OSError, ld.BridgeLightingError) as e:

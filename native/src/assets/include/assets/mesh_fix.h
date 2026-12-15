@@ -130,6 +130,22 @@ struct MeshFixSmoothing {
     nif::AuthoredEdges edges;
 };
 
+// One vertex of an added shape (BSA1): position and UV0 use the BSD2 kinds.
+struct AddedShapeVertex {
+    ShapeEditPos pos;
+    ShapeEditUv uv0;
+};
+
+// A whole shape the fix adds (no stock shape behind it). kind 0 = plain,
+// 1 = copy of `template_block`.
+struct AddedShape {
+    std::uint8_t kind = 0;
+    std::uint32_t template_block = 0xFFFFFFFF;
+    std::string name;
+    std::vector<AddedShapeVertex> vertices;
+    std::vector<std::array<std::uint16_t, 3>> triangles;
+};
+
 // Top-level fix-file contents.
 struct MeshFix {
     int format = 1;
@@ -137,6 +153,7 @@ struct MeshFix {
     std::vector<ShapeEdit> shape_edits;
     std::vector<MeshFixTexture> textures;
     std::vector<MeshFixSmoothing> smoothing;
+    std::vector<AddedShape> added_shapes;
 };
 
 // FNV-1a 64-bit hash of `bytes`, rendered as 16 lowercase hex digits.
@@ -157,6 +174,11 @@ std::optional<std::string> base64_decode(std::string_view text);
 std::optional<std::vector<ShapeEdit>> decode_shape_edits(std::string_view bytes,
                                                          std::string* error);
 
+// Decode a "BSA1" added-shapes payload. Structural checks only (magic, kind
+// bytes, truncation, trailing bytes); reference validity is checked in apply.
+std::optional<std::vector<AddedShape>> decode_added_shapes(std::string_view bytes,
+                                                           std::string* error);
+
 // Decode a "BSM1" smoothing payload. Structural checks only (magic,
 // truncation, trailing bytes); ordering and range checks happen in
 // apply_mesh_fix.
@@ -168,8 +190,12 @@ std::optional<std::vector<MeshFixSmoothing>> decode_smoothing(std::string_view b
 // Identity for a block with no NiNode ancestors.
 glm::mat4 nif_block_world(const nif::File& file, std::size_t block_index);
 
-// Apply every merge, shape edit and texture op in `fix` to `file`, or none
-// of them. A texture op appends an NiImage + NiTextureProperty block pair
+// Apply every merge, shape edit, added shape, smoothing record and texture op
+// in `fix` to `file` (in that order), or none of them. Added shape k appends
+// a NiTriShapeData (block N + 2k, N = the unmodified block count) and a
+// NiTriShape (N + 2k + 1) linked under its parent NiNode, and lists the
+// NiTriShape in `file.added_shape_blocks`; smoothing and texture ops may name
+// it. A texture op appends an NiImage + NiTextureProperty block pair
 // (fresh link ids) and links the property onto the shape itself; a flipbook
 // op appends a NiTextureProperty + NiFlipController + one NiImage per frame.
 // Returns "" on success, otherwise the reason and leaves `file` unchanged.

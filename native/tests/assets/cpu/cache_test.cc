@@ -377,8 +377,9 @@ TEST(AssetCacheMeshFix, EveryCommittedFixApplies) {
         auto a = plain.load(nif_path, search);
         auto b = fixed.load(nif_path, search);
         const std::size_t hidden = fix->merges.size();   // one hidden patch per merge
-        EXPECT_EQ(b->meshes.size() + hidden, a->meshes.size())
-            << "fixed model should lose exactly one mesh per merge (the hidden patch)";
+        EXPECT_EQ(b->meshes.size() + hidden, a->meshes.size() + fix->added_shapes.size())
+            << "fixed model should lose exactly one mesh per merge (the hidden patch) "
+               "and gain one per added shape";
     }
     EXPECT_EQ(merge_fixes, 5u) << "expected exactly 5 committed hull merge fixes (High LOD only)";
 }
