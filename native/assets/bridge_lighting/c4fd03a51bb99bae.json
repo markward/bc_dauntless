@@ -1,123 +1,189 @@
 {
   "format": 4,
   "materials": {
-    "LCarsSchematicRight": {
-      "emission": 1.04,
-      "roughness": 0,
-      "texture": "lcarsschematicright.tga"
+    "Chrome": {
+      "metalness": 1,
+      "roughness": 0.16,
+      "texture": "chrome.tga"
     },
-    "ceilingwhite": {
-      "emission": 0.98,
+    "MSD2_1": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "msd2_1.tga"
+    },
+    "MSD_1": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "msd_1.tga"
+    },
+    "Step": {
       "modifiers": [
         {
-          "level": 0.27,
+          "level": 0,
           "scope": [
             "offline",
-            "yellow",
+            "red",
             "special"
           ],
           "tint": [
             1,
-            0.9457,
-            0.9543
-          ],
-          "type": "state"
-        },
-        {
-          "min": 0,
-          "period_s": 4,
-          "phase": 0,
-          "scope": [
-            "red"
-          ],
-          "shape": "sine",
-          "type": "animation"
-        },
-        {
-          "level": 0.57,
-          "scope": [
-            "red"
-          ],
-          "tint": [
             1,
-            0.5354,
-            0.5524
+            1
           ],
           "type": "state"
         }
       ],
-      "roughness": 0.05,
+      "texture": "step.tga"
+    },
+    "ceilingwhite": {
+      "emission": 0.65,
+      "modifiers": [
+        {
+          "level": 0.78,
+          "scope": [
+            "offline"
+          ],
+          "tint": [
+            1,
+            0.4275,
+            0.4616
+          ],
+          "type": "state"
+        },
+        {
+          "level": 0.18,
+          "scope": [
+            "red",
+            "special"
+          ],
+          "tint": [
+            1,
+            1,
+            1
+          ],
+          "type": "state"
+        },
+        {
+          "level": 0.84,
+          "scope": [
+            "green",
+            "yellow"
+          ],
+          "tint": [
+            1,
+            1,
+            1
+          ],
+          "type": "state"
+        }
+      ],
+      "roughness": 0.02,
       "texture": "ceilingwhite.tga"
     },
-    "chair": {
-      "metalness": 0,
-      "roughness": 0.68,
-      "texture": "chair.tga"
-    },
-    "chair 2": {
-      "metalness": 1,
-      "roughness": 0.02,
-      "texture": "chair.tga"
-    },
-    "commandstationlight": {
-      "emission": 0.91,
-      "texture": "commandstationlight.tga"
-    },
-    "consoletopview": {
-      "emission": 1.04,
+    "controlpad_1": {
+      "emission": 0.7,
       "roughness": 0,
-      "texture": "consoletopview.tga"
+      "texture": "controlpad_1.tga"
+    },
+    "doorcolor": {
+      "metalness": 1,
+      "roughness": 0.47,
+      "texture": "doorcolor.tga"
+    },
+    "engineering1_l_1": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "engineering1_l_1.tga"
+    },
+    "engineering1_u_1": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "engineering1_u_1.tga"
+    },
+    "engineering2_l_1": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "engineering2_l_1.tga"
+    },
+    "engineering2_u_1": {
+      "emission": 0.7,
+      "modifiers": [],
+      "roughness": 0,
+      "texture": "engineering2_u_1.tga"
+    },
+    "environment_l_1": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "environment_l_1.tga"
+    },
+    "environment_u_1": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "environment_u_1.tga"
     },
     "floorlight": {
-      "emission": 0,
+      "emission": 1.37,
+      "modifiers": [
+        {
+          "level": 0,
+          "scope": [
+            "yellow",
+            "red",
+            "special"
+          ],
+          "tint": [
+            1,
+            1,
+            1
+          ],
+          "type": "state"
+        }
+      ],
+      "texture": "floorlight.tga"
+    },
+    "floorlight copy": {
+      "emission": 1.37,
       "modifiers": [],
       "texture": "floorlight.tga"
     },
-    "lcarsschematicleft": {
-      "emission": 1.04,
+    "food_unit": {
       "roughness": 0,
-      "texture": "lcarsschematicleft.tga"
+      "texture": "food_unit.tga"
     },
-    "newcomp": {
-      "metalness": 0.02,
-      "roughness": 0.88,
-      "texture": "newcomp.tga"
+    "furniture_gold": {
+      "metalness": 1,
+      "roughness": 0.29,
+      "texture": "furniture_gold.tga"
     },
-    "newcomp 2": {
-      "metalness": 0.89,
+    "helm_ops_panels": {
+      "emission": 0.7,
       "roughness": 0,
-      "texture": "newcomp.tga"
+      "texture": "helm_ops_panels.tga"
     },
-    "newcomp 3": {
-      "metalness": 1,
-      "roughness": 0.04,
-      "texture": "newcomp.tga"
-    },
-    "newcomp 4": {
-      "metalness": 1,
-      "roughness": 0.17,
-      "texture": "newcomp.tga"
-    },
-    "newcomp 5": {
-      "metalness": 1,
-      "roughness": 0.08,
-      "texture": "newcomp.tga"
-    },
-    "newcomp 6": {
-      "metalness": 0.93,
+    "missionops_l_1": {
+      "emission": 0.7,
       "roughness": 0,
-      "texture": "newcomp.tga"
+      "texture": "missionops_l_1.tga"
     },
-    "roofcovelight": {
-      "emission": 0.26,
+    "missionops_u_1": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "missionops_u_1.tga"
+    },
+    "officer_panels": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "officer_panels.tga"
+    },
+    "pillarlightendnew": {
       "modifiers": [
         {
-          "glows": false,
-          "level": 1.86,
+          "level": 0,
           "scope": [
-            "green",
+            "offline",
             "yellow",
-            "red"
+            "red",
+            "special"
           ],
           "tint": [
             1,
@@ -127,180 +193,238 @@
           "type": "state"
         }
       ],
-      "roughness": 0.02,
+      "roughness": 0.03,
+      "texture": "pillarlightendnew.tga"
+    },
+    "redalertpanel": {
+      "modifiers": [
+        {
+          "scope": [
+            "red"
+          ],
+          "seconds": 0.5,
+          "type": "transition"
+        },
+        {
+          "duty": 0.5,
+          "min": 0.05,
+          "period_s": 4,
+          "phase": 0.1,
+          "scope": [
+            "red"
+          ],
+          "shape": "square",
+          "soft": 0.05,
+          "type": "animation"
+        }
+      ],
+      "texture": "redalertpanel.tga"
+    },
+    "roofcovelight": {
+      "emission": 0.98,
       "texture": "roofcovelight.tga"
     },
-    "stationcolor": {
-      "modifiers": [],
-      "roughness": 1,
-      "texture": "stationcolor.tga"
-    },
-    "walllcarspanel": {
-      "emission": 0.91,
+    "science1_l_1": {
+      "emission": 0.7,
       "roughness": 0,
-      "texture": "walllcarspanel.tga"
+      "texture": "science1_l_1.tga"
     },
-    "walllcarspanel 2": {
-      "emission": 0.98,
+    "science1_u_1": {
+      "emission": 0.7,
       "roughness": 0,
-      "texture": "walllcarspanel.tga"
+      "texture": "science1_u_1.tga"
     },
-    "walllight": {
-      "metalness": 1,
-      "roughness": 0.14,
-      "texture": "walllight.tga"
+    "science2_l_1": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "science2_l_1.tga"
     },
-    "walllight 2": {
-      "metalness": 1,
-      "roughness": 0.08,
-      "texture": "walllight.tga"
+    "science2_u_1": {
+      "emission": 0.7,
+      "roughness": 0,
+      "texture": "science2_u_1.tga"
+    },
+    "underlig": {
+      "modifiers": [
+        {
+          "level": 1.23,
+          "scope": [
+            "red"
+          ],
+          "tint": [
+            1,
+            0.3015,
+            0.3527
+          ],
+          "type": "state"
+        }
+      ],
+      "texture": "underlig.tga"
     }
   },
   "objects": {
-    "12:Material: roof grill": {
-      "block": 12,
+    "275:Material: doorway roof light": {
+      "block": 275,
       "lights": [
         {
           "direction": [
-            0.004903,
-            0.001907,
-            -0.999986
+            0.094884,
+            -0.023006,
+            -0.995223
           ],
-          "inner_deg": 30,
-          "intensity": 10000,
+          "inner_deg": 50,
+          "intensity": 4000,
+          "outer_deg": 80,
+          "position": [
+            195.387909,
+            -105.066231,
+            121.457657
+          ],
+          "project": true,
+          "project_roll": -66,
+          "project_soft": 0.14,
+          "range": 250
+        },
+        {
+          "direction": [
+            0.098394,
+            0.089868,
+            -0.991081
+          ],
+          "inner_deg": 50,
+          "intensity": 4000,
+          "outer_deg": 80,
+          "position": [
+            202.610535,
+            178.222778,
+            113.738876
+          ],
+          "project": true,
+          "project_roll": 30,
+          "project_soft": 0.16,
+          "range": 200
+        },
+        {
+          "direction": [
+            -0.123812,
+            0.111231,
+            -0.986052
+          ],
+          "inner_deg": 60,
+          "intensity": 4000,
+          "outer_deg": 70,
+          "position": [
+            -209.513748,
+            182.044189,
+            111.941452
+          ],
+          "project": true,
+          "project_roll": -70,
+          "project_soft": 0.16,
+          "range": 200
+        },
+        {
+          "direction": [
+            -0.110581,
+            0.028645,
+            -0.993454
+          ],
+          "inner_deg": 50,
+          "intensity": 2000,
+          "outer_deg": 70,
+          "position": [
+            -196.992783,
+            -106.267036,
+            121.453476
+          ],
+          "project": true,
+          "project_roll": 77,
+          "project_soft": 0.15,
+          "range": 200
+        }
+      ],
+      "name": "Material: doorway roof light"
+    },
+    "660:floor_lights": {
+      "block": 660,
+      "material": "floorlight copy",
+      "name": "floor_lights"
+    },
+    "686:officer_station_pedestal_lights": {
+      "block": 686,
+      "lights": [
+        {
+          "direction": [
+            -0.915802,
+            -0.385001,
+            -0.114373
+          ],
+          "inner_deg": 50,
+          "intensity": 2000,
           "outer_deg": 90,
           "position": [
-            -7.486917,
-            -86.828918,
-            147.215515
+            50.966759,
+            78.661003,
+            25.814808
           ],
           "range": 200
-        }
-      ],
-      "name": "Material: roof grill"
-    },
-    "20:Dim Material": {
-      "block": 20,
-      "lights": [
-        {
-          "intensity": 2,
-          "offset": -50,
-          "range": 260,
-          "shape": "panel",
-          "x": [
-            0,
-            1
-          ],
-          "y": [
-            0,
-            1
-          ]
-        }
-      ],
-      "name": "Dim Material"
-    },
-    "29:walllight 01 Material: Wall Light": {
-      "block": 29,
-      "material": "walllight 2",
-      "name": "walllight 01 Material: Wall Light"
-    },
-    "341:Material: e chairs": {
-      "block": 341,
-      "material": "chair 2",
-      "name": "Material: e chairs"
-    },
-    "359:Material: door center1": {
-      "block": 359,
-      "material": "newcomp 2",
-      "name": "Material: door center1"
-    },
-    "403:Material: door center1": {
-      "block": 403,
-      "material": "newcomp 3",
-      "name": "Material: door center1"
-    },
-    "476:Material: door center1": {
-      "block": 476,
-      "material": "newcomp 4",
-      "name": "Material: door center1"
-    },
-    "487:Material: door center": {
-      "block": 487,
-      "material": "newcomp 5",
-      "name": "Material: door center"
-    },
-    "513:Material: door center1": {
-      "block": 513,
-      "material": "newcomp 6",
-      "name": "Material: door center1"
-    },
-    "55:Material: commandstationlight": {
-      "block": 55,
-      "lights": [
+        },
         {
           "direction": [
-            -0.835177,
-            -0.254456,
-            -0.487578
+            0.957371,
+            -0.2737,
+            -0.092351
           ],
-          "inner_deg": 30,
+          "inner_deg": 50,
           "intensity": 2000,
-          "outer_deg": 60,
+          "outer_deg": 90,
           "position": [
-            54.880066,
-            80.068329,
-            30.45256
+            -50.955006,
+            78.446037,
+            25.041573
           ],
           "range": 200
         }
       ],
-      "name": "Material: commandstationlight"
-    },
-    "60:Material: commandstationlight": {
-      "block": 60,
-      "lights": [
-        {
-          "direction": [
-            0.621606,
-            -0.14054,
-            -0.77062
-          ],
-          "inner_deg": 30,
-          "intensity": 2000,
-          "outer_deg": 60,
-          "position": [
-            -58.962265,
-            76.967781,
-            27.956261
-          ],
-          "range": 200
-        }
-      ],
-      "name": "Material: commandstationlight"
-    },
-    "68:Material: Material #38": {
-      "block": 68,
-      "material": "walllcarspanel 2",
-      "name": "Material: Material #38"
+      "name": "officer_station_pedestal_lights"
     }
   },
   "room_light": {
-    "red": 0.55,
-    "special": 0.55
+    "green": 0.97,
+    "offline": 0.19,
+    "red": 0.65,
+    "special": 0.77,
+    "yellow": 0.77
   },
   "source": "/Users/mward/Documents/Star Trek Bridge Commander/game/data/Models/Sets/EBridge/EBridge.nif",
   "textures": {
     "ceilingwhite.tga": "ceilingwhite",
-    "chair.tga": "chair",
-    "commandstationlight.tga": "commandstationlight",
-    "consoletopview.tga": "consoletopview",
+    "chrome.tga": "Chrome",
+    "controlpad_1.tga": "controlpad_1",
+    "doorcolor.tga": "doorcolor",
+    "engineering1_l_1.tga": "engineering1_l_1",
+    "engineering1_u_1.tga": "engineering1_u_1",
+    "engineering2_l_1.tga": "engineering2_l_1",
+    "engineering2_u_1.tga": "engineering2_u_1",
+    "environment_l_1.tga": "environment_l_1",
+    "environment_u_1.tga": "environment_u_1",
     "floorlight.tga": "floorlight",
-    "lcarsschematicleft.tga": "lcarsschematicleft",
-    "lcarsschematicright.tga": "LCarsSchematicRight",
-    "newcomp.tga": "newcomp",
+    "food_unit.tga": "food_unit",
+    "furniture_gold.tga": "furniture_gold",
+    "helm_ops_panels.tga": "helm_ops_panels",
+    "missionops_l_1.tga": "missionops_l_1",
+    "missionops_u_1.tga": "missionops_u_1",
+    "msd2_1.tga": "MSD2_1",
+    "msd_1.tga": "MSD_1",
+    "officer_panels.tga": "officer_panels",
+    "pillarlightendnew.tga": "pillarlightendnew",
+    "redalertpanel.tga": "redalertpanel",
     "roofcovelight.tga": "roofcovelight",
-    "stationcolor.tga": "stationcolor",
-    "walllcarspanel.tga": "walllcarspanel",
-    "walllight.tga": "walllight"
+    "science1_l_1.tga": "science1_l_1",
+    "science1_u_1.tga": "science1_u_1",
+    "science2_l_1.tga": "science2_l_1",
+    "science2_u_1.tga": "science2_u_1",
+    "step.tga": "Step",
+    "underlig.tga": "underlig"
   }
 }
