@@ -219,6 +219,12 @@ function _beObjectTab(s) {
                          'light-remove:' + i, _beLightFields(l, i));
     });
     html += _beAddLight();
+    // Overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4): ticked,
+    // this object is left out of the bridge's overhead shadow.
+    html += '<div class="be-row be-shadow-row"><label>Casts no shadow</label>'
+        + '<input type="checkbox"' + (s.no_shadow === true ? ' checked' : '')
+        + ' onchange="dauntlessEvent(\'bridge-emitters/no-shadow:\' + (this.checked ? 1 : 0))">'
+        + '</div>';
     return html;
 }
 
@@ -486,6 +492,22 @@ function _beMountRoomWheel(st) {
     });
 }
 
+// Overhead shadow strength (spec 2026-12-16-bridge-overhead-shadow §5.4): a
+// typed number, 0 (off) to 2, committed on `change`; × (back to the default)
+// shows only while the bridge sets its own. Only a number reaches the markup.
+function _beShadowRow(st) {
+    let v = Number(st.shadow);
+    if (typeof st.shadow !== 'number' || !isFinite(v)) v = 1;
+    v = Math.max(0, Math.min(2, v));
+    return '<div class="be-row be-shadow-row"><label>Overhead shadow</label>'
+        + '<input type="number" min="0" max="2" step="0.1" value="' + v + '"'
+        + ' onchange="dauntlessEvent(\'bridge-emitters/shadow:\' + this.value)">'
+        + (st.shadow_set === true
+            ? '<button class="be-clear" title="Back to the default"'
+              + ' onclick="dauntlessEvent(\'bridge-emitters/shadow-clear\')">×</button>'
+            : '') + '</div>';
+}
+
 function _beSettingsHtml(st) {
     st = st || {};
     let html = '';
@@ -509,7 +531,7 @@ function _beSettingsHtml(st) {
                 html += '<div class="be-row be-room-wheel"><canvas id="be-room-wheel-' + r.state
                     + '" width="120" height="120"></canvas></div>';
         });
-        html += '</div></div>';
+        html += '</div>' + _beShadowRow(st) + '</div>';
     }
     return html + '<button class="be-cog' + (st.open ? ' active' : '') + '"'
         + ' onclick="dauntlessEvent(\'bridge-emitters/settings-toggle\')">⚙</button>';

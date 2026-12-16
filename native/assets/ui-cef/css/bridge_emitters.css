@@ -108,5 +108,10 @@
     border: 1px solid #888; border-radius: 2px; }
 #bridge-emitters-root .be-room-swatch.active { outline: 1px solid #f0b060; }
 #bridge-emitters-root .be-room-wheel { justify-content: center; }
+/* Overhead shadow (spec 2026-12-16-bridge-overhead-shadow): the strength row
+   under the room light rows, and the Object tab's "Casts no shadow" tick box.
+   Their labels are longer than a row's 72px label column. */
+#bridge-emitters-root .be-shadow-row label { width: auto; min-width: 104px; }
+#bridge-emitters-root .be-shadow-row input[type=number] { width: 64px; }
 #bridge-emitters-root .be-cog { width: 40px; height: 40px; font-size: 22px; padding: 0; }
 #bridge-emitters-root .be-cog.active { outline: 1px solid #f0b060; }

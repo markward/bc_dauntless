@@ -22,6 +22,7 @@ pause menu open-but-hidden (sim frozen) while it is open, calls handle_input(h)
 each frame, and draws the bridge from camera_pose()."""
 import copy
 import json
+import math
 import time
 from typing import Optional
 
@@ -57,6 +58,11 @@ _VIEW_ACTIONS = ("state:", "preview-toggle", "tab:", "expand:", "deselect", "set
 # Bridge-level edits: no selection needed. Matched on the whole head (the
 # text before the first ":"), since the four share a prefix.
 _ROOM_HEADS = ("room", "room-clear", "room-colour", "room-colour-clear")
+# The overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4): the
+# bridge's strength (no selection needed) and the selected object's
+# "Casts no shadow". Whole heads too: "shadow" prefixes "shadow-clear".
+_SHADOW_HEADS = ("shadow", "shadow-clear")
+_NO_SHADOW_HEAD = "no-shadow"
 _EDIT_PREFIXES = ("material", "light", "finish", "emission-source:", "mod")
 # The status line while "Aim at next click" waits for its click.
 _AIM_PROMPT = "Click the point this light should shine at"
@@ -379,7 +385,8 @@ class BridgeEmittersPanel(Panel):
         if self._doc is None:
             return (action in ("save", "revert", "undo", "refresh")
                     or action.startswith(_EDIT_PREFIXES)
-                    or action.partition(":")[0] in _ROOM_HEADS)
+                    or action.partition(":")[0] in _ROOM_HEADS + _SHADOW_HEADS
+                    + (_NO_SHADOW_HEAD,))
         if action == "save":
             self._save()
         elif action == "refresh":
@@ -395,6 +402,13 @@ class BridgeEmittersPanel(Panel):
         elif action.partition(":")[0] in _ROOM_HEADS:
             self._room_action(action)
             self._after_change()
+        elif action.partition(":")[0] in _SHADOW_HEADS:
+            self._shadow_action(action)
+            self._after_change()
+        elif action.partition(":")[0] == _NO_SHADOW_HEAD:
+            if self._selected is not None:
+                self._no_shadow_action(action.partition(":")[2])
+                self._after_change()
         elif action.startswith(_EDIT_PREFIXES):
             if self._selected is not None:
                 self._edit_action(action)
@@ -439,6 +453,34 @@ class BridgeEmittersPanel(Panel):
         elif head == "room-colour-clear":
             self._edit(lambda: editing.clear_room_colour(self._doc, rest))
 
+    def _shadow_action(self, action):
+        """shadow:<strength> / shadow-clear -- the bridge's overhead shadow
+        strength. One undo step each. A value that is not a finite number in
+        0..MAX_SHADOW changes nothing: the edit itself would clamp it, and a
+        typed 9 is a mistake, not a request for 2."""
+        head, _, raw = action.partition(":")
+        if head == "shadow-clear":
+            if not raw:
+                self._edit(lambda: editing.clear_shadow_strength(self._doc))
+            return
+        try:
+            v = float(raw)
+        except ValueError:
+            return
+        if not math.isfinite(v) or not 0.0 <= v <= ld.MAX_SHADOW:
+            return
+        self._edit(lambda: editing.set_shadow_strength(self._doc, raw))
+
+    def _no_shadow_action(self, raw):
+        """no-shadow:<0|1> -- whether the selected object is left out of the
+        overhead shadow. One undo step; anything but 0 or 1 changes nothing.
+        The object entry a first tick makes reaches the runtime through
+        _after_change, which matches the shapes again for every push."""
+        if raw not in ("0", "1"):
+            return
+        b, n = self._selected.block, self._selected.name
+        self._edit(lambda: editing.set_no_shadow(self._doc, b, n, raw == "1"))
+
     def _over_settings(self, x, y, fb, dsf):
         """The cog, or the Bridge Settings panel when open: bottom right of
         the free view -- left of the dock while it shows."""
@@ -465,7 +507,10 @@ class BridgeEmittersPanel(Panel):
             row["colour_source"] = "bridge" if rgb is not None else "default"
         return {"open": self._settings_open,
                 "has_lights": bool(self._doc is not None and ld.has_lights(self._doc)),
-                "room_light": rows}
+                "room_light": rows,
+                "shadow": (ld.shadow_strength(self._doc) if self._doc is not None
+                           else ld.DEFAULT_SHADOW),
+                "shadow_set": bool(self._doc is not None and "shadow" in self._doc)}
 
     def _edit(self, fn):
         """Run one document edit as one undo step: snapshot, mutate, and keep
@@ -810,6 +855,7 @@ class BridgeEmittersPanel(Panel):
                             for m in sorted(self._doc["materials"])
                             if ld.fits(self._doc, m, self._selected_mesh_info() or {})],
                 "lights": copy.deepcopy(obj.get("lights", [])),
+                "no_shadow": bool(obj.get("no_shadow")),
                 "material_data": self._material_payload(counts, unlinked)}
 
     def render_payload(self) -> Optional[str]:

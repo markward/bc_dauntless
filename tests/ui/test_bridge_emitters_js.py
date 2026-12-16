@@ -624,3 +624,76 @@ def test_a_hostile_rotation_value_never_reaches_the_markup():
     [out] = _run([{"state": _state(selected=_sel(lights=[spot], expanded=["light:0"]))}])
     assert "<img" not in out["body"] and "onerror" not in out["body"]
     assert "light:0:project_roll" in out["body"] and "NaN" not in out["body"]
+
+
+# ── Overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4) ───────────
+
+def _shadow_row(html):
+    """The Overhead shadow row's markup: from its label to the row's end."""
+    start = html.index("Overhead shadow")
+    return html[start:html.index("</div>", start)]
+
+
+def test_closed_settings_show_no_shadow_row():
+    [out] = _run([{"state": _state(settings=dict(SETTINGS, shadow=0.4, shadow_set=True))}])
+    assert "Overhead shadow" not in out["settings"] and "shadow:" not in out["settings"]
+
+
+def test_open_settings_show_the_shadow_strength_under_the_room_light_rows():
+    settings = dict(SETTINGS, open=True, shadow=0.4, shadow_set=True)
+    [out] = _run([{"state": _state(settings=settings)}])
+    html = out["settings"]
+    assert html.index("Overhead shadow") > html.index("bridge-emitters/room:special:")
+    row = _shadow_row(html)
+    assert 'type="number"' in row and 'min="0"' in row and 'max="2"' in row
+    assert 'step="0.1"' in row and 'value="0.4"' in row
+    assert "onchange=\"dauntlessEvent('bridge-emitters/shadow:' + this.value)\"" in row
+    assert "onclick=\"dauntlessEvent('bridge-emitters/shadow-clear')\"" in row
+    assert "<select" not in html
+
+
+def test_the_shadow_reset_button_shows_only_when_the_bridge_sets_a_strength():
+    settings = dict(SETTINGS, open=True, shadow=1.0, shadow_set=False)
+    [out] = _run([{"state": _state(settings=settings)}])
+    row = _shadow_row(out["settings"])
+    assert 'value="1"' in row and "bridge-emitters/shadow:" in row
+    assert "shadow-clear" not in out["settings"]
+
+
+def test_settings_without_shadow_fields_show_the_default_strength():
+    [out] = _run([{"state": _state(settings=dict(SETTINGS, open=True))}])
+    row = _shadow_row(out["settings"])
+    assert 'value="1"' in row and "NaN" not in row and "shadow-clear" not in row
+
+
+def test_a_hostile_shadow_value_never_reaches_the_markup():
+    settings = dict(SETTINGS, open=True, shadow='"><img src=x onerror=alert(1)>',
+                    shadow_set=True)
+    [out] = _run([{"state": _state(settings=settings)}])
+    assert "<img" not in out["settings"] and "onerror" not in out["settings"]
+    assert "NaN" not in out["settings"] and 'value="1"' in _shadow_row(out["settings"])
+
+
+def _no_shadow_row(body):
+    start = body.index("Casts no shadow")
+    return body[start:body.index("</div>", start)]
+
+
+def test_the_object_tab_has_a_casts_no_shadow_tick_box():
+    [out] = _run([{"state": _state(selected=_sel(no_shadow=False))}])
+    row = _no_shadow_row(out["body"])
+    assert 'type="checkbox" onchange' in row          # no `checked` attribute
+    assert ("onchange=\"dauntlessEvent('bridge-emitters/no-shadow:' + "
+            "(this.checked ? 1 : 0))\"") in row
+    [out] = _run([{"state": _state(selected=_sel(no_shadow=True))}])
+    assert 'type="checkbox" checked onchange' in _no_shadow_row(out["body"])
+
+
+def test_an_object_without_the_no_shadow_field_is_unticked():
+    [out] = _run([{"state": _state(selected=_sel())}])
+    assert 'type="checkbox" onchange' in _no_shadow_row(out["body"])
+
+
+def test_the_material_tab_has_no_casts_no_shadow_tick_box():
+    [out] = _run([{"state": _state(selected=_sel(tab="material", no_shadow=True))}])
+    assert "Casts no shadow" not in out["body"] and "no-shadow" not in out["body"]
