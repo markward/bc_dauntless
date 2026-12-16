@@ -186,6 +186,39 @@ def clear_room_colour(doc, state):
         doc.pop("room_colour", None)
 
 
+def set_shadow_strength(doc, raw) -> bool:
+    """The bridge's overhead shadow strength (spec
+    2026-12-16-bridge-overhead-shadow §5.4), clamped 0-MAX. The default is
+    never stored: setting it removes the key. False, and `doc` untouched,
+    on a value that is not a number."""
+    v = _num(raw, 0.0, ld.MAX_SHADOW)
+    if v is None:
+        return False
+    if v == ld.DEFAULT_SHADOW:
+        doc.pop("shadow", None)
+    else:
+        doc["shadow"] = v
+    return True
+
+
+def clear_shadow_strength(doc):
+    """Back to the default strength."""
+    doc.pop("shadow", None)
+
+
+def set_no_shadow(doc, block, name, on):
+    """Whether this object is left out of the overhead shadow. Only `true`
+    is stored: turning it off removes the key, and an entry left with
+    nothing else goes too."""
+    if on:
+        ld.object_entry(doc, block, name)["no_shadow"] = True
+        return
+    o = doc["objects"].get(_key(block, name))
+    if o is not None:
+        o.pop("no_shadow", None)
+        _prune(doc, block, name)
+
+
 def set_emission_source(mat, raw):
     """What glows on a texture with no `_emissive` map: own texture or flat."""
     if raw in ld.EMISSION_SOURCES:

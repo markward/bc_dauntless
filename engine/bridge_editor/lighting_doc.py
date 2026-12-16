@@ -253,6 +253,8 @@ STATES = ("offline", "green", "yellow", "red", "special")
 # texture without one -- its own texture, or a flat colour.
 EMISSION_SOURCES = ("texture", "flat")
 MODIFIERS = ("state", "animation", "transition")
+DEFAULT_SHADOW = 1.0          # overhead shadow strength of a bridge that sets none
+MAX_SHADOW = 2.0
 DEFAULT_FADE_S = 0.5          # a state change blends this long unless a Transition says
 _WAVES = ("sine", "square")
 
@@ -347,6 +349,21 @@ def room_colour(doc, state) -> Optional[tuple]:
     return (float(own[0]), float(own[1]), float(own[2]))
 
 
+def shadow_strength(doc) -> float:
+    """The overhead shadow's strength for this bridge (spec
+    2026-12-16-bridge-overhead-shadow §5.4): its own `shadow`, 0 (off) to
+    MAX_SHADOW, else DEFAULT_SHADOW."""
+    return float(doc.get("shadow", DEFAULT_SHADOW))
+
+
+def shadow_excluded(doc, matched) -> list:
+    """Sorted mesh indices of the objects marked `no_shadow`. `matched` is
+    match_shapes' {"<block>:<name>": mesh index}; an object whose shape did
+    not match is skipped, like the rest of its entry."""
+    return sorted({matched[key] for key, o in doc.get("objects", {}).items()
+                   if o.get("no_shadow") and key in matched})
+
+
 def texture_key(name) -> str:
     """A texture's identity in `textures`: its file name, case-folded (BC
     paths mix case and separators)."""
@@ -362,7 +379,7 @@ def texture_stem(name) -> str:
 
 def validate(doc) -> dict:
     _obj(doc, "$", {"format", "source", "materials", "objects", "textures", "room_light",
-                    "room_colour"},
+                    "room_colour", "shadow"},
          ("format", "materials", "objects"))
     if doc["format"] != FORMAT:
         _fail("$.format", f"must be {FORMAT}")
@@ -376,7 +393,8 @@ def validate(doc) -> dict:
         _fail("$.objects", "must be an object")
     for key, o in doc["objects"].items():
         where = f"$.objects.{key}"
-        _obj(o, where, {"block", "name", "material", "lights"}, ("block", "name"))
+        _obj(o, where, {"block", "name", "material", "lights", "no_shadow"},
+             ("block", "name"))
         if isinstance(o["block"], bool) or not isinstance(o["block"], int) or o["block"] < 0:
             _fail(f"{where}.block", "must be a non-negative integer")
         if not isinstance(o["name"], str):
@@ -385,6 +403,9 @@ def validate(doc) -> dict:
             _fail(where, "key must be '<block>:<name>'")
         if "material" in o and o["material"] not in doc["materials"]:
             _fail(f"{where}.material", f"no material named {o['material']!r}")
+        if "no_shadow" in o and o["no_shadow"] is not True:
+            # The file never stores a default: an object that casts has no key.
+            _fail(f"{where}.no_shadow", "must be true (leave it out to cast)")
         if "lights" in o:
             if not isinstance(o["lights"], list):
                 _fail(f"{where}.lights", "must be a list")
@@ -408,6 +429,8 @@ def validate(doc) -> dict:
                 _fail(where, "must be a list of 3 numbers")
             for i, c in enumerate(v):
                 _num(c, f"{where}[{i}]", 0, 1)
+    if "shadow" in doc:
+        _num(doc["shadow"], "$.shadow", 0, MAX_SHADOW)
     if "textures" in doc:
         if not isinstance(doc["textures"], dict):
             _fail("$.textures", "must be an object")
