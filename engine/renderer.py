@@ -73,7 +73,7 @@ _REQUIRED_BINDINGS = frozenset({
     "procedural_sky_enabled", "procedural_sky_set_enabled",
     "procedural_sky_star_scale", "restore_rest_pose",
     "rim_set_enabled", "set_asset_overrides", "set_backdrops",
-    "set_bridge_ambient_scale",
+    "set_bridge_ambient_scale", "set_bridge_ambient_tint",
     "set_bridge_camera", "set_bridge_debug_view", "set_bridge_lighting",
     "set_bridge_quality",
     "set_bridge_wall_time", "set_camera", "set_comm_set_id", "set_cursor_locked",
@@ -369,6 +369,14 @@ def set_bridge_ambient_scale(scale: float) -> None:
     bridge lighting, so viewscreen brightness stays constant across alert
     levels."""
     _h.set_bridge_ambient_scale(float(scale))
+
+
+def set_bridge_ambient_tint(rgb) -> None:
+    """Ambient colour (r, g, b) for the bridge interior render only: the
+    bridge's own colour for the shown status, multiplied in beside the
+    alert-level scale. White = none. Never the comm-set viewscreen feed."""
+    r, g, b = rgb
+    _h.set_bridge_ambient_tint(float(r), float(g), float(b))
 
 
 def set_bridge_wall_time(t: float) -> None:

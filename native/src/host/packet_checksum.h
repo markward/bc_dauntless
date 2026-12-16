@@ -274,6 +274,7 @@ inline std::uint64_t packet_checksum(const renderer::FramePacket& pkt,
     f.pod(s.lighting);
     f.pod(s.bridge_lighting);
     f.pod(s.bridge.alert_ambient_scale);
+    f.pod(s.bridge.alert_ambient_tint);
     f.pod(s.bridge.alert_level);
     f.pod(s.bridge.quality);
     f.pod(s.bridge.ao_tuning);
@@ -283,6 +284,7 @@ inline std::uint64_t packet_checksum(const renderer::FramePacket& pkt,
     f.pod(s.bridge.highlight_hover);
     f.pod(s.bridge.probe_origin);
     f.pod(s.bridge.probe_scales);
+    f.pod(s.bridge.probe_tints);
     f.pod(s.bridge.wall_time);
     f.pod(s.bridge.viewscreen_model);
     f.str(s.bridge.viewscreen_off_texture);

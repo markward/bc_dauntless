@@ -379,6 +379,17 @@ public:
         return (state >= 0 && state < kBridgeStates)
             ? scales_[static_cast<std::size_t>(state)] : 0.0f;
     }
+    /// Ambient colour each state's BASE probe is captured with
+    /// (lighting.ambient x scale x tint); white = none. Layers take no tint.
+    /// Take effect at the next capture.
+    void set_probe_tints(const std::array<glm::vec3, kBridgeStates>& tints) {
+        tints_ = tints;
+    }
+    /// White for a state outside [0, kBridgeStates).
+    glm::vec3 probe_tint(int state) const {
+        return (state >= 0 && state < kBridgeStates)
+            ? tints_[static_cast<std::size_t>(state)] : glm::vec3(1.0f);
+    }
     /// The state each animation layer k belongs to (probe id kBridgeStates+k)
     /// and its identity (spec §4.4: a stable hash of its state and wave key;
     /// a missing identity is the state itself). Entries whose state is
@@ -397,7 +408,7 @@ public:
     }
     /// FNV-1a over exactly the inputs probe `probe` reads (spec §4.5): the
     /// shared ones (overrides, origin, box, unscaled ambient, the AO tuning's
-    /// map_occlusion, light geometry, glow-capture shapes) plus, for a base, its scale and per-state capture
+    /// map_occlusion, light geometry, glow-capture shapes) plus, for a base, its scale, its tint and per-state capture
     /// colours; for a layer, its state and its members' at-peak values. Live
     /// radiance and set_glow never enter. Out of range -> 0.
     std::uint64_t probe_signature(int probe) const;
@@ -414,6 +425,11 @@ public:
     /// scale alone (the probes ARE the per-alert captures). Default 1.
     void set_alert_ambient_scale(float s) { alert_ambient_scale_ = s; }
     float alert_ambient_scale() const { return alert_ambient_scale_; }
+    /// Ambient colour for the MAIN bridge view, applied exactly where the
+    /// alert scale is (never a comm set, never a probe capture: a base probe
+    /// uses its own state's probe_tint). Default white.
+    void set_alert_ambient_tint(glm::vec3 t) { alert_ambient_tint_ = t; }
+    glm::vec3 alert_ambient_tint() const { return alert_ambient_tint_; }
     /// Player alert level (0 green, 1 yellow, 2 red) choosing each material's
     /// emissive variant (bridge_emissive_texture) in the MAIN bridge view.
     /// Comm sets always show the default (green) emissive; a probe capture
@@ -603,6 +619,8 @@ private:
     BrdfLut     brdf_lut_;
     glm::vec3   probe_origin_{0.0f};
     std::array<float, kBridgeStates> scales_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<glm::vec3, kBridgeStates> tints_{
+        glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}};
     std::vector<int> layer_states_;
     /// Each layer's identity, by layer index (set_probe_layers).
     std::vector<std::uint64_t> layer_ids_;
@@ -620,6 +638,7 @@ private:
     std::vector<float> layer_values_;
     int         steps_per_frame_ = kBridgeProbeStepsPerFrame;
     float       alert_ambient_scale_ = 1.0f;
+    glm::vec3   alert_ambient_tint_{1.0f};
     int         alert_level_ = 0;
     /// Set by request_probe_capture(), cleared by reset_probes(): nothing is
     /// queued before the first request.
@@ -661,6 +680,8 @@ private:
         glm::vec3 origin{0.0f};
         glm::vec3 ambient{0.0f};
         unsigned long long spot_project_model = 0;   // what spots' project_mesh indexes
+        std::array<glm::vec3, kBridgeStates> tints{
+            glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}};
     };
     ProbeInputs   snapshot_;
     std::uint64_t snapshot_sig_ = 0;

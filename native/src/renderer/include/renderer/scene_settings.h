@@ -101,6 +101,9 @@ struct ViewscreenStatic {
 /// (BridgePass::apply_settings).
 struct BridgeSettings {
     float alert_ambient_scale = 1.0f;
+    /// Colour of the main bridge view's ambient for the shown status (white =
+    /// none): ambient x scale x tint.
+    glm::vec3 alert_ambient_tint{1.0f};
     int alert_level = 0;
     BridgeQuality quality = kDefaultBridgeQuality;
     BridgeAoTuning ao_tuning;
@@ -110,6 +113,10 @@ struct BridgeSettings {
     int highlight_hover = -1;
     glm::vec3 probe_origin{0.0f};
     std::array<float, kBridgeStates> probe_scales{1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    /// Ambient colour each state's base probe is captured with (white = none).
+    std::array<glm::vec3, kBridgeStates> probe_tints{
+        glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f},
+        glm::vec3{1.0f}};
     double wall_time = 0.0;
     unsigned long long viewscreen_model = 0;
     std::string viewscreen_off_texture;

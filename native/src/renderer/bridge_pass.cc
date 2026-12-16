@@ -368,11 +368,13 @@ void BridgePass::render(const scenegraph::World& world,
         glActiveTexture(GL_TEXTURE0);
     }
     const glm::mat4 inv_proj = glm::inverse(camera.proj_matrix());
-    // `lighting` is UNSCALED: the alert scale applies to the normal main-bridge
-    // draw only -- never a comm set, never a probe capture (draw_probe_face
-    // hands each face its probe's ambient).
+    // `lighting` is UNSCALED: the alert scale and tint apply to the normal
+    // main-bridge draw only -- never a comm set, never a probe capture
+    // (draw_probe_face hands each face its probe's ambient).
+    const bool alert_ambient = main_bridge && !capture_pass_;
     const glm::vec3 ambient = lighting.ambient *
-        ((main_bridge && !capture_pass_) ? alert_ambient_scale_ : 1.0f);
+        (alert_ambient ? alert_ambient_scale_ : 1.0f) *
+        (alert_ambient ? alert_ambient_tint_ : glm::vec3(1.0f));
 
     // PBR on the main bridge view only: a comm set (another ship's room on
     // the viewscreen) keeps the legacy shading -- the probes would hold the
@@ -1016,6 +1018,7 @@ std::uint64_t BridgePass::probe_signature(int probe) const {
     // Inputs only this probe reads.
     if (!layer) {
         h.add(scales_[static_cast<std::size_t>(s)]);
+        h.add(tints_[static_cast<std::size_t>(s)]);
         auto light = [&](const auto& l) {
             h.add(l.has_capture);
             h.add(l.has_capture ? l.capture_radiance[s] : l.radiance);
@@ -1269,6 +1272,7 @@ void BridgePass::swap_inputs(ProbeInputs& in) {
     std::swap(overrides_model_, in.overrides_model);
     std::swap(overrides_, in.overrides);
     std::swap(scales_, in.scales);
+    std::swap(tints_, in.tints);
     std::swap(layer_states_, in.layer_states);
     std::swap(probe_origin_, in.origin);
     std::swap(capture_ambient_, in.ambient);
@@ -1277,7 +1281,8 @@ void BridgePass::swap_inputs(ProbeInputs& in) {
 void BridgePass::begin_probe(int probe) {
     snapshot_ = ProbeInputs{spots_, area_lights_, glow_capture_model_, glow_captures_,
                             overrides_model_, overrides_, scales_, layer_states_,
-                            probe_origin_, capture_ambient_, spot_project_model_};
+                            probe_origin_, capture_ambient_, spot_project_model_,
+                            tints_};
     snapshot_sig_ = probe_signature(probe);
     probes_.begin(probe);
 }
@@ -1348,10 +1353,11 @@ void BridgePass::draw_probe_face(int probe, const scenegraph::Camera& face_cam,
         ~CaptureFlag() { f = false; }
     };
     // A base is lit by the state's ambient (the unscaled bridge ambient x its
-    // probe scale); a layer by its members alone.
+    // probe scale x its probe tint); a layer by its members alone.
     Lighting scaled = lighting;
-    scaled.ambient = probe >= kBridgeStates ? glm::vec3(0.0f)
-                                            : lighting.ambient * probe_scale(probe);
+    scaled.ambient = probe >= kBridgeStates
+        ? glm::vec3(0.0f)
+        : lighting.ambient * probe_scale(probe) * probe_tint(probe);
     capture_probe_ = probe;
     CaptureFlag flag(capture_pass_);
     render(world, face_cam, pipeline, lookup, scaled, scenegraph::Pass::Bridge, 0);
@@ -1517,6 +1523,7 @@ float BridgePass::highlight_phase() const {
 
 void BridgePass::apply_settings(const BridgeSettings& s) {
     set_alert_ambient_scale(s.alert_ambient_scale);
+    set_alert_ambient_tint(s.alert_ambient_tint);
     set_alert_level(s.alert_level);
     set_ao_settings(ao_settings_for(s.quality));
     set_ao_tuning(s.ao_tuning);
@@ -1524,6 +1531,7 @@ void BridgePass::apply_settings(const BridgeSettings& s) {
     set_highlight(s.highlight_model, s.highlight_selected, s.highlight_hover);
     set_probe_origin(s.probe_origin);
     set_probe_scales(s.probe_scales);
+    set_probe_tints(s.probe_tints);
     set_wall_time(s.wall_time);
     set_viewscreen_model(s.viewscreen_model);
     set_viewscreen_off_texture(s.viewscreen_off_texture);
