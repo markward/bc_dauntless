@@ -13803,6 +13803,11 @@ def run(mission_name: Optional[str] = None,
             r.set_bridge_ambient_scale(_bridge_lighting.bridge_ambient_scale(
                 player, _bridge_preview,
                 _bridge_rt.ambient_scale if _bridge_rt is not None else None))
+            # The bridge's room colour for the same state (spec 2026-12-16);
+            # white when it sets none.
+            r.set_bridge_ambient_tint(_bridge_lighting.bridge_ambient_tint(
+                player, _bridge_preview,
+                _bridge_rt.ambient_tint if _bridge_rt is not None else None))
             r.set_bridge_lighting(bridge_ambient, bridge_directionals)
             # Bridge reflection-probe cross-fade (spec 2026-10-17 §4.2): the
             # renderer fades the base weights over 0.5 s, frozen under pause

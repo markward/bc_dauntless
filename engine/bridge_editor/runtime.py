@@ -8,6 +8,9 @@ from engine.bridge_editor import lighting_doc as ld
 from engine.bridge_editor import (behaviour, glow, light_shapes, lights, materials,
                                   probe_layers)
 
+_WHITE = (1.0, 1.0, 1.0)
+_WHITE_TINTS = (_WHITE,) * 5
+
 
 class BridgeRuntime:
     def __init__(self, io=host_io, eye=None, alert=None):
@@ -26,6 +29,9 @@ class BridgeRuntime:
         self._t = 0.0          # the bridge clock (spec §11.3): paused-aware dt
         # The probe scales last pushed; the default until a bridge says otherwise.
         self._probe_scales = bridge_lighting.probe_scales()
+        # The probe tints last pushed (spec 2026-12-16): white until a bridge
+        # sets a room colour.
+        self._probe_tints = _WHITE_TINTS
         self._frames = {}
         # The latest push()'s warnings, whoever made it (an editor edit,
         # attach, or tick's quality re-plan, spec 2026-10-17 §4.4): the
@@ -63,6 +69,8 @@ class BridgeRuntime:
             self._io.set_bridge_probe_origin(tuple(self._eye()))
             self._probe_scales = bridge_lighting.probe_scales()
             self._io.set_bridge_probe_scales(self._probe_scales)
+            self._probe_tints = _WHITE_TINTS
+            self._io.set_bridge_probe_tints(self._probe_tints)
             h = info.get("content_hash", "")
             if not h:
                 self.detach()
@@ -233,10 +241,18 @@ class BridgeRuntime:
             return None
         return ld.room_light(self._doc, behaviour.state_name(level))
 
+    def ambient_tint(self, level) -> Optional[tuple]:
+        """The room colour (r, g, b) for bridge state `level` (0-4): this
+        bridge's own (lighting_doc.room_colour), or None with no doc or no
+        colour for that state (white, bridge_lighting.bridge_ambient_tint)."""
+        if self._doc is None:
+            return None
+        return ld.room_colour(self._doc, behaviour.state_name(level))
+
     def _push_probe_scales(self, doc):
         """Each state's reflection probe is captured under the room light of
-        that state (the bridge's own, else the default). The scales are a
-        probe-signature input: a changed one queues only its own state's base,
+        that state (the bridge's own, else the default) and its room colour.
+        The scales are a probe-signature input: a changed one queues only its own state's base,
         so no capture is requested here."""
         default = bridge_lighting.probe_scales()
         scales = tuple(d if v is None else v for v, d in
@@ -245,6 +261,13 @@ class BridgeRuntime:
         if scales != self._probe_scales:
             self._probe_scales = scales
             self._io.set_bridge_probe_scales(scales)
+        # The room colour of each state rides beside its level (spec
+        # 2026-12-16): white for a state with none; also a signature input.
+        tints = tuple(ld.room_colour(doc, behaviour.state_name(i)) or _WHITE
+                      for i in range(len(default)))
+        if tints != self._probe_tints:
+            self._probe_tints = tints
+            self._io.set_bridge_probe_tints(tints)
 
     def on_alert(self, level):
         """Start the cross-fade to a new bridge state (0-4, spec 2026-10-08-
