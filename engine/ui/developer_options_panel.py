@@ -109,7 +109,8 @@ class DeveloperOptionsPanel(Panel):
     _BRIDGE_DEBUG_VIEWS = ("Off", "Normals", "Light Only", "AO Only",
                           "Triangle ID", "Mesh ID", "Roughness", "Metalness",
                           "Specular only", "Probe (mirror)", "Map normals",
-                          "Reflection layers")
+                          "Reflection layers",
+                          "Overhead shadow only", "Overhead shadow OFF")
 
     def __init__(self) -> None:
         super().__init__()

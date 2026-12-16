@@ -27,7 +27,7 @@ from typing import Callable, Optional
 
 DEFAULTS: dict = {
     "radius": 30.0,           # main kernel, view-space units
-    "strength": 1.8,
+    "strength": 1.26,
     "bias": 0.5,              # view-space units
     "bias_dist": 0.01,        # bias per unit of distance from the eye
     "bias_facing": 0.0,       # 0 = distance bias in full, 1 = x (1 - N.V)

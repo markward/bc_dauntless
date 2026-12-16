@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -341,6 +342,7 @@ void BridgePass::render(const scenegraph::World& world,
         const bool have_bridge = update_box(world, lookup);
         if (capture_requested_ && have_bridge)
             run_capture_steps(world, pipeline, lookup, lighting);
+        if (have_bridge) update_sky_shadow(world, lookup);   // SPIKE
         // A base that just landed with nothing showing snaps in this frame;
         // at dt 0 nothing else moves.
         fade_.update(probe_target_, 0.0f, [this](int s) { return probe_valid(s); });
@@ -352,6 +354,13 @@ void BridgePass::render(const scenegraph::World& world,
     glGetIntegerv(GL_VIEWPORT, view_vp);
     bool ao_on = false;
     if (main_bridge && !normal_pass_ && !capture_pass_ && ao_enabled_) {
+        // SPIKE: the overhead shadow rides in the AO texture.
+        ao_.sky.tex = sky_valid_ ? sky_tex_ : 0;
+        ao_.sky.vp = sky_vp_;
+        ao_.sky.range = sky_range_;
+        ao_.sky.scale = sky_scale_;
+        ao_.sky.params = sky_params_;
+        ao_.sky.reach = sky_reach_;
         ao_on = ao_.render(camera, view_vp[2], view_vp[3], ao_settings_, [&] {
             normal_pass_ = true;
             render(world, camera, pipeline, lookup, lighting,
@@ -626,6 +635,10 @@ void BridgePass::render(const scenegraph::World& world,
             s.set_vec4_array("u_spot_proj_uv", proj_uv, proj_count);
             s.set_float_array("u_spot_proj_lod", proj_lod, proj_count);
         }
+        // SPIKE: overhead shadow, read from the AO texture's alpha.
+        s.set_int("u_sky_on", (ao_on && sky_valid_ &&
+            debug_view_ != BridgeDebugView::SkyShadowOff) ? 1 : 0);
+        s.set_vec4("u_sky_params", sky_params_);
         s.set_int("u_area_count", area_count);
         if (area_count > 0) {
             s.set_vec4_array("u_area_center_range", area_cr, area_count);
@@ -1507,6 +1520,158 @@ bool BridgePass::update_box(const scenegraph::World& world,
     box_min_ = mn;
     box_max_ = mx;
     return true;
+}
+
+// SPIKE (throwaway): the static set's furniture as a height map from straight
+// above, for bridge.frag's overhead shadow. The ceiling is measured, not
+// guessed, in three depth renders that share one top-down footprint:
+//   1. floor:   looking up from under the room, the lowest surface;
+//   2. ceiling: looking up again, skipping everything within head clearance
+//               of that floor, so the first surface overhead;
+//   3. shadow:  looking down, skipping everything at or above that ceiling.
+// Rebuilt every 30 main-view frames.
+void BridgePass::update_sky_shadow(const scenegraph::World& world,
+                                   const ModelLookup& lookup) {
+    if (!sky_env_read_) {
+        sky_env_read_ = true;
+        if (const char* e = std::getenv("DAUNTLESS_SKY_SHADOW")) {
+            float a = sky_params_.x, c = sky_cut_, t = sky_params_.y, p = sky_params_.z;
+            std::sscanf(e, "%f,%f,%f,%f", &a, &c, &t, &p);
+            sky_params_.x = a; sky_cut_ = c; sky_params_.y = t; sky_params_.z = p;
+        }
+    }
+    if (sky_valid_ && (++sky_age_ % 30) != 0) return;
+    constexpr int kSize = 1024;
+    if (!sky_shader_) {
+        sky_shader_ = std::make_unique<Shader>(
+            "#version 410 core\n"
+            "layout(location = 0) in vec3 a_position;\n"
+            "uniform mat4 u_model;\n"
+            "uniform mat4 u_vp;\n"
+            "out float v_z;\n"
+            "void main() {\n"
+            "    vec4 w = u_model * vec4(a_position, 1.0);\n"
+            "    v_z = w.z;\n"
+            "    gl_Position = u_vp * w;\n"
+            "}\n",
+            "#version 410 core\n"
+            "in float v_z;\n"
+            "uniform int u_mode;          // 0 floor, 1 ceiling, 2 shadow\n"
+            "uniform sampler2D u_ref;     // 1: the floor map; 2: the ceiling map\n"
+            "uniform float u_zb;          // height of depth 0 in an upward map\n"
+            "uniform float u_range;\n"
+            "uniform float u_clear;       // 1: head clearance; 2: ceiling margin\n"
+            "void main() {\n"
+            "    if (u_mode == 0) return;\n"
+            "    float d = texture(u_ref, gl_FragCoord.xy / float(textureSize(u_ref, 0).x)).r;\n"
+            "    float h = u_zb + d * u_range;\n"
+            "    if (u_mode == 1 && v_z < h + u_clear) discard;\n"
+            "    if (u_mode == 2 && d < 1.0 && v_z > h - u_clear) discard;\n"
+            "}\n");
+        for (std::uint32_t* t : {&sky_floor_tex_, &sky_ceil_tex_, &sky_tex_}) {
+            glGenTextures(1, t);
+            glBindTexture(GL_TEXTURE_2D, *t);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, kSize, kSize, 0,
+                         GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+            const GLint filter = t == &sky_tex_ ? GL_LINEAR : GL_NEAREST;
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+            const float open[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, open);
+        }
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glGenFramebuffers(1, &sky_fbo_);
+    }
+    const glm::vec3 c = 0.5f * (box_min_ + box_max_);
+    const glm::vec3 half = glm::max(0.5f * (box_max_ - box_min_), glm::vec3(1.0f));
+    const float zb = box_min_.z - 1.0f, zt = box_max_.z + 1.0f;
+    const float range = zt - zb;
+    // One footprint for all three maps, written out by hand (no glm depth
+    // convention to trip on): x, y to -1..1 over the box; depth 0..1 rising
+    // with height (up) or falling with it (down).
+    auto top_down = [&](bool up) {
+        glm::mat4 m(1.0f);
+        m[0][0] = 1.0f / half.x;  m[3][0] = -c.x / half.x;
+        m[1][1] = 1.0f / half.y;  m[3][1] = -c.y / half.y;
+        m[2][2] = (up ? 2.0f : -2.0f) / range;
+        m[3][2] = up ? -2.0f * zb / range - 1.0f : 2.0f * zt / range - 1.0f;
+        return m;
+    };
+    const glm::mat4 up_vp = top_down(true);
+    sky_vp_ = top_down(false);
+    sky_range_ = range;
+    sky_scale_ = glm::vec2(0.5f / half.x, 0.5f / half.y);
+
+    GLint prev_fbo = 0, vp[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    glBindFramebuffer(GL_FRAMEBUFFER, sky_fbo_);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    glViewport(0, 0, kSize, kSize);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glClearDepth(1.0);
+    sky_shader_->use();
+    sky_shader_->set_int("u_ref", 0);
+    sky_shader_->set_float("u_zb", zb);
+    sky_shader_->set_float("u_range", range);
+    glActiveTexture(GL_TEXTURE0);
+    auto draw_pass = [&](std::uint32_t target, int mode, const glm::mat4& m,
+                         std::uint32_t ref, float clear) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, target, 0);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glBindTexture(GL_TEXTURE_2D, ref);
+        sky_shader_->set_int("u_mode", mode);
+        sky_shader_->set_mat4("u_vp", m);
+        sky_shader_->set_float("u_clear", clear);
+        walk_bridge_meshes(world, lookup, scenegraph::Pass::Bridge, 0,
+            [&](const assets::Model&, const assets::Mesh& mesh, const assets::Material& mat,
+                const glm::mat4& w, unsigned long long) {
+                if (mat.blend_enabled) return;
+                sky_shader_->set_mat4("u_model", w);
+                glBindVertexArray(mesh.vao());
+                glDrawElements(GL_TRIANGLES, mesh.index_count(), GL_UNSIGNED_INT, nullptr);
+            });
+    };
+    draw_pass(sky_floor_tex_, 0, up_vp, 0, 0.0f);
+    // Head clearance: sky_cut_ x the seated eye's height over the floor
+    // under it (read from the floor map); a third of the room if that fails.
+    float floor_at_eye = box_min_.z;
+    {
+        const glm::vec4 q = up_vp * glm::vec4(probe_origin_, 1.0f);
+        const int px = std::clamp(static_cast<int>((q.x * 0.5f + 0.5f) * kSize), 0, kSize - 1);
+        const int py = std::clamp(static_cast<int>((q.y * 0.5f + 0.5f) * kSize), 0, kSize - 1);
+        float d = 1.0f;
+        glReadPixels(px, py, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &d);
+        if (d < 1.0f) floor_at_eye = zb + d * range;
+    }
+    float clearance = sky_cut_ * (probe_origin_.z - floor_at_eye);
+    if (!(clearance > 0.05f * range && clearance < 0.9f * range)) clearance = range / 3.0f;
+    sky_reach_ = clearance;
+    draw_pass(sky_ceil_tex_, 1, up_vp, sky_floor_tex_, clearance);
+    draw_pass(sky_tex_, 2, sky_vp_, sky_ceil_tex_, 0.02f * range);
+    glBindVertexArray(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if (!sky_valid_ && std::getenv("DAUNTLESS_SKY_SHADOW_DIAG")) {
+        std::vector<float> px(static_cast<std::size_t>(kSize) * kSize);
+        glReadPixels(0, 0, kSize, kSize, GL_DEPTH_COMPONENT, GL_FLOAT, px.data());
+        std::fprintf(stderr, "[sky-shadow] box z %.1f..%.1f eye %.1f floor under eye %.1f clearance %.1f\n",
+                     box_min_.z, box_max_.z, probe_origin_.z, floor_at_eye, clearance);
+        if (FILE* f = std::fopen(std::getenv("DAUNTLESS_SKY_SHADOW_DIAG"), "wb")) {
+            std::fprintf(f, "P5\n%d %d\n255\n", kSize, kSize);
+            for (float d : px) std::fputc(static_cast<int>(std::clamp(d, 0.0f, 1.0f) * 255.0f), f);
+            std::fclose(f);
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+    glViewport(vp[0], vp[1], vp[2], vp[3]);
+    sky_valid_ = true;
 }
 
 float BridgePass::highlight_phase() const {

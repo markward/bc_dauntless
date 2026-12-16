@@ -84,6 +84,16 @@ public:
                 const std::function<void()>& draw_normals);
 
     /// Kernel look, read at the next render().
+    /// SPIKE (throwaway): the overhead shadow's inputs, set by BridgePass
+    /// before render(); written into the AO texture's alpha.
+    struct Sky {
+        std::uint32_t tex = 0;
+        glm::mat4 vp{1.0f};
+        float range = 1.0f;
+        glm::vec2 scale{0.0f};
+        glm::vec4 params{0.0f};
+        float reach = 1.0f;
+    } sky;
     void set_tuning(const BridgeAoTuning& t) { tuning_ = t; }
     const BridgeAoTuning& tuning() const { return tuning_; }
 
