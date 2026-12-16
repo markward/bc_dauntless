@@ -235,11 +235,12 @@ function _beToggleType(action) {
 
 // One slider row. `top` is the slider's end (typing may go past it, to
 // what Python clamps); `max` caps the typed box when set; `extra` follows
-// (source label, ×); a disabled row (a map wins) has no pencil.
-function _beSlider(label, action, value, top, max, extra, disabled) {
+// (source label, ×); a disabled row (a map wins) has no pencil; `lead`
+// sits between the label and the slider (the room light's colour swatch).
+function _beSlider(label, action, value, top, max, extra, disabled, lead) {
     const v = Number(value);
     const commit = ' onchange="dauntlessEvent(\'bridge-emitters/' + action + ':\' + this.value)"';
-    let html = '<div class="be-row"><label>' + _beEsc(label) + '</label>';
+    let html = '<div class="be-row"><label>' + _beEsc(label) + '</label>' + (lead || '');
     if (_beTyping[action] && !disabled) {
         html += '<input type="number" min="0"' + (max !== null ? ' max="' + max + '"' : '')
             + ' step="0.01" value="' + v.toFixed(2) + '" class="be-typed"' + commit + '>';
@@ -419,6 +420,7 @@ function _beMountWheels(state) {
 // destroys the focused field mid-edit), nor while a colour wheel is dragging.
 function _beEditingInDock(root) {
     if (_beWheels.some(function (w) { return w.dragging; })) return true;
+    if (_beRoomWheel && _beRoomWheel.dragging) return true;
     const a = document.activeElement;
     if (!a || !root.contains || !root.contains(a)) return false;
     if (a.tagName === 'TEXTAREA' || a.isContentEditable) return true;
@@ -431,6 +433,58 @@ function _beEditingInDock(root) {
 // (it needs the click region); rows reuse the slider + pencil rows.
 const _BE_STATE_NAMES = {offline: 'Power offline', green: 'Green', yellow: 'Yellow',
                          red: 'Red', special: 'Special'};
+
+// Room colour per status (spec 2026-12-16): each row has a swatch; a click
+// opens the colour wheel under that row, one at a time. Which row is open is
+// page-side state (Python re-sends the payload on every change). The wheel
+// commits once, on release (one undo step); the swatch follows live.
+let _beRoomWheelOpen = null;
+var _beRoomWheel = null;
+
+function _beToggleRoomWheel(state) {
+    _beRoomWheelOpen = _beRoomWheelOpen === state ? null : state;
+    if (_beLast) setBridgeEmitters(_beLast);
+}
+
+function _beRoomColour(r) {
+    const c = Array.isArray(r.colour) && r.colour.length === 3 ? r.colour : [1, 1, 1];
+    return c.map(function (v) { return Math.max(0, Math.min(1, Number(v) || 0)); });
+}
+
+function _beCssRgb(rgb) {
+    return 'rgb(' + rgb.map(function (c) {
+        return Math.round(Math.max(0, Math.min(1, c)) * 255);
+    }).join(',') + ')';
+}
+
+// Swatch and its × share one fixed-width lead, so the sliders stay aligned.
+function _beRoomSwatch(r) {
+    return '<span class="be-room-colour"><button id="be-room-swatch-' + r.state + '"'
+        + ' class="be-room-swatch' + (_beRoomWheelOpen === r.state ? ' active' : '') + '"'
+        + ' title="Room colour" style="background: ' + _beCssRgb(_beRoomColour(r)) + '"'
+        + ' onclick="_beToggleRoomWheel(\'' + r.state + '\')"></button>'
+        + (r.colour_source === 'bridge'
+            ? '<button class="be-clear" title="Back to white"'
+              + ' onclick="dauntlessEvent(\'bridge-emitters/room-colour-clear:'
+              + r.state + '\')">×</button>'
+            : '') + '</span>';
+}
+
+function _beMountRoomWheel(st) {
+    _beRoomWheel = null;
+    if (!st || !st.open || _beRoomWheelOpen === null || typeof ColourWheel === 'undefined') return;
+    const state = _beRoomWheelOpen;
+    const row = (st.room_light || []).filter(function (r) { return r.state === state; })[0];
+    const canvas = document.getElementById('be-room-wheel-' + state);
+    if (!row || !canvas || !canvas.getContext) return;
+    const swatch = document.getElementById('be-room-swatch-' + state);
+    _beRoomWheel = new ColourWheel(canvas, colourRgbToHs(_beRoomColour(row)), function (hs, final) {
+        const rgb = colourHsToRgb(hs.hue, hs.sat);
+        if (swatch) swatch.style.background = _beCssRgb(rgb);
+        if (final) dauntlessEvent('bridge-emitters/room-colour:' + state + ':'
+            + rgb.map(function (c) { return c.toFixed(4); }).join(','));
+    });
+}
 
 function _beSettingsHtml(st) {
     st = st || {};
@@ -450,7 +504,10 @@ function _beSettingsHtml(st) {
                       + r.state + '\')">×</button>'
                     : '') + '</span>';
             html += _beSlider(_BE_STATE_NAMES[r.state] || r.state, 'room:' + r.state, r.value,
-                              2, 4, tail, false);
+                              2, 4, tail, false, _beRoomSwatch(r));
+            if (_beRoomWheelOpen === r.state)
+                html += '<div class="be-row be-room-wheel"><canvas id="be-room-wheel-' + r.state
+                    + '" width="120" height="120"></canvas></div>';
         });
         html += '</div></div>';
     }
@@ -465,6 +522,7 @@ function setBridgeEmitters(state) {
     if (!state || state.visible !== true) {
         root.style.display = 'none';
         _beWheels = [];          // a hidden panel holds no drag
+        _beRoomWheel = null;
         return;
     }
     const bar = document.getElementById('be-bar');
@@ -481,7 +539,10 @@ function setBridgeEmitters(state) {
     if (dock) dock.style.display = state.selected ? 'flex' : 'none';
     root.className = state.selected ? 'dev-only be-has-dock' : 'dev-only';
     const settings = document.getElementById('be-settings');
-    if (settings && !_beEditingInDock(root)) settings.innerHTML = _beSettingsHtml(state.settings);
+    if (settings && !_beEditingInDock(root)) {
+        settings.innerHTML = _beSettingsHtml(state.settings);
+        _beMountRoomWheel(state.settings);
+    }
     const body = document.getElementById('bridge-emitters-body');
     if (body && state.selected && !_beEditingInDock(root)) {
         body.innerHTML = _beDockHtml(state);

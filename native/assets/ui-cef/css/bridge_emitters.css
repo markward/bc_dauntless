@@ -94,10 +94,19 @@
    engine/ui/bridge_emitters_panel.py (its click region). */
 #bridge-emitters-root .be-settings { pointer-events: auto; position: absolute; right: 8px;
     bottom: 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
-    max-width: 300px; max-height: 280px; }
+    max-width: 360px; max-height: 420px; }
 #bridge-emitters-root.be-has-dock .be-settings { right: 368px; }
-#bridge-emitters-root .be-settings-panel { width: 300px; box-sizing: border-box;
-    max-height: 230px; overflow-y: auto; padding: 6px 8px; border-radius: 4px;
+#bridge-emitters-root .be-settings-panel { width: 360px; box-sizing: border-box;
+    max-height: 370px; overflow-y: auto; padding: 6px 8px; border-radius: 4px;
     background: rgba(0, 0, 0, 0.8); border: 1px solid rgba(255, 255, 255, 0.2); }
+/* Room colour per status (spec 2026-12-16): a swatch (and its ×) between the
+   label and the slider; its wheel opens under the row, inside the panel's
+   click region (the max-heights above leave room for one open wheel). */
+#bridge-emitters-root .be-room-colour { display: flex; align-items: center; gap: 2px;
+    width: 34px; flex: none; }
+#bridge-emitters-root .be-room-swatch { width: 16px; height: 16px; margin: 0; padding: 0;
+    border: 1px solid #888; border-radius: 2px; }
+#bridge-emitters-root .be-room-swatch.active { outline: 1px solid #f0b060; }
+#bridge-emitters-root .be-room-wheel { justify-content: center; }
 #bridge-emitters-root .be-cog { width: 40px; height: 40px; font-size: 22px; padding: 0; }
 #bridge-emitters-root .be-cog.active { outline: 1px solid #f0b060; }

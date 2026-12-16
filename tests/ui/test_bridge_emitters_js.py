@@ -376,6 +376,121 @@ def test_open_settings_list_a_room_light_slider_per_state():
     assert "<select" not in html
 
 
+# ── Room colour per status (spec 2026-12-16-bridge-ambient-colour) ──────────
+
+def _colour_settings():
+    rows = [dict(r, colour=[1.0, 1.0, 1.0], colour_source="default")
+            for r in SETTINGS["room_light"]]
+    rows[0].update(colour=[1.0, 0.1, 0.1], colour_source="bridge")
+    return dict(SETTINGS, open=True, room_light=rows)
+
+
+def _row(html, state):
+    """One status's slider row (up to the next status's)."""
+    start = html.index(f"be-room-swatch-{state}")
+    end = html.find("be-room-swatch-", start + 20)
+    return html[start:end if end >= 0 else len(html)]
+
+
+def test_each_status_row_has_a_swatch_filled_with_its_colour():
+    [out] = _run([{"state": _state(settings=_colour_settings())}])
+    html = out["settings"]
+    for s in ("offline", "green", "yellow", "red", "special"):
+        assert f"_beToggleRoomWheel('{s}')" in _row(html, s)
+    assert "background: rgb(255,26,26)" in _row(html, "offline")
+    assert "background: rgb(255,255,255)" in _row(html, "green")
+
+
+def test_only_a_bridge_colour_has_a_clear_button():
+    [out] = _run([{"state": _state(settings=_colour_settings())}])
+    html = out["settings"]
+    assert "dauntlessEvent('bridge-emitters/room-colour-clear:offline')" in _row(html, "offline")
+    assert html.count("room-colour-clear:") == 1
+    assert "room-clear:" not in html                  # no level is the bridge's own
+
+
+def test_a_row_without_colour_fields_draws_a_white_swatch():
+    """An older payload (no colour keys) must not break the panel."""
+    [out] = _run([{"state": _state(settings=dict(SETTINGS, open=True))}])
+    assert "background: rgb(255,255,255)" in _row(out["settings"], "red")
+    assert "room-colour-clear" not in out["settings"]
+
+
+def test_the_swatch_toggles_one_wheel_under_its_row_across_refreshes():
+    st = _state(settings=_colour_settings())
+    closed, opened, kept, moved, shut = _run([
+        {"state": st},
+        {"call": "_beToggleRoomWheel('offline')"},
+        {"state": st},                                # a payload refresh keeps it open
+        {"call": "_beToggleRoomWheel('red')"},        # one wheel at a time
+        {"call": "_beToggleRoomWheel('red')"}])
+    assert "<canvas" not in closed["settings"]
+    for out in (opened, kept):
+        assert out["settings"].count("<canvas") == 1
+        assert 'id="be-room-wheel-offline"' in _row(out["settings"], "offline")
+    assert moved["settings"].count("<canvas") == 1
+    assert 'id="be-room-wheel-red"' in _row(moved["settings"], "red")
+    assert "<canvas" not in shut["settings"]
+
+
+_WHEEL_STUB = (
+    "var _made = []; var _sent = [];"
+    # The fake DOM's elements are not canvases until told so.
+    "document.getElementById('be-room-wheel-offline').getContext = function () {};"
+    "dauntlessEvent = function (e) { _sent.push(e); };"
+    "function colourRgbToHs(rgb) { return {hue: 0, sat: 0, rgb: rgb}; }"
+    "function colourHsToRgb(h, s) { return [0.25, 0.5, 1]; }"
+    "function ColourWheel(canvas, hs, cb) {"
+    "  this.canvas = canvas; this.hs = hs; this.cb = cb; this.dragging = false;"
+    "  _made.push(this); }")
+
+
+def test_the_wheel_commits_room_colour_on_release_and_paints_the_swatch_live():
+    st = _state(settings=_colour_settings())
+    probe = ("document.getElementById('be-settings').innerHTML = JSON.stringify({"
+             "sent: _sent, n: _made.length, start: _made[_made.length - 1].hs.rgb,"
+             "canvas: _made[_made.length - 1].canvas.id,"
+             "swatch: document.getElementById('be-room-swatch-offline').style.background})")
+    *_, live, done = _run([
+        {"call": _WHEEL_STUB},
+        {"call": "_beToggleRoomWheel('offline')"},
+        {"state": st},
+        {"call": "_made[_made.length - 1].cb({hue: 1, sat: 1}, false);" + probe},
+        {"call": "_made[_made.length - 1].cb({hue: 1, sat: 1}, true);" + probe}])
+    live, done = json.loads(live["settings"]), json.loads(done["settings"])
+    assert live["canvas"] == "be-room-wheel-offline" and live["start"] == [1.0, 0.1, 0.1]
+    assert live["sent"] == [] and live["swatch"] == "rgb(64,128,255)"
+    assert done["sent"] == ["bridge-emitters/room-colour:offline:0.2500,0.5000,1.0000"]
+
+
+def test_a_dragging_room_wheel_blocks_the_settings_rebuild():
+    st = _state(settings=_colour_settings())
+    flat = dict(_colour_settings(), has_lights=False)
+    *_, held, _released, freed = _run([
+        {"call": _WHEEL_STUB},
+        {"call": "_beToggleRoomWheel('offline')"},
+        {"state": st},
+        {"call": "_made[_made.length - 1].dragging = true"},
+        {"state": _state(settings=flat)},
+        {"call": "_made[_made.length - 1].dragging = false"},
+        {"state": _state(settings=flat)}])
+    assert "own lights" in held["settings"]           # not rebuilt mid-drag
+    assert "No lights of its own" in freed["settings"]
+
+
+def test_a_hidden_panel_drops_the_room_wheel_drag():
+    st = _state(settings=_colour_settings())
+    flat = dict(_colour_settings(), has_lights=False)
+    *_, out = _run([
+        {"call": _WHEEL_STUB},
+        {"call": "_beToggleRoomWheel('offline')"},
+        {"state": st},
+        {"call": "_made[_made.length - 1].dragging = true"},
+        {"state": {"visible": False}},
+        {"state": _state(settings=flat)}])
+    assert "No lights of its own" in out["settings"]
+
+
 def test_the_cog_moves_left_of_the_dock_while_it_shows():
     [closed] = _run([{"state": _state()}])
     [docked] = _run([{"state": _state(selected=_sel())}])

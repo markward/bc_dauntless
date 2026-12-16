@@ -961,6 +961,91 @@ def test_clicks_on_the_cog_or_the_open_settings_do_not_pick(env):
     assert payload(p)["selected"] is None
 
 
+# ── Room colour per status (spec 2026-12-16-bridge-ambient-colour) ──────────
+
+def _colours(p):
+    p._last_pushed = None
+    return {r["state"]: (r["colour"], r["colour_source"])
+            for r in payload(p)["settings"]["room_light"]}
+
+
+def test_every_room_light_row_carries_a_colour_white_until_the_bridge_sets_one(env):
+    p, io, h, *_ = env
+    p.open()
+    assert _colours(p) == {s: ([1.0, 1.0, 1.0], "default") for s in ld.STATES}   # no doc yet
+    p.handle_input(h)
+    assert _colours(p) == {s: ([1.0, 1.0, 1.0], "default") for s in ld.STATES}
+
+
+def test_room_colour_edits_need_no_selection_and_are_one_undo_step(env):
+    p, io, h, *_ = env
+    p.open()
+    p.handle_input(h)
+    assert p._selected is None
+    n = len(p._undo)
+    p.dispatch_event("room-colour:offline:1.0000,0.1000,0.1000")
+    assert p._doc["room_colour"] == {"offline": [1.0, 0.1, 0.1]}
+    assert "room_light" not in p._doc                 # the colour is not the level
+    assert len(p._undo) == n + 1
+    cols = _colours(p)
+    assert cols["offline"] == ([1.0, 0.1, 0.1], "bridge")
+    assert cols["green"] == ([1.0, 1.0, 1.0], "default")
+    assert _rooms(p)["offline"][1] == "default"       # the level stays the default
+    p.dispatch_event("undo")
+    assert "room_colour" not in p._doc
+
+
+def test_room_colour_clear_is_one_undo_step_back_to_white(env):
+    p, io, h, *_ = env
+    p.open()
+    p.handle_input(h)
+    p.dispatch_event("room:red:0.2")
+    p.dispatch_event("room-colour:red:1,0,0")
+    n = len(p._undo)
+    p.dispatch_event("room-colour-clear:red")
+    assert "room_colour" not in p._doc and p._doc["room_light"] == {"red": 0.2}
+    assert len(p._undo) == n + 1
+    assert _colours(p)["red"] == ([1.0, 1.0, 1.0], "default")
+    p.dispatch_event("undo")
+    assert p._doc["room_colour"] == {"red": [1.0, 0.0, 0.0]}
+
+
+@pytest.mark.parametrize("action", [
+    "room-colour:red:abc", "room-colour:red:1,1", "room-colour:red:", "room-colour:red",
+    "room-colour:purple:1,1,1", "room-colour:", "room-colour-clear:purple",
+    "room-colour-clear:green"])
+def test_a_malformed_room_colour_event_changes_nothing(env, action):
+    p, io, h, *_ = env
+    p.open()
+    p.handle_input(h)
+    p.dispatch_event("room-colour:offline:1,0,0")
+    before, n = json.loads(json.dumps(p._doc)), len(p._undo)
+    assert p.dispatch_event(action) is True           # ours, and ignored
+    assert p._doc == before and len(p._undo) == n
+
+
+def test_room_colour_events_before_the_document_loads_are_swallowed(env):
+    p, io, h, *_ = env
+    p.open()
+    assert p._doc is None
+    assert p.dispatch_event("room-colour:red:1,0,0") is True
+    assert p.dispatch_event("room-colour-clear:red") is True
+    assert p._doc is None
+
+
+def test_the_open_settings_region_covers_a_row_s_open_colour_wheel(env):
+    p, io, h, *_ = env
+    p.open()
+    click(p, h, (900.0, 400.0))                       # closed: this is the 3D view
+    assert payload(p)["selected"] is not None
+    p.dispatch_event("deselect")
+    p.dispatch_event("settings-toggle")
+    click(p, h, (900.0, 400.0))                       # open: inside 360 x 420 CSS px
+    assert payload(p)["selected"] is None
+    click(p, h, (860.0, 400.0))                       # left of it: the 3D view again
+    assert payload(p)["selected"] is not None
+
+
 def test_with_the_dock_open_the_cog_sits_left_of_it(env):
     p, io, h, *_ = env
     p.open()

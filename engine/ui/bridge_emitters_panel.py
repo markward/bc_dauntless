@@ -39,10 +39,12 @@ BAR_CSS_W = 640            # the top-left .be-top block, CSS px (bridge_emitters
 BAR_CSS_H = 120            # bar + hint + hover/status; .be-top's max-height
 # Bridge Settings (Mark 2026-10-12): a cog at the bottom right of the free
 # view (left of the dock when it shows) opens a panel above it. Must match
-# .be-settings / .be-cog in bridge_emitters.css.
+# .be-settings / .be-cog in bridge_emitters.css. The open panel's region is
+# sized for a status row's open colour wheel (spec 2026-12-16): a click on
+# the wheel must never fall through to the 3D view.
 COG_CSS_PX = 48
-SETTINGS_CSS_W = 300
-SETTINGS_CSS_H = 280
+SETTINGS_CSS_W = 360
+SETTINGS_CSS_H = 420
 CLICK_SLOP_PX = 4.0
 DEFAULT_ROUGHNESS = 1.0    # spec §9.2 source C
 DEFAULT_METALNESS = 0.0
@@ -52,8 +54,9 @@ HINT = ("Hold Shift: fly · WASD · Q/E · scroll: speed · click: select · "
         "Alt+click: surface behind · materials layer over the object's texture")
 # Actions that are not document edits and need no loaded document.
 _VIEW_ACTIONS = ("state:", "preview-toggle", "tab:", "expand:", "deselect", "settings-toggle")
-# Bridge-level edits: no selection needed.
-_ROOM_PREFIXES = ("room:", "room-clear:")
+# Bridge-level edits: no selection needed. Matched on the whole head (the
+# text before the first ":"), since the four share a prefix.
+_ROOM_HEADS = ("room", "room-clear", "room-colour", "room-colour-clear")
 _EDIT_PREFIXES = ("material", "light", "finish", "emission-source:", "mod")
 # The status line while "Aim at next click" waits for its click.
 _AIM_PROMPT = "Click the point this light should shine at"
@@ -375,7 +378,8 @@ class BridgeEmittersPanel(Panel):
             return True
         if self._doc is None:
             return (action in ("save", "revert", "undo", "refresh")
-                    or action.startswith(_EDIT_PREFIXES + _ROOM_PREFIXES))
+                    or action.startswith(_EDIT_PREFIXES)
+                    or action.partition(":")[0] in _ROOM_HEADS)
         if action == "save":
             self._save()
         elif action == "refresh":
@@ -388,7 +392,7 @@ class BridgeEmittersPanel(Panel):
             if self._undo:
                 self._doc = self._undo.pop()
             self._after_change()
-        elif action.startswith(_ROOM_PREFIXES):
+        elif action.partition(":")[0] in _ROOM_HEADS:
             self._room_action(action)
             self._after_change()
         elif action.startswith(_EDIT_PREFIXES):
@@ -421,13 +425,19 @@ class BridgeEmittersPanel(Panel):
 
     def _room_action(self, action):
         """room:<state>:<level> / room-clear:<state> -- the bridge's room
-        light per state (Mark 2026-10-12), one undo step each."""
+        light per state (Mark 2026-10-12); room-colour:<state>:<r>,<g>,<b> /
+        room-colour-clear:<state> -- its colour (spec 2026-12-16). One undo
+        step each; a bad state or value changes nothing and adds none."""
         head, _, rest = action.partition(":")
+        state, _, raw = rest.partition(":")
         if head == "room":
-            state, _, raw = rest.partition(":")
             self._edit(lambda: editing.set_room_light(self._doc, state, raw))
-        else:
+        elif head == "room-clear":
             self._edit(lambda: editing.clear_room_light(self._doc, rest))
+        elif head == "room-colour":
+            self._edit(lambda: editing.set_room_colour(self._doc, state, raw))
+        elif head == "room-colour-clear":
+            self._edit(lambda: editing.clear_room_colour(self._doc, rest))
 
     def _over_settings(self, x, y, fb, dsf):
         """The cog, or the Bridge Settings panel when open: bottom right of
@@ -448,6 +458,11 @@ class BridgeEmittersPanel(Panel):
             if v is None:
                 v = bridge_lighting.ambient_scale_for_alert(behaviour.state_index(state))
             rows.append({"state": state, "value": float(v), "source": "default"})
+        for row in rows:               # the colour is independent of the level
+            rgb = (ld.room_colour(self._doc, row["state"])
+                   if self._doc is not None else None)
+            row["colour"] = list(rgb) if rgb is not None else [1.0, 1.0, 1.0]
+            row["colour_source"] = "bridge" if rgb is not None else "default"
         return {"open": self._settings_open,
                 "has_lights": bool(self._doc is not None and ld.has_lights(self._doc)),
                 "room_light": rows}
