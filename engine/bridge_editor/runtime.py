@@ -32,6 +32,10 @@ class BridgeRuntime:
         # The probe tints last pushed (spec 2026-12-16): white until a bridge
         # sets a room colour.
         self._probe_tints = _WHITE_TINTS
+        # The overhead shadow (strength, excluded meshes) last pushed for
+        # this attach (spec 2026-12-16-bridge-overhead-shadow §5.4); None
+        # until one is.
+        self._shadow = None
         self._frames = {}
         # The latest push()'s warnings, whoever made it (an editor edit,
         # attach, or tick's quality re-plan, spec 2026-10-17 §4.4): the
@@ -96,14 +100,17 @@ class BridgeRuntime:
 
     def _clear_io(self):
         """Everything a bridge leaves in the renderer that C++ never clears
-        itself: overrides, lights, glow, and the probe plan's glow captures
-        and layers."""
+        itself: overrides, lights, glow, the probe plan's glow captures and
+        layers, and the overhead shadow (last: a failure there must not
+        leave the old bridge's lights live)."""
         self._io.set_bridge_material_overrides(None, [])
         self._io.set_bridge_spots([])
         self._io.set_bridge_area_lights([])
         self._io.set_bridge_glow(None, [])
         self._io.set_bridge_glow_captures(None, [])
         self._io.set_bridge_probe_layers([], [])
+        self._shadow = None
+        self._io.set_bridge_shadow(None, ld.DEFAULT_SHADOW, [])
 
     def push(self, doc, matched=None):
         """Re-push overrides, the static spot and area-light lists (geometry +
@@ -192,6 +199,13 @@ class BridgeRuntime:
                 dev_mode.log_swallowed(
                     "bridge lighting area lights dropped", ld.BridgeLightingError(msg))
             self._push_live()
+            # Last, so a failure here costs only the shadow. The excluded
+            # set is part of the shadow maps' signature: the same pair again
+            # is not sent.
+            shadow = (ld.shadow_strength(doc), ld.shadow_excluded(doc, self._matched))
+            if shadow != self._shadow:
+                self._shadow = shadow
+                self._io.set_bridge_shadow(self._iid, shadow[0], shadow[1])
         except Exception as e:  # noqa: BLE001 - see docstring
             dev_mode.log_swallowed("bridge runtime push", e)
         self.last_warnings = warnings

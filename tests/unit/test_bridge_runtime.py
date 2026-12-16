@@ -1017,3 +1017,86 @@ def test_attach_resets_the_previous_bridges_tints(proj):
     io.calls.clear()
     rt.attach("B")
     assert last(io, "set_bridge_probe_tints") == ("set_bridge_probe_tints", (WHITE,) * 5)
+
+
+# ── Overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4): the
+# bridge's strength and its no_shadow objects ride with the rest of its data.
+
+def _shadow_calls(io):
+    return [c for c in io.calls if c[0] == "set_bridge_shadow"]
+
+
+def _shadow_doc():
+    d = ld.empty_doc("x")
+    d["shadow"] = 0.5
+    ld.object_entry(d, 3, "floor")["no_shadow"] = True
+    return d
+
+
+def test_attach_with_a_plain_doc_pushes_the_default_shadow_once(proj):
+    lw.save(ld.empty_doc("x"), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    assert [c for c in _shadow_calls(io) if c[1] is not None] == [
+        ("set_bridge_shadow", "iid", 1.0, [])]
+
+
+def test_the_same_shadow_is_pushed_once(proj):
+    lw.save(ld.empty_doc("x"), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    io.calls.clear()
+    rt.push(ld.empty_doc("x"))
+    assert _shadow_calls(io) == []
+    rt.push(_shadow_doc(), {"3:floor": 0})
+    rt.push(_shadow_doc(), {"3:floor": 0})
+    assert _shadow_calls(io) == [("set_bridge_shadow", "iid", 0.5, [0])]
+
+
+def test_a_shadow_strength_and_a_no_shadow_object_are_pushed(proj):
+    lw.save(_shadow_doc(), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    assert _shadow_calls(io)[-1] == ("set_bridge_shadow", "iid", 0.5, [0])
+
+
+def test_detach_clears_the_shadow(proj):
+    lw.save(_shadow_doc(), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    io.calls.clear()
+    rt.detach()
+    assert _shadow_calls(io) == [("set_bridge_shadow", None, ld.DEFAULT_SHADOW, [])]
+
+
+def test_attach_forgets_the_previous_bridges_shadow(proj):
+    """The same pair on a new attach is pushed again: the clear dropped it."""
+    lw.save(_shadow_doc(), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("A")
+    io.calls.clear()
+    rt.attach("B")
+    assert _shadow_calls(io) == [("set_bridge_shadow", None, ld.DEFAULT_SHADOW, []),
+                                 ("set_bridge_shadow", "B", 0.5, [0])]
+
+
+def test_a_raising_shadow_push_stops_nothing_else(proj):
+    class ShadowRaisesIO(FakeIO):
+        def set_bridge_shadow(self, *a):
+            raise RuntimeError("native boom")
+
+    d = ld.empty_doc("x")
+    _link(d, 3, "floor", {"roughness": 0.25})
+    lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
+    io = ShadowRaisesIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")       # must not raise
+    rt.push(_shadow_doc())  # must not raise
+    assert ("set_bridge_material_overrides", "iid", [(0, 0.25, -1.0)]) in io.calls
+    assert "set_bridge_spot_colours" in names(io)
+    rt.detach()            # must not raise
