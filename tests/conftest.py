@@ -1608,6 +1608,10 @@ def _reset_leakable_engine_globals_body():
         import _dauntless_host as _host
         _host.set_bridge_probe_origin((0.0, 0.0, 0.0))
         _host.set_bridge_probe_scales((1.0,) * 5)
+        _host.set_bridge_probe_tints(((1.0, 1.0, 1.0),) * 5)
+        # The overhead shadow's strength and excluded meshes live on the
+        # pass (a no-op while no pass exists).
+        _host.set_bridge_shadow(None, 1.0, [])
     except Exception:
         pass
     # Hull-hit smoke beam throttle (native since Stage 9+10 Task D5): keyed

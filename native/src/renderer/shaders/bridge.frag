@@ -66,6 +66,10 @@ uniform sampler2D u_ao_depth;     // unit 4: the pre-pass depth (window depth, r
 uniform mat4      u_ao_inv_proj;
 uniform vec2      u_ao_screen;    // the view's size in pixels (the AO may be smaller)
 uniform int       u_ao_on;
+// Overhead shadow, computed by the AO pass into its alpha
+// (spec 2026-12-16-bridge-overhead-shadow-design.md §5.3).
+uniform int       u_sky_on;
+uniform vec4      u_sky_params;   // strength, spread (tan), post share, bias
 uniform float     u_ao_direct;    // 0..1: detail AO (.g) on spot/area diffuse
 uniform float     u_ao_final;     // 0..1: detail AO applied after the diffuse ceiling
 uniform float     u_ao_main_direct; // 0..1: main AO (.b) on spot/area diffuse
@@ -227,23 +231,23 @@ float ao_view_z(vec2 uv) {
 // from a 4x4 tile, so a 4x4 average cancels it; each tap is weighted by how
 // close its depth is to this pixel's, so the average never mixes the AO of a
 // foreground silhouette with the surface behind it (a halo round officers).
-vec3 ao_term() {
-    if (u_ao_on == 0) return vec3(1.0);
+vec4 ao_term() {
+    if (u_ao_on == 0) return vec4(1.0);
     vec2 uvc = gl_FragCoord.xy / u_ao_screen;          // this fragment, 0..1
     vec2 tex = 1.0 / vec2(textureSize(u_ao, 0));      // one AO texel
     float zc = ao_view_z(uvc);                         // full-resolution depth
     float tol = 0.02 * abs(zc) + 0.25;   // depth tolerance grows with distance
     vec2 uv0 = uvc - 1.5 * tex;
-    vec3 sum = vec3(0.0);
+    vec4 sum = vec4(0.0);
     float wsum = 0.0;
     for (int y = 0; y < 4; ++y)
         for (int x = 0; x < 4; ++x) {
             vec2 uv = uv0 + vec2(x, y) * tex;
             float w = exp(-abs(ao_view_z(uv) - zc) / tol);
-            sum += texture(u_ao, uv).rgb * w;
+            sum += texture(u_ao, uv) * w;
             wsum += w;
         }
-    return wsum > 1e-4 ? sum / wsum : texture(u_ao, uvc).rgb;
+    return wsum > 1e-4 ? sum / wsum : texture(u_ao, uvc);
 }
 
 vec3 shading_normal() {
@@ -718,11 +722,17 @@ void main() {
     // past the diffuse ceiling, onto ALL diffuse (lights included): a bright
     // wall sits on the ceiling's knee, which flattens any darkening applied
     // before it. Neither moved: the whole AO (.r) as filtered.
-    vec3 ao_t = ao_term();
+    vec4 ao_t4 = ao_term();
+    vec3 ao_t = ao_t4.rgb;
     float ao = (u_ao_final > 0.0 || u_ao_main_final > 0.0)
              ? mix(ao_t.b, 1.0, u_ao_main_final) * mix(ao_t.g, 1.0, u_ao_final)
              : ao_t.r;
     float ao_post = mix(1.0, ao_t.b, u_ao_main_final) * mix(1.0, ao_t.g, u_ao_final);
+    // The overhead shadow, split before / after the diffuse ceiling.
+    float sky = u_sky_on != 0 ? (1.0 - ao_t4.a) * u_sky_params.x : 0.0;
+    if (u_debug_view == 12) { FragColor = vec4(vec3(1.0 - sky), 1.0); return; }
+    ao *= 1.0 - sky * (1.0 - u_sky_params.z);
+    ao_post *= 1.0 - sky * u_sky_params.z;
     // "AO Only" shows the baked occlusion too, where the PBR path applies it.
     if (u_debug_view == 3) {
         FragColor = vec4(vec3(ao * (u_pbr != 0 ? map_occlusion() : 1.0)), 1.0);

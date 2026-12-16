@@ -1,4 +1,6 @@
 """Pure document edits for the Bridge Editor (spec §13)."""
+import copy
+
 import pytest
 
 from engine.bridge_editor import editing as ed, lighting_doc as ld
@@ -171,6 +173,106 @@ def test_room_light_set_clamp_and_clear():
     for s in ("green", "red", "yellow"):
         ed.clear_room_light(d, s)
     assert "room_light" not in d                    # pruned when empty
+
+
+def test_room_colour_set_clamp_and_clear():
+    d = _doc()
+    assert ed.set_room_colour(d, "offline", "1,0.1,0.1") is True
+    assert ed.set_room_colour(d, "red", (2, -1, 0.5)) is True      # clamped 0-1
+    assert d["room_colour"] == {"offline": [1.0, 0.1, 0.1], "red": [1.0, 0.0, 0.5]}
+    assert ld.room_colour(d, "offline") == (1.0, 0.1, 0.1)
+    ld.validate(d)
+    ed.clear_room_colour(d, "offline")
+    assert d["room_colour"] == {"red": [1.0, 0.0, 0.5]}
+    ed.clear_room_colour(d, "red")
+    assert "room_colour" not in d                   # pruned when empty
+    ed.clear_room_colour(d, "red")                  # nothing to clear: no error
+    assert "room_colour" not in d
+
+
+@pytest.mark.parametrize("state, raw", [
+    ("red", "abc"), ("red", "1,1"), ("red", "1,1,1,1"), ("red", "1,x,1"),
+    ("red", "nan,1,1"), ("red", (1, 1)), ("red", None), ("red", 5),
+    ("blue", "1,1,1"),                              # not a state
+])
+def test_room_colour_refuses_a_bad_state_or_value(state, raw):
+    d = _doc()
+    assert ed.set_room_colour(d, state, raw) is False
+    assert "room_colour" not in d
+    ed.set_room_colour(d, "red", "0,1,0")
+    assert ed.set_room_colour(d, state, raw) is False
+    assert d["room_colour"] == {"red": [0.0, 1.0, 0.0]}
+
+
+# ── overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4) ───────────
+
+def test_shadow_strength_set_clamp_and_clear():
+    d = _doc()
+    assert ed.set_shadow_strength(d, "0.5") is True
+    assert d["shadow"] == 0.5 and ld.shadow_strength(d) == 0.5
+    assert ed.set_shadow_strength(d, 0) is True
+    assert d["shadow"] == 0.0
+    assert ed.set_shadow_strength(d, "9") is True       # clamped 0-2
+    assert d["shadow"] == 2.0
+    assert ed.set_shadow_strength(d, "-3") is True
+    assert d["shadow"] == 0.0
+    ld.validate(d)
+    ed.clear_shadow_strength(d)
+    assert "shadow" not in d
+    ed.clear_shadow_strength(d)                         # nothing to clear: no error
+    assert "shadow" not in d
+
+
+def test_shadow_strength_at_the_default_stores_no_key():
+    d = _doc()
+    start = copy.deepcopy(d)
+    assert ed.set_shadow_strength(d, "1") is True
+    assert d == start                                   # never stores the default
+    ed.set_shadow_strength(d, "0.25")
+    assert ed.set_shadow_strength(d, 1.0) is True
+    assert d == start
+
+
+@pytest.mark.parametrize("raw", ["abc", "", None, "nan", "inf", [1]])
+def test_shadow_strength_refuses_a_value_that_is_not_a_number(raw):
+    d = _doc()
+    start = copy.deepcopy(d)
+    assert ed.set_shadow_strength(d, raw) is False
+    assert d == start
+    ed.set_shadow_strength(d, "0.5")
+    assert ed.set_shadow_strength(d, raw) is False
+    assert d["shadow"] == 0.5
+
+
+def test_no_shadow_on_then_off_returns_the_doc_to_its_start():
+    d = ld.empty_doc("x")
+    start = copy.deepcopy(d)
+    ed.set_no_shadow(d, 7, "chair", True)               # creates the entry
+    assert d["objects"]["7:chair"] == {"block": 7, "name": "chair", "no_shadow": True}
+    ld.validate(d)
+    ed.set_no_shadow(d, 7, "chair", True)               # on twice: still one key
+    assert d["objects"]["7:chair"] == {"block": 7, "name": "chair", "no_shadow": True}
+    ed.set_no_shadow(d, 7, "chair", False)
+    assert d == start                                   # the emptied entry is pruned
+    ed.set_no_shadow(d, 7, "chair", False)              # off with no entry: no error
+    assert d == start
+
+
+def test_no_shadow_off_keeps_an_entry_that_has_a_material_or_lights():
+    d = _doc()
+    ed.new_material(d, 1, "a")
+    ed.add_light(d, 2, "b", (0, 0, 0), (0, 0, -1))
+    start = copy.deepcopy(d)
+    ed.set_no_shadow(d, 1, "a", True)
+    ed.set_no_shadow(d, 2, "b", True)
+    assert d["objects"]["1:a"]["no_shadow"] is True
+    assert d["objects"]["2:b"]["no_shadow"] is True
+    ld.validate(d)
+    ed.set_no_shadow(d, 1, "a", False)
+    ed.set_no_shadow(d, 2, "b", False)
+    assert d == start
+    assert d["objects"]["1:a"]["material"] == "material 1"
+    assert len(d["objects"]["2:b"]["lights"]) == 1
 
 
 # ── strips and panels (spec §16.4) ──────────────────────────────────────────

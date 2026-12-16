@@ -90,6 +90,7 @@ add_executable(renderer_tests
     bridge_pbr_test.cc
     bridge_light_cull_test.cc
     bridge_ao_test.cc
+    bridge_sky_shadow_test.cc
     bridge_highlight_test.cc
     bridge_pbr_frame_test.cc
     bridge_blend_test.cc

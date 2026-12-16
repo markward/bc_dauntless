@@ -176,6 +176,51 @@ def test_host_io_pbr_wrappers_degrade_headless(monkeypatch):
     host_io.set_bridge_pbr_enabled(False)
 
 
+# Overhead shadow (spec 2026-12-16-bridge-overhead-shadow-design.md §5.4):
+# per-bridge strength and the meshes that cast no shadow. Production data,
+# NOT developer-gated; None or a stale id clears; never raises.
+
+def test_shadow_binding_exists(host_module):
+    assert hasattr(host_module, "set_bridge_shadow")
+
+
+def test_shadow_with_none_or_a_stale_id_never_raises(host_module):
+    host_module.set_bridge_shadow(None, 1.0, [])
+    host_module.set_bridge_shadow(host_module.InstanceId(), 0.5, [0, 3])
+    host_module.set_bridge_shadow("not an id", 0.5, [0])
+
+
+def test_shadow_on_a_live_bridge_never_raises(dbridge):
+    h, iid = dbridge
+    h.set_bridge_shadow(iid, 0.5, [0, 3])
+    h.set_bridge_shadow(iid, 1.0, [999999, -1])       # stale mesh indices
+    h.set_bridge_shadow(iid, float("nan"), [])
+    h.set_bridge_shadow(iid, float("inf"), [])
+    h.set_bridge_shadow(h.InstanceId(), 1.0, [0])         # stale id: clears
+    h.set_bridge_shadow(None, 1.0, [])
+    h.frame()                                            # the posts land
+
+
+def test_host_io_shadow_wrapper_forwards_plain_values(monkeypatch):
+    calls = []
+
+    class FakeHost:
+        @staticmethod
+        def set_bridge_shadow(iid, strength, excluded):
+            calls.append((iid, strength, excluded))
+
+    monkeypatch.setattr(host_io, "_h", FakeHost)
+    assert host_io.set_bridge_shadow("iid", 1, (3, 1)) is None
+    assert calls == [("iid", 1.0, [3, 1])]
+    assert isinstance(calls[0][1], float)
+
+
+def test_host_io_shadow_wrapper_degrades_headless(monkeypatch):
+    monkeypatch.setattr(host_io, "_h", None)
+    host_io.set_bridge_shadow(None, 1.0, [])
+    host_io.set_bridge_shadow(0, 0.5, [0])
+
+
 # Bridge reflection probes (plan 2026-10-09-bridge-pbr Task 6): production,
 # NOT developer-gated; no-ops before init (the values are stashed and applied
 # when the pass is created).
@@ -199,6 +244,7 @@ def restored_probe_stash(h):
     finally:
         h.set_bridge_probe_origin(before["origin"])
         h.set_bridge_probe_scales(before["scales"])
+        h.set_bridge_probe_tints(before["tints"])
         if h.bridge_probe_stash()["capture_pending"] and not before["capture_pending"]:
             os.environ["OPEN_STBC_HOST_HEADLESS"] = "1"
             try:
@@ -338,6 +384,7 @@ def test_probe_stash_is_at_defaults(host_module):
     st = host_module.bridge_probe_stash()
     assert st["origin"] == pytest.approx(_PROBE_STASH_DEFAULTS["origin"])
     assert st["scales"] == pytest.approx(_PROBE_STASH_DEFAULTS["scales"])
+    assert [tuple(t) for t in st["tints"]] == [(1.0, 1.0, 1.0)] * 5
     assert st["capture_pending"] is False
 
 
@@ -830,6 +877,61 @@ def test_probe_signatures_move_with_red_captures(probe_stash_guard, dbridge):
 def test_probe_scales_must_be_five_values(host_module):
     with pytest.raises(ValueError):
         host_module.set_bridge_probe_scales([1.0, 1.0])
+
+
+# Ambient colour per status (spec 2026-12-16-bridge-ambient-colour): the tint
+# twins of set_bridge_ambient_scale / set_bridge_probe_scales.
+_WHITE5 = ((1.0, 1.0, 1.0),) * 5
+
+
+def test_probe_tints_must_be_five_triples(host_module):
+    with pytest.raises(ValueError):
+        host_module.set_bridge_probe_tints([(1.0, 1.0, 1.0)] * 4)
+
+
+def test_probe_tints_are_stashed_and_default_white(probe_stash_guard, host_module):
+    h = host_module
+    assert [tuple(t) for t in h.bridge_probe_stash()["tints"]] == [
+        pytest.approx(t) for t in _WHITE5]
+    tints = [(1.0, 1.0, 1.0)] * 3 + [(1.0, 0.1, 0.1), (1.0, 1.0, 1.0)]
+    h.set_bridge_probe_tints(tints)
+    got = h.bridge_probe_stash()["tints"]
+    assert tuple(got[3]) == pytest.approx((1.0, 0.1, 0.1))
+    assert tuple(got[0]) == pytest.approx((1.0, 1.0, 1.0))
+
+
+def test_ambient_tint_is_accepted_before_init(host_module):
+    host_module.set_bridge_ambient_tint(1.0, 0.0, 0.0)
+    host_module.set_bridge_ambient_tint(1.0, 1.0, 1.0)
+
+
+def test_ambient_tint_reaches_the_pass_and_resets_white(probe_stash_guard, dbridge):
+    h, _iid = dbridge
+    assert h.bridge_probe_state()["alert_ambient_tint"] == pytest.approx((1.0, 1.0, 1.0))
+    h.set_bridge_ambient_tint(1.0, 0.0, 0.0)
+    assert h.bridge_probe_state()["alert_ambient_tint"] == pytest.approx((1.0, 0.0, 0.0))
+    h.set_bridge_probe_tints([(0.5, 0.5, 1.0)] + [(1.0, 1.0, 1.0)] * 4)
+    assert tuple(h.bridge_probe_state()["tints"][0]) == pytest.approx((0.5, 0.5, 1.0))
+    h.set_bridge_ambient_tint(1.0, 1.0, 1.0)
+
+
+def test_python_tint_wrappers_forward_and_degrade(monkeypatch):
+    from engine import host_io, renderer
+    calls = []
+
+    class FakeHost:
+        @staticmethod
+        def set_bridge_probe_tints(t): calls.append(("tints", t))
+        @staticmethod
+        def set_bridge_ambient_tint(r, g, b): calls.append(("tint", r, g, b))
+
+    monkeypatch.setattr(host_io, "_h", FakeHost)
+    monkeypatch.setattr(renderer, "_h", FakeHost)
+    host_io.set_bridge_probe_tints([(1, 0, 0)] * 5)
+    renderer.set_bridge_ambient_tint((1, 0.5, 0))
+    assert calls == [("tints", [(1.0, 0.0, 0.0)] * 5), ("tint", 1.0, 0.5, 0.0)]
+    monkeypatch.setattr(host_io, "_h", None)
+    host_io.set_bridge_probe_tints([(1, 0, 0)] * 5)   # no-op headless
 
 
 def test_glow_captures_never_raise(host_module):

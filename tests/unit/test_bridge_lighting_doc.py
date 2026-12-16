@@ -438,6 +438,126 @@ def test_room_light_is_the_bridges_own_else_off_when_it_has_lights_else_default(
     assert ld.room_light(e, "red") == 0.5 and ld.room_light(e, "green") is None
 
 
+# ── room colour (spec 2026-12-16: a colour per status for the ambient) ──────
+
+def test_room_colour_validates_and_reads_per_state():
+    d = full_doc()
+    assert ld.room_colour(d, "offline") is None          # no key: still valid
+    ld.validate(d)
+    d["room_colour"] = {"offline": [1, 0.1, 0.1]}
+    ld.validate(d)
+    assert ld.room_colour(d, "offline") == (1.0, 0.1, 0.1)
+    assert ld.room_colour(d, "green") is None
+
+
+@pytest.mark.parametrize("bad, frag", [
+    ({"purple": [1, 1, 1]}, "purple"),
+    ({"red": [1, 1]}, "red"),
+    ({"red": [1, 1, 2]}, "red"),
+    ({"red": [1, -0.5, 1]}, "red"),
+    ({"red": ["a", 1, 1]}, "red"),
+    ({"red": [True, 1, 1]}, "red"),
+    ({"red": "1,1,1"}, "red"),
+    ([], "room_colour"),
+])
+def test_room_colour_rejects_a_malformed_entry(bad, frag):
+    d = full_doc()
+    d["room_colour"] = bad
+    with pytest.raises(ld.BridgeLightingError, match=frag):
+        ld.validate(d)
+
+
+def test_room_colour_round_trips_through_the_writer(tmp_path):
+    from engine.bridge_editor import lighting_writer as lw
+    d = full_doc()
+    d["room_light"] = {"offline": 0.4}
+    d["room_colour"] = {"offline": [1.0, 0.1, 0.1], "red": [0.90000004, 0.0, 0.25]}
+    path = tmp_path / "bridge.json"
+    lw.save(d, path)
+    text = path.read_text(encoding="utf-8")
+    again = ld.validate(json.loads(text))
+    assert ld.room_colour(again, "offline") == (1.0, 0.1, 0.1)
+    assert ld.room_colour(again, "red") == (0.9, 0.0, 0.25)
+    assert ld.room_colour(again, "green") is None
+    assert ld.room_light(again, "offline") == 0.4
+    lw.save(again, path)
+    assert path.read_text(encoding="utf-8") == text      # stable under load -> save
+
+
+# ── overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4) ───────────
+
+def test_a_doc_without_shadow_keys_is_valid_full_strength_nothing_excluded():
+    d = full_doc()
+    ld.validate(d)
+    assert ld.DEFAULT_SHADOW == 1.0
+    assert ld.shadow_strength(d) == 1.0
+    assert ld.shadow_excluded(d, {k: i for i, k in enumerate(d["objects"])}) == []
+
+
+@pytest.mark.parametrize("value", [0, 0.5, 2])
+def test_shadow_strength_validates_and_reads(value):
+    d = full_doc()
+    d["shadow"] = value
+    ld.validate(d)
+    got = ld.shadow_strength(d)
+    assert got == float(value) and isinstance(got, float)
+
+
+@pytest.mark.parametrize("bad", [-0.1, 2.1, "1", True, None, [1], float("nan")])
+def test_shadow_strength_rejects_a_bad_value(bad):
+    d = full_doc()
+    d["shadow"] = bad
+    with pytest.raises(ld.BridgeLightingError, match=r"\$\.shadow"):
+        ld.validate(d)
+
+
+def test_no_shadow_is_valid_only_as_true():
+    d = full_doc()
+    key = next(iter(d["objects"]))
+    d["objects"][key]["no_shadow"] = True
+    ld.validate(d)
+
+
+@pytest.mark.parametrize("bad", [False, 1, 0, "true", None])
+def test_no_shadow_rejects_anything_but_true(bad):
+    d = full_doc()
+    key = next(iter(d["objects"]))
+    d["objects"][key]["no_shadow"] = bad
+    with pytest.raises(ld.BridgeLightingError, match="no_shadow"):
+        ld.validate(d)
+
+
+def test_shadow_excluded_is_the_sorted_meshes_of_matched_no_shadow_objects():
+    d = ld.empty_doc("x")
+    for block, name, flag in ((1, "a", True), (2, "b", True), (3, "c", False),
+                              (4, "d", True)):
+        o = ld.object_entry(d, block, name)
+        if flag:
+            o["no_shadow"] = True
+    ld.validate(d)
+    # The map match_shapes builds: {"<block>:<name>": mesh index}. "4:d" did
+    # not match a shape, so it is skipped; "3:c" casts.
+    matched = {"1:a": 9, "2:b": 4, "3:c": 7}
+    assert ld.shadow_excluded(d, matched) == [4, 9]
+    assert ld.shadow_excluded(d, {}) == []
+
+
+def test_shadow_keys_round_trip_through_the_writer(tmp_path):
+    from engine.bridge_editor import lighting_writer as lw
+    d = full_doc()
+    key = next(iter(d["objects"]))
+    d["shadow"] = 0.5
+    d["objects"][key]["no_shadow"] = True
+    path = tmp_path / "bridge.json"
+    lw.save(d, path)
+    text = path.read_text(encoding="utf-8")
+    again = ld.validate(json.loads(text))
+    assert ld.shadow_strength(again) == 0.5
+    assert again["objects"][key]["no_shadow"] is True
+    lw.save(again, path)
+    assert path.read_text(encoding="utf-8") == text      # stable under load -> save
+
+
 # ── format 4: lights with size (spec §16.1) ─────────────────────────────────
 
 def _with_lights(lights):

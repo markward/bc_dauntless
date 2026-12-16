@@ -88,7 +88,9 @@ _OPTIONAL_BINDINGS = frozenset({
     "set_cursor_shape",
     "ray_trace_mesh_pick", "model_identity", "set_bridge_highlight",
     "set_bridge_material_overrides", "set_bridge_pbr_enabled",
+    "set_bridge_shadow",
     "set_bridge_probe_origin", "set_bridge_probe_scales",
+    "set_bridge_probe_tints",
     "request_bridge_probe_capture",
     "set_bridge_spots", "set_bridge_alert_level",
     "set_bridge_spot_colours", "set_bridge_glow",
@@ -627,6 +629,16 @@ def set_bridge_material_overrides(instance_id, overrides) -> None:
         fn(instance_id, [(int(m), float(r), float(mt)) for m, r, mt in overrides])
 
 
+def set_bridge_shadow(instance_id, strength, excluded) -> None:
+    """The bridge's overhead shadow (production data, applied without
+    --developer): `strength` 0..2 (0 = off), `excluded` the mesh indices of
+    the instance's model that cast no shadow (the indices model_identity
+    reports). None or a stale id clears. No-op headless."""
+    fn = getattr(_h, "set_bridge_shadow", None) if _h is not None else None
+    if fn is not None:
+        fn(instance_id, float(strength), [int(m) for m in excluded])
+
+
 def set_bridge_pbr_enabled(on) -> None:
     """Developer-only A/B switch for bridge PBR (default on). No-op headless
     and without --developer."""
@@ -677,6 +689,15 @@ def set_bridge_probe_scales(scales) -> None:
     fn = getattr(_h, "set_bridge_probe_scales", None) if _h is not None else None
     if fn is not None:
         fn([float(v) for v in scales])
+
+
+def set_bridge_probe_tints(tints) -> None:
+    """Ambient colours (r, g, b) the five state reflection probes (green,
+    yellow, red, offline, special) are captured with, beside their scales;
+    white = none. Takes effect at the next capture. No-op headless."""
+    fn = getattr(_h, "set_bridge_probe_tints", None) if _h is not None else None
+    if fn is not None:
+        fn([(float(r), float(g), float(b)) for r, g, b in tints])
 
 
 def set_bridge_probe_layers(states, identities) -> None:

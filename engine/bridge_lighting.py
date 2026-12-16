@@ -47,18 +47,40 @@ def bridge_ambient_scale(player, preview=None, room=None) -> float:
     player's (green with no player). The default is the per-state scale
     above (player_bridge_ambient_scale's rules)."""
     if room is not None:
-        if preview is not None:
-            level = preview
-        elif player is None:
-            level = GREEN
-        else:
-            level = bridge_state_of(player, default=None)
+        level = _room_state(player, preview)
         own = room(level) if level is not None else None
         if own is not None:
             return float(own)
     if preview is not None:
         return ambient_scale_for_alert(preview)
     return player_bridge_ambient_scale(player)
+
+
+_WHITE = (1.0, 1.0, 1.0)
+
+
+def bridge_ambient_tint(player, preview=None, tint=None) -> tuple:
+    """The bridge view's room-light colour (spec 2026-12-16): `tint(level)`
+    is the bridge's own (r, g, b) for a state (BridgeRuntime.ambient_tint;
+    None = no colour), taken for the same state bridge_ambient_scale picks.
+    White with no bridge data, no colour, or a state that can't be read."""
+    if tint is None:
+        return _WHITE
+    level = _room_state(player, preview)
+    own = tint(level) if level is not None else None
+    if own is None:
+        return _WHITE
+    return (float(own[0]), float(own[1]), float(own[2]))
+
+
+def _room_state(player, preview):
+    """The state whose room light shows: the editor's preview, else green
+    with no player, else the player's (None when its alert can't be read)."""
+    if preview is not None:
+        return preview
+    if player is None:
+        return GREEN
+    return bridge_state_of(player, default=None)
 
 
 def bridge_state_of(player, default=GREEN):

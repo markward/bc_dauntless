@@ -961,6 +961,91 @@ def test_clicks_on_the_cog_or_the_open_settings_do_not_pick(env):
     assert payload(p)["selected"] is None
 
 
+# ── Room colour per status (spec 2026-12-16-bridge-ambient-colour) ──────────
+
+def _colours(p):
+    p._last_pushed = None
+    return {r["state"]: (r["colour"], r["colour_source"])
+            for r in payload(p)["settings"]["room_light"]}
+
+
+def test_every_room_light_row_carries_a_colour_white_until_the_bridge_sets_one(env):
+    p, io, h, *_ = env
+    p.open()
+    assert _colours(p) == {s: ([1.0, 1.0, 1.0], "default") for s in ld.STATES}   # no doc yet
+    p.handle_input(h)
+    assert _colours(p) == {s: ([1.0, 1.0, 1.0], "default") for s in ld.STATES}
+
+
+def test_room_colour_edits_need_no_selection_and_are_one_undo_step(env):
+    p, io, h, *_ = env
+    p.open()
+    p.handle_input(h)
+    assert p._selected is None
+    n = len(p._undo)
+    p.dispatch_event("room-colour:offline:1.0000,0.1000,0.1000")
+    assert p._doc["room_colour"] == {"offline": [1.0, 0.1, 0.1]}
+    assert "room_light" not in p._doc                 # the colour is not the level
+    assert len(p._undo) == n + 1
+    cols = _colours(p)
+    assert cols["offline"] == ([1.0, 0.1, 0.1], "bridge")
+    assert cols["green"] == ([1.0, 1.0, 1.0], "default")
+    assert _rooms(p)["offline"][1] == "default"       # the level stays the default
+    p.dispatch_event("undo")
+    assert "room_colour" not in p._doc
+
+
+def test_room_colour_clear_is_one_undo_step_back_to_white(env):
+    p, io, h, *_ = env
+    p.open()
+    p.handle_input(h)
+    p.dispatch_event("room:red:0.2")
+    p.dispatch_event("room-colour:red:1,0,0")
+    n = len(p._undo)
+    p.dispatch_event("room-colour-clear:red")
+    assert "room_colour" not in p._doc and p._doc["room_light"] == {"red": 0.2}
+    assert len(p._undo) == n + 1
+    assert _colours(p)["red"] == ([1.0, 1.0, 1.0], "default")
+    p.dispatch_event("undo")
+    assert p._doc["room_colour"] == {"red": [1.0, 0.0, 0.0]}
+
+
+@pytest.mark.parametrize("action", [
+    "room-colour:red:abc", "room-colour:red:1,1", "room-colour:red:", "room-colour:red",
+    "room-colour:purple:1,1,1", "room-colour:", "room-colour-clear:purple",
+    "room-colour-clear:green"])
+def test_a_malformed_room_colour_event_changes_nothing(env, action):
+    p, io, h, *_ = env
+    p.open()
+    p.handle_input(h)
+    p.dispatch_event("room-colour:offline:1,0,0")
+    before, n = json.loads(json.dumps(p._doc)), len(p._undo)
+    assert p.dispatch_event(action) is True           # ours, and ignored
+    assert p._doc == before and len(p._undo) == n
+
+
+def test_room_colour_events_before_the_document_loads_are_swallowed(env):
+    p, io, h, *_ = env
+    p.open()
+    assert p._doc is None
+    assert p.dispatch_event("room-colour:red:1,0,0") is True
+    assert p.dispatch_event("room-colour-clear:red") is True
+    assert p._doc is None
+
+
+def test_the_open_settings_region_covers_a_row_s_open_colour_wheel(env):
+    p, io, h, *_ = env
+    p.open()
+    click(p, h, (900.0, 400.0))                       # closed: this is the 3D view
+    assert payload(p)["selected"] is not None
+    p.dispatch_event("deselect")
+    p.dispatch_event("settings-toggle")
+    click(p, h, (900.0, 400.0))                       # open: inside 360 x 420 CSS px
+    assert payload(p)["selected"] is None
+    click(p, h, (860.0, 400.0))                       # left of it: the 3D view again
+    assert payload(p)["selected"] is not None
+
+
 def test_with_the_dock_open_the_cog_sits_left_of_it(env):
     p, io, h, *_ = env
     p.open()
@@ -1440,3 +1525,151 @@ def test_the_bar_width_matches_the_stylesheet():
            / "native/assets/ui-cef/css/bridge_emitters.css").read_text()
     m = _re.search(r"\.be-top\s*\{[^}]*max-width:\s*(\d+)px", css)
     assert m and int(m.group(1)) == bep.BAR_CSS_W
+
+
+# ── Overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4) ───────────
+
+def _shadow(p):
+    p._last_pushed = None
+    st = payload(p)["settings"]
+    return st["shadow"], st["shadow_set"]
+
+
+def _attached(env_rt):
+    p, io, h, *_, rt = env_rt
+    p.open()
+    p.handle_input(h)                                 # attaches the bridge's document
+    return p, h, rt
+
+
+def test_the_settings_payload_carries_the_shadow_strength_default_until_set(env_rt):
+    p, io, h, *_ = env_rt
+    p.open()
+    assert _shadow(p) == (ld.DEFAULT_SHADOW, False)   # no doc yet
+    p.handle_input(h)
+    assert _shadow(p) == (ld.DEFAULT_SHADOW, False)
+
+
+def test_shadow_strength_needs_no_selection_pushes_and_is_one_undo_step(env_rt):
+    p, h, rt = _attached(env_rt)
+    assert p._selected is None
+    n, pushes = len(p._undo), len(rt.pushes)
+    assert p.dispatch_event("shadow:0.4") is True
+    assert p._doc["shadow"] == 0.4 and len(p._undo) == n + 1
+    assert len(rt.pushes) == pushes + 1
+    assert json.loads(rt.pushes[-1][0])["shadow"] == 0.4
+    assert _shadow(p) == (0.4, True)
+    p.dispatch_event("undo")
+    assert "shadow" not in p._doc and _shadow(p) == (ld.DEFAULT_SHADOW, False)
+
+
+def test_shadow_strength_takes_both_ends_of_its_range(env_rt):
+    p, h, rt = _attached(env_rt)
+    p.dispatch_event("shadow:0")
+    assert p._doc["shadow"] == 0.0
+    p.dispatch_event(f"shadow:{ld.MAX_SHADOW}")
+    assert p._doc["shadow"] == ld.MAX_SHADOW
+
+
+def test_the_default_shadow_strength_is_not_stored(env_rt):
+    p, h, rt = _attached(env_rt)
+    p.dispatch_event("shadow:0.4")
+    p.dispatch_event(f"shadow:{ld.DEFAULT_SHADOW}")
+    assert "shadow" not in p._doc and _shadow(p) == (ld.DEFAULT_SHADOW, False)
+
+
+def test_shadow_clear_is_one_undo_step_back_to_the_default(env_rt):
+    p, h, rt = _attached(env_rt)
+    p.dispatch_event("shadow:1.5")
+    n, pushes = len(p._undo), len(rt.pushes)
+    assert p.dispatch_event("shadow-clear") is True
+    assert "shadow" not in p._doc and len(p._undo) == n + 1
+    assert len(rt.pushes) == pushes + 1 and "shadow" not in json.loads(rt.pushes[-1][0])
+    p.dispatch_event("undo")
+    assert p._doc["shadow"] == 1.5
+
+
+@pytest.mark.parametrize("action", [
+    "shadow:abc", "shadow:9", "shadow:-0.5", "shadow:2.01", "shadow:nan", "shadow:inf",
+    "shadow:", "shadow", "no-shadow:x", "no-shadow:", "no-shadow", "no-shadow:2",
+    "no-shadow:1", "no-shadow:0"])
+def test_a_bad_shadow_event_or_one_with_nothing_selected_changes_nothing(env_rt, action):
+    p, h, rt = _attached(env_rt)
+    p.dispatch_event("shadow:0.4")
+    assert p._selected is None
+    before, n = json.loads(json.dumps(p._doc)), len(p._undo)
+    assert p.dispatch_event(action) is True           # ours, and ignored
+    assert p._doc == before and len(p._undo) == n
+
+
+@pytest.mark.parametrize("action", ["no-shadow:x", "no-shadow:", "no-shadow", "no-shadow:2"])
+def test_a_malformed_no_shadow_event_changes_nothing_with_a_selection(env_rt, action):
+    p, h, rt = _sel(env_rt)
+    p.dispatch_event("no-shadow:1")
+    before, n = json.loads(json.dumps(p._doc)), len(p._undo)
+    assert p.dispatch_event(action) is True
+    assert p._doc == before and len(p._undo) == n
+
+
+def test_shadow_events_before_the_document_loads_are_swallowed(env_rt):
+    p, io, h, *_ = env_rt
+    p.open()
+    assert p._doc is None
+    for action in ("shadow:0.4", "shadow-clear", "no-shadow:1"):
+        assert p.dispatch_event(action) is True
+    assert p._doc is None
+
+
+def _no_shadow(p):
+    p._last_pushed = None
+    return payload(p)["selected"]["no_shadow"]
+
+
+def test_no_shadow_marks_the_selected_object_pushes_and_is_one_undo_step(env_rt):
+    p, h, rt = _sel(env_rt)
+    assert _no_shadow(p) is False and "7:redalertpanel" not in p._doc["objects"]
+    n, pushes = len(p._undo), len(rt.pushes)
+    assert p.dispatch_event("no-shadow:1") is True
+    assert p._doc["objects"]["7:redalertpanel"]["no_shadow"] is True
+    assert len(p._undo) == n + 1 and len(rt.pushes) == pushes + 1
+    assert _no_shadow(p) is True
+    p.dispatch_event("undo")
+    assert "7:redalertpanel" not in p._doc["objects"] and _no_shadow(p) is False
+
+
+def test_no_shadow_on_an_unlisted_object_reaches_the_runtime_matched(env_rt):
+    """The runtime turns `no_shadow` into mesh indices through `matched`: a
+    newly made object entry must be in the map pushed with that edit."""
+    p, h, rt = _sel(env_rt)
+    assert "7:redalertpanel" not in rt.pushes[-1][1]
+    p.dispatch_event("no-shadow:1")
+    doc, matched = rt.pushes[-1]
+    assert matched == {"7:redalertpanel": 1}
+    assert ld.shadow_excluded(json.loads(doc), matched) == [1]
+
+
+def test_unticking_no_shadow_returns_the_document_to_its_old_shape(env_rt):
+    p, h, rt = _sel(env_rt)
+    before = json.loads(json.dumps(p._doc))
+    p.dispatch_event("no-shadow:1")
+    n = len(p._undo)
+    p.dispatch_event("no-shadow:0")
+    assert p._doc == before and len(p._undo) == n + 1
+    assert rt.pushes[-1][1] == {}
+    p.dispatch_event("no-shadow:0")                   # already off: no step
+    assert len(p._undo) == n + 1
+
+
+def test_no_shadow_keeps_the_objects_lights_and_saves_valid(env_rt):
+    p, h, rt = _sel(env_rt)
+    p.dispatch_event("light-add")
+    p.dispatch_event("no-shadow:1")
+    p.dispatch_event("shadow:0.4")
+    p.dispatch_event("no-shadow:0")
+    assert len(p._doc["objects"]["7:redalertpanel"]["lights"]) == 1
+    p.dispatch_event("no-shadow:1")
+    assert p._doc["shadow"] == 0.4
+    assert p._doc["objects"]["7:redalertpanel"]["no_shadow"] is True
+    p.dispatch_event("save")
+    assert p._status.startswith("Saved")
+    assert ld.load(HASH, INFO["source"]).doc == p._doc

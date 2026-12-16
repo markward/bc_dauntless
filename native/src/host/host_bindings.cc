@@ -468,6 +468,9 @@ renderer::Lighting& g_bridge_lighting = g_settings.bridge_lighting;
 // viewscreen shows another ship's room, whose lighting must not follow our
 // alert level.
 float& g_bridge_ambient_scale = g_settings.bridge.alert_ambient_scale;
+// The colour twin of g_bridge_ambient_scale (white = none): the bridge's own
+// ambient colour for the shown status. Same lifetime and reset.
+glm::vec3& g_bridge_ambient_tint = g_settings.bridge.alert_ambient_tint;
 // Player alert level (0 green, 1 yellow, 2 red) choosing the bridge's
 // emissive sibling-map variant (BridgePass::set_alert_level). Per-frame
 // state like g_bridge_ambient_scale: pushed every frame by host_loop, reset
@@ -501,9 +504,21 @@ dauntless::BridgeHighlight g_bridge_highlight;
 struct BridgeProbeSettings {
     glm::vec3 origin{0.0f};
     std::array<float, renderer::kBridgeStates> scales{1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<glm::vec3, renderer::kBridgeStates> tints{
+        glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f},
+        glm::vec3{1.0f}};
     bool capture_pending = false;
 };
 BridgeProbeSettings g_bridge_probe;
+// The stashed probe tints as a tuple of (r, g, b) tuples (test snapshots).
+py::tuple bridge_probe_tints_tuple() {
+    py::tuple out(renderer::kBridgeStates);
+    for (int i = 0; i < renderer::kBridgeStates; ++i) {
+        const glm::vec3 t = g_bridge_probe.tints[static_cast<std::size_t>(i)];
+        out[static_cast<std::size_t>(i)] = py::make_tuple(t.x, t.y, t.z);
+    }
+    return out;
+}
 std::vector<renderer::Backdrop> g_backdrops;
 bool& g_sky_dirty = g_render_ctx.sky_dirty;   // cubemap needs (re)baking (render-owned)
 bool& g_sky_last_procedural = g_render_ctx.sky_last_procedural;
@@ -1437,6 +1452,7 @@ void reset_frame_state() {
     g_lighting = renderer::Lighting{};
     g_bridge_lighting = renderer::Lighting{};
     g_bridge_ambient_scale = 1.0f;
+    g_bridge_ambient_tint = glm::vec3(1.0f);
     g_bridge_alert_level = 0;
     g_bridge_quality = renderer::kDefaultBridgeQuality;
     g_bridge_pass_enabled = false;
@@ -1707,9 +1723,11 @@ void init(int width, int height, const std::string& title) {
                                  g_bridge_highlight.selected,
                                  g_bridge_highlight.hover);
     g_bridge_pass->set_alert_ambient_scale(g_bridge_ambient_scale);
+    g_bridge_pass->set_alert_ambient_tint(g_bridge_ambient_tint);
     g_bridge_pass->set_alert_level(g_bridge_alert_level);
     g_bridge_pass->set_probe_origin(g_bridge_probe.origin);
     g_bridge_pass->set_probe_scales(g_bridge_probe.scales);
+    g_bridge_pass->set_probe_tints(g_bridge_probe.tints);
     if (g_bridge_probe.capture_pending) g_bridge_pass->request_probe_capture();
     g_bridge_probe.capture_pending = false;
     g_viewscreen_static_pass = std::make_unique<renderer::ViewscreenStaticPass>();
@@ -1905,6 +1923,7 @@ void dauntless::host::globals::finish_settings(renderer::SceneSettings& out) {
     out.bridge.highlight_hover = g_bridge_highlight.hover;
     out.bridge.probe_origin = g_bridge_probe.origin;
     out.bridge.probe_scales = g_bridge_probe.scales;
+    out.bridge.probe_tints = g_bridge_probe.tints;
     out.system_nebula = g_system_nebula_pass ? g_system_nebula_pass->draw_state()
                                              : renderer::SystemNebulaDrawState{};
 }
@@ -5233,6 +5252,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "the bridge pass is enabled. Separate from set_lighting (which "
           "feeds the space scene).");
 
+    m.def("set_bridge_ambient_tint",
+          [](float r, float g, float b) {
+              g_bridge_ambient_tint = glm::vec3(r, g, b);
+          },
+          py::arg("r"), py::arg("g"), py::arg("b"),
+          "Ambient colour for the bridge INTERIOR render only (white = none): "
+          "the bridge's own colour for the shown status, multiplied in beside "
+          "set_bridge_ambient_scale. Never the comm-set viewscreen feed.");
+
     m.def("set_bridge_ambient_scale",
           [](float s) {
               g_bridge_ambient_scale = s;
@@ -5316,7 +5344,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // Names cross as BYTES (a file name is whatever is on disk).
               for (const auto& f : report.failed_files) failed.append(py::bytes(f));
               out["failed"] = std::move(failed);
-              render_post([h] { if (g_bridge_pass) g_bridge_pass->model_reloaded(h); });
+              render_post([h] {
+                  if (!g_bridge_pass) return;
+                  g_bridge_pass->model_reloaded(h);
+                  // The overhead shadow's maps hold the old geometry.
+                  g_bridge_pass->invalidate_sky_shadow();
+              });
               return out;
           },
           py::arg("instance_id"),
@@ -5366,7 +5399,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_bridge_debug_view",
           [](int v) {
               if (!dauntless::is_developer_mode()) return;
-              v = std::clamp(v, 0, 11);
+              v = std::clamp(v, 0, 13);   // 12/13: overhead shadow only / off
               g_bridge_debug_view = v;   // the draw applies it (BridgeSettings)
           },
           py::arg("view"),
@@ -5402,6 +5435,36 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("instance_id"), py::arg("overrides"),
           "Per-mesh roughness/metalness overrides for the bridge (mesh, rough, metal; "
           "< 0 = none). None or a stale id clears. Never raises.");
+
+    // Overhead shadow, per bridge (spec 2026-12-16-bridge-overhead-shadow
+    // §5.4): strength and the meshes that cast no shadow. Production data:
+    // NOT developer-gated. None / stale clears. The pass is touched only on
+    // the render thread.
+    m.def("set_bridge_shadow",
+          [](py::object instance_id, float strength, std::vector<int> excluded) {
+              if (!g_bridge_pass) return;
+              auto clear = [] {
+                  render_post([] { if (g_bridge_pass) g_bridge_pass->clear_sky_shadow(); });
+              };
+              if (instance_id.is_none()) { clear(); return; }
+              scenegraph::Instance* inst = nullptr;
+              try {
+                  inst = g_world.get(instance_id.cast<scenegraph::InstanceId>());
+              } catch (const py::cast_error&) {
+                  inst = nullptr;   // not an InstanceId: treated as stale
+              }
+              if (inst == nullptr) { clear(); return; }
+              render_post([h = inst->model_handle, strength,
+                           v = std::move(excluded)]() mutable {
+                  if (g_bridge_pass) g_bridge_pass->set_sky_shadow(h, strength, std::move(v));
+              });
+          },
+          py::arg("instance_id"), py::arg("strength"), py::arg("excluded"),
+          "The bridge's overhead shadow: strength (0..2, clamped; 0 = off; a "
+          "non-finite one keeps the previous) and the mesh indices of the "
+          "instance's model that cast no shadow (one outside the model is "
+          "ignored). None or a stale id clears (default strength, nothing "
+          "excluded). Never raises.");
 
     // Bridge static spot lights (spec 2026-10-08-bridge-emitters §9.6, plan
     // 2026-10-09-bridge-pbr Task 7). Production: NOT developer-gated. Each
@@ -5717,6 +5780,21 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "offline, special) are captured with (x the bridge lighting's "
           "ambient). Take effect at the next capture.");
 
+    m.def("set_bridge_probe_tints",
+          [](const std::vector<std::tuple<float, float, float>>& tints) {
+              if (tints.size() != static_cast<std::size_t>(renderer::kBridgeStates))
+                  throw py::value_error("set_bridge_probe_tints needs 5 (r, g, b) values");
+              for (int i = 0; i < renderer::kBridgeStates; ++i) {
+                  const auto& t = tints[static_cast<std::size_t>(i)];
+                  g_bridge_probe.tints[static_cast<std::size_t>(i)] =
+                      glm::vec3(std::get<0>(t), std::get<1>(t), std::get<2>(t));
+              }
+          },
+          py::arg("tints"),
+          "Ambient colours (r, g, b) the five state probes (green, yellow, "
+          "red, offline, special) are captured with, multiplied in beside "
+          "their scales; white = none. Take effect at the next capture.");
+
     m.def("set_bridge_probe_layers",
           [](const std::vector<int>& states,
              const std::vector<std::uint64_t>& identities) -> std::size_t {
@@ -5835,12 +5913,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
               for (int i = 0; i < renderer::kBridgeStates; ++i)
                   sc[static_cast<std::size_t>(i)] = g_bridge_probe.scales[static_cast<std::size_t>(i)];
               d["scales"] = sc;
+              d["tints"] = bridge_probe_tints_tuple();
               d["capture_pending"] = g_bridge_probe.capture_pending;
               return d;
           },
           "Read-only test snapshot of the process-wide probe stash the "
           "set_bridge_probe_* bindings write (it survives shutdown()/init() by "
-          "design): origin, scales, capture_pending.");
+          "design): origin, scales, tints, capture_pending.");
 
     m.def("bridge_probe_state",
           []() -> py::object {
@@ -5858,6 +5937,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   sc[static_cast<std::size_t>(i)] =
                       g_bridge_probe.scales[static_cast<std::size_t>(i)];
               d["scales"] = sc;
+              d["tints"] = bridge_probe_tints_tuple();
               d["probe_count"] = g_bridge_pass->probe_count();
               // A capture main asked for that the next draw has not applied
               // yet already counts (it rides the next packet).
@@ -5865,6 +5945,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                      || g_frame_requests.bridge_probe_capture;
               d["probes_valid"] = g_bridge_pass->probes_valid();
               d["alert_ambient_scale"] = g_bridge_ambient_scale;
+              d["alert_ambient_tint"] = py::make_tuple(
+                  g_bridge_ambient_tint.x, g_bridge_ambient_tint.y, g_bridge_ambient_tint.z);
               d["alert_level"] = g_bridge_alert_level;
               py::tuple bw(renderer::kBridgeStates);
               for (int i = 0; i < renderer::kBridgeStates; ++i)
@@ -5876,7 +5958,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "scales, probe_count (5 bases + one per layer), capture_pending "
           "(the time-sliced capture queue has work or a probe in flight), "
           "probes_valid (the shown state's base holds a capture), "
-          "alert_ambient_scale, alert_level, base_weights (each state base's "
+          "alert_ambient_scale, alert_ambient_tint, tints, alert_level, base_weights (each state base's "
           "cross-fade weight); None before init().");
 
     m.def("bridge_probe_signatures",
