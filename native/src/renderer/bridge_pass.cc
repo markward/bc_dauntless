@@ -342,7 +342,8 @@ void BridgePass::render(const scenegraph::World& world,
         const bool have_bridge = update_box(world, lookup);
         if (capture_requested_ && have_bridge)
             run_capture_steps(world, pipeline, lookup, lighting);
-        if (have_bridge) update_sky_shadow(world, lookup);
+        // Only where AO runs: the shadow rides in the AO target.
+        if (have_bridge && ao_enabled_) update_sky_shadow(world, lookup);
         // A base that just landed with nothing showing snaps in this frame;
         // at dt 0 nothing else moves.
         fade_.update(probe_target_, 0.0f, [this](int s) { return probe_valid(s); });
@@ -1499,6 +1500,7 @@ bool BridgePass::update_box(const scenegraph::World& world,
         }
         box_handle_ = best->model_handle;
     }
+    box_world_ = best->world;
     const Aabb& local = model_box(best->model_handle, *best_model);
     if (!local.valid) {
         // No CPU geometry to bound: a box far beyond the room, so the
@@ -1531,10 +1533,32 @@ bool BridgePass::update_box(const scenegraph::World& world,
 //   2. ceiling: looking up again, skipping everything within head clearance
 //               of that floor, so the first surface overhead;
 //   3. shadow:  looking down, skipping everything at or above that ceiling.
-// Rebuilt every 30 main-view frames.
+// Built once, and again only when an input changes (spec §5.2): the bridge
+// model, its world transform, its box, the seated eye, or a reload
+// (invalidate_sky_shadow). A bridge with no real box gets no shadow. Every
+// piece of GL state changed here is put back.
 void BridgePass::update_sky_shadow(const scenegraph::World& world,
                                    const ModelLookup& lookup) {
-    if (sky_valid_ && (++sky_age_ % 30) != 0) return;
+    if (!sky_box_usable(box_min_, box_max_)) {
+        sky_valid_ = false;   // the maps are kept, unread, for the next real box
+        return;
+    }
+    const SkyInputs inputs{box_handle_, box_world_, box_min_, box_max_, probe_origin_};
+    if (sky_valid_ && !sky_dirty_ && inputs == sky_built_) return;
+    GLint prev_tex0 = 0, prev_active = 0, prev_program = 0, prev_vao = 0, prev_depth_func = 0;
+    GLboolean prev_depth_mask = GL_TRUE;
+    GLdouble prev_clear_depth = 1.0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex0);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prev_program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
+    glGetIntegerv(GL_DEPTH_FUNC, &prev_depth_func);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &prev_depth_mask);
+    glGetDoublev(GL_DEPTH_CLEAR_VALUE, &prev_clear_depth);
+    const GLboolean prev_depth_test = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean prev_blend = glIsEnabled(GL_BLEND);
+    const GLboolean prev_cull = glIsEnabled(GL_CULL_FACE);
     constexpr int kSize = kBridgeLighting.sky_shadow_map_size;
     if (!sky_shader_) {
         sky_shader_ = std::make_unique<Shader>(
@@ -1641,11 +1665,23 @@ void BridgePass::update_sky_shadow(const scenegraph::World& world,
     draw_pass(sky_ceil_tex_, 1, up_vp, sky_floor_tex_, clearance);
     draw_pass(sky_tex_, 2, sky_vp_, sky_ceil_tex_,
               kBridgeLighting.sky_shadow_ceiling_margin * range);
-    glBindVertexArray(0);
-    glBindTexture(GL_TEXTURE_2D, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
+    auto put_back = [](GLenum cap, GLboolean on) { on ? glEnable(cap) : glDisable(cap); };
+    put_back(GL_DEPTH_TEST, prev_depth_test);
+    put_back(GL_BLEND, prev_blend);
+    put_back(GL_CULL_FACE, prev_cull);
+    glDepthFunc(static_cast<GLenum>(prev_depth_func));
+    glDepthMask(prev_depth_mask);
+    glClearDepth(prev_clear_depth);
+    glBindVertexArray(static_cast<GLuint>(prev_vao));
+    glUseProgram(static_cast<GLuint>(prev_program));
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_tex0));   // unit 0 is active
+    glActiveTexture(static_cast<GLenum>(prev_active));
+    sky_built_ = inputs;
+    sky_dirty_ = false;
     sky_valid_ = true;
+    ++sky_builds_;
 }
 
 float BridgePass::highlight_phase() const {

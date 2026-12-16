@@ -225,6 +225,12 @@ protected:
         const glm::vec2 ndc = glm::vec2(clip) / clip.w;
         const int cx = static_cast<int>((ndc.x * 0.5f + 0.5f) * kWin);
         const int cy = static_cast<int>((ndc.y * 0.5f + 0.5f) * kWin);
+        // The whole block must be on screen: a sample point outside the view
+        // would index outside `px` (it read the heap before it, or crashed).
+        if (clip.w <= 0.0f || cx < 4 || cy < 4 || cx + 4 >= kWin || cy + 4 >= kWin) {
+            ADD_FAILURE() << "sample point off screen: pixel " << cx << ", " << cy;
+            return glm::vec3(-1.0f);
+        }
         glm::vec3 sum(0.0f);
         int n = 0;
         for (int y = cy - 4; y <= cy + 4; ++y)
@@ -2482,7 +2488,8 @@ TEST_F(BridgeSpotProjectionFrame, AZeroAreaUvBoxIsAUniformTint) {
 // and a degenerate U/V frame never put a NaN in the frame.
 TEST_F(BridgeSpotProjectionFrame, ExtremeConesAndFramesStayFinite) {
     model = make_lamp_room(quadrant_2x2());
-    const glm::vec3 pts[3] = {centre_, {17.0f, -10.0f, 0.0f}, {120.0f, 40.0f, 0.0f}};
+    // The third is outside the default cone and on screen (pixel 233, 41).
+    const glm::vec3 pts[3] = {centre_, {17.0f, -10.0f, 0.0f}, {60.0f, 40.0f, 0.0f}};
     auto check = [&](renderer::BridgeSpot sp, const char* what) {
         pass->set_spots({sp}, handle());
         for (glm::vec3 pt : pts) {

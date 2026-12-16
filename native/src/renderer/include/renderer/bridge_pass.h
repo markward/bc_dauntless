@@ -371,6 +371,15 @@ public:
     /// of it is developer-gated.
     ///
     /// Capture point (world). Takes effect at the next capture.
+    /// Overhead shadow (spec 2026-12-16-bridge-overhead-shadow-design.md
+    /// §5.2): its maps are built once per bridge and again only when their
+    /// inputs change. This forces the next main-view frame drawn with AO to
+    /// build them again (the Bridge Editor's Refresh reloaded the model).
+    void invalidate_sky_shadow() { sky_dirty_ = true; }
+    /// Map builds so far (all three maps count as one). For tests.
+    int sky_shadow_builds() const { return sky_builds_; }
+    /// False until the first build, and for a bridge with no real box.
+    bool sky_shadow_valid() const { return sky_valid_; }
     void set_probe_origin(glm::vec3 origin) { probe_origin_ = origin; }
     glm::vec3 probe_origin() const { return probe_origin_; }
     /// Ambient multipliers each probe is captured with (lighting.ambient x
@@ -721,6 +730,7 @@ private:
     struct Aabb { glm::vec3 min{0.0f}; glm::vec3 max{0.0f}; bool valid = false; };
     std::unordered_map<unsigned long long, Aabb> model_boxes_;
     unsigned long long box_handle_ = 0;
+    glm::mat4 box_world_{1.0f};   // that instance's world (an overhead-shadow input)
     glm::vec3 box_min_{-1.0f};
     glm::vec3 box_max_{1.0f};
     const Aabb& model_box(unsigned long long handle, const assets::Model& m);
@@ -749,7 +759,21 @@ private:
     glm::vec4 sky_params_{kBridgeLighting.sky_shadow_strength, kBridgeLighting.sky_shadow_spread,
                           kBridgeLighting.sky_shadow_post_share, kBridgeLighting.sky_shadow_bias};
     bool sky_valid_ = false;
-    int sky_age_ = 0;
+    // What the maps were last built from. They are rebuilt only when this
+    // differs from the current inputs or invalidate_sky_shadow() was called;
+    // never on a timer.
+    struct SkyInputs {
+        unsigned long long handle = 0;
+        glm::mat4 world{1.0f};
+        glm::vec3 box_min{0.0f};
+        glm::vec3 box_max{0.0f};
+        glm::vec3 origin{0.0f};
+        // The excluded-mesh set ("casts no shadow") joins here.
+        bool operator==(const SkyInputs&) const = default;
+    };
+    SkyInputs sky_built_;
+    bool sky_dirty_ = false;
+    int sky_builds_ = 0;
     void update_sky_shadow(const scenegraph::World& world, const ModelLookup& lookup);
 };
 

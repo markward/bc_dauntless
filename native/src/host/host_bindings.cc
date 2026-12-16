@@ -5344,7 +5344,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // Names cross as BYTES (a file name is whatever is on disk).
               for (const auto& f : report.failed_files) failed.append(py::bytes(f));
               out["failed"] = std::move(failed);
-              render_post([h] { if (g_bridge_pass) g_bridge_pass->model_reloaded(h); });
+              render_post([h] {
+                  if (!g_bridge_pass) return;
+                  g_bridge_pass->model_reloaded(h);
+                  // The overhead shadow's maps hold the old geometry.
+                  g_bridge_pass->invalidate_sky_shadow();
+              });
               return out;
           },
           py::arg("instance_id"),
