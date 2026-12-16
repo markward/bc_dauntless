@@ -32,7 +32,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -179,7 +181,37 @@ protected:
     std::unique_ptr<renderer::Pipeline> p;
     std::unique_ptr<renderer::BridgePass> pass;   // persists across frames
     std::unique_ptr<assets::Model> model;
+    // A second static bridge instance (a small plate far from both patches),
+    // drawn when `prop` is set, at `prop_offset`.
+    std::unique_ptr<assets::Model> prop;
+    glm::vec3 prop_offset{-150.0f, 150.0f, 0.0f};
     renderer::HdrTarget target;
+
+    /// The room model's handle, as the test lookup reads it.
+    unsigned long long room_handle() const {
+        return static_cast<unsigned long long>(
+            reinterpret_cast<scenegraph::ModelHandle>(model.get()));
+    }
+
+    static std::unique_ptr<assets::Model> make_prop() {
+        auto m = std::make_unique<assets::Model>();
+        assets::MeshCpu cpu;
+        const glm::vec3 c[4] = {{-5, -5, 10}, {5, -5, 10}, {5, 5, 10}, {-5, 5, 10}};
+        bridge_test_room::append_quad(cpu, c, {0, 0, 1}, glm::ivec2(-1, -1));
+        cpu.material_index = 0;
+        cpu.node_index = 0;
+        m->meshes.push_back(assets::upload_mesh(cpu));
+        m->meshes.back().set_cpu_data(cpu);
+        m->materials.push_back(assets::Material{});
+        assets::Node root;
+        root.name = "root";
+        root.parent_index = -1;
+        root.local_transform = glm::mat4(1.0f);
+        root.meshes = {0};
+        m->nodes.push_back(std::move(root));
+        m->root_node = 0;
+        return m;
+    }
 
     void SetUp() override {
         try {
@@ -237,6 +269,12 @@ protected:
             reinterpret_cast<scenegraph::ModelHandle>(model.get()));
         world.set_world_transform(iid, glm::translate(glm::mat4(1.0f), offset));
         world.set_pass(iid, scenegraph::Pass::Bridge);
+        if (prop) {
+            auto pid = world.create_instance(
+                reinterpret_cast<scenegraph::ModelHandle>(prop.get()));
+            world.set_world_transform(pid, glm::translate(glm::mat4(1.0f), prop_offset));
+            world.set_pass(pid, scenegraph::Pass::Bridge);
+        }
 
         const scenegraph::Camera cam = room_camera();
         renderer::Lighting lighting;
@@ -330,4 +368,156 @@ TEST_F(BridgeSkyShadowFrame, NoCpuGeometryMeansNoShadow) {
     ASSERT_GT(without.beside_the_box, 0.05f);
     EXPECT_EQ(with.beside_the_box, without.beside_the_box);
     EXPECT_EQ(pass->sky_shadow_builds(), 0);
+}
+
+// ── Strength and exclusions (spec 5.4) ──────────────────────────────────────
+
+// Strength 0 is "off": the same frame as the A/B view, and no rebuild.
+TEST_F(BridgeSkyShadowFrame, StrengthZeroMatchesOff) {
+    render_room();
+    ASSERT_EQ(pass->sky_shadow_builds(), 1);
+    pass->set_sky_shadow(room_handle(), 0.0f, {});
+    const RoomImage zero = render_room();
+    const RoomImage without = render_room_without_shadow();
+    ASSERT_GT(without.beside_the_box, 0.05f);
+    EXPECT_EQ(zero.beside_the_box, without.beside_the_box);
+    EXPECT_EQ(pass->sky_shadow_builds(), 1);
+}
+
+// Strength multiplies the darkening and never rebuilds the maps.
+TEST_F(BridgeSkyShadowFrame, StrengthScalesTheDarkening) {
+    const RoomImage one = render_room();
+    pass->set_sky_shadow(room_handle(), 2.0f, {});
+    const RoomImage two = render_room();
+    pass->set_sky_shadow(room_handle(), 0.5f, {});
+    const RoomImage half = render_room();
+    ASSERT_GT(one.beside_the_box, 0.0f);
+    EXPECT_LT(two.beside_the_box, one.beside_the_box * 0.98f);
+    EXPECT_GT(half.beside_the_box, one.beside_the_box * 1.02f);
+    EXPECT_EQ(pass->sky_shadow_builds(), 1);
+    // Above the top of the range reads as the top.
+    pass->set_sky_shadow(room_handle(), 50.0f, {});
+    EXPECT_EQ(render_room().beside_the_box, two.beside_the_box);
+    EXPECT_EQ(pass->sky_shadow_strength(), 2.0f);
+    // clear: back to the header's strength.
+    pass->clear_sky_shadow();
+    EXPECT_EQ(render_room().beside_the_box, one.beside_the_box);
+    EXPECT_EQ(pass->sky_shadow_builds(), 1);
+}
+
+TEST_F(BridgeSkyShadowFrame, AnExcludedMeshCastsNothing) {
+    const RoomImage with = render_room();
+    ASSERT_EQ(pass->sky_shadow_builds(), 1);
+    pass->set_sky_shadow(room_handle(), 1.0f, {1, 1});   // the box, twice
+    const RoomImage excluded = render_room();
+    EXPECT_EQ(pass->sky_shadow_builds(), 2);
+    const RoomImage without = render_room_without_shadow();
+    ASSERT_GT(without.beside_the_box, 0.05f);
+    EXPECT_GT(excluded.beside_the_box, without.beside_the_box * 0.99f)
+        << "ratio " << excluded.beside_the_box / without.beside_the_box;
+    EXPECT_LT(excluded.beside_the_box, without.beside_the_box * 1.01f);
+    // The same set again (any order, any repeats) is not a change.
+    pass->set_sky_shadow(room_handle(), 1.0f, {1});
+    render_room();
+    EXPECT_EQ(pass->sky_shadow_builds(), 2);
+    // clear: the box casts again.
+    pass->clear_sky_shadow();
+    EXPECT_EQ(render_room().beside_the_box, with.beside_the_box);
+    EXPECT_EQ(pass->sky_shadow_builds(), 3);
+}
+
+// An excluded floor still measures the floor: the head clearance, and so the
+// ceiling cut, is unchanged, and the ceiling slab stays out of the map.
+TEST_F(BridgeSkyShadowFrame, AnExcludedFloorStillMeasuresTheRoom) {
+    const RoomImage with = render_room();
+    pass->set_sky_shadow(room_handle(), 1.0f, {0});
+    const RoomImage excluded = render_room();
+    EXPECT_EQ(pass->sky_shadow_builds(), 2);
+    // (Not bit-equal: the floor has left the map the filter reads. Measured
+    // 1.0002. Were the floor skipped while measuring, no ceiling would be
+    // found and the slab would shade the whole floor.)
+    EXPECT_NEAR(excluded.beside_the_box, with.beside_the_box, with.beside_the_box * 0.01f);
+    EXPECT_NEAR(excluded.open_floor, with.open_floor, with.open_floor * 0.01f);
+}
+
+TEST_F(BridgeSkyShadowFrame, OutOfRangeIndexIsIgnored) {
+    const RoomImage with = render_room();
+    pass->set_sky_shadow(room_handle(), 1.0f, {999, -3});
+    const RoomImage stale = render_room();
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    EXPECT_TRUE(pass->sky_shadow_valid());
+    EXPECT_EQ(stale.beside_the_box, with.beside_the_box);
+    EXPECT_EQ(stale.open_floor, with.open_floor);
+}
+
+// Exclusions name ONE model: another model's mesh 1 still casts.
+TEST_F(BridgeSkyShadowFrame, ExclusionsForAnotherModelAreIgnored) {
+    const RoomImage with = render_room();
+    pass->set_sky_shadow(room_handle() + 8, 1.0f, {1});
+    EXPECT_EQ(render_room().beside_the_box, with.beside_the_box);
+}
+
+TEST_F(BridgeSkyShadowFrame, NonFiniteStrengthIsIgnored) {
+    pass->set_sky_shadow(room_handle(), 0.5f, {});
+    const RoomImage half = render_room();
+    pass->set_sky_shadow(room_handle(), std::numeric_limits<float>::quiet_NaN(), {});
+    EXPECT_EQ(pass->sky_shadow_strength(), 0.5f);
+    pass->set_sky_shadow(room_handle(), std::numeric_limits<float>::infinity(), {});
+    EXPECT_EQ(pass->sky_shadow_strength(), 0.5f);
+    EXPECT_EQ(render_room().beside_the_box, half.beside_the_box);
+    pass->set_sky_shadow(room_handle(), -4.0f, {});
+    EXPECT_EQ(pass->sky_shadow_strength(), 0.0f);
+}
+
+// The maps draw every static bridge instance, so each one is an input.
+TEST_F(BridgeSkyShadowFrame, ASecondStaticInstanceRebuilds) {
+    render_room();
+    render_room();
+    ASSERT_EQ(pass->sky_shadow_builds(), 1);
+    prop = make_prop();
+    render_room();
+    EXPECT_EQ(pass->sky_shadow_builds(), 2);
+    for (int i = 0; i < 10; ++i) render_room();
+    EXPECT_EQ(pass->sky_shadow_builds(), 2);
+    prop_offset.x += 20.0f;                 // the prop moves, the room does not
+    render_room();
+    render_room();
+    EXPECT_EQ(pass->sky_shadow_builds(), 3);
+    prop.reset();                           // and goes
+    render_room();
+    render_room();
+    EXPECT_EQ(pass->sky_shadow_builds(), 4);
+}
+
+// The pass frees its three maps and their framebuffer. A room with no CPU
+// geometry makes everything else the pass owns but no shadow, so the names
+// that appear with the first real room are the shadow's.
+TEST_F(BridgeSkyShadowFrame, TheMapsAreFreedWithThePass) {
+    auto live = [](bool textures) {
+        std::vector<GLuint> out;
+        for (GLuint n = 1; n < 512; ++n)
+            if (textures ? glIsTexture(n) : glIsFramebuffer(n)) out.push_back(n);
+        return out;
+    };
+    auto added = [](const std::vector<GLuint>& before, const std::vector<GLuint>& after) {
+        std::vector<GLuint> out;
+        std::set_difference(after.begin(), after.end(), before.begin(), before.end(),
+                            std::back_inserter(out));
+        return out;
+    };
+    auto real_room = std::move(model);
+    model = make_room(/*with_cpu=*/false);
+    render_room();
+    ASSERT_EQ(pass->sky_shadow_builds(), 0);
+    const auto tex0 = live(true), fbo0 = live(false);
+    auto bare_room = std::move(model);
+    model = std::move(real_room);
+    render_room();
+    ASSERT_EQ(pass->sky_shadow_builds(), 1);
+    const auto tex = added(tex0, live(true)), fbo = added(fbo0, live(false));
+    ASSERT_EQ(tex.size(), 3u);
+    ASSERT_EQ(fbo.size(), 1u);
+    pass.reset();
+    for (GLuint t : tex) EXPECT_FALSE(glIsTexture(t)) << "texture " << t;
+    EXPECT_FALSE(glIsFramebuffer(fbo[0]));
 }

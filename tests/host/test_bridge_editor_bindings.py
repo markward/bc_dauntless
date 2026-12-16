@@ -176,6 +176,51 @@ def test_host_io_pbr_wrappers_degrade_headless(monkeypatch):
     host_io.set_bridge_pbr_enabled(False)
 
 
+# Overhead shadow (spec 2026-12-16-bridge-overhead-shadow-design.md §5.4):
+# per-bridge strength and the meshes that cast no shadow. Production data,
+# NOT developer-gated; None or a stale id clears; never raises.
+
+def test_shadow_binding_exists(host_module):
+    assert hasattr(host_module, "set_bridge_shadow")
+
+
+def test_shadow_with_none_or_a_stale_id_never_raises(host_module):
+    host_module.set_bridge_shadow(None, 1.0, [])
+    host_module.set_bridge_shadow(host_module.InstanceId(), 0.5, [0, 3])
+    host_module.set_bridge_shadow("not an id", 0.5, [0])
+
+
+def test_shadow_on_a_live_bridge_never_raises(dbridge):
+    h, iid = dbridge
+    h.set_bridge_shadow(iid, 0.5, [0, 3])
+    h.set_bridge_shadow(iid, 1.0, [999999, -1])       # stale mesh indices
+    h.set_bridge_shadow(iid, float("nan"), [])
+    h.set_bridge_shadow(iid, float("inf"), [])
+    h.set_bridge_shadow(h.InstanceId(), 1.0, [0])         # stale id: clears
+    h.set_bridge_shadow(None, 1.0, [])
+    h.frame()                                            # the posts land
+
+
+def test_host_io_shadow_wrapper_forwards_plain_values(monkeypatch):
+    calls = []
+
+    class FakeHost:
+        @staticmethod
+        def set_bridge_shadow(iid, strength, excluded):
+            calls.append((iid, strength, excluded))
+
+    monkeypatch.setattr(host_io, "_h", FakeHost)
+    assert host_io.set_bridge_shadow("iid", 1, (3, 1)) is None
+    assert calls == [("iid", 1.0, [3, 1])]
+    assert isinstance(calls[0][1], float)
+
+
+def test_host_io_shadow_wrapper_degrades_headless(monkeypatch):
+    monkeypatch.setattr(host_io, "_h", None)
+    host_io.set_bridge_shadow(None, 1.0, [])
+    host_io.set_bridge_shadow(0, 0.5, [0])
+
+
 # Bridge reflection probes (plan 2026-10-09-bridge-pbr Task 6): production,
 # NOT developer-gated; no-ops before init (the values are stashed and applied
 # when the pass is created).

@@ -1488,6 +1488,7 @@ ALLOWLIST = {
     'set_bridge_probe_tints': RENDER,
     'set_bridge_probe_state': RENDER,
     'set_bridge_quality': RENDER,
+    'set_bridge_shadow': RENDER,
     'set_bridge_spot_colours': RENDER,
     'set_bridge_spots': RENDER,
     'set_bridge_wall_time': RENDER,

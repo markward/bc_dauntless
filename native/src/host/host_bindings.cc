@@ -5436,6 +5436,36 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Per-mesh roughness/metalness overrides for the bridge (mesh, rough, metal; "
           "< 0 = none). None or a stale id clears. Never raises.");
 
+    // Overhead shadow, per bridge (spec 2026-12-16-bridge-overhead-shadow
+    // §5.4): strength and the meshes that cast no shadow. Production data:
+    // NOT developer-gated. None / stale clears. The pass is touched only on
+    // the render thread.
+    m.def("set_bridge_shadow",
+          [](py::object instance_id, float strength, std::vector<int> excluded) {
+              if (!g_bridge_pass) return;
+              auto clear = [] {
+                  render_post([] { if (g_bridge_pass) g_bridge_pass->clear_sky_shadow(); });
+              };
+              if (instance_id.is_none()) { clear(); return; }
+              scenegraph::Instance* inst = nullptr;
+              try {
+                  inst = g_world.get(instance_id.cast<scenegraph::InstanceId>());
+              } catch (const py::cast_error&) {
+                  inst = nullptr;   // not an InstanceId: treated as stale
+              }
+              if (inst == nullptr) { clear(); return; }
+              render_post([h = inst->model_handle, strength,
+                           v = std::move(excluded)]() mutable {
+                  if (g_bridge_pass) g_bridge_pass->set_sky_shadow(h, strength, std::move(v));
+              });
+          },
+          py::arg("instance_id"), py::arg("strength"), py::arg("excluded"),
+          "The bridge's overhead shadow: strength (0..2, clamped; 0 = off; a "
+          "non-finite one keeps the previous) and the mesh indices of the "
+          "instance's model that cast no shadow (one outside the model is "
+          "ignored). None or a stale id clears (default strength, nothing "
+          "excluded). Never raises.");
+
     // Bridge static spot lights (spec 2026-10-08-bridge-emitters §9.6, plan
     // 2026-10-09-bridge-pbr Task 7). Production: NOT developer-gated. Each
     // spot is (pos3, dir3, inner_deg, outer_deg, range, (r, g, b), intensity);

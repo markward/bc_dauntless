@@ -380,6 +380,21 @@ public:
     int sky_shadow_builds() const { return sky_builds_; }
     /// False until the first build, and for a bridge with no real box.
     bool sky_shadow_valid() const { return sky_valid_; }
+    /// Per-bridge overhead shadow data (spec §5.4; production, pushed by
+    /// BridgeRuntime). `strength` multiplies the shadow in bridge.frag only,
+    /// clamped to 0..2 (0 = off); a non-finite one is ignored and the
+    /// previous kept. It never rebuilds the maps. `excluded_meshes` are the
+    /// meshes of the model `model_handle` that cast no shadow: indices into
+    /// its meshes[], as set_material_overrides numbers them; sorted and
+    /// de-duplicated here, and one outside the model's mesh list matches
+    /// nothing. An excluded mesh is left out of the shadow map only: it
+    /// still counts when the floor and ceiling are measured. The set is an
+    /// input of the maps: a CHANGED set rebuilds them, the same set again
+    /// does not. clear_sky_shadow() is the header's strength, nothing excluded.
+    void set_sky_shadow(unsigned long long model_handle, float strength,
+                        std::vector<int> excluded_meshes);
+    void clear_sky_shadow();
+    float sky_shadow_strength() const { return sky_params_.x; }
     void set_probe_origin(glm::vec3 origin) { probe_origin_ = origin; }
     glm::vec3 probe_origin() const { return probe_origin_; }
     /// Ambient multipliers each probe is captured with (lighting.ambient x
@@ -768,10 +783,19 @@ private:
         glm::vec3 box_min{0.0f};
         glm::vec3 box_max{0.0f};
         glm::vec3 origin{0.0f};
-        // The excluded-mesh set ("casts no shadow") joins here.
+        // A hash of every static bridge instance the maps draw (model handle
+        // and world, in walk order): the main model above is only one of them.
+        std::uint64_t statics = 0;
+        // The meshes that cast no shadow, and the model they belong to.
+        unsigned long long excluded_model = 0;
+        std::vector<int> excluded;
         bool operator==(const SkyInputs&) const = default;
     };
     SkyInputs sky_built_;
+    // "Casts no shadow" (set_sky_shadow): sorted, unique mesh indices of ONE
+    // model; 0 = none.
+    std::vector<int> sky_excluded_;
+    unsigned long long sky_excluded_model_ = 0;
     bool sky_dirty_ = false;
     int sky_builds_ = 0;
     void update_sky_shadow(const scenegraph::World& world, const ModelLookup& lookup);

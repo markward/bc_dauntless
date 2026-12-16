@@ -62,6 +62,15 @@ BridgePass::~BridgePass() {
         glDeleteTextures(1, &t);
         white_texture_ = 0;
     }
+    // The overhead shadow's three maps and their framebuffer (0 is ignored).
+    const GLuint sky_tex[3] = {sky_floor_tex_, sky_ceil_tex_, sky_tex_};
+    glDeleteTextures(3, sky_tex);
+    sky_floor_tex_ = sky_ceil_tex_ = sky_tex_ = 0;
+    if (sky_fbo_ != 0) {
+        GLuint f = sky_fbo_;
+        glDeleteFramebuffers(1, &f);
+        sky_fbo_ = 0;
+    }
 }
 
 void BridgePass::update_panels(BridgeQuality q) {
@@ -637,7 +646,7 @@ void BridgePass::render(const scenegraph::World& world,
             s.set_float_array("u_spot_proj_lod", proj_lod, proj_count);
         }
         // Overhead shadow, read from the AO texture's alpha.
-        s.set_int("u_sky_on", (ao_on && sky_valid_ &&
+        s.set_int("u_sky_on", (ao_on && sky_valid_ && sky_params_.x > 0.0f &&
             debug_view_ != BridgeDebugView::SkyShadowOff) ? 1 : 0);
         s.set_vec4("u_sky_params", sky_params_);
         s.set_int("u_area_count", area_count);
@@ -1110,6 +1119,26 @@ void BridgePass::clear_material_overrides() {
     overrides_model_ = 0;
 }
 
+void BridgePass::set_sky_shadow(unsigned long long model_handle, float strength,
+                                std::vector<int> excluded_meshes) {
+    // Strength reaches bridge.frag alone, so it never rebuilds the maps.
+    if (std::isfinite(strength)) sky_params_.x = std::clamp(strength, 0.0f, 2.0f);
+    std::sort(excluded_meshes.begin(), excluded_meshes.end());
+    excluded_meshes.erase(std::unique(excluded_meshes.begin(), excluded_meshes.end()),
+                          excluded_meshes.end());
+    // An input of the maps (update_sky_shadow compares it): a changed set
+    // rebuilds them, the same set again does not. With nothing excluded the
+    // model is moot, so it is not kept.
+    sky_excluded_ = std::move(excluded_meshes);
+    sky_excluded_model_ = sky_excluded_.empty() ? 0 : model_handle;
+}
+
+void BridgePass::clear_sky_shadow() {
+    sky_params_.x = kBridgeLighting.sky_shadow_strength;
+    sky_excluded_.clear();
+    sky_excluded_model_ = 0;
+}
+
 std::size_t BridgePass::set_spots(std::vector<BridgeSpot> spots,
                                   unsigned long long project_model) {
     const std::size_t cap = static_cast<std::size_t>(kBridgeMaxSpots);
@@ -1534,16 +1563,29 @@ bool BridgePass::update_box(const scenegraph::World& world,
 //               of that floor, so the first surface overhead;
 //   3. shadow:  looking down, skipping everything at or above that ceiling.
 // Built once, and again only when an input changes (spec §5.2): the bridge
-// model, its world transform, its box, the seated eye, or a reload
-// (invalidate_sky_shadow). A bridge with no real box gets no shadow. Every
-// piece of GL state changed here is put back.
+// model, its world transform, its box, the seated eye, any static instance
+// the maps draw (its model or its world), the set of meshes that cast no
+// shadow, or a reload (invalidate_sky_shadow). A bridge with no real box gets
+// no shadow. Every piece of GL state changed here is put back.
 void BridgePass::update_sky_shadow(const scenegraph::World& world,
                                    const ModelLookup& lookup) {
     if (!sky_box_usable(box_min_, box_max_)) {
         sky_valid_ = false;   // the maps are kept, unread, for the next real box
         return;
     }
-    const SkyInputs inputs{box_handle_, box_world_, box_min_, box_max_, probe_origin_};
+    // Every static instance the maps draw, in walk order (the same filter as
+    // walk_bridge_meshes): a prop that appears, goes or moves rebuilds.
+    Fnv1a statics;
+    world.for_each_visible_in_pass(scenegraph::Pass::Bridge,
+        [&](const scenegraph::Instance& inst) {
+            const assets::Model* m = lookup(inst.model_handle);
+            if (!m || !m->skeleton.bones.empty()) return;
+            statics.add(inst.model_handle);
+            statics.add(inst.world);
+        });
+    // (An empty excluded set, the usual case, copies without allocating.)
+    const SkyInputs inputs{box_handle_, box_world_, box_min_, box_max_, probe_origin_,
+                           statics.value(), sky_excluded_model_, sky_excluded_};
     if (sky_valid_ && !sky_dirty_ && inputs == sky_built_) return;
     GLint prev_tex0 = 0, prev_active = 0, prev_program = 0, prev_vao = 0, prev_depth_func = 0;
     GLboolean prev_depth_mask = GL_TRUE;
@@ -1639,9 +1681,16 @@ void BridgePass::update_sky_shadow(const scenegraph::World& world,
         sky_shader_->set_mat4("u_vp", m);
         sky_shader_->set_float("u_clear", clear);
         walk_bridge_meshes(world, lookup, scenegraph::Pass::Bridge, 0,
-            [&](const assets::Model&, const assets::Mesh& mesh, const assets::Material& mat,
-                const glm::mat4& w, unsigned long long) {
+            [&](const assets::Model& m, const assets::Mesh& mesh, const assets::Material& mat,
+                const glm::mat4& w, unsigned long long mh) {
                 if (mat.blend_enabled) return;
+                // "Casts no shadow": left out of the shadow map only. It
+                // still counts when the floor and the ceiling are measured.
+                // An index outside the model's meshes matches nothing.
+                if (mode == 2 && sky_excluded_model_ != 0 && mh == sky_excluded_model_ &&
+                    std::binary_search(sky_excluded_.begin(), sky_excluded_.end(),
+                                       static_cast<int>(&mesh - m.meshes.data())))
+                    return;
                 sky_shader_->set_mat4("u_model", w);
                 glBindVertexArray(mesh.vao());
                 glDrawElements(GL_TRIANGLES, mesh.index_count(), GL_UNSIGNED_INT, nullptr);
