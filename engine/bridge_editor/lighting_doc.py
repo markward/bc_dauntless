@@ -337,6 +337,16 @@ def room_light(doc, state) -> Optional[float]:
     return 0.0 if has_lights(doc) else None
 
 
+def room_colour(doc, state) -> Optional[tuple]:
+    """The ambient colour (r, g, b, each 0-1) the bridge sets for `state`
+    (spec 2026-12-16), else None -- white. It multiplies the room light; it
+    has no default of its own."""
+    own = doc.get("room_colour", {}).get(state)
+    if own is None:
+        return None
+    return (float(own[0]), float(own[1]), float(own[2]))
+
+
 def texture_key(name) -> str:
     """A texture's identity in `textures`: its file name, case-folded (BC
     paths mix case and separators)."""
@@ -351,7 +361,8 @@ def texture_stem(name) -> str:
 
 
 def validate(doc) -> dict:
-    _obj(doc, "$", {"format", "source", "materials", "objects", "textures", "room_light"},
+    _obj(doc, "$", {"format", "source", "materials", "objects", "textures", "room_light",
+                    "room_colour"},
          ("format", "materials", "objects"))
     if doc["format"] != FORMAT:
         _fail("$.format", f"must be {FORMAT}")
@@ -386,6 +397,17 @@ def validate(doc) -> dict:
             if state not in STATES:
                 _fail(f"$.room_light.{state}", f"must be one of {', '.join(STATES)}")
             _num(v, f"$.room_light.{state}", lo=0)
+    if "room_colour" in doc:
+        if not isinstance(doc["room_colour"], dict):
+            _fail("$.room_colour", "must be an object of state: [r, g, b]")
+        for state, v in doc["room_colour"].items():
+            where = f"$.room_colour.{state}"
+            if state not in STATES:
+                _fail(where, f"must be one of {', '.join(STATES)}")
+            if not isinstance(v, list) or len(v) != 3:
+                _fail(where, "must be a list of 3 numbers")
+            for i, c in enumerate(v):
+                _num(c, f"{where}[{i}]", 0, 1)
     if "textures" in doc:
         if not isinstance(doc["textures"], dict):
             _fail("$.textures", "must be an object")

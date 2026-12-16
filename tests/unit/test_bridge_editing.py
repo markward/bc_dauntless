@@ -173,6 +173,35 @@ def test_room_light_set_clamp_and_clear():
     assert "room_light" not in d                    # pruned when empty
 
 
+def test_room_colour_set_clamp_and_clear():
+    d = _doc()
+    assert ed.set_room_colour(d, "offline", "1,0.1,0.1") is True
+    assert ed.set_room_colour(d, "red", (2, -1, 0.5)) is True      # clamped 0-1
+    assert d["room_colour"] == {"offline": [1.0, 0.1, 0.1], "red": [1.0, 0.0, 0.5]}
+    assert ld.room_colour(d, "offline") == (1.0, 0.1, 0.1)
+    ld.validate(d)
+    ed.clear_room_colour(d, "offline")
+    assert d["room_colour"] == {"red": [1.0, 0.0, 0.5]}
+    ed.clear_room_colour(d, "red")
+    assert "room_colour" not in d                   # pruned when empty
+    ed.clear_room_colour(d, "red")                  # nothing to clear: no error
+    assert "room_colour" not in d
+
+
+@pytest.mark.parametrize("state, raw", [
+    ("red", "abc"), ("red", "1,1"), ("red", "1,1,1,1"), ("red", "1,x,1"),
+    ("red", "nan,1,1"), ("red", (1, 1)), ("red", None), ("red", 5),
+    ("blue", "1,1,1"),                              # not a state
+])
+def test_room_colour_refuses_a_bad_state_or_value(state, raw):
+    d = _doc()
+    assert ed.set_room_colour(d, state, raw) is False
+    assert "room_colour" not in d
+    ed.set_room_colour(d, "red", "0,1,0")
+    assert ed.set_room_colour(d, state, raw) is False
+    assert d["room_colour"] == {"red": [0.0, 1.0, 0.0]}
+
+
 # ── strips and panels (spec §16.4) ──────────────────────────────────────────
 
 def test_add_area_light_appends_a_strip_or_a_panel_with_defaults():

@@ -159,6 +159,33 @@ def clear_room_light(doc, state):
         doc.pop("room_light", None)
 
 
+def set_room_colour(doc, state, raw) -> bool:
+    """The bridge's ambient colour for one state (spec 2026-12-16): `raw` is
+    "r,g,b" text or a sequence of 3, each clamped to 0-1. False, and `doc`
+    untouched, on a bad state or a value that is not three numbers."""
+    if state not in ld.STATES:
+        return False
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    try:
+        parts = list(raw)
+    except TypeError:
+        return False
+    rgb = [_num(c, 0.0, 1.0) for c in parts]
+    if len(rgb) != 3 or None in rgb:
+        return False
+    doc.setdefault("room_colour", {})[state] = rgb
+    return True
+
+
+def clear_room_colour(doc, state):
+    """Back to no colour (white) for that state."""
+    room = doc.get("room_colour", {})
+    room.pop(state, None)
+    if not room:
+        doc.pop("room_colour", None)
+
+
 def set_emission_source(mat, raw):
     """What glows on a texture with no `_emissive` map: own texture or flat."""
     if raw in ld.EMISSION_SOURCES:

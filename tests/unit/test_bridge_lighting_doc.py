@@ -438,6 +438,52 @@ def test_room_light_is_the_bridges_own_else_off_when_it_has_lights_else_default(
     assert ld.room_light(e, "red") == 0.5 and ld.room_light(e, "green") is None
 
 
+# ── room colour (spec 2026-12-16: a colour per status for the ambient) ──────
+
+def test_room_colour_validates_and_reads_per_state():
+    d = full_doc()
+    assert ld.room_colour(d, "offline") is None          # no key: still valid
+    ld.validate(d)
+    d["room_colour"] = {"offline": [1, 0.1, 0.1]}
+    ld.validate(d)
+    assert ld.room_colour(d, "offline") == (1.0, 0.1, 0.1)
+    assert ld.room_colour(d, "green") is None
+
+
+@pytest.mark.parametrize("bad, frag", [
+    ({"purple": [1, 1, 1]}, "purple"),
+    ({"red": [1, 1]}, "red"),
+    ({"red": [1, 1, 2]}, "red"),
+    ({"red": [1, -0.5, 1]}, "red"),
+    ({"red": ["a", 1, 1]}, "red"),
+    ({"red": [True, 1, 1]}, "red"),
+    ({"red": "1,1,1"}, "red"),
+    ([], "room_colour"),
+])
+def test_room_colour_rejects_a_malformed_entry(bad, frag):
+    d = full_doc()
+    d["room_colour"] = bad
+    with pytest.raises(ld.BridgeLightingError, match=frag):
+        ld.validate(d)
+
+
+def test_room_colour_round_trips_through_the_writer(tmp_path):
+    from engine.bridge_editor import lighting_writer as lw
+    d = full_doc()
+    d["room_light"] = {"offline": 0.4}
+    d["room_colour"] = {"offline": [1.0, 0.1, 0.1], "red": [0.90000004, 0.0, 0.25]}
+    path = tmp_path / "bridge.json"
+    lw.save(d, path)
+    text = path.read_text(encoding="utf-8")
+    again = ld.validate(json.loads(text))
+    assert ld.room_colour(again, "offline") == (1.0, 0.1, 0.1)
+    assert ld.room_colour(again, "red") == (0.9, 0.0, 0.25)
+    assert ld.room_colour(again, "green") is None
+    assert ld.room_light(again, "offline") == 0.4
+    lw.save(again, path)
+    assert path.read_text(encoding="utf-8") == text      # stable under load -> save
+
+
 # ── format 4: lights with size (spec §16.1) ─────────────────────────────────
 
 def _with_lights(lights):
