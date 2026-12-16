@@ -58,8 +58,8 @@ enum class BridgeDebugView : int {
     ProbeMirror  = 9,
     MapNormals   = 10,
     ReflectionLayers = 11,
-    SkyShadowOnly = 12,   // SPIKE: overhead shadow alone
-    SkyShadowOff  = 13,   // SPIKE: A/B, overhead shadow disabled
+    SkyShadowOnly = 12,   // the overhead shadow alone
+    SkyShadowOff  = 13,   // A/B: the overhead shadow disabled
 };
 
 /// One per-shape PBR material override (spec 2026-10-08-bridge-emitters
@@ -731,10 +731,11 @@ private:
     /// False when no static main-bridge instance is drawn (box unchanged).
     bool update_box(const scenegraph::World& world, const ModelLookup& lookup);
 
-    // ── SPIKE (throwaway): overhead shadow for the ambient downlight ──────
+    // ── Overhead shadow for the ambient downlight ─────────────────────────
     // The static set's depth seen from straight above, cut below the ceiling;
-    // bridge.frag reads it as a soft shadow on up-facing surfaces. Tuned by
-    // DAUNTLESS_SKY_SHADOW="strength,cut,spread,post" (read once).
+    // bridge.frag reads it as a soft shadow on up-facing surfaces (spec
+    // docs/superpowers/specs/2026-12-16-bridge-overhead-shadow-design.md).
+    // Tuning: kBridgeLighting.sky_shadow_* (bridge_lighting_tuning.h).
     std::unique_ptr<Shader> sky_shader_;
     std::uint32_t sky_fbo_ = 0;
     std::uint32_t sky_tex_ = 0;
@@ -744,9 +745,9 @@ private:
     glm::mat4 sky_vp_{1.0f};
     float sky_range_ = 1.0f;
     glm::vec2 sky_scale_{0.0f};
-    glm::vec4 sky_params_{1.0f, 0.6f, 0.5f, 0.75f};  // strength, spread (tan), post share, bias
-    float sky_cut_ = 1.6f;       // head clearance = cut x seated eye height over the floor
-    bool sky_env_read_ = false;
+    // strength, spread (tan), post share, bias
+    glm::vec4 sky_params_{kBridgeLighting.sky_shadow_strength, kBridgeLighting.sky_shadow_spread,
+                          kBridgeLighting.sky_shadow_post_share, kBridgeLighting.sky_shadow_bias};
     bool sky_valid_ = false;
     int sky_age_ = 0;
     void update_sky_shadow(const scenegraph::World& world, const ModelLookup& lookup);

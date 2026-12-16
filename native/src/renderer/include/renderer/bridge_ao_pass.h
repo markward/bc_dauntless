@@ -84,8 +84,9 @@ public:
                 const std::function<void()>& draw_normals);
 
     /// Kernel look, read at the next render().
-    /// SPIKE (throwaway): the overhead shadow's inputs, set by BridgePass
-    /// before render(); written into the AO texture's alpha.
+    /// The overhead shadow's inputs, set by BridgePass before render(); the
+    /// term is written into the AO texture's alpha (spec
+    /// 2026-12-16-bridge-overhead-shadow-design.md §5.3).
     struct Sky {
         std::uint32_t tex = 0;
         glm::mat4 vp{1.0f};

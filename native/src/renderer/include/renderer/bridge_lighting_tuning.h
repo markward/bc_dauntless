@@ -15,10 +15,18 @@ struct BridgeLightingTuning {
     float down_top    = 1.0f;   // up-facing surfaces' share of the bridge ambient
     float down_bottom = 0.25f;  // down-facing (ceiling)
     float ao_radius   = 30.0f;  // view-space units (Mark's live pick, 2026-10-08)
-    float ao_strength = 1.26f;  // SPIKE: 1.8 (Mark's live pick) less 30%, with the overhead shadow
+    float ao_strength = 1.26f;  // 1.8 less 30%: the overhead shadow carries part of the grounding (Mark, 2026-12-16)
     float ao_bias     = 0.5f;   // view-space units
     float ao_bias_dist = 0.01f; // bias per view-space unit of distance
     float diffuse_max = 0.88f;  // lit-surface ceiling; must stay < bloom threshold (bloom_pass.h, 0.9)
+    // Overhead shadow (spec 2026-12-16-bridge-overhead-shadow-design.md §3, §5).
+    float sky_shadow_strength   = 1.0f;   // a bridge's default; its lighting file may set its own
+    float sky_shadow_spread     = 0.6f;   // penumbra width per unit of blocker height (tan)
+    float sky_shadow_post_share = 0.5f;   // share applied after lighting; the rest dims the ambient
+    float sky_shadow_bias       = 0.75f;  // world units a blocker must clear the surface by
+    float sky_shadow_clearance  = 1.6f;   // head clearance = this x the seated eye's height over the floor
+    float sky_shadow_ceiling_margin = 0.02f;  // x the map's height range: cut this far under the ceiling
+    int   sky_shadow_map_size   = 1024;   // each of the three depth maps, square
 };
 inline constexpr BridgeLightingTuning kBridgeLighting{};
 inline constexpr glm::vec3 kBridgeUp{0.0f, 0.0f, 1.0f};  // set instances draw with identity transforms

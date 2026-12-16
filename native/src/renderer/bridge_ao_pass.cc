@@ -124,7 +124,7 @@ bool BridgeAoPass::render(const scenegraph::Camera& camera, int w, int h,
     shader_->set_float("u_detail_radius", tuning_.detail_radius);
     shader_->set_float("u_detail_strength", tuning_.detail_strength);
     shader_->set_float("u_detail_bias", tuning_.detail_bias);
-    // SPIKE: overhead shadow inputs (unit 2).
+    // Overhead shadow inputs (unit 2).
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, sky.tex);
     glActiveTexture(GL_TEXTURE0);

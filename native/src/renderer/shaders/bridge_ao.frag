@@ -25,7 +25,7 @@ uniform float     u_detail_radius;
 uniform float     u_detail_strength;
 uniform float     u_detail_bias;
 
-// ── SPIKE (throwaway): overhead shadow for the ambient downlight ────────
+// ── Overhead shadow for the ambient downlight (spec 2026-12-16 §5.3) ────
 // Computed here so bridge.frag's depth-aware 4x4 filter smooths it with the
 // AO: the kernel turns by the same 4x4 tile, which that filter cancels.
 uniform sampler2D u_sky_depth;    // the set's furniture height from above
@@ -176,7 +176,7 @@ void main() {
     // .r = the whole AO (received light); .g = the detail factor alone and
     // .b = the main kernel alone, so bridge.frag can move the detail factor
     // onto direct light (u_ao_direct) or past the diffuse ceiling (u_ao_final).
-    // .a = SPIKE: light left by the overhead shadow (1 = open).
+    // .a = light left by the overhead shadow (1 = open).
     float sky = 0.0;
     if (dot(Nw, Nw) > 1e-6)
         sky = sky_occlusion((u_inv_view * vec4(P, 1.0)).xyz, normalize(Nw), ang);

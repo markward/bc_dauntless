@@ -5394,7 +5394,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_bridge_debug_view",
           [](int v) {
               if (!dauntless::is_developer_mode()) return;
-              v = std::clamp(v, 0, 13);   // SPIKE: 12/13 overhead shadow
+              v = std::clamp(v, 0, 13);   // 12/13: overhead shadow only / off
               g_bridge_debug_view = v;   // the draw applies it (BridgeSettings)
           },
           py::arg("view"),

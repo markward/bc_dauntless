@@ -66,7 +66,8 @@ uniform sampler2D u_ao_depth;     // unit 4: the pre-pass depth (window depth, r
 uniform mat4      u_ao_inv_proj;
 uniform vec2      u_ao_screen;    // the view's size in pixels (the AO may be smaller)
 uniform int       u_ao_on;
-// SPIKE: overhead shadow, computed by the AO pass into its alpha.
+// Overhead shadow, computed by the AO pass into its alpha
+// (spec 2026-12-16-bridge-overhead-shadow-design.md §5.3).
 uniform int       u_sky_on;
 uniform vec4      u_sky_params;   // strength, spread (tan), post share, bias
 uniform float     u_ao_direct;    // 0..1: detail AO (.g) on spot/area diffuse
@@ -727,7 +728,7 @@ void main() {
              ? mix(ao_t.b, 1.0, u_ao_main_final) * mix(ao_t.g, 1.0, u_ao_final)
              : ao_t.r;
     float ao_post = mix(1.0, ao_t.b, u_ao_main_final) * mix(1.0, ao_t.g, u_ao_final);
-    // SPIKE: the overhead shadow, split before / after the diffuse ceiling.
+    // The overhead shadow, split before / after the diffuse ceiling.
     float sky = u_sky_on != 0 ? (1.0 - ao_t4.a) * u_sky_params.x : 0.0;
     if (u_debug_view == 12) { FragColor = vec4(vec3(1.0 - sky), 1.0); return; }
     ao *= 1.0 - sky * (1.0 - u_sky_params.z);
