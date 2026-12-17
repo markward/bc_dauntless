@@ -6,17 +6,24 @@ put triangles outside the face Mark drew."""
 from tools.shape_diff import ShapeDiffError
 
 _EPS = 1e-12
+_NEAR = 1e-6   # of the polygon's extent: how close to an ear's edge blocks it
 
 
 def _cross(o, a, b):
     return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 
 
-def _inside(p, a, b, c):
-    """p in triangle abc, boundary included."""
-    d1, d2, d3 = _cross(a, b, p), _cross(b, c, p), _cross(c, a, p)
-    neg = d1 < 0 or d2 < 0 or d3 < 0
-    pos = d1 > 0 or d2 > 0 or d3 > 0
+def _inside(p, a, b, c, near=0.0):
+    """p in triangle abc, boundary included. A point within `near` of an edge
+    counts as on it: a corner sitting on a straight edge is a float's width
+    off the line, and an ear clipped across it leaves three corners in a
+    line."""
+    neg = pos = False
+    for u, v in ((a, b), (b, c), (c, a)):
+        d = _cross(u, v, p)
+        tol = near * ((v[0] - u[0]) ** 2 + (v[1] - u[1]) ** 2) ** 0.5
+        neg = neg or d < -tol
+        pos = pos or d > tol
     return not (neg and pos)
 
 
@@ -62,6 +69,7 @@ def _clip(pts):
     if ax == 1:
         sign = -sign  # dropping Y flips the handedness of (x, z)
     P = [(p[keep[0]], p[keep[1]]) for p in pts]
+    near = _NEAR * max(max(q[k] for q in P) - min(q[k] for q in P) for k in range(2))
     idx = list(range(n))
     out = []
     while len(idx) > 3:
@@ -69,7 +77,8 @@ def _clip(pts):
             i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]
             if sign * _cross(P[i0], P[i1], P[i2]) <= _EPS:
                 continue  # reflex or degenerate corner
-            if any(_inside(P[j], P[i0], P[i1], P[i2]) for j in idx if j not in (i0, i1, i2)):
+            if any(_inside(P[j], P[i0], P[i1], P[i2], near)
+                   for j in idx if j not in (i0, i1, i2)):
                 continue
             out.append((i0, i1, i2))
             idx.pop(k)

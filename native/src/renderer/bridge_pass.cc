@@ -62,9 +62,11 @@ BridgePass::~BridgePass() {
         glDeleteTextures(1, &t);
         white_texture_ = 0;
     }
-    // The overhead shadow's three maps and their framebuffer (0 is ignored).
+    // The overhead shadow's three maps and their framebuffer. No GL call
+    // unless one exists: a pass that never drew may have no GL context.
     const GLuint sky_tex[3] = {sky_floor_tex_, sky_ceil_tex_, sky_tex_};
-    glDeleteTextures(3, sky_tex);
+    if (sky_tex[0] != 0 || sky_tex[1] != 0 || sky_tex[2] != 0)
+        glDeleteTextures(3, sky_tex);
     sky_floor_tex_ = sky_ceil_tex_ = sky_tex_ = 0;
     if (sky_fbo_ != 0) {
         GLuint f = sky_fbo_;

@@ -2145,6 +2145,17 @@ def test_ear_clip_of_a_face_that_collapses_below_three_corners_is_empty():
     assert triangulate.ear_clip(pts) == []
 
 
+def test_ear_clip_handles_a_corner_on_a_straight_edge():
+    # A triangle with a fourth corner in the middle of one edge, a float's
+    # width off the line (an n-gon Blender made by dissolving faces). The far
+    # ear must not be clipped across that corner: it would leave three
+    # corners in a line.
+    pts = [(-7.59851, 103.793259, 37.803421), (-6.047792, 104.206779, 39.147377),
+           (-4.703838, 104.206779, 39.043995), (-3.359884, 104.206779, 38.940613)]
+    tris = triangulate.ear_clip(pts)
+    assert sorted(sorted(t) for t in tris) == [[0, 1, 2], [0, 2, 3]]
+
+
 def test_ear_clip_still_refuses_collinear_distinct_corners():
     with pytest.raises(ShapeDiffError, match="no area"):
         triangulate.ear_clip([(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)])

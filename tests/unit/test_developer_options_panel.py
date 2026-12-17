@@ -378,7 +378,7 @@ def test_bridge_debug_view_cycles(monkeypatch):
     calls = []
     monkeypatch.setattr(renderer, "set_bridge_debug_view", calls.append)
     p = DeveloperOptionsPanel()
-    for expected in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0):
+    for expected in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0):
         assert p.dispatch_event("action:bridge_debug_view")
         assert calls[-1] == expected
 
@@ -392,13 +392,15 @@ def test_bridge_debug_view_cycles_through_the_pbr_views(panel):
                            "Probe (mirror)", "Map normals"]
 
 
-def test_bridge_debug_view_names_end_with_reflection_layers(panel):
+def test_bridge_debug_view_names_end_with_layers_then_overhead_shadow(panel):
     """View 11 (spec 2026-10-17-bridge-reflection-layers §4.8): the
-    reflection layers alone, last in the cycle."""
+    reflection layers alone. Views 12 and 13 (spec
+    2026-12-16-bridge-overhead-shadow): the overhead shadow alone, and off."""
     p, _ = panel
     names = p.bridge_debug_view_names()
-    assert len(names) == 12
+    assert len(names) == 14
     assert names[11] == "Reflection layers"
+    assert names[12:] == ["Overhead shadow only", "Overhead shadow OFF"]
 
 
 def test_bridge_pbr_toggle_defaults_on_and_calls_the_binding(panel, monkeypatch):
