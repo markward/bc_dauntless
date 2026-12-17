@@ -447,13 +447,19 @@ void smooth_normals_impl(VertexChannels& ch, float crease_deg,
 
 void repair_t_junctions_impl(VertexChannels& ch) {
     MeshCpu& m = ch.mesh;
-    // Distinct positions: the candidates that may lie inside an edge.
+    // Distinct positions: the candidates that may lie inside an edge. Only
+    // vertices a triangle uses count, taken in vertex order: a mesh fix that
+    // removes triangles leaves their stock vertices in the array, and one of
+    // those beside a merged corner cut needle triangles across DBridge's wall.
     std::vector<glm::vec3> points;
     {
+        std::vector<bool> used(m.vertices.size(), false);
+        for (std::uint32_t idx : m.indices)
+            if (idx < used.size()) used[idx] = true;
         std::map<PosKey, bool> seen;
-        for (const auto& v : m.vertices)
-            if (seen.try_emplace(pos_key(v.position), true).second)
-                points.push_back(v.position);
+        for (std::size_t v = 0; v < m.vertices.size(); ++v)
+            if (used[v] && seen.try_emplace(pos_key(m.vertices[v].position), true).second)
+                points.push_back(m.vertices[v].position);
     }
 
     // Uniform grid over the candidates (~4 per cell on average, at most 512

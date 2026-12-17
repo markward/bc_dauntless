@@ -215,6 +215,21 @@ TEST(TJunctionRepair, LongEdgeIsSplitAtTheVertexLyingOnIt) {
     EXPECT_FALSE(any_vertex_inside_an_edge(m));
 }
 
+// A vertex no triangle uses is not geometry: it must never split an edge it
+// happens to lie on. A mesh fix that removes triangles leaves their stock
+// vertices behind in the array; on DBridge's left wall inset two of them sat
+// beside a merged corner and cut needle triangles along the wall's diagonal.
+TEST(TJunctionRepair, AnUnreferencedVertexNeverSplitsAnEdge) {
+    MeshCpu m;
+    m.vertices = {at({0, 0, 0}), at({2, 0, 0}), at({1, 1, 0}),
+                  at({1, 0, 0})};  // on edge 0-1, used by no triangle
+    m.indices = {0, 1, 2};
+    std::vector<glm::vec4> src;
+    assets::detail::repair_t_junctions(m, src);
+    EXPECT_EQ(m.indices.size() / 3, 1u);
+    EXPECT_EQ(m.vertices.size(), 4u);
+}
+
 TEST(TJunctionRepair, InsertedVertexInterpolatesTheSplitTrianglesAttributes) {
     MeshCpu m = t_junction();
     std::vector<glm::vec4> src(m.vertices.size(), glm::vec4(0.0f));
