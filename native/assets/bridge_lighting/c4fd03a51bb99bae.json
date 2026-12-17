@@ -8,11 +8,39 @@
     },
     "MSD2_1": {
       "emission": 0.7,
+      "modifiers": [
+        {
+          "level": 0.36,
+          "scope": [
+            "offline"
+          ],
+          "tint": [
+            1,
+            1,
+            1
+          ],
+          "type": "state"
+        }
+      ],
       "roughness": 0,
       "texture": "msd2_1.tga"
     },
     "MSD_1": {
       "emission": 0.7,
+      "modifiers": [
+        {
+          "level": 0.24,
+          "scope": [
+            "offline"
+          ],
+          "tint": [
+            1,
+            1,
+            1
+          ],
+          "type": "state"
+        }
+      ],
       "roughness": 0,
       "texture": "msd_1.tga"
     },
@@ -80,6 +108,39 @@
       "roughness": 0.02,
       "texture": "ceilingwhite.tga"
     },
+    "chase_lights": {
+      "emission": 1.17,
+      "modifiers": [
+        {
+          "level": 1,
+          "scope": [
+            "offline",
+            "green",
+            "yellow",
+            "red"
+          ],
+          "tint": [
+            1,
+            1,
+            1
+          ],
+          "type": "state"
+        },
+        {
+          "level": 2.67,
+          "scope": [
+            "special"
+          ],
+          "tint": [
+            0.1272,
+            0.1383,
+            1
+          ],
+          "type": "state"
+        }
+      ],
+      "texture": "chase_lights.tga"
+    },
     "controlpad_1": {
       "emission": 0.7,
       "roughness": 0,
@@ -121,6 +182,35 @@
       "roughness": 0,
       "texture": "environment_u_1.tga"
     },
+    "floor_chrome": {
+      "modifiers": [
+        {
+          "level": 0,
+          "scope": [
+            "offline"
+          ],
+          "tint": [
+            1,
+            0.9107,
+            0.9656
+          ],
+          "type": "state"
+        },
+        {
+          "level": 1,
+          "scope": [
+            "special"
+          ],
+          "tint": [
+            0.1945,
+            0.1294,
+            1
+          ],
+          "type": "state"
+        }
+      ],
+      "texture": "floor_chrome.tga"
+    },
     "floorlight": {
       "emission": 1.37,
       "modifiers": [
@@ -143,7 +233,20 @@
     },
     "floorlight copy": {
       "emission": 1.37,
-      "modifiers": [],
+      "modifiers": [
+        {
+          "level": 0.96,
+          "scope": [
+            "offline"
+          ],
+          "tint": [
+            1,
+            1,
+            1
+          ],
+          "type": "state"
+        }
+      ],
       "texture": "floorlight.tga"
     },
     "food_unit": {
@@ -155,8 +258,40 @@
       "roughness": 0.29,
       "texture": "furniture_gold.tga"
     },
+    "generic_light": {
+      "emission": 2.02,
+      "modifiers": [
+        {
+          "level": 0,
+          "scope": [
+            "offline"
+          ],
+          "tint": [
+            1,
+            1,
+            1
+          ],
+          "type": "state"
+        }
+      ],
+      "texture": "generic_light.tga"
+    },
     "helm_ops_panels": {
-      "emission": 0.7,
+      "emission": 0.59,
+      "modifiers": [
+        {
+          "level": 0.27,
+          "scope": [
+            "offline"
+          ],
+          "tint": [
+            1,
+            1,
+            1
+          ],
+          "type": "state"
+        }
+      ],
       "roughness": 0,
       "texture": "helm_ops_panels.tga"
     },
@@ -172,6 +307,20 @@
     },
     "officer_panels": {
       "emission": 0.7,
+      "modifiers": [
+        {
+          "level": 0.33,
+          "scope": [
+            "offline"
+          ],
+          "tint": [
+            1,
+            1,
+            1
+          ],
+          "type": "state"
+        }
+      ],
       "roughness": 0,
       "texture": "officer_panels.tga"
     },
@@ -247,14 +396,14 @@
     "underlig": {
       "modifiers": [
         {
-          "level": 1.23,
+          "level": 1.38,
           "scope": [
             "red"
           ],
           "tint": [
             1,
-            0.3015,
-            0.3527
+            0.3368,
+            0.3027
           ],
           "type": "state"
         }
@@ -389,16 +538,34 @@
       "name": "officer_station_pedestal_lights"
     }
   },
+  "room_colour": {
+    "offline": [
+      1,
+      0.1962,
+      0.2133
+    ],
+    "red": [
+      1,
+      0.7321,
+      0.7321
+    ],
+    "special": [
+      0.4393,
+      0.5069,
+      1
+    ]
+  },
   "room_light": {
     "green": 0.97,
-    "offline": 0.19,
+    "offline": 0.51,
     "red": 0.65,
     "special": 0.77,
-    "yellow": 0.77
+    "yellow": 0.65
   },
   "source": "/Users/mward/Documents/Star Trek Bridge Commander/game/data/Models/Sets/EBridge/EBridge.nif",
   "textures": {
     "ceilingwhite.tga": "ceilingwhite",
+    "chase_lights.tga": "chase_lights",
     "chrome.tga": "Chrome",
     "controlpad_1.tga": "controlpad_1",
     "doorcolor.tga": "doorcolor",
@@ -408,9 +575,11 @@
     "engineering2_u_1.tga": "engineering2_u_1",
     "environment_l_1.tga": "environment_l_1",
     "environment_u_1.tga": "environment_u_1",
+    "floor_chrome.tga": "floor_chrome",
     "floorlight.tga": "floorlight",
     "food_unit.tga": "food_unit",
     "furniture_gold.tga": "furniture_gold",
+    "generic_light.tga": "generic_light",
     "helm_ops_panels.tga": "helm_ops_panels",
     "missionops_l_1.tga": "missionops_l_1",
     "missionops_u_1.tga": "missionops_u_1",
