@@ -6,6 +6,10 @@
       "roughness": 0,
       "texture": "map 1.tga"
     },
+    "Map 10": {
+      "roughness": 0.33,
+      "texture": "map 10.tga"
+    },
     "Map 12": {
       "modifiers": [
         {
@@ -24,6 +28,10 @@
       "roughness": 0,
       "texture": "map 12.tga"
     },
+    "Map 14": {
+      "roughness": 0.33,
+      "texture": "map 14.tga"
+    },
     "Map 15": {
       "roughness": 0,
       "texture": "map 15.tga"
@@ -31,6 +39,10 @@
     "Map 16": {
       "roughness": 0.24,
       "texture": "map 16.tga"
+    },
+    "Map 17": {
+      "roughness": 0.16,
+      "texture": "map 17.tga"
     },
     "Map 18": {
       "roughness": 0.53,
@@ -116,6 +128,7 @@
       "texture": "map 27.tga"
     },
     "Map 3": {
+      "metalness": 0,
       "modifiers": [
         {
           "glows": false,
@@ -159,6 +172,7 @@
           "type": "state"
         }
       ],
+      "roughness": 0.23,
       "texture": "map 3.tga"
     },
     "Map 4": {
@@ -166,7 +180,8 @@
       "texture": "map 4.tga"
     },
     "Map 6": {
-      "roughness": 0,
+      "metalness": 0,
+      "roughness": 0.15,
       "texture": "map 6.tga"
     },
     "Map 7": {
@@ -180,7 +195,7 @@
       "texture": "map 8.tga"
     },
     "Map 9": {
-      "roughness": 0.75,
+      "roughness": 0.21,
       "texture": "map 9.tga"
     },
     "Rear Console Strip Light": {
@@ -461,7 +476,7 @@
       "texture": "map 13.tga"
     },
     "running_0": {
-      "emission": 0.72,
+      "emission": 1.63,
       "roughness": 0,
       "texture": "running_0.tga"
     }
@@ -521,17 +536,17 @@
       "lights": [
         {
           "direction": [
-            0.729672,
-            -0.404578,
-            -0.551268
+            0.708785,
+            -0.482117,
+            -0.514963
           ],
-          "inner_deg": 60,
+          "inner_deg": 50,
           "intensity": 1000,
-          "outer_deg": 90,
+          "outer_deg": 70,
           "position": [
-            -48.549065,
-            35.224983,
-            5.215477
+            -42.640121,
+            32.325493,
+            15.164984
           ],
           "range": 100
         }
@@ -543,17 +558,17 @@
       "lights": [
         {
           "direction": [
-            -0.729672,
-            -0.404578,
-            -0.551268
+            -0.649147,
+            -0.46473,
+            -0.602192
           ],
           "inner_deg": 50,
           "intensity": 1000,
-          "outer_deg": 90,
+          "outer_deg": 70,
           "position": [
-            48.569176,
-            37.223564,
-            4.388153
+            44.503151,
+            32.751656,
+            13.052231
           ],
           "range": 100
         }
@@ -586,7 +601,8 @@
         }
       ],
       "material": "alcove",
-      "name": ""
+      "name": "",
+      "no_shadow": true
     },
     "423:": {
       "block": 423,
@@ -609,7 +625,8 @@
         }
       ],
       "material": "alcove",
-      "name": ""
+      "name": "",
+      "no_shadow": true
     },
     "441:": {
       "block": 441,
@@ -632,7 +649,8 @@
         }
       ],
       "material": "alcove",
-      "name": ""
+      "name": "",
+      "no_shadow": true
     },
     "455:": {
       "block": 455,
@@ -655,12 +673,18 @@
         }
       ],
       "material": "alcove",
-      "name": ""
+      "name": "",
+      "no_shadow": true
     },
     "471:": {
       "block": 471,
       "material": "Map 22a 2",
       "name": ""
+    },
+    "475:": {
+      "block": 475,
+      "name": "",
+      "no_shadow": true
     },
     "652:": {
       "block": 652,
@@ -672,10 +696,10 @@
             102.367439
           ],
           "edge": "top",
-          "end": 1,
-          "intensity": 30,
-          "offset": 1,
-          "range": 200,
+          "end": 0.98,
+          "intensity": 20,
+          "offset": 0.5,
+          "range": 100,
           "shape": "strip",
           "start": 0
         }
@@ -687,15 +711,15 @@
       "lights": [
         {
           "anchor": [
-            169.605484,
-            -1.829147,
-            103.251167
+            166.216095,
+            -20.763092,
+            97.631508
           ],
           "edge": "top",
           "end": 1,
-          "intensity": 30,
-          "offset": 1,
-          "range": 200,
+          "intensity": 20,
+          "offset": 0.5,
+          "range": 100,
           "shape": "strip",
           "start": 0
         }
@@ -730,24 +754,9 @@
     },
     "87:": {
       "block": 87,
-      "lights": [
-        {
-          "intensity": 1.6,
-          "offset": -30,
-          "range": 230,
-          "shape": "panel",
-          "x": [
-            0.14,
-            0.91
-          ],
-          "y": [
-            0.15,
-            0.94
-          ]
-        }
-      ],
       "material": "roof (Map 13)",
-      "name": ""
+      "name": "",
+      "no_shadow": true
     },
     "90:": {
       "block": 90,
@@ -755,14 +764,46 @@
       "name": ""
     }
   },
+  "room_colour": {
+    "offline": [
+      1,
+      0.6959,
+      0.713
+    ],
+    "red": [
+      0.6455,
+      0.71,
+      1
+    ],
+    "special": [
+      0.7133,
+      0.7121,
+      1
+    ],
+    "yellow": [
+      1,
+      0.9811,
+      0.9242
+    ]
+  },
+  "room_light": {
+    "green": 1.16,
+    "offline": 0.28,
+    "red": 0.7,
+    "special": 0.69,
+    "yellow": 0.69
+  },
   "source": "/Users/mward/Documents/Star Trek Bridge Commander/game/data/Models/Sets/DBridge/DBridge.nif",
   "textures": {
     "g_imp_connops.tga": "g_imp_connops",
     "g_imp_redbars.tga": "g_imp_redbars",
     "map 1.tga": "Map 1",
+    "map 10.tga": "Map 10",
     "map 12.tga": "Map 12",
+    "map 14.tga": "Map 14",
     "map 15.tga": "Map 15",
     "map 16.tga": "Map 16",
+    "map 17.tga": "Map 17",
     "map 18.tga": "Map 18",
     "map 19.tga": "Map 19",
     "map 22a.tga": "Map 22a",
