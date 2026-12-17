@@ -1390,6 +1390,7 @@ ALLOWLIST = {
     'msaa_set_samples': RENDER,
     'nebula_lightning_enabled': RENDER,
     'nebula_lightning_set_enabled': RENDER,
+    'nif_block_count': RENDER,
     'nif_shapes': RENDER,
     'nonfinite_probe_enabled': RENDER,
     'nonfinite_probe_set_enabled': RENDER,
