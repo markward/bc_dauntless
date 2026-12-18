@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import json
+import ntpath
 import os
 import re
 from collections import defaultdict
@@ -105,8 +106,11 @@ def binary_name(path: str) -> str:
     Windows ``.exe`` dropped. The lists say ``renderer_tests``; on Windows the
     executable is ``renderer_tests.exe``, and keying by the raw basename there
     matched no deep case, so the merge gate ran every case (532 deep renderer
-    cases included)."""
-    base = os.path.basename(path)
+    cases included).
+
+    ``ntpath`` splits on both separators on every host, so a Windows path
+    reads the same on macOS and Linux as it does on Windows."""
+    base = ntpath.basename(path)
     return base[:-4] if base.lower().endswith(".exe") else base
 
 
