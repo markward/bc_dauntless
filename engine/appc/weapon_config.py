@@ -111,9 +111,11 @@ def read_weapon_config(ship) -> dict:
         # The live ammo model IS the menu: after the SDK curates it
         # (QuickBattle.RemoveAmmoType prunes PhasedPlasma), the distinct
         # GetAmmoName()s across the loaded slots are exactly the selectable
-        # types — no string surgery, no UI-side filtering.  Cyclable when >1.
+        # types — no string surgery, no UI-side filtering.  Cyclable when >1,
+        # or when the selected type is spent and another has rounds (#49).
         torp_types = _distinct_torpedo_type_names(torps)
-        torp_types_cyclable = len(torp_types) > 1
+        torp_types_cyclable = (len(torp_types) > 1
+                               or stranded_ammo_slot(torps) is not None)
         chains = torps.GetFiringChains() if hasattr(torps, "GetFiringChains") else []
         spread_options = [label for (label, _groups) in chains]
         if spread_options:
@@ -261,14 +263,38 @@ def cycle_torpedo_type(ship) -> None:
         _notify()
 
 
+def stranded_ammo_slot(torps):
+    """The slot to switch to when the selected type is spent and exactly ONE
+    other slot is selectable, else ``None``.
+
+    ``CycleAmmoType`` does nothing with ≤1 selectable slot, so a ship that
+    fired every quantum sat on the empty quantum slot with photons left and
+    no way back (#49).  With ≥2 selectable slots ``CycleAmmoType`` already
+    moves off the spent one, so that case is left to it."""
+    try:
+        slots = torps.GetSelectableAmmoSlots()
+        if len(slots) == 1 and torps.GetCurrentAmmoSlot() != slots[0]:
+            return slots[0]
+    except Exception:
+        pass
+    return None
+
+
 def _cycle_torpedo_type(ship) -> None:
     """Advance the selected torpedo ammo type to the next loaded slot (wraps).
-    No-op with ≤1 type or no torpedo system."""
+    Off a spent type onto the one type left with rounds; otherwise a no-op
+    with ≤1 type or no torpedo system."""
     torps = _torpedo_system(ship)
     if torps is None or not hasattr(torps, "CycleAmmoType"):
         return
     try:
-        torps.CycleAmmoType()
+        slot = stranded_ammo_slot(torps)
+        if slot is not None:
+            # Select + delayed reload, as CycleAmmoType does (and as the
+            # SDK's AI does in this same spot: Preprocessors.py:548).
+            torps.SetAmmoType(slot)
+        else:
+            torps.CycleAmmoType()
     except Exception:
         pass
 
