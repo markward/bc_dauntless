@@ -675,6 +675,46 @@ def _poll_fire_keys(host, input_map) -> None:
     ), suppress=suppress)
 
 
+# Target-selection actions -> the WC code DefaultKeyboardBinding binds for
+# each (DefaultKeyboardBinding.py:129-133, KS_KEYDOWN):
+#   T -> ET_INPUT_TARGET_NEXT, Y -> _PREV, U -> _NEAREST,
+#   I -> _NEXT_ENEMY, J -> _TARGETS_ATTACKER
+# handled on the TCW by TacticalInterfaceHandlers (:55-59).
+_TARGET_KEY_ACTIONS: tuple = (
+    ("target_next",       "WC_T"),
+    ("target_prev",       "WC_Y"),
+    ("target_nearest",    "WC_U"),
+    ("target_next_enemy", "WC_I"),
+    ("target_attacker",   "WC_J"),
+)
+
+
+def _poll_target_keys(host, input_map) -> None:
+    """Forward the target-selection keys (T/Y/U/I/J by default) into
+    g_kInputManager, through the binding path.
+
+    Before this poller those keys only went down the raw ET_KEYBOARD stream
+    (_poll_raw_keyboard -> _emit_raw), which skips the binding translation,
+    so the stock ET_INPUT_TARGET_* events never fired (issue #47).  Same
+    shape as _poll_fire_keys: the physical key comes from `input_map`, the
+    WC code feeding BC's binding table stays fixed.  The handlers only
+    select a target (SetTarget), so unlike the flight keys there is no
+    host-side driver for them to fight.
+
+    Suppressed under ALT, CTRL *and* Shift.  ALT/CTRL: the chord poller owns
+    those (Ctrl+T is BC's ET_INPUT_CLEAR_TARGET, Alt+T the tractor).  Shift:
+    in BC Shift+T arrives as WC_CAPS_T, which is not bound to targeting, and
+    the chord poller already delivers that code; cycling the target as well
+    would be a second meaning for the same press.
+    """
+    import App  # deferred: module-top import reorders sound-manager init
+    alt, ctrl, shift = _modifier_state(host)
+    _poll_key_table(
+        tuple((input_map.code(aid), getattr(App, wc_name))
+              for aid, wc_name in _TARGET_KEY_ACTIONS),
+        suppress=(alt or ctrl or shift))
+
+
 # Keys the general raw poller must never claim: bare modifiers (the chord
 # poller owns modified presses, and BC has no WC entry for a lone Alt/Ctrl/
 # Shift/Super anyway).  Everything else the host exposes that our WC table also
@@ -725,9 +765,10 @@ def _raw_key_pairs(host) -> tuple:
 
 
 def _owned_glfw_keys(input_map) -> set:
-    """GLFW codes already forwarded by _poll_fire_keys / _poll_function_keys.
+    """GLFW codes already forwarded by _poll_fire_keys / _poll_function_keys /
+    _poll_target_keys.
 
-    Those two pollers go through _emit, which ALREADY raw-dispatches, and they
+    Those pollers go through _emit, which ALREADY raw-dispatches, and they
     share _fn_key_prev with us — forwarding their keys here would both
     double-deliver the keystroke and corrupt the shared edge cache.
 
@@ -740,6 +781,7 @@ def _owned_glfw_keys(input_map) -> set:
         "talk_helm", "talk_tactical", "talk_xo",
         "talk_science", "talk_engineering",
     )}
+    owned.update(input_map.code(aid) for aid, _wc in _TARGET_KEY_ACTIONS)
     _keys = getattr(host_io._h, "keys", None)
     if _keys is not None:
         owned.add(getattr(_keys, "KEY_F6", -1))
@@ -10965,9 +11007,10 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
             _poll_mouse_buttons(_h)
             _poll_function_keys(_h, input_map)
             _poll_fire_keys(_h, input_map)
+            _poll_target_keys(_h, input_map)
             _poll_modifier_chords(_h)
             # General key stream → BC's raw ET_KEYBOARD window event.
-            # Runs AFTER the three tables above so their _fn_key_prev
+            # Runs AFTER the tables above so their _fn_key_prev
             # entries are already written for this frame (it skips the
             # keys they own, but the ordering keeps that invariant
             # obvious).
