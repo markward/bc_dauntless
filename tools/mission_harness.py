@@ -509,6 +509,10 @@ class _SDKLoader(importlib.abc.Loader):
                 tree = _FixPy2Sort().visit(tree)
                 tree = _FixPy2DictView().visit(tree)
                 tree = _FixPy2Compare().visit(tree)
+                # 1.5 string exceptions (FollowThroughWarp, #43). Keep in
+                # sync with the twin in tests/conftest.py.
+                from engine.py15.string_exceptions import fix_string_exceptions
+                tree = fix_string_exceptions(tree)
                 ast.fix_missing_locations(tree)
                 return compile(tree, self.path, "exec")
         # Parse + transform + compile once per file content (a reload() --
