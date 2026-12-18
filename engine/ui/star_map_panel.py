@@ -458,12 +458,55 @@ class StarMapPanel(Panel):
         catalog = sm.warp_points_for(sid)
         if catalog:
             return (self._mark_objective(sid, catalog, shaped(catalog)), None)
+        loaded = self._loaded_set_rows(sid)
+        if loaded:
+            return (self._mark_objective(sid, loaded, shaped(loaded)), None)
         mod = sm.system_module(sid)
-        note = ("No separate destinations in this system — "
+        note =("No separate destinations in this system — "
                 "set course to the system itself." if mod is not None
                 else "No course destination available for this system.")
         only = [{"id": sid, "label": sm.display_label(sid), "module": mod}]
         return (self._mark_objective(sid, only, shaped(only)), note)
+
+    @staticmethod
+    def _loaded_set_rows(sid) -> list:
+        """Loaded sets in system `sid` that carry a region module, as
+        destination rows; [] unless `sid` has no destination of its own.
+
+        A fallback for a system with no charted warp point and no system
+        module, which is Deep Space alone. Quick Battle's arena is its own
+        set, QuickBattleRegion (sector_model maps it onto "deepspace"), and
+        its Initialize() calls SetRegionModule("Systems.QuickBattle.
+        QuickBattleRegion"). Quick Battle offers no Set Course menu, so
+        without a row for it a player who warped out of the fight saw Deep
+        Space on the map and could never set a course back (#44). Warping
+        out does not delete the origin set, so the arena stays listed. The
+        transit set ("warp") never counts.
+        """
+        if sm.warp_points_for(sid) or sm.system_module(sid) is not None:
+            return []
+        try:
+            import App
+            sets = App.g_kSetManager.GetAllSets()
+        except Exception as e:
+            dev_mode.log_swallowed("star map loaded sets", e)
+            return []
+        rows, seen = [], set()
+        for pset in sets:
+            try:
+                name = pset.GetName()
+                if not name or name == "warp":
+                    continue
+                mod = pset.GetRegionModule()
+                if (not mod or mod in seen
+                        or sm.system_id_for_set(name) != sid):
+                    continue
+                seen.add(mod)
+                rows.append({"id": str(mod), "label": sm.display_label(sid),
+                             "module": mod})
+            except Exception as e:
+                dev_mode.log_swallowed("star map loaded set row", e)
+        return rows
 
     def _mark_objective(self, sid, source_rows, rows) -> list:
         """Stamp `objective` on the rows that show the objective marker.
@@ -546,7 +589,8 @@ class StarMapPanel(Panel):
         if mod is not None:
             return mod
         mods = [r.get("module") for r in (self._offered_rows(sid) or
-                                          sm.warp_points_for(sid))]
+                                          sm.warp_points_for(sid) or
+                                          self._loaded_set_rows(sid))]
         mods = [m for m in mods if m is not None]
         return mods[-1] if mods else None
 
@@ -580,6 +624,9 @@ class StarMapPanel(Panel):
         for wp in sm.warp_points_for(sid):
             if wp["id"] == warp_id:
                 return wp.get("module")
+        for r in self._loaded_set_rows(sid):
+            if r["id"] == warp_id:
+                return r["module"]
         if warp_id == sid:
             return sm.system_module(sid)
         return None

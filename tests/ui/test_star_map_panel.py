@@ -1096,3 +1096,69 @@ def test_a_broken_faction_lookup_leaves_the_map_working(monkeypatch):
     p.open(set_name="Starbase12")
     labels = _labels(p)
     assert labels and all(l["icons"] == [] for l in labels.values())
+
+
+def _available_rows(p):
+    data = _payload(p.render_payload())
+    return [w for w in data["warp_points"] if w["available"]], data
+
+
+def test_deep_space_offers_the_quick_battle_arena_once_loaded():
+    """#44: after warping out of a Quick Battle, Deep Space showed on the map
+    but had no destination, so there was no way back to the fight. Deep Space
+    has no charted warp point and no system module; the arena is the loaded
+    QuickBattleRegion set (sector_model maps it onto "deepspace"), which
+    carries its region module."""
+    import App
+    arena = App.SetClass_Create()
+    App.g_kSetManager.AddSet(arena, "QuickBattleRegion")
+    arena.SetRegionModule("Systems.QuickBattle.QuickBattleRegion")
+    try:
+        seen = []
+        p = StarMapPanel(on_course_set=seen.append)
+        p.open(set_name="Starbase12")
+        p.dispatch_event("select-system:deepspace")
+        rows, data = _available_rows(p)
+        assert [w["id"] for w in rows] == [
+            "Systems.QuickBattle.QuickBattleRegion"]
+        assert rows[0]["label"] == "Deep Space"
+        assert data["warp_note"] is None
+        assert p.dispatch_event("set-course:" + rows[0]["id"]) is True
+        assert seen == ["Systems.QuickBattle.QuickBattleRegion"]
+        # A double-click on the Deep Space star lands in the arena too.
+        assert (p._outermost_module("deepspace")
+                == "Systems.QuickBattle.QuickBattleRegion")
+    finally:
+        App.g_kSetManager.RemoveSet("QuickBattleRegion")
+
+
+def test_deep_space_without_a_loaded_arena_is_still_unavailable():
+    p = StarMapPanel()
+    p.open(set_name="Starbase12")
+    p.dispatch_event("select-system:deepspace")
+    rows, _ = _available_rows(p)
+    assert rows == []
+
+
+def test_loaded_sets_never_replace_a_charted_systems_rows():
+    """The loaded-set row is a fallback for a system with nothing else: a
+    loaded region set in a charted system (and the transit set "warp") adds
+    no row of its own."""
+    import App
+    extra = App.SetClass_Create()
+    App.g_kSetManager.AddSet(extra, "Vesuvi4")
+    extra.SetRegionModule("Systems.Vesuvi.Vesuvi4")
+    warp = App.SetClass_Create()
+    App.g_kSetManager.AddSet(warp, "warp")
+    warp.SetRegionModule("Systems.QuickBattle.QuickBattleRegion")
+    try:
+        p = StarMapPanel()
+        p.open(set_name="Starbase12")
+        p.dispatch_event("select-system:vesuvi")
+        ids = [w["id"] for w in _available_rows(p)[0]]
+        assert ids and all(not i.startswith("Systems.") for i in ids)
+        p.dispatch_event("select-system:deepspace")
+        assert _available_rows(p)[0] == []
+    finally:
+        App.g_kSetManager.RemoveSet("Vesuvi4")
+        App.g_kSetManager.RemoveSet("warp")
