@@ -27,6 +27,7 @@ std::vector<std::uint8_t> make_tga_24bit_2x1() {
     };
 }
 
+// 16-bit palette INDICES: a colour-mapped shape stb cannot expand, still refused.
 std::vector<std::uint8_t> make_tga_indexed_unsupported() {
     return {
         0,
@@ -35,8 +36,26 @@ std::vector<std::uint8_t> make_tga_indexed_unsupported() {
         0, 0, 0, 0, 16,    // color map spec
         0, 0, 0, 0,
         2, 0, 1, 0,
-        8,
+        16,                // 16-bit indices
         0,
+    };
+}
+
+// 2x1 8-bit colour-mapped TGA, 2-entry 24-bit palette (BGR): entry 0 red,
+// entry 1 blue; pixels index 0 then 1. stb expands it to RGB (#54).
+std::vector<std::uint8_t> make_tga_indexed_2x1() {
+    return {
+        0,
+        1,                 // color map type: present
+        1,                 // image type: uncompressed color-mapped
+        0, 0, 2, 0, 24,    // color map spec: first 0, length 2, 24-bit entries
+        0, 0, 0, 0,
+        2, 0, 1, 0,
+        8,                 // 8-bit indices
+        0,
+        0x00, 0x00, 0xFF,  // palette 0: red (BGR)
+        0xFF, 0x00, 0x00,  // palette 1: blue (BGR)
+        0, 1,              // pixels
     };
 }
 
@@ -142,6 +161,15 @@ TEST(TextureDecode, IndexedTgaThrowsUnsupported) {
     EXPECT_THROW(
         assets::decode_tga(make_tga_indexed_unsupported()),
         assets::UnsupportedTga);
+}
+
+TEST(TextureDecode, IndexedTgaDecodesThroughItsPalette) {
+    auto img = assets::decode_tga(make_tga_indexed_2x1());
+    EXPECT_EQ(img.width, 2u);
+    EXPECT_EQ(img.height, 1u);
+    EXPECT_EQ(img.format, assets::Image::Format::RGB8);
+    const std::vector<std::uint8_t> expected = {0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF};
+    EXPECT_EQ(img.pixels, expected);
 }
 
 TEST(TextureDecode, SixteenBppTgaThrowsUnsupported) {
