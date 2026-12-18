@@ -155,3 +155,43 @@ def test_real_binding_reports_a_positive_scale_when_built():
     _h = pytest.importorskip("_dauntless_host")
     assert hasattr(_h, "window_content_scale"), (
         "stale build: rebuild build/ (cmake --build build)")
+
+
+# ── The live CEF view: one source of truth for panels' hit-tests ──────────
+
+class _FakeWindow:
+    def __init__(self, win):
+        self._win = win
+
+    def window_size(self):
+        return self._win
+
+
+def test_cef_px_per_css_reads_the_published_view(monkeypatch):
+    # Windows 150%: framebuffer == window, but CEF rasterises at 1.5.
+    monkeypatch.setattr(ui_scale, "_cef_view", None)
+    ui_scale.publish_cef_view(2560, 1440, 1.5)
+    h = _FakeWindow((3840, 2160))
+    assert ui_scale.cef_px_per_css(h, (3840, 2160)) == 1.5
+    # ...while the GL passes still size points by framebuffer / window.
+    assert ui_scale.gl_px_per_point(h, (3840, 2160)) == 1.0
+
+
+def test_cef_px_per_css_on_retina_is_unchanged(monkeypatch):
+    monkeypatch.setattr(ui_scale, "_cef_view", None)
+    h = _FakeWindow((2560, 1440))
+    assert ui_scale.cef_px_per_css(h, (5120, 2880)) == 2.0   # fallback
+    ui_scale.publish_cef_view(2560, 1440, 2.0)
+    assert ui_scale.cef_px_per_css(h, (5120, 2880)) == 2.0   # published
+    assert ui_scale.gl_px_per_point(h, (5120, 2880)) == 2.0
+
+
+def test_scale_helpers_never_raise(monkeypatch):
+    monkeypatch.setattr(ui_scale, "_cef_view", None)
+
+    class _Broken:
+        def window_size(self):
+            raise RuntimeError("no window")
+    assert ui_scale.cef_px_per_css(_Broken(), (100, 100)) == 1.0
+    assert ui_scale.gl_px_per_point(object(), (100, 100)) == 1.0
+    assert ui_scale.gl_px_per_point(_FakeWindow((0, 0)), (100, 100)) == 1.0

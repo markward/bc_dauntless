@@ -11592,6 +11592,8 @@ def run(mission_name: Optional[str] = None,
         dev_mode.log_swallowed("CEF device-pixel-ratio probe", _e)
     _cef_ready = r.cef_initialize(_CEF_VIEW_W, _CEF_VIEW_H, str(_cef_html),
                                   device_scale_factor=_cef_dsf)
+    # Panels hit-testing their CEF chrome read this (ui_scale.cef_px_per_css).
+    _ui_scale.publish_cef_view(_CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf)
     if not _cef_ready:
         # Non-fatal in builds where CEF is disabled (the stub returns False).
         # If CEF is enabled and initialize failed, the binary will print the
@@ -12848,6 +12850,8 @@ def run(mission_name: Optional[str] = None,
                         _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf = _delta
                         _cef_resize(_CEF_VIEW_W, _CEF_VIEW_H,
                                     device_scale_factor=_cef_dsf)
+                        _ui_scale.publish_cef_view(
+                            _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf)
                 except Exception as _e:
                     dev_mode.log_swallowed("CEF window-resize forward", _e)
 

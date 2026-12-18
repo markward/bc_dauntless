@@ -86,6 +86,46 @@ def read_override(store=None) -> float:
         return 0.0
 
 
+# ── The live CEF view: ONE place that says how big a CSS pixel is ─────────
+# host_loop.run() publishes every view it hands CEF (boot and every resize),
+# so a panel that hit-tests its own CEF chrome against the framebuffer
+# cursor reads the dsf CEF actually rasterises at, rather than re-deriving
+# framebuffer / window (wrong once the desktop scale is applied).
+_cef_view = None  # (view_w, view_h, dsf) or None before any CEF view
+
+
+def publish_cef_view(view_w, view_h, dsf) -> None:
+    """Record the view and dsf just handed to cef_initialize / cef_resize."""
+    global _cef_view
+    _cef_view = (int(view_w), int(view_h), float(dsf))
+
+
+def cef_px_per_css(h, fb) -> float:
+    """Framebuffer pixels per CEF CSS pixel, for hit-testing CEF-drawn
+    chrome with the framebuffer cursor. The published dsf when a CEF view
+    exists; else (no CEF view: unit tests, a --no-cef build) the old
+    framebuffer / window height, which is what CEF would have used.
+    Never raises; 1.0 when nothing is known."""
+    if _cef_view is not None and _cef_view[2] > 0.0:
+        return _cef_view[2]
+    return gl_px_per_point(h, fb)
+
+
+def gl_px_per_point(h, fb) -> float:
+    """Framebuffer pixels per window unit: the device scale the NATIVE GL
+    passes size their points by (frame_prepare.cc: framebuffer / window
+    height -- the subsystem pins, the reticle, the star map). Hit-tests of
+    something those passes DRAW (a pin, a gizmo handle) must use this, not
+    the CEF dsf, or the pick radius and the drawn disc disagree on a scaled
+    Windows desktop. 1.0 when unknown."""
+    try:
+        fb_h = float(fb[1])
+        _w, win_h = h.window_size()
+        return fb_h / float(win_h) if win_h > 0 and fb_h > 0 else 1.0
+    except Exception:
+        return 1.0
+
+
 def layout_scale(fb_w, fb_h, win_w, win_h, content_scale,
                  override=0.0) -> float:
     """The factor the CEF layout is scaled by on top of framebuffer / window
